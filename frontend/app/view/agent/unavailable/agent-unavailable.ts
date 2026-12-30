@@ -20,7 +20,8 @@
 import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import type { AgentRuntimeState } from "@/types/rpc/AgentRuntimeState";
 import { t } from "@/app/i18n/i18n";
-import { NO_ACCOUNT_LINKED_TITLE, NOT_SIGNED_IN_TITLE, ROUTE_CREDITS_TITLE, formatResetTime, isUnusableRoute } from "@/app/store/agent-unavailable";
+import { keyServiceLabel } from "../flows/login-key-label";
+import { NO_ACCOUNT_LINKED_TITLE, NOT_SIGNED_IN_TITLE, ROUTE_CREDITS_TITLE, formatResetTime, isUnusableRoute, keyWasRefused } from "@/app/store/agent-unavailable";
 import { inLabel, type FailureVerdict } from "../failure/failure-verdict";
 import type { HeldInput } from "../offline/offline-input";
 import { refusesNothing } from "../spend-stopped";
@@ -58,6 +59,7 @@ export type UnavailableActionId =
     | "unlock_keyring"
     | "start"
     | "try_again"
+    | "try_key"
     | "sign_in"
     | "sign_in_again"
     | "sign_in_terminal"
@@ -111,7 +113,7 @@ export interface UnavailableFacts {
         resetsAt?: number;
     } | null;
     /** The identity account linked for this agent's provider, if any. */
-    account: { linked: boolean; label?: string; status?: string } | null;
+    account: { linked: boolean; label?: string; status?: string; keyService?: string } | null;
     /** The pane's launch says the provider is not signed in (`loginStatus() === "unauthenticated"`). */
     signedOut: boolean;
     /** Other signed-in accounts this agent could switch to. */
@@ -236,6 +238,7 @@ export const ACTION_LABEL_KEY: Record<UnavailableActionId, string> = {
     unlock_keyring: "muxbusDelivery.unlock",
     start: "unavailable.action.start",
     try_again: "unavailable.action.tryAgain",
+    try_key: "unavailable.action.tryAgain",
     sign_in: "unavailable.action.signIn",
     sign_in_again: "unavailable.action.signInAgain",
     sign_in_terminal: "unavailable.action.signInWithTerminal",
@@ -316,6 +319,24 @@ function notStarted(f: UnavailableFacts): boolean {
     return f.verdict === "active" && f.failure?.code === "auth" && nothingRefused(f.failure);
 }
 
+/** The account is an API key the provider refused: marked so, or refused on a turn. A key is replaced, never signed in again. */
+function keyRejected(kind: UnavailableKind, f: UnavailableFacts): boolean {
+    if (!f.account?.keyService || (kind !== "sign_in_expired" && kind !== "signed_out")) return false;
+    return keyWasRefused(f.account.status, f.verdict === "active" ? f.failure : null);
+}
+
+/** Only a turn was refused: the account still reads good, so the key may work again without being pasted anew. */
+const refusedOnATurnOnly = (f: UnavailableFacts): boolean => f.account?.status !== "invalid" && f.account?.status !== "expired";
+
+/** Who issued the key, as a person says it ("Anthropic"), never the harness that runs on it. */
+const keyIssuer = (f: UnavailableFacts): string => keyServiceLabel(f.account?.keyService ?? "");
+
+/** The key that stops this pane, or null: what the composer chip and the composer go by, the same rule as the panel. */
+export function rejectedKeyOf(f: UnavailableFacts): { name: string; service: string } | null {
+    const kind = resolveUnavailable(f)?.kind ?? "none";
+    return keyRejected(kind, f) ? { name: f.account?.label ?? "", service: keyIssuer(f) } : null;
+}
+
 function containerSuffix(f: UnavailableFacts): string | undefined {
     return f.containerOrHeadless ? t("unavailable.sentence.containerSignIn") : undefined;
 }
@@ -335,10 +356,11 @@ function sentenceFor(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts
             };
         case "sign_in_expired":
             return {
-                sentence: t("unavailable.sentence.signInExpired", { provider }),
+                sentence: keyRejected(kind, f) ? t("unavailable.sentence.keyRejected", { provider: keyIssuer(f) }) : t("unavailable.sentence.signInExpired", { provider }),
                 suffix: containerSuffix(f),
             };
         case "signed_out":
+            if (keyRejected(kind, f)) return { sentence: t("unavailable.sentence.keyRejected", { provider: keyIssuer(f) }), suffix: containerSuffix(f) };
             return {
                 sentence: t(notStarted(f) ? "unavailable.sentence.notSignedIn" : "unavailable.sentence.signedOut", { provider }),
                 suffix: containerSuffix(f),
@@ -466,6 +488,23 @@ function describeAccount(kind: "no_account" | "sign_in_expired" | "signed_out", 
             dismissible: true,
             dismissKey: `no_account:${failure?.at ?? ""}`,
             ...(failure?.stderrTail ? { stderrTail: failure.stderrTail } : {}),
+        };
+    }
+    // A key is not signed in again: it is replaced, in Connectors.
+    if (keyRejected(kind, f)) {
+        // The composer holds messages while the key is rejected, and Try again is on this card: it can't be dismissed.
+        const turnOnly = refusedOnATurnOnly(f);
+        return {
+            tone: "warning",
+            sigil: "🔑",
+            title: t("unavailable.title.keyRejected"),
+            primary: "open_accounts",
+            secondaries: [...useAccount, ...((turnOnly ? ["try_key", "details"] : ["details", "dismiss"]) as UnavailableActionId[])],
+            detail: t(turnOnly ? "unavailable.detail.keyRefused" : "unavailable.detail.keyRejected", { provider: keyIssuer(f) }),
+            codeLine: codeLineOf(failure),
+            dismissible: !turnOnly,
+            dismissKey: `key_rejected:${failure?.at ?? ""}`,
+            ...(failure?.detail ? { rawDetail: failure.detail } : {}),
         };
     }
     const signedOut = kind === "signed_out";

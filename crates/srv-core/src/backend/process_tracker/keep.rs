@@ -13,6 +13,7 @@
 use std::collections::HashSet;
 use std::io::{Read, Seek, SeekFrom};
 
+use super::ancestry::Ancestry;
 use super::TrackedProcess;
 
 /// The programs that only host a console for others.
@@ -26,10 +27,15 @@ pub struct Looks {
     pub window: bool,
 }
 
-/// Which of `members` are left running: every program with windows and everything it started. A program whose executable
+/// Which of `members` are left running: every program with windows and everything it started, also through a process that
+/// has since ended (`remembered`: an editor's `cmd /C node`). A program whose executable
 /// can't be read is left too, since ending it could lose what the person has not saved, but not for its sake what it
 /// started: the pane's own shell can be unreadable while it exits, and its console programs end all the same.
-pub fn programs_with_windows(members: &[TrackedProcess], looks: impl Fn(&TrackedProcess) -> Looks) -> HashSet<u32> {
+pub fn programs_with_windows(
+    members: &[TrackedProcess],
+    looks: impl Fn(&TrackedProcess) -> Looks,
+    remembered: &Ancestry,
+) -> HashSet<u32> {
     let mut kept: HashSet<u32> = HashSet::new();
     let mut unread: Vec<u32> = Vec::new();
     for p in members.iter().filter(|p| !CONSOLE_HOSTS.contains(&p.image().as_str())) {
@@ -39,6 +45,11 @@ pub fn programs_with_windows(members: &[TrackedProcess], looks: impl Fn(&Tracked
         } else if gui.is_none() {
             unread.push(p.pid);
         }
+    }
+    // No live parent link leads past a process that has ended.
+    let programs: Vec<u32> = kept.iter().copied().collect();
+    for program in programs {
+        kept.extend(remembered.descendants(program, members));
     }
     loop {
         let started: Vec<u32> = members
@@ -86,12 +97,12 @@ mod tests {
     }
 
     fn kept(members: &[TrackedProcess], gui: &[&str], windows: &[u32]) -> Vec<u32> {
-        let mut kept: Vec<u32> = programs_with_windows(members, |p| Looks {
-            gui: Some(gui.contains(&p.image().as_str())),
-            window: windows.contains(&p.pid),
-        })
-        .into_iter()
-        .collect();
+        kept_remembering(members, gui, windows, &Ancestry::default())
+    }
+
+    fn kept_remembering(members: &[TrackedProcess], gui: &[&str], windows: &[u32], remembered: &Ancestry) -> Vec<u32> {
+        let looks = |p: &TrackedProcess| Looks { gui: Some(gui.contains(&p.image().as_str())), window: windows.contains(&p.pid) };
+        let mut kept: Vec<u32> = programs_with_windows(members, looks, remembered).into_iter().collect();
         kept.sort();
         kept
     }
@@ -133,14 +144,33 @@ mod tests {
         // The pane's shell as it exits: its image can no longer be read, and its dev server ends all the same.
         let members = [proc(10, None, ""), proc(11, Some(10), "node.exe")];
         let looks = |p: &TrackedProcess| Looks { gui: (p.pid != 10).then_some(false), window: false };
-        assert_eq!(programs_with_windows(&members, looks), [10].into_iter().collect());
+        assert_eq!(programs_with_windows(&members, looks, &Ancestry::default()), [10].into_iter().collect());
     }
 
     #[test]
     fn what_cannot_be_read_under_an_editor_stays_with_what_it_started() {
         let members = [proc(20, None, "Code.exe"), proc(21, Some(20), ""), proc(22, Some(21), "node.exe")];
         let looks = |p: &TrackedProcess| Looks { gui: (p.pid != 21).then_some(p.pid == 20), window: false };
-        assert_eq!(programs_with_windows(&members, looks), [20, 21, 22].into_iter().collect());
+        assert_eq!(programs_with_windows(&members, looks, &Ancestry::default()), [20, 21, 22].into_iter().collect());
+    }
+
+    #[test]
+    fn what_an_editor_started_through_a_process_that_has_gone_stays_with_it() {
+        // The editor (20) ran `cmd /C node`, and that cmd (21) has ended. So has a cmd of the shell's (11), whose ping ends
+        // with the pane all the same.
+        let before = [
+            proc(10, None, "cmd.exe"),
+            proc(20, Some(10), "Code.exe"),
+            proc(21, Some(20), "cmd.exe"),
+            proc(22, Some(21), "node.exe"),
+            proc(11, Some(10), "cmd.exe"),
+            proc(12, Some(11), "PING.EXE"),
+        ];
+        let mut remembered = Ancestry::default();
+        remembered.note(&before, 1_000);
+        let now = [proc(10, None, "cmd.exe"), proc(20, Some(10), "Code.exe"), proc(22, Some(21), "node.exe"), proc(12, Some(11), "PING.EXE")];
+        assert_eq!(kept_remembering(&now, &["code"], &[], &remembered), [20, 22]);
+        assert_eq!(kept(&now, &["code"], &[]), [20], "no live link leads from node to the editor");
     }
 
     fn executable(subsystem: u16) -> Vec<u8> {

@@ -37,11 +37,11 @@ function mmss(seconds: number): string {
 }
 
 /** Milliseconds left until `deadlineMs`, updated every 250 ms. */
-function msLeft(deadlineMs: number): () => number {
+function msLeft(deadlineMs: () => number): () => number {
     const [now, setNow] = createSignal(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 250);
     onCleanup(() => clearInterval(timer));
-    return () => Math.max(0, deadlineMs - now());
+    return () => Math.max(0, deadlineMs() - now());
 }
 
 function Quote(props: { text: string }): JSX.Element {
@@ -54,11 +54,13 @@ function Quote(props: { text: string }): JSX.Element {
     );
 }
 
-export function AgentNoticeCard(props: { notice: NoticeView; decide: (choice: NoticeChoice) => Promise<void> } & PaneRequestProps): JSX.Element {
+/** `deadline` is the notice's deadline as it stands: srv can start the countdown again. */
+export function AgentNoticeCard(props: { notice: NoticeView; deadline?: () => number; decide: (choice: NoticeChoice) => Promise<void> } & PaneRequestProps): JSX.Element {
     const n = props.notice;
-    const left = msLeft(n.deadline_ms);
+    const deadline = () => props.deadline?.() ?? n.deadline_ms;
+    const left = msLeft(deadline);
     const time = () => mmss(Math.ceil(left() / 1000));
-    const total = Math.max(1, n.deadline_ms - n.opened_ms);
+    const total = () => Math.max(1, deadline() - n.opened_ms);
     const [error, setError] = createSignal<string | null>(null);
     const [busy, setBusy] = createSignal(false);
     const answer = async (choice: NoticeChoice) => {
@@ -88,7 +90,7 @@ export function AgentNoticeCard(props: { notice: NoticeView; decide: (choice: No
                 )}
             </p>
             <div class="agent-notice-bar" aria-hidden="true">
-                <div class="agent-notice-bar-fill" style={{ width: `${Math.min(100, (left() * 100) / total)}%` }} />
+                <div class="agent-notice-bar-fill" style={{ width: `${Math.min(100, (left() * 100) / total())}%` }} />
             </div>
             <div class="agent-notice-body" data-testid="agent-notice-body">
                 <p>{n.body}</p>

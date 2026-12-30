@@ -30,6 +30,11 @@ pub struct ServerState {
     pub data_dir: PathBuf,
     /// The server binary, so `open` and `logout` run the one that belongs to this install.
     pub srv: PathBuf,
+    /// What the server runs with, which a `restart` keeps as it keeps the port.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret_store: Option<crate::settings::SecretStore>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_origin: Option<String>,
     /// Where the server cannot take the place of `agentmux run` (Windows has no `exec`), the process that runs it and
     /// ends with it; `pid` is always the server's. `start` finds its own server by either.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -178,6 +183,8 @@ mod tests {
             key_file: "/h/data/srv-auth-key".into(),
             data_dir: "/h/data".into(),
             srv: "/i/bin/agentmux-srv".into(),
+            secret_store: None,
+            public_origin: None,
             supervisor: None,
         }
     }

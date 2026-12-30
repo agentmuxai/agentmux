@@ -1225,12 +1225,20 @@ describe("composer-keys", () => {
     });
 
     describe("10. Escape", () => {
+        it("on a sent message being looked at goes back to what was being typed, with the shown text for undo", () => {
+            h = setupComposerKeys({ initialText: "a", sentHistory: ["a", "b"], histPos: 0, histDraft: "draft" });
+
+            const res = pressKey(h, "Escape");
+            expect(res.prevDefault).toHaveBeenCalledTimes(1);
+            expectCounts(h, { typing: 1, stopAgent: 0 });
+            expectState(h, { value: "draft", escClearedDraft: "a", undoWhile: "draft", histPos: 2, histDraft: "" });
+        });
+
         it("with non-empty text clears box, snapshots for undo, resets history pos, and does NOT stop agent", () => {
             h = setupComposerKeys({
                 initialText: "  some text  ",
                 sentHistory: ["a", "b"],
                 histPos: 0,
-                histDraft: "draft",
             });
 
             const res = pressKey(h, "Escape");

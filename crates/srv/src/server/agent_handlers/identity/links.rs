@@ -35,7 +35,7 @@ pub(super) fn link_agent_identity(deps: &LinkDeps, cmd: &CommandLinkAgentIdentit
         .flatten()
         .is_some_and(|a| crate::server::account_episodes::is_bad_key(&a));
     if !is_bad {
-        crate::server::account_episodes::after_rebind(panes, event_bus, failed, &cmd.account_id);
+        crate::server::account_episodes::after_rebind(panes, identity_store, event_bus, failed, &cmd.account_id);
     }
     crate::server::account_episodes::refresh_linked_auth_env(panes, event_bus, identity_store, &cmd.agent_id, &cmd.account_id, &cmd.provider);
     broker.publish_event_for::<crate::backend::mps_events::AgentIdentitiesChanged>(&cmd.agent_id, &(), vec![], 0);
@@ -65,7 +65,7 @@ pub(super) fn unlink_agent_identity(deps: &LinkDeps, cmd: &CommandUnlinkAgentIde
         // A silent unlink is the first half of a rebind (alias rows), the link that follows clears; a real one
         // leaves the agent without an account, so its old limit goes.
         if !cmd.silent {
-            crate::server::account_episodes::after_rebind(panes, event_bus, failed, "");
+            crate::server::account_episodes::after_rebind(panes, identity_store, event_bus, failed, "");
             // Taking the account off is a choice of the harness's own sign-in.
             crate::backend::model_gateway::pending_route::forget_for_account(panes, &cmd.agent_id, &cmd.provider);
         }

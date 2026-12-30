@@ -2,14 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //! The built-in templates (docs/specs/SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md §4.2): software,
-//! research and reports, docs and content, support and triage, personal knowledge, blank, and legacy porting as a
-//! preview entry with staffing off. Each is a JSON plan document compiled into the binary, so the first-run offer
-//! works with nothing on disk.
+//! software tried after merge (docs/specs/SPEC_FACTORY_TEMPLATE_TRY_AFTER_MERGE_2026_12_29.md), research and
+//! reports, docs and content, support and triage, personal knowledge, blank, and legacy porting as a preview entry
+//! with staffing off. Each is a JSON plan document compiled into the binary, so the first-run offer works with
+//! nothing on disk.
 
 use super::plan::Plan;
 
-const SOURCES: [(&str, &str); 7] = [
+const SOURCES: [(&str, &str); 8] = [
     ("software", include_str!("templates/software.json")),
+    ("software-tried", include_str!("templates/software-tried.json")),
     ("research", include_str!("templates/research.json")),
     ("docs", include_str!("templates/docs.json")),
     ("support", include_str!("templates/support.json")),

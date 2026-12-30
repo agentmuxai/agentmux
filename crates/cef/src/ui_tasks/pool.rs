@@ -326,12 +326,12 @@ wrap_task! {
                 width: self.width,
                 height: self.height,
             }));
-            // An agent's floating pane must not take the foreground (placement spec §2.4): Views' show() activates,
-            // so on Linux the foreground is handed back right after (`floater_focus`).
-            let previous = if self.activate { None } else { super::floater_focus::before_show() };
-            window.show();
-            if !self.activate {
-                super::floater_focus::after_show(&window, previous);
+            // An agent's floating pane must not take the keyboard (placement spec §2.4), and Views' show() activates
+            // (`floater_focus`).
+            if self.activate {
+                window.show();
+            } else {
+                super::floater_focus::show_unasked(&window);
             }
 
             tracing::info!(

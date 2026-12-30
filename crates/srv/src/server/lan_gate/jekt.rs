@@ -158,6 +158,11 @@ pub(crate) async fn late(state: &AppState, auth_via: ReactiveAuthVia, req: &mut 
     if let Verdict::Refuse(reason) = verdict(classified.state, surface) {
         return Err(refusal(id, &if classified.state == PeerState::Unpaired { why(&classified) } else { reason.to_string() }));
     }
+    // Who it came from, kept with the delivery so that acting on it later can look the sender up again.
+    let verified = req.lan_verified == Some(true);
+    if let (Some(install), Some(agent)) = (&install, &claimed) {
+        req.sender_proof = Some(Box::new(crate::server::jekt_standing::lan_proof(state, install, None, agent, verified)));
+    }
     if classified.state != PeerState::PairedPerson {
         return Ok(());
     }
@@ -171,6 +176,7 @@ pub(crate) async fn late(state: &AppState, auth_via: ReactiveAuthVia, req: &mut 
         return Err(refusal(id, "that agent is not shared with you"));
     }
     let person = super::people::person_of(state, &pairing);
+    req.sender_proof = claimed.as_deref().map(|agent| Box::new(crate::server::jekt_standing::lan_proof(state, id, Some(person.id.clone()), agent, true)));
     super::address::note_from_person(state, &person.id, &person.handle, req.request_id.as_deref().unwrap_or(""));
     // Shown as `name@handle`, never by the bare name, so it cannot be taken for an agent of mine with the same name.
     req.source_agent = claimed.map(|name| format!("{name}@{}", person.handle));

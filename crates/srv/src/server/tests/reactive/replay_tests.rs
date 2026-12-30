@@ -468,6 +468,19 @@ fn a_message_waits_while_the_record_of_what_was_delivered_cannot_be_read() {
     assert!(seen.reserve(&mut unproven("agentx", "agenty", "m-2", "lan"), 1_002).unwrap().first);
 }
 
+/// A delivery that could not be written down is counted, for `App health`: a second copy of it after a restart would be delivered.
+#[test]
+fn a_delivery_that_cannot_be_written_down_is_counted() {
+    let store = store();
+    let mut seen = after_restart(&store);
+    let claim = seen.reserve(&mut signed("agentx", "agenty", "m-1"), 1_000).unwrap();
+    store.vault_run_sql_for_tests("DROP TABLE IF EXISTS db_jekt_seen; CREATE TABLE db_jekt_seen (unrelated TEXT);");
+    let before = crate::backend::delivered_record::failed_writes();
+    seen.taken_at(&claim, 1_001);
+    seen.taken_over_relay("agentx", "agenty", "m-2", 1_002);
+    assert!(crate::backend::delivered_record::failed_writes() >= before + 2);
+}
+
 /// A message waits for a bounded time, and then its sender is told `busy`: an answer that says nothing about the message, so a sender
 /// keeps it. Never `delivered`.
 #[tokio::test(start_paused = true)]

@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use crate::srv_spawner::GoBack;
 
 /// Where a package puts AgentMux's programs.
-pub const INSTALL_BIN: &str = "/opt/agentmux/bin";
+pub const INSTALL_BIN: &str = agentmux_common::srv_binary::PACKAGE_BIN;
 /// The helper's name in [`INSTALL_BIN`].
 pub const HELPER_NAME: &str = "agentmux-install-update";
 /// The command that starts the installed AgentMux (the package's wrapper).

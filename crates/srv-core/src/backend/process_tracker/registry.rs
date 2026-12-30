@@ -661,9 +661,11 @@ impl AgentProcessRegistry {
     /// the person opened, the programs with windows are left running.
     pub fn remove(&self, block_id: &str) {
         // Taken out first: what follows reads processes, which needs no lock on the registry.
-        let Some(entry) = self.inner.lock().remove(block_id) else { return };
+        let Some(mut entry) = self.inner.lock().remove(block_id) else { return };
         if entry.persons && !entry.agent {
-            self.note_left(&entry.tracker.leave_programs_with_windows());
+            // Noted once more: what started since the last poll may hang from a process about to end.
+            entry.ancestry.note(&entry.tracker.list_members(), agentmux_common::time::now_ms_u64());
+            self.note_left(&entry.tracker.leave_programs_with_windows(&entry.ancestry));
         }
         tracing::info!(block_id = %block_id, "[process-tracker] dropped tracker on pane close");
     }
@@ -946,6 +948,10 @@ pub fn spawn_poller(registry: Arc<AgentProcessRegistry>) -> tokio::task::JoinHan
         }
     })
 }
+
+#[cfg(test)]
+#[path = "registry_close_tests.rs"]
+mod close_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1426,6 +1432,29 @@ mod tests {
         assert!(tracker.list_members().iter().any(|p| p.pid == second.id()));
         tracker.kill_tree();
         let _ = second.wait();
+    }
+
+    /// `kill_tree` actually ends the job's processes: the child is gone well before its own
+    /// 30-second `ping` would end it, so a `kill_tree` that did nothing fails here.
+    #[test]
+    #[cfg(windows)]
+    fn kill_tree_ends_the_process_it_was_given() {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
+        let mut child = std::process::Command::new("cmd")
+            .args(["/C", "ping -n 30 127.0.0.1 > nul"])
+            .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED)
+            .spawn()
+            .expect("failed to spawn a disposable test child");
+        let tracker = super::super::windows::JobObjectTracker::new("test-kill-ends").unwrap();
+        tracker.assign_process(child.id()).unwrap();
+        agentmux_common::win32::resume_main_thread(child.id()).expect("resume child");
+        tracker.kill_tree();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while child.try_wait().unwrap().is_none() {
+            assert!(std::time::Instant::now() < until, "the child was still running 10 s after kill_tree");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 
     /// The poller holds the registry weakly: once the last `Arc` is gone, its

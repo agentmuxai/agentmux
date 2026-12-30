@@ -31,7 +31,7 @@ pub(super) static MUSE: ProviderConfig = ProviderConfig {
     auth_extra_env: &[("MUSE_NO_AUTO_UPDATE", "1"), ("TBH_DISABLE_TELEMETRY", "1")],
     unset_env: &[],
     npm_package: "",
-    pinned_version: "1.4.14-R7309.1",
+    pinned_version: super::pins::MUSE,
     base_url_env_var: None,
     supported_vendors: &["meta"],
     startup_instructions_filename: Some("AGENTS.md"),

@@ -1,10 +1,13 @@
 // Copyright 2025-2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { registerUnsavedHolder } from "@/app/view/editor/editor-unsaved";
+import { mergeIntoNeighbour } from "../lib/layoutMinimizeMergeApply";
 import { newLayoutNode, balanceNode } from "../lib/layoutNode";
 import {
     minimizeNodeToggle,
+    setMinimizeMerger,
     collapseMaximizedNode,
     restoreMaximizedNode,
     rebuildMinimizedSet,
@@ -990,5 +993,20 @@ describe("a pane that is both minimized and maximized", () => {
             expect(paneA1.minimized).toBeUndefined();
             expect(model.magnifyCalls).toEqual([]); // restoring never touches the maximize
         }
+    });
+});
+
+describe("Minimize of a pane with typed text that would not move with it", () => {
+    afterEach(() => setMinimizeMerger(undefined));
+
+    it("keeps the pane, as a header chip, instead of merging it into a neighbour", () => {
+        setMinimizeMerger(mergeIntoNeighbour);
+        const { root, paneA1 } = buildTwoColumnLayout();
+        const model = makeMockModel(root);
+        const unregister = registerUnsavedHolder("paneA1", () => "the new task");
+        minimizeNodeToggle(model as never, paneA1.id);
+        unregister();
+        expect(model.sent).toEqual(["minimize"]);
+        expect(model.getMinimizedSet()).toEqual(new Set([paneA1.id]));
     });
 });

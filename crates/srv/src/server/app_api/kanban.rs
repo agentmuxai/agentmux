@@ -817,7 +817,7 @@ fn assignable(state: &AppState, id: &str) -> bool {
     }
 }
 
-/// Whether this agent's process runs, so a message reaches it.
+/// Whether this agent's process runs. To ask whether a message reaches it, ask `factory_operate::reachable`.
 pub(crate) fn alive(reg: &AgentRegistration) -> bool {
     crate::backend::blockcontroller::get_block_controller_status(&reg.block_id)
         .is_some_and(|s| s.shellprocstatus == crate::backend::blockcontroller::STATUS_RUNNING)

@@ -81,6 +81,20 @@ describe("a card with a countdown", () => {
         expect(r.summary).toBe(CARD.headline);
     });
 
+    it("shows a new countdown when srv starts one for the same notice", () => {
+        onEvent!(CARD);
+        const r = requestOf("agent-notice")!;
+        const Card = r.Component;
+        render(() => <Card {...r.props} close={vi.fn()} />);
+        vi.advanceTimersByTime(30_000);
+        expect(screen.getByRole("timer").textContent).toContain("0:00");
+        // srv stood still through the end of it, and counts again.
+        onEvent!({ ...CARD, deadline_ms: Date.now() + 15_000 });
+        vi.advanceTimersByTime(250);
+        expect(screen.getByRole("timer").textContent).toContain("0:15");
+        expect(paneRequests.of("b1").filter((x) => x.source === "agent-notice")).toHaveLength(1);
+    });
+
     it("shows who, what, the quoted brief and the time left", () => {
         onEvent!(CARD);
         const r = requestOf("agent-notice")!;

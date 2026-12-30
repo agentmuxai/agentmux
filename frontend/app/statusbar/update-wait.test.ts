@@ -30,7 +30,7 @@ describe("updateWait: what a restart says while it waits for agents", () => {
 
     it("says so when the number of unsaved files couldn't be read", () => {
         expect(updateWait([{ agent: "", why: "unsaved_files" }], 1)).toEqual({
-            lines: ["AgentMux can't tell whether files have unsaved changes. Check your Editor panes first."],
+            lines: ["AgentMux can't tell whether anything has unsaved changes. Check your panes first."],
             interrupts: "Restart anyway loses unsaved changes.",
             unsaved: true,
         });
@@ -132,5 +132,15 @@ describe("updateWait: what a restart says while it waits for agents", () => {
         const lines = updateWait([...many, { agent: "D", why: "acp_turn", cancel_in_s: 30 }], 4)?.lines ?? [];
         expect(lines[0]).toBe("Waiting for 4 agents to finish their turn.");
         expect(lines).toContain("One is an ACP harness that can't be asked to pause; its turn is cancelled after a short wait.");
+    });
+});
+
+describe("updateWait: a locked keyring", () => {
+    it("is asked about beside the files and the agents, and says what going ahead leaves", () => {
+        const on = [{ agent: "", why: "unsaved_files", files: 1 }, { agent: "", why: "keyring_locked" }, ...turn("Vmer")];
+        const waited = updateWait(on, 3);
+        expect(waited?.keyring).toBe(true);
+        expect(waited?.lines[1]).toContain("Your keyring is locked.");
+        expect(waited?.interrupts).toBe("Restart anyway loses unsaved changes, leaves your keyring locked, and interrupts Vmer.");
     });
 });

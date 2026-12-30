@@ -19,7 +19,7 @@ export const swarmPaneTab = lazyPaneTab({
     icon: "diagram-project",
     defaultColor: "red",
     // Applies `term:zoom` as CSS zoom; fills the pane edge to edge.
-    capabilities: { paneZoom: {}, noPadding: true },
+    capabilities: { holdsDrafts: true, paneZoom: {}, noPadding: true },
     sections: SWARM_SECTIONS,
     members: ["liveTitle", "search"],
     load: () => import("./swarm-instance"),

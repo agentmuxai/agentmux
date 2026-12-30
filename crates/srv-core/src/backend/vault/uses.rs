@@ -14,6 +14,11 @@
 //! other entry, and a value the person must type, waits for a yes until the
 //! request's own wait runs out, and is then denied. The person's activity in the
 //! request holds its countdown ([`Uses::hold`]).
+//!
+//! Silence is a yes only while srv is there to hear a no: it decides [`MARGIN`]
+//! after the countdown ends, and if it finds it stood still (more than [`LATE`]
+//! past that), a new countdown of [`HOLD`] starts first. With less than that left
+//! of the request's own wait, the use needs a yes.
 
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -21,12 +26,18 @@ use std::time::Duration;
 use serde::Serialize;
 use tokio::sync::oneshot;
 
+use crate::backend::countdown;
+pub use crate::backend::countdown::{HOLD, LATE, MARGIN};
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct UseRequest {
     pub id: String,
     /// The agent, as its verified identity names it.
     pub agent: String,
+    /// The asking agent's permanent id, empty when it has none. A window finds an agent's own row by this, never
+    /// by a name, which two agents can share.
+    pub agent_uid: String,
     /// The asking agent's own pane, where the person answers it; empty when it
     /// has none.
     pub block_id: String,
@@ -223,8 +234,6 @@ pub struct UseImport {
 
 /// How long a use that may go ahead on silence waits for a Deny.
 pub const VETO: Duration = Duration::from_secs(30);
-/// How long the person's last activity in a request holds its countdown.
-pub const HOLD: Duration = Duration::from_secs(15);
 
 /// Whether a use of a `kind` entry goes ahead when nobody answers: an API
 /// key, a login or a note does; an ID, a card or a bank account never does,
@@ -394,6 +403,27 @@ pub fn uses() -> &'static Uses {
     USES.get_or_init(Uses::default)
 }
 
+/// When silence next has something to do for a request, and whether its deadline was just moved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Next {
+    at: u64,
+    moved: bool,
+}
+
+/// The margin after `r`'s deadline: only a use that goes ahead on silence has one.
+fn margin_of(r: &UseRequest) -> Duration {
+    if r.goes_ahead {
+        MARGIN
+    } else {
+        Duration::ZERO
+    }
+}
+
+/// When silence decides `r`.
+fn decides_at(r: &UseRequest) -> u64 {
+    r.deadline_ms.saturating_add(ms(margin_of(r)))
+}
+
 /// At most this many of one agent's wait at once; its oldest is denied.
 const MAX_PER_AGENT: usize = 16;
 /// At most this many wait at once. A new one when they do pushes out its own
@@ -408,6 +438,12 @@ impl Uses {
     /// Asks the person; `wait` is how long the caller waits at most. Sets the
     /// request's deadline, and decides it on silence when that passes.
     pub fn ask(&'static self, req: UseRequest, wait: Duration) -> oneshot::Receiver<UseAnswer> {
+        self.ask_watched(req, wait, || {})
+    }
+
+    /// [`Uses::ask`], calling `moved` when silence's own task moves the request's deadline, so the windows
+    /// can be told of the new countdown.
+    pub fn ask_watched(&'static self, req: UseRequest, wait: Duration, moved: impl Fn() + Send + 'static) -> oneshot::Receiver<UseAnswer> {
         let no_silence = req.no_silence;
         let (rx, id) = self.enqueue(req, wait, agentmux_common::time::now_ms_u64());
         // A test that has to see the caller's own timeout: silence would answer inside the grace.
@@ -416,13 +452,17 @@ impl Uses {
         }
         if let (Some(id), Ok(rt)) = (id, tokio::runtime::Handle::try_current()) {
             rt.spawn(async move {
-                while let Some(at) = self.deadline(&id) {
+                let mut at = self.get(&id).map(|r| decides_at(&r));
+                while let Some(next) = at {
                     let now = agentmux_common::time::now_ms_u64();
-                    if at > now {
-                        tokio::time::sleep(Duration::from_millis(at - now)).await;
-                    } else {
-                        self.decide_unanswered(&id, now);
+                    if next > now {
+                        tokio::time::sleep(Duration::from_millis(next - now).min(countdown::LOOK_EVERY)).await;
                     }
+                    let look = self.decide_unanswered(&id, agentmux_common::time::now_ms_u64());
+                    if look.is_some_and(|l| l.moved) {
+                        moved();
+                    }
+                    at = look.map(|l| l.at);
                 }
             });
         }
@@ -451,17 +491,33 @@ impl Uses {
         (rx, Some(id))
     }
 
-    fn deadline(&self, id: &str) -> Option<u64> {
-        self.get(id).map(|r| r.deadline_ms)
-    }
-
-    /// Decides `id` if its deadline has passed by `now`: once if it may go
-    /// ahead, else denied.
-    fn decide_unanswered(&self, id: &str, now: u64) {
+    /// Decides `id` if silence's time for it has come by `now`: once if it may
+    /// go ahead, else denied. `None` once nothing waits under `id`; else when to
+    /// look again.
+    fn decide_unanswered(&self, id: &str, now: u64) -> Option<Next> {
         let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
-        let Some(i) = pending.iter().position(|(r, _)| r.id == id && r.deadline_ms <= now) else { return };
+        let i = pending.iter().position(|(r, _)| r.id == id)?;
+        let r = &mut pending[i].0;
+        match countdown::look(r.deadline_ms, margin_of(r), now) {
+            countdown::Look::Wait(at) => return Some(Next { at, moved: false }),
+            // srv stood still: nobody has had the chance to say no, and a no may be waiting unread.
+            countdown::Look::StoodStill if r.goes_ahead => {
+                let again = now.saturating_add(ms(HOLD));
+                if again <= r.expires_ms {
+                    r.deadline_ms = again;
+                } else {
+                    r.goes_ahead = false;
+                    r.deadline_ms = r.expires_ms;
+                }
+                if now < decides_at(r) {
+                    return Some(Next { at: decides_at(r), moved: true });
+                }
+            }
+            _ => {}
+        }
         let (r, tx) = pending.remove(i);
         let _ = tx.send(UseAnswer::by(if r.goes_ahead { Decision::Once } else { Decision::Deny }, By::Silence));
+        None
     }
 
     /// The person is reading or acting in request `id`: its countdown holds

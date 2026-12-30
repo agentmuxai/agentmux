@@ -13,7 +13,8 @@ import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import type { UseRequest } from "@/types/rpc/UseRequest";
 import { errorText } from "./vault-action";
-import { answeredInTime } from "@/app/util/press-answer";
+import { reasonText } from "@/app/util/error-code";
+import { answeredInTime, isNoAnswer } from "@/app/util/press-answer";
 import { CLIP, clip, clipMiddle, clock, hostShown, siteOf } from "./vault-clip";
 import { ImportLogin } from "./vault-import-login";
 import { CardTyped } from "./vault-use-card";
@@ -249,9 +250,16 @@ export function secondsLeft(u: UseRequest): Accessor<number> {
     const [now, setNow] = createSignal(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 1000);
     onCleanup(() => clearInterval(timer));
-    const live = () => vaultUses().find((x) => x.id === u.id) ?? u;
-    return () => Math.max(0, Math.ceil((live().deadline_ms - now()) / 1000));
+    return () => Math.max(0, Math.ceil((liveUse(u).deadline_ms - now()) / 1000));
 }
+
+/** `u` as srv's list has it now: a card keeps the request it opened with, while srv can move its deadline, and stop it
+ *  going ahead on silence, as the card is up. */
+const liveUse = (u: UseRequest): UseRequest => vaultUses().find((x) => x.id === u.id) ?? u;
+
+/** Whether `u` is a use of the sort that can go ahead on silence (an API key, a sign-in or a note, and not a new or
+ *  changed account): one of these that waits for a yes is not waiting because it is an ID or a card. */
+const couldGoAhead = (u: UseRequest) => !u.account && ["api-key", "login", "note"].includes(u.kind);
 
 /** How long the person has, from srv's deadline: an API key, sign-in or note
  *  goes ahead once when it runs out; an ID or card entry waits for a yes. A
@@ -260,11 +268,11 @@ function UseDeadline(props: { use: UseRequest }): JSX.Element {
     const left = secondsLeft(props.use);
     return (
         <Show
-            when={props.use.goes_ahead}
+            when={liveUse(props.use).goes_ahead}
             fallback={
                 <Show when={!props.use.needs_value && !props.use.agent_typed}>
                     <p class="vault-use-deadline">
-                        <strong>{t("vault.use.deadline.waiting")}</strong>: {props.use.import ? t("vault.use.deadline.copyNeedsYes") : props.use.share ? t("vault.shareCard.needsYes") : t("vault.use.deadline.idNeedsYes")}
+                        <strong>{t("vault.use.deadline.waiting")}</strong>: {props.use.import ? t("vault.use.deadline.copyNeedsYes") : props.use.share ? t("vault.shareCard.needsYes") : couldGoAhead(props.use) ? t("vault.use.deadline.needsYes") : t("vault.use.deadline.idNeedsYes")}
                     </p>
                 </Show>
             }
@@ -284,7 +292,7 @@ const HOLD_EVERY_MS = 5000;
 function holdOnActivity(u: UseRequest): () => void {
     let heldAt = 0;
     return () => {
-        if (!u.goes_ahead || Date.now() - heldAt < HOLD_EVERY_MS) return;
+        if (!liveUse(u).goes_ahead || Date.now() - heldAt < HOLD_EVERY_MS) return;
         heldAt = Date.now();
         void holdUse(u.id).catch(() => {});
     };
@@ -307,6 +315,12 @@ export function createUseAnswer(u: UseRequest, done: () => void) {
     createEffect(() => {
         if (!vaultUses().some((x) => x.id === u.id)) done();
     });
+    // The "Save?" card's button reads "Don't save", so a lost press is named that. Nothing is saved by waiting.
+    const lostLine = (e: unknown) => {
+        if (!u.agent_typed) return denyLostLine(e, liveUse(u).goes_ahead);
+        const action = t("vault.use.typed.dontSave");
+        return isNoAnswer(e) ? t("countdown.noAnswer", { action }) : t("countdown.didNotGoThrough", { action, reason: reasonText(e) });
+    };
     const decide = async (decision: UseDecision) => {
         setBusy(true);
         setError(null);
@@ -325,7 +339,7 @@ export function createUseAnswer(u: UseRequest, done: () => void) {
                 done();
                 return;
             }
-            setError(decision === "deny" ? denyLostLine(e, u.goes_ahead) : message);
+            setError(decision === "deny" ? lostLine(e) : message);
             setBusy(false);
         }
     };

@@ -13,7 +13,8 @@ use crate::backend::storage::work_done_rules::as_sentence;
 use crate::backend::storage::work_queue::work_state;
 use crate::server::work_tasks::record;
 
-use super::kanban::{alive, holder_of, quoted, tell, Actor, LEASE_MS, OPERATOR};
+use super::factory_operate::reachable;
+use super::kanban::{holder_of, quoted, tell, Actor, LEASE_MS, OPERATOR};
 use super::AppState;
 
 /// Who is accepting or sending back a task in Review. The operator does it
@@ -83,7 +84,7 @@ pub(crate) async fn send_back_task(
     }
     // A point sent back too often puts the task on hold instead.
     let held = crate::server::work_done::count_round(state, t, (by.actor, by.kind), reason, now)?;
-    match holder_of(regs, &t.item).cloned().filter(alive) {
+    match holder_of(regs, &t.item).cloned().filter(|r| reachable(state, r)) {
         _ if held.is_some() => {}
         Some(reg) => {
             let m = store.work_send_back(&t.item.id, now, LEASE_MS).map_err(|e| e.to_string())?.ok_or("it moved meanwhile")?;

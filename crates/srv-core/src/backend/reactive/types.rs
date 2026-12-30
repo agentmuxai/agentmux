@@ -421,6 +421,10 @@ pub struct InjectionRequest {
     /// Which install sent this request over a LAN route (see [`LanOrigin`]). `serde(skip)`: set by srv, never by a body.
     #[serde(skip)]
     pub lan_origin: LanOrigin,
+    /// Who the sender was proven to be, kept with the delivery (`backend::jekt_sender`). Set by srv from its own checks;
+    /// `skip`: no body sets it, and it never travels. Boxed: the request is carried everywhere.
+    #[serde(skip)]
+    pub sender_proof: Option<Box<crate::backend::jekt_sender::SenderProof>>,
     /// Set only by srv, for a receipt it made for a message that came over the LAN from this install (its envelope held): the receipt
     /// goes to that install, whatever agents here are called. `serde(skip)`: no body sets it, and it never travels. Boxed: the request is
     /// carried everywhere.
@@ -900,7 +904,12 @@ impl FailedChecks {
         if !self.any() {
             return Self::NONE_FAILED.to_string();
         }
-        self.each().iter().filter(|(failed, ..)| *failed).map(|(_, word, _)| *word).collect::<Vec<_>>().join(",")
+        self.words().join(",")
+    }
+
+    /// The checks that failed, each by its word in a record.
+    pub fn words(self) -> Vec<&'static str> {
+        self.each().iter().filter(|(failed, ..)| *failed).map(|(_, word, _)| *word).collect()
     }
 
     /// What a record says. `None` when it says nothing, or anything this build does not know: which checks failed is then not known,

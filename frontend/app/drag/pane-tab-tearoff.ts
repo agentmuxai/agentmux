@@ -18,6 +18,7 @@
  * SPEC_PANE_TAB_DRAG_AND_DROP_2026_09_19.md §3.5.
  */
 
+import { paneLeft } from "@/app/util/pane-gone-delay";
 import { askBeforeMoving } from "@/app/view/editor/editor-unsaved-reveal";
 import { WorkspaceService } from "@/app/store/services";
 import { removeMovedBlock } from "@/layout/lib/layoutMagnify";
@@ -207,6 +208,7 @@ export async function tearOffPaneTab(
         // The floater shows it now: drop it from the source pane, stack-safe.
         // A no-op if the backend's queued `delete` for this move already did.
         removeMovedBlock(model, blockId);
+        paneLeft([blockId]);
         Logger.info("dnd:cross", "pane-tab torn off into a floating pane", { blockId, newWsId, wasOnlyTab });
         return "torn-off";
     }

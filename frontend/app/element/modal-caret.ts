@@ -13,7 +13,7 @@
 
 import { createEffect, createSignal } from "solid-js";
 
-import { focusManager } from "@/app/store/focusManager";
+import { bringKeysToCaret, focusManager } from "@/app/store/focusManager";
 import { initialFocusTarget, paneToWaitFor } from "./modal-focus-trap";
 
 type ModalInitialFocus = HTMLElement | (() => HTMLElement | null) | undefined;
@@ -80,6 +80,9 @@ export function createModalCaret(panel: () => HTMLElement | undefined, initialFo
             const chosen = initialFocus();
             const target = (typeof chosen === "function" ? chosen() : chosen) ?? initialFocusTarget(el);
             (target ?? el).focus();
+            // In a browser pane the page may hold the keyboard (a site's sign-in box comes up over it).
+            const inPane = el.closest<HTMLElement>("[data-blockid]")?.dataset.blockid;
+            if (inPane) bringKeysToCaret(inPane);
         });
     };
 

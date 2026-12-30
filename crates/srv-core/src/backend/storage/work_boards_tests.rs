@@ -374,6 +374,26 @@ fn a_moved_task_takes_its_history_pull_requests_and_tokens_with_it() {
 }
 
 #[test]
+fn a_moved_task_keeps_the_job_incident_it_was_filed_for() {
+    let (s, _d) = store();
+    s.work_board_create(&edit("Work"), "t", 1).unwrap();
+    file(&s, "a", "");
+    let incident = crate::backend::storage::job_incidents::JobIncident {
+        id: "i".into(),
+        job_id: "j".into(),
+        first_run_id: "r".into(),
+        last_run_id: "r".into(),
+        failures: 1,
+        ..Default::default()
+    };
+    assert!(s.job_incident_open(&incident).unwrap());
+    s.job_incident_set_task("i", "a", 1).unwrap();
+    let moved = s.work_task_move("#1", "work", "mover", false, 50).unwrap();
+    let kept = s.job_incident_open_for("j").unwrap().unwrap();
+    assert_eq!((kept.work_id, kept.task_num), (moved.id, None), "#1 is not its number on the other board");
+}
+
+#[test]
 fn a_claimed_task_or_one_with_dependencies_does_not_move_until_asked() {
     let (s, _d) = store();
     let work = s.work_board_create(&edit("Work"), "t", 1).unwrap();

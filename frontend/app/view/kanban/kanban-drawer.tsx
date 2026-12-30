@@ -9,6 +9,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type 
 import { Button, IconButton, MenuTrigger, Select, SidePanel, TextArea } from "@/app/element/ui";
 import { tip } from "@/app/element/tip";
 import { t as tr } from "@/app/i18n/i18n";
+import { holdUnsaved } from "@/app/view/editor/unsaved-holders";
 import { createBlock } from "@/app/store/block-layout-actions";
 import { openLink } from "@/app/store/misc-utils";
 import { onMuxEvent } from "@/app/store/mps";
@@ -209,6 +210,7 @@ interface DrawerState {
     specUnlocks: () => string;
     runningAgents: () => KanbanAgent[];
     act: (req: KanbanActRequest) => Promise<KanbanActResult | null>;
+    refused: () => string | undefined;
     prAct: (req: KanbanActRequest) => Promise<KanbanActResult | null>;
     takeBack: (req: KanbanActRequest) => Promise<void>;
     /** The board it would move to, waiting for the operator's yes because moving drops its dependencies. */
@@ -298,9 +300,17 @@ function createDrawerState(props: DrawerProps): DrawerState {
             : "";
     const runningAgents = () => agentsByRecentUse(props.agents.filter((a) => a.state !== "stopped" && a.state !== "gone"));
 
+    // Why the last move was refused, shown where the operator pressed: the board's own line is behind the drawer.
+    const [refusal, setRefusal] = createSignal<{ id: string; words: string } | null>(null);
+    const refused = () => (refusal()?.id === t().id ? refusal()?.words : undefined);
+
     const act = async (req: KanbanActRequest) => {
         setBusy(true);
-        const res = await props.model.act({ id: t().id, ...req });
+        setRefusal(null);
+        const id = t().id;
+        const res = await props.model.act({ id, ...req });
+        const words = res === null ? props.model.error() : null;
+        if (words) setRefusal({ id, words });
         setBusy(false);
         if (res) setText("");
         return res;
@@ -331,7 +341,7 @@ function createDrawerState(props: DrawerProps): DrawerState {
     return {
         props, t, detail, whole, text, setText, startOn, setStartOn, busy, confirming, setConfirming, giveTo, setGiveTo,
         cancelBuild, setCancelBuild, openFollowers, docs, column, heldByAgent, otherAgents, specUnlocks,
-        runningAgents, act, prAct, takeBack, moving, setMoving, moveToBoard, stages,
+        runningAgents, act, refused, prAct, takeBack, moving, setMoving, moveToBoard, stages,
     };
 }
 
@@ -724,6 +734,13 @@ function DrawerActions(props: { m: DrawerState }): JSX.Element {
             <StartRows m={props.m} />
             <WordsBox m={props.m} />
             <MoveButtons m={props.m} />
+            <Show when={props.m.refused()}>
+                {(why) => (
+                    <div class="warden-manager-error" role="alert">
+                        {why()}
+                    </div>
+                )}
+            </Show>
             <MoveToBoardRows m={props.m} />
         </section>
     );
@@ -747,6 +764,7 @@ function DrawerHistory(props: { m: DrawerState }): JSX.Element {
 export function KanbanDrawer(props: DrawerProps): JSX.Element {
     const m = createDrawerState(props);
     let panel: HTMLElement | undefined;
+    const hold = holdUnsaved(() => (m.text().trim() ? tr("unsaved.note") : null));
     createEffect(
         on(
             () => props.place,
@@ -760,7 +778,10 @@ export function KanbanDrawer(props: DrawerProps): JSX.Element {
     );
     return (
         <SidePanel
-            ref={(el) => (panel = el)}
+            ref={(el) => {
+                panel = el;
+                hold(el);
+            }}
             class="kanban-drawer"
             label={tr("kanban.drawer.taskLabel", { ref: refOf(m.t()).replace(/^#/, "") })}
             lead={
