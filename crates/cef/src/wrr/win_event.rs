@@ -1281,13 +1281,13 @@ unsafe extern "system" fn win_event_callback(
     }
 }
 
-/// A window of ours became the foreground window: the launcher is told, and its input owner.
+/// A window of this process became the foreground window: its input owner is told, then the launcher. The owner
+/// comes first: a floating pane's window has a class of its own, which the launcher's mirror leaves out.
 unsafe fn foreground_changed(hwnd: HWND) {
-    if !classify::is_app_class(&read_class_name(hwnd)) {
-        return;
-    }
-    launcher_ipc::report_hwnd_foreground_changed(hwnd as u64);
     crate::input_owner::windows::window_in_front(hwnd);
+    if classify::is_app_class(&read_class_name(hwnd)) {
+        launcher_ipc::report_hwnd_foreground_changed(hwnd as u64);
+    }
 }
 
 /// Read the Win32 class name into an owned `String`.
