@@ -238,6 +238,20 @@ fn a_note_says_it_is_done_only_in_words_about_itself() {
 }
 
 #[test]
+fn a_wrapped_passage_is_judged_whole_and_note_is_a_whole_word() {
+    for only_sounds_done in [
+        "This note can be deleted\nafter the release ships.\n",
+        "- This note can be removed\n  once the office has the new till.\n",
+        "> This note can be deleted\n> when the audit is over.\n",
+        "Delete this notebook.\n",
+        "It is safe to delete this note-taking app.\n",
+    ] {
+        assert!(says_done(only_sounds_done).is_empty(), "{only_sounds_done}");
+    }
+    assert_eq!(says_done("Shipped in May.\nThis note can be\ndeleted.\n"), ["Shipped in May. This note can be deleted."]);
+}
+
+#[test]
 fn an_index_is_held_to_its_size_whatever_a_line_of_it_says() {
     let index = file("MEMORY.md", &format!("- [Old](old.md) — this note can be deleted\n{}", "A rule of the house that no note holds.\n".repeat(6)));
     let cut = op_of("d1-op0", op::REWRITE, "MEMORY.md", &[], Some(&index), "- [Old](old.md)\n");

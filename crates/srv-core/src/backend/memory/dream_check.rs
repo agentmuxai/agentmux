@@ -202,8 +202,16 @@ fn block(mark: &str, title: &str, body: &str) -> String {
     format!("{mark} {title}\n{}\n{mark} END\n", body.trim_end())
 }
 
-/// The prompt for the checker: the operations in the order given, each as its own block, numbered from 1.
+#[cfg(test)]
 pub fn build(dream_id: &str, ops: &[DreamOp], files: &[MemoryFile], omitted: &[String]) -> Prompt {
+    build_beside(dream_id, ops, ops, files, omitted)
+}
+
+/// The prompt for the checker: the operations in the order given, each as its own block, numbered from 1.
+///
+/// `ops` are the operations asked about and `all` is every one of the pass's: the line srv added for a note whose operation
+/// is not asked about is still srv's.
+pub fn build_beside(dream_id: &str, ops: &[DreamOp], all: &[DreamOp], files: &[MemoryFile], omitted: &[String]) -> Prompt {
     let befores: Vec<Vec<(String, String)>> = ops.iter().map(before_of).collect();
     // The files the pass leaves, not the ones it found: an index is judged with the notes the same pass adds and takes away.
     let end = after(files, ops);
@@ -211,7 +219,7 @@ pub fn build(dream_id: &str, ops: &[DreamOp], files: &[MemoryFile], omitted: &[S
     names.sort_unstable();
     let kept: Vec<Vec<String>> = ops.iter().map(|o| kept_by(o, &end)).collect();
     let notes = kept_notes(&kept, files, &end);
-    let own = srv_lines(&with_new(files, ops));
+    let own = srv_lines(&with_new(files, all));
     // Everything the prompt will carry between markers is worked out first, so the marker can be one that occurs in none of
     // it: the proposer's reason and quotes, which a note it read may have steered, count as much as the notes themselves.
     let counted: Vec<(Vec<String>, Vec<String>, Vec<String>, String)> = ops
@@ -346,8 +354,9 @@ fn why(v: &Verdict) -> String {
 }
 
 /// The operations the checker approved, after the rules run again on them, and the ones refused. `verdicts` is in the order
-/// of `ops`. `Err` when the approved operations still break the index rule together.
-pub fn decide(files: &[MemoryFile], omitted: &[String], ops: Vec<DreamOp>, verdicts: &[Verdict]) -> Result<(Vec<DreamOp>, Vec<Refusal>), String> {
+/// of `ops`. `Err` when the approved operations still break the index rule together. `own` are the lines srv adds to the index
+/// itself: no model's to judge, and part of what the pass leaves.
+pub fn decide(files: &[MemoryFile], omitted: &[String], ops: Vec<DreamOp>, own: &[DreamOp], verdicts: &[Verdict]) -> Result<(Vec<DreamOp>, Vec<Refusal>), String> {
     if ops.len() != verdicts.len() {
         return Err(format!("{} operations but {} verdicts", ops.len(), verdicts.len()));
     }
@@ -363,8 +372,10 @@ pub fn decide(files: &[MemoryFile], omitted: &[String], ops: Vec<DreamOp>, verdi
             refused.push(Refusal { op_id: o.id.clone(), why: why(v) });
         }
     }
-    let (kept, more) = enforce(files, omitted, approved)?;
-    refused.extend(more);
+    approved.extend_from_slice(own);
+    let (mut kept, more) = enforce(files, omitted, approved)?;
+    kept.retain(|k| own.iter().all(|o| o.id != k.id));
+    refused.extend(more.into_iter().filter(|r| own.iter().all(|o| o.id != r.op_id)));
     Ok((kept, refused))
 }
 

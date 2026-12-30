@@ -413,7 +413,7 @@ fn check_would_pass_the_cap(
     if clean.is_empty() {
         return false;
     }
-    let prompt = dream_check::build(pass.dream_id, &clean, &built.included, omitted);
+    let prompt = dream_check::build_beside(pass.dream_id, &clean, &outcome.ops, &built.included, omitted);
     let tokens = agentmux_common::tokens::estimate_tokens(&prompt.text);
     let worst = super::dream_budget::call_usd(tokens, price.max_output_tokens, price.input_per_million, price.output_per_million);
     super::dream_budget::pass_cap_reached(Some(spent + worst), pass.caps.max_pass_micro_usd)
@@ -494,6 +494,13 @@ fn judge(pass: &Pass<'_>, built: &Built, omitted: &[String], answer_text: &str) 
     // nothing.
     if let (Ok(o), false) = (&mut checked, pass.lessons) {
         dream_index_repair::apply(o, &built.included, pass.protected, pass.max_file_bytes, pass.dream_id);
+    }
+    // Only srv's own line is left: nothing the pass read reached memory, and its record says so, as with nothing left at all.
+    if let Ok(o) = &checked {
+        let notes = dream_index_repair::with_new(&built.included, &o.ops);
+        if !o.dropped.is_empty() && !o.ops.is_empty() && o.ops.iter().all(|x| dream_index_repair::only_adds_srv_lines(x, &notes)) {
+            caps_hit.push(NOTHING_LEFT.to_string());
+        }
     }
     let mut proposed = Vec::new();
     if let (Ok(o), true) = (&checked, pass.lessons && pass.routing) {
@@ -686,7 +693,7 @@ where
     let mut unreadable: Option<String> = None;
     let mut read = false;
     if !clean.is_empty() {
-        let prompt = dream_check::build(id, &clean, &built.included, omitted);
+        let prompt = dream_check::build_beside(id, &clean, &all, &built.included, omitted);
         match (checker.call)(prompt.text.clone()).await {
             Err(e) => {
                 if let Some(spent) = &e.spent {
@@ -698,7 +705,7 @@ where
                 add_usage(store, id, &answer)?;
                 let decided = dream_check::parse(&answer.text, &prompt.expected).and_then(|verdicts| {
                     read = true;
-                    dream_check::decide(&built.included, omitted, clean.clone(), &verdicts).map(|d| (verdicts, d))
+                    dream_check::decide(&built.included, omitted, clean.clone(), &own, &verdicts).map(|d| (verdicts, d))
                 });
                 match decided {
                     Err(why) => unreadable = Some(format!("{}: {why}", verdict::CHECK_FAILED)),

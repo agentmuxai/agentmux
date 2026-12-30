@@ -123,6 +123,12 @@ fn a_checker_outage_and_the_proposers_own_flags_say_nothing_of_the_proposer() {
     assert_eq!(event_of(&s, "d3"), Some(Event::Pass { ops: 1, agreed: 1, refused: 0 }), "only the ruled operation counts");
 }
 
+/// One operation of `dream`, applied: what a revert takes back.
+fn applied(store: &Store, dream: &str, id: &str) {
+    store.dream_ops_insert(dream, &[op(id, 0)]).unwrap();
+    assert!(store.dream_op_set_applied(id, "v1").unwrap());
+}
+
 #[tokio::test]
 async fn a_persons_revert_demotes_the_proposer_that_answered_the_pass_and_nobody_else() {
     use super::super::dream_run_record::{record, route_runner, RouteRunner};
@@ -140,6 +146,17 @@ async fn a_persons_revert_demotes_the_proposer_that_answered_the_pass_and_nobody
     record(store, "d1", 2, &runner(role::PROPOSER, "p2", " anthropic.claude-haiku-5-5 "), 3, 4, &answer());
     record(store, "d1", 1, &runner(role::CHECKER, "c1", "openai.gpt-oss-120b-1:0"), 5, 6, &answer());
     assert_eq!(trust_of(store, &key("route", "bedrock", BEDROCK_PROPOSER)).state, State::Trusted);
+    // The model's operation was refused and only srv's line applied: nothing of the model's is taken back.
+    store.dream_ops_insert("d1", &[op("refused", 0), op("line", 1), op("model", 2)]).unwrap();
+    store.dream_checks_insert("d1", &[OpCheck::refused("refused", verdict::BY_CHECKER, "no", "[]", "m"), OpCheck::approved("line", "[]", "")]).unwrap();
+    assert!(store.dream_op_set_applied("line", "v1").unwrap());
+    record_revert(&state, "d1", NOW);
+    assert_eq!(trust_of(store, &key("route", "bedrock", BEDROCK_PROPOSER)).state, State::Trusted);
+    store.dream_insert(&Dream::queued("d0", memory_kind::PERSONAL, "a", trigger::NIGHTLY, NOW)).unwrap();
+    record(store, "d0", 1, &runner(role::PROPOSER, "p3", "anthropic.claude-haiku-5-5"), 3, 4, &answer());
+    record_revert(&state, "d0", NOW);
+    assert_eq!(trust_of(store, &key("route", "bedrock", BEDROCK_PROPOSER)).state, State::Trusted, "a pass with no operation changed nothing");
+    assert!(store.dream_op_set_applied("model", "v1").unwrap());
     record_revert(&state, "d1", NOW);
     let after = trust_of(store, &key("route", "bedrock", BEDROCK_PROPOSER));
     assert_eq!(after.state, State::Demoted, "the model that answered is demoted, wherever it was spelled with spaces");
@@ -147,6 +164,7 @@ async fn a_persons_revert_demotes_the_proposer_that_answered_the_pass_and_nobody
     assert!(store.dream_trust_get("route", "bedrock", "openai.gpt-oss-120b-1:0").unwrap().is_none(), "the checker is not blamed");
     // A pass with no answering proposer changes nothing.
     store.dream_insert(&Dream::queued("d2", memory_kind::PERSONAL, "a", trigger::NIGHTLY, NOW)).unwrap();
+    applied(store, "d2", "other");
     record_revert(&state, "d2", NOW);
 }
 
@@ -170,6 +188,7 @@ async fn an_assistants_revert_demotes_it_under_its_connection_and_every_row_of_i
     let config = RunnerConfig { id: "assist".into(), kind: Kind::Assistant, harness: String::new(), route: String::new(), connection: "conn-1".into(), model: "claude-sonnet-5-5".into(), credential: Credential::Own, caps: Caps::default(), spend_down: false };
     let k = key_of(&config);
     assert_eq!(trust_of(store, &k).state, State::New);
+    applied(store, "d1", "o1");
     record_revert(&state, "d1", NOW);
     assert_eq!(trust_of(store, &k).state, State::Demoted, "a revert finds the assistant under the key a pass would have credited");
     // A row of an assistant written before rows named their connection has none: a revert touches nothing.
@@ -179,6 +198,7 @@ async fn an_assistants_revert_demotes_it_under_its_connection_and_every_row_of_i
     old_row.dream_id = "d2".into();
     old_row.account_stable_id = String::new();
     store.dream_run_insert(&old_row).unwrap();
+    applied(store, "d2", "o2");
     record_revert(&state, "d2", NOW);
     assert!(store.dream_trust_get("assistant", "", "claude-sonnet-5-5").unwrap().is_none(), "no row is kept under an empty connection");
 }
