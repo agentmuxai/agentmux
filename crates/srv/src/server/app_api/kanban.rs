@@ -483,7 +483,7 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
         if boards_only {
             return Ok(boards_only_answer(&work, &boards, default_board));
         }
-        let states: Vec<Option<AgentState>> = regs.iter().map(|r| agent_state::current_state(&mstore, &r.block_id)).collect();
+        let states: Vec<Option<AgentState>> = regs.iter().map(|r| agent_state::shown_state(&mstore, &r.block_id)).collect();
         if counts_only {
             let limit = LIST_LIMIT * boards.len().clamp(1, 8);
             let cutoff = now - FINISHED_WINDOW_MS;

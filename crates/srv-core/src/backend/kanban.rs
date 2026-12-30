@@ -111,6 +111,16 @@ pub fn continues(mstore: &Store, block_id: &str) -> bool {
         .unwrap_or(true)
 }
 
+/// Whether a person or an agent stopped the agent in this block. A reminder starts a turn, so it gets none; one that
+/// AgentMux stopped by itself may still be started by it.
+fn stopped_by_somebody(mstore: &Store, block_id: &str) -> bool {
+    mstore
+        .get::<crate::backend::obj::Block>(block_id)
+        .ok()
+        .flatten()
+        .is_some_and(|b| crate::backend::blockcontroller::core::stopped_on_purpose(&b.meta))
+}
+
 /// "5 min ago", "2 h ago", "3 d ago".
 fn ago(now_ms: i64, at_ms: i64) -> String {
     let mins = (now_ms - at_ms).max(0) / 60_000;
@@ -168,7 +178,10 @@ fn tick(ctx: &Context, idle_since: &mut HashMap<String, i64>, now_ms: i64) -> Ve
     idle_since.retain(|b, _| live.contains(b.as_str()));
     let mut out = Vec::new();
     for reg in &regs {
-        if agent_state::current_state(&ctx.mstore, &reg.block_id) != Some(AgentState::Idle) {
+        // An agent with one process per turn reads idle after a stop too, so the stop is asked about as well.
+        if agent_state::current_state(&ctx.mstore, &reg.block_id) != Some(AgentState::Idle)
+            || stopped_by_somebody(&ctx.mstore, &reg.block_id)
+        {
             idle_since.remove(&reg.block_id);
             continue;
         }
@@ -573,6 +586,53 @@ mod tests {
             .unwrap();
         assert_eq!(ids(due(&s, "Loap-3", "", 15_000, 30_000)), ["b"]);
         assert!(due(&s, "Naki", "", 0, 30_000).is_empty(), "not Naki's");
+    }
+
+    /// A reminder starts a turn, and an agent with one process per turn reads idle after a stop too.
+    #[test]
+    fn a_reminder_goes_to_no_agent_that_somebody_stopped() {
+        use crate::backend::agent_state::test_support::register_stub;
+        use crate::backend::blockcontroller::{self, core as bc, BLOCK_CONTROLLER_SUBPROCESS, STATUS_DONE};
+        let handler = crate::backend::reactive::get_global_handler();
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Context {
+            mstore: Arc::new(Store::open_in_memory().unwrap()),
+            identity: Arc::new(Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap()),
+            config: Arc::new(ConfigState::new()),
+            broker: Arc::new(Broker::new()),
+            http: reqwest::Client::new(),
+        };
+        // An agent with a task waiting for it, its pane recording what is wanted of it.
+        let agent = |desired: &str, by_agentmux: &str| {
+            let name = format!("rem-{}", uuid::Uuid::new_v4().simple());
+            let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+            block.meta.insert(bc::META_DESIRED.into(), serde_json::json!(desired));
+            block.meta.insert(bc::META_STOPPED_BY_AGENTMUX.into(), serde_json::json!(by_agentmux));
+            ctx.mstore.insert(&mut block).unwrap();
+            register_stub(&block.oid, BLOCK_CONTROLLER_SUBPROCESS, STATUS_DONE, false);
+            handler.register_agent(&name, &block.oid, None).unwrap();
+            let mut waiting = task(0, "x", "", "", 1000).item;
+            waiting.id = name.clone();
+            waiting.target_agent = name.clone();
+            ctx.identity.work_queue_enqueue(&waiting).unwrap();
+            ctx.identity.work_card_ensure(&name, 1000).unwrap();
+            (name, block.oid)
+        };
+        let stopped = agent(bc::DESIRED_STOPPED, "");
+        let idled = agent(bc::DESIRED_STOPPED, "idle with no view");
+        let between_turns = agent("running", "");
+
+        let (mut idle_since, now) = (HashMap::new(), agentmux_common::time::now_ms());
+        tick(&ctx, &mut idle_since, now);
+        let reminded: Vec<String> = tick(&ctx, &mut idle_since, now + IDLE_MS).into_iter().map(|due| due.0).collect();
+        for (name, block_id) in [&stopped, &idled, &between_turns] {
+            handler.unregister_agent(name);
+            blockcontroller::delete_controller(block_id);
+        }
+
+        assert!(!reminded.contains(&stopped.0), "somebody stopped it");
+        assert!(reminded.contains(&idled.0), "AgentMux stopped it by itself: as before");
+        assert!(reminded.contains(&between_turns.0), "between turns");
     }
 
     #[test]

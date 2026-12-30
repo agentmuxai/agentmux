@@ -287,19 +287,19 @@ fn a_revoked_session_does_not_count_as_use() {
 }
 
 #[test]
-fn a_sockets_keepalive_never_extends_the_weeks_limit() {
+fn a_sockets_keepalive_never_extends_the_maximum_age() {
     let store = SessionStore::default();
     let now = Instant::now();
     let g = signed_in(&store, now);
     let id = SessionId::of_cookie(&g.cookie);
     let hour = |n: u64| secs(n * 3600);
     let mut at = 0;
-    while at + 11 <= 7 * 24 {
+    while at + 11 <= SESSION_MAX_LIFE.as_secs() / 3600 {
         at += 11;
         assert!(store.keep_alive(id, now + hour(at)), "hour {at}");
     }
     assert!(store.is_live(id, now + SESSION_MAX_LIFE), "up to the limit");
-    assert!(!store.keep_alive(id, now + SESSION_MAX_LIFE + secs(1)), "a socket never extends the week");
+    assert!(!store.keep_alive(id, now + SESSION_MAX_LIFE + secs(1)), "a socket never extends the maximum age");
     assert_eq!(store.session_count(now + SESSION_MAX_LIFE + secs(1)), 0);
 }
 
@@ -315,17 +315,18 @@ fn a_flood_of_refusals_holds_no_more_than_the_cap() {
     assert_eq!(store.note_failure(now + secs(61)), 1, "a minute later they have all aged out");
 }
 
-/// Use does not make a session last for ever: a week after it was confirmed it ends, used or not.
+/// Use does not make a session last for ever: 30 days after it was confirmed it ends, used or not.
 #[test]
-fn a_session_ends_a_week_after_it_was_confirmed_however_much_it_is_used() {
+fn a_session_ends_30_days_after_it_was_confirmed_however_much_it_is_used() {
     let store = SessionStore::default();
     let now = Instant::now();
     let g = signed_in(&store, now);
     let id = SessionId::of_cookie(&g.cookie);
     let hour = |n: u64| secs(n * 3600);
-    // Used every 11 hours, it stays live to the week's end...
+    assert_eq!(SESSION_MAX_LIFE, secs(30 * 24 * 60 * 60));
+    // Used every 11 hours, it stays live to the limit...
     let mut at = 0;
-    while at + 11 <= 7 * 24 {
+    while at + 11 <= SESSION_MAX_LIFE.as_secs() / 3600 {
         at += 11;
         assert!(store.admit(Some(&g.cookie), Some(&g.token), RouteClass::Both, now + hour(at)), "hour {at}");
     }
@@ -334,7 +335,7 @@ fn a_session_ends_a_week_after_it_was_confirmed_however_much_it_is_used() {
     assert!(!store.admit(Some(&g.cookie), Some(&g.token), RouteClass::Both, now + SESSION_MAX_LIFE + secs(1)));
     assert!(!store.is_live(id, now + SESSION_MAX_LIFE + secs(1)));
     assert_eq!(store.session_count(now + SESSION_MAX_LIFE + secs(1)), 0);
-    // A session confirmed later has its own week.
+    // A session confirmed later has its own 30 days.
     let later = now + SESSION_MAX_LIFE;
     let g2 = signed_in(&store, later);
     assert!(store.admit(Some(&g2.cookie), Some(&g2.token), RouteClass::Both, later + hour(11)));

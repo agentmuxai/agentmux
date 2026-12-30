@@ -136,6 +136,10 @@ fn a_gate_counted_from_the_start_names_the_first_task_that_waits_at_it() {
     // One released before anyone tried it is still to be tried.
     add_done(&s, "t3");
     assert!(s.work_pr_merged("t3", NOW, NOW).unwrap() && s.work_pr_released("t3", "v1", NOW, NOW).unwrap());
+    // One reopened after its release is in Review, not at this gate.
+    add_done(&s, "t4");
+    assert!(s.work_pr_merged("t4", NOW, NOW).unwrap() && s.work_pr_released("t4", "v1", NOW, NOW).unwrap());
+    assert!(s.work_reopen("t4", NOW).unwrap().is_some());
     watching(&s, "tester", 5);
     let (sink, mut waits) = (Recorder::default(), Waits::default());
 
@@ -144,7 +148,7 @@ fn a_gate_counted_from_the_start_names_the_first_task_that_waits_at_it() {
     // Nothing has passed the gate on this board, and the look check beside it stays a rule only.
     let sent = sink.take();
     assert!(sent.len() == 1 && sent[0].contains("\"Tried\"") && sent[0].contains("2 task(s)"), "{sent:?}");
-    assert!(sent[0].contains("#1") && sent[0].contains("#3") && !sent[0].contains("#2"), "{sent:?}");
+    assert!(sent[0].contains("#1") && sent[0].contains("#3") && !sent[0].contains("#2") && !sent[0].contains("#4"), "{sent:?}");
     // The board's count of the gate holds it too.
     let released = s.work_board_get("t3").unwrap().unwrap();
     let counts = super::super::factory_gates::marked_gate_entries(&super::super::factory_gates::rules_of(&graph), &[], &[(&released, "released")], NOW);

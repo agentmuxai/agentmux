@@ -16,7 +16,7 @@ import { isBangCommand } from "../bang-command";
 import { attachmentNoun, fileKind } from "../attachments/file-kind";
 import { holdsWords, joinDraft, noteComposerDraftRead, noteComposerOpenedWith } from "../composer-restore";
 import { getComposerDraft, saveSentHistory, SENT_HISTORY_MAX, setComposerDraft, setStashedDraft } from "../reload-persistence";
-import { agentDraft, flushAgentDraft, keepDraftFiles, rememberSent, saveAgentDraft, takeDraftFiles } from "../agent-input-history";
+import { agentDraft, draftFits, flushAgentDraft, keepDraftFiles, rememberSent, saveAgentDraft, takeDraftFiles } from "../agent-input-history";
 import type { SlashCommand } from "../commands/types";
 import { settlePastedCopies } from "../hooks/pasted-copies";
 import type { ComposerCtx } from "./composer-context";
@@ -38,9 +38,16 @@ export function updateAutocomplete(c: ComposerCtx): void {
     }
 }
 
-/** Keep what the box holds as the agent's draft in srv; not while the stored one is unread, which that would replace. */
+/**
+ * Keep what the box holds as the agent's draft in srv; not while the stored one is unread, which that would replace.
+ * What is set aside goes in front, as when the pane moves: this window's copy of it ends with the window (closed, quit,
+ * upgraded). Too long together, the box alone is kept.
+ */
 function keepDraft(c: ComposerCtx, text: string): void {
-    if (c.historyAgent && !c.storedUnread) saveAgentDraft(c.historyAgent, text);
+    if (!c.historyAgent || c.storedUnread) return;
+    const aside = c.hist.draft;
+    const both = !aside || text === aside ? text : text.trim() ? joinDraft(aside, text) : aside;
+    saveAgentDraft(c.historyAgent, draftFits(both) ? both : text);
 }
 
 /**
@@ -234,8 +241,9 @@ export function handleSend(c: ComposerCtx): boolean {
     c.maskCurrentSuggestion();
     // What was being typed when an older message was taken to be sent again is back in the box, unless it just went.
     const back = c.hist.draft === message ? "" : c.hist.draft;
-    writeComposerValue(c, back);
+    // No longer set aside before the box is written: the stored draft would keep it beside what the box holds.
     stashDraft(c, "");
+    writeComposerValue(c, back);
     // A sent message supersedes any pending Esc-cleared snapshot: the empty box must not resurrect old text via Ctrl/Cmd+Z.
     c.escClearedDraft = null;
     c.setAutocompletePrefix(null);
@@ -274,7 +282,7 @@ export function restoreDraftOnMount(c: ComposerCtx): void {
         // A box that is gone leaves it to the one that is there now, and would write over what that one holds.
         if (!ta?.isConnected) return;
         // What was typed or sent while the answer was out is written now.
-        if (ta.value !== own) saveAgentDraft(agent, ta.value);
+        if (ta.value !== own) keepDraft(c, ta.value);
         if (!stored) return;
         // Beside text of this window's own, only what stands behind that text in the stored draft is new. What this
         // window has set aside may stand in front of it, put there when the composer last went: that is not new either.

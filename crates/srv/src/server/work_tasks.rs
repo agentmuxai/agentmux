@@ -1004,7 +1004,7 @@ fn target_state_words(state: &AppState, item: &WorkItem) -> String {
         }
     });
     match reg {
-        Some(r) => match crate::backend::agent_state::current_state(&state.mstore, &r.block_id) {
+        Some(r) => match crate::backend::agent_state::shown_state(&state.mstore, &r.block_id) {
             Some(s) => format!(" ({})", s.as_str()),
             None => " (running)".to_string(),
         },
