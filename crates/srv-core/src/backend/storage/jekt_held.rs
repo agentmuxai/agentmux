@@ -99,6 +99,14 @@ impl HeldJekt {
         self.hold_reason == crate::backend::cold_hold::REASON_QUOTA
     }
 
+    /// When the sweep would drop it: the sender's expiry, else its time in the hold, a whole TTL more for one it waits
+    /// longer with.
+    pub fn deadline_ms(&self) -> i64 {
+        let patient = self.is_idle() || self.is_digest() || self.is_quota();
+        let held = if patient { self.expires_at_ms.saturating_add(HELD_TTL_MS) } else { self.expires_at_ms };
+        self.sender_expires_at_ms.map_or(held, |at| at.min(held))
+    }
+
     /// The receipt this machine owes the sender of the message, when its envelope asked for one (kept in `wan_json`).
     pub fn owed(&self) -> Option<crate::backend::jekt_receipts::Owed> {
         owed_in(&self.wan_json)
@@ -344,6 +352,9 @@ impl Store {
     /// whose SENDER'S expiry has passed (issue #3894) is dropped whatever its
     /// hold reason: the sender said delivering it past that point is worth less
     /// than dropping it. A message with no sender expiry (NULL) is unaffected.
+    ///
+    /// A row an agent's queue holds is left: its sender is not told `expired` while the words may still run. The queue
+    /// gives it up at its time (`reactive::queued_copy`), and it is dropped then.
     pub fn jekt_held_delete_expired(&self, now_ms: i64) -> Result<usize, StoreError> {
         Ok(self.jekt_held_delete_expired_owed(now_ms)?.0)
     }
@@ -356,9 +367,10 @@ impl Store {
     /// watches its agent.
     pub fn jekt_held_delete_expired_owed(&self, now_ms: i64) -> Result<(usize, Vec<crate::backend::jekt_receipts::Owed>, Vec<(String, String, bool)>), StoreError> {
         let conn = self.conn().lock().unwrap();
+        let fresh = now_ms.saturating_sub(CLAIM_TTL_MS);
         let owed = {
-            let mut stmt = conn.prepare("SELECT wan_json FROM db_jekt_held WHERE sender_expires_at_ms <= ?1 AND read_at_ms = 0 AND wan_json != ''")?;
-            let rows = stmt.query_map(params![now_ms], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+            let mut stmt = conn.prepare("SELECT wan_json FROM db_jekt_held WHERE sender_expires_at_ms <= ?1 AND read_at_ms = 0 AND wan_json != '' AND NOT (claimed_by = 'queued' AND claimed_at_ms >= ?2)")?;
+            let rows = stmt.query_map(params![now_ms, fresh], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
             rows.iter().filter_map(|json| owed_in(json)).collect()
         };
         // A message held for another computer's agent is owed its ending: noted before the row goes, by the same conditions.
@@ -372,15 +384,16 @@ impl Store {
         )?;
         let mut stmt = conn.prepare(
             "DELETE FROM db_jekt_held
-              WHERE (read_at_ms > 0 AND expires_at_ms <= ?1)
+              WHERE NOT (claimed_by = 'queued' AND claimed_at_ms >= ?6 AND read_at_ms = 0)
+                AND ((read_at_ms > 0 AND expires_at_ms <= ?1)
                  OR (hold_reason NOT IN (?2, ?4, ?5) AND expires_at_ms <= ?1)
                  OR expires_at_ms + ?3 <= ?1
-                 OR sender_expires_at_ms <= ?1
+                 OR sender_expires_at_ms <= ?1)
               RETURNING request_id, target_uid, read_at_ms, hold_reason",
         )?;
         let gone = stmt
             .query_map(
-                params![now_ms, crate::backend::cold_hold::REASON_IDLE, HELD_TTL_MS, crate::backend::cold_hold::REASON_QUOTA, crate::backend::message_digest::REASON_DIGEST],
+                params![now_ms, crate::backend::cold_hold::REASON_IDLE, HELD_TTL_MS, crate::backend::cold_hold::REASON_QUOTA, crate::backend::message_digest::REASON_DIGEST, fresh],
                 |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?)),
             )?
             .collect::<Result<Vec<_>, _>>()?;
@@ -399,9 +412,10 @@ impl Store {
         let conn = self.conn().lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT * FROM db_jekt_held
-              WHERE read_at_ms = 0 AND target_uid NOT LIKE 'peer:%' AND (expires_at_ms <= ?1 OR sender_expires_at_ms <= ?1)",
+              WHERE read_at_ms = 0 AND target_uid NOT LIKE 'peer:%' AND (expires_at_ms <= ?1 OR sender_expires_at_ms <= ?1)
+                AND NOT (claimed_by = 'queued' AND claimed_at_ms >= ?2)",
         )?;
-        let rows = stmt.query_map(params![now_ms], row_to_held)?;
+        let rows = stmt.query_map(params![now_ms, now_ms.saturating_sub(CLAIM_TTL_MS)], row_to_held)?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 

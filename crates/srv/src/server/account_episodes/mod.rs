@@ -715,6 +715,7 @@ pub(crate) fn clear_pane_failure_and_mark(
         return false;
     }
 
+    crate::backend::reactive::start_wait::end(block_id);
     crate::backend::reactive::held_jekt_wake().notify_one();
     crate::backend::blockcontroller::core::broadcast_block_update(store, event_bus, block_id);
     true

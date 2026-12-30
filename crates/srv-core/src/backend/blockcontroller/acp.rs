@@ -425,6 +425,7 @@ impl AcpInner {
         if is_compact_command(&message) {
             return Err(SESSION_NOT_OPEN.to_string());
         }
+        message.queued();
         self.pending_prompt = Some(self.joined_with_queue(message));
         Ok(())
     }
@@ -441,12 +442,17 @@ impl AcpInner {
 
     /// [`Self::joined_with_queue`] for a prompt about to be sent: the text is kept as the last prompt, for the turn to be sent
     /// again when the provider says it is busy (`acp_busy`).
-    fn joined_to_send(&mut self, message: WaitingPrompt) -> WaitingPrompt {
+    fn joined_to_send(&mut self, mut message: WaitingPrompt) -> WaitingPrompt {
         // A retry of a message whose send failed and was queued (reported deferred, not sent) takes the
         // queued copy as the text: joining would send the same words twice in one prompt. A prompt queued
         // any other way is the person's own message; identical words then are a second message.
         if self.pending_failed_write && self.pending_prompt.as_deref() == Some(&*message) {
-            self.pending_prompt = None;
+            // The queued one is what goes: it has the disk copy, which is written only when the send succeeds. A retry
+            // with a copy of its own holds the same words itself.
+            match self.pending_prompt.take() {
+                Some(queued) if !message.is_kept() => message = queued,
+                queued => queued.iter().for_each(WaitingPrompt::written),
+            }
         }
         let text = self.joined_with_queue(message);
         self.last_prompt = Some(text.to_string());
@@ -474,6 +480,7 @@ impl AcpInner {
         // Whatever was queued is being taken into a send or a new queueing now: it is no longer the
         // untouched failed-send copy a retry may dedup against.
         self.pending_failed_write = false;
+        WaitingPrompt::drop_over(&mut self.pending_prompt);
         message.behind(self.pending_prompt.take())
     }
 }
@@ -1014,6 +1021,7 @@ impl AcpController {
                 if reservation.is_some() {
                     inner.last_prompt = None;
                     if !is_compact_command(&message) {
+                        message.queued();
                         let queued_after_send_attempt = inner.pending_prompt.take();
                         inner.pending_prompt = Some(match queued_after_send_attempt {
                             Some(queued) => queued.behind(Some(message)),
@@ -1038,6 +1046,7 @@ impl AcpController {
             }
             return Err(e);
         }
+        message.written();
         crate::backend::reactive::held_notes::written_in(&self.block_id, &message);
         Ok(SendOutcome::Sent)
     }
