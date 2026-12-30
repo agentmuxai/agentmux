@@ -119,6 +119,13 @@ pub struct SendCall {
     pub text: String,
 }
 
+/// Whether this is an assistant frame of the conversation itself, not a subagent's, that calls a tool.
+pub fn calls_a_tool(v: &Value) -> bool {
+    let is = |v: &Value, what: &str| v.get("type").and_then(Value::as_str) == Some(what);
+    let blocks = v.pointer("/message/content").and_then(Value::as_array);
+    is(v, "assistant") && v.get("parent_tool_use_id").is_none_or(Value::is_null) && blocks.is_some_and(|b| b.iter().any(|b| is(b, "tool_use")))
+}
+
 /// The `SendMessage` calls in an assistant frame. Only the CLI's own tool, by its
 /// bare name: `mcp__<server>__SendMessage` tools are other tools.
 pub fn send_calls(v: &Value) -> Vec<SendCall> {

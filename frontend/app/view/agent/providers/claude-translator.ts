@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { PermissionRequestEvent, SessionStats, StreamEvent } from "../../../agent-model/types";
+import { DrawnWords } from "./drawn-words";
 import { deviceOrigin, originFields, type OutputTranslator } from "./translator";
 
 /** The text of a non-empty content-block array made only of `{type:"text",
@@ -235,6 +236,7 @@ export class ClaudeTranslator implements OutputTranslator {
     /** The message the fragments drawn are of, where that is known. */
     private textOwner: string | null = null;
     private thinkingOwner: string | null = null;
+    private readonly drawnWords = new DrawnWords();
 
     translate(rawEvent: any): StreamEvent[] {
         if (!rawEvent || typeof rawEvent !== "object") return [];
@@ -392,6 +394,7 @@ export class ClaudeTranslator implements OutputTranslator {
         this.currentToolName = null;
         this.toolInputBuffer = "";
         this.toolNameById.clear();
+        this.drawnWords.clear();
     }
 
     /**
@@ -447,7 +450,10 @@ export class ClaudeTranslator implements OutputTranslator {
         const kind: "text" | "thinking" = block.type;
         const whole: unknown = block[kind];
         const drawn = kind === "text" ? this.textFragments : this.thinkingFragments;
-        if (!this.isOfAnotherMessage(kind, line.id) && this.isShort(content, kind, whole, drawn)) return [{ type: kind, content: whole, replaces: drawn.join("") }];
+        if (!this.isOfAnotherMessage(kind, line.id) && this.isShort(content, kind, whole, drawn)) {
+            this.drawnWords.drawn(line.id, kind, whole, true);
+            return [{ type: kind, content: whole, replaces: drawn.join("") }];
+        }
         const makesWay = line.older && drawn.length > 0;
         if (line.streamed && !makesWay) return [];
         if (typeof whole !== "string") {
@@ -455,7 +461,10 @@ export class ClaudeTranslator implements OutputTranslator {
             return [];
         }
         if (whole.length === 0) return [];
-        if (!makesWay) return [{ type: kind, content: whole, ...(line.ownRow ? { ownRow: true } : {}) }];
+        if (!makesWay) {
+            if (!line.older) this.drawnWords.drawn(line.id, kind, whole);
+            return [{ type: kind, content: whole, ...(line.ownRow ? { ownRow: true } : {}) }];
+        }
         const newer = drawn.join("");
         // Drawn already from its own fragments: only the part of them the open row still holds is to be put right.
         const seen = line.id !== null && (kind === "text" ? this.streamedText : this.streamedThinking).has(line.id);
@@ -713,6 +722,7 @@ export class ClaudeTranslator implements OutputTranslator {
         if (message.role === "assistant") {
             this.forgetFragments();
             this.openMessageId = typeof message.id === "string" ? message.id : null;
+            this.drawnWords.messageStarted(this.openMessageId);
         }
         if (message.role === "assistant" && typeof message.id === "string") this.streamingMessageId = message.id;
 
@@ -847,6 +857,11 @@ export class ClaudeTranslator implements OutputTranslator {
     private handleContentBlockDelta(event: any): StreamEvent[] {
         const delta = event.delta;
         if (!delta) return [];
+        const piece: unknown = delta.type === "text_delta" ? delta.text : delta.type === "thinking_delta" ? delta.thinking : null;
+        // Drawn already from the complete line, which was read before this arrived.
+        const kind = delta.type === "text_delta" ? "text" : "thinking";
+        const index: number | null = typeof event.index === "number" ? event.index : null;
+        if (typeof piece === "string" && piece && this.drawnWords.repeats(kind, piece, index)) return [];
 
         if (delta.type === "text_delta") {
             this.textPending = true;

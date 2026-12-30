@@ -371,6 +371,11 @@ pub struct AgentProcessRegistry {
     config: Mutex<Option<Arc<crate::backend::wconfig::ConfigState>>>,
     /// Told when an agent's processes reach their memory limit (see [`MemoryLimitHook`]).
     limit_hook: Mutex<Option<MemoryLimitHook>>,
+    /// Where what closed terminals left running is written for the launcher (`agentmux_common::left_running`). Held
+    /// while the file is rewritten.
+    left_list: Mutex<Option<std::path::PathBuf>>,
+    /// What closed terminals left running on purpose: no teardown is to end it.
+    left: Mutex<Vec<agentmux_procstats::ProcKey>>,
 }
 
 /// Called with `(block_id, peak_bytes, limit_bytes)` when an agent block's tree reaches its memory
@@ -383,6 +388,8 @@ struct RegistryEntry {
     started: Vec<agentmux_procstats::ProcKey>,
     /// An agent's block (its tree is the agent's), not a terminal a person types in.
     agent: bool,
+    /// A terminal the person opened: its programs with windows outlive it.
+    persons: bool,
     /// Last-known PID set from the most recent poll. Used to diff
     /// against the current set so we only emit events for
     /// additions/removals — not on every poll tick.
@@ -403,6 +410,7 @@ impl RegistryEntry {
             tracker,
             started: Vec::new(),
             agent,
+            persons: false,
             last_pids: HashSet::new(),
             ancestry: super::ancestry::Ancestry::default(),
             roots: HashSet::new(),
@@ -418,6 +426,8 @@ impl AgentProcessRegistry {
             broker,
             config: Mutex::new(None),
             limit_hook: Mutex::new(None),
+            left_list: Mutex::new(None),
+            left: Mutex::new(Vec::new()),
         }
     }
 
@@ -595,14 +605,67 @@ impl AgentProcessRegistry {
         self.inner.lock().get(block_id).is_some_and(|e| e.agent)
     }
 
+    /// `block_id` is a terminal the person opened, not an agent's pane or one an agent opened: closing it leaves the
+    /// programs with windows started from it running ([`remove`](Self::remove)).
+    pub fn mark_persons_terminal(&self, block_id: &str) {
+        self.ensure_tracker(block_id);
+        if let Some(entry) = self.inner.lock().get_mut(block_id) {
+            entry.persons = true;
+        }
+    }
+
+    /// Writes what closed terminals leave running to `list`, for the launcher to leave at a quit too.
+    pub fn write_left_running_to(&self, list: std::path::PathBuf) {
+        *self.left_list.lock() = Some(list);
+    }
+
+    fn note_left(&self, pids: &[u32]) {
+        let keys: Vec<_> = pids.iter().filter_map(|pid| agentmux_procstats::key_of(*pid)).collect();
+        {
+            let mut left = self.left.lock();
+            left.retain(|key| agentmux_procstats::is_running(*key));
+            left.extend_from_slice(&keys);
+        }
+        let new: Vec<_> = keys.iter().map(|key| agentmux_common::left_running::Left { pid: key.pid, started: key.start_key }).collect();
+        let list = self.left_list.lock();
+        let Some(path) = list.as_ref().filter(|_| !new.is_empty()) else { return };
+        let running = |l: agentmux_common::left_running::Left| {
+            agentmux_procstats::is_running(agentmux_procstats::ProcKey { pid: l.pid, start_key: l.started })
+        };
+        if let Err(e) = agentmux_common::left_running::add(path, &new, running) {
+            tracing::warn!(err = %e, "[process-tracker] what was left running ends at a quit: its list can't be written");
+        }
+    }
+
+    /// Whether a closed terminal left `pid` running.
+    pub fn was_left_running(&self, pid: u32) -> bool {
+        self.left.lock().iter().any(|key| key.pid == pid && agentmux_procstats::is_running(*key))
+    }
+
+    /// The blocks that are terminals the person opened.
+    pub fn persons_terminals(&self) -> Vec<String> {
+        self.inner.lock().iter().filter(|(_, e)| e.persons && !e.agent).map(|(id, _)| id.clone()).collect()
+    }
+
+    /// Closes every terminal the person opened as a pane close does. For the app's exit, where their programs with
+    /// windows are to go on; ending srv without this ends them with their jobs.
+    pub fn release_persons_terminals(&self) {
+        for block_id in self.persons_terminals() {
+            self.remove(&block_id);
+        }
+    }
+
     /// Drop a block's tracker — call when the pane closes. The tracker's
     /// Drop impl kills the whole process tree (`KILL_ON_JOB_CLOSE` on
-    /// Windows, `cgroup.kill` on Linux; nothing on the stub).
+    /// Windows, `cgroup.kill` on Linux; nothing on the stub). From a terminal
+    /// the person opened, the programs with windows are left running.
     pub fn remove(&self, block_id: &str) {
-        let mut map = self.inner.lock();
-        if map.remove(block_id).is_some() {
-            tracing::info!(block_id = %block_id, "[process-tracker] dropped tracker on pane close");
+        // Taken out first: what follows reads processes, which needs no lock on the registry.
+        let Some(entry) = self.inner.lock().remove(block_id) else { return };
+        if entry.persons && !entry.agent {
+            self.note_left(&entry.tracker.leave_programs_with_windows());
         }
+        tracing::info!(block_id = %block_id, "[process-tracker] dropped tracker on pane close");
     }
 
     /// `(tracked block count, summed last-known PID count across all
@@ -1363,6 +1426,29 @@ mod tests {
         assert!(tracker.list_members().iter().any(|p| p.pid == second.id()));
         tracker.kill_tree();
         let _ = second.wait();
+    }
+
+    /// `kill_tree` actually ends the job's processes: the child is gone well before its own
+    /// 30-second `ping` would end it, so a `kill_tree` that did nothing fails here.
+    #[test]
+    #[cfg(windows)]
+    fn kill_tree_ends_the_process_it_was_given() {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
+        let mut child = std::process::Command::new("cmd")
+            .args(["/C", "ping -n 30 127.0.0.1 > nul"])
+            .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED)
+            .spawn()
+            .expect("failed to spawn a disposable test child");
+        let tracker = super::super::windows::JobObjectTracker::new("test-kill-ends").unwrap();
+        tracker.assign_process(child.id()).unwrap();
+        agentmux_common::win32::resume_main_thread(child.id()).expect("resume child");
+        tracker.kill_tree();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while child.try_wait().unwrap().is_none() {
+            assert!(std::time::Instant::now() < until, "the child was still running 10 s after kill_tree");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 
     /// The poller holds the registry weakly: once the last `Arc` is gone, its

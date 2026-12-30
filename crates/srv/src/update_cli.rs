@@ -14,7 +14,7 @@
 
 use std::time::Duration;
 
-use crate::backend::update::plan::UpdatePlan;
+use crate::backend::update::plan::{PlanDownload, UpdatePlan};
 use crate::open_cli::Terminal;
 use crate::server::local_session_update::UpdateAnswer;
 
@@ -320,6 +320,17 @@ fn unsaved_line(files: u32) -> String {
     format!("{what} Save them there, or press Restart anyway in the page.")
 }
 
+/// Why a waiting upgrade waits: files to save first, else the agents in a turn, else a command in a terminal.
+fn held_line(d: &PlanDownload) -> String {
+    match d.unsaved_files {
+        Some(files) => unsaved_line(files),
+        None if d.terminal_command && d.waiting_for == 0 => {
+            "A command is still running in a terminal. The upgrade goes on when it ends, or press Restart anyway in the page.".to_string()
+        }
+        None => waiting_line(d.waiting_for),
+    }
+}
+
 /// The install, as the plan states it.
 pub(crate) fn install_line(plan: &UpdatePlan) -> String {
     let mut install = format!("  Install: {}", plan.install);
@@ -357,7 +368,7 @@ pub(crate) async fn follow<S: UpdateServer, T: Terminal, P: Pace>(server: &S, te
                 let state = plan.download.as_ref().filter(|d| d.version == target);
                 waiting = state.is_some_and(|d| d.state == "waiting");
                 match state.map(|d| (d.state.as_str(), d)) {
-                    Some(("waiting", d)) => say(terminal, d.unsaved_files.map_or_else(|| waiting_line(d.waiting_for), unsaved_line)),
+                    Some(("waiting", d)) => say(terminal, held_line(d)),
                     Some(("restarting", _)) => say(terminal, "Restarting the server.".into()),
                     Some(("downloading" | "unpacking", _)) => say(terminal, format!("Fetching {target}.")),
                     Some(("failed", d)) => {

@@ -705,12 +705,12 @@ fn a_two_hour_cap_still_reads_as_hours() {
 
 #[test]
 fn a_settings_write_is_logged_only_when_it_touches_the_supervisor() {
-    // Smoke: neither call panics, and an unrelated write finds nothing to log.
     let mut keys = serde_json::Map::new();
     keys.insert("term:theme".into(), serde_json::json!("dark"));
-    settings::log_change(&keys, "");
+    assert_eq!(crate::test_support::captured_log(|| settings::log_change(&keys, "")), "");
     keys.insert(settings::KEY_ENABLED.into(), serde_json::json!(true));
-    settings::log_change(&keys, "agent3");
+    let said = crate::test_support::captured_log(|| settings::log_change(&keys, "agent3"));
+    assert!(said.contains("agent3") && said.contains(settings::KEY_ENABLED) && !said.contains("term:theme"), "{said}");
 }
 
 fn claude_pane(store: &Store) -> String {

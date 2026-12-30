@@ -412,7 +412,12 @@ export class ClaudeCodeStreamParser {
      * content grows with each call).
      */
     parseStreamEvent(event: StreamEvent): DocumentNode | null {
-        return this.markedNode(event);
+        try {
+            return this.markedNode(event);
+        } catch (err) {
+            console.error("Failed to parse stream event:", event.type, err);
+            return null;
+        }
     }
 
     /**

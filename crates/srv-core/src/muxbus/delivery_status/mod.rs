@@ -215,6 +215,19 @@ pub fn status() -> MuxBusDeliveryStatus {
     rt().machine.lock().unwrap_or_else(|e| e.into_inner()).status().clone()
 }
 
+/// `status` as it is told while the stored sign-in can't be read (`unreadable`: since when, and why): never
+/// "connected", even while the relay link made before still stands, and dated from when the reads began to fail.
+pub fn with_sign_in(mut status: MuxBusDeliveryStatus, unreadable: Option<(i64, String)>) -> MuxBusDeliveryStatus {
+    let Some((since_ms, _)) = unreadable else { return status };
+    status.sign_in_unreadable_since_ms = Some(since_ms);
+    if status.state == MuxBusDeliveryState::Connected {
+        status.state = if status.keyring_locked { MuxBusDeliveryState::KeyringLocked } else { MuxBusDeliveryState::Reconnecting };
+        status.since_ms = since_ms;
+        status.last_error = Some("the sign-in can't be read".to_string());
+    }
+    status
+}
+
 /// The subscriber found a stored sign-in, or a sign-in just succeeded.
 pub fn saw_session(email: Option<String>) {
     let broker = broker_state();
@@ -407,6 +420,22 @@ fn hold_one(note: Note, attempt: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sign_in_that_cannot_be_read_is_never_told_as_connected() {
+        let connected = |keyring_locked| MuxBusDeliveryStatus { state: MuxBusDeliveryState::Connected, since_ms: 5, keyring_locked, ..Default::default() };
+        let why = Some((1_000, "no answer".to_string()));
+        let locked = with_sign_in(connected(true), why.clone());
+        assert_eq!((locked.state, locked.since_ms, locked.sign_in_unreadable_since_ms), (MuxBusDeliveryState::KeyringLocked, 1_000, Some(1_000)));
+        let silent = with_sign_in(connected(false), why.clone());
+        assert_eq!(silent.state, MuxBusDeliveryState::Reconnecting);
+        assert_eq!(silent.last_error.as_deref(), Some("the sign-in can't be read"));
+        // A state that already says why is left, with the time added.
+        let refused = MuxBusDeliveryStatus { state: MuxBusDeliveryState::NeedsSignIn, since_ms: 5, ..Default::default() };
+        let told = with_sign_in(refused, why);
+        assert_eq!((told.state, told.since_ms, told.sign_in_unreadable_since_ms), (MuxBusDeliveryState::NeedsSignIn, 5, Some(1_000)));
+        assert_eq!(with_sign_in(connected(false), None), connected(false));
+    }
     use crate::backend::reactive::held_notes;
 
     fn note(agent: &str, text: &str, kind: NoteKind) -> Note {
@@ -448,6 +477,7 @@ mod tests {
     /// read: noticing the unlock reads it again.
     #[test]
     fn an_unlock_reads_the_vault_key_again() {
+        if crate::test_support::ran_in_own_process() { return; } // it forgets the Vault key, which every test here shares
         start_unlocked();
         use crate::backend::vault::seal;
         use crate::identity::linux_keyring::{fake, refuse_while_locked};
@@ -485,6 +515,7 @@ mod tests {
 
     #[test]
     fn an_unlock_reads_again_what_was_left_out_for_want_of_the_vault_key() {
+        if crate::test_support::ran_in_own_process() { return; } // it forgets the Vault key, which every test here shares
         start_unlocked();
         use crate::backend::vault::seal;
         use crate::identity::linux_keyring::{fake, refuse_while_locked};

@@ -65,6 +65,8 @@ export interface ComposerCtx {
     escClearedDraft: string | null;
     /** What the box holds while that snapshot can be restored: nothing after an Esc-clear, the pick after Ctrl+R. */
     undoWhile: string;
+    /** Set while the agent's stored draft is being read: nothing is written over it until then. */
+    storedUnread?: boolean;
     /** True between compositionstart and compositionend. */
     composing: boolean;
     typingScrollPending: boolean;

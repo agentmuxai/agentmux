@@ -294,15 +294,23 @@ async fn send_over_lan(state: &AppState, row: &HeldJekt, url: &str, auth_key: &s
     };
     match forward_inject_to_peer(state, &req, &signed, peer).await {
         ForwardOutcome::Delivered(_) => Sent::Delivered,
-        // The peer kept it itself (it holds for an agent that cannot work): ours is a second copy.
-        ForwardOutcome::Refused(body) if body.get("held").and_then(|v| v.as_bool()) == Some(true) => Sent::Gone,
-        ForwardOutcome::Refused(_) => Sent::Refused,
+        ForwardOutcome::Refused(body) => after_refusal(&body),
         ForwardOutcome::Stale | ForwardOutcome::NoAnswer => {
             state.lan_discovery.evict_agent(&row.target_agent);
             Sent::Later
         }
         ForwardOutcome::Inconclusive => Sent::Later,
     }
+}
+
+/// What a held message comes to when the peer that has its agent answered `body`, a refusal.
+fn after_refusal(body: &serde_json::Value) -> Sent {
+    if body.get("held").and_then(|v| v.as_bool()) == Some(true) {
+        return Sent::Gone; // it kept the message itself (it holds for an agent that cannot work): ours is a second copy
+    }
+    // `busy` says nothing about the message: not one of the refusals that end the hold.
+    let busy = body.get("refused_reason").and_then(|v| v.as_str()) == Some("busy");
+    if busy { Sent::Later } else { Sent::Refused }
 }
 
 /// Whether a row's 24 h hold, or the sender's own deadline, has run out: it is dropped, not sent.

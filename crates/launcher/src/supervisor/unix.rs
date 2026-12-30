@@ -858,7 +858,7 @@ pub(crate) async fn run_unix(
             Ok(()) => log(&format!("upgrade: started {staged} (confirmed {}s ago)", at.elapsed().as_secs())),
             Err(e) => {
                 log(&format!("upgrade: couldn't start {staged}: {e}"));
-                crate::install_gate::show_start_failure("AgentMux upgrade", &format!("AgentMux couldn't start the new version:\n{staged}\n\n{e}"));
+                not_started(&staged, &e, launcher_exe_dir, &paths.common.instance_dir, &socket_path);
             }
         }
     }
@@ -882,6 +882,19 @@ fn offer_go_back(version: &str, launcher_exe_dir: &std::path::Path, data_dir: &s
 #[cfg(not(target_os = "linux"))]
 fn offer_go_back(_version: &str, _launcher_exe_dir: &std::path::Path, _data_dir: &std::path::Path, _why: &str) -> srv_spawner::GoBack {
     srv_spawner::GoBack::NotOffered
+}
+
+/// The new version did not start, because of `why`. A portable or an AppImage starts again itself, and its window says why;
+/// otherwise it is said here. The single-instance socket goes first: the version that starts takes it.
+fn not_started(staged: &crate::upgrade_restart::Staged, why: &std::io::Error, exe_dir: &std::path::Path, instance_dir: &std::path::Path, socket_path: &str) {
+    let _ = std::fs::remove_file(socket_path);
+    #[cfg(target_os = "linux")]
+    if matches!(staged, crate::upgrade_restart::Staged::Launcher(new) if crate::upgrade_linux::start_this_version_again(new, why, exe_dir, instance_dir)) {
+        return;
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (exe_dir, instance_dir);
+    crate::install_gate::show_start_failure("AgentMux upgrade", &format!("AgentMux couldn't start the new version:\n{staged}\n\n{why}"));
 }
 
 /// srv is gone. An agent CLI it didn't close (srv was killed, crashed, or ran

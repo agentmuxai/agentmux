@@ -79,8 +79,16 @@ fn check_in(sent: &mut Vec<(String, i64)>, connection: &str, now: i64) -> Option
 
 /// Where the inbox is kept: one small file for every connection, in the folder AgentMux keeps the assistants' things in.
 fn inbox_path() -> PathBuf {
+    // A test never writes to the config folder of whoever runs it.
+    #[cfg(test)]
+    return std::env::temp_dir().join(format!("assistant-inbox-srv-{}.json", std::process::id()));
+    #[cfg(not(test))]
     crate::backend::base::get_mux_config_dir().join("assistants").join("inbox.json")
 }
+
+#[cfg(test)]
+#[path = "inbox_pull_tests.rs"]
+mod pull_path_tests;
 
 /// The mail in the file; none when there is no file or it cannot be read (a damaged file is the same as an empty inbox).
 fn read_inbox(path: &Path) -> Vec<Mail> {

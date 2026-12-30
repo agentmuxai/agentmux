@@ -742,3 +742,18 @@ fn a_repeat_whose_check_failed_is_not_confirmed_on_the_record_of_the_first() {
     record(&s, &env, &waiting("m-1", "drone"), "Beeb", NOW);
     assert!(confirm_as(&s, &env, "uid-agenty", "m-1").is_err());
 }
+
+/// Two different messages under one id are passed to the person together, with the failed checks of both, whichever came first.
+#[test]
+fn the_failed_checks_of_two_messages_under_one_id_are_kept_together() {
+    let lan = FailedChecks { lan: true, ..Default::default() };
+    let host = FailedChecks { host: true, ..Default::default() };
+    for (first, second, kept) in [(FailedChecks::default(), lan, lan), (lan, FailedChecks::default(), lan), (host, lan, host.and(lan))] {
+        let (s, env) = (store(), Fake::new());
+        arrive(&s, &env, &NewWaiting { failed: first, ..waiting("m-1", "drone") });
+        let other = NewWaiting { failed: second, digest: "other words", ..waiting("m-1", "drone") };
+        assert!(record(&s, &env, &other, "Beeb", NOW).is_none(), "no lead decides either");
+        let row = s.jekt_waiting_by_msg("m-1").unwrap().remove(0);
+        assert_eq!((row.state, row.failed), (WaitState::Raised, Some(kept)));
+    }
+}
