@@ -19,6 +19,7 @@ pub(super) fn request_for(uid: &str, name: &str, key_label: &str) -> VaultReques
     VaultRequest {
         id: uuid::Uuid::new_v4().to_string(),
         agent: uid.to_string(),
+        agent_uid: uid.to_string(),
         kind: KEY_KIND.to_string(),
         label: key_label.to_string(),
         why: format!(

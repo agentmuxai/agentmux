@@ -17,6 +17,7 @@ vi.mock("@/app/store/mps", () => ({ onMuxEvent: () => () => {} }));
 const use = (over: Partial<UseRequest> = {}): UseRequest => ({
     id: "use-1",
     agent: "Agent1",
+    agent_uid: "",
     entry_id: "ssn-alex",
     entry_label: "Alex",
     what: "Social Security number",

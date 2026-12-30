@@ -25,7 +25,7 @@ import { openPaneModal, paneRequests, type PaneRequestHandle, type PaneRequestPr
 import { VaultEntryForm } from "@/app/view/vault/vault-entry-form";
 import { vaultKind } from "@/app/view/vault/vault-kinds";
 import { RequestDetails } from "@/app/view/vault/vault-request-details";
-import { deepSeekKeyRequestIds, declineRequest, denyAllFrom, followVault, pendingFrom, refreshVaultRequests, vaultAvailable, vaultRequestAnswerable, vaultRequests, vaultUses } from "@/app/view/vault/vault-store";
+import { deepSeekKeyRequestIds, declineRequest, denyAllFrom, followVault, pendingFrom, refreshVaultRequests, vaultAvailable, vaultRequestAnswerable, vaultRequests, vaultUses, type Asker } from "@/app/view/vault/vault-store";
 import { CLIP, clip } from "@/app/view/vault/vault-clip";
 import { Clipped, createUseAnswer, promptTitle, UseQuestion } from "@/app/view/vault/vault-use-question";
 import type { UseRequest } from "@/types/rpc/UseRequest";
@@ -43,11 +43,11 @@ function CardActions(props: { children: JSX.Element }): JSX.Element {
 }
 
 /** "Deny all from <agent>", while that agent waits on more than one request (spec §7). */
-function DenyAll(props: { agent: string }): JSX.Element {
+function DenyAll(props: { of: Asker }): JSX.Element {
     return (
-        <Show when={pendingFrom(props.agent) > 1}>
-            <Button tone="danger" density="compact" class="vault-request-card-deny-all" onClick={() => denyAllFrom(props.agent)}>
-                <Slotted k="vaultRequestCards.denyAll" params={{ n: pendingFrom(props.agent) }} slots={{ agent: () => <Clipped text={props.agent} max={CLIP.name} /> }} />
+        <Show when={pendingFrom(props.of) > 1}>
+            <Button tone="danger" density="compact" class="vault-request-card-deny-all" onClick={() => denyAllFrom(props.of)}>
+                <Slotted k="vaultRequestCards.denyAll" params={{ n: pendingFrom(props.of) }} slots={{ agent: () => <Clipped text={props.of.agent} max={CLIP.name} /> }} />
             </Button>
         </Show>
     );
@@ -71,7 +71,7 @@ export function VaultUseCard(props: { use: UseRequest } & PaneRequestProps): JSX
                 {shown}
             </h3>
             <UseQuestion use={props.use} answer={answer} Body={CardBody} Actions={CardActions} warnedAbove />
-            <DenyAll agent={props.use.agent} />
+            <DenyAll of={props.use} />
         </section>
     );
 }
@@ -130,7 +130,7 @@ export function VaultRequestCard(props: { request: VaultRequest } & PaneRequestP
                     <span class="warden-manager-dim">{t("vaultRequestCards.needsDesktop")}</span>
                 )}
             </div>
-            <DenyAll agent={r.agent} />
+            <DenyAll of={r} />
         </section>
     );
 }

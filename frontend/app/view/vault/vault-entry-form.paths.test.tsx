@@ -103,6 +103,7 @@ const entry = (over: Partial<VaultEntryInfo> = {}): VaultEntryInfo => ({
 const req = (over: Partial<VaultRequest> = {}): VaultRequest => ({
     id: "r1",
     agent: "Clamk",
+    agent_uid: "",
     kind: "api-key",
     label: "Stripe key",
     why: "to open the invoices",
