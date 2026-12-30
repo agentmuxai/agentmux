@@ -159,7 +159,7 @@ why_refused() {
     {
         echo "--- ssh configuration"; ls -l /etc/ssh/sshd_config /etc/ssh/sshd_config.d/
         echo "--- listening"; sudo ss -Htlnpe
-        echo "--- connections"; sudo ss -Htnp state established
+        echo "--- connections, in every state: the check counts more than the established ones"; sudo ss -Htanp
         echo "--- unix sockets naming ssh"; grep -i ssh /proc/net/unix
     } >"$T/refused-why.log" 2>&1
 }
