@@ -252,6 +252,10 @@ pub struct TurnLedger {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub refused: Option<String>,
+    /// The model said or did something in this turn.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(skip)]
+    pub worked: bool,
 }
 
 impl TurnLedger {
@@ -644,6 +648,7 @@ impl TurnActivityTrackerInner {
             end: None,
             cancelled: false,
             refused: None,
+            worked: false,
         });
     }
 
@@ -1031,6 +1036,13 @@ impl TurnActivityTracker {
         let mut inner = self.inner.lock().unwrap();
         if let Some(ledger) = inner.ledger.as_mut().filter(|l| l.active) {
             ledger.cancelled = true;
+        }
+    }
+
+    /// The model said or did something in the turn now running.
+    pub fn note_turn_worked(&self) {
+        if let Some(ledger) = self.inner.lock().unwrap().ledger.as_mut().filter(|l| l.active) {
+            ledger.worked = true;
         }
     }
 

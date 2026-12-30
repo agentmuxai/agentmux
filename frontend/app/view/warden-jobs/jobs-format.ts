@@ -116,6 +116,7 @@ const REASON_KEYS: Record<string, string> = {
     target_missing: "swarm.cron.noTarget",
     target_stopped: "swarm.cron.notRunning",
     held: "drone.runs.waitingForAgent",
+    refused: "jobsFormat.reason.refused",
     superseded: "jobsFormat.reason.superseded",
     passed_on: "jobsFormat.reason.passedOn",
     expired: "jobsFormat.reason.expired",

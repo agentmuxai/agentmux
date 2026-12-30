@@ -32,6 +32,7 @@ pub mod paused;
 pub mod peer_presence;
 pub mod policy;
 pub mod poll;
+pub mod refused;
 pub mod remote;
 pub mod reporters;
 pub mod reservation;
@@ -556,13 +557,6 @@ impl RunLedger {
             tracing::warn!(job_id = %job.id, error = %e, "jobs: couldn't record missed slots");
         }
         self.changed(&job.id);
-    }
-
-    /// The followed turn was refused for `why`: said on the run before it is closed.
-    pub fn turn_refused(&self, run_id: &str, why: &str) {
-        if let Err(e) = self.store.job_run_note_refused(run_id, why, &format!("{}{why}", policy::NOT_FINISHED)) {
-            tracing::warn!(run_id, error = %e, "jobs: couldn't record a refused turn");
-        }
     }
 
     /// The followed turn ended (or never showed up).

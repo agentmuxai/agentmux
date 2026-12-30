@@ -29,6 +29,7 @@
 
 pub mod expr;
 pub mod schedule;
+mod pending;
 pub mod start;
 mod wake;
 
@@ -823,24 +824,12 @@ impl CronScheduler {
                 continue;
             }
             let job = self.jobs_store.as_ref().and_then(|s| s.cron_get(&run.job_id).ok().flatten());
-            let expired = match (&job, run.scheduled_for_ms) {
-                // No later slot ends a one-time job's fire, and being switched off once fired isn't a pause: a day does,
-                // or its age limit.
-                (Some(job), Some(slot)) if job.trigger_kind == crate::backend::jobs::definition::trigger_kind::ONCE => {
-                    now - slot > ONCE_LATE_LIMIT_MS
-                        || is_expired_by_age(job.created_at, job.max_age_secs, now / 1000)
-                        || jobs::policy::once_retimed(job, Some(slot))
-                }
-                (Some(job), Some(slot)) => {
-                    // A pause ends it at once; an age bound only once passed;
-                    // max_fires reached means it may not fire at all.
-                    let stopped = !job.enabled && !self.within_age_bound(job, now);
-                    let at_max = job.max_fires.is_some_and(|max| job.fire_count >= max);
-                    stopped || at_max || jobs::next_slot_after(job, slot).is_none_or(|next| next <= now)
-                }
-                _ => true,
-            };
-            if expired {
+            // A run waiting after a refused turn has rules of its own (`pending.rs`).
+            let refused = run.reason == job_runs::reason::REFUSED;
+            if refused && !self.refused_run_is_due(&runs, job.as_ref(), &run, now) {
+                continue;
+            }
+            if !refused && self.pending_fire_over(job.as_ref(), run.scheduled_for_ms, now) {
                 runs.expire_pending(&run.id);
                 continue;
             }
@@ -885,8 +874,11 @@ impl CronScheduler {
             // miss when it first went undelivered, and a pending fire that
             // misses again stays pending (it is retried, not a new miss).
             if outcome.sent() {
-                self.record_result(&job.id, &outcome);
-                self.stop_at_max_fires(&job.id);
+                // A refused fire sent again was counted when it first went.
+                if !refused {
+                    self.record_result(&job.id, &outcome);
+                    self.stop_at_max_fires(&job.id);
+                }
                 delivered += 1;
                 self.publish_changed();
             }

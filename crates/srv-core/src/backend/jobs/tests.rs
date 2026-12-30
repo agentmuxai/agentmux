@@ -22,6 +22,7 @@ fn turn(turn_id: i64, started: i64, ended: Option<i64>, end: Option<&str>, cost:
         output_tokens: 120,
         steps: 3,
         refused: None,
+        worked: false,
     }
 }
 
@@ -33,6 +34,14 @@ fn a_refused_turn_does_not_end_its_run_as_done() {
     let end = on_turn(&mut armed(1_000), &refused);
     let Some(Effect::Finish { infra: status, summary, .. }) = end.last() else { panic!("{end:?}") };
     assert_eq!((*status, summary.as_str()), (infra::ERROR, "not finished: Not signed in"));
+    // It may wait only when its fire began the turn and the model did nothing in it.
+    let may_wait = |turn: &TurnSeen| on_turn(&mut armed(1_000), turn).into_iter().find_map(|e| match e {
+        Effect::Refused { may_wait, .. } => Some(may_wait),
+        _ => None,
+    });
+    assert_eq!(may_wait(&refused), Some(true));
+    assert_eq!(may_wait(&TurnSeen { worked: true, ..refused.clone() }), Some(false), "it had begun work");
+    assert_eq!(may_wait(&TurnSeen { started_at_ms: 500, ..refused.clone() }), Some(false), "the turn was already running");
     // Never the whole run again: not for the sign-in, the account or the limit, nor for a why that reads as transient.
     for why in ["Not signed in", "Not authenticated", "Account refused", "Usage limit reached", "Overloaded"] {
         let run = JobRun { infra: (*status).to_string(), links: serde_json::json!({ "refused": why }), ..Default::default() };

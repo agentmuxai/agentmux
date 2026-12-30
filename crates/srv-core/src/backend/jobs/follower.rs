@@ -40,6 +40,8 @@ pub struct TurnSeen {
     pub steps: i64,
     /// Why the harness refused the turn, when it did.
     pub refused: Option<String>,
+    /// The model said or did something in the turn.
+    pub worked: bool,
 }
 
 impl TurnSeen {
@@ -55,6 +57,7 @@ impl TurnSeen {
             output_tokens: i64_at("output_tokens").unwrap_or(0),
             steps: i64_at("steps").unwrap_or(0),
             refused: data.get("refused").and_then(|v| v.as_str()).map(str::to_string),
+            worked: data.get("worked").and_then(|v| v.as_bool()).unwrap_or(false),
         })
     }
 
@@ -90,8 +93,9 @@ pub struct Armed {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
     Bind { turn_id: i64, partial: bool },
-    /// The harness refused the turn, said before the run is finished.
-    Refused { why: String },
+    /// The harness refused the turn, said before the run is finished. `may_wait`: the run's fire began the turn and the
+    /// model did nothing in it, so it may be sent again instead of finished (`refused.rs`).
+    Refused { why: String, may_wait: bool },
     Finish { infra: &'static str, cost: Option<RunCost>, summary: String },
     /// The turn is still going and has spent `cap` dollars: stop it.
     OverBudget { cost: RunCost, cap: f64 },
@@ -132,7 +136,7 @@ pub fn on_turn(a: &mut Armed, t: &TurnSeen) -> Vec<Effect> {
         let (status, summary) = match &t.refused {
             // The CLI ends such a turn as any other, having done nothing with what it was given.
             Some(why) => {
-                out.push(Effect::Refused { why: why.clone() });
+                out.push(Effect::Refused { why: why.clone(), may_wait: !a.partial && !t.worked });
                 (infra::ERROR, format!("{}{why}", super::policy::NOT_FINISHED))
             }
             None if end == "exited" => (infra::INTERRUPTED, String::new()),
@@ -272,7 +276,11 @@ async fn apply(ledger: &Arc<RunLedger>, armed: &mut HashMap<String, Vec<Armed>>,
             for e in effects {
                 match e {
                     Effect::Bind { turn_id, partial } => ledger.turn_bound(&run_id, turn_id, partial),
-                    Effect::Refused { why } => ledger.turn_refused(&run_id, &why),
+                    Effect::Refused { why, may_wait } => {
+                        if ledger.turn_refused(&run_id, &why, may_wait) {
+                            break;
+                        }
+                    }
                     Effect::Finish { infra, cost, summary } => ledger.turn_finished(&run_id, infra, cost, &summary),
                     Effect::OverBudget { cost, cap } => ledger.over_budget(&run_id, cost, cap),
                 }

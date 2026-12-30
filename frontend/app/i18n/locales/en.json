@@ -7893,6 +7893,7 @@
     "jobsFormat.reason.appOff": "AgentMux was off",
     "jobsFormat.reason.asleep": "the computer was asleep",
     "jobsFormat.reason.superseded": "replaced by a newer fire",
+    "jobsFormat.reason.refused": "the agent's turn was refused",
     "jobsFormat.reason.passedOn": "the agent's computer holds it",
     "jobsFormat.reason.expired": "agent didn't come back in time",
     "jobsFormat.reason.overlap": "previous run still going",

@@ -52,12 +52,100 @@ async fn a_report_does_not_make_a_refused_run_retryable() {
     let job = make(&rig, "j-refused", |j| j.policy.retries = 2);
     let run = rig.sched.fire(&job, slot(0)).await.run_id.unwrap();
     rig.store.job_run_report(&run, "ok", "posted it, then hit a rate limit", &serde_json::Value::Null).unwrap();
-    rig.ledger.turn_refused(&run, "Usage limit reached");
+    assert!(!rig.ledger.turn_refused(&run, "Usage limit reached", false));
     rig.ledger.turn_finished(&run, infra::ERROR, None, "not finished: Usage limit reached");
 
     assert_eq!(rig.runs("j-refused").len(), 1, "no retry");
     let summary = rig.store.job_run_get(&run).unwrap().unwrap().summary;
     assert_eq!(summary, "not finished: Usage limit reached. Reported first: posted it, then hit a rate limit");
+}
+
+// ── refused turns ───────────────────────────────────────────────────────
+
+fn run_of(rig: &Rig, id: &str) -> crate::backend::storage::job_runs::JobRun {
+    rig.store.job_run_get(id).unwrap().unwrap()
+}
+
+/// Fire `job` and have its turn refused before any work; the run is noted as one message.
+async fn refused(rig: &Rig, job: &CronJob, at: Option<i64>) -> String {
+    let id = match at {
+        Some(n) => rig.sched.fire(job, slot(n)).await.run_id.unwrap(),
+        None => rig.sched.run_now(job, "operator").await.run_id.unwrap(),
+    };
+    rig.store.job_run_add_links(&id, &serde_json::json!({ "send_again": { "owner": "" } })).unwrap();
+    assert!(rig.ledger.turn_refused(&id, "Not signed in", true));
+    id
+}
+
+fn due(rig: &Rig, id: &str) {
+    let wait = serde_json::json!({ "refused_wait": { "why": "Not signed in", "not_before_ms": 0 } });
+    rig.store.job_run_add_links(id, &wait).unwrap();
+}
+
+/// Refused before any work, the run waits and is then sent again, once, without counting as another fire.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_refused_before_any_work_waits_and_is_sent_again() {
+    let rig = rig();
+    *rig.present.lock().unwrap() = true;
+    let job = make(&rig, "j-wait", |j| j.policy.retries = 2);
+    let id = refused(&rig, &job, Some(0)).await;
+    let run = run_of(&rig, &id);
+    assert_eq!((run.state.as_str(), run.reason.as_str(), run.ended_at_ms), (state::PENDING, reason::REFUSED, None));
+    assert_eq!(rig.sched.deliver_pending().await, 0, "not at once");
+
+    due(&rig, &id);
+    rig.answer(DELIVERED);
+    assert_eq!(rig.sched.deliver_pending().await, 1);
+    assert_eq!(run_of(&rig, &id).state, state::RUNNING);
+    assert_eq!(rig.runs("j-wait").len(), 1, "the same run, no retry");
+    assert_eq!(rig.fire_count("j-wait"), 1);
+}
+
+/// One run of a job waits, the newest; a Run now is not replaced.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_newest_refused_run_waits() {
+    let rig = rig();
+    let job = make(&rig, "j-newest", |_| {});
+    let first = refused(&rig, &job, Some(0)).await;
+    let by_hand = refused(&rig, &job, None).await;
+    let first = run_of(&rig, &first);
+    assert_eq!((first.state.as_str(), first.reason.as_str()), (state::MISSED, reason::REFUSED));
+    assert_eq!(first.summary, "not finished: Not signed in");
+
+    let last = refused(&rig, &job, Some(1)).await;
+    let by_hand = run_of(&rig, &by_hand);
+    assert_eq!((by_hand.state.as_str(), by_hand.ended_at_ms), (state::PENDING, None), "never replaced");
+    assert_eq!(run_of(&rig, &last).state, state::PENDING);
+}
+
+/// A schedule paused or deleted while a run waits: nothing is sent, and the run says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_paused_or_deleted_schedule_sends_nothing_again() {
+    let rig = rig();
+    *rig.present.lock().unwrap() = true;
+    let paused = make(&rig, "j-paused", |_| {});
+    let deleted = make(&rig, "j-deleted", |_| {});
+    let a = refused(&rig, &paused, Some(0)).await;
+    let b = refused(&rig, &deleted, Some(0)).await;
+    due(&rig, &a);
+    due(&rig, &b);
+    rig.store.cron_set_enabled("j-paused", false).unwrap();
+    rig.store.cron_delete("j-deleted").unwrap();
+
+    assert_eq!(rig.sched.deliver_pending().await, 0);
+    assert_eq!(run_of(&rig, &a).summary, "not sent again: the schedule is off");
+    assert_eq!(run_of(&rig, &b).summary, "not sent again: the schedule was deleted");
+    assert!(run_of(&rig, &a).ended_at_ms.is_some() && run_of(&rig, &b).ended_at_ms.is_some());
+}
+
+/// A drone that does more than send one message is never run again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_not_noted_as_one_message_does_not_wait() {
+    let rig = rig();
+    let job = make(&rig, "j-not-noted", |_| {});
+    let id = rig.sched.fire(&job, slot(0)).await.run_id.unwrap();
+    assert!(!rig.ledger.turn_refused(&id, "Not signed in", true));
+    assert_eq!(run_of(&rig, &id).state, state::RUNNING, "left to be finished");
 }
 
 // ── overlap ─────────────────────────────────────────────────────────────

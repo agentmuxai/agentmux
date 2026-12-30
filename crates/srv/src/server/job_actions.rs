@@ -79,6 +79,9 @@ pub(crate) async fn run_action(state: &AppState, job: CronJob, run_id: &str) -> 
             }
         }
         Ok(Action::Drone { drone_id, run_on }) => {
+            if let Some(why) = note_or_check_send_again(state, run_id, &drone_id) {
+                return ActionOutcome::Failed(why.to_string());
+            }
             // An agent's drone job runs only when its drone starts nothing that spends (no Agent or spawn step) and
             // passes the same check an agent's `Drone fire` does. A drone that spends stays refused until an agent's
             // drone job gets a notice with a veto window and run limits (a temporary gate, not a rule).
@@ -134,6 +137,42 @@ pub(crate) async fn run_action(state: &AppState, job: CronJob, run_id: &str) -> 
         }
         Ok(other) => ActionOutcome::Failed(format!("action kind {} has nothing to run here", other.kind())),
         Err(e) => ActionOutcome::Failed(format!("the job's action doesn't read: {e}")),
+    }
+}
+
+/// A run of a one-Message drone may be sent again after a refused turn (`jobs::refused`): the drone's owner is noted at
+/// its fire. For a run that waits, why it is not sent, when it is not.
+fn note_or_check_send_again(state: &AppState, run_id: &str, drone_id: &str) -> Option<&'static str> {
+    use crate::backend::storage::drone_store::DroneStore;
+    use crate::backend::storage::job_runs::reason;
+    use crate::drone::access::DroneAccessStore;
+    let ledger = state.cron_scheduler.runs()?;
+    let run = ledger.store().job_run_get(run_id).ok().flatten()?;
+    let drone = state.id_store.drone_get(drone_id).ok().flatten();
+    let kind = drone.as_ref().and_then(|d| super::drone_handlers::one_step_kind(&d.graph));
+    let owner = state.id_store.access_get(drone_id).ok().map(|access| access.owner);
+    if run.reason == reason::REFUSED {
+        return not_sent_again(&run.links[jobs::refused::SEND_AGAIN], drone.is_some(), kind.as_deref(), owner.as_deref());
+    }
+    if let (Some("message"), Some(owner)) = (kind.as_deref(), owner) {
+        let note = serde_json::json!({ jobs::refused::SEND_AGAIN: { "owner": owner } });
+        if let Err(e) = ledger.store().job_run_add_links(run_id, &note) {
+            tracing::warn!(run_id, error = %e, "jobs: couldn't note that a run may be sent again");
+        }
+    }
+    None
+}
+
+/// `noted` is what the run's first fire noted; the rest is the drone as it is now.
+fn not_sent_again(noted: &serde_json::Value, there: bool, kind: Option<&str>, owner: Option<&str>) -> Option<&'static str> {
+    if !there {
+        Some("not sent again: the drone was deleted")
+    } else if kind != Some("message") {
+        Some("not sent again: the drone is no longer one message")
+    } else if owner.is_none() || noted["owner"].as_str() != owner {
+        Some("not sent again: the drone changed owner")
+    } else {
+        None
     }
 }
 
@@ -384,6 +423,22 @@ mod tests {
     use super::*;
     use crate::backend::reactive::types::{DroneRun, InjectionRequest};
     use crate::server::jekt_hold::held_row;
+
+    /// A waiting run is sent again only by the drone as it was fired: there, one message, the same owner.
+    #[test]
+    fn a_changed_drone_sends_nothing_again() {
+        let noted = serde_json::json!({ "owner": "uid-a" });
+        let message = Some("message");
+        assert_eq!(not_sent_again(&noted, true, message, Some("uid-a")), None);
+        assert_eq!(not_sent_again(&noted, false, None, Some("uid-a")), Some("not sent again: the drone was deleted"));
+        assert!(not_sent_again(&noted, true, None, Some("uid-a")).is_some(), "it has other steps now");
+        for owner in [Some("uid-b"), Some(""), None] {
+            assert_eq!(not_sent_again(&noted, true, message, owner), Some("not sent again: the drone changed owner"), "{owner:?}");
+        }
+        // A note changed by hand can only keep the run from being sent: the message is the drone's own either way.
+        let edited = serde_json::json!({ "owner": "uid-b" });
+        assert!(not_sent_again(&edited, true, message, Some("uid-a")).is_some());
+    }
 
     #[tokio::test]
     async fn a_message_drones_agent_is_away_until_it_registers() {

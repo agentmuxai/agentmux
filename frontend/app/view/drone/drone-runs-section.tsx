@@ -214,7 +214,8 @@ function waitsForAnswer(row: RunRow): boolean {
 /** Its message isn't sent yet (srv keeps the run `pending`): the agent isn't running and the run tries again, or the
  *  message is held for the agent. */
 function waitsForAgent(row: RunRow): boolean {
-    return row.result === "pending" && row.ended_at_ms == null && (row.reason === "target_stopped" || row.reason === "held");
+    const why = row.reason === "target_stopped" || row.reason === "held" || row.reason === "refused";
+    return row.result === "pending" && row.ended_at_ms == null && why;
 }
 
 /** Its message went from the hold after the Drone run had ended, so that run's Message step still says it was held. */

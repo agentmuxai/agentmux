@@ -188,6 +188,8 @@ async fn a_refused_turn_says_why_on_its_record() {
     let (c, seen) = start("blk-ledger-refused", &stub, "SIGNIN this one");
     wait_until("the turn to end", || !ended_turns(&seen).is_empty()).await;
     assert!(ended_turns(&seen)[0].refused.is_some(), "{:?}", ended_turns(&seen));
+    // The stub answers before it refuses, as a turn that hits a limit part way does.
+    assert!(ended_turns(&seen)[0].worked, "{:?}", ended_turns(&seen));
 
     let _ = c.shutdown(std::time::Instant::now() + std::time::Duration::from_secs(5)).await;
     let _ = std::fs::remove_file(stub);

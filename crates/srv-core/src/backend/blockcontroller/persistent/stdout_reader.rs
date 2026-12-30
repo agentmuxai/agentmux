@@ -384,6 +384,9 @@ impl StdoutReader {
             }
         }
         let release_parked_notices = self.observe_frame(parsed);
+        if crate::backend::cli_native::frame::model_output(parsed) {
+            self.health_read.note_turn_worked();
+        }
         let FrameVerdict { is_result_frame, inband_error, early_failure } = self.frame_verdict(parsed);
         let ended_because = self.watch_for_loops(parsed, is_result_frame).or_else(|| (if is_result_frame { loop_stop::take_end(&self.block_id_read) } else { None }).map(str::to_string));
         // Claude's turn-ending marker. Persistent mode never exits

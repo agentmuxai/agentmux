@@ -128,6 +128,8 @@ pub mod reason {
     /// The run's message is held for its agent, which can't take it now; the run stays `pending` until it lands or is
     /// dropped (`jobs::held`).
     pub const HELD: &str = "held";
+    /// The run's turn was refused before the model did anything; it stays `pending` to be fired again (`jobs::refused`).
+    pub const REFUSED: &str = "refused";
     /// The message went to the computer its agent is on, which holds it; how it ends there isn't heard here. The run
     /// ends as a `pending` one does, with this reason: no failure, and no recovery of a failing job.
     pub const PASSED_ON: &str = "passed_on";
@@ -701,14 +703,15 @@ impl Store {
     /// End a job's waiting pending fires (other than `except`) with `why`
     /// (`superseded`, `expired`, `paused`). Returns their ids. A run whose message is held is one of them only for a
     /// pause, which takes the message back (never a Run now's); otherwise that message still goes, and its run ends with it.
+    /// The same for a run waiting after a refused turn.
     pub fn job_runs_end_pending(&self, job_id: &str, except: &str, why: &str, now_ms: i64) -> Result<Vec<String>, StoreError> {
         let conn = self.conn().lock().unwrap();
         let mut stmt = conn.prepare(
             "UPDATE db_job_runs SET reason = ?3, ended_at_ms = ?4
-              WHERE job_id = ?1 AND id <> ?2 AND state = 'pending' AND (reason <> ?5 OR (?3 = ?6 AND trigger_kind <> 'manual')) AND ended_at_ms IS NULL
+              WHERE job_id = ?1 AND id <> ?2 AND state = 'pending' AND (reason NOT IN (?5, ?7) OR (?3 = ?6 AND trigger_kind <> 'manual')) AND ended_at_ms IS NULL
               RETURNING id",
         )?;
-        let rows = stmt.query_map(params![job_id, except, why, now_ms, reason::HELD, reason::PAUSED], |r| r.get(0))?;
+        let rows = stmt.query_map(params![job_id, except, why, now_ms, reason::HELD, reason::PAUSED, reason::REFUSED], |r| r.get(0))?;
         Ok(rows.collect::<Result<Vec<String>, _>>()?)
     }
 
@@ -948,6 +951,29 @@ impl Store {
         tx.execute("UPDATE db_job_runs SET links = ?2, summary = ?3 WHERE id = ?1", params![id, links.to_string(), clip_summary(&summary)])?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// A running run goes back to waiting after a refused turn: `pending`, reason `refused`, `wait` in its links.
+    pub fn job_run_wait_after_refusal(&self, id: &str, wait: &serde_json::Value) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let n = conn.execute(
+            "UPDATE db_job_runs SET state = ?2, reason = ?3, summary = '',
+                    links = json_set(CASE WHEN json_valid(links) THEN links ELSE '{}' END, '$.refused_wait', json(?4))
+              WHERE id = ?1 AND state = 'running' AND ended_at_ms IS NULL",
+            params![id, state::PENDING, reason::REFUSED, wait.to_string()],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// End a run waiting after a refusal, as missed.
+    pub fn job_run_end_refused(&self, id: &str, summary: &str, now_ms: i64) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let n = conn.execute(
+            "UPDATE db_job_runs SET state = ?2, summary = ?3, ended_at_ms = ?4
+              WHERE id = ?1 AND state = 'pending' AND reason = ?5 AND ended_at_ms IS NULL",
+            params![id, state::MISSED, clip_summary(summary), now_ms, reason::REFUSED],
+        )?;
+        Ok(n > 0)
     }
 
     /// Every open run of `job_source` this channel wrote (`recorded_by`
