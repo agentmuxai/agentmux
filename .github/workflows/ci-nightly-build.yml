@@ -54,6 +54,11 @@ concurrency:
 permissions:
   contents: read
 
+# The tests that open a socket other computers can reach run only when asked (srv-core's test_support::real_network): on a
+# person's Windows each one makes the firewall ask. Nobody sits at these machines, so they run all of them.
+env:
+  AGENTMUX_TEST_NETWORK: "1"
+
 jobs:
   build-and-test:
     name: cargo ${{ matrix.mode }} (${{ matrix.os }}${{ matrix.group && format(', {0}', matrix.group) || '' }})
@@ -314,7 +319,8 @@ jobs:
         if: matrix.mode == 'release'
         run: cargo build --release --workspace
 
-      # Serial (--test-threads=1) for determinism; see note above.
+      # Serial (--test-threads=1) for determinism; see note above. It is also the only run of the tests in one process:
+      # pull requests and releases run one process per test, so the release skill (step 4a) reads this job before a release.
       # --no-fail-fast: every test binary runs and every failure is listed.
       # Without it cargo stops at the first failing binary, and on macOS one
       # failing remote test kept srv's whole suite from running for six nights.

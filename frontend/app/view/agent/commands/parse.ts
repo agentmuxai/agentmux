@@ -14,6 +14,8 @@
  * quoting because their args are either enums or short freeform text.
  */
 
+import { parseBangCommand } from "../bang-command";
+
 /**
  * Parse `/command arg` → `["command", "arg"]`. Leading slash stripped,
  * command name lowercased, arg trimmed. For bare `/command`, returns
@@ -27,4 +29,15 @@ export function parseSlashCommand(input: string): [string, string] {
     const spaceIdx = rest.indexOf(" ");
     if (spaceIdx < 0) return [rest.toLowerCase(), ""];
     return [rest.slice(0, spaceIdx).toLowerCase(), rest.slice(spaceIdx + 1).trim()];
+}
+
+/**
+ * Whether the pane runs this composer input itself, so that none of it goes to the agent: a `!` command, or a `/command`
+ * the registry has. Any other `/word` goes to the agent, and so does anything sent with a file.
+ */
+export function runsInPane(input: string, hasAttachments: boolean, registry: { lookup(name: string): unknown }): boolean {
+    if (hasAttachments) return false;
+    if (parseBangCommand(input) !== null) return true;
+    const [name] = parseSlashCommand(input);
+    return !!name && !!registry.lookup(name);
 }

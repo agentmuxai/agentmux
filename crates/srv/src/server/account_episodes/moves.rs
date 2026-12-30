@@ -116,7 +116,7 @@ pub(super) fn relink(state: &AppState, agent_id: &str, to: &IdentityAccount, pro
     if let Some(watcher) = crate::backend::subagent_watcher::global() {
         watcher.recheck_all_watched_agents();
     }
-    Ok(super::rebind_clearing(&state.mstore, &state.event_bus, before, to, true).1)
+    Ok(super::rebind_clearing(&state.mstore, &state.identity_store, &state.event_bus, before, to, true).1)
 }
 
 /// Restart `block`'s process on the new link, keeping its conversation

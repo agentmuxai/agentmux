@@ -85,9 +85,16 @@ export function renameOwnSend(blockId: string, from: string, to: string, done = 
 /** The sends srv has not answered, by message id, each with whether srv has said since that it has the message. Kept
  *  here, since the pane may be built anew meanwhile and then lists nothing. */
 const underWay = new Map<string, boolean>();
+let started = 0;
 
 export function sendStarts(messageId: string): void {
     underWay.set(messageId, false);
+    started++;
+}
+
+/** How many sends have started in this window, for a caller that asks whether one did since it last looked. */
+export function sendsStarted(): number {
+    return started;
 }
 
 /** srv says that it queued `messageId`, or that the agent has it. */

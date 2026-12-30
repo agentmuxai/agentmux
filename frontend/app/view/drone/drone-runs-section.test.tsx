@@ -104,6 +104,12 @@ describe("a run's details", () => {
         expect(delivered).toContain(JSON.stringify(sent));
     });
 
+    it("offer the run's Kanban task on another board, where the run carries no number for it", () => {
+        const text = detailOf({ links: { kanban_task: { id: "w1", num: null } } });
+        expect(text).toContain("Kanban task");
+        expect(text).not.toContain("null");
+    });
+
     it("count a run that waited from when it first started", () => {
         const text = detailOf({ result: "done", started_at_ms: 51_000, ended_at_ms: 52_000, links: { waited_since_ms: 1_000 } });
         expect(text).toContain("51s");

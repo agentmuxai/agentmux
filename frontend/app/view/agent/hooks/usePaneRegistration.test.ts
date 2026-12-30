@@ -119,6 +119,7 @@ function composer(pane: ReturnType<typeof mount>) {
             showingLaunchActivity: () => true,
         } as any);
         useHeldMessageDelivery({
+            blockId: "b1",
             paneModel: pane.paneModel,
             hasHeldMessages: commands.hasHeldMessages,
             flushHeldMessages: commands.flushHeldMessages,
@@ -264,6 +265,7 @@ async function heldThenStopped(announce: () => void) {
     createRoot((gone) => {
         mounted.push(gone);
         useHeldMessageDelivery({
+            blockId: "b1",
             paneModel: pane.paneModel,
             hasHeldMessages: pane.commands.hasHeldMessages,
             flushHeldMessages: pane.commands.flushHeldMessages,

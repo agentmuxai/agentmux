@@ -34,6 +34,7 @@ fn ask(agent: &str, kind: &str, label: &str, id: &str) -> String {
     let request = requests::VaultRequest {
         id: id.to_string(),
         agent: agent.to_string(),
+        agent_uid: String::new(),
         kind: kind.to_string(),
         label: label.to_string(),
         why: "it needs one".to_string(),

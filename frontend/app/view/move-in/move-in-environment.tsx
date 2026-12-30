@@ -89,6 +89,7 @@ function requestAsVaultRequest(request: SummaryVaultRequest): VaultRequest {
     return {
         id: request.id,
         agent: "Move in",
+        agent_uid: "",
         kind: request.kind,
         label: request.label,
         why: request.why,

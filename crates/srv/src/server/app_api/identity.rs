@@ -381,7 +381,7 @@ pub(crate) async fn link_account(state: &AppState, def_id: &str, (account_id, va
         .is_some_and(|a| crate::server::account_episodes::is_bad_key(&a));
     if !is_bad {
         // An agent whose last turn failed on the old login is told it is signed in only if this key passed its check.
-        crate::server::account_episodes::after_rebind_telling(&state.mstore, &state.event_bus, failed, account_id, valid);
+        crate::server::account_episodes::after_rebind_telling(&state.mstore, &state.identity_store, &state.event_bus, failed, account_id, valid);
     }
     crate::server::account_episodes::refresh_linked_auth_env(&state.mstore, &state.event_bus, &state.identity_store, def_id, account_id, provider);
     Ok(())
@@ -487,7 +487,7 @@ pub(crate) fn identity_self_unlink(
     );
     if unlinked {
         // No account left: whatever limit its panes carried belonged to the one it left.
-        crate::server::account_episodes::after_rebind(&state.mstore, &state.event_bus, failed, "");
+        crate::server::account_episodes::after_rebind(&state.mstore, &state.identity_store, &state.event_bus, failed, "");
         state.broker.publish_event_for::<crate::backend::mps_events::AgentIdentitiesChanged>(&req.agent_id, &(), vec![], 0);
     }
     Ok(IdentitySelfUnlinkResult { unlinked })
@@ -596,7 +596,7 @@ pub(crate) async fn identity_account_validate_stored_impl<'o>(
     // credential-validity answer is genuinely correct and callers use it to
     // check a key, not to predict a spawn — but do not read `valid` as
     // "this agent can launch". See the note in identity_self_accounts_impl.
-    let (acct, _account_store) = crate::identity::resolver::resolve_account(&state.id_store, &state.identity_store, account_id)
+    let (acct, account_store) = crate::identity::resolver::resolve_account(&state.id_store, &state.identity_store, account_id)
         .map_err(|e| format!("identity.account.validate: {e}"))?
         .ok_or_else(|| ApiError::not_found(format!("identity.account.validate: account {account_id} not found")))?;
     // An OAuth account is validated by its access token, refreshed first when
@@ -655,6 +655,9 @@ pub(crate) async fn identity_account_validate_stored_impl<'o>(
     .map_err(|e| format!("identity.account.validate: key: {e}"))?;
     let tail = crate::identity::key_validator::masked_tail(&plaintext);
     let outcome = crate::identity::key_validator::validate(&acct.provider, &plaintext).await;
+    if outcome.valid && acct.status != "valid" {
+        crate::server::account_episodes::key_passed(state, &account_store, &acct.id);
+    }
     Ok(proven(account_id, IdentityAccountValidateResult::of(outcome, tail)))
 }
 

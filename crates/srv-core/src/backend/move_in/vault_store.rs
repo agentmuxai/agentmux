@@ -417,6 +417,7 @@ pub fn as_vault_request(record: &VaultRequestRecord) -> VaultRequest {
     VaultRequest {
         id: record.id.clone(),
         agent: AGENT.to_string(),
+        agent_uid: String::new(),
         kind: record.kind.clone(),
         label: record.label.clone(),
         why: record.why.clone(),
