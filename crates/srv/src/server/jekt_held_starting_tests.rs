@@ -407,6 +407,7 @@ async fn a_held_message_the_agent_keeps_refusing_is_dropped_after_twenty_tries()
     held(&t, "req-refused");
     // The handler's rate limit lets ten through a second; a try it holds back is not counted.
     for _ in 0..100 {
+        crate::backend::reactive::start_wait::end_for_agent(&t.uid); // the wait after the last try is over
         replay_pass(&t.state).await;
         if on_disk(&t, "req-refused") == 0 {
             break;
@@ -448,6 +449,7 @@ async fn the_sender_and_the_agent_hear_that_a_held_message_was_given_up() {
     held(&t, "req-given-up");
     // The handler's rate limit lets ten through a second; a try it holds back is not counted.
     for _ in 0..100 {
+        crate::backend::reactive::start_wait::end_for_agent(&t.uid); // the wait after the last try is over
         replay_pass(&t.state).await;
         if on_disk(&t, "req-given-up") == 0 {
             break;

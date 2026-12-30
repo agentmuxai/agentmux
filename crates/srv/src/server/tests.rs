@@ -7767,6 +7767,8 @@ async fn a_routine_message_to_a_cold_claude_session_waits_until_it_is_next_activ
     register_quiet(&block.oid, 1000);
     let outcomes = crate::server::jekt_held::replay_pass(&state).await;
     assert!(outcomes.iter().any(|(r, _)| r == "req-cold-4"), "delivered once warm: {outcomes:?}");
+    // Nothing delivers here, so that try failed and a new message would wait behind it until the agent is at work.
+    crate::backend::reactive::start_wait::end_for_agent(&uid);
 
     // A warm session gets a routine message straight away.
     let v = send("req-cold-5".into(), "and one more", None).await;
