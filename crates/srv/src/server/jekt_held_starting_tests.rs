@@ -532,3 +532,23 @@ async fn after_a_failed_try_a_new_message_waits_its_turn_and_has_the_row_tried()
     assert_eq!(deliveries.len(), 2, "{deliveries:?}");
     assert!(deliveries[0].contains("MSGID=req-first") && deliveries[1].contains("MSGID=req-second"), "{deliveries:?}");
 }
+
+/// Two messages whose turns fail are one try each, and then the agent waits: neither starts the other again.
+#[tokio::test]
+async fn two_waiting_messages_whose_turns_fail_do_not_start_each_other_again() {
+    use crate::backend::reactive::queued_copy::QueuedCopy;
+    let t = starting_agent();
+    t.controller.store(true, Ordering::SeqCst);
+    testing::controller_arrived(&t.block_id);
+    for id in ["req-fails-a", "req-fails-b"] {
+        let (copy, ticket) = QueuedCopy::new();
+        copy.turn_began();
+        crate::server::jekt_queued::keep(&t.state, &request(&t.slug, id), id, &t.uid, ticket);
+        drop(copy);
+    }
+    let outcomes = replay_pass(&t.state).await;
+    assert!(outcomes.is_empty(), "{outcomes:?}");
+    assert_eq!((attempts(&t, "req-fails-a"), attempts(&t, "req-fails-b")), (Some(1), Some(1)));
+    assert!(replay_pass(&t.state).await.is_empty());
+    assert_eq!(t.asked.load(Ordering::SeqCst), 0, "nothing was started again");
+}

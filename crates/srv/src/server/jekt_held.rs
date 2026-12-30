@@ -404,7 +404,7 @@ pub(crate) use crate::backend::reactive::held_request::request_from_held;
 /// Whether the sweep leaves `uid` alone after a try that failed (`reactive::start_wait`).
 pub(super) fn waits_after_a_failed_try(state: &AppState, uid: &str) -> bool {
     let block_id = state.reactive_handler.block_for_uid(uid).unwrap_or_default();
-    crate::backend::reactive::start_wait::waiting(uid, &block_id, crate::backend::cold_hold::session_activity(&block_id))
+    crate::backend::reactive::start_wait::waiting(uid, &block_id)
 }
 
 /// Which of `uid`'s held rows may go now. What quota mode held goes once the mode is off, a turn is in flight (it joins

@@ -217,6 +217,8 @@ async fn start(state: &AppState, actor: &Actor, req: &LifecycleRequest) -> Resul
     let target = tokio::task::spawn_blocking(move || target_of(&blocking, &named))
         .await
         .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents start: {e}")))??;
+    // Asked to start: what waits after a failed try is tried again.
+    crate::backend::reactive::start_wait::end_for_agent(&target.agent_id);
     // Running already is not a start: it costs nothing, so it does not use the sender's minute.
     if is_running(&target) {
         let (cleared, note) = clear_stale_state(state, actor, &target).await;

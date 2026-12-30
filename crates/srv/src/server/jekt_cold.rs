@@ -260,13 +260,16 @@ async fn behind_a_failed_try(state: &AppState, auth_via: super::ReactiveAuthVia,
     let LookupOutcome::One(reg) = state.reactive_handler.lookup_delivery_target(&route) else { return None };
     let uid = reg.uid?;
     let own = req.source_agent.as_deref().and_then(crate::backend::reactive::sanitize::route_name).as_deref() == Some(route.as_str());
-    if own || !super::jekt_held::waits_after_a_failed_try(state, &uid) || delivered_without_the_hold(auth_via, req, false) {
+    if own || !crate::backend::reactive::start_wait::holds_back(&uid, &reg.block_id) || delivered_without_the_hold(auth_via, req, false) {
         return None;
     }
     let request_id = req.request_id.clone().filter(|id| !id.is_empty())?;
+    let waiting = super::jekt_held::waits_after_a_failed_try(state, &uid);
     let (mstore, request, agent) = (state.mstore.clone(), req.clone(), uid.clone());
     let held = tokio::task::spawn_blocking(move || {
-        if mstore.jekt_held_for_target(&agent, 1).ok()?.is_empty() {
+        // While the wait lasts, all that is held stays ahead; after it, what failed a try does, until one gets through.
+        let ahead = mstore.jekt_held_for_target(&agent, crate::backend::storage::jekt_held::HELD_PER_TARGET as usize).ok()?;
+        if ahead.is_empty() || !(waiting || ahead.iter().any(|row| row.attempts > 0)) {
             return None;
         }
         let mut row = super::jekt_hold::held_row(&request, request_id, agentmux_common::time::now_ms());

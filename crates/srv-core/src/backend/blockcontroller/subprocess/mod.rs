@@ -563,8 +563,6 @@ impl SubprocessController {
     pub(super) fn user_record_sink(&self, shown_by_pane: bool, record: Option<RecordOrigin>) -> UserRecordSink {
         // Until the sink writes, the prompt is only in memory.
         record.iter().for_each(|r| r.origin.copy.turn_began());
-        // The program started: what waits after a failed try goes.
-        crate::backend::reactive::start_wait::end(&self.block_id);
         self.inner.lock().unwrap().turn_copy = record.as_ref().and_then(|r| r.origin.copy.ticket());
         UserRecordSink {
             shown_by_pane,

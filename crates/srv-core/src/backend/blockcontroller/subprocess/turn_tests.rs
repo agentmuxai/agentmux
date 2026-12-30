@@ -206,6 +206,19 @@ async fn a_queued_message_that_cannot_start_is_a_failed_try() {
     assert_eq!(ticket.end(), Some(QueuedEnd::TryFailed));
 }
 
+/// The wait after a failed try ends when words are written, not when a turn that may yet fail begins.
+#[test]
+fn a_wait_after_a_failed_try_ends_when_words_are_written() {
+    use crate::backend::reactive::start_wait;
+    let (agent, block) = ("uid-words-written", "turn-words-written");
+    let ctrl = controller(block);
+    start_wait::begin(agent, block);
+    let sink = ctrl.user_record_sink(false, None);
+    assert!(start_wait::waiting(agent, block), "a turn began: it may fail");
+    sink.write("hello");
+    assert!(!start_wait::holds_back(agent, block));
+}
+
 /// A queued message that can't start is reported, and the one behind it still runs.
 #[tokio::test]
 async fn a_queued_message_that_cannot_start_does_not_strand_the_ones_behind_it() {

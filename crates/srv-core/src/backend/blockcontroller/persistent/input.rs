@@ -86,6 +86,7 @@ impl PersistentSubprocessController {
             }
             format!("stdin send failed: {e}")
         })?;
+        crate::backend::reactive::start_wait::end(&self.block_id);
         if let Some((record, _)) = whose {
             record.origin.copy.written();
         }
