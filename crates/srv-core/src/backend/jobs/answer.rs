@@ -52,7 +52,7 @@ fn asks_text(drone_name: &str, by_job: bool) -> String {
     let name = drone_name.split_whitespace().collect::<Vec<_>>().join(" ");
     let name: String = name.chars().take(60).collect();
     let held = if by_job { " Its job's next runs are skipped until then." } else { "" };
-    format!("\u{201c}{name}\u{201d}: a step was running when AgentMux stopped. Ask an agent to run it again, skip it or cancel the run.{held}")
+    format!("\u{201c}{name}\u{201d}: a step was running when AgentMux stopped. Answer it in Drone, on the Runs tab, or ask an agent to.{held}")
 }
 
 impl RunLedger {
@@ -117,6 +117,14 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
+
+    #[test]
+    fn a_question_says_where_the_person_answers_it() {
+        for by_job in [false, true] {
+            let said = asks_text("Shed", by_job);
+            assert!(said.contains("Answer it in Drone, on the Runs tab, or ask an agent to."), "{said}");
+        }
+    }
 
     #[tokio::test]
     async fn a_question_is_shown_once_it_can_be_seen_and_never_once_it_is_gone() {

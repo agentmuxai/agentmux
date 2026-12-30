@@ -40,7 +40,9 @@ export function withKanbanPlace(base: KanbanSectionState, props: SectionProps): 
     if (!blockId) return base;
     const moved = () => recordPlaceMove(blockId);
     const openCard = (id: string | null) => {
-        base.setOpenId(id);
+        // Opening a card clears a failed-open message; a close is the raw close. Both are steps in the trail.
+        if (id !== null) base.openById(id);
+        else base.setOpenId(null);
         moved();
     };
     const pickBoard = (slug: string) => {
@@ -59,18 +61,18 @@ export function withKanbanPlace(base: KanbanSectionState, props: SectionProps): 
                     base.setOpenId(null);
                     return true;
                 }
-                // Loaded and the task is on no board: it was deleted. Not loaded yet: show it when it arrives.
+                // Loaded and the task is on no listed board (it may be an older finished one, or gone): open it by
+                // id; the section fetches it and says so if it isn't there. On the board it is on now: it may have
+                // been moved since the place was recorded.
                 const everything = base.model.everything();
                 const found = everything ? taskForOpenRequestAnywhere(everything, task) : undefined;
-                if (everything && !found) return false;
-                // On the board it is on now: it may have been moved since the place was recorded.
                 if (everything && found) base.selectBoard(boardSlugOf(found, defaultSlugOf(everything)));
                 base.setOpenId(task);
                 return true;
             },
         })
     );
-    // What the views read of these three is that they open, pick and answer nothing the person's click needs.
-    const clicks = { setOpenId: openCard, selectBoard: pickBoard, open: (t: KanbanTask) => openCard(t.id) };
+    // What the views read of these four is that they open, pick and answer nothing the person's click needs.
+    const clicks = { setOpenId: openCard, openById: openCard, selectBoard: pickBoard, open: (t: KanbanTask) => openCard(t.id) };
     return { ...base, ...(clicks as unknown as Pick<KanbanSectionState, keyof typeof clicks>) };
 }

@@ -892,6 +892,43 @@
     color: var(--secondary-text-color);
 }
 
+// The Lobby (sections/contact-lobby.tsx): a stranger's message as quoted text, and the choices made on accepting.
+.setting-lobby-intro {
+    margin: 0;
+    padding-left: var(--space-2);
+    border-left: 2px solid var(--border-color);
+    white-space: pre-wrap;
+    unicode-bidi: plaintext;
+    max-height: 8lh;
+    overflow-y: auto;
+}
+
+.setting-lobby-request + .setting-lobby-request {
+    border-top: 1px solid var(--border-color);
+    padding-top: var(--space-2);
+}
+
+// A stranger using a name that is taken: the one line that warns of someone passing as another.
+.setting-lobby-warning {
+    color: var(--warning-text-color);
+}
+
+.setting-lobby-heading {
+    margin-top: var(--space-4);
+}
+
+.setting-lobby-key {
+    font-weight: 400;
+    color: var(--secondary-text-color);
+}
+
+.setting-lobby-choice {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    margin-top: var(--space-2);
+}
+
 .setting-pins-actions {
     display: flex;
     gap: var(--space-2);
@@ -1026,11 +1063,30 @@
     padding: var(--space-2);
 }
 
+// A permission names an address, which can be longer than the card.
+.widget-row,
+.widget-approval {
+    overflow-wrap: anywhere;
+}
+
+// In a narrow pane the name stays whole and what stands beside it wraps under it. The icon has a set width, so that a
+// name longer than the card can leave room for it and wrap beside it.
 .widget-row-head {
+    --widget-icon-width: 1.25em;
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
-    gap: var(--space-2);
+    gap: 0 var(--space-2);
     margin-bottom: var(--space-1);
+
+    > i {
+        flex: 0 0 var(--widget-icon-width);
+        text-align: center;
+    }
+
+    > .widget-row-name {
+        max-width: calc(100% - var(--widget-icon-width) - var(--space-2));
+    }
 }
 
 .widget-row-name {
@@ -1048,7 +1104,6 @@
 
 .widget-row-state {
     margin-left: auto;
-    white-space: nowrap;
 
     &.state-approved {
         color: var(--success-text-color);
@@ -1084,8 +1139,9 @@
 
 .widget-publisher-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-2);
+    gap: var(--space-1) var(--space-2);
     padding: var(--space-1) 0;
 }
 
@@ -1300,6 +1356,13 @@
     }
 
     // The recorder opens under its line: a field to press the shortcut in, what it collides with, and the choices.
+    // Reset's confirm takes a line of its own, as the recorder does: without the basis it grows as wide as its sentence
+    // and pushes its buttons off a narrow pane.
+    .kb-row > .ui-confirm-panel {
+        flex: 1 1 100%;
+        min-width: 0;
+    }
+
     .kb-recorder {
         display: flex;
         flex: 1 0 100%;

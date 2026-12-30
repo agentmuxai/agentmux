@@ -108,3 +108,20 @@ fn a_root_skill_without_a_name_takes_the_name_it_is_given_and_a_cut_off_pack_say
     assert_eq!(s.candidates.len(), MAX_CANDIDATES);
     assert!(s.warnings.iter().any(|w| w.contains("only the first")), "{:?}", s.warnings);
 }
+
+/// Only the SKILL.md is kept, so the preview names what its text may point at.
+#[test]
+fn the_files_beside_a_skill_md_are_named_as_left_out() {
+    let pack = tempfile::tempdir().unwrap();
+    write(pack.path(), "pdf/SKILL.md", "---\nname: pdf\ndescription: d\n---\nRun scripts/fill.py");
+    for file in ["pdf/scripts/fill.py", "pdf/reference.md", "pdf/LICENSE.txt", "pdf/node_modules/x/i.js", "pdf/a/1.txt", "pdf/a/2.txt"] {
+        write(pack.path(), file, "x");
+    }
+    write(pack.path(), "alone/SKILL.md", "---\nname: alone\ndescription: d\n---\nB");
+    let s = scan_dir(pack.path()).unwrap();
+    assert_eq!(s.candidates.len(), 2);
+    assert_eq!(s.left_out, vec![("pdf".to_string(), "pdf: only SKILL.md is imported; left out: a/1.txt, a/2.txt, reference.md and 1 more".to_string())]);
+    assert!(s.warnings.is_empty());
+    // One skill folder given as the source is the same.
+    assert_eq!(scan_dir(&pack.path().join("pdf")).unwrap().left_out.len(), 1);
+}

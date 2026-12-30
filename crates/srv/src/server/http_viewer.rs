@@ -6,8 +6,11 @@
 //! routers (agentmux-mobile's SPEC_AGENT_STATUS_AND_LIVE_PANE_FEED_2026_10_07
 //! §13.2, §13.3):
 //!
-//! - `POST /agentmux/viewer/pair`: a pairing code for a viewer token. The
-//!   only route without a token.
+//! - `POST /agentmux/viewer/pair`: a pairing code for a viewer token.
+//! - `POST /agentmux/viewer/computer/challenge` and `…/computer/pair`
+//!   (`server::http_viewer_computer_pair`): one of my computers that is
+//!   ticked for Watch, signed with its install key, for a viewer token.
+//!   These three are the only routes without a token.
 //! - `GET /agentmux/viewer/hello`, `GET /agentmux/viewer/agents`,
 //!   `GET /agentmux/viewer/agents/:name/feed`, `…/history`
 //!   (`server::http_viewer_history`), `…/attachments/:id`
@@ -94,8 +97,13 @@ pub fn build_viewer_router(state: AppState) -> Router {
             get(super::http_viewer_terminal::handle_viewer_terminal_feed),
         )
         .route_layer(middleware::from_fn_with_state(state.clone(), viewer_auth_middleware));
+    let by_list = Router::new()
+        .route(crate::backend::remote_panes::by_list::CHALLENGE_PATH, post(super::http_viewer_computer_pair::handle_challenge))
+        .route(crate::backend::remote_panes::by_list::PAIR_PATH, post(super::http_viewer_computer_pair::handle_pair))
+        .layer(axum::extract::DefaultBodyLimit::max(super::http_viewer_computer_pair::MAX_BODY));
     Router::new()
         .route("/agentmux/viewer/pair", post(handle_viewer_pair))
+        .merge(by_list)
         .merge(authed)
         .with_state(state)
 }
@@ -131,6 +139,7 @@ async fn viewer_auth_middleware(State(state): State<AppState>, mut req: Request<
     let Some(device_id) = device_id else {
         return unauthorized();
     };
+    super::http_viewer_computers::refresh(&state, &device_id).await;
     if let Some(refused) = super::http_viewer_computers::admit(&state, &device_id, req.uri().path()) {
         return refused;
     }
@@ -256,13 +265,19 @@ pub(crate) fn send_state(device: &crate::backend::storage::viewer_devices::Viewe
     }
 }
 
+/// [`send_state`] of the paired device `device_id` as things stand: `off` too when its computer's list says so, or it
+/// can't be read.
+fn send_now(state: &AppState, device_id: &str) -> &'static str {
+    match state.mstore.viewer_device_get(device_id) {
+        Ok(Some(device)) if super::http_viewer_computers::list_lets_it_drive(state, device_id) => send_state(&device),
+        _ => "off",
+    }
+}
+
 /// `GET /agentmux/viewer/hello`: who this is, which device is asking, and
 /// whether it may send.
 async fn handle_viewer_hello(State(state): State<AppState>, Extension(caller): Extension<ViewerCaller>) -> Response {
-    let send = match state.mstore.viewer_device_get(&caller.device_id) {
-        Ok(Some(device)) => send_state(&device),
-        _ => "off",
-    };
+    let send = send_now(&state, &caller.device_id);
     let mut out = json!({
         "hostname": state.hostname,
         "channel": crate::backend::reactive::registry::local_channel_id(),
@@ -486,6 +501,9 @@ async fn handle_viewer_feed(
         Ok(lease) => audited_feed(&state, &caller.device_id, &agent.agent_id, lease),
         Err(refused) => return feed_refused(refused),
     };
+    if let Ok(Some(install_id)) = super::http_viewer_computers::listed_computer(&state, &caller.device_id) {
+        crate::server::lan_computers::in_use(&state, &install_id);
+    }
     let last_event_id = headers.get("last-event-id").and_then(|v| v.to_str().ok()).map(str::to_string);
     let provider = provider_of(&state, &agent.block_id);
     tracing::info!(
@@ -569,6 +587,11 @@ pub(crate) struct AgentProbe {
     pub provider: Box<dyn Fn(&str) -> String + Send + Sync>,
     pub identity: Box<dyn Fn() -> serde_json::Value + Send + Sync>,
     pub pending: Box<dyn Fn(&str) -> PendingFacts + Send + Sync>,
+    /// Whether the computer watching may send now ([`send_now`]); `None` for a feed that isn't a computer's.
+    pub send: Box<dyn Fn() -> Option<&'static str> + Send + Sync>,
+    /// How long the agent may run nowhere before the feed ends (`gone`), so that a restart or a move doesn't end it; `None` for a feed
+    /// that stays open whatever happens, as a phone's does.
+    pub gone_after: Option<Duration>,
 }
 
 impl AgentProbe {
@@ -591,6 +614,8 @@ impl AgentProbe {
             pending: Box::new(|block_id| {
                 crate::backend::blockcontroller::get_controller(block_id).map(|c| c.pending_for_devices()).unwrap_or_default()
             }),
+            send: Box::new(|| None),
+            gone_after: None,
         }
     }
 
@@ -598,6 +623,11 @@ impl AgentProbe {
     /// (a computer, after its host's person stopped allowing computers), so the feed ends at its next event or
     /// heartbeat, as it does when the agent is hidden.
     pub(crate) fn for_device(mut self, state: &AppState, device_id: &str) -> Self {
+        if matches!(state.mstore.viewer_device_get(device_id), Ok(Some(d)) if d.kind == DeviceKind::Computer) {
+            let (state, device_id) = (state.clone(), device_id.to_string());
+            self.send = Box::new(move || Some(send_now(&state, &device_id)));
+            self.gone_after = Some(crate::backend::remote_panes::pane::GONE_GRACE);
+        }
         let (state, device_id, hidden) = (state.clone(), device_id.to_string(), self.hidden);
         self.hidden = Box::new(move |block_id| {
             hidden(block_id) || !super::http_viewer_computers::device_admitted(&state, &device_id)
@@ -670,13 +700,14 @@ impl FeedSource {
         (result.gen_mismatch != Some(true)).then_some(result)
     }
 
-    /// `lines` of this feed's transcript as a device may be shown them: an
-    /// `amx` only as srv signed it (`origin_sig`), nothing srv holds secret
-    /// (`transcript::withhold`), and none of what `viewer::filter` keeps from a
-    /// device (a memory re-delivery, a host path, inline bytes, a token).
-    fn vet(&self, lines: &mut [String]) {
+    /// `lines` the hub handed this feed, as a device may be shown them: the
+    /// `amx` was checked when they were published (`transcript::append`) and is
+    /// only added to here; nothing srv holds secret (`transcript::withhold`),
+    /// and none of what `viewer::filter` keeps from a device (a memory
+    /// re-delivery, a host path, inline bytes, a token).
+    fn prepare_published(&self, lines: &mut [String]) {
         let owner = crate::backend::transcript::origin_sig::owner_for_block(&self.mstore, &self.block_id);
-        crate::backend::transcript::attribution::vet_for_viewer(&self.mstore, &self.filestore, &owner, lines);
+        crate::backend::transcript::attribution::attribute_published(&self.mstore, &self.filestore, &owner, lines);
         crate::backend::transcript::withhold::in_place(lines);
         crate::backend::viewer::filter::for_viewer(lines);
     }
@@ -820,6 +851,7 @@ struct Shown {
     status: Option<crate::backend::agent_state::AgentStatus>,
     /// `None` until the first look.
     pending: Option<PendingFacts>,
+    send: Option<&'static str>,
 }
 
 /// Whether to send what waits in the agent now: when it changed since it was last sent, and after a snapshot (which
@@ -852,6 +884,11 @@ fn facts_events(shown: &mut Shown, probe: &AgentProbe, block_id: &str, after_sna
     }
     if let Some(pending) = pending_step(&mut shown.pending, (probe.pending)(block_id), after_snapshot) {
         out.push(feed::sse_event("pending", None, &pending));
+    }
+    let send = (probe.send)();
+    if send.is_some() && send != shown.send {
+        shown.send = send;
+        out.push(feed::sse_event("send", None, &json!({ "send": send })));
     }
     out
 }
@@ -942,7 +979,7 @@ fn append_turn(step: AppendStep, placed: bool, current: &Cursor, source: &FeedSo
             if (probe.hidden)(&source.block_id) {
                 return Turn::end_with("hidden");
             }
-            source.vet(&mut lines);
+            source.prepare_published(&mut lines);
             Turn::events(vec![append_event(current, line, lines)])
         }
         AppendStep::Skip => {
@@ -965,8 +1002,15 @@ async fn follow_turn(
     current: &mut Cursor,
     sub: &mut feed::FeedSubscription,
     provider: &mut String,
+    gone_since: &mut Option<tokio::time::Instant>,
 ) -> Turn {
-    let moved = (probe.block)().filter(|b| *b != source.block_id);
+    let running = (probe.block)();
+    if running.is_some() {
+        *gone_since = None;
+    } else if probe.gone_after.is_some_and(|grace| gone_since.get_or_insert_with(tokio::time::Instant::now).elapsed() >= grace) {
+        return Turn::end_with("gone");
+    }
+    let moved = running.filter(|b| *b != source.block_id);
     // Checked before anything is subscribed to or read: the
     // block followed to, or the shared transcript read below,
     // may belong to an agent hidden from paired devices.
@@ -1042,7 +1086,8 @@ async fn resync_turn(
 /// quiet stream. A `status` follows each `snapshot` and every change of the
 /// agent's state, and a `pending` every change of what waits in it ([`facts_events`]). Ends with `reset` when the device falls more than 1 MB
 /// behind, or the agent is hidden or, for a computer, its host's person stops allowing computers
-/// (`hidden` both: [`AgentProbe::for_device`]), and silently when the device is revoked
+/// (`hidden` both: [`AgentProbe::for_device`]), or, for a computer, when the agent has run nowhere for
+/// [`AgentProbe::gone_after`] (`gone`), and silently when the device is revoked
 /// (its lease's token) or goes away. The lease is held until the stream is
 /// dropped.
 ///
@@ -1064,6 +1109,8 @@ pub(crate) fn feed_stream(
         let mut provider = provider;
         // The state and what waits, as last sent to the device.
         let mut shown = Shown::default();
+        // Since when the agent has run nowhere, while it does.
+        let mut gone_since = None;
         // Subscribed before anything is read, so nothing published between
         // the read and the first event is missed.
         let mut sub = source.hub.subscribe(&source.block_id);
@@ -1095,7 +1142,7 @@ pub(crate) fn feed_stream(
                     }
                 },
                 _ = status_tick.tick() => Turn::events(facts_events(&mut shown, &probe, &source.block_id, false)),
-                _ = follow_tick.tick() => follow_turn(&mut source, &probe, current, &mut sub, &mut provider).await,
+                _ = follow_tick.tick() => follow_turn(&mut source, &probe, current, &mut sub, &mut provider, &mut gone_since).await,
                 _ = tick.tick() => heartbeat_turn(&source, &probe),
             };
             for event in turn.out {

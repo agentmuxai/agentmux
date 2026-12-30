@@ -25,6 +25,7 @@ import { fireEvent as firePaneEvent } from "@/app/store/agent-pane-state-store";
 import { MOS } from "@/app/store/global";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { onReconnectRefresh } from "@/app/store/domain-store";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { windowId } from "@/app/store/window-identity";
@@ -103,12 +104,22 @@ export function startWaitingForYou(blockId: string, source: string, text?: strin
         waiting.set(blockId, sources);
     }
     const first = sources.size === 0;
+    // A countdown does not stop the agent: what it asks while one runs is new to the person, so it is announced too.
+    const overCountdown = !first && opts.kind !== "countdown" && [...sources.values()].every((e) => e.kind === "countdown");
     sources.set(source, { text, what: opts.what ?? defaultWhat(source, text), kind: opts.kind });
     if (first) since.set(blockId, Date.now());
     bump();
     console.info(`[waiting] start window=${windowId()} key=${blockId} source=${source} kind=${opts.kind || OWN_WAIT} first=${first}`);
     if (opts.stillWaiting) watch(blockId, source, opts.stillWaiting);
-    if (first) firePaneEvent(blockId, { type: "waiting-for-input", question: text, questionCount: opts.questionCount });
+    if (first || overCountdown) {
+        firePaneEvent(blockId, {
+            type: "waiting-for-input",
+            question: text,
+            questionCount: opts.questionCount,
+            // A countdown raises its own OS notification, with its buttons: a second one would say it has a question.
+            ...(opts.kind === "countdown" ? { ownNotice: true } : {}),
+        });
+    }
 }
 
 function watch(blockId: string, source: string, stillWaiting: () => boolean): void {
@@ -197,10 +208,12 @@ export function waitingPanes(): WaitingPane[] {
     const out: WaitingPane[] = [];
     for (const [blockId, sources] of waiting) {
         if (blockId.startsWith(APP_KEY_PREFIX)) continue;
-        const first = sources.values().next().value;
-        if (!first) continue;
-        const kinds = [...new Set([...sources.values()].map((e) => e.kind || OWN_WAIT))];
-        out.push({ blockId, what: first.what, since: since.get(blockId) ?? 0, kinds });
+        const held = [...sources.values()];
+        // The agent waits on an ask, not on a countdown beside it, so the ask is what the pane says.
+        const said = held.find((e) => e.kind !== "countdown") ?? held[0];
+        if (!said) continue;
+        const kinds = [...new Set(held.map((e) => e.kind || OWN_WAIT))];
+        out.push({ blockId, what: said.what, since: since.get(blockId) ?? 0, kinds });
     }
     return out.sort((a, b) => a.since - b.since);
 }
@@ -248,7 +261,9 @@ export function isAgentWaitingForYou(blockId: string): boolean {
 const AGENT_WAITS = new Set(["vault"]);
 const AGENT_SOURCE = "srv:agent:";
 
-function whatForKind(kind: string): string {
+function whatForKind(kind: string, about?: string): string {
+    // A password an agent already changed: nothing of the person's is wanted but a yes or no.
+    if (about === "changed-password") return "asks to save a changed password";
     switch (kind) {
         case "browser":
             return BROWSER_WHAT;
@@ -264,6 +279,8 @@ function whatForKind(kind: string): string {
             return "asks to upgrade AgentMux";
         case "desktop":
             return "asks to use your desktop";
+        case "countdown":
+            return "will go ahead unless you stop it";
         default:
             return "needs you";
     }
@@ -288,7 +305,7 @@ export function applyUserAttention(a: UserAttention, thisWindow: string): void {
     if (a.active && a.kind === "browser" && !browserWaitsShown()) return;
     const agentWaits = AGENT_WAITS.has(a.kind);
     const source = agentWaits ? `${AGENT_SOURCE}${a.key}` : `srv:${a.key}`;
-    if (a.active) startWaitingForYou(blockId, source, a.text, { what: whatForKind(a.kind), kind: a.kind });
+    if (a.active) startWaitingForYou(blockId, source, a.text, { what: whatForKind(a.kind, a.about), kind: a.kind });
     else endWaitingForYou(blockId, source, "submitted");
     if (agentWaits && a.block_id) {
         // Loaded when used: the pane hooks that keep the meta import this registry.
@@ -308,11 +325,46 @@ function noteElsewhere(a: UserAttention, thisWindow: string): void {
         return;
     }
     const known = elsewhere.get(a.key);
-    elsewhere.set(a.key, { blockId: a.block_id, kind: a.kind, what: whatForKind(a.kind), since: known?.since ?? Date.now() });
+    elsewhere.set(a.key, { blockId: a.block_id, kind: a.kind, what: whatForKind(a.kind, a.about), since: known?.since ?? Date.now() });
     if (!known) {
         bump();
         console.info(`[waiting] elsewhere-start window=${thisWindow} key=${a.key} pane=${a.block_id} kind=${a.kind} in=${a.window_ids?.join(",")}`);
     }
+}
+
+/** The waits srv announced that this window holds: srv's key for each → its pane ("" for one with no pane) and kind. */
+function announced(): Map<string, { blockId: string; kind: string }> {
+    const out = new Map<string, { blockId: string; kind: string }>();
+    for (const [key, w] of elsewhere) out.set(key, { blockId: w.blockId, kind: w.kind });
+    for (const [pane, sources] of waiting) {
+        for (const [source, entry] of sources) {
+            const prefix = [AGENT_SOURCE, "srv:"].find((p) => source.startsWith(p));
+            if (!prefix) continue;
+            out.set(source.slice(prefix.length), { blockId: pane.startsWith(APP_KEY_PREFIX) ? "" : pane, kind: entry.kind ?? "" });
+        }
+    }
+    return out;
+}
+
+/** Read what srv holds open: each wait it names is applied, and one held here from before that it no longer names has ended. */
+function readAttention(): void {
+    const before = announced();
+    void RpcApi.NotifyAttentionCommand(TabRpcClient)
+        .then((r) => {
+            const open = r.attention ?? [];
+            for (const a of open) before.delete(a.key);
+            for (const [key, { blockId, kind }] of before) {
+                if (elsewhere.delete(key)) {
+                    bump();
+                    continue;
+                }
+                applyUserAttention({ key, kind, block_id: blockId, active: false, text: "", window_ids: [], since_ms: 0 }, windowId());
+            }
+            for (const a of open) applyUserAttention(a, windowId());
+        })
+        .catch(() => {
+            /* older srv without notify.attention */
+        });
 }
 
 let installed = false;
@@ -324,14 +376,10 @@ export function installWaitingForYou(): void {
     // The asks that end are kept for two minutes for the status bar's list. Loaded when used: it reads this registry's ends.
     void import("./ended-asks").then((m) => m.installEndedAsks()).catch(() => {});
     onMuxEvent(WpsEvent.UserAttention, (data) => applyUserAttention(data, windowId()));
-    // What was already open when this window started.
-    void RpcApi.NotifyAttentionCommand(TabRpcClient)
-        .then((r) => {
-            for (const a of r.attention ?? []) applyUserAttention(a, windowId());
-        })
-        .catch(() => {
-            /* older srv without notify.attention */
-        });
+    // What was already open when this window started, and again after a lost connection: what began or ended
+    // meanwhile was announced to nobody.
+    readAttention();
+    onReconnectRefresh(readAttention);
     // The toast that names who waits and links to it, over the same list.
     void import("./attention-toast").then((m) => m.installAttentionToast());
 }

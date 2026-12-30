@@ -67,6 +67,15 @@ describe("classifyHref", () => {
         }
     });
 
+    it("reads the board a task link names", () => {
+        expect(classifyHref("agentmux://kanban/board/wish/task/45")).toEqual({ kind: "task", num: 45, board: "wish" });
+        expect(classifyHref("agentmux://kanban/board/Client-X/task/45")).toEqual({ kind: "task", num: 45, board: "client-x" });
+        // A query on a task address is not one the deep link parser takes, so it is not one here either.
+        for (const href of ["agentmux://task/45?board=wish", "agentmux://kanban/board/wish/task/45?do=cancel"]) {
+            expect(classifyHref(href)).toEqual({ kind: "blocked" });
+        }
+    });
+
     it("reads any other agentmux: URL that is a place in AgentMux as a place, and blocks one that isn't", () => {
         const place = classifyHref("agentmux://settings/recording#recording.engine");
         expect(place.kind).toBe("place");

@@ -119,6 +119,9 @@ pub struct ActData {
     /// A picture of the canvas a click or drag in it is asked about, for srv to mark and show the person.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub card: Option<super::types::ScreenshotData>,
+    /// What became of a download the click started: where it is being saved, or why not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub download: Option<String>,
 }
 
 /// Where the page is after an action, so the agent needs no snapshot to learn
@@ -378,9 +381,14 @@ pub(super) async fn isolated_context(cdp: &mut CdpSession, frame_id: Option<&str
 }
 
 pub(super) async fn resolve(cdp: &mut CdpSession, backend: i64, ctx: i64, r: &str) -> Result<String, String> {
+    resolve_in_group(cdp, backend, ctx, r, "").await
+}
+
+/// [`resolve`], with the element held in `group` for the caller to release ("" is no group).
+pub(super) async fn resolve_in_group(cdp: &mut CdpSession, backend: i64, ctx: i64, r: &str, group: &str) -> Result<String, String> {
     let gone = || format!("the element for {r} is gone from the page; take a new snapshot");
     let v = cdp
-        .call("DOM.resolveNode", json!({ "backendNodeId": backend, "executionContextId": ctx }))
+        .call("DOM.resolveNode", json!({ "backendNodeId": backend, "executionContextId": ctx, "objectGroup": group }))
         .await
         .map_err(|_| gone())?;
     let object_id = v.pointer("/object/objectId").and_then(|o| o.as_str()).ok_or_else(&gone)?.to_string();
@@ -576,7 +584,7 @@ pub(super) fn tidy_click_error(error: &str) -> String {
         out.push_str(&rest[..start]);
         let after = &rest[start + 1..];
         let (text, tail) = after.find('\u{2}').map_or((after, ""), |end| (&after[..end], &after[end + 1..]));
-        let masked = agentmux_common::shown_once::mask(text);
+        let masked = agentmux_common::shown_once::mask_all(text);
         match masked.char_indices().nth(KEPT) {
             Some((cut, _)) => {
                 out.push_str(&masked[..cut]);
@@ -855,16 +863,26 @@ pub async fn act_route(
             return fail(e);
         }
     }
-    if let Some(done) = super::canvas_act::route(&state, &mut cdp, &table, backend, &req).await {
-        return done;
+    let clicked = std::time::Instant::now();
+    if let Some((status, Json(mut done))) = super::canvas_act::route(&state, &mut cdp, &table, backend, &req).await {
+        if let ApiResponse::Ok { data, .. } = &mut done {
+            if req.action == "click" && data.after.get("needs_approval").is_none() {
+                data.download = crate::client::agent_downloads::started_since(&req.block_id, clicked).await;
+            }
+        }
+        return (status, Json(done));
     }
     // A click may start a navigation: the page is read once it has loaded, not while it is still the old one.
     let nav = if req.action == "click" { NavWatch::start(&mut cdp).await } else { None };
     let result = act(&mut cdp, &table, backend, frame.as_ref(), &req).await;
+    let mut download = None;
     let page = match &result {
         Ok(after) if after.get("needs_approval").is_none() => {
             if let Some(nav) = nav {
                 nav.settle().await;
+            }
+            if req.action == "click" {
+                download = crate::client::agent_downloads::started_since(&req.block_id, clicked).await;
             }
             page_now(&mut cdp, &table.url).await
         }
@@ -873,7 +891,7 @@ pub async fn act_route(
     match result {
         Ok(after) => {
             let after = super::read_back_text::shorten(super::hidden_secrets::scrub_answer(after));
-            (StatusCode::OK, Json(ApiResponse::ok(ActData { after, page, card: None })))
+            (StatusCode::OK, Json(ApiResponse::ok(ActData { after, page, card: None, download })))
         }
         Err(e) => fail(e),
     }
@@ -1357,7 +1375,7 @@ pub async fn set_files_route(
     }
     let result = set_files(&mut cdp, &table, backend, frame.as_ref(), &req).await;
     match result {
-        Ok(after) => (StatusCode::OK, Json(ApiResponse::ok(ActData { after: super::hidden_secrets::scrub_answer(after), page: None, card: None }))),
+        Ok(after) => (StatusCode::OK, Json(ApiResponse::ok(ActData { after: super::hidden_secrets::scrub_answer(after), page: None, card: None, download: None }))),
         Err(e) => fail(e),
     }
 }

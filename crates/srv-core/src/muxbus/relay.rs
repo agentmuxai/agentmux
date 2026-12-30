@@ -13,7 +13,7 @@
 //! use are not. The MCP `Message` tool's send POSTs to `/agentmux/reactive/inject`
 //! and bails on `success != true`, so the tier chain silently stopped at three
 //! while the tool's own description promised "local → LAN → cloud". See
-//! `docs/reports/REPORT_NETWORK_ARCHITECTURE_DRYNESS_AND_ROBUST_LAN_2026_09_06.md` §5.
+//! `REPORT_NETWORK_ARCHITECTURE_DRYNESS_AND_ROBUST_LAN_2026_09_06` §5.
 //!
 //! This module makes tier 4 real and owned by the same handler as the other
 //! three, so every caller inherits it instead of re-implementing it.
@@ -89,6 +89,18 @@ pub(crate) fn note_batch_routes_missing(base: &str) {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .insert(base.to_string(), std::time::Instant::now() + BATCH_ROUTES_RETRY);
+}
+
+/// What a refused batch pull means for the agents it asked for. A relay that says to slow down (429), or that it cannot serve
+/// now (503), gets no pull per agent on top: each is answered as a failed pull, and is pulled again at the next wake or
+/// catch-up. Any other refusal answers nothing, so they are pulled one by one.
+pub(crate) fn batch_refusal_answers<S: AsRef<str>>(status: reqwest::StatusCode, agents: &[S]) -> Vec<(String, serde_json::Value)> {
+    let busy = matches!(status.as_u16(), 429 | 503);
+    tracing::warn!(status = %status, pulled_one_by_one = !busy, "cloud_subscriber: batch pull non-2xx");
+    if !busy {
+        return Vec::new();
+    }
+    agents.iter().map(|agent| (agent.as_ref().trim().to_lowercase(), serde_json::json!({ "error": "busy" }))).collect()
 }
 
 /// The W3-S carried tuple (`SPEC_WAN_JEKT_VERIFICATION_2026_09_24.md` §2.1):
@@ -261,6 +273,8 @@ pub enum RelayOutcome {
     /// AgentMux Cloud refused it for a limit (a free allowance spent, free capacity paused, too many starts): the plain-words answer for
     /// the sender (`cloud_limits`). Nothing was sent; trying again before the time it names does not help.
     Limited(String),
+    /// `Limited` for the month's messages: the sender is told the same words, and the person is told once.
+    MessagesSpent { plain: String, spent: super::cloud_limits::MessagesSpent },
     /// The cloud was reachable and said no, or the request never landed.
     Failed(String),
 }
@@ -452,7 +466,10 @@ pub async fn relay_inject_keyed(
         return RelayOutcome::KeyUsed;
     }
     if let Some(plain) = super::cloud_limits::plain_refusal(status.as_u16(), &detail) {
-        return RelayOutcome::Limited(plain);
+        return match super::cloud_limits::messages_spent(status.as_u16(), &detail) {
+            Some(spent) => RelayOutcome::MessagesSpent { plain, spent },
+            None => RelayOutcome::Limited(plain),
+        };
     }
     RelayOutcome::Failed(format!("cloud relay rejected: HTTP {status} — {detail}"))
 }
@@ -559,6 +576,19 @@ pub struct RelayCredential {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_busy_relay_answers_for_every_agent_and_another_refusal_for_none() {
+        let agents = ["Lark".to_string(), "teal ".to_string()];
+        for status in [429u16, 503] {
+            let answers = batch_refusal_answers(reqwest::StatusCode::from_u16(status).unwrap(), &agents);
+            assert_eq!(answers.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["lark", "teal"], "{status}");
+            assert!(answers.iter().all(|(_, a)| a["error"] == "busy"), "{status}: each is a failed pull");
+        }
+        for status in [400u16, 401, 500, 502] {
+            assert!(batch_refusal_answers(reqwest::StatusCode::from_u16(status).unwrap(), &agents).is_empty(), "{status}");
+        }
+    }
 
     /// A stub relay capturing the request it receives, so the tests can assert
     /// on the wire contract (headers especially) and not just the outcome.
@@ -819,16 +849,17 @@ mod tests {
     async fn a_spent_allowance_reaches_the_sender_in_plain_words() {
         let out = refused_with(
             axum::http::StatusCode::PAYMENT_REQUIRED,
-            r#"{"error":"quota_exceeded","resource":"jekt_messages","used":2000,"limit":2000,"next_reset":"2027-01-01T00:00:00.000Z","message":"You have used your 2,000 free messages for December. They come back on January 1.","retryable":false,"upgrade_url":"https://cloud.agentmux.ai/billing"}"#,
+            r#"{"error":"quota_exceeded","resource":"jekt_messages","used":2000,"limit":2000,"period":"2026-12","next_reset":"2027-01-01T00:00:00.000Z","message":"You have used your 2,000 free messages for December. They come back on January 1.","retryable":false,"upgrade_url":"https://cloud.agentmux.ai/billing"}"#,
         )
         .await;
         match out {
-            RelayOutcome::Limited(t) => {
+            RelayOutcome::MessagesSpent { plain: t, spent } => {
+                assert_eq!((spent.period.as_str(), spent.back_on.as_deref()), ("2026-12", Some("2027-01-01")));
                 assert!(t.starts_with("You have used your 2,000 free messages for December."), "{t}");
                 assert!(t.contains("do not retry until then"), "{t}");
                 assert!(!t.contains("upgrade_url") && !t.contains('{'), "the raw body must not pass through: {t}");
             }
-            other => panic!("expected Limited, got {other:?}"),
+            other => panic!("expected MessagesSpent, got {other:?}"),
         }
     }
 

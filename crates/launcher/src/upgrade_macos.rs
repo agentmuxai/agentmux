@@ -40,8 +40,9 @@ pub fn app_of(path: &Path) -> Option<PathBuf> {
 
 /// Why `app` can't be replaced where it is, or `None` when it can: macOS runs
 /// a quarantined app from a read-only copy (App Translocation), an app opened
-/// straight from its mounted `.dmg` is on a read-only volume, and the folder
-/// that holds it must be one this user can write.
+/// straight from its mounted `.dmg` is on a read-only volume, the folder
+/// that holds it must be one this user can write, and so must the app itself:
+/// moving a folder to another parent (the Trash) takes write access to it.
 pub fn not_replaceable(app: &Path) -> Option<String> {
     if app.to_string_lossy().contains("/AppTranslocation/") {
         return Some(format!(
@@ -59,6 +60,12 @@ pub fn not_replaceable(app: &Path) -> Option<String> {
         return Some(format!(
             "{} can't be written (a mounted .dmg, or a folder this user can't change); move AgentMux to Applications to upgrade it in place",
             parent.display()
+        ));
+    }
+    if app.is_dir() && !can_write_in(app) {
+        return Some(format!(
+            "{} was installed by another account, so this user can't move it; upgrade it from that account, or replace it in Applications with the new version's .dmg",
+            app.display()
         ));
     }
     None
@@ -90,6 +97,8 @@ pub struct MacUpgrade {
     pub version: String,
     pub app: PathBuf,
     pub channel: String,
+    /// Where a failed swap leaves its record for the next start.
+    pub record_dir: PathBuf,
 }
 
 impl MacUpgrade {
@@ -127,7 +136,8 @@ pub fn check_dmg(
         return Err(format!("{} isn't the AgentMux {version} release; download it again", dmg.display()));
     }
     let channel = channel_dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    Ok(MacUpgrade { dmg: dmg.to_path_buf(), sha256: sha256.to_string(), version: version.to_string(), app, channel })
+    let record_dir = agentmux_common::desktop_upgrade::record_dir(channel_dir);
+    Ok(MacUpgrade { dmg: dmg.to_path_buf(), sha256: sha256.to_string(), version: version.to_string(), app, channel, record_dir })
 }
 
 /// The dialog's question.
@@ -207,9 +217,12 @@ pub fn dismiss() {
 /// path is an argument, never part of the script, so nothing in one is
 /// parsed. Arguments: launcher pid, `.dmg`, SHA-256, version, the app to
 /// replace, the channel to record beside it (may be empty), the log, the file
-/// to leave when the upgrade failed ([`crate::updating_window::failed_marker`]).
+/// to leave when the upgrade failed ([`crate::updating_window::failed_marker`]),
+/// the folder of the record that says why to the next start
+/// (`agentmux_common::desktop_upgrade`), and this version.
 const APPLY_SCRIPT: &str = r#"
 pid="$1"; dmg="$2"; sha="$3"; ver="$4"; app="$5"; channel="$6"; log="$7"; marker="$8"
+failure_dir="$9"; from="${10}"
 exec >>"$log" 2>&1
 say() { echo "$(/bin/date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
 work=""; mnt=""; staging=""
@@ -223,14 +236,32 @@ cleanup() {
 # folder is the window's own: with no window it isn't there and touch fails quietly (an external command, so a
 # failed redirect can't end this shell, as one on a special builtin would).
 mark_failed() { [ -n "$marker" ] && /usr/bin/touch "$marker" 2>/dev/null; return 0; }
-fail() { say "failed: $*; opening the AgentMux that is in place"; mark_failed; cleanup; /usr/bin/open "$app"; exit 1; }
+# Why, for the version panel of the AgentMux that opens again. Plain characters on one line, so that the JSON is whole.
+record_failure() {
+  why=$(printf '%s' "$*" | LC_ALL=C /usr/bin/tr -cd '\40-\176' | /usr/bin/cut -c1-400 | /usr/bin/sed 's/[\\"]/\\&/g')
+  tmp="$failure_dir/result.tmp"
+  /bin/mkdir -p "$failure_dir" && printf '{"outcome":"failed","from":"%s","to":"%s","finished_unix":%s,"reason":"%s","starting":"old"}\n' \
+    "$from" "$ver" "$(/bin/date +%s)" "$why" 2>/dev/null > "$tmp" && /bin/mv "$tmp" "$failure_dir/result.json" || say "couldn't leave the reason for the next start"
+}
+# A process that runs from this app, by the path it was started with: the launcher, server and windows of an AgentMux on another
+# channel. Not the programs agents run (tools, MCP server, shell wrapper): one left behind by a background command is no other
+# AgentMux, and every AgentMux that runs has its launcher.
+runs_from_app() { /bin/ps -axww -o pid= -o args= | APP="$app/" /usr/bin/awk '
+  { pid = $1; sub(/^ *[0-9]+ +/, "") }
+  index($0, ENVIRON["APP"]) == 1 {
+    rest = substr($0, length(ENVIRON["APP"]) + 1)
+    if (index(rest, "Contents/MacOS/tools/") == 1 || index(rest, "Contents/Helpers/AgentMux MCP.app/") == 1 || index(rest, "Contents/Helpers/AgentMux Shell Wrapper.app/") == 1) next
+    print pid; exit
+  }'; }
+again=""
+fail() { say "failed: $*; opening the AgentMux that is in place"; record_failure "$*"; mark_failed; cleanup; /usr/bin/open $again "$app"; exit 1; }
 team_of() { /usr/bin/codesign -dv "$1" 2>&1 | /usr/bin/sed -n 's/^TeamIdentifier=//p'; }
 parent=$(/usr/bin/dirname "$app"); base=$(/usr/bin/basename "$app")
 lock="$parent/.$base.upgrade-lock"; locked=""
 say "upgrade to $ver: waiting for the launcher ($pid) to exit"
 i=0
 while /bin/kill -0 "$pid" 2>/dev/null; do
-  i=$((i+1)); [ "$i" -gt 600 ] && { say "the launcher is still running after 60 s; nothing changed"; mark_failed; /usr/bin/open "$app"; exit 1; }
+  i=$((i+1)); [ "$i" -gt 600 ] && { say "the launcher is still running after 60 s; nothing changed"; record_failure "AgentMux did not quit in time"; mark_failed; /usr/bin/open "$app"; exit 1; }
   /bin/sleep 0.1
 done
 # One swap of this app at a time: two launchers on different channels can
@@ -241,7 +272,7 @@ if ! /bin/mkdir "$lock" 2>/dev/null; then
     # That swap opens the app when it is done.
     say "another upgrade of $app is running ($other); nothing changed"; exit 1
   fi
-  /bin/rm -rf "$lock"; /bin/mkdir "$lock" 2>/dev/null || { say "couldn't take the upgrade lock; nothing changed"; mark_failed; /usr/bin/open "$app"; exit 1; }
+  /bin/rm -rf "$lock"; /bin/mkdir "$lock" 2>/dev/null || { say "couldn't take the upgrade lock; nothing changed"; record_failure "couldn't write beside the app"; mark_failed; /usr/bin/open "$app"; exit 1; }
 fi
 locked=1; echo "$$" > "$lock/pid"
 work=$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/agentmux-upgrade.XXXXXX") || fail "no temporary folder"
@@ -269,6 +300,14 @@ staging=$(/usr/bin/mktemp -d "$parent/.$base.upgrading.XXXXXX") || fail "couldn'
 /usr/bin/ditto "$new" "$staging/$base" || fail "couldn't copy the new app beside this one"
 /usr/bin/codesign --verify --deep --strict "$staging/$base" || fail "the copied app's code signature doesn't verify"
 /usr/bin/hdiutil detach -quiet "$mnt" || /usr/bin/hdiutil detach -quiet -force "$mnt"; mnt=""
+# The other AgentMux would get this version's files under it. What this channel left may take a moment to end.
+i=0
+while other=$(runs_from_app) && [ -n "$other" ]; do
+  i=$((i+1))
+  # `open` alone would only bring the one that runs to the front.
+  [ "$i" -gt 50 ] && { again="-n"; fail "another AgentMux still runs from this app (process $other). Quit it, then try again"; }
+  /bin/sleep 0.1
+done
 old_ver=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist" 2>/dev/null)
 trash="$HOME/.Trash/${base%.app} $old_ver $(/bin/date +%Y%m%d-%H%M%S).app"
 /bin/mv "$app" "$trash" || fail "couldn't move this version to the Trash"
@@ -302,7 +341,9 @@ pub fn apply_command(up: &MacUpgrade, launcher_pid: u32) -> std::process::Comman
         .arg(&up.app)
         .arg(&up.channel)
         .arg(up.log())
-        .arg(crate::updating_window::failed_marker(&crate::updating_window::dir()));
+        .arg(crate::updating_window::failed_marker(&crate::updating_window::dir()))
+        .arg(&up.record_dir)
+        .arg(env!("CARGO_PKG_VERSION"));
     cmd
 }
 
@@ -333,6 +374,7 @@ mod tests {
             assert!(missing.contains("can't be read") || missing.contains("can't be written"), "{missing}");
         }
         let dir = tempfile::tempdir().unwrap();
+        only_ours_to_change(dir.path());
         assert_eq!(not_replaceable(&dir.path().join("AgentMux.app")), None);
     }
 
@@ -347,9 +389,40 @@ mod tests {
         assert_eq!(not_replaceable(&dir.path().join("AgentMux.app")), None);
     }
 
+    /// Moving a folder to another parent (the old app to the Trash) takes write access to the folder itself, which an
+    /// administrator who didn't install it lacks: said before anything is downloaded or stopped.
+    #[cfg(unix)]
+    #[test]
+    fn an_app_this_user_cannot_move_is_not_replaced() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let app = dir.path().join("AgentMux.app");
+        std::fs::create_dir(&app).unwrap();
+        assert_eq!(not_replaceable(&app), None);
+        std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let why = not_replaceable(&app);
+        std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // SAFETY: geteuid has no preconditions. Root may write whatever the mode says.
+        if unsafe { libc::geteuid() } != 0 {
+            assert!(why.as_deref().is_some_and(|w| w.contains("another account")), "{why:?}");
+        }
+    }
+
+    /// A folder that only its owner can change, whatever umask the tests run with.
+    fn only_ours_to_change(_dir: &Path) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
     fn layout(root: &Path, version: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
         let own_dir = root.join("Apps/AgentMux.app/Contents/MacOS");
         std::fs::create_dir_all(&own_dir).unwrap();
+        only_ours_to_change(root);
+        only_ours_to_change(&root.join("Apps"));
         let channel_dir = root.join("channels/stable");
         let data_dir = channel_dir.join("versions/0.59.35");
         let updates = data_dir.join("updates").join(version);
@@ -395,6 +468,7 @@ mod tests {
             version: "0.59.36".into(),
             app: PathBuf::from("/Users/u/My Apps/AgentMux.app"),
             channel: "stable".into(),
+            record_dir: PathBuf::from("/Users/u/.agentmux/channels/stable/upgrade"),
         };
         let cmd = apply_command(&up, 4242);
         let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
@@ -421,6 +495,8 @@ mod tests {
                 "stable",
                 &up.log().display().to_string(),
                 &crate::updating_window::failed_marker(&crate::updating_window::dir()).display().to_string(),
+                "/Users/u/.agentmux/channels/stable/upgrade",
+                env!("CARGO_PKG_VERSION"),
             ]
         );
     }
@@ -476,5 +552,172 @@ mod tests {
     fn the_script_parses() {
         let out = std::process::Command::new("/bin/sh").arg("-n").arg("-c").arg(APPLY_SCRIPT).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    /// The swap script with stand-ins for the programs only a Mac has, so that it runs wherever the tests do. An "app" here is
+    /// a folder whose `Contents/version` says its version.
+    #[cfg(unix)]
+    struct Swap {
+        root: tempfile::TempDir,
+        script: String,
+        app: PathBuf,
+        log: PathBuf,
+        channel_dir: PathBuf,
+    }
+
+    #[cfg(unix)]
+    impl Swap {
+        fn new() -> Swap {
+            use std::os::unix::fs::PermissionsExt;
+            let root = tempfile::tempdir().unwrap();
+            let bin = root.path().join("bin");
+            std::fs::create_dir_all(root.path().join("home/.Trash")).unwrap();
+            std::fs::create_dir(&bin).unwrap();
+            let stand_ins = [
+                // Mounting puts the new app in the mount point (the argument after -mountpoint).
+                ("hdiutil", "[ \"$1\" = attach ] || exit 0\nwhile [ \"$1\" != -mountpoint ]; do shift; done\nmkdir -p \"$2/AgentMux.app/Contents/MacOS\"\necho 0.60.103 > \"$2/AgentMux.app/Contents/version\"\n"),
+                ("PlistBuddy", "for p; do :; done\ncat \"$(dirname \"$p\")/version\"\n"),
+                ("codesign", "exit 0\n"),
+                ("spctl", "exit 0\n"),
+                ("ditto", "cp -R \"$1\" \"$2\"\n"),
+                ("open", "exit 0\n"),
+                ("shasum", "echo \"release  $3\"\n"),
+            ];
+            let mut script = APPLY_SCRIPT.to_string();
+            for (name, body) in stand_ins {
+                let path = bin.join(name);
+                std::fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+                for real in ["/usr/bin/", "/usr/sbin/", "/usr/libexec/"] {
+                    script = script.replace(&format!("{real}{name} "), &format!("{} ", path.display()));
+                }
+            }
+            let app = root.path().join("Apps/AgentMux.app");
+            std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+            std::fs::write(app.join("Contents/version"), "0.60.102\n").unwrap();
+            let channel_dir = root.path().join("channels/stable");
+            let updates = channel_dir.join("versions/0.60.102/data/updates/0.60.103");
+            std::fs::create_dir_all(&updates).unwrap();
+            std::fs::write(updates.join(dmg_name("0.60.103")), "dmg").unwrap();
+            let log = updates.join("apply.log");
+            Swap { root, script, app, log, channel_dir }
+        }
+
+        /// Runs the swap after a launcher that is gone, for a release with the digest `sha`.
+        fn run(&self, sha: &str) -> String {
+            let mut gone = std::process::Command::new("true").spawn().unwrap();
+            let pid = gone.id();
+            gone.wait().unwrap();
+            let up = MacUpgrade {
+                dmg: self.log.with_file_name(dmg_name("0.60.103")),
+                sha256: sha.into(),
+                version: "0.60.103".into(),
+                app: self.app.clone(),
+                channel: "stable".into(),
+                record_dir: agentmux_common::desktop_upgrade::record_dir(&self.channel_dir),
+            };
+            let given = apply_command(&up, pid);
+            let args: Vec<_> = given.get_args().map(|a| a.to_os_string()).collect();
+            std::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg(&self.script)
+                .args(&args[2..])
+                .env("HOME", self.root.path().join("home"))
+                .env("TMPDIR", self.root.path())
+                .status()
+                .unwrap();
+            std::fs::read_to_string(&self.log).unwrap_or_default()
+        }
+
+        /// A program that keeps running, as the process list shows one of the app's at `path`. Not a copy of `sleep` put there:
+        /// a Mac ends a copy of a system program.
+        fn running_at(&self, path: &str) -> std::process::Child {
+            use std::os::unix::process::CommandExt;
+            std::process::Command::new("/bin/sleep").arg0(self.app.join(path)).arg("30").spawn().unwrap()
+        }
+
+        fn version_in_place(&self) -> String {
+            std::fs::read_to_string(self.app.join("Contents/version")).unwrap_or_default().trim().to_string()
+        }
+    }
+
+    /// After a failed `setup.exe` upgrade the next start says what went wrong (`agentmux_common::desktop_upgrade`), and a Linux
+    /// package leaves its reason for the version panel. A failed swap has to leave the same.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_swap_leaves_its_reason_for_the_next_start() {
+        let swap = Swap::new();
+        let log = swap.run("another digest");
+        assert_eq!(swap.version_in_place(), "0.60.102");
+        assert!(log.contains("the disk image isn't the release"), "{log}");
+        let record = agentmux_common::desktop_upgrade::read(&swap.channel_dir);
+        let record = record.expect("the old version opens again and nothing tells it why");
+        assert_eq!((record.from.as_str(), record.to.as_str()), (env!("CARGO_PKG_VERSION"), "0.60.103"));
+        assert_eq!(record.reason, "the disk image isn't the release (sha256 release)");
+        assert_eq!(record.starting, agentmux_common::desktop_upgrade::Starting::Old);
+    }
+
+    /// What a program said goes into the record as it is, whatever is in it.
+    #[cfg(unix)]
+    #[test]
+    fn a_reason_with_quotes_and_odd_characters_still_makes_a_whole_record() {
+        let mut swap = Swap::new();
+        let bad = r#"printf 'a "b" \\ c\nd \303\251'"#;
+        std::fs::write(swap.root.path().join("bin/PlistBuddy"), format!("#!/bin/sh\n{bad}\n")).unwrap();
+        swap.log = swap.log.with_file_name("odd.log");
+        swap.run("release");
+        let record = agentmux_common::desktop_upgrade::read(&swap.channel_dir).expect("a record that can be read");
+        assert_eq!(record.reason, r#"the disk image holds version 'a "b" \ cd ', not 0.60.103"#);
+    }
+
+    /// Two channels can run one `.app`. The other channel's AgentMux goes on starting its window processes from the app's path,
+    /// so a swap under it hands them another version's files. Windows keeps a folder per version, and the Linux package's helper
+    /// refuses while anything runs from the install.
+    #[cfg(unix)]
+    #[test]
+    fn the_app_is_not_swapped_while_another_channel_runs_from_it() {
+        let swap = Swap::new();
+        // The other channel's AgentMux: a program of the app that keeps running.
+        let mut other = swap.running_at("Contents/MacOS/agentmux-launcher");
+
+        let log = swap.run("release");
+        let in_place = swap.version_in_place();
+        other.kill().unwrap();
+        other.wait().unwrap();
+
+        assert_eq!(in_place, "0.60.102", "the app was replaced under a running AgentMux: {log}");
+        let record = agentmux_common::desktop_upgrade::read(&swap.channel_dir).expect("the reason, for the next start");
+        assert!(record.reason.starts_with(&format!("another AgentMux still runs from this app (process {})", other.id())), "{}", record.reason);
+        let left: Vec<_> = std::fs::read_dir(swap.app.parent().unwrap()).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(left, ["AgentMux.app"], "nothing else is left beside the app");
+    }
+
+    /// A shell wrapper can outlive the AgentMux that started it (a background command that left its session).
+    #[cfg(unix)]
+    #[test]
+    fn a_helper_left_behind_does_not_keep_the_app_from_being_swapped() {
+        let swap = Swap::new();
+        let mut left: Vec<_> = [
+            "Contents/MacOS/tools/bin/agentmux-bashwrap",
+            "Contents/Helpers/AgentMux Shell Wrapper.app/Contents/MacOS/agentmux-bashwrap",
+            "Contents/Helpers/AgentMux MCP.app/Contents/MacOS/agentmux-mcp",
+        ]
+        .map(|path| swap.running_at(path))
+        .into();
+
+        let log = swap.run("release");
+        for helper in &mut left {
+            helper.kill().unwrap();
+            helper.wait().unwrap();
+        }
+        assert_eq!(swap.version_in_place(), "0.60.103", "{log}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_app_is_swapped_when_nothing_runs_from_it() {
+        let swap = Swap::new();
+        let log = swap.run("release");
+        assert_eq!(swap.version_in_place(), "0.60.103", "{log}");
     }
 }

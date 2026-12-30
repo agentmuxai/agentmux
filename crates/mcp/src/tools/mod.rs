@@ -22,6 +22,7 @@ mod browser;
 mod browser_account;
 mod browser_key_text;
 mod browser_locate;
+mod browser_look;
 mod browser_open;
 mod browser_tool;
 mod browser_waiting;
@@ -47,6 +48,8 @@ mod memory;
 mod memory_tool;
 mod message_tool;
 mod move_in_tool;
+/// How long the `MoveIn` tool waits for srv; the loop's own deadline has to be longer.
+pub(crate) const MOVE_IN_WAIT: std::time::Duration = move_in_tool::WAIT;
 mod notify_tool;
 mod supervisor_tool;
 mod clone_behind;
@@ -185,6 +188,7 @@ const REPLACED: &[(&str, &str)] = &[
     ("BrowserRequestStatus", "Browser with action \"request_status\""),
     ("BrowserCancelRequest", "Browser with action \"cancel_request\""),
     ("BrowserEval", "Browser with action \"eval\""),
+    ("BrowserWatch", "Browser with action \"watch\""),
     ("BrowserDispatchKey", "Browser with action \"key\""),
     ("BrowserFocusElement", "Browser with action \"focus\""),
     ("BrowserFocusInfo", "Browser with action \"focus_info\""),
@@ -204,6 +208,7 @@ const REPLACED: &[(&str, &str)] = &[
     ("MemoryWrite", "Memory with action \"write\""),
     ("MemoryHistory", "Memory with action \"history\""),
     ("MemoryHistorySearch", "Memory with action \"history_search\""),
+    ("MemoryDreamAll", "Memory with action \"dream_all\""),
     ("MemoryDiff", "Memory with action \"diff\""),
     ("MemoryRevert", "Memory with action \"revert\" (version_id)"),
     ("GlobalMemoryList", "Memory with action \"list\" and scope \"global\""),

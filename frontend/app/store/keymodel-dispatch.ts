@@ -4,6 +4,7 @@
 import { keyPlatform, setKeyContextProvider } from "@/app/keybindings";
 import {
     lastResolvedCommand,
+    guardRefusal,
     listShortcuts,
     noteResolved,
     paneRefusal,
@@ -19,6 +20,9 @@ import { commandRegistry } from "@/app/store/command-registry";
 import type { AgentEditResult } from "@/app/store/keybinding-agent-edit";
 import { atoms, getApi, setControlShiftDelayAtom } from "@/app/store/global";
 import { getBlockComponentModel } from "@/app/store/block-component-registry";
+import { personActedInPage } from "@/app/store/focusManager";
+import { pinnedBlockInFocus } from "@/app/store/pin-focus";
+import { keysBlockOf } from "@/app/store/tab-kept-in-front";
 import { getLayoutModelForStaticTab } from "@/layout/index";
 import { isFailure, type SelectionResult } from "@/app/selection/selection-machine";
 import { agentMessageJumpFlags } from "@/app/agent-model/jump-to-message";
@@ -134,9 +138,14 @@ function isTerminalFocus(el: Element | null = document.activeElement): boolean {
     return el instanceof HTMLElement && (el.classList.contains("xterm-helper-textarea") || el.closest(".xterm") != null);
 }
 
+/** The pane the person is working in: the pinned pane's, else the showing tab's. */
+function workedBlockId(): string | undefined {
+    return pinnedBlockInFocus() ?? getLayoutModelForStaticTab()?.focusedNode?.()?.data?.blockId;
+}
+
 function focusedViewType(): string {
-    const blockId = getLayoutModelForStaticTab()?.focusedNode?.()?.data?.blockId;
-    return (blockId && getBlockComponentModel(blockId)?.viewModel?.viewType) || "";
+    const blockId = workedBlockId();
+    return (blockId && getBlockComponentModel(keysBlockOf(blockId))?.viewModel?.viewType) || "";
 }
 
 setKeyContextProvider(() => currentKeyContext());
@@ -230,9 +239,7 @@ export function appHandleKeyDown(muxEvent: MuxKeyboardEvent): boolean {
     if (resolved && runKeyCommand(resolved.row.command, muxEvent)) {
         return true;
     }
-    const layoutModel = getLayoutModelForStaticTab();
-    const focusedNode = layoutModel.focusedNode?.();
-    const blockId = focusedNode?.data?.blockId;
+    const blockId = workedBlockId();
     if (blockId != null && shouldDispatchToBlock(muxEvent)) {
         const bcm = getBlockComponentModel(blockId);
         const viewModel = bcm?.viewModel;
@@ -258,6 +265,7 @@ export function registerHostShortcuts() {
         // effective table, so the user's unbinds and remaps apply here too.
         const command = payload.key ? commandForKey(payload.key, keyPlatform()) : payload.command;
         if (!command) return;
+        personActedInPage();
         // The browser pane holds OS keyboard focus; take it back first, or a
         // command that opens something to type in (the palette) shows while
         // the keys still go to the page. DOM focus alone doesn't move it.
@@ -407,7 +415,7 @@ export function installShortcutApi() {
                 return open ? OPERATOR_PROMPT_OPEN : undefined;
             };
             const held = heldBack();
-            return held ? { ran: false, reason: held } : runCommand(command, target || undefined, { ...deps(), heldBack });
+            return held ? { ran: false, reason: held } : runCommand(command, target || undefined, { ...deps(), heldBack: () => heldBack() ?? guardRefusal(command) });
         },
         // PressKeys: what to send, after focusing `target`. The host then
         // sends the events and reads `last()`.
@@ -427,6 +435,8 @@ export function installShortcutApi() {
             // The pane's own guard (the terminal's paste guard) sees the key too.
             const refused = "commands" in plan ? await paneRefusal(target ?? focusedBlockId(), plan.commands) : undefined;
             if (refused) return { reason: refused };
+            const guarded = "commands" in plan ? plan.commands.map(guardRefusal).find(Boolean) : undefined;
+            if (guarded) return { reason: guarded };
             // Asked again after the waits above: a prompt can have opened during them, and the keys are sent next.
             return heldBack() ? { reason: OPERATOR_PROMPT_OPEN } : plan;
         },

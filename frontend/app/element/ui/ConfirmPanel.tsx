@@ -22,12 +22,18 @@ interface ConfirmPanelProps {
     destructive?: boolean;
     /** The class of the panel when it is neither (default: Confirm when `destructive`, otherwise Allow). */
     promptClass?: PromptClass;
+    /** No class header: the title alone asks. For an answer that permits nothing and deletes nothing, where the
+     *  header's "Allow?" would ask the wrong question. */
+    headless?: boolean;
     /** What the question tells the person: shown between the title and the buttons. */
     children?: JSX.Element;
     /** Runs when the person confirms; the buttons wait (the confirm shows busy) until it settles. */
     onConfirm: () => void | Promise<void>;
     /** Escape and Cancel. Neither works while a confirm is running. */
     onCancel: () => void;
+    /** The answer is the person's own: the panel is marked `data-operator-only`, which agents' UI query, click and key
+     *  presses leave out and refuse, as `Modal`'s `operatorOnly`. */
+    operatorOnly?: boolean;
     class?: string;
 }
 
@@ -66,6 +72,9 @@ export function ConfirmPanel(props: ConfirmPanelProps): JSX.Element {
             ref={root}
             class={clsx("ui-confirm-panel", props.destructive && "ui-confirm-panel--destructive", props.class)}
             data-prompt-class={cls()}
+            data-operator-only={props.operatorOnly ? "" : undefined}
+            // A popover around it leaves Escape to it (anchored-popover.tsx).
+            data-takes-escape=""
             role="group"
             aria-labelledby={titleId}
             tabIndex={-1}
@@ -77,7 +86,9 @@ export function ConfirmPanel(props: ConfirmPanelProps): JSX.Element {
                 cancel();
             }}
         >
-            <PromptHeader class={cls()} />
+            <Show when={!props.headless}>
+                <PromptHeader class={cls()} />
+            </Show>
             <div class="ui-confirm-panel__title" id={titleId}>
                 {props.title}
             </div>

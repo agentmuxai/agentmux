@@ -44,6 +44,12 @@ test-authfile = []
 # Cargo.toml. Default OFF so unpatched checkouts compile — native left-click
 # window drag is a no-op without the patch.
 patched-libcef = []
+# Browser watch and eval against the real browser engine (src/look_check, examples/look_check.rs): a check CI runs, in no build.
+look-check = []
+
+[[example]]
+name = "look_check"
+required-features = ["look-check"]
 
 [package.metadata.cef.bundle]
 resources_path = "resources"
@@ -96,6 +102,10 @@ portable-pty = "0.9"
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
 # A window renderer's size, for recycling it (commands/recycle.rs).
 agentmux-procstats = { path = "../procstats" }
+
+[target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
+# The window a native file dialog belongs to, as rfd takes it (commands/file_dialog.rs).
+raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.59", features = [
@@ -173,7 +183,7 @@ core-graphics = "0.23"
 # clipboard histories. Typed bindings, since a block-taking API is where raw objc_msgSend is a risk.
 objc2 = { version = "0.6", features = ["exception"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError", "NSObject"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard", "NSPasteboardItem"] }
 objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "LAContext", "LAError", "block2"] }
 block2 = "0.6"
 

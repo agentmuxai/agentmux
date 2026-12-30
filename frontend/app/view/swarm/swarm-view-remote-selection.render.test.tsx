@@ -29,12 +29,12 @@ import { SwarmView } from "./swarm-root";
 afterEach(cleanup);
 
 const others: SwarmOtherInstances = {
-    hostname: "narko",
+    hostname: "niche",
     channel: "stable",
     hosts: [
         {
-            host_id: "lan:area54#1",
-            display_name: "Area54",
+            host_id: "lan:atrium#1",
+            display_name: "Atrium",
             tier: "lan",
             channels: [{ channel: "stable", seen_at_ms: Date.now(), stale: false, os: "macos", agents: [{ name: "Manoz", block_id: "" }] }],
         },
@@ -77,7 +77,7 @@ describe("SwarmView with no agents here and agents on another machine", () => {
         const selectAll = [...container.querySelectorAll(".swarm-select-toggle button")].find((b) => b.textContent?.includes("Select all"));
         expect(selectAll).toBeDefined();
         fireEvent.click(selectAll!);
-        expect([...model.selectedBlockIdsAtom()]).toEqual(["remote:lan:area54#1/stable/Manoz"]);
+        expect([...model.selectedBlockIdsAtom()]).toEqual(["remote:lan:atrium#1/stable/Manoz"]);
     });
 
     it("prunes the selection to what it lists, giving the model this instance's keys", () => {

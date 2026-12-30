@@ -15,13 +15,14 @@ import { getObjectValue, makeORef } from "@/app/store/mos";
 import { atoms } from "@/store/global";
 import { RpcApi } from "@/store/rpc-api";
 import { TabRpcClient } from "@/store/rpc-util";
-import { beginClosePromotion, cancelTabCreation, creatingTabId, setActiveTab } from "@/store/tab-actions";
+import { beginClosePromotion, cancelTabCreation, creatingTabId, setActiveTab, switchIntentTabId } from "@/store/tab-actions";
 import { fireAndForget } from "@/util/util";
 import { createEffect, createSignal, on, onCleanup, onMount, type Accessor } from "solid-js";
 import { WorkspaceService } from "../store/services";
 import { driveTabSelection, resolveDisplayActiveTabId } from "./active-tab-display";
 import { asksBeforeClosingTab, DONT_ASK_AGAIN } from "./tab-close-confirm";
 import { registerTabCloseRequestHandler } from "./tab-close-request";
+import { registerTabStrip } from "./tab-strip-bridge";
 import { confirmClosingUnsaved, unsavedBlocks } from "@/app/view/editor/editor-unsaved";
 import { revealForQuestion } from "@/app/view/editor/editor-unsaved-reveal";
 import { tabWrapperRefs } from "./tabbar-dnd";
@@ -118,8 +119,8 @@ export function useTabSelection(lists: TabLists): TabSelection {
             realActiveTabId: activeTabId(),
             allTabIds: lists.allTabIds(),
             hiddenTabIds: lists.pendingHiddenTabIds(),
-            // A click in flight outranks a tab still being created.
-            pendingSelectedTabId: pendingSelectedTabId() ?? creatingTabId(),
+            // A click in flight outranks a tab still being created, and both outrank a switch asked for elsewhere.
+            pendingSelectedTabId: pendingSelectedTabId() ?? creatingTabId() ?? switchIntentTabId(),
         });
 
     // Whether a switch loop is already draining `pendingSelectedTabId`. Not a
@@ -164,6 +165,9 @@ export function useTabSelection(lists: TabLists): TabSelection {
             }
         });
     };
+
+    // The keyboard and the palette switch through here (tab-strip-bridge.ts).
+    onCleanup(registerTabStrip({ intended: displayActiveTabId, select: handleSelect }));
 
     return { displayActiveTabId, handleSelect };
 }
@@ -309,7 +313,7 @@ export function useTabClose(props: WorkspaceProps, lists: TabLists, selection: T
     };
 
     onMount(() => {
-        const unregister = registerTabCloseRequestHandler(() => requestClose(activeTabId()));
+        const unregister = registerTabCloseRequestHandler(() => requestClose(selection.displayActiveTabId()));
         onCleanup(unregister);
     });
 

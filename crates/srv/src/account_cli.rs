@@ -4,9 +4,9 @@
 //! `agentmux account` against a running Headless server (task #2811): say whether an AgentMux account is connected, sign in
 //! through the browser, and sign out.
 //!
-//! Signing in prints the sign-in page's address (and tries to open it), then waits while the server finishes the sign-in once the
-//! person has done it in their browser, wherever that browser is. It proves the server's key the way `open` does before anything
-//! is sent. Whether the run is the person's own is not decided here: the server finds this process and decides, and an agent's
+//! Signing in prints the sign-in page's address (and tries to open it), asks for the code that page shows once the person has
+//! signed in (their browser may be on any computer), and waits while the server finishes. It proves the server's key the way
+//! `open` does before anything is sent. Whether the run is the person's own is not decided here: the server finds this process and decides, and an agent's
 //! run changes nothing.
 //!
 //! Exit codes: 0 done (or nothing to do), 1 not done (declined, failed, cancelled, not the person's run), 2 bad use,
@@ -21,6 +21,12 @@ use crate::update_cli::{Pace, Tick, ASK_LIMIT};
 /// How many looks (a second apart) a sign-in is followed: the server's own limit on one, and a little more.
 const FOLLOW_TICKS: u64 = 5 * 60 + 15;
 
+/// How long the person has to paste the code: the server's own limit on a sign-in.
+const PASTE_LIMIT: Duration = Duration::from_secs(5 * 60);
+
+/// How many times a code that isn't taken may be pasted again.
+const PASTE_TRIES: u32 = 3;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Action {
     /// `json`: the server's answer as one line of JSON, for `agentmux status` and scripts.
@@ -32,8 +38,9 @@ pub(crate) enum Action {
 
 /// The server, as `account` talks to it (a trait so the flow is tested without a network).
 pub(crate) trait AccountServer {
-    /// `action` is one of `status`, `begin`, `cancel` or `disconnect`.
-    async fn ask(&self, action: &str, provider: Option<&str>) -> Result<AccountAnswer, String>;
+    /// `action` is one of `status`, `begin`, `code`, `cancel` or `disconnect`; `value` is the provider for `begin` and the
+    /// pasted code for `code`.
+    async fn ask(&self, action: &str, value: Option<&str>) -> Result<AccountAnswer, String>;
 }
 
 /// How the account stands, as the server said.
@@ -129,8 +136,32 @@ async fn sign_in<S: AccountServer, T: Terminal, P: Pace>(server: &S, terminal: &
     let opened = !print && terminal.open_browser(&url).await;
     terminal.say(if opened { "Opened the sign-in page in your browser. If it did not open, or this is not the computer you sit at, open this address in any browser:" } else { "Open this address in a browser (any computer) and sign in:" });
     terminal.say(&format!("  {url}"));
-    terminal.say("Waiting for the sign-in to finish here (Ctrl-C cancels).");
+    terminal.say("After you sign in, that page shows a code. Paste it here (Ctrl-C cancels). Never send it to anyone else.");
+    if let Some(exit) = paste(server, terminal).await? {
+        return Ok(exit);
+    }
     follow(server, terminal, pace).await
+}
+
+/// Ask for the code the sign-in page shows and give it to the server. `None` once it is taken; else how the command ends.
+async fn paste<S: AccountServer, T: Terminal>(server: &S, terminal: &mut T) -> Result<Option<i32>, String> {
+    for _ in 0..PASTE_TRIES {
+        let Some(code) = terminal.ask("Code: ", PASTE_LIMIT).await.filter(|c| !c.trim().is_empty()) else {
+            break;
+        };
+        match server.ask("code", Some(code.trim())).await? {
+            AccountAnswer::CodeTaken => return Ok(None),
+            AccountAnswer::Unavailable { message } => terminal.say(&format!("agentmux account: {message}")),
+            AccountAnswer::NotPerson { message } => {
+                terminal.say(&format!("agentmux account: {message}"));
+                return Ok(Some(1));
+            }
+            _ => return Err("the server answered something this command does not know (is it an older version?)".to_string()),
+        }
+    }
+    let _ = server.ask("cancel", None).await;
+    terminal.say("No code was taken. No account was connected. Run `agentmux account sign-in` to try again.");
+    Ok(Some(1))
 }
 
 /// Watch the server until the sign-in ends, and say how.
@@ -174,19 +205,23 @@ async fn sign_out<S: AccountServer, T: Terminal>(server: &S, terminal: &mut T, y
     if !before.connected {
         // A sign-in that holds only a refresh token reads as not connected and can still reconnect the server: the server's
         // sign-out is idempotent, so it is asked anyway.
-        match server.ask("disconnect", None).await {
+        let (page, not_revoked) = match server.ask("disconnect", None).await {
             Ok(AccountAnswer::Unavailable { message }) => {
                 terminal.say(&format!("agentmux account: {message}"));
                 return Ok(1);
             }
             // A channel signed out because its cloud state belongs to another gateway: this is how it starts fresh on the one in use.
-            Ok(AccountAnswer::SignedOut) if before.login_state == "other_gateway" => {
+            Ok(AccountAnswer::SignedOut { sign_out_url, not_revoked }) if before.login_state == "other_gateway" => {
                 terminal.say("Cleared. This channel now belongs to the gateway cloud:gateway names; sign in to connect it.");
+                after_sign_out(terminal, sign_out_url, not_revoked).await;
                 return Ok(0);
             }
-            _ => {}
-        }
+            // A sign-in that held only a refresh token was still there to end.
+            Ok(AccountAnswer::SignedOut { sign_out_url, not_revoked }) => (sign_out_url, not_revoked),
+            _ => (None, None),
+        };
         terminal.say("No AgentMux account is connected.");
+        after_sign_out(terminal, page, not_revoked).await;
         return Ok(0);
     }
     if !yes {
@@ -201,8 +236,9 @@ async fn sign_out<S: AccountServer, T: Terminal>(server: &S, terminal: &mut T, y
         }
     }
     match server.ask("disconnect", None).await? {
-        AccountAnswer::SignedOut => {
+        AccountAnswer::SignedOut { sign_out_url, not_revoked } => {
             terminal.say("Signed out of the AgentMux account.");
+            after_sign_out(terminal, sign_out_url, not_revoked).await;
             Ok(0)
         }
         AccountAnswer::Unavailable { message } | AccountAnswer::NotPerson { message } => {
@@ -213,13 +249,29 @@ async fn sign_out<S: AccountServer, T: Terminal>(server: &S, terminal: &mut T, y
     }
 }
 
+/// What a sign-out leaves to the person: a revoke that failed, said, and the browser's own session, ended on the sign-out
+/// page. The page is opened only where there is a person at a terminal.
+async fn after_sign_out<T: Terminal>(terminal: &mut T, page: Option<String>, not_revoked: Option<String>) {
+    if let Some(why) = not_revoked {
+        terminal.say(&format!("agentmux account: this server is signed out, but the sign-in was not revoked: {why}"));
+    }
+    let Some(url) = page else { return };
+    let opened = terminal.is_terminal() && terminal.open_browser(&url).await;
+    terminal.say(if opened { "Opened the sign-out page, to sign your browser out too. If it did not open, or you signed in on another computer, open this address there:" } else { "To sign your browser out too, open this address in the browser you signed in with:" });
+    terminal.say(&format!("  {url}"));
+}
+
 // ---- The real server ----
 
 impl AccountServer for crate::update_cli::Remote {
-    async fn ask(&self, action: &str, provider: Option<&str>) -> Result<AccountAnswer, String> {
-        // Starting a sign-in can take the server up to 30 s to get the address (the cloud's settings, the relay), then a little more.
-        let patience = Duration::from_secs(if action == "begin" { 45 } else { 10 });
-        let body = serde_json::json!({ "action": action, "provider": provider });
+    async fn ask(&self, action: &str, value: Option<&str>) -> Result<AccountAnswer, String> {
+        // Starting a sign-in can take the server up to 30 s to get the address (the cloud's settings), then a little more.
+        // Signing out revokes the sign-in at the sign-in service (two, on a channel that belonged to another gateway).
+        let patience = Duration::from_secs(if matches!(action, "begin" | "disconnect") { 45 } else { 10 });
+        let body = match action {
+            "code" => serde_json::json!({ "action": action, "code": value }),
+            _ => serde_json::json!({ "action": action, "provider": value }),
+        };
         let v = self.ask_at_patiently("/auth/account", body, patience).await?;
         serde_json::from_value(v["answer"].clone()).map_err(|_| "the server's answer was not one this command knows (is it an older version?)".to_string())
     }

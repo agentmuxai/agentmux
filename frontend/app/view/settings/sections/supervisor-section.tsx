@@ -25,7 +25,7 @@ interface LimitSetting {
     fallback: number;
     keywords: string[];
     /** The group it is shown under; the limits when absent. */
-    group?: "limits" | "stuck";
+    group?: "limits" | "stuck" | "initiatives";
 }
 
 /** The limits, with srv's defaults and bounds. */
@@ -35,13 +35,16 @@ export const SUPERVISOR_LIMITS: LimitSetting[] = [
     { key: "supervisor:drive:continuations", textKey: "driveContinuations", min: 1, max: 100, fallback: 15, keywords: ["drive", "continuations in a row"] },
     { key: "supervisor:drive:minutes", textKey: "driveMinutes", min: 0, max: 1440, fallback: 120, keywords: ["drive", "time cap", "minutes"] },
     { key: "supervisor:noprogress", textKey: "noprogress", min: 1, max: 10, fallback: 2, keywords: ["no progress", "no tool", "stuck"] },
+    { key: "supervisor:quiet", textKey: "quiet", min: 0, max: 1440, fallback: 10, keywords: ["quiet", "idle", "judge after", "look", "minutes"] },
     { key: "supervisor:cooldown", textKey: "cooldown", min: 0, max: 600, fallback: 30, keywords: ["cooldown", "wait", "delay", "seconds"] },
     { key: "supervisor:hourly", textKey: "hourly", min: 0, max: 1000, fallback: 60, keywords: ["fleet budget", "judge calls per hour", "continuations per hour", "budget"] },
-    { key: "supervisor:daily", textKey: "daily", min: 0, max: 100000, fallback: 400, keywords: ["daily cap", "judge calls per day", "fleet", "budget"] },
-    { key: "supervisor:daily:agent", textKey: "dailyAgent", min: 0, max: 100000, fallback: 60, keywords: ["daily cap", "judge calls per day", "per agent", "budget"] },
+    { key: "supervisor:daily", textKey: "daily", min: 0, max: 100000, fallback: 2000, keywords: ["daily cap", "judge calls per day", "fleet", "budget"] },
+    { key: "supervisor:daily:agent", textKey: "dailyAgent", min: 0, max: 100000, fallback: 200, keywords: ["daily cap", "judge calls per day", "per agent", "budget"] },
     { key: "supervisor:stuck:minutes", textKey: "stuckMinutes", min: 0, max: 1440, fallback: 20, keywords: ["stuck", "silent", "no output", "minutes"], group: "stuck" },
     { key: "supervisor:stuck:toolminutes", textKey: "stuckToolMinutes", min: 1, max: 1440, fallback: 60, keywords: ["stuck", "tool", "running tool", "minutes"], group: "stuck" },
     { key: "supervisor:stuck:overlong", textKey: "stuckOverlong", min: 1, max: 1440, fallback: 45, keywords: ["stuck", "overlong", "too long", "turn length", "minutes"], group: "stuck" },
+    { key: "supervisor:initiatives:quiet", textKey: "initiativeQuiet", min: 0, max: 1440, fallback: 60, keywords: ["initiative", "aim", "remind", "idle", "minutes"], group: "initiatives" },
+    { key: "supervisor:initiatives:busy", textKey: "initiativeBusy", min: 0, max: 1440, fallback: 180, keywords: ["initiative", "aim", "remind", "busy", "minutes"], group: "initiatives" },
 ];
 
 /** The judge's choices (`supervisor:judge`, srv's `JudgeChoice`): the first that is there, or one runner only. */
@@ -99,7 +102,7 @@ const ENABLED = settingEntry({
     keywords: ["supervisor", "master switch", "autopilot", "keep going", "continue", "continuation", "steady", "drive", "swarm", "supervisor:enabled"],
 });
 
-const entryOf = (item: { key: string; textKey: string }, group: "limits" | "notices" | "stuck" | "judge", more: string[]): SettingsIndexEntry =>
+const entryOf = (item: { key: string; textKey: string }, group: "limits" | "notices" | "stuck" | "judge" | "initiatives", more: string[]): SettingsIndexEntry =>
     settingEntry({
         id: rowId(item.key),
         labelKey: `settings.supervisor.${item.textKey}.label`,
@@ -117,16 +120,17 @@ const AUTOWORKERS = settingEntry({
     keywords: ["supervisor", "workers", "kanban", "task", "automatic", "steady", "supervisor:autoworkers"],
 });
 const JUDGE = entryOf({ key: "supervisor:judge", textKey: "judge" }, "judge", ["judge runner", "who runs the judge", "claude", "route", "local", "model"]);
+const JUDGE_OTHERS = entryOf({ key: "supervisor:judge:othervendors", textKey: "judgeOthers" }, "judge", ["claude", "vendor", "provider", "privacy", "allow"]);
 const LIMIT_ENTRIES = SUPERVISOR_LIMITS.map((item) => entryOf(item, item.group ?? "limits", item.keywords));
 const JUDGE_TEXT_ENTRIES = JUDGE_TEXTS.map((item) => entryOf(item, "judge", [...item.keywords]));
 const NOTICE_ENTRIES = SUPERVISOR_NOTICES.map((item) => entryOf(item, "notices", ["notify", "notification", "tray"]));
 
 export const SUPERVISOR_SETTINGS: Record<string, SettingsIndexEntry> = Object.fromEntries(
-    [ENABLED, AUTOWORKERS, ...LIMIT_ENTRIES, JUDGE, ...JUDGE_TEXT_ENTRIES, ...NOTICE_ENTRIES].map((entry) => [entry.id, entry])
+    [ENABLED, AUTOWORKERS, ...LIMIT_ENTRIES, JUDGE, JUDGE_OTHERS, ...JUDGE_TEXT_ENTRIES, ...NOTICE_ENTRIES].map((entry) => [entry.id, entry])
 );
 
 /** A row of numbers for each limit of `group`, with srv's bounds. */
-function LimitRows(props: { group: "limits" | "stuck" }): JSX.Element {
+function LimitRows(props: { group: "limits" | "stuck" | "initiatives" }): JSX.Element {
     const settings = () => (settingsAtom() ?? {}) as Record<string, unknown>;
     return (
         <For each={SUPERVISOR_LIMITS.filter((item) => (item.group ?? "limits") === props.group)}>
@@ -172,6 +176,13 @@ function JudgeRows(): JSX.Element {
                         options={JUDGE_CHOICES.map((c) => ({ value: c, label: t(`settings.supervisor.judge.${c}`) }))}
                     />
                 }
+            />
+            <SettingRow
+                id={JUDGE_OTHERS.id}
+                settingKey="supervisor:judge:othervendors"
+                label={JUDGE_OTHERS.label}
+                description={JUDGE_OTHERS.description}
+                control={<ToggleControl checked={settings()["supervisor:judge:othervendors"] === true} onChange={(v) => set("supervisor:judge:othervendors", v)} />}
             />
             <For each={JUDGE_TEXTS}>
                 {(item) => {
@@ -227,6 +238,8 @@ export function SupervisorSection(): JSX.Element {
             <LimitRows group="limits" />
             <SectionHeader label={t("settings.supervisor.group.stuck")} />
             <LimitRows group="stuck" />
+            <SectionHeader label={t("settings.supervisor.group.initiatives")} />
+            <LimitRows group="initiatives" />
             <SectionHeader label={t("settings.supervisor.group.notices")} />
             <For each={SUPERVISOR_NOTICES}>
                 {(item) => (

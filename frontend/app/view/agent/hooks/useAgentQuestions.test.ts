@@ -46,6 +46,7 @@ vi.mock("@/app/store/rpc-api", () => ({
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/agent-document-store", () => ({
     dispatch: (blockId: string, cmd: unknown) => hub.dispatched.push(cmd),
+    dispatchIfRegistered: (blockId: string, cmd: unknown) => hub.dispatched.push(cmd),
 }));
 vi.mock("@/app/store/agent-pane-state-store", () => ({
     fireEvent: vi.fn(),
@@ -258,7 +259,7 @@ describe("useAgentQuestions — handleAnswer fallback", () => {
         await Promise.resolve();
         await Promise.resolve();
 
-        expect(sendMessage).toHaveBeenCalledWith("[AgentMux] The person picked from the options you offered: Pick one: a");
+        expect(sendMessage).toHaveBeenCalledWith("[AgentMux] The person picked from the options you offered: Pick one: a", expect.any(String));
         // Optimistic "answered" state is kept — the panel must not flicker
         // back to awaiting_answer just because the control-protocol path
         // failed; the follow-up message is the real delivery now.
@@ -266,23 +267,12 @@ describe("useAgentQuestions — handleAnswer fallback", () => {
         dispose();
     });
 
-    // reagent P1: `opts.sendMessage` (handleSendMessage → useAgentCommands.ts's
-    // deliverToBackend) swallows an AgentInputCommand RPC failure — its own
-    // catch dispatches PendingMessageRejected/TurnStartFailed and returns
-    // WITHOUT rethrowing, by design (most callers fire-and-forget it). A
-    // `.catch()` on `sendMessage(...)` therefore never runs, even if the
-    // mock here is a directly-rejecting function (which does NOT reflect the
-    // real contract — the original version of this test made exactly that
-    // mistake). Pin the honest behavior instead: once a known-safe error
-    // triggers the fallback, the optimistic "success" state is kept
-    // regardless of whether the follow-up delivery itself later fails —
-    // there is no reliable signal to roll back on. Matches the pre-existing
-    // Phase 2 (UNSUPPORTED_CONTROLLER) contract, which had this same
-    // limitation before this PR touched anything.
-    it("keeps the optimistic state even if the follow-up delivery itself fails — sendMessage never rejects in production", async () => {
+    // `sendNote` resolves even when srv refused the note: useAgentCommands.ts
+    // takes the refusal in and keeps the note. So its promise says nothing about
+    // delivery; what brings a refused answer's question back is pinned in
+    // useAgentQuestions.refused.test.tsx, with the real send.
+    it("keeps the optimistic state when the follow-up's promise resolves: it says nothing about a refusal", async () => {
         hub.agentAnswer.mockRejectedValue(new Error("no pending AskUserQuestion for tool_use_id tu-1"));
-        // Mirrors the real contract: deliverToBackend's catch swallows the
-        // RPC failure and resolves normally instead of rejecting.
         const sendMessage = vi.fn().mockResolvedValue(undefined);
         const { handleAnswer, dispose } = setup(sendMessage);
 
@@ -297,7 +287,7 @@ describe("useAgentQuestions — handleAnswer fallback", () => {
         await Promise.resolve();
         await Promise.resolve();
 
-        expect(sendMessage).toHaveBeenCalledWith("[AgentMux] The person picked from the options you offered: Pick one: a");
+        expect(sendMessage).toHaveBeenCalledWith("[AgentMux] The person picked from the options you offered: Pick one: a", expect.any(String));
         expect(updatedNodeFromDispatch()?.status).toBe("success");
         dispose();
     });
@@ -373,7 +363,8 @@ describe("useAgentQuestions — what goes to the agent when the question itself 
         await settle();
 
         expect(sendNote).toHaveBeenCalledWith(
-            `[AgentMux] Nobody answered your question in ${formatDurationShort(30_000)}, so a default was used: Pick one: a`
+            `[AgentMux] Nobody answered your question in ${formatDurationShort(30_000)}, so a default was used: Pick one: a`,
+            expect.any(String),
         );
         dispose();
     });
@@ -386,7 +377,7 @@ describe("useAgentQuestions — what goes to the agent when the question itself 
         handleAnswer({ ...timedOut, answer_text: "Pick one: a\r\nPick two: b\u2028c", autoFilledCount: 0 });
         await settle();
 
-        expect(sendNote).toHaveBeenCalledWith("[AgentMux] The person picked from the options you offered: Pick one: a; Pick two: b; c");
+        expect(sendNote).toHaveBeenCalledWith("[AgentMux] The person picked from the options you offered: Pick one: a; Pick two: b; c", expect.any(String));
         dispose();
     });
 
@@ -404,7 +395,8 @@ describe("useAgentQuestions — what goes to the agent when the question itself 
         await settle();
 
         expect(sendNote).toHaveBeenCalledWith(
-            `[AgentMux] Nobody answered your question in ${formatDurationShort(30_000)}, so a default was used: Pick one: a`
+            `[AgentMux] Nobody answered your question in ${formatDurationShort(30_000)}, so a default was used: Pick one: a`,
+            expect.any(String),
         );
         dispose();
     });
@@ -419,6 +411,34 @@ describe("useAgentQuestions — what goes to the agent when the question itself 
         await settle();
 
         expect(sendNote).not.toHaveBeenCalled();
+        dispose();
+    });
+
+    const stoppedSince = new Error("agent.answer: UNSUPPORTED_CONTROLLER: answering AskUserQuestion STOPPED_SINCE_ITS_LAST_TURN");
+
+    it("sends a one-shot agent no default once it was stopped while the pane was away: the question waits", async () => {
+        hub.agentAnswer.mockRejectedValue(stoppedSince);
+        setup(vi.fn(), () => {}, ended, { live: true }).dispose();
+        const sendNote = vi.fn().mockResolvedValue(undefined);
+        const { handleAnswer, mayAutoAnswer, dispose } = setup(sendNote, () => {}, ended);
+
+        handleAnswer(timedOut);
+        await settle();
+
+        expect(sendNote).not.toHaveBeenCalled();
+        expect(mayAutoAnswer(TOOL_USE_ID)).toBe(false);
+        dispose();
+    });
+
+    it("still sends a stopped one-shot agent what the person picked by hand", async () => {
+        hub.agentAnswer.mockRejectedValue(stoppedSince);
+        const sendNote = vi.fn().mockResolvedValue(undefined);
+        const { handleAnswer, dispose } = setup(sendNote, () => {}, ended, { live: true });
+
+        handleAnswer({ ...timedOut, autoFilledCount: 0 });
+        await settle();
+
+        expect(sendNote).toHaveBeenCalledWith("[AgentMux] The person picked from the options you offered: Pick one: a", expect.any(String));
         dispose();
     });
 
@@ -520,7 +540,7 @@ describe("useAgentQuestions — handleCancel fallback", () => {
         // See CANCEL_FALLBACK_MESSAGE's own comment: no shared constant
         // crosses the Rust/TypeScript boundary, so both literals are
         // hand-copied and must be updated together.
-        expect(sendMessage).toHaveBeenCalledWith("[AgentMux] The user declined to answer this question.");
+        expect(sendMessage).toHaveBeenCalledWith("[AgentMux] The user declined to answer this question.", expect.any(String));
         // Optimistic "denied" state is kept, same reasoning as handleAnswer's
         // equivalent case: the panel must not flicker back to
         // awaiting_answer just because the control-protocol path failed.

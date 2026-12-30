@@ -35,8 +35,8 @@ pub(crate) const PENDING_LIFE: Duration = Duration::from_secs(60);
 /// A session ends after this long without a request or a keepalive from its own open signed-in socket.
 pub(crate) const SESSION_IDLE_LIFE: Duration = Duration::from_secs(12 * 60 * 60);
 /// A session ends this long after it was confirmed, however much it is used: a browser that is
-/// always open signs in again (with `agentmux-srv open`) once a week.
-pub(crate) const SESSION_MAX_LIFE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// always open signs in again (with `agentmux-srv open`) every 30 days.
+pub(crate) const SESSION_MAX_LIFE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// Most codes and most pending sessions held at once; the oldest goes first.
 const MAX_HELD: usize = 64;
 /// Most refusals remembered at once (they are counted over a minute).
@@ -157,6 +157,10 @@ pub(crate) enum ConfirmHow {
     /// The sending process could not be found (the lookup failed, or the peer is not on IPv4 loopback), or nothing shows whose it
     /// is; the confirm was not taken.
     Unknown,
+    /// The sending process is in an ssh session while this computer has an ssh connection to itself open, or that could not be
+    /// checked; the confirm was not taken.
+    #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
+    SshFromHere,
     /// The request carried forwarding headers, so it came through a proxy or a tunnel; the confirm was not taken.
     Forwarded,
     /// The sending process is in this agent's tree (`agent:<id>`); the confirm was not taken.
@@ -173,6 +177,7 @@ impl ConfirmHow {
         match self {
             ConfirmHow::Outside(proof) => format!("the person's: {}", proof.label()),
             ConfirmHow::Unknown => "peer unknown".to_string(),
+            ConfirmHow::SshFromHere => "peer unknown: ssh from this computer".to_string(),
             ConfirmHow::Forwarded => "peer forwarded".to_string(),
             ConfirmHow::Refused(who) => format!("refused: {who}"),
         }

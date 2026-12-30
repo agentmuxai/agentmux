@@ -82,6 +82,34 @@ fn profile_dir() -> Option<PathBuf> {
     HOST_PROFILE.get().cloned().or_else(|| crate::headless::data_dir().map(profile_under))
 }
 
+/// Removes the lock a browser on another computer left in `profile`. The profile can be on a disk that outlives the
+/// computer it was used on, as a container's does, and Chromium refuses a profile that looks in use elsewhere. The lock
+/// is a link to `<host>-<pid>`; one naming this computer is left, and Chromium clears it itself if its process is gone.
+#[cfg(unix)]
+fn clear_foreign_lock(profile: &Path, here: &str) {
+    let Ok(target) = std::fs::read_link(profile.join("SingletonLock")) else { return };
+    let Some((host, _pid)) = target.to_str().and_then(|t| t.rsplit_once('-')) else { return };
+    if host == here {
+        return;
+    }
+    tracing::info!("streamed browser: removing the profile lock another computer left");
+    for name in ["SingletonLock", "SingletonCookie", "SingletonSocket"] {
+        let _ = std::fs::remove_file(profile.join(name));
+    }
+}
+
+/// This computer's host name, as Chromium writes it into the lock.
+#[cfg(unix)]
+fn this_host() -> Option<String> {
+    let mut buf = [0u8; 256];
+    // SAFETY: the buffer is ours and its length is given.
+    if unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } != 0 {
+        return None;
+    }
+    let end = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
+    String::from_utf8(buf[..end].to_vec()).ok()
+}
+
 pub(super) fn find_binary() -> Result<PathBuf, String> {
     if let Some(path) = std::env::var_os(BINARY_ENV).filter(|p| !p.is_empty()) {
         return Ok(PathBuf::from(path));
@@ -206,6 +234,9 @@ async fn start() -> Result<Arc<Cdp>, String> {
     let binary = find_binary()?;
     let profile = profile_dir().ok_or("this server has no data folder to keep the browser's profile in")?;
     std::fs::create_dir_all(&profile).map_err(|e| format!("cannot make the browser's profile folder: {e}"))?;
+    if let Some(here) = this_host() {
+        clear_foreign_lock(&profile, &here);
+    }
     let no_sandbox = std::env::var(NO_SANDBOX_ENV).is_ok_and(|v| v == "1");
     if no_sandbox {
         tracing::warn!("streamed browser: Chromium starts WITHOUT its sandbox ({NO_SANDBOX_ENV}=1)");
@@ -422,5 +453,21 @@ mod tests {
     fn the_profile_is_under_the_data_folder_and_nowhere_else() {
         // The path is built from the data folder only: no home directory, no desktop profile.
         assert_eq!(profile_under(Path::new("/srv/amx/data")), PathBuf::from("/srv/amx/data/streamed-browser/profile"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_profile_lock_another_computer_left_is_removed_and_one_of_this_computer_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = dir.path().join("SingletonLock");
+        let locked = || lock.symlink_metadata().is_ok();
+        clear_foreign_lock(dir.path(), "here");
+        std::os::unix::fs::symlink("elsewhere-1234-55", &lock).unwrap();
+        std::fs::write(dir.path().join("SingletonCookie"), "c").unwrap();
+        clear_foreign_lock(dir.path(), "elsewhere-1234");
+        assert!(locked(), "a host name may hold dashes; only the last part is the process");
+        clear_foreign_lock(dir.path(), "here");
+        assert!(!locked());
+        assert!(!dir.path().join("SingletonCookie").exists());
     }
 }

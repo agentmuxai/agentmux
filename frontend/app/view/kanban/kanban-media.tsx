@@ -4,13 +4,15 @@
 // The files a task carries: a strip of thumbnails on the card, and the Media section of the drawer
 // (SPEC_KANBAN_TASK_MEDIA_2026_10_25.md §4).
 
-import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 
 import { Button, Pill } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { fetchMediaBlob, INLINE_IMAGE_MAX_BYTES } from "@/app/element/local-media";
 import { MarkdownImg, openMediaInEditor } from "@/app/element/markdown-media";
 import { formatAge } from "@/app/view/warden-shared/warden-shared";
+
+import { Key } from "@/util/keyed";
 
 import type { KanbanActRequest, KanbanMediaItem, KanbanMediaPreview, KanbanTask } from "./kanban-types";
 
@@ -83,11 +85,24 @@ function Thumb(props: { p: KanbanMediaPreview }): JSX.Element {
 /** Under the card's title: up to three thumbnails and "+N", or a quiet pill on a UI task with none. */
 export function CardMedia(props: { task: KanbanTask }): JSX.Element {
     const m = () => props.task.card.media;
+    // By the file, not the object: a changed task keeps the pictures it already has, rather than fetching them again.
+    // (The same file twice counts up, so each keeps its own.)
+    const first = createMemo(() => {
+        const seen = new Map<string, number>();
+        return (m()?.first ?? []).map((p) => {
+            const file = `${p.sha256}|${p.path}|${p.thumb}`;
+            const nth = seen.get(file) ?? 0;
+            seen.set(file, nth + 1);
+            return { key: `${file}|${nth}`, p };
+        });
+    });
     return (
         <>
             <Show when={(m()?.count ?? 0) > 0}>
                 <div class="kanban-media__strip">
-                    <For each={m()?.first ?? []}>{(p) => <Thumb p={p} />}</For>
+                    <Key each={first()} by={(x) => x.key}>
+                        {(x) => <Thumb p={x().p} />}
+                    </Key>
                     <Show when={mediaOverflow(m()?.count ?? 0, m()?.first.length ?? 0) > 0}>
                         <span class="kanban-media__more">+{mediaOverflow(m()?.count ?? 0, m()?.first.length ?? 0)}</span>
                     </Show>

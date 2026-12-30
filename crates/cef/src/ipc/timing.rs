@@ -97,6 +97,7 @@ fn waits_for_a_person(cmd: &str) -> bool {
         cmd,
         "show_open_file_dialog"
             | "show_open_bundle_dialog"
+            | "show_save_file_dialog"
             | "show_save_layout_dialog"
             | "show_open_layout_dialog"
             | "vault_reveal"

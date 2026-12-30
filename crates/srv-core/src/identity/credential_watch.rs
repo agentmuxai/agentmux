@@ -107,7 +107,9 @@ fn check_in(seen: &Mutex<HashMap<String, Seen>>, id_store: &Store, identity_stor
     for account in &accounts {
         let Some(status) = probe(account, now_ms) else { continue };
         let signed_in = status != OAuthProbeStatus::NeedsReauth;
-        let (next, what) = step(seen.get(&account.id).copied(), signed_in, now_ms);
+        // A sign-out stored before this start was reported then: the sign-in coming back is as much news now.
+        let before = seen.get(&account.id).copied().or_else(|| (account.status == oauth_status::NEEDS_REAUTH).then_some(Seen::Out));
+        let (next, what) = step(before, signed_in, now_ms);
         match next {
             Some(n) => seen.insert(account.id.clone(), n),
             None => seen.remove(&account.id),
@@ -190,6 +192,22 @@ mod tests {
         assert_eq!(step(seen, false, T + 1_500), (Some(Seen::Wobble(T)), Step::Nothing), "1.5 s later is the same rewrite");
         assert_eq!(step(seen, false, T + LOOK_GAP_MS - 1), (Some(Seen::Wobble(T)), Step::Nothing));
         assert_eq!(step(seen, false, T + LOOK_GAP_MS).1, Step::Lost);
+    }
+
+    #[test]
+    fn a_sign_out_stored_before_a_restart_is_put_back_when_the_sign_in_returns() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::open_in_memory().unwrap();
+        let mut stored = account("after-restart", tmp.path().to_str().unwrap());
+        stored.status = oauth_status::NEEDS_REAUTH.to_string();
+        store.identity_upsert(&stored).unwrap();
+        // A new process: it has seen nothing yet.
+        let seen = Mutex::default();
+        check_in(&seen, &store, &store, None, T);
+        assert_eq!(store.identity_get("after-restart").unwrap().unwrap().status, oauth_status::NEEDS_REAUTH, "still signed out");
+        write(tmp.path(), r#"{"claudeAiOauth":{"accessToken":"a","refreshToken":"r","expiresAt":4102444800000}}"#);
+        check_in(&seen, &store, &store, None, T + TICK);
+        assert_eq!(store.identity_get("after-restart").unwrap().unwrap().status, "valid");
     }
 
     #[test]

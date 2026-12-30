@@ -229,7 +229,7 @@ const RESERVED_TAGS: [&str; 7] =
 
 /// Whether `tag` is one of [`RESERVED_TAGS`], however it is written (a lease reads its tags without regard to case).
 fn reserved(tag: &str) -> bool {
-    RESERVED_TAGS.iter().any(|r| r.eq_ignore_ascii_case(tag.trim()))
+    RESERVED_TAGS.iter().any(|r| r.eq_ignore_ascii_case(tag.trim())) || signins::is_refusal(&tag.trim().to_lowercase())
 }
 
 /// The tags after `asked` replaces `now`: the reserved ones the entry has stay, and asking for one it lacks is refused.
@@ -509,6 +509,7 @@ fn update_inner(store: &Store, req: &UpdateRequest, agent: &str, own_profile: Op
     if !changed.is_empty() {
         let (was, was_fields) = (row.sealed.clone(), row.fields.clone());
         let kept = DetailsKept {
+            id: 0,
             entry_id: row.id.clone(),
             entry_created_at: row.created_at,
             label: row.label.clone(),

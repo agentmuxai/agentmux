@@ -28,6 +28,13 @@ fn take(queue: &mut VecDeque<SubprocessSpawnConfig>, message_id: &str) -> bool {
 }
 
 impl SubprocessController {
+    /// How many messages are in front of the one sent as `message_id`, while it is in one of those queues.
+    pub fn ahead_of(&self, message_id: &str) -> Option<usize> {
+        let inner = self.inner.lock().unwrap();
+        let at = |queue: &VecDeque<SubprocessSpawnConfig>| queue.iter().position(|c| c.message_id.as_deref() == Some(message_id));
+        at(&inner.pending_messages).or_else(|| at(&inner.held_after_stop)).or_else(|| at(&inner.queued_for_replacement))
+    }
+
     /// Remove the message the pane sent as `message_id` from the queues it can still be waiting in: behind the running
     /// process, held by a stop, or handed on to a replacement. `true` when it was there; nothing else changes.
     pub fn withdraw_queued(&self, message_id: &str) -> bool {

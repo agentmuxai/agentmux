@@ -425,3 +425,21 @@ async fn two_codex_logins_of_one_workspace_merge() {
 
     assert_eq!(ids(&state), ["new"]);
 }
+
+/// A merge of two logins of one account moves the agents by itself: nobody chose anything for them.
+#[tokio::test]
+async fn a_merge_keeps_the_route_a_moved_agent_waits_for() {
+    use crate::backend::model_gateway::pending_route::{pending_of, set_pending, Pending};
+    let state = test_state();
+    login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
+    agent_def(&state, "waiting");
+    state.identity_store.agent_identity_link("waiting", "old", "claude").unwrap();
+    let pending = Pending { harness: "claude".into(), route: "openrouter".into(), model: "deepseek/deepseek-v4-pro-0813".into(), key_label: "OpenRouter API key".into() };
+    set_pending(&state.mstore, "waiting", &pending).unwrap();
+
+    merge::run_in(&state, Some(&identities_root()));
+
+    assert_eq!(linked_account(&state, "waiting"), ["new"], "it was moved");
+    assert_eq!(pending_of(&state.mstore, "waiting"), Some(pending));
+}

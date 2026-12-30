@@ -119,8 +119,7 @@ interface Measured {
 
 let measured: Record<string, Measured> = {};
 
-beforeAll(async () => {
-    if (!BROWSER) return;
+if (BROWSER) beforeAll(async () => {
     const hosts = WIDTHS.map((w) => `<div id="host-${w}" style="zoom:1.25">${SUMMARY}</div>`).join("");
     measured = await measureInBrowser<Record<string, Measured>>(
         BROWSER,

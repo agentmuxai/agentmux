@@ -168,27 +168,13 @@ pub fn ensure_ipc_socket_dir() -> std::path::PathBuf {
     let validate_existing = |meta: std::fs::Metadata| {
         let file_type = meta.file_type();
         if file_type.is_symlink() {
-            eprintln!(
-                "AgentMux refusing to start: IPC socket dir {} is a symlink (potential squatting attack).",
-                dir.display()
-            );
-            std::process::exit(2);
+            socket_dir_refused("It is a link to somewhere else. Remove the link, then start AgentMux again.");
         }
         if !file_type.is_dir() {
-            eprintln!(
-                "AgentMux refusing to start: IPC socket path {} exists but is not a directory.",
-                dir.display()
-            );
-            std::process::exit(2);
+            socket_dir_refused("A file is where the folder should be. Remove the file, then start AgentMux again.");
         }
         if meta.uid() != our_uid {
-            eprintln!(
-                "AgentMux refusing to start: IPC socket dir {} is owned by uid {}, not our uid {} (potential squatting attack).",
-                dir.display(),
-                meta.uid(),
-                our_uid
-            );
-            std::process::exit(2);
+            socket_dir_refused("It belongs to another user of this computer. Ask whoever looks after the computer to remove it, then start AgentMux again.");
         }
         let mode = meta.mode() & 0o777;
         if mode & 0o077 != 0 {
@@ -197,13 +183,7 @@ pub fn ensure_ipc_socket_dir() -> std::path::PathBuf {
                 &dir,
                 std::fs::Permissions::from_mode(0o700),
             ) {
-                eprintln!(
-                    "AgentMux refusing to start: IPC socket dir {} has mode {:o} (group/other accessible) and chmod 0700 failed: {}.",
-                    dir.display(),
-                    mode,
-                    e
-                );
-                std::process::exit(2);
+                socket_dir_refused(&format!("Other users of this computer can open it, and AgentMux could not close it to them: {e}."));
             }
         }
     };
@@ -238,12 +218,7 @@ pub fn ensure_ipc_socket_dir() -> std::path::PathBuf {
                     match std::fs::symlink_metadata(&dir) {
                         Ok(m) => validate_existing(m),
                         Err(stat_err) => {
-                            eprintln!(
-                                "AgentMux refusing to start: post-create stat of {} failed: {}.",
-                                dir.display(),
-                                stat_err
-                            );
-                            std::process::exit(2);
+                            socket_dir_refused(&format!("AgentMux made it but could not look at it: {stat_err}."));
                         }
                     }
                 }
@@ -261,34 +236,69 @@ pub fn ensure_ipc_socket_dir() -> std::path::PathBuf {
                     match std::fs::symlink_metadata(&dir) {
                         Ok(m) => validate_existing(m),
                         Err(stat_err) => {
-                            eprintln!(
-                                "AgentMux refusing to start: re-stat after AlreadyExists race on {} failed: {}.",
-                                dir.display(),
-                                stat_err
-                            );
-                            std::process::exit(2);
+                            socket_dir_refused(&format!("AgentMux could not look at it: {stat_err}."));
                         }
                     }
                 }
                 Err(create_err) => {
-                    eprintln!(
-                        "AgentMux refusing to start: failed to create IPC socket dir {} (mode 0700, non-recursive): {}.",
-                        dir.display(),
-                        create_err
-                    );
-                    std::process::exit(2);
+                    socket_dir_refused(&format!("AgentMux could not make it: {create_err}."));
                 }
             }
         }
         Err(e) => {
-            eprintln!(
-                "AgentMux refusing to start: failed to stat IPC socket dir {}: {}.",
-                dir.display(),
-                e
-            );
-            std::process::exit(2);
+            socket_dir_refused(&format!("AgentMux could not look at it: {e}."));
         }
     }
 
     dir
+}
+
+/// Ends a start whose socket folder cannot be used, naming the folder and saying why in plain words.
+#[cfg(unix)]
+fn socket_dir_refused(why: &str) -> ! {
+    crate::install_gate::end_the_start(2, &format!("AgentMux cannot use this folder, which it needs to start:\n\n{}\n\n{why}", socket_dir_named()))
+}
+
+/// The launcher's socket folder as a refusal names it. A refusal goes to the log and standard error, and the name of the
+/// `/tmp` fallback holds the user id, so that folder is said in words.
+#[cfg(unix)]
+fn socket_dir_named() -> String {
+    socket_dir_named_for(std::env::var_os("XDG_RUNTIME_DIR"))
+}
+
+#[cfg(unix)]
+fn socket_dir_named_for(runtime: Option<std::ffi::OsString>) -> String {
+    match runtime {
+        Some(runtime) => std::path::Path::new(&runtime).join("agentmux").display().to_string(),
+        None => "the folder in /tmp named agentmux- followed by your user id".to_string(),
+    }
+}
+
+/// A socket of this data folder, or a file beside it (`ext`), as a refusal names it.
+#[cfg(unix)]
+pub(crate) fn socket_file_named(data_dir_hash16: &str, ext: &str) -> String {
+    format!("{data_dir_hash16}.sock{ext} in {}", socket_dir_named())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    #[test]
+    fn a_refusal_names_the_socket_folder_without_the_user_id() {
+        let fallback = super::socket_dir_named_for(None);
+        assert!(fallback.contains("/tmp") && !fallback.contains(|c: char| c.is_ascii_digit()), "{fallback}");
+        assert_eq!(super::socket_dir_named_for(Some("/run/made-up".into())), "/run/made-up/agentmux");
+    }
+
+    #[test]
+    fn a_socket_directory_that_is_refused_is_said_in_a_box() {
+        if crate::install_gate::box_probe::inside() {
+            super::ensure_ipc_socket_dir();
+            return;
+        }
+        let runtime = tempfile::tempdir().unwrap();
+        std::fs::write(runtime.path().join("agentmux"), b"in the way").unwrap();
+        let test = concat!(module_path!(), "::a_socket_directory_that_is_refused_is_said_in_a_box");
+        let (shown, _) = crate::install_gate::box_probe::shown_by(test, &[("XDG_RUNTIME_DIR", runtime.path())]);
+        assert!(shown.contains("A file is where the folder should be") && !shown.contains("IPC"), "{shown}");
+    }
 }

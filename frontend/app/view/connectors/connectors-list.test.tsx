@@ -3,7 +3,10 @@
 //
 // Connectors' list as cards (docs/specs/SPEC_CONNECTORS_ONE_LIST_2026_11_19.md §4, §8, §4.10).
 
+import { join } from "node:path";
+
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
+import * as sass from "sass";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const rpc = vi.hoisted(() => ({
@@ -19,6 +22,8 @@ const rpc = vi.hoisted(() => ({
     AccountOAuthStartCommand: vi.fn(),
     AccountOAuthPollCommand: vi.fn(),
     AccountOAuthCancelCommand: vi.fn(),
+    MuxBusUnlockKeyringCommand: vi.fn(),
+    ListAssistantsCommand: vi.fn(),
 }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: rpc }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
@@ -33,6 +38,7 @@ vi.mock("@/app/element/ui/open-menu-at", async (original) => ({
 import { SERVICES } from "@/app/view/accounts/google-services";
 import { refreshAccountCache } from "@/app/view/identity/identity-model";
 import { ConnectorsList } from "./connectors-list";
+import { acceptMuxbusDelivery } from "@/app/store/muxbus-delivery";
 import { CONNECTED_FLASH_MS } from "./connectors-state";
 import { makeXaiTextOnly } from "./text-only-tile-for-tests";
 
@@ -76,6 +82,7 @@ beforeEach(() => {
     rpc.MuxBusStatusCommand.mockResolvedValue({ connected: true, valid: true, email: "cloud@example.com" });
     rpc.MuxBusCloudConfigCommand.mockResolvedValue({});
     rpc.GithubConnectionCommand.mockResolvedValue({});
+    rpc.ListAssistantsCommand.mockResolvedValue({ assistants: [] });
     rpc.AccountOAuthClientGetCommand.mockResolvedValue({ saved: false, hasSecret: false, builtinAvailable: true, offeredServices: ["gmail", "calendar", "drive"] });
     // A sign-in that stops at once: what is asked of Google is what the test reads.
     rpc.AccountOAuthStartCommand.mockResolvedValue({ error: "stopped by the test" });
@@ -99,11 +106,11 @@ const disclosure = (name: RegExp) =>
 const ready = () => waitFor(() => expect(connectedNames()).toHaveLength(4));
 
 describe("Connectors as cards", () => {
-    it("shows what is connected first (AgentMux Cloud, then the catalog's order), then what is available", async () => {
+    it("shows what is connected first (AgentMux, then the catalog's order), then what is available", async () => {
         render(() => <ConnectorsList />);
         await ready();
-        expect(connectedNames()).toEqual(["AgentMux Cloud", "GitHub", "AWS", "Anthropic"]);
-        expect(availableNames()).toEqual(["Gmail", "Calendar", "Drive", "OpenAI", "Slack", "Custom"]);
+        expect(connectedNames()).toEqual(["AgentMux", "GitHub", "AWS", "Anthropic"]);
+        expect(availableNames()).toEqual(["Google", "OpenAI", "Slack", "Custom"]);
         expect(ownPaneNames()).toEqual(["xAI"]);
         expect(screen.getByText("Agents that sign in inside their own pane")).toBeTruthy();
     });
@@ -116,7 +123,7 @@ describe("Connectors as cards", () => {
         expect(line("github")).toContain("Needs sign-in again · octo@example.com");
         expect(line("aws")).toContain("Couldn't connect · ops@example.com");
         expect(line("anthropic")).toContain("Connected · me@example.com");
-        expect(line("gmail")).toBe("Search and read your mail");
+        expect(line("google")).toBe("Gmail, Calendar, Drive, Gemini and Vertex");
         // No Connect button for an agent that signs in inside its own pane.
         expect(screen.queryByRole("button", { name: "Connect xAI" })).toBeNull();
         expect(screen.getByRole("button", { name: "How to connect xAI" })).toBeTruthy();
@@ -135,9 +142,9 @@ describe("Connectors as cards", () => {
         expect(add.getAttribute("aria-label")).toBe("Connect another Anthropic account");
         expect(add.getAttribute("data-hover-tip")).toBe("Connect");
         // One that is not: the square alone, and it still opens the Connect section.
-        const available = control("gmail");
+        const available = control("google");
         expect(kinds(available)).toEqual(["square"]);
-        const connect = screen.getByRole("button", { name: "Connect Gmail" });
+        const connect = screen.getByRole("button", { name: "Connect Google" });
         expect(connect.classList.contains("connector-card-square")).toBe(true);
         fireEvent.click(connect);
         await waitFor(() => expect(connect.getAttribute("aria-expanded")).toBe("true"));
@@ -364,11 +371,12 @@ describe("Connectors as cards", () => {
         expect(disclosure(/^GitHub/).getAttribute("aria-expanded")).toBe("false");
     });
 
-    it("signs in to AgentMux Cloud in the details under its card, not in a dialog", async () => {
+    it("signs in to AgentMux in the details under its card, not in a dialog", async () => {
         render(() => <ConnectorsList />);
         await ready();
-        fireEvent.click(disclosure(/^AgentMux Cloud/));
-        expect(await screen.findByText(/Connected as/)).toBeTruthy();
+        fireEvent.click(disclosure(/^AgentMux/));
+        const details = await screen.findByRole("region", { name: "AgentMux details" });
+        expect(details.querySelector(".tile-account-name")?.textContent).toBe("cloud@example.com");
         expect(screen.queryByRole("dialog")).toBeNull();
     });
 });
@@ -505,7 +513,7 @@ describe("Connect", () => {
         await ready();
         expect(screen.getByRole("button", { name: "Connect xAI" })).toBeTruthy();
         expect(screen.queryByRole("button", { name: "How to connect xAI" })).toBeNull();
-        expect(availableNames()).toEqual(["Gmail", "Calendar", "Drive", "OpenAI", "xAI", "Slack", "Custom"]);
+        expect(availableNames()).toEqual(["Google", "OpenAI", "xAI", "Slack", "Custom"]);
         expect(ownPaneNames()).toEqual([]);
     });
 
@@ -526,7 +534,7 @@ describe("Connect", () => {
         expect(connect().getAttribute("aria-expanded")).toBe("false");
     });
 
-    it("has no Connect on AgentMux Cloud, which has one sign-in", async () => {
+    it("has no Connect on AgentMux, which has one sign-in", async () => {
         render(() => <ConnectorsList />);
         await ready();
         expect(document.querySelector('[data-connector="agentmux"] .connector-card-control button')).toBeNull();
@@ -583,7 +591,7 @@ describe("the filter", () => {
         await waitFor(() => expect(connectedNames()).toEqual(["GitHub"]));
         expect(availableNames()).toEqual([]);
         fireEvent.input(screen.getByPlaceholderText("Filter connectors"), { target: { value: "gmail" } });
-        await waitFor(() => expect(availableNames()).toEqual(["Gmail"]));
+        await waitFor(() => expect(availableNames()).toEqual(["Google"]));
         fireEvent.input(screen.getByPlaceholderText("Filter connectors"), { target: { value: "nobody" } });
         await waitFor(() => expect(screen.getByText(/No connectors match/)).toBeTruthy());
     });
@@ -594,66 +602,115 @@ describe("with nothing connected", () => {
         rpc.ListIdentityAccountsCommand.mockResolvedValue([]);
         rpc.MuxBusStatusCommand.mockResolvedValue({ connected: false, valid: false });
         render(() => <ConnectorsList />);
-        await waitFor(() => expect(availableNames()).toHaveLength(10));
+        await waitFor(() => expect(availableNames()).toHaveLength(8));
         expect(availableNames()).toEqual([
-            "AgentMux Cloud", "GitHub", "Gmail", "Calendar", "Drive", "AWS", "OpenAI", "Anthropic", "Slack", "Custom",
+            "AgentMux", "GitHub", "Google", "AWS", "OpenAI", "Anthropic", "Slack", "Custom",
         ]);
         expect(ownPaneNames()).toEqual(["xAI"]);
         expect(document.querySelector('[aria-label="Connected"]')).toBeNull();
     });
 });
 
-describe("Gmail, Calendar and Drive (§4.10)", () => {
-    it("are three cards: the one a Google account has on is connected, the others offer Connect", async () => {
-        rpc.ListIdentityAccountsCommand.mockResolvedValue([...ACCOUNTS, GOOGLE]);
-        render(() => <ConnectorsList />);
-        await waitFor(() => expect(connectedNames()).toContain("Gmail"));
-        expect(connectedNames()).toEqual(["AgentMux Cloud", "GitHub", "Gmail", "AWS", "Anthropic"]);
-        expect(availableNames()).toEqual(["Calendar", "Drive", "OpenAI", "Slack", "Custom"]);
-        expect(ownPaneNames()).toEqual(["xAI"]);
-        expect(screen.getByRole("button", { name: "Connect another Gmail account" })).toBeTruthy();
-        expect(screen.getByRole("button", { name: "Connect Calendar" })).toBeTruthy();
-        expect(screen.getByRole("button", { name: "Connect Drive" })).toBeTruthy();
-    });
-
-    it("Connect on a service asks Google for that service's scopes, and for a new account", async () => {
+describe("a click anywhere on a tile that is not connected", () => {
+    const tile = (key: string) => document.querySelector<HTMLElement>(`[data-connector="${key}"]`)!;
+    const section = () => screen.queryByRole("group", { name: "Connect Google" });
+    const connect = () => screen.getByRole("button", { name: "Connect Google" });
+    const openGoogle = async () => {
         render(() => <ConnectorsList />);
         await ready();
-        fireEvent.click(screen.getByRole("button", { name: "Connect Calendar" }));
-        const section = await screen.findByRole("group", { name: "Connect Calendar" });
-        const go = await within(section).findByRole("button", { name: "Connect Google" });
-        await waitFor(() => expect((go as HTMLButtonElement).disabled).toBe(false));
-        fireEvent.click(go);
-        await waitFor(() => expect(rpc.AccountOAuthStartCommand).toHaveBeenCalledTimes(1));
-        const request = rpc.AccountOAuthStartCommand.mock.calls[0][1];
-        expect(request.provider).toBe("google");
-        expect(request.accountId).toBeUndefined();
-        expect(request.scopes).toEqual(SERVICES.find((x) => x.service === "calendar")!.readScopes);
-    });
+        fireEvent.click(tile("google").querySelector(".connector-card-name")!);
+        return screen.findByRole("group", { name: "Connect Google" });
+    };
 
-    it("offers Connect again on a connected service, to add another Google account", async () => {
-        rpc.ListIdentityAccountsCommand.mockResolvedValue([...ACCOUNTS, GOOGLE]);
-        render(() => <ConnectorsList />);
-        await waitFor(() => expect(connectedNames()).toContain("Gmail"));
-        fireEvent.click(screen.getByRole("button", { name: "Connect another Gmail account" }));
-        const section = await screen.findByRole("group", { name: "Connect Gmail" });
-        const go = await within(section).findByRole("button", { name: "Connect Google" });
-        await waitFor(() => expect((go as HTMLButtonElement).disabled).toBe(false));
-        fireEvent.click(go);
-        await waitFor(() => expect(rpc.AccountOAuthStartCommand).toHaveBeenCalledTimes(1));
-        expect(rpc.AccountOAuthStartCommand.mock.calls[0][1].scopes).toEqual(SERVICES.find((x) => x.service === "gmail")!.readScopes);
-    });
+    it.each([".connector-card-icon", ".connector-card-name", ".connector-card-line", ""])(
+        "does what its Connect button does: %s",
+        async (part) => {
+            render(() => <ConnectorsList />);
+            await ready();
+            const target = () => (part ? tile("google").querySelector(part)! : tile("google"));
+            fireEvent.click(target());
+            expect(await screen.findByRole("group", { name: "Connect Google" })).toBeTruthy();
+            expect(connect().getAttribute("aria-expanded")).toBe("true");
+            // As the button does: again closes it.
+            fireEvent.click(target());
+            await waitFor(() => expect(section()).toBeNull());
+        }
+    );
 
-    it("says a service this build doesn't offer yet, with no sign-in to start", async () => {
-        rpc.AccountOAuthClientGetCommand.mockResolvedValue({ saved: false, hasSecret: false, builtinAvailable: true, offeredServices: ["drive"] });
+    it("opens How to connect for an agent that signs in inside its own pane", async () => {
         render(() => <ConnectorsList />);
         await ready();
-        fireEvent.click(screen.getByRole("button", { name: "Connect Calendar" }));
-        const section = await screen.findByRole("group", { name: "Connect Calendar" });
-        expect(await within(section).findByText("Calendar isn't available in this version of AgentMux yet.")).toBeTruthy();
-        expect(within(section).queryByRole("button", { name: "Connect Google" })).toBeNull();
-        // Google's guide is about the coding agents that sign in inside the agent: not what a service's Connect is.
-        expect(within(section).queryByText(/coding agents/i)).toBeNull();
-        expect(rpc.AccountOAuthStartCommand).not.toHaveBeenCalled();
+        fireEvent.click(tile("xai").querySelector(".connector-card-name")!);
+        const howTo = screen.getByRole("button", { name: "How to connect xAI" });
+        await waitFor(() => expect(howTo.getAttribute("aria-expanded")).toBe("true"));
+    });
+
+    it("acts once when the click is on the button itself", async () => {
+        render(() => <ConnectorsList />);
+        await ready();
+        // Twice would open and close again.
+        fireEvent.click(connect());
+        expect(await screen.findByRole("group", { name: "Connect Google" })).toBeTruthy();
+        expect(connect().getAttribute("aria-expanded")).toBe("true");
+    });
+
+    it("stays open when the click ends a selection of its own words", async () => {
+        await openGoogle();
+        const name = tile("google").querySelector(".connector-card-name")!;
+        const selected = vi.spyOn(window, "getSelection");
+        try {
+            selected.mockReturnValue({ isCollapsed: false, anchorNode: name.firstChild } as unknown as Selection);
+            fireEvent.click(name);
+            expect(connect().getAttribute("aria-expanded")).toBe("true");
+            // Words selected somewhere else don't hold it open.
+            selected.mockReturnValue({ isCollapsed: false, anchorNode: document.body } as unknown as Selection);
+            fireEvent.click(name);
+            expect(connect().getAttribute("aria-expanded")).toBe("false");
+        } finally {
+            selected.mockRestore();
+        }
+    });
+
+    it("stays open through clicks inside the section it opened", async () => {
+        const opened = await openGoogle();
+        fireEvent.click(opened);
+        fireEvent.click(opened.closest(".ui-card-detail")!);
+        expect(section()).toBeTruthy();
+        expect(connect().getAttribute("aria-expanded")).toBe("true");
+    });
+
+    it("keeps one control for the keyboard and screen readers, with none nested and no second tab stop", async () => {
+        render(() => <ConnectorsList />);
+        await ready();
+        const card = tile("google");
+        expect([...card.querySelectorAll("button, a, input, [tabindex], [role=button]")]).toEqual([connect()]);
+        expect(card.hasAttribute("tabindex")).toBe(false);
+        expect(card.getAttribute("role")).toBeNull();
+        expect(connect().querySelector("button")).toBeNull();
+    });
+
+    it("shows the pointer on the whole tile, and marks it when its button has the keyboard", () => {
+        const css = sass.compile(join(__dirname, "connector-card.scss")).css;
+        expect(css).toMatch(/\n\.connector-card \{[^}]*cursor: pointer;/);
+        expect(css).toContain(".connector-card:not(.is-connected):has(.connector-card-square:focus-visible)");
+    });
+});
+
+describe("Connectors while the keyring is locked", () => {
+    afterEach(() => acceptMuxbusDelivery({ state: "connected", since_ms: 2 }));
+
+    it("offers Unlock on the closed AgentMux card, and leaves it to the details once they are open", async () => {
+        acceptMuxbusDelivery({ state: "keyring_locked", keyring_locked: true, since_ms: 1 });
+        rpc.MuxBusUnlockKeyringCommand.mockResolvedValue(undefined);
+        render(() => <ConnectorsList />);
+        await ready();
+        const card = () => document.querySelector('[data-connector="agentmux"] .connector-card-control')!;
+        const unlock = card().querySelector<HTMLElement>(".connector-card-square")!;
+        expect(unlock.getAttribute("aria-label")).toBe("Unlock");
+        expect(unlock.getAttribute("data-operator-only")).toBeTruthy();
+        fireEvent.click(unlock);
+        expect(rpc.MuxBusUnlockKeyringCommand).toHaveBeenCalledOnce();
+        fireEvent.click(disclosure(/AgentMux/));
+        await waitFor(() => expect(card().querySelector(".connector-card-square")).toBeNull());
     });
 });

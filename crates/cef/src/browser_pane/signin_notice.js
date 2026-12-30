@@ -54,11 +54,26 @@
   const SIGNUP_WORDS = /create (an |your )?account|sign ?up|register|join/i;
   const described = (el) =>
     `${[...(el.labels || [])].map((l) => l.textContent).join(" ")} ${el.name} ${el.id} ${autocomplete(el)} ${el.placeholder || ""}`;
+  // Which of a form's password fields is the current one (signup_fill.rs, CURRENT_OF: the same text).
+  const currentOf = (passwords) => {
+    const ac = (i) => (i.getAttribute("autocomplete") || "").toLowerCase();
+    const described = (el) => [...(el.labels || [])].map((l) => l.textContent).join(" ") + ` ${el.name} ${el.id} ${el.placeholder || ""} ${el.getAttribute("aria-label") || ""}`;
+    const marked = passwords.find((i) => ac(i).includes("current-password"));
+    if (marked || passwords.length < 2) return marked || null;
+    const again = /confirm|repeat|retype|again|verify|re-?enter|password2|passwd2|pwd2/i;
+    const isNew = (i) => ac(i).includes("new-password") || /new/i.test(described(i));
+    const old = passwords.find((i) => !isNew(i) && !again.test(described(i)) && /current|existing|(^|[^a-z])old([^a-z]|pass|pw|$)/i.test(described(i)));
+    if (old) return old;
+    const [first, second] = passwords;
+    if (isNew(first) || again.test(described(second))) return null;
+    const notAPassword = /(^|[^a-z])(pin|otp|cvv|cvc|2fa|mfa|passcode|code)([^a-z]|$)/i;
+    return isNew(second) || passwords.filter((i) => !notAPassword.test(described(i))).length >= 3 ? first : null;
+  };
   const newPasswordField = (el) => {
     if (!isInput(el) || el.type !== "password") return false;
     const group = groupOf(el);
     const passwords = inputsOf(group).filter((i) => i.type === "password");
-    if (passwords.some((p) => autocomplete(p).includes("current-password"))) return false;
+    if (currentOf(passwords)) return false;
     if (autocomplete(el).includes("new-password")) return true;
     if (passwords.length === 2) return el === passwords[0] && CONFIRM_WORDS.test(described(passwords[1]));
     if (passwords.length !== 1 || group === document) return false;
@@ -70,9 +85,9 @@
   // password field after the current one. The same rule as signup_probe.rs and signup_fill.rs.
   const changeField = (group) => {
     const passwords = inputsOf(group).filter((i) => i.type === "password");
-    const current = passwords.find((p) => autocomplete(p).includes("current-password"));
+    const current = currentOf(passwords);
     if (!current) return null;
-    const others = passwords.filter((p) => !autocomplete(p).includes("current-password"));
+    const others = passwords.filter((p) => p !== current && !autocomplete(p).includes("current-password"));
     return others.find((p) => autocomplete(p).includes("new-password")) || others.find((p) => passwords.indexOf(p) > passwords.indexOf(current)) || null;
   };
   // The account's user name on a password change: its own field when the form has one for the password
@@ -266,11 +281,19 @@
   };
 
   const SUBMIT_WORDS = /sign ?in|log ?in|continue|next|submit/i;
+  // What a script's own button says when it sends a new password: believed only where one is typed.
+  const NEW_PASSWORD_WORDS = /change|update|save|\bset\b|reset|get started/i;
+  const holdsNewPassword = (el) => {
+    const group = groupOf(el);
+    const field = changeField(group) || inputsOf(group).find((i) => i.type === "password" && newPasswordField(i));
+    return !!field && !!field.value;
+  };
   const isSubmitButton = (el) => {
-    // A form's submit button; outside a form, a button named like one.
-    if (el instanceof HTMLButtonElement) return (el.type === "submit" && !!el.form) || SUBMIT_WORDS.test(el.textContent || "") || SIGNUP_WORDS.test(el.textContent || "");
-    if (isInput(el)) return el.type === "submit" || el.type === "image";
-    return el.getAttribute("role") === "button" && SUBMIT_WORDS.test(el.textContent || "");
+    const named = (text) => SUBMIT_WORDS.test(text) || SIGNUP_WORDS.test(text) || (NEW_PASSWORD_WORDS.test(text) && holdsNewPassword(el));
+    // A form's submit button; else a button, or something acting as one, named like one.
+    if (el instanceof HTMLButtonElement) return (el.type === "submit" && !!el.form) || (el.type !== "reset" && named(el.textContent || ""));
+    if (isInput(el)) return el.type === "submit" || el.type === "image" || (el.type === "button" && named(el.value || ""));
+    return el.getAttribute("role") === "button" && named(el.textContent || "");
   };
 
   // A sign-in form on the page, once: the host tells srv, so the pane's key button
@@ -331,7 +354,7 @@
     "click",
     (e) => {
       if (!e.isTrusted || !(e.target instanceof Element)) return;
-      const button = e.target.closest("button, input[type=submit], input[type=image], [role=button]");
+      const button = e.target.closest("button, input[type=submit], input[type=image], input[type=button], [role=button]");
       if (!button || !isSubmitButton(button)) return;
       // Only a submit button has the browser check the form; a page's own button sends whatever it sends.
       const submits = button.type === "submit" || button.type === "image";

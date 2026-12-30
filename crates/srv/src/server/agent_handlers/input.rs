@@ -7,9 +7,9 @@ use crate::backend::blockcontroller;
 use crate::backend::obj::Block;
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
-    AgentWithdrawResult, AttachmentRef, CommandAgentInputData, CommandAgentStopData, CommandAgentWithdrawData,
-    CommandSubprocessSpawnData, COMMAND_AGENT_INPUT, COMMAND_AGENT_STOP, COMMAND_AGENT_WITHDRAW, COMMAND_SUBPROCESS_SPAWN,
-    RpcContext,
+    AgentMessageStatesResult, AgentWithdrawResult, AttachmentRef, CommandAgentInputData, CommandAgentMessageStatesData,
+    CommandAgentStopData, CommandAgentWithdrawData, CommandSubprocessSpawnData, RpcContext,
+    COMMAND_AGENT_INPUT, COMMAND_AGENT_MESSAGE_STATES, COMMAND_AGENT_STOP, COMMAND_AGENT_WITHDRAW, COMMAND_SUBPROCESS_SPAWN,
 };
 
 use super::super::AppState;
@@ -167,11 +167,24 @@ pub async fn run_agent_turn(
 
 /// The person's own words carry the mark only srv writes (`MessageOrigin::as_model_text`); the record of what the person
 /// typed to the agent (under each name it goes by) is kept without it.
-fn marked_and_noted(from: &crate::backend::message_origin::MessageOrigin, typed: String, names: [Option<&str>; 3]) -> String {
-    let marked = from.as_model_text(&typed).into_owned();
+fn marked_and_noted(from: &crate::backend::message_origin::MessageOrigin, typed: String, commands: crate::backend::message_origin::HarnessCommands, names: [Option<&str>; 3]) -> String {
+    let marked = from.as_harness_text(&typed, commands).into_owned();
     let names: Vec<&str> = names.into_iter().flatten().collect();
     crate::backend::jekt_quotes::note_person_input(from, &names, &typed, &marked);
     marked
+}
+
+/// What a turn refused at its gate answers, shown in the pane too. A delivery that may not wait for another spawn's
+/// sign-in renewal is not shown there: its caller holds the message.
+fn refused_turn(deps: &AgentTurnDeps, block_id: &str, gate: &TurnGate) -> String {
+    if let TurnGate::Identity(e @ crate::identity::resolver::SpawnGateError::SignInRenewing) = gate {
+        return e.to_string();
+    }
+    steps::surface_refusal(deps, block_id, &gate.to_string());
+    match gate {
+        TurnGate::Admission(refusal) | TurnGate::Folder(refusal) => refusal.clone(),
+        TurnGate::Identity(e) => e.turn_error(),
+    }
 }
 
 /// [`run_agent_turn`] for a message the pane held while turn `joins_turn`
@@ -190,31 +203,29 @@ pub async fn run_agent_turn_joining(
     joins_turn: Option<u64>,
     resend: bool,
 ) -> Result<(), String> {
-    let origin = from.turn_origin();
-
+    if steps::goes_with_its_agent(&block_id, &message, &from, &attachments, resend)? {
+        return Ok(());
+    }
     let ctrl = blockcontroller::get_controller(&block_id)
         .ok_or_else(|| format!("no controller for block {}", block_id))?;
+    crate::backend::worker_failure_note::note_turn_asked(&block_id);
 
+    if ctrl.get_runtime_status().shellprocstatus != blockcontroller::STATUS_RUNNING {
+        let local_web_url = matches!(registration, TurnRegistration::Register).then(|| deps.local_web_url.clone());
+        let panes = crate::server::agent_move_here::Panes { mstore: deps.mstore.clone(), event_bus: deps.event_bus_gate.clone(), broker: deps.broker.clone(), local_web_url };
+        crate::server::agent_move_here::take_from_a_closed_pane(&panes, &block_id).await;
+    }
     // Re-read the spawn config from block metadata
     let block: Block = deps.mstore
         .get(&block_id)
         .map_err(|e| format!("agentinput: load block: {e}"))?
         .ok_or_else(|| format!("block {} not found", block_id))?;
-    steps::refuse_retired_harness(deps, &block_id, &block.meta)?;
-    steps::refuse_sealed_env(deps, &block_id, &block.meta)?;
+    // Held to the end: until then the turn has no process that another pane of the agent could see.
+    let _claim = steps::may_start(deps, &ctrl, &block_id, &block.meta)?;
     let base = steps::spawn_base(&block);
     let env_vars = crate::backend::blockcontroller::cmd_env_of(&block.meta);
     let env_result = steps::gated_spawn_env(deps, &ctrl, &block, &block_id, env_vars).await;
-    let env_vars = match env_result {
-        Ok(env) => env,
-        Err(gate) => {
-            steps::surface_refusal(deps, &block_id, &gate.to_string());
-            return Err(match &gate {
-                TurnGate::Admission(refusal) | TurnGate::Folder(refusal) => refusal.clone(),
-                TurnGate::Identity(e) => format!("identity spawn gate: {e}"),
-            });
-        }
-    };
+    let env_vars = env_result.map_err(|gate| refused_turn(deps, &block_id, &gate))?;
     // Identity M2: the UID this turn's spawn env carries (M1a), kept for the
     // Register-tail below so registration is keyed by identity without a
     // second store read (spec §4.4.1 row 2). `None` when the block has no
@@ -232,13 +243,15 @@ pub async fn run_agent_turn_joining(
     // The awaits that prepare the turn are over: a Supervisor continuation turned off meanwhile is dropped here.
     steps::refuse_dropped_continuation(&from, &block_id)?;
     // A new agent's first turn, whoever starts it (the person, a leader's brief, AgentMux's own), carries its introduction,
-    // held here for `attach_for_turn` below. It is checked on the text as it came, before the mark below goes on it, so a
+    // held here for `held_notes::attach` below. It is checked on the text as it came, before the mark below goes on it, so a
     // slash command is still seen as one.
     let agent_id = crate::backend::obj::meta_get_string(&block.meta, "agentId", "");
     crate::backend::agent_intro::hold_for_first_message(&deps.mstore, &block_id, &agent_id, resend, &message);
-    let message = marked_and_noted(&from, message, [Some(agent_id.as_str()), turn_agent_id.as_deref(), ctrl.agent_id().as_deref()]);
-    let (message, held_notes) = crate::backend::reactive::held_notes::attach_for_turn(&block_id, &message, origin);
-    let record = crate::backend::message_origin::RecordOrigin { origin: from.clone(), notes: held_notes.note_texts(), resend };
+    let harness = crate::backend::obj::meta_get_string(&block.meta, "agentProvider", "");
+    let commands = crate::backend::message_origin::HarnessCommands::for_controller(ctrl.as_ref(), &harness);
+    let message = marked_and_noted(&from, message, commands, [Some(agent_id.as_str()), turn_agent_id.as_deref(), ctrl.agent_id().as_deref()]);
+    let (message, held_notes) = crate::backend::reactive::held_notes::attach(&block_id, &message);
+    let record = crate::backend::message_origin::RecordOrigin { origin: from.clone(), notes: held_notes.note_texts(), resend, unshown: false };
     let turn = steps::Turn { deps, block: &block, block_id: &block_id, base, env_vars, session_id_field, message, message_id, from, joins_turn, record, inline_images, image_paths };
 
     if let Some(app_server_ctrl) =
@@ -268,7 +281,7 @@ pub async fn run_agent_turn_joining(
                 .to_string(),
         );
     }
-    held_notes.delivered();
+    held_notes.queued(); // each controller says when it has written the words
 
     // Registration is skipped on the reactive-delivery path — see
     // `TurnRegistration::Skip` for why that is both redundant AND a hard
@@ -310,6 +323,16 @@ pub fn register_agent_input_handlers(engine: &Arc<WshRpcEngine>, state: &AppStat
 
     // agentwithdraw → take back a message the person typed that still waits in srv's queue.
     engine.register_typed(COMMAND_AGENT_WITHDRAW, move |cmd: CommandAgentWithdrawData, ctx| async move { agent_withdraw(&ctx, &cmd) });
+
+    // agentmessagestates → what became of messages a pane sent, asked after a reconnect.
+    engine.register_typed(COMMAND_AGENT_MESSAGE_STATES, move |cmd: CommandAgentMessageStatesData, ctx| async move { agent_message_states(&ctx, &cmd) });
+}
+
+/// `agentmessagestates`: where each message the pane asks about is. Only the AgentMux window may ask.
+pub(crate) fn agent_message_states(ctx: &RpcContext, cmd: &CommandAgentMessageStatesData) -> Result<AgentMessageStatesResult, String> {
+    super::window_only(ctx)?;
+    let state = |id: &String| crate::server::leaving_pane::message_state(&cmd.blockid, id);
+    Ok(AgentMessageStatesResult { states: cmd.message_ids.iter().map(state).collect() })
 }
 
 /// `agentwithdraw`: the person takes back a message of theirs that waits behind the agent's running process, before the
@@ -317,7 +340,11 @@ pub fn register_agent_input_handlers(engine: &Arc<WshRpcEngine>, state: &AppStat
 /// person typed can go: `withdrawn: false` is "too late" or "not one you can take back", and nothing has changed.
 pub(crate) fn agent_withdraw(ctx: &RpcContext, cmd: &CommandAgentWithdrawData) -> Result<AgentWithdrawResult, String> {
     super::window_only(ctx)?;
-    Ok(AgentWithdrawResult { withdrawn: blockcontroller::withdraw_queued_message(&cmd.blockid, &cmd.message_id) })
+    let withdrawn = crate::server::leaving_pane::withdraw(&cmd.blockid, &cmd.message_id) || blockcontroller::withdraw_queued_message(&cmd.blockid, &cmd.message_id);
+    if withdrawn {
+        blockcontroller::message_states::forget(&cmd.message_id);
+    }
+    Ok(AgentWithdrawResult { withdrawn })
 }
 
 /// `subprocessspawn`: run the CLI for one turn in the block's subprocess controller, creating it if needed.
@@ -408,6 +435,9 @@ pub(crate) async fn agent_input(deps: &AgentTurnDeps, ctx: &RpcContext, cmd: Com
         crate::server::app_api::person_activity::note(agentmux_common::time::now_ms());
     }
     tracing::info!(block_id = %cmd.blockid, "AgentInput");
+    if let Some(answer) = crate::server::leaving_pane::catch(deps, &cmd) {
+        return answer;
+    }
     // Authoritative hidden-window gate for ambient digest reads
     // (next_prompt_suggestion / activity_summary / activity_watcher)
     // — set here, not reconstructed from transcript bytes. See
@@ -473,7 +503,7 @@ pub(crate) fn agent_stop(cmd: CommandAgentStopData) -> Result<(), String> {
     match blockcontroller::get_controller(&cmd.blockid) {
         Some(_) => {
             // The one teardown path, Stop policy (SPEC_AGENT_TEARDOWN_SINGLE_PATH §5).
-            crate::sagas::agent_teardown::stop_now(&cmd.blockid, !cmd.force)?;
+            crate::sagas::agent_teardown::stop_asked_now(&cmd.blockid, !cmd.force)?;
             // Deregister: unregister_block cleans up both agent_to_block and
             // block_to_agent maps; remove_agent then removes the cloud poll entry
             // using the logical agent_id recovered from block_to_agent.
@@ -813,13 +843,13 @@ mod tests {
             let mut e = stale();
             super::carry_agent_workdir_env(&mut e, &meta(&[("agentMode", mode), ("cmd:cwd", &ws_str)]));
             assert_eq!(workdir(&e), ws, "{mode}");
-            assert_eq!(config(&e), crate::backend::mcp_config_file::config_path(&ws_str), "{mode}");
+            assert_eq!(config(&e), crate::backend::mcp_config_file::config_path(&ws_str, ""), "{mode}");
         }
         // No agentMode is a host agent, srv's default.
         let mut e = stale();
         super::carry_agent_workdir_env(&mut e, &meta(&[("cmd:cwd", &ws_str)]));
         assert_eq!(workdir(&e), ws);
-        assert_eq!(config(&e), crate::backend::mcp_config_file::config_path(&ws_str));
+        assert_eq!(config(&e), crate::backend::mcp_config_file::config_path(&ws_str, ""));
 
         // Exported as the absolute path the process starts in: a relative
         // cwd resolves against srv's own cwd, `~` against the home dir.
@@ -828,10 +858,10 @@ mod tests {
         assert_eq!(workdir(&e), std::env::current_dir().unwrap().join("projects/foo"));
         assert_eq!(
             config(&e),
-            crate::backend::mcp_config_file::config_path(&std::env::current_dir().unwrap().join("projects/foo").to_string_lossy()),
+            crate::backend::mcp_config_file::config_path(&std::env::current_dir().unwrap().join("projects/foo").to_string_lossy(), ""),
             "a relative cwd gives the same config path on both sides"
         );
-        if let Some(home) = dirs::home_dir() {
+        if let Some(home) = agentmux_common::home::dir() {
             let mut e = stale();
             super::carry_agent_workdir_env(&mut e, &meta(&[("cmd:cwd", "~/.agentmux/agents/x-0930a")]));
             assert_eq!(workdir(&e), home.join(".agentmux/agents/x-0930a"));

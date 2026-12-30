@@ -103,7 +103,7 @@ fn an_agent_is_offered_the_passkeys_of_its_profile_for_this_page_and_none_of_ano
     assert_eq!(offers.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(), vec![mine.as_str()]);
     assert_eq!(offers[0].rp_id, "example.test");
     assert!(!offers[0].username.contains("pat@example"), "the name is masked: {}", offers[0].username);
-    assert!(offered_for_agent(&s, "profile:a1b2c3d4", "https://other.example.test", "agent-x").unwrap().is_empty(), "saved for another origin");
+    assert_eq!(offered_for_agent(&s, "profile:a1b2c3d4", "https://www.example.test", "agent-x").unwrap().len(), 1, "a sibling host the relying party fits");
     assert!(offered_for_agent(&s, "profile:a1b2c3d4", "https://login.example.org", "agent-x").unwrap().is_empty(), "another site");
 }
 
@@ -157,7 +157,7 @@ fn a_passkey_goes_ahead_on_the_agents_reason_only_for_its_own_step() {
     no_reason.agent_reason = "  ".into();
     assert_eq!(decide(&s, &no_reason, NOW), Verdict::NeedsReason);
     let mut elsewhere = step("pk-c");
-    elsewhere.origin = "https://other.example.test".into();
+    elsewhere.origin = "https://login.example.org".into();
     assert_eq!(decide(&s, &elsewhere, NOW), Verdict::WrongPlace);
     // Any other use of a passkey asks, and so does a passkey step on an entry that is not one.
     let mut fill = step("pk-d");
@@ -270,4 +270,25 @@ fn a_passkeys_key_is_shown_to_and_copied_by_no_one_not_even_the_person() {
     }
     assert!(super::super::record_copy(&s, &id, KEY, true).is_err(), "no copy is ever recorded for a key nobody can copy");
     assert_eq!(load(&s, &id).unwrap().body["privateKey"], PKCS8, "the key is as it was");
+}
+
+#[test]
+fn a_passkey_is_used_wherever_its_relying_party_fits_and_nowhere_else() {
+    let s = store();
+    let id = add(&s, "personal", &[]);
+    let at = |origin: &str| {
+        let req = UseRequest { agent: "pk-place".into(), entry_id: id.clone(), origin: origin.into(), passkey: true, agent_reason: "signing in to read a report".into(), ..Default::default() };
+        decide(&s, &req, NOW)
+    };
+    assert_eq!(at("https://www.example.test"), Verdict::Go);
+    assert_eq!(at("https://example.org"), Verdict::WrongPlace);
+}
+
+#[test]
+fn a_passkey_made_for_another_relying_party_than_the_page_is_not_kept() {
+    let s = store();
+    let w = Where { origin: "https://shop.example.org", profile: "personal", login_label: "Shop sign-in", login_user: "pat" };
+    let why = save_registered(&s, "agent-x", "registering on the shop's test account", &w, &registered()).unwrap_err();
+    assert!(why.contains("was not kept"), "{why}");
+    assert!(s.vault_list().unwrap().is_empty());
 }

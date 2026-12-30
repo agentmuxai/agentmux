@@ -184,7 +184,7 @@ fn turn_refusal_if(enforcing: bool, meta: &crate::backend::obj::MetaMapType) -> 
         return None;
     }
     let work_dir = crate::backend::obj::meta_get_string(meta, "cmd:cwd", "");
-    let ours = crate::backend::mcp_config_file::relocated_settings_path(&work_dir).filter(|p| p.is_file())?;
+    let ours = crate::backend::mcp_config_file::relocated_settings_path(&work_dir, &crate::backend::mcp_config_file::agent_of(meta)).filter(|p| p.is_file())?;
     let args: Vec<String> = meta.get("cmd:args").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
     let named = crate::backend::agent_runtime::flag_value(&args, &["--settings"])?;
     if named == ours.to_string_lossy() || is_merged_file(named, &ours) || read_settings(named, &work_dir).is_some() {
@@ -396,7 +396,7 @@ mod tests {
         let (data, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let work_dir = project.path().to_string_lossy().into_owned();
         crate::backend::mcp_config_file::with_data_home(data.path(), || {
-            let ours = crate::backend::mcp_config_file::relocated_settings_path(&work_dir).expect("a user's project keeps them outside");
+            let ours = crate::backend::mcp_config_file::relocated_settings_path(&work_dir, "").expect("a user's project keeps them outside");
             crate::backend::mcp_config_file::write_relocated(&ours, r#"{"hooks":{}}"#).unwrap();
             let refusal = |enforcing, own: &str| {
                 let mut meta = crate::backend::obj::MetaMapType::default();

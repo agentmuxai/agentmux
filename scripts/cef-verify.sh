@@ -133,6 +133,14 @@ libcef/browser/browser_platform_delegate.h|windowed browsers too
 '
 PATCHES='rwhv_background_opaque_check views_caption_rightclick_passthrough agentmux_process_requirement agentmux_tab_features_autofill_off'
 
+# A patch for a fault that only exists from a later Chromium milestone is not expected on an older line (Linux can
+# stay a line behind). The ref says which Chromium it is for; a ref that does not say is held to the whole set.
+milestone="$(git -C "$REPO" show "$BR:CHROMIUM_BUILD_COMPATIBILITY.txt" 2>/dev/null \
+  | sed -n "s/.*'chromium_checkout'[^']*'refs\/tags\/\([0-9]*\)\..*/\1/p" | head -n 1 || true)"
+if [ -n "$milestone" ] && [ "$milestone" -lt 160 ]; then
+  PATCHES="$(printf '%s' "$PATCHES" | sed 's/ agentmux_tab_features_autofill_off//')"
+fi
+
 ok=0 ; miss=0
 for name in $PATCHES; do
   cfg=$(git -C "$REPO" show "${BR}:patch/patch.cfg" 2>/dev/null || true)

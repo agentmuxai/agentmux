@@ -10,6 +10,7 @@ import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { widgetLoadErrors } from "@/app/block/widget-loader";
 import { getApi } from "@/util/app-api";
+import { hostHas } from "@/util/host-caps";
 import { RpcApi } from "@/app/store/rpc-api";
 import type { WidgetPackageInfo, WidgetState } from "@/app/store/rpc-api/widgets";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -90,9 +91,14 @@ export function WidgetsToolbar(part: { s: WidgetsSectionState }): JSX.Element {
     const { busy, install, run, reveal, widgetsDir } = part.s;
     return (
         <div class="widgets-toolbar">
-            <Button icon="plus" disabled={busy() === "install"} onClick={() => install()}>
-                {t("settings.widgets.installEllipsis")}
-            </Button>
+            <Show
+                when={hostHas("nativeDialogs")}
+                fallback={<span class="setting-devices-muted">{t("settings.widgets.installNeedsDesktop")}</span>}
+            >
+                <Button icon="plus" disabled={busy() === "install"} onClick={() => install()}>
+                    {t("settings.widgets.installEllipsis")}
+                </Button>
+            </Show>
             <Button
                 icon="rotate"
                 disabled={busy() === "rescan"}
@@ -100,7 +106,7 @@ export function WidgetsToolbar(part: { s: WidgetsSectionState }): JSX.Element {
             >
                 {t("settings.widgets.rescan")}
             </Button>
-            <Show when={widgetsDir()}>
+            <Show when={hostHas("nativeDialogs") && widgetsDir()}>
                 {(dir) => (
                     <Button icon="folder-open" onClick={() => void reveal(dir())}>
                         {t("settings.widgets.openFolder")}
@@ -165,9 +171,11 @@ function RowActions(part: { pkg: WidgetPackageInfo; s: WidgetsSectionState }): J
                     {t("settings.widgets.turnOn")}
                 </Button>
             </Show>
-            <Button icon="folder-open" onClick={() => void reveal(pkg.folder)}>
-                {t("settings.widgets.showFolder")}
-            </Button>
+            <Show when={hostHas("nativeDialogs")}>
+                <Button icon="folder-open" onClick={() => void reveal(pkg.folder)}>
+                    {t("settings.widgets.showFolder")}
+                </Button>
+            </Show>
             <Show when={!pkg.implied}>
                 <Show
                     when={confirmRemove() === pkg.id}
@@ -251,6 +259,8 @@ export function WidgetList(part: { s: WidgetsSectionState }): JSX.Element {
 
 export function Publishers(part: { s: WidgetsSectionState }): JSX.Element {
     const { publishers, busy, run } = part.s;
+    // Forgetting a key drops the warning a widget signed with another key would get: asked in the row first.
+    const [confirmForget, setConfirmForget] = createSignal<string | null>(null);
     return (
         <Show when={publishers().length > 0}>
             <div class="widgets-publishers">
@@ -263,17 +273,28 @@ export function Publishers(part: { s: WidgetsSectionState }): JSX.Element {
                             <span class="widget-row-name">{pin.publisher}</span>
                             <code>{pin.fingerprint}</code>
                             <Show when={typeof getApi().approvals?.forgetWidgetKey === "function"}>
-                                <Button
-                                    disabled={busy() === `key:${pin.publisher}`}
-                                    onClick={() =>
-                                        run(`key:${pin.publisher}`, async () => {
-                                            await getApi().approvals.forgetWidgetKey!(pin.publisher);
-                                            await refreshWidgetPackages();
-                                        })
+                                <Show
+                                    when={confirmForget() === pin.publisher}
+                                    fallback={
+                                        <Button onClick={() => setConfirmForget(pin.publisher)}>{t("settings.widgets.forgetKey")}</Button>
                                     }
                                 >
-                                    {t("settings.widgets.forgetKey")}
-                                </Button>
+                                    <span class="widget-row-confirm">{t("settings.widgets.forgetQuestion", { publisher: pin.publisher })}</span>
+                                    <Button
+                                        tone="danger"
+                                        disabled={busy() === `key:${pin.publisher}`}
+                                        onClick={() =>
+                                            run(`key:${pin.publisher}`, async () => {
+                                                setConfirmForget(null);
+                                                await getApi().approvals.forgetWidgetKey!(pin.publisher);
+                                                await refreshWidgetPackages();
+                                            })
+                                        }
+                                    >
+                                        {t("settings.widgets.forget")}
+                                    </Button>
+                                    <Button onClick={() => setConfirmForget(null)}>{t("settings.widgets.keep")}</Button>
+                                </Show>
                             </Show>
                         </div>
                     )}

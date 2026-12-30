@@ -24,7 +24,7 @@ use std::sync::Arc;
 use crate::backend::fs_ops;
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
-    FsAgentFolder, FsCreateReq, FsDeleteReq, FsEmptyResult, FsGitStatus, FsLinkFileReq, FsListReq, FsListResult, FsOpCancelReq, FsOpResolveReq,
+    FsAgentFolder, FsCreateReq, FsDeleteReq, FsEmptyResult, FsGitStatus, FsLinkFileReq, FsListReq, FsListResult, FsOpCancelReq, FsOpResolveReq, FsOpRunningReq, FsOpRunningResult,
     FsOpResult, FsOpResults, FsOpStartReq, FsOpStartResult, FsPathReq, FsPlace, FsPlaceKind, FsPlacesReq, FsPlacesResult,
     FsCreateResult, FsRenameReq, FsRenameResult, FsRestoreReq, FsTrashReq, FsUnwatchReq, FsWatchReq,
     FsWatchResult,
@@ -71,8 +71,13 @@ pub(crate) fn asks_first_message(agent: &str) -> String {
     format!("[asks-first:{agent}] This file is in the folder of {agent}, a container agent that can change it. Opening it runs your computer's app on what {agent} wrote, so it asks first.")
 }
 
-/// `fs.open` / `fs.reveal`: a confined pane hands nothing to another program, and a file a container agent can
-/// write is opened only once the person has said yes (`confirmed`). Showing a file in the file manager asks nothing.
+/// The answer of `fs.open` for a file the system would run, until the person has said yes: `[asks-first-run]` and then
+/// the sentence the person reads. A window turns it into the confirm that asks whether to run the file.
+pub(crate) const RUNS_FIRST: &str = "[asks-first-run] Opening this file with your computer's app runs it, so it is not opened without asking.";
+
+/// `fs.open` / `fs.reveal`: a confined pane hands nothing to another program, a file a container agent can write is
+/// opened only once the person has said yes (`confirmed`), and so is a file that opening would run
+/// (`run_confirmed`). Showing a file in the file manager asks nothing.
 pub(super) async fn open_or_reveal_bound(state: &AppState, cmd: FsPathReq, reveal: bool) -> Result<FsEmptyResult, String> {
     if super::files_root::is_confined(state, cmd.block_id.as_deref()) {
         return Err(super::files_root::NO_PROGRAMS.to_string());
@@ -82,6 +87,12 @@ pub(super) async fn open_or_reveal_bound(state: &AppState, cmd: FsPathReq, revea
         let place = blocking(move || fs_ops::container_folders::place(&asked)).await?;
         if let Some(agent) = fs_ops::container_folders::open_asks_first(&place) {
             return Err(asks_first_message(&agent));
+        }
+    }
+    if !reveal && cmd.run_confirmed != Some(true) {
+        let asked = cmd.path.clone();
+        if blocking(move || fs_ops::runs::runs_when_opened(&asked)).await? {
+            return Err(RUNS_FIRST.to_string());
         }
     }
     let path = cmd.path;
@@ -318,8 +329,13 @@ pub(crate) async fn fs_op_start(state: &AppState, cmd: FsOpStartReq) -> Result<F
 /// `fs.op.resolve` → touches only the op's in-memory controls, so it answers
 /// at once, on the async thread.
 pub(crate) fn fs_op_resolve(cmd: FsOpResolveReq) -> Result<FsEmptyResult, String> {
-    fs_ops::jobs::JOBS.resolve(&cmd.op_id, cmd.choice, cmd.apply_to_all)?;
+    fs_ops::jobs::JOBS.resolve(&cmd.op_id, Some(cmd.question), cmd.choice, cmd.apply_to_all)?;
     Ok(FsEmptyResult {})
+}
+
+/// `fs.op.running`.
+pub(crate) fn fs_op_running(cmd: FsOpRunningReq) -> Result<FsOpRunningResult, String> {
+    Ok(FsOpRunningResult { running: fs_ops::jobs::JOBS.running(&cmd.op_ids) })
 }
 
 /// `fs.op.cancel`.
@@ -414,6 +430,7 @@ fn register_fs_jobs(engine: &Arc<WshRpcEngine>, state: &AppState) {
     });
     engine.register_typed("fs.op.resolve", |cmd: FsOpResolveReq, _ctx| async move { fs_op_resolve(cmd) });
     engine.register_typed("fs.op.cancel", |cmd: FsOpCancelReq, _ctx| async move { fs_op_cancel(cmd) });
+    engine.register_typed("fs.op.running", |cmd: FsOpRunningReq, _ctx| async move { fs_op_running(cmd) });
 }
 
 pub fn register_fs_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
@@ -462,6 +479,7 @@ mod tests {
             ("fs.op.start", "FsOpStartReq", "FsOpStartResult"),
             ("fs.op.resolve", "FsOpResolveReq", "FsEmptyResult"),
             ("fs.op.cancel", "FsOpCancelReq", "FsEmptyResult"),
+            ("fs.op.running", "FsOpRunningReq", "FsOpRunningResult"),
             ("fs.git_status", "FsPathReq", "FsGitStatus"),
             ("fs.agent_folder", "FsPathReq", "FsAgentFolder"),
             ("fs.link_file_check", "FsLinkFileReq", "FsLinkFileCheck"),

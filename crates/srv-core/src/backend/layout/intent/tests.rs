@@ -149,7 +149,7 @@ fn split_vertical_in_a_row_wraps_the_target_in_a_column() {
 
 /// A pane opened beside another with no fraction (an agent spawning a worker) weighs what its target does. With a
 /// fixed default weight of 10 against a target whose weight had drifted to 2.826, the target was left 22% of the slot,
-/// under its floor, and the borders beside it stopped moving (RCA_PANE_RESIZE_STUCK_IN_ONE_TAB_2026_12_07.md).
+/// under its floor, and the borders beside it stopped moving (RCA_PANE_RESIZE_STUCK_IN_ONE_TAB_2026_12_07).
 #[test]
 fn split_with_no_fraction_gives_the_new_pane_the_targets_weight() {
     let mut drifted = leaf("b", "bb");

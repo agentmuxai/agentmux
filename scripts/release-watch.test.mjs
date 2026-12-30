@@ -69,3 +69,23 @@ describe("release-watch render", () => {
         expect([span(0), span(45 * 60_000), span(61 * 60_000), span(125 * 60_000)]).toEqual(["0 min", "45 min", "1 h 01 min", "2 h 05 min"]);
     });
 });
+
+describe("release-watch and the advisory website demo", () => {
+    const demo = { status: "behind", detail: "serves 0.60.54, release is 0.60.55", advisory: true };
+    const issue = (min, results) => render({ tag: "v0.60.55", publishedAt: PUBLISHED, results, now: at(min) });
+
+    it("leaves a demo that is only a little late alone", () => {
+        expect(issue(130, { "website-demo": demo })).toBe("");
+    });
+
+    it("names a demo that has lagged for hours, as advisory", () => {
+        const body = issue(7 * 60, { "website-demo": demo, updater: ok });
+        expect(body).toContain("| `website-demo` | `behind` `serves 0.60.54, release is 0.60.55` |");
+        expect(body).toContain("advisory and stops nothing");
+    });
+
+    it("lists a late demo beside a channel that is behind, once it too has lagged", () => {
+        expect(issue(130, { homebrew: behind, "website-demo": demo })).not.toContain("website-demo");
+        expect(issue(7 * 60, { homebrew: behind, "website-demo": demo })).toContain("`website-demo`");
+    });
+});

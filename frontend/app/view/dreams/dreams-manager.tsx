@@ -38,7 +38,7 @@ import {
     DREAMS_PAGE,
     filesTouched,
     find,
-    HOLD_REASONS,
+    holdReason,
     hasOpenDream,
     listOf,
     mergeFresh,
@@ -47,6 +47,7 @@ import {
     opDecisionsFor,
     OPS,
     problemsOf,
+    allDropped,
     REFRESH_MS,
     SECOND_MODEL_MS,
     REFUSERS,
@@ -59,6 +60,7 @@ import {
 import { DreamPassControls, DreamTopControls } from "./dreams-controls";
 import { DreamMetricsManager } from "./dream-metrics-manager";
 import { DreamsGroup } from "./dreams-group";
+import { DreamGroupsPanel } from "./dream-groups-panel";
 import { HistoryLayerManager } from "./history-layer-manager";
 import "./dreams-manager.scss";
 
@@ -305,6 +307,11 @@ function DreamDetail(props: { dream: DreamView; state: string; onState: (state: 
             }
         );
     };
+    const decisions = () =>
+        decisionsFor(
+            { state: props.state, memory_kind: props.dream.memory_kind, hold_reason: got()?.dream.hold_reason ?? props.dream.hold_reason },
+            got()?.ops
+        );
     const choose = (kind: Decision) => {
         setDeciding(kind);
         setFailed(null);
@@ -316,7 +323,11 @@ function DreamDetail(props: { dream: DreamView; state: string; onState: (state: 
                     // The operations carry what each one wrote once it is applied: read the dream again.
                     return changed(r);
                 },
-                (e) => setFailed(t("memory.dreams.decision.failed", { what: t(DECISION_LABELS[kind]).toLowerCase(), error: errorText(e) }))
+                (e) => {
+                    setFailed(t("memory.dreams.decision.failed", { what: t(DECISION_LABELS[kind]).toLowerCase(), error: errorText(e) }));
+                    // An apply that stopped part way changes what can be decided: read the dream again.
+                    return changed({ state: props.state, steps: 0, stale: [], restore_plan: [] });
+                }
             )
             .finally(() => setDeciding(null));
     };
@@ -331,9 +342,9 @@ function DreamDetail(props: { dream: DreamView; state: string; onState: (state: 
             <Show when={stale().length > 0}>
                 <Notice tone="warning">{t("memory.dreams.decision.stale", { files: stale().join(", ") })}</Notice>
             </Show>
-            <Show when={decisionsFor({ state: props.state, memory_kind: props.dream.memory_kind }).length > 0}>
+            <Show when={decisions().length > 0}>
                 <div class="dreams-decisions">
-                    <For each={decisionsFor({ state: props.state, memory_kind: props.dream.memory_kind })}>
+                    <For each={decisions()}>
                         {(kind) => (
                             <Button
                                 density="compact"
@@ -354,8 +365,8 @@ function DreamDetail(props: { dream: DreamView; state: string; onState: (state: 
                         <Show when={g().dream.error}>
                             <Notice tone="danger">{g().dream.error}</Notice>
                         </Show>
-                        <Show when={g().ops.length === 0 && !g().dream.error}>
-                            <p class="dreams-detail-none">{t("memory.dreams.noProposals")}</p>
+                        <Show when={g().ops.length === 0 && !g().dream.error && !(props.state === "applied" && allDropped(g().dream.caps_hit))}>
+                            <p class="dreams-detail-none">{t(allDropped(g().dream.caps_hit) ? "memory.dreams.allDropped" : "memory.dreams.noProposals")}</p>
                         </Show>
                         <Show when={g().ops.length > 0}>
                             <p class="dreams-detail-files">
@@ -378,6 +389,8 @@ function DreamDetail(props: { dream: DreamView; state: string; onState: (state: 
 function DreamRow(props: {
     dream: DreamView;
     whose: string;
+    /** Set when an agent started it, to say so in place of the trigger. */
+    startedBy: string | null;
     when: string;
     state: string;
     open: boolean;
@@ -387,7 +400,7 @@ function DreamRow(props: {
     const d = props.dream;
     const state = () => find(STATES, props.state);
     const trigger = () => find(TRIGGERS, d.trigger_kind);
-    const hold = () => find(HOLD_REASONS, d.hold_reason);
+    const hold = () => holdReason(d.hold_reason);
     return (
         <li class="dreams-row" classList={{ "is-open": props.open }}>
             <Button
@@ -399,12 +412,21 @@ function DreamRow(props: {
             >
                 <span class="dreams-row-when">{props.when}</span>
                 <span class="dreams-row-whose">{props.whose}</span>
-                <span class="dreams-row-trigger">{trigger() ? t(trigger()!.labelKey) : d.trigger_kind}</span>
+                <span class="dreams-row-trigger">
+                    {props.startedBy !== null
+                        ? t("memory.dreams.trigger.startedBy", { name: props.startedBy })
+                        : trigger()
+                          ? t(trigger()!.labelKey)
+                          : d.trigger_kind}
+                </span>
                 <Pill tone={state()?.tone ?? "neutral"}>{state() ? t(state()!.labelKey) : props.state}</Pill>
                 <span class="dreams-row-cost">
                     <CostText dream={d} />
                 </span>
             </Button>
+            <Show when={props.state === "applied" && allDropped(d.caps_hit)}>
+                <div class="dreams-row-hold">{t("memory.dreams.allDropped")}</div>
+            </Show>
             <Show when={props.state === "held" && d.hold_reason}>
                 <div class="dreams-row-hold">
                     {hold()
@@ -429,6 +451,7 @@ function DreamsList(props: {
     open: string | null;
     decided: Record<string, string>;
     whose: (d: DreamView) => string;
+    startedBy: (d: DreamView) => string | null;
     when: (ms: number) => string;
     onToggle: (id: string) => void;
     onState: (id: string, state: string) => void;
@@ -448,6 +471,7 @@ function DreamsList(props: {
                         <DreamRow
                             dream={d}
                             whose={props.whose(d)}
+                            startedBy={props.startedBy(d)}
                             when={props.when(d.created_at_ms)}
                             state={props.decided[d.id] ?? d.state}
                             open={props.open === d.id}
@@ -468,12 +492,20 @@ function DreamsList(props: {
     );
 }
 
-const isDreamsGroup = (value: unknown): value is MemoryDreamsGroup => value === "passes" || value === "history" || value === "metrics";
+const isDreamsGroup = (value: unknown): value is MemoryDreamsGroup => value === "passes" || value === "groups" || value === "history" || value === "metrics";
 
 const dreamWhose = (d: DreamView, agents: AgentDefinition[]): string => {
     if (d.memory_kind === "global") return t("memory.dreams.memory.global");
     const a = agents.find((x) => x.id === d.agent_id);
     return a?.name || a?.slug || d.agent_id;
+};
+
+/** The agent that started a pass with "All agents" (`all:<slug>@<time>`); null when it was the person or no one asked. */
+const dreamStartedBy = (d: DreamView, agents: AgentDefinition[]): string | null => {
+    if (!d.requested_by.startsWith("all:")) return null;
+    const slug = d.requested_by.slice("all:".length).split("@")[0];
+    if (slug === "person") return null;
+    return agents.find((a) => a.slug === slug)?.name || slug;
 };
 
 const dreamWhen = (ms: number): string => new Date(ms).toLocaleString(formatLocale());
@@ -508,6 +540,58 @@ function createDreamsGroups(pane?: SectionPaneModel<MemorySection>) {
     return { isOpen: (g: MemoryDreamsGroup) => open().has(g), isMounted: (g: MemoryDreamsGroup) => mounted().has(g), toggle };
 }
 
+/** A dream still open that the first page does not hold (loaded by "Load more", or pushed out of it) is read by itself,
+ * so that its row ends too and the reading stops. */
+function readLeftOut(dreams: DreamView[], page: DreamView[], setDreams: Setter<DreamView[]>): void {
+    const inPage = new Set(page.map((d) => d.id));
+    for (const d of dreams) {
+        if (inPage.has(d.id) || !hasOpenDream([d])) continue;
+        RpcApi.DreamGetCommand(TabRpcClient, { id: d.id }).then(
+            (got) => setDreams((list) => mergeFresh(list, [got.dream])),
+            () => {}
+        );
+    }
+}
+
+/** The groups under Passes: the dream groups, the history dream and the metrics. */
+function DreamsOtherGroups(props: { groups: ReturnType<typeof createDreamsGroups>; pane?: SectionPaneModel<MemorySection> }): JSX.Element {
+    const groups = props.groups;
+    return (
+        <>
+            <DreamsGroup
+                id="groups"
+                label={t("memory.dreams.group.groups")}
+                description={t("memory.dreams.groups.explainer")}
+                open={groups.isOpen("groups")}
+                mounted={groups.isMounted("groups")}
+                onToggle={() => groups.toggle("groups")}
+            >
+                {() => <DreamGroupsPanel />}
+            </DreamsGroup>
+            <DreamsGroup
+                id="history"
+                label={t("memory.dreams.group.history")}
+                description={t("memory.history.explainer")}
+                open={groups.isOpen("history")}
+                mounted={groups.isMounted("history")}
+                onToggle={() => groups.toggle("history")}
+            >
+                {() => <HistoryLayerManager embedded paneBlockId={props.pane?.blockId} />}
+            </DreamsGroup>
+            <DreamsGroup
+                id="metrics"
+                label={t("memory.dreams.group.metrics")}
+                description={t("memory.metrics.explainer")}
+                open={groups.isOpen("metrics")}
+                mounted={groups.isMounted("metrics")}
+                onToggle={() => groups.toggle("metrics")}
+            >
+                {() => <DreamMetricsManager embedded />}
+            </DreamsGroup>
+        </>
+    );
+}
+
 /** While the pane stays open: reads the list again for the dreams that are waiting, and asks whether a second model can
  * still check a pass. */
 function keepFresh(dreams: () => DreamView[], setDreams: Setter<DreamView[]>, setSecondModel: Setter<boolean | null>): void {
@@ -519,6 +603,7 @@ function keepFresh(dreams: () => DreamView[], setDreams: Setter<DreamView[]>, se
             (r) => {
                 setSecondModel(r.second_model);
                 setDreams((list) => mergeFresh(list, r.dreams));
+                readLeftOut(dreams(), r.dreams, setDreams);
             },
             () => {}
         );
@@ -594,6 +679,7 @@ export function DreamsManager(props: { pane?: SectionPaneModel<MemorySection> } 
                                 open={open()}
                                 decided={decided()}
                                 whose={(d) => dreamWhose(d, agents())}
+                                startedBy={(d) => dreamStartedBy(d, agents())}
                                 when={dreamWhen}
                                 onToggle={(id) => setOpen(open() === id ? null : id)}
                                 onState={(id, state) => setDecided((m) => ({ ...m, [id]: state }))}
@@ -602,26 +688,7 @@ export function DreamsManager(props: { pane?: SectionPaneModel<MemorySection> } 
                         </>
                     )}
                 </DreamsGroup>
-                <DreamsGroup
-                    id="history"
-                    label={t("memory.dreams.group.history")}
-                    description={t("memory.history.explainer")}
-                    open={groups.isOpen("history")}
-                    mounted={groups.isMounted("history")}
-                    onToggle={() => groups.toggle("history")}
-                >
-                    {() => <HistoryLayerManager embedded />}
-                </DreamsGroup>
-                <DreamsGroup
-                    id="metrics"
-                    label={t("memory.dreams.group.metrics")}
-                    description={t("memory.metrics.explainer")}
-                    open={groups.isOpen("metrics")}
-                    mounted={groups.isMounted("metrics")}
-                    onToggle={() => groups.toggle("metrics")}
-                >
-                    {() => <DreamMetricsManager embedded />}
-                </DreamsGroup>
+                <DreamsOtherGroups groups={groups} pane={props.pane} />
             </PaneScroll>
         </PaneBody>
     );

@@ -11,6 +11,8 @@ SeatRosterImport agents=[{"id":"uid-x","name":"AgentX"},{"id":"uid-c","name":"Ca
           <div data-stand="Select" data-value="leader">
             <span data-option="" data-disabled="true">
               "Choose a role…"
+            <span data-option="foreman" data-disabled="false">
+              "Foreman"
             <span data-option="leader" data-disabled="false">
               "Leader"
             <span data-option="worker" data-disabled="false">
@@ -18,7 +20,7 @@ SeatRosterImport agents=[{"id":"uid-x","name":"AgentX"},{"id":"uid-c","name":"Ca
             <span data-option="specialist" data-disabled="false">
               "Specialist"
             <span data-option="platform_tester" data-disabled="false">
-              "Platform tester"
+              "Tester"
             <span data-option="analyst" data-disabled="false">
               "Analyst"
             <span data-option="super" data-disabled="false">
@@ -41,6 +43,8 @@ SeatRosterImport agents=[{"id":"uid-x","name":"AgentX"},{"id":"uid-c","name":"Ca
               "Add"
         <div data-stand="Field" data-label="Area" data-layout="stacked" data-hint="One line: what it owns.">
           <input data-stand="TextInput" data-value="agent pane" maxlength="120" placeholder="panes, layout, tabs">
+        <div data-stand="Field" data-label="Steward of this computer" data-layout="compact" data-description="Looks after this computer's disk space, updates and agents. One agent holds this.">
+          <span data-stand="Switch" role="switch" aria-checked="false">
       <div class="agent-primitive-modal-actions">
         <span data-stand="Button" data-tone="danger" data-busy="false" data-disabled="false">
           "Clear"
@@ -62,6 +66,8 @@ SeatRosterImport agents=[{"id":"uid-x","name":"AgentX"},{"id":"uid-c","name":"Ca
           <div data-stand="Select" data-value="leader">
             <span data-option="" data-disabled="true">
               "Choose a role…"
+            <span data-option="foreman" data-disabled="false">
+              "Foreman"
             <span data-option="leader" data-disabled="false">
               "Leader"
             <span data-option="worker" data-disabled="false">
@@ -69,7 +75,7 @@ SeatRosterImport agents=[{"id":"uid-x","name":"AgentX"},{"id":"uid-c","name":"Ca
             <span data-option="specialist" data-disabled="false">
               "Specialist"
             <span data-option="platform_tester" data-disabled="false">
-              "Platform tester"
+              "Tester"
             <span data-option="analyst" data-disabled="false">
               "Analyst"
             <span data-option="super" data-disabled="false">
@@ -92,6 +98,8 @@ SeatRosterImport agents=[{"id":"uid-x","name":"AgentX"},{"id":"uid-c","name":"Ca
               "Add"
         <div data-stand="Field" data-label="Area" data-layout="stacked" data-hint="One line: what it owns.">
           <input data-stand="TextInput" data-value="agent pane" maxlength="120" placeholder="panes, layout, tabs">
+        <div data-stand="Field" data-label="Steward of this computer" data-layout="compact" data-description="Looks after this computer's disk space, updates and agents. One agent holds this.">
+          <span data-stand="Switch" role="switch" aria-checked="false">
       <div class="agent-primitive-modal-actions">
         <span data-stand="Button" data-tone="danger" data-busy="false" data-disabled="false">
           "Clear"

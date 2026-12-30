@@ -160,9 +160,46 @@ fn a_long_message_and_a_long_thread_are_cut() {
     let msgs = out["messages"].as_array().unwrap();
     assert_eq!(msgs.len(), MESSAGES);
     assert_eq!(out["messages_not_shown"], 5);
-    assert_eq!(msgs[0]["body_cut"], true);
+    assert_eq!(msgs[MESSAGES - 1]["body_cut"], true);
     let total: usize = msgs.iter().map(|m| m["body"].as_str().unwrap().chars().count()).sum();
     assert!(total <= THREAD_CHARS + MESSAGES, "{total}");
+}
+
+#[test]
+fn a_long_thread_shows_its_newest_messages_in_order_and_says_the_oldest_are_left_out() {
+    let msg = |i: usize| json!({ "id": format!("m{i}"), "payload": { "mimeType": "text/plain", "body": { "data": b64(&format!("mail {i}")) } } });
+    let out = shape("get_thread", &json!({ "id": "t", "messages": (1..=MESSAGES + 1).map(msg).collect::<Vec<_>>() }));
+    let ids: Vec<_> = out["messages"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap().to_string()).collect();
+    assert_eq!(ids, (2..=MESSAGES + 1).map(|i| format!("m{i}")).collect::<Vec<_>>(), "all but the first, oldest first");
+    assert_eq!(out["messages_not_shown"], 1);
+    assert!(out["messages_note"].as_str().unwrap().contains("the oldest"));
+}
+
+#[test]
+fn the_newest_messages_of_a_thread_keep_their_text_when_there_is_too_much() {
+    let long = THREAD_CHARS / BODY_CHARS + 2;
+    let msg = |i: usize| json!({ "id": format!("m{i}"), "payload": { "mimeType": "text/plain", "body": { "data": b64(&"x".repeat(BODY_CHARS)) } } });
+    let out = shape("get_thread", &json!({ "id": "t", "messages": (0..long).map(msg).collect::<Vec<_>>() }));
+    let msgs = out["messages"].as_array().unwrap();
+    assert!(msgs[long - 1].get("body_cut").is_none(), "the newest is whole");
+    assert_eq!((&msgs[0]["id"], &msgs[0]["body_cut"]), (&json!("m0"), &json!(true)), "the oldest gives way");
+    assert!(out.get("messages_note").is_none(), "every message is shown");
+}
+
+#[test]
+fn text_stored_outside_is_fetched_for_the_newest_messages_first() {
+    let msg = |i: usize| json!({ "id": format!("m{i}"), "payload": { "mimeType": "text/plain", "body": { "attachmentId": format!("ATT{i}"), "size": 9 } } });
+    let newest = external_text_parts(&json!({ "id": "t", "messages": (1..=MESSAGES).map(msg).collect::<Vec<_>>() }));
+    assert_eq!(newest.len(), EXTERNAL_PARTS);
+    assert_eq!(newest[0], (format!("m{MESSAGES}"), format!("ATT{MESSAGES}")));
+}
+
+#[test]
+fn a_message_that_is_not_shown_has_nothing_fetched() {
+    let plain = |i: usize| json!({ "id": format!("m{i}"), "payload": { "mimeType": "text/plain", "body": { "data": b64("hi") } } });
+    let mut messages = vec![json!({ "id": "old", "payload": { "mimeType": "text/plain", "body": { "attachmentId": "ATT", "size": 9 } } })];
+    messages.extend((1..=MESSAGES).map(plain));
+    assert!(external_text_parts(&json!({ "id": "t", "messages": messages })).is_empty());
 }
 
 #[test]

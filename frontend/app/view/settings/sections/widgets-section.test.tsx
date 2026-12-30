@@ -8,6 +8,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WidgetPackageInfo } from "@/app/store/rpc-api/widgets";
+import { CEF_HOST_CAPS, NO_HOST_CAPS } from "@/util/host-caps";
 
 const list = vi.fn();
 const install = vi.fn();
@@ -32,6 +33,8 @@ vi.mock("@/app/store/mps", async () => {
     return { ...mock, onMuxEvent };
 });
 vi.mock("@/app/block/widget-loader", () => ({ widgetLoadErrors: () => ({}) }));
+const createBlock = vi.hoisted(() => vi.fn());
+vi.mock("@/app/store/block-layout-actions", () => ({ createBlock }));
 vi.mock("@/app/view/agent/agent-launch-env", () => ({ agentmuxHome: () => "C:/Users/me/.agentmux" }));
 const decideWidget = vi.fn(async () => {});
 const forgetWidgetKey = vi.fn(async () => {});
@@ -67,6 +70,7 @@ function pkg(over: Partial<WidgetPackageInfo> = {}): WidgetPackageInfo {
         files_url: null,
         implied: false,
         folder: "C:/Users/me/.agentmux/widgets/acme.notes",
+        pack: null,
         ...over,
     };
 }
@@ -77,12 +81,46 @@ function given(packages: WidgetPackageInfo[]): void {
     list.mockResolvedValue({ packages });
 }
 
+/** The host this renders under: the desktop's, or a browser tab's (AgentMux Web), which has no file dialogs. */
+const host = (caps: Readonly<HostCaps>) => ((window as unknown as { api: unknown }).api = { getHostCaps: () => caps });
+
 describe("WidgetsSection", () => {
     beforeEach(() => {
+        host(CEF_HOST_CAPS);
         for (const f of [list, install, uninstall, setEnabled, decideWidget, forgetWidgetKey, showOpenFileDialog, revealInFileExplorer]) f.mockClear();
         list.mockResolvedValue({ packages: [] });
     });
     afterEach(() => cleanup());
+
+    it("lists no pane that came in a pack", async () => {
+        given([pkg({ state: "approved" }), { ...pkg({ id: "acme.board", name: "Board" }), pack: "acme.desk" } as WidgetPackageInfo]);
+        render(() => <WidgetsSection />);
+        await screen.findByText("Notes");
+        expect(screen.queryByText("Board")).toBeNull();
+    });
+
+    it("sends a pack picked here to the Toolchain", async () => {
+        install.mockRejectedValueOnce(new Error("is-a-pack: that folder holds a pack"));
+        given([]);
+        render(() => <WidgetsSection />);
+        fireEvent.click(await screen.findByText("Install…"));
+        await screen.findByText("That is a pack. Packs are installed in the Toolchain.");
+        fireEvent.click(screen.getByText("Open Toolchain"));
+        expect(createBlock).toHaveBeenCalledWith({ meta: { view: "toolchain" } });
+    });
+
+    it("in AgentMux Web offers no file dialog or folder button, and says where installing from a file is", async () => {
+        host(NO_HOST_CAPS);
+        given([pkg({ state: "approved" })]);
+        render(() => <WidgetsSection />);
+        await screen.findByText("Notes");
+        expect(screen.queryByText("Install…")).toBeNull();
+        expect(screen.queryByText("Open widgets folder")).toBeNull();
+        expect(screen.queryByText("Show folder")).toBeNull();
+        expect(screen.getByText("Installing from a file needs the AgentMux desktop app.")).toBeInTheDocument();
+        // What a browser can do stays.
+        expect(screen.getByText("Uninstall")).toBeInTheDocument();
+    });
 
     it("says what each permission means before the user approves, and approves through the host", async () => {
         given([pkg()]);
@@ -185,6 +223,9 @@ describe("WidgetsSection", () => {
         render(() => <WidgetsSection />);
         const row = (await screen.findByText("K7Q2-MZ4D-PX3A-9TWE")).closest(".widget-publisher-row") as HTMLElement;
         fireEvent.click(within(row).getByText("Forget key"));
+        // One press only asks.
+        expect(forgetWidgetKey).not.toHaveBeenCalled();
+        fireEvent.click(within(row).getByText("Forget"));
         await waitFor(() => expect(forgetWidgetKey).toHaveBeenCalledWith("acme"));
     });
 });

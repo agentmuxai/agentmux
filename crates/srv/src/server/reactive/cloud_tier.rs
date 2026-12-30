@@ -1,22 +1,19 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Tier 4 of the jekt route: the cloud relay (`try_cloud_relay`), and what it did with an injection, with the reason for
-//! a refusal for a limit kept (`cloud_relay_verdict`).
+//! Tier 4 of the jekt route: the cloud relay, and what it did with an injection (`cloud_relay_verdict`), with the reason for
+//! a refusal.
 
 use super::*;
 
-/// Tier 4. `Some(body)` when the cloud accepted the injection (sender echo emitted); `None` when it
-/// doesn't apply or didn't take, leaving the caller to return its original error.
-///
-/// **Queued is not delivered:** `success: true` means "handed to the relay", the strongest claim
-/// any WAN tier makes (and what `DELIVERY=wan` on the echoed marker says). The recipient's srv
-/// picks it up on its next sync, or never if that instance is offline.
-pub(in crate::server) async fn try_cloud_relay(state: &AppState, req: &InjectionRequest, caller_uid: &str) -> Option<serde_json::Value> {
-    match cloud_relay_verdict(state, req, caller_uid).await {
-        CloudVerdict::Accepted(body) => Some(body),
-        CloudVerdict::Limited(_) | CloudVerdict::Refused(_) | CloudVerdict::KeyUsed | CloudVerdict::Skipped => None,
+/// The answer when no tier took a message: the local refusal, and after it `note`, what this server can't reach. The refusal keeps
+/// its first words, which the callers read ("agent not found").
+pub(super) fn declined(mut resp: crate::backend::reactive::types::InjectionResponse, note: Option<&str>) -> serde_json::Value {
+    if let (Some(error), Some(note)) = (resp.error.as_mut(), note) {
+        error.push_str(". ");
+        error.push_str(note);
     }
+    serde_json::to_value(&resp).unwrap_or_default()
 }
 
 /// What the cloud relay did with an injection (`cloud_relay_verdict`).
@@ -27,7 +24,7 @@ pub(in crate::server) enum CloudVerdict {
     /// (`muxbus::cloud_limits`). Nothing was sent, and it does not help to try again before the time it names.
     Limited(String),
     /// The message could not be put into the form it is relayed in (sealed to its receiving agent): what to tell the sender, in a
-    /// sentence. Nothing was sent, and the message is not held.
+    /// sentence. Nothing was sent, and the relay tier does not hold it (a copy held for a LAN peer stays).
     Refused(String),
     /// The tier does not apply, or the relay did not take it for another reason.
     Skipped,
@@ -58,7 +55,11 @@ fn receipt_for(message: &str) -> Option<String> {
     crate::muxbus::relay::relay_idempotency_key(&msg).map(str::to_string)
 }
 
-/// The tier 4 attempt, with the reason for a refusal for a limit kept (`try_cloud_relay` drops it).
+/// Tier 4.
+///
+/// **Queued is not delivered:** `Accepted` means "handed to the relay", the strongest claim any WAN tier makes (and what
+/// `DELIVERY=wan` on the echoed marker says). The recipient's srv picks it up on its next sync, or never if that instance is
+/// offline.
 pub(in crate::server) async fn cloud_relay_verdict(state: &AppState, req: &InjectionRequest, caller_uid: &str) -> CloudVerdict {
     // Never re-relay what ARRIVED over the cloud: an agent unknown everywhere would bounce between
     // the relay and every subscriber forever. `forward_hops` can't catch it (the cloud resets the
@@ -140,17 +141,26 @@ pub(in crate::server) async fn cloud_relay_verdict(state: &AppState, req: &Injec
 
     match outcome {
         crate::muxbus::relay::RelayOutcome::Queued { injection_id, target_in_account, delivery_ttl_seconds } => {
+            // A receipt is not an agent's send, and the cloud charges nothing for it.
+            if receipt_for(&req.message).is_none() {
+                super::cloud_month::relayed(source);
+            }
             let signing = (carried.is_some(), unsigned_reason);
             CloudVerdict::Accepted(accepted(state, req, source, priority, injection_id, target_in_account, signing, &msg_id, delivery_ttl_seconds).await)
         }
-        other => not_queued(other, &req.target_agent, carried.is_some(), unsigned_reason),
+        other => {
+            if let crate::muxbus::relay::RelayOutcome::MessagesSpent { spent, .. } = &other {
+                super::cloud_month::tell_person(state, spent);
+            }
+            not_queued(other, &req.target_agent, carried.is_some(), unsigned_reason)
+        }
     }
 }
 
 /// The verdict for a relay answer that queued nothing, logged.
 fn not_queued(outcome: crate::muxbus::relay::RelayOutcome, target: &str, signed: bool, unsigned_reason: &str) -> CloudVerdict {
     match outcome {
-        crate::muxbus::relay::RelayOutcome::Limited(plain) => {
+        crate::muxbus::relay::RelayOutcome::Limited(plain) | crate::muxbus::relay::RelayOutcome::MessagesSpent { plain, .. } => {
             tracing::warn!(target = %target, "cloud relay refused for a limit");
             CloudVerdict::Limited(plain)
         }
@@ -196,7 +206,7 @@ fn sign_for_relay(
 }
 
 /// The relay took the injection: the sender's echo, the watch on it, and the answer (`queued`). `signing`: whether it travels
-/// signed, and the reason when it does not. **Queued is not delivered** (see `try_cloud_relay`).
+/// signed, and the reason when it does not. **Queued is not delivered** (see `cloud_relay_verdict`).
 async fn accepted(
     state: &AppState,
     req: &InjectionRequest,
@@ -237,6 +247,7 @@ async fn accepted(
             reagent_verified: None,
             lan_verified: None,
             channel_verified: None,
+            person: None,
         },
         priority, req.files_delivery.as_ref(),
     );
@@ -256,6 +267,7 @@ async fn accepted(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::reactive::types::InjectionResponse;
 
     fn sent(message: &str, source: &str) -> InjectionRequest {
         InjectionRequest { target_agent: "parlo".into(), source_agent: Some(source.into()), message: message.into(), ..Default::default() }
@@ -308,5 +320,18 @@ mod tests {
         assert_eq!(signing_uid(&store, &sent(&shaped, "camper"), ""), "");
         assert_eq!(signing_uid(&store, &sent("hello", "camper"), ""), "");
         assert_eq!(signing_uid(&store, &receipt, "uid-other"), "uid-other", "a caller of its own is kept");
+    }
+
+    fn refused(error: Option<&str>) -> InjectionResponse {
+        serde_json::from_value(serde_json::json!({ "success": false, "request_id": "r1", "error": error, "timestamp": 1 })).unwrap()
+    }
+
+    #[test]
+    fn the_answer_says_what_cannot_be_reached_after_the_refusal_and_only_there() {
+        let answer = declined(refused(Some("agent not found: camper")), Some("This is a cloud workspace."));
+        assert_eq!(answer["error"], "agent not found: camper. This is a cloud workspace.");
+        assert_eq!((answer["success"].as_bool(), answer["request_id"].as_str()), (Some(false), Some("r1")));
+        assert_eq!(declined(refused(Some("agent not found: camper")), None)["error"], "agent not found: camper");
+        assert!(declined(refused(None), Some("This is a cloud workspace."))["error"].is_null(), "nothing was refused");
     }
 }

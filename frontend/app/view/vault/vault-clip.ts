@@ -34,6 +34,37 @@ export function siteOf(origin: string): string {
     }
 }
 
+/** A host cut to about `max` characters where room is short, as on a button: at its LEFT and by whole labels, keeping at
+ *  least the last four, so the domain at its end is never cut. */
+export function hostShown(host: string, max = 80): string {
+    if (host.length <= max) return host;
+    const labels = host.split(".");
+    let from = Math.max(labels.length - 4, 0);
+    while (from > 0 && labels.slice(from - 1).join(".").length < max) from--;
+    return from === 0 ? host : `…${labels.slice(from).join(".")}`;
+}
+
+/** Longest a path is shown after a site's host, and longest a text that is no address. */
+const SHOWN_PATH = 40;
+const SHOWN_OTHER = 300;
+
+/** An address as a person reads it before answering: the host always whole, so the domain at its end can't be cut off,
+ *  and as the browser reads it (another alphabet as punycode, no user name in front), with a scheme only if one was
+ *  written, and a long path cut at its end. */
+export function siteShown(value: string): string {
+    const written = value.replace(/\p{Cf}/gu, "").trim();
+    const scheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(written);
+    let url: URL | null = null;
+    try {
+        url = new URL(scheme ? written : `https://${written}`);
+    } catch {
+        // Not an address: shown as the text it is.
+    }
+    if (!url?.host) return clipMiddle(written, SHOWN_OTHER);
+    const rest = `${url.pathname === "/" ? "" : url.pathname}${url.search}${url.hash}`;
+    return `${scheme ? `${url.protocol}//` : ""}${url.host}${clip(rest, SHOWN_PATH)}`;
+}
+
 /** `m:ss` of `seconds`. */
 export function clock(seconds: number): string {
     return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;

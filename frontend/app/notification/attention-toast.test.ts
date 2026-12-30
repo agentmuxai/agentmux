@@ -216,6 +216,19 @@ describe("the attention toast", () => {
         expect(h.last()).toMatchObject({ title: "Agent-b2" });
     });
 
+    it("shows a question asked in a pane whose countdown toast was closed", () => {
+        const h = harness();
+        h.wait(START_GRACE_MS);
+        const counting = item("b1", { what: "will go ahead unless you stop it", kinds: ["countdown"] });
+        h.set([counting]);
+        h.last().onClose!();
+        h.set([counting]);
+        expect(h.pushed).toHaveLength(1);
+        h.set([item("b1", { kinds: ["countdown", "own"] })]);
+        expect(h.pushed).toHaveLength(2);
+        expect(h.last().message).toBe("asks you a question");
+    });
+
     it("shows nothing when no window is in front (the OS notification is the signal), or when it is turned off", () => {
         const away = harness({ inFront: false });
         away.wait(START_GRACE_MS);

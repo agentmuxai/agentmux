@@ -211,7 +211,9 @@ export function windowDeps(): ExecutorDeps {
         async connectorExists(key) {
             // The cards are the connectors themselves, not the person's accounts: every key is there with none.
             const { connectorEntries } = await import("@/app/view/connectors/connector-entries");
-            return connectorEntries([], null).some((e) => e.key === key);
+            // A Google service's name is a row of the Google tile.
+            const { linkTarget } = await import("@/app/view/connectors/google-tile");
+            return connectorEntries([], null).some((e) => e.key === linkTarget(key).key);
         },
         locate: (blockId) => emitPaneLocate(blockId, { focus: false }),
         announce: announcePolite,

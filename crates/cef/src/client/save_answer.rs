@@ -13,7 +13,7 @@ use crate::commands::file_dialog::Outcome;
 
 /// What the Save As dialog came to.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) enum SaveAnswer {
+pub(crate) enum SaveAnswer {
     /// The person picked this file.
     Chosen(PathBuf),
     /// The person closed the dialog.
@@ -28,7 +28,7 @@ pub(super) enum SaveAnswer {
 /// `can_ask` is [`crate::commands::file_dialog::can_ask`], checked before the dialog: when nothing can show one the
 /// answer is `Failed` at once and `ask` never runs. A "nothing chosen" that returns sooner than a person could
 /// have closed a window ([`crate::commands::file_dialog::QUICK_CANCEL`]) is `Failed` too: the dialog never opened.
-pub(super) fn ask_guarded(can_ask: bool, ask: impl FnOnce() -> Outcome) -> SaveAnswer {
+pub(crate) fn ask_guarded(can_ask: bool, ask: impl FnOnce() -> Outcome) -> SaveAnswer {
     if !can_ask {
         return SaveAnswer::Failed;
     }

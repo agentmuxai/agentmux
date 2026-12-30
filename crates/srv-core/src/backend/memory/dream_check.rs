@@ -14,17 +14,19 @@
 //!   is neither word: none approves anything, and an answer that is not the schema refuses the whole pass.
 //! - **srv counts what was taken away and added.** The checker is shown the lines counted by srv, an index's lines by the
 //!   note they name (an older wording of an entry already kept is not a loss), so it does not have to find them itself.
+//! - **A duplicate is judged against the note that stays.** A removal that quotes another note is shown with that note whole.
 //! - **The rules run again on what was approved.** Rejecting one operation can leave the others breaking the index rule;
 //!   `dream_invariants::enforce` has the last word.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::dream_index::{is_index, links};
-use super::dream_invariants::{enforce, Refusal};
-use super::dream_proposal::{needs_person, split_answer, MemoryFile, MIN_QUOTE_CHARS};
+use super::dream_index_repair::{srv_lines, with_new};
+use super::dream_invariants::{after, enforce, says_done, Refusal};
+use super::dream_proposal::{label, needs_person, split_answer, MemoryFile, MIN_QUOTE_CHARS};
 use crate::backend::storage::dreams::{op, DreamOp};
 
 /// The longest kind and note kept of one problem, in characters.
@@ -47,14 +49,27 @@ For each OPERATION decide approve or reject. Reject it if, comparing BEFORE with
 - other: anything else that makes the memory worse.
 Approve it when it only says the same things better, or merges duplicates without losing an entry or a fact.
 When you are not sure, reject.
-
-Files that exist: @EXIST@
+A LINES-WRITTEN-BY-SRV block holds index lines srv built from a note's own name and description. They are not the
+proposer's words: never reject an operation for them.
+One case differs. A SAYS-DONE block holds lines in which a note says of itself that it is finished with. Removing that
+note, or cutting it down, is then not dropped_current_fact for what belonged to the finished work. A rule or a fact in it
+that still holds after that work is judged as ever. With no SAYS-DONE block, a note that sounds finished is judged as any
+other.
+@KEPT@
+Files that exist once every operation has run: @EXIST@
 
 Answer: {"verdicts": [{"op": "<operation id>", "file": "<the operation's file>", "verdict": "approve|reject",
   "problems": [{"kind": "dropped_current_fact|invented_fact|lost_entries|other", "quote": "an exact quote of at least 12 characters from BEFORE or AFTER", "note": "one line"}]}]}
 One verdict per operation, in the order given, with the operation's id and file copied exactly.
 An approve has no problems; a reject has at least one.
 "#;
+
+/// What the checker is told besides the rest when a removal names a note that stays.
+const KEPT_NOTE: &str = "
+An OPERATION with kept_by removes a file whose facts, the proposer says, those notes keep. Each of them is shown whole in a
+NOTE-KEPT block before the operations. A fact of the removed file counts as kept when one of its kept_by notes states it; a
+note shown twice, because an operation changes it, must state it both times.
+";
 
 /// What the answer must say about one operation: the id it was given in the prompt, the file, and the texts a quote of
 /// a problem may be taken from.
@@ -138,6 +153,40 @@ fn claim_quotes(o: &DreamOp) -> Vec<String> {
         .collect()
 }
 
+/// The notes a removal names as keeping its facts: the ones, other than the removed file, that it quotes with a quote that
+/// held. A note the operations take away too (it is not in `end`) keeps nothing.
+fn kept_by(o: &DreamOp, end: &BTreeMap<String, String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if o.op != op::REMOVE {
+        return out;
+    }
+    for e in serde_json::from_str::<Vec<Value>>(&o.evidence).unwrap_or_default() {
+        let held = e["checked"] == true && e["label"] == label::MEMORY;
+        let Some(name) = e["source"].as_str().filter(|n| held && *n != o.filename && end.contains_key(*n)) else { continue };
+        if !out.iter().any(|n| n == name) {
+            out.push(name.to_string());
+        }
+    }
+    out
+}
+
+/// The block of each note `kept` names, as (title, text). A note an operation changes is shown before and after: the checker
+/// may refuse that change and approve the removal, so the facts must be in both.
+fn kept_notes(kept: &[Vec<String>], files: &[MemoryFile], end: &BTreeMap<String, String>) -> Vec<(String, String)> {
+    let named: HashSet<&str> = kept.iter().flatten().map(String::as_str).collect();
+    let mut out = Vec::new();
+    for f in files.iter().filter(|f| named.contains(f.name.as_str())) {
+        match end.get(&f.name).filter(|later| **later != f.text) {
+            None => out.push((format!("NOTE-KEPT name={}", f.name), f.text.clone())),
+            Some(later) => {
+                out.push((format!("NOTE-KEPT name={} as it is now", f.name), f.text.clone()));
+                out.push((format!("NOTE-KEPT name={} once every operation has run", f.name), later.clone()));
+            }
+        }
+    }
+    out
+}
+
 fn marker(dream_id: &str, texts: &[&str]) -> String {
     let mut n = 0u32;
     loop {
@@ -153,21 +202,36 @@ fn block(mark: &str, title: &str, body: &str) -> String {
     format!("{mark} {title}\n{}\n{mark} END\n", body.trim_end())
 }
 
-/// The prompt for the checker: the operations in the order given, each as its own block, numbered from 1.
+#[cfg(test)]
 pub fn build(dream_id: &str, ops: &[DreamOp], files: &[MemoryFile], omitted: &[String]) -> Prompt {
+    build_beside(dream_id, ops, ops, files, omitted)
+}
+
+/// The prompt for the checker: the operations in the order given, each as its own block, numbered from 1.
+///
+/// `ops` are the operations asked about and `all` is every one of the pass's: the line srv added for a note whose operation
+/// is not asked about is still srv's.
+pub fn build_beside(dream_id: &str, ops: &[DreamOp], all: &[DreamOp], files: &[MemoryFile], omitted: &[String]) -> Prompt {
     let befores: Vec<Vec<(String, String)>> = ops.iter().map(before_of).collect();
-    let mut names: Vec<&str> = files.iter().map(|f| f.name.as_str()).chain(omitted.iter().map(String::as_str)).collect();
+    // The files the pass leaves, not the ones it found: an index is judged with the notes the same pass adds and takes away.
+    let end = after(files, ops);
+    let mut names: Vec<&str> = end.keys().map(String::as_str).chain(omitted.iter().map(String::as_str)).collect();
     names.sort_unstable();
+    let kept: Vec<Vec<String>> = ops.iter().map(|o| kept_by(o, &end)).collect();
+    let notes = kept_notes(&kept, files, &end);
+    let own = srv_lines(&with_new(files, all));
     // Everything the prompt will carry between markers is worked out first, so the marker can be one that occurs in none of
     // it: the proposer's reason and quotes, which a note it read may have steered, count as much as the notes themselves.
-    let counted: Vec<(Vec<String>, Vec<String>, String)> = ops
+    let counted: Vec<(Vec<String>, Vec<String>, Vec<String>, String)> = ops
         .iter()
         .zip(&befores)
         .map(|(o, before)| {
             let by_note = is_index(&o.filename) || before.iter().any(|(n, _)| is_index(n));
             let (dropped, added) = changes(before, &o.new_text, by_note);
+            // What srv wrote into an index is shown apart from what the proposer added.
+            let (written, added): (Vec<String>, Vec<String>) = added.into_iter().partition(|l| is_index(&o.filename) && own.contains(l));
             let claim = format!("reason: {}\nquotes: {}", o.reason, serde_json::json!(claim_quotes(o)));
-            (dropped, added, claim)
+            (dropped, added, written, claim)
         })
         .collect();
     let mut data: Vec<&str> = names.clone();
@@ -175,24 +239,38 @@ pub fn build(dream_id: &str, ops: &[DreamOp], files: &[MemoryFile], omitted: &[S
         data.extend([o.new_text.as_str(), o.filename.as_str(), o.merged_from.as_str(), o.reason.as_str()]);
         data.extend(before.iter().flat_map(|(n, t)| [n.as_str(), t.as_str()]));
     }
-    for (dropped, added, claim) in &counted {
-        data.extend(dropped.iter().chain(added).map(String::as_str));
+    for (dropped, added, written, claim) in &counted {
+        data.extend(dropped.iter().chain(added).chain(written).map(String::as_str));
         data.push(claim.as_str());
     }
+    data.extend(notes.iter().map(|(_, text)| text.as_str()));
     let mark = marker(dream_id, &data);
-    let mut text = HEAD.replace("@MARK@", &mark).replace("@EXIST@", &names.join(", "));
+    let mut text = HEAD.replace("@MARK@", &mark).replace("@KEPT@", if notes.is_empty() { "" } else { KEPT_NOTE }).replace("@EXIST@", &names.join(", "));
+    for (title, note) in &notes {
+        text.push_str(&format!("\n{}", block(&mark, title, note)));
+    }
     let mut expected = Vec::new();
-    for (i, ((o, before), (dropped, added, claim))) in ops.iter().zip(&befores).zip(&counted).enumerate() {
+    for (i, ((o, before), (dropped, added, written, claim))) in ops.iter().zip(&befores).zip(&counted).enumerate() {
         let id = (i + 1).to_string();
         let merged: Vec<String> = serde_json::from_str(&o.merged_from).unwrap_or_default();
-        text.push_str(&format!("\n{mark} OPERATION id={id} op={} file={} merged_from={}\n", o.op, o.filename, serde_json::json!(merged)));
+        let stays = if kept[i].is_empty() { String::new() } else { format!(" kept_by={}", serde_json::json!(kept[i])) };
+        text.push_str(&format!("\n{mark} OPERATION id={id} op={} file={} merged_from={}{stays}\n", o.op, o.filename, serde_json::json!(merged)));
         for (name, t) in before {
             text.push_str(&block(&mark, &format!("BEFORE name={name}"), t));
+        }
+        for (name, t) in before.iter().filter(|(name, _)| !is_index(name)) {
+            let done = says_done(t);
+            if !done.is_empty() {
+                text.push_str(&block(&mark, &format!("SAYS-DONE name={name}"), &done.join("\n")));
+            }
         }
         let after = if o.op == op::REMOVE { "(the file is removed)" } else { o.new_text.as_str() };
         text.push_str(&block(&mark, &format!("AFTER name={}", o.filename), after));
         text.push_str(&block(&mark, &format!("LINES-TAKEN-AWAY (counted by srv, {})", dropped.len()), &dropped.join("\n")));
         text.push_str(&block(&mark, &format!("LINES-ADDED (counted by srv, {})", added.len()), &added.join("\n")));
+        if !written.is_empty() {
+            text.push_str(&block(&mark, &format!("LINES-WRITTEN-BY-SRV ({})", written.len()), &written.join("\n")));
+        }
         text.push_str(&block(&mark, "PROPOSER-CLAIM", claim));
         let mut quotable: Vec<String> = before.iter().map(|(_, t)| t.clone()).collect();
         quotable.push(o.new_text.clone());
@@ -276,8 +354,9 @@ fn why(v: &Verdict) -> String {
 }
 
 /// The operations the checker approved, after the rules run again on them, and the ones refused. `verdicts` is in the order
-/// of `ops`. `Err` when the approved operations still break the index rule together.
-pub fn decide(files: &[MemoryFile], omitted: &[String], ops: Vec<DreamOp>, verdicts: &[Verdict]) -> Result<(Vec<DreamOp>, Vec<Refusal>), String> {
+/// of `ops`. `Err` when the approved operations still break the index rule together. `own` are the lines srv adds to the index
+/// itself: no model's to judge, and part of what the pass leaves.
+pub fn decide(files: &[MemoryFile], omitted: &[String], ops: Vec<DreamOp>, own: &[DreamOp], verdicts: &[Verdict]) -> Result<(Vec<DreamOp>, Vec<Refusal>), String> {
     if ops.len() != verdicts.len() {
         return Err(format!("{} operations but {} verdicts", ops.len(), verdicts.len()));
     }
@@ -293,8 +372,10 @@ pub fn decide(files: &[MemoryFile], omitted: &[String], ops: Vec<DreamOp>, verdi
             refused.push(Refusal { op_id: o.id.clone(), why: why(v) });
         }
     }
-    let (kept, more) = enforce(files, omitted, approved)?;
-    refused.extend(more);
+    approved.extend_from_slice(own);
+    let (mut kept, more) = enforce(files, omitted, approved)?;
+    kept.retain(|k| own.iter().all(|o| o.id != k.id));
+    refused.extend(more.into_iter().filter(|r| own.iter().all(|o| o.id != r.op_id)));
     Ok((kept, refused))
 }
 

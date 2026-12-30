@@ -188,6 +188,27 @@ fn a_swap_interrupted_between_its_renames_rolls_back() {
     assert_eq!(read_all(&fs, &kept[1].0), kept[1].1);
 }
 
+/// Stopped after the store was moved aside and before its log was: the two belong together again.
+#[test]
+fn a_swap_interrupted_before_the_log_was_moved_rolls_back_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (db, zones) = store_with_free_pages(dir.path());
+    let paths = reclaim::Paths::for_db(&db);
+    let (copy, wal) = (dir.path().join("copy.db"), reclaim::sidecar(&db, "-wal"));
+    {
+        let fs = FileStore::open_global_transcripts(&db).unwrap();
+        fs.append_lines(&zones[0].0, "output", b"the last line\n").unwrap();
+        copy_store(&db, &copy);
+        std::fs::copy(&wal, reclaim::sidecar(&copy, "-wal")).unwrap();
+    }
+    std::fs::rename(&copy, &paths.pre).unwrap();
+    std::fs::rename(reclaim::sidecar(&copy, "-wal"), &wal).unwrap();
+    std::fs::remove_file(&db).unwrap();
+    assert!(reclaim::is_aside(&db));
+    assert_eq!(reclaim::recover(&paths), Recovered::RolledBack);
+    assert!(read_all(&FileStore::open_global_transcripts(&db).unwrap(), &zones[0].0).ends_with(b"the last line\n"));
+}
+
 #[test]
 fn a_finished_swap_drops_the_original_once_the_new_store_opens() {
     let dir = tempfile::tempdir().unwrap();

@@ -749,3 +749,55 @@ async fn a_sealed_codex_sign_in_reads_as_signed_in_before_its_file_is_materializ
     assert!(signed_in, "a sealed sign-in is signed in");
     assert_eq!(method.as_deref(), Some("sealed sign-in"));
 }
+
+/// A CLI download outlasts the time limit of the `resolvecli` that started it.
+#[tokio::test]
+async fn work_its_caller_gives_up_on_still_finishes() {
+    let (done, finished) = tokio::sync::oneshot::channel();
+    let work = async move {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let _ = done.send(());
+        Ok::<(), String>(())
+    };
+    let waited = tokio::time::timeout(std::time::Duration::from_millis(10), outliving_the_caller(work)).await;
+    assert!(waited.is_err(), "the caller gives up first");
+    let finished = tokio::time::timeout(std::time::Duration::from_secs(10), finished).await.unwrap();
+    finished.expect("the work was cut off with its caller");
+}
+
+/// Gemini CLI has no `auth` command: words given to it are a prompt for the model. Its sign-in is read from what is there,
+/// and the CLI is never run for it.
+#[tokio::test]
+async fn gemini_sign_in_is_read_from_what_is_there_and_never_runs_the_cli() {
+    let _guard = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let ran = dir.path().join("ran");
+    let cli = dir.path().join(if cfg!(windows) { "gemini.cmd" } else { "gemini" });
+    let script = if cfg!(windows) {
+        format!("@echo off\r\necho x> \"{}\"\r\n", ran.display())
+    } else {
+        format!("#!/bin/sh\n: > '{}'\n", ran.display())
+    };
+    std::fs::write(&cli, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    for name in ["GEMINI_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_GCA", "GEMINI_CLI_USE_COMPUTE_ADC", "CLOUD_SHELL", "GOOGLE_GEMINI_BASE_URL"] {
+        std::env::remove_var(name);
+    }
+    let home = tempfile::tempdir().unwrap();
+    let ask = |extra: Option<(&str, &str)>| {
+        let mut auth_env = std::collections::HashMap::from([("GEMINI_CLI_HOME".to_string(), home.path().display().to_string())]);
+        auth_env.extend(extra.map(|(k, v)| (k.to_string(), v.to_string())));
+        super::check_cli_auth(super::CommandCheckCliAuthData { cli_path: cli.display().to_string(), auth_check_args: vec![], auth_env })
+    };
+
+    let nothing = ask(None).await.unwrap();
+    let keyed = ask(Some(("GEMINI_API_KEY", "set"))).await.unwrap();
+
+    assert_eq!((nothing.authenticated, nothing.auth_method), (false, None));
+    assert_eq!((keyed.authenticated, keyed.auth_method.as_deref()), (true, Some("API key")));
+    assert!(!ran.exists(), "the CLI was run");
+}

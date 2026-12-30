@@ -10,7 +10,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
     setActive: vi.fn(),
-    close: vi.fn(),
     leaf: { id: "leaf-1", data: { blockId: "b-a", blockStack: ["b-a", "b-b"], activeBlockId: "b-a" } } as {
         id: string;
         data: { blockId: string; blockStack?: string[]; activeBlockId?: string };
@@ -19,7 +18,6 @@ const h = vi.hoisted(() => ({
 
 vi.mock("@/layout/index", () => ({ setActiveBlockInStack: h.setActive }));
 vi.mock("@/layout/lib/layoutNode", () => ({ findNode: () => h.leaf }));
-vi.mock("./close-agent-tab", () => ({ closeAgentTab: h.close }));
 
 import { buildAgentPaneChromeModel } from "./agent-pane-chrome-model";
 
@@ -34,7 +32,6 @@ function build() {
 
 beforeEach(() => {
     h.setActive.mockReset();
-    h.close.mockReset();
 });
 
 describe("the agent pane's chrome model", () => {
@@ -50,5 +47,11 @@ describe("the agent pane's chrome model", () => {
     it("does nothing for a block this pane's stack does not hold", () => {
         build().onActivate?.("b-elsewhere");
         expect(h.setActive).not.toHaveBeenCalled();
+    });
+
+    // The shared chrome closes a tab with closeBlockInStack when its view model does not: the neighbour shows, and
+    // the pane's last tab closes the pane. No My Agents tab is put in its place.
+    it("leaves closing a tab to the pane's own close", () => {
+        expect(build().onClose).toBeUndefined();
     });
 });

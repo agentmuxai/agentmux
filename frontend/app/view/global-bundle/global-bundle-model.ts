@@ -38,6 +38,7 @@ import { createMemo, createSignal, type Accessor } from "solid-js";
 import { settingsAtom } from "@/app/store/global";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { onReconnectRefresh } from "@/app/store/domain-store";
 import { onMuxEvent } from "@/app/store/mps";
 import { PROVIDERS } from "@/app/view/agent/providers";
 import type { Bundle, GlobalMemoryVersionMeta } from "@/app/store/rpc-api";
@@ -371,7 +372,8 @@ export class GlobalBundleViewModel {
         );
         void this.refresh();
         void this.fetchClaudeGlobalConfig();
-        this.unsubChanged = onMuxEvent(WpsEvent.MemoriesChanged, () => void this.refresh());
+        const stops = [onMuxEvent(WpsEvent.MemoriesChanged, () => void this.refresh()), onReconnectRefresh(() => void this.refresh())];
+        this.unsubChanged = () => stops.forEach((stop) => stop());
     }
 
     /** Fetches the shared Claude provider config's CLAUDE.md once. Failure
@@ -598,11 +600,13 @@ export class GlobalBundleViewModel {
     /** Remove a section from the global bundles (clears is_global). The bundle itself
      *  is kept — it stays available in the Memories tab. */
     async remove(id: string): Promise<void> {
-        const bundle = this.allAtom().find((m) => m.id === id);
-        if (!bundle) return;
         this.setError(null);
         try {
-            await RpcApi.UpsertBundleCommand(TabRpcClient, { ...bundle, is_global: false });
+            // As it is now, not as this window last saw it: only the flag changes.
+            const bundle = (await RpcApi.ListBundlesCommand(TabRpcClient, {})).find((m) => m.id === id);
+            if (!bundle) return await this.refresh();
+            const base_sha256 = await globalMemoryContentHash(bundle);
+            await RpcApi.UpsertBundleCommand(TabRpcClient, { ...bundle, is_global: false, base_sha256 });
             if (this.openEntryAtom()?.id === id) this.close();
             await this.refresh();
         } catch (e) {

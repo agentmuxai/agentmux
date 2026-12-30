@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::backend::storage::work_board::CardUpdate;
-use crate::backend::storage::work_queue::WorkItem;
+use crate::backend::storage::work_queue::{ClaimFilter, WorkItem};
 
 fn store() -> (Store, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
@@ -50,6 +50,79 @@ fn report(repo: &str, number: u64, state: CardPrState, updated_at: i64) -> PrRep
     }
 }
 
+fn hold(s: &Store, id: &str) {
+    add(s, id);
+    let f = ClaimFilter { kind: None, agent_id: "ada".into(), agent_uid: "uid-a".into(), groups: vec![] };
+    s.work_queue_claim(&f, 2000, 60_000).unwrap().unwrap();
+}
+
+#[test]
+fn a_holder_or_a_hand_in_records_its_id_and_a_later_report_leaves_it() {
+    let (s, _d) = store();
+    hold(&s, "a");
+    s.work_card_pr_apply("a", &report("o/r", 1, CardPrState::Open, 10), PrSource::Event, 100).unwrap();
+    assert_eq!(s.work_card_prs("a").unwrap()[0].linked_by, "");
+    s.work_card_pr_link("a", "o/r", 9, PrSource::Holder, 100).unwrap();
+    assert_eq!(s.work_card_prs("a").unwrap().iter().find(|p| p.number == 9).unwrap().linked_by, "");
+    s.work_card_pr_link_by("a", "o/r", 1, PrSource::Holder, Some("uid-a"), false, 101).unwrap();
+    assert_eq!(s.work_card_prs("a").unwrap().iter().find(|p| p.number == 1).unwrap().linked_by, "uid-a");
+    s.work_card_pr_apply("a", &report("o/r", 1, CardPrState::Merged, 40), PrSource::Read, 102).unwrap();
+    let rows = s.work_card_prs("a").unwrap();
+    let row = rows.iter().find(|p| p.number == 1).unwrap();
+    assert_eq!((row.linked_by.as_str(), row.state.as_str(), row.source.as_str()), ("uid-a", "merged", "holder"));
+    let other = rows.iter().find(|p| p.number == 9).unwrap();
+    assert_eq!((other.linked_by.as_str(), other.state.as_str(), other.source.as_str()), ("", "open", "holder"));
+
+    hold(&s, "b");
+    s.work_card_pr_link("b", "o/r", 2, PrSource::Person, 110).unwrap();
+    assert_eq!(s.work_card_prs("b").unwrap()[0].linked_by, "");
+    s.work_card_pr_link_by("b", "o/r", 2, PrSource::Holder, Some("uid-a"), false, 111).unwrap();
+    let row = &s.work_card_prs("b").unwrap()[0];
+    assert_eq!((row.source.as_str(), row.linked_by.as_str()), ("person", "uid-a"));
+
+    hold(&s, "c");
+    s.work_card_pr_link_by("c", "o/r", 3, PrSource::HandIn, Some("uid-a"), false, 120).unwrap();
+    assert_eq!(s.work_card_prs("c").unwrap()[0].linked_by, "uid-a");
+}
+
+#[test]
+fn an_annotate_keeps_an_id_and_a_missing_caller_matches_no_agent() {
+    let (s, _d) = store();
+    add(&s, "a");
+    s.work_card_pr_link_by("a", "o/r", 1, PrSource::Holder, Some("uid-a"), false, 10).unwrap();
+    let annotate = |by: &str, keep: bool, now: i64| {
+        s.work_card_update(
+            "a",
+            &CardUpdate {
+                pr_url: Some("https://github.com/o/r/pull/1".into()),
+                pr_by: Some(by.into()),
+                pr_by_keep: keep,
+                ..Default::default()
+            },
+            now,
+        )
+        .unwrap();
+    };
+    annotate("uid-b", true, 11);
+    assert_eq!(s.work_card_prs("a").unwrap()[0].linked_by, "uid-a");
+    annotate("uid-c", false, 12);
+    assert_eq!(s.work_card_prs("a").unwrap()[0].linked_by, "uid-c");
+
+    add(&s, "b");
+    s.work_card_update(
+        "b",
+        &CardUpdate {
+            pr_url: Some("https://github.com/o/r/pull/2".into()),
+            pr_by: Some(String::new()),
+            pr_by_keep: true,
+            ..Default::default()
+        },
+        13,
+    )
+    .unwrap();
+    assert_eq!(s.work_card_prs("b").unwrap()[0].linked_by, NO_AGENT);
+}
+
 fn states(s: &Store, id: &str) -> Vec<(String, u64, String)> {
     s.work_card_prs(id).unwrap().into_iter().map(|p| (p.repo, p.number, p.state)).collect()
 }
@@ -65,6 +138,27 @@ fn a_link_names_a_pr_as_an_address_a_reference_or_a_number() {
     assert_eq!(parse_pr_ref("#7", "o/r"), Some(("o/r".into(), 7)));
     assert_eq!(parse_pr_ref("#7", "local:/tmp/x"), None, "a local folder has no pull requests");
     assert_eq!(parse_pr_ref("https://github.com/o/r/issues/7", ""), None);
+}
+
+#[test]
+fn a_bare_number_on_a_card_with_no_repository_is_read_in_the_checkout() {
+    assert!(bare_pr_number("12") && bare_pr_number("#12") && bare_pr_number("  #12"));
+    assert!(!bare_pr_number("o/r#12") && !bare_pr_number("https://github.com/o/r/pull/12") && !bare_pr_number("#"));
+    assert_eq!(address_for_card("#12", "", "acme/app"), Ok("https://github.com/acme/app/pull/12".into()));
+    assert_eq!(address_for_card("12", "", "Acme/App"), Ok("https://github.com/acme/app/pull/12".into()));
+    assert_eq!(address_for_card("#12", "", ""), Err(()));
+    assert_eq!(address_for_card("#12", "", "local:/tmp/x"), Err(()));
+    assert_eq!(address_for_card("#12", "kept/app", "acme/app"), Ok("#12".into()));
+    assert_eq!(address_for_card("#12", "local:/tmp/x", "acme/app"), Ok("#12".into()));
+    assert_eq!(
+        address_for_card("https://github.com/o/r/pull/7", "", "acme/app"),
+        Ok("https://github.com/o/r/pull/7".into())
+    );
+    assert_eq!(address_for_card("hello", "", "acme/app"), Ok("hello".into()));
+    assert_eq!(parse_pr_for_card("#12", "", "acme/app"), Some(("acme/app".into(), 12)));
+    assert_eq!(parse_pr_for_card("#12", "kept/app", "acme/app"), Some(("kept/app".into(), 12)));
+    assert_eq!(parse_pr_for_card("nonsense", "", "acme/app"), None);
+    assert_eq!(parse_pr_for_card("#12", "", "local:/tmp/x"), None);
 }
 
 #[test]
@@ -230,6 +324,21 @@ fn taking_off_the_cards_own_pull_request_moves_its_address_to_the_newest_one_lef
     assert!(s.work_card_pr_unlink("a", "o/r", 1, 32).unwrap());
     assert_eq!(url(&s), "");
     assert!(s.work_card_prs("a").unwrap().is_empty());
+}
+
+#[test]
+fn a_pull_request_linked_to_a_card_with_no_address_becomes_its_address() {
+    let (s, _d) = store();
+    add(&s, "a");
+    let url = |s: &Store| s.work_board_get("a").unwrap().unwrap().card.pr_url;
+    assert!(s.work_card_pr_link("a", "o/r", 1, PrSource::Person, 10).unwrap());
+    assert_eq!(url(&s), "https://github.com/o/r/pull/1", "the first one on the card");
+    assert!(s.work_card_pr_link("a", "o/r", 2, PrSource::Person, 11).unwrap());
+    assert_eq!(url(&s), "https://github.com/o/r/pull/1", "a card with an address keeps it");
+    assert!(s.work_card_pr_unlink("a", "o/r", 2, 12).unwrap());
+    assert!(s.work_card_pr_unlink("a", "o/r", 1, 13).unwrap());
+    assert!(s.work_card_pr_link("a", "o/r", 3, PrSource::Person, 14).unwrap());
+    assert_eq!(url(&s), "https://github.com/o/r/pull/3", "one put in place of the only one");
 }
 
 #[test]

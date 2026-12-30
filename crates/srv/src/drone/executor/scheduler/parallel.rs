@@ -26,11 +26,11 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use super::{dispatch_scoped, over_run_cap, starts_an_agent, within, Scheduler};
+use super::{dispatch_scoped, over_run_cap, starts_an_agent, take_slot, within, Says, Scheduler};
 use crate::backend::jobs::agent_capacity::AgentCapacity;
 use crate::drone::executor::engine::Cancel;
 use crate::drone::executor::{retry, schedule};
-use crate::drone::data_flow::ExecutionScope;
+use crate::drone::data_flow::{ExecutionScope, LostSpend};
 use crate::drone::types::{BlockKind, FlowNode};
 
 /// The most blocks that run at once.
@@ -96,12 +96,13 @@ impl<'a> Scheduler<'a> {
         let spent_before = self.spent;
         let capacity = Arc::clone(&self.capacity);
         let owner = self.capacity_owner.clone();
+        let says = (self.tx, self.states, self.run_id);
         let runs: Vec<Pin<Box<dyn Future<Output = Pure> + Send + '_>>> = began
             .iter()
             .map(|(node, kind, _)| match self.stub_of(node, *kind) {
                 // A replay does not repeat the world: the block says what it said before.
                 Some(said) => Box::pin(async move { Pure { result: said, cancelled: false, bits: None, failed_spend: None } }) as Pin<Box<dyn Future<Output = Pure> + Send + '_>>,
-                None => Box::pin(run_pure(node, *kind, self.scope.clone(), self.cancel.clone(), capacity.clone(), owner.clone())),
+                None => Box::pin(run_pure(node, *kind, self.scope.clone(), self.cancel.clone(), capacity.clone(), owner.clone(), says)),
             })
             .collect();
         let results = futures_util::future::join_all(runs).await;
@@ -135,12 +136,12 @@ pub(super) struct Pure {
     /// The bits the block set on its own output, as a Transform does.
     pub(super) bits: Option<(bool, bool)>,
     /// What its agent runs that failed had spent ([`ExecutionScope::failed_spend`]).
-    pub(super) failed_spend: Option<Option<f64>>,
+    pub(super) failed_spend: Option<LostSpend>,
 }
 
 /// A block's code on its own copy of the run's scope: the same limit of time, the same
 /// retries and the same stop as [`Scheduler::guarded`] gives a block that runs by itself.
-pub(super) async fn run_pure(node: &FlowNode, kind: BlockKind, mut scope: ExecutionScope, cancel: Cancel, capacity: Arc<AgentCapacity>, owner: String) -> Pure {
+pub(super) async fn run_pure(node: &FlowNode, kind: BlockKind, mut scope: ExecutionScope, cancel: Cancel, capacity: Arc<AgentCapacity>, owner: String, says: Says<'_>) -> Pure {
     let done = |result: Result<Value, String>, cancelled: bool, scope: &ExecutionScope| Pure { result, cancelled, bits: scope.bits.get(&node.id).copied(), failed_spend: scope.failed_spend.get(&node.id).copied() };
     let retry = match retry::retry_of(node) {
         Ok(retry) => retry,
@@ -155,7 +156,7 @@ pub(super) async fn run_pure(node: &FlowNode, kind: BlockKind, mut scope: Execut
     // when this block's future ends (done, failed, or dropped when the run is stopped).
     let stopped = || Err(format!("stopped: {}", cancel.reason()));
     let _slot = if starts_an_agent(kind) {
-        match capacity.acquire(&owner, &cancel).await {
+        match take_slot(&capacity, &owner, &cancel, says, &node.id).await {
             Some(slot) => Some(slot),
             None => return done(stopped(), true, &scope),
         }
@@ -170,7 +171,7 @@ pub(super) async fn run_pure(node: &FlowNode, kind: BlockKind, mut scope: Execut
             result = within(limit, dispatch_scoped(node, kind, &mut scope)) => result,
         };
         ran += 1;
-        if !retry::again(retry, kind, &result, ran) {
+        if !retry::again(retry, kind, &result, ran) || retry::repeats_work(node, kind, &result) {
             let result = match result {
                 Err(e) if ran > 1 => Err(format!("{e} (after {ran} tries)")),
                 Ok(Value::Object(mut out)) if ran > 1 => {

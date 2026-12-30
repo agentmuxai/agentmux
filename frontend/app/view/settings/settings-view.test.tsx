@@ -78,9 +78,11 @@ import { create as createSettings } from "./settings-instance";
 import { SettingsView } from "./settings-view";
 import { SettingsViewModel } from "./settings-model";
 import { TERMINAL_SETTINGS } from "./sections/terminal-settings-index";
+import { setPlatform } from "@/util/platformutil";
 
 describe("SettingsView section tabs", () => {
     afterEach(() => {
+        setPlatform("darwin");
         cleanup();
     });
 
@@ -91,6 +93,8 @@ describe("SettingsView section tabs", () => {
     }
 
     it("orders the tabs as Appearance, Animations, Window & Panes, Browser, Terminal, Keyboard shortcuts, Sounds, Notifications & Tray, Recording, Paired devices, Widgets, Agents, Supervisor, Kanban, Advanced", () => {
+        // Windows' and Linux's name for the notifications tab: macOS says menu bar.
+        setPlatform("linux");
         renderSettings();
         const tabs = screen.getByRole("tablist", { name: "Settings section" });
         const labels = Array.from(tabs.querySelectorAll('[role="tab"]')).map((el) => el.textContent);

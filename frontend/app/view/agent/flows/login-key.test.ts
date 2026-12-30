@@ -10,7 +10,10 @@ const rpc = vi.hoisted(() => ({
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: rpc }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 const accounts = vi.hoisted(() => ({ list: [] as unknown[] }));
-vi.mock("@/app/view/identity/identity-model", () => ({ refreshAccountCache: async () => accounts.list }));
+vi.mock("@/app/view/identity/identity-model", () => ({
+    refreshAccountCache: async () => accounts.list,
+    keyName: (a: { name: string }) => a.name,
+}));
 
 import { saveKey, savedKeyFor, useSavedKey } from "./login-key";
 
@@ -37,6 +40,11 @@ describe("saveKey", () => {
         expect(res).toEqual({ error: "OpenAI rejected the key (401)" });
         expect(rpc.LinkAgentIdentityCommand).not.toHaveBeenCalled();
         expect(JSON.stringify(res)).not.toContain(SECRET);
+    });
+
+    it("asks for a name before anything is sent: no key is saved under a made-up one", async () => {
+        expect(await saveKey("agent-1", "  ", "openai", SECRET)).toEqual({ error: "Give this key a name" });
+        expect(rpc.AccountKeyVerifyCommand).not.toHaveBeenCalled();
     });
 
     it("asks nothing of the provider for an empty box", async () => {

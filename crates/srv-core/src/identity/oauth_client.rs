@@ -383,6 +383,9 @@ struct OAuthSession {
     /// Tells the flow's task to stop (cancel, timeout). Per flow, so one
     /// flow's cancel never reaches another.
     stop: tokio::sync::watch::Sender<bool>,
+    /// A cancel that arrived before its flow was started (the panel names a session before srv has made it): the flow
+    /// that asks for this id takes it, already cancelled.
+    ahead: bool,
 }
 
 /// The flow task's end of its session's stop signal.
@@ -393,6 +396,11 @@ impl StopSignal {
     /// from the manager (a flow nobody can poll any more).
     async fn stopped(&mut self) {
         let _ = self.0.wait_for(|stop| *stop).await;
+    }
+
+    /// Whether the session is already cancelled or timed out.
+    fn is_stopped(&self) -> bool {
+        *self.0.borrow()
     }
 }
 
@@ -407,14 +415,7 @@ const SESSION_RETENTION: Duration = Duration::from_secs(900);
 
 impl OAuthSessionManager {
     fn new_session(&self, status: OAuthStatus) -> (String, StopSignal) {
-        let id = format!("oauth-{}", uuid::Uuid::new_v4());
-        let (stop, rx) = tokio::sync::watch::channel(false);
-        let mut guard = self.sessions.lock().unwrap();
-        // Prune stale entries so the global map can't grow unbounded over the
-        // process lifetime (terminal + timed-out sessions are GC'd here).
-        guard.retain(|_, s| s.started_at.elapsed() < SESSION_RETENTION);
-        guard.insert(id.clone(), OAuthSession { status, started_at: Instant::now(), committing: false, stop });
-        (id, StopSignal(rx))
+        self.new_session_as(None, status)
     }
 
     /// Record the flow's progress. A terminal status is final: a flow that
@@ -479,6 +480,10 @@ impl OAuthSessionManager {
         true
     }
 }
+
+/// Sessions under an id the caller chose, so a cancel can reach a flow before its start has answered.
+#[path = "oauth_session_ids.rs"]
+mod session_ids;
 
 /// Process-global manager. A dedicated singleton (rather than an AppState
 /// field) keeps this scaffold's blast radius small; service-OAuth sessions are
@@ -654,6 +659,8 @@ pub struct StartOptions {
     pub open_system_browser: bool,
     /// The email Google's account picker starts on (`login_hint`); none for the panel.
     pub login_hint: Option<String>,
+    /// The session id the caller will know the flow by, so it can cancel it before this returns; none for srv's own.
+    pub session_id: Option<String>,
 }
 
 /// Refuse to re-authorize `account` as `provider` unless it is a keychain
@@ -729,6 +736,21 @@ struct FlowCtx {
     identity_store: Arc<Store>,
     open_system_browser: bool,
     login_hint: Option<String>,
+    session_id: Option<String>,
+}
+
+/// The display name after signing in again. GitHub: who the grant says is connected, and never the previous user's
+/// name when it can't say. Others: a name the person gave the account stays; one that is empty, or is only the address
+/// it signed in with, follows the address.
+fn display_name_after_reconnect(acct: &IdentityAccount, github: bool, label: Option<&str>, email: Option<&str>) -> String {
+    if github {
+        return label.or(email).unwrap_or_default().to_string();
+    }
+    let was = acct.context.get("email").and_then(|v| v.as_str());
+    match email {
+        Some(email) if acct.display_name.is_empty() || Some(acct.display_name.as_str()) == was => email.to_string(),
+        _ => acct.display_name.clone(),
+    }
 }
 
 /// The last step of a flow: read the token response (granted scopes, the ID
@@ -753,6 +775,12 @@ async fn finish<S: TokenSecrets>(ctx: &FlowCtx, secrets: &S, json: &serde_json::
             check_same_user(&acct.context, claims.as_ref())?;
             (acct.id.clone(), Some(acct))
         }
+    };
+    // A refresh of this account may be waiting for the provider: it saves first, and the new grant goes over it.
+    let lock = existing.map(|acct| oauth_tokens::refresh_lock(&acct.id));
+    let _guard = match &lock {
+        Some(lock) => Some(lock.lock().await),
+        None => None,
     };
     // A reconnect that gets no new refresh token keeps the one it had.
     let previous = match existing {
@@ -794,8 +822,7 @@ async fn finish<S: TokenSecrets>(ctx: &FlowCtx, secrets: &S, json: &serde_json::
             updated_at: now_ms,
         },
         FlowTarget::Existing(acct) => IdentityAccount {
-            // A GitHub grant that couldn't say who it is doesn't keep the previous user's name.
-            display_name: label.clone().or_else(|| email.clone()).unwrap_or_else(|| if github { String::new() } else { acct.display_name.clone() }),
+            display_name: display_name_after_reconnect(acct, github, label.as_deref(), email.as_deref()),
             context,
             status: "valid".to_string(),
             updated_at: now_ms,
@@ -815,6 +842,15 @@ async fn finish<S: TokenSecrets>(ctx: &FlowCtx, secrets: &S, json: &serde_json::
         }
         return Err(format!("persist failed: {e}"));
     }
+    // Signed in again, and the provider did not say as whom: an address typed for the sign-in before may be someone
+    // else's. The save above keeps it, the keychain entry being the same one.
+    if existing.is_some() && email.is_none() {
+        if let Err(e) = ctx.mstore.identity_set_typed_address_with_mirror(&ctx.identity_store, &account_id, None) {
+            tracing::warn!(target: "identity", account_id = %account_id, error = %e, "reconnect: typed address not removed");
+        }
+    }
+    // A Gmail connection for an address that had Gmail on another sign-in takes over its agents' access.
+    super::gmail_early::take_over_after_connect(&[&ctx.mstore, &ctx.identity_store], &ctx.identity_store, &account, now_ms);
     // Windows show the account at once, whoever started the connect (the panel, an agent).
     crate::identity::accounts_changed::announce();
     Ok(OAuthStatus::Success { account_id, granted_scopes: granted, missing_scopes: missing, email })
@@ -890,6 +926,7 @@ pub fn start(
     if let FlowTarget::Existing(acct) = &opts.target {
         check_reauth_target(acct, provider)?;
     }
+    super::oauth_reach::check(&cfg, opts.byo.is_some() || opts.saved.is_some())?;
     let client = resolve_client(&cfg, opts.byo.as_ref(), opts.saved.as_ref())?;
     let requested = requested_scopes(&cfg, &opts.extra_scopes)?;
     // Gmail, whose scope Google hasn't approved for AgentMux, runs on a client of its own.
@@ -904,6 +941,7 @@ pub fn start(
         identity_store,
         open_system_browser: opts.open_system_browser,
         login_hint: opts.login_hint,
+        session_id: opts.session_id,
     };
     if needs_cloud_sign_in(ctx.cfg.provider, opts.cloud_signed_in, &ctx.client) {
         return Err(NEEDS_CLOUD_SIGN_IN.to_string());
@@ -935,6 +973,7 @@ pub fn start_picker(
         return Err("turn Drive on for this account first: it hasn't granted the Drive permission".to_string());
     }
     let cfg = config_for("google").ok_or("unknown OAuth provider: google")?;
+    super::oauth_reach::check(&cfg, false)?;
     let ctx = FlowCtx {
         cfg,
         client,
@@ -945,6 +984,7 @@ pub fn start_picker(
         identity_store,
         open_system_browser: true,
         login_hint: None,
+        session_id: None,
     };
     start_code_flow(ctx, None, true)
 }
@@ -1097,8 +1137,8 @@ async fn install_trip(ctx: &FlowCtx, sid: &str, stop: &mut StopSignal) -> TripEn
         tracing::warn!(target: "identity", error = %e, "identity.github: no one-trip connect, using the authorize page");
         return TripEnd::NotATrip;
     }
-    manager().set_status(sid, OAuthStatus::UrlAvailable { auth_url: issued.install_url.clone() });
-    if ctx.open_system_browser {
+    let wanted = manager().set_status(sid, OAuthStatus::UrlAvailable { auth_url: issued.install_url.clone() });
+    if wanted && ctx.open_system_browser {
         open_browser(&issued.install_url);
     }
     let (code, installation_id) = loop {
@@ -1132,19 +1172,18 @@ async fn install_trip(ctx: &FlowCtx, sid: &str, stop: &mut StopSignal) -> TripEn
 
 fn start_code_flow(ctx: FlowCtx, broker: Option<BrokerLeg>, picker: bool) -> Result<(String, OAuthStatus), String> {
     use tokio::io::AsyncWriteExt;
-    use tokio::net::TcpListener;
 
     let pkce = pkce_pair();
     let state = random_state();
 
-    let (session_id, mut stop) = manager().new_session(OAuthStatus::Pending);
+    let (session_id, mut stop) = manager().new_session_as(ctx.session_id.as_deref(), OAuthStatus::Pending);
     let sid = session_id.clone();
 
     tokio::spawn(async move {
-        if run_first_connect_trip(&ctx, &sid, &mut stop, broker.as_ref()).await { return; }
+        if stop.is_stopped() || run_first_connect_trip(&ctx, &sid, &mut stop, broker.as_ref()).await { return; }
         // Transient loopback listener on an OS-assigned ephemeral port. Use the
         // 127.0.0.1 literal (not "localhost") per RFC 8252 §7.3.
-        let listener = match TcpListener::bind("127.0.0.1:0").await {
+        let listener = match crate::backend::sockets::bind_tcp("127.0.0.1:0") {
             Ok(l) => l,
             Err(e) => {
                 manager().set_status(&sid, OAuthStatus::Failed { error: format!("bind failed: {e}") });
@@ -1155,8 +1194,8 @@ fn start_code_flow(ctx: FlowCtx, broker: Option<BrokerLeg>, picker: bool) -> Res
         let redirect_uri = format!("http://127.0.0.1:{port}/callback");
 
         let auth_url = consent_url(&ctx, picker, &redirect_uri, &state, &pkce.challenge);
-        manager().set_status(&sid, OAuthStatus::UrlAvailable { auth_url: auth_url.clone() });
-        if ctx.open_system_browser { open_browser(&auth_url); }
+        let wanted = manager().set_status(&sid, OAuthStatus::UrlAvailable { auth_url: auth_url.clone() });
+        if wanted && ctx.open_system_browser { open_browser(&auth_url); }
 
         // Await the single inbound callback (the session timeout sweep bounds
         // total wait; this accept has its own guard too).
@@ -1268,11 +1307,14 @@ fn start_code_flow(ctx: FlowCtx, broker: Option<BrokerLeg>, picker: bool) -> Res
 fn start_device_flow(ctx: FlowCtx) -> Result<(String, OAuthStatus), String> {
     let device_url = ctx.cfg.device_url.ok_or("provider has no device endpoint")?.to_string();
     let scopes = ctx.requested.join(" ");
-    let (session_id, mut stop) = manager().new_session(OAuthStatus::Pending);
+    let (session_id, mut stop) = manager().new_session_as(ctx.session_id.as_deref(), OAuthStatus::Pending);
     let sid = session_id.clone();
     let client_id = ctx.client.client_id.clone();
 
     tokio::spawn(async move {
+        if stop.is_stopped() {
+            return;
+        }
         // 1. Device authorization request.
         let params = [("client_id", client_id.clone()), ("scope", scopes)];
         let resp = match http().post(&device_url).header("Accept", "application/json").form(&params).send().await {
@@ -1369,11 +1411,11 @@ async fn exchange(token_url: &str, params: &[(&str, String)]) -> Result<serde_js
 
 /// What the provider sent back to the loopback listener.
 #[derive(Debug, Default, PartialEq, Eq)]
-struct Callback {
-    code: Option<String>,
-    state: Option<String>,
+pub(crate) struct Callback {
+    pub(crate) code: Option<String>,
+    pub(crate) state: Option<String>,
     /// The OAuth `error` (RFC 6749 §4.1.2.1), kept to `[a-z_]`.
-    error: Option<String>,
+    pub(crate) error: Option<String>,
     /// Google's picker: the ids of the files the person picked, comma separated.
     picked_file_ids: Option<String>,
 }
@@ -1394,7 +1436,7 @@ fn picked_ids(raw: Option<&str>) -> Vec<String> {
 
 /// Extract `code`, `state` and `error` from a raw HTTP request line
 /// `GET /callback?code=...&state=... HTTP/1.1`.
-fn parse_callback(req: &str) -> Callback {
+pub(crate) fn parse_callback(req: &str) -> Callback {
     let first = req.lines().next().unwrap_or("");
     let path = first.split_whitespace().nth(1).unwrap_or("");
     let query = path.split('?').nth(1).unwrap_or("");

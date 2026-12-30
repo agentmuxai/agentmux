@@ -58,6 +58,16 @@ attachments?: Array<AttachmentRef>,
  */
 joins_turn?: number, 
 /**
+ * The person typed this while the agent worked, and the pane's window held it until now. If the agent has left the pane
+ * meanwhile, it goes after the agent instead of starting it here again.
+ */
+held?: boolean, 
+/**
+ * The message the pane held for an outage that this is, by its id in the pane's held list. When the agent leaves the pane, that
+ * list goes with it: by this srv knows that the two are one message.
+ */
+held_id?: string, 
+/**
  * The pane sends this message again (its Retry, or a usage limit's resend): the transcript holds it already, so srv records no second copy.
  */
 resend?: boolean, 

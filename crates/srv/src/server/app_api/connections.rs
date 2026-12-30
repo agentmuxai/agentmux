@@ -511,7 +511,7 @@ pub(crate) fn ensure_with(
     };
     // Keyed by the name exactly as the pane's meta holds it, not the canonical
     // form: the pane's overlay looks its status up by `meta.connection`, so
-    // " area54 " or "host:022" would otherwise never see their error (#4248).
+    // " atrium " or "host:022" would otherwise never see their error (#4248).
     status::set(Some(broker), name, state::ERROR, Some(&message));
     Err(message)
 }
@@ -1081,8 +1081,8 @@ This is safe, click Allow"
             s.lock().unwrap().push(e.event.clone())
         }));
         let home = tempfile::tempdir().unwrap();
-        remember_always_in(&broker, home.path(), "korp", "area54").unwrap();
-        assert!(crate::backend::remote::agent_access::always_allowed_in(home.path(), "korp", "area54"));
+        remember_always_in(&broker, home.path(), "korp", "atrium").unwrap();
+        assert!(crate::backend::remote::agent_access::always_allowed_in(home.path(), "korp", "atrium"));
         assert_eq!(*seen.lock().unwrap(), [crate::backend::mps::EVENT_REMOTES_CHANGE]);
     }
 
@@ -1109,11 +1109,11 @@ This is safe, click Allow"
     #[test]
     fn the_list_is_local_then_the_distros_then_the_ssh_hosts_then_what_panes_have_used() {
         let installed = vec!["Ubuntu".to_string(), "Debian".to_string()];
-        let hosts = vec!["area54".to_string(), "nas".to_string()];
+        let hosts = vec!["atrium".to_string(), "nas".to_string()];
         let known = vec![
             // Accepted as typed; still the installed Ubuntu, listed once.
             st("wsl://ubuntu", state::CONNECTED, ""),
-            st("area54", state::ERROR, "could not connect"),
+            st("atrium", state::ERROR, "could not connect"),
             st("deploy@10.0.0.5", state::CONNECTED, ""),
             st("wsl://Arch", state::ERROR, "not installed"),
             // Not a connection: never listed.
@@ -1127,7 +1127,7 @@ This is safe, click Allow"
             ("local", "local", "connected", true),
             ("wsl://Ubuntu", "wsl", "connected", true),
             ("wsl://Debian", "wsl", "available", true),
-            ("area54", "ssh", "error", true),
+            ("atrium", "ssh", "error", true),
             ("nas", "ssh", "available", true),
             ("deploy@10.0.0.5", "ssh", "connected", true),
             ("wsl://Arch", "wsl", "error", true),
@@ -1143,16 +1143,16 @@ This is safe, click Allow"
     /// connections used this session, never WSL or local.
     #[test]
     fn the_picker_gets_the_ssh_hosts_and_the_ssh_connections_used() {
-        let hosts = vec!["area54".to_string(), "nas".to_string()];
+        let hosts = vec!["atrium".to_string(), "nas".to_string()];
         let known = vec![
-            st("area54", state::CONNECTED, ""),
+            st("atrium", state::CONNECTED, ""),
             st("deploy@10.0.0.5:2222", state::DISCONNECTED, ""),
             st("wsl://Ubuntu", state::CONNECTED, ""),
             st("local", state::CONNECTED, ""),
         ];
         assert_eq!(
             remote_names(&hosts, &known),
-            ["area54", "nas", "deploy@10.0.0.5:2222"]
+            ["atrium", "nas", "deploy@10.0.0.5:2222"]
         );
     }
 

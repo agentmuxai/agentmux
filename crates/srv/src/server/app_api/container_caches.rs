@@ -97,6 +97,13 @@ pub(crate) async fn view(state: &AppState, uid: &str) -> Result<AgentContainerCa
 
 /// Removes the agent's cache volumes, and its container with them; answers with what is left (nothing) and what was freed.
 pub(crate) async fn clear(state: &AppState, uid: &str) -> Result<AgentContainerCachesResult, Refusal> {
+    // A copy imported from another channel names the original's container and volumes: clearing here would take the original's.
+    if state.mstore.agent_def_was_imported(uid) {
+        return Err(refuse(
+            StatusCode::CONFLICT,
+            "these caches are shared with the agent this one was copied from in another channel; clear them there",
+        ));
+    }
     let Some(cm) = state.container_manager.get().await else {
         return Err(refuse(StatusCode::SERVICE_UNAVAILABLE, "Docker is not available on this machine"));
     };
@@ -168,6 +175,16 @@ mod tests {
         assert_eq!(r.volumes.len(), 2);
         let cleared = result_of(Vec::new(), Some(7));
         assert_eq!((cleared.total_bytes, cleared.freed_bytes), (0, Some(7)));
+    }
+
+    #[tokio::test]
+    async fn an_imported_copy_does_not_clear_the_originals_caches() {
+        let state = crate::server::tests::test_state();
+        state.mstore.agent_def_note_imported("copied-agent", "stable");
+        let (status, message) = clear(&state, "copied-agent").await.unwrap_err();
+        assert_eq!(status, StatusCode::CONFLICT, "{message}");
+        // An agent made here goes on to Docker, which the test state has none of.
+        assert_eq!(clear(&state, "own-agent").await.unwrap_err().0, StatusCode::SERVICE_UNAVAILABLE);
     }
 
     #[test]

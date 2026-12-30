@@ -718,6 +718,8 @@ declare global {
         // A remote pane: the paired computer and its agent it shows (frontend/app/store/remote-pane-guard.ts).
         "remote:computer"?: string;
         "remote:agent"?: string;
+        // That computer's name, so an ended pane still says it after the pairing is no longer kept.
+        "remote:computer_name"?: string;
         "term:allowbracketedpaste"?: boolean;
         "term:shiftenternewline"?: boolean;
         "term:macoptionismeta"?: boolean;
@@ -782,6 +784,9 @@ declare global {
          *  account move notice itself; only an upgrading install still carries it, and srv clears a move it covers
          *  at start (view/agent/unavailable/). */
         "agent:last_completed_turn"?: number | null;
+        /** What an Antigravity launch signed in with when that is not the agent's linked account (srv
+         *  `run_identity.rs`): the route, the address when it is known and the Google Cloud project. Null when none. */
+        "agent:run_identity"?: { source: "cloud_key" | "cloud_sign_in" | "api_key"; email?: string; project?: string } | null;
         /** A switch of the agent's account asked for mid-turn, applied by srv when no pane of the agent is in a
          *  turn (agent.account.switch, `after_turn`): the account id, and who asked. */
         "agent:pending_account"?: string;
@@ -799,9 +804,11 @@ declare global {
          *  each start (blockcontroller/core.rs `attach_model_api`), cleared when the default is back. */
         "agent:api_endpoint"?: { service: string; url: string } | null;
         /** Messages typed while the agent's model API was unreachable, not yet
-         *  sent, and the agent they were typed to. Frontend-only
-         *  (view/agent/offline/useOfflineInput.ts). */
+         *  sent, and the agent they were typed to. Set by the person's window
+         *  (view/agent/offline/useOfflineInput.ts) and by srv, which marks what
+         *  it stores `proven`. */
         "agent:held_input"?: {
+            proven?: boolean;
             agentId: string;
             messages: {
                 id: string;
@@ -809,12 +816,14 @@ declare global {
                 heldAt: number;
                 attachments?: import("@/types/rpc/AttachmentRef").AttachmentRef[];
                 unconfirmed?: boolean;
+                sentAs?: string;
             }[];
         } | null;
         /** The latest retry of a turn that failed while the model API was
          *  unreachable, stored before it is sent, so it never goes twice.
-         *  Frontend-only, as above (view/agent/offline/failed-turn.ts). */
+         *  Set as above (view/agent/offline/failed-turn.ts). */
         "agent:retried_turn"?: {
+            proven?: boolean;
             agentId: string;
             text: string;
             at: number;
@@ -893,6 +902,9 @@ declare global {
         // lose; ForkProviderFallbackBanner (agent-view.tsx) reads it.
         // SPEC_AGENT_QUICK_FORK_NEW_TAB_2026_08_21.md §4.4.
         "quickfork:noHistoryFallback"?: boolean;
+        // Why a fork's pane lacks its parent's history, and the fork it is about
+        // (quick-fork.ts; ForkProviderFallbackBanner reads it).
+        "quickfork:historyNotCopied"?: { agentId: string; reason: string } | null;
         // The client's: the open workspace (a named set of windows), its name,
         // and which older copy a launch had to open, if one
         // (srv `user_workspace.rs`, SPEC_WORKSPACES_2026_10_23.md).
@@ -1206,6 +1218,9 @@ declare global {
         "supervisor:drive:continuations"?: number;
         "supervisor:drive:minutes"?: number;
         "supervisor:noprogress"?: number;
+        "supervisor:quiet"?: number;
+        "supervisor:initiatives:quiet"?: number;
+        "supervisor:initiatives:busy"?: number;
         "supervisor:cooldown"?: number;
         "supervisor:hourly"?: number;
         "supervisor:daily"?: number;
@@ -1214,6 +1229,7 @@ declare global {
         "supervisor:judge:route"?: string;
         "supervisor:judge:model"?: string;
         "supervisor:judge:local"?: string;
+        "supervisor:judge:othervendors"?: boolean;
         "supervisor:autoworkers"?: boolean;
         "supervisor:stuck:minutes"?: number;
         "supervisor:stuck:toolminutes"?: number;

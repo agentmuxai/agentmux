@@ -52,6 +52,7 @@ pub mod qr_read;
 pub mod plain_export;
 pub mod prompt_match;
 pub mod request_match;
+pub mod request_notes;
 pub mod requests;
 pub mod review;
 pub mod endpoint_key;
@@ -66,8 +67,10 @@ pub mod slots;
 pub mod source_link;
 pub mod sharing;
 pub mod sharing_history;
+pub mod sharing_question;
 pub mod sharing_rejoin;
 pub mod sharing_remove;
+pub mod sharing_review;
 pub mod sharing_stop;
 pub mod sync_activity;
 pub mod sync_adapter;
@@ -82,6 +85,7 @@ pub mod sync_seal;
 pub mod sync_store;
 pub mod sync_take;
 mod sync_take_grants;
+pub mod sync_tags;
 pub mod tidy;
 pub mod totp;
 pub mod transfer;
@@ -779,7 +783,7 @@ fn write_change(store: &Store, mut change: EntryChange, actor: &str, reason: &st
     // A new password is a different secret. The pane edit sends the tags it loaded, so a remembered yes for the old
     // password is dropped here rather than carried into the new one, and so is "the site refused it".
     if replaced && kind.name == "login" {
-        change.tags.retain(|t| t != signins::APPROVED_USE && t != signins::REFUSED);
+        change.tags.retain(|t| t != signins::APPROVED_USE && !signins::is_refusal(t));
     }
     // A login's one-time code key is a second factor with no other copy: a different one replacing it is kept for 7 days
     // like a replaced password, so a wrong key put on a login can be put back. The same key again changes nothing.
@@ -1030,6 +1034,33 @@ fn command_target_now(store: &Store, vault: &str, agent: Option<&str>) -> Result
     Ok(FillTarget { id: row.id, kind: kind.name, typed: false, kind_info: kind, label: row.label, part, slot: None, what: slots::what(kind, part), created_at: row.created_at, updated_at: row.updated_at, version: None })
 }
 
+/// What the pane's strip is told of the keyring that holds the Vault key.
+#[derive(serde::Serialize)]
+pub struct KeyringState {
+    pub keyring_locked: bool,
+    /// Whether the Vault's entries open all the same: its key has been read.
+    pub vault_opens: bool,
+    /// Whether this keyring can lock at all, so is worth another look.
+    pub can_lock: bool,
+}
+
+/// Reads the lock state only: no dialog, and nothing noted.
+pub fn keyring_state() -> KeyringState {
+    let vault_opens = seal::cached().is_some();
+    let keyring_locked = crate::identity::linux_keyring::is_locked();
+    let can_lock = cfg!(target_os = "linux") && crate::identity::secret_store::backend_name() == "keychain";
+    KeyringState { keyring_locked, vault_opens, can_lock }
+}
+
+/// What a sign-in is told when a login's one-time code seed can't be read: the lock when that is why, else that there
+/// is none.
+pub fn no_code_seed(read_error: String) -> String {
+    if crate::identity::linux_keyring::keeps_the_vault_key() {
+        return read_error;
+    }
+    "this login has no one-time code seed saved, so no code was typed".to_string()
+}
+
 /// A part's value for the host to type; never returned to an agent. The use is
 /// logged by the caller, with the site and the outcome.
 pub fn value_for_fill(store: &Store, id: &str, created_at: i64, part: &str) -> Result<zeroize::Zeroizing<String>, String> {
@@ -1143,7 +1174,8 @@ pub fn list_for_pane(store: &Store) -> Result<(Vec<VaultEntryInfo>, Option<Strin
     let conflicts = store.vault_kept_counts(versions::KEPT_PREFIX).map_err(|e| e.to_string())?;
     let mut links = link_ids(store, &rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>())?;
     let key = if rows.is_empty() { Ok(None) } else { seal::key(false).map(Some) };
-    let mut problem = key.as_ref().err().cloned();
+    // A locked keyring is not reported here: the pane says it on its own, with Unlock.
+    let mut problem = key.as_ref().err().filter(|_| !crate::identity::linux_keyring::is_locked()).cloned();
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
         let Some(kind) = kinds::kind(&row.kind) else { continue };

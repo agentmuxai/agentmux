@@ -8,6 +8,7 @@ import { paneTabCapability, paneTabLabelFor } from "@/app/store/pane-tab-registr
 import { Button } from "@/app/element/button";
 import { PaneMaximizeGlyph, PaneRestoreGlyph } from "@/app/element/pane-control-glyphs";
 import { redactSecrets } from "@/app/errors/redact";
+import { tipHeldByMenu } from "@/app/util/menu-at-open";
 import { logAddress } from "@/util/log-address";
 import { ChangeConnectionBlockModal } from "@/app/modals/conntypeahead";
 import { connBarShows } from "@/app/store/conn-status-rules";
@@ -88,7 +89,7 @@ export function computeBlockColorBg(
 
 // A pane-tab pill's own colours (resting, selected, hover, bar) are `theme/paint.ts`'s `tabPaint`, the call a window
 // tab uses; the pill is stronger than the header tint on purpose, so a small pill is told from a neighbouring uncoloured one
-// (ANALYSIS_PANE_TAB_COLOR_COLLAPSE_2026_09_21.md).
+// (ANALYSIS_PANE_TAB_COLOR_COLLAPSE_2026_09_21).
 
 /** This block's identity at full strength for the theme: the active-tab
  * underline. Normalised in OKLCH so it clears 3:1 against the pill and header
@@ -105,7 +106,7 @@ export function computeBlockIdentityColor(
  * own. Must never be transparent: the pill sits on top of the header row,
  * whose background is the ACTIVE block's color — a transparent pill shows
  * that color through, so every uncolored tab appears to take on whichever
- * tab is selected (ANALYSIS_PANE_TAB_COLOR_COLLAPSE_2026_09_21.md §7).
+ * tab is selected (ANALYSIS_PANE_TAB_COLOR_COLLAPSE_2026_09_21 §7).
  * Dark theme: the same fixed color this block's own header would show
  * (NON_AGENT_DEFAULT_HEADER_BG for non-agent panes). Light theme, or an
  * agent pane (whose uncolored header has no fixed color): the theme's
@@ -137,7 +138,7 @@ export function computeMixedPaneHeaderBg(isLightTheme: boolean): string {
 }
 
 /**
- * Build the "Color" submenu — a native submenu (`type: "submenu"`). Looks and acts exactly like the rest of the context menu:
+ * Build the "Border Color" submenu — a native submenu (`type: "submenu"`). Looks and acts exactly like the rest of the context menu:
  * expands on hover, fully clickable, consistent with every other menu. Each
  * item carries an inline color swatch in its exact hue (the context menu is a
  * DOM overlay, so `swatchColor` renders a real colored square before the label
@@ -152,8 +153,8 @@ export function buildPaneColorSubmenu(blockData: Block, live?: () => Block | und
     // pick (`frame:hue`) read as the slot nearest it.
     const pickOf = (b: Block) => slotOf((b?.meta?.["frame:color"] ?? b?.meta?.["frame:hue"]) as string | number | null | undefined);
     const currentSlot = pickOf(blockData);
-    // Only real agent panes have an identity color to persist into — see
-    // setPaneColor's own doc comment for why "Default" never passes this.
+    // Only real agent panes have an identity color to persist into, and a backdrop
+    // that may follow the border (setPaneColor's own doc comment).
     const agentId = blockData?.meta?.agentId as string | undefined;
     const isLight = isLightThemeActive();
     // A colour pick leaves the menu open: the person tries one colour after another.
@@ -174,7 +175,7 @@ export function buildPaneColorSubmenu(blockData: Block, live?: () => Block | und
             checked: !currentSlot,
             live: () => ({ checked: !pickOf(now()) }),
             keepOpen: true,
-            click: () => setPaneColor(blockData.oid, null),
+            click: () => setPaneColor(blockData.oid, null, agentId),
         },
         { type: "separator" as const },
         ...PALETTE.filter((slot) => !slot.neutral).map(colorItem),
@@ -495,19 +496,32 @@ function EndIcons(props: {
  * It is drawn by `AnchoredPopover` (element/anchored-popover.tsx), the one floating panel of the chrome: it
  * places the tooltip under the header (through `computeMenuPosition`, the repo-wide rule for a floating surface),
  * follows chrome zoom, and cuts a hole in any native browser pane behind it, which paints above the webview's DOM.
+ *
+ * It gives way to a pane's menu as the other tooltips do: it goes as one opens, and stays away until the pointer has
+ * left and come back.
  */
 function AnchoredTooltip(props: {
     anchor: () => HTMLElement | null;
     visible: boolean;
     content: JSX.Element;
 }): JSX.Element {
+    const held = () => {
+        const anchor = props.anchor();
+        return anchor !== null && tipHeldByMenu(anchor);
+    };
+    const [dismissed, setDismissed] = createSignal(false);
+    createEffect(() => {
+        if (!props.visible) setDismissed(false);
+        else if (held()) setDismissed(true);
+    });
     return (
-        <Show when={props.visible}>
+        <Show when={props.visible && !held() && !dismissed()}>
             <AnchoredPopover
                 anchor={props.anchor()}
                 placement="bottom"
                 gutter={6}
                 hideUntilPlaced
+                overlayKeys={false}
                 shellClass="anchored-popover--tooltip"
                 class="tip-panel"
             >

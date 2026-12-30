@@ -204,6 +204,7 @@ fn a_proposal_whose_own_field_changed_is_out_of_date() {
     let mut edited = signins::fields_of(&row);
     edited.insert("site".into(), "https://moved.example.com".into());
     let kept = DetailsKept {
+        id: 0,
         entry_id: id.clone(),
         entry_created_at: row.created_at,
         label: row.label.clone(),
@@ -234,6 +235,32 @@ fn a_proposal_older_than_seven_days_is_gone_and_a_deleted_login_takes_its_propos
     wait(&s, &id, "realm", "Corp");
     s.vault_delete(&id).unwrap();
     assert!(s.vault_proposals(None, 0).unwrap().is_empty());
+}
+
+#[test]
+fn putting_back_one_of_two_identical_kept_rows_leaves_the_other() {
+    let s = store();
+    let id = persons_login(&s);
+    let row = s.vault_get(&id).unwrap().unwrap();
+    // Two edits of the same details by one agent in the same millisecond leave rows that differ in nothing but their id.
+    let kept = DetailsKept {
+        id: 0,
+        entry_id: id.clone(),
+        entry_created_at: row.created_at,
+        label: row.label.clone(),
+        fields: row.fields.clone(),
+        tags: row.tags.clone(),
+        changed_at: 7,
+        changed_by: "builder".into(),
+        what: "label".into(),
+    };
+    for _ in 0..2 {
+        assert!(s.vault_update_details_kept(&row, &row.sealed, &row.fields, &kept, None).unwrap());
+    }
+    let rows = s.vault_details_kept(&id, row.created_at).unwrap();
+    assert_eq!(rows.len(), 2);
+    s.vault_details_kept_delete(&rows[0]).unwrap();
+    assert_eq!(s.vault_details_kept(&id, row.created_at).unwrap(), [rows[1].clone()]);
 }
 
 #[test]
@@ -306,7 +333,7 @@ fn two_edits_that_change_only_the_label_do_not_overwrite_each_other_and_a_later_
     let before = s.vault_get(&id).unwrap().unwrap();
     // A first edit lands after the second one was read.
     update_details_for(&s, &asked(&id, &[]).with_label("Intranet A"), "builder", Some(OWN)).unwrap();
-    let kept = DetailsKept { entry_id: id.clone(), entry_created_at: before.created_at, label: before.label.clone(), fields: before.fields.clone(), tags: before.tags.clone(), changed_at: 1, changed_by: "agent:other".into(), what: "label".into() };
+    let kept = DetailsKept { id: 0, entry_id: id.clone(), entry_created_at: before.created_at, label: before.label.clone(), fields: before.fields.clone(), tags: before.tags.clone(), changed_at: 1, changed_by: "agent:other".into(), what: "label".into() };
     let stale = VaultRow { label: "Intranet B".into(), updated_at: before.updated_at + 5, ..before.clone() };
     assert!(!s.vault_update_details_kept(&stale, &before.sealed, &before.fields, &kept, None).unwrap(), "written from a read older than the first edit: refused");
     assert_eq!(s.vault_get(&id).unwrap().unwrap().label, "Intranet A");

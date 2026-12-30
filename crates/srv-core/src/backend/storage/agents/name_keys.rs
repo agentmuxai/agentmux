@@ -200,6 +200,8 @@ pub(super) fn purge_name_keyed_keys(
     }
     if let Some(wan) = wan {
         removed += wan.agent_keys_delete(&purged_names)?;
+        // What was typed or delivered to it is also filed under its own id (the pane's `agentId`), which names no key.
+        wan.agent_words_delete(id)?;
     }
     // The host's LAN keys for the dead agent go too, and a failure fails the delete like the WAN purge
     // above: a key left there would be adopted by the next agent of the name. A channel that still has

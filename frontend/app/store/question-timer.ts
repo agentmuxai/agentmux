@@ -23,7 +23,7 @@
  *
  * Whether the pane is visible doesn't matter: a question in a background pane
  * tab or window tab is answered on time, so a pending question never stalls
- * work (docs/analysis/RCA_QUESTION_TIMEOUT_DOES_NOT_FIRE_IN_HIDDEN_PANES_2026_10_17.md).
+ * work (RCA_QUESTION_TIMEOUT_DOES_NOT_FIRE_IN_HIDDEN_PANES_2026_10_17).
  *
  * docs/specs/SPEC_SWARM_QUESTION_STATE_AND_QUESTION_TIMEOUT_ACTIVITY_2026_10_02.md §2, §4.
  */
@@ -255,6 +255,29 @@ export function reconcileQuestionTimer(blockId: string): void {
     if (!sameState(isState(theirs) ? theirs : null, mine)) writeMeta(blockId, mine);
 }
 
+// ── Holding a question back ──────────────────────────────────────────────
+
+/** The most a question's timer is held back, all its waits together. */
+const QUESTION_MAX_HELD_MS = 5 * 60_000;
+
+/** Per question: the time already waited, and when the wait going on now began. */
+const held = new Map<string, { ms: number; since?: number }>();
+
+/**
+ * Whether the timer for `questionId` is held back from now: `wanted` by its panel (someone is there who can't read
+ * the question yet) and not yet held for `QUESTION_MAX_HELD_MS` in total. Counted per question, so asking again,
+ * or drawing its panel again, never starts the count over.
+ */
+export function holdQuestionTimer(questionId: string, wanted: boolean): boolean {
+    const now = Date.now();
+    const entry = held.get(questionId) ?? { ms: 0 };
+    if (entry.since !== undefined) entry.ms += now - entry.since;
+    const holds = wanted && entry.ms < QUESTION_MAX_HELD_MS;
+    entry.since = holds ? now : undefined;
+    held.set(questionId, entry);
+    return holds;
+}
+
 // ── Reader side ──────────────────────────────────────────────────────────
 
 function isState(v: unknown): v is NonNullable<QuestionTimerState> {
@@ -305,6 +328,7 @@ export function resetQuestionTimersForTests(): void {
     for (const owner of owners.values()) clearTimers(owner);
     owners.clear();
     writes.clear();
+    held.clear();
     stopClock();
     setLocal({});
 }

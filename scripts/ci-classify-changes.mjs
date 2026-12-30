@@ -27,13 +27,18 @@
  *       frontend path the crates name, so a new read cannot go unlisted. The
  *       merge queue applies the same rule to each entry's own diff against the
  *       entry ahead of it (classifyQueueEntry, `--queue`) and takes only `rust`
- *       from it; the rest of what the queue runs is set by ci-pr.yml.
+ *       from it; the rest of what the queue runs is set by ci-pr.yml. A README.md under scripts/ counts with the
+ *       frontend files here: no crate and no Rust-job step reads one. An entry of unread text only (isTextOnlyPath) needs
+ *       no vitest, build or Rust job in the queue (`frontend=false` as well); a pull request still runs what it did.
  *
  *   R7  A PR that only moves the release version (a release PR) needs none
  *       of the build jobs: every changed file is documentation or a version
  *       manifest, and every changed manifest line is that one version moving
  *       from A to B. Proven from the diff itself, never from a path or a
  *       title, so a "release" PR that also bumps a dependency runs everything.
+ *       The frontend legs still run (frontend=true, without the production
+ *       build): a test can depend on the version number, and the merge queue
+ *       runs them with the new one, so without this it failed there first.
  *
  *   R12 A documentation file a Rust test reads (RUST_READS_DOCS: the app API manifest and the redaction vectors)
  *       is not documentation-only: a change to it runs the Rust legs, in a PR and in the merge queue.
@@ -42,10 +47,14 @@
  *       every changed file is documentation or one of BUILD_NEVER_READS: the
  *       Rust sources and their manifests. A file the list does not name runs it.
  *
+ *   R14 The machine-checked proofs run when a file they are about changes
+ *       (PROOF_INPUTS), in a PR and in the merge queue, and block through
+ *       `CI required`. A list that can't be read runs them (R2).
+ *
  * Usage:
  *   ci-classify-changes.mjs            # newline-separated paths on stdin
  *   ci-classify-changes.mjs a.md b.rs  # or as arguments (comment-hygiene: allow)
- *   ci-classify-changes.mjs --queue    # a merge queue entry: paths on stdin, prints rust= and cef=
+ *   ci-classify-changes.mjs --queue    # a merge queue entry: paths on stdin, prints rust=, frontend=, cef= and proofs=
  *   ... | ci-classify-changes.mjs      # or a JSON array of {filename, patch}
  *                                      # (the PR files API), which R7 needs
  *
@@ -56,23 +65,24 @@
  *   docs_only=true|false     every changed file was documentation
  *   docs_index=true|false    run the specs-index generator on all three OSes
  *   cef=true|false           run the agentmux-cef PR checks: tests on Linux and compile check on Windows (R10)
- *   srv=true|false           run the srv binary's tests in one process on Linux (R12)
+ *   look=true|false          run Browser watch and eval against the real browser engine (R13)
  *   deps=true|false          run the known-vulnerability check (R11)
+ *   proofs=true|false        run the machine-checked proofs (R14)
  *   version_only=true|false  the PR only moves the release version (R7)
  *
  *   R11 The known-vulnerability check (ci-pr.yml's `advisories`) runs on a PR only when a changed file is a
  *       lock file, a manifest or part of the check itself (DEPENDENCY_INPUTS), and, like every output here, on
  *       anything unrecognised (R2). The nightly and the push to main never depend on this output.
  *
- *   R12 The srv binary's tests also run in ONE process on a PR (ci-pr.yml's `srv tests in one process` step) only when a
- *       changed file is one of the two srv crates or the step's own files (SRV_SINGLE_PROCESS_INPUTS), and, like every
- *       output here, on anything unrecognised (R2). The nightly runs every test in one process; PR CI runs one process per
- *       test, so a test that only passes in a fresh process shows on the PR, not four nights later.
- *
  *   R10 The agentmux-cef crate's PR checks (its tests on Linux in `cef-crate`, its Windows compile check in
  *       `cef-windows`) run only when a changed file is one the crate is built from (CEF_BUILT_FROM), and, like
  *       every output here, on anything unrecognised (R2). The Windows compile check blocks through `CI required`;
  *       the Linux tests report and block nothing until they have been stable for a few days.
+ *
+ *   R13 Browser watch and eval run against the real browser engine (ci-pr.yml's `browser-look`) only when a changed file
+ *       is the CEF runtime's pin, the cef crate's version or the code they are made of (LOOK_INPUTS), and, like every
+ *       output here, on anything unrecognised (R2). It blocks through `CI required`: a runtime that lets a reading
+ *       script change something must not merge. The merge queue leaves it to the PR's own run.
  */
 
 import { isMain } from "./lib/is-main.mjs";
@@ -94,7 +104,7 @@ const DOCS_INDEX_PATTERNS = [
     // The other tests that step runs, and what they import (scripts/lib is shared by them). A test of ci-classify-changes
     // reads the step's list and fails when a file it covers is missing here: the job runs on Windows, and a failure
     // only there must show on the PR, not on main.
-    /^scripts\/(check-rust-pin|check-shared-paths|check-test-support-off|check-release-binary-strings|release-gate|release-subject-patterns|release-manifest|release-publish-needs|release-sshsig|ci-main-stalled|ci-main-range|branch-changes|preflight|check-locale-order|check-no-swarm-strings)\./,
+    /^scripts\/(check-rust-pin|check-shared-paths|check-data-dir|check-test-support-off|check-release-binary-strings|release-gate|release-subject-patterns|release-manifest|release-publish-needs|release-sshsig|ci-main-stalled|ci-main-range|branch-changes|preflight|check-locale-order|check-no-swarm-strings)\./,
     /^scripts\/lib\//,
     /^scripts\/test-release\//,
     // Read by release-subject-patterns.test.mjs: the tag detector's pattern and the stable-build guard's.
@@ -131,7 +141,8 @@ const DOCS_ONLY_PATTERNS = [
  * must run the Rust legs: the ts-rs output and the schemas the srv tests regenerate and compare
  * (frontend/types/rpc/), the key table cef includes at build time, the manifest a srv test checks, and the widget
  * singleton file another srv test reads, the layout vectors a third reads, the text a new widgets.json starts with, which a
- * fourth parses, and the list of drop splits srv includes at build time. scripts/ci-classify-changes.test.mjs scans the crates for paths of frontend/ and fails when one is not listed here.
+ * fourth parses, the list of drop splits srv includes at build time, and the card-repository names a kanban
+ * test reads. scripts/ci-classify-changes.test.mjs scans the crates for paths of frontend/ and fails when one is not listed here.
  */
 const RUST_READS_FRONTEND = [
     /^frontend\/types\/rpc\//,
@@ -145,7 +156,22 @@ const RUST_READS_FRONTEND = [
     /^frontend\/layout\/lib\/drop-splits\.json$/,
     /^frontend\/app\/view\/drone\/drone-kinds\.generated\.json$/,
     /^frontend\/app\/view\/agent\/defaults\/free-route-models\.json$/,
+    /^frontend\/app\/view\/kanban\/repository-names\.json$/,
 ];
+
+/**
+ * R8. A README under scripts/: no crate and no Rust-job step reads one (the test scans the crates). R3 keeps it from
+ * being documentation, so the legs that test scripts/ still run.
+ */
+const SCRIPT_READMES = /^scripts\/(.+\/)?README\.md$/;
+
+/**
+ * R8 in the merge queue. The text no test and no build reads, so an entry of it alone has nothing left to run. It lists
+ * what is known to be unread, not what looks like text: anything else runs the jobs. So not the pages the frontend job
+ * checks (docs/keybindings.md, docs/deep-links.md), not LICENSE or NOTICE (the demo package carries them) and not the
+ * READMEs crates compile in under sdk/ and templates/. A README under scripts/ is SCRIPT_READMES, above.
+ */
+const UNREAD_TEXT = [/^README\.md$/, /^\.changesets\/[^/]+\.md$/, /^docs\/(specs|reports)\/.+\.md$/];
 
 /**
  * R12. The documentation files the Rust tests read at run time (the app API manifest, which three crates check
@@ -191,13 +217,42 @@ const CEF_BUILT_FROM = [
 ];
 
 /**
- * R12. What can make a srv test depend on the process it runs in: the two srv crates (the core's tests run in the
- * core's own binary, the server layer's in agentmux-srv's), and the step's own workflow, script and this classifier.
+ * R13. What decides how Browser watch and eval behave: the CEF runtime (its pins and the crate's version), the code of the
+ * two, what that code asks of the page, and the check itself.
  */
-const SRV_SINGLE_PROCESS_INPUTS = [
-    /^crates\/srv(-core)?\//,
+const LOOK_INPUTS = [
+    /^scripts\/cef-build\/cef-runtime-pins\.sh$/,
+    /^scripts\/(resolve-cef-runtime|browser-look-check)\.sh$/,
+    /^Cargo\.lock$/,
+    /^crates\/cef\/Cargo\.toml$/,
+    /^crates\/cef\/examples\/look_check\.rs$/,
+    /^crates\/cef\/src\/look_check\//,
+    /^crates\/cef\/src\/browser_api\/(act|cdp|devtools|drawn|frames|hidden_secrets|page_gate|page_state|read_script|secret|shown_once|snapshot|typed_value|vault_slots|visibility|watch|whole_page)\.rs$/,
+    /^crates\/cef\/src\/browser_api\/scripts\/(read_guard|watch\w*)\.js$/,
+    // What looks like a secret.
+    /^crates\/common\/src\/(redact|secret_shape|shown_once)\.rs$/,
     /^\.github\/workflows\/ci-pr\.yml$/,
-    /^scripts\/(ci-srv-single-process|ci-classify-changes)\./,
+    /^scripts\/ci-classify-changes\./,
+];
+
+/**
+ * R14. The code the Kani proofs are about (.github/workflows/kani-proofs.yml), and the check itself. Kept by hand: a new proof
+ * adds its own file and every file whose functions it runs. scripts/check-kani-run.test.mjs holds the part of that rule a test
+ * can see: every file with a proof, and the file it is named after, is here, and every file here exists.
+ */
+export const PROOF_INPUTS = [
+    "crates/srv-core/src/backend/reactive/trust_proofs.rs",
+    "crates/srv-core/src/backend/reactive/deliver_steps.rs",
+    "crates/srv-core/src/backend/reactive/sanitize.rs",
+    "crates/srv-core/src/backend/reactive/types.rs",
+    "crates/srv-core/src/backend/reactive/leader_confirm.rs",
+    "crates/srv-core/src/backend/reactive/leader_confirm_proofs.rs",
+    "crates/srv-core/src/backend/message_origin.rs",
+    "crates/srv-core/src/backend/memory/dream_select_proofs.rs",
+    "crates/srv-core/src/backend/memory/dream_select.rs",
+    "crates/srv-core/src/privacy.rs",
+    "scripts/check-kani-run.mjs",
+    ".github/workflows/kani-proofs.yml",
 ];
 
 /**
@@ -318,10 +373,17 @@ export function versionOnlyChange(entries) {
 /** A semantic version as Cargo and npm accept it: X.Y.Z, optional -pre and +build. */
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/;
 
-/** R8: a file under frontend/ that no Rust crate or Rust-job step reads. */
+/** R8: a file under frontend/, or a README under scripts/, that no Rust crate or Rust-job step reads: the frontend legs check it. */
 export function isFrontendOnlyPath(rawPath) {
     const p = normalize(rawPath);
+    if (SCRIPT_READMES.test(p)) return true;
     return p.startsWith("frontend/") && !RUST_READS_FRONTEND.some((re) => re.test(p));
+}
+
+/** A text file nothing reads, so a merge queue entry of such files has nothing left to test (R8). */
+export function isTextOnlyPath(rawPath) {
+    const p = normalize(rawPath);
+    return SCRIPT_READMES.test(p) || UNREAD_TEXT.some((re) => re.test(p));
 }
 
 /** R9: a file the production frontend build never bundles. */
@@ -336,10 +398,15 @@ export function isCefInput(rawPath) {
     return CEF_BUILT_FROM.some((re) => re.test(p));
 }
 
-/** R12: a file that can make a srv test depend on the process it runs in. */
-export function isSrvSingleProcessInput(rawPath) {
+/** R13: a file that decides how Browser watch and eval behave. */
+export function isLookInput(rawPath) {
     const p = normalize(rawPath);
-    return SRV_SINGLE_PROCESS_INPUTS.some((re) => re.test(p));
+    return LOOK_INPUTS.some((re) => re.test(p));
+}
+
+/** R14: a file the proofs are about. */
+export function isProofInput(rawPath) {
+    return PROOF_INPUTS.includes(normalize(rawPath));
 }
 
 /** R11: a file the known-vulnerability check reads. */
@@ -378,8 +445,9 @@ export function classifyChanges(files) {
             docs_only: false,
             docs_index: true,
             cef: true,
-            srv: true,
+            look: true,
             deps: true,
+            proofs: true,
             reason: "no files resolved — running everything (R2)",
         };
     }
@@ -390,10 +458,12 @@ export function classifyChanges(files) {
     const docs_index = malformed || paths.some((p) => DOCS_INDEX_PATTERNS.some((re) => re.test(p)));
     // R2 for the agentmux-cef check as well; otherwise only a change to what the crate is built from runs it (R10).
     const cef = malformed || paths.some(isCefInput);
-    // R2 for the srv single-process step too; otherwise only a change to a srv crate or the step's own files runs it (R12).
-    const srv = malformed || paths.some(isSrvSingleProcessInput);
+    // R2 for the look check too; otherwise only a change to the CEF runtime or to that code runs it (R13).
+    const look = malformed || paths.some(isLookInput);
     // R2 for the known-vulnerability check too; otherwise only a change to what it reads runs it (R11).
     const deps = malformed || paths.some(isDependencyInput);
+    // R2 for the proofs too; otherwise only a change to what they are about runs them (R14).
+    const proofs = malformed || paths.some(isProofInput);
 
     const nonDocs = paths.filter((p) => !isDocsOnlyPath(p));
     if (nonDocs.length === 0) {
@@ -404,8 +474,9 @@ export function classifyChanges(files) {
             docs_only: true,
             docs_index,
             cef,
-            srv,
+            look,
             deps,
+            proofs,
             reason: `all ${paths.length} changed file(s) are documentation`,
         };
     }
@@ -419,9 +490,10 @@ export function classifyChanges(files) {
             docs_only: false,
             docs_index,
             cef,
-            srv,
+            look,
             deps,
-            reason: `all ${nonDocs.length} non-doc file(s) are frontend files no Rust crate reads, e.g. ${nonDocs[0]} (R8)`,
+            proofs,
+            reason: `all ${nonDocs.length} non-doc file(s) are frontend files or script READMEs no Rust crate reads, e.g. ${nonDocs[0]} (R8)`,
         };
     }
 
@@ -434,8 +506,9 @@ export function classifyChanges(files) {
         docs_only: false,
         docs_index,
         cef,
-        srv,
+        look,
         deps,
+        proofs,
         // Naming a concrete file makes a wrong decision debuggable from the log
         // alone, without re-deriving the whole list.
         reason: `${nonDocs.length} non-doc file(s), e.g. ${nonDocs[0]}; frontend build: ${built !== undefined ? `yes, e.g. ${built}` : "no, only Rust files (R9)"}`,
@@ -443,19 +516,21 @@ export function classifyChanges(files) {
 }
 
 /**
- * The merge queue's decision for one entry: whether the Rust job and the Windows agentmux-cef compile check run.
+ * The merge queue's decision for one entry: whether the Rust job, the frontend legs (vitest and the build), the
+ * Windows agentmux-cef compile check and the proofs run.
  * `files` are the paths the entry changes against its own base (the entry ahead of it in the queue, or main), a
  * rename listed under both names. Everything else the queue runs stays as ci-pr.yml's `merge_group` branch sets it.
  * It is the same decision as a PR's (classifyChanges), with R2 made stricter: a list that is empty, or has an entry
- * that is not a non-empty string, runs both jobs, where classifyChanges would drop the bad entry and judge the rest.
+ * that is not a non-empty string, runs all of them, where classifyChanges would drop the bad entry and judge the rest.
  */
 export function classifyQueueEntry(files) {
     const list = Array.isArray(files) ? files : [];
     if (list.length === 0 || list.some((f) => typeof f !== "string" || normalize(f) === "")) {
-        return { rust: true, cef: true, reason: "no usable file list for this queue entry, so the Rust and agentmux-cef Windows checks run (R2)" };
+        return { rust: true, frontend: true, cef: true, proofs: true, reason: "no usable file list for this queue entry, so the Rust, frontend and agentmux-cef Windows checks and the proofs run (R2)" };
     }
     const r = classifyChanges(list);
-    return { rust: r.rust, cef: r.cef, reason: `queue entry: ${r.reason}` };
+    const textOnly = list.every(isTextOnlyPath);
+    return { rust: r.rust, frontend: !textOnly, cef: r.cef, proofs: r.proofs, reason: `queue entry: ${textOnly ? `all ${list.length} changed file(s) are text` : r.reason}` };
 }
 
 /**
@@ -479,14 +554,16 @@ export function classifyPullFiles(entries) {
     if (version.ok) {
         return {
             rust: false,
-            frontend: false,
+            // The tests can depend on the version number: run them before the merge queue does (R7).
+            frontend: true,
             frontend_build: false,
             docs_only: false,
             docs_index: false,
             cef: false,
-            srv: false,
+            look: false,
             // The release moves only the version lines of the lock files: no dependency changes.
             deps: false,
+            proofs: false,
             version_only: true,
             reason: `version-only change, ${version.from} -> ${version.to} (R7)`,
         };
@@ -507,10 +584,12 @@ async function readStdin() {
 if (isMain(import.meta.url)) {
     const fromArgs = process.argv.slice(2);
     if (fromArgs[0] === "--queue") {
-        // The merge queue: newline-separated paths on stdin (git diff --name-only). Prints `rust=` and `cef=`.
+        // The merge queue: newline-separated paths on stdin (git diff --name-only). Prints `rust=`, `frontend=`, `cef=` and `proofs=`.
         const queue = classifyQueueEntry((await readStdin()).split("\n").filter((l) => l.trim() !== ""));
         console.log(`rust=${queue.rust}`);
+        console.log(`frontend=${queue.frontend}`);
         console.log(`cef=${queue.cef}`);
+        console.log(`proofs=${queue.proofs}`);
         console.error(`ci-classify-changes: ${queue.reason}`);
         process.exit(0);
     }
@@ -535,8 +614,9 @@ if (isMain(import.meta.url)) {
     console.log(`docs_only=${result.docs_only}`);
     console.log(`docs_index=${result.docs_index}`);
     console.log(`cef=${result.cef}`);
-    console.log(`srv=${result.srv}`);
+    console.log(`look=${result.look}`);
     console.log(`deps=${result.deps}`);
+    console.log(`proofs=${result.proofs}`);
     console.log(`version_only=${result.version_only}`);
     console.error(`ci-classify-changes: ${result.reason}`);
 }

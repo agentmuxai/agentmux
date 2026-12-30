@@ -34,6 +34,11 @@ unit: string | null,
  */
 level: number | null, 
 /**
- * `growth`: what its trend gained in the last day.
+ * `growth`: what its trend gained in the last day (or how much more is held than by earlier loads at the
+ * same age, with `by: "age"`).
  */
-rise: number | null, };
+rise: number | null, 
+/**
+ * `growth`: what comparison was made (`age` when compared across reloads at matching ages).
+ */
+by?: string, };

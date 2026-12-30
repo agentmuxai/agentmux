@@ -21,6 +21,8 @@ pub mod drag;
 pub mod file_drag;
 pub mod tear_off_hook;
 pub mod window_pool;
+#[cfg(any(target_os = "windows", test))]
+pub(crate) mod tear_monitors;
 mod promote_front;
 pub mod live_follow;
 #[cfg(any(target_os = "windows", test))]
@@ -31,6 +33,7 @@ mod native_picture;
 pub mod drop_source_wrap;
 pub mod replace_page;
 pub mod pane_pool;
+mod promote_report;
 pub mod startup_pools;
 pub mod clipboard;
 pub mod clipboard_image;
@@ -43,7 +46,10 @@ pub mod store_update;
 pub mod store_working;
 pub mod vault_files;
 pub(crate) mod file_dialog;
+pub(crate) mod save_file;
 pub(crate) mod file_dialog_helper;
+#[cfg(any(target_os = "linux", test))]
+mod file_dialog_owner;
 pub(crate) mod file_dialog_proto;
 pub mod stubs;
 pub mod palette;

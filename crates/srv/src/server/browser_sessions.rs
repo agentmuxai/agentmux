@@ -17,6 +17,7 @@ use crate::backend::obj::Block;
 use crate::backend::rpc::action_record::{ActionRecord, Target};
 use crate::backend::rpc::actor::Actor;
 use crate::backend::rpc_types::CommandPaneOpenData;
+use crate::backend::storage::store::Store;
 use crate::server::app_api::floater_place;
 use crate::server::ui_handlers::{err_response, verified_block_id};
 use crate::server::AppState;
@@ -24,6 +25,16 @@ use crate::server::AppState;
 /// The agent a request is from: its token's uid, else the signed id (as `floater_place::for_browser` reads it).
 fn agent_of(caller: Option<&crate::server::caller::Caller>, auth: &agentmux_common::api_types::UiAutomationAuth) -> String {
     caller.and_then(|c| c.uid()).map_or_else(|| auth.agent_id.clone(), str::to_string)
+}
+
+/// The agent's own name, under which browser panes' owners, popup windows' owners and auto-approve grants are recorded
+/// ([`agent_of`]'s uid keys only `pane_openers`). With a token the name sent counts only when it is proven to be that
+/// agent's; otherwise the uid stands, which owns nothing.
+fn name_of(store: &Store, uid: Option<&str>, sent: &str) -> String {
+    match uid {
+        Some(uid) if crate::server::actor::proven_slug(store, uid, sent).is_none() => uid.to_string(),
+        _ => sent.to_string(),
+    }
 }
 
 /// One pane of `list`: where it is and what it shows.
@@ -89,13 +100,14 @@ pub(crate) async fn handle_ui_browser_list(
         return err_response(StatusCode::UNAUTHORIZED, e);
     }
     let agent = agent_of(caller.as_deref(), &req.auth);
+    let name = name_of(&state.mstore, caller.as_deref().and_then(|c| c.uid()), &req.auth.agent_id);
     let mut panes = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for (block_id, floating, background) in crate::server::pane_openers::opened_by_agent(&agent) {
         let Some(block) = state.mstore.get::<Block>(&block_id).ok().flatten() else { continue };
         if block.meta.get("view").and_then(Value::as_str) == Some("browser") {
             seen.insert(block_id.clone());
-            panes.push(row(&block_id, &block, floating, background, &agent));
+            panes.push(row(&block_id, &block, floating, background, &name));
         }
     }
     // The caller's own background count, beside their own cap: the rest of the list is everybody's.
@@ -108,10 +120,10 @@ pub(crate) async fn handle_ui_browser_list(
         }
         let floating = crate::server::pane_openers::is_floating(&block.oid);
         let background = crate::server::pane_openers::is_background(&block.oid);
-        panes.push(row(&block.oid, &block, floating, background, &agent));
+        panes.push(row(&block.oid, &block, floating, background, &name));
     }
     for (id, w) in crate::server::browser_popup::all_windows() {
-        panes.push(window_row(&id, &w, &agent));
+        panes.push(window_row(&id, &w, &name));
     }
     let data = json!({ "panes": panes, "background": background, "background_limit": floater_place::MAX_BACKGROUND_PER_AGENT });
     (StatusCode::OK, Json(json!({ "ok": true, "data": data }))).into_response()
@@ -176,7 +188,8 @@ fn not_hideable(agent: &str, pane: &str, is_browser: bool) -> Option<(StatusCode
 }
 
 /// Put the caller's floating browser pane `pane` back in the background: its window goes above every display, at the
-/// size it has, and it counts against the background caps again.
+/// size it has, and it counts against the background caps again. Refused while the pane waits on the person: its question
+/// would go off the screen with it.
 pub(crate) async fn hide(state: &AppState, agent: &str, from: &str, pane: &str) -> Result<Value, (StatusCode, String)> {
     if let Some(why) = floater_place::background_refusal(floater_place::BACKGROUND_PLATFORM) {
         return Err((StatusCode::CONFLICT, why));
@@ -185,10 +198,9 @@ pub(crate) async fn hide(state: &AppState, agent: &str, from: &str, pane: &str) 
     if let Some(refusal) = not_hideable(agent, pane, is_browser) {
         return Err(refusal);
     }
-    let (mine, all) = (floater_place::live_background(state, Some(agent)).await, floater_place::live_background(state, None).await.len());
-    if let Some(why) = floater_place::background_limit(&mine, all) {
-        return Err((StatusCode::TOO_MANY_REQUESTS, why));
-    }
+    crate::server::ui_handlers::not_waiting_on_user(pane)?;
+    // Held until the pane is recorded as a session, or the window could not hide it.
+    let slot = floater_place::reserve_background(state, agent).await.map_err(|why| (StatusCode::TOO_MANY_REQUESTS, why))?;
     crate::server::deeplink_guard::check_place_rate(agent).map_err(|text| (StatusCode::TOO_MANY_REQUESTS, text))?;
     let Some(win) = crate::server::pane_place::window_of(state, pane).await else {
         return Err((StatusCode::CONFLICT, format!("NOT_FLOATING: the window of {pane} is not open (the person may have closed it)")));
@@ -197,7 +209,12 @@ pub(crate) async fn hide(state: &AppState, agent: &str, from: &str, pane: &str) 
     match crate::server::pane_place::ask(state, win, pane, Some("size"), Some(&cmd), floater_place::WAIT).await {
         Ok(placed) => {
             crate::server::pane_openers::set_background(pane, from);
+            drop(slot);
             audit(state, agent, "hide", pane);
+            // A question raised while the window moved found a pane the person could see, so nothing showed it.
+            if crate::server::browser_attention::waiting_on_user(pane).is_some() {
+                reveal_for_prompt(state, pane);
+            }
             Ok(json!({ "pane": pane, "placed": placed }))
         }
         Err(crate::server::pane_place::Asked::Failed(why)) => Err((StatusCode::BAD_GATEWAY, format!("the window could not hide it: {why}"))),
@@ -467,9 +484,10 @@ mod tests {
     #[test]
     fn the_caps_name_who_holds_the_sessions() {
         let two = vec!["a".to_string(), "b".to_string()];
-        assert!(floater_place::background_limit(&two, 2).expect("two is the most").starts_with("BACKGROUND_LIMIT: you hold 2"));
-        assert!(floater_place::background_limit(&two[..1], 6).expect("six is the most").contains("on this machine"));
-        assert!(floater_place::background_limit(&two[..1], 5).is_none());
+        assert!(floater_place::background_limit(&two, 0, 2).expect("two is the most").starts_with("BACKGROUND_LIMIT: you hold 2"));
+        assert!(floater_place::background_limit(&two[..1], 0, 6).expect("six is the most").contains("on this machine"));
+        assert!(floater_place::background_limit(&two[..1], 0, 5).is_none());
+        assert!(floater_place::background_limit(&two[..1], 1, 2).expect("one held, one opening").contains("(a) and are opening 1 more"));
     }
 
     #[test]
@@ -485,6 +503,29 @@ mod tests {
         for pane in ["hp-1", "hp-2", "hp-3"] {
             crate::server::pane_openers::forget(pane);
         }
+    }
+
+    #[tokio::test]
+    async fn a_pane_that_waits_on_the_person_is_not_hidden() {
+        if !floater_place::BACKGROUND_PLATFORM {
+            return;
+        }
+        let state = crate::server::tests::test_state();
+        let (pane, agent) = (uuid::Uuid::new_v4().to_string(), format!("uid-{}", uuid::Uuid::new_v4()));
+        crate::server::browser_attention::tests::browser_block(&state, &pane);
+        crate::server::pane_openers::record(&pane, &agent, true);
+        let question = crate::server::browser_attention::raise(&state, &pane, &agent, crate::server::browser_attention::Kind::Handoff, json!({ "reason": "sign in" })).unwrap();
+
+        let (status, why) = hide(&state, &agent, "own", &pane).await.expect_err("its banner would go off the screen");
+        assert_eq!(status, StatusCode::CONFLICT, "{why}");
+        assert!(!why.starts_with("NOT_FLOATING"), "refused before its window is looked for: {why}");
+        assert!(!crate::server::pane_openers::is_background(&pane));
+
+        crate::server::browser_attention::cancel_for(&pane);
+        drop(question);
+        let (_, why) = hide(&state, &agent, "own", &pane).await.expect_err("this test has no window");
+        assert!(why.starts_with("NOT_FLOATING"), "nothing else stood in the way: {why}");
+        crate::server::pane_openers::forget(&pane);
     }
 
     #[test]
@@ -554,6 +595,27 @@ mod tests {
         assert_eq!(row["url"], json!("a.example"), "another driver's window shows its host only, never a full address");
         let mine = crate::server::browser_popup::PopupWindow { owner: Some("korp".to_string()), ..w.clone() };
         assert_eq!(window_row("popup-2", &mine, "korp")["url"], json!("https://a.example/"), "a window the caller drives shows its full address");
+    }
+
+    #[test]
+    fn a_caller_with_a_token_sees_the_whole_address_of_the_pane_its_name_owns() {
+        let store = Store::open_in_memory().unwrap();
+        let mut def = crate::backend::storage::agents::test_agent_def("uid-nm", "Camper", "claude", "agent", 1, "");
+        def.slug = "camper-nm".into();
+        store.agent_def_insert(&mut def).unwrap();
+        assert_eq!(name_of(&store, Some("uid-nm"), "camper-nm"), "camper-nm");
+        assert_eq!(name_of(&store, Some("uid-nm"), "someone-else"), "uid-nm", "a name that is not the caller's owns nothing");
+        assert_eq!(name_of(&store, None, "camper-nm"), "camper-nm");
+
+        let mut meta = crate::backend::obj::MetaMapType::new();
+        meta.insert("url".to_string(), json!("https://a.example/path?x=1"));
+        let block = Block { oid: "nm-pane".to_string(), meta, ..Default::default() };
+        crate::server::browser_owner::record("nm-pane", "camper-nm");
+        let mine = row("nm-pane", &block, false, false, &name_of(&store, Some("uid-nm"), "camper-nm"));
+        assert_eq!(mine["url"], json!("https://a.example/path?x=1"));
+        let other = row("nm-pane", &block, false, false, "dax");
+        assert_eq!(other["url"], json!("a.example"));
+        crate::server::browser_owner::forget("nm-pane");
     }
 
     #[test]

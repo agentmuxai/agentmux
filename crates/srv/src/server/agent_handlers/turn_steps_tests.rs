@@ -134,6 +134,20 @@ fn an_images_send_copy_keeps_its_id_and_send_suffix_so_reload_and_the_image_coun
     assert_eq!(std::fs::read(cwd.path().join(CONTAINER_ATTACHMENTS_SUBDIR).join(format!("{HASH_A}.v1-e2000.send.png"))).unwrap(), b"png bytes");
 }
 
+#[test]
+fn a_containers_attachment_copies_are_kept_out_of_the_projects_commits() {
+    let host = tempfile::tempdir().unwrap();
+    let send_copy = host.path().join(format!("{HASH_A}.v1-e2000.send.png"));
+    std::fs::write(&send_copy, b"png bytes").unwrap();
+    let cwd = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(cwd.path().join(".git/info")).unwrap();
+
+    rehome_for_container(vec![resolved(1, "shot.png", send_copy)], Vec::new(), cwd.path().to_str().unwrap());
+
+    let exclude = std::fs::read_to_string(cwd.path().join(".git/info/exclude")).unwrap_or_default();
+    assert!(exclude.lines().any(|l| l == format!("/{CONTAINER_ATTACHMENTS_SUBDIR}")), "{exclude}");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_cwd_reached_through_a_symlinked_ancestor_is_not_refused() {
@@ -318,7 +332,7 @@ fn attachment_destination_is_none_for_a_host_block_some_for_a_container_with_a_c
 
 #[test]
 fn attachment_destination_expands_a_tilde_cwd_the_same_way_the_container_mount_does() {
-    let Some(home) = dirs::home_dir() else { return };
+    let Some(home) = agentmux_common::home::dir() else { return };
     let got = attachment_destination(&block_with(&[("agentMode", json!("container")), ("cmd:cwd", json!("~/.agentmux/agents/x-0930a"))]));
     assert_eq!(got, Ok(Some(home.join(".agentmux/agents/x-0930a").to_string_lossy().into_owned())));
 }
@@ -354,33 +368,24 @@ fn output_of(state: &crate::server::AppState, block_id: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Two panes of one agent read one history. The one that is refused says so in its recovery row; nothing is written that the
+/// pane which has the agent would show, whether or not the refused one was bound with Open here.
 #[tokio::test]
-async fn a_refusal_for_an_agent_open_in_another_pane_is_written_into_the_history_of_a_pane_not_bound_by_open_here() {
-    let state = test_state();
-    let deps = AgentTurnDeps::from_state(&state);
-    let mut block = block_with(&[]);
-    state.mstore.insert(&mut block).unwrap();
-    let refusal = crate::backend::blockcontroller::persistent::held_elsewhere_error("blk-holder", false);
+async fn a_refusal_for_an_agent_open_in_another_pane_reaches_the_recovery_row_and_no_history() {
+    for bound_with_open_here in [false, true] {
+        let state = test_state();
+        let deps = AgentTurnDeps::from_state(&state);
+        let mut block = block_with(&[(crate::backend::open_here_mark::META_OPEN_HERE, json!(bound_with_open_here))]);
+        state.mstore.insert(&mut block).unwrap();
+        let refusal = crate::backend::blockcontroller::persistent::held_elsewhere_error("blk-holder", false);
 
-    surface_refusal(&deps, &block.oid, &refusal);
+        surface_refusal(&deps, &block.oid, &refusal);
 
-    assert!(output_of(&state, &block.oid).contains("already open in another pane"), "the refusal is in the history");
-}
-
-#[tokio::test]
-async fn that_refusal_stays_out_of_the_history_of_a_pane_bound_by_open_here_and_still_reaches_its_recovery_row() {
-    let state = test_state();
-    let deps = AgentTurnDeps::from_state(&state);
-    let mut block = block_with(&[(crate::backend::open_here_mark::META_OPEN_HERE, json!(true))]);
-    state.mstore.insert(&mut block).unwrap();
-    let refusal = crate::backend::blockcontroller::persistent::held_elsewhere_error("blk-holder", false);
-
-    surface_refusal(&deps, &block.oid, &refusal);
-
-    assert_eq!(output_of(&state, &block.oid), "", "no red line above the conversation");
-    let stored: Block = state.mstore.must_get(&block.oid).unwrap();
-    let failure = stored.meta.get(crate::backend::blockcontroller::core::META_LAST_FAILURE).expect("the recovery row still gets it");
-    assert!(failure.to_string().contains("open_in_other_pane"), "{failure}");
+        assert_eq!(output_of(&state, &block.oid), "", "no red line in the conversation");
+        let stored: Block = state.mstore.must_get(&block.oid).unwrap();
+        let failure = stored.meta.get(crate::backend::blockcontroller::core::META_LAST_FAILURE).expect("the recovery row gets it");
+        assert!(failure.to_string().contains("open_in_other_pane"), "{failure}");
+    }
 }
 
 #[tokio::test]

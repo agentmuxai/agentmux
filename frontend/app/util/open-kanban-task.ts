@@ -14,8 +14,10 @@ interface TaskRef {
  * wrapper (docs/specs/SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md R11a, R15). Every way in (a link in a message, a held
  * chip, the Atlas) comes through here; the resolver makes it one step of the window's trail, and the task's drawer
  * holds the pane's focus, not the Find box (SPEC_DEEP_LINK_FOCUS step 3). `floating`: a new Kanban in a window of its own.
+ * Answers why it was refused, or nothing when it opened.
  */
-export async function openKanbanTask(task: TaskRef, how: { floating?: boolean } = {}): Promise<void> {
+export async function openKanbanTask(task: TaskRef, how: { floating?: boolean } = {}): Promise<string | undefined> {
     const wrappers = await openWrappers();
-    await wrappers.openTask(task, { source: { kind: "person", via: "click" }, ...(how.floating ? { floating: true } : {}) });
+    const result = await wrappers.openTask(task, { source: { kind: "person", via: "click" }, ...(how.floating ? { floating: true } : {}) });
+    return result?.outcome === "refused" ? result.reason?.text : undefined;
 }

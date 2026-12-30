@@ -50,6 +50,7 @@ pub fn note_run_account(mstore: &Store, identity_store: &Store, block_id: &str) 
         Err(e) => tracing::warn!(block_id, error = %e, "agent.spawn: couldn't note the account a pane runs on"),
         Ok(_) if clears_failure => {
             tracing::info!(block_id, "agent.spawn: a run on another account dropped the last account's limit");
+            crate::backend::reactive::start_wait::end(block_id);
             crate::backend::reactive::held_jekt_wake().notify_one();
         }
         Ok(_) => {}
@@ -91,6 +92,7 @@ pub fn note_run_route(mstore: &Store, block_id: &str, own: &HashMap<String, Stri
         Err(e) => tracing::warn!(block_id, error = %e, "agent.spawn: couldn't note the route a pane runs on"),
         Ok(_) if clears_failure => {
             tracing::info!(block_id, "agent.spawn: a run on another sign-in route dropped the last route's limit");
+            crate::backend::reactive::start_wait::end(block_id);
             crate::backend::reactive::held_jekt_wake().notify_one();
         }
         Ok(_) => {}
@@ -99,7 +101,7 @@ pub fn note_run_route(mstore: &Store, block_id: &str, own: &HashMap<String, Stri
 
 /// Whether the block's stored failure is the plan's usage limit or a refused sign-in: what an account causes.
 /// Not a model route's out-of-credits (`ROUTE_CREDITS_TITLE`), which no account change touches.
-fn stored_failure_is_the_accounts(block: &Block) -> bool {
+pub fn stored_failure_is_the_accounts(block: &Block) -> bool {
     crate::backend::agent_state::failure_of_block(block).is_some_and(|f| {
         matches!(f.code, FailureClass::UsageLimit | FailureClass::Auth | FailureClass::AccountRefused) && f.title != crate::agents::failure::ROUTE_CREDITS_TITLE
     })

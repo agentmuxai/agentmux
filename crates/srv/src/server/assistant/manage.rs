@@ -20,7 +20,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::entry::{parse_list, Entry};
+use super::entry::{parse_ended, parse_list, Ended, Entry};
 use crate::backend::rpc::actor::{actor_of, Actor};
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{AuditEntry, AuditQueryReq, RpcContext, COMMAND_ASSISTANT_ACT, COMMAND_ASSISTANT_ACTIVITY, COMMAND_ASSISTANT_MINT, COMMAND_ASSISTANT_SCOPES, COMMAND_LIST_ASSISTANTS};
@@ -64,10 +64,25 @@ pub struct AssistantRow {
     pub public_only: bool,
     // The person marked its board as holding public work only; a public-only assistant sees nothing before that.
     pub public: bool,
+    // Seconds since 1970: when a connection made with a token ends.
+    #[ts(type = "number | null")]
+    pub expires_at: Option<i64>,
     // Which computer answers its calls: `here`, `this_computer` (another AgentMux on this one), `elsewhere`, `none`, or empty when AgentMux Cloud says nothing about it.
     pub answers: String,
     // That computer's name, when it is `elsewhere`.
     pub answers_on: String,
+}
+
+// A connection that ran out, so the person sees why that assistant stopped.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct AssistantEnded {
+    pub id: String,
+    pub name: String,
+    pub vendor: String,
+    // Seconds since 1970.
+    #[ts(type = "number")]
+    pub ended_at: i64,
 }
 
 // The brief assistants are told to follow. Any agent on this computer can edit it, so the person sees when it last changed
@@ -91,6 +106,7 @@ pub struct AssistantList {
     // The address the person gives their assistant's settings.
     pub mcp_url: String,
     pub assistants: Vec<AssistantRow>,
+    pub ended: Vec<AssistantEnded>,
     pub brief: AssistantBrief,
 }
 
@@ -127,7 +143,7 @@ pub struct AssistantScopesReq {
 pub struct AssistantMintReq {
     // What the person calls it, 2 to 60 characters.
     pub name: String,
-    // The vendor's id (claude, chatgpt, gemini, grok, meta-muse, ...).
+    // The vendor's id (claude, chatgpt, gemini, grok, muse, ...).
     pub vendor: String,
     pub scopes: Vec<String>,
     // How many days the token lives, 1 to 90; left out it is 30 (AgentMux Cloud's own default).
@@ -299,9 +315,14 @@ async fn cloud(state: &AppState) -> Result<(String, String), String> {
 }
 
 async fn list_entries(state: &AppState) -> Result<Vec<Entry>, String> {
+    list_all(state).await.map(|(entries, _)| entries)
+}
+
+/// The connections, and the ones that ran out.
+async fn list_all(state: &AppState) -> Result<(Vec<Entry>, Vec<Ended>), String> {
     #[cfg(test)]
     if let Some(fake) = fake_cloud::CLOUD.lock().unwrap().as_ref() {
-        return Ok(fake.entries.clone());
+        return Ok((fake.entries.clone(), Vec::new()));
     }
     let (base, token) = cloud(state).await?;
     let res = state
@@ -316,7 +337,7 @@ async fn list_entries(state: &AppState) -> Result<Vec<Entry>, String> {
         return Err("UNAVAILABLE: AgentMux Cloud did not give the list of connected assistants".to_string());
     }
     let body = res.text().await.map_err(|_| "UNAVAILABLE: AgentMux Cloud did not answer".to_string())?;
-    Ok(parse_list(&body))
+    Ok((parse_list(&body), parse_ended(&body)))
 }
 
 async fn post_cloud(state: &AppState, id: &str, what: &str, body: Value) -> Result<(), String> {
@@ -439,6 +460,7 @@ fn row_of(e: &Entry, leader: Option<String>, leaders: Vec<String>) -> AssistantR
         wanted: wanted_of(&e.id),
         public_only: e.public_only(),
         public: super::public_mark::is_marked(&e.id),
+        expires_at: e.expires_at,
     }
 }
 
@@ -461,9 +483,11 @@ pub(crate) async fn list(state: &AppState, refresh: bool) -> Result<AssistantLis
         crate::muxbus::assistant_wake::notifier().notify_one();
     }
     let leaders = super::leader::leader_ids(state);
-    let assistants = list_entries(state).await?.iter().map(|e| row_of(e, super::leader::leader_of(state, &e.id), leaders.clone())).collect();
+    let (entries, ended) = list_all(state).await?;
+    let assistants = entries.iter().map(|e| row_of(e, super::leader::leader_of(state, &e.id), leaders.clone())).collect();
+    let ended = ended.into_iter().map(|e| AssistantEnded { id: e.id, name: e.name, vendor: e.vendor, ended_at: e.ended_at }).collect();
     let brief = super::memory_read::brief_status(state);
-    Ok(AssistantList { mcp_url: connector_url(&crate::muxbus::gateway::rest_base_url()), assistants, brief })
+    Ok(AssistantList { mcp_url: connector_url(&crate::muxbus::gateway::rest_base_url()), assistants, ended, brief })
 }
 
 /// The audit line for a change: who, what, which connection and how it went. No content.
@@ -637,24 +661,52 @@ pub(crate) async fn ask_scopes(state: &AppState, who: &Who, id: &str, asked: &[S
 /// Every task the connection held goes back to the pool, with a history line: work is never stranded behind a connection
 /// nobody can use. A task waiting for the person's answer to its question goes back too, its question cleared.
 pub(super) fn give_back_tasks(state: &AppState, entry: &Entry, who: &Who) {
+    let kind = if who.is_person() { "operator" } else { "agent" };
+    give_back(state, entry, who.label(), kind);
+}
+
+/// [`give_back_tasks`], recorded as `by`, of the kind `by_kind`. False when a task it holds may not have gone back.
+pub(super) fn give_back(state: &AppState, entry: &Entry, by: &str, by_kind: &str) -> bool {
     let holder = entry.holder();
     let now = agentmux_common::time::now_ms();
-    let reason = format!("{}: the connection {} was ended", who.label(), entry.label());
+    match state.work_store.work_board_resolve(Some(&entry.board_slug()), now) {
+        Ok(_) => {}
+        // No board of its own here, so it holds nothing here.
+        Err(crate::backend::storage::work_boards::BoardError::Refused(_)) => return true,
+        Err(e) => {
+            tracing::warn!(error = %e, "assistant: the board of an ended connection could not be read");
+            return false;
+        }
+    }
+    let reason = format!("{by}: the connection {} was ended", entry.label());
     let mut any = false;
+    let mut all = true;
     for s in [work_state::CLAIMED, work_state::BLOCKED] {
-        let items = crate::server::work_queue::list_items(state, s, Some(500), Some(&entry.board_slug()), None).unwrap_or_default();
+        let items = crate::server::work_queue::list_items(state, s, Some(500), Some(&entry.board_slug()), None).unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "assistant: the tasks of an ended connection could not be read");
+            all = false;
+            Vec::new()
+        });
         for item in items.iter().filter(|i| i.get("claimed_by").and_then(Value::as_str) == Some(holder.as_str())) {
             let Some(work_id) = item.get("id").and_then(Value::as_str) else { continue };
-            if let Ok(Some(back)) = state.work_store.work_take_back(work_id, None, &reason, now) {
-                let kind = if who.is_person() { "operator" } else { "agent" };
-                record(state, work_id, who.label(), kind, "taken_back", s, &back.state, &reason);
-                any = true;
+            match state.work_store.work_take_back(work_id, None, &reason, now) {
+                Ok(Some(back)) => {
+                    record(state, work_id, by, by_kind, "taken_back", s, &back.state, &reason);
+                    any = true;
+                }
+                // Not held any more.
+                Ok(None) => {}
+                Err(e) => {
+                    tracing::warn!(error = %e, "assistant: a task of an ended connection could not be given back");
+                    all = false;
+                }
             }
         }
     }
     if any {
         crate::server::work_queue::publish_changed(state);
     }
+    all
 }
 
 /// The window's commands: list, pause or resume or revoke or dismiss, and set the scopes. They are the window's alone (no
@@ -781,13 +833,23 @@ mod tests {
 
     #[test]
     fn a_row_carries_the_leader_and_why_cloud_paused_it() {
-        let mut e = Entry { id: "conn_RowTest1234".into(), name: "Claude".into(), vendor: "claude".into(), scopes: vec![], status: "paused".into(), created_at: 1, last_used_at: None, paused_for: Some("abuse".into()), paused_until: Some(900), home: None };
+        let mut e = Entry { id: "conn_RowTest1234".into(), name: "Claude".into(), vendor: "claude".into(), scopes: vec![], status: "paused".into(), created_at: 1, last_used_at: None, paused_for: Some("abuse".into()), paused_until: Some(900), home: None, expires_at: None };
         let row = row_of(&e, Some("Lead".into()), vec![]);
         assert_eq!((row.leader.as_deref(), row.paused_for.as_deref(), row.paused_until), (Some("Lead"), Some("abuse"), Some(900)));
         e.paused_for = None;
         e.paused_until = None;
         let own = row_of(&e, None, vec![]);
         assert_eq!((own.leader, own.paused_for, own.paused_until), (None, None, None), "a pause the person made says nothing of abuse");
+    }
+
+    #[test]
+    fn a_row_carries_the_day_its_token_ends_and_the_list_carries_the_ones_that_ran_out() {
+        let body = r#"{"connections":[{"id":"conn_DatedTest1","name":"Grok","vendor":"grok","status":"active","expires_at":900}],
+            "ended":[{"id":"conn_EndedTest1","name":"Grok","vendor":"grok","ended_at":800}]}"#;
+        let entries = parse_list(body);
+        assert_eq!(row_of(&entries[0], None, vec![]).expires_at, Some(900));
+        assert_eq!(parse_ended(body)[0].ended_at, 800);
+        assert!(parse_ended(r#"{"connections":[]}"#).is_empty(), "an AgentMux Cloud that gives none");
     }
 
     #[test]
@@ -883,7 +945,7 @@ mod tests {
     // The commands of the window and the Assistants tool run through these functions, so what an agent may and may not do
     // is proved here, with Cloud standing in: what is posted to it is what would change.
     fn connection(scopes: &[&str]) -> Entry {
-        Entry { id: "conn_ManageTest1".into(), name: "Claude".into(), vendor: "claude".into(), scopes: s(scopes), status: "active".into(), created_at: 0, last_used_at: None, paused_for: None, paused_until: None, home: None }
+        Entry { id: "conn_ManageTest1".into(), name: "Claude".into(), vendor: "claude".into(), scopes: s(scopes), status: "active".into(), created_at: 0, last_used_at: None, paused_for: None, paused_until: None, home: None, expires_at: None }
     }
 
     fn with_cloud(entries: Vec<Entry>) {

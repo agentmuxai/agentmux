@@ -445,6 +445,16 @@ pub struct CommandAgentInputData {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub joins_turn: Option<u64>,
+    /// The person typed this while the agent worked, and the pane's window held it until now. If the agent has left the pane
+    /// meanwhile, it goes after the agent instead of starting it here again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub held: Option<bool>,
+    /// The message the pane held for an outage that this is, by its id in the pane's held list. When the agent leaves the pane, that
+    /// list goes with it: by this srv knows that the two are one message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub held_id: Option<String>,
     /// The pane sends this message again (its Retry, or a usage limit's resend): the transcript holds it already, so srv records no second copy.
     #[serde(default, skip_serializing_if = "Option::is_none")] #[ts(optional)] pub resend: Option<bool>,
     /// Not a message: begin a new container agent's start (image, container, CLI) in the background so its
@@ -703,6 +713,11 @@ pub struct CheckCliAuthResult {
     /// Why a sign-in could not be stored here, when the check found out (macOS: "no-default-keychain").
     #[serde(default)]
     pub store_problem: Option<String>,
+    /// agy, on an account's own folder: when its sign-in file was written and how long it is, never what it says. A
+    /// different answer later means a new sign-in was written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sign_in_stamp: Option<String>,
 }
 
 impl CheckCliAuthResult {
@@ -714,6 +729,7 @@ impl CheckCliAuthResult {
             auth_method: None,
             raw_output: raw_output.to_string(),
             store_problem: None,
+            sign_in_stamp: None,
         }
     }
 }
@@ -1259,6 +1275,7 @@ pub struct BlockfileReadRangeResult {
     pub gen_mismatch: Option<bool>,
     /// With `tail_turns` or `tail_bytes`: the line number of `lines[0]` — the request's
     /// `offset` when nothing was trimmed. `lines` is contiguous from here.
+    // Also set beside `gen_mismatch`: where line `offset + limit` of `expect_gen` is now, when srv can tell.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub offset: Option<u64>,

@@ -3,10 +3,11 @@
 
 //! The editor's file RPCs (read, write, list, reveal, create, delete; a rename is `fs.rename`), moved out of
 //! `register_editor_handlers` unchanged as named functions. Each mutation takes the user's home folder as a
-//! parameter, so a test can point it at a temp dir; the registration passes `dirs::home_dir()`.
+//! parameter, so a test can point it at a temp dir; the registration passes `agentmux_common::home::dir()`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use super::write_turns::in_turn;
 use super::{editor_may_change, is_a_home, remote_fs};
 use crate::backend::base::expand_home_dir_safe;
 use crate::backend::rpc_types::{
@@ -68,8 +69,23 @@ fn encode_content(cmd: &CommandWriteEditorFileData) -> (Vec<u8>, bool) {
     )
 }
 
+/// The editor saving a file, on this computer or an SSH host, after the saves of it that came in before. `home` is asked
+/// only for a local one.
+pub(super) async fn write_file(home: impl FnOnce() -> Result<PathBuf, String>, cmd: &CommandWriteEditorFileData, auth_key: &str) -> Result<(), String> {
+    check_write_size(cmd)?;
+    let host = remote_fs::ssh_connection(cmd.connection.as_deref());
+    // A tab asks by the same path each time.
+    in_turn(format!("{}\n{}", host.unwrap_or_default(), cmd.path), async {
+        match host {
+            Some(conn) => write_remote_file(conn, cmd, auth_key).await,
+            None => write_local_file(&home()?, cmd),
+        }
+    })
+    .await
+}
+
 /// A file on an SSH host: encoded here as for a local file, then written there atomically by its helper.
-pub(super) async fn write_remote_file(connection: &str, cmd: &CommandWriteEditorFileData, auth_key: &str) -> Result<(), String> {
+async fn write_remote_file(connection: &str, cmd: &CommandWriteEditorFileData, auth_key: &str) -> Result<(), String> {
     let (out_bytes, had_unmappable) = encode_content(cmd);
     if had_unmappable {
         return Err("writeeditorfile: file contains characters that can't be represented in its encoding — save it as UTF-8 instead".to_string());
@@ -96,7 +112,7 @@ pub(super) fn write_local_file(home: &Path, cmd: &CommandWriteEditorFileData) ->
         .map_err(|e| format!("writeeditorfile: {e}"))?;
 
     if !editor_may_change(&canonical, &canonical_home) {
-        return Err(format!("writeeditorfile: path {} is outside home directory", canonical.display()));
+        return Err(super::scratch::OUTSIDE_HOME.to_string());
     }
 
     let (out_bytes, had_unmappable) = encode_content(cmd);
@@ -107,7 +123,7 @@ pub(super) fn write_local_file(home: &Path, cmd: &CommandWriteEditorFileData) ->
         let enc = cmd.encoding.as_deref().filter(|s| !s.is_empty()).unwrap_or("its current encoding");
         return Err(format!("writeeditorfile: file contains characters that can't be represented in {enc} — save it as UTF-8 instead"));
     }
-    std::fs::write(&canonical, &out_bytes).map_err(|e| format!("writeeditorfile: {e}"))?;
+    super::save_whole::save_whole(&canonical, &out_bytes).map_err(|e| format!("writeeditorfile: {e}"))?;
     tracing::info!(path = %canonical.display(), bytes = out_bytes.len(), "editor file saved");
     Ok(())
 }

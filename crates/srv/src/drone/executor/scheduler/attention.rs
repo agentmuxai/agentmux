@@ -25,7 +25,7 @@ impl<'a> Scheduler<'a> {
     /// is ready to run again, or it is taken as finished with the output given.
     pub(super) async fn settle_in_flight(&mut self, id: &'a str, forced: bool) -> Result<(), String> {
         let run_id = self.run_id.to_string();
-        let answer = drone_decision::wait_for_decision(&run_id);
+        let answer = drone_decision::wait_for_decision(&run_id, id);
         let reason = format!("block {id} was running when the run stopped and it has effects, so it may already have done its work");
         let _ = self.tx.send(RunEvent::NeedsAttention { run_id: run_id.clone(), block_id: id.to_string(), reason });
         let cancel = self.cancel.clone();

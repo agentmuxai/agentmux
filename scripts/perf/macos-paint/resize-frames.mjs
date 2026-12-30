@@ -3,7 +3,7 @@
 //
 // Window-resize frame probe (macOS first; the driver is the host's own
 // `set_window_rect`, the counterpart of the SetWindowPos stepping used for
-// docs/analysis/ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06.md §2).
+// ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06 §2).
 //
 //   node scripts/perf/macos-paint/resize-frames.mjs [--steps 80] [--step-px 10] [--interval-ms 16] [--label x] [--runs 3]
 //

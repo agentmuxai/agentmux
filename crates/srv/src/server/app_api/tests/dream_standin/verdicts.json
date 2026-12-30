@@ -1,0 +1,34 @@
+{
+  "verdicts": [
+    {
+      "op": "1",
+      "file": "move-ovens.md",
+      "verdict": "approve",
+      "problems": []
+    },
+    {
+      "op": "2",
+      "file": "closing.md",
+      "verdict": "approve",
+      "problems": []
+    },
+    {
+      "op": "3",
+      "file": "ovens.md",
+      "verdict": "reject",
+      "problems": [
+        {
+          "kind": "dropped_current_fact",
+          "quote": "Nobody opens the stone deck door during the first fifteen minutes.",
+          "note": "the rewrite loses a rule that still holds"
+        }
+      ]
+    },
+    {
+      "op": "4",
+      "file": "MEMORY.md",
+      "verdict": "approve",
+      "problems": []
+    }
+  ]
+}

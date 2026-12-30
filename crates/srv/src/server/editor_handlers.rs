@@ -19,7 +19,9 @@ use super::AppState;
 
 mod agent_config;
 mod file_io;
+mod save_whole;
 mod scratch;
+mod write_turns;
 #[cfg(test)]
 mod direct_tests;
 
@@ -162,9 +164,13 @@ pub fn register_editor_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     register_agent_config(engine, state);
 }
 
+fn scratch_dir(home: &std::path::Path) -> std::path::PathBuf {
+    scratch::scratch_dir_in(home, std::env::var_os("AGENTMUX_HOME_OVERRIDE"))
+}
+
 /// The user's home folder, or the command's own message when there is none.
 fn home_or(message: &str) -> Result<std::path::PathBuf, String> {
-    dirs::home_dir().ok_or_else(|| message.to_string())
+    agentmux_common::home::dir().ok_or_else(|| message.to_string())
 }
 
 /// Live-reload watching of editor files (spec: docs/specs/SPEC_EDITOR_LIVE_FILE_RELOAD_2026_07_18.md) and
@@ -227,13 +233,7 @@ fn register_file_io(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let auth_key = state.auth_key.clone();
     engine.register_typed("writeeditorfile", move |cmd: CommandWriteEditorFileData, _ctx| {
         let auth_key = auth_key.clone();
-        async move {
-            file_io::check_write_size(&cmd)?;
-            match remote_fs::ssh_connection(cmd.connection.as_deref()) {
-                Some(conn) => file_io::write_remote_file(conn, &cmd, &auth_key).await,
-                None => file_io::write_local_file(&home_or("writeeditorfile: cannot determine home directory")?, &cmd),
-            }
-        }
+        async move { file_io::write_file(|| home_or("writeeditorfile: cannot determine home directory"), &cmd, &auth_key).await }
     });
     engine.register_typed("listeditordir", |cmd: ListEditorDirReq, _ctx| async move { file_io::list_dir(&cmd) });
     // geteditorhome is the OS home directory, the editor file-tree's default root. The request is an `Option<_>`
@@ -275,10 +275,11 @@ fn register_tree_mutations(engine: &Arc<WshRpcEngine>) {
 
 fn register_scratch(engine: &Arc<WshRpcEngine>) {
     engine.register_typed("createscratchfile", |cmd: CreateScratchFileReq, _ctx| async move {
-        scratch::create_scratch_file(&home_or("createscratchfile: cannot determine home directory")?, cmd)
+        scratch::create_scratch_file(&scratch_dir(&home_or("createscratchfile: cannot determine home directory")?), cmd)
     });
     engine.register_typed("movescratchfile", |cmd: MoveScratchFileReq, _ctx| async move {
-        scratch::move_scratch_file(&home_or("movescratchfile: cannot determine home")?, &cmd)
+        let home = home_or("movescratchfile: cannot determine home")?;
+        scratch::move_scratch_file(&home, &scratch_dir(&home), &cmd)
     });
 }
 

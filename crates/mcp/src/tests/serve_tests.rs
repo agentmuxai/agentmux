@@ -271,6 +271,8 @@ fn deadlines_are_under_the_clis_idle_limit_and_longer_for_tools_that_wait() {
         );
     }
     assert_eq!(call_deadline("UI", &none), Duration::from_secs(90));
+    // A shorter deadline than the tool's own wait cuts a long Move in off before its last steps.
+    assert!(call_deadline("MoveIn", &none) > crate::tools::MOVE_IN_WAIT);
     assert_eq!(call_deadline("Memory", &none), Duration::from_secs(300));
     // A send waits five minutes for the person: the request and the call both outlast that.
     let gmail = crate::tools::google_tool::GMAIL_WAIT;
@@ -289,6 +291,11 @@ fn deadlines_are_under_the_clis_idle_limit_and_longer_for_tools_that_wait() {
         call_deadline("Terminal", &json!({ "timeout_ms": 9_999_999_999u64 })),
         Duration::from_secs(29 * 60)
     );
+    // A Vault card or a new SSH host is answered before the command's own wait begins (120 s by default):
+    // the call outlasts both, so its answer still carries the job's id.
+    for arguments in [json!({ "secrets": { "TOKEN": "id" } }), json!({ "connection": "user@host" })] {
+        assert!(call_deadline("Terminal", &arguments) > Duration::from_secs(120 + 120), "{arguments}");
+    }
 }
 
 #[tokio::test]

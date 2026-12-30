@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// "Confirm it's you", asked inside the Reveal card where the system has no prompt of its own
+// "Confirm it's you", asked inside the Reveal card or the export panel where the system has no prompt of its own
 // (docs/specs/SPEC_VAULT_LINUX_CONFIRM_ITS_YOU_AND_PROTECTED_STORAGE_2026_12_05.md §3.1): the login
 // password, which the system checks, or the Vault passphrase (choosing one the first time). The answer goes to
 // the host and nowhere else; the card keeps nothing of it once the panel closes.
@@ -9,9 +9,10 @@
 import { createSignal, onCleanup, onMount, Show, type Accessor, type JSX } from "solid-js";
 
 import { Button, ConfirmPanel, TextInput } from "@/app/element/ui";
+import { revealDetail } from "@/app/element/ui/detail-reveal";
 import { t } from "@/app/i18n/i18n";
 import { getApi } from "@/util/app-api";
-import type { ConfirmReply } from "./vault-store";
+import type { ConfirmAction, ConfirmReply } from "./vault-store";
 
 /** The shortest passphrase the host takes. */
 export const MIN_PASSPHRASE = 8;
@@ -45,10 +46,10 @@ function useSystemLine(on: boolean): [Accessor<string | null>, () => void] {
 export interface VaultConfirmPanelProps {
     /** The login password, checked by the system, or the Vault passphrase. */
     way: "password" | "passphrase";
-    /** What is about to be shown or copied, in the person's words: "Intranet (password)". */
+    /** What is about to be shown or copied, in the person's words: "Intranet (password)". Unused for the export. */
     what: string;
-    /** Showing it or copying it. */
-    use: "revealed" | "copied";
+    /** Showing it, copying it, or the unencrypted export. */
+    use: ConfirmAction;
     /** No passphrase exists yet: the panel is for choosing one. */
     setting: boolean;
     /** Seconds this way is paused for when the panel opens. */
@@ -64,10 +65,30 @@ export interface VaultConfirmPanelProps {
     onUnavailable?: () => void;
 }
 
-/** The line that says what is about to be shown or copied, and what to enter. */
-function askKey(use: "revealed" | "copied", password: boolean): string {
+/** The line that says what is about to be shown, copied or exported, and what to enter. */
+function askKey(use: ConfirmAction, password: boolean): string {
+    if (use === "exported") return password ? "vault.confirm.askExportPassword" : "vault.confirm.askExport";
     if (password) return use === "copied" ? "vault.confirm.askCopyPassword" : "vault.confirm.askShowPassword";
     return use === "copied" ? "vault.confirm.askCopy" : "vault.confirm.askShow";
+}
+
+/** What choosing a first passphrase is for: an export writes the secrets as soon as it is chosen, and says so. */
+function setIntroKey(use: ConfirmAction): string {
+    return use === "exported" ? "vault.confirm.setIntroExport" : "vault.confirm.setIntro";
+}
+
+/** The panel opens low in a card that scrolls: once it is laid out, the whole of it is brought into view, its top
+ *  staying in sight. Answers the ref of an element inside the panel. */
+function useBroughtIntoView(): (el: HTMLElement) => void {
+    let inside: HTMLElement | undefined;
+    onMount(() => {
+        const frame = requestAnimationFrame(() => {
+            const panel = inside?.closest<HTMLElement>(".ui-confirm-panel");
+            if (panel) revealDetail(panel, panel);
+        });
+        onCleanup(() => cancelAnimationFrame(frame));
+    });
+    return (el) => (inside = el);
 }
 
 export function VaultConfirmPanel(props: VaultConfirmPanelProps): JSX.Element {
@@ -78,6 +99,12 @@ export function VaultConfirmPanel(props: VaultConfirmPanelProps): JSX.Element {
     const [waiting, setWaiting] = createSignal(props.waitSecs > 0);
     const password = () => props.way === "password";
     const [systemLine, forgetLine] = useSystemLine(props.way === "password");
+    const intro = useBroughtIntoView();
+
+    // Enter sends the answer without the panel's Cancel waiting for it, so the panel can be left while the host is
+    // still checking. What comes back then is for a question the person took back.
+    let left = false;
+    onCleanup(() => (left = true));
 
     const submit = async () => {
         if (sending()) return;
@@ -92,6 +119,7 @@ export function VaultConfirmPanel(props: VaultConfirmPanelProps): JSX.Element {
             // Whatever the answer was, it is not kept here.
             setTyped("");
             setAgain("");
+            if (left) return;
             if (reply.confirmed) return props.onConfirmed();
             if (reply.unavailable) return props.onUnavailable?.();
             setWaiting((reply.wait_secs ?? 0) > 0);
@@ -125,6 +153,7 @@ export function VaultConfirmPanel(props: VaultConfirmPanelProps): JSX.Element {
 
     return (
         <ConfirmPanel
+            operatorOnly
             class="vault-confirm-panel"
             title={t("vault.confirm.title")}
             confirmLabel={t("vault.confirm.confirm")}
@@ -132,7 +161,7 @@ export function VaultConfirmPanel(props: VaultConfirmPanelProps): JSX.Element {
             onConfirm={submit}
             onCancel={props.onCancel}
         >
-            <p>{props.setting ? t("vault.confirm.setIntro", { n: MIN_PASSPHRASE }) : t(askKey(props.use, password()), { what: props.what })}</p>
+            <p ref={intro}>{props.setting ? t(setIntroKey(props.use), { n: MIN_PASSPHRASE }) : t(askKey(props.use, password()), { what: props.what })}</p>
             {field(typed, setTyped, props.setting ? t("vault.confirm.newPassphrase") : t(password() ? "vault.confirm.password" : "vault.confirm.passphrase"), true)}
             <Show when={password() && sending()}>
                 <p class="warden-manager-dim" role="status">

@@ -29,6 +29,7 @@
 @use "styles/control-bar";
 @use "styles/session";
 @use "styles/document";
+@use "styles/earlier-status";
 @use "styles/pending-footer";
 @use "styles/preparing";
 @use "styles/model-undone";
@@ -560,7 +561,10 @@
             position: absolute;
             inset: 0;
             pointer-events: none;
-            box-shadow: inset 0 0 0 2px var(--warning-color);
+            box-shadow:
+                inset 0 0 0 var(--jump-mark-outline) var(--jump-mark-edge),
+                inset 0 0 0 calc(var(--jump-mark-outline) + 2px) var(--jump-mark-color),
+                inset 0 0 0 calc(var(--jump-mark-outline) + 3px) var(--jump-mark-edge);
             z-index: var(--z-over-content);
         }
     }
@@ -571,31 +575,98 @@
     min-height: 0;
 }
 
-.agent-history-header {
+// The reader's bottom, laid out like the conversation's: the strip, and one line where the message box is there.
+// `--jump-right` and `--jump-bottom` say where the conversation shows its Up arrow, from the pane's right and bottom
+// edges (jump-place.ts): what is right of Up and under it takes that much room, so Up is in the same place in both. What
+// can take more than one line is above the strip, where it moves nothing. Drawn at the chrome's zoom, as the
+// conversation's strip and message box are.
+.agent-history-bar {
+    @include mixins.chrome-zoom-inside(--agent-pane-zoom);
+    display: flex;
+    flex-direction: column;
+    flex: 0 0 auto;
+    // A short pane keeps some of the transcript: the choices give way, and scroll.
+    max-height: 75%;
+    font-size: var(--text-xs);
+    color: var(--secondary-text-color);
+    border-top: 1px solid var(--border-color);
+}
+
+.agent-history-controls {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
-    padding: 6px 10px;
+    gap: var(--space-1) var(--space-2);
+    padding: var(--space-1) var(--space-2);
+
+    // In a narrow or zoomed pane the words wrap inside the button instead of running past the pane's edge.
+    .agent-history-jump-latest {
+        min-width: 0;
+        max-width: 100%;
+        white-space: normal;
+        text-align: left;
+    }
+}
+
+.agent-history-strip {
     flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    column-gap: var(--space-2);
+    padding: var(--space-1) var(--space-2);
+    line-height: 1.4;
+    background: color-mix(in srgb, var(--main-bg-color) 96%, var(--main-text-color));
+    border-top: 1px solid var(--border-color);
     border-bottom: 1px solid var(--border-color);
 
-    .agent-jump-last-message {
+    // The title gives way first, so the arrows keep their place.
+    .agent-history-title {
+        flex: 1 1 0;
+        min-width: 0;
+        font-weight: 600;
+        @include mixins.label-caps;
+        @include mixins.truncate;
+    }
+
+    .agent-jump-last-message,
+    .agent-jump-next-message {
         flex: 0 0 auto;
     }
 
-    .agent-history-title {
-        font-size: var(--text-sm);
-        font-weight: 600;
-        @include mixins.label-caps;
-        color: var(--secondary-text-color);
+    // Right of Up, as wide as what the conversation has there (the eye and Shell).
+    .agent-history-back-room {
+        flex: 0 0 auto;
+        display: flex;
+        width: max(0px, calc(var(--jump-right) - 2 * var(--space-2)));
+        container: history-back / inline-size;
     }
 
-    .agent-history-meta {
-        font-size: var(--text-xs);
-        color: rgba(255, 255, 255, 0.32);
-        margin-left: auto;
+    .agent-history-back {
+        width: 100%;
+        min-width: 0;
+        justify-content: center;
     }
+
+    @container history-back (max-width: 58px) {
+        .agent-history-back-word {
+            display: none;
+        }
+    }
+}
+
+.agent-history-meta {
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    // Up ends above the strip's own padding and line.
+    height: calc(var(--jump-bottom) - var(--space-1) - 1px);
+    line-height: calc(var(--jump-bottom) - var(--space-1) - 1px);
+    padding: 0 var(--space-2);
+    color: var(--secondary-text-color);
+    @include mixins.truncate;
 }
 
 .agent-history-body {

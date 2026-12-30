@@ -82,6 +82,19 @@ async fn a_turn_gives_the_cli_the_message_on_stdin_captures_its_session_and_ends
 }
 
 #[tokio::test]
+async fn words_the_cli_never_echoed_stop_waiting_when_its_turn_ends() {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    use crate::backend::transcript::origin_ledger;
+    let dir = scratch("unechoed");
+    let ctrl = controller("turn-unechoed");
+    origin_ledger::expect("turn-unechoed", "never echoed", RecordOrigin::new(MessageOrigin::user()));
+    ctrl.spawn_turn(config(&stub(&dir, "sid-u", 0), "hi")).unwrap();
+    wait_done(&ctrl).await;
+    assert!(origin_ledger::take("turn-unechoed", "never echoed").is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
 async fn a_nonzero_exit_is_recorded_and_the_turn_still_ends_done() {
     let dir = scratch("exit");
     let ctrl = controller("turn-exit");
@@ -178,6 +191,34 @@ async fn a_failure_of_the_whole_agent_does_not_empty_the_queue() {
     assert_eq!(left, ["second", "third"]);
 }
 
+/// A queued message whose start fails is one counted try, not a copy dropped unread that the replay would take at once.
+#[tokio::test]
+async fn a_queued_message_that_cannot_start_is_a_failed_try() {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd};
+    let ctrl = controller("turn-failed-try");
+    let (copy, ticket) = QueuedCopy::new();
+    copy.queued();
+    let mut origin = MessageOrigin::from_sender("some-agent");
+    origin.copy = copy;
+    let first = SubprocessSpawnConfig { record: Some(RecordOrigin::new(origin)), ..config(std::path::Path::new("unused"), "first") };
+    ctrl.start_queued(Some(first), |_| Err("no such program".to_string()), |_| {});
+    assert_eq!(ticket.end(), Some(QueuedEnd::TryFailed));
+}
+
+/// The wait after a failed try ends when words are written, not when a turn that may yet fail begins.
+#[test]
+fn a_wait_after_a_failed_try_ends_when_words_are_written() {
+    use crate::backend::reactive::start_wait;
+    let (agent, block) = ("uid-words-written", "turn-words-written");
+    let ctrl = controller(block);
+    start_wait::begin(agent, block);
+    let sink = ctrl.user_record_sink(false, None);
+    assert!(start_wait::waiting(agent, block), "a turn began: it may fail");
+    sink.write("hello");
+    assert!(!start_wait::holds_back(agent, block));
+}
+
 /// A queued message that can't start is reported, and the one behind it still runs.
 #[tokio::test]
 async fn a_queued_message_that_cannot_start_does_not_strand_the_ones_behind_it() {
@@ -262,5 +303,92 @@ async fn each_host_turn_costs_the_rise_of_its_sessions_total() {
         costs.push(ctrl.health_monitor.ledger().expect("a turn was recorded").cost_usd);
     }
     assert_eq!(costs, [0.25, 0.5, 0.0, 0.75]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The pipe holds about 64 KB and the CLI may read it late: the rest was dropped, and the CLI ran the part it got.
+#[tokio::test]
+async fn a_prompt_larger_than_the_pipe_arrives_whole() {
+    let dir = scratch("big");
+    let script = dir.join("late.sh");
+    std::fs::write(&script, format!("sleep 1\nwc -c > '{}'\n", dir.join("log").display())).unwrap();
+    let ctrl = controller("turn-big");
+    ctrl.spawn_turn(config(&script, &"x".repeat(300_000))).unwrap();
+    assert_eq!(wait_done(&ctrl).await.1, 0);
+    assert_eq!(log_lines(&dir).first().map(|l| l.trim()), Some("300001"), "the message and its newline");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A CLI that stops reading and still exits 0 answered a part of the message: the person has to see that.
+#[tokio::test]
+async fn a_prompt_the_cli_did_not_take_whole_is_a_failure_the_pane_shows() {
+    let dir = scratch("cut");
+    let script = dir.join("deaf.sh");
+    std::fs::write(&script, "exec 0<&-\nsleep 1\nexit 0\n").unwrap();
+    let state = crate::test_support::core_parts();
+    // A failure is saved by the pane's object reference, which takes a UUID only.
+    let pane = uuid::Uuid::new_v4().to_string();
+    let mut block = crate::backend::obj::Block { oid: pane.clone(), ..Default::default() };
+    state.mstore.insert(&mut block).unwrap();
+    let ctrl = SubprocessController::new("tab-1".into(), pane.clone(), None, None, Some(state.mstore.clone()), None, None, Arc::from("test-boot"));
+    ctrl.spawn_turn(config(&script, &"x".repeat(300_000))).unwrap();
+    wait_done(&ctrl).await;
+    let stored = state.mstore.must_get::<crate::backend::obj::Block>(&pane).unwrap();
+    let failure = stored.meta.get(crate::backend::blockcontroller::core::META_LAST_FAILURE).expect("the pane shows a failure");
+    assert_eq!(failure["title"], "The agent didn't get the whole message", "{failure}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn a_routed_models_host_turn_costs_what_the_gateway_was_charged() {
+    use crate::backend::model_gateway::{catalog, spend};
+    use crate::backend::obj::{Block, MetaMapType};
+    let dir = scratch("route-cost");
+    let store = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+    let oid = uuid::Uuid::new_v4().to_string();
+    let agent = format!("routed-host-{}", uuid::Uuid::new_v4().simple());
+    let mut meta = MetaMapType::new();
+    let route = serde_json::json!({ "route": "openrouter", "model": "a-model" });
+    meta.insert(crate::backend::model_gateway::launch::BLOCK_META_KEY.to_string(), route);
+    meta.insert("agentId".to_string(), serde_json::json!(agent));
+    let mut block = Block { oid: oid.clone(), parentoref: String::new(), version: 0, runtimeopts: None, stickers: None, meta, subblockids: None };
+    store.insert(&mut block).unwrap();
+    let ctrl = SubprocessController::new("tab-1".into(), oid, None, None, Some(store), None, None, Arc::from("test-boot"));
+    let model = &catalog::ROUTES[0].models[0];
+    for (total, charge) in [(5.0, 0.006), (12.0, 0.004), (14.0, 0.009)] {
+        ctrl.spawn_turn(config(&costing(&dir, "sid-one", Some(total)), "go")).unwrap();
+        // Nothing has read the turn's output yet: its requests reach the gateway before it says what it cost.
+        spend::record(&agent, &agent, "openrouter", model, &Default::default(), Some(charge), agentmux_common::time::now_ms());
+        wait_done(&ctrl).await;
+        let cost = ctrl.health_monitor.ledger().expect("a turn was recorded").cost_usd;
+        assert!((cost - charge).abs() < 1e-9, "charged {charge}, counted {cost}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A Stop or an interrupt that was asked for is not the agent failing. A turn that fails by itself is.
+#[tokio::test]
+async fn an_interrupted_turn_leaves_the_agent_idle_and_a_failed_one_leaves_it_in_error() {
+    use crate::backend::agent_state::{current_state, AgentState};
+    use crate::backend::blockcontroller::{delete_controller, register_controller};
+    let dir = scratch("stop-state");
+    let slow = dir.join("slow.sh");
+    std::fs::write(&slow, "read line\nsleep 30\n").unwrap();
+    let store = crate::backend::storage::store::Store::open_in_memory().unwrap();
+    let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+    store.insert(&mut block).unwrap();
+    let ctrl = Arc::new(controller(&block.oid));
+    register_controller(&block.oid, ctrl.clone());
+
+    ctrl.spawn_turn(config(&slow, "hi")).unwrap();
+    ctrl.stop_subprocess(true).unwrap();
+    wait_done(&ctrl).await;
+    assert_eq!(current_state(&store, &block.oid), Some(AgentState::Idle), "the turn was interrupted on request");
+
+    ctrl.spawn_turn(config(&stub(&dir, "sid-f", 3), "again")).unwrap();
+    wait_done(&ctrl).await;
+    assert_eq!(current_state(&store, &block.oid), Some(AgentState::Error), "the next turn failed by itself");
+
+    delete_controller(&block.oid);
     let _ = std::fs::remove_dir_all(dir);
 }

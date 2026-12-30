@@ -19,6 +19,7 @@ const h = vi.hoisted(() => ({
     caps: new Set<string>(),
     live: new Map<string, number>(),
     windows: {} as Record<string, { meta: Record<string, unknown>; workspaceid?: string }>,
+    loading: new Set<string>(),
 }));
 
 const [entries, setEntries] = createSignal<Array<{ label: string; windowId: string | null }>>([]);
@@ -48,8 +49,8 @@ vi.mock("@/app/store/launcher-event-store", () => ({ reconcileKnownEntriesFromSn
 vi.mock("@/util/launcher-events", () => ({ launcherEventsActive: () => true }));
 vi.mock("@/app/element/anchored-popover", () => ({ AnchoredPopover: (p: { children: unknown }) => <div data-testid="panel">{p.children as any}</div> }));
 vi.mock("@/util/clipboard", () => ({ writeText: vi.fn() }));
-vi.mock("@/store/mos", () => ({ getObjectValue: (o: string) => getObject(o), getMuxObjectAtom: (o: string) => () => getObject(o), makeORef: (t: string, id: string) => `${t}:${id}` }));
-vi.mock("@/app/store/mos", () => ({ getObjectValue: (o: string) => getObject(o), getMuxObjectAtom: (o: string) => () => getObject(o), makeORef: (t: string, id: string) => `${t}:${id}` }));
+vi.mock("@/store/mos", () => ({ getMuxObjectLoadingAtom: (o: string) => () => (h.loading.has(o) ? null : false), getObjectValue: (o: string) => getObject(o), getMuxObjectAtom: (o: string) => () => getObject(o), makeORef: (t: string, id: string) => `${t}:${id}` }));
+vi.mock("@/app/store/mos", () => ({ getMuxObjectLoadingAtom: (o: string) => () => (h.loading.has(o) ? null : false), getObjectValue: (o: string) => getObject(o), getMuxObjectAtom: (o: string) => () => getObject(o), makeORef: (t: string, id: string) => `${t}:${id}` }));
 vi.mock("@/store/services", () => ({
     ObjectService: { UpdateObjectMeta: h.updateMeta },
     WorkspaceService: { RenameUserWorkspace: vi.fn(async () => {}), Flush: vi.fn() },
@@ -80,6 +81,7 @@ const rows = () => Array.from(document.querySelectorAll<HTMLElement>(".instance-
 
 beforeEach(() => {
     h.caps.clear();
+    h.loading.clear();
     h.live.clear();
     h.windows = { win1: { meta: {}, workspaceid: "w1" }, win2: { meta: { "window:displayname": "Reviews" }, workspaceid: "w2" } };
     setEntries([
@@ -181,6 +183,22 @@ describe("an open window's row", () => {
         fireEvent.input(screen.getByLabelText("Window name"), { target: { value: "Saved on exit" } });
         view.unmount();
         expect(h.updateMeta).toHaveBeenCalledWith("window:win2", { "window:displayname": "Saved on exit" });
+    });
+});
+
+describe("a window the host still lists after it closed", () => {
+    it("is not listed as open once srv has deleted its record", async () => {
+        delete h.windows.win2;
+        await renderPanel();
+        expect(rows()).toHaveLength(1);
+        expect(rows()[0].classList.contains("instance-panel-window-row-current")).toBe(true);
+    });
+
+    it("stays while its record is still being read", async () => {
+        delete h.windows.win2;
+        h.loading.add("window:win2");
+        await renderPanel();
+        expect(rows()).toHaveLength(2);
     });
 });
 

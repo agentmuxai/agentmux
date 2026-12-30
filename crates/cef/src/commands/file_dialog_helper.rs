@@ -32,7 +32,7 @@ const POLL: Duration = Duration::from_millis(100);
 /// The environment a dialog needs to find the desktop session and its portal, and to start at all, and nothing
 /// else: no secret, no token, no agent variable reaches the helper. `LD_LIBRARY_PATH` is the host's own: the
 /// packaged `agentmux-cef` finds `libcef.so` only through it (no runpath), so without it the helper dies in the
-/// dynamic loader (exit 127) before it shows anything (charlie, 2026-11-20). `LD_PRELOAD` is never passed on.
+/// dynamic loader (exit 127) before it shows anything (chamber, 2026-11-20). `LD_PRELOAD` is never passed on.
 const ENV_KEPT: &[&str] = &[
     "LD_LIBRARY_PATH",
     "PATH",
@@ -107,7 +107,7 @@ pub(crate) fn run(spec: &DialogSpec) -> Outcome {
 }
 
 /// With no session bus and no `zenity`, `rfd` shows nothing and answers "nothing chosen" at once, which the helper
-/// reports as a cancel (charlie, 2026-11-20: a Vault export looked like it did nothing). A cancel that comes back
+/// reports as a cancel (chamber, 2026-11-20: a Vault export looked like it did nothing). A cancel that comes back
 /// sooner than a person could have looked at a window and closed it ([`QUICK_CANCEL`]) is a dialog that never
 /// opened, so the person is told. Only a last resort: [`can_ask`](super::file_dialog::can_ask) is the check made first.
 fn quick_cancel_is_failure(outcome: Outcome, took: Duration) -> Outcome {
@@ -155,6 +155,10 @@ fn run_and_exit() -> ! {
     let Ok(rt) = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build() else {
         std::process::exit(EXIT_FAILED);
     };
+    #[cfg(target_os = "linux")]
+    if let Some(owner) = spec.owner.and_then(|xid| u32::try_from(xid).ok()).filter(|xid| *xid != 0) {
+        super::file_dialog_owner::keep_in_front_of(owner);
+    }
     let outcome = rt.block_on(async move { tokio::task::spawn_blocking(move || run_here(&spec)).await });
     match outcome {
         Ok(Outcome::Chosen(path)) => {

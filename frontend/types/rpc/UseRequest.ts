@@ -9,6 +9,11 @@ export type UseRequest = { id: string,
  */
 agent: string, 
 /**
+ * The asking agent's permanent id, empty when it has none. A window finds an agent's own row by this, never
+ * by a name, which two agents can share.
+ */
+agent_uid: string, 
+/**
  * The asking agent's own pane, where the person answers it; empty when it
  * has none.
  */
@@ -102,7 +107,12 @@ account: boolean,
  * With `account`: the form changes the password of an account that already exists (a
  * `current-password` field, §7.3), so the Vault keeps the old one and the question has no "Always".
  */
-change: boolean, requested_ms: number, 
+change: boolean, 
+/**
+ * With `change`: the agent typed the new password itself and the site has taken it, so the question is whether to
+ * save it.
+ */
+agent_typed?: boolean, requested_ms: number, 
 /**
  * When silence decides: it goes ahead then if `goes_ahead`, else it is
  * denied. Set by [`Uses::ask`]; a hold moves it.

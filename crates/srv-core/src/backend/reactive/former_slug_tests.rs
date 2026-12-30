@@ -98,32 +98,12 @@ async fn a_former_slug_is_not_found_without_its_agent_and_checked_by_uid() {
 
 #[test]
 fn a_delivery_through_a_former_slug_is_logged_once_an_hour_per_name() {
-    #[derive(Clone, Default)]
-    struct Capture(Arc<Mutex<Vec<u8>>>);
-    impl std::io::Write for Capture {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(buf);
-            Ok(buf.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Capture {
-        type Writer = Capture;
-        fn make_writer(&'a self) -> Capture {
-            self.clone()
-        }
-    }
-    let out = Capture::default();
-    let subscriber = tracing_subscriber::fmt().with_writer(out.clone()).with_max_level(tracing::Level::INFO).finish();
-    tracing::subscriber::with_default(subscriber, || {
+    let text = crate::test_support::captured_log(|| {
         for _ in 0..3 {
             note_delivery("former-log-a", UID);
         }
         note_delivery("FORMER-LOG-B", UID);
     });
-    let text = String::from_utf8(out.0.lock().unwrap().clone()).unwrap();
     assert_eq!(text.matches("former-log-a").count(), 1, "{text}");
     assert_eq!(text.matches("FORMER-LOG-B").count(), 1, "{text}");
 }

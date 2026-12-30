@@ -35,7 +35,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 /// The last AgentMux version this channel ran, in its folder.
-pub const RECORD_FILE: &str = "agentmux-last-version.json";
+pub const RECORD_FILE: &str = agentmux_common::data_paths::LAST_VERSION_FILE;
 /// How long after an upgrade resumed agents are still told.
 pub const PENDING_FOR: Duration = Duration::from_secs(60 * 60);
 /// Where the note waits for the agent's next turn.
@@ -90,6 +90,11 @@ fn read(dir: &Path) -> Option<Record> {
 /// The version that last started in the channel folder `dir`.
 pub(crate) fn last_started_version(dir: &Path) -> Option<String> {
     read(dir).map(|r| r.version)
+}
+
+/// The version that last started in the channel folder `dir`, and when (ms since 1970).
+pub(crate) fn last_start(dir: &Path) -> Option<(String, i64)> {
+    read(dir).map(|r| (r.version, r.at))
 }
 
 /// Replace the record (`std::fs::rename` replaces an existing file on
@@ -297,6 +302,7 @@ pub fn init(store: Arc<crate::backend::storage::store::Store>) {
         let dir = paths.instance_dir.clone();
         let now = agentmux_common::time::now_ms();
         let upgraded = observe_start(&dir, env!("CARGO_PKG_VERSION"), now);
+        crate::migrations::carry_started::mark_started(&paths.data_dir);
         let _ = STARTED.set(Started {
             version: env!("CARGO_PKG_VERSION").to_string(),
             upgraded_from: upgraded.as_ref().filter(|u| u.at_ms == now).map(|u| u.from.clone()),

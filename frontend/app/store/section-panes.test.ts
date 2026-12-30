@@ -10,7 +10,8 @@ import { formatLink, parseLink } from "@/app/deeplinks/parse";
 const open = vi.hoisted(() => vi.fn(async (_req: unknown, _opts: unknown) => ({ outcome: "opened", label: "" })));
 vi.mock("@/app/deeplinks/open", () => ({ openDestination: open }));
 
-import { openConnectors, openInstructionSets, openMemory } from "./section-panes";
+import { CONNECTORS_SECTIONS, openConnectors, openInstructionSets, openMemory } from "./section-panes";
+import { onSrvInfo } from "./srv-info";
 
 const PERSON = { source: { kind: "person", via: "click" } };
 
@@ -48,11 +49,11 @@ describe("openConnectors / openMemory", () => {
         expect(lastLink()).toBe("agentmux://memory/personal?agent=uid-x");
     });
 
-    it("default to Accounts and Skills", async () => {
+    it("default to Accounts and Workspace instructions", async () => {
         await openConnectors();
         expect(lastLink()).toBe("agentmux://connectors/accounts");
         await openMemory();
-        expect(lastLink()).toBe("agentmux://memory/skills");
+        expect(lastLink()).toBe("agentmux://memory/global");
     });
 
     it("opens the new sections and still parses the old History and Metrics links", async () => {
@@ -64,5 +65,17 @@ describe("openConnectors / openMemory", () => {
         expect(lastLink()).toBe("agentmux://memory/history");
         await openMemory("metrics");
         expect(lastLink()).toBe("agentmux://memory/metrics");
+    });
+});
+
+describe("the Connectors pane's Remotes tooltip", () => {
+    it("names WSL only where the server runs on Windows", () => {
+        const tip = () => CONNECTORS_SECTIONS.items.find((i) => i.id === "remotes")!.tooltip;
+        onSrvInfo({ version: "1", platform: "linux" });
+        expect(tip()).toBe("Remote machines (SSH)");
+        onSrvInfo({ version: "1", platform: "win32" });
+        expect(tip()).toBe("Remote machines (SSH, WSL)");
+        onSrvInfo({ version: "1" });
+        expect(tip()).toBe("Remote machines (SSH)");
     });
 });

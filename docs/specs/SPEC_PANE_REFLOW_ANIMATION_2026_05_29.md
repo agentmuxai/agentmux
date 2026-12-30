@@ -4,7 +4,7 @@
 - **Author:** AgentX
 - **Status:** Design / implementation plan
 - **Area:** [`frontend/layout/`](../../frontend/layout), [`frontend/app/block/`](../../frontend/app/block), [`frontend/app/view/browser/`](../../frontend/app/view/browser) (+ reuses existing `agentmux-cef` IPC; **no new Rust required**)
-- **Supersedes the approach in:** PR #1156 (the `DefaultAnimationTimeS 0→0.15` one-liner — ineffective; see [`docs/analysis/ANALYSIS_PANE_OPEN_CLOSE_ANIMATION_2026_05_29.md`](../analysis/ANALYSIS_PANE_OPEN_CLOSE_ANIMATION_2026_05_29.md))
+- **Supersedes the approach in:** PR #1156 (the `DefaultAnimationTimeS 0→0.15` one-liner — ineffective; see `ANALYSIS_PANE_OPEN_CLOSE_ANIMATION_2026_05_29.md`)
 - **Goal:** When a pane opens/closes/splits/rebalances, **all** panes — DOM (terminal/agent/editor) **and** native browser panes — glide to their new geometry over ~150 ms instead of snapping.
 
 ---

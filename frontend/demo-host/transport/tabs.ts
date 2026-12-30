@@ -7,7 +7,7 @@
  */
 
 import type { DemoStore, ServiceAnswer, ServiceCall } from "./answer";
-import { DEMO } from "./seed";
+import { AGENT_BLOCK_IDS, DEMO } from "./seed";
 
 type Obj = Record<string, unknown>;
 
@@ -93,11 +93,14 @@ function reorderTab(store: DemoStore, tabId: string, to: number): ServiceAnswer 
 }
 
 /** A closed pane leaves its tab's list, so the app does not bring it back as a stray. */
-function deleteBlock(store: DemoStore, blockId: string): ServiceAnswer {
+function dropBlock(store: DemoStore, blockId: string): (Obj | null)[] {
     const tabId = String(store.get(`block:${blockId}`)?.parentoref ?? "").replace(/^tab:/, "");
     const blocks = (store.get(`tab:${tabId}`)?.blockids as string[] | undefined) ?? [];
     const tab = blocks.includes(blockId) ? change(store, `tab:${tabId}`, { blockids: blocks.filter((id) => id !== blockId) }) : null;
-    return answered(null, [tab], `block:${blockId}`);
+    // srv keeps an agent running when its pane closes, and marks its block; the app then offers Open and Shutdown.
+    const meta = store.get(`block:${blockId}`)?.meta as Obj | undefined;
+    const parked = AGENT_BLOCK_IDS.includes(blockId) ? change(store, `block:${blockId}`, { meta: { ...meta, "agent:parked": true } }) : null;
+    return [tab, parked];
 }
 
 /** The answer to a tab or pane-list call, or null when the call is something else. */
@@ -105,7 +108,12 @@ export function answerTabs(call: ServiceCall, store: DemoStore): ServiceAnswer |
     const { service, method, args } = call;
     const text = (at: number) => String(args[at] ?? "");
     if (service === "object") {
-        if (method === "DeleteBlock") return deleteBlock(store, text(0));
+        if (method === "DeleteBlock") return answered(null, dropBlock(store, text(0)), `block:${text(0)}`);
+        // The app closes a pane with all its tabs at once.
+        if (method === "ClosePane") {
+            const ids = Array.isArray(args[0]) ? (args[0] as string[]) : [];
+            return answered(null, ids.flatMap((id) => dropBlock(store, id)), `block:${ids.join(",")}`);
+        }
         if (method === "UpdateTabName") return answered(null, [change(store, `tab:${text(0)}`, { name: text(1) })], `tab:${text(0)}`);
         return null;
     }

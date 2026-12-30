@@ -173,6 +173,11 @@ impl<'a> Scheduler<'a> {
                 }),
                 held: self.held.iter().map(|e| e.id.clone()).collect(),
                 spent_by: self.spent_by.iter().map(|(id, usd)| (id.to_string(), *usd)).collect(),
+                unpriced: {
+                    let mut unpriced: Vec<String> = self.unpriced.iter().map(|id| id.to_string()).collect();
+                    unpriced.sort_unstable();
+                    unpriced
+                },
                 loop_elapsed_ms: self.loop_started.iter().map(|(id, since)| (id.clone(), ms(since))).collect(),
                 response: self.response.clone(),
             },
@@ -227,6 +232,7 @@ impl<'a> Scheduler<'a> {
         for (id, usd) in &c.position.spent_by {
             spent_by.insert(node(id)?, *usd);
         }
+        let unpriced = c.position.unpriced.iter().map(|id| node(id)).collect::<Result<HashSet<_>, _>>()?;
         let mut history = HashMap::new();
         for (id, past) in &c.history {
             history.insert(node(id)?, past.iter().cloned().collect::<VecDeque<_>>());
@@ -263,6 +269,7 @@ impl<'a> Scheduler<'a> {
         self.held = held;
         self.rounds = rounds;
         self.spent_by = spent_by;
+        self.unpriced = unpriced;
         self.history = history;
         self.loop_started = loop_started;
         self.spent = c.cost_usd;
@@ -303,6 +310,19 @@ impl<'a> Scheduler<'a> {
         }
     }
 
+    /// The blocks that were running when the run stopped may have spent, and nothing said how much: their cost is
+    /// not all known, whatever running them again, or a person's answer, says. For a for-each it is its body's.
+    pub(super) fn mark_unheard_steps(&mut self) {
+        for (id, _) in self.in_flight.clone() {
+            let node = self.node_of[id];
+            let ran = if kind_of(node) == Ok(BlockKind::ForEach) { self.body_of(node) } else { Some(id) };
+            if let Some(id) = ran.filter(|id| matches!(kind_of(self.node_of[id]), Ok(BlockKind::Agent | BlockKind::Drone))) {
+                self.unpriced.insert(id);
+                self.spent_by.entry(id).or_default();
+            }
+        }
+    }
+
     /// Show what the restored blocks did, as the run's own block states, so what
     /// a person sees of a resumed run is not blank where blocks already ran.
     pub(super) async fn show_restored(&self) {
@@ -316,8 +336,9 @@ impl<'a> Scheduler<'a> {
             let spends = self.node_of.get(*id).is_some_and(|n| kind_of(n).is_ok_and(|k| matches!(k, BlockKind::Drone | BlockKind::Agent)));
             let spent = self.spent_by.get(*id).copied().unwrap_or(0.0);
             if let (true, Some(out)) = (spends && spent > 0.0, output.as_mut()) {
-                let counted = out.get("cost_usd").and_then(serde_json::Value::as_f64).unwrap_or(0.0);
-                if spent > counted {
+                // A cost that is not known (`null`) stays that way.
+                let said = out.get("cost_usd");
+                if !said.is_some_and(serde_json::Value::is_null) && spent > said.and_then(serde_json::Value::as_f64).unwrap_or(0.0) {
                     if let Some(map) = out.as_object_mut() {
                         map.insert("cost_usd".to_string(), serde_json::json!(spent));
                     }

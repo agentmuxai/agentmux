@@ -2,6 +2,7 @@
 // Copyright 2025-2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { UnsavedHolderPanel } from "@/app/view/editor/unsaved-holders";
 import {
     BlockComponentModel2,
     BlockNodeModel,
@@ -27,7 +28,6 @@ import { PaneLoadingCover } from "@/app/element/PaneLoadingCover";
 import { registerPaneMounted } from "@/app/store/pane-content-holds";
 import { createPaneReadiness, PANE_REVEAL_BOUND_MS, type PaneReadinessPhase } from "@/app/store/pane-readiness";
 import { keepInactiveTabsLaidOut, useWindowTabDisplayed } from "@/app/workspace/window-tab-visibility";
-import { ErrorBoundary } from "@/element/errorboundary";
 import { CenteredDiv } from "@/element/quickelems";
 import { NodeModel, useDebouncedNodeInnerRect } from "@/layout/index";
 import { afterControlPaint } from "@/layout/lib/controls/controlPath";
@@ -35,7 +35,7 @@ import { counterInc } from "@/store/global";
 import { getBlockComponentModel, registerBlockComponentModel, unregisterBlockComponentModel } from "@/store/block-component-registry";
 import { getMuxObjectAtom, makeORef, useMuxObjectValue } from "@/store/mos";
 import { focusBlockAfterShown, giveBlockFocus } from "@/app/store/focusManager";
-import { focusedBlockId } from "@/util/focusutil";
+import { focusedBlockId, userCaretInBlock } from "@/util/focusutil";
 import { isBlank, useAtomValueSafe } from "@/util/util";
 import clsx from "clsx";
 import type { JSX } from "solid-js";
@@ -297,6 +297,29 @@ function BlockPreview({ nodeModel, viewModel }: FullBlockProps): JSX.Element {
     );
 }
 
+/** Ask the host to give this window's own page the keyboard. Costs nothing when the page has it. Also asked by a click
+ *  where the caret already is, which fires no focus event: the window can be without the keyboard all the same (one
+ *  opened behind another by an upgrade), so the caret blinks and what is typed goes nowhere. */
+function askForKeys(): void {
+    const windowLabel = new URLSearchParams(window.location.search).get("windowLabel") ?? "main";
+    getApi().reclaimWindowFocus(windowLabel).catch(() => {});
+}
+
+/** A hidden input the pane's focus can rest on when its view has nothing to focus. */
+function FocusAnchor(props: { blockId: string }): JSX.Element {
+    return (
+        <div class="block-focuselem">
+            <input
+                type="text"
+                value=""
+                id={`${props.blockId}-dummy-focus`}
+                class="dummy-focus" aria-label={t("block.focusAnchor")} data-raw-text-field="a hidden focus anchor that is never typed into, not a field"
+                onInput={() => {}}
+            />
+        </div>
+    );
+}
+
 function BlockFull({ nodeModel, viewModel, covered, bodyOpen }: FullBlockProps & { bodyOpen?: () => boolean }): JSX.Element {
     counterInc("render-BlockFull");
     let blockRef: { current: HTMLDivElement | null } = { current: null };
@@ -349,9 +372,7 @@ function BlockFull({ nodeModel, viewModel, covered, bodyOpen }: FullBlockProps &
         // reclaims focus to `label=main` (the first non-pane browser
         // in state.browsers) — clicking an input in window 2 would
         // steal focus back to window 1.
-        const params = new URLSearchParams(window.location.search);
-        const windowLabel = params.get("windowLabel") ?? "main";
-        getApi().reclaimWindowFocus(windowLabel).catch(() => {});
+        askForKeys();
     };
 
     // Same routine every pane-selection path uses — see giveBlockFocus().
@@ -384,6 +405,8 @@ function BlockFull({ nodeModel, viewModel, covered, bodyOpen }: FullBlockProps &
         const focusWithin = focusedBlockId() == nodeModel.blockId;
         if (!focusWithin) {
             setFocusTarget();
+        } else if (userCaretInBlock(nodeModel.blockId)) {
+            askForKeys();
         }
         if (!isFocused()) {
             nodeModel.focusNode();
@@ -404,30 +427,21 @@ function BlockFull({ nodeModel, viewModel, covered, bodyOpen }: FullBlockProps &
             viewModel={viewModel}
         >
             <PaneModalHost blockId={nodeModel.blockId} paneZoom={paneZoomLevel()}>
-                <div class="block-focuselem">
-                    <input
-                        type="text"
-                        value=""
-                        id={`${nodeModel.blockId}-dummy-focus`}
-                        class="dummy-focus" aria-label={t("block.focusAnchor")} data-raw-text-field="a hidden focus anchor that is never typed into, not a field"
-                        onInput={() => {}}
-                    />
-                </div>
+                <FocusAnchor blockId={nodeModel.blockId} />
+                <UnsavedHolderPanel blockId={nodeModel.blockId} />
                 <div
                     class={clsx("block-content", { "block-no-padding": noPadding, "block-content--held": bodyHold() !== null, "block-content--waiting": bodyOpen?.() === false })}
                     ref={(el) => { contentRef.current = el; }}
                     style={blockContentStyle()}
                 >
-                    <ErrorBoundary>
-                        {/* A view that suspends AFTER the pane is live stays where it is, with
-                            its size and scroll (PaneViewBoundary); a read that stays pending
-                            gets a mark over it. Not folded into the cover (not initial
-                            assembly), but suppressed while the cover is up over this box:
-                            "two brains at once". SPEC_PANE_LOADING_CONSOLIDATION §5.3. */}
-                        <PaneViewBoundary fallback={<Show when={!covered?.()}><BlockSuspenseSpinner blockId={nodeModel.blockId} agent={() => agentNameOf(blockData())} /></Show>}>
-                            {catchPaneErrors(nodeModel.blockId, "body", () => <PaneView blockId={nodeModel.blockId} blockRef={blockRef} contentRef={contentRef} viewType={blockViewType()} viewModel={viewModel} />)}
-                        </PaneViewBoundary>
-                    </ErrorBoundary>
+                    {/* A view that suspends AFTER the pane is live stays where it is, with
+                        its size and scroll (PaneViewBoundary); a read that stays pending
+                        gets a mark over it. Not folded into the cover (not initial
+                        assembly), but suppressed while the cover is up over this box:
+                        "two brains at once". SPEC_PANE_LOADING_CONSOLIDATION §5.3. */}
+                    <PaneViewBoundary fallback={<Show when={!covered?.()}><BlockSuspenseSpinner blockId={nodeModel.blockId} agent={() => agentNameOf(blockData())} /></Show>}>
+                        {catchPaneErrors(nodeModel.blockId, "body", () => <PaneView blockId={nodeModel.blockId} blockRef={blockRef} contentRef={contentRef} viewType={blockViewType()} viewModel={viewModel} />)}
+                    </PaneViewBoundary>
                 </div>
             </PaneModalHost>
         </BlockFrame>

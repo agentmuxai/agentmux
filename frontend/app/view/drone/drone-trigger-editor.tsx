@@ -7,17 +7,20 @@
 // Fields the editor does not show (a template, its params, outputs, secrets, retries, approval,
 // results, and filter keys it does not collect) are carried through from the stored trigger untouched.
 
-import { For, Show, createSignal, type JSX } from "solid-js";
+import { For, Show, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
 import { createStore, type SetStoreFunction } from "solid-js/store";
 
-import { Button, Field, SegmentedControl, Select, TextInput, type SelectOption } from "@/app/element/ui";
+import { Button, Field, SegmentedControl, TextInput, type SelectOption } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import type { DroneTrigger } from "@/types/rpc/DroneTrigger";
 import type { TriggerCaps } from "@/types/rpc/TriggerCaps";
 import type { TriggerPolicy } from "@/types/rpc/TriggerPolicy";
+import { useAgentList } from "@/app/view/agent/use-agent-list";
 import { describeCron } from "../warden-jobs/jobs-format";
-import { EVENT_SOURCES, eventSourceLabel, triggerKindLabel } from "./drone-trigger-kind";
+import { EVENT_SOURCES, eventSourceLabel, isTriggerOff, triggerKindLabel } from "./drone-trigger-kind";
 import type { DroneViewModel } from "./drone-model";
+import { breakable, Whole, WholeSelect } from "./drone-whole";
+import { noCostStep, NO_COST_TIMEOUT_MINUTES, type NoCostStep } from "./drone-no-cost";
 
 /** A trigger's editable fields, as text (numbers blank when unset), mirroring the Jobs editor's draft. */
 export interface TriggerForm {
@@ -306,14 +309,16 @@ interface FormProps {
     set: SetStoreFunction<TriggerForm>;
 }
 
+// A box keeps its heading beside it, so a filled one still says what it is: its placeholder is an example value, or ""
+// (without one, a compact Field would make the heading the ghost text, gone once the box is filled).
 const numField = (props: FormProps, key: keyof TriggerForm, label: string) => (
     <Field label={label} layout="compact">
-        <TextInput type="number" min="0" value={props.form[key] as string} onInput={(e) => props.set(key, e.currentTarget.value)} />
+        <TextInput type="number" min="0" value={props.form[key] as string} onInput={(e) => props.set(key, e.currentTarget.value)} placeholder="" />
     </Field>
 );
 
-/** When it runs: the kind, and the fields that kind reads. */
-function WhenFields(props: FormProps): JSX.Element {
+/** When it runs: the kind, and the fields that kind reads. `off`: the trigger being edited will not start by itself. */
+export function WhenFields(props: FormProps & { off: boolean }): JSX.Element {
     const kinds = (): SelectOption[] => [
         { value: "cron", label: t("drone.when.kindCron") },
         { value: "every", label: t("drone.when.kindEvery") },
@@ -331,30 +336,35 @@ function WhenFields(props: FormProps): JSX.Element {
                     <Field
                         label={t("jobs.fields.cron")}
                         layout="compact"
-                        hint={props.form.cron.trim() ? describeCron(props.form.cron, props.form.tz || "UTC") : undefined}
+                        hint={props.form.cron.trim() ? breakable(describeCron(props.form.cron, props.form.tz || "UTC")) : undefined}
                         description={t("jobs.fields.cronHelp")}
                     >
-                        <TextInput value={props.form.cron} onInput={(e) => props.set("cron", e.currentTarget.value)} spellcheck={false} />
+                        <TextInput value={props.form.cron} onInput={(e) => props.set("cron", e.currentTarget.value)} spellcheck={false} placeholder="" />
                     </Field>
                     <Field label={t("jobs.fields.timeZone")} layout="compact" description={t("jobs.fields.timeZoneHelp")}>
-                        <TextInput value={props.form.tz} onInput={(e) => props.set("tz", e.currentTarget.value)} spellcheck={false} />
+                        <TextInput value={props.form.tz} onInput={(e) => props.set("tz", e.currentTarget.value)} spellcheck={false} placeholder="" />
                     </Field>
                 </div>
             </Show>
             <Show when={props.form.kind === "every"}>
                 <Field label={t("jobs.fields.everyMinutes")} layout="compact" description={t("drone.when.everyHelp")}>
-                    <TextInput type="number" min="1" value={props.form.everyMinutes} onInput={(e) => props.set("everyMinutes", e.currentTarget.value)} />
+                    <TextInput type="number" min="1" value={props.form.everyMinutes} onInput={(e) => props.set("everyMinutes", e.currentTarget.value)} placeholder="" />
                 </Field>
             </Show>
             <Show when={props.form.kind === "once"}>
                 <Field label={t("jobs.fields.at")} layout="compact" description={t("jobs.fields.atHelp")}>
-                    <TextInput type="datetime-local" value={props.form.onceAt} onInput={(e) => props.set("onceAt", e.currentTarget.value)} />
+                    <TextInput type="datetime-local" value={props.form.onceAt} onInput={(e) => props.set("onceAt", e.currentTarget.value)} placeholder="" />
+                    {/* A very narrow date box shows the day and cuts the time off. */}
+                    <Whole text={props.form.onceAt.replace("T", " ")} />
                 </Field>
+                <Show when={props.off && new Date(props.form.onceAt).getTime() > Date.now()}>
+                    <p class="drone-trigger-note">{t("drone.when.offUntilResume")}</p>
+                </Show>
             </Show>
             <Show when={props.form.kind === "event"}>
                 <div class="drone-when-grid">
                     <Field label={t("drone.when.source")} layout="compact">
-                        <Select
+                        <WholeSelect
                             value={props.form.source}
                             onChange={(v) => props.set("source", v)}
                             options={[
@@ -377,14 +387,14 @@ function WhenFields(props: FormProps): JSX.Element {
 function EventFilterFields(props: FormProps): JSX.Element {
     const text = (key: keyof TriggerForm, label: string, help?: string) => (
         <Field label={label} layout="compact" description={help}>
-            <TextInput value={props.form[key] as string} onInput={(e) => props.set(key, e.currentTarget.value)} spellcheck={false} />
+            <TextInput value={props.form[key] as string} onInput={(e) => props.set(key, e.currentTarget.value)} spellcheck={false} placeholder="" />
         </Field>
     );
     return (
         <>
             <Show when={props.form.source === "app_event"}>
                 <Field label={t("drone.when.filterEvent")} layout="compact">
-                    <Select
+                    <WholeSelect
                         value={props.form.filterEvent}
                         onChange={(v) => props.set("filterEvent", v)}
                         options={[
@@ -399,7 +409,7 @@ function EventFilterFields(props: FormProps): JSX.Element {
                     {text("filterPath", t("drone.when.filterPath"), t("drone.when.filterPathHelp"))}
                     {text("filterGlob", t("drone.when.filterGlob"))}
                     <Field label={t("drone.when.filterChange")} layout="compact">
-                        <Select
+                        <WholeSelect
                             value={props.form.filterChange}
                             onChange={(v) => props.set("filterChange", v)}
                             options={[
@@ -417,7 +427,7 @@ function EventFilterFields(props: FormProps): JSX.Element {
             <Show when={props.form.source === "poll"}>
                 <div class="drone-when-grid">
                     <Field label={t("drone.when.filterQuery")} layout="compact">
-                        <Select
+                        <WholeSelect
                             value={props.form.filterQuery}
                             onChange={(v) => props.set("filterQuery", v)}
                             options={[...POLL_QUERIES.map((q) => ({ value: q, label: q })), ...(!POLL_QUERIES.includes(props.form.filterQuery) && props.form.filterQuery ? [{ value: props.form.filterQuery, label: props.form.filterQuery }] : [])]}
@@ -445,7 +455,7 @@ function PolicyFields(props: FormProps): JSX.Element {
         <>
             <div class="drone-when-grid">
                 <Field label={t("jobs.fields.overlap")} layout="compact">
-                    <Select
+                    <WholeSelect
                         value={props.form.overlap}
                         onChange={(v) => props.set("overlap", v)}
                         options={[
@@ -456,7 +466,7 @@ function PolicyFields(props: FormProps): JSX.Element {
                     />
                 </Field>
                 <Field label={t("jobs.fields.catchUp")} layout="compact" description={t("jobs.fields.catchUpHelp")}>
-                    <Select
+                    <WholeSelect
                         value={props.form.catchUp}
                         onChange={(v) => props.set("catchUp", v)}
                         options={[
@@ -467,22 +477,24 @@ function PolicyFields(props: FormProps): JSX.Element {
                 </Field>
                 {numField(props, "timeoutMinutes", t("jobs.fields.timeout"))}
                 <Field label={t("jobs.fields.group")} layout="compact" description={t("jobs.fields.groupHelp")}>
-                    <TextInput value={props.form.group} onInput={(e) => props.set("group", e.currentTarget.value)} spellcheck={false} />
+                    <TextInput value={props.form.group} onInput={(e) => props.set("group", e.currentTarget.value)} spellcheck={false} placeholder="" />
                 </Field>
                 <Field label={t("jobs.fields.capRun")} layout="compact">
-                    <TextInput type="number" min="0" step="any" value={props.form.runCap} onInput={(e) => props.set("runCap", e.currentTarget.value)} />
+                    <TextInput type="number" min="0" step="any" value={props.form.runCap} onInput={(e) => props.set("runCap", e.currentTarget.value)} placeholder="" />
                 </Field>
                 <Field label={t("jobs.fields.capDay")} layout="compact">
-                    <TextInput type="number" min="0" step="any" value={props.form.dayCap} onInput={(e) => props.set("dayCap", e.currentTarget.value)} />
+                    <TextInput type="number" min="0" step="any" value={props.form.dayCap} onInput={(e) => props.set("dayCap", e.currentTarget.value)} placeholder="" />
                 </Field>
                 {numField(props, "messagesPerDay", t("jobs.fields.messagesPerDay"))}
                 {numField(props, "maxFires", t("drone.when.maxFires"))}
                 {numField(props, "maxAgeSecs", `${t("drone.when.maxAgeSecs")} (${t("drone.when.seconds")})`)}
                 <Field label={t("drone.when.runOnHost")} layout="compact" description={t("drone.when.runOnHelp")}>
                     <TextInput value={props.form.runOnHost} onInput={(e) => props.set("runOnHost", e.currentTarget.value)} spellcheck={false} placeholder={t("drone.when.runOnNone")} />
+                    <Whole example text={props.form.runOnHost ? undefined : t("drone.when.runOnNone")} />
                 </Field>
                 <Field label={t("drone.when.runOnLabel")} layout="compact">
                     <TextInput value={props.form.runOnLabel} onInput={(e) => props.set("runOnLabel", e.currentTarget.value)} spellcheck={false} placeholder={t("drone.when.runOnLabelExample")} />
+                    <Whole example text={props.form.runOnLabel ? undefined : t("drone.when.runOnLabelExample")} />
                 </Field>
             </div>
         </>
@@ -494,22 +506,43 @@ export function TriggerEditor(props: { model: DroneViewModel; trigger: DroneTrig
     const m = props.model;
     const [form, setForm] = createStore<TriggerForm>(formFromTrigger(props.trigger));
     const [errors, setErrors] = createSignal<string[]>([]);
-    const save = () => {
-        const built = triggerFromForm(form, props.trigger, m.draftAtom().name);
+    const asOpened = JSON.stringify(formFromTrigger(props.trigger));
+    // Read from the draft by id: Pause and Resume change it while the editor is open.
+    const off = () => {
+        const now = m.triggersAtom().find((other) => other.id === props.trigger?.id);
+        return now != null && isTriggerOff(now);
+    };
+    // reactive-coverage: one-shot the list is read when the editor opens and again on every `agents:changed`, by the shared agent list
+    const [agents] = useAgentList();
+    const noCost = createMemo(() => noCostStep(m.draftAtom().graph, agents() ?? []));
+    const noCostLine = (step: NoCostStep): string => {
+        const named = { agent: step.agent, provider: step.provider };
+        return step.timeoutLimitsIt ? t("drone.when.noCostTimeout", { ...named, minutes: String(NO_COST_TIMEOUT_MINUTES) }) : t("drone.when.noCost", named);
+    };
+    const save = (): boolean => {
+        // A pause or resume may have landed since the form opened: the draft's is kept, not the form's.
+        const now = m.triggersAtom().find((trigger) => trigger.id === props.trigger?.id);
+        const base = props.trigger && now ? { ...props.trigger, enabled: now.enabled, paused_reason: now.paused_reason } : props.trigger;
+        const built = triggerFromForm(form, base, m.draftAtom().name);
         if (built.errors.length > 0) {
             setErrors(built.errors);
-            return;
+            return false;
         }
+        // Where the timeout is what limits the spending, a trigger is not saved without one (job_caps::apply_rules).
+        if (noCost()?.timeoutLimitsIt) built.trigger.policy.timeout_minutes ??= NO_COST_TIMEOUT_MINUTES;
         m.upsertTrigger(built.trigger);
         props.onClose();
+        return true;
     };
+    onCleanup(m.watchTriggerForm({ edited: () => JSON.stringify(form) !== asOpened, commit: save }));
     return (
         <div class="drone-when-editor">
             <Field label={t("drone.when.name")} layout="compact">
                 <TextInput value={form.name} onInput={(e) => setForm("name", e.currentTarget.value)} spellcheck={false} placeholder={m.draftAtom().name} />
             </Field>
-            <WhenFields form={form} set={setForm} />
+            <WhenFields form={form} set={setForm} off={off()} />
             <PolicyFields form={form} set={setForm} />
+            <Show when={noCost()}>{(step) => <p class="drone-trigger-note">{noCostLine(step())}</p>}</Show>
             <p class="drone-trigger-note">{t("drone.when.draftHint")}</p>
             <Show when={errors().length > 0}>
                 <ul class="drone-when-errors">

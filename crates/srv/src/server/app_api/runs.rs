@@ -22,7 +22,7 @@ use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::COMMAND_RUNS_LIST;
 use crate::backend::storage::cron::CronJob;
 use crate::backend::storage::drone_store::DroneStore;
-use crate::backend::storage::job_runs::{JobFlag, JobRun};
+use crate::backend::storage::job_runs::{reason, state, JobFlag, JobRun};
 use crate::drone::types::{DroneDefinition, DroneTrigger};
 use crate::server::app_api::jobs::DroppedEvents;
 use crate::server::AppState;
@@ -140,10 +140,27 @@ fn ledger(state: &AppState) -> Result<Arc<RunLedger>, String> {
     state.cron_scheduler.runs().cloned().ok_or_else(|| "the run ledger isn't ready".to_string())
 }
 
+/// What a `pending` run that has ended came to; `None` for any other run. The ledger keeps its state, so an end time is
+/// what says it waits no more.
+pub(crate) fn ended_pending(run: &JobRun) -> Option<&'static str> {
+    if run.state != state::PENDING || run.ended_at_ms.is_none() {
+        return None;
+    }
+    Some(match run.reason.as_str() {
+        reason::EXPIRED => "missed",
+        reason::PASSED_ON => "passed_on",
+        _ => "skipped",
+    })
+}
+
 fn result_of(run: &JobRun, drone_run: Option<&crate::drone::types::DroneRun>) -> String {
+    if let Some(result) = ended_pending(run) {
+        return result.to_string();
+    }
     if matches!(run.state.as_str(), "skipped" | "missed" | "pending" | "lost") {
         return run.state.clone();
     }
+    let drone_run = drone_run.filter(|_| run.links[crate::backend::jobs::held::SENT_FROM_HOLD] != serde_json::json!(true));
     if let Some(d) = drone_run {
         if matches!(run.state.as_str(), "scheduled" | "running") && matches!(d.status.as_str(), "done" | "failed" | "interrupted" | "cancelled") {
             return "running".to_string();
@@ -457,6 +474,24 @@ mod tests {
     }
 
     #[test]
+    fn a_run_sent_from_the_hold_shows_its_turn_and_not_the_step_that_held_it() {
+        let mut landed = run("j1", "cron", "schedule", "finished");
+        landed.infra = "ok".into();
+        landed.links = serde_json::json!({ "sent_from_hold": true });
+        let held_step = crate::drone::types::DroneRun {
+            id: "dr1".into(),
+            drone_id: "d1".into(),
+            status: "failed".into(),
+            started_at: 0,
+            ended_at: 1,
+            block_states: Default::default(),
+            output: String::new(),
+            error: "held".into(),
+        };
+        assert_eq!(result_of(&landed, Some(&held_step)), "done");
+    }
+
+    #[test]
     fn source_words_follow_the_ledger() {
         assert_eq!(source_of(&run("d1", "drone", "manual", "running")), "manual");
         let mut by_agent = run("d1", "drone", "manual", "running");
@@ -478,6 +513,17 @@ mod tests {
         let mut failed = ok.clone();
         failed.outcome = "failed".into();
         assert_eq!(result_of(&failed, None), "failed");
+    }
+
+    #[test]
+    fn a_pending_run_that_has_ended_is_not_shown_as_waiting() {
+        let mut ended = run("t1", "cron", "schedule", "pending");
+        assert_eq!(result_of(&ended, None), "pending");
+        ended.ended_at_ms = Some(1);
+        for (why, result) in [(reason::PAUSED, "skipped"), (reason::SUPERSEDED, "skipped"), (reason::EXPIRED, "missed")] {
+            ended.reason = why.into();
+            assert_eq!(result_of(&ended, None), result, "{why}");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

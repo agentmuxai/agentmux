@@ -131,6 +131,17 @@ describe("agents' desktop requests", () => {
         expect(close).not.toHaveBeenCalled();
     });
 
+    it("goes after a failed answer when srv no longer has the request", async () => {
+        onEvent!({ requests: [{ ...REQUEST, id: "r5" }], grants: [] });
+        await Promise.resolve();
+        const card = cardOf()!;
+        const Card = card.Component;
+        render(() => <Card {...card.props} close={vi.fn()} />);
+        answer.mockRejectedValue(new Error("that request was already answered"));
+        fireEvent.click(screen.getByRole("button", { name: "Don't allow" }));
+        await vi.waitFor(() => expect(cardOf()).toBeUndefined());
+    });
+
     it("goes when srv's list no longer has it (answered in another window), and the grants stay in force", async () => {
         onEvent!({ requests: [{ ...REQUEST, id: "r3" }], grants: [] });
         await Promise.resolve();

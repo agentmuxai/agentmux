@@ -12,4 +12,12 @@ outcome: string | null,
 /**
  * Why it didn't happen, in words.
  */
-error: string | null, };
+error: string | null, 
+/**
+ * `turn_on`: nothing was changed; the person is asked first, and a yes is the same call with `confirm_turn_on`.
+ */
+needs_confirmation: string | null, 
+/**
+ * With `needs_confirmation`: what turning the drone on lets it do, one line each.
+ */
+lines: Array<string>, };

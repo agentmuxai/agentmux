@@ -21,6 +21,7 @@ import {
     META_LIVE_PHRASE_AT,
     META_LIVE_PHRASE_SRC,
     META_RESTORED,
+    META_RESTORED_FROM_PROMPT,
     resolveSwarmLine,
     RESTORED_TOOLTIP,
     STATUS_NEEDS_YOU,
@@ -218,6 +219,30 @@ describe("resolveSwarmLine", () => {
         });
     });
 
+    it("ranks a prompt-derived restored line after a newer heuristic message, while keeping it muted when alone", () => {
+        const withNewMessage = {
+            [META_RESTORED]: "Fix the login redirect",
+            [META_RESTORED_FROM_PROMPT]: true,
+            [META_LAST_PROMPT]: "Update the docs",
+        };
+        expect(line({ meta: withNewMessage })).toEqual({ text: "Update the docs", source: "heuristic" });
+
+        const alone = {
+            [META_RESTORED]: "Fix the login redirect",
+            [META_RESTORED_FROM_PROMPT]: true,
+        };
+        const resolved = line({ meta: alone });
+        expect(resolved).toEqual({ text: "Fix the login redirect", source: "restored" });
+        expect(isMutedLine(resolved)).toBe(true);
+
+        // A real older restored title still outranks a newer heuristic message.
+        const realTitle = {
+            [META_RESTORED]: "Set up CI for the docs site",
+            [META_LAST_PROMPT]: "Update the docs",
+        };
+        expect(line({ meta: realTitle })).toEqual({ text: "Set up CI for the docs site", source: "restored" });
+    });
+
     it("describes what a running agent is doing when nothing else is known", () => {
         expect(line({ status: "running", currentTool: "Bash" })).toEqual({ text: STATUS_WORKING, source: "status" });
         expect(line({ status: "running" })).toEqual({ text: STATUS_THINKING, source: "status" });
@@ -230,7 +255,21 @@ describe("resolveSwarmLine", () => {
         // A transcript is history too: providers with no context reading
         // (codex, gemini, …) and panes that haven't mirrored one yet.
         expect(line({ meta: { "session:line_count": 40 } })).toEqual({ text: STATUS_SUMMARIZING, source: "status" });
+    });
+
+    it("names the failure the last turn ended on, not completed work, until the agent works again", () => {
+        const meta = { "session:line_count": 40, "agent:last_failure": { code: "killed", title: "Agent process was killed" } };
+        expect(line({ meta })).toEqual({ text: "Agent process was killed", source: "status" });
+        expect(line({ meta, status: "running" }).text).toBe(STATUS_THINKING);
+        expect(line({ meta: { ...meta, "agent:last_failure": null } }).text).toBe(STATUS_SUMMARIZING);
         expect(line({ meta: { "session:line_count": 0 } })).toEqual({ text: STATUS_NO_ACTIVITY, source: "status" });
+    });
+
+    it("names a saved route that can't be used as that, not as a route that refused", () => {
+        const failure = { code: "route_refused", title: "The model route refused the request", detail: "model route can't be used: its saved route can't be read." };
+        expect(line({ meta: { "agent:last_failure": failure } }).text).toBe("This agent's saved model can't be used");
+        const refused = { ...failure, detail: "bedrock refused the request" };
+        expect(line({ meta: { "agent:last_failure": refused } }).text).toBe("The model route refused the request");
     });
 
     it("is never empty, whatever the meta holds", () => {

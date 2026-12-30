@@ -56,6 +56,46 @@ pub struct CommandSkillCatalogSetReachData {
     pub new_agents: bool,
 }
 
+/// `skill.learned.list` — window-scoped. The skills AgentMux learned from finished tasks, archived ones too.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandSkillLearnedListData {}
+
+/// One learned skill: its catalog entry's name and what is kept about it outside the `SKILL.md`.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct LearnedSkillItem {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub scope: crate::backend::learned_skills::record::Scope,
+    pub state: crate::backend::learned_skills::record::State,
+    /// The id of the agent it was learned from.
+    pub agent: String,
+    /// The numbers of the tasks that taught it, oldest first.
+    #[ts(type = "Array<number>")]
+    pub taught_by: Vec<u64>,
+    #[ts(type = "number")]
+    pub use_count: u64,
+    #[ts(type = "number | null")]
+    pub last_used_ms: Option<i64>,
+}
+
+/// `skill.learned.set_archived` — window-scoped. Take a learned skill out of every index, or bring it back.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandSkillLearnedSetArchivedData {
+    pub skill_id: String,
+    pub archived: bool,
+}
+
+/// `changed` is false when the skill was not learned or was already where asked.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct SkillLearnedChanged {
+    pub changed: bool,
+}
+
 /// `skill.catalog.set_opt_out` — window-scoped. One agent opts out of a catalog skill that reaches
 /// it through "every agent" or "new agents" (or comes back in). It cancels the reach only: an
 /// explicit bind to the agent still gives it the skill.

@@ -120,6 +120,10 @@ pub(crate) fn parse_event(event: &str, scopes: &[String], data: Option<&serde_js
     }
     if event == crate::backend::mps::EVENT_AGENT_FAILURE {
         let block_id = scopes.iter().find_map(|s| s.strip_prefix("block:"))?.to_string();
+        // A check AgentMux started that finds the limit still there is not the worker stopping (`limit_evidence`).
+        if d.get("code").and_then(|c| c.as_str()) == Some("usage_limit") && crate::backend::limit_evidence::is_checking(&block_id) {
+            return None;
+        }
         let title = d.get("title").and_then(|t| t.as_str()).unwrap_or("an error").to_string();
         return Some(WorkerEvent::Failed { block_id, title });
     }
@@ -136,12 +140,21 @@ pub fn install(
     config: Arc<crate::backend::wconfig::ConfigState>,
 ) {
     let _ = WORK.set(work.clone());
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<WorkerEvent>();
+    // With each event, the held message whose try published it, if a failure of one.
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(WorkerEvent, Option<String>)>();
     let observer_tx = tx.clone();
     // Observers run inside `Broker::publish`, under its locks: parse and hand off only.
     broker.add_observer(Arc::new(move |ev: &MuxEvent| {
         if let Some(e) = parse_event(&ev.event, &ev.scopes, ev.data.as_ref()) {
-            let _ = observer_tx.send(e);
+            // Asked here, on the publishing thread. Once the lead was told, another try of the same message is not news.
+            let held = super::worker_failure_note::held_try().filter(|_| matches!(e, WorkerEvent::Failed { .. }));
+            if held.as_deref().is_some_and(super::worker_failure_note::told_of) {
+                return;
+            }
+            if let Some(id) = &held {
+                super::worker_failure_note::note_expected(id);
+            }
+            let _ = observer_tx.send((e, held));
         }
     }));
     // A question in the middle of a turn ends no turn: the pane's flag is the
@@ -162,7 +175,7 @@ pub fn install(
             tokio::spawn(async move {
                 tokio::time::sleep(ASKED_GRACE).await;
                 waiting.lock().remove(&block_id);
-                let _ = tx.send(WorkerEvent::Asked { block_id });
+                let _ = tx.send((WorkerEvent::Asked { block_id }, None));
             });
         }
     });
@@ -181,8 +194,11 @@ pub fn install(
     });
     tokio::spawn(async move {
         let mut seen = Seen::default();
-        while let Some(ev) = rx.recv().await {
+        while let Some((ev, held)) = rx.recv().await {
             if !seen.first(&ev) {
+                if let Some(id) = &held {
+                    super::worker_failure_note::note_dropped(id);
+                }
                 continue;
             }
             if let WorkerEvent::Failed { block_id, .. } = &ev {
@@ -193,21 +209,83 @@ pub fn install(
                 // Off the loop, so the wait delays no other worker's note.
                 tokio::spawn(note_exit(ev, mstore, work, filestore, config));
             } else {
-                send_note(ev, mstore, work, filestore, config).await;
+                send_note(ev, held, mstore, work, filestore, config).await;
             }
         }
     });
 }
 
 /// The note for `ev`, queued for its watchers: it leaves at once when nothing else waits for that leader, else with
-/// the others in the leader's window (`note_outbox`).
-async fn send_note(ev: WorkerEvent, mstore: Arc<Store>, work: Arc<Store>, filestore: Arc<FileStore>, config: Arc<crate::backend::wconfig::ConfigState>) {
+/// the others in the leader's window (`note_outbox`). `held` is the held message whose failed try `ev` is, if it is one.
+async fn send_note(ev: WorkerEvent, held: Option<String>, mstore: Arc<Store>, work: Arc<Store>, filestore: Arc<FileStore>, config: Arc<crate::backend::wconfig::ConfigState>) {
     let store = mstore.clone();
     let note = tokio::task::spawn_blocking(move || note_line_for(&store, Some(&work), &filestore, &ev)).await;
-    if let Ok(Some(n)) = note {
-        let line = super::note_outbox::Line { agent: n.def_id, text: n.text, held_key: n.wait_key };
-        let _ = tokio::task::spawn_blocking(move || super::note_outbox::queue(&mstore, &config, &n.watchers, &line, agentmux_common::time::now_ms_u64())).await;
+    // Only a note that got past the one-a-minute gap is owed to the lead.
+    let Ok(Some(n)) = note else {
+        if let Some(id) = &held {
+            super::worker_failure_note::note_dropped(id);
+        }
+        return;
+    };
+    if let Some(id) = &held {
+        super::worker_failure_note::note_queued(id, n.watchers.len());
     }
+    let line = super::note_outbox::Line { agent: n.def_id, text: n.text, held_key: n.wait_key, about: held, closing: false };
+    let _ = tokio::task::spawn_blocking(move || {
+        // Kept on the held row too, so a restart doesn't forget it.
+        if let Some(id) = &line.about {
+            if let Err(e) = mstore.jekt_held_mark_failed_note(id, false) {
+                tracing::warn!(error = %e, "worker note: could not record that a note about a failed try is due");
+            }
+        }
+        super::note_outbox::queue(&mstore, &config, &n.watchers, &line, agentmux_common::time::now_ms_u64())
+    })
+    .await;
+}
+
+/// How a message held for a watched agent ended, after tries that failed.
+#[derive(Debug, Clone)]
+pub enum HeldEnd {
+    Delivered { failed_tries: i64 },
+    GivenUp { tries: i64, last_error: String },
+    /// Its deadline passed before it could be delivered.
+    Expired,
+    /// The agent is set up in a way that can't run, so no try would get through.
+    Refused,
+}
+
+/// The most of a delivery error a note quotes.
+const HELD_ERROR_CHARS: usize = 160;
+
+fn held_end_body(name: &str, is_worker: bool, end: HeldEnd) -> String {
+    let who = if is_worker { "worker" } else { "agent" };
+    match end {
+        HeldEnd::Delivered { failed_tries: 0 } => format!("A message held for your {who} {name} reached it."),
+        HeldEnd::Delivered { failed_tries } => {
+            let tries = if failed_tries == 1 { "try" } else { "tries" };
+            format!("A message held for your {who} {name} reached it after {failed_tries} failed {tries}.")
+        }
+        HeldEnd::GivenUp { tries, last_error } => {
+            let first = last_error.split_inclusive(". ").next().unwrap_or_default().trim().trim_end_matches('.');
+            let why: String = first.chars().take(HELD_ERROR_CHARS).collect();
+            format!("AgentMux gave up on a message held for your {who} {name} after {tries} tries; it was not delivered. Last error: {why}.")
+        }
+        HeldEnd::Expired => format!("A message held for your {who} {name} expired and was not delivered."),
+        HeldEnd::Refused => format!("A message held for your {who} {name} was refused and not delivered: the {who} can't run as it is set up."),
+    }
+}
+
+/// Tells whoever watches the agent `def_id` how a message held for it ended: they heard of one failed try at most.
+/// Said once for a message, so the one-a-minute gap does not apply.
+pub fn tell_held_end(mstore: &Store, config: &crate::backend::wconfig::ConfigState, def_id: &str, end: HeldEnd) {
+    // By the agent, not its pane: the message can end after the pane is closed.
+    let Some(watched) = watched_of_agent(mstore, WORK.get().map(|w| &**w), def_id) else { return };
+    if watched.watchers.is_empty() {
+        return;
+    }
+    let body = held_end_body(&watched.name, watched.is_worker, end);
+    let line = super::note_outbox::Line { agent: watched.def_id, text: crate::backend::reactive::sanitize::quote_in_system_note(&body), held_key: None, about: None, closing: true };
+    super::note_outbox::queue(mstore, config, &watched.watchers, &line, agentmux_common::time::now_ms_u64());
 }
 
 /// An exit's note, unless the failure that ended the turn speaks for it (#2617): its `agentfailure` follows the
@@ -219,7 +297,7 @@ async fn note_exit(ev: WorkerEvent, mstore: Arc<Store>, work: Arc<Store>, filest
     if FAILED_AT.lock().speaks_for_exit(&block_id, heard_at) {
         return;
     }
-    send_note(ev, mstore, work, filestore, config).await;
+    send_note(ev, None, mstore, work, filestore, config).await;
 }
 
 /// An agent the notes are about, and who is told.
@@ -236,10 +314,15 @@ struct Watched {
 /// The agent in `block_id`, when it is watched: a spawned worker, or an agent that holds a claimed task (`work`).
 fn watched_of_block(mstore: &Store, work: Option<&Store>, block_id: &str) -> Option<Watched> {
     let block = mstore.get::<Block>(block_id).ok()??;
-    let def_id = obj::meta_get_string(&block.meta, "agentId", "");
+    watched_of_agent(mstore, work, &obj::meta_get_string(&block.meta, "agentId", ""))
+}
+
+/// The agent `def_id`, when it is watched, with or without a pane.
+fn watched_of_agent(mstore: &Store, work: Option<&Store>, def_id: &str) -> Option<Watched> {
     if def_id.is_empty() {
         return None;
     }
+    let def_id = def_id.to_string();
     let def = mstore.agent_def_list().ok()?.into_iter().find(|d| d.id == def_id)?;
     let is_worker = crate::backend::agent_seat::worker_of(mstore, &def_id).is_some();
     let tasks = work
@@ -358,6 +441,16 @@ pub(crate) fn note_line_for(mstore: &Store, work: Option<&Store>, filestore: &Fi
     }
     // A route out of credits stops every agent on it: its leads are told once for the route (`route_credits`).
     if matches!(ev, WorkerEvent::Failed { title, .. } if title == crate::agents::failure::ROUTE_CREDITS_TITLE) {
+        return None;
+    }
+    // An agent somebody stopped, and asked nothing since: a start that still fails was under way when it was stopped, and is
+    // no news. A stop AgentMux chose by itself doesn't count: nobody decided it.
+    if matches!(ev, WorkerEvent::Failed { .. })
+        && !super::worker_failure_note::asked_since_stop(block_id)
+        && mstore.get::<Block>(block_id).ok().flatten().is_some_and(|b| crate::backend::blockcontroller::core::stopped_on_purpose(&b.meta))
+    {
+        // Nothing went to the leader, so a sender's own note must not count on this one (#2629).
+        super::worker_failure_note::record_failure_admission(block_id, false);
         return None;
     }
     let worker = watched_of_block(mstore, work, block_id)?;
@@ -572,6 +665,22 @@ impl Gaps {
 
 static GAPS: LazyLock<parking_lot::Mutex<Gaps>> = LazyLock::new(Default::default);
 
+/// As if a minute had passed since the last note about `def_id`, for the server's tests.
+#[cfg(any(test, feature = "test-support"))]
+pub fn forget_note_gap(def_id: &str) {
+    GAPS.lock().by_worker.remove(def_id);
+}
+
+/// Panes a note arrives at although the global handler can't send to them, for the server's tests: that handler is one
+/// for every test in a process, and whether it has a sender at all depends on which tests ran before.
+#[cfg(any(test, feature = "test-support"))]
+static ARRIVES: LazyLock<parking_lot::Mutex<std::collections::HashSet<String>>> = LazyLock::new(Default::default);
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn let_notes_reach(leader_block: &str) {
+    ARRIVES.lock().insert(leader_block.to_string());
+}
+
 /// What a note to the pane `block_id` is addressed to: its agent's uid, else its id.
 pub(crate) fn note_target(block_id: &str) -> Option<String> {
     crate::backend::reactive::get_global_handler()
@@ -624,6 +733,8 @@ pub(crate) fn deliver(mstore: &Store, config: &crate::backend::wconfig::ConfigSt
         Some(key) => crate::backend::cold_hold::note_or_wait_if_cold(mstore, &config.get_settings().extra, leader_block, &target, key, text),
         None => handler.deliver_system_note(&target, text),
     };
+    #[cfg(any(test, feature = "test-support"))]
+    let sent = sent.or_else(|e| if ARRIVES.lock().contains(leader_block) { Ok(()) } else { Err(e) });
     if let Err(e) = &sent {
         tracing::warn!(leader_block, error = %e, "worker note not delivered");
     }

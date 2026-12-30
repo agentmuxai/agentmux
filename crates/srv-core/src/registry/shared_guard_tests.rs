@@ -7,7 +7,7 @@ use std::cell::Cell;
 const NONE: Duration = Duration::ZERO;
 
 fn writer(pid: u32, started_s: u64, version: &str) -> Writer {
-    Writer { pid, started_s, version: version.to_string(), channel: String::new(), headless: false }
+    Writer { pid, started_s, start_mark: None, version: version.to_string(), channel: String::new(), headless: false }
 }
 
 /// Put `w` in place `seq` as a running srv that registered then would be.
@@ -351,4 +351,51 @@ fn reading_the_facts_leaves_the_files_of_srvs_that_are_gone_in_place() {
     let facts = facts_in(tmp.path(), &writer(10, 100, "0.60.12"), true, &|w| w.pid == 30);
     assert_eq!(facts.others.len(), 1);
     assert_eq!(names(tmp.path()), ["1.json", "2.json"]);
+}
+
+#[test]
+fn a_clock_that_was_set_does_not_make_a_running_srv_look_gone() {
+    let w = Writer { start_mark: Some("boot:12345".into()), ..writer(10, 100, "0.60.10") };
+    assert!(same_start(&w, 3700, Some("boot:12345")), "the same boot and ticks are the same process, whatever the seconds say");
+    assert!(!same_start(&w, 100, Some("boot:99999")), "a reused pid");
+    assert!(!same_start(&w, 100, Some("later:12345")), "another boot");
+    // A file from before the mark was recorded, and a system without one, still go by the seconds.
+    assert!(same_start(&writer(10, 100, "0.60.10"), 101, Some("boot:12345")));
+    assert!(!same_start(&writer(10, 100, "0.60.10"), 3700, None));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_process_has_the_same_start_mark_each_time_it_is_read() {
+    let mine = start_mark(std::process::id()).expect("a mark for this process");
+    assert_eq!(start_mark(std::process::id()).as_deref(), Some(mine.as_str()));
+    let ticks = mine.rsplit_once(':').expect("boot id and ticks").1;
+    assert!(ticks.parse::<u64>().is_ok(), "{mine}");
+}
+
+/// The server an upgrade replaces stays a zombie where nothing collects it (a container with no init). It must not keep
+/// the new version from starting.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_srv_that_has_exited_but_was_never_collected_is_not_running() {
+    let dir = tempfile::tempdir().unwrap();
+    // A process is named after the file it was started by, so a link gives one the server's name.
+    let link = dir.path().join("agentmux-srv-exited");
+    std::os::unix::fs::symlink("/bin/true", &link).unwrap();
+    let mut child = std::process::Command::new(&link).spawn().unwrap();
+    let pid = child.id();
+    let exited = || std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| s.rsplit_once(") ").is_some_and(|(_, rest)| rest.starts_with('Z')));
+    for _ in 0..500 {
+        if exited() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(exited(), "the child did not exit");
+    let sys = crate::backend::transcript::framer::scan_processes();
+    let started_s = crate::backend::transcript::framer::start_time(&sys, pid).expect("a zombie is still in the process table");
+    let w = Writer { start_mark: start_mark(pid), ..writer(pid, started_s, "0.60.10") };
+    let held = running(&sys, &w);
+    child.wait().unwrap();
+    assert!(!held);
 }

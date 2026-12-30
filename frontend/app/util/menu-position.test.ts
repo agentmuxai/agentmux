@@ -509,6 +509,95 @@ describe("computeMenuPosition — kept inside a container (browser pane menus)",
         expect(plain.placement).toBe("bottom-end");
     });
 
+    /** A panel's shell and body after a pass capped the body: the shell measures the cap until the cap is off. */
+    function capped(whole: number, cap: number) {
+        const shell = elementWithRect(makeRect(0, 0, 200, cap));
+        const body = document.createElement("div");
+        body.style.maxHeight = `${cap}px`;
+        shell.appendChild(body);
+        const height = () => (body.style.maxHeight ? cap : whole);
+        Object.defineProperty(shell, "offsetHeight", { get: height, configurable: true });
+        Object.defineProperty(shell, "scrollHeight", { get: height, configurable: true });
+        return { shell, body };
+    }
+    const lowRow = () => ({ anchor: makeRect(960, 640, 28, 28), containWithin: elementWithRect(makeRect(600, 0, 400, 780)), alignToAnchorSide: true });
+
+    it("opens above a row when the panel it had capped below it fits there whole", async () => {
+        const { shell, body } = capped(300, 60);
+        const res = await computeMenuPosition({ ...lowRow(), flipAbove: true }, shell);
+        expect(res.placement).toBe("top-end");
+        expect(at(res).top + 300).toBe(640 - 8);
+        expect(res.maxHeight).toBeGreaterThanOrEqual(300);
+        expect(body.style.maxHeight).toBe("60px");
+    });
+
+    it("holds a capped panel above its row by the height the room gives it, when the whole of it is taller", async () => {
+        const { shell } = capped(900, 632);
+        const res = await computeMenuPosition({ ...lowRow(), flipAbove: true }, shell);
+        expect(res.placement).toBe("top-end");
+        expect(res.height).toBe(res.maxHeight);
+        expect(at(res).top).toBeGreaterThanOrEqual(0);
+        expect(at(res).top + res.height!).toBe(640 - 8);
+    });
+
+    it("slides a capped panel up over its button to show it whole, rather than leave it in the sliver below", async () => {
+        const { shell } = capped(300, 60);
+        const res = await computeMenuPosition(lowRow(), shell);
+        expect(at(res).top + 300).toBe(776);
+        expect(res.maxHeight).toBe(300);
+    });
+
+    it("keeps a panel above its row inside a window that has become shorter than where the row is", async () => {
+        // The window is now 420 tall and its pane with it; the row the panel belongs to is still at 548.
+        window.innerHeight = 420;
+        Object.defineProperty(document.documentElement, "clientHeight", { value: 420, configurable: true });
+        const short = elementWithRect(makeRect(600, 0, 400, 420));
+        for (const height of [154, 600]) {
+            const res = await computeMenuPosition(
+                { anchor: makeRect(960, 548, 28, 28), containWithin: short, alignToAnchorSide: true, flipAbove: true },
+                menu(200, height),
+            );
+            const shown = Math.min(height, res.maxHeight);
+            expect(at(res).top).toBeGreaterThanOrEqual(0);
+            expect(at(res).top + shown).toBeLessThanOrEqual(416);
+            expect(res.maxHeight).toBeLessThanOrEqual(416);
+        }
+    });
+
+    // A card that fits the window below its row but not the row's pane: the pane is what decides.
+    const lowInPane = [
+        // Measured in the app: the pane ends at 819 of an 850px window.
+        { name: "near the bottom of the window", pane: makeRect(600, 66, 400, 753), button: 659 },
+        { name: "in a pane with another pane under it", pane: makeRect(600, 66, 400, 360), button: 380 },
+    ];
+    for (const { name, pane, button } of lowInPane) {
+        it(`opens above a row ${name}, rather than slide over its button`, async () => {
+            window.innerHeight = 850;
+            Object.defineProperty(document.documentElement, "clientHeight", { value: 850, configurable: true });
+            const res = await computeMenuPosition(
+                { anchor: makeRect(960, button, 28, 18), containWithin: elementWithRect(pane), alignToAnchorSide: true, flipAbove: true, gutter: 4 },
+                menu(200, 151),
+            );
+            expect(res.placement).toBe("top-end");
+            expect(at(res).top + 151).toBe(button - 4);
+        });
+    }
+
+    it("is capped on the roomier side, off its button, when a panel asked to flip fits neither side", async () => {
+        const short = () => elementWithRect(makeRect(600, 100, 400, 200));
+        for (const button of [110, 150, 230, 260]) {
+            const res = await computeMenuPosition(
+                { anchor: makeRect(960, button, 28, 18), containWithin: short(), alignToAnchorSide: true, flipAbove: true, gutter: 4 },
+                menu(200, 180),
+            );
+            const top = at(res).top;
+            const bottom = top + Math.min(180, res.maxHeight);
+            expect(bottom <= button || top >= button + 18).toBe(true);
+            expect(top).toBeGreaterThanOrEqual(100);
+            expect(bottom).toBeLessThanOrEqual(296);
+        }
+    });
+
     it("picks the side by the anchor's centre", () => {
         const box = makeRect(0, 0, 400, 100);
         expect(placementBySide("bottom-start", makeRect(10, 0, 20, 20), box)).toBe("bottom-start");

@@ -20,6 +20,7 @@ import { createSignal, type Accessor } from "solid-js";
 import { onMuxEvent } from "@/app/store/mps";
 import { setBlockMeta } from "@/app/store/block-meta";
 import { getBlockMetaKeyAtom } from "@/app/store/block-atom-cache";
+import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { RemoteTarget } from "@/app/store/remote-pane-guard";
@@ -45,6 +46,9 @@ export interface RemotePaneRpc extends RemoteDriveRpc {
     older(target: RemoteTarget): Promise<RemotePaneLines>;
     close(blockId: string): Promise<void>;
     computers(): Promise<RemoteComputersResult>;
+    /** The other computer's name as this pane last knew it, kept with its block: empty when it never did. */
+    rememberedName(blockId: string): string;
+    rememberName(blockId: string, name: string): Promise<void>;
     /** The pane's block has no provider yet (it was opened without one): give it the one the feed named, and its format. */
     adoptProvider(blockId: string, provider: string): Promise<void>;
     onChange(target: RemoteTarget, fn: (change: RemotePaneChange) => void): () => void;
@@ -62,6 +66,10 @@ const srvRpc: RemotePaneRpc = {
     older: (t) => RpcApi.RemotePaneOlderCommand(TabRpcClient, { computer: t.computer, agent: t.agent }, { timeout: 30_000 }),
     close: (blockId) => RpcApi.RemotePaneCloseCommand(TabRpcClient, { block_id: blockId }),
     computers: () => RpcApi.RemotePaneComputersCommand(TabRpcClient),
+    rememberedName: (blockId) => getBlockMetaKeyAtom(blockId, "remote:computer_name")() ?? "",
+    rememberName: async (blockId, name) => {
+        await setBlockMeta(blockId, { "remote:computer_name": name });
+    },
     adoptProvider: async (blockId, provider) => {
         if (getBlockMetaKeyAtom(blockId, "agentProvider")()) return;
         await setBlockMeta(blockId, remoteProviderMeta(provider));
@@ -92,10 +100,14 @@ export interface RemotePaneSource {
     readonly subject: { subscribe(fn: (event: TranscriptFileEvent) => void): { unsubscribe(): void } };
     /** How the feed stands now (connecting until `open` answers), for the pane's banner. */
     readonly connection: Accessor<RemotePaneConnection>;
-    /** The other computer's name as it was paired, or its id until that is known. */
+    /** The other computer's name as it was paired, never its id: also after this computer stopped keeping it. */
     readonly hostname: Accessor<string>;
     /** Watching or driving: the person's own click turns driving on (remote-pane-drive.ts). */
     readonly drive: RemoteDrive;
+    /** Calls `fn` when the pane's copy of the transcript starts over, with the line its new one starts at. */
+    onStartOver(fn: (from: number) => void): () => void;
+    /** The pane has started over: the stream applied the feed's reset to what it shows. */
+    startedOver(from: number): void;
     /** The pane closed: its feed is let go. */
     dispose(): void;
 }
@@ -130,16 +142,19 @@ async function readOlderPage(rpc: RemotePaneRpc, target: RemoteTarget, gen: stri
 }
 
 /** What the pane's banner shows: how the feed stands and the other computer's name. */
-function createBannerState(target: RemoteTarget, rpc: RemotePaneRpc) {
+function createBannerState(blockId: string, target: RemoteTarget, rpc: RemotePaneRpc) {
     const [connection, setConnection] = createSignal<RemotePaneConnection>({ state: "connecting" });
-    const [hostname, setHostname] = createSignal(target.computer);
+    const remembered = rpc.rememberedName(blockId);
+    const [hostname, setHostname] = createSignal(remembered || t("remoteBanner.unknownHost"));
     // A change heard while `open` was answered is newer than its answer.
     let heard = false;
     void rpc
         .computers()
         .then((res) => {
             const found = res.computers.find((c) => c.id === target.computer);
-            if (found?.hostname) setHostname(found.hostname);
+            if (!found?.hostname) return;
+            setHostname(found.hostname);
+            if (found.hostname !== remembered) return rpc.rememberName(blockId, found.hostname);
         })
         .catch(() => {});
     return {
@@ -162,12 +177,23 @@ function createBannerState(target: RemoteTarget, rpc: RemotePaneRpc) {
     };
 }
 
+/** Who is told that the pane's copy of the transcript started over, and at which line. */
+function createStartOvers() {
+    const listeners = new Set<(from: number) => void>();
+    return {
+        on: (fn: (from: number) => void) => (listeners.add(fn), () => void listeners.delete(fn)),
+        tell: (from: number) => listeners.forEach((fn) => fn(from)),
+        clear: () => listeners.clear(),
+    };
+}
+
 /** The pane `blockId`'s source for the remote agent `target`. */
 export function createRemotePaneSource(blockId: string, target: RemoteTarget, rpc: RemotePaneRpc = srvRpc): RemotePaneSource {
     const stream = `r:${target.computer}:${target.agent}`;
     const listeners = new Set<(change: RemotePaneChange) => void>();
-    const banner = createBannerState(target, rpc);
+    const banner = createBannerState(blockId, target, rpc);
     const drive = createRemoteDrive(target, rpc);
+    const startOvers = createStartOvers();
     // Changes are heard from the start, so a snapshot that lands while `open` is answered is not missed.
     const stopChanges = rpc.onChange(target, (change) => {
         banner.hear(change);
@@ -219,17 +245,16 @@ export function createRemotePaneSource(blockId: string, target: RemoteTarget, rp
             const first = await snapshot;
             if (first && !disposed) page = pageOf(await tail(first.from_line ?? 0, first.next_line ?? 0));
         }
-        historyGen = page.gen;
+        historyGen ||= page.gen;
         return page;
     }
 
     const older = (before: number, max: number) => readOlderPage(rpc, target, historyGen, before, max);
 
-    const readRange = (offset: number, limit: number, expectGen: string) => readHostRange(rpc, target, stream, offset, limit, expectGen);
-
     const subject: RemotePaneSource["subject"] = {
         subscribe(fn) {
-            const follow = createFollower(stream, target, rpc, fn, tail, () => historyGen);
+            const history: FollowedHistory = { openedGen: () => historyGen, adoptGen: (gen) => (historyGen = gen), startedOver: startOvers.tell };
+            const follow = createFollower(stream, target, rpc, fn, tail, history);
             listeners.add(follow.hear);
             return {
                 unsubscribe() {
@@ -245,19 +270,32 @@ export function createRemotePaneSource(blockId: string, target: RemoteTarget, rp
         stream,
         open: () => (firstScreen ??= openFirstScreen()),
         older,
-        readRange,
+        readRange: (offset, limit, expectGen) => readHostRange(rpc, target, stream, offset, limit, expectGen),
         subject,
         connection: banner.connection,
         hostname: banner.hostname,
         drive,
+        onStartOver: startOvers.on,
+        startedOver: startOvers.tell,
         dispose() {
             if (disposed) return;
             disposed = true;
             stopChanges();
             listeners.clear();
+            startOvers.clear();
             void rpc.close(blockId).catch(() => {});
         },
     };
+}
+
+/** What following the feed tells the pane's history, and asks of it. */
+interface FollowedHistory {
+    /** The generation the pane's opening history was read from: the one it shows until the feed says another. */
+    openedGen(): string;
+    /** The feed's lines are of another generation now: older pages are read from that one. */
+    adoptGen(gen: string): void;
+    /** A pane that opened before its feed had lines got its first ones, starting at line `from`. */
+    startedOver(from: number): void;
 }
 
 /**
@@ -271,8 +309,7 @@ function createFollower(
     rpc: RemotePaneRpc,
     emit: (event: TranscriptFileEvent) => void,
     tail: (from: number, next: number) => Promise<RemotePaneLines>,
-    // The generation the pane's opening history was read from: the one it shows until the feed says another.
-    openedGen: () => string,
+    history: FollowedHistory,
 ) {
     let chain: Promise<void> = Promise.resolve();
     let stopped = false;
@@ -280,9 +317,17 @@ function createFollower(
 
     const place = (res: RemotePaneLines, fresh: boolean) => {
         if (stopped) return;
-        const shown = gen || openedGen();
-        if (fresh && shown && res.gen && res.gen !== shown) emit({ fileop: "truncate" });
-        if (res.gen) gen = res.gen;
+        const shown = gen || history.openedGen();
+        // Another transcript than the one shown starts the pane over, at these lines. So do the first lines of a feed the
+        // pane opened without, which has nothing to clear.
+        if (fresh && res.gen && res.gen !== shown) {
+            if (shown) emit({ fileop: "truncate", startsAt: res.from_line });
+            else history.startedOver(res.from_line);
+        }
+        if (res.gen) {
+            gen = res.gen;
+            history.adoptGen(res.gen);
+        }
         if (res.lines.length === 0) return;
         const end = res.from_line + res.lines.length;
         emit({

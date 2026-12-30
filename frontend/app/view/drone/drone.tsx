@@ -25,7 +25,7 @@ export const dronePaneTab = lazyPaneTab({
     defaultColor: "blue",
     // The shared per-pane zoom scales its bar, controls and run panel, not the graph, which has its
     // own zoom (REPORT_PANE_ZOOM_COVERAGE_2026_10_22.md §3.4); 13 px is its text size.
-    capabilities: { noPadding: true, paneZoom: { baseFontSize: 13 } },
+    capabilities: { holdsDrafts: true, noPadding: true, paneZoom: { baseFontSize: 13 } },
     sections: DRONE_SECTIONS,
     members: ["liveTitle"],
     load: () => import("./drone-instance"),

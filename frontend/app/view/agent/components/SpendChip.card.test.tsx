@@ -7,6 +7,7 @@
  * card's handlers (they select the agent's pane, and the card's mousedown keeps a field from taking focus).
  */
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@floating-ui/dom", () => ({ autoUpdate: vi.fn(() => vi.fn()) }));
@@ -18,8 +19,9 @@ vi.mock("@/app/util/menu-position", () => ({
     computeMenuPosition: vi.fn(async () => ({ style: { position: "fixed", left: "0px", top: "0px" } })),
 }));
 vi.mock("./AgentSpendPanel", () => ({
-    AgentSpendPanel: () => (
+    AgentSpendPanel: (props: { spentNow?: number }) => (
         <div data-testid="chip-panel">
+            <span data-testid="chip-spent">{props.spentNow}</span>
             <input data-testid="chip-field" />
             <button data-testid="chip-set">Set cap</button>
         </div>
@@ -58,6 +60,16 @@ function mountOnCard() {
 }
 
 describe("SpendChip on a card, with the real popover", () => {
+    it("hands the open panel the figure it shows, as that changes", () => {
+        const [live, setLive] = createSignal(meta);
+        render(() => <SpendChip meta={live()} now={now} blockId="blk-1" agentName="AgentY" />);
+        fireEvent.click(screen.getByTestId("spend-chip-button"));
+        expect(screen.getByTestId("chip-spent").textContent).toBe("4.2");
+        setLive({ [SPEND_TODAY_META_KEY]: { ...meta[SPEND_TODAY_META_KEY], spent: 7.5 } });
+        expect(screen.getByTestId("spend-chip").textContent).toBe("$7.50 of $50 today");
+        expect(screen.getByTestId("chip-spent").textContent).toBe("7.5");
+    });
+
     it("opens the panel in the body, outside the card's own DOM", () => {
         const { container } = mountOnCard();
         const panel = screen.getByTestId("chip-panel");

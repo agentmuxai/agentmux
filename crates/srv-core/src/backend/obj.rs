@@ -118,6 +118,12 @@ pub fn block_meta_agent_id(meta: &MetaMapType) -> Option<&str> {
         .or_else(|| meta.get("agent:id").and_then(|v| v.as_str()))
 }
 
+/// An agent pane that names no agent: the one it had has left it (New session, Back to My Agents), or none was
+/// picked yet. It is no agent's pane, whatever an agent's launch record still says about where it last ran.
+pub fn is_empty_agent_pane(meta: &MetaMapType) -> bool {
+    meta.get("view").and_then(|v| v.as_str()) == Some("agent") && block_meta_agent_id(meta).unwrap_or_default().is_empty()
+}
+
 /// The meta key of an agent's history reader: a `view: "agent"` block that carries the agent's id so
 /// the transcript can be read through it, and is never launched.
 pub const HISTORY_READER_META_KEY: &str = "agent:historyTabFor";

@@ -219,8 +219,7 @@ interface Measured {
 
 let measured: Record<string, Measured> = {};
 
-beforeAll(async () => {
-    if (!BROWSER) return;
+if (BROWSER) beforeAll(async () => {
     const longName = [...NAMES, "AwaitingImplementation"];
     const html = [
         ...CASES.map(([w, z]) => pane(`w${w}z${z}`, w, z)),

@@ -145,6 +145,20 @@ async fn a_slow_harness_still_answers_the_switch() {
     assert!(c.inner.lock().unwrap().option_switches.is_empty(), "nothing is left waiting");
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_switch_ends_when_the_agent_is_stopped_before_the_harness_answers() {
+    use crate::backend::blockcontroller::{Controller as _, STATUS_DONE};
+    let (c, _r, mut rx) = grok_session();
+    let switch = c.switch_harness_option("model", "grok-4.6");
+    let stop = async {
+        rx.recv().await.unwrap();
+        c.stop(true, STATUS_DONE).unwrap();
+    };
+    let both = async { tokio::join!(switch, stop) };
+    let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(600), both).await.expect("the switch is still waiting");
+    assert_eq!(result.unwrap_err(), "the agent stopped before it answered");
+}
+
 #[tokio::test]
 async fn the_harness_refusing_a_switch_gives_its_reason() {
     let (c, r, mut rx) = grok_session();
@@ -298,7 +312,7 @@ fn local_choice_setup() -> (
     let c = AcpController::new("tab".into(), block_id.clone(), None, Some(bus.clone()), Some(store.clone()), None);
     let (tx, rx) = mpsc::channel(32);
     c.set_session_for_test(tx, "sess-1");
-    c.inner.lock().unwrap().pending_prompt = Some("hello".into());
+    c.inner.lock().unwrap().pending_prompt = Some("hello".to_string().into());
     let mut r = reader_of(&c);
     r.block_id_stdout = block_id.clone();
     r.mstore_clone = Some(store.clone());
@@ -451,6 +465,39 @@ fn prompt_sent(rx: &mut mpsc::Receiver<String>) -> (u64, String) {
     (sent["id"].as_u64().unwrap(), sent["params"]["prompt"][0]["text"].as_str().unwrap().to_string())
 }
 
+/// A held message takes its place in the queue like any other, so live messages that keep coming don't keep it out,
+/// and it says it is written only when its prompt goes.
+#[tokio::test]
+async fn a_held_message_among_live_ones_goes_at_the_turns_end_and_only_then_says_written() {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd};
+    let c = AcpController::new("tab".into(), "held-queue-block".into(), None, None, None, None);
+    let (tx, mut rx) = mpsc::channel(32);
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        inner.session_id = Some("sess-1".into());
+    }
+    let r = reader_of(&c);
+    let live = |text: &str| c.submit_input(BlockInputUnion::data(text.as_bytes().to_vec())).unwrap();
+    live("first");
+    let (first_id, _) = prompt_sent(&mut rx);
+    let (copy, ticket) = QueuedCopy::new();
+    let mut origin = MessageOrigin::system();
+    origin.copy = copy;
+    live("live one");
+    let held = c.send_message_from("held".to_string(), None, Some(&RecordOrigin::new(origin))).unwrap();
+    live("live two");
+    assert_eq!(held, SendOutcome::Deferred);
+    assert!(ticket.is_queued());
+    assert_eq!(ticket.end(), None, "queued, not written: its copy stays");
+
+    r.handle_line(json!({ "jsonrpc": "2.0", "id": first_id, "result": { "stopReason": "end_turn" } }).to_string());
+    let (_, text) = prompt_sent(&mut rx);
+    assert_eq!(text, "live one\n\nheld\n\nlive two");
+    assert_eq!(ticket.end(), Some(QueuedEnd::Written));
+}
+
 /// An agent that takes one prompt at a time (dsh) refuses a second with "a prompt is already in flight", and the
 /// message was lost while the sender was told it was delivered: it waits for the turn's end instead (#49083).
 #[tokio::test]
@@ -483,6 +530,37 @@ async fn a_message_sent_during_a_turn_waits_for_its_end_and_goes_then_as_the_nex
     assert!(rx.try_recv().is_err(), "nothing more is waiting");
     assert!(!c.health_monitor.is_active_turn());
     assert_eq!(c.submit_input(BlockInputUnion::data(b"after".to_vec())).unwrap(), SendOutcome::Sent, "an idle agent gets it at once");
+}
+
+/// What waits for a note on a queued message runs when the queue is written, not when the message is taken.
+#[tokio::test]
+async fn a_note_on_a_queued_acp_message_is_delivered_when_the_queue_is_written() {
+    use crate::backend::reactive::held_notes;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let block = "queued-note-block";
+    let c = AcpController::new("tab".into(), block.into(), None, None, None, None);
+    let (tx, mut rx) = mpsc::channel(32);
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        inner.session_id = Some("sess-1".into());
+    }
+    // The reader has to be this pane's: it is what says a prompt was written for the notes that wait on it.
+    let mut r = reader_of(&c);
+    r.block_id_stdout = block.into();
+    c.submit_input(BlockInputUnion::data(b"first".to_vec())).unwrap();
+    let (first_id, _) = prompt_sent(&mut rx);
+    held_notes::hold(block, "queued-note", "[AgentMux] a bulletin");
+    let seen = std::sync::Arc::new(AtomicBool::new(false));
+    let flag = seen.clone();
+    held_notes::when_delivered(block, "queued-note", "[AgentMux] a bulletin", move || flag.store(true, Ordering::SeqCst));
+    let (message, attached) = held_notes::attach(block, "second");
+    assert_eq!(c.submit_input(BlockInputUnion::data(message.into_bytes())).unwrap(), SendOutcome::Deferred);
+    attached.queued();
+    assert!(!seen.load(Ordering::SeqCst), "nothing has been written yet");
+    r.handle_line(json!({ "jsonrpc": "2.0", "id": first_id, "result": { "stopReason": "end_turn" } }).to_string());
+    assert!(prompt_sent(&mut rx).1.contains("a bulletin"));
+    assert!(seen.load(Ordering::SeqCst), "written now");
 }
 
 /// The turn ends by an error (the agent refused the prompt): a message queued behind it still goes.
@@ -534,6 +612,35 @@ async fn a_vertex_prompt_that_cannot_be_written_is_queued_and_reported_deferred_
     assert_eq!(prompt_sent(&mut rx).1, "hello vertex");
 }
 
+/// A retry of the same words that fails too must leave the queued message's disk copy: it is written only once the
+/// words reach the agent.
+#[tokio::test]
+async fn a_retry_that_cannot_be_written_either_keeps_the_queued_messages_copy() {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd};
+    let c = AcpController::new("tab".into(), "brake-block".into(), None, None, None, None);
+    let (tx, rx) = mpsc::channel(32);
+    let (copy, ticket) = QueuedCopy::new();
+    let mut origin = MessageOrigin::from_sender("some-agent");
+    origin.copy = copy;
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        inner.session_id = Some("sess-1".into());
+        inner.vertex_reservations.insert(1, 424242);
+        inner.pending_prompt = Some(crate::backend::blockcontroller::waiting_prompt::WaitingPrompt::new("hello".to_string(), Some(RecordOrigin::new(origin))));
+        inner.pending_failed_write = true;
+    }
+    drop(rx);
+    assert_eq!(c.submit_input(BlockInputUnion::data(b"hello".to_vec())).unwrap(), SendOutcome::Deferred);
+    assert_eq!(ticket.end(), None, "not written, so its copy stays");
+    let (tx, mut rx) = mpsc::channel(32);
+    c.inner.lock().unwrap().stdin_tx = Some(tx);
+    assert_eq!(c.submit_input(BlockInputUnion::data(b"hello".to_vec())).unwrap(), SendOutcome::Sent);
+    assert_eq!(prompt_sent(&mut rx).1, "hello", "one copy");
+    assert_eq!(ticket.end(), Some(QueuedEnd::Written));
+}
+
 /// The dedup above is only for a failed-send copy: a message queued the ordinary way (behind a turn)
 /// and a second, identical message sent after are two messages the person sent, and both go.
 #[tokio::test]
@@ -544,7 +651,7 @@ async fn an_ordinary_queued_message_and_an_identical_later_one_both_go() {
         let mut inner = c.inner.lock().unwrap();
         inner.stdin_tx = Some(tx);
         inner.session_id = Some("sess-1".into());
-        inner.pending_prompt = Some("hi".into());
+        inner.pending_prompt = Some("hi".to_string().into());
     }
     assert_eq!(c.submit_input(BlockInputUnion::data(b"hi".to_vec())).unwrap(), SendOutcome::Sent);
     assert_eq!(prompt_sent(&mut rx).1, "hi\n\nhi", "neither copy is dropped as a retry");
@@ -604,7 +711,7 @@ async fn the_flush_waits_while_a_prompt_is_in_flight() {
         let mut inner = c.inner.lock().unwrap();
         inner.stdin_tx = Some(tx);
         inner.session_id = Some("sess-1".into());
-        inner.pending_prompt = Some("queued".into());
+        inner.pending_prompt = Some("queued".to_string().into());
     }
     c.outstanding_prompt_ids.lock().unwrap().insert(9);
     reader_of(&c).flush_queued_prompt();
@@ -691,7 +798,7 @@ async fn a_queue_the_flush_cannot_enqueue_stays_queued() {
     let block = format!("acp-flush-{}", uuid::Uuid::new_v4());
     let (c, rx) = controller_in_session(&block);
     let r = reader_for(&c, &block);
-    c.inner.lock().unwrap().pending_prompt = Some("queued".into());
+    c.inner.lock().unwrap().pending_prompt = Some("queued".to_string().into());
     drop(rx);
     r.flush_queued_prompt();
     assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("queued"));
@@ -791,6 +898,31 @@ async fn after_a_fresh_start_every_recorded_harness_is_asked_for_a_new_session()
         };
         assert_eq!(method_after(None), "session/new", "{name}: a fresh start opens a new session");
         assert_ne!(method_after(Some("old-sid")), "session/new", "{name}: a saved session would be taken back");
+    }
+}
+
+/// Asking for a new session clears what the pane's last one held, so its first reading is not taken for a compaction;
+/// asking to take the old one back keeps it.
+#[tokio::test]
+async fn a_new_session_clears_the_context_reading_and_a_saved_one_keeps_it() {
+    let lines = include_str!("acp_fixtures/grok-1.0.92-signed-out.jsonl");
+    let initialized = lines.lines().find(|l| l.contains("\"agentCapabilities\"")).expect("the initialize answer");
+    for (saved, kept) in [(None, None), (Some("old-sid"), Some(200_000))] {
+        let block = format!("acp-new-{}", uuid::Uuid::new_v4());
+        let c = AcpController::new("tab".into(), block.clone(), None, None, None, None);
+        let (tx, mut rx) = mpsc::channel(8);
+        {
+            let mut inner = c.inner.lock().unwrap();
+            inner.stdin_tx = Some(tx);
+            inner.init_request_id = Some(1);
+            inner.resume_session_id = saved.map(str::to_string);
+        }
+        let r = reader_for(&c, &block);
+        r.handle_line(usage(200_000));
+        r.handle_line(initialized.to_string());
+        rx.try_recv().expect("a session request");
+        assert_eq!(crate::backend::context_reading::get(&block).unwrap().tokens, kept, "saved: {saved:?}");
+        crate::backend::context_reading::forget(&block);
     }
 }
 
@@ -1085,6 +1217,21 @@ fn the_prompts_open_when_the_agent_stops_hand_over_the_last_usage_its_turn_repor
 }
 
 #[test]
+fn a_stopped_turn_is_looked_up_in_the_harness_log_only_when_it_is_the_one_open_and_reported_nothing() {
+    let c = AcpController::new("tab".into(), "refused-block".into(), None, None, None, None);
+    let used = crate::backend::agy_vertex::usage::TurnUsage { input_tokens: 9, cached_read_tokens: 1, cached_write_tokens: 0, output_tokens: 2 };
+    let mut inner = c.inner.lock().unwrap();
+    inner.current_pid = Some(77);
+    assert_eq!(refusal_check(&inner, 1, None), None, "not a Vertex launch: no log to read");
+    inner.agy_log_dir = Some(std::path::PathBuf::from("logs"));
+    assert_eq!(refusal_check(&inner, 1, None), Some((std::path::PathBuf::from("logs"), 77)));
+    assert_eq!(refusal_check(&inner, 1, Some(&used)), None, "a call was answered");
+    assert_eq!(refusal_check(&inner, 2, None), None, "the log can't say which of two was refused");
+    inner.in_container = true;
+    assert_eq!(refusal_check(&inner, 1, None), None, "a container's logs are not on this disk");
+}
+
+#[test]
 fn a_late_usage_update_after_an_answer_is_not_taken_for_the_next_turn() {
     let c = AcpController::new("tab".into(), "late-usage-block".into(), None, None, None, None);
     let late = crate::backend::agy_vertex::usage::TurnUsage { input_tokens: 500, cached_read_tokens: 0, cached_write_tokens: 0, output_tokens: 50 };
@@ -1122,4 +1269,108 @@ fn an_answer_to_something_else_leaves_the_running_turns_numbers_alone() {
     assert_eq!(take_resolved_booking(&mut inner, 4), (None, None));
     assert_eq!(inner.vertex_last_usage, Some(running));
     assert_eq!(take_resolved_booking(&mut inner, 3), (Some(303), Some(running)));
+}
+
+/// A controller of an agent billed on Vertex with no service account of its own (this computer's Google Cloud sign-in,
+/// or a hand-set project), with its session open.
+fn cloud_agent(block_id: &str, project: &str) -> (AcpController, mpsc::Receiver<String>) {
+    let c = AcpController::new("tab".into(), block_id.into(), None, None, None, None);
+    let (tx, rx) = mpsc::channel(32);
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        inner.session_id = Some("sess-1".into());
+        inner.vertex_project = Some(project.into());
+    }
+    (c, rx)
+}
+
+/// [`cloud_agent`] on a project its owner has not confirmed.
+fn unconfirmed_cloud_agent() -> (AcpController, mpsc::Receiver<String>) {
+    cloud_agent("brake-block", "proj-unconfirmed")
+}
+
+#[tokio::test]
+async fn a_cloud_agent_without_a_service_account_waits_for_the_projects_confirmation() {
+    let (c, mut rx) = unconfirmed_cloud_agent();
+    let why = c.submit_input(BlockInputUnion::data(b"hello".to_vec())).unwrap_err();
+    assert!(why.contains("owner confirmation") && why.contains("proj-unconfirmed"), "{why}");
+    assert!(rx.try_recv().is_err(), "nothing billed went out");
+    assert!(c.outstanding_prompt_ids.lock().unwrap().is_empty() && !c.health_monitor.is_active_turn());
+
+    // Before the session opens the sender is told now, not after a "delivered".
+    c.inner.lock().unwrap().session_id = None;
+    let why = c.submit_input(BlockInputUnion::data(b"hello".to_vec())).unwrap_err();
+    assert!(why.contains("owner confirmation"), "{why}");
+    assert_eq!(crate::backend::agy_vertex::last_published_project().as_deref(), Some("proj-unconfirmed"), "offered in Settings");
+    assert!(c.inner.lock().unwrap().pending_prompt.is_none(), "not queued");
+}
+
+#[tokio::test]
+async fn a_cloud_agents_queued_message_waits_for_the_confirmation_too() {
+    let (c, mut rx) = unconfirmed_cloud_agent();
+    c.inner.lock().unwrap().pending_prompt = Some("queued".to_string().into());
+    c.outstanding_prompt_ids.lock().unwrap().insert(99);
+    reader_of(&c).handle_line(json!({ "jsonrpc": "2.0", "id": 99, "result": { "stopReason": "end_turn" } }).to_string());
+    assert!(rx.try_recv().is_err(), "nothing billed went out");
+    assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("queued"), "kept, not lost");
+    assert_eq!(crate::backend::agy_vertex::last_published_project().as_deref(), Some("proj-unconfirmed"), "offered in Settings");
+}
+
+#[tokio::test]
+async fn a_cloud_agents_own_compact_waits_for_the_confirmation_too() {
+    let (c, mut rx) = unconfirmed_cloud_agent();
+    assert!(!reader_of(&c).send_auto_compact(), "/compact is a billed turn");
+    assert!(rx.try_recv().is_err(), "nothing billed went out");
+    assert!(c.outstanding_prompt_ids.lock().unwrap().is_empty());
+}
+
+/// What Settings writes when `project`'s owner confirms it. The settings and the spend record's store are the
+/// process's, as the app's are: each test confirms projects of its own, and earlier confirmations stay.
+fn owner_confirms(project: &str) {
+    use crate::backend::agy_vertex::spend;
+    use crate::backend::wconfig::{ConfigState, FullConfigType};
+    static SETTINGS: std::sync::OnceLock<std::sync::Arc<ConfigState>> = std::sync::OnceLock::new();
+    static CONFIRMED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let mut confirmed = CONFIRMED.lock().unwrap();
+    confirmed.push(project.to_string());
+    let mut config = FullConfigType::default();
+    config.settings.extra.insert(spend::SETTING_OWNER_CONFIRMED.into(), json!(true));
+    config.settings.extra.insert(spend::SETTING_CONFIRMED_PROJECT.into(), json!(*confirmed));
+    let settings = SETTINGS.get_or_init(|| {
+        let settings = std::sync::Arc::new(ConfigState::new());
+        spend::install_config(settings.clone());
+        spend::install_store(Some(std::sync::Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap())));
+        settings
+    });
+    settings.update_settings(config.settings);
+}
+
+#[tokio::test]
+async fn a_cloud_agent_on_a_confirmed_project_sends_and_the_turn_is_booked() {
+    owner_confirms("proj-confirmed");
+    let (c, mut rx) = cloud_agent("vertex-confirmed-block", "proj-confirmed");
+    assert_eq!(c.submit_input(BlockInputUnion::data(b"hello".to_vec())).unwrap(), SendOutcome::Sent);
+    assert_eq!(prompt_sent(&mut rx).1, "hello");
+    assert_eq!(c.inner.lock().unwrap().vertex_reservations.len(), 1, "booked under the project");
+}
+
+/// Two agents on two projects wait at once. Each refusal puts its own project in Settings, so both can be confirmed
+/// there without starting either again.
+#[tokio::test]
+async fn each_project_that_waits_is_offered_for_confirmation_when_it_is_refused() {
+    let offered = crate::backend::agy_vertex::last_published_project;
+    let (a, mut a_rx) = cloud_agent("vertex-wait-a", "proj-wait-a");
+    let (b, mut b_rx) = cloud_agent("vertex-wait-b", "proj-wait-b");
+    let hello = || BlockInputUnion::data(b"hello".to_vec());
+    assert!(a.submit_input(hello()).is_err());
+    assert!(b.submit_input(hello()).is_err());
+    assert_eq!(offered().as_deref(), Some("proj-wait-b"));
+    owner_confirms("proj-wait-b");
+    assert!(a.submit_input(hello()).is_err(), "b's confirmation is not a's");
+    assert_eq!(offered().as_deref(), Some("proj-wait-a"), "a is offered again, with no new launch");
+    owner_confirms("proj-wait-a");
+    assert_eq!(a.submit_input(hello()).unwrap(), SendOutcome::Sent);
+    assert_eq!(b.submit_input(hello()).unwrap(), SendOutcome::Sent);
+    assert_eq!((prompt_sent(&mut a_rx).1, prompt_sent(&mut b_rx).1), ("hello".to_string(), "hello".to_string()));
 }

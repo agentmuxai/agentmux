@@ -414,3 +414,47 @@ fn a_notice_with_no_commit_redelivered_later_is_still_one_round() {
     s.work_card_pr_flow_apply(&headless("relay-2", 900), 900).unwrap();
     assert_eq!(s.work_waste_of("t1").unwrap().outside_review_rounds, 2);
 }
+
+#[test]
+fn a_late_notice_about_an_old_commit_does_not_forget_the_newer_one() {
+    let (s, _d) = store();
+    card(&s, "a", "pell", "o/r", 7);
+    // `bbbb` is named only by its checks, and the columns then say `aaaa` again before any report records it.
+    s.work_card_pr_flow_apply(&note("pell", 42, 7, 100, checks("passing", "aaaa")), 100).unwrap();
+    s.work_card_pr_flow_apply(&note("pell", 42, 7, 200, checks("pending", "bbbb")), 200).unwrap();
+    s.work_card_pr_flow_apply(&note("pell", 42, 7, 300, checks("passing", "aaaa")), 300).unwrap();
+
+    let pr = s.work_card_prs("a").unwrap().remove(0);
+    let compared = pr.heads_since(Some(150));
+    assert!(compared.contains(&"bbbb"), "a mark made on aaaa at 150 still reads as reset: {compared:?}");
+}
+
+#[test]
+fn a_notice_that_arrives_after_a_newer_one_still_has_its_commit_kept() {
+    let (s, _d) = store();
+    card(&s, "a", "pell", "o/r", 7);
+    s.work_card_pr_flow_apply(&note("pell", 42, 7, 300, checks("passing", "aaaa")), 300).unwrap();
+    s.work_card_pr_flow_apply(&note("pell", 42, 7, 200, checks("pending", "bbbb")), 200).unwrap();
+
+    let pr = s.work_card_prs("a").unwrap().remove(0);
+    let compared = pr.heads_since(Some(150));
+    assert!(compared.contains(&"bbbb"), "{compared:?}");
+    assert_eq!(pr.checks, "passing", "and it changed nothing else");
+}
+
+#[test]
+fn an_old_commit_named_again_does_not_undo_a_mark_made_on_the_newer_one() {
+    // The late notice is checks in one case and a review in the other: each is kept in its own column.
+    for late in [checks("passing", "aaaa"), review("muxreview", "approved", "aaaa")] {
+        let (s, _d) = store();
+        card(&s, "a", "pell", "o/r", 7);
+        s.work_card_pr_flow_apply(&note("pell", 42, 7, 100, checks("passing", "aaaa")), 100).unwrap();
+        s.work_card_pr_flow_apply(&note("pell", 42, 7, 200, checks("pending", "bbbb")), 200).unwrap();
+        // The mark is made on `bbbb` at 250, then a notice about `aaaa` arrives, then `bbbb` passes.
+        s.work_card_pr_flow_apply(&note("pell", 42, 7, 300, late), 300).unwrap();
+        s.work_card_pr_flow_apply(&note("pell", 42, 7, 400, checks("passing", "bbbb")), 400).unwrap();
+
+        let pr = s.work_card_prs("a").unwrap().remove(0);
+        assert_eq!(pr.heads_since(Some(250)), ["bbbb"]);
+    }
+}

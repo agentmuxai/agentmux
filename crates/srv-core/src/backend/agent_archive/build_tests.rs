@@ -61,7 +61,7 @@ fn world_with(description: &str) -> World {
 }
 
 fn opts(history: bool, scrub_shape: bool) -> Options {
-    Options { memory: true, history, scrub_shape, app_version: "0.60.48".into(), instance_id: "inst".into(), host_hint: "narko".into() }
+    Options { memory: true, history, scrub_shape, hand_over_to: None, app_version: "0.60.48".into(), instance_id: "inst".into(), host_hint: "niche".into() }
 }
 
 fn read_all(bytes: Vec<u8>) -> (ArchiveReader<Cursor<Vec<u8>>>, Vec<String>) {
@@ -208,6 +208,18 @@ fn an_agent_on_the_computers_own_copy_says_so_in_its_file_and_one_on_agentmuxs_c
 }
 
 #[test]
+fn a_template_is_not_written_as_the_agent_it_came_from() {
+    let mut w = world();
+    let mut template = w.def.clone();
+    (template.id, template.name, template.slug, template.is_seeded) = ("tmpl-x".into(), "Template".into(), "template".into(), 1);
+    w.mstore.agent_def_insert(&mut template).unwrap();
+    w.def.parent_id = template.id.clone();
+    assert_eq!(written_definition(&w).0.parent_id, "");
+    w.def.parent_id = "agent-that-was-forked".to_string();
+    assert_eq!(written_definition(&w).0.parent_id, "agent-that-was-forked");
+}
+
+#[test]
 fn a_long_conversation_goes_in_parts_of_whole_lines_that_together_are_all_of_it() {
     let w = world();
     let id = w.def.id.clone();
@@ -236,4 +248,49 @@ fn a_long_conversation_goes_in_parts_of_whole_lines_that_together_are_all_of_it(
     assert_eq!(String::from_utf8(joined).unwrap(), body, "the parts together are the whole conversation");
     let md = String::from_utf8(r.read_part_bytes("history/transcript.md", 1 << 20).unwrap()).unwrap();
     assert!(md.contains("message number 39"), "{md}");
+}
+
+#[test]
+fn only_a_hand_over_writes_the_mark_and_the_signature_covers_it() {
+    let w = world();
+    let inputs = Inputs { mstore: &w.mstore, id_store: &w.id_store, transcripts: Some(&w.transcripts) };
+    let build_with = |hand_over_to: Option<&str>| {
+        let o = Options { hand_over_to: hand_over_to.map(str::to_string), ..opts(false, false) };
+        let (_, out) = build(Cursor::new(Vec::new()), &w.def, &inputs, &o, Limits::default(), Some(&signer)).unwrap();
+        out.into_inner()
+    };
+    let (plain, plain_paths) = read_all(build_with(None));
+    assert!(!plain.manifest().was_handed_over() && !plain_paths.iter().any(|p| p == "handover.json"), "{plain_paths:?}");
+    assert!(matches!(plain.signature(), SignatureState::Valid { .. }));
+
+    let (mut handed, paths) = read_all(build_with(Some("niche")));
+    assert!(handed.manifest().was_handed_over() && paths.iter().any(|p| p == "handover.json"), "{paths:?}");
+    assert!(matches!(handed.signature(), SignatureState::Valid { .. }));
+    let mark: serde_json::Value = serde_json::from_slice(&handed.read_part_bytes("handover.json", 1 << 16).unwrap()).unwrap();
+    assert_eq!(mark["to"], "niche");
+    // The mark is in what the signature covers: taking it out of the manifest changes the signed bytes.
+    let mut without = handed.manifest().clone();
+    without.parts.retain(|p| p.path != "handover.json");
+    assert_ne!(without.signed_bytes(), handed.manifest().signed_bytes());
+}
+
+#[test]
+fn an_agents_own_instructions_travel_and_what_does_not_is_named() {
+    let w = world();
+    let id = w.def.id.clone();
+    w.mstore
+        .agent_content_set(&crate::backend::storage::store::AgentContent { agent_id: id.clone(), content_type: "agentmd".into(), content: "always use pnpm".into(), updated_at: 1 })
+        .unwrap();
+    w.mstore.agent_bundles_set(&id, &["b1".to_string()]).unwrap();
+    let inputs = Inputs { mstore: &w.mstore, id_store: &w.id_store, transcripts: None };
+
+    let (report, out) = build(Cursor::new(Vec::new()), &w.def, &inputs, &opts(false, false), Limits::default(), None).unwrap();
+
+    let (mut r, _) = read_all(out.into_inner());
+    let parsed = PortableDefinition::parse(&r.read_part_bytes("agent.json", 1 << 20).unwrap()).unwrap();
+    assert_eq!(parsed.definition.agentmd.as_deref(), Some("always use pnpm"));
+    assert!(parsed.dropped.is_empty(), "{:?}", parsed.dropped);
+    assert!(report.warnings.iter().any(|w| w.contains("1 picked instruction set")), "{:?}", report.warnings);
+    // The file says so too, for the computer it arrives on.
+    assert_eq!(parsed.definition.left_out.and_then(|left| left.words()).as_deref(), Some("1 picked instruction set"));
 }

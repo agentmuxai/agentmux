@@ -42,6 +42,7 @@ import {
 } from "@/app/store/global";
 import { APP_LOCALE_KEY, bindAppLocaleSetting, t } from "@/app/i18n/i18n";
 import { placeMessage } from "@/app/deeplinks/place-markup";
+import { listenForRefusedLinks } from "@/app/deeplinks/refusal-notice";
 import { registerTaskFollower } from "@/app/store/held-tasks";
 import { followTasks } from "@/app/view/kanban/kanban-task-feed";
 import { devModeOn } from "@/app/store/dev-mode";
@@ -91,7 +92,7 @@ import { installFocusFollowsSelection } from "@/app/store/focusManager";
 import { installPaneHistory } from "@/app/store/pane-history";
 import { installSideButtons } from "@/app/store/side-buttons";
 import { reopenRestoredWindows } from "@/app/init/restored-windows";
-import { restoresLastWindow } from "@/app/init/last-window";
+import { otherMainWindows, restoresLastWindow } from "@/app/init/last-window";
 import { installWorkspaceFlushOnBlur, surfaceWorkspaceRestoreNotice } from "@/app/store/user-workspace";
 
 // How a window reads the Kanban's boards, for the surfaces below the views that ask for it (store/held-tasks.ts).
@@ -287,6 +288,22 @@ function applyDevWindowTitle(windowId: string): void {
     }
 }
 
+/** What has to be there before the panes are drawn. A slow answer to any of it does not hold the window. */
+async function loadBeforeFirstRender(): Promise<void> {
+    // Words and files a left pane had not got into its agent's draft when the page was reloaded: in the drafts before a
+    // box reads one.
+    const { handOverOwedDrafts } = await import("@/app/view/agent/shutdown/return-unsent");
+    await withTimeout(handOverOwedDrafts(), RPC_TIMEOUT, "handOverOwedDrafts").catch((e) => console.warn("[owed-drafts] not all handed over yet", e));
+
+    // Third-party pane tabs from widgets.json (Pane Tab contract Phase 6), so a persisted `ext:` pane finds its
+    // manifest. Local files, so this is quick; the timeout only guards a stuck read — a widget that misses it still
+    // loads, for panes opened later.
+    const { startWidgetLoader } = await import("@/app/block/widget-loader");
+    await withTimeout(startWidgetLoader(), 2000, "LoadWidgets").catch((e) =>
+        console.warn("[widget-loader] first pass still running at first render:", e)
+    );
+}
+
 /** The notices a started window shows; none of them holds startup up. */
 function startStartupNotices(): void {
     // Issue #2977 WS4 — show what the background service did while no
@@ -420,7 +437,7 @@ async function initHostNewWindow(seedView?: string | null, seedMeta?: Record<str
         // yet, as a second tray click makes) doesn't count: srv lets exactly
         // one opener restore (#5363).
         const others = await withTimeout(getApi().listWindowInstances(), RPC_TIMEOUT, "listWindowInstances")
-            .then((ws) => ws.filter((w) => w.label !== currentWindowLabel()))
+            .then((ws) => otherMainWindows(ws, currentWindowLabel()))
             .catch(() => null);
         const otherLiveWindows = others ? others.filter((w) => !!w.windowId).length : null;
         // Another window still opening beside this one (a double click on the
@@ -555,6 +572,22 @@ function forgetThisWindow(): void {
     dropUnsavedText();
 }
 
+/** What a window must be listening for before it tells srv who it is. */
+function installEarlyListeners(): void {
+    // AgentMux's own model calls' spend, for the status bar (store/ambient-spend.ts).
+    installAmbientSpendListener();
+    // The host waits for the window's id to hand a link over, and may refuse it at once (deeplinks/refusal-notice.ts).
+    listenForRefusedLinks();
+}
+
+/** Closes of this window that start outside its page. */
+function installCloseRequests(): void {
+    // An OS close of this window (Alt+F4, the taskbar) is asked about here first.
+    void import("@/app/window/os-close").then(({ installOsCloseRequests }) => installOsCloseRequests());
+    // And another window about to close this one, so that what its panes hold is not lost.
+    void import("@/app/window/held-before-close").then(({ answerCloses }) => answerCloses(currentWindowLabel));
+}
+
 async function initAppInner() {
     // window.api is guaranteed to exist here — bootstrap.ts calls
     // setupCefApi() before calling initApp().
@@ -592,8 +625,7 @@ async function initAppInner() {
     // events as soon as the srv pipe is connected; install before
     // any host-touching call so early events aren't dropped.
     installSrvEventBridge();
-    // AgentMux's own model calls' spend, for the status bar (store/ambient-spend.ts).
-    installAmbientSpendListener();
+    installEarlyListeners();
     bindAppLocaleSetting(getSettingsKeyAtom(APP_LOCALE_KEY), devModeOn);
 
     // Register context menu click handler now that window.api exists.
@@ -648,8 +680,7 @@ async function initAppInner() {
         void showReloadCover();
         installRecycleRequests();
     });
-    // An OS close of this window (Alt+F4, the taskbar) is asked about here first.
-    void import("@/app/window/os-close").then(({ installOsCloseRequests }) => installOsCloseRequests());
+    installCloseRequests();
 
     // Use Promise.race to add a timeout fallback for fonts.ready
 
@@ -770,6 +801,14 @@ if (!isHostApp()) {
     }
 }
 
+/** Whether this page has drawn the app once. */
+let rendered = false;
+
+function drawApp(elem: HTMLElement) {
+    render(() => containBindingErrors(App, (message) => { console.error(message); getApi().sendLog(message); }), elem);
+    rendered = true;
+}
+
 async function initMuxWrap(initOpts: AgentMuxInitOpts) {
     try {
         if (savedInitOpts) {
@@ -791,16 +830,12 @@ async function initMuxWrap(initOpts: AgentMuxInitOpts) {
     } catch (e) {
         getApi().sendLog("Error in initMux " + e.message + "\n" + e.stack);
         console.error("Error in initMux", e);
-        // A fatal startup failure must not be swallowed here. This catch
-        // deliberately tolerates late, non-essential failures (the reducers
-        // and crash-release wiring at the end of this function) so one of
-        // them cannot take the whole window down — but swallowing EVERYTHING
-        // meant a missing core object left `initHostMux`'s `showStartupError`
-        // card unreachable, while the `finally` below still revealed the
-        // body. The user got a blank window and a console line. Re-throwing
-        // only the fatal class keeps the tolerance for the former and gets
-        // the latter in front of someone.
-        if (e instanceof MuxInitFatalError) {
+        // Until the first render there is nothing on screen, so any failure is a
+        // blank window with no card and no reload key: it goes to the caller,
+        // which reloads or shows the card. After it, a late step (the reducers
+        // and crash-release wiring above) may fail without taking the window
+        // down; a missing core object is fatal whenever it happens.
+        if (!rendered || e instanceof MuxInitFatalError) {
             throw e;
         }
     } finally {
@@ -1074,10 +1109,13 @@ function initGlobalState(initOpts: AgentMuxInitOpts) {
     registerBrowserAndFloaterActions();
 }
 
-/** Tell the host which srv window this page is, and start saying how many unsaved files it holds. */
+/** Tell the host which srv window this page is, start saying how many unsaved files it holds, and answer a closing window that asks about them. */
 function registerWindowWithHost(label: string, windowId: string): void {
     getApi().registerBackendWindow(label, windowId);
     void import("@/app/view/editor/editor-unsaved-publish").then(({ publishUnsavedFiles }) => publishUnsavedFiles(windowId));
+    void import("@/app/view/editor/editor-unsaved-reveal").then(({ keepUnsavedFromAgents }) => keepUnsavedFromAgents(() => atoms.activeTabId()));
+    void import("@/app/window/floating-unsaved").then(({ answerCloseAsks }) => answerCloseAsks(windowId));
+    void import("@/app/view/editor/editor-quit-held").then(({ watchQuitHeld }) => watchQuitHeld(label));
 }
 
 async function initMux(initOpts: AgentMuxInitOpts) {
@@ -1184,17 +1222,9 @@ async function initMux(initOpts: AgentMuxInitOpts) {
     tlog("GetFullConfig", t);
     setFullConfigAtom(fullConfig);
 
-    // Third-party pane tabs from widgets.json (Pane Tab contract Phase 6),
-    // loaded before the first render so a persisted `ext:` pane finds its
-    // manifest. Local files, so this is quick; the timeout only guards a
-    // stuck read — a widget that misses it still loads, for panes opened
-    // later.
     t = performance.now();
-    const { startWidgetLoader } = await import("@/app/block/widget-loader");
-    await withTimeout(startWidgetLoader(), 2000, "LoadWidgets").catch((e) =>
-        console.warn("[widget-loader] first pass still running at first render:", e)
-    );
-    tlog("LoadWidgets", t);
+    await loadBeforeFirstRender();
+    tlog("beforeFirstRender", t);
     // An agent's request to install a widget opens a prompt here.
     void import("@/app/block/widget-install-requests").then((m) => m.startWidgetInstallRequests());
     // An agent's request to upgrade AgentMux opens a prompt here.
@@ -1243,7 +1273,7 @@ async function initMux(initOpts: AgentMuxInitOpts) {
 
     t = performance.now();
     const elem = document.getElementById("main");
-    render(() => containBindingErrors(App, (message) => { console.error(message); getApi().sendLog(message); }), elem);
+    drawApp(elem);
     tlog("SolidJS render", t);
 
     for (const [name, loaded] of windowServices) {

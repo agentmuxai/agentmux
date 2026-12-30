@@ -13,8 +13,8 @@
 //! Nothing here listens on the network and nothing an assistant sends is trusted: a call's tool, action and arguments are
 //! checked as if no one had checked them.
 
-mod dream_ask;
-mod dream_exchange;
+pub(crate) mod dream_ask;
+pub(crate) mod dream_exchange;
 pub(crate) mod dream_inflight;
 pub(crate) mod dream_pass;
 mod dreams;
@@ -27,7 +27,11 @@ mod memory_read;
 mod outbound_scan;
 mod public_mark;
 mod pull;
-mod roster;
+mod released;
+pub(crate) mod roster;
+#[cfg(test)]
+mod answer_tests;
+pub(crate) use write::{answered, holds_task};
 mod write;
 #[cfg(test)]
 mod tests;

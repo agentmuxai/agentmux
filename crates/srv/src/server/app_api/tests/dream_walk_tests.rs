@@ -108,6 +108,7 @@ fn ctx(checkers: Vec<RunnerConfig>, answered_by: &str, level: Privacy) -> Ctx {
         trusted: Arc::new(AtomicBool::new(true)),
         held: Mutex::new(Vec::new()),
         assistant: tokio::sync::Mutex::new(HashMap::new()),
+        short: None,
         state: None,
         own: super::super::dream_harness_call::OwnAccount::unset(),
         extra: extra(&[]),
@@ -147,6 +148,7 @@ async fn a_walk_that_goes_away_closes_the_tasks_its_pass_made_for_assistants() {
         last_used_at: None,
         paused_for: None,
         paused_until: None,
+        expires_at: None,
         home: None,
     };
     let work_id = crate::server::assistant::dream_pass::make_task(&state, &entry).unwrap();
@@ -293,6 +295,103 @@ async fn an_assistant_that_is_not_a_live_connection_is_recorded_as_kept_out_and_
     assert_eq!(rows.len(), 1);
     assert_eq!((rows[0].role.as_str(), rows[0].kind.as_str(), rows[0].outcome.as_str(), rows[0].reason.as_str()), ("proposer", "assistant", "skipped", "assistant_not_connected"));
     assert!(c.assistant.lock().await.is_empty(), "no task was made for a connection that is not there");
+}
+
+/// A live connection that may be offered passes.
+fn live_connection(id: &str) -> crate::server::assistant::entry::Entry {
+    let entry = crate::server::assistant::entry::Entry {
+        id: id.into(),
+        name: "Claude".into(),
+        vendor: "claude".into(),
+        scopes: vec!["dreams:propose".into()],
+        status: "active".into(),
+        created_at: 0,
+        last_used_at: None,
+        paused_for: None,
+        paused_until: None,
+        expires_at: None,
+        home: None,
+    };
+    crate::server::assistant::roster::remember_also(&entry);
+    entry
+}
+
+#[tokio::test]
+async fn a_prompt_too_long_for_an_assistant_puts_nothing_on_its_board_and_goes_on_at_once() {
+    use crate::server::assistant::dream_ask::MAX_PROMPT;
+    let state = crate::server::tests::test_state();
+    let mut c = ctx(Vec::new(), "", Privacy::Limited);
+    c.dream_id = "d-walk-too-long".into();
+    c.proposers = vec![assistant_cfg(&live_connection("conn_too_long").id)];
+    let walked = tokio::time::timeout(std::time::Duration::from_secs(5), walk(&state, &c, "x".repeat(MAX_PROMPT + 1)));
+    let failed = walked.await.expect("nobody is waited for").unwrap_err();
+    assert!(failed.reason.contains("longer than an assistant can be shown"), "{}", failed.reason);
+    assert!(c.assistant.lock().await.is_empty(), "no task was made");
+}
+
+/// The pass of a memory of 60 notes of 1 KB, more than an assistant can be shown.
+fn large_pass<'a>(files: &'a [crate::backend::memory::dream_proposal::MemoryFile]) -> crate::backend::memory::dream_runner::Pass<'a> {
+    crate::backend::memory::dream_runner::Pass {
+        dream_id: "d-walk-short",
+        memory_kind: "personal",
+        files,
+        sessions: &[],
+        protected: &[],
+        caps: crate::backend::memory::dream_prompt::Caps::default(),
+        max_file_bytes: 10_000,
+        lessons: false,
+        offers: &[],
+        today: "2026-12-16",
+        targets: &[],
+        source_agent: "agent-a",
+        held: &[],
+        pointers: &[],
+        routing: false,
+        global_titles: &[],
+        short: None,
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_assistant_is_handed_a_prompt_it_can_be_shown_and_any_other_runner_the_whole_one() {
+    use crate::backend::memory::dream_proposal::MemoryFile;
+    use crate::backend::storage::work_queue::ClaimFilter;
+    use crate::server::assistant::dream_ask::MAX_PROMPT;
+    use crate::server::assistant::dream_exchange::{exchange, Next};
+    let state = crate::server::tests::test_state();
+    let entry = live_connection("conn_short");
+    let files: Vec<MemoryFile> = (0..60).map(|i| MemoryFile { name: format!("n{i}.md"), hash: format!("h{i}"), text: "x".repeat(1000) }).collect();
+    let short = Arc::new(Short::of(&large_pass(&files), MAX_PROMPT).unwrap());
+    let mut c = ctx(Vec::new(), "", Privacy::Limited).with_short(Some(short.clone()));
+    c.dream_id = "d-walk-short".into();
+    c.proposers = vec![assistant_cfg(&entry.id)];
+    let whole = "y".repeat(MAX_PROMPT + 1);
+    assert!(c.short_for(&route_cfg("bedrock", "m"), &whole).is_none(), "a route runner reads the pass's own prompt");
+    assert!(c.short_for(&c.proposers[0], "a prompt that fits").is_none());
+
+    let every = std::time::Duration::from_secs(1);
+    let assistant = async {
+        let task = loop {
+            if let Some(id) = c.assistant.lock().await.get(&entry.id).cloned() {
+                break id;
+            }
+            tokio::time::sleep(every).await;
+        };
+        let filter = ClaimFilter { agent_id: entry.holder(), ..Default::default() };
+        state.work_store.work_claim_one(&task, &filter, agentmux_common::time::now_ms(), 60_000).unwrap().unwrap();
+        loop {
+            if let Next::Got { prompt: Some(p), .. } = exchange().next(&task) {
+                exchange().submit(&task, 1, "{}".into());
+                break p;
+            }
+            tokio::time::sleep(every).await;
+        }
+    };
+    let both = async { tokio::join!(walk(&state, &c, whole), assistant) };
+    let (answer, shown) = tokio::time::timeout(every * 600, both).await.expect("the assistant is handed a prompt");
+    assert_eq!(answer.unwrap().text, "{}");
+    assert!(shown.len() <= MAX_PROMPT && shown == short.prompt());
+    assert!(short.is_answered(), "the pass holds the answer against the notes the assistant was shown");
 }
 
 #[tokio::test]

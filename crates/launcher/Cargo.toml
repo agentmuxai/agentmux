@@ -70,6 +70,8 @@ tokio-tungstenite = "0.24"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+# The process table, to tell what the person's programs started (`quit_keep`).
+agentmux-procstats = { path = "../procstats" }
 # Decodes embedded PNGs for the Windows splash (`src/splash.rs`). The tray's
 # own PNG assets and decoders live in agentmux-tray.
 png = "0.18"
@@ -178,6 +180,8 @@ png = "0.17"
 png = "0.17"
 
 [dev-dependencies]
+# Names a temporary home once, before the tests start (own_home_test_init.rs).
+ctor = "1"
 # Phase B.3: property-based testing for the reducer. Generates
 # arbitrary command sequences and asserts the reducer's invariants
 # hold across all of them — catches edge cases unit tests miss.

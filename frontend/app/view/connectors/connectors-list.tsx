@@ -26,6 +26,7 @@ import { ConnectorCard } from "./connector-card";
 import { ConnectorDetails } from "./connector-details";
 import type { ConnectorEntry } from "./connector-entries";
 import { useConnectorsState, type ConnectorsState } from "./connectors-state";
+import { linkTarget } from "./google-tile";
 import "@/app/view/identity/identity-view.scss";
 
 /** At most this many columns, each at most this wide, however wide the pane is (§4.7). */
@@ -54,7 +55,9 @@ function Group(props: {
                 minCardWidth={MIN_CARD_WIDTH}
                 maxColumns={MAX_COLUMNS}
                 maxCardWidth={MAX_CARD_WIDTH}
-                selectedKey={s.openIn(props.items)}
+                // Every group gets the open card, and shows its details only if it holds that card. So the key changes
+                // when a card is opened or closed, not when a filter or a refresh takes the card off the list and back.
+                selectedKey={s.openKey()}
                 detailId={props.detailId}
                 detailLabel={(e) => t("connectors.detailsLabel", { name: e.name })}
                 focusDetails
@@ -89,22 +92,26 @@ function showLinkedCard(s: ConnectorsState, pane: SectionPaneModel<ConnectorsSec
             if (typeof key !== "string" || !key) return;
             const person = pane.meta()?.["deeplink:focus"] === true;
             pane.setMeta({ "connectors:card": null, "deeplink:focus": null });
-            // The accounts decide the card's group (Connected or Available): shown once they are read.
-            void refreshAccountCache().then(() => showCard(s, pane, key, person));
+            // The accounts decide the card's group (Connected or Available): shown once they are read. AgentMux's is
+            // decided by its sign-in: opened before that is read, it would close again when the connection showed up.
+            const signIn = linkTarget(key).key === "agentmux" ? s.muxbus.refresh() : undefined;
+            void Promise.all([refreshAccountCache(), signIn]).then(() => showCard(s, pane, key, person));
         })
     );
 }
 
 /** The card `key` shown as a link's place, once the list reflects the accounts (see showLinkedCard). */
 function showCard(s: ConnectorsState, pane: SectionPaneModel<ConnectorsSection>, key: string, person: boolean): void {
-    const entry = s.entryOf(key);
+    const target = linkTarget(key);
+    const entry = s.entryOf(target.key);
     if (!entry) return releasePaneFocus(pane.blockId);
     s.setFilter("");
-    if (person && s.openKey() !== key) s.toggle(entry);
+    if (person && s.openKey() !== target.key) s.toggle(entry);
+    if (person && target.row) s.linkRow(target.row);
     // After the grid has laid the card out and, for a person's open, focused its details.
     afterTwoFrames(() => {
         const root = document.querySelector<HTMLElement>(`[data-blockid="${CSS.escape(pane.blockId)}"]`);
-        const card = root?.querySelector<HTMLElement>(`[data-connector="${CSS.escape(key)}"]`);
+        const card = root?.querySelector<HTMLElement>(`[data-connector="${CSS.escape(target.key)}"]`);
         if (!card) return releasePaneFocus(pane.blockId);
         markPlace(card);
         const details = person ? card.closest(".ui-card-grid")?.querySelector<HTMLElement>(".ui-card-detail") : null;
@@ -121,7 +128,14 @@ export function ConnectorsList(props: { pane?: SectionPaneModel<ConnectorsSectio
     const withConnect = () => s.available().filter((e) => e.control !== "howto");
     const ownPane = () => s.available().filter((e) => e.control === "howto");
     const renderAdd = (e: ConnectorEntry) => (
-        <AddAccountSection tile={e.tile} name={e.name} service={e.service} model={s.model} muxbus={s.muxbus} onClose={s.close} />
+        <AddAccountSection
+            tile={e.tile}
+            name={e.name}
+            model={s.model}
+            muxbus={s.muxbus}
+            onClose={s.close}
+            link={s.link}
+        />
     );
     return (
         <div class="identity-view accounts-manager">
@@ -151,6 +165,12 @@ export function ConnectorsList(props: { pane?: SectionPaneModel<ConnectorsSectio
                                 usedBy={s.usedBy}
                                 adding={s.adding}
                                 setAdding={s.setAdding}
+                                openRows={s.openRows}
+                                openRow={s.openRow}
+                                toggleRow={s.toggleRow}
+                                openTile={s.show}
+                                openAssistants={() => props.pane?.selectSection("assistants")}
+                                onScreen={() => !props.pane || props.pane.sectionAtom() === "accounts"}
                             />
                         )}
                     />

@@ -9,6 +9,48 @@
 #[cfg(target_os = "windows")]
 const WINDOWS_APP_MANIFEST: &str = include_str!("../common/src/windows-app.manifest");
 
+/// The three functions of src/no_key_layout.rs stand before libxkbcommon's for the engine's library: that needs their names in the
+/// program's own table, where a program's functions are not by default. Remove with engine 160.
+fn export_no_key_layout() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        for name in ["xkb_state_update_mask", "xkb_state_get_keymap", "xkb_keymap_num_mods"] {
+            println!("cargo:rustc-link-arg-bins=-Wl,--export-dynamic-symbol={name}");
+        }
+    }
+}
+
+/// The version of the linked CEF (e.g. "152.1.0+152.0.6": the part after `+` is the CEF binary release), for the
+/// Instance panel's CEF row. Read from the workspace Cargo.lock rather than by shelling out to `cargo metadata` (what
+/// scripts/verify-cef-version.sh does): this runs on every agentmux-cef rebuild, and a lockfile scan is near-instant.
+/// Linux is compiled against its own, older CEF line (the patched `cef` crates carry those bindings for it), so there
+/// the lockfile's version is not the one linked and the pins file names it. "unknown" rather than a failed build.
+fn linked_cef_version() -> String {
+    println!("cargo:rerun-if-changed=../../scripts/cef-build/cef-runtime-pins.sh");
+    let linux = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux");
+    let version = if linux {
+        std::fs::read_to_string("../../scripts/cef-build/cef-runtime-pins.sh")
+            .ok()
+            .and_then(|pins| {
+                let line = pins
+                    .lines()
+                    .find_map(|line| line.strip_prefix("CEF_LINUX_LINE=\""))?;
+                line.trim_end().strip_suffix('"').map(str::to_string)
+            })
+    } else {
+        std::fs::read_to_string("../../Cargo.lock")
+            .ok()
+            .and_then(|lock| {
+                let after = &lock[lock.find("name = \"cef\"")?..];
+                let line = after.lines().nth(1)?; // the `version = "..."` line right after `name = "cef"`
+                line.trim()
+                    .strip_prefix("version = \"")?
+                    .strip_suffix('"')
+                    .map(str::to_string)
+            })
+    };
+    version.unwrap_or_else(|| "unknown".to_string())
+}
+
 fn main() {
     // No blanket `cargo:rerun-if-changed` directive by design: emitting even
     // one disables Cargo's default "rerun build.rs when any package file
@@ -35,6 +77,7 @@ fn main() {
         std::env::var("TARGET").unwrap()
     );
 
+    export_no_key_layout();
     // Embed the git short hash + build timestamp for the Instance panel's
     // Build / Time rows. Falls back to "unknown" / 0 when git is unavailable
     // (e.g. building from a source tarball) — never fails the build.
@@ -54,24 +97,7 @@ fn main() {
         .unwrap_or(0);
     println!("cargo:rustc-env=AGENTMUX_BUILD_TIME={build_time_ms}");
 
-    // Embed the linked `cef` crate's version (e.g. "152.1.0+152.0.6" — the
-    // part after `+` is the actual CEF binary release) for the Instance
-    // panel's CEF row. Read directly from the workspace Cargo.lock rather
-    // than shelling out to `cargo metadata` (what
-    // scripts/verify-cef-version.sh does) — this runs on every agentmux-cef
-    // rebuild, and a lockfile scan is near-instant where a metadata
-    // subprocess is not. Falls back to "unknown" rather than failing the
-    // build if the lockfile ever moves or the entry isn't found.
-    let cef_version = std::fs::read_to_string("../../Cargo.lock")
-        .ok()
-        .and_then(|lock| {
-            let idx = lock.find("name = \"cef\"")?;
-            let after = &lock[idx..];
-            let line = after.lines().nth(1)?; // the `version = "..."` line right after `name = "cef"`
-            line.trim().strip_prefix("version = \"")?.strip_suffix('"').map(str::to_string)
-        })
-        .unwrap_or_else(|| "unknown".to_string());
-    println!("cargo:rustc-env=AGENTMUX_CEF_VERSION={cef_version}");
+    println!("cargo:rustc-env=AGENTMUX_CEF_VERSION={}", linked_cef_version());
 
     // Windows: embed application icon + version info into PE VERSIONINFO resource.
     // FileDescription controls the "Name" column in Task Manager's Processes tab.

@@ -25,7 +25,7 @@ struct TearOffArgs {
     /// Optional: the pane's whole tab stack, in order, `block_id` being its
     /// visible tab. Absent (a single block, or one pane tab's pill) → just
     /// `block_id`. Dragging a pane by its header sends it, so no tab is left
-    /// behind (RCA_WHOLE_PANE_TEAROFF_MOVES_ONLY_THE_VISIBLE_TAB_2026_10_19.md).
+    /// behind (RCA_WHOLE_PANE_TEAROFF_MOVES_ONLY_THE_VISIBLE_TAB_2026_10_19).
     members: Vec<String>,
 }
 
@@ -191,6 +191,9 @@ struct RedockArgs {
     /// found; the target above is then only the fallback. A drag redock names its own target and leaves this off.
     /// SPEC_FLOATING_PANE_REDOCK_TO_ORIGIN_2026_11_03.md.
     to_origin: bool,
+    /// An agent's own move (its `dock`, a Stop's docking): the pane lands without taking the layout's focus from
+    /// where the person is, and goes back to a pane it was a tab of without covering the tab shown there.
+    quiet: bool,
 }
 
 impl RedockArgs {
@@ -207,6 +210,7 @@ impl RedockArgs {
             members: service::get_optional_arg(args, 8).unwrap_or(None).unwrap_or_default(),
             active_block_id: service::get_optional_arg(args, 9).unwrap_or(None).unwrap_or_else(|| block_id.clone()),
             to_origin: service::get_optional_arg(args, 10).unwrap_or(None).unwrap_or(false),
+            quiet: service::get_optional_arg(args, 11).unwrap_or(None).unwrap_or(false),
             block_id,
         })
     }
@@ -243,6 +247,11 @@ pub(crate) async fn handle_redock_floating_pane(state: &AppState, call: &WebCall
         direction = ?a.direction,
         "[dnd:svc] RedockFloatingPane via saga"
     );
+    // Every tab of the pane is asked about, not only the first: the rest follow it into the target tab.
+    let mut moving = std::iter::once(&a.block_id).chain(&a.members);
+    if let Some(e) = moving.find_map(|block| crate::server::tmux_mirrors::refuse_moved_pane(state, &a.target_tab_id, block).err()) {
+        return WebReturnType::error(e);
+    }
     let saga_result = crate::sagas::redock_floating_pane::run(
         state,
         a.block_id.clone(),
@@ -264,7 +273,7 @@ pub(crate) async fn handle_redock_floating_pane(state: &AppState, call: &WebCall
     // The block now belongs to the target tab. Take its leaf out of the
     // source tree first: a failure below must never leave the source showing
     // a block it no longer owns (the window would mirror that stale tree).
-    if let Err(e) = queue_source_layout_delete(state, &a.source_tab_id, &a.block_id).await {
+    if let Err(e) = leave_source(state, &a.source_tab_id, &a.block_id).await {
         tracing::error!(
             source_tab = %a.source_tab_id,
             "RedockFloatingPane: source layout delete failed — moving the block back: {}",
@@ -316,13 +325,13 @@ pub(crate) async fn handle_redock_floating_pane(state: &AppState, call: &WebCall
 /// present, queue SplitHorizontal/SplitVertical so the block lands in the exact slot the ghost previewed. Otherwise
 /// fall back to the generic InsertNode (Phase 4a behavior).
 async fn place_in_target(state: &AppState, a: &RedockArgs, origin: &Resolution) -> Result<(), String> {
-    let (tab, block) = (&a.target_tab_id, &a.block_id);
+    let (tab, block, focus) = (&a.target_tab_id, &a.block_id, !a.quiet);
     match (origin, a.target_block_id.as_deref(), a.direction) {
-        (Resolution::StackMate(mate), _, _) => redock_as_tab(state, tab, block, mate, true).await,
-        (Resolution::Split(anchor), _, _) => redock_origin::place_at_anchor(state, tab, block, anchor).await,
-        (_, Some(target), _) if a.as_tab => redock_as_tab(state, tab, block, target, true).await,
-        (_, Some(target), Some(dir)) => queue_target_layout_split(state, tab, block, target, dir).await,
-        _ => queue_target_layout_insert(state, tab, block).await,
+        (Resolution::StackMate(mate), _, _) => redock_as_tab(state, tab, block, mate, focus).await,
+        (Resolution::Split(anchor), _, _) => redock_origin::place_at_anchor(state, tab, block, anchor, focus).await,
+        (_, Some(target), _) if a.as_tab => redock_as_tab(state, tab, block, target, focus).await,
+        (_, Some(target), Some(dir)) => queue_target_layout_split(state, tab, block, target, dir, focus).await,
+        _ => queue_target_layout_insert(state, tab, block, focus).await,
     }
 }
 
@@ -393,11 +402,51 @@ fn redock_updates(state: &AppState, source_tab_id: &str, target_tab_id: &str) ->
     updates
 }
 
+#[cfg(test)]
+tokio::task_local! {
+    /// Set by a test: the floating window closes itself once the move has emptied its tab, before the layout is edited,
+    /// as it can in the app.
+    pub(crate) static SOURCE_WINDOW_CLOSES: ();
+}
+
+/// What a test's `SOURCE_WINDOW_CLOSES` does: the close the app's window would do, only once its tab is empty.
+#[cfg(test)]
+async fn close_source_window_if_a_test_asks(state: &AppState, source_tab_id: &str) {
+    if SOURCE_WINDOW_CLOSES.try_with(|_| ()).is_err() {
+        return;
+    }
+    let emptied = state.srv_state.lock().await.tabs.get(source_tab_id).filter(|t| t.block_ids.is_empty()).map(|t| t.workspace_id.clone());
+    if let Some(workspace_id) = emptied {
+        crate::server::app_api::pane::delete_floater_workspace(state, &workspace_id).await;
+    }
+}
+
+/// Take a moved block's leaf out of the source tree. A floating window closes itself as soon as its tab is empty, which
+/// can be before this runs, and takes the tab with it. With no tab there is no leaf to take out, so that is no failure:
+/// the move goes on and the block gets its place in the target.
+async fn leave_source(state: &AppState, source_tab_id: &str, block_id: &str) -> Result<(), String> {
+    #[cfg(test)]
+    close_source_window_if_a_test_asks(state, source_tab_id).await;
+    let Err(e) = queue_source_layout_delete(state, source_tab_id, block_id).await else { return Ok(()) };
+    if state.srv_state.lock().await.tabs.contains_key(source_tab_id) {
+        return Err(e);
+    }
+    tracing::info!(source_tab = %source_tab_id, block_id = %block_id, "RedockFloatingPane: the floating window closed before its layout was edited: {e}");
+    Ok(())
+}
+
 /// Undo a redock whose layout step failed after the `MoveBlock` saga moved
 /// `block_id` to `target_tab_id`: move it back to `source_tab_id` and, if the
 /// source tree no longer holds it, append it there. Best effort; the caller
 /// is already returning the original error.
 async fn put_redocked_block_back(state: &AppState, block_id: &str, target_tab_id: &str, source_tab_id: &str) {
+    // With the floating window closed there is nowhere to go back to: the block stays where it was moved, with a place.
+    if !state.srv_state.lock().await.tabs.contains_key(source_tab_id) {
+        if let Err(e) = queue_target_layout_insert(state, target_tab_id, block_id, true).await {
+            tracing::error!(target_tab = %target_tab_id, "RedockFloatingPane: placing the block whose source tab is gone failed: {}", e);
+        }
+        return;
+    }
     super::reducer_helpers::compensate_via_reducer(
         state,
         agentmux_common::ipc::Command::MoveBlock {
@@ -418,7 +467,7 @@ async fn put_redocked_block_back(state: &AppState, block_id: &str, target_tab_id
         .and_then(|t| t.rootnode.as_ref())
         .is_some_and(|root| crate::backend::layout::find_leaf_containing_block(root, block_id).is_some());
     if !placed {
-        if let Err(e) = queue_target_layout_insert(state, source_tab_id, block_id).await {
+        if let Err(e) = queue_target_layout_insert(state, source_tab_id, block_id, true).await {
             tracing::error!(source_tab = %source_tab_id, "RedockFloatingPane: putting the block back in the source layout failed: {}", e);
         }
     }
@@ -449,7 +498,7 @@ async fn redock_stack_member(
         None,
     )
     .await?;
-    if let Err(e) = queue_source_layout_delete(state, source_tab_id, block_id).await {
+    if let Err(e) = leave_source(state, source_tab_id, block_id).await {
         put_redocked_block_back(state, block_id, target_tab_id, source_tab_id).await;
         return Err(format!("redock layout delete failed: {e}"));
     }
@@ -711,6 +760,85 @@ mod tests {
         assert!(holds(&floater_tab), "and in that tab's layout");
         assert!(!s.tabs[&tab_id].block_ids.contains(&b), "the target tab doesn't own it");
         assert!(!holds(&tab_id), "and doesn't show it");
+    }
+
+    #[tokio::test]
+    async fn an_agent_pane_is_not_redocked_into_a_mirrored_tab() {
+        let state = test_state();
+        let (ws_id, tab_id, _a, b, _c) = two_tab_pane_and_a_neighbour(&state).await;
+        let new_ws = tear_off(&state, &b, &tab_id, &ws_id).await;
+        let floater_tab = state.srv_state.lock().await.workspaces[&new_ws].tab_ids[0].clone();
+        let mut block = state.mstore.must_get::<Block>(&b).unwrap();
+        block.meta.insert("view".to_string(), "agent".into());
+        state.mstore.update(&mut block).unwrap();
+        let mut tab = state.mstore.must_get::<Tab>(&tab_id).unwrap();
+        tab.meta.insert("tmux:session".to_string(), "main".into());
+        state.mstore.update(&mut tab).unwrap();
+
+        let ret = handle_redock_floating_pane(
+            &state,
+            &call(
+                "RedockFloatingPane",
+                vec![
+                    b.clone().into(),
+                    floater_tab.clone().into(),
+                    new_ws.into(),
+                    tab_id.clone().into(),
+                    ws_id.into(),
+                    serde_json::Value::Null,
+                    serde_json::Value::Null,
+                    true.into(),
+                ],
+            ),
+        )
+        .await;
+        assert!(ret.error.is_some_and(|e| e.contains("tmux session")), "refused, with the reason");
+
+        let s = state.srv_state.lock().await;
+        assert_eq!(s.blocks[&b].tab_id, floater_tab, "the pane stays where it was");
+        assert!(!s.tabs[&tab_id].block_ids.contains(&b));
+    }
+
+    #[tokio::test]
+    async fn an_agent_tab_behind_a_terminal_is_not_redocked_into_a_mirrored_tab() {
+        let state = test_state();
+        let (ws_id, tab_id, a, b, _c) = two_tab_pane_and_a_neighbour(&state).await;
+        let new_ws = tear_off_pane(&state, &b, &[a.clone(), b.clone()], &tab_id, &ws_id).await;
+        let floater_tab = state.srv_state.lock().await.workspaces[&new_ws].tab_ids[0].clone();
+        let mut block = state.mstore.must_get::<Block>(&b).unwrap();
+        block.meta.insert("view".to_string(), "agent".into());
+        state.mstore.update(&mut block).unwrap();
+        let mut tab = state.mstore.must_get::<Tab>(&tab_id).unwrap();
+        tab.meta.insert("tmux:session".to_string(), "main".into());
+        state.mstore.update(&mut tab).unwrap();
+
+        // The floating pane's stack goes back: its first tab is not an agent, its second is.
+        let ret = handle_redock_floating_pane(
+            &state,
+            &call(
+                "RedockFloatingPane",
+                vec![
+                    a.clone().into(),
+                    floater_tab.clone().into(),
+                    new_ws.into(),
+                    tab_id.clone().into(),
+                    ws_id.into(),
+                    serde_json::Value::Null,
+                    serde_json::Value::Null,
+                    false.into(),
+                    serde_json::json!([a.clone(), b.clone()]),
+                    b.clone().into(),
+                ],
+            ),
+        )
+        .await;
+        assert!(ret.error.is_some_and(|e| e.contains("tmux session")), "refused, with the reason");
+
+        let s = state.srv_state.lock().await;
+        for block in [&a, &b] {
+            assert_eq!(s.blocks[block].tab_id, floater_tab, "the whole pane stays where it was");
+            assert!(!s.tabs[&tab_id].block_ids.contains(block));
+        }
     }
 
     #[tokio::test]

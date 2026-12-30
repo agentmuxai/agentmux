@@ -36,12 +36,19 @@ export function sigFileOf(dir) {
     return domainOf(dir).sigFile;
 }
 
+/** Files and folders the system adds to a folder (Finder's .DS_Store, ._ files and a zip's __MACOSX folder): not
+ *  part of a package, so neither hashed nor signed. The same rule as AgentMux's (`is_system_litter`). */
+export function isSystemLitter(name) {
+    return name === ".DS_Store" || name.startsWith("._") || name === "__MACOSX";
+}
+
 /** relative path → SHA-256 hex of every file in `dir`, as AgentMux hashes it. */
 export function hashFiles(dir, sigFile = sigFileOf(dir)) {
     const out = new Map();
     let total = 0;
     const walk = (abs, rel) => {
         for (const name of readdirSync(abs)) {
+            if (isSystemLitter(name)) continue;
             const p = join(abs, name);
             const r = rel ? `${rel}/${name}` : name;
             const st = lstatSync(p);

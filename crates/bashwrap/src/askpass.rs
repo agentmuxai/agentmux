@@ -98,11 +98,11 @@ mod tests {
     #[test]
     fn ssh_asking_is_askpass_and_everything_else_is_bashwrap() {
         assert_eq!(
-            askpass_prompt(Some("amxa_x"), &args(&["asaf@area54's password: "])),
-            Some("asaf@area54's password: ".to_string())
+            askpass_prompt(Some("amxa_x"), &args(&["asaf@atrium's password: "])),
+            Some("asaf@atrium's password: ".to_string())
         );
         assert_eq!(
-            askpass_prompt(None, &args(&["asaf@area54's password: "])),
+            askpass_prompt(None, &args(&["asaf@atrium's password: "])),
             None,
             "no secret, no askpass"
         );

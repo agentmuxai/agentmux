@@ -67,8 +67,8 @@ vi.mock("@/app/element/ui", () => ({
             {p.children}
         </span>
     ),
-    Field: (p: { label?: string; layout?: string; hint?: string; children?: JSX.Element }) => (
-        <div data-stand="Field" data-label={p.label} data-layout={p.layout} data-hint={p.hint}>
+    Field: (p: { label?: string; layout?: string; hint?: string; description?: string; children?: JSX.Element }) => (
+        <div data-stand="Field" data-label={p.label} data-layout={p.layout} data-hint={p.hint} data-description={p.description}>
             {p.children}
         </div>
     ),
@@ -88,6 +88,9 @@ vi.mock("@/app/element/ui", () => ({
             </div>
         );
     },
+    Switch: (p: { checked: boolean; onChange: (v: boolean) => void }) => (
+        <span data-stand="Switch" role="switch" aria-checked={p.checked ? "true" : "false"} onClick={() => p.onChange(!p.checked)} />
+    ),
     TextInput: (p: { value?: string; maxLength?: number; placeholder?: string; onInput?: (e: any) => void }) => (
         <input
             data-stand="TextInput"

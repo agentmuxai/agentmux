@@ -28,6 +28,8 @@ The model already exists: `Stop agents` and `ClosePane` open the 15 s keep-runni
 | `drone_fire` | the person's | 30 s | drone, what its graph can do, the payload (size and digest); an agent fires a drone it neither made nor was given |
 | `resume_agent_browsing` | the person's window only | 30 s | requester (lifts the person's "Pause all agent browsing"; turning it on is open to anyone) |
 
+Not built yet, so nothing runs them: `quit_agentmux`, `vault_use`, `vault_always_allow`, `job_template_install`, `job_template_approve`, `tower_pair`. The `Sensitive` tool doesn't offer them, and a request for one is refused at once. An operation another tool asks for (`widget_install` with Widget install, `desktop_control_grant` with Desktop request, a pin with Agents ask_pin_change) is refused there too, and the refusal names that tool.
+
 The operator's windows: 30 s by default, at most 2 min, and only for the critical operations. Kept in one table in srv (`backend/sensitive_ops.rs`), so adding an operation is one row: its countdown, whether the super agent reviews it, and the facts its banner shows. The banner text is built by AgentMux from the structured request, never from the requester's words (as `toast_body` and `clean_by` do today).
 
 ## 3. The super agent
@@ -56,6 +58,8 @@ On `approve`, srv opens a window per op (table in section 2). It is a sibling of
 - The human can Veto (a button like Keep running, worded for these ops) or Approve now to skip the countdown. No click is required to let it proceed.
 - At the deadline the operation runs as the super agent's approved act on behalf of the requester. Each action's own code path runs unchanged (the install, the upgrade, the grant), so no new power is added; only who may trigger it changes.
 - A second request for the same op and target while one is pending joins it (the clock never restarts), as `pending_shutdown::request` does for its window.
+- When AgentMux stops while an operation is under way and can't say afterwards whether it happened, the person is told so in the same place (`sensitive:unknown`), again at every start, until they answer that they saw it (`sensitive.seen`, from the proven window only). The agents that asked are told to check before they ask again.
+- When AgentMux restarts before a request was decided, a widget install, an upgrade or a rollback is asked again from the beginning: the super agent reviews it again, the card says that it was asked before the restart, and its whole countdown begins only once a proven AgentMux window is open. It runs exactly what was asked for before the restart, or not at all. It ends instead at its third restart, a day after it was first asked, in another version, or when the agent that asked no longer exists. Every other request ends at a restart, and its agent is told.
 
 ## 6. No super agent running
 

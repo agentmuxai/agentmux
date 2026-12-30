@@ -25,7 +25,18 @@ struct Attached {
 }
 
 fn attach(home: &std::path::Path, session: &str, offset: u64) -> Attached {
-    let mut child = Command::new(BIN)
+    attach_env(home, session, offset, |_| {})
+}
+
+/// [`attach`], with a last word on what the client (and so a daemon it starts) is told.
+fn attach_env(
+    home: &std::path::Path,
+    session: &str,
+    offset: u64,
+    set: impl Fn(&mut Command),
+) -> Attached {
+    let mut command = Command::new(BIN);
+    command
         .args([
             "attach",
             "--session",
@@ -41,9 +52,9 @@ fn attach(home: &std::path::Path, session: &str, offset: u64) -> Attached {
         .env("SHELL", "/bin/sh")
         .env("HOME", home)
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("attach runs");
+        .stdout(Stdio::piped());
+    set(&mut command);
+    let mut child = command.spawn().expect("attach runs");
     let mut out = child.stdout.take().unwrap();
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
@@ -111,6 +122,26 @@ impl Drop for Cleanup {
             .output();
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// A login over SSH that sets no locale still gives the session's shell a UTF-8 character set.
+#[test]
+fn a_session_started_without_a_locale_gets_a_utf8_character_set() {
+    let home = tempfile::tempdir().unwrap();
+    let _cleanup = Cleanup(home.path().to_path_buf());
+    let mut a = attach_env(home.path(), "t1", 0, |command| {
+        for key in ["LC_ALL", "LC_CTYPE", "LANG"] {
+            command.env_remove(key);
+        }
+    });
+    a.until(|f, _| matches!(f, Frame::Hello { .. }));
+    // The typed line reads `%s`, so only the shell's own answer can match.
+    a.send(Frame::Input(b"printf 'CT=[%s]\\n' \"$LC_CTYPE\"\n".to_vec()));
+    let (_, text) = a.until(|_, text| contains(text, "UTF-8]") || contains(text, "CT=[]"));
+    let expected = if cfg!(target_os = "macos") { "CT=[en_US.UTF-8]" } else { "CT=[C.UTF-8]" };
+    assert!(contains(&text, expected), "{:?}", String::from_utf8_lossy(&text));
+    let _ = a.child.kill();
+    let _ = a.child.wait();
 }
 
 #[test]
@@ -261,6 +292,25 @@ fn serve_measures_a_sessions_shell_through_the_daemon() {
     assert_eq!(exited.found, PaneFound::None, "{exited:?}");
     // attach ends with its session's shell; the cleanup ends the session.
     let _ = a.child.wait();
+}
+
+/// A second attach takes the session. The first is told, so it can stop instead of attaching again and throwing the second
+/// one out, over and over.
+#[test]
+fn a_client_whose_session_is_taken_over_is_told() {
+    let home = std::env::temp_dir().join(format!("amr-taken-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let _cleanup = Cleanup(home.clone());
+    let mut first = attach(&home, "t1", 0);
+    first.until(|f, _| matches!(f, Frame::Hello { .. }));
+    let mut second = attach(&home, "t1", 0);
+    second.until(|f, _| matches!(f, Frame::Hello { created: false, .. }));
+    first.until(|f, _| matches!(f, Frame::TakenOver));
+    assert!(first.child.wait().is_ok(), "its connection ends");
+    second.send(Frame::Input(b"echo mine-$((40+2))\n".to_vec()));
+    second.until(|_, t| contains(t, "mine-42"));
+    second.child.kill().unwrap();
+    let _ = second.child.wait();
 }
 
 /// Several attaches at once, with no daemon running: one daemon, one session.
@@ -492,6 +542,50 @@ fn ending_a_session_kills_a_background_job_that_ignores_the_hangup() {
         assert!(Instant::now() < deadline, "a background job that ignored SIGHUP outlived its session");
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// A pane that is deleted ends the session it left on the host, but not one somebody has open since.
+#[test]
+fn a_session_somebody_is_attached_to_is_not_ended_by_who_left_it() {
+    let home = std::env::temp_dir().join(format!("amr-end-detached-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let _cleanup = Cleanup(home.clone());
+    let run = |words: &[&str]| {
+        let out = Command::new(BIN).args(words).env("AGENTMUX_REMOTE_HOME", &home).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let end = || run(&["end-detached", "--session", "t1"]);
+    let mut a = attach(&home, "t1", 0);
+    a.until(|f, _| matches!(f, Frame::Hello { .. }));
+    assert_eq!(end(), "attached");
+    a.send(Frame::Input(b"echo still-$((40+2))\n".to_vec()));
+    a.until(|_, t| contains(t, "still-42"));
+    a.child.kill().unwrap();
+    let _ = a.child.wait();
+    // The daemon sees the dropped link a moment later.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut answer = end();
+    while answer == "attached" && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+        answer = end();
+    }
+    assert_eq!(answer, "ok", "nobody is attached any more");
+    assert_eq!(run(&["list"]), "");
+    assert_eq!(end(), "none");
+}
+
+/// A job left in the background keeps the terminal open: the shell's exit is still sent.
+#[test]
+fn the_exit_is_sent_while_a_background_job_holds_the_terminal_open() {
+    let home = std::env::temp_dir().join(format!("amr-exit-job-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let _cleanup = Cleanup(home.clone());
+    let mut a = attach(&home, "t1", 0);
+    a.until(|f, _| matches!(f, Frame::Hello { .. }));
+    let started = Instant::now();
+    a.send(Frame::Input(b"sleep 20 & exit\n".to_vec()));
+    let (frames, _) = a.until(|f, _| matches!(f, Frame::Exited { .. }));
+    assert!(started.elapsed() < Duration::from_secs(5), "{frames:?}");
 }
 
 #[test]

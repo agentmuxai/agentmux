@@ -19,16 +19,17 @@ import { createEffect, createMemo, createSignal, For, on, Show, type Accessor, t
 import { agentsUsingAccount, linksRevision, type AccountAgent } from "./account-agents";
 import { failoverToggle } from "./account-failover";
 import { buildAccountRowMenu } from "./bind-to-agent-menu";
+import { GoogleDeleteLosses } from "./delete-google-losses";
+import { typedNoteText } from "@/app/view/agent/components/typed-address";
 import { AccountUsageField } from "@/app/view/account-usage/account-usage";
 import type { Account, IdentityViewModel } from "./identity-model";
 import { keepsPastedKey } from "./pasted-key";
-import { accountLabel, KIND_LABELS, PROVIDER_LABELS, revokeFailureText, revokesOnDelete } from "./identity-model";
+import { accountAddress, accountLabel, KIND_LABELS, PROVIDER_LABELS, revokeFailureText, revokesOnDelete } from "./identity-model";
 import "./identity-view.scss";
 
 // CLI providers whose config dir holds conversation history that a delete
-// keeps: those with a `history_native_subdir` in
-// crates/srv-core/src/backend/providers.rs (Copilot has none).
-const PROVIDERS_WITH_KEPT_HISTORY = new Set(["claude", "codex", "gemini"]);
+// keeps: those crates/srv-core/src/identity/kept_data.rs keeps something for.
+const PROVIDERS_WITH_KEPT_HISTORY = new Set(["claude", "codex", "gemini", "grok", "pi", "opencode", "hermes", "copilot", "agy", "dsh"]);
 
 const STATUS_DOT: Record<string, string> = {
     valid: "status-dot status-valid",
@@ -353,6 +354,22 @@ export function AccountDetailPanel(props: { model: IdentityViewModel; account: A
     );
 }
 
+/** An account's technical fields, for a line that folds them under Details (the Google tile). */
+export function AccountTechnicalFields(props: { model: IdentityViewModel; account: Account }): JSX.Element {
+    const s = createPanelState(props);
+    return (
+        <>
+            <PanelMeta s={s} />
+            <ProviderFields s={s} />
+            <SecretFields s={s} />
+            <ContextFields s={s} />
+            <AccountUsageField accountId={props.account.id} />
+            <UsedBy s={s} />
+            <DetailField label={t("accountsTab.field.created")} value={new Date(props.account.created_at).toLocaleString()} />
+        </>
+    );
+}
+
 function PanelMeta({ s }: { s: PanelState }) {
     const account = () => s.account;
     return (
@@ -387,7 +404,7 @@ function ProviderFields({ s }: { s: PanelState }) {
                     isCliOAuthProvider(account().provider) && brandForProvider(account().provider) !== "anthropic"
                         ? t("accountsTab.providerViaCli", {
                               provider: PROVIDER_LABELS[brandForProvider(account().provider)] ?? account().provider,
-                              cli: account().provider,
+                              cli: String(account().provider) === "agy" ? "Antigravity" : account().provider,
                           })
                         : (PROVIDER_LABELS[brandForProvider(account().provider)] ?? account().provider)
                 }
@@ -437,10 +454,25 @@ function SecretFields({ s }: { s: PanelState }) {
     );
 }
 
+/** An address somebody typed for the account, said to be that: the status beside it vouches for the key, not for this. */
+function TypedAddressField({ s }: { s: PanelState }) {
+    const typed = () => {
+        const address = accountAddress(s.account);
+        return address?.typed ? address : undefined;
+    };
+    return (
+        <Show when={typed()}>
+            <DetailField label={t("composerStrip.addressLabel")} value={typed()!.email} />
+            <span class="identity-detail-empty">{typedNoteText(typed()!.by)}</span>
+        </Show>
+    );
+}
+
 function ContextFields({ s }: { s: PanelState }) {
     const account = () => s.account;
     return (
         <>
+            <TypedAddressField s={s} />
             <Show when={account().context.github_username}>
                 <div class="identity-detail-section">{PROVIDER_LABELS.github}</div>
                 <DetailField label={t("accountsTab.field.username")} value={account().context.github_username!} />
@@ -575,6 +607,9 @@ function useDeleteAccountCopy(model: IdentityViewModel, account: Account): { tit
                 <p>{t("accountsTab.delete.forgets")}</p>
                 <Show when={usedBy().length > 0}>
                     <p>{t("accountsTab.delete.usedBy", { count: usedBy().length, agents: usedBy().join(", ") })}</p>
+                </Show>
+                <Show when={account.provider === "google"}>
+                    <GoogleDeleteLosses accountId={account.id} />
                 </Show>
                 <Show when={keepsHistory}>
                     <p>{t("accountsTab.delete.historyKept")}</p>

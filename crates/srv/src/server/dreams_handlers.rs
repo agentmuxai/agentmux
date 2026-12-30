@@ -16,9 +16,11 @@ use crate::backend::rpc_types::{
     AgentMoveAnswer, CommandDreamGroupsData, COMMAND_DREAM_GROUPS, CommandDreamsMetricsData, CommandPollinationData, COMMAND_POLLINATION, CommandHistoryLayerData, CommandHistoryUndoPassData, COMMAND_DREAMS_METRICS, COMMAND_HISTORY_LAYER, COMMAND_HISTORY_UNDO_PASS, CommandDreamApplyData, CommandDreamGetData, CommandDreamNowData, CommandDreamRejectData, CommandDreamRevertData, CommandDreamsListData,
     DreamDecisionResult, DreamGetResult, DreamNowResult, DreamOpView, DreamsListResult, HistoryUndoPassResult, RpcContext, COMMAND_DREAMS_LIST,
     COMMAND_DREAM_APPLY, COMMAND_DREAM_GET, COMMAND_DREAM_NOW, COMMAND_DREAM_REJECT, COMMAND_DREAM_REVERT,
+    CommandDreamAllData, CommandDreamAllPlanData, CommandDreamAllStopData, DreamAllPlan, DreamAllResult, COMMAND_DREAM_ALL,
+    COMMAND_DREAM_ALL_PLAN, COMMAND_DREAM_ALL_STOP,
 };
 use crate::backend::storage::dreams::trigger;
-use crate::server::app_api::dream_run;
+use crate::server::app_api::{dream_all as all_agents, dream_run};
 use crate::server::app_api::dream_exec::{dream_apply_impl, dream_reject_impl, dream_revert_impl, Ran};
 use crate::server::app_api::dream_undo::{dream_apply_op_impl, dream_undo_op_impl, restore_preview};
 
@@ -135,18 +137,22 @@ async fn decide(
     .map_err(|e| format!("agent:memory:dream: {e}"))?
 }
 
-/// A decision about one operation of a dream: undo it, restore it, or apply it anyway.
+/// A decision about one operation of a dream: undo it, restore it, or apply it anyway. `then` reads what the answer also
+/// carries, on the same blocking thread.
 async fn decide_op(
     state: &AppState,
     ctx: &RpcContext,
     id: String,
     run: impl FnOnce(&AppState, &str, i64) -> Result<Ran, String> + Send + 'static,
+    then: impl FnOnce(&AppState, &mut DreamDecisionResult) -> Result<(), String> + Send + 'static,
 ) -> Result<DreamDecisionResult, String> {
     ctx.operator_only(WHY_DECIDE)?;
     let s = state.clone();
     tokio::task::spawn_blocking(move || {
         let ran = run(&s, &id, agentmux_common::time::now_ms());
-        decision(&s, &id, ran)
+        let mut answer = decision(&s, &id, ran)?;
+        then(&s, &mut answer)?;
+        Ok(answer)
     })
     .await
     .map_err(|e| format!("agent:memory:dream: {e}"))?
@@ -169,6 +175,54 @@ fn dream_now(state: &AppState, ctx: &RpcContext, cmd: CommandDreamNowData) -> Re
     dream_run::dream_now(state, &cmd.agent_id, agentmux_common::time::now_ms()).map(|id| DreamNowResult { id })
 }
 
+/// What "All agents" would do now.
+async fn dream_all_plan(state: &AppState, ctx: &RpcContext) -> Result<DreamAllPlan, String> {
+    ctx.operator_only(WHY_DECIDE)?;
+    let state = state.clone();
+    tokio::task::spawn_blocking(move || all_agents::plan(&state, agentmux_common::time::now_ms()))
+        .await
+        .map_err(|e| format!("agent:memory:dream_all_plan: {e}"))?
+}
+
+/// Queue a dream for every agent that has something new (the passes run in the loop).
+async fn dream_all(state: &AppState, ctx: &RpcContext) -> Result<DreamAllResult, String> {
+    ctx.operator_only(WHY_DECIDE)?;
+    let state = state.clone();
+    tokio::task::spawn_blocking(move || all_agents::queue_all(&state, "person", agentmux_common::time::now_ms()))
+        .await
+        .map_err(|e| format!("agent:memory:dream_all: {e}"))?
+        .map(|count| DreamAllResult { count })
+}
+
+/// Stop the passes of the last "All agents" that have not started.
+async fn dream_all_stop(state: &AppState, ctx: &RpcContext) -> Result<DreamAllResult, String> {
+    ctx.operator_only(WHY_DECIDE)?;
+    let state = state.clone();
+    tokio::task::spawn_blocking(move || all_agents::stop_all(&state, agentmux_common::time::now_ms()))
+        .await
+        .map_err(|e| format!("agent:memory:dream_all_stop: {e}"))?
+        .map(|count| DreamAllResult { count })
+}
+
+/// "Dream now" for all agents: what it would do, starting it, and stopping it.
+fn register_dream_all(engine: &Arc<WshRpcEngine>, state: &AppState) {
+    let s = state.clone();
+    engine.register_typed(COMMAND_DREAM_ALL_PLAN, move |_cmd: CommandDreamAllPlanData, ctx| {
+        let s = s.clone();
+        async move { dream_all_plan(&s, &ctx).await }
+    });
+    let s = state.clone();
+    engine.register_typed(COMMAND_DREAM_ALL, move |_cmd: CommandDreamAllData, ctx| {
+        let s = s.clone();
+        async move { dream_all(&s, &ctx).await }
+    });
+    let s = state.clone();
+    engine.register_typed(COMMAND_DREAM_ALL_STOP, move |_cmd: CommandDreamAllStopData, ctx| {
+        let s = s.clone();
+        async move { dream_all_stop(&s, &ctx).await }
+    });
+}
+
 pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     // A dream recorded or moved to another state tells the window, so the status bar's count is not polled.
     let s = state.clone();
@@ -178,6 +232,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     dream_run::start_loop(state);
     // The loop of retiring lost agents starts beside it: both are the background care of the roster and its memory.
     super::app_api::agent_retire::start_loop(state);
+    register_dream_all(engine, state);
     let s = state.clone();
     engine.register_typed(COMMAND_DREAMS_LIST, move |cmd: CommandDreamsListData, ctx| {
         let s = s.clone();
@@ -223,7 +278,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         let s = s.clone();
         async move {
             match cmd.op_id {
-                Some(op) => decide_op(&s, &ctx, cmd.id.clone(), move |st, id, now| dream_apply_op_impl(st, id, &op, trigger::PERSON, now)).await,
+                Some(op) => decide_op(&s, &ctx, cmd.id.clone(), move |st, id, now| dream_apply_op_impl(st, id, &op, trigger::PERSON, now), |_, _| Ok(())).await,
                 None => decide(&s, &ctx, cmd.id, dream_apply_impl).await,
             }
         }
@@ -241,12 +296,14 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
                 Some(op) => {
                     let restore = cmd.restore.unwrap_or(false);
                     let (dream, undone) = (cmd.id.clone(), op.clone());
-                    let mut r = decide_op(&s, &ctx, cmd.id.clone(), move |st, id, now| dream_undo_op_impl(st, id, &op, restore, trigger::PERSON, now)).await?;
                     // An undo a later edit stopped offers a restore: say what it would write over, file by file.
-                    if !restore && !r.stale.is_empty() {
-                        r.restore_plan = restore_preview(&s, &dream, &undone)?;
-                    }
-                    Ok(r)
+                    let preview = move |st: &AppState, r: &mut DreamDecisionResult| -> Result<(), String> {
+                        if !restore && !r.stale.is_empty() {
+                            r.restore_plan = restore_preview(st, &dream, &undone)?;
+                        }
+                        Ok(())
+                    };
+                    decide_op(&s, &ctx, cmd.id.clone(), move |st, id, now| dream_undo_op_impl(st, id, &op, restore, trigger::PERSON, now), preview).await
                 }
                 None => decide(&s, &ctx, cmd.id, dream_revert_impl).await,
             }
@@ -379,6 +436,11 @@ mod tests {
         assert_eq!(got.dream.id, "d1");
         assert_eq!(got.ops.iter().map(|o| (o.id.as_str(), o.seq, o.filename.as_str())).collect::<Vec<_>>(), [("o1", 0, "b.md"), ("o2", 1, "a.md")]);
         assert_eq!((got.ops[0].base_text.as_str(), got.ops[0].new_text.as_str()), ("old", "new"));
+        // With no second check srv marks its own line approved: the person is not told a check ran.
+        use crate::backend::storage::dreams::OpCheck;
+        state.id_store.dream_checks_insert("d1", &[OpCheck::approved("o1", "[]", ""), OpCheck::approved("o2", "[]", "m")]).unwrap();
+        let got = dream_get(&state, &RpcContext::operator_for_tests(), CommandDreamGetData { id: "d1".into() }).unwrap();
+        assert_eq!((got.ops[0].check.as_str(), got.ops[1].check.as_str()), ("", "approved"));
         let e = dream_get(&state, &RpcContext::operator_for_tests(), CommandDreamGetData { id: "nope".into() }).unwrap_err();
         assert!(e.starts_with("not-found"), "{e}");
     }

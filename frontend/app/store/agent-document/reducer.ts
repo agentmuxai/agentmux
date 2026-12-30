@@ -18,7 +18,9 @@ import { isAcceptedBackgroundLaunch, isFinishedDockedTool } from "../../agent-mo
 import { planRollOff } from "../../agent-model/live-feed";
 import { planLogFree, planUnload, unloadResult } from "../../agent-model/tool-result-unload";
 import { fallbackEchoIndexes, isFallbackEchoPart } from "./fallback-echo";
+import { isAnswerNoteRow } from "./answer-note";
 import { lastFreshBoundaryIndex } from "@/app/store/agent-document/session-outcome";
+import { nameFoundCalls, rejoinSplitToolCalls, withItsCall } from "./split-tool-call";
 import { pickHandler } from "@/util/handler-map";
 import {
     AgentDocumentCommand,
@@ -105,6 +107,8 @@ interface ScrubOptions {
      * on PR #1104 (HistoryLoaded.loadOlder pagination case).
      */
     hasContentAfter?: boolean;
+    /** The nodes already in the document below `nodes`, where the agent may have gone on from a question. */
+    after?: DocumentNode[];
     /**
      * Restrict the sweep to running `tool` nodes — the turn-end
      * scrub scope. Thinking markdown, shells, and awaiting_answer
@@ -113,6 +117,8 @@ interface ScrubOptions {
      * `ScrubOrphanedInProgress` command's doc comment.
      */
     toolsOnly?: boolean;
+    /** Of the running tools, only those with these ids. */
+    only?: readonly string[];
 }
 
 interface ScrubResult {
@@ -181,7 +187,23 @@ function cancelRunningTool(pass: ScrubPass, i: number, n: ToolNode): void {
     });
 }
 
-/** An AskUserQuestion with content after it was answered: resolve it and clear `question`. */
+/** Text rows AgentMux itself puts in the pane, by how their ids start: a process's stderr, a stop, a status or sign-in line. */
+const AGENTMUX_TEXT_ID = /^(stderr-|interrupted-|system_notification_)/;
+
+/** Whether the agent went on from the question at `nodes[i]`, which it only does once it is answered: the main agent's own
+ *  text or thinking stands after it, or a call stands after the note that carried its answer. No other row says so: a call
+ *  made beside the question, or a subagent's, runs while the question waits. */
+function agentWentOn(nodes: DocumentNode[], i: number, after: DocumentNode[] = []): boolean {
+    let answerSent = false;
+    for (const n of [...nodes.slice(i + 1), ...after]) {
+        if (n.type === "markdown" && !AGENTMUX_TEXT_ID.test(n.id)) return true;
+        if (answerSent && n.type === "tool") return true;
+        answerSent ||= isAnswerNoteRow(n);
+    }
+    return false;
+}
+
+/** An AskUserQuestion the agent went on from was answered: resolve it and clear `question`. */
 function resolveAnsweredQuestion(pass: ScrubPass, i: number, n: ToolNode): void {
     replaceScrubbed(pass, i, {
         ...n,
@@ -213,13 +235,12 @@ function stopRunningShell(pass: ScrubPass, i: number, n: ShellNode): void {
  *   - Tool nodes with `status === "running"` → set
  *     `status: "canceled"`.
  *   - Tool nodes with `status === "awaiting_answer"` (AskUserQuestion)
- *     that have content AFTER them → the conversation continued past the
- *     question, so it was answered → set `status: "success"` and clear
+ *     that the agent went on from → it was answered → set `status: "success"`
+ *     and clear
  *     `question`, so the question panel does NOT re-surface on reload (the
- *     bug this fixes — SPEC_ASK_USER_QUESTION_2026_06_15 §13/Phase 3). A
- *     TAIL awaiting_answer is left alone (same last-node heuristic as
- *     thinking): a one-shot agent that just asked has the question as the
- *     tail when SessionEnd fires, and it's still answerable.
+ *     bug this fixes — SPEC_ASK_USER_QUESTION_2026_06_15 §13/Phase 3). One
+ *     with only tool rows, messages and notes after it is left alone: it's
+ *     still answerable.
  *
  * `pending_approval` tools are left alone: they represent a user
  * decision still in flight, not an interrupted stream. The user
@@ -257,17 +278,15 @@ function scrubOrphanedInProgress(nodes: DocumentNode[], at: number, opts?: Scrub
             continue;
         }
         if (n.type === "tool" && n.status === "running") {
-            cancelRunningTool(pass, i, n);
+            if (opts?.only == null || opts.only.includes(n.id)) cancelRunningTool(pass, i, n);
             continue;
         }
-        // AskUserQuestion that has content AFTER it was answered (the
-        // conversation continued past the question) → resolve to success and
-        // clear `question` so the panel doesn't re-surface on reload. A TAIL
-        // awaiting_answer (i === lastIdx) is deliberately left alone: it may
-        // still be answerable — a one-shot agent that just asked (SessionEnd
-        // fires while the question is the tail) or a resumable reopened
-        // session. Using the same last-node heuristic as the thinking scrub.
-        if (!toolsOnly && n.type === "tool" && n.status === "awaiting_answer" && i !== lastIdx) {
+        // AskUserQuestion the agent went on from (in this page, or below it
+        // in the document) was answered → resolve to success and clear
+        // `question` so the panel doesn't re-surface on reload. One with only
+        // tool rows, messages and notes after it is left alone: it may still be
+        // answerable — the agent is waiting, or a one-shot agent just asked.
+        if (!toolsOnly && n.type === "tool" && n.status === "awaiting_answer" && agentWentOn(nodes, i, opts?.after)) {
             resolveAnsweredQuestion(pass, i, n);
             continue;
         }
@@ -361,18 +380,59 @@ function onSessionEnd(
     };
 }
 
+/** Sets each call that was read without a result to what srv's report of the turn says of it: running, or cut off. */
+function followTurn(state: AgentDocumentState): ReducerResult {
+    const { turnSince } = state;
+    const pass: ScrubPass = { nodes: state.nodes, at: 0, next: null, markdownCanceled: 0, toolsCanceled: 0, resolvedToolNodes: [] };
+    const resumed: ResolvedToolNode[] = [];
+    for (const id of state.readWithoutResult) {
+        const i = state.nodeIndexById.get(id);
+        const n = i == null ? undefined : state.nodes[i];
+        // One with a note was closed by the person.
+        if (i == null || n?.type !== "tool" || n.result != null || n.statusNote != null) continue;
+        const runs = turnSince != null && n.timestamp != null && n.timestamp >= turnSince;
+        if (runs && n.status === "canceled") {
+            replaceScrubbed(pass, i, { ...n, status: "running", log: { chunks: n.log?.chunks ?? [], open: true } });
+            resumed.push({ id, status: "running", toolName: n.toolName ?? n.tool });
+        } else if (!runs && n.status === "running") {
+            cancelRunningTool(pass, i, n);
+        }
+    }
+    if (!pass.next) return { state, events: [] };
+    const events: ReducerResult["events"] = [];
+    if (resumed.length > 0) events.push({ type: "calls-resumed", toolNodes: resumed });
+    if (pass.toolsCanceled > 0) {
+        events.push({ type: "orphans-scrubbed", markdownCanceled: 0, toolsCanceled: pass.toolsCanceled, resolvedToolNodes: pass.resolvedToolNodes });
+    }
+    return { state: { ...state, nodes: pass.next }, events };
+}
+
+function onTurnReported(state: AgentDocumentState, command: Cmd<"TurnReported">): ReducerResult {
+    return command.since === state.turnSince ? { state, events: [] } : followTurn({ ...state, turnSince: command.since });
+}
+
+/** What reading a part of the conversation gave, with the calls it closed that still run set running again. */
+function withRunningCalls(read: ReducerResult): ReducerResult {
+    const closed = read.events.flatMap((e) => (e.type === "orphans-scrubbed" ? e.resolvedToolNodes : [])).filter((n) => n.status === "canceled");
+    if (closed.length === 0) return read;
+    const readWithoutResult = new Set([...read.state.readWithoutResult, ...closed.map((n) => n.id)]);
+    const { state, events } = followTurn({ ...read.state, readWithoutResult });
+    return { state, events: [...read.events, ...events] };
+}
+
 function onHistoryLoaded(
-    state: AgentDocumentState,
+    before: AgentDocumentState,
     command: Cmd<"HistoryLoaded">,
     nowMs: number,
 ): ReducerResult {
     if (command.nodes.length === 0) {
-        return { state, events: [] };
+        return { state: before, events: [] };
     }
+    const { state, older } = rejoinSplitToolCalls(before, command.nodes);
     const nextIdSet = new Set(state.nodeIdSet);
     const fresh: DocumentNode[] = [];
     let duplicates = 0;
-    for (const n of command.nodes) {
+    for (const n of older) {
         if (nextIdSet.has(n.id)) {
             duplicates++;
             continue;
@@ -419,7 +479,8 @@ function onHistoryLoaded(
     // canceled. Tools are still scrubbed by status field.
     // Spec: SPEC_ORPHAN_THINKING_NODES_2026_05_27.md.
     const scrubResult = scrubOrphanedInProgress(fresh, nowMs, {
-        hasContentAfter: state.nodes.length > 0,
+        hasContentAfter: before.nodes.length > 0,
+        after: state.nodes,
     });
     const scrubbed = scrubResult ? scrubResult.nodes : fresh;
     // Planned against the whole document, as a pass would: a background
@@ -459,10 +520,11 @@ function onHistoryLoaded(
 }
 
 function onHistoryRestored(
-    state: AgentDocumentState,
+    before: AgentDocumentState,
     command: Cmd<"HistoryRestored">,
     nowMs: number,
 ): ReducerResult {
+    const { state, older } = rejoinSplitToolCalls(before, command.nodes);
     // Prepend snapshot nodes (older) onto whatever live-stream
     // nodes have already landed during the async snapshot read
     // window. Dedup by id so any overlap (snapshot saved 30s
@@ -476,7 +538,7 @@ function onHistoryRestored(
     // Spec docs/specs/SPEC_AGENT_PANE_STATE_PERSISTENCE_2026_05_15.md §4.5.
     const nextIdSet = new Set(state.nodeIdSet);
     const fresh: DocumentNode[] = [];
-    for (const n of command.nodes) {
+    for (const n of older) {
         if (nextIdSet.has(n.id)) continue;
         nextIdSet.add(n.id);
         fresh.push(n);
@@ -611,6 +673,7 @@ function flushUpdates(
     state: AgentDocumentState,
     work: FlushWork,
     updatedNodes: DocumentNode[],
+    reopensQuestion: boolean,
 ): { updateApplied: number; updateDropped: number } {
     let updateApplied = 0;
     let updateDropped = 0;
@@ -625,7 +688,7 @@ function flushUpdates(
         if (existing.type === "markdown" && upd.type === "markdown") {
             arr[idx] = { ...existing, content: upd.content };
         } else {
-            arr[idx] = mergeReplacement(existing, upd);
+            arr[idx] = mergeReplacement(existing, upd, reopensQuestion);
         }
         updateApplied++;
     }
@@ -669,7 +732,7 @@ function onStreamFlush(
     // length) regardless of how much actually changed. task #39.
     const work: FlushWork = { next: null, indexById: state.nodeIndexById, nextIdSet: null };
     const { appendedNew, collidedAndUpdated } = flushNewNodes(state, work, command.newNodes);
-    const { updateApplied, updateDropped } = flushUpdates(state, work, command.updatedNodes);
+    const { updateApplied, updateDropped } = flushUpdates(state, work, command.updatedNodes, command.reopensQuestion === true);
 
     const next = work.next;
     if (!next) {
@@ -711,18 +774,11 @@ function onToolChunkAppend(
     command: Cmd<"ToolChunkAppend">,
 ): ReducerResult {
     const idx = findToolIndex(state, command.toolId);
-    if (idx === -1) {
-        return {
-            state,
-            events: [
-                {
-                    type: "tool-chunk-dropped",
-                    toolId: command.toolId,
-                    reason: nodeReasonFor(state, command.toolId),
-                },
-            ],
-        };
-    }
+    const incoming = chunksOf(command);
+    // One event for each line dropped, however many came together: they are counted.
+    const dropped = (reason: "unknown-tool-id" | "node-not-tool" | "duplicate", lines: number) =>
+        Array.from({ length: lines }, () => ({ type: "tool-chunk-dropped" as const, toolId: command.toolId, reason }));
+    if (idx === -1) return { state, events: dropped(nodeReasonFor(state, command.toolId), incoming.length) };
     const tool = state.nodes[idx] as ToolNode;
     // A tool that finished with a result never shows its log again
     // (U1): a late or replayed chunk is dropped, not buffered. Expected,
@@ -735,20 +791,10 @@ function onToolChunkAppend(
     // monotonic-by-timestamp from a single provider), so a
     // last-chunk compare is sufficient.
     const existingChunks = tool.log?.chunks ?? [];
-    if (isDuplicate(existingChunks, command.chunk)) {
-        return {
-            state,
-            events: [
-                {
-                    type: "tool-chunk-dropped",
-                    toolId: command.toolId,
-                    reason: "duplicate",
-                },
-            ],
-        };
-    }
+    const { chunks, repeats } = withNewChunks(existingChunks, incoming);
+    if (!chunks) return { state, events: dropped("duplicate", repeats) };
     const nextLog: ToolStreamingLog = {
-        chunks: [...existingChunks, command.chunk],
+        chunks,
         open: tool.log?.open ?? (tool.status === "running"),
     };
     const nextNodes = state.nodes.slice();
@@ -756,6 +802,7 @@ function onToolChunkAppend(
     return {
         state: { ...state, nodes: nextNodes },
         events: [
+            ...dropped("duplicate", repeats),
             {
                 type: "tool-chunk-appended",
                 toolId: command.toolId,
@@ -772,7 +819,8 @@ function onStreamTruncate(
     opts?: ReducerOptions,
 ): ReducerResult {
     const graceMs = opts?.truncateGraceMs ?? TRUNCATE_GRACE_MS;
-    if (shouldSuppressTruncate(state, nowMs, graceMs)) {
+    // Another transcript is not the reconnect race the grace window guards against.
+    if (command.reason !== "new_transcript" && shouldSuppressTruncate(state, nowMs, graceMs)) {
         return {
             state,
             events: [
@@ -833,10 +881,10 @@ function onShellChunkAppend(
     const idx = findNodeIndex(state, command.shellId, "shell");
     if (idx === -1) return { state, events: [] };
     const shell = state.nodes[idx] as ShellNode;
-    const existingChunks = shell.log.chunks;
-    if (isDuplicate(existingChunks, command.chunk)) return { state, events: [] };
+    const { chunks } = withNewChunks(shell.log.chunks, chunksOf(command));
+    if (!chunks) return { state, events: [] };
     const nextLog: ToolStreamingLog = {
-        chunks: [...existingChunks, command.chunk],
+        chunks,
         open: shell.log.open,
     };
     const nextNodes = state.nodes.slice();
@@ -893,7 +941,7 @@ function onScrubOrphanedInProgress(
     const scrub = scrubOrphanedInProgress(
         state.nodes,
         command.at,
-        command.scope === "tools-only" ? { toolsOnly: true } : undefined,
+        command.scope === "tools-only" ? { toolsOnly: true, only: command.only } : undefined,
     );
     if (!scrub) return { state, events: [] };
     return {
@@ -1056,8 +1104,10 @@ type Handlers = {
 const HANDLERS: Handlers = {
     SessionStart: onSessionStart,
     SessionEnd: onSessionEnd,
-    HistoryLoaded: onHistoryLoaded,
-    HistoryRestored: onHistoryRestored,
+    HistoryLoaded: (state, command, nowMs) => withRunningCalls(onHistoryLoaded(state, command, nowMs)),
+    ToolCallsFound: (state, command) => ({ state: nameFoundCalls(state, command.calls), events: [] }),
+    HistoryRestored: (state, command, nowMs) => withRunningCalls(onHistoryRestored(state, command, nowMs)),
+    TurnReported: onTurnReported,
     StreamFlush: onStreamFlush,
     ToolChunkAppend: onToolChunkAppend,
     StreamTruncate: onStreamTruncate,
@@ -1177,6 +1227,25 @@ function nodeReasonFor(
     return "unknown-tool-id";
 }
 
+/** The lines of an append, in the order they came. */
+function chunksOf(command: { chunk: ToolLogChunk; more?: ToolLogChunk[] }): ToolLogChunk[] {
+    return command.more ? [command.chunk, ...command.more] : [command.chunk];
+}
+
+/**
+ * `chunks` with each of `incoming` that does not repeat the line before it, copied once however many there are; null
+ * when none is new. `repeats` counts those left out.
+ */
+function withNewChunks(chunks: ReadonlyArray<ToolLogChunk>, incoming: ToolLogChunk[]): { chunks: ToolLogChunk[] | null; repeats: number } {
+    let next: ToolLogChunk[] | null = null;
+    let repeats = 0;
+    for (const chunk of incoming) {
+        if (isDuplicate(next ?? chunks, chunk)) repeats++;
+        else (next ??= chunks.slice()).push(chunk);
+    }
+    return { chunks: next, repeats };
+}
+
 function isDuplicate(
     chunks: ReadonlyArray<ToolLogChunk>,
     incoming: ToolLogChunk,
@@ -1188,6 +1257,10 @@ function isDuplicate(
         last.kind === incoming.kind &&
         last.content === incoming.content
     );
+}
+
+function hasNoParams(node: ToolNode): boolean {
+    return Object.keys(node.params ?? {}).length === 0;
 }
 
 /**
@@ -1204,11 +1277,18 @@ function isDuplicate(
  * replacement never carries, and AskUserQuestion's own `tool_result` echo
  * (which always eventually arrives, whether the question was answered OR
  * declined) would otherwise wholesale-clobber them since the tool has no
- * log buffer.
+ * log buffer. Only `reopensQuestion` takes them away: the pane itself says its
+ * answer or decline was not delivered, so the question is open again.
  */
-function mergeReplacement(existing: DocumentNode, replacement: DocumentNode): DocumentNode {
+function mergeReplacement(existing: DocumentNode, replacement: DocumentNode, reopensQuestion = false): DocumentNode {
     if (existing.type !== "tool" || replacement.type !== "tool") {
         return replacement;
+    }
+    // A result whose call this parser never saw (the pane mounted again while the tool ran) says nothing about the
+    // call: the row keeps what it already knows of it.
+    if (hasNoParams(replacement) && !hasNoParams(existing)) {
+        const { tool, toolName, params, summary, timestamp } = existing;
+        replacement = { ...replacement, tool, toolName, params, summary, timestamp };
     }
     // A resolved AskUserQuestion's `answerText`/`timeoutNote`/`questionText`
     // are set only by useAgentQuestions.ts's optimistic handleAnswer/
@@ -1236,7 +1316,8 @@ function mergeReplacement(existing: DocumentNode, replacement: DocumentNode): Do
     // answer case there is no guarantee the cancelled echo's raw status
     // happens to already equal "denied".
     const existingTool = existing as ToolNode;
-    if (existingTool.toolName === "AskUserQuestion" && existingTool.questionText != null) {
+    replacement = withItsCall(existingTool, replacement);
+    if (!reopensQuestion && existingTool.toolName === "AskUserQuestion" && existingTool.questionText != null) {
         return {
             ...(replacement as ToolNode),
             status: existingTool.status,

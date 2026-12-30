@@ -15,6 +15,7 @@
 //! that was sent stays in the entry's earlier values with no end ([`versions::SENT`]), since the site may
 //! have taken it, until another change is taken or the person settles it.
 
+use super::setting_key::AGENTMUX;
 use super::signins::{self, Space};
 use super::versions::{self, Rotation};
 use super::{record, seal, EntryChange, Parts};
@@ -51,6 +52,34 @@ pub fn saved_login(store: &Store, s: &Space, username: &str, agent: &str) -> Res
     }
 }
 
+/// Whose a password change is when its form names nobody, going by the sign-ins a tab of this profile could be offered
+/// for the site (its own, ones that list the site, ones shared with `own_uid`, ones a sign-up sent).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Unnamed {
+    /// There is none: the change is kept as a sign-in of its own.
+    New,
+    /// There is one, and a save would write to it: its user name.
+    Of(String),
+    /// There are several, or one a save would not write to: there is no telling which.
+    Unclear,
+}
+
+pub fn unnamed(store: &Store, s: &Space, own_uid: Option<&str>) -> Result<Unnamed, String> {
+    let origins = [s.origin.clone()];
+    let never_sent = |r: &VaultRow| signins::tags_of(r).iter().any(|t| t == super::signups::UNCONFIRMED);
+    let held: Vec<VaultRow> = signins::held(store, s)?.into_iter().filter(|r| !never_sent(r)).collect();
+    let mut all: std::collections::BTreeSet<String> = held.iter().map(|r| r.id.clone()).collect();
+    all.extend(signins::offered_to_person(store, &s.profile, &origins)?.into_iter().map(|l| l.entry));
+    if let Some(uid) = own_uid {
+        all.extend(signins::shared_with(store, &origins, uid)?.into_iter().map(|found| found.0));
+    }
+    Ok(match (all.len(), held.as_slice()) {
+        (0, _) => Unnamed::New,
+        (1, [only]) => Unnamed::Of(signins::fields_of(only).get(signins::USERNAME).cloned().unwrap_or_default()),
+        _ => Unnamed::Unclear,
+    })
+}
+
 /// Keeps `password` as the pending change of `row`'s password, made by `agent`. A change made earlier and
 /// never sent is set aside for the person (the site may still hold it).
 pub fn start(store: &Store, row: &VaultRow, password: &str, agent: &str) -> Result<Rotation, String> {
@@ -58,9 +87,23 @@ pub fn start(store: &Store, row: &VaultRow, password: &str, agent: &str) -> Resu
     versions::start_pending(store, &row.id, password, agent, HOW)
 }
 
+/// The site took a password `agent` typed for `row` itself and the person said to keep it: it is the sign-in's, the old
+/// one kept 7 days, in the agent's name.
+pub fn keep_typed(store: &Store, row: &VaultRow, origin: &str, password: &str, agent: &str) -> Result<(), String> {
+    let change = start(store, row, password, agent)?;
+    let username = signins::fields_of(row).get(signins::USERNAME).cloned().unwrap_or_default();
+    taken(store, &Sent { entry: row.id.clone(), origin: origin.to_string(), username, change }).map(|_| ())
+}
+
 /// The form of a change was never typed into: nothing saw the pending value, so none is kept.
 pub fn abandon(store: &Store, change: &Rotation) -> Result<(), String> {
     versions::abandon_rotation(store, change)
+}
+
+/// The page was given `change`'s password, or may have been: the site can take it whether or not a sent form is
+/// ever seen, so it is kept like one that was sent, until another change is taken or the person settles it.
+pub fn typed(store: &Store, change: &Rotation) -> Result<(), String> {
+    versions::mark_sent(store, change)
 }
 
 /// A pending change a form was just sent with, waiting for the site to take it. Holds no password.
@@ -102,9 +145,10 @@ pub fn taken(store: &Store, sent: &Sent) -> Result<Option<String>, String> {
     versions::finish_rotation(store, &row.id, &sent.change, Ok(()), &sent.change.by)?;
     // The site took it: a sign-in it had turned down is worth offering again.
     let row = store.vault_get(&sent.entry).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {}", sent.entry))?;
-    let tags: Vec<String> = signins::tags_of(&row).into_iter().filter(|t| t != signins::REFUSED).collect();
+    let tags: Vec<String> = signins::tags_of(&row).into_iter().filter(|t| !signins::is_refusal(t)).collect();
     if tags != signins::tags_of(&row) {
-        super::update(store, EntryChange { id: row.id.clone(), label: row.label.clone(), fields: signins::fields_of(&row), tags, parts: Parts::default(), clear: Vec::new() })?;
+        let change = EntryChange { id: row.id.clone(), label: row.label.clone(), fields: signins::fields_of(&row), tags, parts: Parts::default(), clear: Vec::new() };
+        super::update_as(store, change, AGENTMUX, "", None)?;
     }
     record(store, &row.id, &row.label, &sent.change.by, CHANGED, &sent.origin, "done");
     Ok(Some(row.id))
@@ -117,7 +161,7 @@ pub fn take_back(store: &Store, sent: &Sent, password: &str) -> Result<bool, Str
         return Ok(false);
     }
     let Some(row) = store.vault_get(&sent.entry).map_err(|e| e.to_string())? else { return Ok(false) };
-    record(store, &row.id, &row.label, &sent.change.by, TAKEN_BACK, &sent.origin, "done");
+    record(store, &row.id, &row.label, AGENTMUX, TAKEN_BACK, &sent.origin, "done");
     Ok(true)
 }
 

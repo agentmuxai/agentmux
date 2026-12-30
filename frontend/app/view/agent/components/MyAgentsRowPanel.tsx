@@ -9,7 +9,9 @@ import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import type { RecentSessionRow } from "@/types/rpc/RecentSessionRow";
+import { withoutErrorCode } from "@/app/util/error-code";
 import { batch, For, Match, Show, Switch, type JSX } from "solid-js";
+import { KeyringRefusalUnlock } from "../keyring-refusal-unlock";
 import { AgentBundlesTab } from "./AgentBundlesTab";
 import { AgentEnvPanel } from "./AgentEnvPanel";
 import { AgentMovePanel } from "./AgentMovePanel";
@@ -173,7 +175,7 @@ function PanelBody({ s }: { s: PanelState }) {
             </Match>
             <Match when={view() === "spend"}>
                 <div class="agent-row-panel-embed">
-                    <AgentSpendPanel agentId={id} agentName={name} onClose={toActions} />
+                    <AgentSpendPanel agentId={id} agentName={name} provider={s.row.provider} onClose={toActions} />
                 </div>
             </Match>
             <Match when={view() === "move"}>
@@ -376,7 +378,7 @@ function ForkNameView({ s }: { s: PanelState }) {
                         placeholder={t("myAgentsRow.sessionName")}
                         value={ns().label}
                         loading={ns().loading}
-                        error={ns().error}
+                        error={ns().error && withoutErrorCode(ns().error!)}
                         submitLabel={t("myAgentsRow.start")}
                         inputTestid="agent-fork-name-input"
                         submitTestid="agent-fork-start"
@@ -397,6 +399,7 @@ function ForkNameView({ s }: { s: PanelState }) {
                             })
                         }
                     />
+                    <KeyringRefusalUnlock refusal={ns().error} />
                 </div>
             )}
         </Show>

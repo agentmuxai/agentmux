@@ -356,7 +356,7 @@ impl AgentMuxHandler {
             .browser_pane_favicons
             .lock()
             .insert(block_id.clone(), (label, page_url.clone(), urls.clone()));
-        let sent = (page_url, urls.clone());
+        let sent = (page_url.clone(), urls.clone());
         if self.sent_favicons.get(&b.identifier()) == Some(&sent) {
             return;
         }
@@ -372,7 +372,7 @@ impl AgentMuxHandler {
             &self.state,
             &block_id,
             "browser-pane-favicon-urls",
-            &serde_json::json!({ "block_id": block_id, "urls": urls }),
+            &serde_json::json!({ "block_id": block_id, "page_url": page_url, "urls": urls }),
         );
     }
 }

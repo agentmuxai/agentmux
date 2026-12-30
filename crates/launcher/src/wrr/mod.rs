@@ -328,7 +328,7 @@ pub fn apply_hwnd_destroyed(state: &mut State, hwnd: u64, host_running: bool) ->
         // Workstream 0 Phase 1 — same background-service exclusion as the
         // normal close path (see its comment): don't arm the orphan/
         // teardown-backstop machinery for an intentionally-resting host.
-        if state.windows.is_empty() && !state.background_service_enabled && host_running {
+        if state.app_windows().next().is_none() && !state.background_service_enabled && host_running {
             let v_drift = state.bump_version();
             out.push(Event::HwndDriftDetected {
                 kind: HwndDriftKind::OrphanInstance,

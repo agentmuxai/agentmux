@@ -27,6 +27,8 @@ struct Fake {
     statuses: RefCell<VecDeque<Result<AccountAnswer, String>>>,
     last: RefCell<Option<Result<AccountAnswer, String>>>,
     begin: Result<AccountAnswer, String>,
+    /// What a pasted code is answered with.
+    code: Result<AccountAnswer, String>,
     disconnect: Result<AccountAnswer, String>,
     asked: RefCell<Vec<(String, Option<String>)>>,
 }
@@ -37,7 +39,8 @@ impl Fake {
             statuses: RefCell::new(statuses.into()),
             last: RefCell::default(),
             begin: Ok(AccountAnswer::Begun { url: "https://auth.example.test/authorize?x=1".into() }),
-            disconnect: Ok(AccountAnswer::SignedOut),
+            code: Ok(AccountAnswer::CodeTaken),
+            disconnect: Ok(AccountAnswer::SignedOut { sign_out_url: None, not_revoked: None }),
             asked: RefCell::default(),
         }
     }
@@ -48,8 +51,8 @@ impl Fake {
 }
 
 impl AccountServer for Fake {
-    async fn ask(&self, action: &str, provider: Option<&str>) -> Result<AccountAnswer, String> {
-        self.asked.borrow_mut().push((action.to_string(), provider.map(str::to_string)));
+    async fn ask(&self, action: &str, value: Option<&str>) -> Result<AccountAnswer, String> {
+        self.asked.borrow_mut().push((action.to_string(), value.map(str::to_string)));
         match action {
             "status" => {
                 let next = self.statuses.borrow_mut().pop_front();
@@ -62,6 +65,7 @@ impl AccountServer for Fake {
                 }
             }
             "begin" => self.begin.clone(),
+            "code" => self.code.clone(),
             "disconnect" => self.disconnect.clone(),
             _ => Ok(AccountAnswer::Cancelled { waiting: true }),
         }
@@ -98,6 +102,11 @@ impl Terminal for Screen {
 impl Screen {
     fn person(answer: &str) -> Screen {
         Screen { terminal: true, answers: VecDeque::from([answer.to_string()]), ..Screen::default() }
+    }
+
+    /// A person who pastes the code the sign-in page showed them.
+    fn pasting() -> Screen {
+        Screen::person("the-code")
     }
 
     fn said_has(&self, text: &str) -> bool {
@@ -154,9 +163,11 @@ async fn a_server_that_does_not_answer_is_could_not() {
 #[tokio::test]
 async fn sign_in_prints_the_address_opens_it_and_ends_when_the_server_says_connected() {
     let server = Fake::new(vec![Ok(standing_of(false, "", "idle")), Ok(standing_of(false, "", "waiting")), Ok(standing_of(true, "pat@example.test", "idle"))]);
-    let mut screen = Screen { can_open: true, ..Screen::default() };
+    let mut screen = Screen { can_open: true, ..Screen::pasting() };
     let action = Action::SignIn { provider: Some("Google".into()), print: false };
     assert_eq!(run(&server, &mut screen, &mut Script::default(), &action).await, 0);
+    assert_eq!(screen.asked, ["Code: "]);
+    assert_eq!(server.asked.borrow().iter().find(|(a, _)| a == "code").unwrap().1.as_deref(), Some("the-code"));
     assert_eq!(screen.opened, ["https://auth.example.test/authorize?x=1"]);
     assert!(screen.said_has("https://auth.example.test/authorize?x=1") && screen.said_has("Connected: the AgentMux account pat@example.test."));
     assert_eq!(server.asked.borrow().iter().find(|(a, _)| a == "begin").unwrap().1.as_deref(), Some("Google"));
@@ -165,7 +176,7 @@ async fn sign_in_prints_the_address_opens_it_and_ends_when_the_server_says_conne
 #[tokio::test]
 async fn sign_in_with_print_opens_no_browser() {
     let server = Fake::new(vec![Ok(standing_of(false, "", "idle")), Ok(standing_of(true, "pat@example.test", "idle"))]);
-    let mut screen = Screen { can_open: true, ..Screen::default() };
+    let mut screen = Screen { can_open: true, ..Screen::pasting() };
     assert_eq!(run(&server, &mut screen, &mut Script::default(), &Action::SignIn { provider: None, print: true }).await, 0);
     assert!(screen.opened.is_empty() && screen.said_has("https://auth.example.test/authorize?x=1"));
 }
@@ -181,7 +192,7 @@ async fn sign_in_says_so_when_one_is_already_connected_and_starts_nothing() {
 #[tokio::test]
 async fn sign_in_reports_why_it_failed() {
     let server = Fake::new(vec![Ok(standing_of(false, "", "idle")), Ok(failed("Cognito returned error: access_denied"))]);
-    let mut screen = Screen::default();
+    let mut screen = Screen::pasting();
     assert_eq!(run(&server, &mut screen, &mut Script::default(), &sign_in()).await, 1);
     assert!(screen.said_has("did not complete: Cognito returned error: access_denied"));
 }
@@ -211,7 +222,7 @@ async fn a_server_that_does_not_offer_the_sign_in_is_not_asked_to_start_one() {
 #[tokio::test]
 async fn ctrl_c_cancels_the_sign_in_on_the_server() {
     let server = Fake::new(vec![Ok(standing_of(false, "", "idle")), Ok(standing_of(false, "", "waiting"))]);
-    let mut screen = Screen::default();
+    let mut screen = Screen::pasting();
     let mut pace = Script(VecDeque::from([Tick::Next, Tick::Interrupt]));
     assert_eq!(run(&server, &mut screen, &mut pace, &sign_in()).await, 1);
     assert_eq!(server.did("cancel"), 1);
@@ -221,16 +232,35 @@ async fn ctrl_c_cancels_the_sign_in_on_the_server() {
 #[tokio::test]
 async fn a_sign_in_that_never_ends_is_cancelled_at_the_limit() {
     let server = Fake::new(vec![Ok(standing_of(false, "", "idle")), Ok(standing_of(false, "", "waiting"))]);
-    let mut screen = Screen::default();
+    let mut screen = Screen::pasting();
     assert_eq!(run(&server, &mut screen, &mut Script::default(), &sign_in()).await, 3);
     assert_eq!(server.did("cancel"), 1);
     assert!(screen.said_has("did not finish in time"));
 }
 
 #[tokio::test]
+async fn a_sign_in_with_no_code_pasted_is_cancelled() {
+    let server = Fake::new(vec![Ok(standing_of(false, "", "idle"))]);
+    let mut screen = Screen::default();
+    assert_eq!(run(&server, &mut screen, &mut Script::default(), &sign_in()).await, 1);
+    assert_eq!((server.did("code"), server.did("cancel")), (0, 1));
+    assert!(screen.said_has("No code was taken"));
+}
+
+#[tokio::test]
+async fn a_code_that_is_not_taken_is_asked_again_a_few_times_then_the_sign_in_is_cancelled() {
+    let mut server = Fake::new(vec![Ok(standing_of(false, "", "idle"))]);
+    server.code = Ok(AccountAnswer::Unavailable { message: "that does not look like a sign-in code".into() });
+    let mut screen = Screen { terminal: true, answers: VecDeque::from(["a b".to_string(), "c d".to_string(), "e f".to_string(), "g".to_string()]), ..Screen::default() };
+    assert_eq!(run(&server, &mut screen, &mut Script::default(), &sign_in()).await, 1);
+    assert_eq!((server.did("code"), server.did("cancel")), (3, 1));
+    assert!(screen.said_has("does not look like a sign-in code"));
+}
+
+#[tokio::test]
 async fn a_blink_of_the_connection_does_not_end_the_wait() {
     let server = Fake::new(vec![Ok(standing_of(false, "", "idle")), Err("socket closed".into()), Ok(standing_of(true, "pat@example.test", "idle"))]);
-    let mut screen = Screen::default();
+    let mut screen = Screen::pasting();
     assert_eq!(run(&server, &mut screen, &mut Script::default(), &sign_in()).await, 0);
 }
 
@@ -245,6 +275,19 @@ async fn sign_out_asks_first_and_does_nothing_on_no() {
     assert_eq!(run(&server, &mut screen, &mut Script::default(), &Action::SignOut { yes: false }).await, 0);
     assert_eq!(server.did("disconnect"), 1);
     assert!(screen.said_has("Signed out"));
+}
+
+#[tokio::test]
+async fn sign_out_opens_the_sign_out_page_for_a_person_and_only_prints_it_otherwise() {
+    let page = "https://auth.example.test/logout?client_id=c";
+    for (at_a_terminal, opened) in [(true, 1), (false, 0)] {
+        let mut server = Fake::new(vec![Ok(standing_of(true, "pat@example.test", "idle"))]);
+        server.disconnect = Ok(AccountAnswer::SignedOut { sign_out_url: Some(page.into()), not_revoked: Some("the sign-in service did not answer in time".into()) });
+        let mut screen = Screen { terminal: at_a_terminal, can_open: true, ..Screen::default() };
+        assert_eq!(run(&server, &mut screen, &mut Script::default(), &Action::SignOut { yes: true }).await, 0);
+        assert_eq!(screen.opened.len(), opened);
+        assert!(screen.said_has(page) && screen.said_has("was not revoked: the sign-in service did not answer in time"), "{:?}", screen.said);
+    }
 }
 
 #[tokio::test]
@@ -270,6 +313,15 @@ async fn sign_out_with_no_account_says_so_and_asks_nothing() {
 }
 
 #[tokio::test]
+async fn clearing_another_gateways_state_still_says_what_was_not_revoked() {
+    let mut server = Fake::new(vec![Ok(standing_of(false, "", "other_gateway"))]);
+    server.disconnect = Ok(AccountAnswer::SignedOut { sign_out_url: None, not_revoked: Some("for staging, the sign-in service could not be reached".into()) });
+    let mut screen = Screen::default();
+    assert_eq!(run(&server, &mut screen, &mut Script::default(), &Action::SignOut { yes: true }).await, 0);
+    assert!(screen.said_has("Cleared.") && screen.said_has("was not revoked: for staging, the sign-in service could not be reached"), "{:?}", screen.said);
+}
+
+#[tokio::test]
 async fn a_sign_out_the_server_cannot_do_says_so_even_when_no_account_shows() {
     let mut server = Fake::new(vec![Ok(standing_of(false, "", "idle"))]);
     server.disconnect = Ok(AccountAnswer::Unavailable { message: "the keychain is locked".into() });
@@ -283,7 +335,7 @@ async fn a_cancelled_sign_in_again_is_not_a_success_while_the_account_still_need
     let needs_it = AccountAnswer::Status { offered: true, connected: true, email: Some("pat@example.test".into()), needs_reauth: true, login_state: "idle".into(), login_error: None };
     let waiting = AccountAnswer::Status { offered: true, connected: true, email: Some("pat@example.test".into()), needs_reauth: true, login_state: "waiting".into(), login_error: None };
     let server = Fake::new(vec![Ok(needs_it.clone()), Ok(waiting), Ok(needs_it)]);
-    let mut screen = Screen::default();
+    let mut screen = Screen::pasting();
     assert_eq!(run(&server, &mut screen, &mut Script::default(), &sign_in()).await, 1);
     assert!(screen.said_has("still needs signing in again") && !screen.said_has("Connected:"));
 }

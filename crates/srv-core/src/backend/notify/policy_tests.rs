@@ -265,9 +265,9 @@ fn pause_holds_back_everything_but_optionally_attention() {
     p.step(Input::Emit(req_b(NotifyKind::TurnCompleted, "b3")), 30_000, &s);
     p.step(Input::Emit(req_b(NotifyKind::InputWaiting, "b4")), 30_000, &s);
     let a = p.step(Input::Tick, 45_000, &s);
-    let n = shows(&a);
-    assert_eq!(n.len(), 1);
-    assert_eq!(n[0].block_id, "b4");
+    // The question held since the pause is shown with the new one; neither "finished" is.
+    let blocks: Vec<&str> = shows(&a).iter().map(|n| n.block_id.as_str()).collect();
+    assert_eq!(blocks, ["b2", "b4"]);
 
     // Pause expired → normal again.
     p.step(Input::Emit(req_b(NotifyKind::TurnCompleted, "b5")), 100_000, &s);
@@ -322,6 +322,42 @@ fn a_vault_reminder_is_not_folded_by_the_global_rate_cap() {
     let n = shows(&p.step(Input::Tick, 7_000, &s)).into_iter().cloned().collect::<Vec<_>>();
     assert_eq!(n.len(), 1, "shown itself: {n:?}");
     assert_eq!(n[0].kind, NotifyKind::VaultExpiring);
+}
+
+#[test]
+fn notices_sent_once_show_at_once_and_say_so_in_the_title() {
+    shown_at_once_and_never_folded(NotifyKind::CloudMessagesSpent, "This month's free cloud messages are used up");
+    shown_at_once_and_never_folded(NotifyKind::MessagesWaiting, "Messages from other computers are waiting");
+}
+
+#[test]
+fn the_notice_that_messages_wait_goes_away_when_they_no_longer_do() {
+    let s = Settings::default();
+    let mut p = PolicyState::new();
+    p.step(Input::Emit(Request { kind: NotifyKind::MessagesWaiting, block_id: "messages-waiting".into(), agent_name: String::new(), body: Some("x".into()), summary: None, shutdown: None }), 0, &s);
+    assert_eq!(shows(&p.step(Input::Tick, 0, &s)).len(), 1);
+    assert_eq!(retracts(&p.step(Input::Resolve { block_id: "messages-waiting".into(), family: Family::MessagesWaiting }, 1, &s)), 1);
+}
+
+fn shown_at_once_and_never_folded(k: NotifyKind, title: &str) {
+    assert_eq!(k.setting_suffix(), None, "only the master switch, pause and quiet hours hold it back");
+    assert_eq!(title_for(k, ""), title);
+    let s = Settings::default();
+    let mut p = PolicyState::new();
+    p.step(Input::Emit(Request { kind: k, block_id: "cloud-messages:2026-12".into(), agent_name: String::new(), body: Some("x".into()), summary: None, shutdown: None }), 0, &s);
+    let n = shows(&p.step(Input::Tick, 0, &s)).into_iter().cloned().collect::<Vec<_>>();
+    assert_eq!(n.len(), 1, "{n:?}");
+
+    // With the cap full it still shows itself: it is sent once, so the summary would lose it.
+    let mut p = PolicyState::new();
+    for i in 0..GLOBAL_MAX {
+        p.step(Input::Emit(req_b(NotifyKind::InputWaiting, &format!("b{i}"))), 0, &s);
+    }
+    assert_eq!(shows(&p.step(Input::Tick, 6_000, &s)).len(), GLOBAL_MAX, "the cap is now full");
+    p.step(Input::Emit(req_b(k, "cloud-messages:2027-01")), 7_000, &s);
+    let n = shows(&p.step(Input::Tick, 7_000, &s)).into_iter().cloned().collect::<Vec<_>>();
+    assert_eq!(n.len(), 1, "shown itself: {n:?}");
+    assert_eq!(n[0].kind, k);
 }
 
 #[test]
@@ -390,6 +426,20 @@ fn quiet_hours_hold_back_like_a_pause_but_are_not_shown_as_one() {
     p.step(Input::Emit(req_b(NotifyKind::TurnCompleted, "b1")), 0, &s);
     assert!(shows(&p.step(Input::Tick, 20_000, &s)).is_empty());
     assert_eq!(p.tray_state(&s, 20_000).paused_until_ms, 0);
+}
+
+#[test]
+fn a_question_asked_in_quiet_hours_is_shown_once_when_they_end() {
+    let s = Settings { quiet_until_ms: 100_000, ..Settings::default() };
+    let mut p = PolicyState::new();
+    p.step(Input::Emit(req_b(NotifyKind::InputWaiting, "b1")), 0, &s);
+    p.step(Input::Emit(req_b(NotifyKind::InputWaiting, "b2")), 0, &s);
+    assert!(shows(&p.step(Input::Tick, 20_000, &s)).is_empty());
+    // Answered before the quiet hours end: nothing to tell.
+    p.step(Input::Resolve { block_id: "b2".into(), family: Family::Input }, 50_000, &s);
+    let a = p.step(Input::Tick, 100_000, &s);
+    assert_eq!(shows(&a).iter().map(|n| n.block_id.as_str()).collect::<Vec<_>>(), ["b1"]);
+    assert!(shows(&p.step(Input::Tick, 101_000, &s)).is_empty(), "once");
 }
 
 #[test]

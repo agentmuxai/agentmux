@@ -511,6 +511,31 @@ fn a_line_that_is_not_utf8_is_kept_byte_for_byte_and_the_lines_around_it_still_c
 }
 
 #[test]
+fn a_reply_left_unfinished_before_a_line_that_is_not_utf8_does_not_rebuild_the_file_every_pass() {
+    // A reply that stopped mid-stream, then a line that is not UTF-8, then the turn's end. The stretch before that line is
+    // planned as if more could follow, and nothing ever will.
+    let mut first = vec![init(), user("q")];
+    first.extend(fragments("cut", "half of an answer"));
+    let mut old = join(&first).into_bytes();
+    old.extend_from_slice(&[0xff, 0xfe, b'\n']);
+    old.extend_from_slice(join(&[result()]).as_bytes());
+    old.extend_from_slice(join(&old_transcript(2)).as_bytes());
+    let fs = Arc::new(FileStore::open_in_memory().unwrap());
+    fs.make_file(ZONE, "output", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_lines(ZONE, "output", &old).unwrap();
+    let report = migrate_zone(&fs, ZONE, &quick(), &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    assert_eq!(report.stats.pending_fragments, 0, "nothing after it can finish that reply");
+    assert_eq!(report.stats.orphan_fragments, 6, "they are kept");
+    assert_eq!(done(&fs)["pending_fragments"], 0);
+    let compacted = gen(&fs);
+    fs.append_lines(ZONE, "output", join(&[init(), user("more"), assistant("m9", "whole"), result()]).as_bytes()).unwrap();
+    let again = migrate_zone(&fs, ZONE, &quick(), &never());
+    assert_eq!(again.outcome, Outcome::AlreadyCompact, "lines that are already whole need no rewrite");
+    assert_eq!(gen(&fs), compacted);
+}
+
+#[test]
 fn a_stretch_with_no_turn_boundary_is_cut_where_no_reply_is_in_flight() {
     // Six replies after one init and no `result`: no turn boundary for the whole file.
     let mut old = vec![init(), user("q")];
@@ -898,6 +923,180 @@ fn a_gap_larger_than_the_in_place_cap_builds_the_whole_file_and_the_next_pass_is
     assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
     assert_eq!(done(&fs)["scope"], "window");
     assert!(!text(&fs, "output").contains("\"stream_event\""));
+}
+
+#[test]
+fn a_large_exchange_waits_until_no_conversation_is_being_written() {
+    let old = old_transcript(3);
+    let dir = tempfile::tempdir().unwrap();
+    let fs = Arc::new(FileStore::open(&dir.path().join("filestore.db")).unwrap());
+    fs.make_file(ZONE, "output", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_lines(ZONE, "output", join(&old).as_bytes()).unwrap();
+    let busy = Options { quiet_ms: 3_600_000, busy_swap_max: 100, ..quick() };
+    let report = migrate_zone(&fs, ZONE, &busy, &never());
+    assert_eq!(report.outcome, Outcome::Deferred);
+    assert_eq!(text(&fs, "output"), join(&old), "the file is as it was");
+    assert!(!exists(&fs, NEXT) && !exists(&fs, NEXT_TSIDX), "nothing was built");
+    // A small file is exchanged while agents write; so is a large one once the store has been quiet.
+    let quiet = Options { quiet_ms: 1, ..busy.clone() };
+    std::thread::sleep(Duration::from_millis(20));
+    assert!(matches!(migrate_zone(&fs, ZONE, &quiet, &never()).outcome, Outcome::Swapped { .. }));
+    fs.append_lines(ZONE, "output", join(&old_turn(9)).as_bytes()).unwrap();
+    let report = migrate_zone(&fs, ZONE, &busy, &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "an in-place pass does not wait: {:?}", report.outcome);
+}
+
+#[test]
+fn one_pass_exchanges_every_large_history_of_an_idle_store() {
+    let other = "agent:def-n:current";
+    let fs = store(&old_transcript(3));
+    fs.make_file(other, "output", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_lines(other, "output", join(&old_transcript(3)).as_bytes()).unwrap();
+    // Both were last written long ago.
+    fs.conn().lock().unwrap().execute("UPDATE db_wave_file SET modts = 1000, lines_modts = 1000", []).unwrap();
+    fs.drop_cache_for_test();
+    let opts = Options { quiet_ms: 3_600_000, busy_swap_max: 100, ..quick() };
+    let reports = migrate_all(&fs, "agent:", &opts, &never());
+    assert_eq!(reports.len(), 2, "{reports:?}");
+    assert!(reports.iter().all(|r| matches!(r.outcome, Outcome::Swapped { .. })), "the first exchange is no one else being busy: {reports:?}");
+}
+
+/// Finished turns with no fragment in them: nothing for a rewrite to drop.
+fn clean_turns(turns: usize) -> Vec<String> {
+    (0..turns).flat_map(|n| vec![init(), user(&format!("question {n}")), assistant(&format!("c{n}"), &format!("answer {n}")), result()]).collect()
+}
+
+#[test]
+fn a_large_file_with_nothing_to_drop_is_recorded_and_not_rewritten() {
+    let lines = clean_turns(20);
+    let fs = store(&lines);
+    let before = gen(&fs);
+    // Just written, so an exchange would have to wait.
+    let opts = Options { quiet_ms: 3_600_000, busy_swap_max: 100, ..quick() };
+    let report = migrate_zone(&fs, ZONE, &opts, &never());
+    assert_eq!(report.outcome, Outcome::Kept);
+    assert_eq!(text(&fs, "output"), join(&lines), "not a byte changed");
+    assert_eq!(gen(&fs), before, "readers keep their positions");
+    assert!(!exists(&fs, NEXT) && !exists(&fs, NEXT_TSIDX), "nothing was built");
+    let d = done(&fs);
+    assert_eq!(d["kept"], true);
+    assert_eq!(d["bytes_after"], join(&lines).len() as i64);
+    assert_eq!(d["lines_after"], lines.len() as u64);
+    assert_eq!(d["pending_fragments"], 0);
+    assert!(crate::backend::transcript::consol::maps(&fs, ZONE).is_empty(), "no position moved, so there is no map");
+    assert_eq!(migrate_zone(&fs, ZONE, &opts, &never()).outcome, Outcome::AlreadyCompact);
+    // A turn appended with fragments is compacted in place, after what was kept.
+    fs.append_lines(ZONE, "output", join(&old_turn(99)).as_bytes()).unwrap();
+    let report = migrate_zone(&fs, ZONE, &opts, &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    let after = text(&fs, "output");
+    assert!(after.starts_with(&join(&lines)) && !after.contains("\"stream_event\""));
+}
+
+#[test]
+fn a_file_that_looks_clean_but_ends_in_a_fragment_is_not_recorded_as_clean_to_its_end() {
+    let clean = clean_turns(20);
+    let mut lines = clean.clone();
+    lines.push(user("the last question"));
+    lines.extend(fragments("last", "a reply that has not finished yet"));
+    let fs = store(&lines);
+    let opts = Options { busy_swap_max: 100, ..quick() };
+    assert_eq!(migrate_zone(&fs, ZONE, &opts, &never()).outcome, Outcome::Kept);
+    assert_eq!(text(&fs, "output"), join(&lines), "the unfinished reply is all there");
+    assert_eq!(done(&fs)["bytes_after"], join(&clean).len() as i64, "compact only up to the last turn boundary");
+    // The reply finishes: the next pass reads from the boundary and drops its fragments.
+    fs.append_lines(ZONE, "output", join(&[assistant("last", "a reply that has not finished yet"), result()]).as_bytes()).unwrap();
+    let report = migrate_zone(&fs, ZONE, &opts, &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    let after = text(&fs, "output");
+    assert!(after.starts_with(&join(&clean)) && !after.contains("\"stream_event\""));
+}
+
+#[test]
+fn a_kept_file_with_a_long_unfinished_reply_is_measured_again_when_the_reply_finishes() {
+    let text_of_reply = "a long answer ".repeat(300);
+    let mut lines = clean_turns(20);
+    lines.push(user("the last question"));
+    lines.extend(fragments("last", &text_of_reply));
+    let fs = store(&lines);
+    // `max_tail: 0`: the unfinished reply is too long to be left as the live window, so the measure plans it too.
+    let opts = Options { max_tail: 0, busy_swap_max: 100, ..quick() };
+    assert_eq!(migrate_zone(&fs, ZONE, &opts, &never()).outcome, Outcome::Kept);
+    assert_eq!(text(&fs, "output"), join(&lines), "not a byte changed");
+    let d = done(&fs);
+    assert_eq!(d["bytes_after"], join(&lines).len() as i64, "the fragments are before the boundary");
+    assert_eq!(d["pending_fragments"], 6, "so they are recorded as pending: {d}");
+    assert_eq!(migrate_zone(&fs, ZONE, &opts, &never()).outcome, Outcome::AlreadyCompact, "nothing was appended");
+    // The reply finishes: its fragments are now worth a rewrite, and the pass sees them.
+    fs.append_lines(ZONE, "output", join(&[assistant("last", &text_of_reply), result()]).as_bytes()).unwrap();
+    let report = migrate_zone(&fs, ZONE, &opts, &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    assert!(!text(&fs, "output").contains("\"stream_event\""));
+    assert_eq!(done(&fs)["pending_fragments"], 0);
+}
+
+#[test]
+fn a_file_with_little_to_drop_in_its_last_turn_is_kept_whole() {
+    let mut lines = clean_turns(200);
+    lines.extend(old_turn(1));
+    let fs = store(&lines);
+    let opts = Options { busy_swap_max: 100, ..quick() };
+    assert_eq!(migrate_zone(&fs, ZONE, &opts, &never()).outcome, Outcome::Kept);
+    assert_eq!(text(&fs, "output"), join(&lines), "nothing is lost");
+    assert!(done(&fs)["would_drop_fragments"].as_u64().unwrap() > 0, "the last turn was read");
+}
+
+#[test]
+fn a_file_over_the_running_limit_is_not_exchanged_however_quiet_the_store_is() {
+    let old = old_transcript(3);
+    let fs = store(&old);
+    let opts = Options { busy_swap_max: 100, max_running_swap: 200, ..quick() };
+    let first = migrate_zone(&fs, ZONE, &opts, &never());
+    assert_eq!(first.outcome, Outcome::TooLarge);
+    assert_eq!(text(&fs, "output"), join(&old), "the file is as it was");
+    assert!(!exists(&fs, NEXT) && !exists(&fs, NEXT_TSIDX), "nothing was built");
+    let again = migrate_zone(&fs, ZONE, &opts, &never());
+    assert_eq!(again.outcome, Outcome::TooLarge);
+    assert_eq!(again.windows, 0, "it is not read again while it has not changed much");
+    // Without the limit it is exchanged: the note does not hold it back.
+    assert!(matches!(migrate_zone(&fs, ZONE, &quick(), &never()).outcome, Outcome::Swapped { .. }));
+}
+
+#[test]
+fn a_pass_stands_back_while_another_caller_waits_for_the_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let fs = Arc::new(FileStore::open(&dir.path().join("filestore.db")).unwrap());
+    let held = fs.lock_conn();
+    let second = {
+        let fs = Arc::clone(&fs);
+        std::thread::spawn(move || drop(fs.lock_conn()))
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while fs.waiters() == 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(fs.waiters(), 1, "the second caller is waiting");
+    let stood_back = {
+        let fs = Arc::clone(&fs);
+        std::thread::spawn(move || {
+            let asked = Instant::now();
+            yield_to_others(&fs, &quick());
+            asked.elapsed()
+        })
+    };
+    std::thread::sleep(Duration::from_millis(100));
+    drop(held);
+    second.join().unwrap();
+    assert!(stood_back.join().unwrap() >= Duration::from_millis(50), "the step waited for the caller ahead of it");
+    assert_eq!(fs.waiters(), 0);
+}
+
+#[test]
+fn an_append_is_cut_into_runs_of_whole_lines() {
+    let text = b"aaaa\nbb\ncccccccccc\nd\n";
+    let steps: Vec<&[u8]> = line_steps(text, 8).collect();
+    assert_eq!(steps, [b"aaaa\nbb\n".as_slice(), b"cccccccccc\n", b"d\n"]);
+    assert_eq!(steps.concat(), text);
 }
 
 #[test]

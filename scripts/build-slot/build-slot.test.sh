@@ -329,5 +329,83 @@ grep -q "second-ran" "$TMP/second16.out" && ok || bad "the run behind a killed w
 [ ! -e "$AGENTMUX_BUILD_SLOT_DIR/queue/$killed_ticket" ] && ok || bad "the killed waiter's ticket stayed in the queue"
 wait "$H16" 2>/dev/null
 
+# Under Git Bash, Windows loses a parent link when the process between ends, so the holder writes
+# Git Bash's own links for srv: they must lead from a script the run started back to the holder.
+if [ -r "/proc/$$/winpid" ]; then
+  newroot links
+  cat >"$TMP/nested.sh" <<'JOB'
+cat /proc/$$/winpid >"$SEEN/nested"
+sleep 23   # past the next heartbeat
+cp "$AGENTMUX_BUILD_SLOT_DIR/slot/links" "$AGENTMUX_BUILD_SLOT_DIR/slot/owner" "$SEEN/"
+JOB
+  mkdir -p "$TMP/seen"
+  SEEN="$TMP/seen" bash "$SUT" -- bash -c "bash '$TMP/nested.sh'; true" >/dev/null 2>&1
+  up=$(tr -dc '0-9' <"$TMP/seen/nested")
+  holder=$(sed -n 's/^winpid=//p' "$TMP/seen/owner")
+  for _ in 1 2 3 4 5 6 7 8; do
+    [ "$up" = "$holder" ] && break
+    up=$(awk -v child="$up" '$1 == child { print $2; exit }' "$TMP/seen/links")
+  done
+  [ -n "$holder" ] && [ "$up" = "$holder" ] && ok || bad "the links don't lead from a nested script to the holder"
+  grep -q '^skip [0-9]' "$TMP/seen/links" && ok || bad "the links don't name the heartbeat"
+fi
+
+# 17. A call that came through shim.cmd (cmd.exe, PowerShell) reaches the tool with its arguments as
+#     typed: Git Bash would rewrite the ones that look like Unix paths when it starts a Windows
+#     program, so each one with a "/" goes on its exclusion list. A call made in Git Bash does not.
+SHIM17="$TMP/shim17"; mkdir -p "$SHIM17/bin" "$SHIM17/real"
+cp "$HERE/shim" "$SHIM17/bin/docker"; chmod +x "$SHIM17/bin/docker"
+printf '#!/bin/sh\necho "excl=${MSYS2_ARG_CONV_EXCL:-} from=${AGENTMUX_SHIM_FROM_CMD:-}" >>"$SHIMLOG"\n' >"$SHIM17/real/docker"
+chmod +x "$SHIM17/real/docker"
+export SHIMLOG="$TMP/shim17.log"
+docker17() { # <env assignments...> -- <args...>  -> the line the tool wrote
+  local vars=()
+  while [ "$1" != "--" ]; do vars+=("$1"); shift; done; shift
+  : >"$SHIMLOG"
+  env -u AGENTMUX_BUILD_SLOT_OFF -u MSYS2_ARG_CONV_EXCL -u AGENTMUX_SHIM_FROM_CMD ${vars[@]+"${vars[@]}"} \
+    PATH="$SHIM17/bin:$SHIM17/real:$PATH" bash "$SHIM17/bin/docker" "$@" >/dev/null 2>&1
+  cat "$SHIMLOG"
+}
+got=$(docker17 AGENTMUX_SHIM_FROM_CMD=1 -- run -w /work alpine '--format={{.A}}|{{.B}}' --volume=/a:/b 'x/y;z')
+[ "$got" = "excl=/work;--volume=/a:/b;x/y from=" ] && ok || bad "arguments from shim.cmd were not kept as typed: [$got]"
+got=$(docker17 AGENTMUX_SHIM_FROM_CMD=1 MSYS2_ARG_CONV_EXCL=/keep -- run -w /work)
+[ "$got" = "excl=/keep;/work from=" ] && ok || bad "a list the person set was not kept: [$got]"
+got=$(docker17 -- run -w /work)
+[ "$got" = "excl= from=" ] && ok || bad "a call made in Git Bash was changed: [$got]"
+
+got=$(docker17 AGENTMUX_SHIM_FROM_CMD=1 -- run -w / alpine)
+[ "$got" = "excl=/ from=" ] && ok || bad "docker's -w / was not kept as typed: [$got]"
+cp "$HERE/shim" "$SHIM17/bin/cargo"; cp "$SHIM17/real/docker" "$SHIM17/real/cargo"; chmod +x "$SHIM17/bin/cargo" "$SHIM17/real/cargo"
+: >"$SHIMLOG"
+env -u AGENTMUX_BUILD_SLOT_OFF -u MSYS2_ARG_CONV_EXCL AGENTMUX_SHIM_FROM_CMD=1 PATH="$SHIM17/bin:$SHIM17/real:$PATH" \
+  bash "$SHIM17/bin/cargo" run -- / /work >/dev/null 2>&1
+got=$(cat "$SHIMLOG")
+[ "$got" = "excl=/work from=" ] && ok || bad "a bare / given to cargo switched rewriting off for every path: [$got]"
+
+# On Windows, the whole way: a batch file calls docker.cmd, and the stand-in prints what it got.
+if command -v cygpath >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  E2E="$TMP/e2e17"; mkdir -p "$E2E/bin" "$E2E/real"
+  cp "$HERE/shim" "$E2E/bin/docker"; chmod +x "$E2E/bin/docker"; cp "$HERE/shim.cmd" "$E2E/bin/docker.cmd"
+  echo 'console.log(process.argv.slice(2).join(" "))' >"$E2E/real/argv.js"
+  printf '@node "%%~dp0argv.js" %%*\r\n' >"$E2E/real/docker.cmd"
+  printf '@call "%%~dp0bin\\docker.cmd" run -w /work --volume=/a:/b alpine\r\n@echo marker=%%AGENTMUX_SHIM_FROM_CMD%%.\r\n' >"$E2E/call.cmd"
+  got=$(cd "$E2E" && PATH="$E2E/bin:$E2E/real:$PATH" env -u AGENTMUX_BUILD_SLOT_OFF -u MSYS2_ARG_CONV_EXCL -u AGENTMUX_SHIM_FROM_CMD cmd //c '.\call.cmd' 2>&1 | tr -d '\r')
+  [ "$got" = "run -w /work --volume=/a:/b alpine
+marker=." ] && ok || bad "through docker.cmd the tool got: [$got]"
+fi
+
+# 18. The shim never takes itself, or another copy of itself, for the real tool, however PATH spells
+#     its folder. It used to run itself for ever there, with no output (so: a time limit).
+SHIM18="$TMP/shim18"; mkdir -p "$SHIM18/bin" "$SHIM18/copy" "$SHIM18/real"
+for d in bin copy; do cp "$HERE/shim" "$SHIM18/$d/cargo"; chmod +x "$SHIM18/$d/cargo"; done
+printf '#!/bin/sh\necho "real $*"\n' >"$SHIM18/real/cargo"; chmod +x "$SHIM18/real/cargo"
+limit=""; command -v timeout >/dev/null 2>&1 && limit="timeout -k 5 20"
+for first in "$SHIM18/bin/../bin" "$SHIM18/bin/" "$SHIM18/copy"; do
+  # shellcheck disable=SC2086
+  got=$(PATH="$first:$SHIM18/real:$PATH" env -u AGENTMUX_BUILD_SLOT_OFF $limit "$SHIM18/bin/cargo" --version 2>&1)
+  rc=$?
+  [ "$got" = "real --version" ] && ok || bad "with $first first in PATH the shim gave [$got] (exit $rc)"
+done
+
 echo "build-slot.test.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

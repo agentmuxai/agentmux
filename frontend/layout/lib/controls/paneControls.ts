@@ -11,8 +11,8 @@
 import { getObjectValue, makeORef } from "@/app/store/mos";
 import { beginControlMark, endControlMark } from "../layoutControlMark";
 import { findNode } from "../layoutNode";
-import { beginRestorePreview, endRestorePreview } from "../layoutRestorePreview";
 import type { LayoutModel } from "../layoutModel";
+import { restoreBehindCover } from "../layoutRestoreCover";
 import { afterControlPaint, runControl } from "./controlPath";
 
 /** The kind of pane for the timing line, from the store. */
@@ -47,27 +47,6 @@ function markThenChange(model: LayoutModel, nodeid: string, action: string, chan
     });
 }
 
-/**
- * Restore from a maximize: the restored layout is drawn in this click's frame, every pane as its frame with the blank
- * loading logo (layoutRestorePreview.ts: a flag, no layout read), and `restoreMaximizedNode`, the change that gives every
- * pane back, is made after the frame that draws it. The panes' own content was only hidden and is still mounted: it shows
- * when the change is made. A pane that is not in the tree (a floating one) has no tile to restore into: its change is made at once.
- */
-function restoreThenChange(model: LayoutModel, nodeid: string): void {
-    if (!findNode(model.treeState.rootNode, nodeid)) {
-        model.restoreMaximizedNode(nodeid);
-        return;
-    }
-    beginRestorePreview(model);
-    afterControlPaint(model, `restore:${nodeid}`, () => {
-        try {
-            model.restoreMaximizedNode(nodeid);
-        } finally {
-            endRestorePreview(model);
-        }
-    });
-}
-
 interface PaneControlHandlers {
     onClose: () => void;
     toggleMagnify: () => void;
@@ -88,7 +67,7 @@ export function paneControlHandlers(model: LayoutModel, nodeid: string): PaneCon
             }),
         // While maximized the header's button reads "Restore": back to the pane's tile, expanded,
         // even for a chip that was maximized (its Minimize, below, keeps it a chip). A maximized pane's tile is not on
-        // screen, so there is nothing to dim: the restored layout is previewed in the click (restoreThenChange) and the change
+        // screen, so there is nothing to dim: the tab is covered in the click (layoutRestoreCover.ts) and the change
         // follows the paint. Maximizing dims the tile first.
         toggleMagnify: () =>
             runControl({
@@ -96,7 +75,7 @@ export function paneControlHandlers(model: LayoutModel, nodeid: string): PaneCon
                 kind,
                 apply: () =>
                     model.localTreeStateAtom().magnifiedNodeId === nodeid
-                        ? restoreThenChange(model, nodeid)
+                        ? restoreBehindCover(model, nodeid, () => model.restoreMaximizedNode(nodeid))
                         : markThenChange(model, nodeid, "maximize", () => model.magnifyNodeToggle(nodeid)),
             }),
         // While maximized the header's button reads "Minimize" even for a chip that was

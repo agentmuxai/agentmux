@@ -104,10 +104,15 @@ pub(super) async fn auth_middleware(
     if auth_key.is_none() && super::local_session_routes::enabled() {
         return match super::local_session_routes::admit_session(&req) {
             Some(session) => {
+                let renamed = super::local_session_routes::renamed_cookie(req.headers(), session);
                 req.extensions_mut().insert(ReactiveAuthVia::FullAuthKey);
                 // The WebSocket handler closes its socket when this session ends.
                 req.extensions_mut().insert(session);
-                next.run(req).await
+                let mut response = next.run(req).await;
+                for cookie in renamed.into_iter().flatten() {
+                    response.headers_mut().append(axum::http::header::SET_COOKIE, cookie);
+                }
+                response
             }
             None => unauthorized(),
         };
@@ -169,7 +174,7 @@ fn request_external_host(req: &Request<Body>) -> Option<AuthHost> {
     super::external_host::host().map(AuthHost::Registered)
 }
 
-fn request_mode(req: &Request<Body>) -> super::dispatch_guard::Mode {
+pub(super) fn request_mode(req: &Request<Body>) -> super::dispatch_guard::Mode {
     #[cfg(test)]
     if let Some(mode) = req.extensions().get::<super::dispatch_guard::Mode>() {
         return *mode;

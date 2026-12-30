@@ -67,7 +67,7 @@ async fn callers_tab(state: &AppState, who: &str) -> Result<(String, String), St
 fn open_status(e: &str) -> StatusCode {
     if e.starts_with("AGENT_LIVE_ELSEWHERE") {
         StatusCode::CONFLICT
-    } else if ["AGENT_NOT_FOUND", "TEMPLATE_NOT_OPENABLE", "INVALID_PROVIDER", "CLI_NOT_AVAILABLE"].iter().any(|p| e.starts_with(p)) {
+    } else if ["AGENT_NOT_FOUND", "AGENT_AMBIGUOUS", "AGENT_ELSEWHERE", "TEMPLATE_NOT_OPENABLE", "INVALID_PROVIDER", "CLI_NOT_AVAILABLE"].iter().any(|p| e.starts_with(p)) {
         StatusCode::BAD_REQUEST
     } else {
         StatusCode::INTERNAL_SERVER_ERROR

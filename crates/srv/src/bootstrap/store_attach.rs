@@ -8,6 +8,41 @@
 use super::stores::restore_repaired_history;
 use super::*;
 use crate::backend::memory::global_record::Recorder;
+use crate::backend::storage::error::StoreError;
+
+/// How many times a shared database is tried before this start goes on without it.
+const OPEN_ATTEMPTS: u32 = 3;
+const OPEN_PAUSE: std::time::Duration = std::time::Duration::from_millis(500);
+/// How often, and how many times, a start that went on without the identity store tries it again.
+const LATER_PAUSE: std::time::Duration = std::time::Duration::from_secs(60);
+const LATER_ATTEMPTS: u32 = 10;
+
+/// Tries a shared database again when it does not open: a file another process holds for a moment (a
+/// scanner, a sync client, an AgentMux that is closing) must not cost the person their accounts for the
+/// whole run. One a newer AgentMux changed will not open however often it is tried.
+fn open_retrying<T>(
+    db: &str,
+    pause: std::time::Duration,
+    mut open: impl FnMut() -> Result<T, StoreError>,
+) -> Result<T, StoreError> {
+    let mut attempt = 1;
+    loop {
+        let began = std::time::Instant::now();
+        match open() {
+            Err(e) if attempt < OPEN_ATTEMPTS && !matches!(e, StoreError::SchemaTooNew { .. }) => {
+                // It waited for a program that holds the file. The tries of the three shared databases together take
+                // longer than a supervisor waits for ESTART.
+                if attempt == 1 && began.elapsed() >= std::time::Duration::from_secs(1) {
+                    eprintln!("{}", agentmux_common::srv_stderr::migrating_line("waiting-for-a-shared-database", db));
+                }
+                tracing::warn!(db, attempt, error = %e, "shared database did not open — trying again");
+                std::thread::sleep(pause);
+                attempt += 1;
+            }
+            last => return last,
+        }
+    }
+}
 
 /// Attaches the cross-version named-agent registry, and the catch-up pass over its records.
 pub(super) fn attach_agent_registry(mstore_raw: &Store) {
@@ -191,20 +226,24 @@ pub(super) fn attach_wan_identity(mstore_raw: &Store) {
     // go unsigned (`TRUST=network-claimed` at the receiver).
     match backend::storage::wan_identity::resolve_wan_identity_path() {
         Some(path) => match crate::boot_timing::time("open_wan_db", || {
-            backend::storage::wan_identity::WanIdentityStore::open(&path)
-        })
-        .and_then(|store| {
-            let instance =
-                store.instance_ensure(&crate::backend::reactive::registry::local_host_label())?;
-            Ok((store, instance))
+            backend::storage::wan_identity::WanIdentityStore::open_for_start(
+                &path,
+                &crate::backend::reactive::registry::local_host_label(),
+            )
         }) {
             Ok((store, instance)) => {
-                tracing::info!(
-                    path = %path.display(),
-                    instance = %instance.instance_id,
-                    host_hint = %instance.host_hint,
-                    "wan identity: store attached"
-                );
+                match &instance {
+                    Some(instance) => tracing::info!(
+                        path = %path.display(),
+                        instance = %instance.instance_id,
+                        host_hint = %instance.host_hint,
+                        "wan identity: store attached"
+                    ),
+                    None => tracing::info!(
+                        path = %path.display(),
+                        "wan identity: store attached; its key waits for the keyring to be unlocked"
+                    ),
+                }
                 let store = Arc::new(store);
                 backend::storage::wan_identity::install_global(store.clone());
                 mstore_raw.set_wan_identity(store);
@@ -243,7 +282,7 @@ pub(super) fn open_global_transcripts() -> Option<Arc<FileStore>> {
     // best-effort: if the shared root can't be resolved, or the store can't be
     // opened, we log and fall back to the per-channel `filestore` (global
     // transcripts disabled) — never fatal, unlike the per-channel store above.
-    // See `docs/analysis/ANALYSIS_CROSS_CHANNEL_CONVERSATION_HISTORY_2026_06_14.md`.
+    // See `ANALYSIS_CROSS_CHANNEL_CONVERSATION_HISTORY_2026_06_14`.
     match registry::resolve_shared_transcripts_dir() {
         Some(dir) => {
             if let Err(e) = std::fs::create_dir_all(&dir) {
@@ -266,7 +305,7 @@ pub(super) fn open_global_transcripts() -> Option<Arc<FileStore>> {
                     reclaim::recover_if_alone(&reclaim::Paths::for_db(&path));
                     // A store the last run found damaged is rebuilt first, from what reads, if no
                     // other srv runs; the damaged file is kept beside it.
-                    if repair::needs_start(&path) {
+                    let ran = repair::needs_start(&path).then(|| {
                         eprintln!(
                             "{}",
                             agentmux_common::srv_stderr::migrating_line("repairing-history", 1)
@@ -282,8 +321,10 @@ pub(super) fn open_global_transcripts() -> Option<Arc<FileStore>> {
                                     agentmux_common::time::now_ms_u64(),
                                 )
                             },
-                        );
-                    }
+                        )
+                    });
+                    // The notices of the damage a repair has settled are closed, and one says what came of it.
+                    crate::backend::transcript::repaired::settle_at_start(&path, ran.as_ref(), agentmux_common::time::now_ms_u64());
                     if reclaim::requested(&path) {
                         eprintln!(
                             "{}",
@@ -304,14 +345,15 @@ pub(super) fn open_global_transcripts() -> Option<Arc<FileStore>> {
                 }
                 let gate = crate::backend::storage::filestore::reclaim::gate_shared(&path);
                 let opened = crate::boot_timing::time("open_transcripts_db", || {
-                    FileStore::open_global_transcripts(&path)
-                        .inspect_err(super::shared_guard::note_open_failure)
+                    open_retrying("transcripts.db", OPEN_PAUSE, || FileStore::open_global_transcripts(&path))
+                        .inspect_err(|e| super::shared_guard::note_gave_up("transcripts.db", e))
                 });
                 drop(gate);
                 match opened {
                     Ok(fs) => {
                         crate::backend::storage::filestore::at_rest::secure_at_start(&dir);
                         tracing::info!(dir = %dir.display(), "global transcripts: store attached");
+                        fs.on_damage(crate::backend::transcript::damage::note_check);
                         // This srv reads compressed frames (transcript::framer).
                         crate::backend::transcript::framer::mark_reader(&dir);
                         ask_for_the_rewrite_if_wanted(&path, &fs);
@@ -343,10 +385,12 @@ pub(super) fn open_shared_store() -> Option<Arc<Store>> {
             let parent = path.parent().unwrap_or(path.as_path());
             if let Err(e) = std::fs::create_dir_all(parent) {
                 tracing::warn!(path = %path.display(), error = %e, "shared store: failed to create dir — disabled");
+                super::shared_guard::note_unavailable("store.db", &e.to_string());
                 None
             } else {
                 match crate::boot_timing::time("open_shared_store", || {
-                    Store::open_shared(&path).inspect_err(super::shared_guard::note_open_failure)
+                    open_retrying("store.db", OPEN_PAUSE, || Store::open_shared(&path))
+                        .inspect_err(|e| super::shared_guard::note_gave_up("store.db", e))
                 }) {
                     Ok(s) => {
                         super::store_boot::owner_only_database(&path);
@@ -403,11 +447,11 @@ pub(super) fn open_identity_store(mstore: &Arc<Store>) -> Arc<Store> {
             let parent = path.parent().unwrap_or(path.as_path());
             if let Err(e) = std::fs::create_dir_all(parent) {
                 tracing::warn!(path = %path.display(), error = %e, "identity store: failed to create dir — falling back to per-channel store");
+                super::shared_guard::note_unavailable("identity-store.db", &e.to_string());
                 mstore.clone()
             } else {
                 match crate::boot_timing::time("open_identity_store", || {
-                    Store::open_identity_store(&path)
-                        .inspect_err(super::shared_guard::note_open_failure)
+                    open_identity_store_at(&path, OPEN_PAUSE)
                 }) {
                     Ok(s) => {
                         tracing::info!(path = %path.display(), "identity store: attached (always global)");
@@ -424,6 +468,9 @@ pub(super) fn open_identity_store(mstore: &Arc<Store>) -> Arc<Store> {
                     }
                     Err(e) => {
                         tracing::warn!(path = %path.display(), error = %e, "identity store: failed to open — falling back to per-channel store");
+                        if !matches!(e, StoreError::SchemaTooNew { .. }) {
+                            open_later(path, LATER_PAUSE, LATER_ATTEMPTS);
+                        }
                         mstore.clone()
                     }
                 }
@@ -435,6 +482,109 @@ pub(super) fn open_identity_store(mstore: &Arc<Store>) -> Arc<Store> {
             );
             mstore.clone()
         }
+    }
+}
+
+/// The identity store at `path`, tried again when it does not open, and the person told when it never does.
+fn open_identity_store_at(path: &std::path::Path, pause: std::time::Duration) -> Result<Store, StoreError> {
+    open_retrying("identity-store.db", pause, || Store::open_identity_store(path))
+        .inspect_err(|e| super::shared_guard::note_gave_up("identity-store.db", e))
+}
+
+/// Opens the identity store again, later in a run that started without it, and drops it. The run stays on its stand-in;
+/// what this does is prepare the file, so the Kanban's stamp is lowered (`KANBAN_LOCK_VERSION`) and a person who goes
+/// back a version because of the failed start is not refused there too. Answers whether it opened.
+fn open_later(path: std::path::PathBuf, pause: std::time::Duration, attempts: u32) -> std::thread::JoinHandle<bool> {
+    std::thread::spawn(move || {
+        for _ in 0..attempts {
+            std::thread::sleep(pause);
+            match Store::open_identity_store(&path) {
+                Ok(_) => {
+                    tracing::info!(path = %path.display(), "identity store: opened on a later try and prepared; this run stays without it");
+                    return true;
+                }
+                Err(StoreError::SchemaTooNew { .. }) => break,
+                Err(e) => tracing::debug!(error = %e, "identity store: still does not open"),
+            }
+        }
+        false
+    })
+}
+
+/// Refuses account saves on the per-channel store when it stands in for a shared database that is
+/// there but did not open (`backend::storage::stand_in`), or for the ones in a folder this srv has given up. A build with no shared folder stands in
+/// for nothing.
+pub(super) fn guard_stand_in(mstore: &Arc<Store>, shared_missing: bool, identity_missing: bool) {
+    use backend::storage::stand_in::{GIVEN_UP_REFUSAL, STAND_IN_REFUSAL};
+    let given_up = registry::shared_guard::deferred();
+    if !(shared_missing || identity_missing || given_up) {
+        return;
+    }
+    match mstore.refuse_account_saves(if given_up { GIVEN_UP_REFUSAL } else { STAND_IN_REFUSAL }) {
+        Ok(()) => tracing::warn!(shared_missing, identity_missing, given_up, "per-channel store stands in: account saves are refused"),
+        Err(e) => tracing::error!(error = %e, "per-channel store stands in, and account saves could not be refused"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_database_that_will_not_open_is_tried_again_then_given_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("identity-store.db");
+        std::fs::write(&path, b"garbage ".repeat(1024)).unwrap();
+
+        let mut tries = 0;
+        let opened = open_retrying("identity-store.db", std::time::Duration::ZERO, || {
+            tries += 1;
+            Store::open_identity_store(&path)
+        });
+        assert!(opened.is_err());
+        assert_eq!(tries, OPEN_ATTEMPTS);
+        assert!(open_identity_store_at(&path, std::time::Duration::ZERO).is_err());
+    }
+
+    #[test]
+    fn one_that_opens_on_a_later_try_is_used_and_a_newer_one_is_not_retried() {
+        let mut tries = 0;
+        let second = open_retrying("store.db", std::time::Duration::ZERO, || {
+            tries += 1;
+            if tries < 2 { Err(StoreError::NotFound) } else { Ok(tries) }
+        });
+        assert_eq!(second.unwrap(), 2);
+
+        let mut tries = 0;
+        let newer = open_retrying("store.db", std::time::Duration::ZERO, || -> Result<(), StoreError> {
+            tries += 1;
+            Err(StoreError::SchemaTooNew { db: "store.db".into(), found: 9, expected: 8 })
+        });
+        assert!(newer.is_err());
+        assert_eq!(tries, 1);
+    }
+
+    #[test]
+    fn a_store_the_start_could_not_open_is_tried_again_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let good = dir.path().join("identity-store.db");
+        assert!(open_later(good.clone(), std::time::Duration::ZERO, 1).join().unwrap());
+        assert!(good.exists());
+
+        let bad = dir.path().join("broken.db");
+        std::fs::write(&bad, b"garbage ".repeat(1024)).unwrap();
+        assert!(!open_later(bad, std::time::Duration::ZERO, 2).join().unwrap());
+    }
+
+    #[test]
+    fn only_a_stand_in_refuses_account_saves() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let save = |name: &str| store.agent_credential_save(name, "client", "secret", "https://example.com/token");
+
+        guard_stand_in(&store, false, false);
+        save("one").unwrap();
+        guard_stand_in(&store, false, true);
+        assert!(save("two").is_err());
     }
 }
 

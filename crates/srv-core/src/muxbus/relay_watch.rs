@@ -15,8 +15,9 @@
 //!
 //! No note is given for a message there is word of: the target wrote to the sender, a receipt for
 //! the message was kept ([`receipted`]), or the relay, asked when the window ends
-//! ([`set_delivery_check`]), says it was picked up. Every other queued message is reported as
-//! unconfirmed, in those words, never as lost. A queued relay message is never reported as accepted
+//! ([`set_delivery_check`]), says it was picked up. None is given either while a copy is held here
+//! for the target's computer ([`held_here`]): its sender is told how that copy ends. Every other
+//! queued message is reported as unconfirmed, in those words, never as lost. A queued relay message is never reported as accepted
 //! or delivered here: `sent`, until its window ends with no word of it and it is `gave up`
 //! (Jekt 2.1, section 4.7).
 
@@ -156,6 +157,16 @@ impl Book {
     /// Ended entries stay as they are: the target writing after the window does not un-end them.
     fn heard_from(&mut self, sender: &str, receiver: &str) -> Vec<Watched> {
         let hit = |w: &&mut Watched| !w.ended && !w.noted && w.to.eq_ignore_ascii_case(sender) && w.from.eq_ignore_ascii_case(receiver);
+        self.entries.iter_mut().filter(hit).map(|w| {
+            w.noted = true;
+            w.clone()
+        }).collect()
+    }
+
+    /// A copy of `msgid` is held here: no note is owed for the relay copy of it, nor for the second one. Returns what changed.
+    fn held_here(&mut self, msgid: &str) -> Vec<Watched> {
+        let again = format!("{msgid}-again");
+        let hit = |w: &&mut Watched| !w.noted && w.msgid.as_deref().is_some_and(|m| m == msgid || m == again);
         self.entries.iter_mut().filter(hit).map(|w| {
             w.noted = true;
             w.clone()
@@ -432,6 +443,15 @@ pub fn heard_from(sender: Option<&str>, receiver: &str) {
     }
 }
 
+/// A copy of the message `msgid` is held here for the target's computer. Its sender was told not to send it again and is
+/// told how that copy ends, so the watch on the relay copy owes no note: that note says to send it again.
+pub fn held_here(msgid: &str) {
+    let changed = book().held_here(msgid);
+    for w in &changed {
+        keep(w);
+    }
+}
+
 /// Where a relay-queued message stands, for `Message` with action `receipt`: the fallback when no
 /// Jekt v2 receipt settled it. `state` is `sent` while the relay window runs and `gave up` once it
 /// passed unconfirmed — never accepted or delivered: nothing here learned that.
@@ -475,6 +495,18 @@ pub fn seed_for_test(from: &str, to: &str, id: &str, msgid: Option<&str>) {
     });
 }
 
+/// Whether the sender of the watched message `id` would still be told it was never confirmed.
+#[cfg(any(test, feature = "test-support"))]
+pub fn owes_note_for_test(id: &str) -> bool {
+    book().get(id).is_some_and(|w| !w.noted)
+}
+
+/// End `id`'s window now, for tests.
+#[cfg(any(test, feature = "test-support"))]
+pub fn end_for_test(id: &str) {
+    let _ = book().end(id);
+}
+
 /// The answer to a send that the relay queued: the usual response, plus what srv knows that the
 /// sender can act on at once. `target_in_account` is the relay's word on whether the name is one of
 /// the sender's own account's agents and `delivery_ttl_seconds` the window it declared for the
@@ -499,7 +531,7 @@ pub fn queued_answer(request_id: String, target_in_account: Option<bool>, lan_pe
     let mut body = serde_json::to_value(&body).unwrap_or_default();
     if let Some(obj) = body.as_object_mut() {
         // Passed through for the `Message` tool, which warns of a likely typo
-        // on `false` (PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02.md R-3).
+        // on `false` (PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02 R-3).
         if let Some(in_account) = target_in_account {
             obj.insert("target_in_account".to_string(), Value::Bool(in_account));
         }
@@ -726,12 +758,12 @@ mod tests {
 
     #[test]
     fn the_queued_answer_carries_the_hint_fields_and_the_declared_window() {
-        let v = queued_answer("inj-w-1".into(), Some(false), vec!["Area54/stable (Microsoft Store, no agents)".into()], Some(1800), 7);
+        let v = queued_answer("inj-w-1".into(), Some(false), vec!["Atrium/stable (Microsoft Store, no agents)".into()], Some(1800), 7);
         assert_eq!(v["success"], true);
         assert_eq!(v["request_id"], "inj-w-1");
         assert_eq!(v["target_in_account"], false);
         assert_eq!(v["delivery_ttl_seconds"], 1800);
-        assert_eq!(v["lan_peers"][0], "Area54/stable (Microsoft Store, no agents)");
+        assert_eq!(v["lan_peers"][0], "Atrium/stable (Microsoft Store, no agents)");
         // An older relay that doesn't say leaves the field out; the peers list is always there.
         let v = queued_answer("inj-w-2".into(), None, vec![], None, 7);
         assert!(v.get("target_in_account").is_none());

@@ -16,6 +16,19 @@ pub(super) fn host_arg(arguments: &Value) -> Option<String> {
     arguments.get("host").and_then(Value::as_str).map(str::trim).filter(|h| !h.is_empty()).map(str::to_string)
 }
 
+/// Refuses a `host` given to an action that answers for this machine only: answering for this one instead would read as
+/// the other machine's answer. `what` names the call.
+pub(super) fn this_machine_only(arguments: &Value, what: &str) -> Result<()> {
+    match host_arg(arguments) {
+        Some(host) => anyhow::bail!("{what} is about this machine only and takes no host, so nothing was asked of {host} and nothing was done here. Leave host out to have it for this machine; for {host}, ask an agent that runs there"),
+        None => Ok(()),
+    }
+}
+
+/// How long a call with `host` waits: srv gives the other machine 30 s, and its work may take 25. Giving up earlier
+/// drops srv's handler, and reports as failed what the other machine then does.
+const REMOTE_OP_WAIT: std::time::Duration = std::time::Duration::from_secs(40);
+
 /// Run `op` with `params` on `host` as this agent. The answer is srv's `RemoteOpResult` as JSON
 /// (`status`, `result`, `audit_id`, `refused_reason`); an error is only a failure to ask.
 pub(crate) async fn remote_op_call(cx: &ToolCtx<'_>, host: &str, op: &str, params: Value, reason: &str) -> Result<Value> {
@@ -26,6 +39,7 @@ pub(crate) async fn remote_op_call(cx: &ToolCtx<'_>, host: &str, op: &str, param
         .client
         .post(&url)
         .header(AUTH_KEY_HEADER, cx.auth_key)
+        .timeout(REMOTE_OP_WAIT)
         .json(&body)
         .send()
         .await
@@ -84,19 +98,28 @@ pub(crate) fn pretty(host: &str, answer: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tools::test_stub::{stub_srv_after, Fixture};
+
+    #[tokio::test]
+    async fn a_call_with_host_outwaits_the_clients_own_limit() {
+        let wait = std::time::Duration::from_millis(600);
+        let srv = stub_srv_after(wait, "200 OK", json!({ "status": "done", "result": {} }).to_string());
+        let fx = Fixture::impatient(&srv, wait / 3);
+        remote_op_call(&fx.cx(), "Atrium", "agents.list", json!({}), "").await.unwrap();
+    }
 
     #[test]
     fn a_refusal_for_an_older_machine_names_the_version_to_update_to_once() {
         let own = env!("CARGO_PKG_VERSION");
         // With the sending machine's sentence (it names both versions), the hint is not said again.
-        let with = json!({ "status": "refused", "refused_reason": "peer_cannot_do_remote_ops", "result": { "message": "Area54 runs AgentMux 0.60.31, which is too old to do remote operations: update it to AgentMux 0.60.53 or newer." } });
-        let said = explain_not_done("Area54", "agents.list", &with).unwrap();
+        let with = json!({ "status": "refused", "refused_reason": "peer_cannot_do_remote_ops", "result": { "message": "Atrium runs AgentMux 0.60.31, which is too old to do remote operations: update it to AgentMux 0.60.53 or newer." } });
+        let said = explain_not_done("Atrium", "agents.list", &with).unwrap();
         assert!(said.contains("0.60.31") && said.matches("update it to").count() == 1, "{said}");
         assert!(!said.contains(".."), "{said}");
         // Without one, this machine's version is still named.
         for reason in ["peer_cannot_do_remote_ops", "unknown_op"] {
             let bare = json!({ "status": "refused", "refused_reason": reason, "result": null });
-            let said = explain_not_done("Area54", "agents.list", &bare).unwrap();
+            let said = explain_not_done("Atrium", "agents.list", &bare).unwrap();
             assert!(said.ends_with(&format!("update it to AgentMux {own} or newer.")), "{said}");
         }
     }
@@ -105,30 +128,30 @@ mod tests {
     fn a_blank_host_is_this_machine() {
         assert_eq!(host_arg(&json!({})), None);
         assert_eq!(host_arg(&json!({ "host": "  " })), None);
-        assert_eq!(host_arg(&json!({ "host": " narko " })), Some("narko".to_string()));
+        assert_eq!(host_arg(&json!({ "host": " niche " })), Some("niche".to_string()));
     }
 
     #[test]
     fn a_refusal_says_who_refused_why_and_what_to_do() {
         let answer = json!({ "status": "refused", "refused_reason": "remote_ops_off", "result": null });
-        let text = explain_not_done("narko", "app.version", &answer).unwrap();
-        assert!(text.contains("narko refused app.version (remote_ops_off)") && text.contains("network:remote_ops"), "{text}");
+        let text = explain_not_done("niche", "app.version", &answer).unwrap();
+        assert!(text.contains("niche refused app.version (remote_ops_off)") && text.contains("network:remote_ops"), "{text}");
         let none = json!({ "status": "refused", "result": null });
-        assert!(explain_not_done("narko", "app.version", &none).unwrap().contains("no reason given"));
+        assert!(explain_not_done("niche", "app.version", &none).unwrap().contains("no reason given"));
     }
 
     #[test]
     fn a_done_or_waiting_answer_is_not_an_error() {
         for status in ["done", "queued", "pending_veto"] {
-            assert!(explain_not_done("narko", "x", &json!({ "status": status })).is_none(), "{status}");
+            assert!(explain_not_done("niche", "x", &json!({ "status": status })).is_none(), "{status}");
         }
-        assert!(explain_not_done("narko", "x", &json!({ "status": "failed", "result": { "error": "boom" } })).unwrap().contains("boom"));
+        assert!(explain_not_done("niche", "x", &json!({ "status": "failed", "result": { "error": "boom" } })).unwrap().contains("boom"));
     }
 
     #[test]
     fn the_answer_names_the_machine() {
-        let text = pretty("narko", &json!({ "status": "done", "result": { "version": "0.60.7" } }));
-        assert!(text.starts_with("From narko:") && text.contains("0.60.7"), "{text}");
-        assert!(pretty("narko", &json!({ "status": "queued", "result": {} })).starts_with("From narko [queued]:"));
+        let text = pretty("niche", &json!({ "status": "done", "result": { "version": "0.60.7" } }));
+        assert!(text.starts_with("From niche:") && text.contains("0.60.7"), "{text}");
+        assert!(pretty("niche", &json!({ "status": "queued", "result": {} })).starts_with("From niche [queued]:"));
     }
 }

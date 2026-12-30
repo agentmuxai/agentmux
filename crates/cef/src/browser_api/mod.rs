@@ -29,6 +29,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::Router;
 
+use crate::browser_panes::discard::DiscardOp;
 use crate::state::AppState;
 
 pub mod accessible_name;
@@ -47,6 +48,7 @@ pub mod clickable;
 mod click_gate;
 pub mod combobox;
 pub mod dates;
+mod devtools;
 pub mod file_chooser;
 mod filled;
 mod form_change;
@@ -68,6 +70,7 @@ mod orphan_labels;
 pub mod canvas_act;
 pub mod canvas_clip;
 pub mod page_clip;
+mod page_gate;
 pub mod page_state;
 pub mod page_probe;
 pub mod file_inputs;
@@ -75,7 +78,9 @@ pub mod page_url;
 pub mod pane_size;
 pub mod press;
 mod read_back_text;
+pub mod read_script;
 pub mod ref_tables;
+mod put_back;
 mod refind;
 pub mod resolver;
 pub mod routes;
@@ -89,6 +94,7 @@ pub mod attach_bridge;
 pub mod attach_profile;
 pub mod shown_once;
 pub mod signin_fill;
+pub mod signin_named;
 pub mod signup_fill;
 pub mod signup_probe;
 pub mod snapshot;
@@ -97,12 +103,15 @@ pub mod text_read;
 pub mod totp_fill;
 pub mod typed_value;
 pub mod types;
+mod drawn;
 pub mod visibility;
 pub mod choice_facts;
 pub mod vault_card_form;
 pub mod vault_fill;
 pub mod vault_slots;
 pub mod wait;
+pub mod watch;
+mod whole_page;
 pub mod zoom;
 
 /// Register `/agentmux/browser/*` routes on the given axum Router.
@@ -113,7 +122,8 @@ pub fn register_routes(router: Router<Arc<AppState>>, state: Arc<AppState>) -> R
     let guarded = Router::new()
         .route("/agentmux/browser/query", post(routes::query))
         .route("/agentmux/browser/focus_info", post(routes::focus_info))
-        .route("/agentmux/browser/eval", post(routes::eval))
+        .route("/agentmux/browser/eval", post(read_script::read_route))
+        .route("/agentmux/browser/watch", post(watch::watch_route))
         .route("/agentmux/browser/file_inputs", post(file_inputs::file_inputs_route))
         .route("/agentmux/browser/page_url", post(page_url::page_url_route))
         .route("/agentmux/browser/pane_size", post(pane_size::pane_size_route))
@@ -202,6 +212,16 @@ impl BrowserApiState {
     pub fn forget_pane(&self, block_id: &str) {
         self.ref_tables.forget(block_id);
         self.typed.forget(block_id);
+    }
+
+    /// After a discard op on the pane's page. A page discarded in place gets a new renderer when it loads again,
+    /// which numbers its nodes from the start, so its references end. They end too when the answer did not come in time
+    /// (`None`): the page may still be discarded a moment later. What was typed from the Vault stays remembered: the page
+    /// loaded again can get its form values back.
+    pub(crate) fn after_discard_op(&self, block_id: &str, op: DiscardOp, answer: Option<bool>) {
+        if op == DiscardOp::Discard && answer != Some(false) {
+            self.ref_tables.forget(block_id);
+        }
     }
 
     pub fn new() -> Self {
@@ -305,5 +325,32 @@ mod token_layer_tests {
         let (status, answer) = post_to(addr, "/agentmux/browser/query", Some(&state.ipc_token), "{}").await;
         assert_eq!(status, 422, "{answer}");
         assert!(!answer.contains("unauthorized"), "{answer}");
+    }
+}
+
+#[cfg(test)]
+mod discard_tests {
+    use super::*;
+
+    #[test]
+    fn a_discarded_pages_references_end() {
+        let api = BrowserApiState::new();
+        let table = act::RefTable { url: "https://example.com/".into(), ..Default::default() };
+        api.ref_tables.put("pane", table);
+        // Asking, loading, or a discard that didn't happen: the page is the same one.
+        api.after_discard_op("pane", DiscardOp::IsDiscarded, Some(true));
+        api.after_discard_op("pane", DiscardOp::Load, Some(true));
+        api.after_discard_op("pane", DiscardOp::Discard, Some(false));
+        assert!(api.ref_tables.get_at("pane").is_some());
+        api.after_discard_op("pane", DiscardOp::Discard, Some(true));
+        assert!(api.ref_tables.get_at("pane").is_none());
+    }
+
+    #[test]
+    fn references_end_when_a_discard_did_not_answer_in_time() {
+        let api = BrowserApiState::new();
+        api.ref_tables.put("pane", act::RefTable { url: "https://example.com/".into(), ..Default::default() });
+        api.after_discard_op("pane", DiscardOp::Discard, None);
+        assert!(api.ref_tables.get_at("pane").is_none());
     }
 }

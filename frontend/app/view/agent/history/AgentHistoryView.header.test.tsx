@@ -18,7 +18,7 @@ const STREAM = "g:agent:a1:current";
 const ARCHIVE = "agent:a1:archive:1000";
 const ev = (event: object): string => JSON.stringify(event);
 const text = (content: string) => ev({ type: "text", content });
-const user = (message: string) => ev({ type: "user_message", message });
+const user = (message: string) => ev({ type: "user", message: { role: "user", content: message }, amx: { v: 1, verified: true, origin: { kind: "user" } } });
 
 const disk = { lines: [] as string[], archived: [] as string[], gen: "g1", stream: STREAM, failCount: false };
 const counts = { n: 0 };
@@ -76,6 +76,7 @@ vi.mock("./HistoryNavigator", async (importOriginal) => ({
 }));
 
 import { AgentHistoryView, HISTORY_PAGE } from "./AgentHistoryView";
+import { resetHistoryPlacesForTests } from "./history-place";
 
 const flush = async (ms = 0) => {
     await vi.advanceTimersByTimeAsync(ms);
@@ -100,6 +101,7 @@ beforeEach(() => {
 });
 afterEach(() => {
     cleanup();
+    resetHistoryPlacesForTests();
     vi.useRealTimers();
 });
 
@@ -129,6 +131,8 @@ describe("the header's meta line", () => {
         mount();
         await flush();
         expect(meta()).toBe("full history loaded");
+        // And the list offers nothing earlier beside it.
+        expect((docView as unknown as { hasOlderHistory?: () => boolean }).hasOlderHistory?.()).toBe(false);
     });
 
     it("counts the lines and points up when older ones remain", async () => {
@@ -136,6 +140,7 @@ describe("the header's meta line", () => {
         mount();
         await flush();
         expect(meta()).toBe(`${HISTORY_PAGE + 40} lines · scroll up for earlier`);
+        expect((docView as unknown as { hasOlderHistory?: () => boolean }).hasOlderHistory?.()).toBe(true);
     });
 
     it("names the lines a jump shows, and an archive says so", async () => {
@@ -216,7 +221,7 @@ describe("the jump to your last message", () => {
         await flush();
         const btn = jumpButton();
         expect(btn).not.toBeNull();
-        expect(btn!.disabled).toBe(true);
+        expect(btn!.getAttribute("aria-disabled")).toBe("true");
         expect(btn!.getAttribute("aria-label")).toBe("No earlier message");
         expect(btn!.getAttribute("data-hover-tip")).toBe("No earlier message");
         expect(docView!.jumpTargetId?.()).toBe(people()[0].id);
@@ -230,13 +235,13 @@ describe("the jump to your last message", () => {
         expect(ids).toHaveLength(3);
         expect(docView!.jumpTargetId?.()).toBe(ids[2]);
         const btn = jumpButton()!;
-        expect(btn.disabled).toBe(false);
+        expect(btn.hasAttribute("aria-disabled")).toBe(false);
         btn.click();
         btn.click();
         await flush();
         expect(docView!.jumpTargetId?.()).toBe(ids[0]);
         expect(docView!.scrollCommand?.()).toMatchObject({ nodeId: ids[0], align: "top" });
-        expect(jumpButton()!.disabled).toBe(true);
+        expect(jumpButton()!.getAttribute("aria-disabled")).toBe("true");
         expect(jumpButton()!.getAttribute("aria-label")).toBe("No earlier message");
     });
 
@@ -254,7 +259,7 @@ describe("the jump to your last message", () => {
         const third = people().find((n) => n.message === "third");
         expect(third).toBeDefined();
         expect(docView!.jumpTargetId?.()).toBe(third!.id);
-        expect(docView!.scrollCommand?.()).toMatchObject({ nodeId: third!.id, align: "top" });
-        expect(jumpButton()!.disabled).toBe(false);
+        expect(docView!.scrollCommand?.()).toMatchObject({ nodeId: third!.id, align: "latest" });
+        expect(jumpButton()!.hasAttribute("aria-disabled")).toBe(false);
     });
 });

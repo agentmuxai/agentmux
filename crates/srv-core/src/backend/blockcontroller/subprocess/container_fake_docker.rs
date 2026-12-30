@@ -69,6 +69,8 @@ pub enum InspectReply {
     Fail(u16),
     /// The exec is not running.
     Stopped,
+    /// The exec is still running.
+    Running,
 }
 
 #[derive(Default)]
@@ -87,6 +89,16 @@ pub struct State {
     /// What the next exec inspections answer, in order, whatever the exec is; none left, the exec's own script answers.
     pub inspect_script: VecDeque<InspectReply>,
     execs: Vec<ExecRec>,
+    /// The volumes there are.
+    pub volumes: Vec<String>,
+    /// Those of them that carry the shared CLI label, as one AgentMux made does; one Docker made for a mount does not.
+    pub labelled: Vec<String>,
+    /// Containers holding a volume, as `(id, volume)`: a volume with one is refused removal.
+    pub holders: Vec<(String, String)>,
+    /// The query of each container list asked for.
+    pub list_queries: Vec<String>,
+    /// The exit code of a one-shot helper container.
+    pub check_exit: i64,
 }
 
 struct ExecRec {
@@ -248,7 +260,7 @@ fn frame(kind: u8, data: &[u8]) -> Vec<u8> {
 
 async fn serve(mut sock: TcpStream, state: Arc<Mutex<State>>) {
     let mut buf = Vec::new();
-    while let Some((method, path, _query, body)) = read_request(&mut sock, &mut buf).await {
+    while let Some((method, path, query, body)) = read_request(&mut sock, &mut buf).await {
         let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
         let answer = match (method.as_str(), parts.as_slice()) {
             ("POST", ["containers", _name, "exec"]) => create_exec(&state, &body),
@@ -259,6 +271,27 @@ async fn serve(mut sock: TcpStream, state: Arc<Mutex<State>>) {
             }
             ("GET", ["exec", id, "json"]) => inspect_exec(&state, id),
             ("PUT", ["containers", _name, "archive"]) => take_archive(&state, body),
+            ("GET", ["containers", "json"]) => list_holders(&state, query),
+            ("GET", ["containers", name, "json"]) => inspect_holder(&state, name),
+            ("GET", ["images", _name, "json"]) => reply("200 OK", "{}"),
+            // A one-shot helper: made, attached to (it says nothing), started, and ended with `check_exit`.
+            ("POST", ["containers", "create"]) => reply("201 Created", r#"{"Id":"helper","Warnings":[]}"#),
+            ("POST", ["containers", _name, "attach"]) => {
+                let _ = sock.write_all(b"HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n").await;
+                let _ = sock.shutdown().await;
+                return;
+            }
+            ("POST", ["containers", _name, "start"]) => reply("204 No Content", ""),
+            ("POST", ["containers", _name, "wait"]) => {
+                let code = state.lock().unwrap().check_exit;
+                reply("200 OK", &format!(r#"{{"StatusCode":{code}}}"#))
+            }
+            ("DELETE", ["containers", id]) => {
+                state.lock().unwrap().holders.retain(|(held_by, _)| held_by != id);
+                reply("204 No Content", "")
+            }
+            ("GET", ["volumes", name]) => inspect_volume(&state, name),
+            ("DELETE", ["volumes", name]) => remove_volume(&state, name),
             _ => reply("404 Not Found", r#"{"message":"not part of the fake daemon"}"#),
         };
         if sock.write_all(&answer).await.is_err() {
@@ -350,6 +383,7 @@ fn inspect_exec(state: &Mutex<State>, id: &str) -> Vec<u8> {
     match st.inspect_script.pop_front() {
         Some(InspectReply::Fail(status)) => return reply(&format!("{status} Error"), r#"{"message":"the fake daemon cannot say"}"#),
         Some(InspectReply::Stopped) => return reply("200 OK", &format!(r#"{{"ID":"{id}","Running":false,"ExitCode":0}}"#)),
+        Some(InspectReply::Running) => return reply("200 OK", &format!(r#"{{"ID":"{id}","Running":true}}"#)),
         None => {}
     }
     let turn = st.execs.get(exec_index(id)).and_then(|r| r.turn.clone());
@@ -359,6 +393,48 @@ fn inspect_exec(state: &Mutex<State>, id: &str) -> Vec<u8> {
         Some(_) => reply("200 OK", &format!(r#"{{"ID":"{id}","Running":false}}"#)),
         None => reply("200 OK", &format!(r#"{{"ID":"{id}","Running":false,"ExitCode":0}}"#)),
     }
+}
+
+/// `GET /containers/json`: every holder, as a stopped container; the query is kept for the test to read.
+fn list_holders(state: &Mutex<State>, query: String) -> Vec<u8> {
+    let mut st = state.lock().unwrap();
+    st.list_queries.push(query);
+    let list: Vec<String> = st.holders.iter().map(|(id, _)| format!(r#"{{"Id":"{id}","State":"exited"}}"#)).collect();
+    reply("200 OK", &format!("[{}]", list.join(",")))
+}
+
+/// `GET /containers/{name}/json`: a holder, with its volume at the CLI folder.
+fn inspect_holder(state: &Mutex<State>, name: &str) -> Vec<u8> {
+    let st = state.lock().unwrap();
+    let Some((_, volume)) = st.holders.iter().find(|(id, _)| id == name) else {
+        return reply("404 Not Found", r#"{"message":"no such container"}"#);
+    };
+    let at = crate::backend::container::image::CONTAINER_CLI_DIR;
+    reply("200 OK", &format!(r#"{{"Mounts":[{{"Type":"volume","Name":"{volume}","Destination":"{at}"}}]}}"#))
+}
+
+/// `GET /volumes/{name}`.
+fn inspect_volume(state: &Mutex<State>, name: &str) -> Vec<u8> {
+    let st = state.lock().unwrap();
+    if !st.volumes.iter().any(|v| v == name) {
+        return reply("404 Not Found", r#"{"message":"no such volume"}"#);
+    }
+    let labels = if st.labelled.iter().any(|v| v == name) {
+        format!(r#"{{"{}":"test"}}"#, crate::backend::container::shared_cli::VOLUME_LABEL)
+    } else {
+        "null".to_string()
+    };
+    reply("200 OK", &format!(r#"{{"Name":"{name}","Driver":"local","Mountpoint":"/v","Labels":{labels},"Options":{{}},"Scope":"local"}}"#))
+}
+
+/// `DELETE /volumes/{name}`: refused while a container holds the volume.
+fn remove_volume(state: &Mutex<State>, name: &str) -> Vec<u8> {
+    let mut st = state.lock().unwrap();
+    if st.holders.iter().any(|(_, volume)| volume == name) {
+        return reply("409 Conflict", r#"{"message":"volume is in use"}"#);
+    }
+    st.volumes.retain(|v| v != name);
+    reply("204 No Content", "")
 }
 
 /// `PUT /containers/{name}/archive`: keep the tar, or refuse it.

@@ -1,6 +1,9 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { knownSrvPlatform } from "@/app/store/srv-info";
+import { keyForSystem } from "@/app/store/system-words";
+import { isMacOS } from "@/util/platformutil";
 import { settingEntry, type SettingsIndexEntry } from "../settings-model";
 
 // ── Search index — see appearance-section.tsx's header comment for the pattern. ──
@@ -9,7 +12,11 @@ export const TERMINAL_SETTINGS = {
     defaultShell: settingEntry({
         id: "terminal.default_shell",
         labelKey: "settings.terminal.defaultShell.label",
-        descriptionKey: "settings.terminal.defaultShell.description",
+        // WSL is there only where the server runs on Windows.
+        descriptionKey: () =>
+            keyForSystem(knownSrvPlatform(), "settings.terminal.defaultShell.description", {
+                win32: "settings.terminal.defaultShell.description.win32",
+            }),
         section: "terminal",
         keywords: ["shell", "default shell", "pwsh", "powershell", "bash", "zsh", "fish", "git bash", "cmd", "nushell", "term:localshellpath"],
     }),
@@ -60,6 +67,7 @@ export const TERMINAL_SETTINGS = {
         descriptionKey: "settings.terminal.macOptionIsMeta.description",
         section: "terminal",
         keywords: ["option key", "alt key", "meta key", "esc plus", "tmux", "term:macoptionismeta"],
+        when: () => isMacOS(),
     }),
     durableSsh: settingEntry({
         id: "terminal.durable_ssh",
@@ -85,7 +93,10 @@ export const TERMINAL_SETTINGS = {
     tmuxControl: settingEntry({
         id: "terminal.tmux_control",
         labelKey: "settings.terminal.tmuxControl.label",
-        descriptionKey: "settings.terminal.tmuxControl.description",
+        descriptionKey: () =>
+            keyForSystem(knownSrvPlatform(), "settings.terminal.tmuxControl.description", {
+                win32: "settings.terminal.tmuxControl.description.win32",
+            }),
         section: "terminal",
         keywords: ["tmux", "control mode", "mirror", "attach", "session", "windows", "tabs", "tmux:control"],
     }),

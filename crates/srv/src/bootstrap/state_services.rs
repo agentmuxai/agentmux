@@ -9,17 +9,29 @@
 use super::*;
 use std::future::IntoFuture;
 
+/// Has the sensitive requests run and looked after from the start, not from the first window that connects.
+fn start_sensitive_requests(state: &AppState) {
+    // What runs each approved operation (an upgrade, a rollback, ...). A Headless host with no browser open has no connection,
+    // and approving an upgrade there was refused with "can't be run from here yet". (Each connection registers them again; the
+    // first registration stays.)
+    crate::sagas::sensitive_runners::register_all();
+    // The requests that are asked again after the restart can be looked after now: what runs them is known.
+    let asking = state.clone();
+    crate::backend::sensitive_restart::look_after_asked_again(move |request| crate::sagas::sensitive_fallback::watch_again(&asking, &request.id));
+}
+
 /// Wires delivery and the restart-time resumers to the app state, and starts the native
 /// memory watchers.
 pub fn install_state_hooks(state: &AppState) {
+    // Before anything can be received: a file sent from elsewhere needs the store.
+    crate::server::attachments::start(state);
     // The relay's delivery path reaches the server's holds and file steps through this, before anything is claimed.
     crate::server::muxbus_hooks::install();
     // The controller code reaches the agent teardown through this, before any controller runs.
     crate::sagas::teardown_hooks::install();
-    // What runs each approved sensitive operation (an upgrade, a rollback, ...) is known from the start, not from the first
-    // window that connects: a Headless host with no browser open has no connection, and approving an upgrade there was refused
-    // with "can't be run from here yet". (Each connection registers them again; the first registration stays.)
-    crate::sagas::sensitive_runners::register_all();
+    start_sensitive_requests(state);
+    // The requests for a Vault entry the last run left open are shown again, and their agents hear of the answers they missed.
+    crate::backend::vault::request_notes::start(state.identity_store.clone(), state.mstore.clone(), state.broker.clone());
     // The agents a message that needs the person marked stay marked across a restart (`turn_gate`).
     crate::server::turn_gate_layer::start(state);
     // Sends and lookups to another machine on the LAN are checked against this machine's own records before they leave.
@@ -235,6 +247,34 @@ fn spawn_background_task_sweep(state: &AppState) {
     backend::background_task_sweep::start(Arc::clone(&state.mstore), Arc::clone(&state.broker), Some(Arc::new(containers)));
 }
 
+/// What ended drone runs read is dropped 30 days after they end (`storage::drone_retention`): shortly after start, then
+/// daily.
+fn spawn_drone_retention_sweep(state: &AppState) {
+    let mstore = Arc::clone(&state.mstore);
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(120)).await;
+        let mut every = tokio::time::interval(std::time::Duration::from_secs(24 * 60 * 60));
+        loop {
+            every.tick().await;
+            let (store, now) = (Arc::clone(&mstore), agentmux_common::time::now_ms());
+            match tokio::task::spawn_blocking(move || store.drone_run_bodies_sweep(now)).await {
+                Ok(Ok(Some(0))) => {}
+                Ok(Ok(Some(runs))) => tracing::info!(runs, "drone: removed what runs that ended over 30 days ago had read"),
+                Ok(Ok(None)) => tracing::warn!("drone: the clock reads over 30 days past what was last seen: old runs are kept until it has read so for a day"),
+                Ok(Err(e)) => tracing::warn!(error = %e, "drone: old runs' bodies were not removed"),
+                Err(e) => tracing::warn!(error = %e, "drone: the sweep of old runs' bodies did not finish"),
+            }
+        }
+    });
+}
+
+/// What is finished on a timer: ended background tasks, old drone runs' bodies, and a board's delete when its countdown ends.
+fn spawn_sweeps(state: &AppState) {
+    spawn_background_task_sweep(state);
+    spawn_drone_retention_sweep(state);
+    crate::server::work_boards::start_delete_timer(state.clone());
+}
+
 /// Starts the services that run beside the server and need the app state.
 /// The panes that watch messages are told as they happen: the Audit when a row is written, the Atlas map when
 /// a message goes between two agents.
@@ -301,6 +341,8 @@ pub fn publish_instance_record(state: &AppState) {
 /// only an unproven send and the inbox of a presented token), and the host's pane-ownership sync. The person's saved time zone
 /// is read first, before anything asks what day or hour it is for them.
 fn spawn_local_services(state: &AppState) {
+    // A claim whose holder runs here is renewed, so no other instance sharing the queue takes the task.
+    crate::server::work_tasks::keep_leases(state);
     backend::person_zone::load(&state.id_store);
     crate::server::jekt_endpoint::spawn(state.clone());
     // Keeps the host's copy of which panes agents own current (for its popup
@@ -317,7 +359,7 @@ pub fn spawn_state_services(state: &AppState) {
     spawn_spend_services(state);
     // A running agent's startup file follows Global Memory (SPEC_MEMORY_DELIVERY_INDEX_NOT_FULL_TEXT_2026_11_17.md §3.1).
     crate::server::startup_refresh::start(state.clone());
-    spawn_background_task_sweep(state);
+    spawn_sweeps(state);
     // Overlap notes (an agent editing a file another agent is also changing
     // is told who): the progress watcher's edits are checked from here on.
     backend::work_facts::overlap_notes::install(
@@ -405,7 +447,7 @@ pub fn spawn_state_services(state: &AppState) {
         Arc::clone(&state.config_watcher),
     );
     // The version folders and unpacked portables an upgrade leaves behind are listed daily, and cleared on a host that turns it on.
-    backend::old_versions_service::install(Arc::clone(&state.config_watcher), crate::server::external_host::host().is_some());
+    backend::old_versions_service::install(Arc::clone(&state.config_watcher), Arc::clone(&state.mstore), crate::server::external_host::host().is_some());
     install_turn_outcome_notes(state);
 }
 
@@ -436,8 +478,13 @@ fn install_turn_outcome_notes(state: &AppState) {
         Arc::clone(&state.filestore),
         Arc::clone(&state.config_watcher),
     );
+    // An agent's initiatives are not looked at just before one of its schedules wakes it.
+    let scheduler = state.cron_scheduler.clone();
+    backend::supervisor::watcher::set_wake_source(Arc::new(move |agent_id: &str, now_ms: u64| scheduler.next_wake_ms(agent_id, now_ms)));
     // A lead on another machine is sent the same note over the LAN (section 19 of that spec).
     crate::server::quiet_remote::install(state.clone());
+    // Cards waiting on a check close, or go back, when it turns (SPEC_KANBAN_DONE_MEANS_2026_12_22.md §5).
+    crate::server::work_done::install(state.clone());
     backend::sender_failure_note::install(Arc::clone(&state.broker), Arc::clone(&state.mstore));
 }
 
@@ -499,6 +546,17 @@ pub fn announce_ready(
     );
 
     crate::boot_timing::log_summary();
+
+    // The copy of the previous version's data is this version's own once it has served for a while.
+    let data_dir = crate::backend::base::get_mux_data_dir();
+    tokio::spawn(async move {
+        // A Move in request answered in another version since this one last ran is not offered here again.
+        let here = data_dir.clone();
+        let _ = tokio::task::spawn_blocking(move || crate::backend::move_in::vault_store::take_settled_elsewhere(&here)).await;
+        let hostless = agentmux_common::server_kind::server_kind().is_hostless();
+        tokio::time::sleep(crate::migrations::carry_started::confirm_after(&data_dir, hostless)).await;
+        let _ = tokio::task::spawn_blocking(move || crate::migrations::carry_forward::confirm_copy(&data_dir)).await;
+    });
 
     // After ESTART, off the boot path: drop sagas that finished cleanly over
     // 30 days ago, so sagas.db stops growing.
@@ -598,8 +656,9 @@ pub async fn shut_down(
     lan_discovery: &backend::lan::discovery::LanDiscoveryController,
 ) {
     arm_shutdown_deadline();
-    // This host's other LAN channels stop listing this one as a sibling.
-    lan_discovery.withdraw_instance_record();
+    // This host's other LAN channels stop listing this one as a sibling, and the daemon stops: while it
+    // runs, the runtime cannot end (`close_for_exit`).
+    lan_discovery.close_for_exit();
     backend::instance_registry::withdraw();
     crate::headless::withdraw_port_file();
     tracing::info!("shutdown: left the LAN, the instance registry and the port file");
@@ -612,14 +671,20 @@ pub async fn shut_down(
     // is left. Beside it, the cloud presence goodbye (at most 2 s, so it
     // never outlasts the teardown's own cap): devices show this computer as
     // offline at once instead of minutes later.
-    let (closed, ()) = tokio::join!(
+    // Beside it too, and under the same cap: the jobs that a cut would leave half done (`server/quit_holds.rs`).
+    let (closed, (), still_writing) = tokio::join!(
         crate::sagas::agent_teardown::app_exit(state),
         crate::muxbus::wan_presence::goodbye_on_shutdown(),
+        crate::server::quit_holds::QUIT_HOLDS.wait(crate::sagas::agent_teardown::APP_EXIT_CAP),
     );
     tracing::info!(agents = closed, "shutdown: agents closed");
+    if !still_writing.is_empty() {
+        tracing::warn!(jobs = ?still_writing, "shutdown: these did not finish in time and are cut off");
+    }
     // The helper container of Docker Desktop's gateway forwarder ends with this srv: its secret was made for this launch.
     if let Some(cm) = state.container_manager.get().await {
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(3), backend::container::gateway_fwd::remove(&cm)).await;
+        let wait = super::shutdown_deadline::within_exit_wait(std::time::Duration::from_secs(3));
+        let _ = tokio::time::timeout(wait, backend::container::gateway_fwd::remove(&cm)).await;
     }
     tracing::info!("shutdown: container gateway removed");
     #[cfg(unix)]

@@ -20,6 +20,16 @@ vi.mock("@/app/store/agent-runtime-live", () => ({
 vi.mock("@/app/store/contextmenu", () => ({ ContextMenuModel: { showContextMenu: vi.fn() } }));
 // What an open card reads from srv and the Kanban (atlas-work-store.test.ts): here, which pane it is asked about.
 const workFor = vi.hoisted(() => ({ asked: [] as (string | null)[], board: [] as unknown[] }));
+// What the other computers say of their agents' tasks (atlas-peer-tasks.test.ts), and whether the map asks for it.
+const others = vi.hoisted(() => ({ said: null as unknown, looking: (): boolean => false }));
+vi.mock("./atlas-peer-tasks", async (original) => ({
+    ...(await original<Record<string, unknown>>()),
+    usePeerTasks: (looking: () => boolean) => {
+        others.looking = looking;
+        const said = () => (looking() ? (others.said as never) : null);
+        return { tasks: () => readPeerTasks(said()), unread: () => readUnread(said()) };
+    },
+}));
 vi.mock("./atlas-work-store", () => ({
     useAtlasTasks: () => () => workFor.board,
     useAtlasWork: (agent: () => { blockId: string | null } | null) => () => {
@@ -51,8 +61,9 @@ vi.mock("@/app/element/confirm-modal", () => ({
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { buildAtlasGraph, type AtlasAgent, type AtlasExtras, type AtlasMachine } from "./atlas-graph";
 import type { AtlasFlow } from "./atlas-flow";
-import { GAP_X, GAP_Y, layoutAtlas, NODE_H, NODE_W, nodeHeight } from "./atlas-layout";
+import { GAP_X, GAP_Y, fitMap, NODE_H, NODE_W, nodeHeight } from "./atlas-layout";
 import type { AtlasData } from "./atlas-model";
+import { readPeerTasks, readUnread } from "./atlas-peer-tasks";
 import { AtlasView } from "./atlas-view";
 
 afterEach(cleanup);
@@ -159,7 +170,8 @@ function rig(agents: AtlasAgent[], meta: Record<string, unknown> = {}, flows: At
         flows: () => flows,
         cloudUnavailable: () => !!extras.cloudUnavailable,
     };
-    const ctx = { meta: m, setMeta } as unknown as PaneTabHostContext;
+    const [visibility, setVisibility] = createSignal<"active" | "dormant">("active");
+    const ctx = { meta: m, setMeta, visibility } as unknown as PaneTabHostContext;
     const utils = render(() => <AtlasView data={data} ctx={ctx} />);
     /** A drag over the map from one pane point to another (the test pane's map starts 16 px in, at life size). */
     const drag = (from: [number, number], to: [number, number], init: Record<string, unknown> = {}) => {
@@ -170,10 +182,10 @@ function rig(agents: AtlasAgent[], meta: Record<string, unknown> = {}, flows: At
     };
     /** Where a node stands in the test pane. */
     const at = (key: string): [number, number] => {
-        const p = layoutAtlas(buildAtlasGraph(machines, agents, extras)).nodes.get(key)!;
+        const p = fitMap(buildAtlasGraph(machines, agents, extras), "machine", { w: 0, h: 0 }).layout.nodes.get(key)!;
         return [p.x + 16, p.y + 16];
     };
-    return { ...utils, setMeta, model, drag, at, setAgents: setLive };
+    return { ...utils, setMeta, model, drag, at, setAgents: setLive, setVisibility };
 }
 
 describe("AtlasView", () => {
@@ -363,6 +375,20 @@ describe("AtlasView", () => {
         expect(ann.querySelector(".atlas-node__host")?.textContent).toBe("desk");
     });
 
+    it("keeps each host's row of the legend when an update makes every agent again", () => {
+        const agents = () => [agent("Ann", "local"), agent("Bo", "lab"), agent("Cy", "far")];
+        const { getByTestId, setAgents } = rig(agents());
+        const rows = () => [...getByTestId("atlas-legend").querySelectorAll(".atlas-legend__host")];
+        const before = rows();
+        expect(before).toHaveLength(3);
+        for (let i = 0; i < 5; i++) setAgents(agents());
+        expect(rows().every((row, i) => row === before[i])).toBe(true);
+        // One that goes takes only its own row with it.
+        setAgents(agents().slice(0, 2));
+        expect(rows()).toHaveLength(2);
+        expect(rows().every((row) => before.includes(row))).toBe(true);
+    });
+
     it("gives a host the same ring however the agents are ordered", () => {
         const ringOf = (agents: AtlasAgent[], name: string) => {
             const { getAllByTestId, unmount } = rig(agents);
@@ -479,7 +505,7 @@ describe("selecting agents on the map", () => {
         agent("Bo", "local", { blockId: "b2" }),
         agent("Cy", "lab", { key: "remote:lab/Cy" }),
     ];
-    const world = (c: HTMLElement) => c.querySelector<HTMLElement>(".atlas-world")!;
+    const world = (c: HTMLElement) => c.querySelector<HTMLElement>(".atlas-pan")!;
     const picked = (c: HTMLElement) => [...c.querySelectorAll(".atlas-node--picked")].map((n) => n.querySelector(".atlas-node__name")!.textContent);
 
     it("shows nothing of the fleet actions until an agent is selected", () => {
@@ -861,7 +887,7 @@ describe("the tasks on the nodes", () => {
         const { getAllByTestId, getByTestId, queryByTestId, container, getByLabelText } = rig([agent("Ann", "local", { blockId: "b-ann" })]);
         const link = getAllByTestId("atlas-node-task")[0].querySelector(".atlas-node__task")!;
         const viewport = getByTestId("atlas-viewport");
-        const world = container.querySelector<HTMLElement>(".atlas-world")!;
+        const world = container.querySelector<HTMLElement>(".atlas-pan")!;
         const before = world.style.transform;
         const press = () => {
             fireEvent.pointerDown(link, { button: 0, buttons: 1, pointerId: 1, clientX: 100, clientY: 100 });
@@ -891,19 +917,101 @@ describe("the tasks on the nodes", () => {
         expect(getAllByTestId("atlas-node")[0].querySelector("[data-testid=atlas-node-tasks]")).toBeNull();
     });
 
+    it("lists the tasks of an agent on another computer as that computer says them, as text: the number may be another task's here", () => {
+        workFor.board = [held(5, "b-ann")];
+        others.said = {
+            machines: {
+                lab: [
+                    {
+                        agent: "cy",
+                        total: 8,
+                        tasks: [5, 6, 7, 8].map((num) => ({ num, title: `Theirs ${num}`, column: "progress", held: num < 7, ...(num === 5 && { pr_url: "https://github.com/o/r/pull/71" }) })),
+                    },
+                ],
+            },
+        };
+        const { getAllByTestId, getByTestId, getByText, setVisibility } = rig([agent("Ann", "local", { blockId: "b-ann" }), agent("Cy", "lab")]);
+        const cy = () => getAllByTestId("atlas-node").find((n) => n.getAttribute("aria-label")!.startsWith("Cy"))!;
+        const lines = [...cy().querySelectorAll("[data-testid=atlas-node-task]")];
+        expect(lines.map((l) => l.querySelector(".atlas-node__task")!.textContent)).toEqual(["#5 Theirs 5", "#6 Theirs 6", "#7 Theirs 7"]);
+        expect(cy().querySelector("[data-testid=atlas-node-more]")!.textContent).toBe("+5 more");
+        expect(cy().style.height).toBe(`${nodeHeight(4)}px`);
+        // Its pull request opens; the task itself opens no task of this board, only the node's card.
+        fireEvent.click(getByText("#71"));
+        expect(opened.links).toEqual(["https://github.com/o/r/pull/71"]);
+        expect(lines[0].querySelector("button.atlas-node__task")).toBeNull();
+        fireEvent.click(lines[0].querySelector(".atlas-node__task")!);
+        expect(opened.tasks).toEqual([]);
+        expect(getByTestId("atlas-card-tasks").querySelectorAll(".atlas-card__task")).toHaveLength(4);
+        expect(getByTestId("atlas-card-more-tasks").textContent).toBe("+4 more");
+        // Off the screen the other computers are not asked, and what they said is gone.
+        setVisibility("dormant");
+        expect(others.looking()).toBe(false);
+        expect(cy().querySelector("[data-testid=atlas-node-tasks]")).toBeNull();
+        others.said = null;
+    });
+
+    it("says on the map and on the agent's card why another computer's tasks are not shown", () => {
+        others.said = { machines: {}, unread: { lab: "no_answer" } };
+        const { getAllByTestId, getByTestId } = rig([agent("Ann", "local"), agent("Cy", "lab")]);
+        expect(getByTestId("atlas-legend").textContent).toContain("tasks not shown: it isn't answering");
+        const cy = getAllByTestId("atlas-node").find((n) => n.getAttribute("aria-label")!.startsWith("Cy"))!;
+        expect(cy.querySelector("[data-testid=atlas-node-tasks]")).toBeNull();
+        fireEvent.click(cy);
+        expect(getByTestId("atlas-card").textContent).toContain("tasks not shown: it isn't answering");
+        others.said = null;
+    });
+
+    it("asks no other computer when the map shows no agent of one", () => {
+        rig([agent("Ann", "local")]);
+        expect(others.looking()).toBe(false);
+    });
+
+    it("says only a state and a name in a pane too small for more, and all of it once the person zooms in", () => {
+        size.w = 440;
+        size.h = 260;
+        const names = Array.from({ length: 45 }, (_, i) => `A${i}`);
+        workFor.board = [held(1, "b-A0")];
+        const { getAllByTestId, container, getByLabelText } = rig(names.map((n) => agent(n, "local", { blockId: `b-${n}`, state: "working" })));
+        const words = () => getAllByTestId("atlas-node")[0].textContent;
+        expect(getAllByTestId("atlas-node")).toHaveLength(45);
+        expect(words()).toBe("A0");
+        const [first] = getAllByTestId("atlas-node");
+        expect(first.querySelector(".atlas-node__dot")).not.toBeNull();
+        expect(first.className).toContain("atlas-node--working");
+        // The rest is still said to a screen reader, and by the tooltip.
+        expect(first.getAttribute("aria-label")).toBe("A0, Working, on desk");
+        expect(parseFloat(container.querySelector<HTMLElement>(".atlas-world")!.style.getPropertyValue("--atlas-name-size"))).toBeGreaterThan(12);
+        for (let i = 0; i < 4; i++) fireEvent.click(getByLabelText("Zoom in"));
+        expect(words()).toContain("No seat");
+        fireEvent.click(getByLabelText("Refit"));
+        expect(words()).toBe("A0");
+    });
+
+    it("keeps whole cards with how many tasks where only compact ones would fit with the lines", () => {
+        size.w = 448;
+        size.h = 256;
+        const names = Array.from({ length: 16 }, (_, i) => `A${i}`);
+        workFor.board = names.flatMap((n, i) => [1, 2, 3].map((t) => held(i * 10 + t, `b-${n}`)));
+        const { getAllByTestId, queryAllByTestId } = rig(names.map((n) => agent(n, "local", { blockId: `b-${n}` })));
+        expect(getAllByTestId("atlas-node-count")).toHaveLength(16);
+        expect(queryAllByTestId("atlas-node-tasks")).toHaveLength(0);
+        expect(getAllByTestId("atlas-node")[0].textContent).toContain("No seat");
+    });
+
     it("says only how many in a busy map that fits too small to read the lines, and lists them once the person zooms in", () => {
         size.w = 520;
         size.h = 320;
-        const names = Array.from({ length: 12 }, (_, i) => `A${i}`);
+        const names = Array.from({ length: 20 }, (_, i) => `A${i}`);
         workFor.board = names.flatMap((n, i) => [1, 2, 3].map((t) => held(i * 10 + t, `b-${n}`)));
         const { getAllByTestId, queryAllByTestId, getByLabelText } = rig(names.map((n) => agent(n, "local", { blockId: `b-${n}` })));
         expect(queryAllByTestId("atlas-node-tasks")).toHaveLength(0);
         const counts = getAllByTestId("atlas-node-count");
-        expect(counts).toHaveLength(12);
+        expect(counts).toHaveLength(20);
         expect(counts[0].textContent).toBe("3");
         expect(counts[0].getAttribute("aria-label")).toBe("Tasks: 3");
         for (let i = 0; i < 3; i++) fireEvent.click(getByLabelText("Zoom in"));
         expect(queryAllByTestId("atlas-node-count")).toHaveLength(0);
-        expect(getAllByTestId("atlas-node-tasks")).toHaveLength(12);
+        expect(getAllByTestId("atlas-node-tasks")).toHaveLength(20);
     });
 });

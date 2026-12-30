@@ -6,7 +6,8 @@
 //!   Factory staff { board, seat, agent }  — seat an agent in one of the factory's seats
 //!
 //! A seat the plan names (a stage's seat or a staffing line's) is carried on the agent's own seat: its qualifier when that is
-//! free, else its area, so what the agent already owns is never overwritten. The write is `Agents set_seat`'s, with its rules,
+//! free, else its area, so what the agent already owns is never overwritten. The agent is listed in the factory's record,
+//! and from that its factory rules carry the seat's instructions (`factory::jobs`). The write is `Agents set_seat`'s, with its rules,
 //! as the calling agent. It is one change set: undo puts the agent's seat back (only when nobody changed it since), and retire
 //! clears the seats the factory set. The agents themselves are made with `Agents create`, which asks the person for each.
 
@@ -16,6 +17,7 @@ use serde_json::{json, Value};
 
 use agentmux_common::time::now_ms;
 
+use crate::backend::factory::jobs::{instructions_of, seat_says as holds};
 use crate::backend::rpc_types::SeatInput;
 use crate::backend::storage::work_boards::Board;
 use crate::backend::storage::work_factory::{FactoryChange, FactoryRecord};
@@ -71,10 +73,6 @@ fn named_seats(rec: &FactoryRecord) -> Vec<String> {
 
 fn field_of<'a>(seat: &'a AgentSeat, field: &str) -> Option<&'a str> {
     if field == "area" { seat.area.as_deref() } else { seat.qualifier.as_deref() }
-}
-
-fn holds(seat: &AgentSeat, field: &str, name: &str) -> bool {
-    field_of(seat, field).is_some_and(|v| v.trim().eq_ignore_ascii_case(name))
 }
 
 /// The part of an agent's seat that carries the factory seat: the one that already says it, else the qualifier when it is
@@ -138,6 +136,8 @@ fn input_for(base: Option<&AgentSeat>, id: &str, seat: &str, field: &str, caller
         also_leads: None,
         area: base.and_then(|b| b.area.clone()),
         lane: base.and_then(|b| b.lane.clone()),
+        // A factory's seat is not the steward duty.
+        steward: None,
     };
     if field == "area" {
         input.area = Some(seat.to_string());
@@ -168,6 +168,39 @@ fn put_seats_set(state: &AppState, board_id: &str, edit: impl FnOnce(&mut Vec<Va
     doc["seats_set"] = json!(set);
     let back = FactoryRecord { record: doc, rev: rec.rev + 1, updated_at: now, ..rec };
     store.factory_record_put(&back).map_err(|e| Refused::new(e.to_string()))
+}
+
+/// Put `entry` in the record's `seats_set`. One entry per agent and field: staffing an agent in a second seat keeps the
+/// first.
+fn list_in_record(state: &AppState, board_id: &str, entry: Value, now: i64) -> Result<(), Refused> {
+    let replace = |set: &mut Vec<Value>| {
+        set.retain(|e| !(e["agent"] == entry["agent"] && e["field"] == entry["field"]));
+        set.push(entry);
+    };
+    put_seats_set(state, board_id, replace, now)
+}
+
+/// An agent that already holds the seat has nothing written to it, but the factory lists it, so that it is told the
+/// seat's job. The entry is `kept`: undo and retire take it off the list and leave the seat. `None` when it is listed
+/// already. It takes the right to set the agent's seat, as a write would.
+fn list_kept(state: &AppState, actor: &Actor, p: &Prepared, field: &str) -> Result<Option<String>, Refused> {
+    let store = &state.work_store;
+    let rec = store.factory_record_get(&p.board.id).map_err(|e| Refused::new(e.to_string()))?;
+    let listed = rec.is_some_and(|r| {
+        r.record["seats_set"].as_array().into_iter().flatten().any(|e| {
+            e["agent"] == p.id.as_str() && e["field"] == field && e["seat"].as_str().is_some_and(|s| s.eq_ignore_ascii_case(&p.seat))
+        })
+    });
+    if listed {
+        return Ok(None);
+    }
+    may_write(state, actor, &p.id).map_err(|why| Refused::new(format!("FORBIDDEN: {why}")))?;
+    let now = now_ms();
+    let summary = format!("Listed {} as {} by {}", p.slug, p.seat, actor.name);
+    let entry = json!({ "agent": p.id, "slug": p.slug, "seat": p.seat, "field": field, "kept": true });
+    let id = record_change(state, actor, &p.board, ("staff", summary), entry.clone(), json!({}), now)?;
+    list_in_record(state, &p.board.id, entry, now)?;
+    Ok(Some(id))
 }
 
 /// Seat an agent in one of the factory's seats, as the calling agent.
@@ -203,7 +236,16 @@ pub(crate) async fn staff(state: &AppState, who: (&str, &str), req: StaffRequest
         .map_err(|(status, m)| refused_by_seats(status, m))?
     };
     let Some(after) = written else {
-        return Ok(json!({ "ok": true, "already": true, "agent": named, "seat": p.seat, "summary": format!("{} already holds the seat {}", p.slug, p.seat) }));
+        let summary = format!("{} already holds the seat {}", p.slug, p.seat);
+        let s = state.clone();
+        let listed = tokio::task::spawn_blocking(move || list_kept(&s, &actor, &p, took.field))
+            .await
+            .map_err(|e| Refused::new(format!("factory: {e}")))??;
+        let mut answer = json!({ "ok": true, "already": true, "agent": named, "seat": seat_name, "summary": summary });
+        if let Some(change) = listed {
+            answer["change_set"] = json!(change);
+        }
+        return Ok(answer);
     };
     let s = state.clone();
     let done = tokio::task::spawn_blocking(move || -> Result<(String, String), Refused> {
@@ -213,11 +255,7 @@ pub(crate) async fn staff(state: &AppState, who: (&str, &str), req: StaffRequest
         // What undo needs: the seat before, and the seat as this change left it (the old seat goes back whole only while that holds).
         let previous = json!({ "seat": took.stored, "after": after });
         let id = record_change(&s, &actor, &p.board, ("staff", summary.clone()), entry.clone(), previous, now)?;
-        put_seats_set(&s, &p.board.id, |set| {
-            // One entry per agent and field: staffing an agent in a second seat keeps the first.
-            set.retain(|e| !(e["agent"] == entry["agent"] && e["field"] == entry["field"]));
-            set.push(entry);
-        }, now)?;
+        list_in_record(&s, &p.board.id, entry, now)?;
         Ok((id, summary))
     })
     .await
@@ -237,6 +275,27 @@ fn may_write(state: &AppState, actor: &Actor, id: &str) -> Result<(), String> {
     may_change_seat(&state.mstore, &defs, SeatCaller::Agent(&actor.uid), id, role.as_deref())
 }
 
+/// Whether the agent `id` was deleted. The factory still lists it, but it is told nothing, so no right over its seat is
+/// asked for. A failed read is not "deleted".
+fn is_gone(state: &AppState, id: &str) -> Result<bool, Refused> {
+    let def = state.mstore.agent_def_get_strict(id).map_err(|e| Refused::new(e.to_string()))?;
+    Ok(def.is_none())
+}
+
+/// A seat's instructions go into the rules of every agent the factory lists in that seat, so changing them takes the
+/// right to set each such agent's seat, as seating it did. `before` and `after` are the record's document.
+pub(super) fn may_retell(state: &AppState, actor: &Actor, before: &Value, after: &Value) -> Result<(), Refused> {
+    let listed = [before, after].into_iter().flat_map(|doc| doc["seats_set"].as_array().into_iter().flatten());
+    for e in listed {
+        let (id, seat) = (e["agent"].as_str().unwrap_or_default(), e["seat"].as_str().unwrap_or_default());
+        if instructions_of(before, seat) != instructions_of(after, seat) && !is_gone(state, id)? {
+            let slug = e["slug"].as_str().unwrap_or(id);
+            may_write(state, actor, id).map_err(|why| Refused::new(format!("FORBIDDEN: this changes what {slug} is told as {seat}: {why}")))?;
+        }
+    }
+    Ok(())
+}
+
 /// Tell the views that show seats (the agent lists, and the panes through `refresh_pane_seats`, which the async caller awaits).
 fn seats_changed(state: &AppState) {
     state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
@@ -248,7 +307,13 @@ fn seats_changed(state: &AppState) {
 pub(super) fn restore(state: &AppState, actor: &Actor, board: &Board, c: &FactoryChange, now: i64) -> Result<(), Refused> {
     let id = c.patch["agent"].as_str().unwrap_or_default();
     let (seat, field) = (c.patch["seat"].as_str().unwrap_or_default(), c.patch["field"].as_str().unwrap_or("qualifier"));
-    if let Some(current) = state.mstore.agent_seat_get(id).filter(|s| holds(s, field, seat)) {
+    // A seat the factory only listed (`kept`) was never written, so there is none to put back.
+    let wrote = c.patch["kept"] != true;
+    if !wrote && !is_gone(state, id)? {
+        // Listing it took the right to set its seat. Unlisting takes the job out of its rules, so it does too.
+        may_write(state, actor, id).map_err(|why| Refused::new(format!("FORBIDDEN: {why}")))?;
+    }
+    if let Some(current) = state.mstore.agent_seat_get(id).filter(|s| wrote && holds(s, field, seat)) {
         may_write(state, actor, id).map_err(|why| Refused::new(format!("FORBIDDEN: {why}")))?;
         let seat_of = |key: &str| c.previous.get(key).filter(|v| !v.is_null()).and_then(|v| serde_json::from_value::<AgentSeat>(v.clone()).ok());
         let untouched = seat_of("after").is_some_and(|after| after == current);
@@ -269,7 +334,8 @@ pub(super) fn restore(state: &AppState, actor: &Actor, board: &Board, c: &Factor
 /// undo, and how many seats were left because `actor` may not change them.
 pub(super) fn clear_for_retire(state: &AppState, actor: &Actor, rec: &FactoryRecord) -> (Vec<Value>, usize) {
     let (mut cleared, mut kept) = (Vec::new(), 0);
-    for e in rec.record["seats_set"].as_array().into_iter().flatten() {
+    // A `kept` seat is not the factory's to clear.
+    for e in rec.record["seats_set"].as_array().into_iter().flatten().filter(|e| e["kept"] != true) {
         let (id, seat, field) = (e["agent"].as_str().unwrap_or_default(), e["seat"].as_str().unwrap_or_default(), e["field"].as_str().unwrap_or("qualifier"));
         let Some(mut current) = state.mstore.agent_seat_get(id).filter(|s| holds(s, field, seat)) else { continue };
         if may_write(state, actor, id).is_err() {

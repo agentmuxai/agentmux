@@ -25,7 +25,7 @@ use crate::backend::storage::work_board::{BoardTask, WorkEvent};
 use crate::backend::storage::work_boards::{parse_ref, Board, BoardError};
 use crate::backend::storage::work_factory_gates::{effective, Effect, GateMark, GateRule, GateWho};
 use crate::backend::storage::work_queue::work_state;
-use crate::backend::storage::work_spend::{stage_of, AFTER_RELEASE};
+use crate::backend::storage::work_spend::{factory_stage_of, AFTER_RELEASE};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::work_board_stages::{self, StageSet};
 use crate::backend::storage::StoreError;
@@ -144,8 +144,10 @@ fn computed_blocks(task: &BoardTask, id: &str) -> bool {
 }
 
 fn blocking(task: &BoardTask, rules: &[GateRule], marks: &[GateMark]) -> Option<GateBlock> {
-    let stage = stage_of(task);
-    rules.iter().filter(|r| r.after == stage).find_map(|rule| one_gate(task, rule, marks))
+    let stage = factory_stage_of(task);
+    // The spec approval is asked of a spec handed in, which stands in Review, not in the stage its gate follows.
+    let applies = |r: &&GateRule| r.after == stage || (r.id == "spec-approval" && stage == "review");
+    rules.iter().filter(applies).find_map(|rule| one_gate(task, rule, marks))
 }
 
 /// Whether `task`, at the gate's `after` stage, waits at it: what the `gate_waiting_over` watch times.
@@ -171,7 +173,7 @@ fn blocked(rule: &GateRule, how: &'static str) -> GateBlock {
 
 /// Where a real Kanban move leaves the task. Empty when this action has no such move.
 fn landing(task: &BoardTask) -> &'static str {
-    match (stage_of(task), task.item.state.as_str()) {
+    match (factory_stage_of(task), task.item.state.as_str()) {
         ("backlog", s) if s == work_state::OPEN || s == work_state::HELD => {
             if is_research(&task.item.kind) { "research" } else { "progress" }
         }
@@ -203,7 +205,7 @@ struct Route {
 fn route(task: &BoardTask, board: &Board, factory: bool) -> Route {
     if factory && triage_stage(&stage_set(board)).is_some() {
         let state = task.item.state.as_str();
-        match stage_of(task) {
+        match factory_stage_of(task) {
             "backlog" if state == work_state::OPEN || state == work_state::HELD => {
                 return Route { to: "research", kind: (!is_research(&task.item.kind)).then_some("research") };
             }
@@ -232,10 +234,10 @@ fn refuse_ready(task: &BoardTask, now: i64) -> Result<(), String> {
 }
 
 fn no_move(task: &BoardTask) -> String {
-    if stage_of(task) == "review" && task.item.state == work_state::CLAIMED {
+    if factory_stage_of(task) == "review" && task.item.state == work_state::CLAIMED {
         "REFUSED: advance does not merge a pull request".into()
     } else {
-        format!("REFUSED: a task in {} has no next move", stage_of(task))
+        format!("REFUSED: a task in {} has no next move", factory_stage_of(task))
     }
 }
 
@@ -330,14 +332,14 @@ fn board_stage(store: &Store, who: (&str, &str), body: &Value, now: i64) -> Resu
     Ok((board, stage))
 }
 
-/// Tasks on the board. `stage_of` does not reclassify a claimed task whose holder is gone.
+/// Tasks on the board. `factory_stage_of` does not reclassify a claimed task whose holder is gone.
 fn listed(store: &Store, board_id: &str, now: i64) -> Result<Vec<BoardTask>, String> {
     store.work_board_list_in(Some(board_id), 0, EVERY_TASK, now).map_err(store_err)
 }
 
 fn count_in(store: &Store, board: &Board, stage: &str, now: i64) -> Result<i64, String> {
     let tasks = listed(store, &board.id, now)?;
-    Ok(tasks.iter().filter(|t| stage_id(board, stage_of(t)) == stage).count() as i64)
+    Ok(tasks.iter().filter(|t| stage_id(board, factory_stage_of(t)) == stage).count() as i64)
 }
 
 fn refuse_gate(store: &Store, task: &BoardTask, graph: &Value) -> Result<(), String> {
@@ -468,7 +470,24 @@ fn perform(store: &Store, task: &BoardTask, route: &Route, who: (&str, &str), gr
             Ok((before, row.state))
         }
         "merged" => {
+            if let Some(why) = crate::server::work_done::unmet_refusal(store, id) {
+                return Err(format!("REFUSED: {why}"));
+            }
             let moved = store.work_accept(id, now).map_err(store_err)?.ok_or("REFUSED: only a task in review can be accepted")?;
+            // As the Kanban's own Accept writes it: an agent's acceptance is one the person can reopen.
+            let own = task.item.claimed_by == who.1 || (!who.0.is_empty() && task.item.claimed_by_uid == who.0);
+            let line = WorkEvent {
+                work_id: id.to_string(),
+                at: now,
+                actor: who.1.to_string(),
+                actor_kind: "delegate".into(),
+                kind: "accepted".into(),
+                from_state: moved.from.clone(),
+                to_state: moved.to.clone(),
+                body: if own { "its own work".into() } else { String::new() },
+                ..WorkEvent::default()
+            };
+            store.work_event_add(&line).map_err(store_err)?;
             Ok((moved.from, moved.to))
         }
         _ => Err(no_move(task)),
@@ -514,7 +533,7 @@ fn hold_event(to: &str, holder: &str) -> Option<(&'static str, String)> {
 fn advance(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: (&str, &str), body: &Value, groups: &[String], cands: &[SeatCandidate], now: i64) -> Result<Started, String> {
     let (task, board) = resolve_task(store, who, &text(body, "task"), named_board(body), now)?;
     let graph = graph_of(&board);
-    let from = stage_of(&task);
+    let from = factory_stage_of(&task);
     if from == AFTER_RELEASE {
         return Err("REFUSED: a released task has no next stage".into());
     }
@@ -654,7 +673,7 @@ fn next_waiting<'a>(tasks: &'a [BoardTask], board: &Board, stage: &str, now: i64
 
 fn is_waiting(t: &BoardTask, board: &Board, stage: &str, now: i64) -> bool {
     t.item.state == work_state::OPEN
-        && stage_id(board, stage_of(t)) == stage
+        && stage_id(board, factory_stage_of(t)) == stage
         && t.card.after.iter().all(|a| a.state == work_state::DONE || a.state == work_state::CANCELLED)
         && t.item.not_before.is_none_or(|at| at <= now)
 }
@@ -827,15 +846,18 @@ fn seated(state: &AppState, undo: &Undo) -> Result<AgentRegistration, String> {
         if undo.uid.is_empty() { r.agent_id == undo.agent } else { r.uid.as_deref() == Some(undo.uid.as_str()) }
     });
     let Some(reg) = reg else { return Err(format!("{} is not here", undo.agent)) };
-    // An agent with no process between turns is reached when it reads as idle, by the rule `assign_next` picks by.
-    let ready = readiness(&state.mstore, &reg.block_id, &crate::connectivity::status(), now_ms());
-    if reaches(super::kanban::alive(&reg), Some(&ready)) { Ok(reg) } else { Err(format!("{} isn't running", reg.agent_id)) }
+    if reachable(state, &reg) { Ok(reg) } else { Err(format!("{} isn't running", reg.agent_id)) }
 }
 
-/// Whether a note reaches the agent: its process runs, or it is one that starts a process for each turn and is
-/// ready for the next one (which reads as idle).
-fn reaches(running: bool, state: Option<&str>) -> bool {
-    running || state == Some("idle")
+/// Whether a message given to the agent now reaches it: its process runs, or it starts a process for each turn,
+/// is ready for the next one (which reads as idle, by the rule `assign_next` picks by) and nobody stopped it.
+pub(super) fn reachable(state: &AppState, reg: &AgentRegistration) -> bool {
+    if super::kanban::alive(reg) {
+        return true;
+    }
+    let block = state.mstore.get::<crate::backend::obj::Block>(&reg.block_id).ok().flatten();
+    !block.is_some_and(|b| super::agent_attach::stopped_on_purpose(&b))
+        && readiness(&state.mstore, &reg.block_id, &crate::connectivity::status(), now_ms()) == "idle"
 }
 
 async fn note_text(state: &AppState, actor: &super::kanban::Actor, undo: &Undo) -> Result<String, String> {
@@ -845,7 +867,7 @@ async fn note_text(state: &AppState, actor: &super::kanban::Actor, undo: &Undo) 
     let task = tokio::task::spawn_blocking(move || store.work_board_get(&id).map_err(store_err)?.ok_or_else(|| "factory: task missing".to_string()))
         .await
         .map_err(|e| format!("factory: {e}"))??;
-    Ok(super::kanban::start_text(&task, attempt, actor))
+    Ok(super::kanban::start_message(state, &task, attempt, actor))
 }
 
 async fn put_back(state: &AppState, actor: &str, undo: &Undo, why: &str) -> Result<Value, String> {

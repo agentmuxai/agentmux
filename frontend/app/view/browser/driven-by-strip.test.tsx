@@ -49,6 +49,7 @@ function fakeModel(over: Partial<Record<string, unknown>> = {}) {
         bypassPaused: () => false,
         bypassMinutesLeft: () => 42,
         bypassOriginsPreview: () => ["https://github.com"],
+        driverAgentAtom: () => "naki",
         setBypass,
         takeOver: vi.fn(async () => {}),
         ...over,
@@ -159,7 +160,30 @@ describe("DrivenByStrip", () => {
         fireEvent.click(turnOn, { detail: 0 });
         expect(setBypass).not.toHaveBeenCalled();
         fireEvent.click(turnOn, { detail: 1 });
-        expect(setBypass).toHaveBeenCalledWith(true, 240);
+        expect(setBypass).toHaveBeenCalledWith(true, 240, { agent: "naki", origins: ["https://github.com"] });
+    });
+
+    it("grants what the confirmation showed, and closes it when the page's sites or the driving agent change under it", () => {
+        const [preview, setPreview] = createSignal(["https://github.com"]);
+        const [driver, setDriver] = createSignal("naki");
+        const { model, setBypass } = fakeModel({ bypassOriginsPreview: () => preview(), driverAgentAtom: driver });
+        render(() => <DrivenByStrip model={model} agent="Naki" />);
+        const dialog = () => screen.queryByRole("dialog", { name: "Turn on auto-approve" });
+        fireEvent.click(screen.getByText("Auto-approve"));
+        expect(dialog()!.textContent).toContain("github.com");
+        // The page goes to another site before the click: the confirmation the person read is gone.
+        setPreview(["https://other.example"]);
+        expect(dialog()).toBeNull();
+        expect(setBypass).not.toHaveBeenCalled();
+        // Opened again, it names the new site, and grants that.
+        fireEvent.click(screen.getByText("Auto-approve"));
+        expect(dialog()!.textContent).toContain("other.example");
+        // Another agent takes the pane: it closes again.
+        setDriver("lark");
+        expect(dialog()).toBeNull();
+        fireEvent.click(screen.getByText("Auto-approve"));
+        fireEvent.click(screen.getByText("Turn on auto-approve").closest("button")!, { detail: 1 });
+        expect(setBypass).toHaveBeenCalledWith(true, 60, { agent: "lark", origins: ["https://other.example"] });
     });
 
     it("shows a red strip with Stop auto-approve while it lasts", () => {

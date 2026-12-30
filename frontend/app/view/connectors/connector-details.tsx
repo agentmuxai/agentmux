@@ -12,13 +12,17 @@ import { t } from "@/app/i18n/i18n";
 import { CardGrid, openMenuAt } from "@/app/element/ui";
 import { AccountCard } from "@/app/view/accounts/account-card";
 import { AddAccountSection } from "@/app/view/accounts/AddAccountSection";
-import { AgentMuxConnectBody, type MuxBusController } from "@/app/view/accounts/AgentMuxConnectPanel";
+import type { MuxBusController } from "@/app/view/accounts/AgentMuxConnectPanel";
 import { requestReconnect } from "@/app/view/accounts/oauth-account-state";
 import { failoverToggle } from "@/app/view/identity/account-failover";
 import { buildAccountRowMenu } from "@/app/view/identity/bind-to-agent-menu";
 import { DeleteAccountPanel, SelectedAccountDetails } from "@/app/view/identity/identity-accounts-tab";
 import type { Account, IdentityViewModel } from "@/app/view/identity/identity-model";
+import { AgentMuxDetails } from "./agentmux-details";
 import type { ConnectorEntry } from "./connector-entries";
+import { GoogleDetails } from "./google-details";
+import type { GoogleRow } from "./google-tile";
+import type { OpenRow } from "./tile-parts";
 
 interface ConnectorDetailsProps {
     /** The connector, read live: its accounts change while its details are open (an account added, deleted or updated). */
@@ -30,10 +34,20 @@ interface ConnectorDetailsProps {
     /** The Connect section, to add another account, is open. */
     adding: Accessor<boolean>;
     setAdding: (open: boolean) => void;
+    /** What is open inside the tile: Google's services, or AgentMux's rows and Details. */
+    openRows: Accessor<ReadonlySet<OpenRow>>;
+    openRow: (row: GoogleRow) => void;
+    toggleRow: (row: OpenRow) => void;
+    /** Show another connector's tile (the AgentMux tile's GitHub row). */
+    openTile: (key: string) => void;
+    /** Show Connectors' Assistants section. */
+    openAssistants: () => void;
+    /** Connectors' Accounts section is the one showing. */
+    onScreen: Accessor<boolean>;
 }
 
-/** One account of the connector: its card, with the details under the selected one. */
-function Accounts(props: ConnectorDetailsProps): JSX.Element {
+/** The connector's accounts, or one group of them: a card each, with the details under the selected one. */
+function Accounts(props: ConnectorDetailsProps & { accounts: Accessor<Account[]>; label: string }): JSX.Element {
     const { model } = props;
     const toggle = (a: Account) => model.setSelectedAccount(model.selectedAccountAtom()?.id === a.id ? null : a);
     const openMenu = (a: Account, e: MouseEvent) => {
@@ -44,7 +58,7 @@ function Accounts(props: ConnectorDetailsProps): JSX.Element {
     // The delete question hangs under the account it is about, if that account is one of this connector's.
     const asked = () => {
         const pending = model.pendingDeleteAtom();
-        return pending && props.entry().accounts.some((a) => a.id === pending.id) ? pending.id : null;
+        return pending && props.accounts().some((a) => a.id === pending.id) ? pending.id : null;
     };
     // The question goes with its row: an account that is gone (deleted elsewhere), or the card closing, answers it with
     // nothing deleted.
@@ -54,13 +68,13 @@ function Accounts(props: ConnectorDetailsProps): JSX.Element {
     });
     onCleanup(() => {
         const pending = untrack(model.pendingDeleteAtom);
-        if (pending && untrack(() => props.entry().accounts).some((a) => a.id === pending.id)) model.cancelDelete();
+        if (pending && untrack(props.accounts).some((a) => a.id === pending.id)) model.cancelDelete();
     });
     return (
         <CardGrid
             class="connector-accounts"
-            ariaLabel={t("connectors.accountsLabel", { name: props.entry().name })}
-            items={props.entry().accounts}
+            ariaLabel={t("connectors.accountsLabel", { name: props.label })}
+            items={props.accounts()}
             keyOf={(a) => a.id}
             // One column however wide: an account's line is read as a list.
             minCardWidth={100000}
@@ -94,10 +108,28 @@ function Accounts(props: ConnectorDetailsProps): JSX.Element {
 }
 
 export function ConnectorDetails(props: ConnectorDetailsProps): JSX.Element {
+    // GitHub's tile holds Copilot's sign-ins too, as their own group (SPEC_CONNECTORS_ONE_TILE_PER_VENDOR §5).
+    const isCopilot = (a: Account) => String(a.provider) === "copilot";
+    const main = () => props.entry().accounts.filter((a) => !isCopilot(a));
+    const copilot = () => props.entry().accounts.filter(isCopilot);
     return (
         <Show
             when={props.entry().tile.id !== "agentmux"}
-            fallback={<AgentMuxConnectBody muxbus={props.muxbus} />}
+            fallback={
+                // The other tiles' panel: the same space inside its border, and the same width.
+                <div class="connector-details">
+                    <AgentMuxDetails
+                        entry={props.entry}
+                        muxbus={props.muxbus}
+                        accounts={props.model.accountsAtom}
+                        openGithub={() => props.openTile("github")}
+                        openAssistants={props.openAssistants}
+                        onScreen={props.onScreen}
+                        openRows={props.openRows}
+                        toggleRow={props.toggleRow}
+                    />
+                </div>
+            }
         >
             <div class="connector-details">
                 {/* Above the accounts: under a long list it opened out of sight, and the press on Connect looked dead. */}
@@ -105,13 +137,28 @@ export function ConnectorDetails(props: ConnectorDetailsProps): JSX.Element {
                     <AddAccountSection
                         tile={props.entry().tile}
                         name={props.entry().name}
-                        service={props.entry().service}
                         model={props.model}
                         muxbus={props.muxbus}
                         onClose={() => props.setAdding(false)}
                     />
                 </Show>
-                <Accounts {...props} />
+                <Show
+                    when={props.entry().tile.id === "google"}
+                    fallback={
+                        // One element, so Copilot's group sits under GitHub's and not in the grid's next column.
+                        <div>
+                            <Show when={main().length > 0}>
+                                <Accounts {...props} accounts={main} label={props.entry().name} />
+                            </Show>
+                            <Show when={copilot().length > 0}>
+                                <div class="identity-detail-section">{t("connectors.group.copilot")}</div>
+                                <Accounts {...props} accounts={copilot} label={t("connectors.group.copilot")} />
+                            </Show>
+                        </div>
+                    }
+                >
+                    <GoogleDetails {...props} />
+                </Show>
             </div>
         </Show>
     );

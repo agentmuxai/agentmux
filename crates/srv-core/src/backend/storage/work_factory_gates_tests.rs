@@ -38,7 +38,7 @@ fn add(s: &Store, id: &str) {
 }
 
 fn rule(who: GateWho, resets: GateResets) -> GateRule {
-    GateRule { id: "look-check".into(), after: "merged".into(), who, resets_on: resets, needs_marks: true, window_secs: DEFAULT_QUOTE_WINDOW_SECS, by: Vec::new() }
+    GateRule { id: "look-check".into(), after: "merged".into(), who, resets_on: resets, needs_marks: true, window_secs: DEFAULT_QUOTE_WINDOW_SECS, by: Vec::new(), from_start: false }
 }
 
 fn new_mark(work: &str, state: &str) -> NewMark {
@@ -229,4 +229,38 @@ fn a_watch_is_set_replaced_listed_and_removed() {
     assert!(!s.factory_watch_remove("b1", "a").unwrap());
     assert!(s.factory_watch_remove("b1", "b").unwrap());
     assert!(s.factory_watches("b1").unwrap().is_empty());
+}
+
+#[test]
+fn two_long_messages_that_start_alike_are_two_quotes() {
+    let (s, _d) = store();
+    add(&s, "w1");
+    add(&s, "w2");
+    let long = |end: &str| format!("{}{end}", "a".repeat(MAX_QUOTE_CHARS));
+    let said = |work: &str, text: String| NewMark { quote_person: "p".into(), quote_text: text, quote_at: Some(10), ..new_mark(work, mark_state::PASSED) };
+    assert!(s.factory_quote_use(&said("w1", long("yes")), 1000).unwrap().is_none());
+    assert!(s.factory_quote_use(&said("w2", long("no")), 1000).unwrap().is_none(), "another message");
+    let first = s.factory_quote_use(&said("w2", long("yes")), 1000).unwrap().expect("the same message");
+    assert_eq!(first.work_id, "w1");
+}
+
+#[test]
+fn a_long_quote_recorded_before_the_digest_is_still_used() {
+    let (s, _d) = store();
+    add(&s, "w1");
+    add(&s, "w2");
+    let text = format!("{}yes", "a".repeat(MAX_QUOTE_CHARS));
+    // The row as versions before this change wrote it: the first words alone, no digest.
+    s.conn()
+        .lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO db_factory_quote_uses (quote_person, quote_at, quote_text, board, gate, work_id, at, head_key)
+             VALUES ('p', 10, ?1, 'b1', 'approve', 'w1', 500, '')",
+            params!["a".repeat(MAX_QUOTE_CHARS)],
+        )
+        .unwrap();
+    let again = NewMark { quote_person: "p".into(), quote_text: text, quote_at: Some(10), ..new_mark("w2", mark_state::PASSED) };
+    let first = s.factory_quote_use(&again, 1000).unwrap().expect("the same message");
+    assert_eq!(first.work_id, "w1");
 }

@@ -215,7 +215,9 @@ export function backRow(panel: AgentModelPanel): OptionRow | null {
 }
 
 /** What the Model section says when srv's routes could not be read, so the harness's own models alone are not taken for "no routes". */
-export const readFailureNote = (reason: string) => t("agentModelPanel.readFailed", { reason });
+export const readFailureNote = (reason: string) =>
+    // srv's words for an agent that isn't running name the pane by an internal id.
+    reason.includes("no agent runs in block ") ? t("agentModelPanel.noAgentYet") : t("agentModelPanel.readFailed", { reason });
 
 function reasonOf(e: unknown): string {
     const text = (e instanceof Error ? e.message : String(e)).replace(/^FORBIDDEN:\s*/, "").trim();
@@ -256,8 +258,9 @@ export function createRoutePanel(props: AgentRuntimeDropupProps) {
         return result;
     };
 
-    /** Whether srv has the agent on a route: the saved choice, which a running pane only adopts at its next launch. */
-    const onSavedRoute = () => panel()?.routes.some((r) => r.models.some((m) => m.current)) ?? false;
+    /** Whether srv has the agent on a route: the saved choice, which a running pane only adopts at its next launch. Asked of the
+     *  choice itself: one whose model is no longer offered is in no route's list, and picking a harness model must still leave it. */
+    const onSavedRoute = () => !!panel()?.current?.route;
 
     // Which routes' lists are open. Every route starts closed each time the panel opens: the route's row says
     // where the agent is, and the Model and Effort rows above keep their place.

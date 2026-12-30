@@ -6,7 +6,7 @@
 
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
 
-import { Button, Select, type SelectOption } from "@/app/element/ui";
+import { Button, type SelectOption } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
@@ -14,6 +14,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { useAgentList } from "@/app/view/agent/use-agent-list";
 import type { DroneAccess } from "@/types/rpc/DroneAccess";
+import { WholeSelect } from "./drone-whole";
 
 /** The drone's owner and the agents it was given to, read again when drones change. None until it is read. */
 function useDroneAccess(droneId: () => string): [() => DroneAccess | null, (agents: string[]) => Promise<void>] {
@@ -71,7 +72,7 @@ export const DroneFireAgents = (p: { droneId: () => string }): JSX.Element => {
                         </Button>
                     )}
                 </For>
-                <Select
+                <WholeSelect
                     value=""
                     onChange={(v) => v && void save([...given(), v])}
                     options={[{ value: "", label: t("drone.trigger.agentsAdd") }, ...options()]}

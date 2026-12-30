@@ -50,7 +50,7 @@ impl ImportTrust {
                 .and_then(|w| w.instance_ensure(&crate::backend::reactive::registry::local_host_label()).ok())
                 .map(|i| i.instance_id),
             dirs: shared.map(|s| vec![s.join("workspaces"), s.join("layouts")]).unwrap_or_default(),
-            home: dirs::home_dir(),
+            home: agentmux_common::home::dir(),
         }
     }
 
@@ -145,6 +145,7 @@ pub(crate) fn import_record(plan: &WorkspacePlan) -> Option<Value> {
                 .map(|t| {
                     json!({
                         "name": t.name,
+                        "color": t.color,
                         "blocks": t.blocks.iter().map(|m| json!({ "meta": m })).collect::<Vec<_>>(),
                         "rootnode": t.rootnode.as_ref().and_then(|n| serde_json::to_value(n).ok()),
                         "focusednodeid": t.focused,

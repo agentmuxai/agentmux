@@ -71,6 +71,11 @@ pub fn create(store: &Store, s: &Space, username: &str, password: &str) -> Resul
 
 /// [`create`], with one more tag.
 pub fn create_tagged(store: &Store, s: &Space, username: &str, password: &str, extra: Option<&str>) -> Result<(String, String), String> {
+    create_by(store, s, username, password, extra, PERSON)
+}
+
+/// [`create_tagged`], recorded as `by`: whoever had the Vault make the password.
+pub fn create_by(store: &Store, s: &Space, username: &str, password: &str, extra: Option<&str>, by: &str) -> Result<(String, String), String> {
     let mut fields = BTreeMap::from([(signins::SITE.to_string(), s.origin.clone()), (signins::PROFILE.to_string(), s.profile.clone())]);
     if !username.is_empty() {
         fields.insert(signins::USERNAME.to_string(), username.to_string());
@@ -79,7 +84,7 @@ pub fn create_tagged(store: &Store, s: &Space, username: &str, password: &str, e
     parts.0.insert("password".to_string(), password.to_string());
     let label = signins::label_for(s);
     let entry = NewEntry { kind: "login".into(), label: label.clone(), fields, tags: std::iter::once(UNCONFIRMED).chain(extra).map(str::to_string).collect(), parts };
-    let id = insert_in(store, entry, PERSON, "made", "on a sign-up form", &signins::vault_for(store, &s.profile)?)?;
+    let id = insert_in(store, entry, by, "made", "on a sign-up form", &signins::vault_for(store, &s.profile)?)?;
     Ok((id, label))
 }
 
@@ -88,6 +93,11 @@ pub fn create_tagged(store: &Store, s: &Space, username: &str, password: &str, e
 /// version. Only while the entry is still unconfirmed; `None` otherwise, and
 /// the caller makes a new entry.
 pub fn replace(store: &Store, id: &str, password: &str) -> Result<Option<String>, String> {
+    replace_by(store, id, password, PERSON)
+}
+
+/// [`replace`], recorded as `by`: whoever asked for the new password.
+pub fn replace_by(store: &Store, id: &str, password: &str, by: &str) -> Result<Option<String>, String> {
     let Some(row) = store.vault_get(id).map_err(|e| e.to_string())? else { return Ok(None) };
     let mut tags = signins::tags_of(&row);
     if !unconfirmed(&tags) {
@@ -98,7 +108,7 @@ pub fn replace(store: &Store, id: &str, password: &str) -> Result<Option<String>
     tags.insert(0, UNCONFIRMED.to_string());
     let mut parts = Parts::default();
     parts.0.insert("password".to_string(), password.to_string());
-    super::update(store, EntryChange { id: row.id.clone(), label: row.label.clone(), fields: signins::fields_of(&row), tags, parts, clear: Vec::new() })?;
+    super::update_as(store, EntryChange { id: row.id.clone(), label: row.label.clone(), fields: signins::fields_of(&row), tags, parts, clear: Vec::new() }, by, "", None)?;
     Ok(Some(row.label))
 }
 
@@ -107,6 +117,11 @@ pub fn replace(store: &Store, id: &str, password: &str) -> Result<Option<String>
 /// the user name sent and loses its tag. False for any other password (the
 /// person typed their own), or an entry already confirmed or gone.
 pub fn confirm(store: &Store, id: &str, username: &str, password: &str) -> Result<bool, String> {
+    confirm_by(store, id, username, password, PERSON)
+}
+
+/// [`confirm`], recorded as `by`: the person who said to keep it, or AgentMux when it saw for itself.
+pub fn confirm_by(store: &Store, id: &str, username: &str, password: &str, by: &str) -> Result<bool, String> {
     let Some(row) = store.vault_get(id).map_err(|e| e.to_string())? else { return Ok(false) };
     let mut tags = signins::tags_of(&row);
     if row.kind != "login" || !unconfirmed(&tags) {
@@ -122,8 +137,8 @@ pub fn confirm(store: &Store, id: &str, username: &str, password: &str) -> Resul
     if !username.is_empty() {
         fields.insert(signins::USERNAME.to_string(), username.to_string());
     }
-    super::update(store, EntryChange { id: row.id.clone(), label: row.label.clone(), fields, tags, parts: Parts::default(), clear: Vec::new() })?;
-    record(store, &row.id, &row.label, PERSON, "sent on sign-up", &site, "done");
+    super::update_as(store, EntryChange { id: row.id.clone(), label: row.label.clone(), fields, tags, parts: Parts::default(), clear: Vec::new() }, by, "", None)?;
+    record(store, &row.id, &row.label, by, "sent on sign-up", &site, "done");
     Ok(true)
 }
 

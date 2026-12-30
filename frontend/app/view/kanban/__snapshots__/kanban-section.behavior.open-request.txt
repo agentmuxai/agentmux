@@ -4,6 +4,8 @@ rpc KanbanList
 subscribe agents:changed
 board#1 mounted
 -- a request for a task the board lacks
+rpc KanbanTask w99
+request handled
 drawer: false
 -- a request by number
 request handled

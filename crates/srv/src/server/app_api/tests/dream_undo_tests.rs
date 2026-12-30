@@ -237,3 +237,39 @@ async fn a_restore_keeps_an_edit_no_version_holds_yet() {
         .any(|v| v.filename == "a.md" && v.content == "A2, edited by hand");
     assert!(kept, "the hand edit is a version in the history before the restore wrote over it");
 }
+
+/// The proposer on the agent's own harness sign-in, as a pass records it, and where its trust stands now.
+fn answered_by_harness(state: &AppState) -> impl Fn() -> crate::backend::memory::dream_trust::State + '_ {
+    use crate::backend::memory::dream_model::DEFAULT_MODEL;
+    use crate::backend::memory::dream_runner::ModelAnswer;
+    use crate::server::app_api::dream_run_record::{proposer, record};
+    let answer = ModelAnswer { text: String::new(), model: DEFAULT_MODEL.into(), account_id: String::new(), input_tokens: 1, output_tokens: 1, cost_usd: None };
+    let runner = proposer(&Default::default(), crate::server::app_api::dream_run::Via::Cli, DEFAULT_MODEL);
+    record(&state.id_store, "d1", 1, &runner, 1, 2, &Ok(answer));
+    move || crate::server::app_api::dream_trust_wire::trust_of(&state.id_store, &("harness", "claude".to_string(), DEFAULT_MODEL.to_string())).state
+}
+
+#[tokio::test]
+async fn a_persons_undo_demotes_a_harness_proposer_and_a_restore_does_not() {
+    use crate::backend::memory::dream_trust::State;
+    let (_tmp, state) = applied();
+    let trust = answered_by_harness(&state);
+    dream_undo_op_impl(&state, "d1", "o1", true, "person", NOW + 1).unwrap();
+    assert_eq!(trust(), State::Trusted, "a restore says nothing of the proposer");
+    dream_undo_op_impl(&state, "d1", "o2", false, "person", NOW + 2).unwrap();
+    assert_eq!(trust(), State::Demoted);
+}
+
+#[tokio::test]
+async fn a_persons_undo_or_revert_stopped_by_a_changed_file_still_demotes() {
+    use crate::backend::memory::dream_trust::State;
+    for whole in [false, true] {
+        let (_tmp, state) = applied();
+        let trust = answered_by_harness(&state);
+        memory_write_impl(&state, AGENT, "a.md", "A2 and more", None).unwrap();
+        let ran = if whole { dream_revert_impl(&state, "d1", "person", NOW + 1) } else { dream_undo_op_impl(&state, "d1", "o1", false, "person", NOW + 1) };
+        assert_eq!(ran.unwrap(), Ran::Stale(vec!["a.md".into()]));
+        assert_eq!(trust(), State::Demoted, "whole revert: {whole}");
+        assert_eq!(read(&state, "a.md").as_deref(), Some("A2 and more"), "nothing was changed");
+    }
+}
