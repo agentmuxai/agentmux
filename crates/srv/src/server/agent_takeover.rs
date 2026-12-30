@@ -229,17 +229,8 @@ pub(super) async fn handle_agent_release(
             .collect();
         let settled = wait_for_user(&asked).await;
         released = settled.iter().filter(|s| **s == "shut_down").count();
-        if settled.contains(&"kept_by_user") {
-            let who = if req.agent.trim().is_empty() { "this agent" } else { req.agent.trim() };
-            let error = format!("The user of the AgentMux instance running {who} chose to keep it running there.");
-            return (StatusCode::CONFLICT, Json(json!({ "error": error }))).into_response();
-        }
-        // Still counting down (srv starts a countdown again after standing still): the person can still keep it
-        // running, so nothing of it is let go of yet.
-        if settled.contains(&"pending") {
-            let who = if req.agent.trim().is_empty() { "this agent" } else { req.agent.trim() };
-            let error = format!("The AgentMux instance running {who} has not stopped it yet: its countdown is still running there. Try again once it has ended.");
-            return (StatusCode::CONFLICT, Json(json!({ "error": error }))).into_response();
+        if let Some(refusal) = not_let_go(&settled, &req.agent) {
+            return refusal;
         }
     }
     // The relay may still see this srv as the holder — even with no pane
@@ -337,6 +328,20 @@ pub(crate) fn release_block(state: &AppState, block_id: &str, to: &str) -> Resul
     );
     surface_failure(state, block_id, &reason);
     Ok(())
+}
+
+/// The answer to a takeover the person here has not let through: they kept the agent, or its countdown still runs
+/// (srv starts one again after standing still), so they still can and nothing of it is let go of yet.
+fn not_let_go(settled: &[&str], agent: &str) -> Option<Response> {
+    let who = if agent.trim().is_empty() { "this agent" } else { agent.trim() };
+    let error = if settled.contains(&"kept_by_user") {
+        format!("The user of the AgentMux instance running {who} chose to keep it running there.")
+    } else if settled.contains(&"pending") {
+        format!("The AgentMux instance running {who} has not stopped it yet: its countdown is still running there. Try again once it has ended.")
+    } else {
+        return None;
+    };
+    Some((StatusCode::CONFLICT, Json(json!({ "error": error }))).into_response())
 }
 
 /// Wait for the user to decide on each request (their override window, then the release itself); each one's
