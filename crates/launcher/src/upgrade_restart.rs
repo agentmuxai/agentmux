@@ -226,8 +226,18 @@ pub fn staged(req: &UpgradeRequest, own_dir: &Path, data_dir: &Path, channel_dir
 
 #[cfg(target_os = "linux")]
 fn check_package(installer: &Path, sha256: &str, version: &str, own_dir: &Path, data_dir: &Path) -> Result<Staged, String> {
-    crate::upgrade_package::check(installer, sha256, version, own_dir, data_dir, Path::new(crate::upgrade_package::INSTALL_BIN))
-        .map(Staged::Package)
+    let bin = Path::new(crate::upgrade_package::INSTALL_BIN);
+    // A system update already installed it, or a newer one: restarting is all that is left to do.
+    if system_has(version, own_dir, bin) {
+        return Ok(Staged::Launcher(crate::upgrade_package::START_COMMAND.into()));
+    }
+    crate::upgrade_package::check(installer, sha256, version, own_dir, data_dir, bin).map(Staged::Package)
+}
+
+/// Whether a system update has put `version`, or a newer one, in place of the running package.
+#[cfg(target_os = "linux")]
+fn system_has(version: &str, own_dir: &Path, bin_dir: &Path) -> bool {
+    agentmux_common::srv_binary::replaced_by(own_dir, bin_dir).is_some_and(|installed| version_core(&installed) >= version_core(version))
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -968,6 +978,18 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
     }
 
     #[cfg(target_os = "linux")]
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_version_the_system_already_installed_only_needs_a_restart() {
+        use agentmux_common::srv_binary::{versioned_name, VERSION};
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path();
+        std::fs::write(bin.join(versioned_name("agentmux-srv", "").replace(VERSION, "999.0.0")), "").unwrap();
+        assert!(system_has("999.0.0", bin, bin));
+        assert!(system_has("998.0.0", bin, bin), "older than what is installed");
+        assert!(!system_has("999.0.1", bin, bin), "newer: the package still has to be installed");
+    }
+
     #[test]
     fn a_package_is_only_installed_over_the_package_install() {
         let root = tempfile::tempdir().unwrap();

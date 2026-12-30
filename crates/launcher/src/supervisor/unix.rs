@@ -906,8 +906,8 @@ fn srv_not_respawned(
 fn installed_instead(exe_dir: &std::path::Path, instance_dir: &std::path::Path, socket_path: &str) -> Option<crate::upgrade_restart::Staged> {
     #[cfg(target_os = "linux")]
     {
-        use crate::upgrade_package::{replaced_by, INSTALL_BIN, START_COMMAND};
-        let version = replaced_by(exe_dir, std::path::Path::new(INSTALL_BIN))?;
+        use crate::upgrade_package::{INSTALL_BIN, START_COMMAND};
+        let version = agentmux_common::srv_binary::replaced_by(exe_dir, std::path::Path::new(INSTALL_BIN))?;
         log(&format!("a system update installed AgentMux {version} over this one: restarting into it"));
         crate::incidents::leave_for_next(instance_dir, &crate::incidents::restarted_after_system_update(&version));
         // The version that starts takes the single-instance socket.
