@@ -36,7 +36,8 @@ use crate::server::AppState;
 pub(crate) const MAX_BODY_BYTES: usize = 64 * 1024;
 
 /// How many chunks the broker keeps per block for a late subscriber, as `agentmux-bashwrap` asks
-/// on the host. srv decides it here; the container's value is not read.
+/// on the host. srv decides it here. The container can only ask for a chunk not to be kept at all
+/// (`persist: 0`, the preview of a line still being redrawn); no other value of its is read.
 const PERSIST: usize = 1024;
 
 fn refuse(status: StatusCode, why: impl Into<String>) -> Response {
@@ -71,7 +72,8 @@ pub(crate) async fn handle_container_tool_chunk(
         Err(refusal) => return refusal,
     };
     if matches!(chunk, ToolChunk::Chunk { .. } | ToolChunk::Terminal { .. }) {
-        state.broker.publish_event::<crate::backend::mps_events::ToolChunk>(&chunk, req.scopes, PERSIST);
+        let kept = if req.persist == 0 { 0 } else { PERSIST };
+        state.broker.publish_event::<crate::backend::mps_events::ToolChunk>(&chunk, req.scopes, kept);
     } else {
         file_report(&state, &grant.block_id, &chunk).await;
     }
@@ -293,5 +295,23 @@ mod tests {
         assert_eq!(seen[0].event, "tool_chunk");
         assert_eq!(seen[0].data.as_ref().unwrap()["content"], "streamed\n");
         assert_eq!(seen[0].persist, PERSIST, "srv sets how much is kept, not the container");
+    }
+
+    #[tokio::test]
+    async fn a_chunk_the_container_asks_not_to_keep_is_not_kept() {
+        let state = crate::server::tests::test_state();
+        let token = crate::backend::container::credential::token_for_block("tc-block-preview", None);
+        let app = crate::server::build_router(state.clone());
+        let mut preview = body("tool_chunk", &["block:tc-block-preview"], chunk("\r 45%"));
+        preview["persist"] = json!(0);
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/v1/agent/tool-chunk")
+            .header("X-AuthKey", &token)
+            .header("Content-Type", "application/json")
+            .body(Body::from(preview.to_string()))
+            .unwrap();
+        assert_eq!(app.oneshot(req).await.unwrap().status(), StatusCode::OK);
+        assert!(state.broker.read_event_history("tool_chunk", "block:tc-block-preview", 10).is_empty());
     }
 }
