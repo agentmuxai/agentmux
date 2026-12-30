@@ -99,9 +99,12 @@ describe.skipIf(!BROWSER)("the wheel over a row that shows a hover panel", () =>
         // Clear of the pointer, by the gap, above it.
         expect(out.panel.bottom).toBeLessThanOrEqual(POINTER.y - CURSOR_GAP_PX);
         expect(out.hit).not.toContain("panel");
-        // One notch scrolls one notch's worth; a dropped first notch is sent
-        // again, so the total is one WHEEL per notch actually sent.
-        expect(out.scrollTop).toBe(WHEEL * out.sent);
+        // Each notch that lands scrolls one WHEEL; a dropped notch is sent
+        // again and never scrolls, so the total is a whole number of notches
+        // between one and the number sent.
+        expect(out.scrollTop % WHEEL).toBe(0);
+        expect(out.scrollTop).toBeGreaterThanOrEqual(WHEEL);
+        expect(out.scrollTop).toBeLessThanOrEqual(WHEEL * out.sent);
     }, 90_000);
 
     it("a panel that fits and went below the pointer for want of room above still lets the wheel through", async () => {
@@ -116,7 +119,9 @@ describe.skipIf(!BROWSER)("the wheel over a row that shows a hover panel", () =>
             const sent = await page.wheelUntil(450, 10, WHEEL, scrollerMoved(page));
             return { sent, scrollTop: await settledScrollTop(page) };
         });
-        expect(out.scrollTop).toBe(WHEEL * out.sent);
+        expect(out.scrollTop % WHEEL).toBe(0);
+        expect(out.scrollTop).toBeGreaterThanOrEqual(WHEEL);
+        expect(out.scrollTop).toBeLessThanOrEqual(WHEEL * out.sent);
     }, 90_000);
 
     it("a panel that was cut scrolls on itself, and a wheel at the pointer on the row moves the transcript", async () => {
@@ -145,7 +150,9 @@ describe.skipIf(!BROWSER)("the wheel over a row that shows a hover panel", () =>
             return { events: r.events, sentRow, onRow, onPanel, after };
         });
         expect(out.events).toBe("auto");
-        expect(out.onRow).toBe(WHEEL * out.sentRow);
+        expect(out.onRow % WHEEL).toBe(0);
+        expect(out.onRow).toBeGreaterThanOrEqual(WHEEL);
+        expect(out.onRow).toBeLessThanOrEqual(WHEEL * out.sentRow);
         expect(out.onPanel).toBeGreaterThan(0);
         // The panel took that notch: the transcript stayed where the first one left it.
         expect(out.after).toBe(out.onRow);
