@@ -442,13 +442,17 @@ impl AcpInner {
 
     /// [`Self::joined_with_queue`] for a prompt about to be sent: the text is kept as the last prompt, for the turn to be sent
     /// again when the provider says it is busy (`acp_busy`).
-    fn joined_to_send(&mut self, message: WaitingPrompt) -> WaitingPrompt {
+    fn joined_to_send(&mut self, mut message: WaitingPrompt) -> WaitingPrompt {
         // A retry of a message whose send failed and was queued (reported deferred, not sent) takes the
         // queued copy as the text: joining would send the same words twice in one prompt. A prompt queued
         // any other way is the person's own message; identical words then are a second message.
         if self.pending_failed_write && self.pending_prompt.as_deref() == Some(&*message) {
-            // Its words go in this prompt.
-            self.pending_prompt.take().iter().for_each(WaitingPrompt::written);
+            // The queued one is what goes: it has the disk copy, which is written only when the send succeeds. A retry
+            // with a copy of its own holds the same words itself.
+            match self.pending_prompt.take() {
+                Some(queued) if !message.is_kept() => message = queued,
+                queued => queued.iter().for_each(WaitingPrompt::written),
+            }
         }
         let text = self.joined_with_queue(message);
         self.last_prompt = Some(text.to_string());

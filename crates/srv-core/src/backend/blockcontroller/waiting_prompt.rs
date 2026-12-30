@@ -40,6 +40,11 @@ impl WaitingPrompt {
         self.parts.iter().filter_map(|p| p.record.as_ref()).for_each(|r| r.origin.copy.turn_began());
     }
 
+    /// Whether any of them has a disk copy.
+    pub(super) fn is_kept(&self) -> bool {
+        self.parts.iter().any(|p| p.record.as_ref().is_some_and(|r| r.origin.copy.is_kept()))
+    }
+
     /// The messages of `waiting` that have a disk copy (another sender's): what a stop keeps.
     pub(super) fn with_disk_copy(mut waiting: Option<Self>) -> Option<Self> {
         Self::take(&mut waiting, |p| (!p.record.as_ref().is_some_and(|r| r.origin.copy.is_kept())).then_some(()));

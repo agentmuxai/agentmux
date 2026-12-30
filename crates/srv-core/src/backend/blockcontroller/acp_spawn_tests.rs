@@ -612,6 +612,35 @@ async fn a_vertex_prompt_that_cannot_be_written_is_queued_and_reported_deferred_
     assert_eq!(prompt_sent(&mut rx).1, "hello vertex");
 }
 
+/// A retry of the same words that fails too must leave the queued message's disk copy: it is written only once the
+/// words reach the agent.
+#[tokio::test]
+async fn a_retry_that_cannot_be_written_either_keeps_the_queued_messages_copy() {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd};
+    let c = AcpController::new("tab".into(), "brake-block".into(), None, None, None, None);
+    let (tx, rx) = mpsc::channel(32);
+    let (copy, ticket) = QueuedCopy::new();
+    let mut origin = MessageOrigin::from_sender("some-agent");
+    origin.copy = copy;
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        inner.session_id = Some("sess-1".into());
+        inner.vertex_reservations.insert(1, 424242);
+        inner.pending_prompt = Some(crate::backend::blockcontroller::waiting_prompt::WaitingPrompt::new("hello".to_string(), Some(RecordOrigin::new(origin))));
+        inner.pending_failed_write = true;
+    }
+    drop(rx);
+    assert_eq!(c.submit_input(BlockInputUnion::data(b"hello".to_vec())).unwrap(), SendOutcome::Deferred);
+    assert_eq!(ticket.end(), None, "not written, so its copy stays");
+    let (tx, mut rx) = mpsc::channel(32);
+    c.inner.lock().unwrap().stdin_tx = Some(tx);
+    assert_eq!(c.submit_input(BlockInputUnion::data(b"hello".to_vec())).unwrap(), SendOutcome::Sent);
+    assert_eq!(prompt_sent(&mut rx).1, "hello", "one copy");
+    assert_eq!(ticket.end(), Some(QueuedEnd::Written));
+}
+
 /// The dedup above is only for a failed-send copy: a message queued the ordinary way (behind a turn)
 /// and a second, identical message sent after are two messages the person sent, and both go.
 #[tokio::test]
