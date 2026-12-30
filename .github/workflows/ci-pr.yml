@@ -797,6 +797,8 @@ jobs:
         if: steps.retry_checkout.outcome == 'failure'
         timeout-minutes: 3
       - uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          components: clippy, rustfmt
       - name: Install build deps
         timeout-minutes: 20
         run: |
@@ -863,6 +865,8 @@ jobs:
         if: steps.retry_checkout.outcome == 'failure'
         timeout-minutes: 3
       - uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          components: clippy, rustfmt
       - name: Install build deps
         timeout-minutes: 20
         run: |
