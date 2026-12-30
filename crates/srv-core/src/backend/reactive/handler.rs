@@ -776,6 +776,15 @@ impl Handler {
         self.inject_message_inner(req, Some("held_delivered"), Some("held_retry"))
     }
 
+    /// [`Self::inject_held`] for a row that goes ahead of a message being sent now: neither limited nor counted, so that
+    /// one has what it would have had. Such rows were taken in earlier, and each send brings only a few.
+    pub fn inject_held_ahead(&mut self, req: InjectionRequest) -> InjectionResponse {
+        let kept = std::mem::replace(&mut self.rate_limiter, RateLimiter::new(RATE_LIMIT_MAX));
+        let response = self.inject_held(req);
+        self.rate_limiter = kept;
+        response
+    }
+
     /// Get agent registration by block ID.
     #[allow(dead_code)]
     pub fn get_agent_by_block(&self, block_id: &str) -> Option<&AgentRegistration> {
@@ -1416,6 +1425,13 @@ impl ReactiveHandler {
     /// See [`Handler::inject_held`].
     pub fn inject_held(&self, req: InjectionRequest) -> InjectionResponse {
         let resp = self.inner.lock().inject_held(req);
+        self.after_delivery(&resp);
+        resp
+    }
+
+    /// See [`Handler::inject_held_ahead`].
+    pub fn inject_held_ahead(&self, req: InjectionRequest) -> InjectionResponse {
+        let resp = self.inner.lock().inject_held_ahead(req);
         self.after_delivery(&resp);
         resp
     }

@@ -174,7 +174,8 @@ fn quota_holds_for(assistant: bool, identity: &Store, req: &InjectionRequest, ta
 
 /// Hold `req` when its target is a running Claude session gone cold, or quota mode is tight and the
 /// target has no turn in flight, or it goes in the target's digest, and the message may wait. `None`
-/// delivers it as usual, which every doubt does, after anything its sender has waiting in a digest.
+/// delivers it as usual, which every doubt does, after what was held for the agent and may go now, and after anything its
+/// sender has waiting in a digest.
 pub(super) async fn hold_if_cold(
     state: &AppState,
     auth_via: super::ReactiveAuthVia,
@@ -182,6 +183,7 @@ pub(super) async fn hold_if_cold(
     replay: &mut replay::Reservation,
 ) -> Option<serde_json::Value> {
     let Some(held) = hold_decision(state, auth_via, req).await else {
+        Box::pin(super::jekt_held::older_go_first(state, req)).await;
         jekt_digest::send_ahead(state, req).await;
         return None;
     };
@@ -224,6 +226,7 @@ pub(crate) async fn hold_relayed(req: &InjectionRequest) -> bool {
         Some(state) => {
             let held = hold_decision(state, super::ReactiveAuthVia::LanKey, req).await.is_some();
             if !held {
+                Box::pin(super::jekt_held::older_go_first(state, req)).await;
                 jekt_digest::send_ahead(state, req).await;
             }
             held
