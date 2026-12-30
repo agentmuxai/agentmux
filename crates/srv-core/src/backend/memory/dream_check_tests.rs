@@ -333,7 +333,7 @@ fn only_a_note_that_says_it_is_done_is_shown_as_done() {
         op_of("d1-op1", op::REMOVE, "gates.md", &[], Some(&sounds), ""),
     ];
     let p = build("d1", &ops, &files, &[]);
-    assert!(p.text.contains("SAYS-DONE name=plan.md\nThis note can be deleted."), "{}", p.text);
+    assert!(p.text.contains("SAYS-DONE name=plan.md\nShipped on Friday. This note can be deleted."), "{}", p.text);
     assert!(!p.text.contains("SAYS-DONE name=gates.md"), "{}", p.text);
 }
 

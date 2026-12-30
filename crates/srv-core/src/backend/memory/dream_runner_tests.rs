@@ -758,9 +758,10 @@ async fn srvs_line_for_a_flagged_note_is_not_shown_as_the_proposers() {
     let dir = tempfile::tempdir().unwrap();
     let s = store(&dir);
     queue(&s, "d1");
-    // The added note carries a link, so only a person applies it and the checker is not asked about it.
+    // The added note carries a link, so only a person applies it and the checker is not asked about it. The link is not on
+    // its first line, which is what srv builds the index line from.
     let ops = json!([
-        { "op": "add", "file": "gates.md", "new_text": "Run the gates: https://example.com/gates\n", "reason": "said in a session",
+        { "op": "add", "file": "gates.md", "new_text": "Run the gates before a push.\nSee https://example.com/gates\n", "reason": "said in a session",
           "evidence": [{ "source": "tests.md", "quote": "Run cargo tests one at a time." }] },
         { "op": "rewrite", "file": "MEMORY.md", "new_text": "- [Tests](tests.md)\nNotes of the build.\n", "reason": "a heading",
           "evidence": [{ "source": "MEMORY.md", "quote": "[Tests](tests.md)" }] },
