@@ -28,6 +28,8 @@ const NOTICE_TONE_CLASS: Record<NoticeTone, PromptClass> = {
 interface NoticeProps {
     /** Default `accent`. */
     tone?: NoticeTone;
+    /** The word beside the icon, in place of the class's own, where that word would mislead. */
+    label?: string;
     /** A bold first line above the text. */
     title?: JSX.Element;
     /** Buttons at the end of the box. */
@@ -52,7 +54,7 @@ export function Notice(props: NoticeProps): JSX.Element {
             data-prompt-class={NOTICE_TONE_CLASS[tone()]}
             role={tone() === "danger" ? "alert" : "status"}
         >
-            <PromptHeader class={NOTICE_TONE_CLASS[tone()]} inline />
+            <PromptHeader class={NOTICE_TONE_CLASS[tone()]} label={props.label} inline />
             <div class="ui-notice-body">
                 <Show when={props.title}>
                     <strong class="ui-notice-title">{props.title}</strong>

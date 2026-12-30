@@ -83,13 +83,13 @@ import type { NotificationsUnread } from "@/types/rpc/NotificationsUnread";
 import type { NotifyTrayState } from "@/types/rpc/NotifyTrayState";
 import type { OpenFloatingPaneEvent } from "@/types/rpc/OpenFloatingPaneEvent";
 import type { OsNotification } from "@/types/rpc/OsNotification";
+import type { PacksChangedEvent } from "@/types/rpc/PacksChangedEvent";
 import type { PaneAgentOpenedEvent } from "@/types/rpc/PaneAgentOpenedEvent";
 import type { PaneConfirmView } from "@/types/rpc/PaneConfirmView";
 import type { PathChangedEvent } from "@/types/rpc/PathChangedEvent";
 import type { PendingClearedEvent } from "@/types/rpc/PendingClearedEvent";
 import type { PendingView } from "@/types/rpc/PendingView";
 import type { PeopleChangedEvent } from "@/types/rpc/PeopleChangedEvent";
-import type { PinAsksEvent } from "@/types/rpc/PinAsksEvent";
 import type { PlaceFloatingPaneEvent } from "@/types/rpc/PlaceFloatingPaneEvent";
 import type { ProcessAddedEvent } from "@/types/rpc/ProcessAddedEvent";
 import type { ProcessExitedEvent } from "@/types/rpc/ProcessExitedEvent";
@@ -101,6 +101,7 @@ import type { ResumeRetryEvent } from "@/types/rpc/ResumeRetryEvent";
 import type { ReviewFlowEvent } from "@/types/rpc/ReviewFlowEvent";
 import type { RunEvent } from "@/types/rpc/RunEvent";
 import type { SensitiveClearedEvent } from "@/types/rpc/SensitiveClearedEvent";
+import type { SensitiveUnknownEvent } from "@/types/rpc/SensitiveUnknownEvent";
 import type { SensitiveView } from "@/types/rpc/SensitiveView";
 import type { ServiceAsksEvent } from "@/types/rpc/ServiceAsksEvent";
 import type { ShellChunkEvent } from "@/types/rpc/ShellChunkEvent";
@@ -130,6 +131,7 @@ import type { WSFileEventData } from "@/types/rpc/WSFileEventData";
 import type { WidgetPackagesEvent } from "@/types/rpc/WidgetPackagesEvent";
 import type { WidgetRequestsEvent } from "@/types/rpc/WidgetRequestsEvent";
 import type { WidgetStorageEvent } from "@/types/rpc/WidgetStorageEvent";
+import type { WordsReturnedEvent } from "@/types/rpc/WordsReturnedEvent";
 import type { WorkspaceStopView } from "@/types/rpc/WorkspaceStopView";
 
 /** Each typed broker event's payload, by its wire name. An event sent under a name per id
@@ -140,6 +142,7 @@ export type MuxEventPayloads = {
   "agent-message-accepted": MessageAcceptedEvent;
   "agent-message-queued": MessageQueuedEvent;
   "agent-resume-retry": ResumeRetryEvent;
+  "agent-words-returned": WordsReturnedEvent;
   "agent:endpoint-notice": EndpointNoticeEvent;
   "agent:grants": GrantsEvent;
   "agent:inputhistory": InputHistoryChangedEvent;
@@ -240,10 +243,10 @@ export type MuxEventPayloads = {
   "notifications:changed": NotificationsUnread;
   openfloatingpane: OpenFloatingPaneEvent;
   output: ProtocolFrame;
+  "packs:changed": PacksChangedEvent;
   "pane:agentopened": PaneAgentOpenedEvent;
   "pane:confirm": PaneConfirmView;
   "people:changed": PeopleChangedEvent;
-  pinasks: PinAsksEvent;
   "pins:changed": null;
   placefloatingpane: PlaceFloatingPaneEvent;
   "processbroker:status-changed": ProcessStatus;
@@ -253,6 +256,7 @@ export type MuxEventPayloads = {
   "review-flow": ReviewFlowEvent;
   "sensitive:cleared": SensitiveClearedEvent;
   "sensitive:pending": SensitiveView;
+  "sensitive:unknown": SensitiveUnknownEvent;
   serviceasks: ServiceAsksEvent;
   shell_chunk: ShellChunkEvent;
   shell_node_create: ShellNodeCreateEvent;
@@ -302,6 +306,7 @@ export const TYPED_MUX_EVENTS = [
   "agent-message-accepted",
   "agent-message-queued",
   "agent-resume-retry",
+  "agent-words-returned",
   "agent:endpoint-notice",
   "agent:grants",
   "agent:inputhistory",
@@ -402,10 +407,10 @@ export const TYPED_MUX_EVENTS = [
   "notifications:changed",
   "openfloatingpane",
   "output",
+  "packs:changed",
   "pane:agentopened",
   "pane:confirm",
   "people:changed",
-  "pinasks",
   "pins:changed",
   "placefloatingpane",
   "processbroker:status-changed",
@@ -415,6 +420,7 @@ export const TYPED_MUX_EVENTS = [
   "review-flow",
   "sensitive:cleared",
   "sensitive:pending",
+  "sensitive:unknown",
   "serviceasks",
   "shell_chunk",
   "shell_node_create",

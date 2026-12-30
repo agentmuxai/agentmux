@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 180" width="200" height="180" role="img" aria-label="Robot arm">
+  <title>Robot arm</title>
+  <!-- hwn-design (https://github.com/hina-kura49/hwn-design) by hina-kura49, CC BY 4.0 -->
+  <defs><linearGradient id="rx-chip" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5d4ad8"/><stop offset="1" stop-color="#4433b8"/></linearGradient><linearGradient id="rx-lav" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#efebff"/><stop offset="1" stop-color="#c7bcf8"/></linearGradient><linearGradient id="rx-purple" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9b86ff"/><stop offset="1" stop-color="#6d58f0"/></linearGradient></defs>
+  <ellipse cx="100" cy="162" rx="74" ry="13" fill="#6d58f0" opacity=".09"/>
+  <path d="M152 142 L92 172 L92 180 L152 150Z" fill="#b3a6f2" stroke="#b3a6f2" stroke-width="1.6" stroke-linejoin="round"/>
+  <path d="M32 142 L92 172 L92 180 L32 150Z" fill="#cbc1f8" stroke="#cbc1f8" stroke-width="1.6" stroke-linejoin="round"/>
+  <path d="M92 112 L152 142 L92 172 L32 142Z" fill="url(#rx-lav)" stroke="#ffffff" stroke-opacity=".85" stroke-width="1.6" stroke-linejoin="round"/>
+  <path d="M63.7 128 V142 A28.3 14.1 0 0 0 120.3 142 V128Z" fill="#7461f0"/>
+  <path d="M92 142.1 V156.1 A28.3 14.1 0 0 0 120.3 142 V128 A28.3 14.1 0 0 1 92 142.1Z" fill="#5d4ad8"/>
+  <ellipse cx="92" cy="128" rx="28.3" ry="14.1" fill="url(#rx-purple)" stroke="#ffffff" stroke-opacity=".85"/>
+  <path d="M92 120 L80 60" stroke="#dcd5f7" stroke-width="16" stroke-linecap="round" fill="none"/>
+  <path d="M92 120 L80 60" transform="translate(0 -2.9)" stroke="#ece8fb" stroke-width="9.9" stroke-linecap="round" fill="none"/>
+  <path d="M92 120 L80 60" transform="translate(0 -4.8)" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" fill="none" opacity=".9"/>
+  <path transform="matrix(1 .5 0 1 88 122)" d="M-12 0 A12 12 0 1 0 12 0 A12 12 0 1 0 -12 0Z" fill="#5d4ad8" stroke="#5d4ad8" stroke-width="1.4" stroke-linejoin="round"/>
+  <path transform="matrix(1 .5 0 1 87 122.5)" d="M-12 0 A12 12 0 1 0 12 0 A12 12 0 1 0 -12 0Z" fill="#5d4ad8" stroke="#5d4ad8" stroke-width="1.4" stroke-linejoin="round"/>
+  <path transform="matrix(1 .5 0 1 86 123)" d="M-12 0 A12 12 0 1 0 12 0 A12 12 0 1 0 -12 0Z" fill="#5d4ad8" stroke="#5d4ad8" stroke-width="1.4" stroke-linejoin="round"/>
+  <path transform="matrix(1 .5 0 1 85 123.5)" d="M-12 0 A12 12 0 1 0 12 0 A12 12 0 1 0 -12 0Z" fill="#5d4ad8" stroke="#5d4ad8" stroke-width="1.4" stroke-linejoin="round"/>
+  <path transform="matrix(1 .5 0 1 84 124)" d="M-12 0 A12 12 0 1 0 12 0 A12 12 0 1 0 -12 0Z" fill="url(#rx-purple)" stroke="#ffffff" stroke-opacity=".7" stroke-width="1.4" stroke-linejoin="round"/>
+  <path d="M80 60 L132 72" stroke="#dcd5f7" stroke-width="13" stroke-linecap="round" fill="none"/>
+  <path d="M80 60 L132 72" transform="translate(0 -2.3)" stroke="#ece8fb" stroke-width="8.1" stroke-linecap="round" fill="none"/>
+  <path d="M80 60 L132 72" transform="translate(0 -3.9)" stroke="#ffffff" stroke-width="2.9" stroke-linecap="round" fill="none" opacity=".9"/>
+  <path transform="matrix(1 .5 0 1 77 61.5)" d="M-10 0 A10 10 0 1 0 10 0 A10 10 0 1 0 -10 0Z" fill="#5d4ad8" stroke="#5d4ad8" stroke-width="1.4" stroke-linejoin="round"/>
+  <path transform="matrix(1 .5 0 1 76 62)" d="M-10 0 A10 10 0 1 0 10 0 A10 10 0 1 0 -10 0Z" fill="#5d4ad8" stroke="#5d4ad8" stroke-width="1.4" stroke-linejoin="round"/>
+  <path transform="matrix(1 .5 0 1 75 62.5)" d="M-10 0 A10 10 0 1 0 10 0 A10 10 0 1 0 -10 0Z" fill="#5d4ad8" stroke="#5d4ad8" stroke-width="1.4" stroke-linejoin="round"/>
+  <path transform="matrix(1 .5 0 1 74 63)" d="M-10 0 A10 10 0 1 0 10 0 A10 10 0 1 0 -10 0Z" fill="#5d4ad8" stroke="#5d4ad8" stroke-width="1.4" stroke-linejoin="round"/>
+  <path transform="matrix(1 .5 0 1 73 63.5)" d="M-10 0 A10 10 0 1 0 10 0 A10 10 0 1 0 -10 0Z" fill="url(#rx-purple)" stroke="#ffffff" stroke-opacity=".7" stroke-width="1.4" stroke-linejoin="round"/>
+  <path d="M132 72 L136 88" stroke="#dcd5f7" stroke-width="9" stroke-linecap="round" fill="none"/>
+  <path d="M132 72 L136 88" transform="translate(0 -1.6)" stroke="#ece8fb" stroke-width="5.6" stroke-linecap="round" fill="none"/>
+  <path d="M132 72 L136 88" transform="translate(0 -2.7)" stroke="#ffffff" stroke-width="2" stroke-linecap="round" fill="none" opacity=".9"/>
+  <path transform="matrix(1 .5 0 1 130 73)" d="M-8 0 A8 8 0 1 0 8 0 A8 8 0 1 0 -8 0Z" fill="#5d4ad8" stroke="#5d4ad8" stroke-width="1.4" stroke-linejoin="round"/>
+  <path transform="matrix(1 .5 0 1 129 73.5)" d="M-8 0 A8 8 0 1 0 8 0 A8 8 0 1 0 -8 0Z" fill="#5d4ad8" stroke="#5d4ad8" stroke-width="1.4" stroke-linejoin="round"/>
+  <path transform="matrix(1 .5 0 1 128 74)" d="M-8 0 A8 8 0 1 0 8 0 A8 8 0 1 0 -8 0Z" fill="#5d4ad8" stroke="#5d4ad8" stroke-width="1.4" stroke-linejoin="round"/>
+  <path transform="matrix(1 .5 0 1 127 74.5)" d="M-8 0 A8 8 0 1 0 8 0 A8 8 0 1 0 -8 0Z" fill="#5d4ad8" stroke="#5d4ad8" stroke-width="1.4" stroke-linejoin="round"/>
+  <path transform="matrix(1 .5 0 1 126 75)" d="M-8 0 A8 8 0 1 0 8 0 A8 8 0 1 0 -8 0Z" fill="url(#rx-purple)" stroke="#ffffff" stroke-opacity=".7" stroke-width="1.4" stroke-linejoin="round"/>
+  <path d="M150 91 L138 97 L138 103 L150 97Z" fill="#342992" stroke="#342992" stroke-width="1.6" stroke-linejoin="round"/>
+  <path d="M122 89 L138 97 L138 103 L122 95Z" fill="#4033ad" stroke="#4033ad" stroke-width="1.6" stroke-linejoin="round"/>
+  <path d="M134 83 L150 91 L138 97 L122 89Z" fill="#4f3fc9" stroke="#ffffff" stroke-opacity=".85" stroke-width="1.6" stroke-linejoin="round"/>
+  <path d="M136 93 L130 96 L130 108 L136 105Z" fill="#c3bbea"/>
+  <path d="M127 94.5 L130 96 L130 108 L127 106.5Z" fill="#d9d3f4"/>
+  <path d="M133 91.5 L136 93 L130 96 L127 94.5Z" fill="#f3f0ff" stroke="#ffffff" stroke-opacity=".85"/>
+  <path d="M146 98 L140 101 L140 113 L146 110Z" fill="#c3bbea"/>
+  <path d="M137 99.5 L140 101 L140 113 L137 111.5Z" fill="#d9d3f4"/>
+  <path d="M143 96.5 L146 98 L140 101 L137 99.5Z" fill="#f3f0ff" stroke="#ffffff" stroke-opacity=".85"/>
+  <circle cx="126" cy="74" r="2.4" fill="#2ee6a8"/>
+  <path d="M150 167 L136 174 L136 179 L150 172Z" fill="#342992" stroke="#342992" stroke-width="1.6" stroke-linejoin="round"/>
+  <path d="M122 167 L136 174 L136 179 L122 172Z" fill="#4033ad" stroke="#4033ad" stroke-width="1.6" stroke-linejoin="round"/>
+  <path d="M136 160 L150 167 L136 174 L122 167Z" fill="url(#rx-chip)" stroke="#ffffff" stroke-opacity=".85" stroke-width="1.6" stroke-linejoin="round"/>
+</svg>

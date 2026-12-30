@@ -650,7 +650,7 @@ fn carry_out_click(
         crate::logging::log("notify: no host to take the click");
     }
     let log_err = |what: &str, r: Result<(), ForwardError>| {
-        if let Err(ForwardError::Transient(e) | ForwardError::Fatal(e)) = r {
+        if let Err(ForwardError::Transient(e) | ForwardError::Fatal(e) | ForwardError::Unanswered(e)) = r {
             crate::logging::log(&format!("notify: {what} for click failed: {e}"));
         }
     };

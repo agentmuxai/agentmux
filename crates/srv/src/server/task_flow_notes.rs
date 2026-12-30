@@ -65,27 +65,27 @@ mod tests {
 
     #[test]
     fn an_agent_of_this_computer_or_another_has_an_end_and_the_operator_has_none() {
-        let end = |n| end_of(n, "charlie").map(|e| (e.agent, e.host));
-        assert_eq!(end("maricon-2"), Some(("maricon-2".into(), Some("charlie".into()))));
-        assert_eq!(end("agenty@Narko"), Some(("agenty".into(), Some("narko".into()))));
+        let end = |n| end_of(n, "chamber").map(|e| (e.agent, e.host));
+        assert_eq!(end("maricon-2"), Some(("maricon-2".into(), Some("chamber".into()))));
+        assert_eq!(end("agenty@Niche"), Some(("agenty".into(), Some("niche".into()))));
         assert_eq!((end("operator"), end("Operator"), end("agentmux"), end(" "), end("")), (None, None, None, None, None));
     }
 
     #[test]
     fn a_task_filed_on_another_board_is_reported_by_that_boards_host_and_number() {
         let answer = serde_json::json!({ "id": "x", "num": 12, "board": "work", "build_num": 13 });
-        let lines = remote_filed("maricon-2", "charlie", "Narko ", "agenty", &answer);
+        let lines = remote_filed("maricon-2", "chamber", "Niche ", "agenty", &answer);
         let seen: Vec<_> = lines.iter().map(|l| (l.number, l.host.as_str(), l.board.as_str(), l.kind)).collect();
-        assert_eq!(seen, [(12, "narko", "work", TaskFlowKind::Filed), (13, "narko", "work", TaskFlowKind::Filed)]);
+        assert_eq!(seen, [(12, "niche", "work", TaskFlowKind::Filed), (13, "niche", "work", TaskFlowKind::Filed)]);
         let by = lines[0].by.as_ref().unwrap();
-        assert_eq!((by.agent.as_str(), by.host.as_deref()), ("maricon-2", Some("charlie")));
+        assert_eq!((by.agent.as_str(), by.host.as_deref()), ("maricon-2", Some("chamber")));
         let to = lines[0].to.as_ref().unwrap();
-        assert_eq!((to.agent.as_str(), to.host.as_deref()), ("agenty", Some("narko")));
+        assert_eq!((to.agent.as_str(), to.host.as_deref()), ("agenty", Some("niche")));
     }
 
     #[test]
     fn an_answer_with_no_number_reports_nothing_and_a_task_for_anyone_has_no_receiver() {
-        assert!(remote_filed("a", "x", "narko", "b", &serde_json::json!({ "error": "no" })).is_empty());
-        assert!(remote_filed("a", "x", "narko", " ", &serde_json::json!({ "num": 1, "board": "w" }))[0].to.is_none());
+        assert!(remote_filed("a", "x", "niche", "b", &serde_json::json!({ "error": "no" })).is_empty());
+        assert!(remote_filed("a", "x", "niche", " ", &serde_json::json!({ "num": 1, "board": "w" }))[0].to.is_none());
     }
 }

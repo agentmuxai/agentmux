@@ -292,8 +292,8 @@ async fn resolve_for(state: &AppState, drone_id: &str, entry: &str, purpose: &Pu
     let granted = if mismatch.is_some() {
         false
     } else {
-        let (store, id, k) = (state.identity_store.clone(), target.id.clone(), key.clone());
-        tokio::task::spawn_blocking(move || store.vault_grant_check(&id, &k).unwrap_or(false)).await.unwrap_or(false)
+        let (store, id, k, who) = (state.identity_store.clone(), target.id.clone(), key.clone(), actor(drone_id));
+        tokio::task::spawn_blocking(move || vault::agent_off::yes_stands(&store, &who, &id, &k)).await.unwrap_or(false)
     };
     if !granted && asking == Asking::Never {
         // Nothing is asked and nothing is written to the Activity: a poll that runs every few minutes would fill it.

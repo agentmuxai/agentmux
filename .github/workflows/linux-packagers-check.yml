@@ -1,0 +1,78 @@
+# owner: platform (AgentY's seat)
+name: linux-packagers-check
+
+# The release build (build-linux.yml) only builds commits that are on main, so a change to the pinned packaging
+# tools would first run there after it merged. This runs the same installer on the pull request and packs a
+# tiny program with what it installed: an AppImage (run once), a .deb and an .rpm. No AgentMux build.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/linux-packagers-check.yml
+      - .github/workflows/build-linux.yml
+      - scripts/ci-install-linux-packagers.sh
+      - scripts/ci-install-linux-packagers.test.sh
+      - scripts/linux-packagers.pins
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Pinned Linux packaging tools work
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        id: checkout_source
+        continue-on-error: true
+      - name: Wait before retrying Checkout
+        if: steps.checkout_source.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Checkout
+        uses: actions/checkout@v4
+        id: retry_checkout_source
+        if: steps.checkout_source.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Checkout attempt
+        if: steps.retry_checkout_source.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout_source.outcome == 'failure'
+
+      - name: Installer self-test
+        run: bash scripts/ci-install-linux-packagers.test.sh
+
+      - name: Install the pinned tools
+        run: bash scripts/ci-install-linux-packagers.sh
+
+      - name: Install rpmbuild
+        timeout-minutes: 10
+        run: bash scripts/ci-apt.sh install -y --no-install-recommends rpm
+
+      - name: Pack and run a tiny program
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/tiny"
+          app="$work/Tiny.AppDir"
+          mkdir -p "$app" "$work/root/opt/tiny"
+          printf '#!/bin/sh\necho tiny-runs\n' > "$app/AppRun"
+          chmod +x "$app/AppRun"
+          printf '[Desktop Entry]\nType=Application\nName=Tiny\nExec=AppRun\nIcon=tiny\nCategories=Utility;\n' > "$app/tiny.desktop"
+          printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' | base64 -d > "$app/tiny.png"
+          ARCH=x86_64 appimagetool --no-appstream --comp zstd "$app" "$work/Tiny.AppImage" 2>&1 | tee "$work/appimagetool.log"
+          if grep -i 'download' "$work/appimagetool.log"; then
+            echo "::error::appimagetool downloaded something while it built"; exit 1
+          fi
+          "$work/Tiny.AppImage" --appimage-extract-and-run | grep -x tiny-runs
+          echo tiny > "$work/root/opt/tiny/file"
+          for format in deb rpm; do
+            fpm -s dir -t "$format" --name tiny --version 1.0.0 --package "$work/tiny.$format" -C "$work/root" .
+          done
+          contents="$(dpkg-deb --contents "$work/tiny.deb")"
+          grep -q 'opt/tiny/file' <<< "$contents"
+          rpm -qpl "$work/tiny.rpm" | grep -x /opt/tiny/file

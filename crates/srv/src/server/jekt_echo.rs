@@ -5,6 +5,7 @@
 //! (SPEC_JEKT_SECURITY_AND_VISIBILITY §3.2). Moved out of `reactive.rs`.
 
 use super::AppState;
+use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
 
 /// Echo a successfully-sent jekt into the SENDER's own pane
 /// (SPEC_JEKT_SECURITY_AND_VISIBILITY §3.2).
@@ -42,6 +43,8 @@ pub(super) struct EchoTrust<'a> {
     pub reagent_verified: Option<bool>,
     pub lan_verified: Option<bool>,
     pub channel_verified: Option<bool>,
+    /// The paired person whose agent the message went to, when it is another person's.
+    pub person: Option<&'a crate::backend::reactive::types::LanPerson>,
 }
 
 impl<'a> EchoTrust<'a> {
@@ -54,6 +57,7 @@ impl<'a> EchoTrust<'a> {
             reagent_verified: req.reagent_verified,
             lan_verified: req.lan_verified,
             channel_verified: req.channel_verified,
+            person: None,
         }
     }
 }
@@ -119,6 +123,7 @@ pub(super) fn echo_jekt_to_sender_with_files(
         reagent_verified,
         lan_verified,
         channel_verified,
+        person,
     } = trust;
     let Some(src) = source_agent.filter(|s| !s.is_empty()) else {
         return;
@@ -139,6 +144,7 @@ pub(super) fn echo_jekt_to_sender_with_files(
         effective_tier: effective_tier.unwrap_or("coord"),
         delivery_tier,
         sig_verified,
+        person,
         // reagentx P1 on PR #2623: these used to be hardcoded `None, None`
         // ("sender-echo is inherently host-tier, so WAN/LAN verification is
         // meaningless here") — true for TRUST/SIG rendering alone, but as of
@@ -175,12 +181,45 @@ pub(super) fn echo_jekt_to_sender_with_files(
         &Some(state.mstore.clone()),
         &sender_reg.block_id,
     );
-    crate::backend::blockcontroller::shell::handle_append_block_file(
-        &state.broker,
+    // A record srv writes, so it says who it is from and is signed like any other: a pane names a verified
+    // sender only from that, never from the marker in the text.
+    let record = RecordOrigin::new(MessageOrigin::from_sender(&sender_reg.agent_id));
+    crate::backend::transcript::append::persist_injected_user_line(
+        Some(&state.broker),
         &sender_reg.block_id,
-        crate::backend::agent_session::OUTPUT_FILE,
         data.as_bytes(),
         Some(&state.filestore),
         global_zone.as_deref(),
+        Some(&record),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_senders_copy_is_stored_with_a_signed_origin() {
+        let state = crate::server::tests::test_state();
+        let block = uuid::Uuid::new_v4().to_string();
+        state.reactive_handler.register_agent("echo-sender", &block, None).unwrap();
+        let trust = EchoTrust {
+            delivery_tier: "host",
+            sig_verified: None,
+            reagent_verified: None,
+            lan_verified: None,
+            channel_verified: None,
+            person: None,
+        };
+
+        echo_jekt_to_sender(&state, Some("echo-sender"), "echo-target", "hello", "m-1", Some("coord"), Some(false), trust, "normal");
+
+        let stored = state.filestore.read_file(&block, crate::backend::agent_session::OUTPUT_FILE).unwrap().unwrap();
+        let line = stored.split(|b| *b == b'\n').next().unwrap();
+        let shown = crate::backend::transcript::origin_sig::vet_line(&block, line);
+        let shown: serde_json::Value = serde_json::from_slice(&shown).unwrap();
+        assert_eq!(shown["amx"]["verified"], true, "{shown}");
+        assert_eq!(shown["amx"]["origin"]["kind"], "agent");
+        assert_eq!(shown["amx"]["origin"]["from"], "echo-sender");
+    }
 }

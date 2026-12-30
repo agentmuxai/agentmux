@@ -84,9 +84,9 @@ use crate::server::AppState;
 pub async fn run(state: &AppState, workspace_id: String) -> Result<Value, String> {
     // Pre-condition + snapshot: read the workspace's tabs+blocks
     // before any dispatch. We need the tab list to drive step 2's
-    // per-tab DeleteTab dispatches, and we record block ids in the
-    // saga log so `--diag sagas` can show what was destroyed.
-    let (tab_ids, block_count, block_ids) = {
+    // per-tab DeleteTab dispatches, and the saga log says how many
+    // blocks there were.
+    let (tab_ids, block_count) = {
         let s = state.srv_state.lock().await;
         let Some(workspace) = s.workspaces.get(&workspace_id) else {
             return Err(format!(
@@ -100,13 +100,7 @@ pub async fn run(state: &AppState, workspace_id: String) -> Result<Value, String
             .iter()
             .map(|tid| s.tabs.get(tid).map(|t| t.block_ids.len()).unwrap_or(0))
             .sum();
-        let block_ids: Vec<String> = workspace
-            .tab_ids
-            .iter()
-            .filter_map(|tid| s.tabs.get(tid))
-            .flat_map(|t| t.block_ids.iter().cloned())
-            .collect();
-        (tab_ids, block_count, block_ids)
+        (tab_ids, block_count)
     };
 
     let saga_id = alloc_saga_id(state);
@@ -130,13 +124,8 @@ pub async fn run(state: &AppState, workspace_id: String) -> Result<Value, String
     // An agent's block stays when `agents:always_available` is on: parked first, so neither this
     // stop nor a tab's delete reaches it.
     let ctx = SagaCtx::new(state, saga_id);
-    let parked = super::park_agents::park_agent_blocks(&ctx, &block_ids, false).await;
-    super::agent_teardown::run_many(
-        state,
-        &super::park_agents::not_parked(&block_ids, &parked),
-        super::agent_teardown::Policy::close(),
-    )
-    .await;
+    // What is added to a tab while they stop is dealt with the same way.
+    let block_ids = super::park_agents::settle_tabs(&ctx, &tab_ids).await.block_ids;
     let result = run_saga(
         "delete_workspace",
         run_inner(ctx, workspace_id.clone(), tab_ids.clone(), block_count),

@@ -47,7 +47,9 @@ pub(crate) async fn resume_preflight(
         &identity_store,
         &cmd.block_id,
     );
-    let mut input = preflight_input_from_meta(&block.meta, bound_config_dir);
+    // An agent with its own model server runs in its private dir, whatever account is bound.
+    let own_dir = crate::backend::spawn_env::endpoint::private_config_dir_of_block(&mstore, &cmd.block_id, &block.meta);
+    let mut input = preflight_input_from_meta(&block.meta, own_dir.or(bound_config_dir));
     let session_id_field = obj::meta_get_string(&block.meta, "agent:session_id_field", "session_id");
     let block_id = cmd.block_id.clone();
 
@@ -171,6 +173,10 @@ fn preflight_input_from_meta(
             .remove("CLAUDE_CONFIG_DIR")
             .unwrap_or_default(),
     };
+    // The check reads Claude Code's transcripts. Another harness keeps its sessions elsewhere, so there is nothing
+    // to look in: the verdict is unknown and the pane says nothing.
+    let claude = matches!(obj::meta_get_string(meta, "agentProvider", "").as_str(), "" | "claude");
+    let config_dir = if claude { config_dir } else { String::new() };
 
     crate::backend::resume_preflight::PreflightInput {
         resume_flag: obj::meta_get_string(meta, "agent:resume_flag", "--resume"),
@@ -310,7 +316,18 @@ pub(crate) async fn export_session(state: &AppState, cmd: CommandSessionExportDa
     )?;
 
     let byte_count = raw_bytes.len() as u64;
-    let content = base64::engine::general_purpose::STANDARD.encode(&raw_bytes);
+    // With a path, the file is written here: an AgentMux window has no download handler to do it.
+    let content = match cmd.path.as_deref() {
+        Some(path) => {
+            let path = std::path::Path::new(path);
+            if !path.is_absolute() {
+                return Err("Not a full path to a file.".to_string());
+            }
+            agentmux_common::settings_file::write_atomic(path, &raw_bytes).map_err(|e| e.to_string())?;
+            String::new()
+        }
+        None => base64::engine::general_purpose::STANDARD.encode(&raw_bytes),
+    };
 
     Ok(SessionExportResult { content, line_count, byte_count })
 }
@@ -389,7 +406,7 @@ pub(crate) async fn activity_summary(state: &AppState, cmd: CommandActivitySumma
     }
 
     let Some(target) = ambient::call::CliTarget::from_meta(&block.meta) else {
-        tracing::debug!(block_id = %cmd.block_id, "session:activity_summary: no CLI path in meta");
+        tracing::debug!(block_id = %cmd.block_id, "session:activity_summary: no Claude Code CLI in meta");
         return Ok(empty_summary_result());
     };
 
@@ -549,7 +566,7 @@ pub(crate) async fn next_prompt_suggestion(state: &AppState, cmd: CommandNextPro
     }
 
     let Some(target) = ambient::call::CliTarget::from_meta(&block.meta) else {
-        tracing::debug!(block_id = %cmd.block_id, "session:next_prompt_suggestion: no CLI path in meta");
+        tracing::debug!(block_id = %cmd.block_id, "session:next_prompt_suggestion: no Claude Code CLI in meta");
         return Ok(empty_suggestion_result());
     };
 
@@ -564,6 +581,12 @@ pub(crate) async fn next_prompt_suggestion(state: &AppState, cmd: CommandNextPro
         slot.abandon(ambient::outcome::Outcome::EmptyDigest);
         return Ok(empty_suggestion_result());
     };
+    // A nudge or a short approval does not say what the work is. Skip the call:
+    // the prompt also says to skip, and this check does not depend on the model.
+    if !ambient::suggestion::shows_the_work(&requests.last) {
+        slot.abandon(ambient::outcome::Outcome::Gated);
+        return Ok(empty_suggestion_result());
+    }
     // The pane's running goal line, the session title: it moves on when the person moves to a new
     // request. A stored value that is not a real title is not used.
     let stored_goal = obj::meta_get_string(&block.meta, ambient::title::META_TITLE, "");

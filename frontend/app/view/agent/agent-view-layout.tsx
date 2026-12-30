@@ -52,6 +52,7 @@ import { RemotePaneBanner, type RemoteConnectionState } from "./RemotePaneBanner
 import { ShutdownOverlay } from "./shutdown/ShutdownOverlay";
 import { isForcedRow } from "./virtualization/verbosity";
 import { createSearchPaint, SearchPaintContext } from "./search/search-paint";
+import { useToolRowLineHeight } from "./tool-row-line-height";
 import { useAgentWatermark } from "./watermark/use-watermark";
 
 /** The hook groups AgentPresentationView built, handed to the parts that draw them. */
@@ -75,6 +76,8 @@ export function AgentViewLayout({ v }: { v: AgentViewParts }): JSX.Element {
     const { model, found, feed, input, late } = v;
     // The agent's name, faint, as one background image of the pane root (watermark/use-watermark.ts).
     const watermark = useAgentWatermark({ block: found.block, agentName: found.agentName, renderDormant: found.renderDormant });
+    // The line height of the tool-call rows, from Settings (tool-row-line-height.ts); the rows read it as a CSS variable.
+    const toolRowLineHeight = useToolRowLineHeight();
     // The Messages panel's state and what the conversation's rows need from it (messages/messages-state.ts).
     const messages = createMessagesPanelControls(model.blockId, isForcedRow);
     // A context-menu region under the click (the Shell drawer) owns its own menu. This handler runs first, being
@@ -105,7 +108,7 @@ export function AgentViewLayout({ v }: { v: AgentViewParts }): JSX.Element {
             // measures cells in visual px and reclaims width in layout px, and CSS `zoom` makes them disagree
             // (fractional cells, a misplaced link layer; xtermjs/xterm.js #2584). `--agent-pane-zoom` is published
             // here for other consumers (SPEC_AGENT_SHELL_DRAWER_ZOOM_COORDINATE_SPACE_2026_09_20.md).
-            style={{ "--agent-pane-zoom": String(input.zoomFactor()), "--agent-watermark": watermark() }}
+            style={{ "--agent-pane-zoom": String(input.zoomFactor()), "--agent-watermark": watermark(), "--agent-tool-row-line-height": toolRowLineHeight() }}
             onContextMenu={handleContextMenu}
             tabIndex={-1}
         >
@@ -217,7 +220,7 @@ function AgentViewOverlays({ v }: { v: AgentViewParts }): JSX.Element {
  *  working row is a sibling below the dock, not an overlay on this box
  *  (SPEC_AGENT_WORKING_ROW_ABOVE_COMPOSER_2026_09_01.md). */
 function AgentViewTranscript({ v }: { v: AgentViewParts }): JSX.Element {
-    const { model, agentId, found, feed, shown, input, late } = v;
+    const { model, agentId, found, feed, shown, input, late, failure } = v;
     const { history, liveFeed } = feed;
     const { status } = v.turn;
     // The list's "content grew while the reader is scrolled up" state, for the New activity pill.
@@ -230,7 +233,8 @@ function AgentViewTranscript({ v }: { v: AgentViewParts }): JSX.Element {
                 documentNodes={shown.shownDocument}
                 documentStateAtom={found.agentAtoms().documentStateAtom}
                 onOpenHistory={() => void openOrFocusHistoryTab({ currentBlockId: model.blockId, agentId })}
-                onAgentErrorLogin={() => {
+                // An API key has no login to run again: its row has no button.
+                onAgentErrorLogin={failure.unavailable.usesKey() ? undefined : () => {
                     // The button says "Login Again", so it forces a fresh OAuth for every provider, like the failure
                     // row's. Seeding from the personal credential here would reuse a possibly equally stale token
                     // (retro-agent-auth-relogin-noop-2026-07-01).
@@ -245,7 +249,15 @@ function AgentViewTranscript({ v }: { v: AgentViewParts }): JSX.Element {
                 newActivityRef={(a) => setNewActivitySource(() => a)}
                 scrollCommand={input.scroll.command}
                 scrollToBottomRef={(fn) => {
-                    late.scrollToBottom = fn;
+                    // Typing, sending, the New activity pill: the person is at the latest again. A queued message that is
+                    // picked up ("accepted") moves nobody who reads further up.
+                    late.scrollToBottom = (reason) => {
+                        fn(reason);
+                        if (reason !== "accepted") input.messageJump.rest();
+                    };
+                }}
+                pageOlderRef={(fn) => {
+                    late.pageOlder = fn;
                 }}
                 highlightNodeId={input.highlightId}
                 jumpTargetId={input.messageJump.markedId}
@@ -255,6 +267,7 @@ function AgentViewTranscript({ v }: { v: AgentViewParts }): JSX.Element {
                 layoutView={found.layoutView}
                 newActivityVisible={() => newActivitySource()()}
                 onJumpToNewActivity={() => late.scrollToBottom?.("new-activity-pill")}
+                jumpPhase={input.messageJump.phase}
             />
         </SearchPaintContext.Provider>
     );
@@ -333,8 +346,11 @@ function AgentViewStrip(props: { v: AgentViewParts; compactThenSwitchTo: (route:
             model={getRuntimeConfig(found.block()?.meta).model ?? ""}
             lastCompaction={latestCompaction(paneModel.document())}
             lastReplyModel={paneModel.state.context?.switchedTo != null ? null : paneModel.state.lastContextModel}
-            authStatus={turn.loginStatus()}
+            authStatus={failure.unavailable.rejectedKey() ? "unauthenticated" : turn.loginStatus()}
+            keyRejected={failure.unavailable.rejectedKey()}
             authEmail={account.authEmail()}
+            address={account.address?.()} userName={account.userName?.()}
+            runIdentity={account.runIdentity?.()}
             signInCheckedLater={isContainerAgentMode(block()?.meta?.["agentMode"])}
             canSwitchAccount={account.canSwitchAccount()}
             onSwitchAccount={account.onSwitchAccount}
@@ -352,7 +368,11 @@ function AgentViewStrip(props: { v: AgentViewParts; compactThenSwitchTo: (route:
             onOpenView={() => shown.viewControls.setPopoverOpen(!shown.viewControls.popoverOpen())}
             showJumpPrevious={props.v.input.messageJump.canJump}
             jumpAtOldest={props.v.input.messageJump.atOldest}
+            jumpPhase={props.v.input.messageJump.phase}
             onJumpPrevious={props.v.input.messageJump.previous}
+            showJumpNext={props.v.input.messageJump.away}
+            jumpNextIsEnd={props.v.input.messageJump.nextIsEnd}
+            onJumpNext={props.v.input.messageJump.next}
         />
     );
 }
@@ -379,6 +399,7 @@ function AgentViewBottom({ v }: { v: AgentViewParts }): JSX.Element {
                 pendingDecisions={turn.pendingDecisions}
                 onDecide={turn.handleDecide}
                 pendingQuestions={turn.pendingQuestions}
+                mayAutoAnswer={turn.mayAutoAnswer}
                 onAnswer={turn.handleAnswer}
                 onCancel={turn.handleCancel}
                 pendingMessages={streams.pendingMessages}
@@ -415,6 +436,7 @@ function AgentViewBottom({ v }: { v: AgentViewParts }): JSX.Element {
 
             <AgentComposerRegion
                 commands={commands} offline={failure.offline}
+                rejectedKey={failure.unavailable.rejectedKey}
                 model={model}
                 agentName={found.agentName}
                 onTyping={() => late.scrollToBottom?.("typing")}

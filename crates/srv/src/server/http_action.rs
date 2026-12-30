@@ -44,7 +44,7 @@ const MAX_FIELD: usize = 200;
 /// The `service.method` calls that are not recorded when they carry no agent token: reads, and the window's
 /// own bookkeeping, which it makes constantly. A method in no list is recorded.
 const QUIET: &[&str] = &[
-    "object.GetObject", "object.GetObjects",
+    "object.GetObject", "object.GetObjects", "object.UpdateOutputMeta",
     "client.GetClientData", "client.GetTab", "client.GetAllConnStatus", "client.FocusWindow", "client.TelemetryUpdate",
     "window.GetWindow", "window.FindWindowByLabel", "window.SaveSessionSnapshot", "window.TakeRestoredWindows",
     "window.ListClosedWindows", "window.WindowAgents", "window.PlaceWindowSlots", "window.SetWindowPosAndSize",
@@ -61,8 +61,8 @@ const META_WRITE: &str = "object.UpdateObjectMeta";
 /// shell's directory); a write of only these, with no agent token, is not recorded.
 const QUIET_META_KEYS: &[&str] = &[
     "term:ambient_summary", "term:ambient_summary_at", "term:ambient_summary_turn", "term:osc_title", "term:restored_summary",
-    "term:last_prompt", "term:last_prompt_at", "term:human_turns", "term:next_prompt_suggestion", "term:next_prompt_suggestion_gen",
-    "term:question_timer", "term:awaiting_user", "term:awaiting_confirm", "cmd:cwd",
+    "term:restored_summary_from_prompt", "term:last_prompt", "term:last_prompt_at", "term:human_turns", "term:next_prompt_suggestion",
+    "term:next_prompt_suggestion_gen", "term:question_timer", "term:awaiting_user", "term:awaiting_confirm", "cmd:cwd",
 ];
 /// The services that are the host's own plumbing (the credential bridge, the host's registration): a call of
 /// them with no agent token is not recorded while it succeeds, and is when it is refused or fails.

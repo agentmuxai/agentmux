@@ -67,6 +67,19 @@ pub fn sealed_data_exists() -> bool {
     SEALED_DATA.load(Ordering::SeqCst)
 }
 
+/// Forgets that sealed data exists. Only for [`super::key_reset`], after the person discarded it and a new key
+/// was made.
+pub(super) fn forget_sealed_data() {
+    SEALED_DATA.store(false, Ordering::SeqCst);
+}
+
+/// A new random key, not stored anywhere yet.
+pub(super) fn random_key() -> Result<Key, String> {
+    let mut key: Key = Zeroizing::new([0u8; KEY_LEN]);
+    SystemRandom::new().fill(&mut key[..]).map_err(|_| "the system's random source failed".to_string())?;
+    Ok(key)
+}
+
 /// Why no new Vault key may be made, if `sealed_data` is set: said in the person's terms.
 fn refuse_new_key(sealed_data: bool) -> Option<String> {
     sealed_data.then(|| {
@@ -85,14 +98,15 @@ pub fn key(create: bool) -> Result<Key, String> {
     if let Some(k) = cached.as_ref() {
         return Ok(k.clone());
     }
+    let mut made = false;
     let key = match secret_store::get_optional(KEY_ID).map_err(|e| explain_key_error(&e))? {
         Some(hex_key) => decode_key(&hex_key)?,
         None if create => {
+            made = true;
             if let Some(refused) = refuse_new_key(sealed_data_exists()) {
                 return Err(refused);
             }
-            let mut k: Key = Zeroizing::new([0u8; KEY_LEN]);
-            SystemRandom::new().fill(&mut k[..]).map_err(|_| "the system's random source failed".to_string())?;
+            let k = random_key()?;
             let encoded = Zeroizing::new(hex::encode(&k[..]));
             secret_store::put_plain(KEY_ID, &encoded)?;
             tracing::info!(backend = secret_store::backend_name(), "vault: created the Vault key");
@@ -107,6 +121,7 @@ pub fn key(create: bool) -> Result<Key, String> {
     };
     *cached = Some(key.clone());
     drop(cached);
+    super::key_holder::note(&key, made);
     // The key is readable now: the file store (headless) seals what it already holds with it,
     // where systemd-creds was not usable and the entries are plain 0600 files.
     crate::identity::secret_store::seal_plain_file_entries(&key);
@@ -152,6 +167,7 @@ pub fn stored_key() -> Result<Option<Key>, String> {
     };
     *cached = Some(key.clone());
     drop(cached);
+    super::key_holder::note(&key, false);
     crate::identity::secret_store::seal_plain_file_entries(&key);
     Ok(Some(key))
 }
@@ -162,6 +178,7 @@ pub(crate) fn install_key(key: Key) {
     let mut cached = CACHED.lock().unwrap_or_else(|p| p.into_inner());
     *cached = Some(key.clone());
     drop(cached);
+    super::key_holder::note(&key, true);
     crate::identity::secret_store::seal_plain_file_entries(&key);
 }
 
@@ -290,9 +307,21 @@ pub fn open(key: &Key, entry_id: &str, sealed: &[u8]) -> Result<Parts, String> {
     Ok(Parts(map))
 }
 
+/// Puts [`test_key`] in a test's stand-in keychain, as a run that made the Vault key leaves it: a later read finds it.
+#[cfg(any(test, feature = "test-support"))]
+pub fn store_test_key() {
+    crate::identity::secret_store::put_plain(KEY_ID, &hex::encode(&test_key()[..])).expect("the stand-in keychain takes the key");
+}
+
 #[cfg(any(test, feature = "test-support"))]
 pub fn test_key() -> Key {
     Zeroizing::new([7u8; KEY_LEN])
+}
+
+/// Empties the process's copy of the key, as a new process would start.
+#[cfg(any(test, feature = "test-support"))]
+pub fn forget_cached() {
+    *CACHED.lock().unwrap_or_else(|p| p.into_inner()) = None;
 }
 
 /// Tests use [`test_key`] instead of the keychain.
@@ -332,6 +361,128 @@ mod tests {
         assert!(refuse_new_key(false).is_none());
         let said = refuse_new_key(true).unwrap();
         assert!(said.contains("sealed with it exists") && said.contains("a new key is not made"), "{said}");
+    }
+
+    /// Reading a locked item opens the system's dialog and waits on it: no read of the stored key is made, and the
+    /// refusal isn't kept, so the key reads as before once the keyring is unlocked.
+    #[test]
+    fn a_locked_keyring_is_not_read_for_the_vault_key_and_the_key_is_back_once_unlocked() {
+        if crate::test_support::ran_in_own_process() { return; } // it forgets the Vault key, which every test here shares
+        crate::identity::secret_store::stand_in::keep_to_the_keychain();
+        use crate::identity::linux_keyring::fake;
+        forget_cached();
+        secret_store::put_plain(KEY_ID, &hex::encode(&test_key()[..])).unwrap();
+
+        fake::set_locked(true);
+        let reads = [
+            key(false).map(|_| ()),
+            key(true).map(|_| ()),
+            stored_key().map(|_| ()),
+            stored_key_fresh().map(|_| ()),
+            stored_key_fresh_or_damaged().map(|_| ()),
+        ];
+        for read in reads {
+            let refused = read.unwrap_err();
+            assert!(refused.contains("unlock your keyring"), "{refused}");
+        }
+        assert!(cached().is_none());
+        assert_eq!(fake::dialogs(), 0);
+
+        fake::set_locked(false);
+        assert!(*key(false).unwrap() == *test_key());
+    }
+
+    /// The pane's list says nothing of its own about a locked keyring: the pane has its strip for that, with Unlock.
+    #[test]
+    fn the_panes_list_reports_no_problem_for_a_locked_keyring() {
+        if crate::test_support::ran_in_own_process() { return; } // it forgets the Vault key, which every test here shares
+        use super::super::{create_in, list_for_pane, NewEntry, Store};
+        use crate::backend::storage::vault::PERSONAL_VAULT;
+        use crate::identity::linux_keyring::fake;
+        forget_cached();
+        secret_store::put_plain(KEY_ID, &hex::encode(&test_key()[..])).unwrap();
+        let store = Store::open_in_memory().unwrap();
+        store.apply_identity_schema_for_tests().unwrap();
+        let note = NewEntry { kind: "note".into(), label: "made-up".into(), fields: Default::default(), tags: Vec::new(), parts: parts(&[("text", "made-up text")]) };
+        create_in(&store, note, PERSONAL_VAULT).unwrap();
+
+        forget_cached();
+        fake::set_locked(true);
+        let (entries, problem) = list_for_pane(&store).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(problem, None);
+        assert_eq!(fake::dialogs(), 0);
+
+        fake::set_locked(false);
+        let (entries, problem) = list_for_pane(&store).unwrap();
+        assert_eq!(problem, None);
+        assert_eq!(entries[0].parts_set, ["text"]);
+    }
+
+    /// The strip is shown for any lock, and says whether the Vault still opens: it does while its key is already read.
+    #[test]
+    fn the_pane_is_told_of_a_lock_after_the_vault_key_was_read() {
+        if crate::test_support::ran_in_own_process() { return; } // it forgets the Vault key, which every test here shares
+        use super::super::keyring_state;
+        use crate::identity::linux_keyring::fake;
+        forget_cached();
+        secret_store::put_plain(KEY_ID, &hex::encode(&test_key()[..])).unwrap();
+
+        fake::set_locked(true);
+        let state = keyring_state();
+        assert!(state.keyring_locked && !state.vault_opens);
+
+        fake::set_locked(false);
+        key(false).unwrap();
+        assert!(!keyring_state().keyring_locked);
+
+        fake::set_locked(true);
+        let state = keyring_state();
+        assert!(state.keyring_locked && state.vault_opens);
+        assert_eq!(fake::dialogs(), 0);
+        fake::set_locked(false);
+    }
+
+    /// With the key already read a login's parts open, so a code that isn't there is missing and not locked away.
+    #[test]
+    fn a_missing_code_is_told_as_missing_while_the_vault_still_opens() {
+        if crate::test_support::ran_in_own_process() { return; } // it forgets the Vault key, which every test here shares
+        use super::super::no_code_seed;
+        use crate::identity::linux_keyring::fake;
+        forget_cached();
+        secret_store::put_plain(KEY_ID, &hex::encode(&test_key()[..])).unwrap();
+        key(false).unwrap();
+        fake::set_locked(true);
+        assert!(no_code_seed("no such part".into()).contains("no one-time code seed"));
+        fake::set_locked(false);
+    }
+
+    #[test]
+    fn a_locked_keyring_is_not_told_as_a_login_without_a_code() {
+        if crate::test_support::ran_in_own_process() { return; } // it forgets the Vault key, which every test here shares
+        use super::super::no_code_seed;
+        use crate::identity::linux_keyring::fake;
+        forget_cached();
+        fake::set_locked(true);
+        assert_eq!(no_code_seed("the keyring is locked".into()), "the keyring is locked");
+        fake::set_locked(false);
+        assert!(no_code_seed("no such part".into()).contains("no one-time code seed"));
+    }
+
+    /// A locked keyring is never taken for an empty one: a provider may hide locked items, so no key is made.
+    #[test]
+    fn no_vault_key_is_made_while_the_keyring_is_locked() {
+        if crate::test_support::ran_in_own_process() { return; } // it forgets the Vault key, which every test here shares
+        crate::identity::secret_store::stand_in::keep_to_the_keychain();
+        secret_store::delete(KEY_ID).unwrap();
+        use crate::identity::linux_keyring::fake;
+        forget_cached();
+
+        fake::set_locked(true);
+        assert!(key(true).is_err());
+
+        fake::set_locked(false);
+        assert!(stored_key().unwrap().is_none(), "nothing was made while it was locked");
     }
 
     #[test]

@@ -102,7 +102,7 @@ pub fn resolve_shared_instances_dir() -> Option<PathBuf> {
 /// #1387–#1396). Backing the `agent:<defId>:current` FileStore zone with a store
 /// rooted here makes a conversation load when you open the agent from *any*
 /// build/channel — the open path reads the same zone regardless of which channel
-/// wrote it. See `docs/analysis/ANALYSIS_CROSS_CHANNEL_CONVERSATION_HISTORY_2026_06_14.md`.
+/// wrote it. See `ANALYSIS_CROSS_CHANNEL_CONVERSATION_HISTORY_2026_06_14`.
 ///
 /// Returns `None` only if the global shared root can't be resolved — caller
 /// treats this as "global transcripts disabled" and falls back to the
@@ -177,7 +177,8 @@ pub fn resolve_state_root() -> Option<PathBuf> {
 }
 
 /// The same root while this srv has given the folder up: only for a plain file it reads and never
-/// writes (the jekt audit file), where an earlier srv's lines are still the account's record.
+/// writes (the jekt audit file), where an earlier srv's lines are still the account's record, and for the containers'
+/// login folder, which srv only makes and mounts.
 pub fn state_root_ignoring_deferral() -> Option<PathBuf> {
     // A test's home override puts everything under one root; otherwise the launcher's state folder, else the host's.
     if std::env::var_os("AGENTMUX_HOME_OVERRIDE").is_some_and(|s| !s.is_empty()) {
@@ -336,7 +337,7 @@ mod tests {
     fn falls_back_to_home() {
         let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         clear();
-        // No env set — uses dirs::home_dir()/.agentmux/shared. Non-None.
+        // No env set — uses agentmux_common::home::dir()/.agentmux/shared. Non-None.
         assert!(resolve_shared_registry_dir().is_some());
     }
 

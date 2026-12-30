@@ -393,13 +393,14 @@ pub(crate) fn check(
 /// banner that asks the person something, the bypass the person granted,
 /// what the agent did and whether the person paused it, what opened a
 /// popup, the sites a pane is limited to, and which agent coaches a worker.
-pub(crate) fn srv_only_keys() -> [&'static str; 15] {
+pub(crate) fn srv_only_keys() -> [&'static str; 16] {
     [
         OWNER_META_KEY,
         LAST_DRIVER_META_KEY,
         GIVEN_BACK_META_KEY,
         TOOK_CONTROL_META_KEY,
         crate::server::browser_allowlist::ALLOWED_META_KEY,
+        crate::server::browser_allowlist::OPENED_META_KEY,
         crate::server::browser_attention::ATTENTION_META_KEY,
         crate::server::browser_bypass::BYPASS_META_KEY,
         crate::server::browser_actions::ACTIONS_META_KEY,
@@ -456,6 +457,7 @@ pub(crate) fn guard_client_meta_write(oref: &str, meta: &MetaMapType) -> Result<
         crate::server::browser_actions::ACTIONS_META_KEY,
         crate::server::browser_actions::PAUSED_META_KEY,
         crate::server::browser_allowlist::ALLOWED_META_KEY,
+        crate::server::browser_allowlist::OPENED_META_KEY,
         crate::server::browser_identity::IDENTITY_META_KEY,
         crate::server::browser_popup::POPUP_OF_META_KEY,
         crate::server::browser_popup::POPUP_FROM_META_KEY,

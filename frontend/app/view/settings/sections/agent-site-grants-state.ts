@@ -11,7 +11,7 @@ import { RpcApi, type AgentDefinition } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { sortByLastUsed } from "@/app/view/agent/agent-recency";
 import type { BrowserGrantsResult } from "@/types/rpc/BrowserGrantsResult";
-import { completeGrants } from "./agent-site-grants-model";
+import { completeGrants, originOf } from "./agent-site-grants-model";
 
 export type TerminalChoice = "none" | "terminal" | "terminal_ask";
 
@@ -74,6 +74,12 @@ export function createAgentSiteGrants() {
     const add = async () => {
         const agent = picked();
         if (!agent || !site().trim()) return;
+        // Setting a row again replaces its powers and its other sites: an existing row is changed on the row.
+        const held = data()?.rows.find((r) => r.agent.toLowerCase() === agent.slug.toLowerCase() && r.origins[0] === originOf(site()));
+        if (held) {
+            setChangeError(`${agentName(agent)} is already allowed on ${site().trim()}: change what it may do on its row above.`);
+            return;
+        }
         const ok = await run(`let ${agentName(agent)} onto ${site().trim()}`, () =>
             RpcApi.BrowserGrantsSetCommand(TabRpcClient, {
                 agent: agent.slug,

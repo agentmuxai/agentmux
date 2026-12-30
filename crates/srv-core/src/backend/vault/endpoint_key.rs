@@ -34,24 +34,58 @@ pub fn problem(store: &Store, entry_id: &str, agent_id: &str) -> Option<String> 
     })
 }
 
+/// The Vault's answer to whether an entry is one an agent may use, kept apart for a caller that serves for as long as the agent
+/// runs (`agy_vertex`): a refusal ends that for good, a Vault that could not be read right now does not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Check {
+    /// The entry is one the agent may use.
+    Allowed,
+    /// The Vault says no: the entry is gone, is not an api-key, is kept for the person, or is in a Vault not opened to the agent.
+    Denied(String),
+    /// The Vault could not be read (a busy or locked database): nothing is known, and it may be asked again.
+    CouldNotCheck(String),
+}
+
+/// [`problem`], told as a [`Check`]. Logs nothing and reads no value.
+pub fn check(store: &Store, entry_id: &str, agent_id: &str) -> Check {
+    match why(store, entry_id, agent_id) {
+        None => Check::Allowed,
+        Some(Why::Denied(text)) => Check::Denied(text),
+        Some(Why::Unreadable(text)) => Check::CouldNotCheck(text),
+    }
+}
+
+/// Why an entry is not usable: refused by the Vault, or the Vault could not be read.
+enum Why {
+    Denied(String),
+    Unreadable(String),
+}
+
 fn reason(store: &Store, entry_id: &str, agent_id: &str) -> Option<String> {
+    why(store, entry_id, agent_id).map(|w| match w {
+        Why::Denied(text) | Why::Unreadable(text) => text,
+    })
+}
+
+fn why(store: &Store, entry_id: &str, agent_id: &str) -> Option<Why> {
     let row = match store.vault_get(entry_id) {
         Ok(Some(row)) => row,
-        Ok(None) => return Some(format!("the Vault has no entry {entry_id}")),
-        Err(e) => return Some(e.to_string()),
+        Ok(None) => return Some(Why::Denied(format!("the Vault has no entry {entry_id}"))),
+        Err(e) => return Some(Why::Unreadable(e.to_string())),
     };
     if row.kind != "api-key" {
-        return Some(format!("{} is not an api-key entry", row.label));
+        return Some(Why::Denied(format!("{} is not an api-key entry", row.label)));
     }
     // What the person keeps behind their own question is not put to work for an agent without it.
     let tags = login_tags::tags_of(&row);
     if login_tags::has_tag(&tags, no_card::PERSON_ONLY_TAG) || login_tags::has_tag(&tags, login_tags::MASTER_TAG) {
-        return Some(format!("{} is kept for the person only", row.label));
+        return Some(Why::Denied(format!("{} is kept for the person only", row.label)));
     }
     match vaults::entry_usable(store, entry_id, Some(agent_id)) {
         Ok(true) => None,
-        Ok(false) => Some(format!("{} is in a Vault the person has not opened to this agent", row.label)),
-        Err(e) => Some(e),
+        Ok(false) => Some(Why::Denied(format!("{} is in a Vault the person has not opened to this agent", row.label))),
+        // `entry_usable` fails only when the Vault's rows could not be read.
+        Err(e) => Some(Why::Unreadable(e)),
     }
 }
 
@@ -68,6 +102,11 @@ pub fn for_launch(store: &Store, entry_id: &str, agent_id: &str, agent_slug: &st
 pub fn for_launch_as(store: &Store, entry_id: &str, agent_id: &str, agent_slug: &str, used: &str) -> Result<zeroize::Zeroizing<String>, String> {
     if let Some(why) = problem(store, entry_id, agent_id) {
         return Err(why);
+    }
+    // The person's switch, kept under the agent's name, stops this use as any other.
+    if store.vault_agent_is_off(agent_slug, entry_id).map_err(|e| e.to_string())? {
+        tracing::info!(entry = %entry_id, agent = %agent_slug, "a Vault key was not put to use: the agent is turned off");
+        return Err(NOT_AVAILABLE.to_string());
     }
     let row = store.vault_get(entry_id).map_err(|e| e.to_string())?.ok_or_else(|| format!("the Vault has no entry {entry_id}"))?;
     let kind = kinds::kind(&row.kind).ok_or_else(|| format!("entry {} has an unknown kind", row.id))?;
@@ -161,6 +200,16 @@ mod tests {
         assert_eq!(line(REVOKED).outcome, "refused");
         assert!(line(REFUSED).reason.contains("Vertex tokens"));
         assert!(!log.iter().any(|l| l.entry_id == "gone"), "none for a missing entry");
+    }
+
+    #[test]
+    fn check_says_allowed_or_denied_with_the_reason() {
+        let (store, id) = store_with("api-key", "Vertex key", "value");
+        assert_eq!(check(&store, &id, "a1"), Check::Allowed);
+        assert!(matches!(check(&store, "nope", "a1"), Check::Denied(_)));
+        assert!(store.vault_set("personal", "Personal", "named", "[\"a2\"]").unwrap());
+        assert!(matches!(check(&store, &id, "a1"), Check::Denied(_)), "a Vault not opened to the agent is a refusal");
+        assert_eq!(check(&store, &id, "a2"), Check::Allowed);
     }
 
     #[test]

@@ -19,8 +19,8 @@
  *      - Enum value mismatch → error listing allowed values.
  *   4. Invokes the handler with the validated arg.
  *   5. Formats the result:
- *      - "ok" → log the success message (if any) at info level
- *      - "error" → log at warn level
+ *      - "ok" → log the success message (if any) at info level; an `answer` also opens the log
+ *      - "error" → log at warn level and open the log, or the person never sees why
  *      - "passthrough" → caller falls through
  *
  * Handlers are pure async functions — they return a SlashResult and the
@@ -54,7 +54,15 @@ export async function dispatchSlashCommand(
     const cmd = registry.lookup(name);
     if (!cmd) return { kind: "passthrough" };
 
-    const result = await runValidatedHandler(cmd, arg, ctx);
+    let result: SlashResult;
+    try {
+        result = await runValidatedHandler(cmd, arg, ctx);
+    } catch (err: unknown) {
+        result = {
+            kind: "error",
+            message: t("slashDispatch.failed", { name: cmd.name, reason: formatThrown(err) }),
+        };
+    }
     formatResult(cmd, result, ctx);
     return { kind: "handled" };
 }
@@ -82,17 +90,18 @@ async function runValidatedHandler(
         const choices = typeof cmd.arg.choices === "function" ? cmd.arg.choices(ctx) : cmd.arg.choices;
         if (arg === "") {
             if (cmd.arg.required) {
+                let picked: string;
                 try {
-                    const picked = await ctx.openPicker({
+                    picked = await ctx.openPicker({
                         title: t("slashDispatch.select", { name: cmd.name }),
                         choices,
                     });
-                    return cmd.handler(ctx, picked);
                 } catch {
                     return { kind: "ok" };
                 }
+                return await cmd.handler(ctx, picked);
             }
-            return cmd.handler(ctx, "");
+            return await cmd.handler(ctx, "");
         }
         const match = matchEnumChoice(choices, arg);
         if (!match) {
@@ -101,7 +110,7 @@ async function runValidatedHandler(
                 message: t("slashDispatch.unknownValue", { name: cmd.name, value: arg, choices: choices.map((c) => c.value).join(" | ") }),
             };
         }
-        return cmd.handler(ctx, match.value);
+        return await cmd.handler(ctx, match.value);
     }
 
     if (cmd.arg.kind === "freeform") {
@@ -111,23 +120,38 @@ async function runValidatedHandler(
                 message: t("slashDispatch.requiresArgument", { name: cmd.name, placeholder: cmd.arg.placeholder }),
             };
         }
-        return cmd.handler(ctx, arg);
+        return await cmd.handler(ctx, arg);
     }
 
     // kind === "dynamic" — resolve completions and open picker if empty.
     if (arg === "") {
+        let choices: SlashChoice[];
         try {
-            const choices = await cmd.arg.completions(ctx);
-            const picked = await ctx.openPicker({
+            choices = await cmd.arg.completions(ctx);
+        } catch (err: unknown) {
+            return {
+                kind: "error",
+                message: t("slashDispatch.choicesFailed", { name: cmd.name, reason: formatThrown(err) }),
+            };
+        }
+        let picked: string;
+        try {
+            picked = await ctx.openPicker({
                 title: t("slashDispatch.select", { name: cmd.name }),
                 choices,
             });
-            return cmd.handler(ctx, picked);
         } catch {
             return { kind: "ok" };
         }
+        return await cmd.handler(ctx, picked);
     }
-    return cmd.handler(ctx, arg);
+    return await cmd.handler(ctx, arg);
+}
+
+/** Format an unknown thrown error into readable text. */
+function formatThrown(err: unknown): string {
+    const msg = (err as { message?: unknown })?.message;
+    return String(msg || err || "error");
 }
 
 /**
@@ -155,11 +179,13 @@ function formatResult(
     if (result.kind === "ok") {
         if (result.message) {
             ctx.log("system", result.message);
+            if (result.answer) ctx.showLog?.();
         }
         return;
     }
     if (result.kind === "error") {
         ctx.log("system", result.message, "warn");
+        ctx.showLog?.();
         return;
     }
     // passthrough from a handler is a noop here — the dispatcher returns

@@ -114,6 +114,16 @@ pub struct AuditEnd {
     pub links: AuditLinks,
 }
 
+/// Why a turn has no dollars ([`AuditCost::usd_missing`]).
+pub mod usd_missing {
+    /// The first turn after an agent went on with an earlier conversation: the total it reported holds that history.
+    pub const AFTER_RESUME: &str = "after_resume";
+    /// The row is from a version that kept the conversation's total and not the turn's own cost.
+    pub const OLDER_ROW: &str = "older_row";
+    /// The harness prices a model it does not know as one of its own: a model route, or the agent's own server.
+    pub const NO_PRICE: &str = "no_price";
+}
+
 /// What an entry cost, in tokens. Estimated from the message's length unless `basis` says measured.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
@@ -133,6 +143,10 @@ pub struct AuditCost {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub usd: Option<f64>,
+    /// Why a turn that cost something has no `usd` ([`usd_missing`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub usd_missing: Option<String>,
     /// `measured` or `estimated`.
     pub basis: String,
 }

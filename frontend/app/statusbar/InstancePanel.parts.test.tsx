@@ -131,8 +131,8 @@ const getObject = (oref: string) => {
     if (oref.startsWith("workspace:")) return h.workspaces[oref.slice("workspace:".length)] ?? null;
     return null;
 };
-vi.mock("@/store/mos", () => ({ getObjectValue: (o: string) => getObject(o), getMuxObjectAtom: (o: string) => () => getObject(o), makeORef: (t: string, id: string) => `${t}:${id}` }));
-vi.mock("@/app/store/mos", () => ({ getObjectValue: (o: string) => getObject(o), getMuxObjectAtom: (o: string) => () => getObject(o), makeORef: (t: string, id: string) => `${t}:${id}` }));
+vi.mock("@/store/mos", () => ({ getMuxObjectLoadingAtom: () => () => null, getObjectValue: (o: string) => getObject(o), getMuxObjectAtom: (o: string) => () => getObject(o), makeORef: (t: string, id: string) => `${t}:${id}` }));
+vi.mock("@/app/store/mos", () => ({ getMuxObjectLoadingAtom: () => () => null, getObjectValue: (o: string) => getObject(o), getMuxObjectAtom: (o: string) => () => getObject(o), makeORef: (t: string, id: string) => `${t}:${id}` }));
 vi.mock("@/store/services", () => services());
 vi.mock("@/app/store/services", () => services());
 vi.mock("@/app/window/window-close", () => ({
@@ -141,7 +141,7 @@ vi.mock("@/app/window/window-close", () => ({
         onRemoving?.();
     },
     reopenClosedWindow: async (ws: string) => void log(`reopenClosedWindow ${ws}`),
-    removeClosedWindow: async (ws: string) => void log(`removeClosedWindow ${ws}`),
+    requestRemoveClosedWindow: async (w: { workspaceid: string }) => void log(`removeClosedWindow ${w.workspaceid}`),
 }));
 vi.mock("@/app/element/ui/open-menu-at", async (original) => ({
     ...(await original<typeof import("@/app/element/ui/open-menu-at")>()),

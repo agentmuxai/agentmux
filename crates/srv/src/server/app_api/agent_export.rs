@@ -25,6 +25,7 @@ use super::agent_lifecycle::{actor_of, refuse, Actor, Refusal};
 use crate::backend::agent_archive::build::{self, Inputs, Options};
 use crate::backend::agent_archive::Limits;
 use crate::server::caller::Caller;
+use crate::server::quit_holds::QUIT_HOLDS;
 use crate::server::state::AppState;
 
 /// The audit entry's action.
@@ -40,7 +41,8 @@ pub(crate) struct ExportRequest {
     /// What to put in: `memory`, `history` (default: both).
     #[serde(default)]
     include: Option<Vec<String>>,
-    /// Also withhold anything shaped like a key or token. A saved file does by default.
+    /// Also withhold anything shaped like a key or token. A saved file does by default; a move (`hand_over`) does not, and
+    /// carries memory and history as they are: only the values AgentMux holds are withheld from it.
     #[serde(default)]
     scrub: Option<bool>,
     /// Where to write it, under the caller's working folder (default: `exports/<slug>-<time>.abf` there).
@@ -55,12 +57,21 @@ pub(crate) struct ExportRequest {
     /// the tool: only the move sets it.
     #[serde(skip)]
     hand_over_to: Option<String>,
+    /// The file is a move's own, kept in AgentMux's data folder for the owner alone and not in any agent's folder. Not an
+    /// argument of the tool: only the move sets it.
+    #[serde(skip)]
+    kept_by_move: bool,
 }
 
 impl ExportRequest {
     /// The export a move makes: the agent stopped, marked handed over to the computer `to`, and written to a file.
     pub(super) fn for_move(agent: &str, to: &str) -> Self {
-        Self { agent: Some(agent.to_string()), include: None, scrub: None, to: None, hand_over: true, hand_over_to: Some(to.to_string()) }
+        Self { agent: Some(agent.to_string()), include: None, scrub: Some(false), to: None, hand_over: true, hand_over_to: Some(to.to_string()), kept_by_move: true }
+    }
+
+    /// Whether the key-shape pass runs: on for a saved file, off for a move, unless the request says.
+    fn scrubs(&self) -> bool {
+        self.scrub.unwrap_or(!self.hand_over)
     }
 }
 
@@ -107,7 +118,7 @@ fn audit(state: &AppState, actor: &Actor, target: &str, ok: bool, error: Option<
 pub(super) async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) -> Result<Value, Refusal> {
     let internal = |e: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents export: {e}"));
     let (memory, history) = parse_include(req.include.as_deref())?;
-    let scrub_shape = req.scrub.unwrap_or(true);
+    let scrub_shape = req.scrubs();
 
     let mstore = state.mstore.clone();
     let asked = req.agent.clone().unwrap_or_else(|| actor.uid().to_string());
@@ -139,10 +150,16 @@ pub(super) async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) 
             "an agent cannot hand itself over: it keeps running and receiving messages until it is stopped, so it would still be alive here when the file is imported elsewhere. Ask the agent that leads it, or the person in My Agents, to export it with hand_over: true.",
         ));
     }
+    // Before anything is stopped or marked.
+    route_to_copy(state, &target, "export or move it")?;
+    // A quit waits for it: a cut move would leave the agent marked as handed over with no file.
+    let _quit = QUIT_HOLDS.hold("agent export");
     // The mark goes on before the agent is stopped and the file is built, so no start or message can bring it back to life in between.
     let _one_at_a_time = if req.hand_over { Some(claim_hand_over(&target)?) } else { None };
     let prior = if req.hand_over { Some(raise_fence(state, actor, &target).await?) } else { None };
-    let written = write_archive(state, &target, writer, req.to.as_deref(), (memory, history, scrub_shape)).await;
+    let kept_in = req.kept_by_move.then(super::agent_move_archive::dir);
+    let hand_over_to = req.hand_over.then(|| req.hand_over_to.clone().unwrap_or_else(|| "a file".to_string()));
+    let written = write_archive(state, &target, writer, req.to.as_deref(), (memory, history, scrub_shape), kept_in.as_deref(), hand_over_to).await;
     let (file, report, bytes) = match written {
         Ok(w) => w,
         Err(r) => {
@@ -174,24 +191,107 @@ pub(super) async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) 
         "signed": signed,
         "key_shapes_withheld": scrub_shape,
         "warnings": report.warnings,
-        "not_in_it": "Vault values and grants, API keys and account sign-ins, the agent's keys, its browser sign-ins, Global Memory, other agents, its working folder's files and the provider's own session file. The history is carried as it is: a secret someone pasted into the conversation that is not a value AgentMux holds is in the file.",
+        "not_in_it": "Vault values and grants, API keys and account sign-ins, skills and picked instruction sets, the agent's keys, its browser sign-ins, Global Memory, other agents, its working folder's files and the provider's own session file. The history is carried as it is: a secret someone pasted into the conversation that is not a value AgentMux holds is in the file.",
     }))
 }
 
-/// Builds and writes the file: under the caller's working folder, from a frozen read of the agent's stores.
+/// The model route a copy of `target` carries. One that is saved and can't be read refuses the export or the move: the copy
+/// would arrive with none, on its harness's own sign-in, and nothing would say so. `then` is what the caller does once a model
+/// is picked, for the refusal to say.
+pub(super) fn route_to_copy(state: &AppState, target: &crate::backend::storage::AgentDefinition, then: &str) -> Result<Option<crate::backend::model_gateway::launch::Choice>, Refusal> {
+    crate::backend::model_gateway::launch::saved_choice(&state.mstore, &target.id)
+        .map_err(|e| refuse(StatusCode::CONFLICT, format!("{}'s saved model route can't be read ({e}). Pick a model for it, then {then}.", target.name)))
+}
+
+/// Builds and writes the file from a frozen read of the agent's stores: under the caller's working folder, or, for a move,
+/// in `kept_in` (AgentMux's own folder for move archives, readable by this user alone).
 async fn write_archive(
     state: &AppState,
     target: &crate::backend::storage::AgentDefinition,
     caller_def: &crate::backend::storage::AgentDefinition,
     to: Option<&str>,
     (memory, history, scrub_shape): (bool, bool, bool),
+    kept_in: Option<&Path>,
+    hand_over_to: Option<String>,
 ) -> Result<(PathBuf, build::Report, u64), Refusal> {
-    let base = PathBuf::from(crate::backend::project_instructions::effective_working_dir(&caller_def.working_directory, &caller_def.name));
     let stamp = agentmux_common::time::now_ms();
+    if let Some(dir) = kept_in {
+        let private = |e: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents export: {e}"));
+        super::agent_move_archive::make_dir_private(dir).map_err(private)?;
+        let file = super::agent_move_archive::file_in(dir, &target.slug, stamp);
+        let (report, bytes) = write_archive_file(state, target, &file, (memory, history, scrub_shape), hand_over_to).await?;
+        if let Err(e) = super::agent_move_archive::make_file_private(&file) {
+            let _ = std::fs::remove_file(&file);
+            return Err(private(e));
+        }
+        return Ok((file, report, bytes));
+    }
+    let base = PathBuf::from(crate::backend::project_instructions::effective_working_dir(&caller_def.working_directory, &caller_def.name));
     let to = to.map(|t| host_path_for(caller_def, &base, t));
     let file = resolve_output(&base, to.as_deref(), &format!("{}-{stamp}.{EXTENSION}", target.slug))?;
-    let (report, bytes) = write_archive_file(state, target, &file, (memory, history, scrub_shape)).await?;
+    let (report, bytes) = write_archive_file(state, target, &file, (memory, history, scrub_shape), hand_over_to).await?;
     Ok((file, report, bytes))
+}
+
+/// How the name of a file still being written ends.
+const PART_END: &str = ".amux-export.part";
+/// A part younger than this may be between its writer's steps: made and not locked yet, or closed and not renamed yet.
+const PART_SETTLED: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Whether `name` is one `write_new_whole` gives a file it is writing: `.<name>.<32 hex>.amux-export.part`.
+fn is_export_part(name: &str) -> bool {
+    name.strip_prefix('.')
+        .and_then(|n| n.strip_suffix(PART_END))
+        .and_then(|n| n.rsplit_once('.'))
+        .is_some_and(|(_, id)| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// Removes what a cut export left in `folder`: it holds an agent's memory and conversation. A part that is being written
+/// is locked by its writer, here or in another AgentMux, and stays.
+fn remove_cut_exports(folder: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else { return };
+    for entry in entries.flatten() {
+        if !is_export_part(&entry.file_name().to_string_lossy()) {
+            continue;
+        }
+        // Not following a link: only a file of our own making is removed.
+        let Ok(meta) = entry.metadata() else { continue };
+        let age = meta.modified().ok().and_then(|at| at.elapsed().ok());
+        if !meta.is_file() || age.is_none_or(|age| age < PART_SETTLED) {
+            continue;
+        }
+        let Ok(file) = std::fs::OpenOptions::new().write(true).open(entry.path()) else { continue };
+        if file.try_lock().is_ok() {
+            if let Err(e) = std::fs::remove_file(entry.path()) {
+                tracing::warn!(path = %entry.path().display(), error = %e, "agent export: an unfinished file could not be removed");
+            }
+        }
+    }
+}
+
+/// Makes a new file at `path`, whole or not at all: `fill` writes it under a temporary name beside it, and it takes its
+/// own name only once it is on disk. Never over a file that is there. Returns what `fill` returned and the file's size.
+fn write_new_whole<T>(path: &Path, fill: impl FnOnce(std::fs::File) -> Result<(T, std::fs::File), String>) -> Result<(T, u64), String> {
+    let cannot = |e: std::io::Error| format!("cannot create {}: {e}", path.display());
+    let name: String = path.file_name().map(|n| n.to_string_lossy().chars().take(60).collect()).unwrap_or_default();
+    if let Some(folder) = path.parent() {
+        remove_cut_exports(folder);
+    }
+    let part = path.with_file_name(format!(".{name}.{}{PART_END}", uuid::Uuid::new_v4().simple()));
+    let handle = std::fs::OpenOptions::new().write(true).create_new(true).open(&part).map_err(cannot)?;
+    // Held until the file is closed. A disk without locks refuses the sweep's too, so nothing is removed there.
+    let _ = handle.try_lock();
+    let placed = fill(handle).and_then(|(value, file)| {
+        file.sync_all().map_err(cannot)?;
+        let bytes = file.metadata().map(|m| m.len()).unwrap_or(0);
+        drop(file);
+        crate::backend::fs_ops::platform::rename_no_replace(&part, path).map_err(cannot)?;
+        Ok((value, bytes))
+    });
+    if placed.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    placed
 }
 
 /// Builds the archive of `target` into `file` (a new file: never over one) from a frozen read of its stores. The place is the
@@ -201,20 +301,23 @@ pub(super) async fn write_archive_file(
     target: &crate::backend::storage::AgentDefinition,
     file: &Path,
     (memory, history, scrub_shape): (bool, bool, bool),
+    hand_over_to: Option<String>,
 ) -> Result<(build::Report, u64), Refusal> {
     let internal = |e: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents export: {e}"));
-    let (instance_id, host_hint, key) = match crate::backend::storage::wan_identity::global().and_then(|w| w.instance_ensure(&crate::backend::reactive::registry::local_host_label()).ok()) {
+    let (instance_id, host_hint, key) = match state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global).and_then(|w| w.instance_ensure(&crate::backend::reactive::registry::local_host_label()).ok()) {
         Some(i) => (i.instance_id, i.host_hint, Some(i.private_key)),
         None => (String::new(), String::new(), None),
     };
-    let opts = Options { memory, history, scrub_shape, app_version: env!("CARGO_PKG_VERSION").to_string(), instance_id, host_hint };
+    let opts = Options { memory, history, scrub_shape, hand_over_to, app_version: env!("CARGO_PKG_VERSION").to_string(), instance_id, host_hint };
     let mstore = state.mstore.clone();
     let id_store = state.id_store.clone();
     let transcripts = state.global_transcript_store.clone();
     let out_path = file.to_path_buf();
     let build_target = target.clone();
+    // Held by the job itself too: the retirement comes here without `run_as`, and a caller may stop waiting.
+    let quit = QUIT_HOLDS.hold("agent export");
     let (report, bytes) = tokio::task::spawn_blocking(move || -> Result<_, String> {
-        let handle = std::fs::OpenOptions::new().write(true).create_new(true).open(&out_path).map_err(|e| format!("cannot create {}: {e}", out_path.display()))?;
+        let _quit = quit;
         let inputs = Inputs { mstore: &mstore, id_store: &id_store, transcripts: transcripts.as_deref() };
         let sign = move |bytes: &[u8]| -> Option<([u8; 32], [u8; 64])> {
             let seed = key?;
@@ -222,19 +325,10 @@ pub(super) async fn write_archive_file(
             Some((signing.verifying_key().to_bytes(), ed25519_dalek::Signer::sign(&signing, bytes).to_bytes()))
         };
         let signer: Option<&dyn Fn(&[u8]) -> Option<([u8; 32], [u8; 64])>> = Some(&sign);
-        let built = build::build(BufWriter::new(handle), &build_target, &inputs, &opts, Limits::default(), signer);
-        match built {
-            Ok((report, out)) => {
-                let file = out.into_inner().map_err(|e| e.to_string())?;
-                file.sync_all().map_err(|e| e.to_string())?;
-                let bytes = file.metadata().map(|m| m.len()).unwrap_or(0);
-                Ok((report, bytes))
-            }
-            Err(e) => {
-                let _ = std::fs::remove_file(&out_path);
-                Err(e.to_string())
-            }
-        }
+        write_new_whole(&out_path, |handle| {
+            let (report, out) = build::build(BufWriter::new(handle), &build_target, &inputs, &opts, Limits::default(), signer).map_err(|e| e.to_string())?;
+            Ok((report, out.into_inner().map_err(|e| e.to_string())?))
+        })
     })
     .await
     .map_err(|e| internal(e.to_string()))?
@@ -323,7 +417,7 @@ pub(super) async fn quiesce(state: &AppState, actor: &Actor, target: &crate::bac
     if stopped.get("pending").is_some_and(|p| !p.is_null()) {
         return Err(refuse(
             StatusCode::CONFLICT,
-            format!("{} has not stopped yet: its user has 30 seconds to keep it running. Try again once it has stopped; nothing was written.", target.name),
+            format!("{} has not stopped yet: its user has {} seconds to keep it running. Try again once it has stopped; nothing was written.", target.name, crate::sagas::pending_shutdown::OVERRIDE_WINDOW.as_secs()),
         ));
     }
     // The stop returns when the kill is sent. The pane lets go of the agent's lease only once the process is gone, its output
@@ -340,7 +434,12 @@ pub(super) async fn quiesce(state: &AppState, actor: &Actor, target: &crate::bac
         &state.boot_id,
     )
     .await
-    .map_err(|why| refuse(StatusCode::CONFLICT, format!("{} is running in another AgentMux on this computer, so it cannot be handed over from here: stop it there first. Nothing was written. ({why})", target.name)))?;
+    .map_err(|why| {
+        refuse(StatusCode::CONFLICT, match crate::backend::agent_admission::is_admission_refusal(&why) {
+            true => format!("{} is running in another AgentMux on this computer, so it cannot be handed over from here: stop it there first. Nothing was written. ({why})", target.name),
+            false => format!("{why} Nothing was written."),
+        })
+    })?;
     Ok(())
 }
 
@@ -479,6 +578,65 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_next_export_removes_what_a_cut_one_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        let file = |name: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, b"memory and conversation").unwrap();
+            path
+        };
+        let aged = |name: &str| {
+            let path = file(name);
+            std::fs::OpenOptions::new().write(true).open(&path).unwrap().set_modified(ago).unwrap();
+            path
+        };
+        let id = "0123456789abcdef0123456789abcdef";
+        let cut = aged(&format!(".a.abf.{id}.amux-export.part"));
+        // Another export is writing this one: it holds the file's lock.
+        let held = aged(&format!(".b.abf.{id}.amux-export.part"));
+        let writer = std::fs::OpenOptions::new().write(true).open(&held).unwrap();
+        writer.try_lock().unwrap();
+        // Too young to tell, and files that are not an export's.
+        let young = file(&format!(".c.abf.{id}.amux-export.part"));
+        let others = [aged("notes.part"), aged(".notes.part"), aged(&format!(".d.abf.{id}.part")), aged(".e.abf.0123.amux-export.part")];
+
+        write_new_whole(&dir.path().join("new.abf"), |file| Ok(((), file))).unwrap();
+
+        assert!(!cut.exists(), "a cut export's file is removed");
+        assert!(held.exists(), "a running export's file stays");
+        assert!(young.exists());
+        for other in others {
+            assert!(other.exists(), "{}", other.display());
+        }
+    }
+
+    #[test]
+    fn a_new_file_has_its_name_only_once_it_is_whole() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.abf");
+        let names = || std::fs::read_dir(dir.path()).unwrap().count();
+
+        let written = write_new_whole(&path, |mut file| {
+            file.write_all(b"half").unwrap();
+            assert!(!path.exists(), "a quit here must leave nothing under the file's own name");
+            file.write_all(b" and whole").unwrap();
+            Ok(((), file))
+        });
+        assert_eq!(written.unwrap().1, 14);
+        assert_eq!(std::fs::read(&path).unwrap(), b"half and whole");
+        assert_eq!(names(), 1);
+
+        // Never over a file that is there, and a failure leaves nothing of its own.
+        assert!(write_new_whole(&path, |file| Ok(((), file))).is_err());
+        let failed: Result<((), u64), String> = write_new_whole(&dir.path().join("b.abf"), |_file| Err("no".to_string()));
+        assert!(failed.is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"half and whole");
+        assert_eq!(names(), 1);
+    }
+
+    #[test]
     fn a_container_names_the_file_by_where_its_working_folder_is_bound_however_the_folder_is_spelled() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("work").join("exports")).unwrap();
@@ -572,6 +730,16 @@ mod tests {
         }
         let outside = dir.path().join("outside.abf");
         assert_eq!(resolve_input(&base, outside.to_str().unwrap()).unwrap_err().0, StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn a_move_carries_memory_and_history_as_they_are_and_a_saved_file_withholds_key_shapes() {
+        let ask = |scrub: Option<bool>, hand_over: bool| ExportRequest { agent: None, include: None, scrub, to: None, hand_over, hand_over_to: None, kept_by_move: false };
+        assert!(!ExportRequest::for_move("a", "niche").scrubs(), "a move runs no key-shape pass");
+        assert!(!ask(None, true).scrubs(), "a move by file runs none either");
+        assert!(ask(None, false).scrubs(), "an ordinary export keeps its default");
+        assert!(ask(Some(true), true).scrubs(), "a request that asks for it gets it");
+        assert!(!ask(Some(false), false).scrubs());
     }
 
     #[test]

@@ -10,6 +10,7 @@
  */
 
 import { __resetDispatchLog, getRecentDispatches } from "@/app/store/command-source";
+import { markRemotePane } from "@/app/store/remote-pane-guard";
 import { createRoot } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loginSubjectOf } from "../flows/login-subject";
@@ -26,6 +27,8 @@ const hub = vi.hoisted(() => ({
     resolveProviderCli: vi.fn(),
     checkCliAuth: vi.fn(),
     linkedAccountFor: vi.fn(),
+    boundAccountDir: vi.fn(async (_agentId?: string, _provId?: string) => ({})),
+    getIdentityAccount: vi.fn(),
     logInAndConfirm: vi.fn(),
     registerController: vi.fn(),
     ensureProviderAuthDir: vi.fn(),
@@ -49,6 +52,7 @@ vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
         SetMetaCommand: (...a: unknown[]) => hub.setMeta(...a),
         AgentAccountSwitchCommand: (...a: unknown[]) => hub.accountSwitch(...a),
+        GetIdentityAccountCommand: (...a: unknown[]) => hub.getIdentityAccount(...a),
     },
 }));
 vi.mock("@/app/store/mos", () => ({ makeORef: (a: string, b: string) => `${a}:${b}` }));
@@ -71,6 +75,7 @@ vi.mock("../agent-launch-env", () => ({ ensureProviderAuthDir: (...a: unknown[])
 vi.mock("../flows/launch-flow", () => ({
     runLaunchFlow: (...a: unknown[]) => hub.runLaunchFlow(...a),
     prestartContainerAgent: (...a: unknown[]) => hub.prestartContainerAgent(...a),
+    boundAccountDir: (a: string, b: string) => hub.boundAccountDir(a, b),
 }));
 vi.mock("../flows/login-and-confirm", () => ({
     resolveProviderCli: (...a: unknown[]) => hub.resolveProviderCli(...a),
@@ -90,6 +95,7 @@ vi.mock("../flows/login-window", () => ({
     },
 }));
 
+import { registerShellDrawer } from "../flows/shell-sign-in";
 import {
     useAgentControllerStatus,
     type UseAgentControllerStatus,
@@ -313,7 +319,20 @@ describe("the launch flow it starts", () => {
             expect(onReady).not.toHaveBeenCalled();
             expect(status.flowRunning()).toBe(false);
             expect(status.canRetry()).toBe(result === "auth_failed");
+            // The launch is over, however it ended: the pane stops showing "Working…".
+            expect(status.isLoading()).toBe(false);
         });
+    });
+
+    it("is not loading in a remote pane, which launches nothing", async () => {
+        markRemotePane(BLOCK, true);
+        try {
+            await inRoot(async () => {
+                expect(mk().status.isLoading()).toBe(false);
+            });
+        } finally {
+            markRemotePane(BLOCK, false);
+        }
     });
 
     it("logs a launch that threw as an error, with the message or the text, and does not mark it signed out", async () => {
@@ -549,6 +568,57 @@ describe("the pane's own login", () => {
             const { status } = mk();
             await status.relogin();
             expect(loginArgs().containerBlockId).toBeUndefined();
+        });
+    });
+
+    it("a container Claude agent's buttons type `claude auth login` into its Shell drawer, never running this computer's login", async () => {
+        hub.provider = claude({ containerShellSignIn: "claude auth login" });
+        setMeta("agentMode", "container");
+        const typed: string[] = [];
+        let screen: "prompt" | "busy" = "prompt";
+        const unregister = registerShellDrawer(BLOCK, {
+            screen: () => screen,
+            type: (text) => {
+                typed.push(text);
+                screen = "busy";
+                return true;
+            },
+        });
+        try {
+            await inRoot(async () => {
+                const { status } = mk();
+                await status.relogin();
+                screen = "prompt";
+                await status.loginViaTerminal({ retryAfterLogin: false });
+                expect(hub.logInAndConfirm).not.toHaveBeenCalled();
+                expect(hub.resolveProviderCli).not.toHaveBeenCalled();
+                expect(hub.windowCalls).toBe(0);
+                expect(typed).toEqual(["claude auth login\r", "claude auth login\r"]);
+                expect(status.authNotice()).toContain("Finish the sign-in in the Shell drawer");
+                expect(status.signInPending()).toBe(false);
+            });
+        } finally {
+            unregister();
+        }
+        // The same harness on this computer signs in as before.
+        setMeta("agentMode", "host");
+        await inRoot(async () => {
+            await mk().status.relogin();
+            expect(hub.logInAndConfirm).toHaveBeenCalledTimes(1);
+            expect(loginArgs().containerBlockId).toBeUndefined();
+        });
+    });
+
+    it("a container Claude agent with no account yet signs one in as before: there is no container to run it in", async () => {
+        hub.provider = claude({ containerShellSignIn: "claude auth login" });
+        setMeta("agentMode", "container");
+        hub.runLaunchFlow.mockResolvedValue("auth_failed");
+        await inRoot(async () => {
+            const { status } = mk();
+            await status.startLaunchFlow();
+            expect(status.canRetry()).toBe(true);
+            await status.relogin();
+            expect(hub.logInAndConfirm).toHaveBeenCalledTimes(1);
         });
     });
 
@@ -1076,12 +1146,37 @@ describe("recovery flows and the controller-healthy signal", () => {
         });
     });
 
-    it("closing the pane cancels the host login whether or not one is waiting", async () => {
+    it("closing a pane that started no sign-in cancels nothing", async () => {
         await createRoot(async (dispose) => {
-            mk();
+            mk({ blockId: "pane-that-never-signed-in" });
             dispose();
         });
-        expect(hub.cancel).toHaveBeenCalledTimes(1);
+        expect(hub.cancel).not.toHaveBeenCalled();
+    });
+
+    // There is one sign-in slot for the whole app (#51161): a pane's closing may end only its own.
+    it("closing another pane leaves a sign-in running; closing its own cancels that one by name", async () => {
+        const gate = deferred<{ kind: string; stage: string }>();
+        hub.logInAndConfirm.mockReturnValue(gate.promise);
+        let disposeA!: () => void;
+        let disposeB!: () => void;
+        let a!: UseAgentControllerStatus;
+        createRoot((d) => {
+            disposeA = d;
+            a = mk({ blockId: "pane-a" }).status;
+        });
+        createRoot((d) => {
+            disposeB = d;
+            mk({ blockId: "pane-b" });
+        });
+        void a.relogin();
+        await vi.waitFor(() => expect(hub.logInAndConfirm).toHaveBeenCalled());
+        disposeB();
+        expect(hub.cancel).not.toHaveBeenCalled();
+        disposeA();
+        expect(loginArgs().loginId).toEqual(expect.any(String));
+        expect(hub.cancel.mock.calls).toEqual([[{ loginId: loginArgs().loginId }]]);
+        gate.resolve({ kind: "not-detected", stage: "inapp" });
     });
 
     it("closing the pane stops later work from changing state", async () => {
@@ -1123,6 +1218,72 @@ describe("rechecking the login after a bind", () => {
         });
     });
 
+    it("runs the CLI check with the block's updated env without writing back cmd:env from the window", async () => {
+        setMeta("agentId", "def-1");
+        setMeta("cmd:env", { CLAUDE_CONFIG_DIR: "/home/u/.claude-custom" });
+        hub.boundAccountDir.mockResolvedValueOnce({
+            accountId: "acct-1",
+            dir: "/home/u/.claude-custom",
+        });
+        hub.runLaunchFlow.mockResolvedValue("auth_failed");
+        await inRoot(async () => {
+            const { status } = mk();
+            await status.startLaunchFlow();
+            expect(await status.recheckAuthAfterBind()).toBe(true);
+            expect(hub.checkCliAuth).toHaveBeenCalledWith("/bin/claude", "claude auth status", expect.objectContaining({ CLAUDE_CONFIG_DIR: "/home/u/.claude-custom" }), 10000);
+            expect(hub.setMeta).not.toHaveBeenCalled();
+            expect(status.canRetry()).toBe(false);
+        });
+    });
+
+    it("treats an API key account as authenticated without needing a CLI check", async () => {
+        setMeta("agentId", "def-1");
+        hub.boundAccountDir.mockResolvedValueOnce({
+            accountId: "key-1",
+            key: true,
+        });
+        hub.runLaunchFlow.mockResolvedValue("auth_failed");
+        await inRoot(async () => {
+            const { status } = mk();
+            await status.startLaunchFlow();
+            expect(await status.recheckAuthAfterBind()).toBe(true);
+            expect(hub.checkCliAuth).not.toHaveBeenCalled();
+            expect(status.canRetry()).toBe(false);
+        });
+    });
+
+    it("returns false early without a CLI check when bound to an invalid or expired API key", async () => {
+        setMeta("agentId", "def-1");
+        hub.boundAccountDir.mockResolvedValueOnce({
+            accountId: "key-invalid",
+            key: true,
+            keyValid: false,
+        });
+        hub.runLaunchFlow.mockResolvedValue("auth_failed");
+        await inRoot(async () => {
+            const { status } = mk();
+            await status.startLaunchFlow();
+            expect(await status.recheckAuthAfterBind()).toBe(false);
+            expect(hub.checkCliAuth).not.toHaveBeenCalled();
+            expect(status.canRetry()).toBe(true);
+        });
+    });
+
+    it("trusts the bind despite a bad key when the agent runs on its own model server", async () => {
+        setMeta("agentId", "def-1");
+        setMeta("cmd:env", { ANTHROPIC_BASE_URL: "http://model.example.invalid:1234" });
+        hub.provider = claude({ baseUrlEnvVar: "ANTHROPIC_BASE_URL" });
+        hub.boundAccountDir.mockResolvedValueOnce({ accountId: "key-invalid", key: true, keyValid: false });
+        hub.runLaunchFlow.mockResolvedValue("auth_failed");
+        await inRoot(async () => {
+            const { status } = mk();
+            await status.startLaunchFlow();
+            expect(await status.recheckAuthAfterBind()).toBe(true);
+            expect(hub.checkCliAuth).not.toHaveBeenCalled();
+            expect(status.canRetry()).toBe(false);
+        });
+    });
+
     it("stays blocked when the check does not authenticate or throws", async () => {
         hub.runLaunchFlow.mockResolvedValue("auth_failed");
         for (const mode of ["no", "throw"]) {
@@ -1135,6 +1296,18 @@ describe("rechecking the login after a bind", () => {
                 expect(status.canRetry()).toBe(true);
             });
         }
+    });
+
+    it("does not stay blocked when a harness with no sign-in command answers that it can't tell", async () => {
+        hub.provider = claude({ id: "gemini", authCheckCommand: [], signInHelp: "add a key" });
+        hub.runLaunchFlow.mockResolvedValue("auth_failed");
+        hub.checkCliAuth.mockRejectedValue(new Error("can't tell"));
+        await inRoot(async () => {
+            const { status } = mk();
+            await status.startLaunchFlow();
+            expect(await status.recheckAuthAfterBind()).toBe(true);
+            expect(status.canRetry()).toBe(false);
+        });
     });
 
     it("trusts a container agent's bind and clears the stale state without a host check", async () => {

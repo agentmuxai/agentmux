@@ -23,7 +23,7 @@ use axum::response::Json;
 use serde_json::{json, Value};
 
 use crate::backend::jobs::caps::{self, Limits};
-use crate::backend::jobs::definition::{Action, JobDefinition};
+use crate::backend::jobs::definition::{action_kind, Action, JobDefinition};
 use crate::backend::jobs::reservation::Target;
 use crate::backend::jobs::RunLedger;
 use crate::backend::obj::{self, Block};
@@ -31,6 +31,7 @@ use crate::backend::providers::resolve_provider_alias;
 use crate::backend::storage::agents::AgentDefinition;
 use crate::backend::storage::cron::CronJob;
 use crate::backend::storage::drone_store::DroneStore;
+use crate::drone::types::DroneGraph;
 
 use super::app_api::agent_spawn::{self, RUN_ACCOUNT_META_KEY};
 use super::AppState;
@@ -96,27 +97,45 @@ pub(crate) fn action_provider(state: &AppState, action: &Action) -> Option<Strin
 }
 
 /// The action a job takes: a one-step drone's own step as its message/task/spawn action, any other job's stored action.
+/// A drone that runs on another machine (`run_on`) keeps its stored action: that machine's drone of this name runs, so
+/// nothing of the one here says which agent or account it uses.
 pub(crate) fn job_action(state: &AppState, job: &CronJob) -> Action {
     let action = JobDefinition::from_job(job).action;
-    let Action::Drone { drone_id, .. } = &action else { return action };
+    let Action::Drone { drone_id, run_on: None } = &action else { return action };
     let Some(drone) = state.id_store.drone_get(drone_id).ok().flatten() else { return action };
-    if drone.graph.nodes.len() != 2 {
-        return action;
+    one_step_action(&drone.graph).unwrap_or(action)
+}
+
+/// The message, task or spawn a drone of one step stands for: `graph` is a `response` after a step called `act`.
+fn one_step_action(graph: &DroneGraph) -> Option<Action> {
+    if graph.nodes.len() != 2 {
+        return None;
     }
-    let Some(data) = drone.graph.nodes.iter().find(|n| n.id == "act").map(|n| &n.data) else { return action };
+    step_action(&graph.nodes.iter().find(|n| n.id == "act")?.data)
+}
+
+/// The message, task or spawn a step with `data` is.
+fn step_action(data: &Value) -> Option<Action> {
     let text = |k: &str| data.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     match text("kind").as_str() {
-        "message" => Action::Message { to: text("to"), brief: text("body") },
-        "task" => Action::Task { title: text("title"), payload: text("body"), target: text("target") },
-        "spawn" => Action::Spawn {
+        "message" => Some(Action::Message { to: text("to"), brief: text("body") }),
+        "task" => Some(Action::Task { title: text("title"), payload: text("body"), target: text("target") }),
+        "spawn" => Some(Action::Spawn {
             leader: text("leader"),
             brief: text("brief"),
             model: text("model"),
             account: text("account"),
             keep_worker: data.get("keep_worker").and_then(Value::as_bool).unwrap_or(false),
-        },
-        _ => action,
+        }),
+        _ => None,
     }
+}
+
+/// The timeout a trigger of a drone with `graph` gets when it names none: the drone is one message or spawn to an agent
+/// whose runs report no cost, so the timeout is the only limit on what a run spends.
+pub(crate) fn no_cost_timeout(state: &AppState, graph: &DroneGraph) -> Option<u32> {
+    let provider = action_provider(state, &one_step_action(graph)?)?;
+    (!provider.is_empty() && !caps::reports_cost(&provider)).then_some(NO_COST_TIMEOUT_MINUTES)
 }
 
 /// The provider of `job`'s agent when its runs report no cost.
@@ -125,22 +144,48 @@ pub(crate) fn no_cost_provider(state: &AppState, job: &CronJob) -> Option<String
     action_provider(state, &action).filter(|p| !p.is_empty() && !caps::reports_cost(p))
 }
 
+/// `job` as what it does: a one-step drone's message or spawn under that kind and with its target, so it is weighed as
+/// the job it stands for. Any other job as it is.
+fn acting_job(state: &AppState, job: &CronJob) -> CronJob {
+    let mut acting = job.clone();
+    if job.action_kind != action_kind::DRONE {
+        return acting;
+    }
+    match job_action(state, job) {
+        Action::Message { to, .. } => {
+            acting.action_kind = action_kind::MESSAGE.to_string();
+            (acting.target, acting.target_uid) = match agent_named(state, &to) {
+                Some(def) => (def.slug, def.id),
+                None => (to, String::new()),
+            };
+        }
+        action @ Action::Spawn { .. } => {
+            acting.action_kind = action_kind::SPAWN.to_string();
+            acting.action = serde_json::to_value(&action).unwrap_or_default();
+        }
+        _ => {}
+    }
+    acting
+}
+
 /// Where `job`'s next run would go: a message's target pane (its account and
 /// its provider), the account a spawn would pick.
 fn target_of(state: &AppState, job: &CronJob) -> Target {
-    match job.action_kind.as_str() {
+    let job = &acting_job(state, job);
+    let target = match job.action_kind.as_str() {
         "" | "message" => pane_target(state, job),
         "spawn" => match serde_json::from_value::<Action>(job.action.clone()) {
             Ok(Action::Spawn { leader, account, .. }) => {
                 let asked = Some(account.as_str()).filter(|a| !a.is_empty());
                 agent_spawn::account_for_job(state, &leader, asked)
-                    .map(|(account, provider)| Target { account, provider })
+                    .map(|(account, provider)| Target { account, provider, ..Default::default() })
                     .unwrap_or_default()
             }
             _ => Target::default(),
         },
         _ => Target::default(),
-    }
+    };
+    Target { sends_to_another: caps::sends_to_another(job), ..target }
 }
 
 fn pane_target(state: &AppState, job: &CronJob) -> Target {
@@ -154,7 +199,21 @@ fn pane_target(state: &AppState, job: &CronJob) -> Target {
     let provider = agent_named(state, &obj::meta_get_string(&block.meta, "agentId", ""))
         .map(|def| provider_of(state, &def))
         .unwrap_or_default();
-    Target { account, provider }
+    Target { account, provider, ..Default::default() }
+}
+
+/// Why an agent may not turn on a trigger of a drone with `graph`, in the words a job is refused with, or `None`: the
+/// rule `apply_rules` has for a message or spawn job, asked of each such step. `was_on` is the graph a trigger was
+/// already on for, whose agents were answered for when it was turned on.
+pub(crate) fn no_cost_refusal(state: &AppState, def: &JobDefinition, graph: &DroneGraph, was_on: Option<&DroneGraph>) -> Option<String> {
+    let steps = |g: &DroneGraph| g.nodes.iter().filter_map(|n| step_action(&n.data)).collect::<Vec<_>>();
+    let answered_for = was_on.map(steps).unwrap_or_default();
+    steps(graph).into_iter().find_map(|action| {
+        let before = answered_for.iter().find(|b| agent_of(b) == agent_of(&action)).map(|b| JobDefinition { action: b.clone(), ..def.clone() });
+        let mut step = JobDefinition { action, ..def.clone() };
+        let (_, Json(body)) = apply_rules(state, &mut step, before.as_ref(), Origin::default()).err()?;
+        body.get("error").and_then(Value::as_str).map(str::to_string)
+    })
 }
 
 fn refuse(status: StatusCode, body: Value) -> Answer {

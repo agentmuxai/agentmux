@@ -143,6 +143,8 @@ pub(crate) fn purge_identity_store_rows(
     if let Err(e) = crate::backend::vault::agent_grants::forget_agent(identity_store, agent_id) {
         tracing::warn!(agent_id, caller, error = %e, "standing grants of a deleted agent left in place");
     }
+    // What it asked the person to put in the Vault: nobody is left to use it, or to hear the answer.
+    crate::backend::vault::request_notes::agent_deleted(agent_id);
     match identity_store.agent_dependents_purge(agent_id) {
         Ok(0) => {}
         Ok(removed) => tracing::debug!(
@@ -392,6 +394,7 @@ mod recent_sessions_tests {
             identity_store: mstore.clone(),
             work_store: mstore.clone(),
             cron_store: None,
+            jobs_are_the_hosts: false,
             filestore: filestore.clone(),
             global_transcript_store: None,
             event_bus: event_bus.clone(),
@@ -401,6 +404,7 @@ mod recent_sessions_tests {
             config_watcher,
             messagebus: Arc::new(crate::backend::messagebus::MessageBus::new()),
             http_client: reqwest::Client::new(),
+            local_http_client: crate::http_client::local_client_with(|b| b),
             host_ipc: Arc::new(tokio::sync::Mutex::new(None)),
             host_reg_secret: None,
             local_web_url: String::new(),
@@ -809,11 +813,12 @@ mod recent_sessions_tests {
     /// #3573: the response carries the slug the backend gave the new row,
     /// punctuation-trimmed and collision-suffixed, so the launch's
     /// `AGENTMUX_AGENT_ID` names this agent and not another (or none).
+    /// The suffix comes from the template's slug: two user agents that close are refused.
     #[tokio::test]
     async fn create_from_template_returns_the_rows_own_slug() {
         let (_state, engine, mut rx) = build_state_with_template_seed();
         let mut created = Vec::new();
-        for name in ["Reviewer!", "Reviewer?"] {
+        for name in ["Reviewer!", "Claude Code!"] {
             let resp: crate::backend::rpc_types::AgentDefCreateFromTemplateResult = call_rpc(
                 &engine,
                 &mut rx,
@@ -825,7 +830,7 @@ mod recent_sessions_tests {
         }
         let (first, second) = (&created[0], &created[1]);
         assert_eq!(first.slug, "reviewer");
-        assert_eq!(second.slug, "reviewer-2");
+        assert_eq!(second.slug, "claude-code-2");
 
         let agents: Vec<AgentDefinition> = call_rpc(
             &engine,

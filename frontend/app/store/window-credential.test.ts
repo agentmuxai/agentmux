@@ -11,7 +11,7 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("@/util/app-api", () => ({ getApi: () => api }));
 
-import { fetchService, forgetWindowKey } from "./window-credential";
+import { fetchService, forgetWindowKey, WindowCredentialMissingError } from "./window-credential";
 
 const answer = (status: number) => ({ ok: status < 400, status }) as Response;
 const keyOf = (call: unknown[]) => ((call[1] as RequestInit).headers as Record<string, string>)["X-AuthKey"];
@@ -46,25 +46,35 @@ describe("fetchService", () => {
         expect(asks).toHaveBeenCalledTimes(1);
     });
 
-    it("falls back to the key the host gave the page where the window has no credential", async () => {
+    it("a page with no host to give it a credential sends what authHeaders gives it", async () => {
         const fetchMock = vi.fn(async () => answer(200));
         vi.stubGlobal("fetch", fetchMock);
         await fetchService("http://127.0.0.1:9/agentmux/service");
         expect(keyOf(fetchMock.mock.calls[0])).toBe("the-instance-key");
     });
 
+    it("never sends the instance key from a window whose host has no credential to give: the call is refused here", async () => {
+        api.getWindowKey = async () => null;
+        const fetchMock = vi.fn(async () => answer(200));
+        vi.stubGlobal("fetch", fetchMock);
+        const refused = fetchService("http://127.0.0.1:9/agentmux/service").catch((e) => e);
+        await vi.runAllTimersAsync();
+        expect(await refused).toBeInstanceOf(WindowCredentialMissingError);
+        expect(fetchMock).not.toHaveBeenCalled();
+    });
+
     it("does not make every call wait for a credential the host has none to give", async () => {
         const asks = vi.fn(async () => null as string | null);
         api.getWindowKey = asks;
         vi.stubGlobal("fetch", vi.fn(async () => answer(200)));
-        const first = fetchService("http://127.0.0.1:9/agentmux/service");
+        const first = fetchService("http://127.0.0.1:9/agentmux/service").catch(() => null);
         await vi.runAllTimersAsync();
         await first;
         expect(asks).toHaveBeenCalledTimes(3);
-        await fetchService("http://127.0.0.1:9/agentmux/service");
+        await fetchService("http://127.0.0.1:9/agentmux/service").catch(() => null);
         expect(asks).toHaveBeenCalledTimes(3);
         await vi.advanceTimersByTimeAsync(1500);
-        const later = fetchService("http://127.0.0.1:9/agentmux/service");
+        const later = fetchService("http://127.0.0.1:9/agentmux/service").catch(() => null);
         await vi.runAllTimersAsync();
         await later;
         expect(asks).toHaveBeenCalledTimes(6);

@@ -107,7 +107,7 @@ export function buildFixtureDefinition({ platform, persona, seed, home, appdata 
             ...row,
         };
         if (expected.messages) {
-            expected.contentHash = sessionContentHash(expected.messages);
+            expected.contentHash = sessionContentHash(expected.messages, expected.tool);
         }
         ctx.rows.push(expected);
         return expected;
@@ -139,9 +139,11 @@ export function buildFixtureDefinition({ platform, persona, seed, home, appdata 
     return ctx;
 }
 
-export function sessionContentHash(messages) {
+export function sessionContentHash(messages, tool) {
     const h = createHash("sha256");
     h.update("move-in/session/1\n");
+    // Claude Code's lines are stored in a newer form (a tool result is not the person's line), and the hash says which.
+    if (tool === "claude_code") h.update("form/2\n");
     for (const m of messages) {
         const role = m.role;
         h.update(role);
@@ -324,7 +326,7 @@ function writeClaude(ctx) {
                         content: [{ type: "tool_result", content: [{ type: "text", text: m.text }] }],
                     },
                 });
-                expected.push({ role: "user", text: m.text });
+                expected.push({ role: "tool", text: m.text });
             } else if (m.role === "system") {
                 records.push({ type: "system", sessionId: spec.sessionId, cwd, timestamp, content: m.text });
                 expected.push({ role: "system", text: m.text });

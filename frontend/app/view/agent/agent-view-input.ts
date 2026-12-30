@@ -17,13 +17,15 @@ import { createMemo, onCleanup, type Accessor } from "solid-js";
 import type { AgentViewModel } from "./agent-model";
 import type { PaneFoundation } from "./agent-view-foundation";
 import type { PaneLate } from "./agent-view-late";
-import type { useShownDocument } from "./agent-view-transcript";
+import type { HistoryAndFeed, useShownDocument } from "./agent-view-transcript";
 import { useAgentDropAttach } from "./hooks/useAgentDropAttach";
 import { useAgentKeyboard } from "./hooks/useAgentKeyboard";
 import { useInSessionSearch } from "./hooks/useInSessionSearch";
 import { useJektsAwaitingYou } from "./hooks/useJektsAwaitingYou";
 import { usePersonMessageJump } from "./hooks/usePersonMessageJump";
 import { usePtyWidth } from "./hooks/usePtyWidth";
+import { whenDone } from "./hooks/walk-back";
+import { liveEarlierMessages } from "./live-earlier";
 import { useScrollToNode } from "./hooks/useScrollToNode";
 import { useShowMessage } from "./hooks/useShowMessage";
 import { showInPanelIfHeld } from "./messages/messages-state";
@@ -32,7 +34,40 @@ import { focusSearchField, registerSearchControls, restoreFocusToComposer } from
 import { topVisibleNodeId } from "./search/top-row";
 import { rawIdAtOrAfter, topRowId } from "./search/transcript-index";
 
-export function usePaneInput(p: { found: PaneFoundation; model: AgentViewModel; shown: ReturnType<typeof useShownDocument>; late: PaneLate; following: Accessor<boolean> }) {
+/**
+ * The person-message jump (agent-model/jump-to-message.ts): Up/Down walk the shown document's person messages, and past
+ * the oldest loaded one an older page or Agent History (live-earlier.ts).
+ */
+function usePaneMessageJump(
+    p: { model: AgentViewModel; agentId: string; feed: HistoryAndFeed; shown: ReturnType<typeof useShownDocument>; late: PaneLate },
+    jumpTo: ReturnType<typeof useScrollToNode>["jumpTo"]
+) {
+    const { history } = p.feed;
+    // Through the list, which keeps the reader's place as the page comes in above it; without it when it is busy.
+    const loadOlder = async (): Promise<void> => {
+        if (p.late.pageOlder?.()) await whenDone(history.loadingOlder);
+        else await history.loadOlder();
+    };
+    return usePersonMessageJump(
+        p.model.blockId,
+        p.shown.shownDocument,
+        p.feed.liveFeed.followingBottom,
+        (id, latest) => jumpTo(id, undefined, latest ? "latest" : "top"),
+        (reason) => p.late.scrollToBottom?.(reason),
+        liveEarlierMessages({
+            blockId: p.model.blockId,
+            // Another computer's agent has no History tab here.
+            agentId: p.feed.remote ? undefined : p.agentId,
+            history: { ...history, loadOlder },
+            rolledOff: p.feed.liveFeed.earlierHistoryAvailable,
+            canPageOlder: p.feed.liveFeed.canPageOlder,
+            nodes: p.shown.shownDocument,
+        }),
+        () => p.late.root
+    );
+}
+
+export function usePaneInput(p: { found: PaneFoundation; model: AgentViewModel; agentId: string; feed: HistoryAndFeed; shown: ReturnType<typeof useShownDocument>; late: PaneLate }) {
     const { found, model, late } = p;
     const { paneModel, block } = found;
     const { viewControls } = p.shown;
@@ -95,8 +130,7 @@ export function usePaneInput(p: { found: PaneFoundation; model: AgentViewModel; 
         })
     );
 
-    // Person-message jump (agent-model/jump-to-message.ts): Up/Down walk the loaded shown document's person messages.
-    const messageJump = usePersonMessageJump(model.blockId, p.shown.shownDocument, p.following, (id) => scroll.jumpTo(id, undefined, "top"), (reason) => late.scrollToBottom?.(reason));
+    const messageJump = usePaneMessageJump(p, scroll.jumpTo);
 
     // Pane-scoped Ctrl+F and F3 (hooks/useAgentKeyboard.ts).
     useAgentKeyboard({

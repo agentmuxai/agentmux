@@ -16,6 +16,9 @@ const SERVICES_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 /// read again at once and the client is told, not after the next minute's look.
 pub(crate) static GRANTS_CHANGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
+/// How long a Gmail call may take: a send waits five minutes for the person's click, then goes to Google.
+pub(crate) const GMAIL_WAIT: std::time::Duration = std::time::Duration::from_secs(6 * 60);
+
 /// The services this agent has a grant on, for `tools/list`. None when srv
 /// can't say (not reachable, an older srv): the agent then sees no Google tool.
 pub(crate) async fn granted_services(client: &reqwest::Client, local_url: &str, auth_key: &str) -> Vec<String> {
@@ -82,8 +85,8 @@ async fn forward(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<Stri
         anyhow::bail!("{name}: AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. Is this agent pane opened via AgentMux?");
     }
     let url = format!("{}/api/v1/google/{}", cx.local_url.trim_end_matches('/'), name.to_ascii_lowercase());
-    // `send_draft` and `trash_thread` wait for the person's answer (srv gives them two minutes).
-    let wait = (name == "Gmail").then_some(crate::srv_http::SHELL_CREATE_TIMEOUT);
+    // `send_draft` and `trash_thread` wait for the person's answer.
+    let wait = (name == "Gmail").then_some(GMAIL_WAIT);
     let body = crate::srv_http::srv_post_json_within(cx.client, &url, cx.auth_key, arguments, name, wait).await?;
     Ok(untrusted(name, &body))
 }
@@ -302,21 +305,21 @@ mod tests {
         let done = json!({ "status": "done", "result": { "accounts": [] } });
         let srv = stub_srv("200 OK", done);
         let fixture = Fixture::new(&srv);
-        let said = call("Google", &json!({ "action": "status", "host": " starpower " }), &fixture.cx()).await.unwrap();
-        assert!(said.starts_with("From starpower:"), "{said}");
-        call("Google", &json!({ "action": "grant", "host": "starpower", "account": "me@example.com", "service": "gmail", "agent": "Clare", "reason": "her mail check" }), &fixture.cx())
+        let said = call("Google", &json!({ "action": "status", "host": " stockroom " }), &fixture.cx()).await.unwrap();
+        assert!(said.starts_with("From stockroom:"), "{said}");
+        call("Google", &json!({ "action": "grant", "host": "stockroom", "account": "me@example.com", "service": "gmail", "agent": "Clare", "reason": "her mail check" }), &fixture.cx())
             .await
             .unwrap();
-        call("Google", &json!({ "action": "ungrant", "host": "starpower", "account": "me@example.com", "service": "gmail", "agent": "Clare" }), &fixture.cx())
+        call("Google", &json!({ "action": "ungrant", "host": "stockroom", "account": "me@example.com", "service": "gmail", "agent": "Clare" }), &fixture.cx())
             .await
             .unwrap();
         let seen = srv.seen.lock().unwrap().clone();
         assert!(seen.iter().all(|(path, _)| path == "/api/v1/agent/remote/op"), "{seen:?}");
         let ask = |i: usize| (seen[i].1["op"].clone(), seen[i].1["host"].clone(), seen[i].1["params"].clone(), seen[i].1["reason"].clone());
-        assert_eq!(ask(0), (json!("google.status"), json!("starpower"), json!({}), json!("Google status")));
+        assert_eq!(ask(0), (json!("google.status"), json!("stockroom"), json!({}), json!("Google status")));
         assert_eq!(
             ask(1),
-            (json!("google.grant"), json!("starpower"), json!({ "account": "me@example.com", "agent": "Clare", "service": "gmail", "level": "read" }), json!("her mail check"))
+            (json!("google.grant"), json!("stockroom"), json!({ "account": "me@example.com", "agent": "Clare", "service": "gmail", "level": "read" }), json!("her mail check"))
         );
         assert_eq!(ask(2).2["level"], "off");
     }
@@ -327,12 +330,12 @@ mod tests {
         let srv = stub_srv("200 OK", json!({ "status": "done", "result": {} }));
         let fixture = Fixture::new(&srv);
         let cx = fixture.cx();
-        let no_agent = call("Google", &json!({ "action": "grant", "host": "starpower", "account": "me@example.com", "service": "gmail" }), &cx).await.unwrap_err().to_string();
+        let no_agent = call("Google", &json!({ "action": "grant", "host": "stockroom", "account": "me@example.com", "service": "gmail" }), &cx).await.unwrap_err().to_string();
         assert!(no_agent.contains("agent is required") && no_agent.contains("yourself"), "{no_agent}");
-        let no_account = call("Google", &json!({ "action": "grant", "host": "starpower", "service": "gmail", "agent": "Clare" }), &cx).await.unwrap_err().to_string();
+        let no_account = call("Google", &json!({ "action": "grant", "host": "stockroom", "service": "gmail", "agent": "Clare" }), &cx).await.unwrap_err().to_string();
         assert!(no_account.contains("account is required"), "{no_account}");
         for action in ["connect", "disconnect", "call"] {
-            let said = call("Google", &json!({ "action": action, "host": "starpower" }), &cx).await.unwrap_err().to_string();
+            let said = call("Google", &json!({ "action": action, "host": "stockroom" }), &cx).await.unwrap_err().to_string();
             assert!(said.contains("no host form"), "{action}: {said}");
         }
         assert!(srv.seen.lock().unwrap().is_empty(), "nothing reached srv");
@@ -344,8 +347,8 @@ mod tests {
         let refused = json!({ "status": "refused", "refused_reason": "needs_certificate", "result": { "message": "no certificate" } });
         let srv = stub_srv("200 OK", refused);
         let fixture = Fixture::new(&srv);
-        let said = call("Google", &json!({ "action": "status", "host": "starpower" }), &fixture.cx()).await.unwrap_err().to_string();
-        assert!(said.contains("starpower refused google.status (needs_certificate)") && said.contains("Approve this install"), "{said}");
+        let said = call("Google", &json!({ "action": "status", "host": "stockroom" }), &fixture.cx()).await.unwrap_err().to_string();
+        assert!(said.contains("stockroom refused google.status (needs_certificate)") && said.contains("Approve this install"), "{said}");
     }
 
     #[tokio::test]

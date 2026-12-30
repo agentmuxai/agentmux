@@ -53,16 +53,21 @@ fn startup_content_map_in(mstore: &Store, id_store: &Store, agent: &AgentDefinit
     content_map
 }
 
-/// Global Memory (minus Operator Config for another agent kind), then the
+/// Global Memory (minus Operator Config for another agent kind), the factory rules for the agent's seat, then the
 /// agent's picked bundles in list order (SPEC_RENAME_KNOWLEDGE_TO_MEMORY_2026_10_06.md §3.6).
 fn startup_block(mstore: &Store, id_store: &Store, agent: &AgentDefinition) -> String {
     let global = global_bundles(mstore, id_store, agent);
+    let picks = crate::backend::storage::format_agent_bundle_block(&crate::backend::storage::agent_picked_bundles(mstore, id_store, &agent.id));
     crate::backend::storage::join_startup_blocks(
         &crate::backend::storage::format_global_bundle_block(&global),
-        &crate::backend::storage::format_agent_bundle_block(&crate::backend::storage::agent_picked_bundles(
-            mstore, id_store, &agent.id,
-        )),
+        &crate::backend::storage::join_startup_blocks(&factory_rules(mstore, agent), &picks),
     )
+}
+
+/// The factory rules as `agent` is given them; `""` while no agent has a seat.
+fn factory_rules(mstore: &Store, agent: &AgentDefinition) -> String {
+    let limited = crate::backend::global_recipient::Recipient::for_agent(mstore, agent).is_limited();
+    crate::backend::factory_rules::block_for(mstore, &agent.id, !limited)
 }
 
 /// Global Memory as `agent` is given it: for its kind and for the privacy level of its provider and route.
@@ -140,6 +145,10 @@ pub(crate) fn launch_cost(
             let kind = if s.is_system { "operator_config" } else { "workspace_global" };
             parts.push(part(kind, Some(&s.id), &s.name, &s.text, VIA));
         }
+        let rules = factory_rules(mstore, agent);
+        if !rules.is_empty() {
+            parts.push(part("operator_config", None, "Factory rules", &rules, VIA));
+        }
         for b in crate::backend::storage::agent_picked_bundles(mstore, id_store, &agent.id) {
             let text = crate::backend::storage::format_agent_bundle_block(std::slice::from_ref(&b));
             if !text.is_empty() {
@@ -157,7 +166,7 @@ pub(crate) fn launch_cost(
                 parts.push(part(kind, None, name, text, VIA));
             }
         }
-        let skills = mstore.effective_skills(identity_store, &agent.id);
+        let skills = mstore.effective_skills(identity_store, id_store, &agent.id);
         let index = crate::backend::agent_config::skills_index_text(&skills, provider_id);
         if !index.is_empty() {
             parts.push(part("skills_index", None, "Skills index", &index, VIA));
@@ -202,7 +211,7 @@ pub(crate) fn launch_cost(
 /// The startup file a launch would write for `agent`.
 fn file_text(mstore: &Store, id_store: &Store, identity_store: &Store, agent: &AgentDefinition, provider_id: &str) -> String {
     let content_map = startup_content_map(mstore, id_store, agent);
-    let skills = mstore.effective_skills(identity_store, &agent.id);
+    let skills = mstore.effective_skills(identity_store, id_store, &agent.id);
     let work_dir = work_dir(agent);
     let filename = crate::backend::providers::get_provider(provider_id).and_then(|p| p.startup_instructions_filename);
     crate::backend::agent_config::build_config_files(&content_map, &skills, &agent.name, &agent.id, &agent.slug, &work_dir, provider_id)

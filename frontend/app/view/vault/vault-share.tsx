@@ -70,7 +70,7 @@ export function VaultShareDialog(props: { entry: VaultEntryInfo; onClose: () => 
             props.onClose();
         });
     return (
-        <Modal open={true} scope="pane" onClose={props.onClose} size="md" panelClass="vault-form">
+        <Modal operatorOnly open={true} scope="pane" onClose={props.onClose} size="md" panelClass="vault-form">
             <ModalHeader title={t("vault.share.title", { label: props.entry.label })} description={t("vault.share.description")} />
             <ModalBody>
                 <Field label={t("vault.share.with")} layout="stacked">

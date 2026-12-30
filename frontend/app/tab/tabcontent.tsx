@@ -2,6 +2,8 @@
 // Copyright 2025-2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { confirmClosingUnsaved, unsavedBlocks } from "@/app/view/editor/editor-unsaved";
+import { revealForQuestion } from "@/app/view/editor/editor-unsaved-reveal";
 import { t } from "@/app/i18n/i18n";
 import { Block, resolveEffectiveViewType } from "@/app/block/block";
 import { PaneLeafChrome } from "@/app/tab/pane-leaf-chrome";
@@ -137,6 +139,11 @@ async function beforeNodeDelete(
     // Already closing (an agent winding down under its shutdown log): a second click
     // neither probes srv again nor asks the prompts again.
     if (isClosingWithLog(blockIds)) return false;
+    // An Editor's unsaved text goes with its pane: it is asked first, in its own pane (editor-unsaved.ts).
+    if (unsavedBlocks(blockIds).length > 0) {
+        const answer = confirmClosingUnsaved(blockIds, revealForQuestion);
+        if (!(await (hooks ? hooks.asking(answer) : answer))) return false;
+    }
     const parked = new Map(
         agentsKeepRunning() ? blockIds.flatMap((id) => { const a = parkedAgentOf(id); return a ? [[id, a] as const] : []; }) : []
     );

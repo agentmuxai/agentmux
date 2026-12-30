@@ -18,6 +18,9 @@ vi.mock("@/app/store/pane-content-holds", () => ({
     holdPaneContent: () => () => {},
 }));
 
+const attn = vi.hoisted(() => ({ level: "active" as "active" | "watching" }));
+vi.mock("@/app/attention/attention", async (original) => ({ ...(await original<object>()), attentionLevel: () => attn.level }));
+
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import type { SwarmViewModel } from "./swarm-model";
 import { SWARM_SETTLE_MS } from "./swarm-order";
@@ -31,6 +34,7 @@ const realMatches = Element.prototype.matches;
 beforeEach(() => {
     vi.useFakeTimers();
     hovered = false;
+    attn.level = "active";
     vi.spyOn(Element.prototype, "matches").mockImplementation(function (this: Element, selector: string) {
         return selector === ":hover" ? hovered : realMatches.call(this, selector);
     });
@@ -43,12 +47,12 @@ afterEach(() => {
 
 function others(states: Record<string, RemoteAgentState>): SwarmOtherInstances {
     return {
-        hostname: "narko",
+        hostname: "niche",
         channel: "stable",
         hosts: [
             {
-                host_id: "lan:area54#1",
-                display_name: "Area54",
+                host_id: "lan:atrium#1",
+                display_name: "Atrium",
                 tier: "lan",
                 channels: [
                     {
@@ -102,6 +106,23 @@ describe("Swarm order", () => {
         expect(names()).toEqual(["A", "B", "C"]);
         vi.advanceTimersByTime(SWARM_SETTLE_MS);
         expect(names()).toEqual(["C", "A", "B"]);
+    });
+
+    it("measures the rows to slide them in a window in use, and moves them unmeasured in one that is only watched", () => {
+        const { names, change } = setup({ A: "idle", B: "idle" });
+        const measured = vi.spyOn(Element.prototype, "getBoundingClientRect");
+        const rowsMeasured = () => measured.mock.contexts.filter((el) => (el as Element).hasAttribute("data-swarm-key")).length;
+        change({ A: "idle", B: "working" });
+        vi.advanceTimersByTime(SWARM_SETTLE_MS);
+        expect(names()).toEqual(["B", "A"]);
+        expect(rowsMeasured()).toBeGreaterThan(0);
+
+        measured.mockClear();
+        attn.level = "watching";
+        change({ A: "working", B: "idle" });
+        vi.advanceTimersByTime(SWARM_SETTLE_MS);
+        expect(names()).toEqual(["A", "B"]);
+        expect(rowsMeasured()).toBe(0);
     });
 
     it("does not move the rows while the pointer is over the list, and moves them after it leaves", () => {

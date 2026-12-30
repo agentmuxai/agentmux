@@ -8,7 +8,8 @@
 //! and its public fingerprint. It is separate from the entry export so an entries file never carries
 //! the machine key, and it is synced nowhere. A restore checks the key against every sealed row on this
 //! machine before writing it (the Vault's write lock is held across the check and the write), and
-//! never replaces a key that opens the sealed data. No reset is done or offered here: that is #50114.
+//! never replaces a key that opens the sealed data. No reset is done or offered here: that is
+//! [`super::key_reset`].
 
 use std::io::{Read, Write};
 use std::path::Path;
@@ -97,7 +98,7 @@ impl std::fmt::Debug for OpenedBackup {
 }
 
 /// The public fingerprint of a Vault key, in a backup file and in the activity line's outcome.
-fn key_check(key: &Key) -> String {
+pub(super) fn key_check(key: &Key) -> String {
     let mut h = Sha256::new();
     h.update(b"agentmux-vault-key-check-v1:");
     h.update(&key[..]);
@@ -236,9 +237,10 @@ fn decide_restore(
         Some(stored) => {
             if backup_probe.checked > 0 {
                 // A different key that opens the data now is the working key; replacing it would lock
-                // that data out. (If the backup opened every row, this fails on the same rows.)
+                // that data out. (If the backup opened every row, this fails on the same rows.) A stored key
+                // that opens no sealed row at all has nothing to lock out.
                 let stored_probe = probe(stored)?;
-                if stored_probe.passed() {
+                if stored_probe.passed() && stored_probe.checked > 0 {
                     return Err(
                         "this machine already has a Vault key that opens its sealed data: restoring this backup would lock that data out; nothing was changed"
                             .to_string(),
@@ -279,7 +281,7 @@ pub fn restore_key(
 
 /// Writes the key to the one `secret_store` entry (never another home), caches it, and drops what was
 /// opened under the old key or pending from before the restore.
-fn install_key(key: &Key) -> Result<(), String> {
+pub(super) fn install_key(key: &Key) -> Result<(), String> {
     let hex_key = Zeroizing::new(hex::encode(&key[..]));
     secret_store::put_plain(seal::KEY_ID, hex_key.as_str())?;
     seal::install_key(key.clone());
@@ -303,6 +305,16 @@ pub fn probe_live(
 ) -> Result<SealedProbe, String> {
     let mut probe = identity.probe_sealed_rows(key).map_err(|e| e.to_string())?;
     probe.merge(mstore.probe_sealed_rows(key).map_err(|e| e.to_string())?);
+    probe.merge(seal_probe::probe_paths(&live_scope(identity, mstore), key)?);
+    Ok(probe)
+}
+
+/// Where the running server's sealed data can be: its stores' files and everything under this machine's
+/// AgentMux home.
+pub(super) fn live_scope(
+    identity: &crate::backend::storage::store::Store,
+    mstore: &crate::backend::storage::store::Store,
+) -> seal_probe::ProbePaths {
     let extra: Vec<std::path::PathBuf> = [seal_probe::store_db_path(identity), seal_probe::store_db_path(mstore)]
         .into_iter()
         .flatten()
@@ -311,9 +323,7 @@ pub fn probe_live(
     let env_paths = agentmux_common::DataPaths::from_env();
     let home = db_home.or_else(|| env_paths.as_ref().map(|p| p.home_dir.clone()));
     let shared = env_paths.as_ref().map(|p| p.state_dir.clone()).or_else(|| home.as_ref().map(|h| h.join("shared")));
-    let scope = seal_probe::ProbePaths { home_dir: home, shared_dir: shared, extra };
-    probe.merge(seal_probe::probe_paths(&scope, key)?);
-    Ok(probe)
+    seal_probe::ProbePaths { home_dir: home, shared_dir: shared, extra }
 }
 
 /// One activity line for a backup or restore attempt, never a value. `outcome` is `done`, `already the
@@ -331,7 +341,7 @@ pub fn refused_outcome(err: &str) -> String {
 
 /// Writes `bytes` beside `path` (`0600` on Unix; owner-only ACL on Windows) and renames it into
 /// place, so the backup appears whole or not at all.
-fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(super) fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let tmp = dir.join(format!(".{}.vaultkey.tmp", uuid::Uuid::new_v4().simple()));
     let mut opts = std::fs::OpenOptions::new();
@@ -465,6 +475,16 @@ mod tests {
         let probe = |_: &Key| Ok(SealedProbe { checked: 1, first_failure: None });
         let err = decide_restore(Some(&key(3)), true, opened, &probe).unwrap_err();
         assert!(err.contains("already has a Vault key") && err.contains("nothing was changed"), "{err}");
+    }
+
+    #[test]
+    fn a_stored_key_that_opens_no_sealed_row_does_not_stand_in_the_way() {
+        // After a key reset, before anything is sealed with the new key: the old key's backup still opens the
+        // Vault entries left behind, and the new key has nothing to lose.
+        let opened = read_backup(&backup(&key(2), "correct horse battery").1, "correct horse battery").unwrap();
+        let probe = |k: &Key| Ok(SealedProbe { checked: usize::from(k[0] == 2), first_failure: None });
+        let d = decide_restore(Some(&key(3)), true, opened, &probe).unwrap();
+        assert!(matches!(d, Decision::Install { replaced: true, checked: 1 }));
     }
 
     #[test]

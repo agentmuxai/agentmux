@@ -14,6 +14,7 @@ import { settingsAtom } from "@/store/config-signals";
 import type { BrowserViewModel } from "./browser-model";
 import { createAddressAutocomplete, inlineCompletion, type AddressAutocomplete } from "./address-autocomplete";
 import { createFirstClickSelectAll } from "./address-select-all";
+import { logAddress } from "@/util/log-address";
 
 export interface BrowserNavBarProps {
     model: BrowserViewModel;
@@ -39,11 +40,69 @@ export interface AddressBarState {
     suggestionsOpen: () => boolean;
     showInInput: (value: string) => void;
     abandonSuggestions: () => void;
+    /** The person changed the text: it is theirs until they leave the bar or go somewhere. */
+    noteEdit: () => void;
+    /** What they typed has been sent: the bar follows the page again. */
+    endEdit: () => void;
+}
+
+/**
+ * Mirrors the page's URL into the address bar, so in-pane link clicks, redirects, back/forward and intercepted popups
+ * show (without it the bar stays at what was last submitted), except over text the person is editing: overwriting that
+ * would clobber it mid-keystroke (#484). Focus alone is not editing: the bar keeps focus after Enter, and the page it
+ * then redirects to must show.
+ */
+function usePageAddressSync(
+    props: BrowserNavBarProps,
+    addressBar: Accessor<string>,
+    setAddressBar: (value: string) => void,
+    input: () => HTMLInputElement | undefined
+) {
+    const { model, diag } = props;
+    // `editing`: the bar holds text the person changed. `movedUnderEdit`: the page went somewhere
+    // while it did, so that text is not about the page now shown.
+    let editing = false;
+    let movedUnderEdit = false;
+    const endEdit = () => {
+        editing = false;
+        movedUnderEdit = false;
+    };
+    let lastUrl = model.urlAtom();
+    createEffect(() => {
+        const modelUrl = model.urlAtom();
+        const focused = document.activeElement === input();
+        const moved = modelUrl !== lastUrl;
+        lastUrl = modelUrl;
+        const held = focused && (editing || !moved);
+        const willUpdate = !held && modelUrl !== addressBar();
+        diag(`sync urlAtom=${logAddress(modelUrl, model.identityAtom?.())} addressBar=${logAddress(addressBar(), model.identityAtom?.())} focused=${focused} willUpdate=${willUpdate}`);
+        if (held) {
+            movedUnderEdit ||= editing && moved;
+            return;
+        }
+        endEdit();
+        if (modelUrl === addressBar()) return;
+        // A new value drops the selection. A whole one, as the click that focuses the bar makes, is put back:
+        // otherwise what the person types next lands after the address instead of replacing it.
+        const el = focused ? input() : undefined;
+        const allSelected = !!el && el.value !== "" && el.selectionStart === 0 && el.selectionEnd === el.value.length;
+        setAddressBar(modelUrl);
+        if (el && allSelected) {
+            el.value = modelUrl;
+            el.select();
+        }
+    });
+    return {
+        noteEdit: () => {
+            editing = true;
+        },
+        endEdit,
+        movedUnderEdit: () => movedUnderEdit,
+    };
 }
 
 export function useAddressBarState(props: BrowserNavBarProps): AddressBarState {
     const model = props.model;
-    const diag = props.diag;
 
     const [addressBar, setAddressBar] = createSignal(model.urlAtom() || "");
     let addressInputRef: HTMLInputElement | undefined;
@@ -73,15 +132,6 @@ export function useAddressBarState(props: BrowserNavBarProps): AddressBarState {
         setAddressBar(value);
         if (addressInputRef) addressInputRef.value = value;
     };
-    // Focus left the address bar. A suggestion previewed with the arrow keys
-    // or completed inline was never opened: show the page's own address again.
-    const abandonSuggestions = () => {
-        if (addressBar() !== typed() && autocomplete.matches().length > 0) {
-            showInInput(model.urlAtom() || typed());
-        }
-        autocomplete.close();
-    };
-
     // Inline completion: when the engine's default match completes what was
     // typed ("git" -> "github.com"), show the rest selected after the caret,
     // as Chrome does. Not while deleting, and only if the caret is still at
@@ -108,21 +158,20 @@ export function useAddressBarState(props: BrowserNavBarProps): AddressBarState {
         showInInput(text + inline);
         el.setSelectionRange(text.length, el.value.length);
     });
-    // Reactively mirror the model's URL into the address-bar input whenever
-    // CEF reports a navigation via the `browser-pane-nav-state` event (in-
-    // pane link clicks, redirects, back/forward, popup-intercept). Without
-    // this the input stayed frozen at the last user-submitted text while
-    // `model.urlAtom()` advanced, so the address bar diverged from the
-    // actual pane URL. Skip while the user is actively editing the input
-    // (focused) — otherwise we'd clobber mid-keystroke (#484).
-    createEffect(() => {
-        const modelUrl = model.urlAtom();
-        const focused = document.activeElement === addressInputRef;
-        const willUpdate = !focused && modelUrl !== addressBar();
-        diag(`sync urlAtom=${JSON.stringify(modelUrl)} addressBar=${JSON.stringify(addressBar())} focused=${focused} willUpdate=${willUpdate}`);
-        if (focused) return;
-        if (modelUrl !== addressBar()) setAddressBar(modelUrl);
-    });
+    // Created here, after the inline completion's effect, to keep the order the effects run in.
+    const page = usePageAddressSync(props, addressBar, setAddressBar, () => addressInputRef);
+    // Focus left the address bar. A suggestion previewed with the arrow keys
+    // or completed inline was never opened, and a page that moved while the
+    // person was typing is not where their text says: show the page's own
+    // address again.
+    const abandonSuggestions = () => {
+        const previewed = addressBar() !== typed() && autocomplete.matches().length > 0;
+        if (previewed || page.movedUnderEdit()) {
+            if (model.urlAtom()) page.endEdit();
+            showInInput(model.urlAtom() || typed());
+        }
+        autocomplete.close();
+    };
 
     return {
         addressBar,
@@ -139,6 +188,8 @@ export function useAddressBarState(props: BrowserNavBarProps): AddressBarState {
         suggestionsOpen,
         showInInput,
         abandonSuggestions,
+        noteEdit: page.noteEdit,
+        endEdit: page.endEdit,
     };
 }
 
@@ -176,6 +227,7 @@ export function useAddressNavigation(props: BrowserNavBarProps, address: Address
     // state/block-meta but never told the actual CEF pane to navigate, so
     // the address bar changed while the displayed page didn't (#2730).
     const navigateTo = (url: string) => {
+        address.endEdit();
         model.navigate(url);
         address.setAddressBar(url);
 
@@ -188,7 +240,7 @@ export function useAddressNavigation(props: BrowserNavBarProps, address: Address
 
     const handleNavigate = () => {
         const url = address.addressBar().trim();
-        diag(`input-submit value=${JSON.stringify(url)}`);
+        diag(`input-submit value=${logAddress(url, model.identityAtom?.())}`);
         if (!url) return;
 
         // The suggestion Enter picks: the highlighted one, else the engine's
@@ -197,7 +249,7 @@ export function useAddressNavigation(props: BrowserNavBarProps, address: Address
         const chosen = autocomplete.chosen(typed());
         autocomplete.close();
         if (chosen?.url) {
-            diag(`input-submit chosen=${chosen.type} url=${JSON.stringify(chosen.url)}`);
+            diag(`input-submit chosen=${chosen.type} url=${logAddress(chosen.url, model.identityAtom?.())}`);
             navigateTo(chosen.url);
             return;
         }

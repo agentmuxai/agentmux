@@ -60,6 +60,8 @@ pub mod kind {
     pub const HARNESS: &str = "harness";
     /// A model through the gateway, on a key.
     pub const ROUTE: &str = "route";
+    /// An outside assistant the person connected, taking the pass as a task on its board.
+    pub const ASSISTANT: &str = "assistant";
 }
 
 /// Whose credential ran it (§2.1).

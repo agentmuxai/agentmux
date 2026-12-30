@@ -6,7 +6,7 @@
  * The pane header's Maximize, Minimize and Close on a real layout model: the click says it was heard in its own frame
  * (Maximize and Minimize dim the pane's tile, Close starts its exit), and the layout change, the send to srv and the
  * caret move follow the frame (docs/specs/SPEC_INSTANT_CONTROL_PATH_MINIMIZE_MAXIMIZE_CLOSE_2026_11_27.md
- * §2, §3(b)). A Restore from the maximized pane draws the restored layout in the click (layoutRestorePreview.ts).
+ * §2, §3(b)). A Restore from the maximized pane covers the window tab in the click (layoutRestoreCover.ts).
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,7 +15,7 @@ import { LayoutModel } from "@/layout/lib/layoutModel";
 import { findNode, newLayoutNode } from "@/layout/lib/layoutNode";
 import { paneControlHandlers } from "@/layout/lib/controls/paneControls";
 import { isLeaving } from "@/layout/lib/layoutClosing";
-import { isRestorePreview } from "@/layout/lib/layoutRestorePreview";
+import { __resetTabSwitchCover, tabSwitchCover } from "@/app/store/tab-switch-cover";
 import { CONTROL_MARK_OPACITY, beginControlMark, endControlMark, isControlMarked, markedGhostCarryMs } from "@/layout/lib/layoutControlMark";
 import { LayoutTreeActionType, LayoutTreeInsertNodeAction } from "@/layout/lib/types";
 import type { SignalAtom } from "@/util/util";
@@ -47,6 +47,7 @@ function makeLayoutStateSignal(oid: string): SignalAtom<LayoutState> {
 }
 
 vi.mock("@/app/store/global", () => ({
+    atoms: { activeTabId: () => "tab-1" },
     MOS: {
         makeORef: (_otype: string, oid: string) => oid,
         getMuxObjectAtom: (oid: string) => {
@@ -138,6 +139,7 @@ describe("pane controls: the click paints first", () => {
         vi.useFakeTimers();
     });
     afterEach(() => {
+        __resetTabSwitchCover();
         vi.useRealTimers();
         vi.restoreAllMocks();
     });
@@ -192,7 +194,7 @@ describe("pane controls: the click paints first", () => {
         expect(intentCall).toHaveBeenCalledTimes(1);
     });
 
-    it("Restore from the maximized pane shows the restored layout in the click; the change follows the frame", async () => {
+    it("Restore from the maximized pane covers the window tab in the click; the change follows the frame", async () => {
         const model = createLayoutModel();
         const { a: nodeId } = twoPanes(model);
         await afterTheFrame();
@@ -205,9 +207,9 @@ describe("pane controls: the click paints first", () => {
         paneControlHandlers(model, nodeId).toggleMagnify();
         watch.stop();
 
-        // The click's own task: the restored layout is previewed (its tiles draw their frames with the loading logo), nothing was
-        // read from the page, and the change that gives every pane back has not been made, nor sent.
-        expect(isRestorePreview(model)).toBe(true);
+        // The click's own task: one cover over the whole tab, nothing read from the page, and the change that gives every
+        // pane back has not been made, nor sent.
+        expect(tabSwitchCover()).toMatchObject({ phase: "covered", target: null });
         expect(model.localTreeStateAtom().magnifiedNodeId).toBe(nodeId);
         expect(isControlMarked(model, nodeId)).toBe(false);
         expect(watch.reads.count).toBe(0);
@@ -215,11 +217,12 @@ describe("pane controls: the click paints first", () => {
 
         await afterTheFrame();
         expect(model.localTreeStateAtom().magnifiedNodeId).toBeUndefined();
-        expect(isRestorePreview(model)).toBe(false);
+        // Now the tab is what it will be: the workspace lifts the cover once it has settled.
+        expect(tabSwitchCover()).toMatchObject({ phase: "covered", target: "tab-1", waitShows: true });
         expect(intentCall).toHaveBeenCalledTimes(1);
     });
 
-    it("a restore whose change throws still ends the preview, and a later restore works", async () => {
+    it("a restore whose change throws still lets the cover go, and a later restore works", async () => {
         const model = createLayoutModel();
         const { a: nodeId } = twoPanes(model);
         await afterTheFrame();
@@ -231,18 +234,19 @@ describe("pane controls: the click paints first", () => {
             throw new Error("the layout refused");
         };
         paneControlHandlers(model, nodeId).toggleMagnify();
-        expect(isRestorePreview(model)).toBe(true);
+        expect(tabSwitchCover().phase).toBe("covered");
         await afterTheFrame();
-        expect(isRestorePreview(model)).toBe(false);
+        expect(tabSwitchCover().target).toBe("tab-1");
         expect(warn.mock.calls.some((c) => String(c[0]).includes("after-paint control step"))).toBe(true);
 
         model.restoreMaximizedNode = real;
+        __resetTabSwitchCover();
         paneControlHandlers(model, nodeId).toggleMagnify();
         await afterTheFrame();
         expect(model.localTreeStateAtom().magnifiedNodeId).toBeUndefined();
     });
 
-    it("a restore of a pane that is not in the tree has no tile to preview: its change is made in the click", async () => {
+    it("a restore of a pane that is not in the tree brings no pane back: no cover, and its change is made in the click", async () => {
         const model = createLayoutModel();
         twoPanes(model);
         await afterTheFrame();
@@ -251,7 +255,7 @@ describe("pane controls: the click paints first", () => {
         model.localTreeStateAtom = (() => ({ magnifiedNodeId: "a-floating-pane" })) as unknown as typeof model.localTreeStateAtom;
         paneControlHandlers(model, "a-floating-pane").toggleMagnify();
         expect(restore).toHaveBeenCalledWith("a-floating-pane");
-        expect(isRestorePreview(model)).toBe(false);
+        expect(tabSwitchCover().phase).toBe("hidden");
     });
 
     it("two clicks before the frame make the change once and move the caret once", async () => {

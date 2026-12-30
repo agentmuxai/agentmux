@@ -3,6 +3,7 @@
 //
 // What the pairing panels say, apart from drawing it: which sessions need the person, which machines can be asked, what a pairing is called.
 
+import { t } from "@/app/i18n/i18n";
 import type { LanInstance } from "@/types/rpc/LanInstance";
 import type { LegacyPeer, Pairing, PairingList, PairSession, Refusal } from "./lan-pairing-state";
 
@@ -49,6 +50,31 @@ export function failedSessions(list: PairingList): PairSession[] {
 export function withPeerHost(s: PairSession, peers: readonly LanInstance[]): PairSession {
     if (s.name || s.host) return s;
     return { ...s, host: peers.find((p) => !!s.install_id && p.install_id === s.install_id)?.hostname ?? "" };
+}
+
+/**
+ * When srv's reason says a call never got through to the other machine (`lan_pairing::post`): what to do about it, in a
+ * person's words. No code was compared then, so it is no mismatch, and the address it tried says nothing to them.
+ * `null` for any other reason.
+ */
+export function unreachableHint(why: string): string | null {
+    if (!/couldn't reach that machine:/i.test(why)) return null;
+    const port = /\bhttps?:\/\/(?:\[[^\]]*\]|[^/\s:()]+):(\d{1,5})/.exec(why)?.[1];
+    return port ? t("lanPairing.allowPort", { port }) : t("lanPairing.allowApp");
+}
+
+/**
+ * A pairing that ran out or got no answer: the other computer could not connect back here (srv's reason carries the port it tried),
+ * nothing came in time, or the code was not used in time. Each can be tried again. `null` for any other reason.
+ */
+export function unanswered(why: string, host: string): { line: string; hint: string } | null {
+    if (why.startsWith("couldn't connect back:")) {
+        const port = /\bhttps?:\/\/(?:\[[^\]]*\]|[^/\s:()]+):(\d{1,5})/.exec(why)?.[1];
+        return { line: t("lanPairing.notBack", { host }), hint: port ? t("lanPairing.allowHerePort", { port }) : t("lanPairing.allowHereApp") };
+    }
+    if (why === "no answer within two minutes") return { line: t("lanPairing.noAnswer", { host }), hint: t("lanPairing.noAnswerHint") };
+    if (why.includes("the code ran out")) return { line: t("lanPairing.codeRanOut", { host }), hint: "" };
+    return null;
 }
 
 /** Whether a failed pairing ended because a person cancelled it (here or there), which is not a mismatch. */

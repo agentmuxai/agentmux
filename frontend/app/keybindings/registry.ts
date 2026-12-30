@@ -119,7 +119,18 @@ let knownCommand: (id: string) => boolean = () => false;
 /** Why `entry` would be skipped as an entry of the `keybindings` setting, or null when it would be applied: the
  *  same check as `setUserKeybindings`, for a list that is not saved yet (an import). */
 export function entryIssue(entry: unknown): string | null {
-    return entryProblem(entry as UserKeybinding, knownCommand);
+    return entryProblem(inCurrentCommandName(entry as UserKeybinding), knownCommand);
+}
+
+/** Commands by the names they are being renamed to, so a person's entry using one binds today's command
+ *  (docs/specs/SPEC_SWARM_PANE_RENAMED_FLEET_2026_12_21.md). */
+const NEWER_COMMAND_NAMES: Readonly<Record<string, string>> = { "open:fleet": "open:swarm" };
+
+function inCurrentCommandName(entry: UserKeybinding): UserKeybinding {
+    const command = typeof entry?.command === "string" ? entry.command : "";
+    const unbind = command.startsWith("-") ? "-" : "";
+    const current = NEWER_COMMAND_NAMES[command.slice(unbind.length)];
+    return current ? { ...entry, command: unbind + current } : entry;
 }
 
 /**
@@ -127,7 +138,9 @@ export function entryIssue(entry: unknown): string | null {
  * not saved yet (Settings, an agent's request) is read exactly as the saved one will be.
  */
 export function validEntries(entries: unknown[]): UserKeybinding[] {
-    return entries.filter((e): e is UserKeybinding => entryProblem(e as UserKeybinding, knownCommand) == null);
+    return entries
+        .map((e) => inCurrentCommandName(e as UserKeybinding))
+        .filter((e) => entryProblem(e, knownCommand) == null);
 }
 
 /**
@@ -140,7 +153,7 @@ export function setUserKeybindings(entries: unknown, isKnownCommand: (id: string
     const found: KeybindingIssue[] = [];
     const ok: UserKeybinding[] = [];
     for (const [i, raw] of (Array.isArray(entries) ? entries : []).entries()) {
-        const e = raw as UserKeybinding;
+        const e = inCurrentCommandName(raw as UserKeybinding);
         const problem = entryProblem(e, isKnownCommand);
         if (problem == null) {
             ok.push(e);
@@ -279,13 +292,15 @@ export function resolveKey(
     platform: KeyPlatform,
     chordLeader?: string
 ): ResolvedBinding | null {
+    // The leader is compared as keys, not as text: rows write the same modifiers in different orders.
+    const leader = chordLeader == null ? null : parseKey(chordLeader, platform);
     for (const c of rowsFor(platform)) {
         // A pane row is matched by its pane (matchPaneKey), never globally.
         if (c.row.pane) continue;
         if (ctx.terminalFocus && !c.row.skipShell) continue;
         if (!evalWhen(c.row.when, ctx)) continue;
-        if (chordLeader != null) {
-            if (c.steps.length === 2 && c.source.split(" ")[0] === chordLeader && matchKey(e, c.steps[1])) {
+        if (leader) {
+            if (c.steps.length === 2 && sameKey(c.steps[0], leader) && matchKey(e, c.steps[1])) {
                 return { row: c.row, chordStart: false };
             }
             continue;

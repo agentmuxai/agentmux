@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createEffect, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
+import { holdPaneShow } from "@/app/store/pane-content-holds";
 import { lightTabShow } from "@/app/workspace/window-tab-visibility";
 import { useAgentDormant } from "../agent-dormancy";
 
@@ -106,9 +107,12 @@ export function useSettleOnShow(
         // report then counts as a change, so a cover never lifts unlaid out.
         resized = true;
         raf = deps.frame(tick);
+        // A restore's cover over the tab stays while this one is up (layout/lib/layoutRestoreCover.ts).
+        const release = holdPaneShow();
         stop = () => {
             deps.cancelFrame(raf);
             ro?.disconnect();
+            release();
         };
         setCovered(true);
     };

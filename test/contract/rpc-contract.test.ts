@@ -14,7 +14,7 @@
  * used to keep the two sides in sync (`cmd/generate/main-generatets.go`)
  * was removed with the Go backend and never replaced — so nothing but
  * reviewer diligence prevents the contract from drifting. See
- * `docs/analysis/ANALYSIS_CODEBASE_ARCHITECTURE_AUDIT_2026_06_18.md` (§2, A1).
+ * `ANALYSIS_CODEBASE_ARCHITECTURE_AUDIT_2026_06_18` (§2, A1).
  *
  * This test re-derives both sides from source at run time and freezes
  * the three drift sets as committed baselines that may only SHRINK:
@@ -215,7 +215,6 @@ const KNOWN_REGISTERED_UNDECLARED = [
     "agent.project_instructions",
     "agent.send",
     "agent.status",
-    "agent.stop",
     "bundle.delete",
     "bundle.export",
     "bundle.export_for_agent",

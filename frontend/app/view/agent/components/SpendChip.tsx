@@ -13,7 +13,7 @@ import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { isRouteCredits } from "@/app/store/agent-unavailable";
 import { Tag } from "../../../element/ui/Tag";
-import { readSpendToday, spendChipText, spendChipTitle, spendChipTone } from "../spend-stopped";
+import { readSpendToday, refusesNothing, spendChipText, spendChipTitle, spendChipTone } from "../spend-stopped";
 import { AgentSpendPanel } from "./AgentSpendPanel";
 
 export interface SpendChipProps {
@@ -29,11 +29,9 @@ export function SpendChip(props: SpendChipProps): JSX.Element {
     return (
         <Show when={today()}>
             {(t) => (
-                <div class="spend-chip-line">
-                    <Show when={props.blockId} fallback={<Chip t={t()} meta={props.meta} editable={false} />}>
-                        {(blockId) => <EditableChip t={t()} meta={props.meta} blockId={blockId()} agentName={props.agentName ?? ""} />}
-                    </Show>
-                </div>
+                <Show when={props.blockId} fallback={<Chip t={t()} meta={props.meta} editable={false} />}>
+                    {(blockId) => <EditableChip t={t()} meta={props.meta} blockId={blockId()} agentName={props.agentName ?? ""} />}
+                </Show>
             )}
         </Show>
     );
@@ -44,7 +42,10 @@ type Today = NonNullable<ReturnType<typeof readSpendToday>>;
 
 function Chip(props: { t: Today; meta: SpendChipProps["meta"]; editable: boolean }): JSX.Element {
     return (
-        <Tag tone={spendChipTone(props.t)} title={spendChipTitle(props.t, isRouteCredits(props.meta), props.editable)}>
+        <Tag
+            tone={spendChipTone(props.t)}
+            title={spendChipTitle(props.t, isRouteCredits(props.meta), props.editable, refusesNothing(props.meta?.["agentProvider"]))}
+        >
             <span data-testid="spend-chip">{spendChipText(props.t)}</span>
         </Tag>
     );
@@ -92,7 +93,13 @@ function EditableChip(props: { t: Today; meta: SpendChipProps["meta"]; blockId: 
                         onKeyDown={stop}
                         onContextMenu={stop}
                     >
-                        <AgentSpendPanel blockId={props.blockId} agentName={props.agentName} onClose={() => setOpen(false)} />
+                        <AgentSpendPanel
+                            blockId={props.blockId}
+                            agentName={props.agentName}
+                            provider={props.meta?.["agentProvider"]}
+                            spentNow={props.t.spent}
+                            onClose={() => setOpen(false)}
+                        />
                     </div>
                 </AnchoredPopover>
             </Show>

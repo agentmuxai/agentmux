@@ -12,8 +12,9 @@ const openLink = vi.fn();
 const createBlock = vi.fn((..._args: unknown[]) => Promise.resolve("block-1"));
 const listeners = new Map<string, (payload: unknown) => void>();
 const openPathLink = vi.fn((..._args: unknown[]) => Promise.resolve());
-const openTaskLink = vi.fn((..._args: unknown[]) => Promise.resolve());
+const openTaskLink = vi.fn((..._args: unknown[]) => Promise.resolve<string | undefined>(undefined));
 const openWebLinkFloating = vi.fn((..._args: unknown[]) => Promise.resolve());
+const pushNotification = vi.fn();
 vi.mock("./link-destinations", () => ({
     openPathLink: (...a: unknown[]) => openPathLink(...a),
     openTaskLink: (...a: unknown[]) => openTaskLink(...a),
@@ -24,6 +25,7 @@ vi.mock("@/util/platformutil", () => ({ isModKey: (e: { ctrlKey: boolean }) => e
 vi.mock("@/app/store/block-layout-actions", () => ({ createBlock: (...a: unknown[]) => createBlock(...a) }));
 vi.mock("@/app/store/global", () => ({
     openLink: (...a: unknown[]) => openLink(...a),
+    pushNotification: (...a: unknown[]) => pushNotification(...a),
     // Markdown reads its `markdown:streamtailinplace` kill switch on mount.
     getSettingsKeyAtom: () => () => undefined,
     getApi: () => ({
@@ -36,7 +38,8 @@ vi.mock("@/app/store/global", () => ({
 
 import { noteClick } from "@/app/store/float-modifier";
 import { LinkifiedText } from "./linkified-text";
-import { onLinkAuxClick, registerLinkInPaneListener } from "./link-open";
+import { sayIfNotOpened } from "./link-failed";
+import { onLinkAuxClick, onLinkClick, registerLinkInPaneListener } from "./link-open";
 import { Markdown } from "./markdown";
 
 const URL = "https://github.com/settings/installations";
@@ -82,6 +85,17 @@ describe.each(renderers)("%s links", (_name, mount) => {
         const a = mount().querySelector("a")!;
         expect(fire(a, "auxclick", 2)).toBe(false);
         expect(createBlock).not.toHaveBeenCalled();
+    });
+});
+
+describe("a link into AgentMux that is refused", () => {
+    it("says why on screen, not only in the console", async () => {
+        openTaskLink.mockResolvedValueOnce("Too many links at once.");
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        onLinkClick(new MouseEvent("click", { cancelable: true }), "agentmux://task/12");
+        await vi.waitFor(() => expect(pushNotification).toHaveBeenCalledTimes(1));
+        expect((pushNotification.mock.calls[0]?.[0] as { message: string }).message).toBe("Too many links at once.");
+        warn.mockRestore();
     });
 });
 
@@ -142,6 +156,13 @@ describe("Markdown links into AgentMux", () => {
         expect(openLink).not.toHaveBeenCalled();
     });
 
+    it("open a task on the board the link names", async () => {
+        const a = link("agentmux://kanban/board/wish/task/45")!;
+        fire(a, "click", 0);
+        await settle();
+        expect(openTaskLink).toHaveBeenCalledWith(45, { floating: false, board: "wish" });
+    });
+
     it("never hand any other agentmux: URL to the system, or open it", async () => {
         const a = link("agentmux://agents/x/stop")!;
         expect(fire(a, "click", 0)).toBe(true);
@@ -149,6 +170,16 @@ describe("Markdown links into AgentMux", () => {
         expect(openLink).not.toHaveBeenCalled();
         expect(openTaskLink).not.toHaveBeenCalled();
         expect(openPathLink).not.toHaveBeenCalled();
+    });
+
+    it("say why a link to a place that doesn't exist did not open", async () => {
+        for (const href of ["agentmux://teapot", "agentmux://settings/nowhere"]) {
+            pushNotification.mockClear();
+            onLinkClick(new MouseEvent("click", { cancelable: true }), href);
+            expect(pushNotification, href).toHaveBeenCalledTimes(1);
+            expect(pushNotification).toHaveBeenCalledWith(expect.objectContaining({ title: "Couldn't open the link", message: expect.stringMatching(/newer AgentMux/) }));
+        }
+        expect(openLink).not.toHaveBeenCalled();
     });
 
     it("open a file in the Editor on a middle-click too, not a browser pane", async () => {
@@ -198,5 +229,16 @@ describe("links clicked with the float modifier", () => {
         await settle();
         expect(openLink).toHaveBeenCalledWith("mailto:someone@example.com");
         expect(openWebLinkFloating).not.toHaveBeenCalled();
+    });
+});
+
+describe("a button with nowhere of its own to say why a link didn't open", () => {
+    it("puts the reason on screen, and nothing when it opened", async () => {
+        pushNotification.mockClear();
+        sayIfNotOpened("agentmux://task/5", Promise.resolve(undefined));
+        sayIfNotOpened("agentmux://task/6", Promise.resolve("Too many links at once."));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(pushNotification).toHaveBeenCalledTimes(1);
+        expect(pushNotification).toHaveBeenCalledWith(expect.objectContaining({ message: "Too many links at once." }));
     });
 });

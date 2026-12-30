@@ -362,6 +362,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_proxy_carries_a_connection_to_a_loopback_development_server_on_a_reused_port() {
+        let (proxy, echo) = proxy_and_echo(Scripted::new(&[])).await;
+        // Suppose an earlier test noted this port as the server's own and has since finished.
+        address_policy::note_own_port(echo);
+        let (code, _) = ask(proxy, &connect_ip([127, 0, 0, 1], echo)).await;
+        assert_eq!(code, NOT_ALLOWED);
+
+        // Once the earlier test's guard drops or the port is forgotten, another test that reuses
+        // the port can connect.
+        address_policy::forget_own_port(echo);
+        let (code, mut s) = ask(proxy, &connect_ip([127, 0, 0, 1], echo)).await;
+        assert_eq!(code, OK);
+        s.write_all(b"hello").await.unwrap();
+        let mut back = [0u8; 5];
+        s.read_exact(&mut back).await.unwrap();
+        assert_eq!(&back, b"hello");
+    }
+
+    #[tokio::test]
     async fn a_page_cannot_reach_a_private_range_or_the_metadata_address_through_the_proxy() {
         let (proxy, _) = proxy_and_echo(Scripted::new(&[])).await;
         for ip in [[169, 254, 170, 2], [169, 254, 169, 254], [10, 1, 2, 3], [192, 168, 0, 1], [172, 16, 0, 9]] {
@@ -374,7 +393,7 @@ mod tests {
     async fn a_page_cannot_reach_this_servers_own_ports_through_the_proxy() {
         let (proxy, echo) = proxy_and_echo(Scripted::new(&[])).await;
         // The echo server stands for one of the server's own listeners: once its port is noted, it is refused.
-        address_policy::note_own_port(echo);
+        let _guard = address_policy::note_own_port_scoped(echo);
         let (code, _) = ask(proxy, &connect_ip([127, 0, 0, 1], echo)).await;
         assert_eq!(code, NOT_ALLOWED);
         let (code, _) = ask(proxy, &connect_name("localhost", echo)).await;

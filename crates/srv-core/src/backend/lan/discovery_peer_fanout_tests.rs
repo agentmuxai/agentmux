@@ -362,15 +362,15 @@ async fn a_peer_that_gave_no_answer_is_not_remembered_as_the_agent_being_elsewhe
     let http = reqwest::Client::new();
     let c = controller();
     *c.peers_for_test.lock().unwrap() = vec![peer_at("127.0.0.1:1")];
-    assert!(c.find_agent("charlie-agent", &http).await.is_none());
-    let left = agent_cache_left(&c, "charlie-agent").expect("the miss is remembered");
+    assert!(c.find_agent("chamber-agent", &http).await.is_none());
+    let left = agent_cache_left(&c, "chamber-agent").expect("the miss is remembered");
     assert!(left <= std::time::Duration::from_secs(agent_lookup::UNHEARD_MISS_SECS), "an unheard peer: a short memory, not {left:?}");
 
     let (said_no, _) = routed_peer(vec![]).await;
     let c = controller();
     *c.peers_for_test.lock().unwrap() = vec![peer_at(&said_no)];
-    assert!(c.find_agent("charlie-agent", &http).await.is_none());
-    let left = agent_cache_left(&c, "charlie-agent").unwrap();
+    assert!(c.find_agent("chamber-agent", &http).await.is_none());
+    let left = agent_cache_left(&c, "chamber-agent").unwrap();
     assert!(left > std::time::Duration::from_secs(LAN_AGENT_CACHE_TTL_SECS / 2), "every peer said no: the full memory, not {left:?}");
 }
 
@@ -403,7 +403,7 @@ Connection: close
     let http = reqwest::Client::new();
     let c = controller();
     *c.peers_for_test.lock().unwrap() = vec![peer_at(&format!("127.0.0.1:{}", addr.port()))];
-    let found = c.find_agent("charlie-agent", &http).await;
+    let found = c.find_agent("chamber-agent", &http).await;
     assert!(found.is_some(), "the second ask finds it");
     assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
@@ -416,10 +416,10 @@ async fn a_peer_that_stays_unheard_is_asked_less_and_less_often() {
     *c.peers_for_test.lock().unwrap() = vec![peer_at("127.0.0.1:1")];
     let mut remembered = Vec::new();
     for _ in 0..4 {
-        assert!(c.find_agent("charlie-agent", &http).await.is_none());
-        remembered.push(agent_cache_left(&c, "charlie-agent").unwrap().as_secs_f64().ceil() as u64);
+        assert!(c.find_agent("chamber-agent", &http).await.is_none());
+        remembered.push(agent_cache_left(&c, "chamber-agent").unwrap().as_secs_f64().ceil() as u64);
         // The memory has run out, as it would after its time; the streak stays.
-        c.agent_cache.write().unwrap().get_mut("charlie-agent").unwrap().expires = std::time::Instant::now();
+        c.agent_cache.write().unwrap().get_mut("chamber-agent").unwrap().expires = std::time::Instant::now();
     }
     assert!(remembered.windows(2).all(|w| w[1] >= w[0]), "{remembered:?}");
     assert!(remembered[3] > remembered[0], "{remembered:?}");
@@ -505,4 +505,43 @@ async fn a_listed_peer_that_has_the_key_is_asked_alone() {
     *c.peers_for_test.lock().unwrap() = vec![peer_at(&listed)];
     assert!(matches!(c.find_agent_lan_pubkey("posa-listed", &http).await, LanPubkeyLookup::Found(k) if k == b"attacker"));
     assert_eq!(quiet_hits.load(std::sync::atomic::Ordering::SeqCst), 0, "the quiet peer was not asked");
+}
+
+/// Two of my machines each have an agent of one name, and the wrong one answers first.
+#[tokio::test]
+async fn a_key_two_machines_answer_for_is_the_pinned_one_or_the_proven_installs() {
+    // "b3RoZXI=" is "other", "bWluZQ==" is "mine".
+    let quick = std::time::Duration::from_millis(0);
+    let other = mock_peer(quick, "200 OK", r#"{"lan_public_key":"b3RoZXI="}"#).await;
+    let mine = mock_peer(std::time::Duration::from_millis(80), "200 OK", r#"{"lan_public_key":"bWluZQ=="}"#).await;
+    let (mut a, mut b) = (peer_at(&other), peer_at(&mine));
+    a.install_id = "install-other".into();
+    b.install_id = "install-mine".into();
+    let http = reqwest::Client::new();
+    let ask = |install: Option<&'static str>, pinned: Option<&'static [u8]>| {
+        let c = controller();
+        c.seed_peers_for_test(vec![a.clone(), b.clone()]);
+        let http = http.clone();
+        async move { c.find_agent_lan_pubkey_for("korp", install, pinned, &http).await }
+    };
+    assert!(matches!(ask(None, Some(b"mine")).await, LanPubkeyLookup::Found(k) if k == b"mine"), "the pinned key, though slower");
+    assert!(matches!(ask(Some("install-mine"), None).await, LanPubkeyLookup::Found(k) if k == b"mine"), "the install the request proved");
+    assert!(matches!(ask(Some("install-other"), Some(b"mine")).await, LanPubkeyLookup::Found(k) if k == b"other"), "the proven install's own key, for the pin to judge");
+
+    // A key cached for one machine's message is not handed to the other's.
+    let c = controller();
+    c.seed_peers_for_test(vec![a.clone(), b.clone()]);
+    assert!(matches!(c.find_agent_lan_pubkey("korp", &http).await, LanPubkeyLookup::Found(k) if k == b"other"), "by name alone, the first");
+    assert!(matches!(c.find_agent_lan_pubkey_for("korp", Some("install-mine"), None, &http).await, LanPubkeyLookup::Found(k) if k == b"mine"));
+}
+
+/// An agent that is running answers for its name ahead of one that is only defined.
+#[tokio::test]
+async fn a_running_agents_key_is_taken_before_a_stopped_ones() {
+    let stopped = mock_peer(std::time::Duration::from_millis(0), "200 OK", r#"{"stopped":true,"lan_public_key":"b3RoZXI="}"#).await;
+    let running = mock_peer(std::time::Duration::from_millis(60), "200 OK", r#"{"lan_public_key":"bWluZQ=="}"#).await;
+    let c = controller();
+    c.seed_peers_for_test(vec![peer_at(&stopped), peer_at(&running)]);
+    let found = c.find_agent_lan_pubkey_for("korp", None, None, &reqwest::Client::new()).await;
+    assert!(matches!(found, LanPubkeyLookup::Found(k) if k == b"mine"));
 }

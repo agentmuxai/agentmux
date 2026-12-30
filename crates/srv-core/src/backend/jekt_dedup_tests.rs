@@ -1,11 +1,11 @@
 use super::*;
 
 fn owed(env: &str) -> Owed {
-    Owed { msg: "msg-dedup-001".into(), env: env.into(), from: "beeb".into(), to: "agenty".into(), digest: "digest-1".into(), expires: Some(9_000) }
+    Owed { msg: "msg-dedup-001".into(), env: env.into(), from: "beeb".into(), to: "agenty".into(), digest: "digest-1".into(), expires: Some(9_000), install: String::new() }
 }
 
 fn answer(store: &Store, digest: &str, env: &str, now: i64) -> Answer {
-    answer_in(store, "agenty", "beeb", "msg-dedup-001", digest, env, now)
+    answer_in(store, "agenty", "beeb", "msg-dedup-001", digest, env, now).unwrap()
 }
 
 #[test]
@@ -78,4 +78,12 @@ fn a_record_keeps_a_refusal_and_its_reason() {
     let store = Store::open_in_memory().unwrap();
     note_in(&store, &owed("env-1"), State::Refused, Some(Refusal::NotPermitted), 1_000);
     assert_eq!(answer(&store, "digest-1", "env-2", 1_040), Answer::Receipt { state: State::Refused, reason: Some(Refusal::NotPermitted) });
+}
+
+/// A record that can't be read is not a message nobody took: the caller hears it, and decides nothing.
+#[test]
+fn a_record_that_cannot_be_read_is_an_error_and_not_a_first_copy() {
+    let store = Store::open_in_memory().unwrap();
+    store.vault_run_sql_for_tests("CREATE TABLE db_jekt_dedup (unrelated TEXT);");
+    assert!(answer_in(&store, "agenty", "beeb", "msg-dedup-001", "digest-1", "env-1", 1_000).is_err());
 }

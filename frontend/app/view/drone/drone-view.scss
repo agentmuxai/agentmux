@@ -83,7 +83,8 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 6px 12px;
+    // The side padding gives way in a very narrow pane (4% of 300 px is the whole 12 px), so a button's word fits.
+    padding: 6px min(12px, 4%);
     border-bottom: 1px solid var(--border-color);
     flex-shrink: 0;
     position: relative;
@@ -191,6 +192,12 @@
     .drone-bar-actions {
         flex: 1 1 100%;
         margin-left: 0;
+
+        // "Back to drones" is wider than a very narrow bar: it wraps at its spaces instead of being cut.
+        > .ui-button {
+            max-width: 100%;
+            white-space: normal;
+        }
     }
 }
 
@@ -201,6 +208,12 @@
     }
     .ui-button.drone-chip {
         padding: 4px 8px 4px 8px;
+    }
+}
+
+@container (max-width: 7rem) {
+    .drone-bar-actions > .ui-button {
+        padding-inline: 2px;
     }
 }
 
@@ -402,7 +415,7 @@
     flex: none;
     max-width: 100%;
     min-width: 0;
-    padding: 4px 8px;
+    padding: 4px min(8px, 4%);
     background: var(--main-bg-color);
     border-bottom: 1px solid var(--border-color);
     font-size: var(--text-sm);
@@ -420,8 +433,17 @@
 .drone-trigger-agents {
     display: flex;
     align-items: center;
+    // The row wraps wherever it does not fit: with agents given, its buttons pushed the select past a pane of
+    // 760 px at 200% zoom and left the label no room at all.
+    flex-wrap: wrap;
     flex: none;
     gap: 6px;
+
+    > .ui-button {
+        max-width: 100%;
+        white-space: normal;
+        text-align: center;
+    }
 
     // The agents select sizes to its longest option in a browser: cap it at the row (the same cap the bar's
     // "Open…" select has), so a long placeholder cannot push the row past the pane's edge.
@@ -432,32 +454,22 @@
     }
 }
 
-// Narrow pane: the agents row wraps instead of running past the edge. 340px is under a normal
-// 370px pane and over a 260px one; the editor container is the pane width.
+// Narrow pane: the agents row may give way. 340px is under a normal 370px pane and over a 260px one; the editor
+// container is the pane width.
 @container drone-editor (max-width: 340px) {
     .drone-trigger-agents {
-        flex-wrap: wrap;
         flex: 0 1 auto;
         min-width: 0;
         max-width: 100%;
-
-        > .ui-button {
-            max-width: 100%;
-            white-space: normal;
-            text-align: center;
-        }
     }
 }
 
 .drone-trigger-tiles {
-    display: grid;
-    // The track minimum is capped at the container's own width, so one tile still fits a pane
-    // narrower than 6rem (a 200% zoom at 168 px) instead of running past its edge.
-    grid-template-columns: repeat(auto-fill, minmax(min(6rem, 100%), 1fr));
-    // Rows take their tile's height: otherwise a row squeezed by the strip's own height
-    // would shrink and the square tiles would overlap down the strip.
-    grid-auto-rows: min-content;
-    align-content: start;
+    // A wrapping row, so the room a short row has to spare goes to its triggers. Rows take
+    // their tiles' height even when the strip is squeezed, so tiles never overlap.
+    display: flex;
+    flex-wrap: wrap;
+    align-content: flex-start;
     gap: 6px;
     min-width: 0;
     // The tiles' own container, so the very-narrow rules below answer at the tiles' own width
@@ -477,6 +489,10 @@ div.drone-trigger-tile {
     --ui-line-hover: var(--accent-color);
     // The tile's glyph: element/ui sizes a button's <i> from this variable, which outranks a plain class rule.
     --ui-icon-size: 2.5em;
+    // The basis is capped at the row's own width, so a tile still fits a pane narrower than
+    // 6rem (a 200% zoom at 168 px) instead of running past its edge.
+    flex: 0 1 min(6rem, 100%);
+    align-self: flex-start;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -500,6 +516,10 @@ div.drone-trigger-tile {
 // A trigger's tile carries its actions under the main area, taller than the by-hand tile's square:
 // it takes its content's height, top-aligned, instead of centring overflow past a square box.
 div.drone-trigger-tile {
+    // Grows into spare room, up to two tiles' width, so its name and kind are not cut.
+    flex-grow: 1;
+    max-width: 12rem;
+    align-self: stretch;
     aspect-ratio: auto;
     justify-content: flex-start;
     padding: 6px;
@@ -525,13 +545,13 @@ div.drone-trigger-tile {
     overflow: hidden;
 }
 
+// In a full row the tile stays narrow, so the kind wraps rather than ending in "...".
 .drone-trigger-tile-kind {
     min-width: 0;
-    overflow: hidden;
     color: var(--secondary-text-color);
     font-size: var(--text-xs);
-    white-space: nowrap;
-    text-overflow: ellipsis;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 // The tile's main area (icon beside its name and kind) is the button that opens the trigger's
@@ -573,6 +593,11 @@ div.drone-trigger-tile {
     max-width: 100%;
 }
 
+.drone-trigger-turn-on {
+    margin: 4px 0 0;
+    padding-left: 18px;
+}
+
 .drone-trigger-note-error {
     color: var(--error-text-color);
 }
@@ -589,7 +614,7 @@ div.drone-trigger-tile {
     flex: none;
     max-width: 100%;
     min-width: 0;
-    padding: 8px;
+    padding: 8px min(8px, 4%);
     border: 1px solid var(--border-color);
     background: var(--main-bg-color);
 
@@ -608,13 +633,45 @@ div.drone-trigger-tile {
         min-width: 0;
     }
 
-    // A basis, not an equal share: at a narrow pane the options wrap onto a second row whole
-    // instead of squeezing until their words spill over the neighbouring option.
+    // A basis, not an equal share: at a narrow pane the options wrap onto a second row whole. No option is narrower
+    // than its longest word (the automatic minimum, which `overflow-wrap: anywhere` or `min-width: 0` would give up),
+    // so "schedule" is never broken to fit five options in a row.
     .ui-segmented-option {
         flex: 1 1 5em;
-        min-width: 0;
+        max-width: 100%;
         white-space: normal;
-        overflow-wrap: anywhere;
+        overflow-wrap: break-word;
+    }
+}
+
+// A text or number box keeps its heading beside it, on one line like the selects. The two share the row; a heading too
+// long for its share wraps between words. Where they do not fit side by side, the box drops below its heading.
+.drone-when-editor .ui-field-compact-row:has(> .ui-field-control > input) {
+    // The info mark never wraps alone: the box leaves it its room, and the mark takes none of its own in the line.
+    --drone-mark-room: calc(1.1 * var(--text-xs) + var(--space-3));
+
+    > .ui-field-heading {
+        flex: 1 1 5em;
+        min-width: min-content;
+    }
+
+    // Never a basis wider than the row less the mark's room, or the mark would have no line to share.
+    > .ui-field-control {
+        flex: 1 1 min(9em, 100% - var(--drone-mark-room));
+        min-width: 0;
+    }
+
+    // A date and a time cut off in a box their row's share wide: it drops below its heading until both fit.
+    > .ui-field-control:has(> input[type="datetime-local"]) {
+        flex-basis: min(16em, 100% - var(--drone-mark-room));
+    }
+
+    > .ui-field-control:has(~ .ui-field-info) {
+        margin-inline-end: var(--drone-mark-room);
+    }
+
+    > .ui-field-info {
+        margin-inline-start: calc(-1 * var(--drone-mark-room));
     }
 }
 
@@ -668,6 +725,79 @@ div.drone-trigger-tile {
     }
     .drone-trigger-tile-name {
         -webkit-line-clamp: 1;
+    }
+    // The icon over the words: beside them it left "schedule" 40 px of a tile.
+    .ui-button.drone-trigger-tile-main {
+        flex-direction: column;
+        align-items: center;
+    }
+    .drone-trigger-tile-text {
+        align-self: stretch;
+        text-align: center;
+    }
+    // Less frame around each word: "trigger" in a button and "expression" in a heading fit inside it.
+    .drone-when-actions .ui-button,
+    .drone-trigger-add .ui-button,
+    .drone-trigger-agents > .ui-button {
+        padding-inline: 2px;
+    }
+    .drone-when-editor {
+        padding-inline: 2px;
+        .ui-segmented-option,
+        .ui-input {
+            padding-inline: 2px;
+        }
+        .ui-field-label {
+            font-size: var(--text-xs);
+        }
+        // The info mark goes under its box, which then has the editor's width.
+        .ui-field-compact-row:has(> .ui-field-control > input) {
+            > .ui-field-control:has(~ .ui-field-info) {
+                flex-basis: 100%;
+                margin-inline-end: 0;
+            }
+
+            > .ui-field-info {
+                margin-inline-start: 0;
+            }
+        }
+    }
+    // A word wider than the editor ("spending") breaks rather than running over its border.
+    .drone-when-editor .drone-trigger-note {
+        overflow-wrap: anywhere;
+    }
+}
+
+// A box's choice or example said in words under it (drone-whole.tsx), shown only where the box cannot show it whole.
+.drone-whole {
+    display: none;
+    align-self: stretch;
+    min-width: 0;
+    font-size: var(--text-xs);
+    line-height: var(--leading-tight);
+    color: var(--secondary-text-color);
+    overflow-wrap: break-word;
+}
+
+.drone-trigger-agents > .drone-whole {
+    flex-basis: 100%;
+}
+
+@container (max-width: 10rem) {
+    .drone-whole--long,
+    .drone-whole--example {
+        display: block;
+    }
+
+    // The example is under the box, so the box does not show a cut copy of it.
+    .drone-when-editor .ui-input:has(+ .drone-whole--example)::placeholder {
+        color: transparent;
+    }
+}
+
+@container (max-width: 7rem) {
+    .drone-whole {
+        display: block;
     }
 }
 
@@ -963,6 +1093,7 @@ div.drone-trigger-tile {
         color: var(--accent-color);
     }
     &--waiting,
+    &--waiting-for-slot,
     &--pending,
     &--skipped {
         color: var(--secondary-text-color);
@@ -1140,7 +1271,7 @@ div.drone-trigger-tile {
 
 .drone-runpanel-row {
     display: grid;
-    grid-template-columns: 80px 80px 1fr;
+    grid-template-columns: minmax(80px, max-content) 80px 1fr;
     gap: 8px;
     padding: 4px 12px;
     font-size: var(--text-xs);
@@ -1148,6 +1279,39 @@ div.drone-trigger-tile {
     border-bottom: 1px solid color-mix(in srgb, var(--border-color) 50%, transparent);
     &--ok .drone-runpanel-status { color: var(--success-text-color); }
     &--err .drone-runpanel-status { color: var(--error-text-color); }
+}
+
+.drone-runpanel .drone-run-answer {
+    padding: 6px 12px 8px;
+    border-bottom: 1px solid color-mix(in srgb, var(--border-color) 50%, transparent);
+}
+
+.drone-run-answer {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: var(--text-xs);
+}
+
+.drone-run-answer-skip {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.drone-run-answer-choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.drone-run-answer-step {
+    margin: 0;
+}
+
+.drone-run-answer-error {
+    margin: 0;
+    color: var(--error-text-color);
 }
 
 .drone-runpanel-status {
@@ -1261,6 +1425,23 @@ div.drone-trigger-tile {
     padding: var(--space-3);
     border: 1px dashed var(--border-color);
     font-size: var(--text-sm);
+}
+
+// No drones yet: the picture beside the explanation, wrapping under it when the pane is narrow.
+.drone-landing-empty {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: var(--space-3);
+
+    .art-picture {
+        flex: 0 0 auto;
+        width: 140px;
+    }
+
+    .drone-landing-explain {
+        flex: 1 1 240px;
+    }
 }
 
 .drone-landing-dev-toggle {

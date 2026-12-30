@@ -5,10 +5,11 @@
 //! call it runs (`prefix.rs`). Moved out of `bash_wrap.rs`, which runs the call.
 
 use clap::Parser;
+use serde::{Deserialize, Serialize};
 
 /// CLI args for `exec`. `command` carried as base64 to sidestep every
 /// quoting concern in the shell that invokes us.
-#[derive(Parser, Debug)]
+#[derive(Parser, Debug, Serialize, Deserialize)]
 pub struct Args {
     /// Tool-use id from Claude's `tool_use` event; threaded back as
     /// the MPS subject suffix so the frontend correlates chunks with

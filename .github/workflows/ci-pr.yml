@@ -106,7 +106,7 @@ on:
 # merge landed. Confirmed directly: 10 of 13 push-triggered runs cancelled
 # in a 45-minute window of ordinary merge activity on 2026-09-16, none of it
 # a real test failure — see
-# docs/analysis/ANALYSIS_MAIN_CI_CANCELLED_RUNS_COMMIT_HISTORY_2026_09_16.md.
+# ANALYSIS_MAIN_CI_CANCELLED_RUNS_COMMIT_HISTORY_2026_09_16.
 # github.sha is unique per push (the very commit that triggered it), giving
 # push events the same per-trigger isolation pull_request events already
 # have via the PR number — a second push can never land on the same SHA, so
@@ -127,6 +127,11 @@ concurrency:
 permissions:
   contents: read
 
+# The tests that open a socket other computers can reach run only when asked (srv-core's test_support::real_network): on a
+# person's Windows each one makes the firewall ask. Nobody sits at these machines, so they run all of them.
+env:
+  AGENTMUX_TEST_NETWORK: "1"
+
 jobs:
   # Decide which of the jobs below this PR's changed files actually require.
   # Spec: docs/specs/SPEC_CI_PATH_CONDITIONAL_CHECKS_2026_09_21.md.
@@ -144,6 +149,7 @@ jobs:
   changes:
     name: classify changed files
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       pull-requests: read
@@ -156,8 +162,8 @@ jobs:
       docs_index: ${{ steps.classify.outputs.docs_index }}
       # The agentmux-cef crate's tests (the `cef-crate` job): a PR that changes what the crate is built from (R10).
       cef: ${{ steps.classify.outputs.cef }}
-      # The srv binary's tests in one process, on the Ubuntu leg (the classifier's R12): a srv crate or this step's files changed.
-      srv: ${{ steps.classify.outputs.srv }}
+      # Browser watch and eval against the real browser engine (the `browser-look` job): the CEF runtime or that code changed (R13).
+      look: ${{ steps.classify.outputs.look }}
       # The known-vulnerability check (the `advisories` job): a lock file, a manifest or the check itself changed (R11).
       deps: ${{ steps.classify.outputs.deps }}
       version_only: ${{ steps.classify.outputs.version_only }}
@@ -181,6 +187,7 @@ jobs:
           sparse-checkout-cone-mode: false
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -200,6 +207,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -217,7 +225,7 @@ jobs:
             scripts/lib/is-main.mjs
           sparse-checkout-cone-mode: false
         if: steps.retry_checkout.outcome == 'failure'
-
+        timeout-minutes: 3
       - id: classify
         env:
           GH_TOKEN: ${{ github.token }}
@@ -229,12 +237,12 @@ jobs:
         # dependents skipped — i.e. green — which is the exact outcome this
         # whole design exists to prevent.
         run: |
-          # $2 is whether the agentmux-cef crate's checks run too: yes unless a caller says no (a push to main,
-          # where the nightly owns that crate's builds and tests).
+          # $2 is whether the agentmux-cef crate's checks and the `browser-look` job run too: yes unless a caller says no (a push to
+          # main, where the nightly owns that crate's builds and tests).
           # $3 is whether the known-vulnerability check runs: yes unless a caller says no (a push to main, where the
           # nightly owns it).
           run_everything() {
-            printf 'rust=true\nfrontend=true\nfrontend_build=true\ndocs_only=false\ndocs_index=true\nversion_only=false\ncef=%s\ndeps=%s\nsrv=true\n' "${2:-true}" "${3:-true}" >> "$GITHUB_OUTPUT"
+            printf 'rust=true\nfrontend=true\nfrontend_build=true\ndocs_only=false\ndocs_index=true\nversion_only=false\ncef=%s\nlook=%s\ndeps=%s\n' "${2:-true}" "${2:-true}" "${3:-true}" >> "$GITHUB_OUTPUT"
             echo "::notice::running all checks — $1"
           }
 
@@ -246,16 +254,18 @@ jobs:
           # to main.
           #
           # The things decided from the entry's files are `rust` (R8 in the queue,
-          # SPEC_CI_MERGE_QUEUE_AND_FAST_GATES §5 Phase 9) and `cef` (R10): an entry that changes only
+          # SPEC_CI_MERGE_QUEUE_AND_FAST_GATES §5 Phase 9), `frontend` and `cef` (R10): an entry that changes only
           # documentation and frontend files no Rust crate reads has the Rust result of its base, so the Rust
-          # job is skipped for it; only an entry that changes what agentmux-cef is built from runs the Windows
+          # job is skipped for it; an entry of text nothing reads (README, changesets, specs, reports) has nothing for vitest or
+          # the build to read either, so those are skipped too (CI required counts a skipped job as passed); only an entry that changes what agentmux-cef is built from runs the Windows
           # compile check. The files are the entry's own diff, base_sha to head_sha: GitHub builds each group on
           # the one ahead of it (the branch name carries that base), so each entry is compared with the one
           # before it, not with main. Anything short of a clean answer (no sha, a failed fetch or diff, an empty
-          # list, a classifier error) leaves rust=true and cef=true (R2), and outputs are written once, after the
-          # decision.
+          # list, a classifier error) leaves rust=true, frontend=true and cef=true (R2), and outputs are written once,
+          # after the decision.
           if [ "${{ github.event_name }}" = "merge_group" ]; then
             QUEUE_RUST=true
+            QUEUE_FRONTEND=true
             QUEUE_CEF=true
             FETCHED=false
             if [ -n "$MG_BASE_SHA" ] && [ -n "$MG_HEAD_SHA" ]; then
@@ -271,14 +281,15 @@ jobs:
                && LIST="$(git diff --name-only --no-renames "$MG_BASE_SHA" "$MG_HEAD_SHA")" \
                && VERDICT="$(printf '%s\n' "$LIST" | node scripts/ci-classify-changes.mjs --queue 2>/tmp/classify.err)"; then
               echo "::notice::$(cat /tmp/classify.err)"
-              if printf '%s\n' "$VERDICT" | grep -qx 'rust=false'; then QUEUE_RUST=false; fi
-              if printf '%s\n' "$VERDICT" | grep -qx 'cef=false'; then QUEUE_CEF=false; fi
+              if grep -qx 'rust=false' <<< "$VERDICT"; then QUEUE_RUST=false; fi
+              if grep -qx 'frontend=false' <<< "$VERDICT"; then QUEUE_FRONTEND=false; fi
+              if grep -qx 'cef=false' <<< "$VERDICT"; then QUEUE_CEF=false; fi
             else
-              echo "::notice::merge queue: no usable file list for this entry, so the Rust and agentmux-cef Windows checks run (R2)"
+              echo "::notice::merge queue: no usable file list for this entry, so the Rust, frontend and agentmux-cef Windows checks run (R2)"
             fi
-            printf 'rust=%s\nfrontend=true\nfrontend_build=true\ndocs_only=false\ndocs_index=true\nversion_only=false\ncef=%s\ndeps=false\nsrv=false\nqueue=true\n' "$QUEUE_RUST" "$QUEUE_CEF" >> "$GITHUB_OUTPUT"
+            printf 'rust=%s\nfrontend=%s\nfrontend_build=%s\ndocs_only=false\ndocs_index=true\nversion_only=false\ncef=%s\nlook=false\ndeps=false\nqueue=true\n' "$QUEUE_RUST" "$QUEUE_FRONTEND" "$QUEUE_FRONTEND" "$QUEUE_CEF" >> "$GITHUB_OUTPUT"
             printf 'rust_os=["ubuntu-latest"]\ndocs_index_os=["ubuntu-latest"]\n' >> "$GITHUB_OUTPUT"
-            echo "::notice::merge queue: fast gates and the tests that read the tree (rust job: $QUEUE_RUST; agentmux-cef Windows check: $QUEUE_CEF)"
+            echo "::notice::merge queue: fast gates and the tests that read the tree (rust job: $QUEUE_RUST; frontend: $QUEUE_FRONTEND; agentmux-cef Windows check: $QUEUE_CEF)"
             exit 0
           fi
 
@@ -314,7 +325,7 @@ jobs:
           fi
 
   rust:
-    name: check --tests + test (${{ matrix.os }})
+    name: check --tests + test (${{ matrix.os }}${{ matrix.half == 'core' && ', server core' || '' }})
     needs: changes
     # `!= 'false'` rather than `== 'true'`, and `!cancelled()` rather than the
     # default implicit success(), are both load-bearing. If the `changes` job
@@ -327,6 +338,15 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.rust_os || '["windows-latest", "ubuntu-latest"]') }}
+        # On Ubuntu the tests run as two legs on two runners: in the merge queue since 2026-12-25, when one runner
+        # compiling the two server harnesses one after the other was cut at the job's limit, and on a pull request and
+        # a push to main since 2026-12-28, when the one leg there took 54 to 66 minutes. `core` builds the library tests,
+        # the server core's among them; `server` builds the other targets, the server layer's harness among them (and in
+        # the queue checks the other crates). Together they run what one leg would (scripts/ci-nextest-run.sh,
+        # CI_QUEUE_HALF). Windows only compile-checks, so it has the one leg.
+        half: [server, core]
+        exclude:
+          - { os: windows-latest, half: core }
     runs-on: ${{ matrix.os }}
     # Test binaries with line tables only, not full debug info: backtraces
     # keep file and line, and the biggest part of codegen and link time for 18
@@ -376,36 +396,53 @@ jobs:
     # under GitHub s 360-minute default — while leaving ~80% headroom over the
     # slowest observed healthy run rather than 5%.
     #
-    # The ubuntu leg of a PR gets 75 (the nextest step's two attempts are limited to 40 + 15 minutes and end it by
-    # themselves, and the single-process step after it to 15): the job's own limit used to come first and, on a runner
-    # that had stopped answering, was only enforced after the service's grace period (2026-11-12: a 35-minute job was
-    # cancelled after 40).
+    # The ubuntu leg of a PR gets 130, over everything that limits itself inside it: the nextest build step (two attempts
+    # of 40 and 30 minutes, its own limit 72), the nextest step (20 and 20, its limit 42), and the setup. The job's own
+    # limit used to come first and, on a runner that had stopped answering, was only enforced after the service's grace period
+    # (2026-11-12: a 35-minute job was cancelled after 40).
     #
     # The 2026-11-30 re-measure (the leg's last 430 PR and queue runs, and a sample from 11-10 to 11-23): a healthy PR run
     # of the nextest step is about 33 minutes (about 20 compiling in three steps, about 13 running 19,990 tests), up
     # from about 12 on 11-10 (two compile steps, 14,873 tests, 4.5 minutes of tests). The first attempt's limit of 25
     # minutes was set for a run of 13 to 21 and had become shorter than a healthy run: 126 of 161 PR runs hit it, were
-    # ended with the tests a third done, and ran again (25 + 13 = 38 minutes of nextest), which with the single-process
-    # step left no margin under 50 (36 of the 110 runs of 11-28 and 16 of the 62 of 11-30 took more than 45 minutes, and
+    # ended with the tests a third done, and ran again (25 + 13 = 38 minutes of nextest), which, with the single-process
+    # step the job had then, left no margin under 50 (36 of the 110 runs of 11-28 and 16 of the 62 of 11-30 took more than 45 minutes, and
     # seven finished within seconds of the limit, which a slower runner turns into a cancelled required check). The
-    # first attempt now gets 40:
-    # about 20% over a healthy 33. Re-measure when it again comes near a stall limit; a stall ends the attempt, the
-    # retry reuses the build and takes 8 to 13 minutes.
+    # first attempt got 40.
     #
-    # In the merge queue the Ubuntu leg gets 45 (it had 32; 2026-12-16 a slow runner ran past 32 and the queue took the
-    # pull request out, which costs a re-queue of 10 to 35 minutes, more than the 13 extra minutes of waiting). The nextest step below keeps
-    # its own limits, so a stalled test still ends at 28 and the extra time is only for the setup and build of a slow runner.
+    # 2026-12-24 re-measure (31 recent runs of the step): a healthy full PR run now takes up to 39 minutes (18 to 28
+    # compiling, 9 to 13 running 27,333 tests), so 40 had no room left. Two runs hit it: one compiled for 27 minutes and
+    # was ended with 1 of 27,229 tests to go; one runner starved while compiling, and its retry compiled for 14m44s of
+    # its 15, leaving no time for the tests (a killed compile keeps nothing of the crate it was on). The first attempt was
+    # given 52, a third over the slowest healthy run, and the retry 45, a whole run again. Those were the limits of one
+    # step for both: since 12-25 the compile and the tests are two steps below, each with its own. A starved runner does
+    # not wait for them: the script ends an attempt once its sampler has been silent for 5 minutes.
+    #
+    # In the merge queue the Ubuntu leg gets 38: the 35 explained here, and 3 of the 4 minutes the tests' own step may
+    # take since the compile and the tests became two steps (2026-12-25). The 35 (2026-12-24: the last 80 successful queue runs took 17.8 minutes at the
+    # median, 21.8 at p95 and 24.5 at most). It had 45, with 41 for the nextest step: that day a runner stopped answering,
+    # ignored both limits, and held every entry behind it for 55 minutes. The build step below keeps its own limit, so a
+    # stalled compile ends at 31 and the rest is for the setup of a slow runner (median 1 minute, 3 at most on 147 queue runs
+    # of 2026-12-21 and 22). A queue entry ended by its limit is taken out of the queue, which costs a re-queue of 10 to 35
+    # minutes (2026-12-16, a limit of 32), so measure again before lowering these.
     # It took 7 to 10 minutes there until the core became its own package and
     # its test harness was built alone, before the server layer's (two builds of about 9 GB at once paged a 16 GB runner,
-    # 2026-11-15), which adds about 4 minutes; the nextest step's two attempts are limited to 18 + 8, and a stalled leg holds every entry behind it until the limit ends it (and only the
-    # limit does: a cancel needs the runner to answer, which a stalled one cannot). 2026-11-13: nine stalls ran to
-    # 50 + 5 minutes, the queue 19 deep behind them.
-    # Windows leg: recent successful PR runs took 6.4-7.6 min (median 7.0), so 15 is about twice 7.0.
-    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && (needs.changes.outputs.queue == 'true' && 45 || 75) || 15 }}
+    # 2026-11-15), which adds about 4 minutes; the build step's two attempts are limited to 25 + 13 (below), and a stalled
+    # leg holds every entry behind it until the limit ends it (and only the limit does: a cancel needs the runner to answer,
+    # which a stalled one cannot). A runner that is gone ignores the step's limit too, and the service ends the job about
+    # 10 minutes after this one (2026-12-21 and 22: four queue runs at 55 minutes), so keep this as low as the step allows.
+    # 2026-11-13: nine stalls ran to 50 + 5 minutes, the queue 19 deep behind them.
+    # The core half of the Ubuntu leg gets 27 in the queue, not 38 (2026-12-29: its 29 queue runs since the compile's
+    # memory ceiling became 12 GB took 14.0 minutes at most, compiling 7.1 to 12.7, everything else 2 at most). It is over
+    # its build step's 21 and its tests' 4, and a runner that is gone is given up about 11 minutes sooner.
+    # Windows leg: 25, as the same job of a release has (release-core.yml). It had 15, twice its median of 7.6 minutes, but
+    # one run in twenty takes over 12 and runs were ended by the limit, which fails a required check.
+    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && (needs.changes.outputs.queue == 'true' && (matrix.half == 'core' && 27 || 38) || 130) || 25 }}
     steps:
       - uses: actions/checkout@v4
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -415,6 +452,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -422,6 +460,7 @@ jobs:
       - name: Final checkout attempt
         uses: actions/checkout@v4
         if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
@@ -436,39 +475,9 @@ jobs:
       # the machine and get the runner shut down (exit 143). Twelve more GB of swap turns that spike
       # into a short slowdown. This is the margin; the real fix is a smaller srv test crate or a
       # larger runner.
-      #
-      # The runners are not all alike: most have 70+ GB free on / and 14 GB on /mnt, but some have
-      # ~14 GB free on /, where a 12 GB swapfile on / left 272 MB and the build died with "No space
-      # left on device" (rust-cache restore, then `cargo metadata`). So: free the preinstalled
-      # toolchains we never use when / is short, put the swapfile on /mnt when it has room, and on /
-      # size it to what is left, keeping 25 GB for the build.
       - name: Free disk and add swap (Linux)
         if: matrix.os == 'ubuntu-latest'
-        run: |
-          avail() { df -m --output=avail "$1" | tail -1 | tr -d ' '; }
-          echo "free before: / $(avail /) MB, /mnt $(avail /mnt 2>/dev/null || echo none) MB"
-          if [ "$(avail /)" -lt 40000 ]; then
-            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-            echo "free after removing dotnet, android, ghc, CodeQL: / $(avail /) MB"
-          fi
-          swapfile=/extra.swap
-          gb=12
-          if mountpoint -q /mnt && [ "$(avail /mnt)" -ge 13000 ]; then
-            swapfile=/mnt/extra.swap
-          else
-            gb=$(( ($(avail /) - 25000) / 1024 ))
-            [ "$gb" -gt 12 ] && gb=12
-          fi
-          if [ "$gb" -ge 2 ]; then
-            sudo fallocate -l "${gb}G" "$swapfile"
-            sudo chmod 600 "$swapfile"
-            sudo mkswap "$swapfile"
-            sudo swapon "$swapfile"
-          else
-            echo "::warning::not enough free disk for extra swap ($gb GB); continuing without it"
-          fi
-          free -m
-          echo "free now: / $(avail /) MB"
+        run: bash scripts/ci-linux-swap.sh
 
       # Kept byte-for-byte in sync with the identical step in
       # ci-nightly-build.yml — the nightly has had this since it was added;
@@ -565,7 +574,8 @@ jobs:
           # copy of what main saves a few minutes after the merge, and the repository's Actions cache is capped at
           # 10 GB, where every copy evicts the least recently used entry, and the nightly's, read once a day, is that.
           # Every job below that also runs on a push to main does the same; the `cef-crate` job is the one that does not.
-          save-if: ${{ github.event_name == 'push' }}
+          # The two Ubuntu legs have the same cache key, so one of them saves.
+          save-if: ${{ github.event_name == 'push' && matrix.half != 'core' }}
 
       # CEF-free crates only — see the workflow header comment for why
       # agentmux-cef is excluded here (it has its own path-conditional
@@ -575,7 +585,7 @@ jobs:
       # `cfg` break in agentmux-cef itself (#1823, #10544) is caught by
       # `cef-windows` before merge.
       # The `rust-macos` job checks the same crate list; keep them identical.
-      # Not on the Ubuntu leg of a PR: its nextest step below compiles every
+      # Not on the Ubuntu legs of a PR: between them their nextest steps below compile every
       # test target of these same crates (lib, bin, integration, examples) with
       # the same features and cfgs, a superset of what a check does, and fails
       # the job on the same errors, so a check first only added about 2.5 min to
@@ -594,7 +604,7 @@ jobs:
       # what catches platform-conditional code failing to BUILD — cfg'd
       # branches, platform APIs, path types) but no longer executes the suite.
       # Windows test EXECUTION is what made this job 14-15 min, and the
-      # nightly already runs `cargo test --workspace` on windows-latest.
+      # nightly already runs the suite on windows-latest.
       #
       # The trade, stated so it can be re-evaluated: a Windows-only RUNTIME
       # regression now lands on main and surfaces at 07:07 UTC instead of
@@ -610,10 +620,10 @@ jobs:
       # `cargo test -- --test-threads=1` whose srv binary alone ran 174 s
       # (docs/specs/PLAN_CI_TEST_SPEED_AND_DRY_FOLLOWUPS_2026_10_09.md step 4).
       #
-      # In a merge queue the same step runs the `queue` profile
+      # In a merge queue the same steps run the `queue` profile
       # (.config/nextest.toml): only the tests that read the source tree or the
       # files generated from it, which a merge race breaks (#6193 + #6196).
-      # Its build is srv's unit tests, nearly all of the step's time.
+      # Its build is srv's unit tests, nearly all of the two steps' time.
       # A normal (non-test) resolve of the workspace has the test-only feature off.
       - name: A shipped build never has the test-only feature
         if: matrix.os == 'ubuntu-latest'
@@ -621,18 +631,33 @@ jobs:
       - name: Install cargo-nextest
         if: matrix.os != 'windows-latest'
         uses: taiki-e/install-action@nextest
-      - name: cargo nextest (CEF-free crates)
+      # Two steps, so that a runner that stops answering says which half it was lost in: it leaves no log, but the job
+      # keeps the names and times of the steps it finished. The compile is 21 to 27 minutes of a healthy PR run and
+      # the tests 12 to 14; in the queue the tests take seconds (8 runs of 2026-12-25).
+      - name: cargo nextest build (CEF-free crates)
         if: matrix.os != 'windows-latest'
         env:
           IN_QUEUE: ${{ needs.changes.outputs.queue }}
-          # The attempt limits: a PR run takes about 33 minutes (the 2026-11-30 measure, in the job's comment above;
-          # about 11 to 14 in the queue); the first attempt of a PR is ended at 40, about 20% over a healthy run, and
-          # tried once more, which reuses what it built and takes 8 to 13 minutes (15 allowed). The step's limit is the
-          # two together and the job's (above) is over it and the single-process step, so a stall is ended by the
-          # script and not by the job.
-          CI_ATTEMPT1_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 1080 || 2400 }}
-          CI_ATTEMPT2_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 480 || 900 }}
-        timeout-minutes: ${{ needs.changes.outputs.queue == 'true' && 28 || 57 }}
+          CI_PHASE: build
+          CI_QUEUE_HALF: ${{ matrix.half }}
+          # The compile's memory ceiling, under the script's 14 GB: at 14 GB the build reached the ceiling and left the
+          # runner about 1.6 GB of its 15.6 (2026-12-28). What it wants past this is swapped inside its own cgroup.
+          CI_MEM_MAX: 12G
+          # The attempt limits of the compile. A PR compiles for 21 to 27 minutes: the first attempt is ended at 40 and
+          # tried once more, with 30: the retry reuses the crates that finished, but compiles again whatever was being
+          # compiled. In the merge queue (80 successful runs of 2026-12-24, one step then) the step's median is 16.7
+          # minutes, p95 20.9, at most 23.0, almost all of it compiling the server layer's and the core's harnesses. The
+          # first attempt gets 25, over the slowest healthy run. A retry compiles the core's harness again from nothing
+          # (one crate, one rustc, and no incremental build in CI, so a killed compile keeps nothing): 7.3 to 7.9 minutes
+          # measured, 13 allowed. The step's limit is 31: a retry after an early stall (a starved runner, a kill) gets its
+          # whole 13; a retry after a first attempt that ran its full 25 gets about 6 and is ended by the step, because an
+          # entry that slow is better taken out of the queue than left in front of it. The step's limit is over the first
+          # attempt and the job's (above) is over both steps', so a stall is ended by the script or a step and not by the
+          # job. The core half in the queue compiles less: its first attempt is ended at 17, a third over the slowest of
+          # 29 queue runs (12.7 minutes, 2026-12-29), and its step at 21.
+          CI_ATTEMPT1_SECONDS: ${{ needs.changes.outputs.queue == 'true' && (matrix.half == 'core' && 1020 || 1500) || 2400 }}
+          CI_ATTEMPT2_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 780 || 1800 }}
+        timeout-minutes: ${{ needs.changes.outputs.queue == 'true' && (matrix.half == 'core' && 21 || 31) || 72 }}
         # The build's warnings go to a file for the ts-rs check below, which used
         # to read them off a separate `cargo check`; pipefail keeps a failing
         # build or test failing the step.
@@ -643,22 +668,19 @@ jobs:
         # unit test binary was built first on its own; even alone rustc reaches ~14 GB on the test crate (hence the
         # extra swap above).
         run: bash scripts/ci-nextest-run.sh
-      # The srv binary's tests again, in ONE process on one thread: how the nightly runs them (`cargo test --workspace --
-      # --test-threads=1`), which the nextest step above (one process per test) never does. A test that shares a
-      # process-wide value with another passed every PR and failed four nights running (2026-11-21 to 11-24); here it
-      # fails on the PR that adds it. Builds nothing: it runs the binary the nextest step built (the script says how).
-      # Only for a PR that changes a srv crate or this step's files (the classifier's R12), never in the merge queue,
-      # and no other PR waits on it: when it is not needed the step shows as skipped and the next one says so.
-      # The limit is 25 minutes because the run is ~15 (2026-12-07: 906, 906 and 911 s on three runs, every test passing; the
-      # one-process time is the sum of ~6400 tests at ~0.14 s each, steady from the first decile to the last, not a
-      # slowdown with the process's age). With 15 the step passed or failed on the runner's speed.
-      - name: srv tests in one process (the nightly's way)
-        if: matrix.os == 'ubuntu-latest' && needs.changes.outputs.srv != 'false' && needs.changes.outputs.queue != 'true'
-        timeout-minutes: 25
-        run: bash scripts/ci-srv-single-process.sh
-      - name: srv tests in one process skipped
-        if: matrix.os == 'ubuntu-latest' && (needs.changes.outputs.srv == 'false' || needs.changes.outputs.queue == 'true')
-        run: echo "::notice::the srv single-process step did not run (no srv crate changed in this PR, or this is a merge queue entry); the nightly still runs it"
+      # Runs what the step above built, under the same guard. It compiles nothing. A PR's tests take 12 to 14 minutes
+      # (two attempts of 20); the queue's take seconds, and its limits are small so that the job's stays close.
+      - name: cargo nextest (CEF-free crates)
+        if: matrix.os != 'windows-latest'
+        env:
+          IN_QUEUE: ${{ needs.changes.outputs.queue }}
+          CI_PHASE: test
+          CI_QUEUE_HALF: ${{ matrix.half }}
+          CI_ATTEMPT1_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 120 || 1200 }}
+          CI_ATTEMPT2_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 90 || 1200 }}
+        timeout-minutes: ${{ needs.changes.outputs.queue == 'true' && 4 || 42 }}
+        shell: bash
+        run: bash scripts/ci-nextest-run.sh
       # What a stalled or failed step leaves: the 5-second resource trace (the script's watchdog also prints why it
       # killed a process), and the kernel's out-of-memory lines.
       - name: Keep the resource trace of a failed test step
@@ -671,14 +693,14 @@ jobs:
         uses: actions/upload-artifact@v4
         continue-on-error: true
         with:
-          name: ci-resource-trace-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ci-resource-trace-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.half }}
           path: ${{ runner.temp }}/resource-trace.log
           retention-days: 7
           if-no-files-found: ignore
       # nextest does not run doctests. These four are the CEF-free crates with a library target (the nightly runs
       # the same four).
       - name: cargo test --doc (CEF-free crates)
-        if: matrix.os != 'windows-latest' && needs.changes.outputs.queue != 'true'
+        if: matrix.half == 'core' && needs.changes.outputs.queue != 'true'
         run: cargo test --doc -p agentmux-common -p agentmux-remote -p agentmux-procstats -p agentmux-srv-core
 
       # frontend/types/rpc/*.ts is generated from the Rust request/response
@@ -698,7 +720,8 @@ jobs:
       # Ubuntu only. The output is platform-independent (.gitattributes
       # normalizes every text file to LF, so generated files cannot differ by
       # line ending between platforms), and --check-only needs the export tests
-      # to have just run, which only the ubuntu leg does.
+      # to have just run, which only the ubuntu legs do: each checks the types its own export tests wrote (the server
+      # core's and common's on `core`, the server layer's on `server`).
       # See scripts/check-rpc-bindings.sh.
       - name: RPC bindings are current
         if: matrix.os == 'ubuntu-latest'
@@ -742,6 +765,7 @@ jobs:
       - uses: actions/checkout@v4
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -751,6 +775,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -758,6 +783,7 @@ jobs:
       - name: Final checkout attempt
         uses: actions/checkout@v4
         if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
@@ -827,6 +853,7 @@ jobs:
       - uses: actions/checkout@v4
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -836,6 +863,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -843,6 +871,7 @@ jobs:
       - name: Final checkout attempt
         uses: actions/checkout@v4
         if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
@@ -872,8 +901,8 @@ jobs:
       # The server's two big compiles one after the other, then the rest. The runner has 16 GB and no swap, and one rustc of
       # the server (its unit test binary, the binary itself) grows to ~8 GB or more; two at once, which `CARGO_BUILD_JOBS: 3`
       # allows, ran it out of memory on small pull requests (`rustc-LLVM ERROR: out of memory`, 2026-12-05, four of them,
-      # after the cap above was already in). The nightly builds them in this order for the same reason. The same package list
-      # as the archive below, so cargo resolves the same features and the archive reuses these builds.
+      # after the cap above was already in). The same package list as the archive below, so cargo resolves the same
+      # features and the archive reuses these builds.
       - name: Build the server's test binaries one at a time
         shell: bash
         run: |
@@ -929,8 +958,9 @@ jobs:
     if: ${{ !cancelled() && needs.rust-windows-build.outputs.archived == 'true' }}
     runs-on: windows-latest
     continue-on-error: true
-    # Recent successful shards took 7.0-11.8 min (median 8.5), so 20 is about twice the normal shard.
-    timeout-minutes: 20
+    # Longest shard took up to 13.1 min. With 8.5 min for two hung checkouts, waits and a final retry plus longest
+    # run (21.6 min), 25 leaves headroom to survive retries.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -939,6 +969,7 @@ jobs:
       - uses: actions/checkout@v4
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -948,6 +979,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -955,6 +987,7 @@ jobs:
       - name: Final checkout attempt
         uses: actions/checkout@v4
         if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
@@ -1002,8 +1035,8 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' && needs.changes.outputs.queue != 'true' && needs.docs.result != 'failure' && needs.frontend.result != 'failure' }}
     runs-on: windows-latest
     continue-on-error: true
-    # Recent successful host runs took 3.9-4.9 min (median 4.35), so 10 is about twice the normal run.
-    timeout-minutes: 10
+    # Recent successful host runs took 3.9-5.2 min (median 4.35); 20 leaves room for two 3-min checkout retries + waits (8.5m).
+    timeout-minutes: 20
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
@@ -1011,6 +1044,7 @@ jobs:
       - uses: actions/checkout@v4
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -1020,6 +1054,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -1027,6 +1062,7 @@ jobs:
       - name: Final checkout attempt
         uses: actions/checkout@v4
         if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
@@ -1074,6 +1110,7 @@ jobs:
       - uses: actions/checkout@v4
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -1083,6 +1120,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -1090,6 +1128,7 @@ jobs:
       - name: Final checkout attempt
         uses: actions/checkout@v4
         if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
@@ -1118,6 +1157,69 @@ jobs:
       - name: cargo test -p agentmux-cef
         run: cargo test -p agentmux-cef --features test-authfile --no-fail-fast -- --test-threads=1
 
+  # Browser watch and eval, run in the CEF runtime AgentMux ships (docs/specs/SPEC_BROWSER_PANE_SCRIPTS_TO_DEBUG_A_PAGE_2026_12_26.md
+  # §10, the classifier's R13). They rest on what the browser engine does, so a new runtime can break them with no change of ours:
+  # this runs on every change of the runtime or of their code, and blocks through `CI required` when a line fails. Linux only: the
+  # engine's part is the same on every platform.
+  browser-look:
+    name: Browser watch and eval in the real browser (ubuntu-latest)
+    needs: changes
+    # `!= 'false'` and `!cancelled()` for the reasons given on `rust`: a failed or skipped `changes` job runs it.
+    if: ${{ !cancelled() && needs.changes.outputs.look != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
+      - uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          components: clippy, rustfmt
+      - name: Install build deps (Linux — CEF)
+        timeout-minutes: 20
+        env:
+          CI_APT_BUDGET: 600
+          CI_APT_DNS_WAIT: 180
+          CI_APT_UPDATE_LIMIT: 120
+          CI_APT_INSTALL_LIMIT: 240
+        run: |
+          # The same list and steps as the nightly's "Install build deps (Linux — CEF + launcher Wayland/GTK)".
+          sudo rm -f /etc/apt/sources.list.d/google-chrome*
+          bash scripts/ci-apt.sh update --strict
+          bash scripts/ci-apt.sh install -y ninja-build cmake libwayland-dev libxkbcommon-dev libgtk-3-dev
+      - name: Check the build tools are on PATH
+        run: bash scripts/ci-require-tools.sh ninja cmake
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Nothing saves here, as in `cef-crate`.
+          save-if: false
+      - name: The CEF runtime's own libraries
+        timeout-minutes: 10
+        run: bash scripts/ci-apt.sh install -y libnss3 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libgbm1 libasound2t64 libxcomposite1 libxdamage1 libxrandr2
+      - name: scripts/browser-look-check.sh
+        env:
+          CARGO_PROFILE_DEV_DEBUG: line-tables-only
+        run: bash scripts/browser-look-check.sh
+
   # The agentmux-cef Windows compile check (the classifier's R10). A `#[cfg(windows)]` break in crates/cef
   # passed PR CI, the merge queue and main before this job existed, and only appeared in the nightly or the
   # release after the tag was cut (the `OpenClipboard` outside `unsafe` in #10544 did this to 0.60.86). It
@@ -1131,9 +1233,9 @@ jobs:
     # `!= 'false'` and `!cancelled()` for the reasons given on `rust`: a failed or skipped `changes` job runs it.
     if: ${{ !cancelled() && needs.changes.outputs.cef != 'false' }}
     runs-on: windows-latest
-    # Recent successful runs took 5.0-7.2 min (median 7.0 on PRs, 5.0 in the merge queue), so 15 is about twice
-    # the normal run; the retry loop can add two waits on a network failure.
-    timeout-minutes: 15
+    # Recent successful runs took up to 7.8 min (median 7.8 on PRs, 6.2 in the merge queue). With 8.5 min for two hung checkouts,
+    # waits and a final retry plus longest run (16.3 min), 20 leaves headroom to survive retries.
+    timeout-minutes: 20
     env:
       # Match the `rust-windows-build` cache's profile flags so the restored artifacts are reused.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -1144,6 +1246,7 @@ jobs:
       - uses: actions/checkout@v4
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -1153,6 +1256,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -1160,6 +1264,7 @@ jobs:
       - name: Final checkout attempt
         uses: actions/checkout@v4
         if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
@@ -1216,6 +1321,7 @@ jobs:
       - uses: actions/checkout@v4
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -1225,6 +1331,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -1232,6 +1339,7 @@ jobs:
       - name: Final checkout attempt
         uses: actions/checkout@v4
         if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
@@ -1246,6 +1354,7 @@ jobs:
     # conditional on "did docs change" would invert the intent, and skipping
     # it on a docs PR would leave that PR with no gate at all.
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -1254,6 +1363,7 @@ jobs:
           fetch-depth: 0
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -1267,6 +1377,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -1278,7 +1389,7 @@ jobs:
           # than a single-commit shallow clone.
           fetch-depth: 0
         if: steps.retry_checkout.outcome == 'failure'
-
+        timeout-minutes: 3
       - name: Doc Status vocabulary (changed docs only)
         run: bash scripts/check-doc-status.sh
       # Unused Rust dependencies (#4207 S2). Every audit since 2026-07 found
@@ -1293,6 +1404,14 @@ jobs:
         run: cargo machete
       - name: Name-resolver callers (identity M3, spec §9.3)
         run: bash scripts/check-name-resolver-callers.sh
+      # crates/common/tests/spawn_sites.json: the one list of the places that start a program. The two Rust tests that
+      # read it run much later, so a missing row is named here, with the row to add.
+      - name: Every start of a program is on the list
+        run: node scripts/check-spawn-inventory.mjs
+      # scripts/reachable-sockets.json: a test that opens a socket other computers can reach makes Windows ask the person at
+      # the screen about every new build of the tests.
+      - name: Every socket other computers can reach is on the list
+        run: node scripts/check-reachable-sockets.mjs
       - name: No new hand-rolled epoch time (use agentmux_common::time)
         run: node scripts/check-time-helpers.mjs
       - name: No new untyped RPC handlers (use register_typed)
@@ -1307,6 +1426,9 @@ jobs:
       # two PRs stop conflicting on the same tail. Report-only until the one-time re-sort lands; then `--check`.
       - name: Locale keys are in one order (report only until the re-sort)
         run: node scripts/check-locale-order.mjs
+      # The Swarm pane is called Fleet: no English string, widget label or settings heading says the old name.
+      - name: No visible text says Swarm
+        run: node scripts/check-no-swarm-strings.mjs
       - name: The palette's before-paint path reads no layout and calls no host or srv
         run: node scripts/check-instant-path.mjs
       - name: Agent workdir writes go through workdir_fs
@@ -1393,6 +1515,9 @@ jobs:
       - name: docs/ directory map is accurate
         run: node scripts/check-docs-dir-map.mjs
 
+      - name: Closed docs folders stay empty
+        run: node scripts/check-closed-docs-folders.mjs
+
       # Prevention for the thing the §5.6 reverse check keeps finding after the
       # fact. Triaging 64 of its candidates by hand (#3384, #3385, #3386) found
       # one cause behind most of them: the spec shipped INSIDE its own
@@ -1419,7 +1544,7 @@ jobs:
 
       # A `transition: all` animates the inherited `visibility` that hides
       # window and pane tabs, so the element pops in a frame late on every
-      # switch (ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30.md §3).
+      # switch (ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30 §3).
       - name: No transition-all gate
         run: bash scripts/check-no-transition-all.sh
 
@@ -1466,6 +1591,10 @@ jobs:
       # docs/shared-paths.json, with what it shares, its gate and its lock.
       - name: Shared paths are declared
         run: node scripts/check-shared-paths.mjs
+      # Every name kept under one version's data folder has an answer in
+      # scripts/data-dir.json for what an update does with it.
+      - name: Data folder names are answered for
+        run: node scripts/check-data-dir.mjs
 
       # The layers may not erode further: srv's backend/ naming server/, frontend
       # import cycles, and a lower frontend layer importing a higher one. Each holds
@@ -1485,6 +1614,9 @@ jobs:
       # died at start. The helper builds a client that trusts nothing in that case.
       - name: srv HTTP clients
         run: node scripts/check-srv-http-clients.mjs
+      # `producer | grep -q` under pipefail fails, or passes, by timing (SIGPIPE).
+      - name: No pipeline ends in grep -q under pipefail
+        run: node scripts/check-quiet-grep-pipes.mjs
 
       # What the living docs say about the code is in the code: a cited path, a symbol next to
       # it, no line numbers (the 2026-11-01 architecture audit, finding 6). Today's findings
@@ -1615,6 +1747,10 @@ jobs:
       - name: macOS signing scripts self-test
         run: bash scripts/macos-signing-scripts.test.sh
 
+      # The .app's plists name the oldest macOS its Chromium runs on. Stand-in otool; runs on Linux.
+      - name: macOS minimum system version self-test
+        run: bash scripts/macos-min-system.test.sh
+
       # The root helper behind a .deb/.rpm's in-app upgrade runs as root on a file a
       # user process names: these are the ways it could install the wrong one.
       # Fake dpkg/rpm/apt and a fake GitHub listing; needs no root.
@@ -1655,10 +1791,6 @@ jobs:
       - name: nextest step script self-test
         run: bash scripts/ci-nextest-run.test.sh
 
-      # The single-process srv step's script: the folder and flag it runs the binary with, and how it finds the binary.
-      - name: srv single-process step script self-test
-        run: bash scripts/ci-srv-single-process.test.sh
-
       - name: Input-handler layout-read gate
         run: bash tools/lint/check-input-handler-layout-reads.sh
 
@@ -1697,8 +1829,8 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.docs_index_os || '["ubuntu-latest", "windows-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
-    # The Windows leg took 1.2 min (and Ubuntu/macOS 0.8 min); 5 leaves room for checkout retries and npm.
-    timeout-minutes: 5
+    # The Windows leg took 1.2 min (and Ubuntu/macOS 0.8 min); 15 leaves room for checkout retries (8.5m) and npm.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -1706,6 +1838,7 @@ jobs:
           fetch-depth: 0
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -1718,6 +1851,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -1728,13 +1862,14 @@ jobs:
           # --check diffs against the PR base.
           fetch-depth: 0
         if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
           cache: npm
       - run: npm ci
       - name: generator and classifier tests
-        run: npx vitest run scripts/gen-docs-index.test.mjs scripts/ci-classify-changes.test.mjs scripts/cli-probe/fake-anthropic.test.mjs scripts/cli-probe/probe-safety.test.mjs scripts/release-manifest.test.mjs scripts/release-gate.test.mjs scripts/release-subject-patterns.test.mjs scripts/release-publish-needs.test.mjs scripts/check-rust-pin.test.mjs scripts/check-shared-paths.test.mjs scripts/check-test-support-off.test.mjs scripts/test-release/lib.test.mjs scripts/check-release-binary-strings.test.mjs scripts/ci-main-stalled.test.mjs scripts/ci-main-range.test.mjs scripts/branch-changes.test.mjs scripts/preflight.test.mjs scripts/check-locale-order.test.mjs
+        run: npx vitest run scripts/gen-docs-index.test.mjs scripts/ci-classify-changes.test.mjs scripts/cli-probe/fake-anthropic.test.mjs scripts/cli-probe/probe-safety.test.mjs scripts/release-manifest.test.mjs scripts/release-gate.test.mjs scripts/release-subject-patterns.test.mjs scripts/release-publish-needs.test.mjs scripts/check-rust-pin.test.mjs scripts/check-shared-paths.test.mjs scripts/check-data-dir.test.mjs scripts/check-test-support-off.test.mjs scripts/test-release/lib.test.mjs scripts/check-release-binary-strings.test.mjs scripts/ci-main-stalled.test.mjs scripts/ci-main-range.test.mjs scripts/branch-changes.test.mjs scripts/preflight.test.mjs scripts/check-locale-order.test.mjs scripts/check-no-swarm-strings.test.mjs
       - name: Specs index is current (changed specs only)
         run: node scripts/gen-docs-index.mjs --check
       - name: bash wrapper reaches the same generator
@@ -1759,6 +1894,7 @@ jobs:
       - uses: actions/checkout@v4
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -1768,6 +1904,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -1775,6 +1912,7 @@ jobs:
       - name: Final checkout attempt
         uses: actions/checkout@v4
         if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
@@ -1802,6 +1940,7 @@ jobs:
     # See the `rust` job's note — same inversion, same reason.
     if: ${{ !cancelled() && needs.changes.outputs.frontend != 'false' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -1810,6 +1949,7 @@ jobs:
       - uses: actions/checkout@v4
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -1819,6 +1959,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -1826,6 +1967,7 @@ jobs:
       - name: Final checkout attempt
         uses: actions/checkout@v4
         if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -1857,76 +1999,17 @@ jobs:
       #     confident green while the checker was failing.
       # Run it bare and read the exit code:  npx tsc --noEmit -p tsconfig.citypecheck.json; echo $?
       #
-      # The checker runs on shard 1 and the lint below on shard 2, once each.
+      # The checker and the checks below run on shard 1, once.
       - name: tsc --noEmit
         if: matrix.shard == 1
         run: npx tsc --noEmit -p tsconfig.citypecheck.json
-      # frontend/app/store/rpc-api/generated.ts is what scripts/gen-rpc-stubs.mjs
-      # writes from frontend/types/rpc/rpc-schema.json and the manifest. Whether
-      # the schema itself is current is check-rpc-bindings.sh's job (rust job).
-      - name: generated RPC stubs are current
+      # Generated files, settings, unused files and theme colours: what needs no build and fails before a test would.
+      # The list is scripts/lib/preflight-gates.mjs (`job: "frontend"`), the one `node scripts/preflight.mjs` reads,
+      # so a push that passed preflight passes here. A new check goes in that list, not in a step of its own.
+      # Each failure names what fixes it.
+      - name: generated files, settings, unused files and theme colours
         if: matrix.shard == 1
-        run: node scripts/gen-rpc-stubs.mjs --check
-      # frontend/app/store/mps-events.generated.ts (typed broker events), from
-      # event-schema.json; also fails a typed event subscribed without onMuxEvent.
-      - name: generated broker event types are current
-        if: matrix.shard == 1
-        run: node scripts/gen-mux-events.mjs --check
-      # frontend/app/store/operator-commands.generated.ts (the commands that wait for the window's proof), from
-      # srv's own decision of who may call what (action_commands.rs and action_access.rs).
-      - name: generated window-only command list is current
-        if: matrix.shard == 1
-        run: node scripts/gen-operator-commands.mjs --check
-      # frontend/app/deeplinks/registry.generated.ts, crates/common/src/deeplinks/registry.rs and
-      # docs/deep-links.md, from crates/common/deeplinks/destinations.json (the deep-link registry).
-      - name: generated deep-link tables are current
-        if: matrix.shard == 1
-        run: node scripts/gen-deeplinks.mjs --check
-      # Three checks the bindings gate (check-rpc-bindings.sh, rust job) CANNOT make: it verifies a generated
-      # file exists per type and is current with the Rust, which a file can be while still describing a wire
-      # format nobody speaks. Each of these was written after the same defect got past review more than once.
-      # Pure node over the committed generated files and frontend/app, no toolchain, under a second. It lives in
-      # this job, not the rust one, because it reads only the frontend: a PR that changes nothing else skips the
-      # Rust legs (scripts/ci-classify-changes.mjs, R8) and this check must still run for it.
-      # See scripts/check-rpc-codegen-hygiene.mjs.
-      - name: RPC codegen hygiene
-        if: matrix.shard == 1
-        run: node scripts/check-rpc-codegen-hygiene.mjs
-      # settings-template.jsonc (what a new install's settings.json starts from) is what
-      # scripts/gen-settings-template.mjs writes from schema/settings.json.
-      - name: generated settings template is current
-        if: matrix.shard == 1
-        run: node scripts/gen-settings-template.mjs --check
-      # The schema and the code that reads settings list the same keys, and every entry has what settings.json shows
-      # for it. Known gaps are in scripts/check-settings-keys.baseline; the list only shrinks.
-      - name: settings schema and code agree (one to one)
-        if: matrix.shard == 1
-        run: node scripts/check-settings-keys.mjs
-      # npm dependencies match the imports (#4207 S2, the npm half of the
-      # cargo machete gate): fails on an unused dependency, or on an import
-      # that only resolves because npm hoisted someone else's dependency.
-      # Also fails on a source file nothing imports: delete it, or if it
-      # is run or loaded another way, say so in knip.json (`entry` for a
-      # script or tool run by hand and the macOS/Linux variants the
-      # platformResolve plugin picks, so their imports are still checked;
-      # `ignoreFiles` for generated or URL-loaded files).
-      # knip.json's ignores: @emnapi/* are pinned on purpose (#2448, npm ci
-      # on Linux); "react" is a dead `/// <reference types>` in
-      # frontend/types/jsx.d.ts; `task` is the go-task binary.
-      - name: npm dependencies match imports, no unused files (knip)
-        if: matrix.shard == 2
-        run: npx knip --dependencies --files --no-progress
-      # Standalone, narrow config (eslint.theme-colors.config.js) --
-      # deliberately NOT eslint.config.js's general ruleset, which has
-      # 1200+ pre-existing violations unrelated to this and would make this
-      # gate meaningless noise. Catches a real, shipped bug class: a raw
-      # Tailwind palette color (text-white, bg-gray-800, hover:text-white)
-      # ignores the app's [data-theme] system entirely and silently breaks
-      # on whichever theme polarity the author wasn't looking at -- see
-      # docs/specs/SPEC_COLOR_THEME_TOKEN_HARDENING_2026_09_21.md.
-      - name: Theme-aware color lint (no hardcoded Tailwind palette colors)
-        if: matrix.shard == 2
-        run: npm run lint:theme-colors
+        run: node scripts/preflight.mjs --job frontend
       # Also in the merge queue: a vitest test can read the source tree or the installed packages (the
       # i18n and colour ratchets, Shiki's bundle), so it can fail on two PRs that each passed it alone.
       - name: vitest run
@@ -1955,6 +2038,66 @@ jobs:
           VITE_PLATFORM: linux
           AGENTMUX_NOTICES_SKIP_RUST: "1"
         run: bash scripts/vite-build.sh --mode production --config vite.config.ts
+
+  demo:
+    name: landing demo tour
+    needs: changes
+    # Not for a release PR (R7): it has `frontend` true for the vitest job, whose shards run the demo's tests too.
+    if: ${{ !cancelled() && needs.changes.outputs.version_only != 'true' && (needs.changes.outputs.frontend != 'false' || needs.changes.outputs.rust != 'false') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: demo host unit tests
+        run: npx vitest run frontend/demo-host scripts/lib/demo-bundle.test.mjs scripts/demo-tape --maxWorkers=2
+      - name: typecheck
+        run: npx tsc --noEmit -p tsconfig.citypecheck.json
+      - name: privacy scan (story data)
+        run: node scripts/demo-tape/verify.mjs
+      - name: build demo bundle
+        env:
+          AGENTMUX_NOTICES_SKIP_RUST: "1"
+        run: node scripts/build-demo.mjs
+      - name: fixed tour in headless Chromium
+        run: node scripts/demo-spike-run.mjs
+      - name: privacy scan (built bundle)
+        run: node scripts/demo-tape/verify.mjs --bundle dist/demo
+      - name: package release asset smoke test
+        run: node scripts/package-demo.mjs --version 0.0.0 --skip-build --out dist/agentmux-demo-0.0.0.tar.gz
+      - name: upload demo tour report
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: landing-demo-tour-report
+          path: dist/demo/spike-report.json
+          if-no-files-found: ignore
 
   # Single context for branch protection to point at, instead of pinning
   # `rust` and `frontend` individually. #3506: `rust` is a matrix job, and a
@@ -2000,9 +2143,10 @@ jobs:
   # evaluateRequiredJobs already treats `failure` as fatal.
   ci-required:
     name: CI required
-    needs: [changes, docs, docs-index, rust, frontend, advisories, cef-windows]
+    needs: [changes, docs, docs-index, rust, frontend, demo, advisories, cef-windows, browser-look]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -2012,6 +2156,7 @@ jobs:
           sparse-checkout-cone-mode: false
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -2026,6 +2171,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -2038,6 +2184,7 @@ jobs:
             scripts/lib/is-main.mjs
           sparse-checkout-cone-mode: false
         if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
       - env:
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: node scripts/ci-required-check.mjs
@@ -2065,7 +2212,7 @@ jobs:
     needs: [ci-required]
     if: ${{ always() && github.event_name == 'push' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     permissions:
       contents: read
       issues: write
@@ -2086,6 +2233,7 @@ jobs:
           sparse-checkout-cone-mode: false
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -2101,6 +2249,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -2114,6 +2263,7 @@ jobs:
             scripts/ci-main-range.mjs
           sparse-checkout-cone-mode: false
         if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
       - name: Report a stalled or cancelled job to the ci-stalled issue
         id: stall
         # A bug here must never silence the main-red report below.

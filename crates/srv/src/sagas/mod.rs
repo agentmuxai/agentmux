@@ -50,8 +50,11 @@
 // * Saga state across srv restart (gap; Phase F+).
 
 pub mod agent_teardown;
+mod end_leftovers;
 pub(crate) mod teardown_hooks;
+pub(crate) mod durable_sessions;
 pub mod close_pane;
+mod cut_off_close;
 pub mod delete_block;
 pub mod delete_tab;
 pub mod delete_workspace;
@@ -61,11 +64,22 @@ pub mod park_agents;
 #[cfg(test)]
 pub(crate) mod park_agents_tests;
 #[cfg(test)]
+mod cut_off_close_tests;
+#[cfg(test)]
+mod late_blocks_tests;
+#[cfg(test)]
+mod stop_record_tests;
+#[cfg(test)]
+mod shut_down_keeping_tests;
+#[cfg(test)]
 mod run_saga_tests;
+#[cfg(all(test, windows))]
+mod persons_terminal_close_tests;
 pub mod promote_block_to_tab;
 pub mod recovery;
 pub mod pending_shutdown;
 pub mod redock_floating_pane;
+pub(crate) mod return_typed;
 pub mod self_quit;
 pub mod sensitive_fallback;
 pub mod sensitive_runners;

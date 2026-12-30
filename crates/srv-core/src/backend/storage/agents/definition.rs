@@ -66,6 +66,19 @@ impl Store {
             .map(|record| super::super::def_registry_mirror::record_to_agent_definition(&record)))
     }
 
+    /// The working folder of every agent this srv can see, for a caller that must not act on part of the list: unlike
+    /// [`Store::agent_def_list`], a shared list that cannot be read is an error.
+    pub fn agent_working_folders(&self) -> Result<Vec<String>, String> {
+        let listed = self.agent_def_list().map_err(|e| e.to_string())?;
+        let mut folders: Vec<String> = listed.into_iter().map(|a| a.working_directory).collect();
+        if let Some(registry) = self.shared_def_registry() {
+            let shared = registry.list_active().map_err(|e| e.to_string())?;
+            let shared = shared.iter().map(super::super::def_registry_mirror::record_to_agent_definition);
+            folders.extend(shared.map(|a| a.working_directory));
+        }
+        Ok(folders)
+    }
+
     /// List all agent definitions, **most-recently-used first**.
     ///
     /// Reads from the consolidated `db_agents` table, ordered by
@@ -673,7 +686,7 @@ impl Store {
         if !agent.provider.is_empty() || agent.memory_id.is_empty() {
             return agent.provider.clone();
         }
-        match self.bundle_get(&agent.memory_id) {
+        match self.bundle_get_undeleted(&agent.memory_id) {
             Ok(Some(b)) => b.provider,
             _ => String::new(),
         }
@@ -729,9 +742,10 @@ impl Store {
     /// reflects exactly what landed in the database.
     pub fn agent_def_update(&self, agent: &mut AgentDefinition) -> Result<bool, StoreError> {
         let now = agentmux_common::time::now_ms();
-        let rows = {
+        let (rows, moved) = {
             let conn = self.conn.lock().unwrap();
-            conn.execute(
+            let moved = conn.query_row("SELECT working_directory <> ?2 FROM db_agents WHERE id=?1", params![agent.id, agent.working_directory], |r| r.get(0));
+            let rows = conn.execute(
                 "UPDATE db_agents SET name=?1, icon=?2, provider=?3, description=?4,
                  working_directory=?5, shell=?6, provider_flags=?7, auto_start=?8,
                  restart_on_crash=?9, idle_timeout_minutes=?10,
@@ -765,7 +779,8 @@ impl Store {
                     agent.model_vendor_base_url,
                     agent.conversation_visibility,
                 ],
-            )?
+            )?;
+            (rows, moved.unwrap_or(false))
         };
         // Reflect the persisted timestamp back to the caller's struct so an
         // RPC response carries the fresh value, not the pre-update one.
@@ -775,6 +790,10 @@ impl Store {
         if rows > 0 {
             // Mirror the updated definition into the global store. (P0.2b.)
             self.registry_def_upsert(&agent.id);
+            // Only the edit that moved it: this channel's row can hold a folder another channel has changed since (#51513).
+            if let Some(inst) = self.instance_get(&agent.id)?.filter(|_| moved) {
+                self.registry_note_folder(&inst);
+            }
         }
         // Cross-channel edit: an agent surfaced only via the global overlay has
         // no local SQLite row, so the UPDATE affected 0 rows. Apply the edit to
@@ -788,6 +807,17 @@ impl Store {
             false
         };
         Ok(rows > 0 || updated_global)
+    }
+
+    /// Whether this definition was copied here from another channel (`channel_import::agent_was_imported`).
+    pub fn agent_def_was_imported(&self, id: &str) -> bool {
+        crate::channel_import::agent_was_imported(&self.conn.lock().unwrap(), id)
+    }
+
+    /// Test-only: notes this definition as copied here from the channel `from`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn agent_def_note_imported(&self, id: &str, from: &str) {
+        crate::channel_import::record_agent_import(&self.conn.lock().unwrap(), id, from).expect("note the import");
     }
 
     /// Delete a agent definition by id. Returns true if a row was deleted.

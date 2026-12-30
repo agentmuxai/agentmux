@@ -17,7 +17,6 @@
     "frontend/app/view/agent/defaults/provider-access-model.ts": "Values that code compares; the card translates what it shows.",
     "frontend/app/view/agent/memory-reinjection-fetch.ts": "A marker sent to the model and matched by code.",
     "frontend/app/view/agent/providers/catalog.ts": "Tool and model names.",
-    "frontend/app/view/agent/providers/widget-catalog.ts": "Product names.",
     "frontend/app/view/audit/audit-shared.ts": "Product name (Jekt).",
     "frontend/app/view/drone/block-registry.ts": "A term (API).",
     "frontend/app/view/drone/drone-view.tsx": "HTTP methods, header syntax and a product name.",

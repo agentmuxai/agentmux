@@ -41,7 +41,7 @@ done
 bash /w/build-arch-repo-db.sh /w/repo/arch/x86_64
 # the database lists the newest version only (1.10.0 is newer than 1.9.0, though it sorts before it as text), and its names are files, not links
 [ "$(bsdtar -xOf /w/repo/arch/x86_64/agentmux.db.tar.zst --include "agentmux-*/desc" | grep -c "^1.10.0-1$")" = 1 ]
-! bsdtar -tf /w/repo/arch/x86_64/agentmux.db.tar.zst | grep -q "agentmux-1.0.0-1\|agentmux-1.9.0-1"
+! bsdtar -tf /w/repo/arch/x86_64/agentmux.db.tar.zst | grep -q "agentmux-1.0.0-1\|agentmux-1.9.0-1" # quiet-grep: inner script, no pipefail
 [ ! -L /w/repo/arch/x86_64/agentmux.db ] && [ ! -L /w/repo/arch/x86_64/agentmux.files ]
 [ "$(sha256sum </w/repo/arch/x86_64/agentmux.db)" = "$(sha256sum </w/repo/arch/x86_64/agentmux.db.tar.zst)" ]
 '
@@ -82,7 +82,7 @@ SIGNING_KEY_FILE=/w/subkey.asc GPG_PASSPHRASE_FILE=/w/pass.txt REPO_URL=https://
 # the secret key never reached the build, and the published key has the primary and the signing subkey
 ls /tmp/gnupg-owner >/dev/null
 gpg --batch --show-keys --with-colons /w/repo/agentmux.asc | awk -F: "\$1==\"sub\" && \$12 ~ /s/ {found=1} END {exit !found}"
-gpg --batch --show-keys --with-colons /w/repo/agentmux.asc | grep -q "^sec" && { echo "PUBLISHED A SECRET KEY"; exit 1; } || true
+gpg --batch --show-keys --with-colons /w/repo/agentmux.asc | grep -q "^sec" && { echo "PUBLISHED A SECRET KEY"; exit 1; } || true # quiet-grep: inner script, no pipefail
 export GNUPGHOME=/tmp/gnupg-verify; mkdir -p $GNUPGHOME; chmod 700 $GNUPGHOME
 gpg --batch --quiet --import /w/repo/agentmux.asc
 gpg --batch --yes --verify /w/repo/apt/dists/stable/InRelease
@@ -114,7 +114,7 @@ echo "apt installs and upgrades from the repository"
 # a tampered Release: the signature check must fail the update
 sed -i "s/^Label: AgentMux/Label: Evil/" /srv/repo/apt/dists/stable/Release /srv/repo/apt/dists/stable/InRelease
 rm -rf /var/lib/apt/lists/*
-if apt-get update 2>&1 | grep -qiE "not signed|signature|BADSIG|NO_PUBKEY|Release.*(error|failed)"; then echo "apt refuses a tampered index"; else echo "apt accepted a tampered index"; exit 1; fi
+if apt-get update 2>&1 | grep -qiE "not signed|signature|BADSIG|NO_PUBKEY|Release.*(error|failed)"; then echo "apt refuses a tampered index"; else echo "apt accepted a tampered index"; exit 1; fi # quiet-grep: inner script, no pipefail
 '
 
 echo "== dnf (Fedora 42): install 1.0.0, upgrade, refuse a tampered repomd =="
@@ -126,7 +126,7 @@ dnf upgrade -y -q agentmux >/dev/null; [ "$(cat /opt/agentmux/version)" = 1.1.0 
 echo "dnf installs and upgrades from the repository, with gpgcheck and repo_gpgcheck on"
 echo tampered >>/srv/repo/rpm/x86_64/repodata/repomd.xml
 dnf clean all >/dev/null
-if dnf makecache 2>&1 | grep -qiE "signature|verify|failed"; then echo "dnf refuses a tampered repomd"; else echo "dnf accepted a tampered repomd"; exit 1; fi
+if dnf makecache 2>&1 | grep -qiE "signature|verify|failed"; then echo "dnf refuses a tampered repomd"; else echo "dnf accepted a tampered repomd"; exit 1; fi # quiet-grep: inner script, no pipefail
 '
 
 echo "== zypper (openSUSE Tumbleweed): install from the repository with signature checks on =="

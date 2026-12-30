@@ -11,10 +11,13 @@
 //!               `{{reference}}`: a value from outside must not pick who gets the work (§6.2).
 //!   * `board`   optional, the board the task is filed on, by its name or slug; empty is the default board. Written in the graph,
 //!               never a `{{reference}}`, and an unknown board fails the block.
+//!   * `task_kind` optional, the task's Kanban kind (for example `research` or `spec`); empty or missing
+//!               is `drone`. Written in the graph, never a `{{reference}}`.
 //!   * `dedupe`  optional, "one task per incident": a second run with the same key adds a line to
 //!               the open task instead of filing another. The key may be built from a reference
-//!               (it only finds a task; it names no one). It is kept per node and target: another
-//!               node, or the same node with another target, with the same text has its own task.
+//!               (it only finds a task; it names no one). It finds the task by this drone's owner
+//!               tag, whatever kind it is; it is kept per node and target: another node, or the same
+//!               node with another target, with the same text has its own task.
 //!
 //! Output: `{ "filed": bool, "task": <number>, "work_id": "<id>" }`; `filed` is false when the
 //! run added a line to an open task with the same key.
@@ -23,9 +26,10 @@
 //! the note mode below finds it by.
 //!
 //! Note mode: with `note_task` in the config the block adds a line to a task instead of filing one.
-//!   * `note_task`  the task's number (`12` or `#12`), which may be a `{{reference}}`: it only finds a
+//!   * `note_task`  the task's number (`12` or `#12`, on the default board) or its `work_id`, which may be a
+//!                  `{{reference}}` (a `{{step.task}}` is read through that step's `work_id`): it only finds a
 //!                  task, and the block adds to a task **this drone filed** and to no other (a task
-//!                  filed by another drone, an agent or a person is refused, whatever number is given).
+//!                  filed by another drone, an agent or a person is refused, whatever is given).
 //!   * `note`       required, the line's text; each `{{...}}` value is quoted data (§6.2).
 //!
 //! Output: `{ "updated": true, "task": <number>, "work_id": "<id>" }`; any refusal fails the block.
@@ -36,13 +40,13 @@ use sha2::{Digest, Sha256};
 use crate::backend::storage::work_board::WorkEvent;
 use crate::backend::storage::work_queue::{work_state, WorkItem};
 use crate::drone::data_flow::ExecutionScope;
-use crate::drone::executor::blocks::message::{quoted_text, strip_standing};
+use crate::drone::executor::blocks::message::{quoted_text, quoted_text_within, strip_standing, QUOTED_TITLE_VALUE_MAX_CHARS};
 use crate::drone::types::FlowNode;
 
 /// Who the task's history says filed it.
 const FILED_BY: &str = "drone";
-/// The tasks' `kind`; the dedupe looks only at these.
-const TASK_KIND: &str = "drone";
+/// The task's `kind` when the node names none.
+const DEFAULT_TASK_KIND: &str = "drone";
 /// The key line that opens a deduplicated task's text.
 const KEY_PREFIX: &str = "Drone key: ";
 /// The states in which a task is still open for the dedupe: it is not done, failed or cancelled.
@@ -59,6 +63,8 @@ pub(crate) struct TaskSpec {
     pub target: String,
     /// The board it is filed on, by name or slug; empty is the default board.
     pub board: String,
+    /// The task's kind on the board; `drone` unless the node names another.
+    pub kind: String,
     /// The hashed dedupe key, when the node has one.
     pub key: Option<String>,
 }
@@ -97,6 +103,8 @@ fn owner_tag(drone_id: &str) -> String {
 #[derive(Debug, PartialEq)]
 pub(crate) struct NoteSpec {
     pub num: i64,
+    /// The task by its id, when the node gives one or names the step that filed it; then `num` is not used.
+    pub work_id: Option<String>,
     pub text: String,
 }
 
@@ -108,16 +116,30 @@ pub(crate) fn compose_note(node: &FlowNode, scope: &ExecutionScope) -> Result<No
         _ => String::new(),
     };
     let digits = raw.trim().trim_start_matches('#');
-    let num: i64 = digits
-        .parse()
-        .ok()
-        .filter(|n| *n > 0 && digits.bytes().all(|b| b.is_ascii_digit()))
-        .ok_or_else(|| "task block: `note_task` is a task number (12 or #12)".to_string())?;
+    let is_id = |id: &str| id.len() == 36 && uuid::Uuid::parse_str(id).is_ok();
+    // A task number is per board, so the filing step's `task` names another task, or none, when it filed on a named one.
+    // Its `work_id` is the task itself: a `{{step.task}}` is read through the `{{step.work_id}}` beside it.
+    let filed_by_step = match node.data.get("note_task") {
+        Some(Value::String(t)) => t.trim().trim_start_matches('#').strip_prefix("{{").and_then(|t| t.strip_suffix("}}")).and_then(|t| t.trim().strip_suffix(".task")),
+        _ => None,
+    };
+    let work_id = filed_by_step
+        .map(|step| scope.resolve(&format!("{{{{{step}.work_id}}}}")))
+        .filter(|id| is_id(id))
+        .or_else(|| is_id(raw.trim()).then(|| raw.trim().to_string()));
+    let num: i64 = match work_id {
+        Some(_) => 0,
+        None => digits
+            .parse()
+            .ok()
+            .filter(|n| *n > 0 && digits.bytes().all(|b| b.is_ascii_digit()))
+            .ok_or_else(|| "task block: `note_task` is a task number (12 or #12) or a filed task's work_id".to_string())?,
+    };
     let note_t = node.data.get("note").and_then(|v| v.as_str()).unwrap_or("");
     if note_t.trim().is_empty() {
         return Err("task block missing `note`".to_string());
     }
-    Ok(NoteSpec { num, text: quoted_text(note_t, scope) })
+    Ok(NoteSpec { num, work_id, text: quoted_text(note_t, scope) })
 }
 
 /// Add the note to the task, which must be one this drone filed. Every refusal is an error, so a graph that tries to
@@ -127,12 +149,13 @@ fn add_note(store: &crate::backend::storage::store::Store, drone_id: &str, spec:
     if tag.is_empty() {
         return Err("task block: a note is added only by a run of a saved drone".to_string());
     }
-    let found = store.work_board_get(&format!("#{}", spec.num)).map_err(|e| format!("task block: {e}"))?;
+    let asked = spec.work_id.clone().unwrap_or_else(|| format!("#{}", spec.num));
+    let found = store.work_board_get(&asked).map_err(|e| format!("task block: {e}"))?;
     let Some(task) = found else {
-        return Err(format!("task block: there is no task #{}", spec.num));
+        return Err(format!("task block: there is no task {asked}"));
     };
-    if task.item.kind != TASK_KIND || task.item.created_by_uid != tag {
-        return Err(format!("task block: task #{} was not filed by this drone, so it takes no note from it", spec.num));
+    if task.item.created_by_uid != tag {
+        return Err(format!("task block: task {asked} was not filed by this drone, so it takes no note from it"));
     }
     let line = WorkEvent {
         work_id: task.item.id.clone(),
@@ -144,18 +167,25 @@ fn add_note(store: &crate::backend::storage::store::Store, drone_id: &str, spec:
         ..Default::default()
     };
     store.work_event_add(&line).map_err(|e| format!("task block: {e}"))?;
-    Ok(json!({ "updated": true, "task": spec.num, "work_id": task.item.id }))
+    Ok(json!({ "updated": true, "task": task.card.num, "work_id": task.item.id }))
 }
 
 /// File the task, or add a line to the open one with the same key. Synchronous end to end, so the
 /// lock covers the lookup and the insert and is never held across an await.
 fn file_or_repeat(state: &crate::server::AppState, spec: &TaskSpec, drone_id: &str) -> Result<Value, String> {
     let store = crate::server::cron::work_store(state);
+    let owner = owner_tag(drone_id);
     let _one_at_a_time = DEDUPE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
 
     if let Some(key) = &spec.key {
-        let found = store.work_queue_find_open_with_prefix(TASK_KIND, &format!("{KEY_PREFIX}{key}")).map_err(|e| format!("task block: {e}"))?;
-        if let Some(open) = found.as_ref().and_then(|t| find_open(std::slice::from_ref(t), key)) {
+        let found = if owner.is_empty() {
+            None
+        } else {
+            store
+                .work_queue_find_open_with_prefix_for_owner(&owner, &format!("{KEY_PREFIX}{key}"))
+                .map_err(|e| format!("task block: {e}"))?
+        };
+        if let Some(open) = found.as_ref().and_then(|t| find_open(std::slice::from_ref(t), &owner, key)) {
             let now = agentmux_common::time::now_ms();
             let num = store.work_card_ensure(&open.id, now).map_err(|e| format!("task block: {e}"))?;
             let line = WorkEvent {
@@ -188,7 +218,7 @@ fn file_or_repeat(state: &crate::server::AppState, spec: &TaskSpec, drone_id: &s
         board.id
     };
     let (work_id, num) =
-        crate::server::job_actions::file_task_by(&store, FILED_BY, &owner_tag(drone_id), TASK_KIND, &spec.title, &text, target, "Filed by a drone.", &board_id)
+        crate::server::job_actions::file_task_by(&store, FILED_BY, &owner, &spec.kind, &spec.title, &text, target, "Filed by a drone.", &board_id)
             .map_err(|e| format!("task block: couldn't file the task: {e}"))?;
     Ok(json!({ "filed": true, "task": num, "work_id": work_id }))
 }
@@ -207,10 +237,15 @@ pub(crate) fn compose(node: &FlowNode, scope: &ExecutionScope) -> Result<TaskSpe
     if board.contains("{{") {
         return Err("task block: `board` must name a board, not a {{reference}}".to_string());
     }
+    let raw_kind = node.data.get("task_kind").and_then(|v| v.as_str()).map(str::trim).unwrap_or("");
+    if raw_kind.contains("{{") {
+        return Err("task block: `task_kind` must name a kind, not a {{reference}}".to_string());
+    }
+    let kind = if raw_kind.is_empty() { DEFAULT_TASK_KIND } else { raw_kind };
     let body_t = node.data.get("body").and_then(|v| v.as_str()).unwrap_or("");
     // The title is one line: the standing line belongs to the body, so a title with a value in it gets the value quoted and nothing else.
     let title = if title_t.contains("{{") {
-        strip_standing(&quoted_text(title_t, scope)).to_string()
+        strip_standing(&quoted_text_within(title_t, scope, QUOTED_TITLE_VALUE_MAX_CHARS)).to_string()
     } else {
         title_t.to_string()
     };
@@ -223,7 +258,7 @@ pub(crate) fn compose(node: &FlowNode, scope: &ExecutionScope) -> Result<TaskSpe
         .map(|k| k.trim().to_string())
         .filter(|k| !k.is_empty())
         .map(|k| hash_key(&scope.drone_id, &node.id, target, &k));
-    Ok(TaskSpec { title, body, target: target.to_string(), board: board.to_string(), key })
+    Ok(TaskSpec { title, body, target: target.to_string(), board: board.to_string(), kind: kind.to_string(), key })
 }
 
 /// A short stable hash of the key with the drone, the node and the target, so the stored line carries
@@ -238,10 +273,16 @@ fn hash_key(drone_id: &str, node_id: &str, target: &str, key: &str) -> String {
     hex::encode(&h.finalize()[..8])
 }
 
-/// The open task that carries `key`, if there is one.
-pub(crate) fn find_open<'a>(items: &'a [WorkItem], key: &str) -> Option<&'a WorkItem> {
+/// The open task this drone filed that carries `key`, if there is one. The owner tag and the dedupe key
+/// identify it, whatever kind the task is.
+pub(crate) fn find_open<'a>(items: &'a [WorkItem], owner: &str, key: &str) -> Option<&'a WorkItem> {
+    if owner.is_empty() {
+        return None;
+    }
     let want = format!("{KEY_PREFIX}{key}");
-    items.iter().find(|t| t.kind == TASK_KIND && OPEN_STATES.contains(&t.state.as_str()) && t.payload.lines().next() == Some(want.as_str()))
+    items.iter().find(|t| {
+        t.created_by_uid == owner && OPEN_STATES.contains(&t.state.as_str()) && t.payload.lines().next() == Some(want.as_str())
+    })
 }
 
 /// The line a repeat adds to the open task.
@@ -298,7 +339,17 @@ mod tests {
     fn a_plain_task_is_filed_as_written() {
         let n = node(json!({ "title": "Nightly red", "body": "See the run.", "target": "agenty" }));
         let spec = compose(&n, &ExecutionScope::new()).unwrap();
-        assert_eq!(spec, TaskSpec { title: "Nightly red".into(), body: "See the run.".into(), target: "agenty".into(), board: String::new(), key: None });
+        assert_eq!(
+            spec,
+            TaskSpec {
+                title: "Nightly red".into(),
+                body: "See the run.".into(),
+                target: "agenty".into(),
+                board: String::new(),
+                kind: "drone".into(),
+                key: None,
+            }
+        );
     }
 
     #[test]
@@ -326,6 +377,19 @@ mod tests {
         let scope = scope_with("a", json!({ "area": "vault" }));
         let n = node(json!({ "title": "x", "target": "{{a.area}}" }));
         assert!(compose(&n, &scope).unwrap_err().contains("not a {{reference}}"));
+    }
+
+    #[test]
+    fn the_task_kind_is_written_in_the_graph_and_defaults_to_drone() {
+        let scope = scope_with("a", json!({ "kind": "research" }));
+        let default = compose(&node(json!({ "title": "x" })), &ExecutionScope::new()).unwrap();
+        assert_eq!(default.kind, "drone");
+        let blank = compose(&node(json!({ "title": "x", "task_kind": "  " })), &ExecutionScope::new()).unwrap();
+        assert_eq!(blank.kind, "drone");
+        let research = compose(&node(json!({ "title": "x", "task_kind": " research " })), &scope).unwrap();
+        assert_eq!(research.kind, "research");
+        let reference = compose(&node(json!({ "title": "x", "task_kind": "{{a.kind}}" })), &scope).unwrap_err();
+        assert!(reference.contains("not a {{reference}}"), "{reference}");
     }
 
     #[test]
@@ -381,27 +445,33 @@ mod tests {
     }
 
     #[test]
-    fn the_store_finds_the_open_task_with_the_key_however_many_others_there_are() {
+    fn the_store_finds_the_open_task_with_the_key_for_its_owner_however_many_others_there_are() {
         use crate::backend::storage::store::Store;
         // The work queue lives in the identity store, as the jobs tests use it.
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
         let mine = |key: &str| format!("{KEY_PREFIX}{key}\nbody");
-        let file = |kind: &str, text: &str| {
-            crate::server::job_actions::file_task_as(&store, "drone", kind, "t", text, (String::new(), String::new()), "test").unwrap()
+        let file = |owner: &str, kind: &str, text: &str| {
+            crate::server::job_actions::file_task_by(&store, "drone", owner, kind, "t", text, (String::new(), String::new()), "test", "").unwrap()
         };
-        let (first_id, _) = file(TASK_KIND, &mine("aaaa"));
-        // Far more newer tasks than any scan window, of other keys and other kinds.
+        let owner = owner_tag("d1");
+        let (first_id, _) = file(&owner, "drone", &mine("aaaa"));
+        // Far more newer tasks than any scan window, of other keys, other kinds, another drone and no owner.
         for i in 0..600 {
-            file(TASK_KIND, &mine(&format!("other{i}")));
-            file("job", &mine("aaaa"));
+            file(&owner, "research", &mine(&format!("other{i}")));
+            file(&owner_tag("d2"), "research", &mine("aaaa"));
+            file("", "job", &mine("aaaa"));
         }
-        let found = store.work_queue_find_open_with_prefix(TASK_KIND, &format!("{KEY_PREFIX}aaaa")).unwrap().expect("found");
+        let found = store.work_queue_find_open_with_prefix_for_owner(&owner, &format!("{KEY_PREFIX}aaaa")).unwrap().expect("found");
         assert_eq!(found.id, first_id);
-        assert!(store.work_queue_find_open_with_prefix(TASK_KIND, &format!("{KEY_PREFIX}zzzz")).unwrap().is_none());
+        assert!(store.work_queue_find_open_with_prefix_for_owner(&owner, &format!("{KEY_PREFIX}zzzz")).unwrap().is_none());
+        assert!(store.work_queue_find_open_with_prefix_for_owner("", &format!("{KEY_PREFIX}aaaa")).unwrap().is_none(), "no owner finds nothing");
 
         store.work_queue_cancel(&first_id, "done with it", 1).unwrap();
-        assert!(store.work_queue_find_open_with_prefix(TASK_KIND, &format!("{KEY_PREFIX}aaaa")).unwrap().is_none(), "a cancelled task is not reopened");
+        assert!(
+            store.work_queue_find_open_with_prefix_for_owner(&owner, &format!("{KEY_PREFIX}aaaa")).unwrap().is_none(),
+            "a cancelled task is not reopened"
+        );
     }
 
     #[test]
@@ -411,15 +481,26 @@ mod tests {
     }
 
     #[test]
-    fn find_open_matches_the_key_on_an_open_drone_task_only() {
+    fn find_open_matches_the_key_on_an_open_task_this_drone_filed_whatever_its_kind() {
         let key = "abc123";
+        let owner = owner_tag("d1");
         let text = format!("{KEY_PREFIX}{key}\nbody");
-        assert!(find_open(&[item("drone", "open", &text)], key).is_some());
-        assert!(find_open(&[item("drone", "claimed", &text)], key).is_some());
-        assert!(find_open(&[item("drone", "done", &text)], key).is_none(), "a finished task is not reopened");
-        assert!(find_open(&[item("job", "open", &text)], key).is_none(), "other kinds are not ours");
-        assert!(find_open(&[item("drone", "open", &format!("{KEY_PREFIX}other\nbody"))], key).is_none());
-        assert!(find_open(&[item("drone", "open", &format!("body\n{KEY_PREFIX}{key}"))], key).is_none(), "the key line opens the text");
+        let owned = |kind: &str, state: &str, payload: &str| {
+            let mut it = item(kind, state, payload);
+            it.created_by_uid = owner.clone();
+            it
+        };
+        assert!(find_open(&[owned("drone", "open", &text)], &owner, key).is_some());
+        assert!(find_open(&[owned("research", "open", &text)], &owner, key).is_some(), "research is this drone's too");
+        assert!(find_open(&[owned("job", "claimed", &text)], &owner, key).is_some(), "any kind is this drone's");
+        assert!(find_open(&[owned("research", "done", &text)], &owner, key).is_none(), "a finished task is not reopened");
+        assert!(find_open(&[item("research", "open", &text)], &owner, key).is_none(), "another drone's task is not ours");
+        assert!(find_open(&[owned("research", "open", &text)], "", key).is_none(), "no owner matches nothing");
+        let mut other = owned("research", "open", &text);
+        other.created_by_uid = owner_tag("d2");
+        assert!(find_open(&[other], &owner, key).is_none(), "another drone's task is not ours");
+        assert!(find_open(&[owned("research", "open", &format!("{KEY_PREFIX}other\nbody"))], &owner, key).is_none());
+        assert!(find_open(&[owned("research", "open", &format!("body\n{KEY_PREFIX}{key}"))], &owner, key).is_none(), "the key line opens the text");
     }
 
     #[test]
@@ -453,24 +534,47 @@ mod tests {
         let file = |uid: &str, kind: &str| {
             crate::server::job_actions::file_task_by(&store, FILED_BY, uid, kind, "t", "body", (String::new(), String::new()), "test", "").unwrap()
         };
-        let (mine_id, mine) = file(&owner_tag("d1"), TASK_KIND);
-        let (_, other_drones) = file(&owner_tag("d2"), TASK_KIND);
-        let (_, untagged) = file("", TASK_KIND);
-        let (_, wrong_kind) = file(&owner_tag("d1"), "job");
-        let note = |drone: &str, num: i64| add_note(&store, drone, &NoteSpec { num, text: "the run saw it again".to_string() });
+        let (mine_id, mine) = file(&owner_tag("d1"), "research");
+        let (_, own_other_kind) = file(&owner_tag("d1"), "job");
+        let (_, other_drones) = file(&owner_tag("d2"), "research");
+        let (_, untagged) = file("", "research");
+        let (_, another_agent) = file("uid-person", "research");
+        let note = |drone: &str, num: i64| add_note(&store, drone, &NoteSpec { num, work_id: None, text: "the run saw it again".to_string() });
 
         let done = note("d1", mine).unwrap();
         assert_eq!(done, json!({ "updated": true, "task": mine, "work_id": mine_id }));
         let history = store.work_events(&mine_id, 10).unwrap();
         assert_eq!(history.last().map(|e| e.body.as_str()), Some("the run saw it again"));
         assert_eq!(history.last().map(|e| (e.kind.as_str(), e.actor.as_str())), Some(("updated", FILED_BY)));
+        note("d1", own_other_kind).unwrap();
 
-        for (what, num) in [("another drone's task", other_drones), ("an untagged task", untagged), ("a task of another kind", wrong_kind)] {
+        for (what, num) in [("another drone's task", other_drones), ("an untagged task", untagged), ("another agent's task", another_agent)] {
             let err = note("d1", num).unwrap_err();
             assert!(err.contains("was not filed by this drone"), "{what}: {err}");
         }
         assert!(note("d1", 9999).unwrap_err().contains("there is no task #9999"));
         assert!(note("", mine).unwrap_err().contains("only by a run of a saved drone"), "a scope with no drone adds no note, even to a tagged task's number");
+    }
+
+    #[test]
+    fn a_note_goes_to_the_task_the_filing_step_filed_whatever_its_number_is_on_the_default_board() {
+        use crate::backend::storage::store::Store;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
+        let file = || {
+            crate::server::job_actions::file_task_by(&store, FILED_BY, &owner_tag("d1"), "research", "t", "body", (String::new(), String::new()), "test", "").unwrap()
+        };
+        // Task numbers are per board: a step that filed on a named board answers a number that names
+        // another task on the default one. Its `work_id` names the task it filed.
+        let (other_id, other_num) = file();
+        let (filed_id, _) = file();
+        let scope = scope_with("file", json!({ "task": other_num, "work_id": filed_id }));
+        for note_task in ["{{file.task}}", "#{{file.task}}", "{{file.work_id}}"] {
+            let spec = compose_note(&node(json!({ "note_task": note_task, "note": note_task })), &scope).unwrap();
+            let done = add_note(&store, "d1", &spec).unwrap();
+            assert_eq!(done["work_id"], json!(filed_id), "{note_task}");
+        }
+        assert_eq!(store.work_events(&other_id, 10).unwrap().iter().filter(|e| e.kind == "updated").count(), 0);
     }
 
     #[test]
@@ -489,5 +593,37 @@ mod tests {
         assert_eq!(owner_tag("d1"), "drone:d1");
         assert_eq!(owner_tag(""), "");
         assert_ne!(owner_tag("d1"), owner_tag("d2"));
+    }
+
+    #[tokio::test]
+    async fn a_task_of_another_kind_is_filed_and_deduped_and_can_take_a_note() {
+        let state = crate::server::tests::test_state();
+        let scope = ExecutionScope::for_drone("d-kind", Value::Null);
+        let research = compose(
+            &node(json!({ "title": "Look into the reports", "body": "brief", "task_kind": "research", "dedupe": "incident-1" })),
+            &scope,
+        )
+        .unwrap();
+        assert_eq!(research.kind, "research");
+        let first = file_or_repeat(&state, &research, "d-kind").unwrap();
+        assert_eq!(first["filed"], true);
+        let work_id = first["work_id"].as_str().unwrap();
+        let item = state.work_store.work_queue_get(work_id).unwrap().unwrap();
+        assert_eq!((item.kind.as_str(), item.created_by_uid.as_str()), ("research", "drone:d-kind"));
+
+        let again = file_or_repeat(&state, &research, "d-kind").unwrap();
+        assert_eq!(again["filed"], false, "the same drone, node, target and key dedupes a research task");
+        assert_eq!(again["task"], first["task"]);
+        assert_eq!(state.work_store.work_queue_get(work_id).unwrap().unwrap().kind, "research");
+
+        let other = file_or_repeat(&state, &research, "d-other").unwrap();
+        assert_eq!(other["filed"], true, "another drone files its own task");
+        assert_ne!(other["task"], first["task"]);
+
+        let num = first["task"].as_i64().unwrap();
+        let note = add_note(&state.work_store, "d-kind", &NoteSpec { num, work_id: None, text: "the run saw it again".to_string() }).unwrap();
+        assert_eq!(note["updated"], true);
+        let refused = add_note(&state.work_store, "d-other", &NoteSpec { num, work_id: None, text: "not mine".to_string() }).unwrap_err();
+        assert!(refused.contains("was not filed by this drone"), "{refused}");
     }
 }

@@ -27,6 +27,7 @@ pub(crate) fn key_of(cfg: &RunnerConfig) -> Key {
     match cfg.kind {
         Kind::Harness => ("harness", cfg.harness.clone(), cfg.model.trim().to_string()),
         Kind::Route => ("route", cfg.route.clone(), cfg.model.trim().to_string()),
+        Kind::Assistant => ("assistant", cfg.connection.clone(), cfg.model.trim().to_string()),
     }
 }
 
@@ -109,7 +110,8 @@ fn apply_event(state: &super::AppState, (kind, runner, model): (&str, &str, &str
 pub(crate) fn record_pass(state: &super::AppState, ctx: &Ctx, now_ms: i64) {
     let (Some(cfg), Some(event)) = (ctx.answered_config(), event_of(&state.id_store, &ctx.dream_id())) else { return };
     let key = key_of(&cfg);
-    // A route model needs no runner test; a harness runner's test is not kept yet, so a harness model is not trusted by passes alone.
+    // A route model needs no runner test; a harness runner's test is not kept yet, so a harness model is not trusted by passes alone,
+    // and an assistant never earns autonomy from passes: what it is shown goes to a vendor, so the person reviews what it proposes.
     apply_event(state, (key.0, key.1.as_str(), key.2.as_str()), event, cfg.kind == Kind::Route, now_ms);
 }
 
@@ -124,10 +126,16 @@ pub(crate) fn record_revert(state: &super::AppState, dream_id: &str, now_ms: i64
         }
     };
     let Some(run) = runs.iter().rev().find(|r| r.role == run_role::PROPOSER && r.outcome == run_outcome::OK) else { return };
-    let (kind, runner) = if run.kind == run_kind::HARNESS { ("harness", run.harness.as_str()) } else { ("route", run.route.as_str()) };
+    // The same three kinds as `key_of`: an assistant is kept under its connection, which its row carries as the account.
+    let (kind, runner) = match run.kind.as_str() {
+        k if k == run_kind::HARNESS => ("harness", run.harness.as_str()),
+        k if k == run_kind::ASSISTANT => ("assistant", run.account_stable_id.as_str()),
+        _ => ("route", run.route.as_str()),
+    };
     // The trust table is keyed by the model the runner was configured to call, as `record_pass` credited it, never by what the
     // provider reported. A row made before that was kept falls back to the reported model.
     let model = if run.asked_model.trim().is_empty() { run.model.as_str() } else { run.asked_model.as_str() };
+    // An assistant row written before rows named their connection has none: there is no key to demote.
     if runner.is_empty() || model.trim().is_empty() {
         return;
     }

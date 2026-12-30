@@ -106,6 +106,22 @@ describe("the palette layer", () => {
         }
     });
 
+    it("derives a placeholder token that reads at the floor on every field surface, and is quieter than the muted ink when there is room", () => {
+        for (const n of names) {
+            const p = snapshot.themes[n];
+            const t = Object.fromEntries(tokensFor(n, p).tokens);
+            const placeholder = hexToRgb(t["--placeholder-text-color"]);
+            const secondary = hexToRgb(t["--secondary-text-color"]);
+            const surfaces = [p.background, p.darker_background, p.lighter_background, t["--menu-bg-color"]].map(hexToRgb);
+            for (const surface of surfaces) {
+                expect(contrast(placeholder, surface), `${n} placeholder on ${surface}`).toBeGreaterThanOrEqual(MIN_CONTRAST);
+            }
+            expect(contrast(placeholder, hexToRgb(p.background)), `${n} placeholder vs muted`).toBeLessThanOrEqual(
+                contrast(secondary, hexToRgb(p.background))
+            );
+        }
+    });
+
     it("leaves a colour that already reads alone, and moves the others away from the surface: lighter on a dark theme, darker on a light one", () => {
         expect(readable("#ffffff", [hexToRgb("#101010")], false)).toEqual({ hex: "#ffffff", moved: false });
         const dark = readable("#303060", [hexToRgb("#101010")], false);

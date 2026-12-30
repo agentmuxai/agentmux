@@ -336,16 +336,16 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                             kind: "enum",
                             values: [
                                 {
-                                    id: "skills",
-                                    labelKey: "deeplinks.places.memory.skills"
-                                },
-                                {
                                     id: "global",
                                     labelKey: "deeplinks.places.memory.global"
                                 },
                                 {
                                     id: "personal",
                                     labelKey: "deeplinks.places.memory.personal"
+                                },
+                                {
+                                    id: "skills",
+                                    labelKey: "deeplinks.places.memory.skills"
                                 },
                                 {
                                     id: "dreams",
@@ -537,7 +537,8 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             command: "open:swarm",
             keywords: [
                 "agents",
-                "supervisor"
+                "supervisor",
+                "swarm"
             ],
             group: "views",
             places: [
@@ -1180,6 +1181,26 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                 "drone",
                 "run",
                 "{job}"
+            ],
+            hidden: true
+        },
+        {
+            from: [
+                "fleet"
+            ],
+            to: [
+                "swarm"
+            ],
+            hidden: true
+        },
+        {
+            from: [
+                "fleet",
+                "{section}"
+            ],
+            to: [
+                "swarm",
+                "{section}"
             ],
             hidden: true
         }

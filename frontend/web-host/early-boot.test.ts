@@ -99,3 +99,18 @@ describe("the splash's words while a start waits", () => {
         expect(headline.textContent).toBe("Restoring session…");
     });
 });
+
+// The line appears under a mark already on screen, before the app's fonts have loaded.
+describe("the splash's line of words", () => {
+    const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "index.html"), "utf8");
+    const rule = /#startup-loading-headline\s*\{([^}]*)\}/.exec(html)?.[1] ?? "";
+
+    it("takes no room in the column, so the mark does not move when it appears", () => {
+        expect(rule).toMatch(/position:\s*absolute;/);
+        expect(rule).toMatch(/top:\s*calc\(50% \+ 68px\);/);
+    });
+
+    it("is set in a font of the machine's own, so it does not blink or change width while the app's loads", () => {
+        expect(rule).toMatch(/font-family:\s*ui-monospace,[^;]*monospace;/);
+    });
+});

@@ -4,7 +4,7 @@
 // Tests of `jekt_start`: what a message to a stopped agent starts.
 
 use super::*;
-use crate::sagas::park_agents_tests::{dispatch_apply, in_tab, seed_agent_block, seed_workspace, set_always_available};
+use crate::sagas::park_agents_tests::{dispatch_apply, in_tab, seed_agent_block, seed_block, seed_workspace, set_always_available};
 use crate::server::tests::test_state;
 use agentmux_common::ipc::Command;
 
@@ -35,6 +35,21 @@ async fn a_start_for_a_stopped_agent_runs_its_parked_block() {
     let stored = state.mstore.get::<crate::backend::obj::Block>(&block).unwrap().unwrap();
     assert_eq!(crate::server::app_api::agent_attach::desired_of(&stored).as_deref(), Some("running"));
     assert_eq!(in_tab(&state, &block).await.as_deref(), Some(""), "no pane was made");
+}
+
+/// `Agents start` is not a message's start: a started agent with no pane and no turn yet is still reachable, so a message to it
+/// is delivered and not held as "not running" until someone opens a pane.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_started_with_no_pane_is_addressable_whoever_started_it() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let block = seed_agent_block(&state, &tabs[0], "ag-paneless").await;
+    dispatch_apply(&state, Command::ParkBlock { tab_id: tabs[0].clone(), block_id: block.clone() }).await;
+    assert!(!state.reactive_handler.has_uid_registration("ag-paneless"));
+
+    crate::server::app_api::agent_attach::start_agent(&state, "ag-paneless").await.unwrap();
+
+    assert!(state.reactive_handler.has_uid_registration("ag-paneless"), "the start registered it for delivery");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -368,7 +383,7 @@ async fn a_message_does_not_start_an_agent_that_is_stopped_on_purpose() {
     let (_ws, tabs) = seed_workspace(&state, 1).await;
     let block = seed_agent_block(&state, &tabs[0], "ag-wanted-stopped").await;
     dispatch_apply(&state, Command::ParkBlock { tab_id: tabs[0].clone(), block_id: block.clone() }).await;
-    crate::server::app_api::agent_attach::set_desired(&state.mstore, &block, crate::server::app_api::agent_attach::DESIRED_STOPPED);
+    crate::server::app_api::agent_attach::set_desired(&state, &block, crate::server::app_api::agent_attach::DESIRED_STOPPED);
     set_always_available(&state, true);
     let via = crate::server::ReactiveAuthVia::FullAuthKey;
 
@@ -381,4 +396,100 @@ async fn a_message_does_not_start_an_agent_that_is_stopped_on_purpose() {
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     assert_eq!(desired_of(&state, &block).await.as_deref(), Some("stopped"), "the messages left it stopped");
     assert!(!state.reactive_handler.has_uid_registration("ag-wanted-stopped"));
+}
+
+/// A Fleet row says "stopped" from the block's own record, so every write of it reaches the open windows: an agent
+/// that was idle already changes nothing else when it is stopped.
+#[tokio::test]
+async fn the_open_windows_are_told_when_an_agent_is_stopped_or_wanted_running() {
+    use crate::server::app_api::agent_attach::{set_desired, set_stopped_by_agentmux, DESIRED_RUNNING, DESIRED_STOPPED};
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let block = seed_agent_block(&state, &tabs[0], "ag-told").await;
+    let mut window = state.event_bus.register_ws("told-conn", &tabs[0]);
+    let mut told = || {
+        let mut last = None;
+        while let Ok(frame) = window.priority.try_recv() {
+            if frame["eventtype"] == "waveobj:update" && frame["oref"] == format!("block:{block}") {
+                last = frame["data"]["obj"]["meta"]["agent:desired"].as_str().map(str::to_string);
+            }
+        }
+        last
+    };
+    set_desired(&state, &block, DESIRED_STOPPED);
+    assert_eq!(told().as_deref(), Some("stopped"));
+    set_desired(&state, &block, DESIRED_RUNNING);
+    assert_eq!(told().as_deref(), Some("running"));
+    set_stopped_by_agentmux(&state, &block, "idle with no view");
+    assert_eq!(told().as_deref(), Some("stopped"));
+}
+
+/// A stop AgentMux made by itself is not one somebody chose: a message starts that agent again. A stop
+/// somebody makes after it is chosen, and keeps the message waiting.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_starts_an_agent_the_idle_sweep_stopped() {
+    use crate::server::app_api::agent_attach::{set_desired, set_stopped_by_agentmux, stopped_on_purpose, DESIRED_STOPPED};
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let block = seed_agent_block(&state, &tabs[0], "ag-idle-wake").await;
+    dispatch_apply(&state, Command::ParkBlock { tab_id: tabs[0].clone(), block_id: block.clone() }).await;
+    crate::backend::agent_state::test_support::register_quiet(&block, 1000);
+    // A window under a millisecond: the first sweep finds it expired.
+    let mut meta = crate::backend::obj::MetaMapType::new();
+    meta.insert(crate::server::agent_lifecycle::META_IDLE_STOP_MINUTES.to_string(), serde_json::json!(0.00001));
+    crate::server::service::update_object_meta(&state.mstore, &format!("block:{block}"), &meta).unwrap();
+    set_always_available(&state, true);
+    let via = crate::server::ReactiveAuthVia::FullAuthKey;
+    let chosen = |state: &AppState| stopped_on_purpose(&state.mstore.get::<crate::backend::obj::Block>(&block).unwrap().unwrap());
+
+    assert_eq!(crate::server::agent_lifecycle::sweep_once(&state).await, 1);
+    assert_eq!(desired_of(&state, &block).await.as_deref(), Some("stopped"), "a restart does not resume it");
+    assert!(!chosen(&state));
+
+    set_desired(&state, &block, DESIRED_STOPPED);
+    assert!(chosen(&state));
+    let held = hold_as(&state, "ag-idle-wake", via, "sender", "work", "req-iw-chosen").await.expect("held");
+    assert!(held.get("starting").is_none() && held["error"].as_str().unwrap().contains("stopped on purpose"), "{held}");
+
+    set_stopped_by_agentmux(&state, &block, "idle with no view");
+    let held = hold_as(&state, "ag-idle-wake", via, "sender", "more work", "req-iw-limits").await.expect("held");
+    assert_eq!(held["starting"], true, "{held}");
+    crate::backend::blockcontroller::delete_controller(&block);
+}
+
+/// The agent `id` named `name`, which need not be its id, with a pane block of its own in `tab_id`.
+async fn seed_named(state: &AppState, tab_id: &str, id: &str, name: &str) -> String {
+    let block = seed_block(state, tab_id, serde_json::json!({ "view": "agent", "agentId": id })).await;
+    let mut def = crate::backend::storage::agents::test_agent_def(id, name, "claude", "agent", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let mut instance = crate::backend::storage::agents::test_agent_instance(id, id, &block, 1000);
+    instance.session_id = "sess".to_string();
+    state.mstore.instance_create(&instance).unwrap();
+    block
+}
+
+/// "Job-Noa-2" reaches the pane of the agent now named "Job Noa 2". One renamed from it still has the id `job-noa-2`: a
+/// job's message by that name neither starts it nor counts as one for a stopped agent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_job_by_a_name_a_pane_answers_to_leaves_the_agent_with_that_id_alone() {
+    use crate::server::app_api::agent_attach::{set_desired, DESIRED_STOPPED};
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let old = seed_named(&state, &tabs[0], "job-noa-2", "Old Noa").await;
+    let new = seed_named(&state, &tabs[0], "job-noa-2-2", "Job Noa 2").await;
+    dispatch_apply(&state, Command::ParkBlock { tab_id: tabs[0].clone(), block_id: old.clone() }).await;
+    state.reactive_handler.register_agent_full("Job Noa 2", &new, None, 0, Some("job-noa-2-2"), Some("job-noa-2-2"), "test").unwrap();
+
+    start_stopped_local_target(&state, "Job-Noa-2", "job:noa").await;
+    assert!(!state.reactive_handler.has_uid_registration("job-noa-2"), "the job's message goes to the pane that answers");
+
+    set_desired(&state, &old, DESIRED_STOPPED);
+    let job = InjectionRequest {
+        target_agent: "Job-Noa-2".to_string(),
+        message: "m".to_string(),
+        source_agent: Some("drone".to_string()),
+        drone_run: Some(Box::new(crate::backend::reactive::types::DroneRun { job_run_id: "j-noa".to_string(), ..Default::default() })),
+        ..Default::default()
+    };
+    assert!(!misses_a_stopped_agent(&state, &job), "the agent it reaches was not stopped");
 }

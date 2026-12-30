@@ -189,6 +189,28 @@ describe("AnchoredPopover", () => {
         expect(plain.body.style.maxHeight).toBe("");
     });
 
+    it("places a capped panel again when content arrives in it, which its capped size does not show", async () => {
+        const pane = document.createElement("div");
+        const anchor = document.createElement("button");
+        document.body.appendChild(anchor);
+        const { unmount } = render(() => (
+            <AnchoredPopover anchor={anchor} containWithin={() => pane} class="my-panel">
+                <div class="inside" />
+            </AnchoredPopover>
+        ));
+        flushFrames();
+        const body = document.querySelector<HTMLElement>(".my-panel")!;
+        const placed = () => vi.mocked(computeMenuPosition).mock.calls.length;
+        const before = placed();
+        body.querySelector(".inside")!.appendChild(document.createElement("p"));
+        await Promise.resolve();
+        expect(placed()).toBe(before + 1);
+        unmount();
+        body.appendChild(document.createElement("p"));
+        await Promise.resolve();
+        expect(placed()).toBe(before + 1);
+    });
+
     it("keeps an upward panel under its container's top edge when it is asked to fit the width", async () => {
         const pane = document.createElement("div");
         pane.getBoundingClientRect = () => new DOMRect(0, 100, 200, 400);

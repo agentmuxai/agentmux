@@ -29,6 +29,12 @@
 //! cap is rechecked as the build consumes turns appended while the pass runs, so a transcript that
 //! grows past it mid-pass is built whole too, not carried through one transaction larger than it.
 //!
+//! **A large file is measured before it is rewritten.** A file over [`Options::busy_swap_max`] that needs a
+//! whole-file build is first built without writing: every window is read, planned and checked as for a swap. When
+//! the rewrite would give back little (`migrate_keep.rs`), nothing is rewritten: a done record says the
+//! file is compact up to its last turn boundary, as it stands, and the passes after it work from there. A file over
+//! [`Options::max_running_swap`] that is worth rewriting is not exchanged while the server runs.
+//!
 //! What is written to `output.consol` is counts, hashes and the line map, never conversation text:
 //! the map is the dropped runs, so that a position in the old file translates exactly to the new one.
 //!
@@ -93,6 +99,15 @@ pub struct Options {
     /// fragment came after it. A harness that streams no `stream_event` lines (every one but Claude's) appends only
     /// lines that are already whole, so a long stretch of them needs no rewrite; a larger gap is built whole.
     pub already_scan_bytes: i64,
+    /// A whole-file exchange rewrites every part of the file inside one transaction, so the writer is held for as long
+    /// as the file is large. One of a file over `busy_swap_max` bytes is made only once no conversation has been written
+    /// for this many ms. 0: never wait.
+    pub quiet_ms: i64,
+    /// See `quiet_ms`: the largest file exchanged while agents are writing.
+    pub busy_swap_max: i64,
+    /// The largest file exchanged whole at all, however quiet the store is: a message that arrives during an
+    /// exchange waits for it. 0: no limit.
+    pub max_running_swap: i64,
 }
 
 impl Default for Options {
@@ -110,6 +125,9 @@ impl Default for Options {
             settle_ms: 60 * 60 * 1000,
             hold_budget_ms: 250,
             already_scan_bytes: 1 << 30,
+            quiet_ms: 0,
+            busy_swap_max: 8 << 20,
+            max_running_swap: 0,
         }
     }
 }
@@ -142,6 +160,12 @@ pub enum Outcome {
     Stopped,
     /// Another pass (another srv on the same store) is building this zone's file now.
     Busy,
+    /// A large whole-file exchange while agents are writing: left for a pass that finds the store quiet.
+    Deferred,
+    /// Rewriting the file would give back little: it was read and checked, and recorded as compact as it stands.
+    Kept,
+    /// Worth rewriting, but over [`Options::max_running_swap`]: left as it is.
+    TooLarge,
 }
 
 
@@ -197,6 +221,34 @@ fn old_state(fs: &FileStore, zone: &str) -> Result<Option<(i64, String)>, String
 fn old_modts(fs: &FileStore, zone: &str) -> Result<i64, String> {
     let file = fs.read_snapshot(|s| s.file(zone, "output")).map_err(|e| format!("read: {e}"))?;
     Ok(file.map_or(0, |f| f.modts))
+}
+
+/// Whether `output` has not been written to for `opts.settle_ms`: a reply that has not finished by then will not (its
+/// agent stopped), so what is left of it is settled as the end of a turn would settle it. Never when `settle_ms` is 0.
+fn idle(fs: &FileStore, zone: &str, opts: &Options) -> bool {
+    opts.settle_ms > 0 && old_modts(fs, zone).is_ok_and(|at| at > 0 && agentmux_common::time::now_ms() - at >= opts.settle_ms)
+}
+
+/// The zones this process has already warned of a reply that never finished.
+static WARNED_STALE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Say once per zone (and process) that a pass closed the fragments of a reply that never finished, so the
+/// next one is visible. Counts only, no content.
+fn warn_stale_once(zone: &str, before: (usize, usize), after: &compact::Stats) {
+    let settled = after.interrupted_lines.saturating_sub(before.0) + after.dropped_fragments.saturating_sub(before.1);
+    if settled == 0 {
+        return;
+    }
+    let mut seen = WARNED_STALE.lock().unwrap_or_else(|e| e.into_inner());
+    if seen.insert(zone.to_string()) {
+        tracing::warn!(
+            zone = %zone,
+            fragments = after.dropped_fragments.saturating_sub(before.1),
+            interrupted = after.interrupted_lines.saturating_sub(before.0),
+            "history migrate: a reply that never finished was closed (its agent stopped before the end of its turn)"
+        );
+    }
 }
 
 /// Where the compact form already ends in `zone`'s `output`: the byte, the counted lines before it,
@@ -360,6 +412,7 @@ impl Build<'_> {
         // A line that is not UTF-8 (a stray byte in a captured line) is kept as it is, byte for byte. The lines
         // around it are planned as windows of their own, with `Open` so that no fragment whose message may
         // continue past the line is dropped.
+        let pending_before = self.report.stats.pending_fragments;
         let (mut at, mut from) = (0usize, 0usize);
         for raw in chunk.split_inclusive(|c| *c == b'\n') {
             let to = at + raw.len();
@@ -374,6 +427,14 @@ impl Build<'_> {
         }
         if from < chunk.len() {
             self.window_text(utf8(&chunk[from..], self.pos)?, end)?;
+        }
+        // A window that ends at a turn boundary (or the end of the file) holds finished history: what a stretch cut off
+        // at such a line left pending is planned the same way by every later pass, so it is kept for good and is not
+        // "pending". Counted as pending it would keep every later pass from taking only the file's end.
+        if end == WindowEnd::Final {
+            let stats = &mut self.report.stats;
+            stats.orphan_fragments += stats.pending_fragments - pending_before;
+            stats.pending_fragments = pending_before;
         }
         Ok(())
     }
@@ -487,11 +548,11 @@ impl Build<'_> {
             }
         }
         if !self.opts.dry_run && !out.is_empty() {
-            self.fs.append_lines(self.zone, NEXT, out.as_bytes()).map_err(|e| format!("write: {e}"))?;
+            append_in_steps(self.fs, self.zone, NEXT, out.as_bytes(), self.opts)?;
             if !self.stamps_out.is_empty() {
                 let raw: String = self.stamps_out.iter().map(|(off, ms)| format!("{{\"off\":{off},\"ms\":{ms}}}
 ")).collect();
-                self.fs.append_lines(self.zone, NEXT_TSIDX, raw.as_bytes()).map_err(|e| format!("write: {e}"))?;
+                append_in_steps(self.fs, self.zone, NEXT_TSIDX, raw.as_bytes(), self.opts)?;
             }
         }
         self.stamps_out.clear();
@@ -564,6 +625,11 @@ fn byte_runs_of(lines: &[&str], starts: &[i64], from: i64, to: i64, plan: &compa
 
 /// The last summary line of `output.consol` (a `"k":"done"` entry), if there is one.
 fn last_done(fs: &FileStore, zone: &str) -> Option<Value> {
+    last_entry(fs, zone, "done")
+}
+
+/// The last line of kind `kind` in the end of `output.consol`.
+fn last_entry(fs: &FileStore, zone: &str, kind: &str) -> Option<Value> {
     let size = fs.line_state(zone, CONSOL).ok()??.size;
     let from = (size - 8192).max(0);
     let raw = fs.read_bytes_db(zone, CONSOL, from, size - from).ok()?;
@@ -571,7 +637,7 @@ fn last_done(fs: &FileStore, zone: &str) -> Option<Value> {
         .lines()
         .rev()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .find(|v| v.get("k").and_then(Value::as_str) == Some("done"))
+        .find(|v| v.get("k").and_then(Value::as_str) == Some(kind))
 }
 
 /// What [`already_compact`] found.
@@ -605,8 +671,9 @@ fn already_compact(fs: &FileStore, zone: &str, gen: &str, size: i64, opts: &Opti
         // later line can finish it, so the file is only compact while it is the one the pass left: the same
         // generation (checked above) and the same size. A reply that never finishes (its agent stopped
         // mid-reply) keeps its fragments pending for good, and a whole-file build over a file nothing was
-        // appended to writes the same file again, so it is not made again (#50997).
-        return if left_by_the_pass(&done, covered) == Some(size) { Compact::Yes } else { Compact::No };
+        // appended to writes the same file again, so it is not made again (#50997). Once the zone has been
+        // idle for the settle time, the reply is not going to finish: one more pass settles it (#51011).
+        return if left_by_the_pass(&done, covered) == Some(size) && !idle(fs, zone, opts) { Compact::Yes } else { Compact::No };
     }
     no_fragment_between(fs, zone, covered, size, opts, stop)
 }
@@ -768,7 +835,7 @@ fn run_zone(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, 
                 cap = opts.max_compacted_bytes,
                 "history migrate: the appends since the boundary are over the in-place cap; building the whole file"
             );
-            return run_full(fs, zone, opts, stop, report, gen);
+            return run_full(fs, zone, opts, stop, report, gen, true);
         }
         // An in-place plan the file's counter disagrees with is not a race: the boundary record is
         // wrong for this file, so building the whole file once re-counts the prefix and writes a
@@ -781,11 +848,13 @@ fn run_zone(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, 
                 discard(fs, zone);
                 report.created_next = false;
             }
-            return run_full(fs, zone, opts, stop, report, gen);
+            // After a plan the line counter disagreed with, the file is rewritten: that recounts it.
+            let may_keep = out == Outcome::OverCap;
+            return run_full(fs, zone, opts, stop, report, gen, may_keep);
         }
         return Ok(out);
     }
-    run_full(fs, zone, opts, stop, report, gen)
+    run_full(fs, zone, opts, stop, report, gen, true)
 }
 
 /// The build's initial state for a file read from `pos` (`0` for a whole-file build, the compact
@@ -841,8 +910,87 @@ fn finish(report: &mut Report, b: &Build<'_>, out: Outcome) -> Outcome {
     out
 }
 
+/// The most the pass appends to a file of its own in one write, so that each hold of the writer is short.
+const APPEND_STEP: usize = 1 << 20;
+/// The longest a step waits for the callers ahead of it before the pass goes on anyway.
+const MAX_YIELD: Duration = Duration::from_secs(2);
+
+/// The pause between two of a pass's steps: `opts.pause`, and longer while anyone waits for the writer.
+fn yield_to_others(fs: &FileStore, opts: &Options) {
+    std::thread::sleep(opts.pause);
+    let since = std::time::Instant::now();
+    while fs.waiters() > 0 && since.elapsed() < MAX_YIELD {
+        std::thread::sleep(opts.pause.max(Duration::from_millis(1)));
+    }
+}
+
+/// `bytes` as runs of whole lines of at most `max` bytes; a line longer than `max` is a run of its own.
+fn line_steps(mut bytes: &[u8], max: usize) -> impl Iterator<Item = &[u8]> {
+    std::iter::from_fn(move || {
+        if bytes.is_empty() {
+            return None;
+        }
+        let mut end = bytes.len();
+        if end > max {
+            let last_in = bytes[..max].iter().rposition(|c| *c == b'\n');
+            let cut = last_in.or_else(|| bytes[max..].iter().position(|c| *c == b'\n').map(|p| max + p));
+            end = cut.map_or(bytes.len(), |p| p + 1);
+        }
+        let (step, rest) = bytes.split_at(end);
+        bytes = rest;
+        Some(step)
+    })
+}
+
+/// Append whole lines to a file of the pass's own, a step at a time, letting other callers in between.
+fn append_in_steps(fs: &FileStore, zone: &str, name: &str, bytes: &[u8], opts: &Options) -> Result<(), String> {
+    for step in line_steps(bytes, APPEND_STEP) {
+        fs.append_lines(zone, name, step).map_err(|e| format!("write: {e}"))?;
+        yield_to_others(fs, opts);
+    }
+    Ok(())
+}
+
+/// Whether a whole-file exchange of a file this large has to wait (`Options::quiet_ms`). A store that cannot say is
+/// taken as busy.
+fn waits_for_quiet(fs: &FileStore, size: i64, opts: &Options) -> bool {
+    opts.quiet_ms > 0 && size > opts.busy_swap_max && fs.output_written_within(opts.quiet_ms).unwrap_or(true)
+}
+
+/// Whether a file is too large to be exchanged whole while the server runs (`Options::max_running_swap`).
+fn too_large(size: i64, opts: &Options) -> bool {
+    opts.max_running_swap > 0 && size > opts.max_running_swap
+}
+
+/// Why a finished build is not swapped in: a preview swaps nothing, and a large whole-file exchange waits or, past
+/// the limit, is not made.
+fn held_back(fs: &FileStore, size: i64, opts: &Options, whole_file: bool) -> Option<Outcome> {
+    if opts.dry_run {
+        return Some(Outcome::DryRun);
+    }
+    if !whole_file {
+        return None;
+    }
+    if too_large(size, opts) {
+        return Some(Outcome::TooLarge);
+    }
+    waits_for_quiet(fs, size, opts).then_some(Outcome::Deferred)
+}
+
 /// The whole-file build and swap (the first compact pass, or a file rewritten since).
-fn run_full(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, report: &mut Report, gen: String) -> Result<Outcome, String> {
+fn run_full(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, report: &mut Report, gen: String, may_keep: bool) -> Result<Outcome, String> {
+    if !opts.dry_run && report.bytes_before > opts.busy_swap_max {
+        if let Some(out) = keep::measure(fs, zone, opts, stop, report, &gen, may_keep)? {
+            return Ok(out);
+        }
+    }
+    if !opts.dry_run && too_large(report.bytes_before, opts) {
+        return Ok(Outcome::TooLarge);
+    }
+    // Asked before the build, so that a file that has to wait is not built only to be thrown away.
+    if !opts.dry_run && waits_for_quiet(fs, report.bytes_before, opts) {
+        return Ok(Outcome::Deferred);
+    }
     if !opts.dry_run && !create_next(fs, zone, opts, report)? {
         return Ok(Outcome::Busy);
     }
@@ -921,7 +1069,11 @@ fn build_windows(
         }
         let remaining = size - b.pos;
         let (chunk, has_boundary) = next_window(fs, zone, &b.gen, b.pos, remaining, opts)?;
-        if !has_boundary && remaining <= opts.max_tail {
+        // The end of a zone nothing has been written to for the settle time holds no reply in progress: a reply
+        // still without its end is a stopped agent's, and is planned as a finished stretch instead of copied raw
+        // for ever (#51011).
+        let settle_idle = !has_boundary && !chunk.is_empty() && idle(fs, zone, opts);
+        if !has_boundary && remaining <= opts.max_tail && !settle_idle {
             // Everything that holds a finished turn is read: what is left is the live window.
             // An in-place pass that dropped nothing has nothing to rewrite (a reply still in
             // progress is left where it is; the next pass takes it once its turn settles).
@@ -929,8 +1081,8 @@ fn build_windows(
             if in_place_covered.is_some() && drops_nothing {
                 return Ok(Outcome::AlreadyCompact);
             }
-            if opts.dry_run {
-                return Ok(Outcome::DryRun);
+            if let Some(out) = held_back(fs, size, opts, in_place_covered.is_none()) {
+                return Ok(out);
             }
             match swap(b, size)? {
                 SwapOutcome::Swapped { new_gen, hold_ms, .. } => {
@@ -945,7 +1097,7 @@ fn build_windows(
                     if swaps >= opts.swap_attempts {
                         return Err("the file keeps growing under the swap".to_string());
                     }
-                    std::thread::sleep(opts.pause);
+                    yield_to_others(fs, opts);
                     continue;
                 }
             }
@@ -953,7 +1105,11 @@ fn build_windows(
         if chunk.is_empty() {
             return Err(format!("no whole line at byte {} (a line longer than the window, or an unterminated end)", b.pos));
         }
-        if !has_boundary {
+        if settle_idle {
+            let before = (b.report.stats.interrupted_lines, b.report.stats.dropped_fragments);
+            b.window(&chunk, WindowEnd::Final)?;
+            warn_stale_once(zone, before, &b.report.stats);
+        } else if !has_boundary {
             // The end of the file, longer than the live window the pass may copy. A reply there
             // may still continue, so the in-place pass must not advance its boundary past it; the
             // whole-file pass compacts it as Open, as it always did.
@@ -966,9 +1122,7 @@ fn build_windows(
             // where only Final closes the messages before it).
             b.window(&chunk, WindowEnd::Final)?;
         }
-        if !opts.pause.is_zero() {
-            std::thread::sleep(opts.pause);
-        }
+        yield_to_others(fs, opts);
     }
 }
 
@@ -1283,6 +1437,9 @@ pub fn migrate_all(fs: &Arc<FileStore>, prefix: &str, opts: &Options, stop: &Ato
     }
     reports
 }
+
+#[path = "migrate_keep.rs"]
+mod keep;
 
 #[cfg(test)]
 #[path = "migrate_tests.rs"]

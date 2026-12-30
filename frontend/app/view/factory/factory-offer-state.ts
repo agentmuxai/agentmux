@@ -2,11 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The first-run factory offer (SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md §5).
-// The stored value is the whole state. A click contributes only a template id; the brief is fixed.
+// The stored value is the whole state.
 
 import { setSettingPref } from "@/app/store/ui-pref";
-import { RpcApi } from "@/app/store/rpc-api";
-import { TabRpcClient } from "@/app/store/rpc-util";
 
 /** The docs home the "What's a factory?" link opens. */
 export const FACTORY_DOCS_URL = "https://docs.agentmux.ai";
@@ -43,21 +41,6 @@ export function factoryOfferRelease(about: { version?: string | null; buildLabel
 }
 
 /**
- * The fixed brief a pick sends. The only value that changes is the template id: purpose, stages
- * and the template object never enter the message.
- */
-export function factoryOfferBrief(templateId: string): string {
-    const id = templateId.trim();
-    return `Create a factory from the template ${id} with Factory create. Staff it with staff: create. Then explain in this pane what was made, what each stage and gate means, and how to undo it.`;
-}
-
-/** An open agent pane can take the brief. No open pane means none is running (a missing definition looks the same here). */
-export function factoryOfferTarget(panes: readonly { block_id: string }[] | null | undefined): { status: "ready" | "stopped"; blockId: string | null } {
-    const blockId = panes?.find((pane) => pane.block_id.trim().length > 0)?.block_id ?? null;
-    return blockId === null ? { status: "stopped", blockId: null } : { status: "ready", blockId };
-}
-
-/**
  * The Factory pane shows the types when a loaded board has no factory record, and when the palette
  * opened setup. A ledger that has not loaded is not an empty board. The create panel owns the screen
  * while it is open.
@@ -85,15 +68,9 @@ export async function persistFactoryOfferDismiss(): Promise<void> {
     setSettingPref("factory:offer", factoryOfferDismissRecord(release));
 }
 
-/** Sends the brief for `templateId` to the open agent pane. The id is the only variable. Resolves when the pane has it. */
-export function sendFactoryOffer(blockId: string, templateId: string): Promise<void> {
-    const message = factoryOfferBrief(templateId);
-    return Promise.resolve(RpcApi.AgentInputCommand(TabRpcClient, { blockid: blockId, message })).then(() => undefined);
-}
-
-/** Starts an agent pane through the existing new-pane flow. Does not mark the offer chosen. */
-export function startFactoryOfferAgent(): Promise<unknown> {
-    return import("@/app/store/palette-open-pane").then(({ openPane }) => openPane({ meta: { view: "agent" } }, true));
+/** Shows the factory on board `slug` in a Factory pane, through the existing new-pane flow. */
+export function openFactoryPane(slug: string): Promise<unknown> {
+    return import("@/app/store/palette-open-pane").then(({ openPane }) => openPane({ meta: { view: "factory", "factory:board": slug } }, true));
 }
 
 /** Opens the factory docs page. */

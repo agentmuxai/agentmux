@@ -128,3 +128,16 @@ pub struct PendingBrowserPaneCreate {
     pub height: i32,
     pub window_label: String,
 }
+
+impl super::AppState {
+    /// The block ids of the `Live` panes in `window_label`.
+    pub fn live_browser_pane_blocks_in(&self, window_label: &str) -> Vec<String> {
+        self.host_state
+            .lock()
+            .browser_panes
+            .iter()
+            .filter(|(_, e)| e.lifecycle == BrowserPaneLifecycle::Live && e.window_label == window_label)
+            .map(|(block_id, _)| block_id.clone())
+            .collect()
+    }
+}

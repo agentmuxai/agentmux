@@ -150,9 +150,7 @@ pub(super) fn prepare_launcher_paths(
     let paths = match crate::data_dir::resolve_paths(launcher_exe_dir, version) {
         Ok(p) => p,
         Err(e) => {
-            log(&format!("FATAL: path resolution failed: {}", e));
-            eprintln!("Failed to resolve AgentMux data directories: {}", e);
-            std::process::exit(1);
+            crate::install_gate::end_the_start(1, &format!("Failed to resolve AgentMux data directories: {e}"));
         }
     };
     // What the user is told after a recovery (SPEC_RECOVERY_NOTICES_AND_TOASTS §4.4).
@@ -165,10 +163,10 @@ pub(super) fn prepare_launcher_paths(
         paths.portable_root.is_some(),
     ));
     if let Err(e) = crate::data_dir::ensure_dirs(&paths) {
-        log(&format!("FATAL: failed to create data dirs: {}", e));
-        eprintln!("{}", e);
-        std::process::exit(1);
+        crate::install_gate::end_the_start(1, &format!("AgentMux could not create its data folders: {e}"));
     }
+    #[cfg(target_os = "linux")]
+    crate::incidents::take_left(&paths.common.instance_dir, &paths.data_dir);
     paths
 }
 

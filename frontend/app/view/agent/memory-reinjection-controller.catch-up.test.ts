@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it, vi } from "vitest";
+import { CONNECTION_LOST } from "@/app/store/connection-lost";
 import {
     CATCH_UP_TURN_PLACEHOLDER_CONTENT,
     createMemoryReinjectionController,
@@ -207,6 +208,19 @@ describe("catchUp: the turn's lifetime", () => {
         fail = false;
         await t.controller.catchUp(null, "resumed");
         expect(t.sendRpc).toHaveBeenCalledTimes(2);
+    });
+
+    it("sends nothing a second time when the connection closed under the send: srv may have it", async () => {
+        const t = make({
+            entries: [{ label: "g1", source: "global", body: "global body", sizeBytes: 11 }],
+            sendRpc: async () => {
+                throw new Error(CONNECTION_LOST);
+            },
+        });
+        await t.controller.catchUp(RECENT, "fresh_session");
+        await t.controller.catchUp(RECENT, "fresh_session");
+        expect(t.sendRpc).toHaveBeenCalledTimes(1);
+        expect(t.dispatchTurnStartFailed).toHaveBeenCalledTimes(1);
     });
 
     it("after a failed send lets the same outcome try again, and still owes the memory it claimed", async () => {

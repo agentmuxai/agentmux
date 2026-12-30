@@ -5,13 +5,14 @@
 //! person's switch, one per agent for every entry and one per agent for one entry, stops that agent's next use of the
 //! Vault: it is refused, not asked, and told why. It is a row of the Vault's record, written as the person's own action,
 //! and it ends only when the person turns the agent back on. Only the host's person-facing calls change it; an agent
-//! has no call that does.
+//! has no call that does. An "Always" given before it does not count again, and every use that would skip the card asks
+//! here first ([`yes_stands`], [`may_skip_card`]).
 
 use serde::Serialize;
 
 use super::history::agent_of;
-use super::uses::UseRequest;
-use super::{record_line, Line, PERSON};
+use super::uses::{UseRequest, DRONE_ACTOR};
+use super::{no_card, record_line, Line, PERSON};
 use crate::backend::storage::store::Store;
 
 /// How far back the list of agents looks: a week.
@@ -56,6 +57,38 @@ pub fn refuses(store: &Store, req: &UseRequest) -> bool {
     !req.agent.is_empty() && store.vault_agent_is_off(key_of(&req.agent), &req.entry_id).unwrap_or(false)
 }
 
+/// Whether anything may let `agent` use entry `entry_id` with no question: not while the person has it turned off, never
+/// for an entry they keep behind a card (`person-only` or `master`), and not for one that can't be read. A request with
+/// no saved entry yet (a new account) names none.
+pub fn may_skip_card(store: &Store, agent: &str, entry_id: &str) -> bool {
+    !store.vault_agent_is_off(key_of(agent), entry_id).unwrap_or(true)
+        && (entry_id.is_empty() || matches!(store.vault_get(entry_id), Ok(Some(row)) if !no_card::holds_back_row(&row)))
+}
+
+/// Whether the "Always" kept under `key` on entry `entry_id` still lets `agent` use it: [`may_skip_card`], and given
+/// after the agent was last turned off.
+pub fn yes_stands(store: &Store, agent: &str, entry_id: &str, key: &str) -> bool {
+    may_skip_card(store, agent, entry_id) && store.vault_grant_given_since_off(entry_id, key, key_of(agent)).unwrap_or(false)
+}
+
+/// Removes the "Always" grants kept under any of `names` (an agent's name and uid, or `drone:<id>`), for `entry_id`
+/// (empty: every entry), so the person's list shows none that no longer counts. [`yes_stands`] does not depend on it.
+pub fn forget_yeses(store: &Store, names: &[String], entry_id: &str) -> Result<(), String> {
+    let mut prefixes = Vec::new();
+    for name in names.iter().map(|n| key_of(n)).filter(|n| !n.is_empty()) {
+        prefixes.extend([format!("agent:{name}|"), format!("signin:{name}|"), format!("command:{name}:"), format!("rotate:{name}:")]);
+        if name.starts_with(DRONE_ACTOR) {
+            prefixes.push(format!("{name}:"));
+        }
+    }
+    for (entry, key, _) in store.vault_grant_rows().map_err(|e| e.to_string())? {
+        if (entry_id.is_empty() || entry == entry_id) && prefixes.iter().any(|p| key.starts_with(p.as_str())) {
+            store.vault_grant_revoke(&entry, &key).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
 /// Turns `agent` off for `entry_id` (empty: for every entry), as the person's action.
 pub fn turn_off(store: &Store, agent: &str, entry_id: &str, now: i64) -> Result<(), String> {
     let (agent, label) = (key_of(agent), entry_label(store, entry_id)?);
@@ -65,7 +98,7 @@ pub fn turn_off(store: &Store, agent: &str, entry_id: &str, now: i64) -> Result<
     if store.vault_agent_off_set(agent, entry_id, now).map_err(|e| e.to_string())? {
         record(store, TURNED_OFF, agent, entry_id, &label);
     }
-    Ok(())
+    forget_yeses(store, &[agent.to_string()], entry_id)
 }
 
 /// Turns `agent` back on for `entry_id` (empty: the switch for every entry), as the person's action.

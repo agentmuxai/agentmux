@@ -11,8 +11,9 @@
 
 // reactive-coverage: one-shot the installed application changes only when the person installs or removes it outside AgentMux, so its version is read when Memory opens and again whenever the skill list changes (an install, an edit, a delete)
 
-import { createResource, createSignal, onCleanup, For, Show, type Accessor, type JSX, type Setter } from "solid-js";
+import { createEffect, createResource, createSignal, onCleanup, For, Show, type Accessor, type JSX, type Setter } from "solid-js";
 import type { AppSkillHere } from "@/types/rpc/AppSkillHere";
+import type { LearnedSkillItem } from "@/types/rpc/LearnedSkillItem";
 import type { SkillCatalogItem } from "@/types/rpc/SkillCatalogItem";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -20,16 +21,19 @@ import { t } from "@/app/i18n/i18n";
 import { Markdown } from "@/app/element/markdown";
 import { PrimitiveListDetail } from "@/app/element/primitive-list-detail";
 import { showTextInputContextMenu } from "@/app/store/contextmenu";
-import { SkillCatalogModel, type SkillDraft } from "./skill-model";
+import { SkillCatalogModel, triggerProblem, type SkillDraft } from "./skill-model";
 import { SkillImportModel } from "./skill-import-model";
 import { SkillImportPanel, SkillImportResult } from "./skill-import";
 import { SkillMatrix } from "./skill-matrix";
 import { AppFilterRow, SkillAppDetail } from "./skill-app";
 import { SkillBrowse } from "./skill-browse";
+import { SkillLearnedDetail, SkillLearnedList } from "./skill-learned";
+import { reachFacts } from "./skill-reach";
 import { appHereFact, appPlatform, appStatus, filterSkills, firstRoute, type AppFilter } from "./skill-app-model";
 import "./skill-import.scss";
 import "../agent/components/AgentPrimitiveModal.scss";
-import { Button, Card, CardGrid, Pill, Switch, TextArea, TextInput } from "@/app/element/ui";
+import { Button, Card, CardGrid, ConfirmPanel, Pill, Switch, TextArea, TextInput } from "@/app/element/ui";
+import { holdUnsaved } from "@/app/view/editor/unsaved-holders";
 import { focusOnOpen } from "@/util/focusutil";
 
 /** The agents a skill is bound to, each with Unbind. */
@@ -102,6 +106,11 @@ interface ManagerState {
     setFilter: Setter<AppFilter>;
     /** Where each installed App skill's application is on this computer, by skill id; empty until srv answers. */
     appHere: Accessor<Record<string, AppSkillHere>>;
+    /** The skills learned from finished tasks; empty until srv answers. */
+    learned: Accessor<LearnedSkillItem[]>;
+    /** A learned skill opened directly when it is not in the global catalog list. */
+    selectedLearnedId: Accessor<string | null>;
+    setSelectedLearnedId: Setter<string | null>;
 }
 
 function createManagerState(): ManagerState {
@@ -114,20 +123,77 @@ function createManagerState(): ManagerState {
     const [showMatrix, setShowMatrix] = createSignal(false);
     const [showBrowse, setShowBrowse] = createSignal(false);
     const [filter, setFilter] = createSignal<AppFilter>("all");
+    const [selectedLearnedId, setSelectedLearnedId] = createSignal<string | null>(null);
+    const [lastLearned, setLastLearned] = createSignal<LearnedSkillItem[]>([]);
+    // If a learned skill was opened before the catalog finished loading, switch to the full catalog view once it arrives.
+    createEffect(() => {
+        const id = selectedLearnedId();
+        if (!id) return;
+        const skill = model.skillsAtom().find((s) => s.id === id);
+        if (!skill) return;
+        setSelectedLearnedId(null);
+        model.handleSelect(skill);
+    });
     // Read again when the catalog changes (an install, an edit, a delete); a lookup that fails leaves the cards as they were.
     const [here] = createResource(
         () => model.revisionAtom(),
         async () => Object.fromEntries((await RpcApi.AppSkillsHereCommand(TabRpcClient, {})).items.map((h) => [h.skill_id, h])),
     );
     const appHere = () => (here.error ? {} : (here() ?? {}));
-    return { model, importing, setImporting, showMatrix, setShowMatrix, showBrowse, setShowBrowse, filter, setFilter, appHere };
+    // Read again with the catalog too: an archive or a restore refreshes it. Keep the last list on a failed reload,
+    // and ignore an older reload that settles after a newer one.
+    let learnedReqSeq = 0;
+    const [learnedList] = createResource(
+        () => model.revisionAtom(),
+        async () => {
+            const seq = ++learnedReqSeq;
+            try {
+                const items = (await RpcApi.SkillLearnedListCommand(TabRpcClient, {})) ?? [];
+                if (seq !== learnedReqSeq) return lastLearned();
+                setLastLearned(items);
+                if (selectedLearnedId() && !items.some((item) => item.id === selectedLearnedId())) {
+                    setSelectedLearnedId(null);
+                }
+                return items;
+            } catch {
+                return lastLearned();
+            }
+        },
+    );
+    const learned = () => (learnedList.error ? lastLearned() : (learnedList.latest ?? lastLearned()));
+    return {
+        model,
+        importing,
+        setImporting,
+        showMatrix,
+        setShowMatrix,
+        showBrowse,
+        setShowBrowse,
+        filter,
+        setFilter,
+        appHere,
+        learned,
+        selectedLearnedId,
+        setSelectedLearnedId,
+    };
 }
 
+const selectedLearned = (m: ManagerState): LearnedSkillItem | null => {
+    const id = m.selectedLearnedId();
+    return id ? (m.learned().find((item) => item.id === id) ?? null) : null;
+};
+
 const inDetail = (m: ManagerState) =>
-    m.model.selectedIdAtom() !== null || m.model.draftAtom() !== null || m.importing() !== null || m.showMatrix() || m.showBrowse();
+    m.model.selectedIdAtom() !== null ||
+    m.model.draftAtom() !== null ||
+    selectedLearned(m) !== null ||
+    m.importing() !== null ||
+    m.showMatrix() ||
+    m.showBrowse();
 
 function importedSkills(m: ManagerState, ids: string[]): void {
     m.setImporting(null);
+    m.setSelectedLearnedId(null);
     void m.model.refresh();
     if (ids[0]) m.model.setSelectedId(ids[0]);
 }
@@ -135,6 +201,7 @@ function importedSkills(m: ManagerState, ids: string[]): void {
 function startImport(m: ManagerState): void {
     m.setShowMatrix(false);
     m.setShowBrowse(false);
+    m.setSelectedLearnedId(null);
     m.model.setSelectedId(null);
     m.model.setDraft(null);
     m.setImporting({ model: new SkillImportModel((ids) => importedSkills(m, ids)) });
@@ -142,6 +209,7 @@ function startImport(m: ManagerState): void {
 
 function startCheck(m: ManagerState, skill: SkillCatalogItem): void {
     m.setShowBrowse(false);
+    m.setSelectedLearnedId(null);
     const check = new SkillImportModel((ids) => importedSkills(m, ids));
     m.setImporting({ model: check, updateOf: skill });
     void check.check(skill.id);
@@ -151,17 +219,10 @@ function goBack(m: ManagerState): void {
     m.setShowMatrix(false);
     m.setShowBrowse(false);
     m.setImporting(null);
+    m.setSelectedLearnedId(null);
     m.model.setError(null);
     m.model.setSelectedId(null);
     m.model.setDraft(null);
-}
-
-/** Who gets a skill, as the short facts a card shows: every agent, the new ones, or how many it is bound to. */
-function reachFacts(skill: SkillCatalogItem): string[] {
-    if (skill.all_agents) return [t("skill.manager.everyAgent")];
-    const bound = t("skill.manager.agents", { count: skill.bound_count });
-    if (!skill.new_agents) return [bound];
-    return skill.bound_count > 0 ? [t("skill.manager.newAgents"), bound] : [t("skill.manager.newAgents")];
 }
 
 function SkillCard(p: { m: ManagerState; skill: SkillCatalogItem }): JSX.Element {
@@ -198,6 +259,7 @@ function SkillCard(p: { m: ManagerState; skill: SkillCatalogItem }): JSX.Element
                 p.m.setImporting(null);
                 p.m.setShowMatrix(false);
                 p.m.setShowBrowse(false);
+                p.m.setSelectedLearnedId(null);
                 p.m.model.handleSelect(p.skill);
             }}
         />
@@ -206,11 +268,34 @@ function SkillCard(p: { m: ManagerState; skill: SkillCatalogItem }): JSX.Element
 
 function SkillList(p: { m: ManagerState }): JSX.Element {
     const model = p.m.model;
-    const shown = () => filterSkills(model.skillsAtom(), p.m.filter());
+    // A learned skill has its own section below, so it isn't listed twice.
+    const learnedIds = () => new Set(p.m.learned().map((item) => item.id));
+    const shown = () => filterSkills(model.skillsAtom(), p.m.filter()).filter((skill) => !learnedIds().has(skill.id));
+    const learned = () => (p.m.filter() === "app" ? [] : p.m.learned());
+    const openLearned = (id: string) => {
+        p.m.setImporting(null);
+        p.m.setShowMatrix(false);
+        p.m.setShowBrowse(false);
+        const skill = model.skillsAtom().find((s) => s.id === id);
+        if (skill) {
+            p.m.setSelectedLearnedId(null);
+            model.handleSelect(skill);
+            return;
+        }
+        model.setSelectedId(null);
+        model.setDraft(null);
+        p.m.setSelectedLearnedId(id);
+    };
     return (
         <div class="agent-primitive-modal-list ui-density-compact">
             <div class="primitive-card-actions">
-                <Button density="compact" onClick={() => model.startNew()}>
+                <Button
+                    density="compact"
+                    onClick={() => {
+                        p.m.setSelectedLearnedId(null);
+                        model.startNew();
+                    }}
+                >
                     {t("skill.manager.newSkill")}
                 </Button>
                 <Button density="compact" onClick={() => startImport(p.m)}>
@@ -219,6 +304,7 @@ function SkillList(p: { m: ManagerState }): JSX.Element {
                 <Button
                     density="compact"
                     onClick={() => {
+                        p.m.setSelectedLearnedId(null);
                         model.setSelectedId(null);
                         model.setDraft(null);
                         p.m.setImporting(null);
@@ -231,6 +317,7 @@ function SkillList(p: { m: ManagerState }): JSX.Element {
                 <Button
                     density="compact"
                     onClick={() => {
+                        p.m.setSelectedLearnedId(null);
                         model.setSelectedId(null);
                         model.setDraft(null);
                         p.m.setImporting(null);
@@ -248,7 +335,7 @@ function SkillList(p: { m: ManagerState }): JSX.Element {
                 <AppFilterRow value={p.m.filter()} onChange={p.m.setFilter} />
             </div>
             <Show
-                when={shown().length > 0}
+                when={shown().length > 0 || learned().length > 0}
                 fallback={
                     <div class="agent-primitive-modal-list-empty">
                         {p.m.filter() === "app" ? t("skill.manager.emptyApp") : t("skill.manager.empty")}
@@ -262,6 +349,9 @@ function SkillList(p: { m: ManagerState }): JSX.Element {
                         keyOf={(skill) => skill.id}
                         renderCard={(skill) => <SkillCard m={p.m} skill={skill} />}
                     />
+                    <Show when={learned().length > 0}>
+                        <SkillLearnedList items={learned()} agents={model.agentsAtom()} catalog={model.skillsAtom()} onOpen={openLearned} />
+                    </Show>
                 </div>
             </Show>
         </div>
@@ -289,18 +379,68 @@ function SkillCheck(p: { m: ManagerState; imp: Importing; skill: SkillCatalogIte
     );
 }
 
+const usedByText = (skill: SkillCatalogItem): string =>
+    skill.all_agents ? t("skill.manager.usedByEvery") : t("skill.manager.usedBy", { count: skill.bound_count });
+
+/** Delete and Edit. Delete asks first, in place: the skill's text and who it was given to can't be brought back. */
+function SkillActions(p: { model: SkillCatalogModel; skill: SkillCatalogItem }): JSX.Element {
+    // The id asked about, not a flag: the details stay mounted while another skill is picked.
+    const [asking, setAsking] = createSignal<string | null>(null);
+    let asker: HTMLButtonElement | undefined;
+    const cancel = () => {
+        setAsking(null);
+        asker?.focus();
+    };
+    return (
+        <>
+            <div class="agent-primitive-modal-actions">
+                <Button
+                    tone="danger"
+                    class="agent-primitive-modal-btn agent-primitive-modal-btn-danger"
+                    onClick={(e) => {
+                        asker = e.currentTarget;
+                        setAsking(p.skill.id);
+                    }}
+                >
+                    {t("skill.manager.delete")}
+                </Button>
+                <Button class="agent-primitive-modal-btn" onClick={() => p.model.startEdit(p.skill)}>
+                    {t("skill.manager.edit")}
+                </Button>
+            </div>
+            <Show when={asking() === p.skill.id}>
+                <ConfirmPanel
+                    title={t("skill.manager.deleteTitle", { name: p.skill.name })}
+                    confirmLabel={t("skill.manager.deleteConfirm")}
+                    cancelLabel={t("skill.manager.cancel")}
+                    destructive
+                    onConfirm={async () => {
+                        await p.model.deleteSkill(p.skill.id);
+                        setAsking(null);
+                    }}
+                    onCancel={cancel}
+                >
+                    {t("skill.manager.deleteBody")}
+                </ConfirmPanel>
+            </Show>
+        </>
+    );
+}
+
 function SkillReadOnly(p: { m: ManagerState; skill: Accessor<SkillCatalogItem> }): JSX.Element {
     const model = p.m.model;
     const skill = p.skill;
     return (
         <div class="agent-primitive-modal-readonly">
             <h3 class="agent-primitive-modal-name">{skill().name}</h3>
-            <p class="agent-primitive-modal-global-note">
-                {skill().all_agents
-                    ? t("skill.manager.usedByEvery")
-                    : t("skill.manager.usedBy", { count: skill().bound_count })}
-            </p>
+            {/* Not for an archived learned skill: it is given to no one, and its record says so. */}
+            <Show when={!p.m.learned().some((item) => item.id === skill().id && item.state === "archived")}>
+                <p class="agent-primitive-modal-global-note">{usedByText(skill())}</p>
+            </Show>
             <Show when={skill().app}>{(app) => <SkillAppDetail skillId={skill().id} app={app()} here={p.m.appHere()[skill().id]} agents={model.agentsAtom()} />}</Show>
+            <Show when={p.m.learned().find((item) => item.id === skill().id)}>
+                {(item) => <SkillLearnedDetail model={model} item={item()} />}
+            </Show>
             <SkillReach model={model} skill={skill()} />
             <SkillBoundAgents model={model} skill={skill()} />
             <Show when={skill().source}>
@@ -356,18 +496,7 @@ function SkillReadOnly(p: { m: ManagerState; skill: Accessor<SkillCatalogItem> }
                     {t("skill.manager.bind")}
                 </Button>
             </div>
-            <div class="agent-primitive-modal-actions">
-                <Button
-                    tone="danger"
-                    class="agent-primitive-modal-btn agent-primitive-modal-btn-danger"
-                    onClick={() => model.deleteSkill(skill().id)}
-                >
-                    {t("skill.manager.delete")}
-                </Button>
-                <Button class="agent-primitive-modal-btn" onClick={() => model.startEdit(skill())}>
-                    {t("skill.manager.edit")}
-                </Button>
-            </div>
+            <SkillActions model={model} skill={skill()} />
         </div>
     );
 }
@@ -377,6 +506,7 @@ function SkillForm(p: { model: SkillCatalogModel; draft: Accessor<SkillDraft> })
     const draft = p.draft;
     return (
         <form
+            ref={holdUnsaved(() => (model.unsaved() ? t("unsaved.skill") : null))}
             class="agent-primitive-modal-form"
             onSubmit={(e) => {
                 e.preventDefault();
@@ -412,7 +542,16 @@ function SkillForm(p: { model: SkillCatalogModel; draft: Accessor<SkillDraft> })
                     onInput={(e) => model.setDraft({ ...draft(), trigger: e.currentTarget.value })}
                     onContextMenu={showTextInputContextMenu}
                     placeholder={t("skill.manager.triggerPlaceholder")}
+                    aria-invalid={triggerProblem(draft()) !== null}
+                    aria-describedby={triggerProblem(draft()) ? "skill-trigger-problem" : undefined}
                 />
+                <Show when={triggerProblem(draft())}>
+                    {(problem) => (
+                        <div id="skill-trigger-problem" class="agent-primitive-modal-error">
+                            {problem()}
+                        </div>
+                    )}
+                </Show>
             </Show>
             <span class="agent-primitive-modal-field-label">{t("skill.manager.description")}</span>
             <TextInput
@@ -449,6 +588,20 @@ function SkillForm(p: { model: SkillCatalogModel; draft: Accessor<SkillDraft> })
     );
 }
 
+/** Details for a learned skill that is not in the global catalog list (e.g. agent-private). */
+function SkillLearnedReadOnly(p: { model: SkillCatalogModel; item: LearnedSkillItem }): JSX.Element {
+    return (
+        <div class="agent-primitive-modal-readonly">
+            <h3 class="agent-primitive-modal-name">{p.item.name}</h3>
+            <SkillLearnedDetail model={p.model} item={p.item} />
+            <Show when={p.item.description}>
+                <span class="agent-primitive-modal-field-label">{t("skill.manager.description")}</span>
+                <pre class="agent-primitive-modal-field-value">{p.item.description}</pre>
+            </Show>
+        </div>
+    );
+}
+
 function SkillDetail(p: { m: ManagerState }): JSX.Element {
     const model = p.m.model;
     return (
@@ -471,6 +624,7 @@ function SkillDetail(p: { m: ManagerState }): JSX.Element {
                     catalog={model}
                     onOpen={(skillId) => {
                         p.m.setShowBrowse(false);
+                        p.m.setSelectedLearnedId(null);
                         model.setSelectedId(skillId);
                     }}
                 />
@@ -481,7 +635,18 @@ function SkillDetail(p: { m: ManagerState }): JSX.Element {
                 </Show>
                 <Show
                     when={model.draftAtom()}
-                    fallback={<Show when={model.selectedAtom()}>{(skill) => <SkillReadOnly m={p.m} skill={skill} />}</Show>}
+                    fallback={
+                        <Show
+                            when={model.selectedAtom()}
+                            fallback={
+                                <Show when={selectedLearned(p.m)}>
+                                    {(item) => <SkillLearnedReadOnly model={model} item={item()} />}
+                                </Show>
+                            }
+                        >
+                            {(skill) => <SkillReadOnly m={p.m} skill={skill} />}
+                        </Show>
+                    }
                 >
                     {(draft) => <SkillForm model={model} draft={draft} />}
                 </Show>

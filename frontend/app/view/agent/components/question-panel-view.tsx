@@ -10,6 +10,7 @@ import { Button, Tag, TextInput } from "@/app/element/ui";
 import { promptClassOf } from "@/app/element/ui/prompt-class";
 import { PromptHeader } from "@/app/element/ui/PromptFrame";
 import { t } from "@/app/i18n/i18n";
+import { holdUnsaved } from "@/app/view/editor/unsaved-holders";
 import type { AskUserQuestionItem, AskUserQuestionOption, AskUserQuestionRequest } from "../../../agent-model/types";
 import { recommendedOptions } from "./question-panel-model";
 import type { QuestionActivity } from "./question-panel-activity";
@@ -56,6 +57,9 @@ function QuestionHeader(props: QuestionViewProps): JSX.Element {
                         {t("questionPanel.autoSelects", { seconds: cd().seconds })}
                     </span>
                 )}
+            </Show>
+            <Show when={props.t.waits()}>
+                <span class="agent-question-panel-waits">{t("questionPanel.waitsForScroll")}</span>
             </Show>
         </div>
     );
@@ -137,7 +141,7 @@ function QuestionActions(props: QuestionViewProps): JSX.Element {
                 disabled={!a.allAnswered()}
                 onClick={() => a.submit()}
             >
-                {t("questionPanel.submit")}
+                {timeout.short() ? t("questionPanel.submitShort") : t("questionPanel.submit")}
             </Button>
         </div>
     );
@@ -146,11 +150,16 @@ function QuestionActions(props: QuestionViewProps): JSX.Element {
 /** The panel for one pending question. */
 export function QuestionPanelBody(props: QuestionViewProps & { r: AskUserQuestionRequest }): JSX.Element {
     const { s, activity, r } = props;
+    // What was typed as "Other" lives only in this panel, so its pane asks before it goes.
+    const hold = holdUnsaved(() => (s.state().some((q) => q.other.trim()) ? t("unsaved.answer") : null));
     return (
         <>
             <QuestionPanelClip getEl={() => s.rootEl} />
             <div
-                ref={(el) => (s.rootEl = el)}
+                ref={(el) => {
+                    s.rootEl = el;
+                    hold(el);
+                }}
                 class="agent-question-panel"
                 data-prompt-class={promptClassOf("agent.question")}
                 data-toast-avoid

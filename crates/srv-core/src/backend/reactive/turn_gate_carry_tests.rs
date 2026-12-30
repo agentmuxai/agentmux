@@ -56,11 +56,11 @@ async fn a_message_of_work_from_a_marked_agent_marks_its_recipient_with_the_same
     let (mut h, sent) = world(&["carry-a", "carry-b", "carry-c"]);
     turn_gate::mark("carry-a", "the-origin", "network-claimed", "m-0", agentmux_common::time::now_ms_u64());
     from_to(&mut h, "carry-a", "carry-b", None, None);
-    assert_eq!(turn_gate::mark_of("carry-b").expect("the recipient is marked").root, "carry-a");
+    assert_eq!(turn_gate::mark_of("carry-b").expect("the recipient is marked").roots, ["carry-a"]);
     assert!(said_marked(&sent), "the marker says its sender needs the person");
     // The recipient passes the work on: the same root, so one answer at the root lifts all three.
     from_to(&mut h, "carry-b", "carry-c", None, None);
-    assert_eq!(turn_gate::mark_of("carry-c").unwrap().root, "carry-a");
+    assert_eq!(turn_gate::mark_of("carry-c").unwrap().roots, ["carry-a"]);
     assert!(turn_gate::clear("carry-a"));
     assert!(["carry-a", "carry-b", "carry-c"].iter().all(|b| turn_gate::mark_of(b).is_none()));
 }
@@ -87,6 +87,6 @@ async fn a_marked_recipient_may_answer_the_agent_that_wrote_to_it_and_its_own_ma
     turn_gate::mark("carry-j", "its-own-origin", "unverified", "m-2", agentmux_common::time::now_ms_u64());
     from_to(&mut h, "carry-i", "carry-j", None, None);
     let kept = turn_gate::mark_of("carry-j").unwrap();
-    assert_eq!((kept.from.as_str(), kept.root.as_str()), ("its-own-origin", ""), "it was marked by a message of its own");
+    assert_eq!((kept.from.as_str(), kept.roots.len()), ("its-own-origin", 0), "it was marked by a message of its own");
     assert_eq!(crate::backend::turn_gate_send::row_of("carry-j", &crate::backend::turn_gate_send::Facts { target: "agent-carry-i", files: false, carries_work: false, is_lead: false }, 5), None);
 }

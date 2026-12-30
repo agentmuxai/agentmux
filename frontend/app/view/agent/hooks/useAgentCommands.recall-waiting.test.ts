@@ -28,6 +28,7 @@ import { useAgentCommands } from "./useAgentCommands";
 import { registerPane, unregisterPane, type AgentPaneModel } from "@/app/store/agent-pane-registration";
 import { snapshot as paneSnapshot, __resetAllSlots as resetPaneStateSlots } from "@/app/store/agent-pane-state-store";
 import { __resetAllSlots as resetDocSlots } from "@/app/store/agent-document-store";
+import { takeHeldMessages } from "../shutdown/return-unsent";
 
 const BLOCK_ID = "block-recall-waiting";
 
@@ -77,8 +78,8 @@ function workingPane(): AgentPaneModel {
 const pendingIds = () => (paneSnapshot(BLOCK_ID)?.pending ?? []).map((m) => m.id);
 
 /** Type `text` mid-turn, let the pane hand it to srv, and have srv report that it waits (what a container agent's turn does). */
-async function typedAndWaiting(model: AgentPaneModel, commands: ReturnType<typeof commandsFor>, text: string, system = false) {
-    await commands.sendMessage(text, /* wasAlreadyWorking */ true, null, [], system);
+async function typedAndWaiting(model: AgentPaneModel, commands: ReturnType<typeof commandsFor>, text: string, system = false, attachments: { id: string; name: string }[] = []) {
+    await commands.sendMessage(text, /* wasAlreadyWorking */ true, null, attachments, system);
     await commands.flushHeldMessages();
     const entry = (paneSnapshot(BLOCK_ID)?.pending ?? []).find((m) => m.text === text)!;
     model.dispatchPane({ type: "PendingMessageWaiting", id: entry.id, ahead: 0 });
@@ -100,6 +101,36 @@ describe("ArrowUp takes back a message srv holds behind the agent's process", ()
             expect(hub.withdraw).toHaveBeenCalledWith({}, { blockid: BLOCK_ID, message_id: id });
             expect(back).toEqual({ text: "take me back" });
             expect(pendingIds()).toEqual([]);
+            dispose();
+        });
+    });
+
+    it("takes back one sent while idle that srv holds behind a command left running", async () => {
+        hub.withdraw.mockResolvedValue({ withdrawn: true });
+        const model = registerPane(BLOCK_ID, { agentId: "agent-1" });
+        model.dispatchPane({ type: "InitReady", at: Date.now() }, "system");
+        model.dispatchPane({ type: "StreamSubscribe", at: Date.now() }, "system");
+        await createRoot(async (dispose) => {
+            const commands = commandsFor(model);
+            await commands.sendMessage("sent while idle");
+            const entry = paneSnapshot(BLOCK_ID)!.pending.find((m) => m.text === "sent while idle")!;
+            model.dispatchPane({ type: "PendingMessageWaiting", id: entry.id, ahead: 0 });
+
+            expect(await commands.recallLatestQueued()).toEqual({ text: "sent while idle" });
+            expect(pendingIds()).toEqual([]);
+            dispose();
+        });
+    });
+
+    it("returns the message's images with its text", async () => {
+        hub.withdraw.mockResolvedValue({ withdrawn: true });
+        const model = workingPane();
+        await createRoot(async (dispose) => {
+            const commands = commandsFor(model);
+            const images = [{ id: "att-1", name: "shot.png" }];
+            await typedAndWaiting(model, commands, "look", false, images);
+
+            expect(await commands.recallLatestQueued()).toEqual({ text: "look", attachments: images });
             dispose();
         });
     });
@@ -181,6 +212,25 @@ describe("ArrowUp takes back a message srv holds behind the agent's process", ()
             expect(await first).toEqual({ text: "once" });
             expect(await second).toBeNull();
             expect(hub.withdraw).toHaveBeenCalledTimes(1);
+            dispose();
+        });
+    });
+});
+
+describe("Shut down takes back what the pane still holds", () => {
+    it("hands over the person's held messages in the order typed, and leaves AgentMux's own", async () => {
+        const taken = vi.fn();
+        const model = workingPane();
+        await createRoot(async (dispose) => {
+            const commands = commandsFor(model);
+            await commands.sendMessage("first", true, null, [], false);
+            await commands.sendMessage("the start-up document", true, null, [], true);
+            await commands.sendMessage("second", true, null, [], false);
+
+            taken(takeHeldMessages(BLOCK_ID));
+
+            expect(taken).toHaveBeenCalledWith([{ text: "first" }, { text: "second" }]);
+            expect(takeHeldMessages(BLOCK_ID)).toEqual([]);
             dispose();
         });
     });

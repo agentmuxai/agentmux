@@ -43,6 +43,8 @@ pub const HOST_COORDINATION: &[&str] = &[
     "appimage-channels.json.lock",
     "agents/reactive",
     "messages",
+    "toolchain.json",
+    "toolchain.lock",
 ];
 
 /// The root of this channel's user state as the launcher exported it (`AGENTMUX_STATE_DIR`), else the shared folder's

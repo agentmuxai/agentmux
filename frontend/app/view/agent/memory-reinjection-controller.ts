@@ -81,6 +81,7 @@
  *    remembering to opt out.
  */
 
+import { isConnectionLost } from "@/app/store/connection-lost";
 import { buildMemoryReinjectionNode, composeReinjectionMessage, shouldReinject } from "./memory-reinjection";
 import type { CatchUpReason, MemoryEntryInput, ReinjectionReason } from "./memory-reinjection";
 import type { ContextDeliveryNode, MemoryReinjectionNode } from "../../agent-model/types";
@@ -223,6 +224,9 @@ export interface MemoryReinjectionController {
      * calling this for a normal turn's session_end is always safe.
      */
     onSessionEnd: () => MemoryReinjectionNode | ContextDeliveryNode | null;
+    /** The turn settled with no session_end (the person's Stop ends the process; a stall; a dropped turn): forget the
+     *  hidden or catch-up turn, or every later row would be dropped. */
+    turnAbandoned: () => void;
     /**
      * Call AFTER `finalizeTurn()` has run for ANY session_end (real or
      * hidden) — i.e. once `turnPhase` has genuinely settled to `Done` for
@@ -380,10 +384,12 @@ async function doCatchUp(s: ControllerState, t: DeferredTrigger): Promise<void> 
     s.opts.dispatchTurnStart(CATCH_UP_TURN_PLACEHOLDER_CONTENT, true);
     try {
         await s.opts.sendRpc(composed.text, composed.deliveryId);
-    } catch {
+    } catch (e) {
         s.catchingUp = false;
         s.pendingNode = null;
         s.opts.dispatchTurnStartFailed();
+        // srv may have it: the event stays seen, and nothing of it is sent a second time.
+        if (isConnectionLost(e)) return;
         // The event was not caught up after all: let a second sighting of it
         // try again, and still deliver any memory it claimed (the hook stood
         // down for the claim), as the plain reinjection, at the next quiet.
@@ -585,6 +591,11 @@ export function createMemoryReinjectionController(opts: MemoryReinjectionControl
         trigger: (frameTimestamp, reason, boundaryUuid) => trigger(s, frameTimestamp, reason, boundaryUuid),
         catchUp: (frameTimestamp, reason, catchUpOpts) => catchUp(s, frameTimestamp, reason, catchUpOpts),
         onSessionEnd: () => onSessionEnd(s),
+        turnAbandoned: () => {
+            s.hiding = false;
+            s.catchingUp = false;
+            s.pendingNode = null;
+        },
         maybeFireDeferred: () => maybeFireDeferred(s),
     };
 }

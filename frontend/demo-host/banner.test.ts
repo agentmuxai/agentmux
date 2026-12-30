@@ -3,7 +3,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DEMO_BANNER_TEXT, DEMO_EXTERNAL_LINK_NOTE, installDemoBanner, showDemoNotice } from "./banner";
+import {
+    DEMO_BANNER_TEXT,
+    DEMO_EXTERNAL_LINK_NOTE,
+    DEMO_RESET_LABEL,
+    installDemoBanner,
+    offerDemoReset,
+    showDemoNotice,
+} from "./banner";
 import { installDemoGuards, isExternalHref } from "./guards";
 import { createLog } from "./transport/log";
 
@@ -26,6 +33,30 @@ describe("the demo data banner", () => {
         expect(document.querySelectorAll("#agentmux-demo-banner")).toHaveLength(1);
         dispose();
         expect(document.getElementById("agentmux-demo-banner")).toBeNull();
+    });
+
+    it("keeps its own strip under the app instead of covering it", () => {
+        const dispose = installDemoBanner(document);
+        expect(document.body.style.height).toBe("calc(100vh - 32px)");
+        expect(document.getElementById("agentmux-demo-banner")?.parentElement).toBe(document.documentElement);
+        dispose();
+        expect(document.body.style.height).toBe("");
+    });
+
+    it("offers a reset once there is something to drop, and keeps it when the bar is put back", async () => {
+        const dispose = installDemoBanner(document);
+        const button = () => document.querySelector<HTMLButtonElement>("#agentmux-demo-banner button");
+        expect(button()).toBeNull();
+        const onReset = vi.fn();
+        offerDemoReset(onReset, document);
+        offerDemoReset(onReset, document);
+        expect(document.querySelectorAll("#agentmux-demo-banner button")).toHaveLength(1);
+        expect(button()?.textContent).toBe(DEMO_RESET_LABEL);
+        document.getElementById("agentmux-demo-banner")?.remove();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        button()?.click();
+        expect(onReset).toHaveBeenCalledTimes(1);
+        dispose();
     });
 
     it("shows a host-level notice separately from the app tree", () => {

@@ -195,7 +195,7 @@ async fn press(root: &mut super::cdp::CdpSession, req: &PressReq) -> Result<Valu
         ClickCheck::Click => {}
     }
     let mut inner = root.in_session(None);
-    click_element(&mut inner, root, None, target).await?;
+    click_element(&mut inner, root, None, target, req.approved).await?;
     let after = read_back(&mut inner, target, &facts).await;
     let page = page_now(root, &now).await;
     Ok(json!({ "after": after, "page": page, "resolved": found.why }))

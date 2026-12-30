@@ -10,9 +10,6 @@
 //!
 //! Nothing here holds a thread: the waiting side is an async wait, so an unclaimed pass costs nothing.
 
-// `ask`, `set_verdict`, `close` and `forget` are called by the runner list once it takes the assistant runner (`dream_ask`).
-#![allow(dead_code)]
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
@@ -68,6 +65,8 @@ pub(crate) enum Next {
     Got { verdict: Option<String>, prompt: Option<String>, round: u64 },
     /// A prompt is parked but nothing is new: the previous round's is still being checked, or this round's prompt was taken.
     Nothing,
+    /// The pass's task is made and its first round is not parked yet.
+    Starting,
     /// No pass is waiting on this task.
     NoPass,
 }
@@ -131,12 +130,20 @@ impl Exchange {
         }
     }
 
+    /// A pass whose task is made: its slot is there before the first round, so a `next` in between is told to wait.
+    pub(crate) fn expect(&self, task: &str) {
+        locked(&self.slots).entry(task.to_string()).or_default();
+    }
+
     /// The assistant asks for what is waiting: the verdict first, then the prompt of the round, each once.
     pub(crate) fn next(&self, task: &str) -> Next {
         let Some(shared) = self.shared(task) else { return Next::NoPass };
         let mut slot = locked(&shared.slot);
         if slot.over && slot.verdict.is_none() {
             return Next::NoPass;
+        }
+        if slot.round == 0 && !slot.over && slot.verdict.is_none() {
+            return Next::Starting;
         }
         let verdict = slot.verdict.take();
         let prompt = if slot.over { None } else { slot.prompt.take() };

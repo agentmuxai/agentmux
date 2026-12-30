@@ -1,19 +1,28 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The Factory pane (SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md §4.2, §4.4): toolbar, the counted strip
-// as header, the stage graph as a horizontal chain (a vertical pipeline in a narrow pane), and the
-// detail panel beside it. Gates are drawn as diamonds after the node they gate.
+// The Factory pane (SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md §4.2, §4.4): toolbar, the flow chart
+// (factory-flow.scss) and the detail panel beside it, after it in a narrow pane. The panel stays in view as the chart scrolls.
 
 .factory {
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
-    min-height: 100%;
+    // The pane's content box is a flex row: a view that does not ask for its width is only as wide as what is in it, and
+    // that box does not scroll, so the view does.
+    flex: 1 1 auto;
+    width: 100%;
+    height: 100%;
+    overflow: auto;
+    min-height: 0;
     min-width: 0;
     max-width: 100%;
     padding: var(--space-2);
     box-sizing: border-box;
+}
+
+.factory-toolbar__label {
+    color: var(--secondary-text-color);
 }
 
 .factory-toolbar {
@@ -23,11 +32,11 @@
     flex-wrap: wrap;
 }
 
-.factory-zoom {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
-    margin-inline-start: auto;
+// A long factory name shortens in the picker rather than running it off a narrow pane.
+.factory-toolbar select.ui-input {
+    min-width: 0;
+    max-width: 100%;
+    text-overflow: ellipsis;
 }
 
 .factory-main {
@@ -38,10 +47,9 @@
     min-width: 0;
 }
 
-// The strip aligns to the start in the Kanban grid it shares; here it must take the pane's width,
-// not its own max-content width (which pushed the pane wider than the pane itself when narrow).
-.factory > .kanban-stage-strip {
-    align-self: stretch;
+// A step scrolled to stops short of the pane's edge, so its focus ring is whole.
+.factory-graph button {
+    scroll-margin: var(--space-1);
 }
 
 .factory-graph {
@@ -50,179 +58,20 @@
     flex: 1 1 0;
     min-width: 0;
     overflow: auto;
-}
-
-.factory-graph__canvas {
     padding: var(--space-2);
 }
 
-// The laid-out drawing: tiles absolutely placed by the layout engine inside a stage sized to them.
-.factory-graph__stage {
-    position: relative;
-}
-
-.factory-graph__edges {
-    position: absolute;
-    inset: 0;
-    overflow: visible;
-    pointer-events: none;
-}
-
-.factory-edge {
-    stroke: var(--secondary-text-color);
-    stroke-width: 2;
-    fill: none;
-}
-
-// Mirrors FACTORY_TILE in factory-graph.ts (the fixed tile the layout engine places).
-.factory-graph__tile {
-    position: absolute;
-    width: 176px;
-    height: 88px;
-}
-
-.factory-graph__tile > * {
-    width: 100%;
-    height: 100%;
-}
-
-.factory-node {
-    display: inline-flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: var(--space-1);
-    min-width: 0;
-    padding: var(--space-2);
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius-sm);
-    background: var(--main-bg-color);
-    color: inherit;
-    cursor: pointer;
-    font: inherit;
-    text-align: start;
-}
-
-.factory-node__name {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    max-width: 100%;
-}
-
-.factory-node__count {
-    font-weight: 600;
-    font-size: 1.25em;
-}
-
-.factory-node__oldest {
-    color: var(--secondary-text-color);
-    white-space: nowrap;
-}
-
-.factory-gate {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
-    padding: var(--space-1) var(--space-2);
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius-sm);
-    background: var(--main-bg-color);
-    color: inherit;
-    cursor: pointer;
-    font: inherit;
-    min-width: 0;
-}
-
-.factory-gate--rule-only {
-    border-style: dashed;
-    color: var(--secondary-text-color);
-}
-
-// A gate with a failed mark: the diamond and border take the warning colour.
-.factory-gate--failing {
-    border-color: var(--warning-color);
-
-    .factory-gate__diamond {
-        color: var(--warning-text-color);
-    }
-}
-
-.factory-gate__diamond {
-    color: var(--secondary-text-color);
-    flex: 0 0 auto;
-}
-
-// The label yields first when a very narrow pane (e.g. 200% zoom) cannot fit the whole chip:
-// the diamond and the count stay, the label ellipsizes instead of pushing the chip out.
-.factory-gate__label {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    min-width: 0;
-}
-
-.factory-gate__count {
-    font-weight: 600;
-}
-
-.factory-gate__failing {
-    color: var(--warning-text-color);
-}
-
-.factory-marks {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-1);
-
-    ul {
-        margin: 0;
-        padding: 0;
-        list-style: none;
-        display: flex;
-        flex-direction: column;
-        gap: var(--space-1);
-    }
-}
-
-.factory-mark {
-    display: flex;
-    flex-direction: column;
-    padding: var(--space-1);
-    border-radius: var(--radius-sm);
-    border: 1px solid transparent;
-    overflow-wrap: anywhere;
-}
-
-// A mark that does not count is outlined, not filled: an agent's say-so with no quote, an old quote, a new head.
-.factory-mark--passed_unattested,
-.factory-mark--passed_stale,
-.factory-mark--reset {
-    border: 1px dashed var(--border-color);
-    color: var(--secondary-text-color);
-}
-
-.factory-mark--failed {
-    border-color: var(--warning-color);
-}
-
-.factory-mark__quote,
-.factory-mark__note {
-    color: var(--secondary-text-color);
-}
-
-.factory-needs {
-    display: inline-flex;
-    flex-basis: 100%;
-    margin-top: var(--space-2);
-}
-
+// Sticky, so a checkpoint pressed far down a tall chart still shows its rule. The chart scrolls under it: the solid layer
+// keeps the chart from showing through a translucent window.
 .factory-detail {
+    position: sticky;
+    top: 0;
     flex: 0 1 18rem;
     max-width: 100%;
     padding: var(--space-2);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-sm);
-    background: var(--main-bg-color);
+    background: linear-gradient(var(--main-bg-color), var(--main-bg-color)), var(--block-bg-solid-color);
     box-sizing: border-box;
 }
 
@@ -234,7 +83,11 @@
     align-items: stretch;
 }
 
+// Its place is after the chart; until that is scrolled to, it holds at the foot of the pane, over the pane's padding so
+// that no strip of chart shows under it.
 .factory--narrow .factory-detail {
+    top: auto;
+    bottom: calc(-1 * var(--space-2));
     flex-basis: auto;
 }
 
@@ -272,14 +125,7 @@
     margin: var(--space-1) 0 var(--space-2);
 }
 
-// The template rows live in factory-template-options.scss, imported by the component.
-.factory-new__create {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    flex-wrap: wrap;
-    margin-top: var(--space-2);
-}
+// The template rows and the look at one live in factory-template-options.scss, imported by the component.
 
 .factory-new__error {
     color: var(--error-text-color);
@@ -297,10 +143,22 @@
     background: var(--main-bg-color);
 }
 
-.factory-created-note p {
-    margin: 0;
+.factory-created-note__body {
     flex: 1;
     min-width: 0;
+}
+
+.factory-created-note p {
+    margin: 0;
+}
+
+// A long board name wraps in a narrow pane, over the button's own single line.
+.factory .factory-board-link {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    text-align: start;
+    overflow-wrap: anywhere;
 }
 
 // The board's factory ledger (§3.4): a section beside the graph and its detail, never a modal.
@@ -361,4 +219,14 @@
 
 .factory-ledger__undone {
     color: var(--secondary-text-color);
+}
+
+// With no factory the templates are all there is: they may use the whole pane, not the share a card above a graph is held to.
+.factory.factory--empty .factory-offer {
+    max-height: 100%;
+    border-bottom: none;
+}
+
+.factory.factory--empty .factory-template-options {
+    max-height: none;
 }

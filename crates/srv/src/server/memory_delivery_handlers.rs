@@ -160,7 +160,7 @@ async fn session_start_part(state: AppState, caller: Option<axum::Extension<Call
                     tokio::task::spawn_blocking(move || super::app_api::dream_triggers::on_compaction(&state, &agent, now));
                 }
             }
-            let launch = if from_container { LaunchDirs::of_container_block(&state, &req.block_id) } else { LaunchDirs::from_request(&req) };
+            let launch = if from_container { LaunchDirs::of_container_block(&state, &req.block_id) } else { LaunchDirs::from_request(&req, pane_agent(&state, &req.block_id)) };
             let composed = {
                 let state = state.clone();
                 let block_id = req.block_id.clone();
@@ -454,10 +454,11 @@ fn compose_fallback_delivery(
     let uid = crate::backend::spawn_env::block_identity::persisted_agent_identity(&state.mstore, block_id).map(|i| i.uid);
     // A new session or a compaction whose startup file carries a current Global section doesn't get it a
     // second time, as the hook doesn't send it (LC3); only the sections newer than the file are sent.
-    let files = uid.as_deref().map(latest_startup_files).unwrap_or_default();
+    let files = uid.as_deref().map(|uid| latest_startup_files(uid, pane_agent(state, block_id))).unwrap_or_default();
     let (newer, carry) = global_against_startup_files(&files, &global);
     let personal = uid.as_deref().map(personal_entries).unwrap_or_default();
-    let fitted = fit::fit(newer.iter().cloned().chain(personal).collect(), fit::NO_CAP, 0, false, &modified_ms_of, now);
+    let rules = factory_entry(state, block_id).filter(|_| reason == delivery::FallbackReason::Compaction);
+    let fitted = fit::fit(newer.iter().cloned().chain(rules).chain(personal).collect(), fit::NO_CAP, 0, false, &modified_ms_of, now);
     let entries = fitted.kept.clone();
     let tool_only = block_is_container(state, block_id);
     let layout = delivery::Layout {
@@ -575,6 +576,8 @@ fn in_startup_file_item(e: &Entry) -> EntrySize {
 #[derive(Debug, Clone)]
 struct LaunchDirs {
     cwd: std::path::PathBuf,
+    /// The pane's agent, whose files outside the folder are its own.
+    agent: String,
     config_dir: Option<std::path::PathBuf>,
     /// A container agent: only the mounted workspace's own startup files count,
     /// not the host's parent folders or the user's host `~/.claude`.
@@ -582,10 +585,11 @@ struct LaunchDirs {
 }
 
 impl LaunchDirs {
-    fn from_request(req: &PartRequest) -> Option<Self> {
+    fn from_request(req: &PartRequest, agent: String) -> Option<Self> {
         let cwd = req.cwd.trim();
         (!cwd.is_empty()).then(|| Self {
             cwd: cwd.into(),
+            agent,
             config_dir: Some(req.config_dir.trim()).filter(|c| !c.is_empty()).map(Into::into),
             workspace_only: false,
         })
@@ -596,8 +600,14 @@ impl LaunchDirs {
     fn of_container_block(state: &AppState, block_id: &str) -> Option<Self> {
         let block = state.mstore.get::<crate::backend::obj::Block>(block_id).ok().flatten()?;
         let cwd = crate::backend::obj::meta_get_string(&block.meta, "cmd:cwd", "");
-        (!cwd.trim().is_empty()).then(|| Self { cwd: cwd.trim().into(), config_dir: None, workspace_only: true })
+        (!cwd.trim().is_empty()).then(|| Self { cwd: cwd.trim().into(), agent: String::new(), config_dir: None, workspace_only: true })
     }
+}
+
+/// The agent the pane `block_id` is one of.
+fn pane_agent(state: &AppState, block_id: &str) -> String {
+    let block = state.mstore.get::<crate::backend::obj::Block>(block_id).ok().flatten();
+    block.map(|block| crate::backend::mcp_config_file::agent_of(&block.meta)).unwrap_or_default()
 }
 
 /// The files the CLI read by itself at session start.
@@ -605,8 +615,8 @@ fn startup_files(launch: &LaunchDirs) -> Vec<crate::backend::startup_files::Star
     if launch.workspace_only {
         return crate::backend::startup_files::workspace_startup_files(&launch.cwd);
     }
-    let home = dirs::home_dir();
-    crate::backend::startup_files::host_startup_files(&launch.cwd, launch.config_dir.as_deref(), home.as_deref())
+    let home = agentmux_common::home::dir();
+    crate::backend::startup_files::host_startup_files(&launch.cwd, &launch.agent, launch.config_dir.as_deref(), home.as_deref())
 }
 
 /// Which current Global sections the CLI already got from a startup file: one AgentMux wrote that holds
@@ -629,7 +639,7 @@ fn global_against_startup_files(files: &[crate::backend::startup_files::StartupF
 
 /// The startup files of the agent's latest Claude spawn, from where its continuity segment says the CLI
 /// started: the fallback has no hook request to read them from.
-fn latest_startup_files(agent_uid: &str) -> Vec<crate::backend::startup_files::StartupFile> {
+fn latest_startup_files(agent_uid: &str, agent: String) -> Vec<crate::backend::startup_files::StartupFile> {
     let Some(fs) = crate::backend::agent_session::global_transcript_store() else { return Vec::new() };
     let Some(latest) = crate::backend::continuity_segments::segments(fs.as_ref(), agent_uid)
         .into_iter()
@@ -638,7 +648,7 @@ fn latest_startup_files(agent_uid: &str) -> Vec<crate::backend::startup_files::S
     else {
         return Vec::new();
     };
-    let launch = LaunchDirs { cwd: latest.start.cwd.into(), config_dir: latest.start.config_dir.filter(|c| !c.is_empty()).map(Into::into), workspace_only: false };
+    let launch = LaunchDirs { cwd: latest.start.cwd.into(), agent, config_dir: latest.start.config_dir.filter(|c| !c.is_empty()).map(Into::into), workspace_only: false };
     startup_files(&launch)
 }
 
@@ -705,6 +715,7 @@ fn compose_delivery(
     let personal = agent_uid.map(personal_entries).unwrap_or_default();
     items.extend(carried_items(&global, &newer));
     let mut entries = newer;
+    entries.extend(factory_entry(state, block_id).filter(|_| reason == Reason::Compact));
     entries.extend(personal);
     let summary = (reason == Reason::Compact)
         .then(|| crate::backend::continuity_state::running_summary_section(&state.mstore, block_id))
@@ -731,6 +742,23 @@ fn compose_delivery(
         acked,
         created_ms: now,
         notice_sent: false,
+    })
+}
+
+/// The factory rules of the pane's agent, sent again after a compaction whether or not its startup file carries them.
+fn factory_entry(state: &AppState, block_id: &str) -> Option<Entry> {
+    let block = state.mstore.get::<crate::backend::obj::Block>(block_id).ok().flatten()?;
+    let agent = crate::backend::obj::meta_get_string(&block.meta, "agentId", "");
+    let recipient = crate::backend::global_recipient::Recipient::for_block(&state.mstore, &state.config_watcher.get_settings().extra, block_id);
+    let text = crate::backend::factory_rules::block_for(&state.mstore, &agent, !recipient.is_limited());
+    (!text.is_empty()).then(|| Entry {
+        label: "[AgentMux System] Factory rules".to_string(),
+        tier: Tier::Global,
+        text,
+        name: "Factory rules".to_string(),
+        system: true,
+        bundle_id: None,
+        path: None,
     })
 }
 

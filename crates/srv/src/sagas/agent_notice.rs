@@ -56,10 +56,14 @@ const REPLAY_EVENTS: usize = 32;
 pub enum Kind {
     /// Starting a worker, creating an agent, or starting workers.
     Spawn,
+    /// Importing an agent's file: it makes an agent and starts nothing, and shares the Always of a start.
+    Import,
     /// Running a command on an SSH host with the person's keys.
     SshAccess,
     /// A Google connector action the agent's definition asks to confirm.
     Google,
+    /// Sending mail through a Google connector. Only the person's click lets it go, and the card says so.
+    GoogleSend,
     /// Adopting memory from the agent's earlier accounts.
     Memory,
     /// Running a Move in step that reads the person's other tools' history, creates agents or undoes them.
@@ -70,8 +74,10 @@ impl Kind {
     fn wire(self) -> &'static str {
         match self {
             Kind::Spawn => "spawn",
+            Kind::Import => "import",
             Kind::SshAccess => "ssh",
             Kind::Google => "google",
+            Kind::GoogleSend => "google_send",
             Kind::Memory => "memory",
             Kind::MoveIn => "move_in",
         }
@@ -79,10 +85,10 @@ impl Kind {
 
     fn topic(self) -> Option<Topic> {
         match self {
-            Kind::Spawn => Some(Topic::Spawn),
+            Kind::Spawn | Kind::Import => Some(Topic::Spawn),
             Kind::Google => Some(Topic::Google),
             Kind::Memory => Some(Topic::Memory),
-            Kind::SshAccess | Kind::MoveIn => None,
+            Kind::GoogleSend | Kind::SshAccess | Kind::MoveIn => None,
         }
     }
 }
@@ -271,7 +277,7 @@ pub async fn announce_for(state: &AppState, notice: Notice, alive: impl Fn() -> 
     if granted(&notice) {
         // Only a start is worth a line each time: an SSH command or a connector call is frequent, and
         // its host row (Remotes) or its agent's settings already show the grant.
-        if notice.kind == Kind::Spawn {
+        if matches!(notice.kind, Kind::Spawn | Kind::Import) {
             line(state, &notice);
         }
         return Outcome::Go(Go::Granted);

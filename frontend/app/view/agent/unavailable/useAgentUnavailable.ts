@@ -18,15 +18,20 @@ import { getBlockMetaKeyAtom, openLink } from "@/app/store/global";
 import { mergeBlockEnv, setBlockMeta } from "@/app/store/block-meta";
 import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
 import { connectivity, loadConnectivity } from "@/app/store/connectivity";
+import { turnFailure } from "../failure/refused-message";
+import { restoreRefusedSend } from "../failure/refused-send-restore";
 import { addEventListener as addPaneEventListener } from "@/app/store/agent-pane-state-store";
+import { workingFromPhase } from "@/app/store/agent-pane-state/types";
 import { onMuxEvent } from "@/app/store/mps";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { clearFailure } from "../failure/failure-writer";
 import { openConnectors } from "@/app/store/section-panes";
 import { openViewForPerson } from "@/app/deeplinks/open-view";
 import { copyErrorReport } from "@/app/errors/CopyErrorButton";
 import { formatErrorReport } from "@/app/errors/error-report";
 import { t } from "@/app/i18n/i18n";
+import { refusalWords } from "@/app/notification/action-failed";
 import { useTick } from "@/app/hook/useTick";
 import type { AgentPaneModel } from "@/app/store/agent-pane-registration";
 import type { Account } from "@/app/view/identity/identity-model";
@@ -36,6 +41,8 @@ import { resolveProviderAlias, type ProviderDefinition } from "../providers";
 import { accountsCanAddAnother } from "../providers/add-another-account";
 import { ENV_CONTENT_TYPE } from "../agent-env";
 import { googleAccountKind } from "../failure/google-account-kind";
+import { unlockMuxBusKeyring } from "@/app/view/accounts/muxbus-keyring-unlock";
+import { waitsForKeyring } from "./keyring-wait";
 import { cloudProjectEnv, isCloudProjectId, routeChosenByHand, withCloudProject } from "./cloud-project";
 import type { LogFn } from "../../../agent-model/types";
 import type { UseAgentControllerStatus } from "../hooks/useAgentControllerStatus";
@@ -53,6 +60,7 @@ import {
     isAbsorbedFailure,
     isBlockingKind,
     isDismissed,
+    rejectedKeyOf,
     resolveUnavailable,
     STARTER_QUOTA_TITLE,
     type AgentUnavailableView,
@@ -99,6 +107,8 @@ interface UseAgentUnavailableOptions {
         signInAnother: () => void;
         /** The address the agent is signed in with, when it is known. */
         authEmail: () => string | undefined;
+        /** Set when that address was typed by hand, so it says nothing about the kind of account. */
+        address?: () => { value: string } | undefined;
     };
     offline: ReturnType<typeof useOfflineInput>;
     /** The pane's daily-cap card, when it is at the cap. */
@@ -126,6 +136,25 @@ export interface UseAgentUnavailableResult {
     rawKind: () => UnavailableKind;
     /** True while the panel owns the failure record (auth / usage_limit / route_refused). */
     absorbedRow: () => boolean;
+    /** The rejected API key that stops this pane, dismissed panel or not. */
+    rejectedKey: () => { name: string; service: string } | null;
+    /** The agent's account is an API key: nothing about it is signed in again. */
+    usesKey: () => boolean;
+}
+
+/**
+ * The key may work again (the provider had a fault, or it was switched back on there): the refusal is taken off the pane,
+ * stored and shown, so the next message goes. If the provider still refuses it, the panel comes back.
+ */
+async function tryKeyAgain(opts: UseAgentUnavailableOptions): Promise<void> {
+    opts.log("auth", "Try again: the refused key's failure is cleared, the next message goes");
+    try {
+        await setBlockMeta(opts.blockId, { "agent:last_failure": null });
+    } catch (e: unknown) {
+        opts.log("auth", `the refusal could not be cleared: ${e instanceof Error ? e.message : String(e)}`);
+        return;
+    }
+    clearFailure(opts.paneModel, { reason: "retried", onlyCode: "auth" });
 }
 
 /** Whether the in-app sign-in can add an account for this agent's provider. */
@@ -175,7 +204,7 @@ function readFacts(args: {
     const { opts, dismissed, revoked } = args;
     const meta = opts.block()?.meta;
     const runtime = sharedAgentRuntime().rowOfBlock(opts.blockId);
-    const failure = opts.paneModel.state.failure;
+    const failure = turnFailure(opts.paneModel.state.failure);
     const data = failure?.data;
     const account = opts.account.currentAccount();
     const spend = opts.spendStopped();
@@ -187,6 +216,7 @@ function readFacts(args: {
     const phase = opts.paneModel.state.turnPhase;
     return {
         now: args.now,
+        keyringLocked: waitsForKeyring(opts.blockId),
         provider: opts.provider()?.displayName ?? "the model",
         failure: data
             ? {
@@ -211,13 +241,24 @@ function readFacts(args: {
                   resetsAt: runtime.resets_at,
               }
             : { desired: opts.block()?.meta?.[DESIRED_META_KEY] as string | undefined },
-        account: account ? { linked: true, label: account.display_name ?? account.name, status: account.status } : { linked: false },
+        account: account ? { linked: true, label: account.display_name || account.name, status: account.status, keyService: account.kind === "api_key" ? account.provider : undefined } : { linked: false },
         signedOut: opts.signedOut(),
-        candidates: opts.account.switchCandidates().map((a) => ({ id: a.id, label: a.display_name ?? a.name })),
-        bindCandidates: opts.account.bindCandidates().map((a) => ({ id: a.id, label: a.display_name ?? a.name })),
+        candidates: opts.account.switchCandidates().map((a) => ({ id: a.id, label: a.display_name || a.name })),
+        bindCandidates: opts.account.bindCandidates().map((a) => ({ id: a.id, label: a.display_name || a.name })),
         canAddAccount: canSignInAnotherFor(opts),
-        spend: spend ? { at: spend.at, scope: spend.scope, spent: spend.spent, cap: spend.cap, route: spend.place || spend.route } : null,
-        api: { offline: api === "offline", degraded: api === "degraded", retrying: retry !== null },
+        spend: spend ? { at: spend.at, scope: spend.scope, spent: spend.spent, cap: spend.cap, route: spend.place || spend.route, routeId: spend.route } : null,
+        api: {
+            offline: api === "offline",
+            degraded: api === "degraded",
+            retrying: retry !== null,
+            retryBusy:
+                retry !== null &&
+                (retry.errorStatus === 429 ||
+                    retry.errorStatus === 529 ||
+                    retry.error === "rate_limit" ||
+                    retry.error === "overloaded_error"),
+            retryInMs: retry ? Math.max(0, retry.nextRetryAt - Math.max(args.now, Date.now())) : undefined,
+        },
         accountRemoved: revoked,
         moved: moveFact(meta),
         waiting: opts.offline.held().length + (runtime?.held_for_you ?? 0),
@@ -225,13 +266,16 @@ function readFacts(args: {
         disconnected: phase.kind === "Disconnected",
         signInFlowRunning: !!opts.status.authUrl(),
         dismissed,
-        containerOrHeadless: isContainerAgentMode(opts.block()?.meta?.["agentMode"]),
+        // Not for a harness that signs in from its Shell drawer: there the person opens the link themselves.
+        containerOrHeadless: isContainerAgentMode(opts.block()?.meta?.["agentMode"]) && !opts.provider()?.containerShellSignIn,
         // srv names a used-up quota of a Workspace account by its title (it reads the machine's own sign-in too); a linked account's address
         // says it otherwise. An agent on a key or a Google Cloud project is on that route's quota, whatever account is linked.
         workspaceAccount:
             opts.providerId() === "agy" &&
             !routeChosenByHand(meta?.["cmd:env"]) &&
-            (data?.title === STARTER_QUOTA_TITLE || googleAccountKind(opts.account.authEmail()) === "workspace"),
+            (data?.title === STARTER_QUOTA_TITLE || googleAccountKind(opts.account.address?.()?.value ? undefined : opts.account.authEmail()) === "workspace"),
+        turnRunning: workingFromPhase(phase) || (opts.offline.releasing?.() ?? false),
+        heldAutoReleases: opts.offline.willAutoRelease(),
     };
 }
 
@@ -244,6 +288,15 @@ function useResetTimer(facts: Accessor<UnavailableFacts>, bump: () => void): voi
         if (delay <= 0 || delay > 24 * 60 * 60_000) return;
         const timer = setTimeout(bump, delay + 1_000);
         onCleanup(() => clearTimeout(timer));
+    });
+}
+
+/** While a busy-retry panel is on screen, refresh its countdown about every 5 s; idle when not shown. */
+function useBusyRetryTimer(active: Accessor<boolean>, bump: () => void): void {
+    createEffect(() => {
+        if (!active()) return;
+        const timer = setInterval(bump, 5_000);
+        onCleanup(() => clearInterval(timer));
     });
 }
 
@@ -336,7 +389,7 @@ interface UnavailableActs {
 
 /** srv's refusal reason, in the words the panel can show. */
 function reasonOf(e: unknown): string {
-    return e instanceof Error ? e.message : String(e);
+    return refusalWords(e instanceof Error ? e.message : String(e));
 }
 
 function writeDismissal(opts: UseAgentUnavailableOptions, d: UnavailableDescriptor): void {
@@ -355,9 +408,9 @@ async function startAgent(
     setBusy(true);
     setRefused(undefined);
     try {
-        await RpcApi.AgentStartCommand(TabRpcClient, { agent_id: opts.agentId });
+        await RpcApi.AgentStartCommand(TabRpcClient, { agent_id: opts.agentId, block_id: opts.blockId });
     } catch (e) {
-        setRefused(e instanceof Error ? e.message : String(e));
+        setRefused(reasonOf(e));
     } finally {
         setBusy(false);
     }
@@ -427,13 +480,13 @@ function upgradePlan(opts: UseAgentUnavailableOptions): void {
 
 /** Whether a turn ran before the failure the panel is showing: what a login may retry afterwards. */
 function attemptedTurn(opts: UseAgentUnavailableOptions): boolean {
-    const failure = opts.paneModel.state.failure;
+    const failure = turnFailure(opts.paneModel.state.failure);
     return failure != null && failure.turnAttempted !== false && opts.verdict() === "active";
 }
 
 /** "Switch to …": the candidate the descriptor names moves the agent over. */
 function switchToCandidate(opts: UseAgentUnavailableOptions, d: UnavailableDescriptor): void {
-    const target = opts.account.switchCandidates().find((a) => a.id === d.switchToId || (a.display_name ?? a.name) === d.switchTo);
+    const target = opts.account.switchCandidates().find((a) => a.id === d.switchToId || (a.display_name || a.name) === d.switchTo);
     if (target) opts.account.switchToAccount(target);
 }
 
@@ -445,7 +498,7 @@ function switchToCandidate(opts: UseAgentUnavailableOptions, d: UnavailableDescr
  * Only a turn it does not track falls back to the plain re-send.
  */
 function retryNow(opts: UseAgentUnavailableOptions, d: UnavailableDescriptor): void {
-    const failure = opts.paneModel.state.failure;
+    const failure = turnFailure(opts.paneModel.state.failure);
     if (d.kind === "api_offline" && (failure == null || failure.turnAttempted === false)) {
         void opts.offline.sendNow();
         return;
@@ -463,9 +516,16 @@ function actOn(
     e?: MouseEvent
 ): void {
     switch (id) {
+        case "unlock_keyring":
+            // The system's own dialog. The pane starts on its own once the keyring is open.
+            void unlockMuxBusKeyring().catch((err) => acts.setRefused(reasonOf(err)));
+            return;
         case "start":
         case "try_again":
             acts.startAgent();
+            return;
+        case "try_key":
+            void tryKeyAgain(opts);
             return;
         case "sign_in":
         case "sign_in_again":
@@ -570,10 +630,11 @@ function buildView(
         copyState: Accessor<AgentUnavailableView["copyState"]>;
         refused: Accessor<string | undefined>;
         cloud: { open: Accessor<boolean>; busy: Accessor<boolean>; submit: (project: string) => void; cancel: () => void };
+        turnRunning: boolean;
     },
     acts: UnavailableActs
 ): AgentUnavailableView {
-    const ids: UnavailableActionId[] = [d.primary, ...d.secondaries];
+    const ids: UnavailableActionId[] = [...(d.primary ? [d.primary] : []), ...d.secondaries];
     const actions: UnavailableAction[] = ids.map((id) => {
         const { label, title } = labelFor(d, id);
         return {
@@ -581,6 +642,7 @@ function buildView(
             label,
             title,
             ...(id === "dismiss" ? { close: true } : {}),
+            ...(id === "unlock_keyring" ? { operatorOnly: "Only the person at this computer unlocks the keyring." } : {}),
             ...(id === d.primary && (id === "start" || id === "try_again") ? { disabled: state.startBusy() } : {}),
             onClick: (e?: MouseEvent) => actOn(acts, opts, d, id, e),
         };
@@ -588,7 +650,7 @@ function buildView(
     return {
         descriptor: d,
         actions,
-        primary: actions[0],
+        ...(d.primary ? { primary: actions[0] } : {}),
         held: opts.offline.held(),
         waiting: d.waiting,
         expanded: state.expanded(),
@@ -598,7 +660,7 @@ function buildView(
         ...(ids.includes("use_cloud_project")
             ? { cloudProject: { open: state.cloud.open(), busy: state.cloud.busy(), onSubmit: state.cloud.submit, onCancel: state.cloud.cancel } }
             : {}),
-        onSendNow: () => void opts.offline.sendNow(),
+        ...(state.turnRunning && d.kind === "held_waiting" ? {} : { onSendNow: () => void opts.offline.sendNow() }),
         onCancelHeld: (id: string) => opts.offline.cancel(id),
         onDismiss: () => acts.dismissedWrite(d),
     };
@@ -646,11 +708,26 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
 
     useResetTimer(facts, () => setResetTick((n) => n + 1));
     const armed = useEntryDebounce(descriptor);
+    const busyCountdownActive = createMemo(
+        () => armed() && descriptor()?.kind === "api_offline" && !facts().api.offline && !!facts().api.retryBusy
+    );
+    useBusyRetryTimer(busyCountdownActive, () => setResetTick((n) => n + 1));
     const rawKind = createMemo<UnavailableKind>(() => resolveUnavailable(facts())?.kind ?? "none");
     registerDismissalLifecycle(opts, dismissed, rawKind);
 
+    const absorbedRow = () => {
+        const failure = opts.paneModel.state.failure;
+        return !!failure?.data && isAbsorbedFailure(failure.data.code);
+    };
+
     const acts: UnavailableActs = {
-        dismissedWrite: (d) => writeDismissal(opts, d),
+        // The panel stands in for the failure row, so with it gone nothing offers a refused message: it goes back
+        // to the composer, as the row's own Dismiss does. A row the panel does not stand in for shows again and can
+        // still send it, so the message stays kept.
+        dismissedWrite: (d) => {
+            writeDismissal(opts, d);
+            if (!opts.paneModel.state.failure || absorbedRow()) void restoreRefusedSend(opts.blockId);
+        },
         startAgent: () => void startAgent(opts, startBusy, setStartBusy, setRefused),
         copyDetails: (d) => {
             clearTimeout(copyTimer);
@@ -679,15 +756,10 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
         const d = descriptor();
         if (!d) return null;
         if (!armed() && !heldWaiting()) return null;
-        return buildView(opts, d, { startBusy, expanded, copyState, refused, cloud }, acts);
+        return buildView(opts, d, { startBusy, expanded, copyState, refused, cloud, turnRunning: !!facts().turnRunning }, acts);
     });
 
-    return {
-        view,
-        rawKind,
-        absorbedRow: () => {
-            const failure = opts.paneModel.state.failure;
-            return !!failure?.data && isAbsorbedFailure(failure.data.code);
-        },
-    };
+    const rejectedKey = createMemo(() => rejectedKeyOf(facts()), null, { equals: (a, b) => a?.name === b?.name && a?.service === b?.service });
+    const usesKey = createMemo(() => !!facts().account?.keyService);
+    return { view, rawKind, absorbedRow, rejectedKey, usesKey };
 }

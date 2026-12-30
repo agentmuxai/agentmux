@@ -139,11 +139,14 @@ export function cliSignInOf(a: Pick<Account, "kind" | "provider" | "secret_ref">
 /** A CLI sign-in the provider no longer accepts: the statuses srv counts as unable to run an agent. */
 const LOST_CLI_STATUS = new Set(["expired", "needs_reauth", "invalid"]);
 
+/** A service sign-in the provider no longer accepts: it lapsed there, or it was refused. */
+export const refusedSignIn = (status: Account["status"]): boolean => status === "needs_reauth" || status === "invalid";
+
 /** A Reconnect is offered: the login stopped working, or its organization blocked the last try. For a CLI sign-in it
  *  runs the CLI's login again in the account's own directory, so the agents bound to it keep it. */
 export function canReconnect(a: Pick<Account, "id" | "kind" | "provider" | "secret_ref" | "status">): boolean {
     if (cliSignInOf(a)) return LOST_CLI_STATUS.has(a.status);
-    return isServiceOAuthAccount(a) && (a.status === "needs_reauth" || !!oauthNote(a.id)?.blocked);
+    return isServiceOAuthAccount(a) && (refusedSignIn(a.status) || !!oauthNote(a.id)?.blocked);
 }
 
 // A Reconnect clicked on a card runs in the details that open under it.

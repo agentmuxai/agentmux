@@ -3,16 +3,17 @@
 
 import { commandRegistry } from "@/app/store/command-registry";
 import type { DemoLog } from "./transport/log";
+import { appWidget, ASKER, DEMO } from "./transport/seed";
 
-const STEPS: { phase: string; label: string; command?: string }[] = [
-    { phase: "agent", label: "Agent", command: "open:agent" },
-    { phase: "swarm", label: "Swarm", command: "open:swarm" },
-    { phase: "kanban", label: "Kanban", command: "open:kanban" },
-    { phase: "atlas", label: "Atlas", command: "open:atlas" },
-    { phase: "drone", label: "Drone", command: "open:jobs" },
-    { phase: "memory", label: "Memory", command: "app:memory" },
-    { phase: "editor", label: "Editor" },
-    { phase: "terminal", label: "Terminal", command: "open:terminal" },
+export const STEPS: { phase: string; label: string; command?: string }[] = [
+    { phase: "agent", label: appWidget("defwidget@agent").label, command: "open:agent" },
+    { phase: "swarm", label: appWidget("defwidget@swarm").label, command: "open:swarm" },
+    { phase: "kanban", label: appWidget("defwidget@kanban").label, command: "open:kanban" },
+    { phase: "atlas", label: appWidget("defwidget@atlas").label, command: "open:atlas" },
+    { phase: "drone", label: appWidget("defwidget@drone").label, command: "open:jobs" },
+    { phase: "memory", label: appWidget("defwidget@memory").label, command: "app:memory" },
+    { phase: "editor", label: appWidget("defwidget@editor").label },
+    { phase: "terminal", label: appWidget("defwidget@terminal").label, command: "open:terminal" },
 ];
 
 /** The report is written only when asked: `?tour=1` plays the fixed tour, `?report=1` just dumps boot. */
@@ -48,12 +49,22 @@ export function publishReport(log: DemoLog, extra: Record<string, unknown>): voi
 
 /** Boot, then open each view that is not already in the seeded window. */
 export function scheduleTour(log: DemoLog, mode: string): void {
+    let finished = false;
+    const publish = (extra: Record<string, unknown>) => {
+        if (finished) return;
+        finished = true;
+        publishReport(log, extra);
+    };
+    // A watchdog: even when a step throws or hangs, the tour writes a report for the runner.
+    setTimeout(() => {
+        if (!finished) publish({ mode, tour: true, timeout: true, views: [], interactions: null, bootResources: [] });
+    }, 80000);
     const start = () => {
         if (!window.api) {
             setTimeout(start, 50);
             return;
         }
-        void runTour(log, mode);
+        void runTour(log, mode, publish);
     };
     setTimeout(start, 0);
 }
@@ -70,26 +81,94 @@ export function watchBoot(log: DemoLog, mode: string): void {
     }, 200);
 }
 
-async function runTour(log: DemoLog, mode: string): Promise<void> {
+async function runTour(log: DemoLog, mode: string, publish: (extra: Record<string, unknown>) => void): Promise<void> {
     await waitFor(() => log.marker() === "booted" || log.marker() === "failed", 20000);
     const bootResources = performance.getEntriesByType("resource").map((entry) => entry.name);
     const views: { phase: string; label: string; opened: boolean; calls: number }[] = [];
-    if (log.marker() === "booted") {
-        for (const step of STEPS) {
-            log.setPhase(step.phase);
-            const before = log.calls.length;
-            const opened = step.command ? runCommand(step.command) : clickWidget(step.label);
-            await quiet(log, 800, 4000);
-            views.push({ phase: step.phase, label: step.label, opened, calls: log.calls.length - before });
+    const interactions = { questionOptions: [] as string[], answered: false, cardMoved: false, error: null as string | null };
+    try {
+        if (log.marker() === "booted") {
+            // Each window tab once, the story's last: a tab never opened keeps its panes waiting to draw.
+            log.setPhase("tabs");
+            for (const tab of [DEMO.productTab, DEMO.platformTab, DEMO.tab]) {
+                views.push({ phase: "tabs", label: tab, opened: clickTab(tab), calls: 0 });
+                await quiet(log, 800, 4000);
+            }
+            for (const step of STEPS) {
+                log.setPhase(step.phase);
+                const before = log.calls.length;
+                const opened = step.command ? runCommand(step.command) : clickWidget(step.label);
+                await quiet(log, 800, 4000);
+                views.push({ phase: step.phase, label: step.label, opened, calls: log.calls.length - before });
+                if (step.phase === "agent") {
+                    log.setPhase("question");
+                    // The question is on the second pane tab.
+                    views.push({ phase: "question", label: ASKER, opened: clickPaneTab(ASKER), calls: 0 });
+                    await quiet(log, 800, 4000);
+                    try {
+                        await answerQuestion(log, interactions);
+                    } catch (err) {
+                        interactions.error = `question: ${String((err as Error)?.message ?? err)}`;
+                    }
+                    await quiet(log, 800, 4000);
+                }
+                if (step.phase === "kanban") {
+                    log.setPhase("card");
+                    try {
+                        await moveNamedCard(log, interactions);
+                    } catch (err) {
+                        interactions.error = `card: ${String((err as Error)?.message ?? err)}`;
+                    }
+                    await quiet(log, 800, 4000);
+                }
+            }
         }
+    } catch (err) {
+        interactions.error = String((err as Error)?.message ?? err);
     }
-    publishReport(log, { mode, tour: true, views, bootResources });
+    publish({ mode, tour: true, views, interactions, bootResources });
+}
+
+async function answerQuestion(log: DemoLog, interactions: { questionOptions: string[]; answered: boolean; cardMoved: boolean; error: string | null }): Promise<void> {
+    await waitFor(() => document.querySelectorAll(".agent-question-panel-option").length >= 3, 3000);
+    const options = [...document.querySelectorAll(".agent-question-panel-option")];
+    interactions.questionOptions = options.map((option) => (option.querySelector(".agent-question-panel-option-label")?.textContent ?? "").trim());
+    const stripe = options.find((option) => (option.textContent ?? "").includes("Stripe"));
+    const radio = stripe?.querySelector("input") as HTMLInputElement | null;
+    radio?.click();
+    await waitFor(() => radio?.checked === true, 1000);
+    const submit = [...document.querySelectorAll(".agent-question-panel-actions button")].find((button) =>
+        (button.textContent ?? "").includes("Submit answer")
+    ) as HTMLButtonElement | undefined;
+    if (radio?.checked && submit) submit.click();
+    await waitFor(() => log.calls.some((call) => call.name === "agentanswer"), 2000);
+    interactions.answered = log.calls.some((call) => call.name === "agentanswer");
+}
+
+async function moveNamedCard(log: DemoLog, interactions: { questionOptions: string[]; answered: boolean; cardMoved: boolean; error: string | null }): Promise<void> {
+    const { RpcApi } = await import("@/app/store/rpc-api");
+    const { TabRpcClient } = await import("@/app/store/rpc-util");
+    const result = await RpcApi.KanbanActCommand(TabRpcClient, { action: "move", id: "demo-task-2", agent: "web-frontend" });
+    interactions.cardMoved = result?.ok === true;
+    await waitFor(() => log.calls.some((call) => call.name === "kanban.act"), 2000);
 }
 
 function runCommand(id: string): boolean {
     const known = commandRegistry.get(id) != null;
     window.dispatchEvent(new CustomEvent("agentmux-run-command", { detail: { id } }));
     return known;
+}
+
+function clickTab(id: string): boolean {
+    const tab = document.querySelector<HTMLElement>(`.tab[data-tab-id="${id}"]`);
+    tab?.click();
+    return tab !== null;
+}
+
+function clickPaneTab(name: string): boolean {
+    const label = [...document.querySelectorAll<HTMLElement>(".pane-tab-label")].find((el) => el.textContent?.trim() === name);
+    label?.click();
+    return label !== undefined;
 }
 
 function clickWidget(label: string): boolean {

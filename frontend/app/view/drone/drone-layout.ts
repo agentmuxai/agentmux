@@ -41,6 +41,13 @@ export interface LayoutGraphInput {
     gapX?: number;
     /** Vertical gap between rows. */
     gapY?: number;
+    /**
+     * Reading direction: RIGHT (default) layers run left to right, each leading to the next.
+     * DOWN layers run top to bottom instead — a node above the ones it leads to (the Atlas's
+     * trees). `gapX`/`gapY` stay the canvas's horizontal/vertical gaps either way; the wrap
+     * width still caps the drawing's width.
+     */
+    direction?: "RIGHT" | "DOWN";
 }
 
 export interface LayoutPoint {
@@ -262,16 +269,19 @@ function aspectRatioFor(input: LayoutGraphInput, gapX: number, gapY: number): nu
 export async function layoutGraph(elk: ElkLike, input: LayoutGraphInput): Promise<LayoutGraphResult> {
     const gapX = input.gapX ?? DEFAULT_GAP_X;
     const gapY = input.gapY ?? DEFAULT_GAP_Y;
+    // DOWN turns the layers: neighbours within a layer now stand side by side (the horizontal
+    // gap), and the layers stack downward (the vertical one). RIGHT is the canvas's own shape.
+    const down = input.direction === "DOWN";
     const { skeleton, loopEdgeIds } = splitLoopEdges(input.nodes, input.edges);
     const result = await elk.layout({
         id: "root",
         layoutOptions: {
             "elk.algorithm": "layered",
-            "elk.direction": "RIGHT",
+            "elk.direction": down ? "DOWN" : "RIGHT",
             "elk.edgeRouting": "ORTHOGONAL",
             "elk.padding": `[top=${ENGINE_PAD},left=${ENGINE_PAD},bottom=${ENGINE_PAD},right=${ENGINE_PAD}]`,
-            "elk.spacing.nodeNode": String(gapY),
-            "elk.layered.spacing.nodeNodeBetweenLayers": String(gapX),
+            "elk.spacing.nodeNode": String(down ? gapX : gapY),
+            "elk.layered.spacing.nodeNodeBetweenLayers": String(down ? gapY : gapX),
             "elk.layered.wrapping.strategy": "MULTI_EDGE",
             "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES",
             "elk.layered.cycleBreaking.strategy": "MODEL_ORDER",

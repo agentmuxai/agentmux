@@ -109,7 +109,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-bashwrap"
-version = "0.60.90"
+version = "0.60.103"
 dependencies = [
  "agentmux-common",
  "agentmux-procstats",
@@ -118,7 +118,6 @@ dependencies = [
  "chrono",
  "clap",
  "ctor",
- "dirs 5.0.1",
  "libc",
  "portable-pty",
  "reqwest",
@@ -129,12 +128,13 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "which 6.0.3",
+ "windows-sys 0.59.0",
  "winres",
 ]
 
 [[package]]
 name = "agentmux-cef"
-version = "0.60.90"
+version = "0.60.103"
 dependencies = [
  "agentmux-common",
  "agentmux-procstats",
@@ -157,6 +157,7 @@ dependencies = [
  "parking_lot",
  "portable-pty",
  "proptest",
+ "raw-window-handle",
  "reqwest",
  "rfd",
  "ring",
@@ -183,7 +184,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-common"
-version = "0.60.90"
+version = "0.60.103"
 dependencies = [
  "agentmux-common",
  "base64 0.22.1",
@@ -212,7 +213,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-keysvc"
-version = "0.60.90"
+version = "0.60.103"
 dependencies = [
  "agentmux-common",
  "tempfile",
@@ -222,7 +223,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-lan-firewall"
-version = "0.60.90"
+version = "0.60.103"
 dependencies = [
  "agentmux-common",
  "windows 0.61.3",
@@ -230,13 +231,15 @@ dependencies = [
 
 [[package]]
 name = "agentmux-launcher"
-version = "0.60.90"
+version = "0.60.103"
 dependencies = [
  "agentmux-common",
  "agentmux-lan-firewall",
+ "agentmux-procstats",
  "agentmux-tray",
  "base64 0.22.1",
  "chrono",
+ "ctor",
  "ed25519-dalek",
  "futures-util",
  "libc",
@@ -261,7 +264,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-local-proof"
-version = "0.60.90"
+version = "0.60.103"
 dependencies = [
  "getrandom 0.2.17",
  "hex",
@@ -272,7 +275,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-mcp"
-version = "0.60.90"
+version = "0.60.103"
 dependencies = [
  "agentmux-common",
  "anyhow",
@@ -297,7 +300,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-procstats"
-version = "0.60.90"
+version = "0.60.103"
 dependencies = [
  "agentmux-common",
  "libc",
@@ -306,7 +309,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-remote"
-version = "0.60.90"
+version = "0.60.103"
 dependencies = [
  "agentmux-common",
  "agentmux-procstats",
@@ -316,7 +319,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-srv"
-version = "0.60.90"
+version = "0.60.103"
 dependencies = [
  "agentmux-common",
  "agentmux-lan-firewall",
@@ -354,6 +357,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "sysinfo",
+ "tar",
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
@@ -377,11 +381,12 @@ dependencies = [
  "x11rb",
  "zeroize",
  "zip",
+ "zstd",
 ]
 
 [[package]]
 name = "agentmux-srv-core"
-version = "0.60.90"
+version = "0.60.103"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm",
@@ -445,6 +450,7 @@ dependencies = [
  "rust-argon2",
  "rustls",
  "same-file",
+ "saphyr-parser",
  "scrypt",
  "secret-service",
  "security-framework",
@@ -474,6 +480,7 @@ dependencies = [
  "windows 0.61.3",
  "windows-native-keyring-store",
  "windows-sys 0.59.0",
+ "xattr",
  "zbus",
  "zbus-secret-service-keyring-store",
  "zeroize",
@@ -483,7 +490,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-tmux-testkit"
-version = "0.60.90"
+version = "0.60.103"
 dependencies = [
  "portable-pty",
  "tempfile",
@@ -491,7 +498,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-tray"
-version = "0.60.90"
+version = "0.60.103"
 dependencies = [
  "agentmux-local-proof",
  "ksni",
@@ -611,6 +618,12 @@ checksum = "380962b3d93b99642e50b9febf72c071e97e8b32d86eae9cf4ef582bb960ae6e"
 dependencies = [
  "rustversion",
 ]
+
+[[package]]
+name = "arraydeque"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d902e3d592a523def97af8f317b08ce16b7ab854c1985a0c671e6f15cebc236"
 
 [[package]]
 name = "arrayvec"
@@ -3468,7 +3481,7 @@ checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 [[package]]
 name = "jekt-core"
 version = "0.0.0"
-source = "git+https://github.com/agentmuxai/jekt?rev=706e0fdea32e55e847323bbf13963d459b6e6994#706e0fdea32e55e847323bbf13963d459b6e6994"
+source = "git+https://github.com/agentmuxai/jekt?rev=a2a173567f936ab7dfa53204350f526c13567464#a2a173567f936ab7dfa53204350f526c13567464"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -5642,6 +5655,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "saphyr-parser"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8af5472a0fd13242ab1e30a2ae6290d5b875a095dd17b21c26d01d556cf766bd"
+dependencies = [
+ "arraydeque",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -8174,9 +8197,9 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "5.18.0"
+version = "5.19.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe18fb60dc696039e738717b76eaea21e7a4489bbb1885020b43c94236d7e98a"
+checksum = "ab2f4ff70bd33dde7eeb4f4cc8d227d919fdbb45227c26ea72e4e343fb9ffd7b"
 dependencies = [
  "async-broadcast",
  "async-executor",
@@ -8221,14 +8244,14 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "5.18.0"
+version = "5.19.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe96480bed92df2b442a1a30df364e12d08eed03aeb061f2b8dc6afb2be91119"
+checksum = "c7c03dd632319a517712c52b4839b3ea69b4fe702dc4d695886db808dc5307bd"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
  "quote",
- "syn 2.0.117",
+ "syn 3.0.3",
  "zbus_names",
  "zvariant",
  "zvariant_utils",
@@ -8243,6 +8266,15 @@ dependencies = [
  "serde",
  "winnow",
  "zvariant",
+]
+
+[[package]]
+name = "zcheapstr"
+version = "1.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2da34e7164b75d803c3197b86e6cf61b874106fbd472c5082575a8bc5fbd0907"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
@@ -8429,41 +8461,42 @@ dependencies = [
 
 [[package]]
 name = "zvariant"
-version = "5.13.1"
+version = "5.15.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bee2a0bcd2a907786a456fff45aaaaf54c9ba5f50b71ae9ec1a4edd200c94911"
+checksum = "e00fd8728c81d48b67a05acc60dae50faeefd3e22affd54593d1012f6d766346"
 dependencies = [
  "endi",
  "enumflags2",
  "serde",
  "url",
  "winnow",
+ "zcheapstr",
  "zvariant_derive",
  "zvariant_utils",
 ]
 
 [[package]]
 name = "zvariant_derive"
-version = "5.13.1"
+version = "5.15.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38a708216a18780796770bfe3f4739c7c83a3e8f789b755534bbbc06e4e23e12"
+checksum = "ef2672456ba1cb54b5eaec136e63135b3c7495fb938e53b28a62e633496d486d"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
  "quote",
- "syn 2.0.117",
+ "syn 3.0.3",
  "zvariant_utils",
 ]
 
 [[package]]
 name = "zvariant_utils"
-version = "3.5.0"
+version = "4.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "90cb9383f9b45290407a1258b202d3f8f01db719eb60b4e4055c6375af4fc7c7"
+checksum = "4ffb822eb6f6c1e6270fb5b36ed350e44ac6ae864ac333f9e055d72007b507da"
 dependencies = [
  "proc-macro2",
  "quote",
  "serde",
- "syn 2.0.117",
+ "syn 3.0.3",
  "winnow",
 ]

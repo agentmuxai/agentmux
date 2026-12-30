@@ -19,7 +19,7 @@ pub(super) const ATTEMPTS: u32 = 40;
 pub(super) const DELAY: Duration = Duration::from_millis(250);
 
 /// How a retry ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Healed {
     /// This retry registered the agent.
     Registered,
@@ -29,10 +29,12 @@ pub(super) enum Healed {
     ProcessEnded,
     /// Every attempt found the lock busy.
     GaveUp,
+    /// The registration was refused for a reason another try would meet again: the retry stopped at once.
+    Refused(String),
 }
 
 /// What one attempt found.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Step {
     /// The agent was registered by this attempt.
     Registered,
@@ -42,6 +44,8 @@ pub(super) enum Step {
     Ended,
     /// The handler's lock was busy.
     Busy,
+    /// The registration was refused (an invalid agent id, a reserved name); trying again would be refused the same way.
+    Refused(String),
 }
 
 /// Runs `attempt` until it registers, finds a registration, finds the process ended, or the attempts are used up; `wait` is the
@@ -56,6 +60,7 @@ pub(super) fn heal(attempts: u32, mut wait: impl FnMut(), mut attempt: impl FnMu
             Step::Registered => return Healed::Registered,
             Step::Present => return Healed::AlreadyRegistered,
             Step::Ended => return Healed::ProcessEnded,
+            Step::Refused(why) => return Healed::Refused(why),
             Step::Busy => {}
         }
     }
@@ -99,6 +104,17 @@ mod tests {
             if tries.get() < 3 { Step::Busy } else { Step::Ended }
         });
         assert_eq!((out, tries.get()), (Healed::ProcessEnded, 3));
+    }
+
+    /// A refusal that is not a busy lock is told once and not tried again.
+    #[test]
+    fn a_refusal_stops_the_retry_at_once() {
+        let tries = Cell::new(0);
+        let out = heal(10, || {}, || {
+            tries.set(tries.get() + 1);
+            if tries.get() < 2 { Step::Busy } else { Step::Refused("reserved name".into()) }
+        });
+        assert_eq!((out, tries.get()), (Healed::Refused("reserved name".into()), 2));
     }
 
     /// The attempts are bounded.

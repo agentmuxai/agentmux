@@ -117,11 +117,6 @@
         margin-inline-end: var(--space-1);
     }
 
-    ::placeholder {
-        opacity: 1; /* 1 */
-        color: color-mix(in oklab, currentColor 50%, transparent); /* 2 */
-    }
-
     textarea {
         resize: vertical;
     }
@@ -200,4 +195,12 @@
     select {
         font: inherit;
     }
+}
+
+// Unlayered on purpose: Tailwind's preflight (tailwindsetup.css, loaded after app.scss) sets its own base-layer
+// ::placeholder rule, and a base-layer rule here would lose to it. Unlayered beats every layer. The shared placeholder
+// token is the theme's muted ink pulled toward the surface as far as AA allows, so a hint is quieter than typed text.
+::placeholder {
+    opacity: 1; /* 1 */
+    color: var(--placeholder-text-color); /* 2 */
 }

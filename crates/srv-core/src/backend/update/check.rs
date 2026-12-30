@@ -160,7 +160,7 @@ pub struct ReleaseAsset {
     pub sha256: String,
 }
 
-/// One agent a restart waits for (`update::restart`).
+/// One agent a restart waits for, or the files it waits for (`update::restart`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct WaitingOn {
@@ -169,12 +169,17 @@ pub struct WaitingOn {
     /// Why it is waited for. `turn`: it is in the middle of a turn. A turn that is held up says by what:
     /// `network_retry` (its request to the model got no answer and is being tried again) or `api_retry` (the
     /// model's API answered with an error and the request is being tried again). `acp_turn`: the harness is an ACP one, which
-    /// cannot be asked to pause between steps, so its turn is cancelled when `cancel_in_s` runs out.
+    /// cannot be asked to pause between steps, so its turn is cancelled when `cancel_in_s` runs out. `unsaved_files`: not an
+    /// agent, but Editor files with unsaved edits, which the restart would lose (`agent` is empty).
     pub why: String,
     /// For `acp_turn`: seconds until the restart cancels the turn (0 once it has been asked to).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub cancel_in_s: Option<u32>,
+    /// For `unsaved_files`: how many; absent when that couldn't be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub files: Option<u32>,
 }
 
 /// Where a download of a release stands.
@@ -202,17 +207,17 @@ pub struct DownloadStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub installer: Option<String>,
-    /// While `waiting`: how many agents are still in a turn.
+    /// While `waiting`: how many entries `waiting_on` has.
     #[serde(default)]
     pub waiting_for: u32,
-    /// While `waiting`: those agents, one entry each ([`WaitingOn`]). Never empty then: with nobody to wait
+    /// While `waiting`: the agents still in a turn, one entry each, and the unsaved files ([`WaitingOn`]). Never empty then: with nobody to wait
     /// for, the state is `restarting`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<WaitingOn>>")]
     pub waiting_on: Vec<WaitingOn>,
-    /// While `waiting` or `restarting`: what agents left running that the
-    /// restart stops, a line each ("Agent-1: an AgentMux instance (`task
-    /// dev`), running 9 h"; `background_work`).
+    /// While `waiting` or `restarting`: what agents left running and what runs
+    /// in terminals that the restart stops, a line each ("Agent-1: an AgentMux
+    /// instance (`task dev`), running 9 h"; `background_work`, `terminal_work`).
     #[serde(default)]
     pub stopping: Vec<String>,
     /// After a restart that was asked for and then not confirmed (the user said No, nobody answered the launcher's
@@ -573,6 +578,13 @@ pub fn current_status() -> AppUpdateStatus {
         .unwrap_or_else(|| AppUpdateStatus::initial(env!("CARGO_PKG_VERSION")))
 }
 
+/// Makes `status` what srv knows. For a test in a program of its own: every test of a program shares the one status.
+#[cfg(test)]
+pub(crate) fn set_status_for_tests(status: AppUpdateStatus) {
+    EVENT_BUS.get_or_init(|| Arc::new(crate::backend::eventbus::EventBus::new()));
+    *STATUS.get_or_init(|| RwLock::new(AppUpdateStatus::initial(env!("CARGO_PKG_VERSION")))).write() = status;
+}
+
 /// The latest release's tag, from where `releases/latest` redirects to. Not
 /// the API, so not its limit.
 async fn latest_tag(web: &reqwest::Client) -> Result<String, String> {
@@ -650,9 +662,7 @@ pub(crate) fn limited_for() -> Option<std::time::Duration> {
 
 /// What the person is told while GitHub limits the check.
 fn limited_message(until_ms: i64) -> String {
-    let at = chrono::DateTime::from_timestamp_millis(until_ms)
-        .map(|t| t.with_timezone(&chrono::Local).format("%H:%M").to_string())
-        .unwrap_or_else(|| "later".to_string());
+    let at = crate::backend::person_zone::format(until_ms, "%H:%M").unwrap_or_else(|| "later".to_string());
     format!("GitHub is limiting update checks from this computer; try again after {at}")
 }
 

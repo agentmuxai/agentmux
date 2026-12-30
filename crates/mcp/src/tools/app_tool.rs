@@ -11,9 +11,16 @@ use agentmux_common::api_types::RequestUpgradeRequest;
 
 use super::*;
 
+/// The actions that know this machine only.
+const HERE_ONLY: &[&str] = &["network", "record", "workspace", "keep_running"];
+
 pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
+    let action = str_arg(arguments, "action");
+    if let Some(action) = action.as_deref().filter(|a| HERE_ONLY.contains(a)) {
+        remote_op::this_machine_only(arguments, &format!("App {action}"))?;
+    }
     match name {
-        "App" => match str_arg(arguments, "action").as_deref() {
+        "App" => match action.as_deref() {
             Some("version") => match remote_op::host_arg(arguments) {
                 Some(host) => remote_version(arguments, cx, &host).await,
                 None => version(cx).await,
@@ -517,7 +524,16 @@ fn describe_status(st: &Value) -> String {
                     out.push_str(" It is downloaded and ready to restart into.");
                     out.push_str(&not_confirmed_words(d));
                 }
-                "waiting" => out.push_str(" A restart into it is waiting for agents to finish their turn."),
+                "waiting" => {
+                    let held = |why: &str| d["waiting_on"].as_array().is_some_and(|on| on.iter().any(|w| s(w, "why") == why));
+                    out.push_str(match (held("unsaved_files"), held("terminal_work")) {
+                        _ if held("keyring_locked") => " A restart into it is waiting for the person: the keyring is locked, and they unlock it or say to restart anyway.",
+                        (true, true) => " A restart into it is waiting for the person to save or discard unsaved changes; a command also still runs in a terminal.",
+                        (true, false) => " A restart into it is waiting for the person to save or discard unsaved changes.",
+                        (false, true) => " A restart into it is waiting for the person's answer: a command still runs in a terminal.",
+                        (false, false) => " A restart into it is waiting for agents to finish their turn.",
+                    });
+                }
                 "restarting" => out.push_str(" AgentMux is restarting into it now."),
                 // A remote answer carries no error text (srv allow-lists what leaves a machine).
                 "failed" if s(d, "error").is_empty() => out.push_str(" Its download failed."),
@@ -582,8 +598,24 @@ fn describe_outcome(o: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::test_stub::{stub_srv, Fixture};
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn an_action_that_knows_this_machine_only_refuses_a_host_and_sends_nothing() {
+        let srv = stub_srv("200 OK", json!({}));
+        let fixture = Fixture::new(&srv);
+        for action in HERE_ONLY {
+            let args = json!({ "action": action, "host": "elsewhere", "minutes": 5, "reason": "a build is running" });
+            let said = call("App", &args, &fixture.cx()).await.unwrap_err().to_string();
+            assert!(said.contains(&format!("App {action}")) && said.contains("elsewhere") && said.contains("this machine only"), "{action}: {said}");
+        }
+        assert!(srv.seen.lock().unwrap().is_empty(), "nothing was sent");
+        // An empty host is no host: the call goes out.
+        let _ = call("App", &json!({ "action": "network", "host": " " }), &fixture.cx()).await;
+        assert_eq!(srv.seen.lock().unwrap().len(), 1);
+    }
 
     #[test]
     fn a_contains_text_keeps_its_whitespace_and_only_the_empty_text_is_no_filter() {
@@ -623,6 +655,22 @@ mod tests {
         assert!(text.contains("action \"upgrade\""), "{text}");
         assert!(!text.contains("not confirmed"), "nothing unconfirmed to say: {text}");
 
+        // What a restart waits for: agents, the person's unsaved files, or their answer about a command in a terminal.
+        for (whys, words) in [
+            (&["turn"][..], &["waiting for agents to finish"][..]),
+            (&["unsaved_files"], &["waiting for the person to save or discard unsaved changes"]),
+            (&["terminal_work"], &["waiting for the person's answer: a command still runs in a terminal"]),
+            (&["unsaved_files", "terminal_work"], &["save or discard unsaved changes", "a command also still runs in a terminal"]),
+            (&["keyring_locked"], &["the keyring is locked"]),
+        ] {
+            let mut waiting = st.clone();
+            waiting["download"]["state"] = json!("waiting");
+            // As a remote answer sends it: the word alone (srv `download_summary`).
+            waiting["download"]["waiting_on"] = whys.iter().map(|why| json!({ "why": why })).collect();
+            let text = describe_status(&waiting);
+            assert!(words.iter().all(|w| text.contains(w)), "{whys:?}: {text}");
+        }
+
         // A restart that was asked for and not confirmed says when and why, from a word and a time (a remote answer's).
         for (why, words) in [("timed_out", "nobody answered"), ("no", "answered No"), ("too_late", "had lapsed"), ("unanswered", "didn't restart AgentMux in time"), ("declined", "was declined")] {
             let mut unconfirmed = st.clone();
@@ -659,7 +707,7 @@ mod tests {
             "complete": false,
             "note": "Older version folders are removed by a person."
         });
-        let text = describe_disk("area54", &report);
+        let text = describe_disk("atrium", &report);
         assert!(text.contains("data volume: 10.0 GB free of 100.0 GB"), "{text}");
         assert!(!text.contains("agents volume"), "{text}");
         assert!(text.contains("korp/agentmux: 30.0 GB+ (incremental 5.0 GB)"), "{text}");
@@ -721,8 +769,8 @@ mod tests {
         let filtered = json!({ "which": "host", "lines": 2, "matched": 7, "searched": 30000, "searched_bytes": 4194304, "whole_file": false, "text": "a\nb" });
         let asked = json!({ "level": "warn", "contains": "store" });
         assert_eq!(
-            describe_logs("Area54's", &asked, &filtered),
-            "Area54's host log (level warn or above, containing \"store\"), 7 of 30000 lines in the last 4.0 MB of the file matched; 2 returned:\na\nb"
+            describe_logs("Atrium's", &asked, &filtered),
+            "Atrium's host log (level warn or above, containing \"store\"), 7 of 30000 lines in the last 4.0 MB of the file matched; 2 returned:\na\nb"
         );
         let plain = json!({ "which": "srv", "lines": 1, "matched": 1, "searched": 1, "searched_bytes": 90, "whole_file": true, "shortened": true, "text": "x" });
         assert_eq!(

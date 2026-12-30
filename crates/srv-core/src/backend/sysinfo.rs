@@ -628,6 +628,7 @@ pub fn available_commit_gb() -> Option<f64> {
 fn get_pagefile_volume_data(_values: &mut HashMap<String, f64>) {
     #[cfg(target_os = "windows")]
     {
+        super::sysinfo_data_volume::mark_windows(_values);
         let (drive, system_managed) = agentmux_common::pagefile::pagefile_watch_target();
         if let Some((free_gb, total_gb)) = agentmux_common::pagefile::drive_free_total_gb(drive) {
             _values.insert("disk:watch:free_gb".to_string(), free_gb);
@@ -642,12 +643,8 @@ fn get_pagefile_volume_data(_values: &mut HashMap<String, f64>) {
                 "disk:pagefile_system_managed".to_string(),
                 if system_managed { 1.0 } else { 0.0 },
             );
-            // Marks which disk:vol:<mount>:* volume (get_disk_data) the
-            // pagefile-volume gauge above refers to, so the status bar can
-            // name the drive ("C:") in its Disk readout without a separate
-            // string channel — the values map is f64-only, so the letter
-            // rides in the key. Mount format matches sysinfo's Windows
-            // mount_point() ("C:\").
+            // Marks which disk:vol:<mount>:* volume (get_disk_data) the gauge above refers to, so the status bar
+            // can name the drive ("C:"): the values map is f64-only, so the letter rides in the key ("C:\").
             _values.insert(format!("disk:vol:{}:\\:watch", drive), 1.0);
             // Whether the watched (page-file) volume is also the OS's own
             // system drive -- usually true, but a custom PagingFiles entry
@@ -1108,6 +1105,7 @@ fn write_watch_summary(mount: &std::path::Path, is_system_drive: bool, values: &
     values.insert("disk:watch:total_gb".to_string(), total_gb);
     values.insert("disk:watch:free_pct".to_string(), (free_gb / total_gb) * 100.0);
     values.insert(format!("disk:vol:{mount_str}:watch"), 1.0);
+    super::sysinfo_data_volume::mark(values, &mount_str); // the watched mount backs the data dir
     values.insert(
         format!("disk:vol:{mount_str}:is_system_drive"),
         if is_system_drive { 1.0 } else { 0.0 },
@@ -1485,6 +1483,7 @@ mod watch_volume_tests {
         assert!((values["disk:watch:free_pct"] - 10.0).abs() < 1e-9);
         assert_eq!(values["disk:vol:/home:watch"], 1.0);
         assert_eq!(values["disk:vol:/home:is_system_drive"], 0.0);
+        assert_eq!(values["disk:vol:/home:data"], 1.0);
     }
 
     #[test]

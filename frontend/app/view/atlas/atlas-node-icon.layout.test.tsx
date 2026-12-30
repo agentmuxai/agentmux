@@ -3,8 +3,8 @@
 
 /**
  * The two icons on an Atlas agent node, measured in a real browser: the harness and its model badge keep their sizes
- * and stay inside the node at the map's scales, the badge is legible at the smallest fitted scale (atlas-layout.ts
- * MIN_READABLE_K), the pair is cut from the name rather than pushing it out, and the badge's ring is the theme's own
+ * and stay inside the node at the map's scales, the badge is legible at the smallest scale of a whole card
+ * (atlas-layout.ts MIN_READABLE_K), the pair is cut from the name rather than pushing it out, and the badge's ring is the theme's own
  * background in light and dark. The fixture uses the real component's markup (AtlasAgentIcon) and the real atlas.scss;
  * it skips, rather than fails, on a machine with no usable browser (layout-browser.ts findBrowser).
  */
@@ -68,7 +68,7 @@ interface Case {
 }
 const CASES: Case[] = [
     { id: "short", name: "Ann", host: "desk", provider: "claude" },
-    { id: "long", name: "An-agent-with-a-long-name", host: "starpower", provider: "codex" },
+    { id: "long", name: "An-agent-with-a-long-name", host: "stockroom", provider: "codex" },
 ];
 
 function nodeHtml(c: Case, left: number): string {

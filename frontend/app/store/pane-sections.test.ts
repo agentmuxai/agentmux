@@ -224,3 +224,19 @@ describe("the History pane, which became Audit's Conversations section", () => {
         expect(sectionProblem("audit", "nope")).toMatch(/has no "nope" section/);
     });
 });
+
+describe("the names the Swarm pane is being renamed to", () => {
+    it("reads them as today's", () => {
+        expect(movedMeta({ view: "fleet", "fleet:section": "broadcast", "term:zoom": 1.2 })).toEqual({ view: "swarm", "swarm:section": "broadcast", "term:zoom": 1.2 });
+        expect(movedMeta({ view: "swarm", "fleet:filter": "x" })).toEqual({ view: "swarm", "swarm:filter": "x" });
+        expect(movedMeta({ view: "fleet", "fleet:section": "kanban" })).toEqual({ view: "kanban" });
+    });
+
+    it("keeps today's value when both are there, and leaves other panes alone", () => {
+        expect(movedMeta({ view: "fleet", "swarm:filter": "a", "fleet:filter": "b" })).toEqual({ view: "swarm", "swarm:filter": "a" });
+        const other = { view: "term", "fleet:filter": "x" };
+        expect(movedMeta(other)).toBe(other);
+        const swarm = { view: "swarm", "swarm:filter": "a" };
+        expect(movedMeta(swarm)).toBe(swarm);
+    });
+});

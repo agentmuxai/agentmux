@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { callersOf, coveredBy, hitScript, paneBudget, panesSpent, summarizeClick, tableOf, topSelf, withPaneBudget } from "./minimize-click-lab.mjs";
+import { LabStopped, RESTORE_TRIES, callersOf, clickUntilDone, coveredBy, hitScript, paneBudget, panesSpent, restoreOrStop, summarizeClick, tableOf, topSelf, withPaneBudget } from "./minimize-click-lab.mjs";
 
 describe("coveredBy", () => {
     it("is null when the click point is on the control or inside it", () => {
@@ -173,5 +173,44 @@ describe("callersOf", () => {
             { read: "getBoundingClientRect <- pillRects lib/merge.ts:37", ms: 10 },
         ]);
         expect(callersOf(null)).toEqual({ inclusive: [], readers: [] });
+    });
+});
+
+describe("a restoring click", () => {
+    const answers = (...list) => {
+        const calls = { n: 0, waits: [] };
+        const click = async () => list[Math.min(calls.n++, list.length - 1)];
+        return { calls, click, opts: { wait: async (ms) => calls.waits.push(ms), waitMs: 5 } };
+    };
+
+    it("is done once, with no wait, when it lands", async () => {
+        const { calls, click, opts } = answers({ click: "ok" });
+        expect(await clickUntilDone(click, opts)).toEqual({ result: { click: "ok" }, tries: 1 });
+        expect(calls.waits).toEqual([]);
+    });
+
+    it("is tried again after a skip, and done when a later try lands", async () => {
+        const { calls, click, opts } = answers({ skipped: "another element covers the control: div.notice" }, { click: "ok" });
+        expect(await clickUntilDone(click, opts)).toEqual({ result: { click: "ok" }, tries: 2 });
+        expect(calls.waits).toEqual([5]);
+    });
+
+    it("gives up after the bounded number of tries and says why", async () => {
+        const { calls, click, opts } = answers({ skipped: "the pane is not on screen" });
+        expect(await clickUntilDone(click, opts)).toEqual({ result: null, tries: RESTORE_TRIES, skipped: "the pane is not on screen" });
+        expect(calls.n).toBe(RESTORE_TRIES);
+        expect(calls.waits).toHaveLength(RESTORE_TRIES - 1);
+    });
+
+    it("stops the sequence, naming the case, when it never lands", async () => {
+        const { click, opts } = answers({ skipped: "another element covers the control: div.notice" });
+        const stop = restoreOrStop("chip-busy", click, opts);
+        await expect(stop).rejects.toBeInstanceOf(LabStopped);
+        await expect(stop).rejects.toThrow(/chip-busy: the restoring click was skipped 3 times \(another element covers the control: div.notice\); stopped before measuring more/);
+    });
+
+    it("answers the click's measurement when it lands", async () => {
+        const { click, opts } = answers({ skipped: "x" }, { click: "ok" });
+        expect(await restoreOrStop("restore-idle", click, opts)).toEqual({ click: "ok" });
     });
 });

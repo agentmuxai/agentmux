@@ -177,11 +177,19 @@ export function formatTokens(n: number): string {
     return String(n);
 }
 
+/** Why a turn that cost something shows no dollars; nothing for a reason this page does not know. */
+function whyNoDollars(cost: AuditCost): string {
+    if (cost.usd_missing === "after_resume") return ` · ${t("auditShared.usdMissing.afterResume")}`;
+    if (cost.usd_missing === "older_row") return ` · ${t("auditShared.usdMissing.olderRow")}`;
+    if (cost.usd_missing === "no_price") return ` · ${t("auditShared.usdMissing.noPrice")}`;
+    return "";
+}
+
 /** "~120 tokens" for an estimate, "120 tokens" for what a provider reported. */
 export function costLabel(cost: AuditCost): string {
     const tokens = cost.input + cost.cache_read + cost.output;
     const approx = cost.basis === "estimated" ? "~" : "";
-    const usd = cost.usd !== undefined ? ` · ${approx}$${cost.usd.toFixed(cost.usd < 0.01 ? 4 : 2)}` : "";
+    const usd = cost.usd !== undefined ? ` · ${approx}$${cost.usd.toFixed(cost.usd < 0.01 ? 4 : 2)}` : whyNoDollars(cost);
     return `${t("auditShared.tokens", { tokens: `${approx}${formatTokens(tokens)}` })}${usd}`;
 }
 

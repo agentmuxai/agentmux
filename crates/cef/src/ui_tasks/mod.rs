@@ -23,6 +23,10 @@ use cef::*;
 use crate::state::AppState;
 
 mod window;
+#[cfg(not(target_os = "windows"))]
+mod close_after_panes;
+#[cfg(not(target_os = "windows"))]
+mod hide_window;
 mod page_fade;
 #[cfg(target_os = "windows")]
 mod main_focus;
@@ -32,6 +36,7 @@ mod linux_activate;
 #[cfg(not(target_os = "windows"))]
 mod window_maximized;
 mod drag;
+mod drain_floaters;
 mod pool;
 #[allow(dead_code)]
 pub(crate) mod floater_focus;
@@ -39,6 +44,8 @@ mod popup;
 mod pane_geometry;
 #[cfg(target_os = "windows")]
 mod snap_preview;
+#[cfg(any(target_os = "macos", test))]
+pub(crate) mod first_press;
 #[cfg(target_os = "macos")]
 pub mod pane_hole_mask;
 #[cfg(target_os = "macos")]
@@ -50,6 +57,8 @@ pub(crate) mod stall_watch;
 mod create_window;
 pub use create_window::{post_create_restored_window, post_create_window, post_create_window_with};
 pub use window::*;
+#[cfg(not(target_os = "windows"))]
+pub use hide_window::post_window_shown;
 pub use page_fade::post_page_fade;
 #[cfg(not(target_os = "windows"))]
 pub use window_maximized::*;
@@ -88,6 +97,13 @@ pub(crate) fn get_window_on_ui(state: &Arc<AppState>, label: &str) -> Option<Win
 /// (`commands::window::close_ask`).
 pub fn post_close_window(state: &Arc<AppState>, label: &str) {
     crate::commands::window::close_ask::approve(label);
-    let mut task = CloseWindowTask::new(state.clone(), label.to_string());
-    post_task(ThreadId::UI, Some(&mut task));
+    // Linux and macOS: a window with a Browser pane still closing waits for it (close_after_panes).
+    #[cfg(not(target_os = "windows"))]
+    close_after_panes::close_when_panes_are_gone(state, label);
+    #[cfg(target_os = "windows")]
+    {
+        state.browser_panes.close_with_window(state, label);
+        let mut task = CloseWindowTask::new(state.clone(), label.to_string());
+        post_task(ThreadId::UI, Some(&mut task));
+    }
 }

@@ -4,7 +4,7 @@
 /** Keys, focus and the pointer: what submits or cancels, and what counts as activity that defers the timeout. */
 
 import { noteQuestionActivity } from "@/app/store/question-timer";
-import { usePanelKeys, type PanelKeyContext } from "./use-panel-keys";
+import { isComposingKey, usePanelKeys, type PanelKeyContext } from "./use-panel-keys";
 import type { QuestionAnswers } from "./question-panel-answers";
 import type { QuestionTimeout } from "./question-panel-timeout";
 import type { QuestionState } from "./question-panel-state";
@@ -17,6 +17,7 @@ export function useQuestionActivity(s: QuestionState, a: QuestionAnswers, t: Que
     // a key would stop the timeout forever.
     const handleKey = (e: KeyboardEvent, { inPanel, editable }: PanelKeyContext) => {
         if (!e.repeat) noteQuestionActivity(s.timerKey);
+        if (isComposingKey(e)) return;
 
         if (e.key === "Enter" && !e.shiftKey) {
             // Outside the panel, don't hijack Enter from a real editable
@@ -28,14 +29,13 @@ export function useQuestionActivity(s: QuestionState, a: QuestionAnswers, t: Que
             e.preventDefault();
             a.submit();
         } else if (e.key === "Escape") {
-            // Same editable-target guard as Enter above, and it matters more
-            // here: Escape calls cancel() — a real, irreversible
-            // protocol-level decline delivered to the agent (agent.cancel ->
-            // behavior: "deny"). Without this guard, pressing Escape to clear
-            // the composer textarea or dismiss an unrelated search/autocomplete
-            // input anywhere in the pane would silently and permanently
-            // decline the pending question (#2950).
-            if (!inPanel && editable) return;
+            // Stricter than Enter: Escape calls cancel() — a real,
+            // irreversible protocol-level decline delivered to the agent
+            // (agent.cancel -> behavior: "deny"). Only a key from inside the
+            // panel means that. One from anywhere else closes what is open
+            // there (a picture, a dialog, a menu, a search) or clears the
+            // composer (#2950), and is left to it.
+            if (!inPanel) return;
             e.preventDefault();
             t.cancel();
         }

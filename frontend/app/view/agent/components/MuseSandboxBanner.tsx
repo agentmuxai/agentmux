@@ -10,7 +10,7 @@
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { remoteTargetOf } from "@/app/store/remote-pane-guard";
-import { isWindows } from "@/util/platformutil";
+import { srvOnWindows } from "@/app/store/srv-info";
 import { createEffect, createMemo, createSignal, onCleanup, Show, type JSX } from "solid-js";
 import { museSandboxState, refreshMuseSandbox, watchMuseSandboxUntilReady } from "../defaults/muse-sandbox-store";
 import { runMuseSandboxSetup } from "../flows/run-muse-sandbox-setup";
@@ -21,7 +21,7 @@ export function MuseSandboxBanner(props: { providerId: string; meta?: Record<str
     // on each new meta object when local vs. remote has not changed.
     const isLocal = createMemo(() => remoteTargetOf(props.meta) === null);
     createEffect(() => {
-        if (isWindows() && props.providerId === "muse" && isLocal()) void refreshMuseSandbox();
+        if (srvOnWindows() && props.providerId === "muse" && isLocal()) void refreshMuseSandbox();
     });
     // The button stays off while the setup pane is open: a second click would start a second setup and a second
     // administrator prompt. Check again turns it back on for a prompt that was declined.
@@ -39,7 +39,7 @@ export function MuseSandboxBanner(props: { providerId: string; meta?: Record<str
         stopWatching?.();
         void refreshMuseSandbox();
     };
-    const show = () => isWindows() && props.providerId === "muse" && isLocal() && museSandboxState() === "setup_required";
+    const show = () => srvOnWindows() && props.providerId === "muse" && isLocal() && museSandboxState() === "setup_required";
     return (
         <Show when={show()}>
             <div class="agent-muse-sandbox-banner" data-testid="muse-sandbox-banner">

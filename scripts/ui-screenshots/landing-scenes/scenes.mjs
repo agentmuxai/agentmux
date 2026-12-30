@@ -37,7 +37,7 @@ export const WIDGETS = {
 };
 
 /** What a new window tab starts with besides the picker, and the title each of those panes carries. */
-export const DEFAULT_PANES = { sysinfo: "CPU", swarm: "Swarm" };
+export const DEFAULT_PANES = { sysinfo: "CPU", swarm: "Fleet" };
 
 export const SCENES = [
     {

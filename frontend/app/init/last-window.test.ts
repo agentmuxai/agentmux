@@ -5,7 +5,7 @@
 // its last window closed) brings that window back (SPEC_WORKSPACES_2026_10_23.md §2).
 
 import { describe, expect, it } from "vitest";
-import { restoresLastWindow } from "./last-window";
+import { otherMainWindows, restoresLastWindow } from "./last-window";
 
 const plain = { windowIds: [] as string[], workspaceId: "", view: null, reattached: false };
 
@@ -28,6 +28,12 @@ describe("restoresLastWindow", () => {
     it("opens what it was asked for: given contents, or a pane of its own", () => {
         expect(restoresLastWindow({ ...plain, workspaceId: "ws-1" })).toBe(false);
         expect(restoresLastWindow({ ...plain, view: "sysinfo" })).toBe(false);
+    });
+
+    it("doesn't count a floating pane as an open window", () => {
+        const open = [{ label: "me" }, { label: "floating-1" }, { label: "window-2" }];
+        expect(otherMainWindows(open, "me")).toEqual([{ label: "window-2" }]);
+        expect(otherMainWindows(open.slice(0, 2), "me")).toEqual([]);
     });
 
     it("keeps its own window on a reload", () => {

@@ -173,9 +173,15 @@ fn normalized(path: &str, content: &str, work_dir: &str) -> String {
         content.replace(work_dir, "<WORKDIR>").replace(&work_dir.replace('\\', "/"), "<WORKDIR>")
     };
     if path == "CLAUDE.md" {
-        // Both launches write it through the ownership-aware writer, which puts its marker first.
+        // Both launches write it through the ownership-aware writer, which puts its marker first, and under it the
+        // record of what was written: a digest of the text, not part of it.
         let marker = crate::backend::agent_config::CLAUDE_MD_MANAGED_MARKER;
-        return content.strip_prefix(marker).unwrap_or(&content).trim_start_matches('\n').to_string();
+        let text = content.strip_prefix(marker).unwrap_or(&content).trim_start_matches('\n');
+        let text = match text.split_once('\n') {
+            Some((line, rest)) if line.starts_with("<!-- agentmux:written ") => rest,
+            _ => text,
+        };
+        return text.trim_start_matches('\n').to_string();
     }
     if !path.ends_with(".json") {
         return content;

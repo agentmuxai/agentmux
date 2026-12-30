@@ -8,10 +8,24 @@
 //! reversible by dropping the table. A row lives as long as the signature it guards can still be fresh, and the rows past
 //! that are removed whenever one is recorded.
 
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 
 use super::error::StoreError;
 use super::store::Store;
+
+/// The name delivered held messages are recorded under, apart from every sender's: no agent name starts with `!`.
+pub const DELIVERED_HELD: &str = "!digest";
+
+/// What became of a held message, by its id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeldFate {
+    /// Its row is there, unread.
+    Waiting,
+    /// Delivered by the replay, or read in the agent's inbox.
+    Landed,
+    /// Neither: its time ran out, it was refused, or it was given up.
+    Gone,
+}
 
 const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS db_jekt_seen (
         source     TEXT NOT NULL,
@@ -23,6 +37,7 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS db_jekt_seen (
 
 impl Store {
     /// Whether a signed message from `source` to `target` with `msg_id` was delivered here and its entry is still live at `now`.
+    /// `Err` when that can't be read: not the same as a message that was not delivered.
     pub fn jekt_seen_contains(&self, source: &str, target: &str, msg_id: &str, now: i64) -> Result<bool, StoreError> {
         let conn = self.conn.lock().unwrap();
         conn.execute_batch(SCHEMA)?;
@@ -32,8 +47,28 @@ impl Store {
                 params![source.to_lowercase(), target.to_lowercase(), msg_id, now],
                 |r| r.get(0),
             )
-            .ok();
+            .optional()?;
         Ok(live.is_some())
+    }
+
+    /// [`HeldFate`] of the held message `request_id`, whoever it was held for.
+    pub fn jekt_held_fate(&self, request_id: &str, now: i64) -> Result<HeldFate, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute_batch(SCHEMA)?;
+        let read_at: Option<i64> = conn
+            .query_row("SELECT read_at_ms FROM db_jekt_held WHERE request_id = ?1", params![request_id], |r| r.get(0))
+            .optional()?;
+        if let Some(read_at) = read_at {
+            return Ok(if read_at > 0 { HeldFate::Landed } else { HeldFate::Waiting });
+        }
+        let delivered: Option<i64> = conn
+            .query_row(
+                "SELECT 1 FROM db_jekt_seen WHERE source = ?1 AND msg_id = ?2 AND expires_at > ?3",
+                params![DELIVERED_HELD, request_id, now],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(if delivered.is_some() { HeldFate::Landed } else { HeldFate::Gone })
     }
 
     /// Record a delivered signed message until `expires_at`, and remove the entries that have run out at `now`.
@@ -61,6 +96,13 @@ mod tests {
     #[test]
     fn nothing_is_delivered_before_it_is_recorded() {
         assert!(!store().jekt_seen_contains("agentx", "agenty", "m-1", 1_000).unwrap());
+    }
+
+    #[test]
+    fn a_record_that_cannot_be_read_is_an_error_and_not_a_message_nobody_delivered() {
+        let s = store();
+        s.conn.lock().unwrap().execute_batch("CREATE TABLE db_jekt_seen (unrelated TEXT);").unwrap();
+        assert!(s.jekt_seen_contains("agentx", "agenty", "m-1", 1_000).is_err());
     }
 
     #[test]

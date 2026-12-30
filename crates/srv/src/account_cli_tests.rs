@@ -37,7 +37,7 @@ impl Fake {
             statuses: RefCell::new(statuses.into()),
             last: RefCell::default(),
             begin: Ok(AccountAnswer::Begun { url: "https://auth.example.test/authorize?x=1".into() }),
-            disconnect: Ok(AccountAnswer::SignedOut),
+            disconnect: Ok(AccountAnswer::SignedOut { sign_out_url: None, not_revoked: None }),
             asked: RefCell::default(),
         }
     }
@@ -248,6 +248,19 @@ async fn sign_out_asks_first_and_does_nothing_on_no() {
 }
 
 #[tokio::test]
+async fn sign_out_opens_the_sign_out_page_for_a_person_and_only_prints_it_otherwise() {
+    let page = "https://auth.example.test/logout?client_id=c";
+    for (at_a_terminal, opened) in [(true, 1), (false, 0)] {
+        let mut server = Fake::new(vec![Ok(standing_of(true, "pat@example.test", "idle"))]);
+        server.disconnect = Ok(AccountAnswer::SignedOut { sign_out_url: Some(page.into()), not_revoked: Some("the sign-in service did not answer in time".into()) });
+        let mut screen = Screen { terminal: at_a_terminal, can_open: true, ..Screen::default() };
+        assert_eq!(run(&server, &mut screen, &mut Script::default(), &Action::SignOut { yes: true }).await, 0);
+        assert_eq!(screen.opened.len(), opened);
+        assert!(screen.said_has(page) && screen.said_has("was not revoked: the sign-in service did not answer in time"), "{:?}", screen.said);
+    }
+}
+
+#[tokio::test]
 async fn sign_out_without_a_terminal_needs_yes_and_with_yes_asks_nothing() {
     let server = Fake::new(vec![Ok(standing_of(true, "pat@example.test", "idle"))]);
     let mut screen = Screen::default();
@@ -267,6 +280,15 @@ async fn sign_out_with_no_account_says_so_and_asks_nothing() {
     assert!(screen.said_has("No AgentMux account is connected") && screen.asked.is_empty());
     // A sign-in that holds only a refresh token reads as not connected: the server's idempotent sign-out is asked anyway.
     assert_eq!(server.did("disconnect"), 1);
+}
+
+#[tokio::test]
+async fn clearing_another_gateways_state_still_says_what_was_not_revoked() {
+    let mut server = Fake::new(vec![Ok(standing_of(false, "", "other_gateway"))]);
+    server.disconnect = Ok(AccountAnswer::SignedOut { sign_out_url: None, not_revoked: Some("for staging, the sign-in service could not be reached".into()) });
+    let mut screen = Screen::default();
+    assert_eq!(run(&server, &mut screen, &mut Script::default(), &Action::SignOut { yes: true }).await, 0);
+    assert!(screen.said_has("Cleared.") && screen.said_has("was not revoked: for staging, the sign-in service could not be reached"), "{:?}", screen.said);
 }
 
 #[tokio::test]

@@ -98,6 +98,8 @@ events! {
     AgentMessageAccepted: super::mps::EVENT_AGENT_MESSAGE_ACCEPTED => crate::backend::blockcontroller::MessageAcceptedEvent,
     /// A message reached srv while the agent's process was still alive, so it waits for it to end.
     AgentMessageQueued: super::mps::EVENT_AGENT_MESSAGE_QUEUED => crate::backend::blockcontroller::MessageQueuedEvent,
+    /// Messages the person typed in a pane its agent has left are in the agent's message box (`sagas::return_typed`).
+    AgentWordsReturned: super::mps::EVENT_AGENT_WORDS_RETURNED => WordsReturnedEvent,
     /// A message between two agents was handled by this srv (`message_flow`): ids and times, never its text.
     MessageFlow: super::mps::EVENT_MESSAGE_FLOW => crate::backend::message_flow::MessageFlowEvent,
     /// One of this machine's agent containers changed (`container_status`): names and states, nothing from inside it.
@@ -184,10 +186,10 @@ events! {
     WidgetStorage: super::mps::EVENT_WIDGET_STORAGE => WidgetStorageEvent,
     /// The agents' widget install requests waiting for the user.
     WidgetRequests: super::mps::EVENT_WIDGET_REQUESTS => WidgetRequestsEvent,
+    /// The packs changed, or what waits for the person did.
+    PacksChanged: super::mps::EVENT_PACKS_CHANGED => PacksChangedEvent,
     /// The agents' asks for the person's go-ahead with a host agent that shares a folder with a container agent.
     FolderOverlapAsks: super::mps::EVENT_FOLDER_OVERLAP_ASKS => FolderOverlapAsksEvent,
-    /// The agents' asks to move or forget a pin, waiting for the person.
-    PinAsks: super::mps::EVENT_PIN_ASKS => PinAsksEvent,
     /// The agents' proposals to add a service to the Jekt registry, waiting for the person.
     ServiceAsks: super::mps::EVENT_SERVICE_ASKS => ServiceAsksEvent,
     /// The Vault changed, or its agents' requests did; never an entry or a value.
@@ -226,6 +228,8 @@ events! {
     /// A sensitive request's countdown, and its end (`sagas::sensitive_window`).
     SensitivePending: crate::backend::prompt_events::EVENT_SENSITIVE_PENDING => crate::backend::prompt_events::SensitiveView,
     SensitiveCleared: crate::backend::prompt_events::EVENT_SENSITIVE_CLEARED => crate::backend::prompt_events::SensitiveClearedEvent,
+    /// A request AgentMux can't say happened or not, for the person to look at, and the end of that (`backend::sensitive_restart`).
+    SensitiveUnknown: crate::backend::prompt_events::EVENT_SENSITIVE_UNKNOWN => crate::backend::prompt_events::SensitiveUnknownEvent,
     /// An agent's start of an agent (or another act the person may stop): a one-line notice or a countdown card, and its end (`sagas::agent_notice`).
     AgentNotice: crate::backend::prompt_events::EVENT_AGENT_NOTICE => crate::backend::prompt_events::NoticeView,
     /// A question srv asks the person in a pane, as a modal over that pane, and its end (`sagas::pane_confirm`).
@@ -463,6 +467,10 @@ pub struct SingletonClaimEvent {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct PathChangedEvent {
     pub path: String,
+    /// `true` when the file is no longer there (editor only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub removed: Option<bool>,
 }
 
 /// Publish a path-changed event of type `E` to every block in `block_ids`.
@@ -470,9 +478,10 @@ pub(crate) fn publish_path_changed<E: Event<Payload = PathChangedEvent>>(
     broker: &crate::backend::mps::Broker,
     path: &std::path::Path,
     block_ids: &[String],
+    removed: bool,
 ) {
     broker.publish_event::<E>(
-        &PathChangedEvent { path: path.to_string_lossy().into_owned() },
+        &PathChangedEvent { path: path.to_string_lossy().into_owned(), removed: removed.then_some(true) },
         block_ids.iter().map(|id| format!("block:{id}")).collect(),
         0,
     );
@@ -572,18 +581,18 @@ pub struct WidgetRequestsEvent {
     pub requests: Vec<crate::backend::widget::requests::WidgetInstallRequest>,
 }
 
+/// `packs:changed`: the packs changed; `waiting` is what waits for the person now.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct PacksChangedEvent {
+    pub waiting: Vec<crate::backend::pack::store::PackAsk>,
+}
+
 /// `folderoverlapasks`: the asks now waiting for the person.
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct FolderOverlapAsksEvent {
     pub asks: Vec<crate::backend::folder_overlap_asks::FolderAsk>,
-}
-
-/// `pinasks`: the asks now waiting for the person.
-#[derive(Debug, Clone, Serialize, ts_rs::TS)]
-#[ts(export, export_to = "../../../frontend/types/rpc/")]
-pub struct PinAsksEvent {
-    pub asks: Vec<crate::backend::pin_asks::PinAsk>,
 }
 
 /// `serviceasks`: the proposals now waiting for the person.
@@ -869,6 +878,10 @@ pub struct IncidentEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub evidence: Option<String>,
+    /// When it was closed, for one that srv closed itself: the window takes its notice away.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub acknowledged_at_ms: Option<u64>,
 }
 
 impl From<&agentmux_common::incidents::Incident> for IncidentEvent {
@@ -882,6 +895,7 @@ impl From<&agentmux_common::incidents::Incident> for IncidentEvent {
             did: i.did.clone(),
             lost: i.lost.clone(),
             evidence: i.evidence.clone(),
+            acknowledged_at_ms: i.acknowledged_at_ms,
         }
     }
 }
@@ -903,6 +917,35 @@ pub struct ResumeRetryEvent {
     #[serde(rename = "startedAt", skip_serializing_if = "Option::is_none")]
     #[ts(rename = "startedAt", optional)]
     pub started_at: Option<String>,
+}
+
+/// A message the person typed that nothing had run, as they typed it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct ReturnedMessage {
+    pub text: String,
+    pub files: Vec<crate::backend::rpc_types::AttachmentRef>,
+    /// The pane held it for an outage, and holds it no more. Not set: it waited in the agent's queue.
+    pub held: bool,
+}
+
+/// The `agent-words-returned` event's payload (`mps_events::AgentWordsReturned`).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct WordsReturnedEvent {
+    /// The pane the messages waited in.
+    pub from_block: String,
+    /// The pane that has the agent now; the same one when the agent left this AgentMux.
+    pub to_block: String,
+    pub agent_id: String,
+    /// In the order typed.
+    pub messages: Vec<ReturnedMessage>,
+    /// All of them are in the agent's stored draft too, which a message box reads when it opens.
+    pub in_draft: bool,
+    /// When the last of them was put there, in Unix ms: a message box that read a draft stored before this has not all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub draft_saved_at: Option<i64>,
 }
 
 /// `schema()` and `per_id_schema()` as the JSON the event-schema export writes: one row per event,

@@ -13,14 +13,18 @@ import { tip } from "@/app/element/tip";
 import { makeIconClass } from "@/util/util";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { serverCapIs } from "@/app/store/server-caps";
+import type { DroneBlockState } from "@/types/rpc/DroneBlockState";
 import type { NextRunEntry } from "@/types/rpc/NextRunEntry";
 import type { RunRow } from "@/types/rpc/RunRow";
 import type { DroneViewModel } from "./drone-model";
 import { DroneRunsModel } from "./drone-runs-model";
+import { DroneRunAnswer } from "./drone-run-answer";
 import { openLink } from "@/app/store/global";
 import { revealBlock } from "@/app/util/reveal-block";
 import { openDestination } from "@/app/deeplinks/open";
 import { triggerKindIcon, triggerKindLabel } from "./drone-trigger-kind";
+import { ArtPicture, OutcomeGlyph } from "@/app/view/art/ArtGlyph";
 import { costText, droppedText, inWords, reasonText } from "../warden-jobs/jobs-format";
 import { CloudReporters } from "../warden-jobs/cloud-reporters";
 
@@ -54,13 +58,22 @@ const RESULT_TONES: Record<string, PillTone> = {
     pending: "neutral",
 };
 
+/** A step's status as a run result, for its pill's tone; any other status reads as running. */
+const STEP_RESULTS: Record<string, string> = { done: "done", error: "failed", skipped: "skipped", waiting: "waiting" };
+
 function fmtDateTime(ms: number): string {
     return new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "short" }).format(ms);
 }
 
+/** When the run started: one that waited for its agent keeps the first try's time (`started_at_ms` moves to the send). */
+function startedAt(row: RunRow): number {
+    const waited = (row.links as { waited_since_ms?: unknown } | undefined)?.waited_since_ms;
+    return typeof waited === "number" ? waited : row.started_at_ms;
+}
+
 function fmtTook(row: RunRow, nowMs: number): string {
     const end = row.ended_at_ms ?? nowMs;
-    const secs = Math.max(0, Math.round((end - row.started_at_ms) / 1000));
+    const secs = Math.max(0, Math.round((end - startedAt(row)) / 1000));
     if (secs < 60) return `${secs}s`;
     const mins = Math.floor(secs / 60);
     if (mins < 60) return `${mins}m ${secs % 60}s`;
@@ -128,7 +141,7 @@ function RunHistoryRow(props: { row: RunRow; nowMs: number; selected: boolean; s
             class={`drone-runs-row${props.selected ? " drone-runs-row--selected" : ""}${row().failing ? " drone-runs-row--failing" : ""}`}
             onClick={() => props.select()}
         >
-            <span class="drone-runs-cell drone-runs-when">{fmtDateTime(row().started_at_ms)}</span>
+            <span class="drone-runs-cell drone-runs-when">{fmtDateTime(startedAt(row()))}</span>
             <span class="drone-runs-cell drone-runs-drone">
                 <Show when={cloud()} fallback={row().drone_gone ? t("drone.runs.droneGone") : row().drone_name}>
                     <Pill icon="cloud">{t("drone.runs.cloudMark")}</Pill> {row().reporter || row().job_name}
@@ -139,7 +152,10 @@ function RunHistoryRow(props: { row: RunRow; nowMs: number; selected: boolean; s
             </span>
             <span class="drone-runs-cell drone-runs-took">{fmtTook(row(), props.nowMs)}</span>
             <span class="drone-runs-cell">
-                <Pill tone={RESULT_TONES[row().result] ?? "neutral"}>{RESULT_LABELS[row().result]?.() ?? row().result}</Pill>
+                <Pill tone={RESULT_TONES[row().result] ?? "neutral"}>
+                    <OutcomeGlyph result={row().result} animateKey={`run:${row().id}:${row().result}`} />
+                    {RESULT_LABELS[row().result]?.() ?? row().result}
+                </Pill>
             </span>
             <span class="drone-runs-cell drone-runs-cost">{costText(row().cost_usd, row().cost_known)}</span>
         </Button>
@@ -172,14 +188,109 @@ function reportedLinks(row: RunRow): { label: string; url: string }[] {
         .filter((l) => l.url.startsWith("https://"));
 }
 
-function kanbanTaskOf(row: RunRow): { id: string; num: number } | null {
-    const task = (row.links as { kanban_task?: { id?: unknown; num?: unknown } } | undefined)?.kanban_task;
-    return typeof task?.num === "number" && typeof task.id === "string" ? { id: task.id, num: task.num } : null;
+/**
+ * The run's Kanban task: a `task` job's run carries its bare number, an incident's run `{ id, num }`, with no number
+ * for a task on another board (`num` null).
+ */
+function kanbanTaskOf(row: RunRow): { num: number | null } | null {
+    const task = (row.links as { kanban_task?: unknown } | undefined)?.kanban_task;
+    if (typeof task === "number") return { num: task };
+    const { id, num } = (task ?? {}) as { id?: unknown; num?: unknown };
+    return typeof id === "string" ? { num: typeof num === "number" ? num : null } : null;
 }
 
 function transcriptBlock(row: RunRow): string | null {
     const transcript = (row.links as { transcript?: { block_id?: unknown } } | undefined)?.transcript;
     return typeof transcript?.block_id === "string" && transcript.block_id ? transcript.block_id : null;
+}
+
+/** AgentMux stopped while one of the run's steps was running, and the run asks what to do with it (srv: jobs/answer.rs). */
+function waitsForAnswer(row: RunRow): boolean {
+    return row.ended_at_ms == null && !!(row.links as { needs_answer?: unknown } | undefined)?.needs_answer;
+}
+
+/** Its message isn't sent yet (srv keeps the run `pending`): the agent isn't running and the run tries again, or the
+ *  message is held for the agent. */
+function waitsForAgent(row: RunRow): boolean {
+    return row.result === "pending" && row.ended_at_ms == null && (row.reason === "target_stopped" || row.reason === "held");
+}
+
+/** Its message went from the hold after the Drone run had ended, so that run's Message step still says it was held. */
+function sentFromHold(row: RunRow): boolean {
+    return (row.links as { sent_from_hold?: unknown } | undefined)?.sent_from_hold === true;
+}
+
+/** A Message step that ended with its message kept for later (srv: executor/blocks/message.rs): nothing was delivered. */
+function heldMessage(output: unknown): boolean {
+    const out = output as { delivered?: unknown; held?: unknown } | null | undefined;
+    return out?.held === true && out.delivered === false;
+}
+
+function tookText(row: RunRow): string {
+    if (row.ended_at_ms != null) return fmtTook(row, row.ended_at_ms);
+    if (waitsForAnswer(row)) return t("drone.runs.waitingForAnswer");
+    return t(waitsForAgent(row) ? "drone.runs.waitingForAgent" : "drone.runs.stillRunning");
+}
+
+/** The drone run the person can answer: one that stopped mid-step and has not ended; else null. */
+function answerable(row: RunRow): string | null {
+    return row.result === "needs_attention" && row.ended_at_ms == null ? row.drone_run_id : null;
+}
+
+/** One step of the run, with what its status means for a run whose message was kept for later. */
+function RunStep(props: { blockId: string; step: DroneBlockState; row: RunRow }): JSX.Element {
+    // The try that found no agent isn't a failed step while the run still waits.
+    const unsent = () => props.step.status === "error" && waitsForAgent(props.row);
+    const held = () => props.step.status === "done" && heldMessage(props.step.output);
+    const sentLater = () => props.step.status === "error" && sentFromHold(props.row);
+    const status = () => {
+        if (sentLater()) return "done";
+        return unsent() || held() ? "waiting" : props.step.status;
+    };
+    const text = () => {
+        if (sentLater()) return t("drone.runs.sentFromHold");
+        if (unsent()) return t("drone.runs.notSentYet");
+        if (held()) return t("drone.runs.heldForAgent");
+        return props.step.error || stepText(props.step.output);
+    };
+    return (
+        <div class="drone-runs-step">
+            <span class="drone-runs-step-id">{props.blockId}</span>
+            <Pill tone={RESULT_TONES[STEP_RESULTS[status()] ?? "running"] ?? "neutral"}>
+                <OutcomeGlyph result={status()} animateKey={`step:${props.row.id}:${props.blockId}:${status()}`} />
+                {held() ? t("drone.runs.stepHeld") : status()}
+            </Pill>
+            <span class="drone-runs-step-text">{text()}</span>
+        </div>
+    );
+}
+
+/** What is known about the run, and what to do when it waits for an answer. */
+function RunFields(props: { row: RunRow }): JSX.Element {
+    const row = () => props.row;
+    const field = (label: string, value: JSX.Element) => (
+        <div class="drone-runs-detail-field">
+            <span class="drone-runs-detail-label">{label}</span>
+            <span class="drone-runs-detail-value">{value}</span>
+        </div>
+    );
+    return (
+        <>
+            <div class="drone-runs-detail-grid">
+                {field(t("drone.runs.colStartedBy"), startedBy(row()))}
+                {field(t("drone.runs.started"), fmtDateTime(startedAt(row())))}
+                {row().scheduled_for_ms != null ? field(t("drone.runs.scheduled"), fmtDateTime(row().scheduled_for_ms)) : null}
+                {field(t("drone.runs.colTook"), tookText(row()))}
+                {row().reason ? field(t("drone.runs.reason"), reasonText(row().reason)) : null}
+                {field(t("drone.runs.colCost"), costText(row().cost_usd, row().cost_known))}
+                {row().account_id ? field(t("drone.runs.account"), row().account_id) : null}
+                {!waitsForAnswer(row()) && !waitsForAgent(row()) && (row().summary || row().outcome) ? field(t("drone.runs.summary"), row().summary || row().outcome) : null}
+            </div>
+            <Show when={waitsForAnswer(row())}>
+                <p class="drone-runs-note">{t("drone.runs.waitingForAnswerHelp")}</p>
+            </Show>
+        </>
+    );
 }
 
 function RunDetail(props: { runs: DroneRunsModel; openDrone: (row: RunRow) => Promise<void>; close: () => void }): JSX.Element {
@@ -189,12 +300,6 @@ function RunDetail(props: { runs: DroneRunsModel; openDrone: (row: RunRow) => Pr
     const kanban = () => kanbanTaskOf(row());
     const cloudLink = () => (row().cloud_run_now_link?.startsWith("https://") ? row().cloud_run_now_link : null);
     const steps = () => Object.entries(props.runs.steps()?.block_states ?? {});
-    const field = (label: string, value: JSX.Element) => (
-        <div class="drone-runs-detail-field">
-            <span class="drone-runs-detail-label">{label}</span>
-            <span class="drone-runs-detail-value">{value}</span>
-        </div>
-    );
     return (
         <section class="drone-runs-detail" aria-label={t("drone.section.runs")}>
             <div class="drone-runs-detail-head">
@@ -210,16 +315,10 @@ function RunDetail(props: { runs: DroneRunsModel; openDrone: (row: RunRow) => Pr
                     {t("drone.runs.close")}
                 </Button>
             </div>
-            <div class="drone-runs-detail-grid">
-                {field(t("drone.runs.colStartedBy"), startedBy(row()))}
-                {field(t("drone.runs.started"), fmtDateTime(row().started_at_ms))}
-                {row().scheduled_for_ms != null ? field(t("drone.runs.scheduled"), fmtDateTime(row().scheduled_for_ms)) : null}
-                {field(t("drone.runs.colTook"), row().ended_at_ms != null ? fmtTook(row(), row().ended_at_ms) : t("drone.runs.stillRunning"))}
-                {row().reason ? field(t("drone.runs.reason"), reasonText(row().reason)) : null}
-                {field(t("drone.runs.colCost"), costText(row().cost_usd, row().cost_known))}
-                {row().account_id ? field(t("drone.runs.account"), row().account_id) : null}
-                {row().summary || row().outcome ? field(t("drone.runs.summary"), row().summary || row().outcome) : null}
-            </div>
+            <RunFields row={row()} />
+            <Show keyed when={answerable(row())}>
+                {(runId) => <DroneRunAnswer runId={runId} reason={props.runs.steps()?.error} onAnswered={() => void props.runs.refresh()} />}
+            </Show>
             <Show when={row().source === "cloud"}>
                 <p class="drone-runs-note">
                     <Show when={cloudLink()} fallback={row().cloud_run_now_ask_owner ? `${t("drone.runs.askOwner")} ${row().cloud_run_now_ask_owner}` : null}>
@@ -256,7 +355,7 @@ function RunDetail(props: { runs: DroneRunsModel; openDrone: (row: RunRow) => Pr
                                 icon="table-columns"
                                 onClick={() => openDestination({ view: "kanban" }, { source: { kind: "person", via: "click" } })}
                             >
-                                {t("drone.runs.kanbanTask", { num: task().num })}
+                                {task().num === null ? t("drone.runs.kanbanTaskElsewhere") : t("drone.runs.kanbanTask", { num: task().num })}
                             </Button>
                         )}
                     </Show>
@@ -265,17 +364,7 @@ function RunDetail(props: { runs: DroneRunsModel; openDrone: (row: RunRow) => Pr
             <Show when={steps().length > 0}>
                 <div class="drone-runs-steps">
                     <span class="drone-runs-detail-label">{t("drone.runs.steps")}</span>
-                    <For each={steps()}>
-                        {([blockId, st]) => (
-                            <div class="drone-runs-step">
-                                <span class="drone-runs-step-id">{blockId}</span>
-                                <Pill tone={RESULT_TONES[st.status === "done" ? "done" : st.status === "error" ? "failed" : st.status === "skipped" ? "skipped" : "running"] ?? "neutral"}>
-                                    {st.status}
-                                </Pill>
-                                <span class="drone-runs-step-text">{st.error || stepText(st.output)}</span>
-                            </div>
-                        )}
-                    </For>
+                    <For each={steps()}>{([blockId, st]) => <RunStep blockId={blockId} step={st} row={row()} />}</For>
                 </div>
             </Show>
         </section>
@@ -288,6 +377,10 @@ function NextStrip(props: { runs: DroneRunsModel; openDrone: (droneId: string) =
         <Show when={runs.nextRuns().length > 0}>
             <section class="drone-runs-next" aria-label={t("drone.runs.nextRuns")}>
                 <h3 class="drone-runs-next-title">{t("drone.runs.nextRuns")}</h3>
+                {/* A cloud workspace that is stopped runs nothing, whatever a countdown says. */}
+                <Show when={serverCapIs("update.who", "cloud")}>
+                    <p class="drone-runs-note">{t("drone.runs.onlyWhileWorkspaceOn")}</p>
+                </Show>
                 <For each={runs.nextRuns()}>
                     {(entry) => (
                         <NextStripRow
@@ -334,6 +427,43 @@ function RunsFilters(props: { runs: DroneRunsModel; droneOptions: { value: strin
     );
 }
 
+/** The history list: its column head, the rows (or the empty picture and line), and the older-runs paging. */
+function RunsHistory(props: { runs: DroneRunsModel }): JSX.Element {
+    const runs = props.runs;
+    return (
+        <>
+            <div class="drone-runs-list-head" aria-hidden="true">
+                <span>{t("drone.runs.colWhen")}</span>
+                <span>{t("drone.runs.colDrone")}</span>
+                <span>{t("drone.runs.colStartedBy")}</span>
+                <span>{t("drone.runs.colTook")}</span>
+                <span>{t("drone.runs.colResult")}</span>
+                <span>{t("drone.runs.colCost")}</span>
+            </div>
+            <Show
+                when={runs.runs().length > 0}
+                fallback={
+                    <div class="drone-runs-empty">
+                        <ArtPicture />
+                        <p class="drone-runs-note">{t("drone.runs.none")}</p>
+                    </div>
+                }
+            >
+                <For each={runs.runs()}>
+                    {(row) => <RunHistoryRow row={row} nowMs={runs.nowMs()} selected={runs.selectedId() === row.id} select={() => runs.select(row)} />}
+                </For>
+            </Show>
+            <Show when={runs.hasMore()}>
+                <div class="drone-runs-older">
+                    <Button density="compact" disabled={runs.busyKey() !== ""} onClick={() => runs.loadOlder()}>
+                        {t("drone.runs.olderRuns")}
+                    </Button>
+                </div>
+            </Show>
+        </>
+    );
+}
+
 export function DroneRunsSection(props: { model: DroneViewModel }): JSX.Element {
     const m = props.model;
     const runs = new DroneRunsModel((n) => m.setJobsFailing(n));
@@ -358,7 +488,7 @@ export function DroneRunsSection(props: { model: DroneViewModel }): JSX.Element 
     // a run with no drone run id has no step trace to show active there.
     const openDrone = async (droneId: string, runId?: string | null): Promise<void> => {
         m.selectSection("drones");
-        await m.openDrone(droneId);
+        if ((await m.openDrone(droneId)) === false) return;
         if (runId) m.selectActiveRun(runId);
     };
     const droneOptions = createMemo(() => {
@@ -404,26 +534,7 @@ export function DroneRunsSection(props: { model: DroneViewModel }): JSX.Element 
                 <Show when={runs.selectedRow()}>
                     <RunDetail runs={runs} openDrone={(row) => openDrone(row.drone_id, row.drone_run_id)} close={() => runs.select(null)} />
                 </Show>
-                <div class="drone-runs-list-head" aria-hidden="true">
-                    <span>{t("drone.runs.colWhen")}</span>
-                    <span>{t("drone.runs.colDrone")}</span>
-                    <span>{t("drone.runs.colStartedBy")}</span>
-                    <span>{t("drone.runs.colTook")}</span>
-                    <span>{t("drone.runs.colResult")}</span>
-                    <span>{t("drone.runs.colCost")}</span>
-                </div>
-                <Show when={runs.runs().length > 0} fallback={<p class="drone-runs-note">{t("drone.runs.none")}</p>}>
-                    <For each={runs.runs()}>
-                        {(row) => <RunHistoryRow row={row} nowMs={runs.nowMs()} selected={runs.selectedId() === row.id} select={() => runs.select(row)} />}
-                    </For>
-                </Show>
-                <Show when={runs.hasMore()}>
-                    <div class="drone-runs-older">
-                        <Button density="compact" disabled={runs.busyKey() !== ""} onClick={() => runs.loadOlder()}>
-                            {t("drone.runs.olderRuns")}
-                        </Button>
-                    </div>
-                </Show>
+                <RunsHistory runs={runs} />
             </div>
         </div>
     );

@@ -11,14 +11,26 @@ use crate::backend::jekt_receipts::Owed;
 
 /// The answer to give the sender of `req` when `req` is a copy of a message already taken: `Err` with it, never delivered. `Ok`
 /// for a first copy, and for a message that did not ask for receipts (it has no outbox on the sender's side and no copy to answer).
-pub(super) fn answer_copy(req: &InjectionRequest) -> Result<(), serde_json::Value> {
+/// While the record can't be read the message waits, as it does for its claim (`replay::reserve_in_turn`).
+pub(super) async fn answer_copy(req: &InjectionRequest) -> Result<(), serde_json::Value> {
     if req.delivery_tier.as_deref() != Some("lan") || req.lan_verified != Some(true) {
         return Ok(());
     }
     let Some(owed) = Owed::of(req) else { return Ok(()) };
-    let now = now_unix_secs();
-    let answer = crate::backend::jekt_dedup::answer_for(&owed.to, &owed.from, &owed.msg, &owed.digest, &owed.env, now);
-    answered(req, &owed, answer, super::replay::claimed(req, now))
+    let mut patience = super::replay::Patience::new();
+    loop {
+        match record_of(req, &owed, now_unix_secs()) {
+            Ok((answer, claimed)) => return answered(req, &owed, answer, claimed),
+            Err(why) => patience.again(req, &why).await?,
+        }
+    }
+}
+
+/// What this machine's records say of the copy `req` is, and whether another copy is on its way here.
+fn record_of(req: &InjectionRequest, owed: &Owed, now: i64) -> Result<(Answer, bool), super::replay::Wait> {
+    let answer = crate::backend::jekt_dedup::answer_for(&owed.to, &owed.from, &owed.msg, &owed.digest, &owed.env, now)
+        .map_err(|e| super::replay::Wait::Store(e.to_string()))?;
+    Ok((answer, super::replay::claimed(req, now)?))
 }
 
 /// `answer` to the copy `req` is, as `owed` names it: the receipt it earns is sent, and the sender gets the one line that says so.
@@ -83,7 +95,7 @@ mod tests {
                 reply: "optional",
                 priority: "normal",
                 expires: None,
-                due: asked.then(|| Box::new(Due { msg: "msg-copy-0001".into(), env: "env-2".into(), digest: "digest".into() })),
+                due: asked.then(|| Box::new(Due { msg: "msg-copy-0001".into(), env: "env-2".into(), digest: "digest".into(), to: "beeb".into() })),
                 quote: None,
                 order: None, service: None,
             }),
@@ -92,16 +104,16 @@ mod tests {
     }
 
     fn owed() -> Owed {
-        Owed { msg: "msg-copy-0001".into(), env: "env-2".into(), from: "beeb".into(), to: "agenty".into(), digest: "digest".into(), expires: None }
+        Owed { msg: "msg-copy-0001".into(), env: "env-2".into(), from: "beeb".into(), to: "agenty".into(), digest: "digest".into(), expires: None, install: String::new() }
     }
 
-    #[test]
-    fn only_a_verified_lan_message_that_asked_for_receipts_is_looked_up() {
+    #[tokio::test]
+    async fn only_a_verified_lan_message_that_asked_for_receipts_is_looked_up() {
         // With no record store attached, nothing is a copy: the first copy goes on.
-        assert!(answer_copy(&arrived("lan", true, true)).is_ok());
-        assert!(answer_copy(&arrived("lan", false, true)).is_ok(), "an unproven message is not answered");
-        assert!(answer_copy(&arrived("host", true, true)).is_ok());
-        assert!(answer_copy(&arrived("lan", true, false)).is_ok(), "the sender asked for no receipts");
+        assert!(answer_copy(&arrived("lan", true, true)).await.is_ok());
+        assert!(answer_copy(&arrived("lan", false, true)).await.is_ok(), "an unproven message is not answered");
+        assert!(answer_copy(&arrived("host", true, true)).await.is_ok());
+        assert!(answer_copy(&arrived("lan", true, false)).await.is_ok(), "the sender asked for no receipts");
     }
 
     #[test]

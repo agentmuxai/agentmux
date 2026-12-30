@@ -38,3 +38,11 @@ pub mod test_support;
 
 #[cfg(any(test, feature = "test-support"))]
 mod tls_test_init;
+
+#[cfg(test)]
+mod own_folder_test_init;
+
+// This test binary must hold this checkout's code, not another clone's from
+// a shared target directory (`agentmux_common::checkout`).
+#[cfg(test)]
+agentmux_common::checkout_guard!(agentmux_remote::CHECKOUT_DIR, agentmux_procstats::CHECKOUT_DIR);

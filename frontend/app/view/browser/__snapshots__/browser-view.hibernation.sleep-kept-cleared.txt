@@ -1,7 +1,7 @@
-diag view-mount window_label=main initial-urlAtom="https://example.com/page"
+diag view-mount window_label=main initial-urlAtom=https://example.com
 model.clearSleepKept
 register pane
 diag [hibernate] wake-start why=show visible=true
-diag view-mount window_label=main initial-urlAtom="https://example.com/page"
+diag view-mount window_label=main initial-urlAtom=https://example.com
 register pane
 diag [hibernate] wake-start why=show visible=true

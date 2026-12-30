@@ -9,6 +9,7 @@
 use crate::backend::blockcontroller;
 use crate::backend::obj::{self, Block, Tab, Window, Workspace};
 use crate::backend::storage::store::Store;
+use crate::server::AppState;
 
 use super::{resolve_tab_id, resolve_tab_id_for_block};
 
@@ -25,10 +26,11 @@ fn is_agent_block_of(mstore: &Store, block: &Block, agent_uid: &str) -> bool {
     !obj::is_history_reader(&block.meta)
         && (["agentId", "agent:id"].iter().any(|key| obj::meta_get_string(&block.meta, key, "") == agent_uid)
             || (obj::meta_get_string(&block.meta, "view", "") == "agent"
+                && !obj::is_empty_agent_pane(&block.meta)
                 && mstore.instance_get_by_block_id(&block.oid).ok().flatten().is_some_and(|i| i.id == agent_uid)))
 }
 
-fn is_parked(block: &Block) -> bool {
+pub(crate) fn is_parked(block: &Block) -> bool {
     obj::meta_get_bool(&block.meta, crate::persist_subscriber::parked::PARKED_META_KEY, false)
 }
 
@@ -36,6 +38,27 @@ fn is_parked(block: &Block) -> bool {
 /// (`open_in_other_pane`): it is not the one that holds the conversation.
 fn lost_the_conversation(block: &Block) -> bool {
     block.meta.get(blockcontroller::core::META_LAST_FAILURE).and_then(|f| f.get("code")).and_then(|c| c.as_str()) == Some("open_in_other_pane")
+}
+
+/// Whether the block's agent stays when its pane's view goes: the block is in no tab (`Command::ParkBlock`: detached, or
+/// kept when its pane closed) or a close would park it (`park_agents::keeps_block`), it has a controller, and its agent
+/// was not stopped, and what is registered on it is the agent it belongs to now (a pane that went to another agent
+/// unregisters the first). The pane's × takes the view away before srv parks the block, so "parked" alone comes too late. A
+/// controller that runs one process per turn (every container agent) reads as done between turns, so the process says
+/// nothing here: a stop is what `agent:desired` records. False for an empty or unknown id.
+pub(crate) fn stays_without_its_view(state: &AppState, block_id: &str) -> bool {
+    use super::agent_attach::{desired_of, DESIRED_STOPPED};
+    if block_id.is_empty() || blockcontroller::get_controller(block_id).is_none() {
+        return false;
+    }
+    let Some(registered) = state.reactive_handler.get_agent_by_block(block_id).and_then(|r| r.uid) else {
+        return false;
+    };
+    state.mstore.get::<Block>(block_id).ok().flatten().is_some_and(|b| {
+        desired_of(&b).as_deref() != Some(DESIRED_STOPPED)
+            && (is_parked(&b) || crate::sagas::park_agents::keeps_block(state, block_id))
+            && crate::sagas::park_agents::agent_now(state, block_id).as_deref() == Some(registered.as_str())
+    })
 }
 
 /// Whether the block runs its agent now: a controller that has not ended. A stopped one stays

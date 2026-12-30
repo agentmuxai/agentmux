@@ -46,16 +46,16 @@ pub fn profiles_file_path() -> Option<PathBuf> {
     crate::registry::shared_guard::state_dir().map(|dir| dir.join(PROFILES_FILE_NAME))
 }
 
-/// The list. A missing or empty file is "no profiles yet"; a present but
+/// The list. A missing file is "no profiles yet"; a present but empty or
 /// unparseable one is an error, not an empty list that would look like the
-/// profiles vanished.
+/// profiles vanished (this writes through a rename, so it never leaves one).
 pub fn read_profiles(path: &Path) -> Result<Vec<BrowserProfile>, String> {
     if !path.exists() {
         return Ok(Vec::new());
     }
     let content = std::fs::read_to_string(path).map_err(|e| format!("read browser profiles: {e}"))?;
     if content.trim().is_empty() {
-        return Ok(Vec::new());
+        return Err("read browser profiles: the file is empty".to_string());
     }
     serde_json::from_str(&content).map_err(|e| format!("parse browser profiles: {e}"))
 }
@@ -277,6 +277,8 @@ mod tests {
         assert_eq!(read_profiles(&path).unwrap(), ps);
         std::fs::write(&path, "{not json").unwrap();
         assert!(read_profiles(&path).is_err());
+        std::fs::write(&path, "  ").unwrap();
+        assert!(read_profiles(&path).is_err(), "an emptied file is not a list with no profiles");
     }
 
     #[test]

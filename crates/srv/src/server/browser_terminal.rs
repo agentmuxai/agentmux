@@ -655,7 +655,7 @@ async fn finish_typing(
     };
     note(pane, agent, Kind::Terminal).detail(&detail).how(how).record(state);
     tracing::info!(
-        agent_id = %agent, pane = %pane, origin = %origin, keys = sent, of = total,
+        agent_id = %agent, pane = %pane, origin = %crate::server::browser_identity::address_for_log(state, block_id, origin), keys = sent, of = total,
         "[browser-terminal] typed into a web terminal under the person's grant"
     );
 

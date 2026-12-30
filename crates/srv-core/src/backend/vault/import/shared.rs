@@ -105,6 +105,18 @@ pub(super) fn label_of(title: &str, site: &str, username: &str) -> String {
     label
 }
 
+/// A login that holds only a one-time code key (an authenticator account with no password yet) is a login too:
+/// this is it, or why `totp` can't make codes.
+pub(super) fn code_only_login(label: &str, username: &str, site: &str, totp: &str) -> Result<Incoming, String> {
+    super::super::totp::Totp::parse(totp)?;
+    Ok(Incoming::new("login", label).part("totp", totp).field("site", site).field("username", username))
+}
+
+/// What a skipped one-time code key is listed as.
+pub(super) fn code_label(label: &str) -> String {
+    format!("{label} (its one-time code key)")
+}
+
 /// What a reader collects.
 #[derive(Default)]
 pub(super) struct Sink {
@@ -118,10 +130,20 @@ impl Sink {
     }
 
     /// A login. `secret` is the text to seal beside it (notes, custom fields). A row with no
-    /// password but something to keep is kept as a note, with where and who it was filed under; a
-    /// row with nothing is listed as skipped.
+    /// password but a one-time code key is a login with that key; one with only something else to
+    /// keep is kept as a note, with where and who it was filed under; a row with nothing is listed
+    /// as skipped.
     pub fn login(&mut self, label: &str, username: &str, password: &str, site: &str, totp: &str, secret: &str, tag: &str) {
         if password.is_empty() {
+            match present(totp).map(|t| code_only_login(label, username, site, t)) {
+                Some(Ok(login)) => {
+                    self.entries.push(login.tag(tag));
+                    self.notes_of(label, secret, tag);
+                    return;
+                }
+                Some(Err(why)) => self.skip(&code_label(label), &why),
+                None => {}
+            }
             if secret.trim().is_empty() {
                 self.skip(label, "it has no password");
                 return;

@@ -54,34 +54,51 @@ struct KeyRules {
     allowed: Vec<Value>,
     minimum: Option<f64>,
     maximum: Option<f64>,
+    /// `0` is allowed although it is under `minimum` (the schema's `anyOf`).
+    or_zero: bool,
+}
+
+fn schema() -> &'static Value {
+    static SCHEMA: OnceLock<Value> = OnceLock::new();
+    SCHEMA.get_or_init(|| serde_json::from_str(include_str!("../../../../../schema/settings.json")).unwrap_or_default())
+}
+
+fn rules_from(def: &Value) -> KeyRules {
+    let types = match def.get("type") {
+        Some(Value::String(t)) => vec![t.clone()],
+        Some(Value::Array(list)) => list.iter().filter_map(|t| t.as_str().map(str::to_owned)).collect(),
+        _ => Vec::new(),
+    };
+    let any: &[Value] = def.get("anyOf").and_then(Value::as_array).map_or(&[], Vec::as_slice);
+    KeyRules {
+        types,
+        allowed: def.get("enum").and_then(Value::as_array).cloned().unwrap_or_default(),
+        minimum: def.get("minimum").or_else(|| any.iter().find_map(|a| a.get("minimum"))).and_then(Value::as_f64),
+        maximum: def.get("maximum").and_then(Value::as_f64),
+        or_zero: any.iter().any(|a| a.get("const").and_then(Value::as_f64) == Some(0.0)),
+    }
 }
 
 fn schema_rules() -> &'static HashMap<String, KeyRules> {
     static RULES: OnceLock<HashMap<String, KeyRules>> = OnceLock::new();
     RULES.get_or_init(|| {
-        const SCHEMA: &str = include_str!("../../../../../schema/settings.json");
-        let schema: Value = serde_json::from_str(SCHEMA).unwrap_or_default();
-        let Some(props) = schema.pointer("/$defs/SettingsType/properties").and_then(Value::as_object) else {
-            return HashMap::new();
-        };
-        props
-            .iter()
-            .map(|(key, def)| {
-                let types = match def.get("type") {
-                    Some(Value::String(t)) => vec![t.clone()],
-                    Some(Value::Array(list)) => list.iter().filter_map(|t| t.as_str().map(str::to_owned)).collect(),
-                    _ => Vec::new(),
-                };
-                let rules = KeyRules {
-                    types,
-                    allowed: def.get("enum").and_then(Value::as_array).cloned().unwrap_or_default(),
-                    minimum: def.get("minimum").and_then(Value::as_f64),
-                    maximum: def.get("maximum").and_then(Value::as_f64),
-                };
-                (key.clone(), rules)
-            })
-            .collect()
+        let props = schema().pointer("/$defs/SettingsType/properties").and_then(Value::as_object);
+        props.into_iter().flatten().map(|(key, def)| (key.clone(), rules_from(def))).collect()
     })
+}
+
+/// The schema's families of keys (`patternProperties`): one setting per member, as `agent:compactat:<harness>`.
+fn family_rules() -> &'static [(regex::Regex, KeyRules)] {
+    static RULES: OnceLock<Vec<(regex::Regex, KeyRules)>> = OnceLock::new();
+    RULES.get_or_init(|| {
+        let families = schema().pointer("/$defs/SettingsType/patternProperties").and_then(Value::as_object);
+        families.into_iter().flatten().filter_map(|(pattern, def)| Some((regex::Regex::new(pattern).ok()?, rules_from(def)))).collect()
+    })
+}
+
+/// The rules of `key`, when the schema has it by name or by family.
+fn rules_of(key: &str) -> Option<&'static KeyRules> {
+    schema_rules().get(key).or_else(|| family_rules().iter().find(|(pattern, _)| pattern.is_match(key)).map(|(_, rules)| rules))
 }
 
 fn describe(value: &Value) -> String {
@@ -115,7 +132,7 @@ fn problem_with(key: &str, value: &Value) -> Option<String> {
     if value.is_null() {
         return None;
     }
-    let rules = schema_rules().get(key)?;
+    let rules = rules_of(key)?;
     // The schema's type is checked too: a key the typed settings have no field for is read as it
     // is written, and a few typed fields read a value of another type as "not set" instead of
     // failing (the string lists `widget:pinned`, `widget:hidden`, `launcher:recent`).
@@ -127,7 +144,7 @@ fn problem_with(key: &str, value: &Value) -> Option<String> {
         return Some(format!("{key}: expected one of {}, got {}", list.join(", "), describe(value)));
     }
     if let Some(n) = value.as_f64() {
-        if let Some(min) = rules.minimum.filter(|min| n < *min) {
+        if let Some(min) = rules.minimum.filter(|min| n < *min && !(rules.or_zero && n == 0.0)) {
             return Some(format!("{key}: {} is below the lowest allowed, {min}", describe(value)));
         }
         if let Some(max) = rules.maximum.filter(|max| n > *max) {
@@ -171,7 +188,7 @@ pub fn read_settings_text(path: &Path, content: &str) -> SettingsRead {
     let mut errors = Vec::new();
     let keys: Vec<String> = map.keys().cloned().collect();
     let known: Vec<&str> = schema_rules().keys().map(String::as_str).collect();
-    let unrecognized = unrecognized::find(&keys, &known, &lines);
+    let unrecognized = unrecognized::find(keys.iter().filter(|key| rules_of(key).is_none()), &known, &lines);
     for key in keys {
         if let Some(err) = problem_with(&key, &map[&key]) {
             map.remove(&key);
@@ -287,6 +304,18 @@ mod tests {
     }
 
     #[test]
+    fn the_confirmed_vertex_projects_read_back_as_a_list_or_as_one_name() {
+        use crate::backend::agy_vertex::spend::confirmed_for;
+        for (stored, projects) in [(r#"["p1","p2"]"#, ["p1", "p2"]), (r#""p1""#, ["p1", "p1"])] {
+            let read = read(&format!(r#"{{ "agy:vertex:owner_confirmed": true, "agy:vertex:confirmed_project": {stored} }}"#));
+            assert!(read.errors.is_empty(), "{stored}: {:?}", read.errors);
+            for project in projects {
+                assert!(confirmed_for(|key| read.settings.extra.get(key), project), "{stored}: {project}");
+            }
+        }
+    }
+
+    #[test]
     fn a_typed_string_list_given_the_wrong_type_is_reported_not_read_as_unset() {
         // These fields read a value that is not a list as "not set" instead of failing.
         for key in ["widget:pinned", "widget:hidden", "launcher:recent"] {
@@ -321,6 +350,17 @@ mod tests {
         assert_eq!(read.errors.len(), 1, "{:?}", read.errors);
         assert!(read.errors[0].err.starts_with("term:theme:"), "{}", read.errors[0].err);
         assert_eq!(read.settings.term_font_family, "Fira Code");
+    }
+
+    #[test]
+    fn a_key_of_a_family_is_a_setting_and_is_checked() {
+        let got = read(r#"{"agent:compactat:agy": 150000, "agent:compactat:custom-mine": 0, "agent:compactat:dsh": 20000, "agent:compactat:claude": 1}"#);
+        let unknown: Vec<&str> = got.unrecognized.iter().map(|u| u.key.as_str()).collect();
+        assert_eq!(unknown, ["agent:compactat:claude"], "Claude is not compacted by AgentMux");
+        assert_eq!(got.errors.len(), 1, "{:?}", got.errors);
+        assert!(got.errors[0].err.contains("agent:compactat:dsh") && got.errors[0].err.contains("50000"), "{}", got.errors[0].err);
+        assert_eq!(got.settings.extra.get("agent:compactat:agy").and_then(Value::as_u64), Some(150_000));
+        assert_eq!(got.settings.extra.get("agent:compactat:custom-mine").and_then(Value::as_u64), Some(0));
     }
 
     #[test]

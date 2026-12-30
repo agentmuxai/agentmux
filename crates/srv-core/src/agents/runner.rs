@@ -423,7 +423,7 @@ fn trim_to_tail(buf: &mut Vec<u8>, cap: usize) {
 ///
 /// Pure async helper — no subprocess, no broker. Unit-tested with
 /// `tokio::io::duplex` in-memory pipes.
-pub(crate) async fn drain_async_reader<R: tokio::io::AsyncBufRead + Unpin>(
+pub async fn drain_async_reader<R: tokio::io::AsyncBufRead + Unpin>(
     mut reader: R,
     tx: &mpsc::UnboundedSender<AgentEvent>,
 ) -> Result<AgentRunResult, String> {
@@ -502,7 +502,7 @@ mod tests {
 "#
         ));
         s.push_str(&format!(
-            r#"{{"type":"result","cost_usd":{cost},"usage":{{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}},"result":"{prompt_reply}"}}
+            r#"{{"type":"result","total_cost_usd":{cost},"usage":{{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}},"result":"{prompt_reply}"}}
 "#
         ));
         s.into_bytes()
@@ -557,7 +557,7 @@ mod tests {
             .expect("drain ok");
 
         assert_eq!(result.response, "hello");
-        assert_eq!(result.cost_usd, 0.001);
+        assert_eq!(result.cost_usd, Some(0.001));
         assert_eq!(result.tokens.input, 10);
         assert_eq!(result.tokens.output, 5);
         // Transcript contains the assistant turn.
@@ -615,7 +615,7 @@ mod tests {
         // the "no Done event" as an error since it depends on
         // exit status semantics.
         assert!(result.response.is_empty());
-        assert_eq!(result.cost_usd, 0.0);
+        assert_eq!(result.cost_usd, None);
     }
 
     #[tokio::test]
@@ -688,7 +688,7 @@ mod tests {
             .expect("oneshot ok")
             .expect("agent run ok");
         assert!(result.response.contains('4'), "got: {}", result.response);
-        assert!(result.cost_usd > 0.0);
+        assert!(result.cost_usd.is_some_and(|usd| usd > 0.0));
     }
 
     #[tokio::test]
@@ -1146,7 +1146,7 @@ mod tests {
     fn agent_run_result_has_sensible_defaults() {
         let r = AgentRunResult::default();
         assert_eq!(r.response, "");
-        assert_eq!(r.cost_usd, 0.0);
+        assert_eq!(r.cost_usd, None);
         assert!(r.transcript.is_empty());
         let _ = json!(r); // serializes without panic
     }

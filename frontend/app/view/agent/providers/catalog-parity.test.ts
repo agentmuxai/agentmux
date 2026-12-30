@@ -40,15 +40,24 @@ const CONTROLLER: Record<string, string> = {
 /** srv's `Tier` variant → the catalog's `tier`. */
 const TIER: Record<string, string> = { FirstClass: "first_class" };
 
+const baseline = JSON.parse(read("crates/srv-core/src/backend/toolchain/baseline.json")).providers as Record<
+    string,
+    { version: string; companions?: Record<string, string> }
+>;
+
+/** The generated Rust constant's name for a provider id or package name. */
+const constName = (s: string) => s.replace(/^@/, "").replace(/[^A-Za-z0-9]+/g, "_").toUpperCase();
+
 /** `companion_npm_packages`'s match arms: provider id → `{ name, version }[]`. */
 function srvCompanions(): Map<string, { name: string; version: string }[]> {
     const fn = providersRs.match(/pub fn companion_npm_packages\(&self\)[^{]*\{([\s\S]*?)\n    \}/);
     if (!fn) throw new Error("companion_npm_packages not found in providers.rs");
     const out = new Map<string, { name: string; version: string }[]>();
     for (const arm of fn[1].matchAll(/"([^"]+)"\s*=>\s*(&\[[\s\S]*?\]),/g)) {
+        // Each pair is a package name and its generated pin constant.
         out.set(
             arm[1],
-            Object.entries(srvPairs(arm[2])).map(([name, version]) => ({ name, version }))
+            [...arm[2].matchAll(/\(\s*"([^"]+)"\s*,\s*(pins::\w+)\s*\)/g)].map((m) => ({ name: m[1], version: m[2] }))
         );
     }
     return out;
@@ -120,8 +129,15 @@ describe("srv ProviderConfig and the frontend catalog agree", () => {
 
             it("npm package, pin and companions", () => {
                 expect(ts.npmPackage, "npmPackage").toBe(srvString(srvField(p, "npm_package")));
-                expect(ts.pinnedVersion, "pinnedVersion").toBe(srvString(srvField(p, "pinned_version")));
-                expect(ts.companionNpmPackages ?? [], "companionNpmPackages").toEqual(companions.get(p.id) ?? []);
+                // Both take the pin from the baseline: srv names its generated constant.
+                const baselined = baseline[p.id];
+                expect(ts.pinnedVersion, "pinnedVersion").toBe(baselined?.version ?? "");
+                expect(srvField(p, "pinned_version"), "pinned_version").toBe(baselined ? `super::pins::${constName(p.id)}` : '""');
+                const beside = Object.entries(baselined?.companions ?? {}).map(([name, version]) => ({ name, version }));
+                expect(ts.companionNpmPackages ?? [], "companionNpmPackages").toEqual(beside);
+                expect(companions.get(p.id) ?? [], "companion_npm_packages").toEqual(
+                    beside.map(({ name }) => ({ name, version: `pins::${constName(p.id)}_${constName(name)}` }))
+                );
             });
 
             it("managed download", () => {

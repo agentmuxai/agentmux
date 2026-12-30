@@ -30,7 +30,7 @@ use x11rb::NONE;
 
 use super::{
     fade_alpha, min_hold, mark_time, render_frame, StageList, CARD_H, CARD_W, CORNER_RADIUS_PX,
-    DISMISS_TIMEOUT, FRAME_MS,
+    FRAME_MS,
 };
 
 /// Cheap reachability probe for the backend selector (`super::detect`): can we
@@ -134,7 +134,7 @@ pub(super) fn run(
         let now = Instant::now();
         let elapsed = now.duration_since(start);
         let dismiss =
-            (ready_file.exists() && elapsed >= hold) || elapsed >= DISMISS_TIMEOUT;
+            (ready_file.exists() && elapsed >= hold) || stage_list.gave_up(start);
         if dismiss {
             if colormap.is_none() {
                 break; // opaque depth-24: can't alpha-fade, dismiss now

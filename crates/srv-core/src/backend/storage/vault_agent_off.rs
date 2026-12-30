@@ -4,6 +4,10 @@
 //! The person's switch that stops an agent from using the Vault: for every entry (`entry_id` empty) or for one entry
 //! (docs/specs/SPEC_VAULT_AGENTS_USE_SECRETS_WITHOUT_APPROVAL_RECORDED_2026_12_14.md §5.4). A row is the switch being off;
 //! no row is on. It holds no secret: the agent's id, the entry's id and when.
+//!
+//! It also keeps when earlier "Always" answers stopped counting: for an agent, the last time it was turned off (kept after
+//! it is turned on again). When the person puts the `person-only` or `master` tag on an entry, or takes it off, the entry's
+//! grants and remembered sign-in are removed as the tags are written, however they are written.
 
 use rusqlite::params;
 
@@ -17,6 +21,21 @@ pub(super) const SCHEMA: &str = "
         at       INTEGER NOT NULL,
         PRIMARY KEY (agent, entry_id)
     );
+    CREATE TABLE IF NOT EXISTS db_vault_yes_ended (
+        agent    TEXT NOT NULL,
+        entry_id TEXT NOT NULL DEFAULT '',
+        at       INTEGER NOT NULL,
+        PRIMARY KEY (agent, entry_id)
+    );
+    INSERT OR IGNORE INTO db_vault_yes_ended (agent, entry_id, at) SELECT agent, entry_id, at FROM db_vault_agent_off;
+    CREATE TRIGGER IF NOT EXISTS trg_vault_kept_ends_yes AFTER UPDATE OF tags ON db_vault_entries
+    WHEN EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(NEW.tags) THEN NEW.tags ELSE '[]' END) WHERE lower(trim(value)) IN ('person-only', 'master'))
+      OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(OLD.tags) THEN OLD.tags ELSE '[]' END) WHERE lower(trim(value)) IN ('person-only', 'master'))
+    BEGIN
+        DELETE FROM db_vault_grants WHERE entry_id = NEW.id AND origin NOT LIKE 'setting:%';
+        UPDATE db_vault_entries SET tags = (SELECT json_group_array(value) FROM json_each(NEW.tags) WHERE value <> 'approved for this sign-in box')
+            WHERE id = NEW.id AND instr(NEW.tags, '\"approved for this sign-in box\"') > 0;
+    END;
 ";
 
 /// What an agent's lines in the Vault's record add up to over a window.
@@ -33,7 +52,23 @@ impl Store {
     /// Turns `agent` off for `entry_id` (empty: for every entry). False when it already was.
     pub fn vault_agent_off_set(&self, agent: &str, entry_id: &str, at_ms: i64) -> Result<bool, StoreError> {
         let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO db_vault_yes_ended (agent, entry_id, at) VALUES (?1, ?2, ?3) ON CONFLICT (agent, entry_id) DO UPDATE SET at = MAX(at, excluded.at)",
+            params![agent, entry_id, at_ms],
+        )?;
         Ok(conn.execute("INSERT OR IGNORE INTO db_vault_agent_off (agent, entry_id, at) VALUES (?1, ?2, ?3)", params![agent, entry_id, at_ms])? > 0)
+    }
+
+    /// Whether entry `entry_id` has a grant under `key` given after `agent` was last turned off for it (or for every entry).
+    pub fn vault_grant_given_since_off(&self, entry_id: &str, key: &str, agent: &str) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let n: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM db_vault_grants g WHERE g.entry_id = ?1 AND g.origin = ?2 AND NOT EXISTS \
+             (SELECT 1 FROM db_vault_yes_ended e WHERE e.agent = ?3 AND (e.entry_id = '' OR e.entry_id = ?1) AND e.at >= g.granted_at)",
+            params![entry_id, key, agent],
+            |r| r.get(0),
+        )?;
+        Ok(n > 0)
     }
 
     /// Turns `agent` back on for `entry_id` (empty: the switch for every entry). False when it was not off there.

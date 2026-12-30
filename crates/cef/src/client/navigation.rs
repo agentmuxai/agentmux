@@ -5,6 +5,7 @@
 //! injection + splash signals, and the load-error fallback page. Extracted
 //! verbatim from client/mod.rs.
 
+use crate::browser_pane::identity::address_for_log;
 use cef::*;
 
 use super::AgentMuxHandler;
@@ -428,14 +429,14 @@ fn takes_pane_path(kind: Option<&crate::state::BrowserKind>, client_is_browser_p
 }
 
 /// Does a browser that took the pane path still need the top-level reveal?
-/// On Linux, a cold floater (`open_floating_pane_window` when the pane pool
-/// was empty) is created hidden like any new window, and only the reveal path
-/// shows it: returning after the pane work left it unmapped forever. Pool
-/// floaters are shown by their promotion; Windows reveals floaters itself
+/// On Linux and macOS, a cold floater (`open_floating_pane_window` when the
+/// pane pool was empty) is created hidden like any new window, and only the
+/// reveal path shows it: returning after the pane work left it unshown forever.
+/// Pool floaters are shown by their promotion; Windows reveals floaters itself
 /// (`floating_pane::reveal`).
 fn reveals_after_pane_path(kind: Option<&crate::state::BrowserKind>) -> bool {
     use crate::state::BrowserKind;
-    cfg!(target_os = "linux") && matches!(kind, Some(BrowserKind::Floater { is_pool: false }))
+    !cfg!(target_os = "windows") && matches!(kind, Some(BrowserKind::Floater { is_pool: false }))
 }
 
 /// Native-layer visibility for a label's bound HWND. `None` when no HWND is
@@ -524,12 +525,10 @@ fn native_window_visible(_state: &std::sync::Arc<crate::state::AppState>, _label
 /// — matches the pre-existing "can't gate safely on an unknown label"
 /// fallback (immediate show, every platform).
 ///
-/// `state`/`label` are only read inside the `#[cfg(any(target_os = "linux",
-/// target_os = "windows"))]` branch below — unused on macOS, hence the
-/// `allow`. See `docs/reports/REPORT_SPLASH_TO_FIRST_PAINT_BLANK_WINDOW_GAP_2026_09_03.md`
-/// §6 for why macOS is deliberately not included here: it needs its own
-/// live-verified pass, not a blind extension of the Linux/Windows cfg gate.
-#[cfg_attr(target_os = "macos", allow(unused_variables))]
+/// macOS takes no paint gate and shows here. See
+/// `docs/reports/REPORT_SPLASH_TO_FIRST_PAINT_BLANK_WINDOW_GAP_2026_09_03.md`
+/// §6 for why: it needs its own live-verified pass, not a blind extension of
+/// the Linux/Windows cfg gate.
 fn reveal_top_level_window(
     state: &std::sync::Arc<crate::state::AppState>,
     label: Option<&str>,
@@ -582,11 +581,17 @@ fn reveal_top_level_window(
     // `signal_windows_splash_dismiss`'s doc comment).
     #[cfg(target_os = "windows")]
     signal_windows_splash_dismiss();
-    window.show();
-    if let Some(b) = browser {
-        if let Some(host) = b.host() {
-            host.set_focus(1);
+    // An agent's cold floating pane is ordered in without the key on macOS, and asking for its page's focus would
+    // make its window key after all.
+    let unasked = match label {
+        Some(label) => crate::ui_tasks::floater_focus::show_window(label, window),
+        None => {
+            window.show();
+            false
         }
+    };
+    if let Some(host) = browser.and_then(|b| b.host()).filter(|_| !unasked) {
+        host.set_focus(1);
     }
 }
 
@@ -714,9 +719,10 @@ impl AgentMuxHandler {
     /// commit only fixed the redirect-timer and pane-close disarm gaps, not
     /// this one.
     /// A window's page begins loading (first load, reload, or the page after a renderer crash): it has no modal open yet,
-    /// whatever the old page last told the host, so tacked floaters do not stay under a modal that is gone.
-    fn page_starts_without_modal(&self, browser: &Browser) {
-        #[cfg(target_os = "windows")]
+    /// whatever the old page last told the host, so tacked floaters do not stay under a modal that is gone. Nor has it
+    /// said where its tabs are.
+    fn page_starts_anew(&self, browser: &Browser) {
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
         if !self.is_browser_pane {
             let id = browser.identifier();
             let label = self
@@ -728,10 +734,13 @@ impl AgentMuxHandler {
                 .find(|(_, h)| h.browser.identifier() == id)
                 .map(|(label, _)| label.clone());
             if let Some(label) = label {
+                #[cfg(target_os = "windows")]
                 crate::floating_pane::set_window_modal_open(&label, false);
+                #[cfg(target_os = "macos")]
+                crate::ui_tasks::first_press::forget(&label);
             }
         }
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(target_os = "linux")]
         let _ = browser;
     }
 
@@ -745,7 +754,7 @@ impl AgentMuxHandler {
         if frame.as_deref().is_some_and(|f| f.is_main() == 1) {
             if let Some(b) = browser.as_deref() {
                 self.inject_ipc_credentials(b, true);
-                self.page_starts_without_modal(b);
+                self.page_starts_anew(b);
             }
         }
         if !self.is_browser_pane {
@@ -771,7 +780,7 @@ impl AgentMuxHandler {
         &mut self,
         browser: Option<&mut Browser>,
         frame: Option<&mut Frame>,
-        _http_status_code: i32,
+        http_status_code: i32,
     ) {
         // Inject the IPC port into the page after it finishes loading.
         // Only inject into the main frame (not iframes).
@@ -834,7 +843,7 @@ impl AgentMuxHandler {
         }
         if is_pane_path {
             if let Some(b) = browser.as_deref() {
-                crate::browser_pane::callbacks::on_load_end_browser_pane(&self.state, b);
+                crate::browser_pane::callbacks::on_load_end_browser_pane(&self.state, b, http_status_code);
             }
             if !reveals_after_pane_path(resolved_kind.as_ref()) {
                 return;
@@ -990,13 +999,11 @@ impl AgentMuxHandler {
         // `as_ref()` + auto-deref on `&&mut Frame` — relies only on
         // `is_main(&self)` resolving through normal method-call deref,
         // not on `Deref` for the `Option::as_deref()` blanket impl.
-        let is_main_frame = match frame.as_ref() {
-            Some(f) => f.is_main() == 1,
-            None => false,
-        };
+        let is_main_frame = frame.as_ref().is_some_and(|f| f.is_main() == 1);
+        let log_pane = self.log_pane_of(browser.as_deref());
         tracing::info!(
             "[load-error][ENTRY] url={:?} error={:?} ({}) is_main_frame={} aborted={}",
-            failed_url_dbg,
+            address_for_log(&log_pane, &failed_url_dbg),
             error_text_dbg,
             error_code_raw as i32,
             is_main_frame,
@@ -1016,7 +1023,8 @@ impl AgentMuxHandler {
                         &block_id,
                         "load-error",
                         &format!(
-                            "url={failed_url_dbg} err={error_text_dbg}({}) aborted={}",
+                            "url={} err={error_text_dbg}({}) aborted={}",
+                            address_for_log(&block_id, &failed_url_dbg),
                             error_code_raw as i32,
                             error_code_raw == sys::cef_errorcode_t::ERR_ABORTED,
                         ),
@@ -1041,7 +1049,7 @@ impl AgentMuxHandler {
         let failed_url = failed_url.map(CefString::to_string).unwrap_or_default();
         let error_code_i32 = error_code_raw as i32;
 
-        tracing::error!("Load error: url={} error={} ({})", failed_url, error_text, error_code_i32);
+        tracing::error!("Load error: url={} error={} ({})", address_for_log(&log_pane, &failed_url), error_text, error_code_i32);
 
         // Layer 1, SPEC_BROWSER_PANE_LOADING_INDICATOR_FLICKER_2026_08_17.md:
         // a real (non-ERR_ABORTED, already filtered above) main-frame error
@@ -1344,7 +1352,7 @@ mod pane_path_tests {
     fn only_a_cold_floater_reveals_after_the_pane_path() {
         use super::reveals_after_pane_path;
         let cold = BrowserKind::Floater { is_pool: false };
-        assert_eq!(reveals_after_pane_path(Some(&cold)), cfg!(target_os = "linux"));
+        assert_eq!(reveals_after_pane_path(Some(&cold)), !cfg!(target_os = "windows"));
         assert!(!reveals_after_pane_path(Some(&BrowserKind::Floater { is_pool: true })));
         assert!(!reveals_after_pane_path(Some(&BrowserKind::Pane { block_id: "b".into() })));
         assert!(!reveals_after_pane_path(None));

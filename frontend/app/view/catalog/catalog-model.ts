@@ -13,9 +13,11 @@
  */
 
 import { createMemo, createSignal, type Accessor } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { sortByLastUsed } from "@/app/view/agent/agent-recency";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { onReconnectRefresh } from "@/app/store/domain-store";
 import { onMuxEvent } from "@/app/store/mps";
 import type { MuxEventPayloads } from "@/app/store/mps-events.generated";
 import type { AgentDefinition } from "@/app/store/rpc-api";
@@ -39,7 +41,7 @@ interface CatalogAdapter<Item extends { id: string; bound_count: number }, Draft
     isBoundTo(item: Item, agentId: string): Promise<boolean>;
 }
 
-export abstract class CatalogModel<Item extends { id: string; bound_count: number }, Draft extends { name: string }, Row extends { id: string }> {
+export abstract class CatalogModel<Item extends { id: string; bound_count: number }, Draft extends { id?: string; name: string }, Row extends { id: string }> {
     // Cross-window reactivity (SPEC_ARMORY_REACTIVE_UPDATES_2026_09_02.md).
     private unsubChanged: () => void;
 
@@ -94,7 +96,8 @@ export abstract class CatalogModel<Item extends { id: string; bound_count: numbe
         });
         void this.refresh();
         void this.loadAgents();
-        this.unsubChanged = onMuxEvent(adapter.changedEvent, () => void this.refresh());
+        const stops = [onMuxEvent(adapter.changedEvent, () => void this.refresh()), onReconnectRefresh(() => void this.refresh())];
+        this.unsubChanged = () => stops.forEach((stop) => stop());
     }
 
     async refresh(): Promise<void> {
@@ -164,15 +167,30 @@ export abstract class CatalogModel<Item extends { id: string; bound_count: numbe
         this.setSelectedId(row.id);
     }
 
+    /** The row the edit started on, as the form shows it: a save over a different one is refused once. */
+    private opened: string | null = null;
+
+    /** Open the form on `draft`, which is what `unsaved` compares with. */
+    protected openDraft(draft: Draft): void {
+        this.opened = JSON.stringify(draft);
+        this.setDraft(draft);
+    }
+
+    /** The form holds something it did not open with. Reactive. */
+    unsaved(): boolean {
+        const draft = this.draftAtom();
+        return !!draft && JSON.stringify(draft) !== this.opened;
+    }
+
     startNew(): void {
         this.setError(null);
-        this.setDraft(this.adapter.emptyDraft());
+        this.openDraft(this.adapter.emptyDraft());
         this.setSelectedId(null);
     }
 
     startEdit(row: Row): void {
         this.setError(null);
-        this.setDraft(this.adapter.draftFrom(row));
+        this.openDraft(this.adapter.draftFrom(row));
         this.setSelectedId(row.id);
     }
 
@@ -196,6 +214,16 @@ export abstract class CatalogModel<Item extends { id: string; bound_count: numbe
         this.setSaving(true);
         this.setError(null);
         try {
+            const id = (draft as { id?: string }).id;
+            if (id) {
+                const current = (await this.adapter.list()).find((item) => item.id === id);
+                const now = current ? JSON.stringify(this.adapter.draftFrom(current as unknown as Row)) : null;
+                if (now !== this.opened) {
+                    this.opened = now;
+                    this.setError(t("form.changedElsewhere"));
+                    return;
+                }
+            }
             const saved = await this.adapter.upsert(draft);
             await this.refresh();
             this.setDraft(null);
@@ -212,7 +240,8 @@ export abstract class CatalogModel<Item extends { id: string; bound_count: numbe
         try {
             await this.adapter.remove(id);
             if (this.selectedIdAtom() === id) this.setSelectedId(null);
-            this.setDraft(null);
+            // An unsaved edit of another row, or a new one, stays.
+            if (this.draftAtom()?.id === id) this.setDraft(null);
             await this.refresh();
         } catch (e) {
             this.setError(`Delete failed: ${(e as Error).message ?? e}`);

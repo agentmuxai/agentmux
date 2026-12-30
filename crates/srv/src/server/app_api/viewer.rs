@@ -29,7 +29,8 @@ fn away_pairing_of(device_id: &str) -> Option<&str> {
 }
 
 /// Who watches which agent now, each device named as it paired (for the "being viewed" strip and the status bar's
-/// chip). A device no longer paired is left out: its feeds are closing.
+/// chip). A device no longer paired is left out: its feeds are closing. A send counts, as "driving", only while the
+/// device may still send: once it may not, the person here is no longer told that it can.
 pub(crate) fn watching_impl(state: &AppState) -> Result<ViewerWatchingResult, String> {
     let devices: std::collections::HashMap<String, _> = state
         .mstore
@@ -52,6 +53,7 @@ pub(crate) fn watching_impl(state: &AppState) -> Result<ViewerWatchingResult, St
                 }
                 None => return None,
             };
+            let may_send = devices.get(&w.device_id).map_or(true, |d| d.can_send && crate::server::http_viewer_computers::list_lets_it_drive(state, &d.device_id));
             Some(ViewerWatchInfo {
                 device_name,
                 device_kind,
@@ -59,7 +61,7 @@ pub(crate) fn watching_impl(state: &AppState) -> Result<ViewerWatchingResult, St
                 block_id: state.reactive_handler.get_agent(&w.agent).map(|a| a.block_id),
                 agent: w.agent,
                 since_ms: w.since_ms,
-                last_sent_ms: w.last_sent_ms,
+                last_sent_ms: w.last_sent_ms.filter(|_| may_send),
             })
         })
         .collect();
@@ -96,11 +98,20 @@ pub(crate) fn stop_watching_impl(state: &AppState, device_id: &str, resume: bool
     Ok(ViewerStopWatchingResult { feeds_closed })
 }
 
+/// Allowing a stopped device again undoes the person's own stop, so it is theirs alone. A stop only limits.
+const ALLOWING_IS_THE_PERSONS: &str = "only the person at this computer can let a stopped device watch again";
+
 fn register_stop_watching(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let state = state.clone();
-    engine.register_typed(COMMAND_VIEWER_STOP_WATCHING, move |cmd: CommandViewerStopWatchingData, _ctx| {
+    engine.register_typed(COMMAND_VIEWER_STOP_WATCHING, move |cmd: CommandViewerStopWatchingData, ctx| {
         let state = state.clone();
-        async move { stop_watching_impl(&state, &cmd.device_id, cmd.resume.unwrap_or(false)) }
+        async move {
+            let resume = cmd.resume.unwrap_or(false);
+            if resume {
+                ctx.operator_only(ALLOWING_IS_THE_PERSONS)?;
+            }
+            stop_watching_impl(&state, &cmd.device_id, resume)
+        }
     });
 }
 
@@ -168,6 +179,11 @@ fn register_devices(engine: &Arc<WshRpcEngine>, state: &AppState) {
 pub(crate) fn revoke_impl(state: &AppState, device_id: &str) -> Result<ViewerRevokeResult, String> {
     let revoked = state.mstore.viewer_device_delete(device_id).map_err(|e| format!("viewer.revoke: {e}"))?;
     if revoked {
+        if let Some(wan) = crate::server::lan_computers::identity(state) {
+            if let Err(e) = wan.lan_grant_device_forget(device_id) {
+                tracing::warn!(error = %e, "viewer: could not drop a revoked computer's mark");
+            }
+        }
         state.broker.publish_event::<crate::backend::mps_events::ViewerDevicesChanged>(&(), vec![], 0);
     }
     let feeds_closed = state.viewer.close_device_feeds(device_id);
@@ -178,12 +194,47 @@ pub(crate) fn revoke_impl(state: &AppState, device_id: &str) -> Result<ViewerRev
     Ok(ViewerRevokeResult { revoked, feeds_closed })
 }
 
+/// The person's Remove. For a computer let in by its list its ticks go too, or the next offer would connect it again;
+/// the answer then names it, so it can be told.
+pub(crate) fn remove_impl(state: &AppState, device_id: &str) -> Result<(ViewerRevokeResult, Option<String>), String> {
+    let listed = crate::server::http_viewer_computers::listed_computer(state, device_id)
+        .map_err(|()| "viewer.revoke: the computer's list could not be read".to_string())?;
+    // A pairing by link that the list took over keeps its row beside the list's own: removing it takes that row only.
+    let listed = listed.filter(|install_id| !is_left_by_link(state, install_id, device_id));
+    let result = revoke_impl(state, device_id)?;
+    if let Some(install_id) = &listed {
+        crate::server::lan_computers::change(state, install_id, false, false, "operator", "removed from the device list")?;
+    }
+    Ok((result, listed))
+}
+
+/// Whether `device_id` is a row left from a pairing by link, with the computer's own row beside it.
+fn is_left_by_link(state: &AppState, install_id: &str, device_id: &str) -> bool {
+    let Some(wan) = crate::server::lan_computers::identity(state) else { return false };
+    let by_link = wan.lan_grant_link_devices(install_id).unwrap_or_default();
+    by_link.iter().any(|d| d == device_id) && wan.lan_grant_devices(install_id).unwrap_or_default().iter().any(|d| !by_link.contains(d))
+}
+
 fn register_revoke(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let state = state.clone();
     engine.register_typed(COMMAND_VIEWER_REVOKE, move |cmd: CommandViewerRevokeData, _ctx| {
         let state = state.clone();
-        async move { revoke_impl(&state, &cmd.device_id) }
+        async move { remove_and_tell(&state, &cmd.device_id) }
     });
+}
+
+/// [`remove_impl`], then tell a listed computer, in the background, that it may not watch now.
+pub(crate) fn remove_and_tell(state: &AppState, device_id: &str) -> Result<ViewerRevokeResult, String> {
+    let (result, listed) = remove_impl(state, device_id)?;
+    if let Some(install_id) = listed {
+        let state = state.clone();
+        tokio::spawn(async move {
+            if let Err(e) = crate::server::lan_viewer_offer::send(&state, &install_id).await {
+                tracing::info!(error = %e, "viewer: the removed computer was not told");
+            }
+        });
+    }
+    Ok(result)
 }
 
 fn register_agent_hidden(engine: &Arc<WshRpcEngine>, state: &AppState) {
@@ -216,6 +267,17 @@ pub(crate) fn can_send_impl(state: &AppState, device_id: &str, can_send: bool) -
         .viewer_device_get(device_id)
         .map_err(|e| format!("viewer.can-send: {e}"))?
         .ok_or_else(|| format!("viewer.can-send: no paired device {device_id}"))?;
+    // For a computer let in by its list, this and Drive in its row are one value.
+    let listed = crate::server::http_viewer_computers::listed_computer(state, device_id)
+        .map_err(|()| "viewer.can-send: the computer's list could not be read".to_string())?;
+    if let Some(install_id) = listed {
+        // Watch stays as it is: this turns Drive on or off and ticks nothing else.
+        let watch = crate::server::lan_computers::identity(state)
+            .and_then(|wan| wan.lan_grant_get(&install_id).ok())
+            .is_some_and(|grant| grant.watch);
+        let grant = crate::server::lan_computers::change(state, &install_id, watch, can_send, "operator", "set from the device list")?;
+        return Ok(ViewerCanSendResult { can_send: grant.drive });
+    }
     if can_send && device.device_key.is_empty() {
         return Err(format!(
             "{} paired before devices had keys. Pair it again to let it send.",

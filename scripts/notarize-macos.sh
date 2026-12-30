@@ -49,7 +49,7 @@ echo "==> Notarizing the $KIND (keychain profile: $NOTARY_PROFILE)"
 # set -e from aborting if notarytool exits non-zero.
 out="$(xcrun notarytool submit "$SUBMIT" --keychain-profile "$NOTARY_PROFILE" ${KEYCHAIN_PATH:+--keychain "$KEYCHAIN_PATH"} --wait 2>&1 || true)"
 printf '%s\n' "$out" | tee "$LOG"
-if ! printf '%s\n' "$out" | grep -q "status: Accepted"; then
+if ! grep -q "status: Accepted" <<< "$out"; then
     echo "⚠ Apple did not accept the $KIND. Log: $LOG" >&2
     echo "  If this is an agreement issue, re-sign at https://appstoreconnect.apple.com" >&2
     echo "  (notarytool returns HTTP 403 'a required agreement is missing or has expired')." >&2

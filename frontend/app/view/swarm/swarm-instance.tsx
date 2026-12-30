@@ -6,6 +6,7 @@
 import { createEffect } from "solid-js";
 import { movedMeta } from "@/app/store/pane-sections";
 import type { PaneTabHostContext, PaneTabInstance } from "@/app/store/pane-tab-registry";
+import { endBroadcastDraft } from "./swarm-broadcast";
 import { SwarmViewModel } from "./swarm-model";
 import { SWARM_TITLE } from "./swarm-section";
 import { SwarmView } from "./swarm-root";
@@ -20,7 +21,8 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
     createEffect(() => {
         const meta = ctx.meta();
         const moved = meta ? movedMeta(meta) : meta;
-        if (meta && moved !== meta) void ctx.setMeta({ view: moved?.view, "swarm:section": null });
+        // Only a move to another pane is written back: a Fleet-named pane stays as saved.
+        if (meta && moved !== meta && moved?.view !== "swarm") void ctx.setMeta({ view: moved?.view, "swarm:section": null });
     });
     // A link to the supervisor or broadcast section shows that control (swarm-place.ts).
     watchSwarmPlace(ctx);
@@ -44,6 +46,9 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
         component: () => <SwarmView model={model} ctx={ctx} filterFocusRef={(focus) => (filterBox = focus)} />,
         search: () => searchAtoms,
         liveTitle: () => ({ text: SWARM_TITLE }),
-        dispose: () => model.dispose(),
+        dispose: () => {
+            endBroadcastDraft(model);
+            model.dispose();
+        },
     };
 }

@@ -96,6 +96,9 @@ pub(crate) fn route(r: &Request) -> Route {
         }
         _ => {}
     }
+    if let Some(decided) = route_without_a_site(r) {
+        return decided;
+    }
     let loopback_ok = popup_rules::loopback_allowed(r.url, r.opener_url, r.own_origins);
     if !r.external && !loopback_ok {
         // An internal address: a link loads in place as before; a popup is
@@ -116,6 +119,21 @@ pub(crate) fn route(r: &Request) -> Route {
         Ok(()) => Route::Pane,
         Err(_) => fallback(r.asked),
     }
+}
+
+/// The addresses that name no site: `about:`, `blob:` and `data:`; None for any other. A blank or `blob:` window is
+/// one the opener's own script fills (a payment, an export, a PDF), so it gets a window that keeps its opener, after a
+/// click and under the cap, or nothing. The others get nothing. None of them is ever loaded in the opener's frame.
+fn route_without_a_site(r: &Request) -> Option<Route> {
+    let (scheme, rest) = r.url.split_once(':')?;
+    let is = |s: &str| scheme.eq_ignore_ascii_case(s);
+    if !(is("about") || is("blob") || is("data")) {
+        return None;
+    }
+    let page = rest.split(['?', '#']).next().unwrap_or_default();
+    let filled_by_the_opener = is("blob") || (is("about") && page.eq_ignore_ascii_case("blank"));
+    let may_open = r.user_gesture && r.opener.is_some() && r.windows_open < popup_rules::MAX_POPUPS_PER_PANE;
+    Some(if filled_by_the_opener && may_open { Route::NativeWindow } else { Route::Cancel })
 }
 
 #[cfg(test)]
@@ -174,6 +192,40 @@ mod tests {
         assert_eq!(route(&r), Route::NativeWindow);
         r.asked = Asked::Tab;
         assert_eq!(route(&r), Route::Pane);
+    }
+
+    // `window.open('about:blank')` filled later, and `window.open(URL.createObjectURL(pdf))`: the page they were asked
+    // from, and what is typed in it, stays.
+    #[test]
+    fn a_blank_or_blob_window_never_replaces_the_page() {
+        for url in ["about:blank", "About:Blank#receipt", "blob:https://console.example.com/0f1e"] {
+            for asked in [Asked::Popup, Asked::Window, Asked::Tab] {
+                let mut r = req(asked, url);
+                r.external = false;
+                assert_eq!(route(&r), Route::NativeWindow, "{url} {asked:?}");
+                // No click, past the cap, or an unknown pane: nothing.
+                r.user_gesture = false;
+                assert_eq!(route(&r), Route::Cancel, "{url} {asked:?}");
+                r.user_gesture = true;
+                r.windows_open = popup_rules::MAX_POPUPS_PER_PANE;
+                assert_eq!(route(&r), Route::Cancel, "{url} {asked:?}");
+                r.windows_open = 0;
+                r.opener = None;
+                assert_eq!(route(&r), Route::Cancel, "{url} {asked:?}");
+            }
+        }
+    }
+
+    // An address that is itself content, or a browser page: not loaded for the page that asked, in any form.
+    #[test]
+    fn a_data_or_other_about_address_is_not_opened_at_all() {
+        for url in ["data:text/html,<h1>x</h1>", "DATA:text/html;base64,PGgxPg==", "about:version", "about:blankety"] {
+            for asked in [Asked::Popup, Asked::Window, Asked::Tab] {
+                let mut r = req(asked, url);
+                r.external = false;
+                assert_eq!(route(&r), Route::Cancel, "{url} {asked:?}");
+            }
+        }
     }
 
     #[test]

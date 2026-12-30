@@ -122,28 +122,28 @@ run APT_UPDATE_SEQ="warn ok" -- update --strict
 check "the quiet 'W: Failed to fetch' form is a failure too" "$([ $got = 0 ] && [ "$(calls update)" = 2 ]; echo $?)" "exit $got, calls $(calls update): $out"
 
 run APT_UPDATE_SEQ="bad" -- update
-check "never recovers, not strict: warns and exits 0 after 3 tries" "$([ $got = 0 ] && [ "$(calls update)" = 3 ] && echo "$out" | grep -q 'continuing'; echo $?)" "exit $got, calls $(calls update): $out"
+check "never recovers, not strict: warns and exits 0 after 3 tries" "$([ $got = 0 ] && [ "$(calls update)" = 3 ] && grep -q 'continuing' <<< "$out"; echo $?)" "exit $got, calls $(calls update): $out"
 
 run APT_UPDATE_SEQ="bad" -- update --strict
-check "never recovers, strict: exit 1 with an error line" "$([ $got = 1 ] && echo "$out" | grep -q '::error::apt-get update failed against the Ubuntu archive'; echo $?)" "exit $got: $out"
+check "never recovers, strict: exit 1 with an error line" "$([ $got = 1 ] && grep -q '::error::apt-get update failed against the Ubuntu archive' <<< "$out"; echo $?)" "exit $got: $out"
 
 run APT_UPDATE_SEQ="third" -- update --strict
 check "a broken third-party index alone is not a failure (one update, exit 0)" "$([ $got = 0 ] && [ "$(calls update)" = 1 ]; echo $?)" "exit $got, calls $(calls update): $out"
 
 run STUB_TIMEOUTS=1 APT_UPDATE_SEQ="ok" -- update --strict
-check "an update killed by its time limit (124) is retried" "$([ $got = 0 ] && echo "$out" | grep -q 'ran past'; echo $?)" "exit $got: $out"
+check "an update killed by its time limit (124) is retried" "$([ $got = 0 ] && grep -q 'ran past' <<< "$out"; echo $?)" "exit $got: $out"
 
 run STUB_TIMEOUTS=1 STUB_TIMEOUT_CODE=137 APT_UPDATE_SEQ="ok" -- update --strict
-check "an update that needed the hard kill (137) is retried too" "$([ $got = 0 ] && echo "$out" | grep -q 'ran past'; echo $?)" "exit $got: $out"
+check "an update that needed the hard kill (137) is retried too" "$([ $got = 0 ] && grep -q 'ran past' <<< "$out"; echo $?)" "exit $got: $out"
 
 echo "apt sources"
 run APT_UPDATE_SEQ="ok" -- update
-check "a runner with an Ubuntu source is left alone" "$([ $got = 0 ] && [ ! -s "$dir/apt/sources.list.d/ubuntu.sources.new" ] && [ "$(wc -c < "$dir/apt/sources.list.d/ubuntu.sources")" -lt 200 ] && ! echo "$out" | grep -q 'writing one'; echo $?)" "exit $got: $out"
+check "a runner with an Ubuntu source is left alone" "$([ $got = 0 ] && [ ! -s "$dir/apt/sources.list.d/ubuntu.sources.new" ] && [ "$(wc -c < "$dir/apt/sources.list.d/ubuntu.sources")" -lt 200 ] && ! grep -q 'writing one' <<< "$out"; echo $?)" "exit $got: $out"
 
 SRC=empty
 run APT_UPDATE_SEQ="ok" -- update
 SRC=
-check "an EMPTY ubuntu.sources is rewritten for the release's codename" "$([ $got = 0 ] && grep -q '^Suites: resolute resolute-updates resolute-backports' "$dir/apt/sources.list.d/ubuntu.sources" && grep -q '^Suites: resolute-security' "$dir/apt/sources.list.d/ubuntu.sources" && echo "$out" | grep -q 'writing one for resolute'; echo $?)" "exit $got: $out; file: $(cat "$dir/apt/sources.list.d/ubuntu.sources")"
+check "an EMPTY ubuntu.sources is rewritten for the release's codename" "$([ $got = 0 ] && grep -q '^Suites: resolute resolute-updates resolute-backports' "$dir/apt/sources.list.d/ubuntu.sources" && grep -q '^Suites: resolute-security' "$dir/apt/sources.list.d/ubuntu.sources" && grep -q 'writing one for resolute' <<< "$out"; echo $?)" "exit $got: $out; file: $(cat "$dir/apt/sources.list.d/ubuntu.sources")"
 check "the third-party list is not counted as an Ubuntu source" "$([ "$(grep -c microsoft "$dir/apt/sources.list.d/ubuntu.sources")" = 0 ]; echo $?)" "$(cat "$dir/apt/sources.list.d/ubuntu.sources")"
 
 SRC=none
@@ -159,7 +159,7 @@ check "install heals it as well" "$([ $got = 0 ] && [ -s "$dir/apt/sources.list.
 SRC=empty CODENAME=
 run APT_UPDATE_SEQ="ok" -- update
 SRC=; unset CODENAME
-check "no codename: says so and leaves apt alone" "$([ $got = 0 ] && [ ! -s "$dir/apt/sources.list.d/ubuntu.sources" ] && echo "$out" | grep -q 'names no release'; echo $?)" "exit $got: $out"
+check "no codename: says so and leaves apt alone" "$([ $got = 0 ] && [ ! -s "$dir/apt/sources.list.d/ubuntu.sources" ] && grep -q 'names no release' <<< "$out"; echo $?)" "exit $got: $out"
 
 echo "ci-apt.sh install"
 run APT_INSTALL_SEQ="fail fail ok" -- install -y libfoo-dev
@@ -175,7 +175,7 @@ run APT_INSTALL_SEQ="ok" -- install -y libfoo-dev
 check "clean first try: one install, no refresh" "$([ $got = 0 ] && [ "$(calls install)" = 1 ] && [ "$(calls update)" = 0 ]; echo $?)" "exit $got: $out"
 
 run APT_INSTALL_SEQ="fail" -- install -y libfoo-dev
-check "never succeeds: exit 1 after 3 installs, with an error line" "$([ $got = 1 ] && [ "$(calls install)" = 3 ] && echo "$out" | grep -q '::error::apt-get install -y libfoo-dev failed after 3 attempt(s)'; echo $?)" "exit $got, installs $(calls install): $out"
+check "never succeeds: exit 1 after 3 installs, with an error line" "$([ $got = 1 ] && [ "$(calls install)" = 3 ] && grep -q '::error::apt-get install -y libfoo-dev failed after 3 attempt(s)' <<< "$out"; echo $?)" "exit $got, installs $(calls install): $out"
 
 run CI_APT_ATTEMPTS=1 APT_INSTALL_SEQ="fail" -- install -y libfoo-dev
 check "CI_APT_ATTEMPTS bounds the tries" "$([ $got = 1 ] && [ "$(calls install)" = 1 ]; echo $?)" "exit $got, installs $(calls install)"
@@ -187,26 +187,26 @@ echo "budget"
 # The merge queue's settings (ci-pr.yml): a slow mirror that costs the first two attempts their 90 s (the list refresh between
 # them hangs too) still leaves room, in the 360 s budget, for a third. Each hung call is 50 s on the stub clock.
 run CI_APT_BUDGET=360 CI_APT_PAUSE=45 CI_APT_INSTALL_LIMIT=90 STUB_TIMEOUTS=3 STUB_TIMEOUT_COST=50 APT_INSTALL_SEQ="ok" -- install -y libfoo-dev
-check "queue limits: a slow mirror that costs two attempts still gets a third, and it succeeds" "$([ $got = 0 ] && echo "$out" | grep -q 'attempt 2 failed; waiting 90s before attempt 3'; echo $?)" "exit $got: $out"
+check "queue limits: a slow mirror that costs two attempts still gets a third, and it succeeds" "$([ $got = 0 ] && grep -q 'attempt 2 failed; waiting 90s before attempt 3' <<< "$out"; echo $?)" "exit $got: $out"
 
 run CI_APT_BUDGET=150 CI_APT_PAUSE=45 CI_APT_INSTALL_LIMIT=90 STUB_TIMEOUTS=1 STUB_TIMEOUT_COST=100 APT_INSTALL_SEQ="ok" -- install -y libfoo-dev
-check "queue limits: an install that hung for its 90 s is retried and succeeds" "$([ $got = 0 ] && echo "$out" | grep -q 'attempt 1 failed; waiting 45s before attempt 2'; echo $?)" "exit $got: $out"
+check "queue limits: an install that hung for its 90 s is retried and succeeds" "$([ $got = 0 ] && grep -q 'attempt 1 failed; waiting 45s before attempt 2' <<< "$out"; echo $?)" "exit $got: $out"
 
 run CI_APT_BUDGET=150 CI_APT_PAUSE=45 CI_APT_INSTALL_LIMIT=240 STUB_TIMEOUTS=1 STUB_TIMEOUT_COST=250 APT_INSTALL_SEQ="ok" -- install -y libfoo-dev
-check "with the 240 s default in a 150 s budget the same hang is not retried (why the queue sets 90)" "$([ $got = 1 ] && echo "$out" | grep -q budget; echo $?)" "exit $got: $out"
+check "with the 240 s default in a 150 s budget the same hang is not retried (why the queue sets 90)" "$([ $got = 1 ] && grep -q budget <<< "$out"; echo $?)" "exit $got: $out"
 
 run CI_APT_BUDGET=1 APT_UPDATE_SEQ="bad" -- update --strict
-check "a spent budget stops the retries of an update" "$([ $got = 1 ] && [ "$(calls update)" = 1 ] && echo "$out" | grep -q 'budget'; echo $?)" "exit $got, updates $(calls update): $out"
+check "a spent budget stops the retries of an update" "$([ $got = 1 ] && [ "$(calls update)" = 1 ] && grep -q 'budget' <<< "$out"; echo $?)" "exit $got, updates $(calls update): $out"
 
 run CI_APT_BUDGET=1 APT_INSTALL_SEQ="fail" -- install -y libfoo-dev
 check "a spent budget stops the retries of an install" "$([ $got = 1 ] && [ "$(calls install)" = 1 ]; echo $?)" "exit $got, installs $(calls install): $out"
 
 echo "name resolution"
 run STUB_DNS_DOWN=2 APT_UPDATE_SEQ="ok" -- update
-check "waits for the archive hosts to resolve, then goes ahead" "$([ $got = 0 ] && echo "$out" | grep -q 'do not resolve yet; waiting' && ! echo "$out" | grep -q '::error::'; echo $?)" "exit $got: $out"
+check "waits for the archive hosts to resolve, then goes ahead" "$([ $got = 0 ] && grep -q 'do not resolve yet; waiting' <<< "$out" && ! grep -q '::error::' <<< "$out"; echo $?)" "exit $got: $out"
 
 run STUB_DNS_DOWN=999 APT_UPDATE_SEQ="ok" -- update
-check "update: no resolution after CI_APT_DNS_WAIT fails at once, without calling apt" "$([ $got = 1 ] && echo "$out" | grep -q '::error::the Ubuntu archive hosts still do not resolve' && [ "$(calls update)" = 0 ]; echo $?)" "exit $got, updates $(calls update): $out"
+check "update: no resolution after CI_APT_DNS_WAIT fails at once, without calling apt" "$([ $got = 1 ] && grep -q '::error::the Ubuntu archive hosts still do not resolve' <<< "$out" && [ "$(calls update)" = 0 ]; echo $?)" "exit $got, updates $(calls update): $out"
 
 run STUB_DNS_DOWN=999 APT_INSTALL_SEQ="ok" -- install -y libfoo-dev
 check "install: the same, and no install is tried" "$([ $got = 1 ] && [ "$(calls install)" = 0 ]; echo $?)" "exit $got, installs $(calls install): $out"

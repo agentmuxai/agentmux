@@ -13,15 +13,18 @@ import { MENU_ICON } from "@/app/util/menu-icons";
 import { getObjectValue, makeORef } from "@/store/mos";
 import { opacityFor } from "@/app/store/window-appearance";
 import { settingsAtom } from "@/app/store/config-signals";
-import { For, Show, type Accessor, type JSX } from "solid-js";
+import { createMemo, For, Show, type Accessor, type JSX } from "solid-js";
 import { IconButton, openMenuAt } from "@/app/element/ui";
 import { closedWindowLabel } from "./window-slots";
 import { isHeldWindow } from "./window-slot-keys";
 import { closedAtLabel } from "@/app/store/user-workspace";
 import { tip } from "@/app/element/tip";
 import { OpenWindowRow } from "./OpenWindowRow";
+import { RowTrash } from "./RowTrash";
 import type { WindowRename } from "./instance-panel-state";
 import { t } from "@/app/i18n/i18n";
+
+const removeLabel = (w: ClosedWindow) => t("instancePanelRows.removeNamed", { name: closedWindowLabel(w.name, w.running) });
 
 // A closed window's row: its name and how many of its agents run without it. That it is closed shows in
 // the row (greyed, a reopen button), so the row does not say so; the tooltip has the time. A row held
@@ -33,6 +36,7 @@ const ClosedRow = (props: { w: ClosedWindow; reopen: (w: ClosedWindow) => void; 
             <div class="instance-panel-window-row instance-panel-window-row-closed" {...tip(t("instancePanelRows.closed"))}>
                 <span class="instance-panel-window-dot">◌</span>
                 <span class="instance-panel-window-name">{closedWindowLabel(props.w.name, props.w.running)}</span>
+                <RowTrash label={removeLabel(props.w)} disabled />
             </div>
         }
     >
@@ -70,6 +74,7 @@ const ClosedRow = (props: { w: ClosedWindow; reopen: (w: ClosedWindow) => void; 
                 }}
                 onKeyDown={(e) => e.stopPropagation()}
             />
+            <RowTrash label={removeLabel(props.w)} class="instance-panel-row-action-next" onRemove={() => props.remove(props.w)} />
         </div>
     </Show>
 );
@@ -98,7 +103,8 @@ const renderOpenRow = (entry: WindowEntry, c: OpenRowContext): JSX.Element => {
     const i = () => c.entries().findIndex((e) => e.label === entry.label);
     const isCurrent = () => entry.label === c.myLabel();
     const isEditing = () => c.rename.editingLabel() === entry.label;
-    const currentName = () => c.resolveName(entry, i());
+    // Read by the row's name and by its trash's label: worked out once.
+    const currentName = createMemo(() => c.resolveName(entry, i()));
     const currentOpacity = () => {
         if (!entry.windowId) return 1.0;
         const win = getObjectValue<MuxWindow>(makeORef("window", entry.windowId));

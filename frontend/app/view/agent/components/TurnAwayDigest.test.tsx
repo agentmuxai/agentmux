@@ -116,6 +116,29 @@ describe("turns you didn't start, seen when you come back", () => {
         }
     });
 
+    // The press that focuses the pane is what makes it looked at: a line added then moves the button under
+    // the pointer before the release, and the click is lost.
+    it("waits for the press that brought you back to end before it takes its place in the pane", () => {
+        vi.useFakeTimers();
+        const pointer = (type: string) => window.dispatchEvent(Object.assign(new Event(type), { button: 0, buttons: 1, pointerType: "mouse", clientX: 0, clientY: 0 }));
+        try {
+            noteTurnLedger("b1", jektTurn(1, "AgentX"), false);
+            const [looking, setLooking] = createSignal(false);
+            const { container } = render(() => <TurnAwayDigest blockId="b1" looking={looking} busy={() => false} />);
+            pointer("pointerdown");
+            setLooking(true);
+            expect(container.querySelector(".agent-away-digest")).toBeNull();
+            expect(unseenTurnsFor("b1")).toBeNull();
+            pointer("pointerup");
+            expect(container.querySelector(".agent-away-digest"), "the release's own click comes first").toBeNull();
+            vi.advanceTimersByTime(0);
+            expect(container.querySelector(".agent-away-digest-text")?.textContent).toBe("While you were away: 1 turn · 1 jekt (AgentX)");
+        } finally {
+            pointer("pointerup");
+            vi.useRealTimers();
+        }
+    });
+
     it("dismiss hides it", () => {
         noteTurnLedger("b1", jektTurn(1, "AgentX"), false);
         const { container } = render(() => <TurnAwayDigest blockId="b1" looking={() => true} busy={() => false} />);

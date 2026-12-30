@@ -15,15 +15,21 @@ vi.mock("@/app/store/global", () => ({
 }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: {} }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
-vi.mock("@/app/notification/attention-list", () => ({ attentionWho: (id: string) => ({ name: id === "b1" ? "Korp" : "Loap" }) }));
+// What srv's runtime rows add to this window's registry: a pane that waits in another window or a floating pane.
+const [rowItems, setRowItems] = createSignal<object[]>([]);
+vi.mock("@/app/notification/attention-list", () => ({
+    attentionWho: (id: string) => ({ name: id === "b1" ? "Korp" : "Loap" }),
+    attentionItems: () => rowItems(),
+}));
 const went = vi.fn();
 vi.mock("./summary-go", () => ({ goToSummaryRow: (click: unknown) => went(click) }));
 vi.mock("./status-bar-fit", () => ({ refitStatusBar: () => {} }));
 
-import { __resetWaitingForYou, endWaitingForYou, startWaitingForYou } from "@/app/notification/waiting-for-you";
+import { __resetWaitingForYou, applyUserAttention, endWaitingForYou, startWaitingForYou, type UserAttention } from "@/app/notification/waiting-for-you";
 import { WaitingLedStatus } from "./WaitingLedStatus";
 
 beforeEach(() => {
+    setRowItems([]);
     __resetWaitingForYou();
     went.mockClear();
 });
@@ -65,5 +71,36 @@ describe("WaitingLedStatus", () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+});
+
+describe("WaitingLedStatus: a wait whose tone sounds in another window", () => {
+    it("shows for a pane that srv's rows say waits in a floating pane, and a click reveals it there", async () => {
+        render(() => <WaitingLedStatus />);
+        setRowItems([{ blockId: "bf", name: "Korp", what: "needs you in a Browser pane", since: 1, kinds: ["browser"], local: false }]);
+        const chip = screen.getByRole("button");
+        expect(chip.getAttribute("data-tip")).toContain("Korp needs you in a Browser pane");
+        fireEvent.click(chip);
+        await Promise.resolve();
+        expect(went).toHaveBeenLastCalledWith(expect.objectContaining({ to: "pane", item: expect.objectContaining({ blockId: "bf", local: false }) }));
+    });
+
+    it("shows for a wait srv announced for another window, and goes when srv says it ended", () => {
+        render(() => <WaitingLedStatus />);
+        const a = { key: "f1", block_id: "b2", kind: "consent", text: "SSH?", window_ids: ["floating-1"], since_ms: 0, active: true } as UserAttention;
+        applyUserAttention(a, "main");
+        expect(screen.getByRole("button").getAttribute("data-tip")).toContain("Loap asks for your consent");
+        applyUserAttention({ ...a, active: false }, "main");
+        expect(screen.queryByRole("button")).toBeNull();
+    });
+
+    it("counts this window's own wait and another window's once each, and a pane in both once", () => {
+        render(() => <WaitingLedStatus />);
+        startWaitingForYou("b1", "question", "Which one?");
+        setRowItems([
+            { blockId: "b1", name: "Korp", what: "asks you a question", since: 1, local: true },
+            { blockId: "bf", name: "Klon", what: "needs you in a Browser pane", since: 2, local: false },
+        ]);
+        expect(screen.getByRole("button").textContent).toBe("2");
     });
 });

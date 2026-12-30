@@ -300,3 +300,45 @@ fn one_account_takes_a_bare_key_or_one_link_and_never_says_what_it_read() {
     assert!(!bad.contains("hello"), "{bad}");
     assert!(one_account("otpauth://hotp/A:a?secret=GEZDGNBVGY3TQOJQ&counter=1").is_err(), "a counter-based code is not added");
 }
+
+fn outcomes(out: &Outcome) -> Vec<&str> {
+    out.items.iter().map(|i| i.outcome).collect()
+}
+
+#[test]
+fn a_file_with_a_skipped_code_is_kept_and_the_code_is_named() {
+    let s = store();
+    login(&s, "GitHub", &[], "https://github.com", "alex@example.com");
+    let found = vec![account("GitHub", "alex@example.com", SEED_A), account("Old", "x", SEED_B).also_skipped()];
+    let out = run_free(&s, Some(found), &ask()).unwrap();
+    assert_eq!(outcomes(&out), ["skipped", "added"]);
+    assert!(out.token.is_none() && !out.file_is_spent(), "the skipped code is only in the file");
+    let named = out.not_saved();
+    assert!(named.len() == 1 && named[0].starts_with("Old: x (") && named[0].contains("HOTP"), "{named:?}");
+}
+
+#[test]
+fn a_second_code_of_one_file_for_the_same_login_does_not_replace_the_first() {
+    let s = store();
+    let first = login(&s, "GitHub", &[], "https://github.com", "alex@example.com");
+    let both = || vec![account("GitHub", "alex@example.com", SEED_A), account("GitHub", "alex@example.com", SEED_B)];
+    let out = run_free(&s, Some(both()), &ask()).unwrap();
+    assert_eq!(outcomes(&out), ["added", "not placed"]);
+    assert!(!out.file_is_spent() && out.items[1].why.contains("one key"), "{}", out.items[1].why);
+    let kept = code_of(&s, &first);
+
+    // The token remembers which logins the file has used.
+    let token = out.token.expect("the second waits");
+    let mut again = ask();
+    again.token = Some(token.clone());
+    assert_eq!(outcomes(&run_free(&s, None, &again).unwrap()), ["not placed"]);
+    assert_eq!(code_of(&s, &first), kept, "the first code is still there");
+
+    let second = login(&s, "GitHub spare", &[], "https://github.com", "spare@example.com");
+    again.place = vec![Place { id: "a1".into(), entry: Some(second), ..Place::default() }];
+    assert_eq!(outcomes(&run_free(&s, None, &again).unwrap()), ["added"]);
+
+    // The file added again: its first code is there already, and still counts as the login's one.
+    assert_eq!(outcomes(&run_free(&s, Some(both()), &ask()).unwrap()), ["already there", "not placed"]);
+    assert_eq!(code_of(&s, &first), kept);
+}

@@ -13,7 +13,9 @@
  * doesn't track it (macOS and Linux until Phase 4) it is `document.hasFocus()`.
  */
 
+import { cancelRelease, onKeyOverlayPlaced, overlayCoversPane, releaseKeys } from "@/app/platform/pane-overlay";
 import { getApi } from "@/app/store/global";
+import { onMenuAtOpening } from "@/app/util/menu-at-open";
 import { createSignal } from "solid-js";
 
 const [report, setReport] = createSignal<InputOwnerReport | null>(null);
@@ -56,9 +58,82 @@ function apply(next: InputOwnerReport | null): void {
     for (const listener of listeners) listener();
 }
 
+/** A menu that gets its place this soon after a press is the one the press opened. */
+const MENU_PRESS_MS = 1000;
+
+/**
+ * A menu or popover opened over the page that has the keyboard takes it: Escape closes it and the arrows move in it,
+ * and it hears them only while the app has the keyboard. Opening one does not always move it there: a right click in
+ * the page doesn't, nor, on Windows, does a click on the title bar. The page gets it back when the menu closes
+ * (`onPaneOverlayReleased`, focusManager.ts).
+ *
+ * Only for a press: some menus also open when the pointer rests on their button, and what the person is typing in the
+ * page then stays there.
+ */
+function giveKeysToMenusOverPages(windowLabel: string): void {
+    let pressedAt = Number.NEGATIVE_INFINITY;
+    const take = (): void => {
+        const page = report()?.block_id;
+        if (page == null || !paneHasTheKeys() || !overlayCoversPane(page)) return;
+        getApi().reclaimWindowFocus(windowLabel).catch(() => {});
+    };
+    // The menu may be open already (by the pointer), or be opened by this press, now or a few frames later.
+    const pressed = (): void => {
+        pressedAt = performance.now();
+        setTimeout(take, 0);
+    };
+    // Not the press that repeats a click in a page in this document (browser-pane-outside-click-bridge.ts).
+    document.addEventListener("pointerdown", (e) => e.isTrusted && pressed(), true);
+    // A right click in a page reaches the app as this event, never as a press.
+    void getApi().listen("browser-pane-context-menu", pressed);
+    onKeyOverlayPlaced(() => {
+        if (performance.now() - pressedAt < MENU_PRESS_MS) take();
+    });
+}
+
+/** How long a picked row has to put the caret somewhere itself (a new pane, a find box). */
+const PICK_SETTLE_MS = 500;
+
+/**
+ * A pane's right-click menu (`openMenuAt`) takes the keyboard from a page wherever it is drawn: opened from another
+ * pane's title bar it covers no page, and the arrows and Escape would stay with the page. Closed without a pick, the
+ * selection gets the keyboard at once (`onPaneOverlayReleased`, focusManager.ts). A picked row decides where it goes:
+ * the selection gets it only if nothing has the caret `PICK_SETTLE_MS` later, as after a Copy.
+ */
+function giveKeysToPaneMenus(windowLabel: string): void {
+    // Open menus that took the keyboard.
+    let holding = 0;
+    // Until then a menu that opens takes over from the last one, though the host may say the app has the keyboard: a
+    // press closes a menu before the next one opens, and the give-back may be on its way still.
+    let takeOverUntil = Number.NEGATIVE_INFINITY;
+    let settling: ReturnType<typeof setTimeout> | undefined;
+    // A give-back not sent yet: what a picked row left waiting, or what a closing menu's hole over the page asked for.
+    const keep = (): void => {
+        clearTimeout(settling);
+        cancelRelease();
+    };
+    onMenuAtOpening(() => {
+        if (!paneHasTheKeys() && holding === 0 && performance.now() >= takeOverUntil) return null;
+        holding++;
+        keep();
+        getApi().reclaimWindowFocus(windowLabel).catch(() => {});
+        return (picked) => {
+            holding--;
+            // A picked row puts what it opens first, and a menu opened in this one's place has the keyboard now.
+            keep();
+            if (holding > 0) return;
+            takeOverUntil = performance.now() + (picked ? PICK_SETTLE_MS : 0) + MENU_PRESS_MS;
+            if (picked) settling = setTimeout(releaseKeys, PICK_SETTLE_MS);
+            else releaseKeys();
+        };
+    });
+}
+
 /** Follow the host's reports for this window, starting from its current state. */
 export function registerInputOwnerTracking(): void {
     const label = new URLSearchParams(window.location.search).get("windowLabel") ?? "main";
+    giveKeysToMenusOverPages(label);
+    giveKeysToPaneMenus(label);
     void getApi().listen<InputOwnerReport>("input-owner-changed", (payload) => apply(payload ?? null));
     getApi()
         .inputOwnerState(label)

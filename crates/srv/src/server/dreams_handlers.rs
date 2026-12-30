@@ -13,19 +13,22 @@ use std::sync::Arc;
 
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
-    AgentMoveAnswer, CommandDreamsMetricsData, CommandPollinationData, COMMAND_POLLINATION, CommandHistoryLayerData, CommandHistoryUndoPassData, COMMAND_DREAMS_METRICS, COMMAND_HISTORY_LAYER, COMMAND_HISTORY_UNDO_PASS, CommandDreamApplyData, CommandDreamGetData, CommandDreamNowData, CommandDreamRejectData, CommandDreamRevertData, CommandDreamsListData,
+    AgentMoveAnswer, CommandDreamGroupsData, COMMAND_DREAM_GROUPS, CommandDreamsMetricsData, CommandPollinationData, COMMAND_POLLINATION, CommandHistoryLayerData, CommandHistoryUndoPassData, COMMAND_DREAMS_METRICS, COMMAND_HISTORY_LAYER, COMMAND_HISTORY_UNDO_PASS, CommandDreamApplyData, CommandDreamGetData, CommandDreamNowData, CommandDreamRejectData, CommandDreamRevertData, CommandDreamsListData,
     DreamDecisionResult, DreamGetResult, DreamNowResult, DreamOpView, DreamsListResult, HistoryUndoPassResult, RpcContext, COMMAND_DREAMS_LIST,
     COMMAND_DREAM_APPLY, COMMAND_DREAM_GET, COMMAND_DREAM_NOW, COMMAND_DREAM_REJECT, COMMAND_DREAM_REVERT,
+    CommandDreamAllData, CommandDreamAllPlanData, CommandDreamAllStopData, DreamAllPlan, DreamAllResult, COMMAND_DREAM_ALL,
+    COMMAND_DREAM_ALL_PLAN, COMMAND_DREAM_ALL_STOP,
 };
 use crate::backend::storage::dreams::trigger;
-use crate::server::app_api::dream_run;
+use crate::server::app_api::{dream_all as all_agents, dream_run};
 use crate::server::app_api::dream_exec::{dream_apply_impl, dream_reject_impl, dream_revert_impl, Ran};
-use crate::server::app_api::dream_undo::{dream_apply_op_impl, dream_undo_op_impl};
+use crate::server::app_api::dream_undo::{dream_apply_op_impl, dream_undo_op_impl, restore_preview};
 
 use super::AppState;
 
 const WHY: &str = "only the person reads the record of Dreams, in the Mind pane";
 const WHY_POLLINATION: &str = "only the person reads the offers between agents, in the Mind pane";
+const WHY_GROUPS: &str = "only the person reads which agents dream under which group, in the Mind pane";
 const WHY_DECIDE: &str = "only the person decides about a dream, in the Mind pane";
 /// The most dreams a page holds, and what a list with no limit returns.
 const PAGE: u32 = 50;
@@ -48,6 +51,16 @@ fn dreams_list(state: &AppState, ctx: &RpcContext, cmd: CommandDreamsListData) -
 fn pollination(state: &AppState, ctx: &RpcContext, cmd: CommandPollinationData) -> Result<AgentMoveAnswer, String> {
     ctx.operator_only(WHY_POLLINATION)?;
     Ok(AgentMoveAnswer { answer: super::app_api::dream_pollination::offers(state, cmd.limit)? })
+}
+
+/// The dream groups with their previews (`app_api::dream_groups_view`). It reads the roster from the store, so it runs off the async threads.
+async fn dream_groups(state: &AppState, ctx: &RpcContext, cmd: CommandDreamGroupsData) -> Result<AgentMoveAnswer, String> {
+    ctx.operator_only(WHY_GROUPS)?;
+    let s = state.clone();
+    let answer = tokio::task::spawn_blocking(move || super::app_api::dream_groups_view::view(&s, cmd.draft.as_ref(), agentmux_common::time::now_ms()))
+        .await
+        .map_err(|e| format!("agent:memory:dream_groups: {e}"))?;
+    Ok(AgentMoveAnswer { answer })
 }
 
 /// An agent's history layer (`app_api::dream_history::layer`). The store reads are small and indexed, so it runs inline.
@@ -102,8 +115,8 @@ fn decision(state: &AppState, id: &str, ran: Result<Ran, String>) -> Result<Drea
         Ok(state.id_store.dream_get(id).map_err(|e| format!("store: {e}"))?.map(|d| d.state).unwrap_or_default())
     };
     match ran? {
-        Ran::Done { steps } => Ok(DreamDecisionResult { state: now(state)?, steps: steps as u32, stale: Vec::new() }),
-        Ran::Stale(files) => Ok(DreamDecisionResult { state: now(state)?, steps: 0, stale: files }),
+        Ran::Done { steps } => Ok(DreamDecisionResult { state: now(state)?, steps: steps as u32, stale: Vec::new(), restore_plan: Vec::new() }),
+        Ran::Stale(files) => Ok(DreamDecisionResult { state: now(state)?, steps: 0, stale: files, restore_plan: Vec::new() }),
     }
 }
 
@@ -124,18 +137,22 @@ async fn decide(
     .map_err(|e| format!("agent:memory:dream: {e}"))?
 }
 
-/// A decision about one operation of a dream: undo it, restore it, or apply it anyway.
+/// A decision about one operation of a dream: undo it, restore it, or apply it anyway. `then` reads what the answer also
+/// carries, on the same blocking thread.
 async fn decide_op(
     state: &AppState,
     ctx: &RpcContext,
     id: String,
     run: impl FnOnce(&AppState, &str, i64) -> Result<Ran, String> + Send + 'static,
+    then: impl FnOnce(&AppState, &mut DreamDecisionResult) -> Result<(), String> + Send + 'static,
 ) -> Result<DreamDecisionResult, String> {
     ctx.operator_only(WHY_DECIDE)?;
     let s = state.clone();
     tokio::task::spawn_blocking(move || {
         let ran = run(&s, &id, agentmux_common::time::now_ms());
-        decision(&s, &id, ran)
+        let mut answer = decision(&s, &id, ran)?;
+        then(&s, &mut answer)?;
+        Ok(answer)
     })
     .await
     .map_err(|e| format!("agent:memory:dream: {e}"))?
@@ -158,6 +175,54 @@ fn dream_now(state: &AppState, ctx: &RpcContext, cmd: CommandDreamNowData) -> Re
     dream_run::dream_now(state, &cmd.agent_id, agentmux_common::time::now_ms()).map(|id| DreamNowResult { id })
 }
 
+/// What "All agents" would do now.
+async fn dream_all_plan(state: &AppState, ctx: &RpcContext) -> Result<DreamAllPlan, String> {
+    ctx.operator_only(WHY_DECIDE)?;
+    let state = state.clone();
+    tokio::task::spawn_blocking(move || all_agents::plan(&state, agentmux_common::time::now_ms()))
+        .await
+        .map_err(|e| format!("agent:memory:dream_all_plan: {e}"))?
+}
+
+/// Queue a dream for every agent that has something new (the passes run in the loop).
+async fn dream_all(state: &AppState, ctx: &RpcContext) -> Result<DreamAllResult, String> {
+    ctx.operator_only(WHY_DECIDE)?;
+    let state = state.clone();
+    tokio::task::spawn_blocking(move || all_agents::queue_all(&state, "person", agentmux_common::time::now_ms()))
+        .await
+        .map_err(|e| format!("agent:memory:dream_all: {e}"))?
+        .map(|count| DreamAllResult { count })
+}
+
+/// Stop the passes of the last "All agents" that have not started.
+async fn dream_all_stop(state: &AppState, ctx: &RpcContext) -> Result<DreamAllResult, String> {
+    ctx.operator_only(WHY_DECIDE)?;
+    let state = state.clone();
+    tokio::task::spawn_blocking(move || all_agents::stop_all(&state, agentmux_common::time::now_ms()))
+        .await
+        .map_err(|e| format!("agent:memory:dream_all_stop: {e}"))?
+        .map(|count| DreamAllResult { count })
+}
+
+/// "Dream now" for all agents: what it would do, starting it, and stopping it.
+fn register_dream_all(engine: &Arc<WshRpcEngine>, state: &AppState) {
+    let s = state.clone();
+    engine.register_typed(COMMAND_DREAM_ALL_PLAN, move |_cmd: CommandDreamAllPlanData, ctx| {
+        let s = s.clone();
+        async move { dream_all_plan(&s, &ctx).await }
+    });
+    let s = state.clone();
+    engine.register_typed(COMMAND_DREAM_ALL, move |_cmd: CommandDreamAllData, ctx| {
+        let s = s.clone();
+        async move { dream_all(&s, &ctx).await }
+    });
+    let s = state.clone();
+    engine.register_typed(COMMAND_DREAM_ALL_STOP, move |_cmd: CommandDreamAllStopData, ctx| {
+        let s = s.clone();
+        async move { dream_all_stop(&s, &ctx).await }
+    });
+}
+
 pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     // A dream recorded or moved to another state tells the window, so the status bar's count is not polled.
     let s = state.clone();
@@ -167,6 +232,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     dream_run::start_loop(state);
     // The loop of retiring lost agents starts beside it: both are the background care of the roster and its memory.
     super::app_api::agent_retire::start_loop(state);
+    register_dream_all(engine, state);
     let s = state.clone();
     engine.register_typed(COMMAND_DREAMS_LIST, move |cmd: CommandDreamsListData, ctx| {
         let s = s.clone();
@@ -181,6 +247,11 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     engine.register_typed(COMMAND_POLLINATION, move |cmd: CommandPollinationData, ctx| {
         let s = s.clone();
         async move { pollination(&s, &ctx, cmd) }
+    });
+    let s = state.clone();
+    engine.register_typed(COMMAND_DREAM_GROUPS, move |cmd: CommandDreamGroupsData, ctx| {
+        let s = s.clone();
+        async move { dream_groups(&s, &ctx, cmd).await }
     });
     let s = state.clone();
     engine.register_typed(COMMAND_HISTORY_LAYER, move |cmd: CommandHistoryLayerData, ctx| {
@@ -207,7 +278,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         let s = s.clone();
         async move {
             match cmd.op_id {
-                Some(op) => decide_op(&s, &ctx, cmd.id.clone(), move |st, id, now| dream_apply_op_impl(st, id, &op, trigger::PERSON, now)).await,
+                Some(op) => decide_op(&s, &ctx, cmd.id.clone(), move |st, id, now| dream_apply_op_impl(st, id, &op, trigger::PERSON, now), |_, _| Ok(())).await,
                 None => decide(&s, &ctx, cmd.id, dream_apply_impl).await,
             }
         }
@@ -224,7 +295,15 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
             match cmd.op_id {
                 Some(op) => {
                     let restore = cmd.restore.unwrap_or(false);
-                    decide_op(&s, &ctx, cmd.id.clone(), move |st, id, now| dream_undo_op_impl(st, id, &op, restore, trigger::PERSON, now)).await
+                    let (dream, undone) = (cmd.id.clone(), op.clone());
+                    // An undo a later edit stopped offers a restore: say what it would write over, file by file.
+                    let preview = move |st: &AppState, r: &mut DreamDecisionResult| -> Result<(), String> {
+                        if !restore && !r.stale.is_empty() {
+                            r.restore_plan = restore_preview(st, &dream, &undone)?;
+                        }
+                        Ok(())
+                    };
+                    decide_op(&s, &ctx, cmd.id.clone(), move |st, id, now| dream_undo_op_impl(st, id, &op, restore, trigger::PERSON, now), preview).await
                 }
                 None => decide(&s, &ctx, cmd.id, dream_revert_impl).await,
             }
@@ -398,7 +477,7 @@ mod tests {
             assert!(state.id_store.dream_move("d1", from, to, "", "", 2).unwrap());
         }
         let got = dream_reject(&state, &RpcContext::operator_for_tests(), CommandDreamRejectData { id: "d1".into() }).await.unwrap();
-        assert_eq!(got, DreamDecisionResult { state: dstate::REJECTED.into(), steps: 0, stale: vec![] });
+        assert_eq!(got, DreamDecisionResult { state: dstate::REJECTED.into(), steps: 0, stale: vec![], restore_plan: vec![] });
         let d = state.id_store.dream_get("d1").unwrap().unwrap();
         assert_eq!((d.state.as_str(), d.decided_by.as_str()), (dstate::REJECTED, trigger::PERSON));
     }

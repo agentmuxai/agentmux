@@ -208,6 +208,28 @@ async fn an_agent_can_grant_another_and_the_account_log_names_who_did_it() {
 }
 
 #[tokio::test]
+async fn a_name_two_agents_share_is_refused_and_an_id_reaches_the_one_meant() {
+    let state = state_with_two_accounts().await;
+    for id in ["def-3", "def-4"] {
+        let mut twin = crate::backend::storage::agents::test_agent_def(id, "Twin", "claude", "host", 1, "");
+        state.mstore.agent_def_insert(&mut twin).unwrap();
+        state.identity_store.google_grant_set(id, "acc-1", "calendar", Some(GrantLevel::Read), 1).unwrap();
+    }
+    let off = |agent: &str| json!({ "account": "me@example.com", "agent": agent, "service": "calendar", "level": "off" });
+    let (status, body) = grant(&state, "def-1", off("Twin")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    let why = body["error"].as_str().unwrap();
+    assert!(why.contains("def-3") && why.contains("def-4"), "names both: {why}");
+    for id in ["def-3", "def-4"] {
+        assert_eq!(state.identity_store.google_grant_get(id, "acc-1", "calendar").unwrap(), Some(GrantLevel::Read));
+    }
+    let (status, body) = grant(&state, "def-1", off("def-4")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(state.identity_store.google_grant_get("def-4", "acc-1", "calendar").unwrap(), None);
+    assert_eq!(state.identity_store.google_grant_get("def-3", "acc-1", "calendar").unwrap(), Some(GrantLevel::Read));
+}
+
+#[tokio::test]
 async fn a_grant_the_consent_cannot_back_is_refused_with_what_to_do() {
     let state = state_with_two_accounts().await;
     // Gmail was connected for reads only: a write grant would fail on every call.
@@ -362,4 +384,58 @@ fn an_agent_acting_on_itself_is_told_so_in_the_notice() {
         grant_notice(("id-a", "Tansy"), ("id-b", "Tansy"), Service::Gmail, Some(GrantLevel::Read), "me@example.com"),
         "Tansy gave Tansy Gmail read on me@example.com"
     );
+}
+
+#[test]
+fn a_send_question_offers_no_always_and_another_says_always_leaves_sending_out() {
+    let def = crate::backend::storage::agents::test_agent_def("def-1", "Naki", "claude", "host", 1, "");
+    let asked = |action: &str| gmail_notice(action, &def, "blk".into(), "title".into(), "the draft".into());
+    let send = asked("send_draft");
+    assert!(send.agent_id.is_empty() && send.always_label.is_empty(), "no standing grant answers it, and none is offered");
+    assert!(send.body.starts_with("Sending mail is asked every time,") && send.body.ends_with("the draft"), "{}", send.body);
+    let trash = asked("trash_thread");
+    assert_eq!(trash.agent_id, "def-1");
+    assert_eq!(trash.always_label, "Always allow Naki to do this");
+    assert!(trash.body.contains("does not cover sending mail"), "{}", trash.body);
+}
+
+#[tokio::test]
+async fn a_send_goes_only_on_a_click() {
+    use crate::sagas::agent_notice::{announce_for, Go, Outcome};
+    let state = crate::server::tests::test_state();
+    let def = crate::backend::storage::agents::test_agent_def("def-1", "Naki", "claude", "host", 1, "");
+    let question = || gmail_notice("send_draft", &def, "blk".into(), "title".into(), "the draft".into());
+    let short = std::time::Duration::from_millis(50);
+    // No window to ask in: refused, with the reason.
+    let outcome = announce_for(&state, question(), || true, short).await;
+    assert!(matches!(send_answer(outcome), Err(why) if why.contains("no AgentMux window")));
+    // A window, and nobody answers before the countdown ends.
+    *state.host_ipc.lock().await = Some(crate::server::state::HostIpc { port: 1, token: HOST_TOKEN.into() });
+    let outcome = announce_for(&state, question(), || true, short).await;
+    assert!(matches!(send_answer(outcome), Ok(Answer::Unanswered)));
+    // Only the click says yes.
+    assert!(matches!(send_answer(Outcome::Go(Go::Now)), Ok(Answer::Yes)));
+    assert!(matches!(send_answer(Outcome::Stopped), Ok(Answer::No)));
+    assert!(matches!(send_answer(Outcome::Gone), Ok(Answer::Unanswered)));
+}
+
+#[tokio::test]
+async fn the_gmail_connection_lists_an_agent_bound_to_the_older_sign_in_of_its_address() {
+    let state = state_with_agent().await;
+    let sign_in = |id: &str, email: &str, client: &str| {
+        let mut acct = crate::identity::oauth_tokens::tests::oauth_account(id, "google", "cid");
+        acct.context["email"] = json!(email);
+        acct.context["oauth_client"] = json!({ "mode": "builtin", "client_id": client });
+        state.identity_store.identity_upsert(&acct).unwrap();
+    };
+    sign_in("acc-1", "me@example.com", "main.apps.googleusercontent.com");
+    sign_in("gm-1", "Me@Example.com", crate::identity::gmail_early::CLIENT_ID);
+    sign_in("gm-2", "you@example.com", crate::identity::gmail_early::CLIENT_ID);
+    state.identity_store.agent_identity_link("def-1", "acc-1", "google").unwrap();
+
+    // With no grant on it at all, so that Off doesn't take the agent off the list.
+    let (_, body) = host(&state, HOST_TOKEN, json!({ "op": "account", "account_id": "gm-1" })).await;
+    assert_eq!(body["data"]["agents"], json!([{ "agentId": "def-1", "name": "Naki", "levels": {} }]));
+    let (_, body) = host(&state, HOST_TOKEN, json!({ "op": "account", "account_id": "gm-2" })).await;
+    assert_eq!(body["data"]["agents"], json!([]), "another address's connection doesn't take the agent over");
 }

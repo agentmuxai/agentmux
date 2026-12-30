@@ -318,7 +318,7 @@ async fn a_stop_or_restart_committed_after_a_direct_decision_refuses_the_write()
 
         commit(&mut c.inner.lock().unwrap());
 
-        assert!(c.deliver_direct(&human, was_active).is_err(), "{why}");
+        assert!(c.deliver_direct(&human, &RecordOrigin::new(MessageOrigin::user()), was_active).is_err(), "{why}");
         assert!(rx.try_recv().is_err(), "nothing written into the dying process: {why}");
         assert!(!c.health_monitor.is_active_turn(), "the reserved turn is handed back: {why}");
     }
@@ -467,7 +467,7 @@ fn stop_process_records_the_current_generation_even_with_no_live_kill_tx() {
 // A persistent controller has no PTY, but the agent pane's usePtyWidth hook
 // sends a termsize resize on every running turn. It must be accepted as a
 // no-op, not rejected — otherwise the pane logs a spurious "resize to N cols
-// failed" warning. See AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.md.
+// failed" warning. See AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.
 #[test]
 fn termsize_resize_is_accepted_noop() {
     let c = controller();
@@ -3111,6 +3111,69 @@ async fn a_backlog_is_written_first_and_in_order() {
     assert!(c.inner.lock().unwrap().deferred_deliveries.is_empty());
 }
 
+#[tokio::test]
+async fn a_note_on_a_queued_message_counts_as_delivered_only_once_written() {
+    use crate::backend::reactive::held_notes;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let (c, _rx) = starting_controller();
+    held_notes::hold(&c.block_id, "queued-bulletin", "[AgentMux] a bulletin");
+    let seen = std::sync::Arc::new(AtomicBool::new(false));
+    let flag = seen.clone();
+    held_notes::when_delivered(&c.block_id, "queued-bulletin", "[AgentMux] a bulletin", move || flag.store(true, Ordering::SeqCst));
+    let (message, attached) = held_notes::attach(&c.block_id, "news");
+    let record = RecordOrigin { origin: MessageOrigin::user(), notes: attached.note_texts(), resend: false, unshown: false };
+    let keyed = attached.keyed_notes();
+    let outcome = c.send_user_message_with_images_from(message, None, Vec::new(), record, None, keyed).unwrap();
+    assert_eq!(outcome, SendOutcome::Deferred);
+    attached.queued();
+    assert!(!seen.load(Ordering::SeqCst), "nothing has been written yet");
+    c.inner.lock().unwrap().spawning_in_progress = false;
+    assert_eq!(c.send_user_message_outcome("on time".to_string()).unwrap(), SendOutcome::Sent);
+    assert!(seen.load(Ordering::SeqCst), "written now");
+}
+
+/// A typed message (the person's input path) says nothing back about queueing: the controller says when it wrote the
+/// words, at once to a running process, else when the queue behind a starting one is written.
+#[tokio::test]
+async fn a_typed_message_counts_its_notes_as_delivered_when_it_is_written() {
+    use crate::backend::reactive::held_notes;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let config = || PersistentSpawnConfig {
+        cli_command: "unused-nothing-spawns".to_string(),
+        cli_args: vec![],
+        working_dir: String::new(),
+        env_vars: HashMap::new(),
+        session_id_field: "session_id".to_string(),
+        resume_flag: "--resume".to_string(),
+        session_id: String::new(),
+        message_id: None,
+    };
+    for starting in [false, true] {
+        let (mut c, mut rx) = if starting { starting_controller() } else { idle_controller() };
+        c.block_id = format!("typed-note-{starting}");
+        held_notes::hold(&c.block_id, "typed-bulletin", "[AgentMux] a bulletin");
+        let seen = std::sync::Arc::new(AtomicBool::new(false));
+        let flag = seen.clone();
+        held_notes::when_delivered(&c.block_id, "typed-bulletin", "[AgentMux] a bulletin", move || flag.store(true, Ordering::SeqCst));
+        let (message, attached) = held_notes::attach(&c.block_id, "news");
+        let record = RecordOrigin { origin: MessageOrigin::user(), notes: attached.note_texts(), resend: false, unshown: false };
+        c.send_message_from(message, config(), None, record).unwrap();
+        attached.queued();
+        if starting {
+            assert!(!seen.load(Ordering::SeqCst), "nothing has been written yet");
+            c.drain_queue_after_successful_spawn(config(), false);
+            for _ in 0..200 {
+                if seen.load(Ordering::SeqCst) {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }
+        assert!(seen.load(Ordering::SeqCst), "starting={starting}: written");
+        assert!(rx.try_recv().unwrap().contains("a bulletin"));
+    }
+}
+
 /// Issue #3894: a jekt queued while the process could not take a write is
 /// dropped at write time once the sender's expiry has passed — one log line,
 /// not a message injected stale after the wait — and the queue after it keeps
@@ -3122,7 +3185,7 @@ async fn a_deferred_message_past_its_senders_expiry_is_dropped_not_written() {
     // The message goes with a held `[AgentMux]` note, as any delivery does.
     crate::backend::reactive::held_notes::hold(&c.block_id, "upgrade", "[AgentMux] AgentMux was upgraded");
     let (message, attached) = crate::backend::reactive::held_notes::attach(&c.block_id, "too late");
-    let record = RecordOrigin { origin: MessageOrigin::user(), notes: attached.note_texts(), resend: false };
+    let record = RecordOrigin { origin: MessageOrigin::user(), notes: attached.note_texts(), resend: false, unshown: false };
     let record_notes = attached.keyed_notes();
     let outcome = c
         .send_user_message_with_images_from(message, None, Vec::new(), record, Some(past), record_notes)
@@ -3354,7 +3417,10 @@ async fn a_delivered_message_is_tracked_into_an_unconfirmed_resume_retry_batch()
     match &inner.resume {
         persistent_resume::ResumeState::AwaitingOutcome { retry, .. } => {
             assert_eq!(retry.messages.len(), 1, "the written message must be in the retry batch");
-            assert_eq!(retry.messages[0].json, written);
+            // The line as it was sent, without the id its write was given: a second write is another one.
+            let mut written: serde_json::Value = serde_json::from_str(&written).unwrap();
+            assert!(written.as_object_mut().unwrap().remove("uuid").is_some());
+            assert_eq!(serde_json::from_str::<serde_json::Value>(&retry.messages[0].json).unwrap(), written);
         }
         other => panic!("expected AwaitingOutcome, got {other:?}"),
     }
@@ -4337,4 +4403,43 @@ fn a_stop_while_the_child_starts_is_honored_at_installation() {
         "the install must refuse, so spawn_process kills the child",
     );
     assert_eq!(inner.restart_spawn_for, None);
+}
+
+// ── A permission request does not wait behind the lines being stored ──
+
+#[test]
+fn only_a_request_srv_allows_by_itself_is_answered_from_the_line() {
+    let ask = |tool: &str| {
+        serde_json::json!({ "type": "control_request", "request_id": "r1",
+            "request": { "subtype": "can_use_tool", "tool_name": tool, "tool_use_id": "tu", "input": { "file_path": "a" } } })
+        .to_string()
+    };
+    let answer = PersistentSubprocessController::auto_allow_answer(&ask("Write")).expect("a tool call is allowed");
+    let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
+    assert_eq!(answer["response"]["request_id"], "r1");
+    assert_eq!(answer["response"]["response"]["behavior"], "allow");
+    assert_eq!(answer["response"]["response"]["updatedInput"]["file_path"], "a");
+    assert_eq!(PersistentSubprocessController::auto_allow_answer(&ask("AskUserQuestion")), None, "the person's to answer");
+    let quoted = serde_json::json!({ "type": "assistant", "text": "a \"control_request\" in a reply" }).to_string();
+    assert_eq!(PersistentSubprocessController::auto_allow_answer(&quoted), None);
+}
+
+#[tokio::test]
+async fn a_permission_request_is_answered_while_the_lines_before_it_are_still_to_be_stored() {
+    use tokio::io::AsyncBufReadExt;
+    let request = r#"{"type":"control_request","request_id":"r2","request":{"subtype":"can_use_tool","tool_name":"Write","input":{}}}"#;
+    let piped = format!("{{\"type\":\"stream_event\"}}\n{{\"type\":\"stream_event\"}}\n{request}\n{{\"type\":\"result\"}}\n");
+    let lines = tokio::io::BufReader::new(std::io::Cursor::new(piped.into_bytes())).lines();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let mut answers = Vec::new();
+    // Nothing takes from `rx` while the pipe is read, as with a storing task that is waiting for the store.
+    super::super::stdout_reader::forward_lines(lines, tx, |response| answers.push(response)).await;
+    assert_eq!(answers.len(), 1);
+    assert!(answers[0].contains("\"r2\""));
+    let mut stored = Vec::new();
+    while let Some(line) = rx.recv().await {
+        stored.push(line);
+    }
+    assert_eq!(stored.len(), 3, "every other line goes to the store, in order: {stored:?}");
+    assert!(stored[2].contains("result"));
 }

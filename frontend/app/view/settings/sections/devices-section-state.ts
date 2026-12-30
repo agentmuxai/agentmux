@@ -73,14 +73,15 @@ export function createDevices() {
     // A computer's Can drive is turned on only after its person reads, in the row, what driving lets that computer do.
     const [confirmingDrive, setConfirmingDrive] = createSignal<string | null>(null);
     const askCanSend = (device: ViewerDeviceInfo, canSend: boolean) => {
-        if (canSend && isComputer(device)) {
-            setConfirmingDrive(device.device_id);
-            return;
-        }
-        // Switching off while its confirm is open answers the confirm: nothing was granted.
+        // Pressing the switch again while its confirm is open answers the confirm: nothing was granted.
         if (confirmingDrive() === device.device_id) {
             setConfirmingDrive(null);
             if (!device.can_send) return;
+        }
+        // The switch stays off until the person allows it.
+        if (canSend && isComputer(device)) {
+            setConfirmingDrive(device.device_id);
+            return;
         }
         void setCanSend(device, canSend);
     };

@@ -23,13 +23,14 @@ use serde_json::json;
 
 use crate::backend::lan::discovery::{peer_base_url, LanInstance};
 use crate::backend::lan::pairing::event::LanPairingEvent;
-use crate::backend::lan::pairing::session::{Refusal, Registry};
-use crate::backend::lan::pairing::wire::{Head, Signed};
+use crate::backend::lan::pairing::session::{Phase, Refusal, Registry, Role, UNREACHED};
+use crate::backend::lan::pairing::wire::{self, Head, NoticeData, Signed};
 use crate::backend::mps_events::LanPairing;
 use crate::backend::storage::error::StoreError;
 use crate::backend::storage::muxbus::{MuxBusCredentials, KEYRING_BUSY};
 use crate::backend::storage::muxbus_lock::is_busy as is_keyring_busy;
 use crate::backend::storage::wan_identity::WanIdentityStore;
+use crate::server::lan_retry::{reach_of_error, reach_of_status, to_computer, Reach};
 use crate::server::AppState;
 
 pub(crate) use crate::backend::lan::pairing::record::{clean, peer_of};
@@ -45,6 +46,8 @@ pub(crate) mod presence;
 mod tests;
 #[cfg(test)]
 mod legacy_tests;
+#[cfg(test)]
+mod restart_tests;
 
 /// The route the other machines post to; one segment per message.
 pub(crate) const PEER_ROUTE: &str = "/agentmux/lan/pair";
@@ -142,29 +145,106 @@ pub(crate) async fn me(state: &AppState) -> Result<Me, String> {
     let wan = wan(state).ok_or("this machine has no identity store to pair with")?;
     let instance = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).map_err(|e| format!("this machine's install key could not be made: {e}"))?;
     let (person_id, name, account) = local_person(state, &wan).await?;
+    // Every id this machine has had stays "me" to it, so what was made under one outlives a sign-in or a sign-out.
+    let stored = wan.lan_person_get().ok().flatten().map(|(id, _)| id);
+    for id in stored.iter().chain([&person_id]) {
+        if let Err(e) = wan.lan_person_hold(id) {
+            tracing::warn!(error = %e, "lan pairing: this machine's person id could not be kept");
+        }
+    }
     Ok(Me { id: instance.instance_id, seed: instance.private_key, key: instance.public_key, host: state.hostname.clone(), person_id, name, account })
 }
 
 /// The LAN peer that announces `install_id`, if one is on the network now.
 pub(crate) fn peer_on_network(state: &AppState, install_id: &str) -> Option<LanInstance> {
-    state.lan_discovery.get_all_instances().into_iter().find(|p| !install_id.is_empty() && p.install_id == install_id && !p.address.is_empty())
+    state.lan_discovery.entry_of_install(install_id)
 }
 
 pub(crate) fn ip_of(peer: &LanInstance) -> Option<IpAddr> {
     peer.address.parse().ok()
 }
 
-/// Send one signed message to a peer's pairing route. The answer is the peer's own sentence when it refused.
+/// Send one signed message to a peer's pairing route. The answer is the peer's own sentence when it refused. A message that
+/// met no connection or a 401 was not taken: the list is looked at once more, for the entry of a computer that restarted.
 pub(crate) async fn post(state: &AppState, peer: &LanInstance, route: &str, msg: &Signed) -> Result<(), String> {
-    let url = format!("{}{PEER_ROUTE}/{route}", peer_base_url(&peer.address, peer.port));
-    let response = state.http_client.post(url).header(agentmux_common::AUTH_KEY_HEADER, &peer.auth_key).timeout(std::time::Duration::from_secs(8)).json(msg).send().await;
-    let response = response.map_err(|e| format!("couldn't reach that machine: {e}"))?;
+    post_for_answer(state, peer, route, msg).await.map(|_| ())
+}
+
+/// [`post`], with what the peer answered.
+async fn post_for_answer(state: &AppState, peer: &LanInstance, route: &str, msg: &Signed) -> Result<serde_json::Value, String> {
+    to_computer(state, peer, |peer| post_once(state, peer, route, msg)).await
+}
+
+async fn post_once(state: &AppState, peer: LanInstance, route: &str, msg: &Signed) -> Result<serde_json::Value, (String, Reach)> {
+    let address = crate::backend::lan::discovery::reach::address_to_call(&peer).await;
+    let url = format!("{}{PEER_ROUTE}/{route}", peer_base_url(&address, peer.port));
+    let response = state.local_http_client.post(url).header(agentmux_common::AUTH_KEY_HEADER, &peer.auth_key).timeout(std::time::Duration::from_secs(8)).json(msg).send().await;
+    let response = response.map_err(|e| (format!("{UNREACHED} {e}"), reach_of_error(&e)))?;
     if response.status().is_success() {
-        return Ok(());
+        let body = response.json::<serde_json::Value>().await.ok();
+        return Ok(body.and_then(|mut v| v.get_mut("data").map(serde_json::Value::take)).unwrap_or_default());
     }
     let status = response.status();
     let said = response.json::<serde_json::Value>().await.ok().and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_string));
-    Err(said.unwrap_or_else(|| format!("that machine answered {status}")))
+    Err((said.unwrap_or_else(|| format!("that machine answered {status}")), reach_of_status(status)))
+}
+
+/// How often a pairing in progress is looked at.
+const LOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+/// How the reason starts when the machine that was asked says it could not connect back here. The panels read it.
+pub(crate) const NOT_BACK: &str = "couldn't connect back:";
+
+/// One look at the pairing `sid`: whether to look again. A session whose time has run out ends and the panels are told, though nobody
+/// read the list. While this machine waits for Pair to be pressed, it asks the other one whether that one failed to connect back.
+pub(crate) async fn look(state: &AppState, me: &Me, sid: &str, install_id: &str, now: i64) -> bool {
+    let view = {
+        let mut sessions = registry();
+        sessions.sweep(now);
+        sessions.get(sid)
+    };
+    let Some(view) = view else {
+        publish(state, install_id, "", "progress", "the request is gone");
+        return false;
+    };
+    match view.phase {
+        Phase::Done => false,
+        Phase::Failed => {
+            publish(state, install_id, &view.person_id, "failed", view.failed.as_deref().unwrap_or_default());
+            false
+        }
+        Phase::Hello if view.role == Role::Asking => {
+            let Some(why) = their_unreached(state, me, sid, install_id).await else { return true };
+            let why = format!("{NOT_BACK} {why}");
+            if registry().cancel(sid, &why, now) {
+                publish(state, install_id, "", "failed", &why);
+            }
+            false
+        }
+        _ => true,
+    }
+}
+
+/// What the machine that was asked says about connecting back here; nothing from one that is away or does not know the question.
+async fn their_unreached(state: &AppState, me: &Me, sid: &str, install_id: &str) -> Option<String> {
+    let peer = peer_on_network(state, install_id)?;
+    let question = wire::sign(&me.seed, wire::STATUS, &me.head(sid, install_id), &NoticeData::default());
+    let answer = post_for_answer(state, &peer, "status", &question).await.ok()?;
+    let why = clean(answer.get("unreached")?.as_str()?, 300);
+    (!why.is_empty()).then_some(why)
+}
+
+/// Look at the pairing `sid` until it is over.
+pub(crate) fn watch(state: &AppState, me: &Me, sid: &str, install_id: &str) {
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+    let (state, me, sid, install_id) = (state.clone(), me.clone(), sid.to_string(), install_id.to_string());
+    runtime.spawn(async move {
+        loop {
+            tokio::time::sleep(LOOK_EVERY).await;
+            if !look(&state, &me, &sid, &install_id, self::now()).await {
+                break;
+            }
+        }
+    });
 }
 
 /// Tell the windows, and Chat, that a pairing or a session changed (`lan:pairing`).

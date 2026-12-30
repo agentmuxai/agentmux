@@ -21,7 +21,7 @@ That is right for the few things only the person may decide, and wasteful for th
    - *Confirm*: the lead has checked the sender against a record srv holds (section 4) and the action is one the lead may release (section 5). The receiving agent may act.
    - *Raise*: the lead passes it to the person, who sees the card as today.
 3. **The confirm is recorded as the lead's**, with its id and time, never as the person's, and shown in the receiving pane's history.
-4. **The receiving agent's own pane** shows "waiting for your leader (name)" instead of the person's card, and the person's card appears only after a Raise. The agent's wait registration (tone, badge, notification) follows the card: it starts at the Raise, not at the arrival.
+4. **The receiving agent's own pane** shows "waiting for your leader (name)" instead of the person's card, and the person's card appears only after a Raise. The window never draws that card on its own: only for a message srv names as passed to the person, which it also does at once for an agent with no lead to ask. A message srv has not named shows no card, and the pane asks srv. An agent's own send is never an incoming message to it. The agent's wait registration (tone, badge, notification) follows the card: it starts at the Raise, not at the arrival.
 
 ## 4. The record a lead confirms from
 
@@ -47,6 +47,21 @@ For these, the lead's only moves are Dismiss and Raise.
 A confirm reaches the agent as an `[AgentMux] ` note, not as a jekt: AgentMux writes that mark, rewrites it inside any jekt or forwarded text, and so no agent can forge it (the same property the agent rules already rely on for the person's own header). The note says: the message id, that the lead (named) confirmed it, and when. The agent rules change accordingly (section 8).
 
 A Dismiss, a Raise and a refusal also reach the agent as notes. A message left waiting with no answer from the lead for an agreed time (proposed: 30 minutes) is raised to the person automatically, so a lead that is not running never leaves the receiving agent stuck without a human knowing.
+
+### 6.1 A lead that is not told
+
+A message never waits for a lead that was not told of it. When it arrives:
+
+- **Its lead was stopped by somebody** (the record of the stop, the one that also keeps a message from starting a stopped agent): the lead is not started. The message is raised to the person at once.
+- **Its lead has no pane,** on screen or parked: the same.
+- **Its lead has no process and nobody stopped it** (it crashed, its pane was restarted, AgentMux restarted), with its pane on screen or parked: it is started with the note, under the limits every start has. Messages that come together are one start, and each gets its answer.
+- **Its lead can't work or can't be started** (it runs and is signed out, it is out of quota until a known time, there is no room for another agent): the message is raised to the person at once, and the agent's note gives the reason.
+
+A sign-in or an account that was refused before does not keep a lead from being started: it may have been put right since, and the turn finds out. When a turn of a lead that was told of a message then fails on its sign-in, its account or its quota, the timer raises the message at its next pass, with the reason, and does not start the lead again.
+
+A lead that somebody stops after it was told is noticed by the timer, which runs every minute, and its messages are raised then. Having no process at that moment is not a stop: a restart of AgentMux raises nothing.
+
+A message is raised once, and its agent is told once whom it waits for. Messages that one pass of the timer raises are one note for their agent, which gives their number and names the first five. An agent that somebody stopped finds the last note about each of its messages with its next turn (a pane keeps eight such notes, the newest). The lead finds one note about such messages with its next turn; it starts none and asks for nothing. That note is kept in memory, so a restart of AgentMux loses it. The person's card does not depend on it.
 
 ## 7. How this squares with Jekt rule 3
 
@@ -87,6 +102,6 @@ The Jekt v2 specification (public) says what a receiver does with `ESCALATE=requ
 
 ## 10. Decisions
 
-1. A message unanswered by its lead is raised to the person after 30 minutes.
+1. A message unanswered by its lead is raised to the person after 30 minutes. One whose lead was not told, was stopped since, or was told and then had a turn fail on its sign-in, its account or its quota, does not wait for that (section 6.1).
 2. A lead cannot confirm a message from a sender srv cannot match to a record: that case stays with the person.
 3. What leads confirmed is shown in the Swarm view; no separate daily list.

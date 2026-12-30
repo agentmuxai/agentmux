@@ -497,7 +497,7 @@ mod tests {
         }
         assert_eq!(*auth.started_updates.lock().unwrap(), vec!["0.60.89".to_string()]);
         assert!(!shared.is_exiting(), "the helper waits while the server restarts");
-        assert!(labels(&shared).contains(&"Updating to v0.60.89 — waiting for agents".to_string()));
+        assert!(labels(&shared).contains(&"Updating to v0.60.89 — waiting to restart".to_string()));
         // A second Restart click while updating does nothing.
         tx.send(RESTART_UPDATE.to_string()).unwrap();
         std::thread::sleep(Duration::from_millis(20));

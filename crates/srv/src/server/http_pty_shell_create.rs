@@ -10,6 +10,8 @@
 #![allow(clippy::result_large_err)]
 
 use super::app_api::connections::{self, AgentTarget};
+use super::ws_register::unlink_sub_block;
+use crate::backend::wcore::object_meta::change_block;
 use super::*;
 
 type Early = axum::response::Response;
@@ -373,10 +375,7 @@ pub(super) async fn claim_shell_block(
             return Ok(Some(winner_id.to_string()));
         }
         tx.insert(&mut block)?;
-        parent.subblockids.get_or_insert_with(Vec::new).push(child_id.to_string());
-        parent
-            .meta
-            .insert(META_KEY_SHELL_SUBBLOCK_ID.to_string(), json!(child_id));
+        link_shell(&mut parent, child_id);
         tx.update(&mut parent)?;
         Ok(None)
     });
@@ -411,6 +410,12 @@ pub(super) async fn claim_shell_block(
     }
 }
 
+/// Make `child_id` the pane's shell: on its list of sub-blocks and in its pointer.
+fn link_shell(parent: &mut crate::backend::obj::Block, child_id: &str) {
+    parent.subblockids.get_or_insert_with(Vec::new).push(child_id.to_string());
+    parent.meta.insert(META_KEY_SHELL_SUBBLOCK_ID.to_string(), json!(child_id));
+}
+
 /// The winner's shell is gone or had exited: create ours for real, as the won-claim path would have.
 fn insert_after_lost_claim(
     state: &AppState,
@@ -443,25 +448,15 @@ fn insert_after_lost_claim(
     // PtyShellInput/Read/Status/Stop call against it would then
     // fail ownership/lookup checks (ReAgent P2 on PR #3194).
     //
-    // Actually create it for real instead, mirroring what the
-    // `Ok(None)` arm does inside its transaction — just as a plain
-    // sequence, since we're no longer inside that transaction.
-    let insert_result = (|| -> Result<(), crate::backend::storage::error::StoreError> {
-        state.mstore.insert(&mut block)?;
-        let mut parent = state
-            .mstore
-            .must_get::<crate::backend::obj::Block>(&req.agent_block_id)?;
-        parent
-            .subblockids
-            .get_or_insert_with(Vec::new)
-            .push(child_id.to_string());
-        parent
-            .meta
-            .insert(META_KEY_SHELL_SUBBLOCK_ID.to_string(), json!(child_id));
-        state.mstore.update(&mut parent)?;
-        Ok(())
-    })();
-    if let Err(e) = insert_result {
+    // Actually create it for real instead, as the `Ok(None)` arm does,
+    // in one transaction of its own.
+    let inserted = state.mstore.with_tx(|tx| {
+        let mut parent = tx.must_get::<crate::backend::obj::Block>(&req.agent_block_id)?;
+        tx.insert(&mut block)?;
+        link_shell(&mut parent, child_id);
+        tx.update(&mut parent)
+    });
+    if let Err(e) = inserted {
         return Err((
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": format!("ptyshell.create: fallback insert: {e}") })),
@@ -508,16 +503,8 @@ pub(super) fn roll_back_failed_spawn(state: &AppState, req: &PtyShellCreateReque
     // up, since it never received a `shell_id` to call PtyShellStop with.
     crate::sagas::agent_teardown::discard(child_id);
     let _ = state.mstore.delete::<crate::backend::obj::Block>(child_id);
-    if let Ok(mut parent) = state
-        .mstore
-        .must_get::<crate::backend::obj::Block>(&req.agent_block_id)
-    {
-        let mut changed = false;
-        if let Some(ids) = parent.subblockids.as_mut() {
-            let before = ids.len();
-            ids.retain(|id| id != child_id);
-            changed |= ids.len() != before;
-        }
+    let unlinked = change_block(&state.mstore, &req.agent_block_id, |parent| {
+        let mut changed = unlink_sub_block(parent, child_id);
         // The pointer was already persisted before `resync_controller`
         // ran — either inside the atomic claim's own transaction, or by
         // the "winner vanished" fallback (`insert_after_lost_claim`) — so unlinking
@@ -533,10 +520,10 @@ pub(super) fn roll_back_failed_spawn(state: &AppState, req: &PtyShellCreateReque
             parent.meta.remove(META_KEY_SHELL_SUBBLOCK_ID);
             changed = true;
         }
-        if changed {
-            let _ = state.mstore.update(&mut parent);
-            broadcast_agent_block_update(state, &req.agent_block_id, &parent);
-        }
+        changed
+    });
+    if let Ok(Some(parent)) = unlinked {
+        broadcast_agent_block_update(state, &req.agent_block_id, &parent);
     }
 }
 

@@ -124,3 +124,12 @@ fn this_installs_own_key_attests_a_root_it_signed_and_knows_the_links_it_made() 
     assert_eq!(with.root_key(&quote).map(|k| k.to_bytes()), Some(own));
     assert!(with.knows(&instance_id()));
 }
+
+#[test]
+fn a_quote_sent_to_a_name_in_another_case_is_verified_at_the_next_hop() {
+    // The person's words went to "Rx-B", which is the agent rx-b: an agent id is compared ignoring case.
+    let source = QuoteSource { person: "mira", agent: "rx-a", at: NOW - 600, text: "looks good, ship it", nonce: &[9u8; NONCE_BYTES], msg: MSG_IN, to: "Rx-B", now: NOW };
+    deliver_to_b(Some(serde_json::to_value(quote::sign(&source, &instance_key()).unwrap()).unwrap()));
+    let got = chained(&sent(Terms { act_on: Some(MSG_IN), action: Some("release"), ..Default::default() })).expect("a chain");
+    assert_eq!(got.status, "verified");
+}

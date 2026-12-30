@@ -3,7 +3,7 @@
 
 //! No shell AgentMux starts for an agent asks a person for a credential.
 //!
-//! Written after a test in an agent's shell on narko ran `git credential fill`: no helper
+//! Written after a test in an agent's shell on niche ran `git credential fill`: no helper
 //! answered, git fell back to the askpass program its environment carried (`SSH_ASKPASS`, which
 //! Git for Windows points at its own `git-askpass.exe`), and a "Username for
 //! https://github.com/o/r.git" window appeared on the operator's desktop (wish#84). An agent never

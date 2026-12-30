@@ -9,7 +9,8 @@
 //!
 //! - **stalls**: more than three stalls of 5 s or more in the hour, or one over 20 s;
 //! - **growth**: a size whose trend rose over each of the last two days by more than the margin and by more
-//!   than its floor, and that more content does not explain.
+//!   than its floor (or whose level climbed higher across restarts at matching ages), and that more content
+//!   does not explain.
 //!
 //! A flag is a line in the record: it is read with the events (`App record`, kind `events`) and stops nothing.
 //! What is said of it, to the person and to the machine's steward, is `record_notice`.
@@ -17,8 +18,10 @@
 //! What the growth rule reads, and what it leaves out:
 //! - the `core` part and each `core:` row (srv, the host, the GPU process), only over two days in which srv
 //!   did not start again: a start lowers a size and the climb back is not a leak;
-//! - each window's page: its JS heap and its element count, against its mounted rows. A window that holds
-//!   more rows holds more, so a rise the rows explain is not flagged;
+//! - each window's page: its JS heap and its element count, against its mounted rows. When both days run in
+//!   one continuous load, reads the trend slope. Across restarts or reloads, compares loads at the same age
+//!   after loading, so refills do not trigger false growth warnings (a leak that a daily restart clears each
+//!   time is not seen). A rise the rows explain is not flagged;
 //! - not the rows of agents and terminals (an agent CLI's memory is not AgentMux's), and not a renderer's
 //!   process row, which the record cannot set against a window's content.
 
@@ -26,7 +29,7 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
-use super::record::{read_events, read_rollups, Rollup};
+use super::record::{read_events, read_rollups, PageRoll, Rollup};
 
 /// The kind of a flag's line among the record's events.
 pub const KIND: &str = "flag";
@@ -137,14 +140,48 @@ impl Day {
     }
 }
 
-/// The day that starts at `from`, of a series of (hour start, value). None with too few of its hours.
-fn day(series: &[(u64, f64)], from: u64) -> Option<Day> {
-    let points: Vec<(f64, f64)> =
-        series.iter().filter(|(h, _)| *h >= from && *h < from + DAY_MS).map(|(h, v)| ((*h - from) as f64 / HOUR_MS as f64, *v)).collect();
-    if points.len() < HOURS_NEEDED {
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Point {
+    h: u64,
+    v: f64,
+    age: u64,
+    load_id: usize,
+}
+
+/// The age of a page in hours for rollup hour `r`. None if the hour held two loads or lacks age.
+fn page_hour_age(page: &PageRoll, r: &Rollup) -> Option<u64> {
+    if page.reloaded {
         return None;
     }
-    Some(Day { level: median(points.iter().map(|p| p.1).collect())?, rise: theil_sen(&points)? * 24.0 })
+    if let Some(up_min) = &page.up_min {
+        if up_min.3.saturating_sub(up_min.0) > 60 {
+            return None;
+        }
+        Some(up_min.1 / 60)
+    } else if r.up_s > 0 {
+        if r.restarts > 0 {
+            return None;
+        }
+        Some(r.up_s / 3600)
+    } else {
+        None
+    }
+}
+
+/// Assigns a load id to each point. A new load begins when age dropped or load start time is after previous point.
+fn assign_loads(points: &mut [Point]) {
+    let mut load = 0;
+    for i in 0..points.len() {
+        if i > 0 {
+            let prev = &points[i - 1];
+            let curr = &points[i];
+            let curr_start = curr.h.saturating_sub(curr.age * HOUR_MS);
+            if curr.age < prev.age || curr_start > prev.h {
+                load += 1;
+            }
+        }
+        points[i].load_id = load;
+    }
 }
 
 /// A size over the hours, with what it is counted in and, for a page, the content it is read against.
@@ -152,11 +189,11 @@ struct Series {
     key: String,
     unit: &'static str,
     floor: f64,
-    values: Vec<(u64, f64)>,
-    content: Option<Vec<(u64, f64)>>,
+    values: Vec<Point>,
+    content: Option<Vec<Point>>,
 }
 
-fn push(all: &mut Vec<Series>, key: String, unit: &'static str, floor: f64, hour: u64, value: f64, content: Option<f64>) {
+fn push(all: &mut Vec<Series>, key: String, unit: &'static str, floor: f64, h: u64, value: f64, age: u64, content: Option<f64>) {
     let at = match all.iter().position(|s| s.key == key) {
         Some(at) => at,
         None => {
@@ -164,9 +201,9 @@ fn push(all: &mut Vec<Series>, key: String, unit: &'static str, floor: f64, hour
             all.len() - 1
         }
     };
-    all[at].values.push((hour, value));
+    all[at].values.push(Point { h, v: value, age, load_id: 0 });
     if let (Some(list), Some(c)) = (all[at].content.as_mut(), content) {
-        list.push((hour, c));
+        list.push(Point { h, v: c, age, load_id: 0 });
     }
 }
 
@@ -177,54 +214,179 @@ fn series_of(rollups: &[Rollup]) -> Vec<Series> {
     let mut all = Vec::new();
     for r in rollups {
         if one_run {
+            let age = r.up_s / 3600;
             for (k, stat) in r.parts.iter().filter(|(k, _)| k == "core") {
-                push(&mut all, k.clone(), "bytes", FLOOR_BYTES, r.h, stat.1 as f64, None);
+                push(&mut all, k.clone(), "bytes", FLOOR_BYTES, r.h, stat.1 as f64, age, None);
             }
             for (k, stat) in r.rows.iter().filter(|(k, _)| k.starts_with("core:")) {
-                push(&mut all, k.clone(), "bytes", FLOOR_BYTES, r.h, stat.1 as f64, None);
+                push(&mut all, k.clone(), "bytes", FLOOR_BYTES, r.h, stat.1 as f64, age, None);
             }
         }
         for page in &r.pages {
+            let Some(age) = page_hour_age(page, r) else { continue };
             let rows = Some(page.rows.1 as f64);
             if let Some(heap) = page.heap {
-                push(&mut all, format!("page:{}:heap", page.w), "mb", FLOOR_HEAP_MB, r.h, heap.1 as f64, rows);
+                push(&mut all, format!("page:{}:heap", page.w), "mb", FLOOR_HEAP_MB, r.h, heap.1 as f64, age, rows);
             }
-            push(&mut all, format!("page:{}:dom", page.w), "elements", FLOOR_ELEMENTS, r.h, page.dom.1 as f64, rows);
+            push(&mut all, format!("page:{}:dom", page.w), "elements", FLOOR_ELEMENTS, r.h, page.dom.1 as f64, age, rows);
+        }
+    }
+    for s in &mut all {
+        assign_loads(&mut s.values);
+        if let Some(c) = s.content.as_mut() {
+            assign_loads(c);
         }
     }
     all
 }
 
+fn day_continuous(pts: &[&Point], day_start: u64) -> Option<Day> {
+    let line: Vec<(f64, f64)> = pts.iter().map(|p| ((p.h - day_start) as f64 / HOUR_MS as f64, p.v)).collect();
+    let level = median(pts.iter().map(|p| p.v).collect())?;
+    let rise = theil_sen(&line)? * 24.0;
+    Some(Day { level, rise })
+}
+
+fn evaluate_continuous_growth(s: &Series, pts1: &[&Point], pts2: &[&Point], start: u64, end: u64) -> Option<Flag> {
+    let before = day_continuous(pts1, start)?;
+    let last = day_continuous(pts2, start + DAY_MS)?;
+    let grew = |d: &Day| d.rise > s.floor && d.share() > MARGIN;
+    if !grew(&before) || !grew(&last) {
+        return None;
+    }
+    let mut content_pct = None;
+    if let Some(content) = &s.content {
+        let c_pts1: Vec<&Point> = content.iter().filter(|p| p.h >= start && p.h < start + DAY_MS).collect();
+        let c_pts2: Vec<&Point> = content.iter().filter(|p| p.h >= start + DAY_MS && p.h < end).collect();
+        let c_before = day_continuous(&c_pts1, start);
+        let c_last = day_continuous(&c_pts2, start + DAY_MS);
+        let explained = |d: &Day, c: Option<Day>| c.is_some_and(|c| c.share() >= d.share() * CONTENT_EXPLAINS);
+        if explained(&before, c_before) || explained(&last, c_last) {
+            return None;
+        }
+        if let Some(c) = c_last {
+            content_pct = Some((c.share() * 100.0).round() as i64);
+        }
+    }
+    let mut fields = json!({
+        "unit": s.unit,
+        "level": last.level.round() as u64,
+        "rise": last.rise.round() as u64,
+        "rise_before": before.rise.round() as u64,
+    });
+    if let Some(cpct) = content_pct {
+        fields["content_pct"] = json!(cpct);
+    }
+    Some(Flag { rule: "growth", key: s.key.clone(), fields })
+}
+
+fn evaluate_segmented_growth(s: &Series, window: &[&Point], start: u64, end: u64) -> Option<Flag> {
+    let latest_load_id = window.last()?.load_id;
+    let mut diffs = Vec::new();
+    let mut ages_in_common = std::collections::BTreeSet::new();
+    for a in window {
+        if a.load_id == latest_load_id {
+            continue;
+        }
+        for b in window {
+            if b.load_id == latest_load_id && a.age == b.age {
+                diffs.push(b.v - a.v);
+                ages_in_common.insert(a.age);
+            }
+        }
+    }
+    if ages_in_common.len() < 6 {
+        return None;
+    }
+    let diff = median(diffs)?;
+    let latest_pts: Vec<f64> = window.iter().filter(|p| p.load_id == latest_load_id).map(|p| p.v).collect();
+    let level = median(latest_pts)?;
+    if diff <= s.floor || level <= 0.0 || (diff / level) <= MARGIN {
+        return None;
+    }
+    let mut content_pct = None;
+    if let Some(content) = &s.content {
+        let c_window: Vec<&Point> = content.iter().filter(|p| p.h >= start && p.h < end).collect();
+        let mut c_diffs = Vec::new();
+        for a in &c_window {
+            if a.load_id == latest_load_id {
+                continue;
+            }
+            for b in &c_window {
+                if b.load_id == latest_load_id && a.age == b.age {
+                    c_diffs.push(b.v - a.v);
+                }
+            }
+        }
+        let c_diff = median(c_diffs).unwrap_or(0.0);
+        let c_latest: Vec<f64> = c_window.iter().filter(|p| p.load_id == latest_load_id).map(|p| p.v).collect();
+        let c_level = median(c_latest).unwrap_or(0.0);
+        let size_share = diff / level;
+        let c_share = if c_level > 0.0 { c_diff / c_level } else { 0.0 };
+        if c_share >= size_share * CONTENT_EXPLAINS {
+            return None;
+        }
+        content_pct = Some((c_share * 100.0).round() as i64);
+    }
+    let mut fields = json!({
+        "unit": s.unit,
+        "level": level.round() as u64,
+        "rise": diff.round() as u64,
+        "by": "age",
+    });
+    if let Some(cpct) = content_pct {
+        fields["content_pct"] = json!(cpct);
+    }
+    Some(Flag { rule: "growth", key: s.key.clone(), fields })
+}
+
+fn evaluate_dominant_load_growth(s: &Series, pts1: &[&Point], pts2: &[&Point], start: u64, end: u64) -> Option<Flag> {
+    let mut load_counts1 = std::collections::BTreeMap::new();
+    for p in pts1 {
+        *load_counts1.entry(p.load_id).or_insert(0) += 1;
+    }
+    for (load_id, count1) in load_counts1 {
+        if count1 < HOURS_NEEDED {
+            continue;
+        }
+        let dominant_pts1: Vec<&Point> = pts1.iter().filter(|p| p.load_id == load_id).copied().collect();
+        let dominant_pts2: Vec<&Point> = pts2.iter().filter(|p| p.load_id == load_id).copied().collect();
+        if dominant_pts2.len() >= HOURS_NEEDED {
+            return evaluate_continuous_growth(s, &dominant_pts1, &dominant_pts2, start, end);
+        }
+    }
+    None
+}
+
+fn evaluate_series(s: &Series, start: u64, end: u64) -> Option<Flag> {
+    let pts1: Vec<&Point> = s.values.iter().filter(|p| p.h >= start && p.h < start + DAY_MS).collect();
+    let pts2: Vec<&Point> = s.values.iter().filter(|p| p.h >= start + DAY_MS && p.h < end).collect();
+    if pts1.len() < HOURS_NEEDED || pts2.len() < HOURS_NEEDED {
+        return None;
+    }
+    let all_window: Vec<&Point> = s.values.iter().filter(|p| p.h >= start && p.h < end).collect();
+    let one_and_same_load = all_window.windows(2).all(|w| w[0].load_id == w[1].load_id);
+    if one_and_same_load {
+        return evaluate_continuous_growth(s, &pts1, &pts2, start, end);
+    }
+    if let Some(flag) = evaluate_segmented_growth(s, &all_window, start, end) {
+        return Some(flag);
+    }
+    evaluate_dominant_load_growth(s, &pts1, &pts2, start, end)
+}
+
 /// The growth rule over the two days that end at `end` (an hour's start): a series whose trend gained more than
-/// [`MARGIN`] of its level and more than its floor on each day, where its content (a page's rows) did not rise
-/// by at least [`CONTENT_EXPLAINS`] of that share on either day.
+/// [`MARGIN`] of its level and more than its floor on each day when running in one continuous load, or whose
+/// later load climbed higher than earlier loads at matching ages across restarts or reloads, where its content
+/// did not rise by at least [`CONTENT_EXPLAINS`] of that share.
 pub fn growth_flags(rollups: &[Rollup], end: u64) -> Vec<Flag> {
     let start = end.saturating_sub(2 * DAY_MS);
     let window: Vec<Rollup> = rollups.iter().filter(|r| r.h >= start && r.h < end).cloned().collect();
     let mut out = Vec::new();
     for s in series_of(&window) {
-        let (Some(before), Some(last)) = (day(&s.values, start), day(&s.values, start + DAY_MS)) else { continue };
-        let grew = |d: &Day| d.rise > s.floor && d.share() > MARGIN;
-        if !grew(&before) || !grew(&last) {
-            continue;
+        if let Some(flag) = evaluate_series(&s, start, end) {
+            out.push(flag);
         }
-        let content = s.content.as_ref().map(|c| (day(c, start), day(c, start + DAY_MS)));
-        let explained = |d: &Day, c: Option<Day>| c.is_some_and(|c| c.share() >= d.share() * CONTENT_EXPLAINS);
-        if let Some((c_before, c_last)) = content {
-            if explained(&before, c_before) || explained(&last, c_last) {
-                continue;
-            }
-        }
-        let mut fields = json!({
-            "unit": s.unit,
-            "level": last.level.round() as u64,
-            "rise": last.rise.round() as u64,
-            "rise_before": before.rise.round() as u64,
-        });
-        if let Some((_, Some(c))) = content {
-            fields["content_pct"] = json!((c.share() * 100.0).round() as i64);
-        }
-        out.push(Flag { rule: "growth", key: s.key, fields });
     }
     out
 }
@@ -337,7 +499,35 @@ mod tests {
             am: None,
             parts: vec![("core".into(), flat(core)), ("agents".into(), flat(core * 10))],
             rows: vec![("agent:b1".into(), flat(core * 10))],
-            pages: page.map(|(heap, dom, rows)| PageRoll { w: "main".into(), heap: Some(flat(heap)), dom: flat(dom), rows: flat(rows) }).into_iter().collect(),
+            pages: page.map(|(heap, dom, rows)| PageRoll { w: "main".into(), heap: Some(flat(heap)), dom: flat(dom), rows: flat(rows), up_min: None, reloaded: false }).into_iter().collect(),
+        }
+    }
+
+    fn roll_page(back: u64, up_s: u64, restarts: u32, page: Option<(u64, u64, u64, Option<u64>, bool)>) -> Rollup {
+        Rollup {
+            h: END - back * HOUR_MS,
+            n: 12,
+            v: "0.60.40".into(),
+            up_s,
+            restarts,
+            last_t: 0,
+            cpu: None,
+            mem: None,
+            disk_free: None,
+            am: None,
+            parts: vec![("core".into(), flat(300 * MB))],
+            rows: vec![],
+            pages: page
+                .map(|(heap, dom, rows, up_min, reloaded)| PageRoll {
+                    w: "main".into(),
+                    heap: Some(flat(heap)),
+                    dom: flat(dom),
+                    rows: flat(rows),
+                    up_min: up_min.map(flat),
+                    reloaded,
+                })
+                .into_iter()
+                .collect(),
         }
     }
 
@@ -498,5 +688,172 @@ mod tests {
         assert!(already(&all, &core, END + HOUR_MS));
         assert!(already(&all, &core, END + DAY_MS - HOUR_MS));
         assert!(!already(&all, &core, END + DAY_MS));
+    }
+
+    #[test]
+    fn three_restarts_with_refills_are_not_flagged() {
+        // Three 16-hour runs over 48 hours, each refilling from 12k to 24k elements and staying flat.
+        let refill = [12_000, 18_000, 22_000, 24_000];
+        let rollups: Vec<Rollup> = (0..48)
+            .map(|i| {
+                let age = (i % 16) as u64;
+                let dom = if (age as usize) < refill.len() { refill[age as usize] } else { 24_000 };
+                let restarts = if i % 16 == 0 && i > 0 { 1 } else { 0 };
+                roll_page(48 - i, (age + 1) * 3_600, restarts, Some((200, dom, 5_000, Some((age + 1) * 60), false)))
+            })
+            .collect();
+        assert!(growth_flags(&rollups, END).is_empty());
+    }
+
+    #[test]
+    fn two_loads_with_the_same_slow_refill_are_not_flagged() {
+        // Two 24-hour loads, each with the same slow refill from 5k to 13k elements over 20 hours, rows flat.
+        let rollups: Vec<Rollup> = (0..48)
+            .map(|i| {
+                let age = (i % 24) as u64;
+                let dom = 5_000 + age.min(20) * 400;
+                let restarts = if i == 24 { 1 } else { 0 };
+                roll_page(48 - i, (age + 1) * 3_600, restarts, Some((200, dom, 5_000, Some((age + 1) * 60), false)))
+            })
+            .collect();
+        assert!(growth_flags(&rollups, END).is_empty());
+    }
+
+    #[test]
+    fn two_loads_close_together_with_small_difference_are_not_flagged() {
+        // Two loads 2 hours apart differing by only 500 elements at the same age.
+        let rollups: Vec<Rollup> = (0..48)
+            .map(|i| {
+                let (age, diff) = if i < 24 { (i as u64, 0) } else { ((i - 24) as u64, 500) };
+                roll_page(48 - i, (age + 1) * 3_600, if i == 24 { 1 } else { 0 }, Some((200, 20_000 + diff, 5_000, Some((age + 1) * 60), false)))
+            })
+            .collect();
+        assert!(growth_flags(&rollups, END).is_empty());
+    }
+
+    #[test]
+    fn a_reload_hour_in_a_long_server_run_is_omitted_and_not_assigned_server_uptime() {
+        let r = roll_page(10, 30 * 3_600, 0, Some((200, 20_000, 5_000, None, true)));
+        let page = &r.pages[0];
+        assert_eq!(page_hour_age(page, &r), None);
+    }
+
+    #[test]
+    fn steady_growth_in_one_load_with_missing_hours_is_still_flagged() {
+        // One continuous load growing by 500 elements an hour, with hours 10 and 30 missing.
+        let rollups: Vec<Rollup> = (0..48)
+            .filter(|i| *i != 10 && *i != 30)
+            .map(|i| {
+                let dom = 20_000 + 500 * i;
+                roll_page(48 - i, (i + 1) * 3_600, 0, Some((200, dom, 5_000, Some((i + 1) * 60), false)))
+            })
+            .collect();
+        let flags = growth_flags(&rollups, END);
+        assert_eq!(flags.len(), 1);
+        assert_eq!(flags[0].key, "page:main:dom");
+        assert_eq!(flags[0].fields["unit"], "elements");
+    }
+
+    #[test]
+    fn steady_growth_within_one_load_is_flagged() {
+        // One continuous 48-hour run growing by 500 elements an hour (12,000 a day).
+        let rollups: Vec<Rollup> = (0..48)
+            .map(|i| {
+                let dom = 20_000 + 500 * i;
+                roll_page(48 - i, (i + 1) * 3_600, 0, Some((200, dom, 5_000, Some((i + 1) * 60), false)))
+            })
+            .collect();
+        let flags = growth_flags(&rollups, END);
+        assert_eq!(flags.len(), 1);
+        assert_eq!(flags[0].key, "page:main:dom");
+        assert_eq!(flags[0].fields["unit"], "elements");
+        assert_eq!(flags[0].fields["rise"], 12_000);
+        assert_eq!(flags[0].fields["rise_before"], 12_000);
+        assert!(flags[0].fields.get("by").is_none());
+    }
+
+    #[test]
+    fn steady_growth_across_a_restart_where_each_load_climbs_higher_at_the_same_age_is_flagged() {
+        // Two 24-hour loads: the second load starts and remains 12,000 elements higher at every age.
+        let refill = [12_000, 18_000, 22_000, 24_000];
+        let rollups: Vec<Rollup> = (0..48)
+            .map(|i| {
+                let age = (i % 24) as u64;
+                let base = if i < 24 { 0 } else { 12_000 };
+                let dom = base + if (age as usize) < refill.len() { refill[age as usize] } else { 24_000 };
+                let restarts = if i == 24 { 1 } else { 0 };
+                roll_page(48 - i, (age + 1) * 3_600, restarts, Some((200, dom, 5_000, Some((age + 1) * 60), false)))
+            })
+            .collect();
+        let flags = growth_flags(&rollups, END);
+        assert_eq!(flags.len(), 1);
+        assert_eq!(flags[0].key, "page:main:dom");
+        assert_eq!(flags[0].fields["unit"], "elements");
+        assert_eq!(flags[0].fields["rise"], 12_000);
+        assert_eq!(flags[0].fields["by"], "age");
+        assert!(flags[0].fields.get("rise_before").is_none());
+    }
+
+    #[test]
+    fn a_high_middle_load_followed_by_a_reload_back_to_baseline_is_not_flagged() {
+        // Load 1 (0..24): 20,000. Load 2 (24..41): 32,000. Load 3 (41..48): 20,000.
+        let rollups: Vec<Rollup> = (0..48)
+            .map(|i| {
+                let (age, dom, restarts) = if i < 24 {
+                    (i as u64, 20_000, 0)
+                } else if i < 41 {
+                    ((i - 24) as u64, 32_000, if i == 24 { 1 } else { 0 })
+                } else {
+                    ((i - 41) as u64, 20_000, if i == 41 { 1 } else { 0 })
+                };
+                roll_page(48 - i, (age + 1) * 3_600, restarts, Some((200, dom, 5_000, Some((age + 1) * 60), false)))
+            })
+            .collect();
+        assert!(growth_flags(&rollups, END).is_empty());
+    }
+
+    #[test]
+    fn a_reload_in_the_middle_of_a_run_without_a_server_restart_is_not_flagged() {
+        // Server runs continuously for 48 hours, but page reloads at hour 24 and refills identically.
+        let refill = [12_000, 18_000, 22_000, 24_000];
+        let rollups: Vec<Rollup> = (0..48)
+            .map(|i| {
+                let page_age = (i % 24) as u64;
+                let dom = if (page_age as usize) < refill.len() { refill[page_age as usize] } else { 24_000 };
+                roll_page(48 - i, (i + 1) * 3_600, 0, Some((200, dom, 5_000, Some((page_age + 1) * 60), false)))
+            })
+            .collect();
+        assert!(growth_flags(&rollups, END).is_empty());
+    }
+
+    #[test]
+    fn old_rows_without_the_field_mixed_with_new_ones_do_not_crash_or_false_flag() {
+        // First day has old rows (up_min is None), second day has new rows (up_min is Some).
+        let rollups: Vec<Rollup> = (0..48)
+            .map(|i| {
+                let up_min = if i < 24 { None } else { Some((i + 1) * 60) };
+                roll_page(48 - i, (i + 1) * 3_600, 0, Some((200, 20_000, 5_000, up_min, false)))
+            })
+            .collect();
+        assert!(growth_flags(&rollups, END).is_empty());
+    }
+
+    #[test]
+    fn a_steady_leak_with_one_late_reload_is_still_flagged() {
+        // Continuous leak for 47 hours with a reload in the final hour.
+        let rollups: Vec<Rollup> = (0..48)
+            .map(|i| {
+                let (age, restarts, dom) = if i < 47 {
+                    ((i + 1) * 60, 0, 20_000 + 500 * i)
+                } else {
+                    (60, 1, 20_000 + 500 * i)
+                };
+                roll_page(48 - i, (i + 1) * 3_600, restarts, Some((200, dom, 5_000, Some(age), false)))
+            })
+            .collect();
+        let flags = growth_flags(&rollups, END);
+        assert_eq!(flags.len(), 1);
+        assert_eq!(flags[0].key, "page:main:dom");
+        assert_eq!(flags[0].fields["unit"], "elements");
     }
 }

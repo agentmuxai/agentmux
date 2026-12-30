@@ -8,7 +8,7 @@ use futures_util::future::BoxFuture;
 use super::*;
 use crate::backend::memory::fleet::{apply_put, apply_remove, Actor, FleetEntry, FleetRemoval};
 
-const WRITER: Actor<'static> = Actor { label: "loap@narko", uid: "" };
+const WRITER: Actor<'static> = Actor { label: "loap@niche", uid: "" };
 
 fn machine() -> Arc<Store> {
     let store = Arc::new(Store::open_in_memory().unwrap());
@@ -52,7 +52,7 @@ impl Fake {
             let (store, asked, refuse, fail_put) = (store.clone(), asked.clone(), refuse.clone(), fail_put.clone());
             Box::pin(async move {
                 asked.lock().unwrap().push(op.to_string());
-                let actor = Actor { label: "synced@narko", uid: "" };
+                let actor = Actor { label: "synced@niche", uid: "" };
                 match op {
                     "memory.global.list" => {
                         if let Some(reason) = *refuse.lock().unwrap() {
@@ -108,13 +108,13 @@ async fn a_machine_that_is_behind_gets_what_it_lacks_and_nothing_is_sent_when_no
     let mut seen = HashMap::new();
     let now = Instant::now();
 
-    sync_peers(mine.clone(), &[peer("charlie")], &mut seen, &call, now).await;
+    sync_peers(mine.clone(), &[peer("chamber")], &mut seen, &call, now).await;
     assert_eq!(ids(&theirs), ids(&mine));
     assert_eq!(fake.asked(), ["memory.global.list", "memory.global.put", "memory.global.put"]);
     let sent = theirs.bundle_version_latest("b").unwrap().unwrap();
-    assert_eq!((sent.written_by.as_str(), sent.source.as_str()), ("synced@narko", "fleet"));
+    assert_eq!((sent.written_by.as_str(), sent.source.as_str()), ("synced@niche", "fleet"));
 
-    sync_peers(mine.clone(), &[peer("charlie")], &mut seen, &call, now + Duration::from_secs(15)).await;
+    sync_peers(mine.clone(), &[peer("chamber")], &mut seen, &call, now + Duration::from_secs(15)).await;
     assert_eq!(fake.asked().len(), 3, "an unchanged machine makes no calls at all");
 }
 
@@ -131,14 +131,14 @@ async fn one_entry_that_fails_on_the_peer_is_reported_and_the_rest_still_go() {
 
     // `c` is newest, so it goes first: it used to end the pass before `b` and `a` went.
     let report = status::Status::default();
-    sync_peers_with(mine.clone(), &[peer("area54")], &mut seen, &call, Instant::now(), &report).await;
+    sync_peers_with(mine.clone(), &[peer("atrium")], &mut seen, &call, Instant::now(), &report).await;
     assert_eq!(fake.asked(), ["memory.global.list", "memory.global.put", "memory.global.put", "memory.global.put"]);
     assert!(theirs.bundle_get("a").unwrap().is_some() && theirs.bundle_get("b").unwrap().is_some());
     assert!(theirs.bundle_get("c").unwrap().is_none());
     let snap = report.snapshot();
-    assert_eq!(snap["peers"]["area54"]["sent"], 2);
-    assert_eq!(snap["peers"]["area54"]["error"], Value::Null, "the machine answered: it is not unreachable");
-    let why = snap["peers"]["area54"]["not_applied"]["c"].as_str().unwrap();
+    assert_eq!(snap["peers"]["atrium"]["sent"], 2);
+    assert_eq!(snap["peers"]["atrium"]["error"], Value::Null, "the machine answered: it is not unreachable");
+    let why = snap["peers"]["atrium"]["not_applied"]["c"].as_str().unwrap();
     assert!(why.starts_with("failed: ") && why.contains("UNIQUE constraint failed"), "{why}");
 }
 
@@ -168,12 +168,12 @@ async fn an_edit_and_a_removal_here_reach_the_peer_on_the_next_pass_as_just_thos
     let call = fake.call();
     let mut seen = HashMap::new();
     let now = Instant::now();
-    sync_peers(mine.clone(), &[peer("charlie")], &mut seen, &call, now).await;
+    sync_peers(mine.clone(), &[peer("chamber")], &mut seen, &call, now).await;
     let before = fake.asked().len();
 
     write(&mine, "a", "one, edited", 5_000);
-    apply_remove(&mine, &FleetRemoval { id: "b".into(), removed_at: 6_000, edited_by: String::new() }, WRITER).unwrap();
-    sync_peers(mine.clone(), &[peer("charlie")], &mut seen, &call, now + Duration::from_secs(15)).await;
+    apply_remove(&mine, &FleetRemoval { id: "b".into(), removed_at: 6_000, edited_by: String::new(), deleted: false }, WRITER).unwrap();
+    sync_peers(mine.clone(), &[peer("chamber")], &mut seen, &call, now + Duration::from_secs(15)).await;
 
     assert_eq!(&fake.asked()[before..], ["memory.global.list", "memory.global.remove", "memory.global.put"], "newest first");
     assert_eq!(theirs.bundle_get("a").unwrap().unwrap().instructions, "one, edited");
@@ -207,12 +207,12 @@ async fn a_machine_that_went_away_and_came_back_is_synced_again_at_once() {
     let call = fake.call();
     let mut seen = HashMap::new();
     let now = Instant::now();
-    sync_peers(mine.clone(), &[peer("charlie")], &mut seen, &call, now).await;
+    sync_peers(mine.clone(), &[peer("chamber")], &mut seen, &call, now).await;
     let before = fake.asked().len();
 
     sync_peers(mine.clone(), &[], &mut seen, &call, now + Duration::from_secs(15)).await;
     assert!(seen.is_empty());
-    sync_peers(mine.clone(), &[peer("charlie")], &mut seen, &call, now + Duration::from_secs(30)).await;
+    sync_peers(mine.clone(), &[peer("chamber")], &mut seen, &call, now + Duration::from_secs(30)).await;
     assert_eq!(fake.asked().len(), before + 1, "listed again, nothing to send");
 }
 
@@ -228,9 +228,9 @@ async fn an_entry_too_big_to_sign_is_skipped_and_the_others_still_go() {
     let call = fake.call();
     let mut seen = HashMap::new();
 
-    sync_peers(mine.clone(), &[peer("charlie")], &mut seen, &call, Instant::now()).await;
+    sync_peers(mine.clone(), &[peer("chamber")], &mut seen, &call, Instant::now()).await;
     assert_eq!(ids(&theirs), [("medium".to_string(), false), ("small".to_string(), false)], "a 200 KB entry goes now");
-    assert!(seen.get("id-charlie").unwrap().retry_at.is_none(), "not a failure of the peer");
+    assert!(seen.get("id-chamber").unwrap().retry_at.is_none(), "not a failure of the peer");
 }
 
 #[tokio::test]
@@ -282,13 +282,13 @@ async fn an_entry_the_peer_keeps_for_its_owner_is_reported_as_not_applied_and_no
     let call = fake.call();
     let (mut seen, report) = (HashMap::new(), super::status::Status::default());
 
-    sync_peers_with(mine.clone(), &[peer("charlie")], &mut seen, &call, Instant::now(), &report).await;
+    sync_peers_with(mine.clone(), &[peer("chamber")], &mut seen, &call, Instant::now(), &report).await;
 
     assert_eq!(theirs.bundle_get("a").unwrap().unwrap().instructions, "their wording");
     let snap = report.snapshot();
-    assert_eq!(snap["peers"]["charlie"]["sent"], 1, "only b arrived");
-    assert_eq!(snap["peers"]["charlie"]["not_applied"], json!({ "a": "machine_scope" }));
-    assert_eq!(snap["peers"]["charlie"]["error"], Value::Null);
+    assert_eq!(snap["peers"]["chamber"]["sent"], 1, "only b arrived");
+    assert_eq!(snap["peers"]["chamber"]["not_applied"], json!({ "a": "machine_scope" }));
+    assert_eq!(snap["peers"]["chamber"]["error"], Value::Null);
 }
 
 #[tokio::test]
@@ -299,13 +299,13 @@ async fn a_peers_default_machine_entry_takes_the_newer_write_and_counts_as_sent(
     let call = fake.call();
     let (mut seen, report) = (HashMap::new(), super::status::Status::default());
 
-    sync_peers_with(mine.clone(), &[peer("charlie")], &mut seen, &call, Instant::now(), &report).await;
+    sync_peers_with(mine.clone(), &[peer("chamber")], &mut seen, &call, Instant::now(), &report).await;
 
     assert_eq!(theirs.bundle_get("a").unwrap().unwrap().instructions, "my newer wording");
     assert_eq!(theirs.bundle_scope_get("a").unwrap(), "fleet");
     let snap = report.snapshot();
-    assert_eq!(snap["peers"]["charlie"]["sent"], 1);
-    assert_eq!(snap["peers"]["charlie"]["not_applied"], json!({}));
+    assert_eq!(snap["peers"]["chamber"]["sent"], 1);
+    assert_eq!(snap["peers"]["chamber"]["not_applied"], json!({}));
 }
 
 #[tokio::test]
@@ -352,4 +352,23 @@ async fn every_peer_is_synced_in_one_pass_not_one_per_resync() {
     sync_peers(mine.clone(), &peers, &mut seen, &call, Instant::now()).await;
     assert_eq!(ids(&a), ids(&mine), "the first peer");
     assert_eq!(ids(&b), ids(&mine), "the second peer, in the same pass");
+}
+
+#[tokio::test]
+async fn the_signer_is_an_agent_the_send_finds_by_the_slug_whatever_case_its_name_is_shown_in() {
+    let state = crate::server::tests::test_state();
+    assert_eq!(signer(&state), None, "no agent runs here");
+    let mut ada = crate::backend::storage::agents::test_agent_def("uid-signer-ada", "Demo Ada", "claude", "host", 1, "");
+    ada.slug = "demo-signer-ada".into();
+    state.mstore.agent_def_insert(&mut ada).unwrap();
+    state.fleet_feed.observe(["Demo-Signer-Ada".to_string()]);
+    let slug = signer(&state).expect("an agent to sign with");
+    assert_eq!(slug, "demo-signer-ada");
+    assert_eq!(resolve_agent_id(&state.mstore, &slug).as_deref(), Ok("uid-signer-ada"));
+
+    // A name first in the list that no agent here answers to does not stand in the way of one that does.
+    state.fleet_feed.observe(["A-Signer-Nobody-Knows", "Demo-Signer-Ada"].map(String::from));
+    assert_eq!(signer(&state).as_deref(), Some("demo-signer-ada"));
+    state.fleet_feed.observe(["A-Signer-Nobody-Knows".to_string()]);
+    assert_eq!(signer(&state), None);
 }

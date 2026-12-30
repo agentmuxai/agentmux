@@ -67,7 +67,7 @@ against this:
   `layoutModel.leafs().some(l => l.id === node.id)` before touching local
   signals; global/`layoutModel`-level cleanup still always runs. **Root
   cause of the blank window itself is NOT actually this** — per
-  [`docs/analysis/ANALYSIS_AGENT_PANE_CRASH_2026_05_28_PM.md`](../analysis/ANALYSIS_AGENT_PANE_CRASH_2026_05_28_PM.md) §B, writing to
+  `ANALYSIS_AGENT_PANE_CRASH_2026_05_28_PM.md` §B, writing to
   a disposed owner's signal is a silent no-op in SolidJS (the write
   succeeds, no render fan-out happens, no error), so it cannot itself have
   caused a blank window. The guard is a reasonable defensive cleanup either

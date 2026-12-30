@@ -7,6 +7,7 @@ use serde_json::json;
 fn agent(id: &str, provider: &str) -> Facts {
     Facts {
         id: id.to_string(),
+        definition_id: id.to_string(),
         provider: provider.to_string(),
         container: false,
         seat: "worker docs".to_string(),

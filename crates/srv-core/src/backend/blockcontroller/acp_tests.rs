@@ -345,6 +345,48 @@ fn resolve_prompt_and_check_idle_is_a_harmless_no_op_for_an_untracked_id() {
 /// reader to send once the session exists, never sent with an empty
 /// session id (#4447).
 #[tokio::test]
+async fn stop_during_a_busy_wait_drops_the_retry_and_keeps_the_harness() {
+    let c = controller();
+    let status = {
+        let mut inner = c.inner.lock().unwrap();
+        inner.last_prompt = Some("hello".into());
+        inner.busy_retry = Some(7);
+        inner.proc_status.clone()
+    };
+    c.submit_input(BlockInputUnion::signal("SIGINT")).unwrap();
+    let inner = c.inner.lock().unwrap();
+    assert!(inner.busy_retry.is_none() && inner.last_prompt.is_none(), "the timer finds nothing to send");
+    assert_eq!(inner.proc_status, status, "the harness is not stopped");
+}
+
+#[tokio::test]
+async fn sending_a_new_message_during_a_busy_wait_clears_the_retry_at_once() {
+    let c = controller();
+    let (tx, mut rx) = mpsc::channel::<String>(8);
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        inner.session_id = Some("sid-1".into());
+        inner.last_prompt = Some("earlier".into());
+        inner.busy_retry = Some(7);
+    }
+    crate::backend::agent_api_retry::show_srv_retry(None, &c.block_id, 1, 16, 30_000);
+    assert!(crate::backend::agent_api_retry::current_api_retry(&c.block_id).retry.is_some());
+
+    c.submit_input(BlockInputUnion::data(b"send now".to_vec())).unwrap();
+
+    assert!(rx.try_recv().is_ok(), "the new prompt went to the agent");
+    let inner = c.inner.lock().unwrap();
+    assert!(inner.busy_retry.is_none(), "the waiting retry is dropped");
+    assert!(inner.busy_retry_dropped, "the next turn starts a fresh retry ladder");
+    drop(inner);
+    assert!(
+        crate::backend::agent_api_retry::current_api_retry(&c.block_id).retry.is_none(),
+        "the retry countdown is cleared immediately"
+    );
+}
+
+#[tokio::test]
 async fn a_message_before_the_session_exists_is_queued_not_sent() {
     let c = controller();
     let (tx, mut rx) = mpsc::channel::<String>(8);
@@ -635,14 +677,45 @@ async fn a_message_after_two_silent_minutes_replaces_the_unanswered_prompt_inste
     assert!(c.inner.lock().unwrap().pending_prompt.is_none(), "nothing waits behind it");
 }
 
-/// A message sent while the process is gone joins what was queued for its next start; it never replaces it.
+/// A message sent while the process is gone is refused and not kept: its caller still has it, and starts the agent with it.
+/// What was already waiting for the next start stays, and a start that then fails leaves nothing of the refused one behind.
 #[tokio::test]
-async fn a_message_while_the_process_is_gone_joins_the_queue_instead_of_replacing_it() {
+async fn a_message_while_the_process_is_gone_is_refused_and_not_kept() {
     let c = controller();
-    c.inner.lock().unwrap().pending_prompt = Some("earlier".to_string());
+    c.inner.lock().unwrap().pending_prompt = Some("earlier".to_string().into());
     let err = c.send_input(BlockInputUnion::data(b"later".to_vec()), None).unwrap_err();
-    assert!(err.contains("queued for next start"), "{err}");
-    assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("earlier\n\nlater"));
+    assert!(err.contains("not running"), "{err}");
+    assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("earlier"));
+    assert!(c.ensure_started(Default::default()).is_err(), "no command to start");
+    assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("earlier"));
+}
+
+/// The message that starts a stopped agent reaches it once, and so do the held `[AgentMux]` notes that ride along: the
+/// delivery is refused, the caller starts the process and sends the same text while the session is still opening.
+#[tokio::test]
+async fn the_message_that_starts_a_stopped_agent_waits_for_its_session_once() {
+    use crate::backend::agent_route::{route_agent_message_from, AgentRoute};
+    use crate::backend::message_origin::MessageOrigin;
+    use crate::backend::reactive::held_notes;
+    let block_id = "acp-test-starting-message";
+    let c = Arc::new(AcpController::new("tab".to_string(), block_id.to_string(), None, None, None, None));
+    crate::backend::blockcontroller::register_controller(block_id, c.clone());
+    held_notes::hold(block_id, "test:note", "[AgentMux] a note");
+
+    let route = route_agent_message_from(block_id, "the message", None, MessageOrigin::system(), &[], None);
+    assert!(matches!(route, Ok(AgentRoute::StartTurn { subprocess: false })));
+
+    // What the turn then does, with the process up and no session yet (`run_agent_turn`).
+    let (tx, _rx) = mpsc::channel::<String>(8);
+    c.inner.lock().unwrap().stdin_tx = Some(tx);
+    let (text, notes) = held_notes::attach(block_id, "the message");
+    assert!(matches!(c.send_message(text, None), Ok(SendOutcome::Deferred)));
+    notes.delivered();
+
+    let waiting = c.inner.lock().unwrap().pending_prompt.clone().expect("waits for the session");
+    assert_eq!(waiting.matches("the message").count(), 1, "{waiting}");
+    assert_eq!(waiting.matches("a note").count(), 1, "{waiting}");
+    crate::backend::blockcontroller::delete_controller(block_id);
 }
 
 /// `/compact` is taken between turns only: during one it is refused (the sender waits and tries again), never queued, where
@@ -691,7 +764,7 @@ async fn a_compact_command_is_sent_alone_and_what_waited_goes_after_it() {
     let c = controller();
     let (tx, mut rx) = mpsc::channel::<String>(8);
     c.set_session_for_test(tx, "s1");
-    c.inner.lock().unwrap().pending_prompt = Some("queued".to_string());
+    c.inner.lock().unwrap().pending_prompt = Some("queued".to_string().into());
     assert_eq!(c.submit_input(BlockInputUnion::data(b"/compact focus on the PR".to_vec())).unwrap(), SendOutcome::Sent);
     let sent: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
     assert_eq!(sent["params"]["prompt"][0]["text"], "/compact focus on the PR");
@@ -781,7 +854,7 @@ async fn spawn_process_runs_the_handshake_and_flushes_the_queued_prompt() {
     .concat()
         + "sleep 3";
     let c = controller();
-    c.inner.lock().unwrap().pending_prompt = Some("hello".to_string());
+    c.inner.lock().unwrap().pending_prompt = Some("hello".to_string().into());
     let dir = std::env::temp_dir().to_string_lossy().to_string();
     c.spawn_process("sh".to_string(), vec!["-c".to_string(), script], dir, HashMap::new()).expect("the stub starts");
     assert_eq!(c.inner.lock().unwrap().proc_status, STATUS_RUNNING);
@@ -852,4 +925,105 @@ async fn a_message_after_a_fresh_start_waits_for_the_next_launch() {
     assert!(!c.health_monitor.is_active_turn(), "no turn was started on it");
     assert!(c.outstanding_prompt_ids.lock().unwrap().is_empty());
     assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("hello"));
+}
+
+/// The person's command never waits unmarked where another agent's message is joined behind it, and becomes its
+/// arguments.
+#[tokio::test]
+async fn a_persons_command_waiting_with_another_agents_message_keeps_its_mark() {
+    use crate::backend::blockcontroller::{deliver_agent_message_from, delete_controller, register_controller};
+    use crate::backend::message_origin::MessageOrigin;
+    let block = format!("acp-cmd-{}", uuid::Uuid::new_v4());
+    let c = Arc::new(AcpController::new("tab".to_string(), block.clone(), None, None, None, None));
+    let (tx, _rx) = mpsc::channel::<String>(8);
+    c.set_session_for_test(tx, "s1");
+    c.inner.lock().unwrap().announced_commands = Some(vec![AnnouncedCommand { name: "compact".to_string(), takes_input: true }]);
+    register_controller(&block, c.clone());
+    c.send_input(BlockInputUnion::data(b"work".to_vec()), None).unwrap();
+    let jekt = "[JEKT:FROM=agent1 TO=me]\nhello";
+    for typed in ["/review", "/compact\nkeep the auth decisions"] {
+        c.inner.lock().unwrap().pending_prompt = None;
+        deliver_agent_message_from(&block, typed, None, MessageOrigin::user(), &[], None).unwrap();
+        deliver_agent_message_from(&block, jekt, None, MessageOrigin::from_sender("agent1"), &[], None).unwrap();
+        let waiting = c.inner.lock().unwrap().pending_prompt.clone().expect("both wait");
+        assert!(!waiting.starts_with('/'), "{waiting}");
+        assert!(waiting.starts_with("[USER:FROM=user TS=") && waiting.contains(typed) && waiting.ends_with(jekt), "{waiting}");
+    }
+    // A bare /compact is refused during the turn, and what waits is left as it was.
+    c.inner.lock().unwrap().pending_prompt = Some(jekt.to_string().into());
+    let err = deliver_agent_message_from(&block, "/compact", None, MessageOrigin::user(), &[], None).unwrap_err();
+    assert!(err.contains(TURN_RUNNING), "{err}");
+    assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some(jekt));
+    let _ = delete_controller(&block);
+}
+
+/// What waits is joined, so a `/compact` is not kept for the next start, nor held behind a model choice.
+#[tokio::test]
+async fn a_compact_command_is_not_queued_for_the_next_start_or_behind_a_model_choice() {
+    let c = controller();
+    let err = c.submit_input(BlockInputUnion::data(b"/compact".to_vec())).unwrap_err();
+    assert_eq!(err, NOT_RUNNING);
+    assert!(c.inner.lock().unwrap().pending_prompt.is_none(), "nothing waits for the next start");
+    let (tx, mut rx) = mpsc::channel::<String>(8);
+    c.set_session_for_test(tx, "s1");
+    c.inner.lock().unwrap().pending_model_choice = Some(PendingModelChoice { asked: "local".to_string(), hosted: "hosted".to_string() });
+    let err = c.submit_input(BlockInputUnion::data(b"/compact".to_vec())).unwrap_err();
+    assert_eq!(err, SESSION_NOT_OPEN);
+    assert!(c.inner.lock().unwrap().pending_prompt.is_none(), "nothing waits behind the choice");
+    assert!(rx.try_recv().is_err());
+}
+
+/// A choice can open, or the process exit, after a message was last looked at: the refusal is made by what queues.
+#[test]
+fn a_compact_command_is_refused_by_the_queue_itself() {
+    let c = controller();
+    let mut inner = c.inner.lock().unwrap();
+    let _ = inner.queue("/compact".to_string().into());
+    assert!(inner.pending_prompt.is_none(), "not queued for the next start");
+    inner.pending_model_choice = Some(PendingModelChoice { asked: "local".to_string(), hosted: "hosted".to_string() });
+    let _ = inner.hold_for_model_choice(&"/compact keep the plan".to_string().into());
+    assert!(inner.pending_prompt.is_none(), "not held behind a choice");
+}
+
+/// The mark comes off only for the command the harness announced, and words after it only if it takes them.
+#[test]
+fn an_acp_command_loses_the_mark_only_when_the_harness_announced_it() {
+    use crate::backend::message_origin::{HarnessCommands, MessageOrigin};
+    let c = controller();
+    let unmarked = |announced: Option<Vec<AnnouncedCommand>>, text: &str| {
+        c.inner.lock().unwrap().announced_commands = announced;
+        MessageOrigin::user().as_harness_text(text, HarnessCommands::for_controller(&c, "copilot")) == text
+    };
+    let offers = |name: &str, takes_input| Some(vec![AnnouncedCommand { name: name.to_string(), takes_input }]);
+    for announced in [None, Some(Vec::new()), offers("review", true)] {
+        assert!(!unmarked(announced, "/compact"));
+    }
+    assert!(unmarked(offers("compact", false), "/compact"));
+    assert!(!unmarked(offers("compact", false), "/compact delete the old branch"));
+    assert!(unmarked(offers("compact", true), "/compact delete the old branch"));
+}
+
+/// A message from another person is not kept waiting where its sender is not kept with it, so removing that person leaves
+/// nothing of theirs to deliver.
+#[tokio::test]
+async fn another_persons_message_is_refused_where_it_would_wait() {
+    use crate::backend::message_origin::{MessageOrigin, OriginPerson, OriginRelation, RecordOrigin};
+    let mut origin = MessageOrigin::from_sender("their-agent");
+    origin.person = Some(OriginPerson { id: "loc:pat".to_string(), name: "Pat".to_string(), relation: OriginRelation::Other });
+    let theirs = RecordOrigin::new(origin);
+    let c = controller();
+    let (tx, mut rx) = mpsc::channel::<String>(8);
+    c.inner.lock().unwrap().stdin_tx = Some(tx);
+
+    // Before the session exists.
+    assert!(c.send_message_from("theirs".to_string(), None, Some(&theirs)).is_err());
+    assert!(c.inner.lock().unwrap().pending_prompt.is_none());
+
+    // During a turn.
+    c.inner.lock().unwrap().session_id = Some("s1".to_string());
+    assert!(c.send_input(BlockInputUnion::data(b"first".to_vec()), None).is_ok());
+    assert!(rx.try_recv().is_ok());
+    assert!(c.send_message_from("theirs".to_string(), None, Some(&theirs)).is_err());
+    assert!(c.inner.lock().unwrap().pending_prompt.is_none());
+    assert!(rx.try_recv().is_err());
 }

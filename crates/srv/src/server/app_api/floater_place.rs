@@ -169,8 +169,9 @@ const FLOATED_BECAUSE_BEHIND: &str = "your own tab is behind another one, so thi
 pub(crate) async fn float_by_setting(state: &crate::server::AppState, cmd: &mut CommandPaneOpenData, asked: Option<bool>) -> Result<bool, String> {
     let Some(agent) = cmd.opener.clone() else { return Ok(false) };
     if cmd.background {
-        let (mine, all) = (live_background(state, Some(&agent)).await, live_background(state, None).await.len());
-        return background_limit(&mine, all).map_or_else(|| crate::server::deeplink_guard::check_place_rate(&agent).map(|()| false), Err);
+        // Told early here; the open itself takes its place under the caps (`reserve_background`).
+        drop(reserve_background(state, &agent).await?);
+        return crate::server::deeplink_guard::check_place_rate(&agent).map(|()| false);
     }
     let on = state.config_watcher.get_settings().extra.get(SETTING_FLOAT_BROWSERS).and_then(serde_json::Value::as_bool).unwrap_or(false);
     let split = cmd.split_direction.as_deref().is_some_and(|d| !d.is_empty());
@@ -234,6 +235,49 @@ pub(crate) async fn live_floaters(state: &crate::server::AppState, agent: &str) 
     named.into_iter().filter(|b| s.blocks.contains_key(b)).collect()
 }
 
+/// Floating panes each agent is having made: past the cap check, not yet on its record.
+fn reserved() -> std::sync::MutexGuard<'static, HashMap<String, usize>> {
+    static HELD: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
+    HELD.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A place under the cap held for one floating pane, given up when dropped: once the pane is on the agent's record,
+/// or when making it failed.
+pub(crate) struct Slot {
+    agent: String,
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut held = reserved();
+        if let Some(count) = held.get_mut(&self.agent) {
+            *count -= 1;
+            if *count == 0 {
+                held.remove(&self.agent);
+            }
+        }
+    }
+}
+
+/// Take a place under [`MAX_FLOATERS`] for `agent`, or the refusal. Counted and taken in one step, so opens that run
+/// together can't all find room for one. The number is how many floaters are ahead of this one, open or being made.
+pub(crate) async fn reserve(state: &crate::server::AppState, agent: &str) -> Result<(usize, Slot), String> {
+    let s = state.srv_state.lock().await;
+    let mut held = reserved();
+    let mut open = crate::server::pane_openers::floaters_of(agent);
+    open.retain(|b| s.blocks.contains_key(b));
+    let coming = held.get(agent).copied().unwrap_or(0);
+    if open.len() + coming >= MAX_FLOATERS {
+        if coming == 0 {
+            return Err(limit_text(&open));
+        }
+        let open = open.len();
+        return Err(format!("FLOATER_LIMIT: you have {open} floating panes open and {coming} more being opened: dock or close one first"));
+    }
+    *held.entry(agent.to_string()).or_default() += 1;
+    Ok((open.len() + coming, Slot { agent: agent.to_string() }))
+}
+
 /// Whether this system keeps a window placed above every display off every screen (checked on Windows and macOS).
 pub(crate) const BACKGROUND_PLATFORM: bool = cfg!(any(windows, target_os = "macos"));
 
@@ -259,11 +303,50 @@ pub(crate) async fn live_background(state: &crate::server::AppState, agent: Opti
     named.into_iter().filter(|b| s.blocks.contains_key(b)).collect()
 }
 
-/// The refusal for a background session that would pass a cap (`mine` and `all` are the live counts), or none.
-pub(crate) fn background_limit(mine: &[String], all: usize) -> Option<String> {
-    if mine.len() >= MAX_BACKGROUND_PER_AGENT {
+/// The places taken for background sessions still being made: a number of its own, and the agent.
+fn being_made() -> std::sync::MutexGuard<'static, Vec<(u64, String)>> {
+    static MAKING: OnceLock<Mutex<Vec<(u64, String)>>> = OnceLock::new();
+    MAKING.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A place under the caps for a session being made. Held until the session is recorded (`pane_openers`), which counts it
+/// from then on; dropped before that (the open failed), the place is free again.
+#[derive(Debug)]
+pub(crate) struct BackgroundSlot(u64);
+
+impl BackgroundSlot {
+    /// Take a place for `agent`: the slot, and how many places were taken before it, by the same agent and by all.
+    fn take(agent: &str) -> (Self, usize, usize) {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut making = being_made();
+        let (mine, all) = (making.iter().filter(|(_, a)| a.eq_ignore_ascii_case(agent)).count(), making.len());
+        making.push((id, agent.to_string()));
+        (Self(id), mine, all)
+    }
+}
+
+impl Drop for BackgroundSlot {
+    fn drop(&mut self) {
+        being_made().retain(|(id, _)| *id != self.0);
+    }
+}
+
+/// Take a place for a background session `agent` is about to make, or refuse when it would pass a cap. The place is taken
+/// before the sessions are counted, so of two opens at once the later one always sees the earlier.
+pub(crate) async fn reserve_background(state: &crate::server::AppState, agent: &str) -> Result<BackgroundSlot, String> {
+    let (slot, mine_making, all_making) = BackgroundSlot::take(agent);
+    let (mine, all) = (live_background(state, Some(agent)).await, live_background(state, None).await.len());
+    background_limit(&mine, mine_making, all + all_making).map_or(Ok(slot), Err)
+}
+
+/// The refusal for a background session that would pass a cap, or none. `mine` are the agent's live sessions, `making` how
+/// many more it is opening now, `all` everybody's of both kinds.
+pub(crate) fn background_limit(mine: &[String], making: usize, all: usize) -> Option<String> {
+    if mine.len() + making >= MAX_BACKGROUND_PER_AGENT {
+        let opening = if making > 0 { format!(" and are opening {making} more") } else { String::new() };
         return Some(format!(
-            "BACKGROUND_LIMIT: you hold {} background browser sessions ({}): Browser close one first, or Browser show it",
+            "BACKGROUND_LIMIT: you hold {} background browser sessions ({}){opening}: Browser close one first, or Browser show it",
             mine.len(),
             mine.join(", ")
         ));

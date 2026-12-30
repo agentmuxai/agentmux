@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { t } from "@/app/i18n/i18n";
+import { COMPANION_PINS, PINNED } from "./pins.generated";
 import type { LoginChoice, ProviderDefinition, SystemPrereq } from "./types";
 
 /** Shared git prereq — claude-code calls `git` from session-start
@@ -110,6 +111,8 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         // the CLI fully interactive (isTTY + a controlling terminal), so it
         // stays alive for the paste. See docs / run_cli_login_pty.
         requiresLoginTty: true,
+        // A container agent signs in on its own, from its Shell drawer: the container never takes this computer's login.
+        containerShellSignIn: "claude auth login",
         // `headlessLoginUrlUnsupported` was dropped here on 2026-08-03
         // (SPEC_INAPP_CLAUDE_OAUTH_LOGIN_2026_08_03.md §3.2): the pinned CLI
         // (2.1.198+) DOES print a scrapeable authorize URL under our PTY spawn
@@ -119,7 +122,7 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         npmPackage: "@anthropic-ai/claude-code",
         // Keep in sync with crates/srv-core/src/backend/providers.rs `pinned_version`,
         // enforced by ./pin-consistency.test.ts.
-        pinnedVersion: "2.1.337",
+        pinnedVersion: PINNED.claude,
         docsUrl: "https://docs.anthropic.com/claude-code",
         windowsInstallCommand: "irm https://claude.ai/install.ps1 | iex",
         unixInstallCommand: "curl -fsSL https://claude.ai/install.sh | bash",
@@ -172,13 +175,13 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         // desyncs the strip's Model dropdown from the actual default and is a
         // trap for any `models.find(m => m.default)` reader.
         // Descriptions are deliberately VERSION-FREE. The label carries the
-        // version and is refreshed from the live catalog by `setProviderModels`;
+        // version and is kept current with the app, or by `setProviderModels`;
         // a description that also named one could contradict it, which is
         // exactly what users saw — a row reading "Fable 5.1" above the text
         // "Claude Fable 5". Keep version numbers in `label` only.
         models: [
-            { value: "opus", label: "Opus 5.5", get description() { return t("providerCatalog.highestQuality"); }, aliases: ["claude-opus"] },
-            { value: "sonnet", label: "Sonnet 5.5", default: true, get description() { return t("providerCatalog.balanced"); }, aliases: ["claude-sonnet"] },
+            { value: "opus", label: "Opus 5.6", get description() { return t("providerCatalog.highestQuality"); }, aliases: ["claude-opus"] },
+            { value: "sonnet", label: "Sonnet 5.6", default: true, get description() { return t("providerCatalog.balanced"); }, aliases: ["claude-sonnet"] },
             { value: "haiku", label: "Haiku 5.5", get description() { return t("providerCatalog.fastest"); }, aliases: ["claude-haiku"] },
             // No confirmed generic "fable" alias (unlike opus/sonnet/haiku above) —
             // `claude --help` documents `--model` as taking "an alias for the latest
@@ -204,7 +207,7 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         authCheckCommand: ["login", "status"],
         authLoginCommand: ["login"],
         npmPackage: "@openai/codex",
-        pinnedVersion: "0.154.0",
+        pinnedVersion: PINNED.codex,
         docsUrl: "https://platform.openai.com/docs/codex",
         windowsInstallCommand: "npm install -g @openai/codex",
         unixInstallCommand: "npm install -g @openai/codex",
@@ -245,10 +248,12 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         outputFormat: "raw",
         styledOutputFormat: "gemini-json",
         authType: "oauth",
-        authCheckCommand: ["auth", "status"],
-        authLoginCommand: ["auth", "login"],
+        // No command of either kind: `gemini auth ...` is a prompt for the model. srv reads what is there (`gemini_signin`).
+        authCheckCommand: [],
+        authLoginCommand: [],
+        get signInHelp() { return t("providerCatalog.geminiSignIn"); },
         npmPackage: "@google/gemini-cli",
-        pinnedVersion: "0.73.0",
+        pinnedVersion: PINNED.gemini,
         docsUrl: "https://ai.google.dev/gemini-cli",
         windowsInstallCommand: "npm install -g @google/gemini-cli",
         unixInstallCommand: "npm install -g @google/gemini-cli",
@@ -295,7 +300,7 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         // The device flow finishes when the person confirms on the page: there is no code to paste back.
         pasteLoginCode: false,
         npmPackage: "@github/copilot",
-        pinnedVersion: "1.0.122",
+        pinnedVersion: PINNED.copilot,
         docsUrl: "https://docs.github.com/copilot/concepts/agents/about-copilot-cli",
         windowsInstallCommand: "npm install -g @github/copilot",
         unixInstallCommand: "npm install -g @github/copilot",
@@ -369,8 +374,8 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         // URL capture would only burn its timeout before the terminal opens.
         headlessLoginUrlUnsupported: true,
         npmPackage: "pi-acp",
-        pinnedVersion: "0.0.36",
-        companionNpmPackages: [{ name: "@earendil-works/pi-coding-agent", version: "1.10.0" }],
+        pinnedVersion: PINNED.pi,
+        companionNpmPackages: [{ name: "@earendil-works/pi-coding-agent", version: COMPANION_PINS["@earendil-works/pi-coding-agent"] }],
         docsUrl: "https://github.com/badlogic/pi-mono",
         windowsInstallCommand: "npm install -g pi-acp @earendil-works/pi-coding-agent",
         unixInstallCommand: "npm install -g pi-acp @earendil-works/pi-coding-agent",
@@ -409,7 +414,7 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         requiresLoginTty: true,
         headlessLoginUrlUnsupported: true,
         npmPackage: "opencode-ai",
-        pinnedVersion: "1.19.6",
+        pinnedVersion: PINNED.opencode,
         docsUrl: "https://opencode.ai/docs/",
         windowsInstallCommand: "npm install -g opencode-ai",
         unixInstallCommand: "npm install -g opencode-ai",
@@ -453,7 +458,7 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         pasteLoginCode: false,
         npmPackage: "",
         managedInstall: true,
-        pinnedVersion: "1.0.112",
+        pinnedVersion: PINNED.grok,
         versionSource: { kind: "vendor", url: "https://x.ai/cli/stable" },
         docsUrl: "https://github.com/xai-org/grok-build",
         windowsInstallCommand: "irm https://x.ai/cli/install.ps1 | iex",
@@ -522,7 +527,7 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         },
         npmPackage: "",
         managedInstall: true,
-        pinnedVersion: "0.19.0",
+        pinnedVersion: PINNED.hermes,
         versionSource: { kind: "pypi", package: "hermes-agent" },
         docsUrl: "https://github.com/NousResearch/hermes-agent",
         windowsInstallCommand: "iex (irm https://hermes-agent.nousresearch.com/install.ps1)",
@@ -593,7 +598,7 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         requiresLoginTty: true,
         headlessLoginUrlUnsupported: true,
         npmPackage: "@deepseek-ai/dsh",
-        pinnedVersion: "0.2.2-rc.5",
+        pinnedVersion: PINNED.dsh,
         docsUrl: "https://github.com/deepseek-ai/deepseek-harness",
         windowsInstallCommand: "npm install -g @deepseek-ai/dsh",
         unixInstallCommand: "npm install -g @deepseek-ai/dsh",
@@ -638,7 +643,7 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         get terminalLoginHint() { return t("providerCatalog.museLoginHint"); },
         npmPackage: "",
         managedInstall: true,
-        pinnedVersion: "1.4.14-R7309.1",
+        pinnedVersion: PINNED.muse,
         versionSource: { kind: "vendor", url: "https://api.meta.ai/muse-code/channels/muse-stable" },
         docsUrl: "https://dev.meta.ai/docs/muse-code",
         windowsInstallCommand: "irm https://dev.meta.ai/install.ps1 | iex",

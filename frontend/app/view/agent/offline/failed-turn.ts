@@ -17,6 +17,10 @@
  * under the composer), and `agent:retryonreconnect` is on. Otherwise the
  * failure row's Retry is the offer.
  *
+ * A retry sends a message as the person's only when this window sent it itself
+ * (own-send.ts): the text and attachments are the ones it sent, not the row's.
+ * Any other turn, one read back after a reload among them, is asked to go on.
+ *
  * Every retry of the turn goes through here: it re-sends the message with its
  * attachments, and stores the attempt before it goes, so a second click, a
  * click during the automatic one, or a remount sends nothing more. One whose
@@ -29,7 +33,7 @@
  * tests drive it with plain signals; `useOfflineInput.ts` wires the real ones.
  */
 
-import { type Accessor, createEffect, createSignal, onCleanup, type Setter, untrack } from "solid-js";
+import { type Accessor, createEffect, createMemo, createSignal, onCleanup, type Setter, untrack } from "solid-js";
 import type { PaneFailure } from "@/app/store/agent-pane-state/types";
 import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
@@ -37,6 +41,9 @@ import type { Reachability } from "@/types/rpc/Reachability";
 import { isTurnNote } from "../../../agent-model/cli-wrappers";
 import type { DocumentNode, UserMessageNode } from "../../../agent-model/types";
 import { type DeliveryOutcome, newNoticeId, type OfflineInputDeps, type OfflineNotice, UNKNOWN_HOLD_MS } from "./offline-input";
+import type { OwnSend } from "./own-send";
+import { type AcceptedSend, sameSend } from "../failure/refusal-rows";
+import { turnFailure } from "../failure/refused-message";
 
 /** A message as a retry re-sends it. */
 interface TurnMessage {
@@ -48,25 +55,43 @@ interface TurnMessage {
     system?: boolean;
 }
 
-function turnMessage(node: UserMessageNode): TurnMessage | null {
-    const attachments = (node.attachments ?? []).flatMap((a) => (a.id ? [{ id: a.id, name: a.name }] : []));
-    if (!node.message && attachments.length === 0) return null;
-    return { text: node.message, ...(attachments.length > 0 ? { attachments } : {}), ...(node.system ? { system: true } : {}) };
+function turnMessage(text: string, from: { attachments?: { id?: string; name: string }[]; system?: boolean }): TurnMessage | null {
+    const attachments = (from.attachments ?? []).flatMap((a) => (a.id ? [{ id: a.id, name: a.name }] : []));
+    if (!text && attachments.length === 0) return null;
+    return { text, ...(attachments.length > 0 ? { attachments } : {}), ...(from.system ? { system: true } : {}) };
 }
 
-/** The last message sent in the pane, as the failure row's Retry re-sends it. */
-export function lastUserMessage(doc: readonly DocumentNode[]): TurnMessage | null {
+/** `node`'s message as this window sent it, or null when this window did not send it. */
+function sentHere(node: UserMessageNode, own: OwnSend | undefined): TurnMessage | null {
+    if (!own || own.rowId !== node.id || own.text.trim() !== node.message.trim()) return null;
+    return turnMessage(own.text, own);
+}
+
+/** What a retry sends when the failed turn was not started by a message this pane sent: a request to go on with it,
+ *  as AgentMux's own. */
+export const GO_ON_WITH_THE_FAILED_TURN =
+    "[AgentMux] Your last turn failed before it finished. Go on with the message that started it; do not redo anything from earlier turns.";
+
+/** What the failure row's Retry sends. The message that started the failed turn, when this window sent it (`own`);
+ *  a request to go on otherwise, when something else started it (another agent, a schedule, a task, the Supervisor)
+ *  or it can't be known that the window did; null in a pane where nothing has started a turn. */
+export function retryMessage(doc: readonly DocumentNode[], own: OwnSend | undefined): TurnMessage | null {
+    const goOn: TurnMessage = { text: GO_ON_WITH_THE_FAILED_TURN, system: true };
     for (let i = doc.length - 1; i >= 0; i--) {
         const node = doc[i];
-        if (node.type === "user_message") return turnMessage(node);
+        if (node.type === "jekt_message" || node.type === "agent_message") {
+            if (node.direction !== "outgoing") return goOn;
+        } else if (isTurnNote(node)) return goOn;
+        else if (node.type === "user_message") return node.supervisor ? goOn : (sentHere(node, own) ?? goOn);
     }
     return null;
 }
 
 /** The failed turn as a retry would re-send it. */
 interface FailedTurnSnapshot {
-    /** The operator's message that started it, or null when something else
-     *  did (another agent, the Swarm Supervisor, the startup context). */
+    /** The operator's message that started it, as this window sent it; null
+     *  when something else did (another agent, the Swarm Supervisor, the
+     *  startup context) or this window did not send it. */
     message: TurnMessage | null;
     /** A tool ran after that message. */
     toolRan: boolean;
@@ -75,7 +100,7 @@ interface FailedTurnSnapshot {
 }
 
 /** Read the turn off the document: what started it, and whether a tool ran after. */
-export function failedTurnSnapshot(doc: readonly DocumentNode[]): FailedTurnSnapshot {
+export function failedTurnSnapshot(doc: readonly DocumentNode[], own: OwnSend | undefined): FailedTurnSnapshot {
     let toolRan = false;
     for (let i = doc.length - 1; i >= 0; i--) {
         const node = doc[i];
@@ -90,7 +115,7 @@ export function failedTurnSnapshot(doc: readonly DocumentNode[]): FailedTurnSnap
         } else if (node.type === "user_message") {
             const operator = !node.isStartup && !node.supervisor;
             return {
-                message: operator ? turnMessage(node) : null,
+                message: operator ? sentHere(node, own) : null,
                 toolRan,
                 ...(node.timestamp ? { sentAt: node.timestamp } : {}),
             };
@@ -168,9 +193,15 @@ interface FailedTurnDeps {
     retrying: Accessor<boolean>;
     ready: Accessor<boolean>;
     working: Accessor<boolean>;
+    /** A refused message's row is about to go up: a restored one must not take its place. */
+    refusalUnsaid: Accessor<boolean>;
+    /** The person's last message that srv took ({@link lastAccepted}). */
+    accepted: Accessor<AcceptedSend | undefined>;
     /** Held messages not sent yet: typed since, and they go first. */
     held: Accessor<number>;
     document: () => readonly DocumentNode[];
+    /** What this window last sent in the pane. */
+    ownSend: () => OwnSend | undefined;
     autoRetryOn: Accessor<boolean>;
     deliver: OfflineInputDeps["deliver"];
     /** Put the failure back on the row: a retry didn't go, or its answer never came. */
@@ -253,6 +284,10 @@ interface RecoveryState {
     lastFailureAt: number;
     /** A retry that didn't go, or whose answer never came, waits here for the pane to be idle. */
     putBackDue: Accessor<FailedTurn | null>;
+    /** A row that is no turn's failure is up, or about to be (a message not sent): it goes ahead of a restored one. */
+    otherRowUp: Accessor<boolean>;
+    /** The failed turn (its failure's time) whose put-back has had to wait behind such a row. */
+    heldBehindAt: number | null;
     setPutBackDue: Setter<FailedTurn | null>;
 }
 
@@ -275,7 +310,7 @@ function flying(r: RecoveryState): boolean {
 }
 
 function snapshotOf(r: RecoveryState, t: FailedTurn): FailedTurnSnapshot {
-    return t.snapshot ?? failedTurnSnapshot(r.deps.document());
+    return t.snapshot ?? failedTurnSnapshot(r.deps.document(), r.deps.ownSend());
 }
 
 function isTurn(t: FailedTurn | null, at: number): boolean {
@@ -306,7 +341,8 @@ function watchFailure(r: RecoveryState): void {
         untrack(() => {
             const t = r.turn();
             if (!f) {
-                if (!t || t.offered || flying(r)) return;
+                // One waiting to be put back is away already: the row seen going is not its own.
+                if (!t || t.offered || flying(r) || isTurn(r.putBackDue(), t.failure.at)) return;
                 if (!t.typedSince) r.setTurn(null);
                 // Its Retry went with the row: decide again, to offer it once their message has gone.
                 else if (t.decided) r.setTurn({ ...t, decided: false });
@@ -322,7 +358,7 @@ function watchFailure(r: RecoveryState): void {
             if (isTurn(t, f.at)) return;
             const mark = r.deps.storage.mark();
             const started = r.deps.started();
-            const snapshot = r.deps.ready() ? failedTurnSnapshot(r.deps.document()) : null;
+            const snapshot = r.deps.ready() ? failedTurnSnapshot(r.deps.document(), r.deps.ownSend()) : null;
             r.setTurn({
                 failure: f,
                 live:
@@ -360,7 +396,12 @@ function putBack(r: RecoveryState, t: FailedTurn): void {
 function watchPutBack(r: RecoveryState): void {
     createEffect(() => {
         const t = r.putBackDue();
-        if (!t || r.deps.working()) return;
+        if (!t) return;
+        if (r.otherRowUp()) {
+            r.heldBehindAt = t.failure.at;
+            return;
+        }
+        if (r.deps.working()) return;
         untrack(() => {
             r.setPutBackDue(null);
             const cur = r.turn();
@@ -549,6 +590,35 @@ function typed(r: RecoveryState): void {
     if (untrack(r.deps.storage.mark)?.state === "sent") r.deps.storage.saveMark(null);
 }
 
+/** Something sent at `sentAt`, after the failed turn, went through while its Retry waited behind a not-sent row: that
+ *  Retry, still waiting or already back, is over. The pane reads idle before it reports a turn's end, so it may be
+ *  back by now. */
+function overtaken(r: RecoveryState, sentAt: number): void {
+    const t = untrack(r.turn);
+    if (!t || t.failure.at !== r.heldBehindAt || sentAt <= t.failure.at) return;
+    const up = untrack(r.deps.failure)?.at === t.failure.at;
+    if (!up && !isTurn(untrack(r.putBackDue), t.failure.at)) return;
+    r.setPutBackDue(null);
+    r.setTurn(null);
+    if (up) r.deps.clearFailure();
+}
+
+// A message of the person's that srv took ends it at once: they may stop its turn, and then no turn completes.
+function watchAccepted(r: RecoveryState): void {
+    const accepted = createMemo(() => r.deps.accepted());
+    createEffect(() => {
+        const a = accepted();
+        if (!a) return;
+        untrack(() => {
+            const t = r.turn();
+            if (!t) return;
+            const m = snapshotOf(r, t).message;
+            // The same message may be the Retry's own send, which what its delivery answers settles.
+            if (!m || sameSend(m.text, m.attachments) !== sameSend(a.text, a.attachments)) overtaken(r, a.sentAt);
+        });
+    });
+}
+
 function turnCompleted(r: RecoveryState): void {
     const m = untrack(r.deps.storage.mark);
     const s = untrack(r.deps.started);
@@ -558,6 +628,7 @@ function turnCompleted(r: RecoveryState): void {
         const t = untrack(r.turn);
         if (t && untrack(() => snapshotOf(r, t)).message?.text === m.text) untrack(() => went(r, t, m, null, m.auto));
     }
+    if (s && !s.hidden) overtaken(r, s.at);
     // A turn that completed is done with its retry.
     if (untrack(r.deps.storage.mark)?.state === "sent") r.deps.storage.saveMark(null);
 }
@@ -573,7 +644,8 @@ export function createFailedTurnRecovery(deps: FailedTurnDeps): FailedTurnRecove
     const [unknownTooLong, setUnknownTooLong] = createSignal(false);
     const [putBackDue, setPutBackDue] = createSignal<FailedTurn | null>(null);
     const r: RecoveryState = {
-        deps,
+        // A row for a message that was not sent is no turn's failure: it ends no wait and hides no offer.
+        deps: { ...deps, failure: () => turnFailure(deps.failure()) },
         now: deps.now ?? Date.now,
         clock: deps.clockTime ?? defaultClock,
         turn,
@@ -589,6 +661,8 @@ export function createFailedTurnRecovery(deps: FailedTurnDeps): FailedTurnRecove
         lastFailureAt: -Infinity,
         putBackDue,
         setPutBackDue,
+        otherRowUp: () => deps.refusalUnsaid() || (!!deps.failure() && !turnFailure(deps.failure())),
+        heldBehindAt: null,
     };
     onCleanup(() => {
         r.disposed = true;
@@ -598,6 +672,7 @@ export function createFailedTurnRecovery(deps: FailedTurnDeps): FailedTurnRecove
     watchUnknownApi(r);
     watchFailure(r);
     watchPutBack(r);
+    watchAccepted(r);
     watchSettleDue(r);
     watchPriorAttempt(r);
     watchTranscript(r);

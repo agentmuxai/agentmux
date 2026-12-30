@@ -17,6 +17,9 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import { setBlockMeta } from "@/app/store/block-meta";
 import { t } from "@/app/i18n/i18n";
 import { pushNotification } from "@/app/store/flash-notifications";
+import { sayActionFailed } from "@/app/notification/action-failed";
+import { saveWithDialog } from "@/app/util/save-with-dialog";
+import { hostHas } from "@/util/host-caps";
 import type { SessionRestoreResult } from "@/types/rpc/SessionRestoreResult";
 
 /** Line count at/above which the session is "large" and worth archiving. */
@@ -45,8 +48,14 @@ export const wasInterrupted = (blockAtom: BlockAccessor): boolean =>
 export const resumeFailed = (blockAtom: BlockAccessor): boolean =>
     (blockAtom()?.meta?.["session:resume_failed"] as boolean | undefined) === true;
 
+/** Archives the session. A failure is shown, since the buttons that ask have no line of their own for it. */
 export async function archiveSession(blockId: string): Promise<void> {
-    await RpcApi.SessionArchiveCommand(TabRpcClient, { block_id: blockId });
+    try {
+        await RpcApi.SessionArchiveCommand(TabRpcClient, { block_id: blockId });
+    } catch (e) {
+        sayActionFailed(t("session.archive.failedTitle"), e);
+        throw e;
+    }
 }
 
 /** The one line a Restore says about itself: what came back, or why nothing did. */
@@ -80,8 +89,13 @@ export async function restoreSession(blockId: string): Promise<void> {
     }
 }
 
-/** Fetches the session transcript and saves it as a `.jsonl` download. */
+/** Saves the session transcript as a `.jsonl` file: in the desktop app where the person chooses, else as a download. */
 export async function exportSession(blockId: string): Promise<void> {
+    const name = `session-${blockId.slice(0, 8)}-${Date.now()}.jsonl`;
+    if (hostHas("nativeDialogs")) {
+        await saveWithDialog(name, (path) => RpcApi.SessionExportCommand(TabRpcClient, { block_id: blockId, path }));
+        return;
+    }
     const result = await RpcApi.SessionExportCommand(TabRpcClient, { block_id: blockId });
     // Decode base64 and trigger a browser download
     const raw = atob(result.content);
@@ -91,7 +105,7 @@ export async function exportSession(blockId: string): Promise<void> {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `session-${blockId.slice(0, 8)}-${Date.now()}.jsonl`;
+    a.download = name;
     a.click();
     URL.revokeObjectURL(url);
 }

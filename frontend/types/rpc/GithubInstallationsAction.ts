@@ -3,4 +3,4 @@
 /**
  * What `github.installations` is asked to do.
  */
-export type GithubInstallationsAction = "list" | "start" | "sync" | "refresh" | "unlink";
+export type GithubInstallationsAction = "list" | "start" | "sync" | "refresh" | "unlink" | "link";

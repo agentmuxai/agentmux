@@ -10,7 +10,8 @@ use axum::http::StatusCode;
 
 use super::person::{act, Action};
 use crate::backend::lan::gate::PeerState;
-use crate::backend::storage::wan_identity::pairings::{Made, Relation};
+use crate::backend::storage::viewer_devices::DeviceKind;
+use crate::backend::storage::wan_identity::pairings::{Made, Pairing, Relation};
 use crate::backend::storage::wan_identity::WanIdentityStore;
 use crate::server::lan_gate::classify::classify;
 use crate::server::tests::test_state;
@@ -44,7 +45,7 @@ async fn body_of(resp: axum::response::Response) -> serde_json::Value {
 async fn with_a_legacy_peer(n: u8) -> (AppState, tempfile::TempDir, Arc<WanIdentityStore>, String) {
     let (state, dir, wan) = machine();
     let id = install(n);
-    wan.agent_instance_pin_get_or_set("clare", "stable", &id, "starpower", super::now()).unwrap();
+    wan.agent_instance_pin_get_or_set("clare", "stable", &id, "stockroom", super::now()).unwrap();
     // The gate's first run takes the snapshot of what is pinned.
     assert_eq!(classify(&state, &id).await.state, PeerState::Legacy);
     (state, dir, wan, id)
@@ -56,7 +57,7 @@ async fn the_list_names_a_peer_pinned_before_pairing_with_its_host_agents_and_th
     let (state, _d, _wan, id) = with_a_legacy_peer(41).await;
     let listed = body_of(act(&state, do_it("list", "")).await).await;
     let row = &listed["legacy"][0];
-    assert_eq!((row["install_id"].as_str(), row["host"].as_str(), row["state"].as_str()), (Some(id.as_str()), Some("starpower"), Some("legacy")), "{listed}");
+    assert_eq!((row["install_id"].as_str(), row["host"].as_str(), row["state"].as_str()), (Some(id.as_str()), Some("stockroom"), Some("legacy")), "{listed}");
     assert_eq!(row["agents"][0], "clare");
     assert!(row["ends_at"].as_i64().unwrap() > super::now(), "the grace is still running");
 }
@@ -83,6 +84,19 @@ async fn someone_elses_makes_it_a_paired_person_machine_and_adds_the_person() {
     assert_eq!((p.relation, p.made), (Relation::Other, Made::Hand));
     assert_ne!(p.person_id, super::me(&state).await.unwrap().person_id, "it is not the person of this machine");
     assert_eq!(classify(&state, &id).await.state, PeerState::PairedPerson);
+}
+
+#[tokio::test]
+async fn forgetting_a_pinned_computer_ends_its_list() {
+    let _turn = super::tests::TURN.lock().await;
+    let (state, _d, wan, id) = with_a_legacy_peer(49).await;
+    wan.lan_grant_set(&id, true, false, 1).unwrap();
+    // The device it watches with: ending the pairing record drops the list by itself, only ending the list revokes this.
+    wan.lan_grant_device_add("forgotten-device", &id).unwrap();
+    state.mstore.viewer_device_insert_kind("forgotten-device", "forgotten-device", "laptop", "", 1, DeviceKind::Computer).unwrap();
+    assert_eq!(act(&state, do_it("legacy_unpair", &id)).await.status(), StatusCode::OK);
+    assert!(!wan.lan_grant_get(&id).unwrap().watch);
+    assert!(state.mstore.viewer_device_list().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -118,4 +132,38 @@ async fn the_list_carries_who_tried_to_reach_this_machine_and_how_often() {
     let listed = body_of(act(&state, do_it("list", "")).await).await;
     let row = listed["refusals"].as_array().unwrap().iter().find(|r| r["install_id"] == who.as_str()).cloned().unwrap_or_default();
     assert_eq!(row["count"], 2, "{listed}");
+}
+
+/// An unpair stands, so a confirm by hand is refused after it. Were the revoked entry gone, the confirm would go back to the id the computer was
+/// kept under only when that id may still be kept.
+#[tokio::test]
+async fn a_confirm_by_hand_goes_back_only_to_an_id_that_may_be_kept() {
+    let _turn = super::tests::TURN.lock().await;
+    for (n, mine_since) in [(47, false), (48, true)] {
+        let (state, _d, wan, id) = with_a_legacy_peer(n).await;
+        let theirs = Pairing {
+            install_id: id.clone(),
+            public_key: String::new(),
+            host_hint: "stockroom".into(),
+            person_id: "loc:pat".into(),
+            person_name: "Pat".into(),
+            nickname: String::new(),
+            relation: Relation::Other,
+            made: Made::Code,
+            paired_at: 1,
+            last_seen_at: 1,
+            seal: String::new(),
+        };
+        wan.lan_pairing_put(&theirs).unwrap();
+        wan.lan_pairing_end(&id, super::now(), "me").unwrap();
+        assert_eq!(act(&state, do_it("legacy_other", &id)).await.status(), StatusCode::CONFLICT);
+        if mine_since {
+            wan.lan_person_set("loc:pat", "Me").unwrap();
+            wan.lan_person_set("loc:22222222222222222222222222222222", "Me").unwrap();
+        }
+        wan.conn_for_test().execute("DELETE FROM lan_pairing_revoked", []).unwrap();
+        assert_eq!(act(&state, do_it("legacy_other", &id)).await.status(), StatusCode::OK);
+        let kept = wan.lan_pairing_get(&id).unwrap().unwrap().person_id;
+        assert_eq!(kept == "loc:pat", !mine_since, "{kept}");
+    }
 }

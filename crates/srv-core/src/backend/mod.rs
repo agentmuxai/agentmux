@@ -3,6 +3,7 @@
 
 
 pub mod agent_admission;
+pub mod agent_folders;
 pub mod chat;
 pub mod open_here_mark;
 pub mod agent_route;
@@ -16,6 +17,7 @@ pub mod agent_availability;
 pub mod agent_status;
 pub mod agent_state;
 pub mod attachments;
+pub mod agent_backdrop;
 pub mod agent_color;
 pub mod palette;
 pub mod account_availability;
@@ -23,7 +25,9 @@ pub mod account_usage;
 pub mod jekt_held_summary;
 pub mod agent_env;
 pub mod agy_signin;
+pub mod gemini_signin;
 pub mod agy_vertex;
+pub mod run_identity;
 pub mod endpoint_notice;
 pub mod agent_runtime_state;
 pub mod install_events;
@@ -31,6 +35,7 @@ pub mod signin_link_event;
 pub mod agent_config;
 pub mod startup_fit;
 pub mod git_exclude;
+pub mod agent_outside_files;
 pub mod agent_skill_files;
 pub mod agent_registry_lookup;
 pub mod agent_resolve;
@@ -54,6 +59,7 @@ pub mod user_widgets;
 pub mod user_attention;
 pub mod user_sync;
 pub mod widget;
+pub mod pack;
 pub mod workspace_copy;
 pub mod job_templates;
 pub mod vault;
@@ -84,17 +90,25 @@ pub mod background_task_sweep;
 pub mod desktop_gate;
 pub mod dock_snapshot;
 pub mod factory;
+pub mod factory_reminders;
+pub mod factory_rules;
 pub mod fleet_feed;
 pub mod fleet_source;
 pub mod conn_info;
+#[cfg(target_os = "macos")]
+pub mod macos_signature;
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+pub mod ssh_from_here;
 pub mod instance_registry;
 pub mod narrated_events;
 pub mod pending_background_pids;
+pub mod pin_seen;
 pub mod agent_mcp_flag;
+pub mod claude_project_settings;
+mod json_cut;
 pub mod mcp_config_file;
 pub mod folder_overlap;
 pub mod folder_overlap_asks;
-pub mod pin_asks;
 pub mod service_asks;
 pub mod mcp_folder_rule;
 pub mod mcp_health;
@@ -117,6 +131,7 @@ pub mod agent_runtime;
 /// The latest `agentruntime` event of each pane, readable without subscribing (the live facts).
 pub mod agent_runtime_container;
 pub mod agent_runtime_latest;
+mod codex_turn_sandbox;
 /// A short name for a model id ("Sonnet 5.5").
 pub mod model_label;
 /// Move in: discovery and the read-only inventory of a person's other agent tools.
@@ -131,6 +146,7 @@ pub mod harness_manifest;
 pub mod cli_download;
 pub mod cli_uv;
 pub mod cli_install;
+pub mod cli_saved_path;
 pub mod claude_native_bin;
 pub mod cli_prune;
 pub mod cli_uninstall;
@@ -194,7 +210,10 @@ pub mod history_registry;
 pub mod history_usage;
 pub mod session_backfill;
 pub mod claude_layout;
+pub(crate) mod cleanup_hold;
 pub mod container_task_probe;
+/// Where AgentMux compacts an agent on an ACP harness.
+pub mod compact_point;
 pub mod context_reading;
 pub mod dsh_balance;
 pub mod dsh_key;
@@ -209,8 +228,10 @@ pub mod continuity_relocate;
 pub mod continuity_sections;
 pub mod continuity_segments;
 pub mod audit_activity;
+pub mod session_total;
 pub mod audit_live;
 pub mod audit_query;
+pub mod learned_skills;
 pub mod memory;
 pub mod agent_bundle_sidecar;
 pub mod continuity_state;
@@ -222,6 +243,7 @@ pub mod computer_use_skill;
 pub mod app_version;
 pub mod skill_catalog;
 pub mod skill_file;
+pub mod skill_command;
 pub mod skill_import;
 pub mod skill_slugs;
 /// What of Personal Memory fits in a delivery, and what the agent is told about the rest.
@@ -259,8 +281,10 @@ pub mod stall_watch;
 pub mod thread_roles;
 pub mod net_counters;
 pub mod sysinfo;
+mod sysinfo_data_volume;
 pub mod blockstats_detail;
 pub mod tower;
+pub mod toolchain;
 pub mod remote_panes;
 pub mod tool_calls;
 pub mod update;
@@ -272,6 +296,7 @@ pub mod upgrade_request;
 pub mod storage;
 pub mod subagent_watcher;
 pub mod supervisor;
+pub mod turn_failed;
 pub mod user_stop;
 pub mod viewer;
 pub mod text_encoding;
@@ -282,6 +307,7 @@ pub mod wcore;
 pub mod mps;
 pub mod mem_census;
 pub mod mps_events;
+mod mps_failure;
 pub mod osc_extractor;
 pub mod tool_store;
 pub mod packaged_tools;
@@ -320,6 +346,8 @@ pub mod always_available;
 pub mod sensitive_ops;
 /// The requests for those operations and what became of them.
 pub mod sensitive_requests;
+/// What a restart does to those left open, and the note to the agents that asked.
+pub mod sensitive_restart;
 pub mod shutdown_events;
 pub mod sweep_stats;
 pub mod teardown_hooks;
@@ -327,6 +355,7 @@ pub mod work_claims;
 pub mod prompt_events;
 pub mod people_events;
 pub mod people_audit;
+pub mod person_zone;
 pub mod drone_run_event;
 pub mod drone_cancel;
 pub mod drone_decision;
@@ -350,6 +379,7 @@ pub mod jekt_quotes;
 pub mod jekt_service_send;
 pub mod jekt_services;
 pub mod jekt_v2;
+pub mod contact_requests;
 pub mod lan_seal;
 /// Quota mode, a fleet setting (SPEC_CHEAPER_FLEET_MESSAGING_2026_10_30.md section 5).
 pub mod quota_mode;
@@ -357,6 +387,8 @@ pub mod quota_mode;
 pub mod bulletin;
 /// Holding a routine message for an agent whose session has gone cold (SPEC_JEKT_HOLD_FOR_COLD_SESSIONS_2026_10_25.md).
 pub mod cold_hold;
+/// The message digest: statuses that need no answer wait for a warm, idle agent and go together.
+pub mod message_digest;
 /// Google connectors: Calendar, Drive and Gmail for agents, called by srv.
 pub mod google;
 /// A model route out of credits (HTTP 402): every agent on it is stopped, and each lead is told once.

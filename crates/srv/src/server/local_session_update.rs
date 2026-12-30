@@ -5,11 +5,12 @@
 //! (docs/specs/SPEC_HEADLESS_UPGRADES_ITSELF_2026_12_03.md sections 5 and 7.2).
 //!
 //! The request proves the key the way `open` does, so a program that is not this server's own gets nothing. Reading the plan
-//! and the progress changes nothing. Starting an upgrade, or cancelling one, is the person's own act only from a process found
-//! outside every agent's process tree (the check the browser's confirm uses, unchanged); so is `rollback`, which goes back to the
-//! version folder that was current before the last switch. From inside an agent's tree it is not: nothing starts, and the request
-//! an agent's `App upgrade` files (for a rollback, the request that says it is one) is filed in the agent's name instead. A process that cannot
-//! be found, or a request that came through a proxy, is treated as the agent's, and files nothing for lack of an agent to name.
+//! and the progress changes nothing. Starting an upgrade, or cancelling one, is the person's own act only from a process shown to
+//! be the person's (the check the browser's confirm uses, `confirm_peer`); so is `rollback`, which goes back to the version
+//! folder that was current before the last switch. From an agent's process, or an agent's terminal, it is not: nothing starts, and
+//! the request an agent's `App upgrade` files (for a rollback, the request that says it is one) is filed in the agent's name
+//! instead. A process that cannot be found or placed, or a request that came through a proxy, starts nothing, and files nothing
+//! for lack of an agent to name.
 
 use axum::body::Bytes;
 use axum::extract::{ConnectInfo, State};
@@ -35,7 +36,9 @@ pub(super) async fn handle_update_status(headers: HeaderMap, body: Bytes) -> Res
         Ok(a) => a,
         Err(r) => return r,
     };
-    match serde_json::to_value(crate::backend::update::check::current_status()) {
+    // The key this is proved with is not the person's alone, and the tray shows no list of what a restart stops.
+    let status = crate::backend::update::restart::for_an_agent(crate::backend::update::check::current_status()).await;
+    match serde_json::to_value(status) {
         Ok(status) => proved(&admitted, status),
         Err(_) => refuse(STATUS_ROUTE, Reason::Code).await,
     }
@@ -86,7 +89,15 @@ impl From<Outcome> for UpdateAnswer {
 }
 
 /// Said to a caller that is not the person's own run and has no agent to file for.
-const NOT_FOUND_TEXT: &str = "this could not be tied to the person's own terminal on this machine, so nothing was started: the person runs `agentmux update` in their own terminal, or presses Upgrade in the page";
+const NOT_FOUND_TEXT: &str = concat!(
+    "this could not be tied to the person's own terminal on this machine, so nothing was started: the person runs `agentmux update` in ",
+    super::confirm_peer::persons_terminal!(),
+    ", or presses Upgrade in the page",
+    super::confirm_peer::on_this_mac!()
+);
+
+/// Added on Linux and macOS for an upgrade by a run that nothing shows to be the person's, as a scheduled job's is.
+const SCHEDULED_TEXT: &str = "A scheduled job cannot start an upgrade, and need not: with automatic updates on (update:auto, update:autodownload and update:autoapply, all on by default) a server installed with the install command installs a new release by itself";
 
 pub(super) async fn handle_update(State(state): State<AppState>, conn: Option<ConnectInfo<Conn>>, headers: HeaderMap, body: Bytes) -> Response {
     let admitted = match channel_gate(&headers, ROUTE, &body).await {
@@ -95,13 +106,16 @@ pub(super) async fn handle_update(State(state): State<AppState>, conn: Option<Co
     };
     let Ok(req) = serde_json::from_slice::<UpdateBody>(&body) else { return refuse(ROUTE, Reason::Code).await };
     let answer = match req.action.as_str() {
-        "plan" => return proved(&admitted, json!({ "plan": crate::backend::update::plan::plan(true).await })),
-        "status" => return proved(&admitted, json!({ "plan": crate::backend::update::plan::plan(false).await })),
+        "plan" | "status" => {
+            let mut plan = crate::backend::update::plan::plan(req.action == "plan").await;
+            // A person's own command lines are told to the person's own run alone.
+            if !plan.stopping.is_empty() && !how_sent(&state, conn, &headers).await.is_taken() {
+                plan.stopping = crate::backend::update::restart::stopping_of_agents_now().await;
+            }
+            return proved(&admitted, json!({ "plan": plan }));
+        }
         "upgrade" | "rollback" | "cancel" => {
-            let how = match conn {
-                Some(ConnectInfo(conn)) => classify(&state, conn, is_forwarded(&headers)).await,
-                None => ConfirmHow::Unknown,
-            };
+            let how = how_sent(&state, conn, &headers).await;
             match req.action.as_str() {
                 "cancel" => cancel(&how),
                 "rollback" => rollback(&state, &how, req.now).await,
@@ -113,10 +127,22 @@ pub(super) async fn handle_update(State(state): State<AppState>, conn: Option<Co
     proved(&admitted, json!({ "answer": answer }))
 }
 
+/// Who sent the request: the person's own run, an agent, or nobody who can be told.
+async fn how_sent(state: &AppState, conn: Option<ConnectInfo<Conn>>, headers: &HeaderMap) -> ConfirmHow {
+    match conn {
+        Some(ConnectInfo(conn)) => classify(state, conn, is_forwarded(headers)).await,
+        None => ConfirmHow::Unknown,
+    }
+}
+
 fn cancel(how: &ConfirmHow) -> UpdateAnswer {
     if !how.is_taken() {
         tracing::warn!(how = %how.label(), "update: a cancel that is not the person's own run was not taken");
-        return UpdateAnswer::NotPerson { message: "only the person's own run can cancel an upgrade".into() };
+        let message = match how {
+            ConfirmHow::SshFromHere => super::confirm_peer::SSH_FROM_HERE_TEXT,
+            _ => "only the person's own run can cancel an upgrade",
+        };
+        return UpdateAnswer::NotPerson { message: message.into() };
     }
     match crate::backend::update::restart::cancel() {
         Ok(_) => UpdateAnswer::Cancelled,
@@ -161,17 +187,19 @@ pub(crate) async fn decide(state: &AppState, how: &ConfirmHow, status: &crate::b
         Err(outcome) => return outcome.into(),
     };
     match how {
-        ConfirmHow::Outside => {
-            tracing::info!(version = %version, now, "update: the person's own run started the upgrade");
+        ConfirmHow::Outside(_) => {
+            tracing::info!(version = %version, now, how = %how.label(), "update: the person's own run started the upgrade");
             super::app_api::app_update::begin_upgrade(state, version, Vec::new(), now).await.into()
         }
         ConfirmHow::Refused(who) => match who.strip_prefix("agent:") {
             Some(agent) => file_for_agent(state, agent, version).await,
             None => UpdateAnswer::NotPerson { message: NOT_FOUND_TEXT.into() },
         },
+        ConfirmHow::SshFromHere => UpdateAnswer::NotPerson { message: super::confirm_peer::SSH_FROM_HERE_TEXT.into() },
         ConfirmHow::Unknown | ConfirmHow::Forwarded => {
             tracing::warn!(how = %how.label(), "update: a run that could not be tied to the person's terminal started nothing");
-            UpdateAnswer::NotPerson { message: NOT_FOUND_TEXT.into() }
+            let scheduled = cfg!(any(target_os = "linux", target_os = "macos")) && *how == ConfirmHow::Unknown;
+            UpdateAnswer::NotPerson { message: if scheduled { format!("{NOT_FOUND_TEXT}. {SCHEDULED_TEXT}") } else { NOT_FOUND_TEXT.into() } }
         }
     }
 }
@@ -184,8 +212,8 @@ async fn rollback(state: &AppState, how: &ConfirmHow, now: bool) -> UpdateAnswer
         Err(message) => return UpdateAnswer::Unavailable { message },
     };
     match how {
-        ConfirmHow::Outside => {
-            tracing::info!(version = %version, now, "update: the person's own run started a rollback");
+        ConfirmHow::Outside(_) => {
+            tracing::info!(version = %version, now, how = %how.label(), "update: the person's own run started a rollback");
             match crate::backend::update::rollback::start(now) {
                 Ok(started) => UpdateAnswer::RollbackStarted { version: started.version },
                 Err(message) => UpdateAnswer::Unavailable { message },
@@ -198,6 +226,7 @@ async fn rollback(state: &AppState, how: &ConfirmHow, now: bool) -> UpdateAnswer
             },
             None => UpdateAnswer::NotPerson { message: NOT_FOUND_TEXT.into() },
         },
+        ConfirmHow::SshFromHere => UpdateAnswer::NotPerson { message: super::confirm_peer::SSH_FROM_HERE_TEXT.into() },
         ConfirmHow::Unknown | ConfirmHow::Forwarded => {
             tracing::warn!(how = %how.label(), "update: a rollback that could not be tied to the person's terminal started nothing");
             UpdateAnswer::NotPerson { message: NOT_FOUND_TEXT.into() }

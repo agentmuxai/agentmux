@@ -385,3 +385,61 @@ async fn a_failure_from_the_duplicate_is_not_charged_to_the_login_kept() {
     assert!(stored_failure(&state, &block).is_none_or(|f| f.is_null()), "the old login's failure does not follow the pane to the login kept");
     cleanup(&[&block]);
 }
+
+/// A Codex login of `email` whose `auth.json` names the workspace `ws`.
+fn codex_login(state: &AppState, id: &str, email: &str, ws: Option<&str>, created_at: i64) {
+    let mut a = account(id, "codex", "valid");
+    a.context = json!({ "email": email });
+    a.created_at = created_at;
+    let dir = match &a.secret_ref {
+        SecretRef::OAuthConfigDir { dir } => dir.clone(),
+        _ => unreachable!(),
+    };
+    let tokens = match ws {
+        Some(ws) => json!({ "account_id": ws }),
+        None => json!({}),
+    };
+    std::fs::write(std::path::Path::new(&dir).join("auth.json"), json!({ "tokens": tokens }).to_string()).unwrap();
+    state.id_store.identity_upsert(&a).unwrap();
+}
+
+#[tokio::test]
+async fn one_codex_email_in_two_workspaces_stays_two_accounts() {
+    let state = test_state();
+    codex_login(&state, "personal", "me@example.com", Some("ws-personal"), 1);
+    codex_login(&state, "team", "me@example.com", Some("ws-team"), 2);
+    codex_login(&state, "unsaid", "me@example.com", None, 3);
+
+    merge::run_in(&state, Some(&identities_root()));
+
+    assert_eq!(ids(&state), ["personal", "team", "unsaid"], "nothing is removed");
+}
+
+#[tokio::test]
+async fn two_codex_logins_of_one_workspace_merge() {
+    let state = test_state();
+    codex_login(&state, "old", "me@example.com", Some("ws-1"), 1);
+    codex_login(&state, "new", "me@example.com", Some("ws-1"), 2);
+
+    merge::run_in(&state, Some(&identities_root()));
+
+    assert_eq!(ids(&state), ["new"]);
+}
+
+/// A merge of two logins of one account moves the agents by itself: nobody chose anything for them.
+#[tokio::test]
+async fn a_merge_keeps_the_route_a_moved_agent_waits_for() {
+    use crate::backend::model_gateway::pending_route::{pending_of, set_pending, Pending};
+    let state = test_state();
+    login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
+    agent_def(&state, "waiting");
+    state.identity_store.agent_identity_link("waiting", "old", "claude").unwrap();
+    let pending = Pending { harness: "claude".into(), route: "openrouter".into(), model: "deepseek/deepseek-v4-pro-0813".into(), key_label: "OpenRouter API key".into() };
+    set_pending(&state.mstore, "waiting", &pending).unwrap();
+
+    merge::run_in(&state, Some(&identities_root()));
+
+    assert_eq!(linked_account(&state, "waiting"), ["new"], "it was moved");
+    assert_eq!(pending_of(&state.mstore, "waiting"), Some(pending));
+}

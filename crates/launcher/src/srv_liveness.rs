@@ -87,7 +87,7 @@ async fn probe_inner(host_port: &str) -> bool {
 
 // ── Slow vs. dead, and a latency signal ─────────────────────────────────────
 //
-// docs/analysis/ANALYSIS_SRV_HTTP_STALL_IO_DRIVER_STARVATION_2026_09_26.md §8.1/§8.2.
+// ANALYSIS_SRV_HTTP_STALL_IO_DRIVER_STARVATION_2026_09_26 §8.1/§8.2.
 // Three consecutive 3s misses used to recycle srv — ~30s of slowness killed
 // every agent session, including when srv was only slow under host load and
 // recovering on its own. The probe's round-trip time is also a health signal

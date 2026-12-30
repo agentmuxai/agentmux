@@ -108,7 +108,7 @@ afterEach(() => {
     document.body.innerHTML = "";
 });
 
-function mount(initial: ToolNode[], blockId?: string) {
+function mount(initial: ToolNode[], blockId?: string, mayAutoAnswer?: (toolUseId: string) => boolean) {
     const [pending, setPending] = createSignal<ToolNode[]>(initial);
     const props = {
         pending,
@@ -122,7 +122,7 @@ function mount(initial: ToolNode[], blockId?: string) {
     const r = render(() => (
         <div class="agent-view">
             <textarea data-testid="composer" />
-            <AgentQuestionPanel {...props} blockId={blockId} />
+            <AgentQuestionPanel {...props} blockId={blockId} mayAutoAnswer={mayAutoAnswer} />
         </div>
     ));
     return { setPending, unmount: r.unmount };
@@ -229,6 +229,26 @@ describe("AgentQuestionPanel behavior", () => {
         await expectSnapshot("recommended-first");
     });
 
+    it("counts down only while the question may be answered for the person", () => {
+        vi.useFakeTimers();
+        const [may, setMay] = createSignal(false);
+        mount([colour("q1")], undefined, () => may());
+        const answered = () => T.filter((line) => line.startsWith("onAnswer")).length;
+        vi.advanceTimersByTime(60_000);
+        expect(answered()).toBe(0);
+        expect(panel()?.querySelector(".agent-question-panel-countdown")).toBeNull();
+
+        setMay(true);
+        vi.advanceTimersByTime(20_000);
+        setMay(false); // the turn was stopped
+        vi.advanceTimersByTime(60_000);
+        expect(answered()).toBe(0);
+
+        setMay(true);
+        vi.advanceTimersByTime(30_000);
+        expect(answered()).toBe(1);
+    });
+
     it("times out: the recommended defaults fill what was not answered, and the next question starts afresh", async () => {
         vi.useFakeTimers();
         const { setPending } = mount([several("q1"), colour("q2")]);
@@ -264,7 +284,7 @@ describe("AgentQuestionPanel behavior", () => {
         await expectSnapshot("timeout-setting");
     });
 
-    it("cancels from the button and from Escape, but not from an editable control elsewhere", async () => {
+    it("cancels from the button and from Escape in the panel, but not from Escape elsewhere", async () => {
         mount([several("q1")]);
         fireEvent.click(button(/Cancel/));
         key(document.body, "Escape");

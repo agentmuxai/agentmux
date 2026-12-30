@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { AgentPaneCommand, AgentPaneEvent, AgentPaneState, ReducerResult, SUBMIT_TIMEOUT_MS, TurnOutcome, workingFromPhase, IDLE_ACTIVITY } from "./types";
-import { isNewerLedger } from "./turn-ledger";
+import { costRise, isNewerLedger } from "./turn-ledger";
 import { carryPass, settledActivity, mergeStats, accumulateStats } from "./reducer-helpers";
 
 /** `TurnStart`. */
@@ -150,10 +150,9 @@ export function onTurnEnd(state: AgentPaneState, command: Extract<AgentPaneComma
         }
         return { state: { ...state, pendingCompactionPing: null }, events: [] };
     }
-    // Dual-write outcome: stop-in-flight → "stopped"; otherwise
-    // "completed". "interrupted" / "errored" are reserved for
-    // bounded force-transition arms (InterruptTimeoutElapsed,
-    // SubmitTimeoutElapsed).
+    // Dual-write outcome: stop-in-flight → "stopped"; a failed
+    // turn-end → "errored"; otherwise "completed". "interrupted" is
+    // reserved for bounded force-transition arms (InterruptTimeoutElapsed).
     //
     // TS narrowing: read the phase via a local so the
     // `.kind === "Done"` ternary below narrows `outcome` /
@@ -164,7 +163,16 @@ export function onTurnEnd(state: AgentPaneState, command: Extract<AgentPaneComma
         ? phase.outcome
         : stoppingWasSet
             ? "stopped"
-            : "completed";
+            : command.failed
+                ? "errored"
+                : "completed";
+    // A pass's `session_end` can come after srv has started the next one: srv reports that ahead of the stream. It
+    // says nothing about the pass that runs now, so the phase stays.
+    const ledger = state.turnLedger;
+    const reached = state.streamPass;
+    const behind =
+        outcome === "completed" && phase.kind !== "Done" && ledger?.active === true && reached != null &&
+        (ledger.turnId > reached.turnId || (ledger.turnId === reached.turnId && ledger.passes > reached.passes));
     const finishedAt = phase.kind === "Done"
         ? phase.finishedAt
         : nowMs;
@@ -178,11 +186,7 @@ export function onTurnEnd(state: AgentPaneState, command: Extract<AgentPaneComma
             currentToolArg: null,
             turnTokens: null,
             activity: settledActivity(state.activity),
-            turnPhase: {
-                kind: "Done",
-                outcome,
-                finishedAt,
-            },
+            turnPhase: behind ? phase : { kind: "Done", outcome, finishedAt },
             // reagent P1 on PR #2378: the turn ending (however it
             // ended) means whatever compaction was in flight is
             // moot — a CompactionBoundary for it, if it ever
@@ -206,8 +210,11 @@ export function onTurnEnd(state: AgentPaneState, command: Extract<AgentPaneComma
 // `result` and before the next turn's calls, so clearing here never
 // drops tokens a coming TurnEnd needs.
 export function onStreamSessionStarted(state: AgentPaneState): ReducerResult {
-    if (state.turnTokens == null) return { state, events: [] };
-    return { state: { ...state, turnTokens: null }, events: [] };
+    const l = state.turnLedger;
+    const streamPass = l ? { turnId: l.turnId, passes: l.passes } : null;
+    const moved = streamPass?.turnId !== state.streamPass?.turnId || streamPass?.passes !== state.streamPass?.passes;
+    if (state.turnTokens == null && !moved) return { state, events: [] };
+    return { state: { ...state, turnTokens: null, streamPass }, events: [] };
 }
 
 /** `TurnReset`. */
@@ -238,9 +245,27 @@ export function onTurnReset(state: AgentPaneState): ReducerResult {
 }
 
 /** `TurnObserved`. */
-export function onTurnObserved(state: AgentPaneState, command: Extract<AgentPaneCommand, { type: "TurnObserved" }>): ReducerResult {
-    if (!isNewerLedger(command.ledger, state.turnLedger)) return { state, events: [] };
-    return { state: { ...state, turnLedger: command.ledger }, events: [] };
+export function onTurnObserved(state: AgentPaneState, command: Extract<AgentPaneCommand, { type: "TurnObserved" }>, nowMs: number): ReducerResult {
+    const { ledger } = command;
+    if (!isNewerLedger(ledger, state.turnLedger)) return { state, events: [] };
+    const phase = state.turnPhase;
+    const spent = costRise(state.turnLedger, ledger);
+    const totals = state.sessionTotals;
+    const sessionTotals = spent > 0 ? { ...totals, cost_usd: (totals?.cost_usd ?? 0) + spent } : totals;
+    // A turn that failed or was stopped is not revived by a report that a turn runs (`ReconcileTurnActive`): that may still
+    // mean the same one. A later turn's id cannot, so a turn started from elsewhere is shown running. A follow-up pass under
+    // the same turn id (higher `passes`) also revives `Done.errored` — e.g. a queued message ran after an errored pass — while
+    // a late stray event for the same pass never does.
+    const laterTurn = state.turnLedger != null && ledger.turnId !== state.turnLedger.turnId;
+    const nextPass =
+        state.turnLedger != null && ledger.turnId === state.turnLedger.turnId && ledger.passes > state.turnLedger.passes;
+    if (ledger.active && phase.kind === "Done" && ((laterTurn && phase.outcome !== "completed") || (nextPass && phase.outcome === "errored"))) {
+        return {
+            state: { ...state, sessionTotals, turnLedger: ledger, turnPhase: { kind: "Streaming", bufferSize: 0, toolsActive: 0, lastEventMs: nowMs } },
+            events: [{ type: "turn-active-reconciled" }],
+        };
+    }
+    return { state: { ...state, sessionTotals, turnLedger: ledger }, events: [] };
 }
 
 /** `TurnStartFailed`. */

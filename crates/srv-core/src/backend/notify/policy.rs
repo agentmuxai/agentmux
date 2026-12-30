@@ -30,7 +30,7 @@ pub enum NotifyKind {
     /// (`ESCALATE=required`). Body is fixed text — never message content.
     MessageNeedsReview,
     /// Something other than the user asked to shut the agent down; the user
-    /// has 30 s to keep it (SPEC_AGENT_SELF_QUIT_2026_09_24.md §6.5).
+    /// has 10 s to keep it (SPEC_AGENT_SELF_QUIT_2026_09_24.md §6.5).
     ShutdownPending,
     /// Rate-limit overflow digest (§5.1 step 6).
     Summary,
@@ -58,6 +58,10 @@ pub enum NotifyKind {
     /// the block's own title stands where an agent's name would. Follows the master switch,
     /// quiet hours and pause only: it has no per-kind setting yet.
     DroneNote,
+    /// AgentMux Cloud says the month's free messages are used up, so agents can't reach other computers through it
+    /// (`server::reactive::cloud_month`). About no agent; its key is the month's (`cloud-messages:<yyyy-mm>`), once each.
+    /// Follows the master switch, quiet hours and pause only: it has no per-kind setting.
+    CloudMessagesSpent,
 }
 
 impl NotifyKind {
@@ -73,7 +77,7 @@ impl NotifyKind {
             NotifyKind::AccountUnavailable => Some("accountunavailable"),
             NotifyKind::JobFailed => Some("jobfailed"),
             NotifyKind::VaultExpiring => Some("vaultexpiring"),
-            NotifyKind::DroneNote => None,
+            NotifyKind::DroneNote | NotifyKind::CloudMessagesSpent => None,
             // Follows the master switch only: a shutdown the user can still
             // stop must not be silenceable per kind.
             NotifyKind::ShutdownPending => None,
@@ -92,7 +96,7 @@ impl NotifyKind {
             NotifyKind::MessageNeedsReview => 2_000,
             // The window is short: tell the user at once.
             // The episode's scan already waited for the failure to settle.
-            NotifyKind::ShutdownPending | NotifyKind::CloudSignedOut | NotifyKind::AccountUnavailable | NotifyKind::JobFailed | NotifyKind::VaultExpiring | NotifyKind::DroneNote => 0,
+            NotifyKind::ShutdownPending | NotifyKind::CloudSignedOut | NotifyKind::AccountUnavailable | NotifyKind::JobFailed | NotifyKind::VaultExpiring | NotifyKind::DroneNote | NotifyKind::CloudMessagesSpent => 0,
             NotifyKind::Summary | NotifyKind::Test => 0,
         }
     }
@@ -106,6 +110,7 @@ impl NotifyKind {
             | NotifyKind::CloudSignedOut
             | NotifyKind::AccountUnavailable
             | NotifyKind::JobFailed
+            | NotifyKind::CloudMessagesSpent
             // Recorded as sent when it is emitted, so it must not be gated out.
             | NotifyKind::VaultExpiring => Priority::Attention,
             _ => Priority::Normal,
@@ -126,7 +131,7 @@ impl NotifyKind {
             NotifyKind::Test => "test".to_string(),
             NotifyKind::CloudSignedOut => "cloud".to_string(),
             // One per account, or per job: the key already names it.
-            NotifyKind::AccountUnavailable | NotifyKind::JobFailed | NotifyKind::VaultExpiring | NotifyKind::DroneNote => block_id.to_string(),
+            NotifyKind::AccountUnavailable | NotifyKind::JobFailed | NotifyKind::VaultExpiring | NotifyKind::DroneNote | NotifyKind::CloudMessagesSpent => block_id.to_string(),
         }
     }
 
@@ -142,6 +147,7 @@ impl NotifyKind {
                 | NotifyKind::JobFailed
                 | NotifyKind::VaultExpiring
                 | NotifyKind::DroneNote
+                | NotifyKind::CloudMessagesSpent
         )
     }
 
@@ -463,9 +469,10 @@ pub fn title_for(kind: NotifyKind, agent_name: &str) -> String {
         NotifyKind::Test => "AgentMux notifications are working".to_string(),
         NotifyKind::CloudSignedOut => "AgentMux is signed out of MuxBus".to_string(),
         NotifyKind::AccountUnavailable => "An account can't run your agents".to_string(),
-        NotifyKind::JobFailed => format!("Job failed: {agent_name}"),
+        NotifyKind::JobFailed => format!("Drone failed: {agent_name}"),
         NotifyKind::VaultExpiring => format!("Expiring in the Vault: {agent_name}"),
         NotifyKind::DroneNote => agent_name.to_string(),
+        NotifyKind::CloudMessagesSpent => "This month's free cloud messages are used up".to_string(),
     }
 }
 
@@ -753,11 +760,17 @@ impl PolicyState {
         let mut folded = 0u32;
         for g in due {
             let n = self.live[&g].notification.clone();
-            if !self.should_show(&n, s) || self.paused(&n, now_ms, s) {
-                // Gated out at due time → gone for good. Not re-offered later:
-                // a "finished" toast an hour after the user already saw the
-                // pane would be noise.
+            if !self.should_show(&n, s) {
+                // Gated out at due time → gone for good.
                 self.live.remove(&g);
+                continue;
+            }
+            if self.paused(&n, now_ms, s) {
+                // A pause or quiet hours hold back what still needs the user: it stays live and is shown when they end,
+                // unless it is resolved first. The rest is gone for good: a "finished" toast an hour later is noise.
+                if n.priority != Priority::Attention {
+                    self.live.remove(&g);
+                }
                 continue;
             }
             if self.rate_limited(&n, now_ms, self.live[&g].replaces_shown) {
@@ -781,7 +794,7 @@ impl PolicyState {
     }
 
     /// A pending shutdown is never paused or rate-limited: it is the only
-    /// warning that an agent stops in 30 s, so holding it back lets the agent
+    /// warning that an agent stops in 10 s, so holding it back lets the agent
     /// stop unannounced. Only the master switch silences it.
     fn paused(&self, n: &Notification, now_ms: i64, s: &Settings) -> bool {
         !matches!(n.kind, NotifyKind::Test | NotifyKind::ShutdownPending)
@@ -790,9 +803,12 @@ impl PolicyState {
     }
 
     fn rate_limited(&self, n: &Notification, now_ms: i64, replaces_shown: bool) -> bool {
-        // A Vault reminder is recorded as sent when emitted, and folding it into the
-        // summary would lose it; `vault::expiry` sends at most a few per look.
-        if matches!(n.kind, NotifyKind::Test | NotifyKind::Summary | NotifyKind::ShutdownPending | NotifyKind::VaultExpiring) {
+        // A Vault reminder and the used-up cloud messages notice are recorded as sent when emitted, and folding one into
+        // the summary would lose it; each source sends few.
+        if matches!(
+            n.kind,
+            NotifyKind::Test | NotifyKind::Summary | NotifyKind::ShutdownPending | NotifyKind::VaultExpiring | NotifyKind::CloudMessagesSpent
+        ) {
             return false;
         }
         if self.recent.len() >= GLOBAL_MAX {

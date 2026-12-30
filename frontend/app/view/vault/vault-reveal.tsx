@@ -202,7 +202,7 @@ export function VaultRevealDialog(props: { entry: VaultEntryInfo; onClose: () =>
     };
 
     return (
-        <Modal open={true} scope="pane" onClose={props.onClose} size="md" closeOnBackdropClick={false} panelClass="vault-form">
+        <Modal operatorOnly open={true} scope="pane" onClose={props.onClose} size="md" closeOnBackdropClick={false} panelClass="vault-form">
             <ModalHeader
                 title={t("vault.reveal.title", { label: entry.label })}
                 description={t("vault.reveal.description", { by: confirmedBy(getPlatform(), confirmWay()) })}

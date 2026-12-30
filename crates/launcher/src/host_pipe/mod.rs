@@ -268,9 +268,13 @@ impl HostPipe {
 
     /// Mark the host as disconnected. Arms the 30s timer; subsequent
     /// `send_command` calls buffer up to `PENDING_BUFFER_CAP`.
-    pub async fn clear_writer(&self) {
+    ///
+    /// `session` is what [`Self::set_writer`] answered for the connection that
+    /// ended (`None`: it never was the host's). Only that session's writer is
+    /// cleared: an old host's connection can end after the new one registered.
+    pub async fn clear_writer(&self, session: Option<u64>) {
         let mut inner = self.inner.lock().await;
-        if inner.writer.is_some() {
+        if inner.writer.is_some() && session == Some(inner.host_session_id) {
             inner.writer = None;
             inner.host_disconnected_at = Some(Instant::now());
             crate::log("[host_pipe] host disconnected — buffering subsequent frames (30s budget)");

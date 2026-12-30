@@ -92,7 +92,7 @@ describe("resolveLanIndicator", () => {
         expect(resolveLanIndicator({ enabled: true, peerCount: 0 }).state).toBe("idle");
     });
 
-    // Area54, 2026-10-01: it listed three peers while none of them listed it,
+    // Atrium, 2026-10-01: it listed three peers while none of them listed it,
     // because its mDNS service never announced on an IPv4 interface. Reaching a
     // peer proves we can HEAR; it says nothing about being heard.
     describe("undiscoverable", () => {
@@ -124,9 +124,8 @@ describe("resolveLanIndicator", () => {
         });
     });
 
-    // SPEC_LAN_FIREWALL_SETUP_2026_10_01.md 4.3. On 2026-09-30 narko had LAN on,
-    // listeners up, mDNS registered and nothing logged, because Windows had no
-    // inbound rule for it: it saw no peer and said nothing.
+    // SPEC_LAN_FIREWALL_SETUP_2026_10_01 4.3. With LAN on, listeners up and mDNS
+    // registered, a Windows host with no inbound rule sees no peer and logs nothing.
     describe("firewall", () => {
         it("says needs-setup when no peers can be found and no rule lets them in", () => {
             const r = resolveLanIndicator({ enabled: true, peerCount: 0, firewall: "needs-setup" });
@@ -189,8 +188,17 @@ describe("resolveLanIndicator", () => {
             expect(resolveLanIndicator({ enabled: true, peerCount: 0, firewall: "ok" }).state).toBe("idle");
         });
 
-        it("ignores ok, unknown, off and no verdict", () => {
-            for (const f of ["ok", "unknown", "off", null, undefined] as const) {
+        it("shows unknown as a problem: no listener is bound behind it, so it is not searching", () => {
+            const alone = resolveLanIndicator({ enabled: true, peerCount: 0, firewall: "unknown" });
+            expect(alone.state).toBe("unknown");
+            expect(alone.searching).toBe(false);
+            expect(alone.label).toContain("not accepting LAN connections");
+            expect(resolveLanIndicator({ enabled: true, peerCount: 2, firewall: "unknown" }).label).toContain("2 peers heard, but");
+            expect(firewallMessage("unknown", "settings")).toContain("not accepting LAN connections");
+        });
+
+        it("ignores ok, off and no verdict", () => {
+            for (const f of ["ok", "off", null, undefined] as const) {
                 expect(resolveLanIndicator({ enabled: true, peerCount: 2, firewall: f }).state).toBe("peers");
                 expect(resolveLanIndicator({ enabled: true, peerCount: 0, firewall: f }).state).toBe("idle");
             }
@@ -222,7 +230,7 @@ describe("resolveLanIndicator", () => {
                 expect(withPeers).toContain(fact[f]);
                 expect(withPeers).not.toMatch(/heard, but (Not on the LAN|LAN):/);
             }
-            for (const f of ["ok", "unknown", "off", null, undefined, "nonsense"]) {
+            for (const f of ["ok", "off", null, undefined, "nonsense"]) {
                 expect(firewallMessage(f)).toBeNull();
             }
         });

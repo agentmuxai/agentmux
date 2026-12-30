@@ -10,11 +10,12 @@ import type { AgentRuntimeConfig } from "../../../agent-model/types";
 import type { AgentRuntimeDropupProps } from "./runtime-dropup-options";
 import { harnessModelLabel } from "./harness-model-label";
 import { routeModelOf } from "./runtime-dropup-routes";
+import type { RuntimeWriteOptions } from "./runtime-dropup-writes";
 
 export function createHarnessFacts(
     props: AgentRuntimeDropupProps,
     setApplyError: (why: string | null) => void,
-    updateRuntime: (patch: Partial<AgentRuntimeConfig>) => Promise<void>,
+    updateRuntime: (patch: Partial<AgentRuntimeConfig>, opts?: RuntimeWriteOptions) => Promise<boolean>,
 ) {
     const isHarness = () => isHarnessProvider(props.providerId);
     const pane = () => harnessPaneOf(props.blockAtom()?.meta);
@@ -30,15 +31,19 @@ export function createHarnessFacts(
     };
 
     // srv moves the open session to the pick; a refusal is the harness's own words. True when the pick was saved.
-    const pickHarness = async (kind: "model" | "effort", value: string, open = true): Promise<boolean> => {
+    // `open: false` only remembers it (the session is about to be replaced); `opts.restart: false` saves the runtime
+    // without restarting, so a fresh session can start on it through srv.
+    const pickHarness = async (kind: "model" | "effort", value: string, open = true, opts: RuntimeWriteOptions = {}): Promise<boolean> => {
         try {
             await pickHarnessOption(props.blockId, kind, value, props.blockAtom()?.meta, open);
             setApplyError(null);
             // The pane's runtime names the model it was picked onto too: a fork starts from it, and the agent remembers it.
-            if (kind === "model") await updateRuntime({ model: value });
+            if (kind === "model") {
+                return opts.restart === undefined ? await updateRuntime({ model: value }) : await updateRuntime({ model: value }, opts);
+            }
             // Its effort has no place in the runtime (a harness has levels `EffortLevel` does not name): the agent remembers it, so
             // a pane opened on the agent later starts on it. A fork of this pane takes the pick from its meta.
-            else await rememberRuntime(props.blockAtom()?.meta?.["agentId"] as string | undefined, { effort: value });
+            await rememberRuntime(props.blockAtom()?.meta?.["agentId"] as string | undefined, { effort: value });
             return true;
         } catch (err: any) {
             setApplyError(err?.message ?? String(err));

@@ -15,6 +15,7 @@ import type { CommandEntry } from "@/app/store/command-registry";
 import { openPane } from "@/app/store/palette-open-pane";
 import { openViewForPerson } from "@/app/deeplinks/open-view";
 import { sectionMetaOf } from "@/app/store/pane-sections";
+import { makeIconClass } from "@/util/util";
 
 /** The palette command that opens each built-in pane view (Shift+Enter makes a new one). */
 export const OPEN_COMMAND_FOR_VIEW: Readonly<Record<string, string>> = {
@@ -108,8 +109,9 @@ export function openWidgetCommands(): CommandEntry[] {
 
 const COVERED_VIEWS: ReadonlySet<string> = new Set(Object.keys(OPEN_COMMAND_FOR_VIEW));
 
-/** A brand or namespaced icon name ("brands@discord") is not a solid icon the palette can draw. */
-const plainIcon = (icon: string | undefined): string => (icon && /^[a-z0-9-]+$/.test(icon) ? icon : "up-right-from-square");
+/** An icon makeIconClass draws (plain or namespaced, e.g. "brands@discord"); otherwise the open-external fallback. */
+const paletteIcon = (icon: string | undefined): string =>
+    icon && makeIconClass(icon, false) ? icon : "up-right-from-square";
 
 /**
  * Whether a widget needs an entry of its own: a site, a terminal command, or a view with no "Open" entry.
@@ -132,7 +134,7 @@ export function widgetEntries(): CommandEntry[] {
             id: `open:widget:${key.replace(/^defwidget@/, "")}`,
             get label() { return t("deeplinks.palette.open", { name: widget.label ?? key }); },
             category: "Open",
-            icon: plainIcon(widget.icon),
+            icon: paletteIcon(widget.icon),
             iconColor: widget.color,
             keywords: [widget.description, "widget"].filter(Boolean).join(" "),
             execute: (opts) => openPane(widget.blockdef, opts?.forceNew),

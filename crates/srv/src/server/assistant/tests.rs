@@ -18,6 +18,8 @@ fn entry(scopes: &[&str], status: &str) -> Entry {
         last_used_at: None,
         paused_for: None,
         paused_until: None,
+        expires_at: None,
+        home: None,
     }
 }
 
@@ -101,9 +103,33 @@ async fn a_new_board_says_what_it_is_in_its_first_task_and_only_once() {
     assert!(!ensure_board(&state, &e).unwrap(), "a second call finds it");
     let answer = run(&state, &e, "Tasks", &json!({ "action": "list" })).await;
     assert!(answer.text.contains("\"count\":1"), "{}", answer.text);
-    assert!(answer.text.contains("Start here: how this board works") && answer.text.contains("may work from"), "{}", answer.text);
+    assert!(answer.text.contains("Start here: how this board works"), "{}", answer.text);
     // It names the connection, and it is a task the assistant can read like any other.
-    assert!(answer.text.contains(&e.label()));
+    let first = run(&state, &e, "Tasks", &json!({ "action": "get", "id": "1" })).await;
+    assert!(first.text.contains("may work from") && first.text.contains(&e.label()), "{}", first.text);
+    // The board's own first card is AgentMux's, not Move in's.
+    assert!(answer.text.contains("\"created_by\":\"AgentMux\""), "{}", answer.text);
+    assert!(!answer.text.contains("Move in"), "{}", answer.text);
+}
+
+#[tokio::test]
+async fn a_board_of_long_tasks_lists_every_one_in_a_short_answer_and_get_gives_the_text() {
+    let state = test_state();
+    let e = entry(&["tasks"], "active");
+    ensure_board(&state, &e).unwrap();
+    let now = agentmux_common::time::now_ms();
+    let board = state.work_store.work_board_resolve(Some(&e.board_slug()), now).expect("the board");
+    let text = "x".repeat(6_000);
+    let nums: Vec<i64> = (0..25)
+        .map(|i| crate::server::work_queue::enqueue_seeded(&state, &board, &format!("Task {i}"), &text, "", "", "", now).expect("filed").1.expect("numbered"))
+        .collect();
+    let answer = run(&state, &e, "Tasks", &json!({ "action": "list" })).await;
+    assert!(answer.text.len() < 40_000, "{}", answer.text.len());
+    for n in &nums {
+        assert!(answer.text.contains(&format!("\"num\":{n},")), "{n}");
+    }
+    let one = run(&state, &e, "Tasks", &json!({ "action": "get", "id": nums[0].to_string() })).await;
+    assert!(one.text.contains(&text));
 }
 
 #[tokio::test]
@@ -138,8 +164,11 @@ async fn an_assistant_claims_updates_and_completes_a_task_of_its_own_board() {
     let claimed = run(&state, &e, "Tasks", &json!({ "action": "claim", "id": n })).await;
     assert!(!claimed.is_error, "{}", claimed.text);
     assert!(claimed.text.starts_with(UNTRUSTED_NOTE) && claimed.text.contains("do the thing"));
-    // A second claim of the same task finds it taken.
-    assert!(run(&state, &e, "Tasks", &json!({ "action": "claim", "id": n })).await.is_error);
+    // A new session of the vendor's claims its own task again and gets the text.
+    let again = run(&state, &e, "Tasks", &json!({ "action": "claim", "id": n })).await;
+    assert!(!again.is_error && again.text.contains("do the thing") && again.text.contains("\"yours\":true"), "{}", again.text);
+    let listed = run(&state, &e, "Tasks", &json!({ "action": "list" })).await;
+    assert!(listed.text.contains("\"yours\":true"), "{}", listed.text);
     let noted = run(&state, &e, "Tasks", &json!({ "action": "update", "id": n, "note": "halfway" })).await;
     assert!(!noted.is_error, "{}", noted.text);
     assert!(run(&state, &e, "Tasks", &json!({ "action": "update", "id": n })).await.is_error, "a note is required");
@@ -148,6 +177,38 @@ async fn an_assistant_claims_updates_and_completes_a_task_of_its_own_board() {
     assert!(!done.text.contains("next"), "the answer says nothing of other tasks: {}", done.text);
     let got = run(&state, &e, "Tasks", &json!({ "action": "get", "id": n })).await;
     assert!(got.text.contains("wrote it"), "{}", got.text);
+}
+
+#[tokio::test]
+async fn a_claim_whose_lease_ran_out_no_longer_counts_against_the_two() {
+    let state = test_state();
+    let e = entry(&["tasks", "tasks:write"], "active");
+    ensure_board(&state, &e).expect("board");
+    let now = agentmux_common::time::now_ms();
+    let board = state.work_store.work_board_resolve(Some(&e.board_slug()), now).expect("the board");
+    let filter = crate::backend::storage::work_queue::ClaimFilter { agent_id: e.holder(), ..Default::default() };
+    for title in ["One", "Two"] {
+        let (id, _) = crate::server::work_queue::enqueue_seeded(&state, &board, title, "do the thing", "", "", "", now).expect("filed");
+        // Claimed by a session that ended: its two hours ran out an hour ago.
+        state.work_store.work_claim_one(&id, &filter, now - 10_800_000, 7_200_000).unwrap().expect("claimed");
+    }
+    let third = file_task(&state, &e, "Three");
+    let claimed = run(&state, &e, "Tasks", &json!({ "action": "claim", "id": third })).await;
+    assert!(!claimed.is_error, "{}", claimed.text);
+}
+
+#[tokio::test]
+async fn the_tasks_of_a_connection_ended_elsewhere_go_back() {
+    let state = test_state();
+    let e = Entry { id: "conn_GoneElsewhere7".into(), ..entry(&["tasks", "tasks:write"], "active") };
+    let n = file_task(&state, &e, "Write the thing");
+    assert!(!run(&state, &e, "Tasks", &json!({ "action": "claim", "id": n })).await.is_error);
+    super::released::give_back_gone(&state, "account-gone-test", std::slice::from_ref(&e));
+    assert_eq!(super::write::held_count(&state, &e), 1, "still listed, still its own");
+    super::released::give_back_gone(&state, "account-gone-test", &[]);
+    assert_eq!(super::write::held_count(&state, &e), 0);
+    let got = run(&state, &e, "Tasks", &json!({ "action": "get", "id": n })).await;
+    assert!(got.text.contains("\"state\":\"open\""), "{}", got.text);
 }
 
 #[tokio::test]
@@ -435,7 +496,7 @@ fn an_agent_is_shown_the_vendors_fixed_name_and_a_suffix_never_the_free_text_nam
     let (title, text) = super::gate::first_task(&e);
     assert!(!title.contains("Ignore") && !text.contains("Ignore") && !text.contains("JEKT"), "{text}");
     // Each vendor has a fixed name, and one this build does not know is only "Assistant".
-    for (vendor, shown) in [("claude", "Claude"), ("chatgpt", "ChatGPT"), ("gemini", "Gemini"), ("grok", "Grok"), ("muse", "Meta Muse"), ("something-else", "Assistant")] {
+    for (vendor, shown) in [("claude", "Claude"), ("chatgpt", "ChatGPT"), ("gemini", "Gemini"), ("grok", "Grok"), ("muse", "Meta Muse"), ("meta-muse", "Meta Muse"), ("something-else", "Assistant")] {
         e.vendor = vendor.into();
         assert_eq!(e.label(), format!("{shown} (3456)"));
     }
@@ -482,7 +543,7 @@ async fn messaging_needs_its_scope_takes_only_its_arguments_and_reaches_only_the
         assert!(run(&state, &e, "Message", &bad).await.is_error, "{bad}");
     }
     let none = run(&state, &e, "Message", &send(json!({}))).await;
-    assert!(none.is_error && none.text.contains("no leader"), "{}", none.text);
+    assert!(none.is_error && none.text.contains("no leader") && none.text.contains("leader seat") && none.text.contains("with ask"), "{}", none.text);
     // With a leader on this computer, a leader that is not running is a clear refusal, and the choice is the leader seat's.
     let lead = agent_of(&state, "Mail-lead", "leader");
     let _worker = agent_of(&state, "Mail-worker", "worker");
@@ -552,6 +613,17 @@ async fn only_the_leader_answers_and_a_claimed_sender_is_no_proof() {
 }
 
 #[tokio::test]
+async fn next_right_after_the_claim_says_the_pass_is_starting() {
+    let state = test_state();
+    let e = entry(&["tasks", "tasks:write", "dreams:propose"], "active");
+    let work_id = super::dream_pass::make_task(&state, &e).unwrap();
+    assert!(!run(&state, &e, "Tasks", &json!({ "action": "claim", "id": work_id })).await.is_error);
+    let next = run(&state, &e, "Dreams", &json!({ "action": "next", "id": work_id })).await;
+    assert!(!next.is_error && next.text.contains("starting"), "{}", next.text);
+    super::dream_exchange::exchange().forget(&work_id);
+}
+
+#[tokio::test]
 async fn a_memory_pass_is_worked_through_next_and_submit_and_nothing_else_gets_in() {
     use super::dream_exchange::exchange;
     use std::time::Duration;
@@ -618,11 +690,11 @@ async fn memory_passes_need_the_scope_and_a_vendor_that_may_have_it() {
     let args = json!({ "action": "next", "id": "1" });
     let without = run(&state, &entry(&["tasks", "tasks:write"], "active"), "Dreams", &args).await;
     assert!(without.is_error && without.text.contains("dreams:propose"), "{}", without.text);
-    for vendor in ["grok", "muse", "chatgpt", ""] {
+    for vendor in ["grok", "muse", "meta-muse", "chatgpt", ""] {
         let e = Entry { vendor: vendor.into(), ..entry(&["tasks", "tasks:write", "dreams:propose"], "active") };
         let refused = run(&state, &e, "Dreams", &args).await;
         // A vendor held to public work is stopped by the gate's own rule before the tool is reached; the others by the tool's.
-        let why = if matches!(vendor, "grok" | "muse") { "public work only" } else { "may not take memory passes" };
+        let why = if matches!(vendor, "grok" | "muse" | "meta-muse") { "public work only" } else { "may not take memory passes" };
         assert!(refused.is_error && refused.text.contains(why), "{vendor}: {}", refused.text);
     }
 }

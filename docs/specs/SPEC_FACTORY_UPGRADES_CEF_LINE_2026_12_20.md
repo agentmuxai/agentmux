@@ -1,6 +1,6 @@
 # Spec: the "Upgrades" factory, with CEF upgrades as its first line
 
-**Status:** active, approved 2026-12-20. Shipped in PR #10876: the plan, saved in `docs/cef-build/upgrades-factory-plan.json`, and its test. Remains: make the Factory from it with `Factory create` (`plan`), seat it with `Factory staff`, build the watcher drone, and run the acceptance on the next CEF release.
+**Status:** active, approved 2026-12-20. Shipped in PR #10876: the plan, saved in `docs/cef-build/upgrades-factory-plan.json`, and its test. The Factory is made and its watcher drone runs daily (section 6). Remains: the acceptance run, now on a newer patch of the pinned milestone, in Bump and build.
 **Owner:** Factory and Drone module lead.
 **Builds on:** `docs/cef-build/CEF_FORK_MAINTENANCE.md` (the upgrade practice: branch rules R1-R5, the 33-probe gate, the runbook §6, artifact checks §7, pinning §8), `docs/specs/SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md` (the Factory's plan, gates and tool), and the Factory tool's `create`, `change`, `staff`, `line`, `bottlenecks`, `gate_mark`, `gate_clear` and `watch` actions.
 
@@ -72,7 +72,15 @@ Read from the repository history and the fork's pull requests, 2026-12-20; confi
 
 ## 6. The watcher
 
-A Drone, using the existing blocks only: a daily schedule, an API call for each feed, a condition that compares the newest release with the pinned version read from the repository's raw file on main, an app query that finds an open task of the same title, and a Task block that files "CEF <version>" on the Upgrades board with the source links. It never runs a build, never changes a repository, and sends nothing but the task. A feed that cannot be read is a failed run, which the Drone's own report shows, never a silent "nothing new".
+A Drone, using the existing blocks only: a daily schedule (14:00 UTC) and API calls for the pin file on `main`, the newest Chromium Extended Stable patch on the pinned milestone, and the newest Extended Stable release. When the pin file does not name the newest patch, a Once step and a Task block file "CEF <version>" on the Upgrades board with the source links; a new Extended Stable milestone files one "CEF milestone <n>". It never runs a build, never changes a repository, and sends nothing but the task, with one exception: a feed that cannot be read sends the module lead a message, so it is never a silent "nothing new".
+
+It differs from the first draft of this section in three ways:
+
+- **Once per version** comes from the Once step and the Task block's dedupe key (both keyed on the version), not from a query for an open task of the same title.
+- **Only the Chromium Extended Stable feed is compared**, not every stable release: CEF does not branch for each one. The CEF builds index and the cef-rs releases are links in the task for Triage to read: the CEF index is larger than the API block's answer limit.
+- **An unreadable feed sends a message** rather than failing the run: the engine has no step that fails on purpose.
+
+**Moving a card along.** Every card goes through Triage, then on to Bump and build as the same card: `advance` takes it from Watch into Triage and from Triage into Bump and build, whatever kind it was filed with. A stage with a seat is taken by an agent of that seat.
 
 ## 7. What the pane shows
 

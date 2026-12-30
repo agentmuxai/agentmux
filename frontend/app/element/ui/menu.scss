@@ -76,3 +76,33 @@
     white-space: normal;
     overflow-wrap: anywhere;
 }
+
+// A row of buttons side by side (MenuEntry.actions), each an equal share of the menu's width. Hover, the keys and the
+// disabled state are the button's own, not the row's.
+.ui-menu-actions {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    gap: var(--space-0-5);
+    padding: var(--space-0-5) var(--space-1);
+}
+
+.ui-menu-action {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 36px;
+    height: 26px;
+    border-radius: var(--radius-sm);
+    color: var(--main-text-color);
+    cursor: default;
+
+    &.active {
+        background-color: var(--hover-bg-color);
+    }
+}
+
+.ui-menu-action--disabled {
+    opacity: 0.4;
+    pointer-events: none;
+}

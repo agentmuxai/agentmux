@@ -5,6 +5,9 @@
 // every agent, with the same questions, answers and countdowns as the card in
 // the asking agent's pane. The one place to answer a request whose agent has no
 // pane on screen (docs/specs/SPEC_VAULT_REQUESTS_AS_CARDS_IN_THE_AGENT_PANE_2026_11_01.md §6, §7).
+//
+// Each card's answer is the person's own, so it is marked `data-operator-only`; `data-operator-item` beside it keeps the
+// mark from holding the rest of the pane's keys.
 
 import { createEffect, createMemo, createSignal, For, Show, type Accessor, type JSX } from "solid-js";
 
@@ -14,7 +17,8 @@ import type { UseRequest } from "@/types/rpc/UseRequest";
 import type { VaultRequest } from "@/types/rpc/VaultRequest";
 import { errorText } from "./vault-action";
 import { vaultKind } from "./vault-kinds";
-import { declineRequest, denyAllFrom, pendingFrom, vaultRequests, vaultUses } from "./vault-store";
+import { RequestDetails } from "./vault-request-details";
+import { askerKey, declineRequest, denyAllFrom, pendingFrom, vaultRequests, vaultUses } from "./vault-store";
 import { CLIP, clip } from "./vault-clip";
 import { Clipped, createUseAnswer, promptTitle, UseQuestion } from "./vault-use-question";
 import { t } from "@/app/i18n/i18n";
@@ -47,6 +51,8 @@ export function VaultUseItem(props: { use: UseRequest; close?: () => void; focus
             role="group"
             aria-label={title}
             data-use={props.use.id}
+            data-operator-only=""
+            data-operator-item=""
         >
             <h4 class="vault-use-item-title" {...tip(shown === title ? undefined : title)}>
                 {shown}
@@ -72,13 +78,14 @@ function VaultRequestItem(props: {
             props.onError(errorText(e));
         }
     };
-    const kind = () => vaultKind(r.kind)?.label.toLowerCase() ?? r.kind;
+    const kind = () => vaultKind(r.kind)?.label ?? r.kind;
     const asked = (short: boolean) => ({ agent: short ? clip(r.agent, CLIP.name) : r.agent, kind: kind(), label: short ? clip(r.label, CLIP.label) : r.label });
     const cut = () => clip(r.agent, CLIP.name) !== r.agent || clip(r.label, CLIP.label) !== r.label;
     return (
-        <div class="vault-request" classList={{ "is-focused": props.focused }} ref={scrollWhen(() => props.focused)} data-request={r.id}>
+        <div class="vault-request" classList={{ "is-focused": props.focused }} ref={scrollWhen(() => props.focused)} data-request={r.id} data-operator-only="" data-operator-item="">
             <div class="vault-request-text" {...tip(cut() ? t("vaultRequests.askedPlain", asked(false)) : undefined)}>
                 <Rich k="vaultRequests.asked" params={asked(true)} />
+                <RequestDetails request={r} />
                 <Show when={r.why}>
                     <div class="warden-manager-dim">
                         <Clipped text={r.why} max={CLIP.reason} />
@@ -112,12 +119,11 @@ export function VaultRequestsList(props: { onFill: (r: VaultRequest) => void; fo
     const isFocused = (id: string) => !!id && props.focused?.() === id;
     const uses = byId(vaultUses);
     const requests = byId(vaultRequests);
+    const asked = (key: string) => [...vaultUses(), ...vaultRequests()].find((r) => askerKey(r) === key);
+    /** The agents waiting on more than one, by [`askerKey`]. */
     const several = createMemo(() => {
-        const agents = new Map<string, string>();
-        for (const a of [...vaultUses().map((u) => u.agent), ...vaultRequests().map((r) => r.agent)]) {
-            if (!agents.has(a.toLowerCase())) agents.set(a.toLowerCase(), a);
-        }
-        return [...agents.values()].filter((a) => pendingFrom(a) > 1);
+        const keys = new Set([...vaultUses(), ...vaultRequests()].map(askerKey));
+        return [...keys].filter((key) => pendingFrom(asked(key)!) > 1);
     });
     return (
         <Show when={vaultUses().length + vaultRequests().length > 0}>
@@ -127,18 +133,21 @@ export function VaultRequestsList(props: { onFill: (r: VaultRequest) => void; fo
                     {(r) => <VaultRequestItem request={r} onFill={props.onFill} onError={setError} focused={isFocused(r.id)} />}
                 </For>
                 <Show when={several().length > 0}>
-                    <div class="vault-requests-deny-all">
+                    <div class="vault-requests-deny-all" data-operator-only="" data-operator-item="">
                         <For each={several()}>
-                            {(agent) => (
-                                <Button
-                                    tone="danger"
-                                    density="compact"
-                                    onClick={() => denyAllFrom(agent)}
-                                    {...tip(clip(agent, CLIP.name) === agent ? undefined : agent)}
-                                >
-                                    {t("vaultRequests.denyAll", { agent: clip(agent, CLIP.name) })}
-                                </Button>
-                            )}
+                            {(key) => {
+                                const of = asked(key)!;
+                                return (
+                                    <Button
+                                        tone="danger"
+                                        density="compact"
+                                        onClick={() => denyAllFrom(of)}
+                                        {...tip(clip(of.agent, CLIP.name) === of.agent ? undefined : of.agent)}
+                                    >
+                                        {t("vaultRequests.denyAll", { agent: clip(of.agent, CLIP.name) })}
+                                    </Button>
+                                );
+                            }}
                         </For>
                     </div>
                 </Show>

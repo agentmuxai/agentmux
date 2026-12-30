@@ -4,10 +4,10 @@
 //! `POST /auth/account`: what `agentmux account` asks of a running Headless server (the AgentMux account sign-in, task #2811).
 //!
 //! The request proves the key the way `open` does, so a program that is not this server's own gets nothing. Starting a sign-in,
-//! cancelling one and signing out are the person's own acts, only from a process found outside every agent's process tree (the
-//! check the browser's confirm uses, unchanged): an agent's run, a run that could not be found and a request that came through a
-//! proxy start nothing and change nothing. Looking at how the account stands is open to any of them, but the account's email goes
-//! only to the person's own run.
+//! cancelling one and signing out are the person's own acts, only from a run that is the person's (the check the browser's confirm
+//! uses, `confirm_peer`): an agent's run, one that nothing shows to be the person's and a request that came through a proxy start
+//! nothing and change nothing. Looking at how the account stands is open to any of them, but the account's email goes only to the
+//! person's own run.
 
 use axum::body::Bytes;
 use axum::extract::{ConnectInfo, State};
@@ -52,14 +52,25 @@ pub(crate) enum AccountAnswer {
     Begun { url: String },
     /// `waiting` says whether a sign-in was under way to cancel.
     Cancelled { waiting: bool },
-    SignedOut,
+    /// What is left for the person: the sign-out page's address, and why the sign-in was not revoked if it was not.
+    SignedOut {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sign_out_url: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        not_revoked: Option<String>,
+    },
     /// Nothing happened, and why.
     Unavailable { message: String },
     /// The caller is not the person's own run: nothing was changed.
     NotPerson { message: String },
 }
 
-const NOT_PERSON_TEXT: &str = "this could not be tied to the person's own terminal on this machine, so nothing was changed: the person runs `agentmux account` in their own terminal, or signs in from the page";
+const NOT_PERSON_TEXT: &str = concat!(
+    "this could not be tied to the person's own terminal on this machine, so nothing was changed: the person runs `agentmux account` in ",
+    super::confirm_peer::persons_terminal!(),
+    ", or signs in from the page",
+    super::confirm_peer::on_this_mac!()
+);
 
 pub(super) async fn handle_account(State(state): State<AppState>, conn: Option<ConnectInfo<Conn>>, headers: HeaderMap, body: Bytes) -> Response {
     let admitted = match channel_gate(&headers, ROUTE, &body).await {
@@ -83,13 +94,17 @@ async fn answer(state: &AppState, how: &ConfirmHow, req: &AccountBody) -> Accoun
     }
     if !how.is_taken() {
         tracing::warn!(how = %how.label(), action = %req.action, "account: a run that is not the person's own changed nothing");
-        return AccountAnswer::NotPerson { message: NOT_PERSON_TEXT.into() };
+        let message = match how {
+            ConfirmHow::SshFromHere => super::confirm_peer::SSH_FROM_HERE_TEXT,
+            _ => NOT_PERSON_TEXT,
+        };
+        return AccountAnswer::NotPerson { message: message.into() };
     }
     match req.action.as_str() {
         "begin" => begin(state, req.provider.clone()).await,
         "cancel" => AccountAnswer::Cancelled { waiting: muxbus_login_cancel().is_ok_and(|r| r.cancelled) },
         _ => match muxbus_disconnect(state).await {
-            Ok(_) => AccountAnswer::SignedOut,
+            Ok(done) => AccountAnswer::SignedOut { sign_out_url: done.sign_out_url, not_revoked: done.not_revoked },
             Err(message) => AccountAnswer::Unavailable { message },
         },
     }

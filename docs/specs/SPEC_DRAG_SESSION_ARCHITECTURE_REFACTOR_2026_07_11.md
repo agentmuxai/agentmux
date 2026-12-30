@@ -277,7 +277,7 @@ must stop immediately.
 
 - `specs/SPEC_PANE_DRAG_TO_TAB_2026_07_10.md` (+ addenda A1–A3) — feature spec and field
   incident log this refactor supersedes procedurally.
-- [`docs/investigations/INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08.md`](../investigations/INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08.md)
+- `INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08.md`
   — the persistence clobber mechanism and srv-side pruning already landed.
 - `specs/SPEC_CROSS_WINDOW_TAB_REMOUNT_2026_07_11.md` — adjacent feature; unaffected
   reader of the refactored state.

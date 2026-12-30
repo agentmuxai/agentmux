@@ -91,7 +91,7 @@ function showCard(ask: ServiceAsk): PaneRequestHandle {
         source: "service-ask",
         operatorOnly: true,
         Component: ServiceAskCard,
-        props: { ask, answer: (allow: boolean) => answerAsk(ask, allow) },
+        props: { ask, answer: (allow: boolean) => feed.answer(() => answerAsk(ask, allow)) },
         what: "proposes a service for your Jekt registry",
         summary: `${ask.agent}: service ${ask.name}`,
     });

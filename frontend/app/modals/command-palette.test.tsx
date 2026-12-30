@@ -20,6 +20,8 @@ const h = vi.hoisted(() => {
     });
     return {
         ran: [] as string[],
+        /** The gestures the palette timed, by their action. */
+        timed: [] as string[],
         keys: {} as Record<string, string>,
         clipEls: [] as (() => HTMLElement | null | undefined)[],
         agents: [] as { id: string; label: string; category: string; detail?: string; keywords?: string; execute: () => void }[],
@@ -38,6 +40,13 @@ const h = vi.hoisted(() => {
     };
 });
 
+vi.mock("@/perf/instant-path", async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    startInstant: (_surface: string, action: string) => {
+        h.timed.push(action);
+        return { handlerDone: () => {} };
+    },
+}));
 vi.mock("@/app/store/command-registry", () => ({
     commandRegistry: { all: () => h.commands },
     isCommandAvailable: (c: { requires?: string }) => c.requires == null || h.caps[c.requires] === true,
@@ -116,6 +125,18 @@ describe("CommandPaletteModal files", () => {
         expect(typeQuery("")).not.toContain("main.ts");
         cleanup();
         expect(typeQuery("main.ts")).toContain("main.ts");
+    });
+});
+
+describe("CommandPaletteModal close timing", () => {
+    it("Escape and Enter each record one close sample", () => {
+        render(() => <CommandPaletteModal close={() => {}} />);
+        const input = screen.getByPlaceholderText("Search commands and agents");
+        for (const key of ["Escape", "Enter"]) {
+            h.timed = [];
+            fireEvent.keyDown(input, { key });
+            expect(h.timed, key).toEqual(["close"]);
+        }
     });
 });
 

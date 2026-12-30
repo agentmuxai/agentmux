@@ -10,5 +10,8 @@ set model:spend_cap_usd:anthropic 0
 set agent:previewskidnotches 5
 set agent:previewskidnotches 10
 set agent:previewskidnotches 0
+set agent:toolrowlineheight 1.1
+set agent:toolrowlineheight 1
+set agent:toolrowlineheight 2
 set telemetry:interval 2
 set telemetry:numpoints 64

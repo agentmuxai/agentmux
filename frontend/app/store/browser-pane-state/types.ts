@@ -29,6 +29,9 @@ export interface BrowserTab {
      *  string when `url` is empty or unparseable; the view falls back
      *  to the globe icon in that case. */
     faviconUrl: string;
+    /** The icon each page this tab has shown reported, by the page's address, newest last: a page come back to from
+     *  history is often not reported again. */
+    pageIcons?: Record<string, string>;
     /** Page load in flight. Set by `Navigate` / `TabUrlChanged` (with
      *  non-backend source) / `LoadStarted`, cleared by `LoadFinished`
      *  / `LoadFailed` / `TabLoadingChanged`. Mutually exclusive with
@@ -341,8 +344,9 @@ export type BrowserPaneCommand =
     | { type: "PaneClicked" }
     /**
      * CEF fired `on_favicon_urlchange` for the active tab.
+     * `pageUrl` is the reporting page's main-frame URL when known (empty when no main frame).
      */
-    | { type: "FaviconUrlsReceived"; urls: string[] }
+    | { type: "FaviconUrlsReceived"; urls: string[]; pageUrl?: string }
     /**
      * The pane is being torn down. After this command runs, every
      * subsequent command on this state is a no-op. Idempotent.

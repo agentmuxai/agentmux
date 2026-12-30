@@ -13,6 +13,7 @@ fn route_cfg(route: &str, model: &str) -> RunnerConfig {
         kind: Kind::Route,
         harness: String::new(),
         route: route.into(),
+        connection: String::new(),
         model: model.into(),
         credential: Credential::Vault { label: None },
         caps: Caps::default(),
@@ -26,6 +27,7 @@ fn harness_cfg(harness: &str) -> RunnerConfig {
         kind: Kind::Harness,
         harness: harness.into(),
         route: String::new(),
+        connection: String::new(),
         model: "m".into(),
         credential: Credential::Own,
         caps: Caps::default(),
@@ -105,6 +107,9 @@ fn ctx(checkers: Vec<RunnerConfig>, answered_by: &str, level: Privacy) -> Ctx {
         answered: Mutex::new((!answered_by.is_empty()).then(|| Answered { maker: answered_by.to_string(), cfg: route_cfg("bedrock", "m") })),
         trusted: Arc::new(AtomicBool::new(true)),
         held: Mutex::new(Vec::new()),
+        assistant: tokio::sync::Mutex::new(HashMap::new()),
+        state: None,
+        own: super::super::dream_harness_call::OwnAccount::unset(),
         extra: extra(&[]),
         dream_id: "d1".into(),
         agent_id: "agent-a".into(),
@@ -114,6 +119,45 @@ fn ctx(checkers: Vec<RunnerConfig>, answered_by: &str, level: Privacy) -> Ctx {
         autonomous: true,
         now_ms: 1_800_000_000_000,
     }
+}
+
+#[test]
+fn a_walk_that_goes_away_without_finishing_ends_its_passs_hold_on_the_sweep() {
+    use crate::server::assistant::dream_inflight::{is_assistant_pass, note_pass};
+    let mut walk = ctx(Vec::new(), "", Privacy::Private);
+    walk.dream_id = "d-walk-dropped".into();
+    note_pass("d-walk-dropped");
+    assert!(is_assistant_pass("d-walk-dropped"));
+    drop(walk);
+    assert!(!is_assistant_pass("d-walk-dropped"), "a panic or an abort drops the walk, and the sweep may take the dream");
+}
+
+#[tokio::test]
+async fn a_walk_that_goes_away_closes_the_tasks_its_pass_made_for_assistants() {
+    use crate::backend::storage::work_queue::work_state;
+    use crate::server::assistant::entry::Entry;
+    let state = crate::server::tests::test_state();
+    let entry = Entry {
+        id: "conn_abcd1234".into(),
+        name: "Claude".into(),
+        vendor: "claude".into(),
+        scopes: vec!["dreams:propose".into()],
+        status: "active".into(),
+        created_at: 0,
+        last_used_at: None,
+        paused_for: None,
+        paused_until: None,
+        expires_at: None,
+        home: None,
+    };
+    let work_id = crate::server::assistant::dream_pass::make_task(&state, &entry).unwrap();
+    let mut walk = ctx(Vec::new(), "", Privacy::Private);
+    walk.dream_id = "d-walk-dropped-tasks".into();
+    walk.state = Some(state.clone());
+    walk.assistant.lock().await.insert(entry.id.clone(), work_id.clone());
+    drop(walk);
+    let item = state.work_store.work_queue_get(&work_id).unwrap().unwrap();
+    assert_eq!(item.state, work_state::CANCELLED, "a panic or an abort leaves no open task for the assistant to claim");
 }
 
 fn runs(state: &AppState) -> Vec<crate::backend::storage::dream_runs::DreamRun> {
@@ -223,4 +267,82 @@ async fn what_a_failed_proposer_attempt_cost_is_kept_until_the_result_is_recorde
     assert!((got.cost_usd - 0.75).abs() < 1e-9 && got.cost_known);
     c.add_held_spend(&state);
     assert_eq!(store.dream_get("d1").unwrap().unwrap().input_tokens, 110, "added once");
+}
+
+fn assistant_cfg(connection: &str) -> RunnerConfig {
+    RunnerConfig {
+        id: "a1".into(),
+        kind: Kind::Assistant,
+        harness: String::new(),
+        route: String::new(),
+        connection: connection.into(),
+        model: "assistant".into(),
+        credential: Credential::Own,
+        caps: Caps::default(),
+        spend_down: false,
+    }
+}
+
+#[tokio::test]
+async fn an_assistant_that_is_not_a_live_connection_is_recorded_as_kept_out_and_the_pass_waits() {
+    let state = crate::server::tests::test_state();
+    let mut c = ctx(Vec::new(), "", Privacy::Limited);
+    c.proposers = vec![assistant_cfg("conn_nobody")];
+    let failed = walk(&state, &c, "prompt".into()).await.unwrap_err();
+    assert!(failed.skip, "{}", failed.reason);
+    let rows = runs(&state);
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].role.as_str(), rows[0].kind.as_str(), rows[0].outcome.as_str(), rows[0].reason.as_str()), ("proposer", "assistant", "skipped", "assistant_not_connected"));
+    assert!(c.assistant.lock().await.is_empty(), "no task was made for a connection that is not there");
+}
+
+#[tokio::test]
+async fn a_conversation_history_or_global_pass_is_never_offered_to_an_assistant() {
+    let state = crate::server::tests::test_state();
+    for kind in [PassKind::History, PassKind::Global] {
+        let mut c = ctx(Vec::new(), "", Privacy::Limited);
+        c.kind = kind;
+        c.proposers = vec![assistant_cfg("conn_x")];
+        let failed = walk(&state, &c, "prompt".into()).await.unwrap_err();
+        assert!(failed.skip);
+        assert_eq!(failed.reason, reason::PRIVACY_REFUSED, "the floor for a pass that is not one agent's own notes keeps it out");
+        // And if the rules were ever bypassed, the call itself refuses.
+        let direct = assistant_call(&state, &c, &c.proposers[0], "prompt".into()).await.unwrap_err();
+        assert_eq!(direct.reason, "assistant_personal_notes_only");
+    }
+}
+
+#[tokio::test]
+async fn a_runner_whose_calls_report_no_cost_still_reaches_its_day_cap_by_its_tokens() {
+    use crate::backend::memory::dream_runner::ModelAnswer;
+    use crate::backend::storage::dream_runs::role;
+    use crate::backend::storage::dreams::{memory_kind, trigger, Dream};
+    let state = crate::server::tests::test_state();
+    let now = 1_800_000_000_000;
+    state.id_store.dream_insert(&Dream::queued("d1", memory_kind::PERSONAL, "a", trigger::NIGHTLY, now)).unwrap();
+    let mut cfg = harness_cfg("claude");
+    cfg.id = "capped-claude".into();
+    cfg.model = "claude-haiku-5-5".into();
+    cfg.caps.agent_day_usd = Some(0.5);
+    let runner = rec::harness_runner(&extra(&[]), role::PROPOSER, &cfg.id, "claude", &cfg.model, "own");
+    let answer = |tokens| Ok(ModelAnswer { text: String::new(), model: cfg.model.clone(), account_id: String::new(), input_tokens: tokens, output_tokens: 0, cost_usd: None });
+    rec::record(&state.id_store, "d1", 1, &runner, now - 2, now - 1, &answer(10));
+    assert!(!capped(&state, &cfg, "a", now), "a few tokens are far under half a dollar");
+    // A million input tokens of Haiku at the key route's price is a dollar, though the call reported no cost.
+    rec::record(&state.id_store, "d1", 2, &runner, now - 2, now - 1, &answer(1_000_000));
+    assert!(capped(&state, &cfg, "a", now));
+    assert!(!capped(&state, &cfg, "another-agent", now), "the cap is the agent's own spend of the day");
+}
+
+#[test]
+fn a_runner_with_a_lower_input_cap_than_the_prompt_is_not_sent_it() {
+    let prompt = "x".repeat(2_200);
+    // 2,200 bytes at the measured 2.2 bytes a token is 1,000 tokens.
+    let mut cfg = harness_cfg("claude");
+    assert!(!over_input_cap(&cfg, &prompt), "no cap of its own: the pass's cap built the prompt");
+    cfg.caps.max_input_tokens = Some(1_000);
+    assert!(!over_input_cap(&cfg, &prompt), "a prompt exactly at the cap fits");
+    cfg.caps.max_input_tokens = Some(999);
+    assert!(over_input_cap(&cfg, &prompt));
+    assert_eq!(reason::INPUT_CAP, "input_cap");
 }

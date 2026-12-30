@@ -8,9 +8,9 @@ console.debug [wave-panel] windowId=own label=main idx=0 displayName=Mine worksp
 PlaceWindowSlots ["w1"]
 names: Mine | Window 2
 rename of the other opens: false
-console.debug [wave-panel] windowId=own label=main idx=0 displayName=Mine workspaceName=Main Space → name="Mine"
 rename of this one opens: true
 requestRemoveWindow {"windowId":null,"label":"window-2"}
+console.debug [wave-panel] windowId=own label=main idx=0 displayName=Mine workspaceName=Main Space → name="Mine"
 ListClosedWindows
 console.debug [wave-panel] windowId=own label=main idx=0 displayName=Mine workspaceName=Main Space → name="Mine"
 removed the other one without an id

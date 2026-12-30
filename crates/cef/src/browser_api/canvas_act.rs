@@ -5,7 +5,8 @@
 //! a point of a canvas, or a drag from one point to another, in the canvas's own drawn pixels (as `UI` `screenshot` with
 //! `canvas` shows it). It always asks the person: the first call answers with what is to be done and a picture of the canvas,
 //! which srv marks with the point and puts in the pane's approval card; the call that follows the person's approval makes the
-//! mouse events, if the canvas still is what they were shown. No script runs in the page.
+//! mouse events, if the canvas still is what they were shown: its size, the point, and what it shows round the point (a
+//! canvas that animates elsewhere still works). No script runs in the page.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,9 +16,10 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::act::{describe_markup, fail, page_now, page_url, ActData, ActReq};
+use super::act::{describe_markup, fail, isolated_context, page_now, page_url, resolve, ActData, ActReq};
 use super::canvas_clip;
 use super::cdp::CdpSession;
+use super::click_delivery::{self, Delivery};
 use super::nav_settle::NavWatch;
 use super::ref_tables::RefTable;
 use super::types::{ApiResponse, ScreenshotReq};
@@ -28,6 +30,14 @@ const CARD_SIDE: f64 = 360.0;
 /// A drag moves through this many steps between its two ends, a few milliseconds apart, as a hand does.
 const DRAG_STEPS: u32 = 12;
 const STEP_PAUSE: Duration = Duration::from_millis(15);
+/// The side, in pixels of the card's picture, of the square round each point that is compared, and the cells a side it is
+/// averaged into.
+const AROUND_SIDE: u32 = 32;
+const CELLS: u32 = 8;
+/// A cell whose colour moved by more than this in any channel differs (a capture of an unchanged canvas stays far under).
+const CELL_DIFF: u8 = 40;
+/// This many differing cells, of the square's, is a canvas that clearly shows something else there.
+const CELLS_THAT_DIFFER: usize = 4;
 
 /// Where in the canvas: its own pixels, from its top left.
 #[derive(Debug, Clone, Deserialize)]
@@ -107,14 +117,79 @@ impl Gesture {
     }
 }
 
-/// Is `approved` what `ask` is now, setting aside the picture srv put in it?
+/// Is `approved` what `ask` is now, setting aside the picture srv put in it and the samples ([`shows_something_else`])?
 pub fn same_ask(approved: &Value, ask: &Value) -> bool {
     let mut approved = approved.clone();
     if let Some(o) = approved.as_object_mut() {
         o.remove("image");
         o.remove("fingerprint");
+        o.remove("around");
     }
     approved == *ask
+}
+
+/// What a picture of the canvas (`picture`, base64) shows round each point of `g`: the square's colours, averaged into
+/// `CELLS` x `CELLS`.
+fn around(picture: &str, g: Gesture, drawn: (f64, f64)) -> Result<Vec<Vec<u8>>, String> {
+    use base64::Engine as _;
+    let unread = |e: String| format!("the picture of the canvas could not be read: {e}");
+    let bytes = base64::engine::general_purpose::STANDARD.decode(picture).map_err(|e| unread(e.to_string()))?;
+    let img = image::load_from_memory(&bytes).map_err(|e| unread(e.to_string()))?.to_rgb8();
+    let (w, h) = img.dimensions();
+    let side = AROUND_SIDE.min(w).min(h);
+    if side == 0 {
+        return Err(unread("it is empty".to_string()));
+    }
+    // Where the square starts on one axis: round the point, kept inside the picture.
+    let start = |at: f64, of: f64, size: u32| (at / of * f64::from(size) - f64::from(side) / 2.0).clamp(0.0, f64::from(size - side)) as u32;
+    Ok(g.points()
+        .into_iter()
+        .map(|(x, y)| {
+            let square = image::imageops::crop_imm(&img, start(x, drawn.0, w), start(y, drawn.1, h), side, side).to_image();
+            image::imageops::resize(&square, CELLS, CELLS, image::imageops::FilterType::Triangle).into_raw()
+        })
+        .collect())
+}
+
+/// The samples an approved question carries, read only if they have the shape of `now`: as many squares, each as long as
+/// its square there, every number a whole one that fits a byte.
+fn samples(v: &Value, now: &[Vec<u8>]) -> Option<Vec<Vec<u8>>> {
+    let squares = v.as_array().filter(|s| s.len() == now.len())?;
+    squares
+        .iter()
+        .zip(now)
+        .map(|(square, like)| -> Option<Vec<u8>> {
+            let numbers = square.as_array().filter(|n| n.len() == like.len())?;
+            numbers.iter().map(|n| n.as_u64().and_then(|n| u8::try_from(n).ok())).collect()
+        })
+        .collect()
+}
+
+/// Does `now` clearly show something else than the samples in `approved`, the question the person answered? A question
+/// that carries none proves nothing, so it does.
+fn shows_something_else(approved: &Value, now: &[Vec<u8>]) -> bool {
+    let Some(then) = samples(&approved["around"], now) else { return true };
+    let differs = |a: &[u8], b: &[u8]| {
+        let moved = |(p, q): &(&[u8], &[u8])| p.iter().zip(q.iter()).any(|(x, y)| x.abs_diff(*y) > CELL_DIFF);
+        a.chunks_exact(3).zip(b.chunks_exact(3)).filter(moved).count() >= CELLS_THAT_DIFFER
+    };
+    then.iter().zip(now).any(|(a, b)| differs(a, b))
+}
+
+/// The picture of the canvas the person is shown, and the one it is compared with after their answer: the same capture.
+async fn picture(state: &Arc<AppState>, cdp: &mut CdpSession, backend: i64, req: &ActReq, drawn: (f64, f64), region: (f64, f64, f64, f64)) -> Result<super::types::ScreenshotData, String> {
+    let shown = (region.2, region.3);
+    let (scroll, client) = view(cdp).await?;
+    fits_capture(region, scroll, client.0)?;
+    let shot = ScreenshotReq { block_id: req.block_id.clone(), format: None, quality: None, whole_viewport: None, full_page: None, region: None, canvas: Some(req.ref_.clone()), scale: Some(card_scale(shown)) };
+    let taken = super::page_clip::capture_expecting(state, cdp, &shot, Some(canvas_clip::Expected { drawn, shown })).await?;
+    // The capture lays the page out at its full height for a moment: a canvas that does not come back as it was (it
+    // resizes with the viewport) is not the one the person would approve.
+    let then = canvas_clip::target(cdp, backend, &req.ref_).await?;
+    if then.drawn != drawn || (then.region.width, then.region.height) != shown {
+        return Err("the canvas changed while it was being captured for the person (it resizes with the pane), so nothing was asked: ask again".to_string());
+    }
+    Ok(taken)
 }
 
 /// A point of the canvas (`rect` is its box in the viewport, `drawn` its own size) as a point of the viewport.
@@ -152,10 +227,11 @@ async fn view(cdp: &mut CdpSession) -> Result<((f64, f64), (f64, f64)), String> 
 async fn mouse(cdp: &mut CdpSession, kind: &str, at: (f64, f64), down: bool) -> Result<(), String> {
     let (x, y) = super::zoom::scale_point(cdp.label(), at.0, at.1);
     let (button, buttons) = if down || kind == "mouseReleased" { ("left", if down { 1 } else { 0 }) } else { ("none", 0) };
-    cdp.call("Input.dispatchMouseEvent", json!({ "type": kind, "x": x, "y": y, "button": button, "buttons": buttons, "clickCount": if kind == "mouseMoved" { 0 } else { 1 } }))
+    let sent = cdp
+        .call("Input.dispatchMouseEvent", json!({ "type": kind, "x": x, "y": y, "button": button, "buttons": buttons, "clickCount": if kind == "mouseMoved" { 0 } else { 1 } }))
         .await
-        .map(|_| ())
-        .map_err(|e| format!("CDP Input.dispatchMouseEvent: {e}"))
+        .map_err(|e| format!("CDP Input.dispatchMouseEvent: {e}"));
+    click_delivery::button_reply(kind, sent)
 }
 
 /// Press at `from`, move to `to` in steps with the button down and let go there. The button is always let go.
@@ -176,14 +252,19 @@ async fn drag(cdp: &mut CdpSession, from: (f64, f64), to: (f64, f64)) -> Result<
     moved.and(released)
 }
 
+/// Why nothing was found at a point. No node there is a point the page does not show yet: the pane may still be giving the
+/// page back the room the approval card had, so it is the same answer as a point out of view, and is looked for again.
+fn no_hit(e: &str) -> String {
+    match e.contains("No node found") {
+        true => NOT_IN_VIEW.to_string(),
+        false => format!("what is at that point of the pane could not be found: {e}"),
+    }
+}
+
 /// Is the canvas `backend` what the mouse would reach at `at` (a dialog, a sticky bar or anything else over it would take
 /// the click, which the person approved for the canvas)?
 async fn reaches_canvas(cdp: &mut CdpSession, backend: i64, at: (f64, f64)) -> Result<(), String> {
-    let (x, y) = super::zoom::scale_point(cdp.label(), at.0, at.1);
-    let hit = cdp
-        .call("DOM.getNodeForLocation", json!({ "x": x.round() as i64, "y": y.round() as i64, "includeUserAgentShadowDOM": false, "ignorePointerEventsNone": false }))
-        .await
-        .map_err(|e| format!("what is at that point of the pane could not be found: {e}"))?;
+    let hit = super::locate::node_at(cdp, at.0, at.1).await.map_err(|e| no_hit(&e))?;
     if hit.get("backendNodeId").and_then(Value::as_i64) == Some(backend) {
         return Ok(());
     }
@@ -195,11 +276,23 @@ pub fn in_view(v: (f64, f64), client: (f64, f64)) -> bool {
     v.0 >= 0.0 && v.1 >= 0.0 && v.0 <= client.0 && v.1 <= client.1
 }
 
-/// The points of `g` as points of the viewport, the canvas scrolled into view first, or why one is not in view.
+/// The part of the canvas (shown at `shown`) that holds all of `points`, with some room around it, as
+/// `DOM.scrollIntoViewIfNeeded` takes it: a canvas larger than the pane is scrolled to where it is acted on, not to its middle.
+fn part_to_show(shown: (f64, f64), drawn: (f64, f64), points: &[(f64, f64)]) -> Value {
+    const ROOM: f64 = 16.0;
+    let at: Vec<_> = points.iter().map(|p| viewport_point((0.0, 0.0, shown.0, shown.1), drawn, *p)).collect();
+    let least = |f: fn(&(f64, f64)) -> f64| at.iter().map(f).fold(f64::INFINITY, f64::min) - ROOM;
+    let most = |f: fn(&(f64, f64)) -> f64| at.iter().map(f).fold(f64::NEG_INFINITY, f64::max) + ROOM;
+    let (x, y) = (least(|p| p.0), least(|p| p.1));
+    json!({ "x": x, "y": y, "width": most(|p| p.0) - x, "height": most(|p| p.1) - y })
+}
+
+/// The points of `g` as points of the viewport, that part of the canvas scrolled into view first, or why one is not in view.
 async fn placed(cdp: &mut CdpSession, backend: i64, name: &str, g: Gesture, drawn: (f64, f64)) -> Result<Vec<(f64, f64)>, String> {
-    let _ = cdp.call("DOM.scrollIntoViewIfNeeded", json!({ "backendNodeId": backend })).await;
-    let seen = canvas_clip::target(cdp, backend, name).await?;
-    let r = &seen.region;
+    let r = canvas_clip::target(cdp, backend, name).await?.region;
+    let part = part_to_show((r.width, r.height), drawn, &g.points());
+    let _ = cdp.call("DOM.scrollIntoViewIfNeeded", json!({ "backendNodeId": backend, "rect": part })).await;
+    let r = canvas_clip::target(cdp, backend, name).await?.region;
     let rect = (r.x, r.y, r.width, r.height);
     let (_, client) = view(cdp).await?;
     g.points()
@@ -220,22 +313,41 @@ const NOT_IN_VIEW: &str = "that point of the canvas is outside the visible part 
 /// gave up to it back a moment later: a point that is not in view is looked for again this often, this far apart.
 const SETTLE_TRIES: u32 = 10;
 const SETTLE_PAUSE: Duration = Duration::from_millis(200);
+/// How often the points are taken again when the page changes size under them.
+const RESIZE_TRIES: u32 = 3;
 
-/// The click or the drag, the canvas scrolled into view and the points taken from where it is now.
-async fn make(cdp: &mut CdpSession, backend: i64, name: &str, g: Gesture, drawn: (f64, f64)) -> Result<(), String> {
-    let mut tries = 0;
-    let at = loop {
-        match placed(cdp, backend, name, g, drawn).await {
-            Err(e) if e == NOT_IN_VIEW && tries < SETTLE_TRIES => {
-                tries += 1;
-                tokio::time::sleep(SETTLE_PAUSE).await;
-            }
-            done => break done?,
-        }
-    };
+/// [`placed`], each point checked to reach the canvas.
+async fn placed_on_canvas(cdp: &mut CdpSession, backend: i64, name: &str, g: Gesture, drawn: (f64, f64)) -> Result<Vec<(f64, f64)>, String> {
+    let at = placed(cdp, backend, name, g, drawn).await?;
     for v in &at {
         reaches_canvas(cdp, backend, *v).await?;
     }
+    Ok(at)
+}
+
+/// The points of `g` in the viewport once the page has its size back after the card, each still reaching the canvas.
+async fn aimed(cdp: &mut CdpSession, backend: i64, name: &str, g: Gesture, drawn: (f64, f64)) -> Result<Vec<(f64, f64)>, String> {
+    let (mut hidden, mut resized) = (0, 0);
+    loop {
+        click_delivery::settle(cdp).await;
+        let before = click_delivery::page_size(cdp).await;
+        let at = match placed_on_canvas(cdp, backend, name, g, drawn).await {
+            Err(e) if e == NOT_IN_VIEW && hidden < SETTLE_TRIES => {
+                hidden += 1;
+                tokio::time::sleep(SETTLE_PAUSE).await;
+                continue;
+            }
+            done => done?,
+        };
+        if resized >= RESIZE_TRIES || click_delivery::page_size(cdp).await == before {
+            return Ok(at);
+        }
+        resized += 1;
+    }
+}
+
+/// The mouse events of `g` at the viewport points `at`.
+async fn send(cdp: &mut CdpSession, g: Gesture, at: &[(f64, f64)]) -> Result<(), String> {
     match g {
         Gesture::Click(_) => {
             mouse(cdp, "mouseMoved", at[0], false).await?;
@@ -246,7 +358,32 @@ async fn make(cdp: &mut CdpSession, backend: i64, name: &str, g: Gesture, drawn:
     }
 }
 
+/// The click or the drag, the canvas scrolled into view and the points taken from where it is now. It counts only if the
+/// canvas takes it, and one that would start elsewhere is held back.
+async fn make(cdp: &mut CdpSession, backend: i64, name: &str, g: Gesture, drawn: (f64, f64)) -> Result<(), String> {
+    let ctx = isolated_context(cdp, None).await?;
+    let canvas = resolve(cdp, backend, ctx, name).await?;
+    let at = aimed(cdp, backend, name, g, drawn).await?;
+    let watching = click_delivery::begin(cdp, &canvas, true).await?;
+    if let Err(e) = send(cdp, g, &at).await {
+        if click_delivery::page_still_answers(&e) {
+            click_delivery::stop(cdp, &canvas).await;
+        }
+        return Err(e);
+    }
+    match click_delivery::delivered(cdp, &canvas, watching, None).await {
+        Delivery::Reached => Ok(()),
+        Delivery::Elsewhere { hit, held, .. } => Err(click_delivery::elsewhere(&hit, held)),
+        Delivery::Nothing => Err(click_delivery::unseen(cdp, None, true).await),
+    }
+}
+
 async fn run(state: &Arc<AppState>, cdp: &mut CdpSession, table: &RefTable, backend: i64, req: &ActReq) -> Result<(Value, Option<super::types::ScreenshotData>, Option<Value>), String> {
+    if req.approved {
+        // The page is getting back the room the card had. A picture taken across that change would leave the page at the
+        // size it had when the picture began, so the size is waited for first.
+        click_delivery::settle(cdp).await;
+    }
     let now = page_url(cdp).await;
     if !table.url.is_empty() && now != table.url {
         return Err(format!("the page changed since the snapshot (now {}); take a new snapshot", agentmux_common::shown_url::shown_url(&now)));
@@ -257,22 +394,18 @@ async fn run(state: &Arc<AppState>, cdp: &mut CdpSession, table: &RefTable, back
     let seen = canvas_clip::target(cdp, backend, &req.ref_).await?;
     let shown = (seen.region.width, seen.region.height);
     let label = if facts.label.is_empty() { String::new() } else { format!(" \"{}\"", facts.label.chars().take(60).collect::<String>()) };
-    let ask = g.ask(&label, drawn, shown, &now);
+    let mut ask = g.ask(&label, drawn, shown, &now);
+    let region = (seen.region.x, seen.region.y, shown.0, shown.1);
     if !req.approved {
-        let (scroll, client) = view(cdp).await?;
-        fits_capture((seen.region.x, seen.region.y, shown.0, shown.1), scroll, client.0)?;
-        let shot = ScreenshotReq { block_id: req.block_id.clone(), format: None, quality: None, whole_viewport: None, full_page: None, region: None, canvas: Some(req.ref_.clone()), scale: Some(card_scale(shown)) };
-        let card = super::page_clip::capture_expecting(state, cdp, &shot, Some(canvas_clip::Expected { drawn, shown })).await?;
-        // The capture lays the page out at its full height for a moment: a canvas that does not come back as it was (it
-        // resizes with the viewport) is not the one the person would approve.
-        let then = canvas_clip::target(cdp, backend, &req.ref_).await?;
-        if then.drawn != drawn || (then.region.width, then.region.height) != shown {
-            return Err("the canvas changed while it was being captured for the person (it resizes with the pane), so nothing was asked: ask again".to_string());
-        }
+        let card = picture(state, cdp, backend, req, drawn, region).await?;
+        ask["around"] = json!(around(&card.png_base64, g, drawn)?);
         return Ok((json!({ "needs_approval": ask }), Some(card), None));
     }
-    if !req.approved_as.as_ref().is_some_and(|a| same_ask(a, &ask)) {
-        return Err("the canvas changed while the person was reading the approval, so nothing was done; ask again to show them what it is now".to_string());
+    const CHANGED: &str = "the canvas changed while the person was reading the approval, so nothing was done; ask again to show them what it is now";
+    let approved = req.approved_as.as_ref().filter(|a| same_ask(a, &ask)).ok_or(CHANGED)?;
+    let again = picture(state, cdp, backend, req, drawn, region).await?;
+    if shows_something_else(approved, &around(&again.png_base64, g, drawn)?) {
+        return Err(CHANGED.to_string());
     }
     // A click in a canvas can start a navigation (a link the page draws): watch for one before the mouse events, and read the
     // page once it has loaded, as a click on an element does, not while it is still the old one.
@@ -300,6 +433,21 @@ pub async fn route(state: &Arc<AppState>, cdp: &mut CdpSession, table: &RefTable
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_point_with_nothing_there_yet_is_looked_for_again_and_a_real_failure_is_told() {
+        assert_eq!(no_hit("CDP DOM.getNodeForLocation error: No node found at given location"), NOT_IN_VIEW);
+        let failed = no_hit("CDP timeout waiting for reply to DOM.getNodeForLocation");
+        assert!(failed.contains("could not be found") && failed.contains("timeout"), "{failed}");
+    }
+
+    #[test]
+    fn the_part_of_a_tall_canvas_that_is_acted_on_is_what_is_scrolled_to() {
+        // An 800x1200 canvas shown at 280x300: (400, 1100) is 25 px above its bottom edge.
+        assert_eq!(part_to_show((280.0, 300.0), (800.0, 1200.0), &[(400.0, 1100.0)]), json!({ "x": 124.0, "y": 259.0, "width": 32.0, "height": 32.0 }));
+        // Both ends of a drag, whichever way it goes.
+        assert_eq!(part_to_show((280.0, 300.0), (800.0, 1200.0), &[(400.0, 1100.0), (200.0, 800.0)]), json!({ "x": 54.0, "y": 184.0, "width": 102.0, "height": 107.0 }));
+    }
 
     fn at(x: f64, y: f64, to: Option<(f64, f64)>) -> Point {
         Point { x, y, to_x: to.map(|t| t.0), to_y: to.map(|t| t.1) }
@@ -352,6 +500,50 @@ mod tests {
         assert!(!same_ask(&seen, &moved), "another point is another question");
         let resized = Gesture::Click((1.0, 2.0)).ask("", DRAWN, (600.0, 250.0), "https://a.test/");
         assert!(!same_ask(&seen, &resized), "a canvas shown larger is not the one they saw");
+    }
+
+    /// A 200 x 100 picture of a canvas: grey, with a button of `button` colour in the middle and `corner` at the top left.
+    fn pictured(button: [u8; 3], corner: [u8; 3]) -> String {
+        use base64::Engine as _;
+        let img = image::RgbImage::from_fn(200, 100, |x, y| {
+            let on_button = (90..110).contains(&x) && (42..58).contains(&y);
+            image::Rgb(if on_button { button } else if x < 30 && y < 30 { corner } else { [200, 200, 200] })
+        });
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+        base64::engine::general_purpose::STANDARD.encode(bytes.into_inner())
+    }
+
+    #[test]
+    fn a_canvas_redrawn_round_the_point_is_not_the_one_approved_and_one_redrawn_elsewhere_is() {
+        let g = Gesture::Click((1000.0, 500.0));
+        let sample = |button, corner| around(&pictured(button, corner), g, DRAWN).unwrap();
+        let ask = g.ask("", DRAWN, (200.0, 100.0), "https://a.test/");
+        let mut approved = ask.clone();
+        approved["around"] = json!(sample([0, 120, 0], [0, 0, 0]));
+        assert!(same_ask(&approved, &ask), "the samples are compared apart");
+        assert!(!shows_something_else(&approved, &sample([0, 120, 0], [0, 0, 0])));
+        assert!(!shows_something_else(&approved, &sample([0, 120, 0], [255, 0, 0])), "what changes elsewhere does not matter");
+        assert!(shows_something_else(&approved, &sample([180, 0, 0], [0, 0, 0])), "another button under the point");
+        assert!(shows_something_else(&ask, &sample([0, 120, 0], [0, 0, 0])), "a question without samples proves nothing");
+    }
+
+    #[test]
+    fn samples_that_are_missing_or_of_another_shape_prove_nothing() {
+        let now = vec![vec![10u8, 20, 30], vec![40, 50, 60]];
+        let answered = |around: Value| shows_something_else(&json!({ "around": around }), &now);
+        assert!(!answered(json!([[10, 20, 30], [40, 50, 60]])), "the samples as they were");
+        assert!(shows_something_else(&json!({}), &now), "missing");
+        assert!(answered(Value::Null), "null");
+        assert!(answered(json!([[10, 20, 30]])), "a square too few");
+        assert!(answered(json!([[10, 20, 30], [40, 50, 60], [40, 50, 60]])), "a square too many");
+        assert!(answered(json!([[10, 20, 30], [40, 50]])), "a shorter square");
+        assert!(answered(json!([[10, 20, 30, 0], [40, 50, 60]])), "a longer square");
+        assert!(answered(json!([[10, 20, 30], [40, 50, 256]])), "256");
+        assert!(answered(json!([[10, 20, 30], [40, 50, -1]])), "a negative");
+        assert!(answered(json!([[10, 20, 30], [40, 50, 60.5]])), "not a whole number");
+        assert!(answered(json!([[10, 20, 30], [40, 50, "60"]])), "not a number");
+        assert!(answered(json!([[10, 20, 30], "405060"])), "a square that is not a list");
     }
 
     #[test]

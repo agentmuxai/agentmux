@@ -13,6 +13,7 @@ impl ShellController {
         &self,
         pid: Option<u32>,
         is_agent: bool,
+        runs_shell: bool,
         prog_name: &str,
         agent_id: Option<String>,
         spawn_ts_ms: i64,
@@ -31,16 +32,38 @@ impl ShellController {
                 }
                 inner.child_pid = Some(pid);
             }
+            inner.runs_shell = runs_shell;
             inner.spawn_ts_ms = Some(spawn_ts_ms);
             inner.shell_name = prog_name.to_string();
             inner.is_agent_pane = is_agent;
             inner.agent_id = agent_id;
         }
+        if pid.is_some() && !is_agent && self.the_person_opened_it() {
+            if let Some(registry) = crate::backend::process_tracker::registry::global() {
+                registry.mark_persons_terminal(&self.block_id);
+            }
+        }
+    }
+
+    /// Whether this pane's terminal is the person's: no agent opened the pane, and it is not the Shell drawer of an
+    /// agent's pane, which the agent types in too. A pane that can't be read is not taken for theirs.
+    fn the_person_opened_it(&self) -> bool {
+        let pane = self.mstore.as_ref().and_then(|s| s.get::<obj::Block>(&self.block_id).ok().flatten());
+        pane.is_some_and(|b| !b.meta.contains_key(crate::backend::host_grant::META_KEY_OPENED_BY_AGENT))
+            && self.agent_block_of_shell().is_none()
     }
 
     /// Maps `agent_id` to this pane in the jekt handler (and the cross-instance registry), so
     /// jekt can deliver to this PTY without a separate register call.
     pub(super) fn register_agent_with_jekt(&self, agent_id: &str) {
+        // The same rule as the register route: a pane with no agent does not take an agent's name.
+        let taken = |store: &std::sync::Arc<crate::backend::storage::store::Store>| {
+            crate::backend::agent_resolve::uid_for_block(store, &self.block_id).is_none() && store.name_is_an_agents(agent_id)
+        };
+        if self.mstore.as_ref().is_some_and(taken) {
+            tracing::warn!(block_id = %self.block_id, agent_id = %agent_id, "jekt: not auto-registered: an agent's name registers only that agent's own pane");
+            return;
+        }
         // Identity M2: a PTY pane has no `db_agents` row, so no UID —
         // registered by name only, counted (spec §4.4.1 row 4).
         match crate::backend::reactive::get_global_handler().register_agent_full(
@@ -166,5 +189,41 @@ impl ShellController {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod persons_terminal_tests {
+    use super::*;
+    use crate::backend::storage::store::Store;
+    use std::sync::Arc;
+
+    fn add(store: &Store, oid: &str, parentoref: &str, meta: MetaMapType) {
+        let mut block = obj::Block { oid: oid.into(), parentoref: parentoref.into(), meta, ..Default::default() };
+        store.insert(&mut block).unwrap();
+    }
+
+    fn persons(store: &Arc<Store>, id: &str) -> bool {
+        ShellController::new("shell".into(), "tab".into(), id.into(), None, None, Some(store.clone()), None, "key".into())
+            .the_person_opened_it()
+    }
+
+    #[test]
+    fn a_pane_an_agent_opened_and_an_agents_drawer_are_not_the_persons_terminal() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        add(&store, "own-terminal", "", Default::default());
+        let mut opened = MetaMapType::new();
+        crate::backend::host_grant::note_opener(&mut opened, Some("uid-agent"));
+        add(&store, "opened-by-agent", "", opened);
+        add(&store, "agent-pane", "", Default::default());
+        add(&store, "agent-drawer", "block:agent-pane", Default::default());
+        let mut parent = store.get::<obj::Block>("agent-pane").unwrap().unwrap();
+        parent.subblockids = Some(vec!["agent-drawer".to_string()]);
+        store.update(&mut parent).unwrap();
+
+        assert!(persons(&store, "own-terminal"));
+        assert!(!persons(&store, "opened-by-agent"));
+        assert!(!persons(&store, "agent-drawer"));
+        assert!(!persons(&store, "no-such-pane"));
     }
 }

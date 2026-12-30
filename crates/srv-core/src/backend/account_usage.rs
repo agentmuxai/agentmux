@@ -234,11 +234,9 @@ pub(crate) fn note_targets(store: &Store, account: &str) -> Vec<String> {
     targets
 }
 
-/// "Sat 3:10 PM", in this machine's time zone.
+/// "Sat 3:10 PM", in the person's time zone.
 fn local_label(ms: u64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms as i64)
-        .map(|t| t.with_timezone(&chrono::Local).format("%a %-I:%M %p").to_string())
-        .unwrap_or_default()
+    crate::backend::person_zone::format(ms as i64, "%a %-I:%M %p").unwrap_or_default()
 }
 
 /// What a window is called to a reader.

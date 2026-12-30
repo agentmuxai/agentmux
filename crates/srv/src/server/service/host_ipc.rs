@@ -180,7 +180,7 @@ fn check_host_secret(state: &AppState, supplied_secret: &str) -> Result<(), WebR
 /// Whether the host registered on `port` still answers its own `/health`.
 async fn registered_host_is_alive(state: &AppState, port: u16) -> bool {
     state
-        .http_client
+        .local_http_client
         .get(format!("http://127.0.0.1:{}/health", port))
         .timeout(std::time::Duration::from_millis(750))
         .send()

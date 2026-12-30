@@ -237,5 +237,27 @@ fn a_store_with_a_damaged_page_is_reported_at_start_and_not_silently_trusted() {
     if let Ok(store) = FileStore::open_global_transcripts(&db) {
         wait_for("the check at start", || store.integrity().is_some());
         assert!(store.integrity().unwrap().problem.is_some(), "the store reports it is damaged");
+        // Who asks after the check has ended is told of what it found.
+        let (tell, told) = std::sync::mpsc::channel();
+        store.on_damage(move |problem| tell.send(problem.to_string()).unwrap());
+        assert_eq!(Some(told.try_recv().unwrap()), store.integrity().unwrap().problem);
     }
+
+    // Who asked before is told by the check itself, each time.
+    let checkpointer = Checkpointer::start_checking(&db, Duration::from_millis(10), FRAMES_THRESHOLD, Duration::from_millis(60)).unwrap();
+    let (tell, told) = std::sync::mpsc::channel();
+    checkpointer.on_damage(std::sync::Arc::new(move |problem: &str| drop(tell.send(problem.to_string()))));
+    for _ in 0..2 {
+        assert!(!told.recv_timeout(Duration::from_secs(10)).expect("told").is_empty());
+    }
+}
+
+#[test]
+fn a_sound_store_tells_nobody() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("filestore.db");
+    drop(FileStore::open_global_transcripts(&db).unwrap());
+    let checkpointer = Checkpointer::start_checking(&db, Duration::from_millis(10), FRAMES_THRESHOLD, Duration::from_millis(20)).unwrap();
+    checkpointer.on_damage(std::sync::Arc::new(|problem: &str| panic!("told of {problem}")));
+    wait_for("three checks", || checkpointer.integrity().is_some_and(|i| i.checks >= 3));
 }
