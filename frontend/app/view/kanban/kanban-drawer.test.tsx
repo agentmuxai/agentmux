@@ -64,7 +64,9 @@ function claimed(over: Partial<KanbanTask> = {}, card: Partial<KanbanTask["card"
 function mount(task: KanbanTask, answers: (KanbanActResult | null)[]) {
     const act = vi.fn<(req: KanbanActRequest) => Promise<KanbanActResult | null>>();
     for (const a of answers) act.mockResolvedValueOnce(a);
-    const model = { act, detail: () => Promise.resolve({ task, events: [] }), board: () => null } as unknown as KanbanModel;
+    // What the board's error line would say: read only for a move that answered null.
+    const error = () => "its agent isn't running";
+    const model = { act, detail: () => Promise.resolve({ task, events: [] }), board: () => null, error } as unknown as KanbanModel;
     render(() => (
         <KanbanDrawer
             model={model}
@@ -82,6 +84,16 @@ function mount(task: KanbanTask, answers: (KanbanActResult | null)[]) {
 describe("KanbanDrawer: taking a task back", () => {
     beforeEach(() => vi.clearAllMocks());
     afterEach(cleanup);
+
+    it("shows why a move was refused where it was pressed, and keeps the words", async () => {
+        const act = mount(claimed({ state: "blocked" }), [null]);
+        const box = screen.getByPlaceholderText(/answer/i) as HTMLTextAreaElement;
+        fireEvent.input(box, { target: { value: "the second one" } });
+        fireEvent.click(screen.getByText("Answer"));
+        expect((await screen.findByRole("alert")).textContent).toBe("its agent isn't running");
+        expect(act).toHaveBeenCalledTimes(1);
+        expect(box.value).toBe("the second one");
+    });
 
     it("says the holder can't work and takes the task back in one click", async () => {
         const act = mount(claimed(), [{ ok: true }]);

@@ -35,3 +35,14 @@ fn a_record_that_cannot_be_read_refuses_a_reset() {
     std::fs::write(dir.path().join(FILE), b"{").unwrap();
     assert!(refusal(dir.path(), "A").unwrap().contains(FILE));
 }
+
+#[test]
+fn a_missing_key_kept_in_the_other_store_says_how_to_reach_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let files = "the secret files in /home/x/secrets";
+    assert_eq!(elsewhere(dir.path(), files), None, "no record");
+    record(dir.path(), holder("the system keychain (item vault-key)", "aa"), false).unwrap();
+    let said = elsewhere(dir.path(), files).unwrap();
+    assert!(said.contains("the system keychain (item vault-key)") && said.contains("--secret-store keychain"), "{said}");
+    assert_eq!(elsewhere(dir.path(), "the system keychain (item vault-key)"), None, "this store is the one named");
+}

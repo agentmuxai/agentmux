@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::backend::agent_state::test_support::register_stub;
-use crate::backend::blockcontroller::{BLOCK_CONTROLLER_PERSISTENT, STATUS_RUNNING};
+use crate::backend::blockcontroller::{BLOCK_CONTROLLER_PERSISTENT, BLOCK_CONTROLLER_SUBPROCESS, STATUS_DONE, STATUS_RUNNING};
 use crate::server::tests::test_state;
 
 async fn file(state: &AppState, title: &str) -> String {
@@ -500,6 +500,29 @@ async fn answer_needs_words_a_question_and_a_running_asker() {
     let err = act(&state, json!({"action": "answer", "id": id, "text": "yes"})).await.unwrap_err();
     assert_eq!(err, "its agent isn't running");
     assert_eq!(board_task(&state, &id).item.state, work_state::BLOCKED, "nothing changed");
+}
+
+#[tokio::test]
+async fn an_agent_that_runs_one_process_per_turn_takes_the_answer_between_turns_unless_stopped() {
+    let state = test_state();
+    let name = unique("per-turn");
+    let block = running_agent(&state, &name);
+    register_stub(&block, BLOCK_CONTROLLER_SUBPROCESS, STATUS_DONE, false);
+    let id = file(&state, "Asked").await;
+    state.work_store.work_start_for(&id, &name, "", now_ms(), LEASE_MS).unwrap().expect("claimed");
+    force_state(&state, &id, work_state::BLOCKED);
+
+    use crate::server::app_api::agent_attach::{set_desired, DESIRED_RUNNING, DESIRED_STOPPED};
+    set_desired(&state, &block, DESIRED_STOPPED);
+    let err = act(&state, json!({"action": "answer", "id": id, "text": "yes"})).await.unwrap_err();
+    assert_eq!(err, "its agent isn't running");
+
+    set_desired(&state, &block, DESIRED_RUNNING);
+    match act(&state, json!({"action": "answer", "id": id, "text": "yes"})).await {
+        Ok(_) => assert_eq!(board_task(&state, &id).item.state, work_state::CLAIMED),
+        // The stub has no CLI to start: what matters is that it was tried.
+        Err(e) => assert!(e.starts_with("couldn't reach "), "{e}"),
+    }
 }
 
 #[tokio::test]

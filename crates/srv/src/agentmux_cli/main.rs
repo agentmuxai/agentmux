@@ -369,7 +369,7 @@ fn cmd_restart(paths: &DataPaths, args: ServerArgs, in_a_pane: bool) -> i32 {
         return code;
     }
     let flags_given = args.any();
-    // Saved settings are the choice of port when there are any; the old port is kept only when setup never ran.
+    // Saved settings are the choice when there are any; what the server runs with is kept only when setup never ran.
     let args = if settings::settings_path(&paths.instance_dir).exists() { args } else { restart_args(running(paths), args) };
     let service = service_here(paths).filter(|_| !cfg!(windows));
     match restart_way(service.is_some(), in_a_pane && running(paths).is_some()) {
@@ -401,11 +401,13 @@ fn cmd_restart(paths: &DataPaths, args: ServerArgs, in_a_pane: bool) -> i32 {
     }
 }
 
-/// A restart keeps the port the running server was started on unless a flag says otherwise. The program is not kept:
-/// a restart runs the installed one, which is the point of restarting after an install.
+/// A restart keeps the port, secret store and public address the running server was started with unless a flag says
+/// otherwise. The program is not kept: a restart runs the installed one, which is the point of restarting after an install.
 fn restart_args(was: Option<ServerState>, mut args: ServerArgs) -> ServerArgs {
     if let Some(was) = was {
         args.port = args.port.or(Some(was.web_port));
+        args.secret_store = args.secret_store.or(was.secret_store);
+        args.public_origin = args.public_origin.or(was.public_origin);
     }
     args
 }
@@ -637,6 +639,8 @@ fn cmd_run(paths: &DataPaths, args: &ServerArgs, choose_port: &str) -> i32 {
         key_file: paths.data_dir.join(KEY_FILE_NAME),
         data_dir: paths.data_dir.clone(),
         srv: srv.clone(),
+        secret_store: Some(secret_store),
+        public_origin: public_origin.clone(),
         supervisor: None,
     };
     if let Err(e) = state::write(&paths.instance_dir, &record) {
@@ -1310,6 +1314,8 @@ mod tests {
         assert_eq!(restart_args(None, args()).port, None, "nothing running: the saved settings decide");
         let flagged = restart_args(Some(record(1)), ServerArgs { port: Some(7500), ..args() });
         assert_eq!(flagged.port, Some(7500), "a flag wins");
+        let on_the_keychain = ServerState { secret_store: Some(SecretStore::Keychain), ..record(1) };
+        assert_eq!(restart_args(Some(on_the_keychain), args()).secret_store, Some(SecretStore::Keychain));
     }
 
     fn with_channel<T>(f: impl FnOnce(&DataPaths) -> T) -> T {
@@ -1335,6 +1341,8 @@ mod tests {
             key_file: "/k".into(),
             data_dir: "/d".into(),
             srv: "/s/agentmux-srv".into(),
+            secret_store: None,
+            public_origin: None,
             supervisor: None,
         }
     }
