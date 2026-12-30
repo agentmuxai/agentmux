@@ -42,7 +42,9 @@ impl blockcontroller::Controller for Cli {
         Ok(())
     }
     fn get_runtime_status(&self) -> BlockControllerRuntimeStatus {
-        BlockControllerRuntimeStatus { blockid: self.block_id.clone(), ..Default::default() }
+        let spawn_ts_ms = self.turns.spawned_at_ms();
+        let shellprocstatus = if spawn_ts_ms.is_some() { blockcontroller::STATUS_RUNNING } else { "" }.to_string();
+        BlockControllerRuntimeStatus { blockid: self.block_id.clone(), shellprocstatus, spawn_ts_ms, ..Default::default() }
     }
     fn send_input(&self, _: BlockInputUnion, _: Option<u64>) -> Result<(), String> {
         Ok(())
@@ -245,10 +247,11 @@ async fn an_agent_started_again_is_told_once_what_still_runs() {
     let now = agentmux_common::time::now_ms();
     state.mstore.background_task_observe("task-again", &block, "a dev server", now, now).unwrap();
     crate::backend::background_task_pid::file_pid(&state.mstore, None, &block, "task-again", agent.program.unwrap() as i64, now);
-    // The process before the shutdown has had a message too.
+    // A message started the process before the shutdown; the one after it runs before its first message.
     next_message(&block);
     agent.shut_down(Some(false)).await;
     let _again = Agent::start(&state, &block, false).await;
+    blockcontroller::get_controller(&block).unwrap().turn_tracker().unwrap().note_spawned();
 
     let first = next_message(&block);
     assert!(first.starts_with("hello\n\n[AgentMux] Still running") && first.contains("\"a dev server\""), "{first}");
