@@ -9,6 +9,7 @@
     align-items: flex-end;
     gap: var(--space-2);
     max-width: 420px;
+    margin-top: var(--space-2);
 }
 
 // Three classes: a Settings row aligns a field's control to the right and pads a compact field, which here would set the
@@ -18,6 +19,11 @@
     flex: 1 1 18em;
     min-width: 0;
     padding: 0;
+
+    // The heading is only the box's ghost text. A Settings row still lays it out, which moved the box to the right.
+    .ui-field-compact-row > .ui-field-heading--ghosted {
+        position: absolute;
+    }
 
     .ui-field-control {
         flex: 1 1 auto;
