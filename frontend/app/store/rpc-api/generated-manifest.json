@@ -1216,7 +1216,7 @@
             "command": "factory.export",
             "method": "FactoryExportCommand",
             "dataType": "{ board: string }",
-            "returns": "{ plan: Record<string, unknown>; board: { id: string; slug: string; name: string }; rev: number }"
+            "returns": "{ plan: Record<string, unknown>; live?: Record<string, unknown>[]; board: { id: string; slug: string; name: string }; rev: number }"
         },
         {
             "command": "kanban.stage-counts",

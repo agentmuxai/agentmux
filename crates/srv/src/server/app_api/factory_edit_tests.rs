@@ -241,10 +241,27 @@ async fn an_exported_plan_shows_the_seat_and_limit_in_force() {
     let id = board(&state, &slug).id;
     // As `Factory wip` writes them: the stage's own row, not the record.
     state.work_store.factory_stage_wip(&id, "progress", Some(3), None, true, "tess", now_ms()).unwrap();
-    state.work_store.factory_stage_put_seat(&id, "progress", "closer", "tess", now_ms()).unwrap();
+    state.work_store.factory_stage_put_seat(&id, "progress", "reviewer", "tess", now_ms()).unwrap();
     let exported = export(&state, &tess, &slug).unwrap();
     let progress = exported["plan"]["stages"].as_array().unwrap().iter().find(|s| s["id"] == "progress").unwrap().clone();
-    assert_eq!((progress["wip"].clone(), progress["seat"].clone()), (json!(3), json!("closer")));
+    assert_eq!((progress["wip"].clone(), progress["seat"].clone()), (json!(3), json!("reviewer")));
+}
+
+#[tokio::test]
+async fn an_export_with_a_limit_no_plan_allows_still_makes_a_factory() {
+    let state = test_state();
+    let tess = Actor::agent("tess");
+    let (slug, _) = make(&state, &tess, "software", "Over");
+    let id = board(&state, &slug).id;
+    // A seat no worker of the plan has and a limit of 0, both of which `Factory wip` accepts.
+    state.work_store.factory_stage_wip(&id, "progress", Some(0), None, false, "tess", now_ms()).unwrap();
+    state.work_store.factory_stage_put_seat(&id, "progress", "night-shift", "tess", now_ms()).unwrap();
+    let exported = export(&state, &tess, &slug).unwrap();
+    let live = exported["live"].as_array().unwrap().iter().find(|s| s["id"] == "progress").unwrap().clone();
+    assert_eq!((live["wip"].clone(), live["seat"].clone()), (json!(0), json!("night-shift")));
+
+    let req = CreateRequest { plan: Some(exported["plan"].clone()), name: Some("Copy".into()), staff: Some("none".into()), ..Default::default() };
+    create(&state, &tess, req).unwrap_or_else(|e| panic!("{}", e.text()));
 }
 
 #[tokio::test]

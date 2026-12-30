@@ -642,11 +642,17 @@ fn wip(store: &Store, who: (&str, &str), body: &Value, now: i64) -> Result<Value
     let seat = seat_text(body)?;
     // A call that only names a seat must not clear the limit. A call with no seat still writes the limit, including clearing it.
     let limits = sets_limit(body) || seat.is_none();
+    let rules = || store.factory_stage_get(&board.id, &stage).map(|o| o.map(|o| o.rules()).unwrap_or_default()).map_err(store_err);
+    let was = rules()?;
     let written = if limits { Some(write_limit(store, &board, &stage, who.1, body, now)?) } else { None };
     if let Some(name) = seat.as_deref() {
         store.factory_stage_put_seat(&board.id, &stage, name, who.1, now).map_err(store_err)?;
     }
     record_board(store, &board.id, who.1, "factory_wip", &stage, now)?;
+    // The limit is already written: a History line that can't be is logged, not reported as a refusal.
+    if let Err(e) = super::factory_edit::record_rules(store, &board, &stage, who.1, &was, &rules()?, now) {
+        tracing::warn!(error = %e, board = %board.slug, "factory wip: History line not written");
+    }
     let mut answer = json!({"ok": true, "stage": stage, "by": who.1});
     if let Some((limit, enforce)) = written {
         answer["limit"] = json!(limit);

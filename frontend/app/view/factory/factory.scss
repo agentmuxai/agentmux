@@ -52,7 +52,6 @@
 
 // The board's factory ledger (§3.4): a section of the page, never a modal.
 .factory-ledger {
-    flex: 0 1 18rem;
     max-width: 100%;
     min-width: 0;
     padding: var(--space-2);
@@ -60,10 +59,6 @@
     border-radius: var(--radius-sm);
     background: var(--main-bg-color);
     box-sizing: border-box;
-}
-
-.factory--narrow .factory-ledger {
-    flex-basis: auto;
 }
 
 .factory-ledger h3 {
