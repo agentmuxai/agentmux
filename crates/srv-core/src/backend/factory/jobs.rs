@@ -19,6 +19,19 @@ pub fn seat_says(seat: &AgentSeat, field: &str, name: &str) -> bool {
     value.is_some_and(|v| v.trim().eq_ignore_ascii_case(name))
 }
 
+/// How a job's paragraph in the rules starts.
+const JOB: &str = "Your job as ";
+
+/// The paragraph that gives the seat `name` of board `board` its instructions `text`.
+pub fn paragraph(name: &str, board: &str, text: &str) -> String {
+    format!("{JOB}**{}** in the factory of board {board}:\n{text}", quote_in_system_note(name))
+}
+
+/// The jobs a rules block gives instructions for, as their headings name them.
+pub fn titles_in(rules: &str) -> impl Iterator<Item = &str> {
+    rules.split("\n\n").filter_map(|p| p.lines().next()?.strip_prefix(JOB)?.strip_suffix(':'))
+}
+
 /// The jobs agent `agent_id` has in the factories of `work`, `seat` being its seat as it is now, as paragraphs for its
 /// factory rules; `""` when it has none, and `None` when the factories can't be read, which is not the same.
 pub fn jobs_of(work: &Store, agent_id: &str, seat: &AgentSeat) -> Option<String> {
@@ -37,7 +50,7 @@ pub fn jobs_of(work: &Store, agent_id: &str, seat: &AgentSeat) -> Option<String>
         for name in held {
             for text in instructions_of(&rec.record, name) {
                 // The board's slug, not its name: whoever sees a board may rename it.
-                jobs.push(format!("Your job as **{}** in the factory of board {}:\n{text}", quote_in_system_note(name), board.slug));
+                jobs.push(paragraph(name, &board.slug, &text));
             }
         }
     }
