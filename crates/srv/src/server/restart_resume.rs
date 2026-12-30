@@ -61,9 +61,9 @@ static PENDING: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// [`PENDING`], for [`EXTRA_FILE`].
 static PENDING_EXTRA: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// An agent that start-up would have started, had its account not been out of quota.
+/// An agent that start-up would have started, had its account not been out of quota or its sign-in refused.
 #[derive(Clone, Debug)]
-struct LeftForLimit {
+struct LeftForAccount {
     uid: String,
     /// It has no pane; otherwise it is in a tab no window showed.
     parked: bool,
@@ -71,17 +71,17 @@ struct LeftForLimit {
     was_running: bool,
 }
 
-/// Those agents, by block, until their limit is over ([`start_after_limit`]).
-static LEFT_FOR_LIMIT: std::sync::LazyLock<Mutex<std::collections::HashMap<String, LeftForLimit>>> = std::sync::LazyLock::new(Default::default);
+/// Those agents, by block, until their limit is over ([`start_after_limit`]) or their sign-in works ([`sign_in_returned`]).
+static LEFT_FOR_ACCOUNT: std::sync::LazyLock<Mutex<std::collections::HashMap<String, LeftForAccount>>> = std::sync::LazyLock::new(Default::default);
 
-fn left_for_limit() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, LeftForLimit>> {
-    LEFT_FOR_LIMIT.lock().unwrap_or_else(|e| e.into_inner())
+fn left_for_account() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, LeftForAccount>> {
+    LEFT_FOR_ACCOUNT.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The startup backstop left the agent of `block`, in a tab, stopped for its account's limit alone.
-pub(super) fn leave_for_limit(state: &AppState, block: &obj::Block) {
+/// The startup backstop left the agent of `block`, in a tab, stopped for its account alone.
+pub(super) fn leave_for_account(state: &AppState, block: &obj::Block) {
     if let Some(agent) = crate::sagas::park_agents::agent_of_block(state, &block.oid, block) {
-        left_for_limit().insert(block.oid.clone(), LeftForLimit { uid: agent.id, parked: false, was_running: false });
+        left_for_account().insert(block.oid.clone(), LeftForAccount { uid: agent.id, parked: false, was_running: false });
     }
 }
 
@@ -141,7 +141,7 @@ fn to_record(state: &AppState, ids: &HashSet<String>, pending: Vec<String>) -> V
         return Vec::new();
     };
     let waiting = waiting_for_the_person();
-    let limited: Vec<String> = left_for_limit().values().filter(|left| left.parked).map(|left| left.uid.clone()).collect();
+    let limited: Vec<String> = left_for_account().values().filter(|left| left.parked).map(|left| left.uid.clone()).collect();
     let pending = without_stopped(state, pending.into_iter().chain(waiting).chain(limited).chain(lock_wait::parked_uids()).collect());
     let uids: Vec<String> = blocks
         .into_iter()
@@ -430,10 +430,6 @@ fn candidates_with(state: &AppState, running_at_exit: &HashSet<String>) -> Vec<C
                 skip(why);
                 return None;
             }
-            if super::controller_backstop::signed_out(&block) {
-                skip("its account is signed out");
-                return None;
-            }
             if !is_the_agents_block(state, &uid, &block.oid) {
                 skip("it is not the block its agent starts");
                 return None;
@@ -447,9 +443,12 @@ fn candidates_with(state: &AppState, running_at_exit: &HashSet<String>) -> Vec<C
             if !kept && !active_within(last_active_ms, now, window) {
                 return None;
             }
-            if super::controller_backstop::out_of_quota(&block) {
-                skip("its account is out of quota; it is started when the limit is over");
-                left_for_limit().insert(block.oid.clone(), LeftForLimit { uid, parked: true, was_running });
+            if super::controller_backstop::failed_on_its_account(&block) {
+                skip(match super::controller_backstop::signed_out(&block) {
+                    true => "its account is signed out; it is started when that sign-in works",
+                    false => "its account is out of quota; it is started when the limit is over",
+                });
+                left_for_account().insert(block.oid.clone(), LeftForAccount { uid, parked: true, was_running });
                 return None;
             }
             Some(Candidate { uid, block_id: block.oid, last_active_ms, was_running })
@@ -593,7 +592,25 @@ async fn start_extra_one(state: &AppState, uid: &str) {
 /// The usage limit of the agent in `block_id` is over. When start-up left it stopped for that limit alone it comes back now, as
 /// start-up would have started it, unless something started or stopped it since. Any other pane is left as it is.
 pub(crate) async fn start_after_limit(state: &AppState, block_id: &str) {
-    let Some(left) = left_for_limit().remove(block_id) else { return };
+    start_left(state, block_id, "its account's limit is over").await;
+}
+
+/// A sign-in cleared panes' refused state: the agents start-up left stopped for that are started, as start-up would have.
+pub(crate) fn sign_in_returned(state: &AppState) {
+    // Blocks of this server's store: the list is one per process.
+    let blocks: Vec<String> = left_for_account().keys().filter(|b| matches!(state.mstore.get::<obj::Block>(b), Ok(Some(_)))).cloned().collect();
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+    let state = state.clone();
+    runtime.spawn(async move {
+        for block in blocks {
+            start_left(&state, &block, "its account signed in again").await;
+        }
+    });
+}
+
+/// Starts the agent start-up left in `block_id`, once what held it back is over (`after`).
+async fn start_left(state: &AppState, block_id: &str, after: &str) {
+    let Some(left) = left_for_account().remove(block_id) else { return };
     let uid = left.uid.clone();
     let after_lock = if left.parked {
         lock_wait::Waiting::Parked { uid: uid.clone(), block_id: block_id.to_string(), was_running: left.was_running }
@@ -601,27 +618,29 @@ pub(crate) async fn start_after_limit(state: &AppState, block_id: &str) {
         lock_wait::Waiting::InTab { block_id: block_id.to_string() }
     };
     let (st, block) = (state.clone(), block_id.to_string());
-    if !tokio::task::spawn_blocking(move || still_left_for_limit(&st, &block, left)).await.unwrap_or(false) {
+    if !tokio::task::spawn_blocking(move || still_left(&st, &block, left)).await.unwrap_or(false) {
         return;
     }
     match super::app_api::agent_attach::start_agent_without_eviction(state, &uid).await {
-        Ok(_) => tracing::info!(agent = %uid, "restart resume: started, its account's limit is over"),
-        Err(e) if e.starts_with("capacity:") => tracing::info!(agent = %uid, "restart resume: its account's limit is over, but {e}; it starts on its first message"),
+        Ok(_) => tracing::info!(agent = %uid, "restart resume: started, {after}"),
+        Err(e) if e.starts_with("capacity:") => tracing::info!(agent = %uid, "restart resume: {after}, but {e}; it starts on its first message"),
         Err(e) if e.contains(crate::backend::folder_overlap::OPEN_REFUSAL_CODE) => {
             tracing::warn!(agent = %uid, "restart resume: left stopped, it waits for the person's go-ahead for a shared folder");
             super::app_api::folder_overlap::ask_for_resumed(state, &uid, block_id);
         }
         Err(e) => {
-            tracing::warn!(agent = %uid, "restart resume: could not start it after its account's limit: {e}");
+            tracing::warn!(agent = %uid, "restart resume: could not start it although {after}: {e}");
             lock_wait::note_if_locked(after_lock);
         }
     }
 }
 
 /// Whether the agent start-up left in `block_id` is still to be started. BLOCKING (store reads).
-fn still_left_for_limit(state: &AppState, block_id: &str, left: LeftForLimit) -> bool {
+fn still_left(state: &AppState, block_id: &str, left: LeftForAccount) -> bool {
     let Ok(Some(block)) = state.mstore.get::<obj::Block>(block_id) else { return false };
     if super::controller_backstop::failed_on_its_account(&block) {
+        // Another account's reason still holds it, or this one again: it waits for the next.
+        left_for_account().insert(block_id.to_string(), left);
         return false;
     }
     if left.parked {

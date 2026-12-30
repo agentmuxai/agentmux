@@ -47,7 +47,7 @@ fn left_alone(block: &obj::Block) -> Option<&'static str> {
     } else if let Some(why) = starts_no_controller(block) {
         Some(why)
     } else if signed_out(block) {
-        Some("its account is signed out")
+        Some(SIGNED_OUT)
     } else if out_of_quota(block) {
         Some(OUT_OF_QUOTA)
     } else {
@@ -55,7 +55,8 @@ fn left_alone(block: &obj::Block) -> Option<&'static str> {
     }
 }
 
-/// Why [`left_alone`] leaves an agent that it would start but for its account's usage limit.
+/// Why [`left_alone`] leaves an agent that it would start but for its account: a refused sign-in, or a usage limit.
+const SIGNED_OUT: &str = "its account is signed out";
 const OUT_OF_QUOTA: &str = "its account is out of quota";
 
 /// The agent blocks in a tab that have no controller and should have one: `(block_id, tab_id)`. Each
@@ -72,8 +73,8 @@ fn candidates(state: &AppState, only: Option<&HashSet<String>>) -> Vec<(String, 
         .filter(|(block, _)| match left_alone(block) {
             Some(why) => {
                 tracing::info!(block_id = %block.oid, "startup backstop: not started: {why}");
-                if why == OUT_OF_QUOTA {
-                    super::restart_resume::leave_for_limit(state, block);
+                if why == OUT_OF_QUOTA || why == SIGNED_OUT {
+                    super::restart_resume::leave_for_account(state, block);
                 }
                 false
             }
