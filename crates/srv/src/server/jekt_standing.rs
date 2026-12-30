@@ -39,6 +39,7 @@ fn wan_of(state: &AppState) -> Option<Arc<WanIdentityStore>> {
 }
 
 /// The proof of a sender on the computer `install`. `verified`: its signature held, so the key held for it now is the one it used.
+/// A key that can't be read is kept as none, which a proven message is not acted on with.
 pub(crate) fn lan_proof(state: &AppState, install: &str, person: Option<String>, agent: &str, verified: bool) -> SenderProof {
     let key = verified.then(|| held_key(state, install, person.is_some(), agent).ok().flatten()).flatten();
     SenderProof::Lan { install: install.to_string(), person, agent: agent.to_string(), key }
@@ -124,7 +125,13 @@ pub(crate) async fn still_trusted(state: &AppState, delivered: &Delivered) -> Re
             if persons_now != *person {
                 return Err("the computer that sent that message is paired differently now than when it arrived".to_string());
             }
-            let Some(key) = key else { return Ok(()) };
+            let Some(key) = key else {
+                // Proven when it arrived, with no key on record to compare: not something to vouch for now.
+                return match delivered.trust.as_str() {
+                    "lan-verified" | "person-verified" => Err("this machine has no record of the key that message was signed with, so it can't tell that the sender is still trusted".to_string()),
+                    _ => Ok(()),
+                };
+            };
             match held_key(state, install, person.is_some(), agent).map_err(|e| unreadable(&e))? {
                 Some(now) if now == *key => Ok(()),
                 _ => Err("the key that message was signed with is no longer the one this machine holds for its sender".to_string()),

@@ -71,6 +71,27 @@ async fn a_message_is_not_acted_on_once_its_computer_is_unpaired() {
     assert!(refused["error"].as_str().unwrap().contains("no longer trusted"), "{refused}");
 }
 
+/// The other person's agent signs with a key their computer shared over the pairing, never one pinned as one of my own.
+#[tokio::test]
+async fn another_persons_message_is_acted_on_while_paired_and_not_after() {
+    let (state, _d, wan) = machine();
+    let (_, id) = install(8);
+    let theirs = Pairing { install_id: id.clone(), public_key: String::new(), host_hint: "stockroom".into(), person_id: "loc:bbbbbbbbbbbb".into(), person_name: "Bea".into(), nickname: "bea".into(), relation: Relation::Other, made: Made::Code, paired_at: now(), last_seen_at: now(), seal: String::new() };
+    wan.lan_pairing_put(&theirs).unwrap();
+    wan.lan_shares_set("loc:bbbbbbbbbbbb", "agent", &["korp".to_string()], now()).unwrap();
+    wan.lan_person_agents_set(&id, &[("beas-agent".to_string(), "beas-key".to_string())], now()).unwrap();
+    let mut arrived = InjectionRequest { target_agent: "korp".into(), source_agent: Some("beas-agent".into()), message: "please look".into(), delivery_tier: Some("lan".into()), lan_origin: LanOrigin::Install(id.clone()), lan_verified: Some(true), ..Default::default() };
+    jekt::late(&state, ReactiveAuthVia::LanKey, &mut arrived).await.unwrap();
+    assert!(arrived.lan_person.is_some());
+    let proof = arrived.sender_proof.map(|p| *p);
+    jekt_delivered::note(&["standing-person"], delivered("standing-person-1", "person-verified", proof));
+    let send = || acting("standing-person", "standing-person-1");
+    assert_eq!(gate(&state, ReactiveAuthVia::FullAuthKey, &mut send()).await, None, "paired: it goes");
+    crate::server::lan_pairing::ops::end(&state, &id, "me").unwrap();
+    let refused = gate(&state, ReactiveAuthVia::FullAuthKey, &mut send()).await.expect("the pairing ended");
+    assert!(refused["error"].as_str().unwrap().contains("no longer trusted"), "{refused}");
+}
+
 #[tokio::test]
 async fn an_own_computer_with_no_pairing_is_still_trusted_and_an_unknown_one_is_not() {
     let (state, _d, wan) = machine();
@@ -80,10 +101,15 @@ async fn an_own_computer_with_no_pairing_is_still_trusted_and_an_unknown_one_is_
     // Pinned before the gate first ran: trusted without a pairing for its grace.
     wan.agent_instance_pin_get_or_set("pats-agent", "stable", &pinned, "stockroom", now()).unwrap();
     seed_directory_for_test(&listed, Dir::Live);
-    let from = |install: &str| delivered("standing-own-1", "lan-verified", Some(lan_proof(&state, install, None, "pats-agent", false)));
+    state.mstore.lan_peer_pubkey_pin_get_or_set("pats-agent", "pats-key").unwrap();
+    let from = |install: &str| delivered("standing-own-1", "lan-verified", Some(lan_proof(&state, install, None, "pats-agent", true)));
     assert_eq!(still_trusted(&state, &from(&pinned)).await, Ok(()));
     assert_eq!(still_trusted(&state, &from(&listed)).await, Ok(()));
     assert!(still_trusted(&state, &from(&stranger)).await.unwrap_err().contains("no longer trusted"));
+    // No key on record: enough to refuse a message that was proven, and nothing to one that never was.
+    let keyless = |trust: &str| delivered("standing-own-2", trust, Some(lan_proof(&state, &listed, None, "nobody-pinned", true)));
+    assert!(why(&state, keyless("lan-verified")).await.contains("no record of the key"));
+    assert_eq!(why(&state, keyless("network-claimed")).await, "");
     forget_directory_for_test(&listed);
 }
 
