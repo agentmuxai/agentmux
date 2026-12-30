@@ -481,3 +481,25 @@ async fn what_an_earlier_run_had_claimed_still_goes_ahead_of_a_new_message() {
         t.deliveries.lock().unwrap().iter().filter_map(|m| ["older", "newer"].into_iter().find(|w| m.contains(&format!("the {w} words")))).collect();
     assert_eq!(order, ["older", "newer"], "{v}");
 }
+
+async fn send(t: &Starting, id: &str) -> serde_json::Value {
+    let message = InjectionRequest { message: format!("words of {id}"), ..request(&t.slug, id) };
+    crate::server::reactive::deliver(&t.state, crate::server::ReactiveAuthVia::FullAuthKey, "", message).await
+}
+
+/// What goes ahead of a new message does not use up what the new one needs to be delivered.
+#[tokio::test]
+async fn held_messages_going_ahead_do_not_get_the_new_one_refused() {
+    let t = starting_agent();
+    testing::controller_arrived(&t.block_id);
+    t.controller.store(true, Ordering::SeqCst);
+    // Two of the ten the handler lets through a second are used already.
+    send(&t, "req-a").await;
+    send(&t, "req-b").await;
+    (0..8).for_each(|n| held(&t, &format!("req-held-{n}")));
+
+    let v = send(&t, "req-newer").await;
+
+    assert_eq!(v["success"], true, "{v}");
+    assert_eq!(t.deliveries.lock().unwrap().len(), 11);
+}
