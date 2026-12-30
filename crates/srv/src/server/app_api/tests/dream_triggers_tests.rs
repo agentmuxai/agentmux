@@ -441,6 +441,23 @@ async fn a_changed_memory_queues_a_pass_once_its_agent_has_been_idle_for_half_an
 }
 
 #[tokio::test]
+async fn a_note_taken_away_queues_one_idle_pass_and_not_another_when_that_one_is_held() {
+    let state = crate::server::tests::test_state();
+    let _t = agent_with_memory(&state, "a-less");
+    passed(&state, "p-less", "a-less", trigger::NIGHTLY, 1, i64::MAX / 2);
+    read_notes(&state, "p-less", &["tests.md"]);
+    let dir = SelfOwner::Uid("a-less").dir_for_write(&state.mstore).unwrap();
+    std::fs::remove_file(dir.join("tests.md")).unwrap();
+
+    assert_eq!(queue_by_activity_at(&state, NOW, |_| Some(0)), 1);
+    assert_eq!(queued_triggers(&state, "a-less"), [trigger::IDLE]);
+    let dreams = state.id_store.dream_list(Some(memory_kind::PERSONAL), Some("a-less"), None, 50).unwrap();
+    let queued = dreams.iter().find(|d| d.state == dstate::QUEUED).expect("the pass just queued");
+    assert!(state.id_store.dream_move(&queued.id, dstate::QUEUED, dstate::HELD, "held by the test", "", NOW).unwrap());
+    assert_eq!(queue_by_activity_at(&state, NOW + 1, |_| Some(0)), 0);
+}
+
+#[tokio::test]
 async fn an_agents_last_turn_is_read_from_the_conversation_of_its_pane() {
     let state = crate::server::tests::test_state();
     let _t = agent_with_memory(&state, "a-pane");
