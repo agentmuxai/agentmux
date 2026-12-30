@@ -280,9 +280,19 @@ impl SentPrompts {
     /// just before, does.
     pub fn idle(&self) {
         let mut g = self.sent();
-        if !g.ending {
-            g.unread.retain(|u| !u.read);
+        if g.ending {
+            return;
         }
+        let read: Vec<String> = g.unread.iter().filter(|u| u.read).map(|u| u.uuid.clone()).collect();
+        g.unread.retain(|u| !u.read);
+        // Nothing will say more of them, so their copies end here.
+        g.owed.retain(|o| {
+            let had = read.contains(&o.uuid);
+            if had {
+                o.copy.written();
+            }
+            !had
+        });
     }
 
     /// What `wanted` answers for among the turns the CLI never began with, taken out into `taken`. Ask only when the process is
@@ -495,6 +505,7 @@ mod tests {
         assert_eq!(ticket.end(), Some(QueuedEnd::Lost));
         assert_eq!(after(false, &|s| s.turn_ended(true)), None, "not the turn that was refused");
         assert_eq!(after(false, &|s| s.stopped()), None);
+        assert_eq!(after(false, &|s| s.idle()), Some(QueuedEnd::Written), "read, and the CLI is idle again");
     }
 
     #[test]

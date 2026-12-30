@@ -63,7 +63,11 @@ pub(super) fn keep(state: &AppState, req: &InjectionRequest, id: &str, uid: &str
     let now = agentmux_common::time::now_ms();
     // A replayed message has its row already, whatever it was held as.
     let mut kept = state.mstore.jekt_held_claim_queued(id, uid, now);
-    if matches!(kept, Ok(false)) && may_keep(state, req) {
+    if matches!(kept, Ok(false)) {
+        // One the hold could not give back as it came has no copy, and that is no fault.
+        if !may_keep(state, req) {
+            return;
+        }
         let mut row = super::jekt_hold::held_row(req, id.to_string(), now);
         row.target_uid = uid.to_string();
         row.hold_reason = REASON_QUEUED.to_string();
