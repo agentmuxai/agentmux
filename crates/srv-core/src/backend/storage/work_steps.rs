@@ -85,26 +85,32 @@ fn changed_at(t: &BoardTask, step: &WorkStep, after: i64, now_ms: i64) -> i64 {
     at.max(after + 1).min(now_ms.max(after + 1))
 }
 
-/// The rows of a task seen for the first time: what its history and pull request still say happened, then where it
-/// stands. The history does not say when a task became specd, so that shows as backlog.
-fn rebuilt(conn: &Connection, t: &BoardTask, now_ms: i64) -> Result<Vec<WorkStep>, StoreError> {
-    use work_state as s;
-    enum Seen {
-        Moved { to: String, claimed_by: Option<String> },
-        Linked,
-        Merged,
-        Released,
-    }
+/// Something the history or the pull request says happened to a task.
+enum Seen {
+    Moved { to: String, claimed_by: Option<String> },
+    Linked,
+    Merged,
+    Released,
+}
+
+/// What the history and the pull request still say happened to `t`, oldest first.
+fn seen_events(conn: &Connection, t: &BoardTask) -> Result<Vec<(i64, Seen)>, StoreError> {
     let mut seen: Vec<(i64, Seen)> = Vec::new();
     let mut stmt = conn.prepare_cached(
-        "SELECT at, kind, to_state, actor, actor_kind FROM db_work_events WHERE work_id = ?1 AND to_state <> '' ORDER BY at, id",
+        "SELECT at, kind, to_state, actor, actor_kind, body FROM db_work_events WHERE work_id = ?1 AND to_state <> '' ORDER BY at, id",
     )?;
     let rows = stmt.query_map(params![t.item.id], |r| {
-        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?))
+        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, String>(5)?))
     })?;
     for row in rows {
-        let (at, kind, to, actor, actor_kind) = row?;
-        let claimed_by = (kind == "claimed" && actor_kind == "agent").then_some(actor);
+        let (at, kind, to, actor, actor_kind, body) = row?;
+        // A start or a tracking is recorded by whoever asked for it; the agent is named in its text.
+        let claimed_by = match kind.as_str() {
+            "claimed" if actor_kind == "agent" => Some(actor),
+            "started" => body.strip_prefix("on ").map(str::to_string),
+            "tracked" => body.strip_suffix("'s work").map(str::to_string),
+            _ => None,
+        };
         seen.push((at, Seen::Moved { to, claimed_by }));
     }
     // Another repository's pull request is something the work needed, and says nothing about its step.
@@ -122,6 +128,15 @@ fn rebuilt(conn: &Connection, t: &BoardTask, now_ms: i64) -> Result<Vec<WorkStep
     }
     seen.sort_by_key(|(at, _)| *at);
 
+    Ok(seen)
+}
+
+/// The rows of a task seen for the first time: what its history and pull request still say happened, then where it
+/// stands. The history does not say when a task became specd, so that shows as backlog.
+fn rebuilt(conn: &Connection, t: &BoardTask, now_ms: i64) -> Result<Vec<WorkStep>, StoreError> {
+    use work_state as s;
+    let seen = seen_events(conn, t)?;
+
     let research = matches!(t.item.kind.trim().to_ascii_lowercase().as_str(), "spec" | "research");
     let mut out: Vec<WorkStep> = Vec::new();
     let (mut holder, mut linked, mut merged, mut state) = (String::new(), false, false, String::new());
@@ -132,6 +147,10 @@ fn rebuilt(conn: &Connection, t: &BoardTask, now_ms: i64) -> Result<Vec<WorkStep
                     holder = who;
                 }
                 state = to;
+                // Taken back, finished or waiting again: whoever had it no longer does.
+                if !matches!(state.as_str(), s::CLAIMED | s::BLOCKED | s::REVIEW) {
+                    holder.clear();
+                }
                 match state.as_str() {
                     s::CLAIMED if merged => WorkStep::new("merged", false, false, &holder),
                     s::CLAIMED if linked => WorkStep::new("review", false, false, &holder),
@@ -231,7 +250,8 @@ fn record_one(conn: &Connection, t: &BoardTask, now_ms: i64) -> Result<usize, St
     let mut n = 0;
     // A step entered and left since the last look shows only in the history.
     if moved_since(conn, &t.item.id, last.at)? {
-        for mut step in rebuilt(conn, t, now_ms)?.into_iter().filter(|s| s.at > last.at) {
+        let seen_to = last.at;
+        for mut step in rebuilt(conn, t, now_ms)?.into_iter().filter(|s| s.at > seen_to) {
             step.rebuilt = false;
             if step.who.is_empty() && step.step == now.step {
                 step.who = now.who.clone();

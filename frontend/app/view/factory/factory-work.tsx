@@ -20,7 +20,7 @@ import { duration, stepColours, type StepColour } from "../kanban/task-steps";
 import { TaskTime } from "../kanban/task-timeline";
 import { stageEmoji } from "./factory-emoji";
 import { FactoryTimeline } from "./factory-timeline";
-import { RANGES, useFactoryWorkItems, type WorkItem, type WorkResult } from "./factory-work-data";
+import { FINISHED_LIMIT, RANGES, useFactoryWorkItems, type WorkItem, type WorkResult } from "./factory-work-data";
 
 import "../drone/drone-runs.scss";
 import "./factory-screens.scss";
@@ -212,6 +212,7 @@ function WorkFilters(props: { boards: KanbanBoardInfo[]; factory: Choice; by: Ch
             <Select value={props.range[0]()} options={RANGES.map((r) => ({ value: r.id, label: rangeWords[r.id]() }))} onChange={props.range[1]} />
         </Field>
         <SegmentedControl
+            density="compact"
             value={props.view[0]()}
             options={[
                 { value: "list", label: tr("factory.work.list") },
@@ -265,6 +266,9 @@ export function FactoryWork(props: { boards: KanbanBoardInfo[]; active: boolean;
                     <p class="drone-runs-note" role="alert">
                         {tr("factory.work.readFailed", { why: work.error() })}
                     </p>
+                </Show>
+                <Show when={work.cut().length > 0}>
+                    <p class="drone-runs-note">{tr("factory.work.cut", { max: FINISHED_LIMIT, boards: work.cut().join(", ") })}</p>
                 </Show>
                 <Show when={picked()?.task.id} keyed>
                     {(_id) => (

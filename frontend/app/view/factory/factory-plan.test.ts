@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { gateValue, planPatch, stepValue, type FactoryPlan } from "./factory-plan";
+import { edited, gateValue, planPatch, stepValue, type FactoryPlan } from "./factory-plan";
 
 const plan: FactoryPlan = {
     stages: [
@@ -29,6 +29,20 @@ describe("planPatch", () => {
         expect(patch).toEqual({
             limits: { review: { seat: null, wip: 3 } },
             gates: [plan.gates[0], { id: "tried", who: "agent", needs: "marks", resets_on: "none", by: ["a", "b"] }],
+        });
+    });
+
+    it("leaves alone what someone else changed while the person's change waited", () => {
+        const seat = edited(undefined, { seat: "reviewer" }, stepValue(plan.stages[0]));
+        const again = edited(undefined, { again: false }, gateValue(plan.gates[1]));
+        const reread: FactoryPlan = {
+            ...plan,
+            stages: [{ id: "specd", seat: "planner", wip: 5 }, plan.stages[1]],
+            gates: [plan.gates[0], { ...plan.gates[1], by: ["c"] }],
+        };
+        expect(planPatch(reread, { specd: seat }, { tried: again })).toEqual({
+            limits: { specd: { seat: "reviewer" } },
+            gates: [plan.gates[0], { id: "tried", who: "agent", needs: "marks", resets_on: "none", by: ["c"] }],
         });
     });
 });
