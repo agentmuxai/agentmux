@@ -366,8 +366,11 @@ fn carry_sessions(sessions: &[Source], mark: &str, budget: u64, bytes_per_token_
 /// read as one.
 fn holds_a_secret(text: &str) -> bool {
     // After a name, only a value with a digit in it: a capital inside a word is a product or a type name.
-    let found = scan(text).iter().any(|f| f.shape != "key-value" || f.value.chars().any(|c| c.is_ascii_digit()));
-    found || text.lines().any(writes_a_password)
+    let has_digit = |value: &str| value.chars().any(|c| c.is_ascii_digit());
+    let found = scan(text).iter().any(|f| f.shape != "key-value" || has_digit(&f.value));
+    // Bold and backticks are only marks: the text is read without them too.
+    let unmarked = scan(&text.replace(['*', '`'], "")).iter().any(|f| has_digit(&f.value));
+    found || unmarked || text.lines().any(writes_a_password)
 }
 
 /// Whether any `:` or `=` of a line follows a password's name and has a password after it.
