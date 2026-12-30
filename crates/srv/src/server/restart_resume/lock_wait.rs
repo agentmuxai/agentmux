@@ -17,15 +17,15 @@ pub(in crate::server) enum Waiting {
     Parked { uid: String, block_id: String, was_running: bool },
     /// In a tab no window showed: its controller is registered as the backstop registers it.
     InTab { block_id: String },
-    /// No block of this channel brings it back (handed over, or auto start).
-    Extra { uid: String },
+    /// No block of this channel brings it back: `handed_over` to this start, or an auto start agent.
+    Extra { uid: String, handed_over: bool },
 }
 
 impl Waiting {
     /// Which agent (or, in a tab, which pane) this is: it waits once, however many start-up paths came to it.
     fn whose(&self) -> &str {
         match self {
-            Waiting::Parked { uid, .. } | Waiting::Extra { uid } => uid,
+            Waiting::Parked { uid, .. } | Waiting::Extra { uid, .. } => uid,
             Waiting::InTab { block_id } => block_id,
         }
     }
@@ -54,13 +54,26 @@ pub(in crate::server) fn note_if_locked(left: Waiting) {
     }
 }
 
-/// The waiting agents that have no pane, for the list an exit leaves to the next start.
+/// The waiting agents that have no pane, for the list an exit leaves to the next start. Not the auto start ones noted by
+/// [`super::start_extra`]: on that list they would be resumed although auto start had been turned off.
 pub(super) fn parked_uids() -> Vec<String> {
     waiting()
         .iter()
         .filter_map(|w| match w {
-            Waiting::Parked { uid, .. } | Waiting::Extra { uid } => Some(uid.clone()),
-            Waiting::InTab { .. } => None,
+            Waiting::Parked { uid, .. } | Waiting::Extra { uid, handed_over: true } => Some(uid.clone()),
+            Waiting::Extra { handed_over: false, .. } | Waiting::InTab { .. } => None,
+        })
+        .collect()
+}
+
+/// Of those, the handed-over ones: an exit has to name them for the next start, which reads the auto start ones from
+/// their definitions.
+pub(super) fn handed_over_uids() -> Vec<String> {
+    waiting()
+        .iter()
+        .filter_map(|w| match w {
+            Waiting::Extra { uid, handed_over: true } => Some(uid.clone()),
+            _ => None,
         })
         .collect()
 }
@@ -91,7 +104,7 @@ pub(super) async fn start_waiting(state: &AppState) {
         let (uid, block_id, was_running) = match &left {
             Waiting::InTab { .. } => continue,
             Waiting::Parked { uid, block_id, was_running } => (uid.clone(), Some(block_id.clone()), *was_running),
-            Waiting::Extra { uid } => (uid.clone(), None, false),
+            Waiting::Extra { uid, .. } => (uid.clone(), None, false),
         };
         if !std::mem::take(&mut first) {
             tokio::time::sleep(super::GAP).await;

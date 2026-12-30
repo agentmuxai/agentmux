@@ -378,7 +378,10 @@ fn not_authenticated(ev: &Evidence<'_>) -> Option<AgentFailure> {
     // The CLI holds no sign-in at all (Claude: "Not logged in · Please run /login"): it sent nothing, so nothing was
     // rejected. The pane and the Swarm read this title, and say "not signed in" rather than "refused". The whole line
     // and no 401: a harness shows a refused request as "HTTP 401 Not logged in", and other tools say "not logged into".
-    if hay.contains("not logged in") && hay.contains("please run /login") && !mentions_http_status(&hay, "401") {
+    // Claude Code words a key refused behind a gateway the same way, with the 401 only on its result frame.
+    let refused = mentions_http_status(&hay, "401")
+        || ev.result_frame.and_then(|f| f.get("api_error_status")).and_then(|s| s.as_i64()) == Some(401);
+    if hay.contains("not logged in") && hay.contains("please run /login") && !refused {
         return Some(ev.failure(FailureClass::Auth, "Not signed in", "This agent isn't signed in. Sign in to start it.", false));
     }
     if hay.contains("authentication_error")

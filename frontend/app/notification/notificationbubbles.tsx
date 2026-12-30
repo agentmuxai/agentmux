@@ -68,13 +68,7 @@ const ToastStackBar = (props: { more: number; onShowMore: () => void; onDismissA
                 {t("toasts.more", { count: props.more })}
             </Button>
         </Show>
-        <Button
-            class="notification-dismiss-all"
-            density="compact"
-            // A pointer press leaves the caret where it is (a composer, say).
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={props.onDismissAll}
-        >
+        <Button class="notification-dismiss-all" density="compact" onClick={props.onDismissAll}>
             {t("toasts.dismissAll")}
         </Button>
     </div>
@@ -144,7 +138,10 @@ const NotificationBubbles = (): JSX.Element => {
             <ToastAnnouncer notifications={notifications} />
             <Show when={isOpen() && !notificationPopoverMode()}>
                 <ToastStackBox setStack={setStack} style={floatingStyles() as JSX.CSSProperties}>
-                    <div class="notification-bubbles-body">
+                    {/* A pointer press on a card, a gap or a button leaves the caret where it is (a terminal, a
+                        composer). Nothing here needs the press: without this it drops the caret to <body>, and what is
+                        typed next is lost. The stack's scrollbar is outside this box. */}
+                    <div class="notification-bubbles-body" onMouseDown={(e) => e.preventDefault()}>
                         <Show when={shownCount() > 1}>
                             <ToastStackBar more={more()} onShowMore={() => setExpanded(true)} onDismissAll={dismissAll} />
                         </Show>

@@ -129,6 +129,8 @@ pub(crate) fn health_report(state: &AppState, messaging: &MessagingHealth) -> Va
         map.insert("remote_ops".into(), json!(if super::enabled(state) { "on" } else { "off" }));
         // Incoming LAN requests refused, still unanswered after a few seconds, or timed out since this srv started.
         map.insert("lan_refusals".into(), crate::server::lan_watch::counts());
+        // Delivered messages that could not be written to the record that keeps a second copy from being delivered.
+        map.insert("delivered_record".into(), json!({ "failed_writes": crate::backend::delivered_record::failed_writes() }));
     }
     report
 }

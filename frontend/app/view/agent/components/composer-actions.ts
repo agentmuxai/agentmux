@@ -15,7 +15,7 @@ import { MENU_ICON } from "@/app/util/menu-icons";
 import { isBangCommand } from "../bang-command";
 import { attachmentNoun, fileKind } from "../attachments/file-kind";
 import { holdsWords, joinDraft, noteComposerDraftRead, noteComposerOpenedWith } from "../composer-restore";
-import { getComposerDraft, saveSentHistory, SENT_HISTORY_MAX, setComposerDraft } from "../reload-persistence";
+import { getComposerDraft, saveSentHistory, SENT_HISTORY_MAX, setComposerDraft, setStashedDraft } from "../reload-persistence";
 import { agentDraft, flushAgentDraft, keepDraftFiles, rememberSent, saveAgentDraft, takeDraftFiles } from "../agent-input-history";
 import type { SlashCommand } from "../commands/types";
 import { settlePastedCopies } from "../hooks/pasted-copies";
@@ -53,6 +53,7 @@ export function writeComposerValue(c: ComposerCtx, text: string): void {
     const ta = c.textarea();
     if (!ta) return;
     ta.value = text;
+    storeStashBefore(c, text);
     if (c.draftBlockId) setComposerDraft(c.draftBlockId, text);
     keepDraft(c, text);
 }
@@ -72,15 +73,17 @@ export function acceptCompletion(c: ComposerCtx, cmd: SlashCommand): void {
  * caret. Deliberately does NOT dispatch an `input` event, so it never trips the history-cursor reset
  * in `handleInput`. It consumes the Undo snapshot: every caller is a fresh edit that supersedes it,
  * as typing does (the undo-restore reads the snapshot as its `text` argument first). With
- * `keepForUndo`, what the box held becomes the new snapshot: for a write that replaces typed text.
+ * `keepForUndo`, what the box held becomes the new snapshot: for a write that replaces typed text. `shown`: a sent
+ * message being looked at, which the stored draft does not take.
  */
-export function setComposerValue(c: ComposerCtx, text: string, caret: "start" | "end" = "end", keepForUndo = false): void {
+export function setComposerValue(c: ComposerCtx, text: string, caret: "start" | "end" = "end", keepForUndo = false, shown = false): void {
     const ta = c.textarea();
     if (!ta) return;
     const typed = ta.value;
     c.escClearedDraft = keepForUndo && typed.trim() && typed !== text ? typed : null;
     c.undoWhile = text;
-    writeComposerValue(c, text);
+    if (shown) ta.value = text;
+    else writeComposerValue(c, text);
     const pos = caret === "start" ? 0 : text.length;
     ta.setSelectionRange(pos, pos);
     c.setIsBangCmd(isBangCommand(text));
@@ -102,6 +105,7 @@ export function handleInput(c: ComposerCtx): void {
     // Any real keystroke supersedes the Esc-cleared snapshot, so Ctrl/Cmd+Z falls through to native undo.
     c.escClearedDraft = null;
     // Persist the draft synchronously (a Map.set needs no debounce, and must not depend on the optional onTyping).
+    if (ta) storeStashBefore(c, ta.value);
     if (c.draftBlockId && ta) setComposerDraft(c.draftBlockId, ta.value);
     if (ta) keepDraft(c, ta.value);
     markStart("agent-keystroke");
@@ -150,6 +154,17 @@ export function composerUndoItems(c: ComposerCtx): ContextMenuItem[] {
             click: () => undoComposer(c),
         },
     ];
+}
+
+/** Keep, or with "" forget, what was typed before a sent message was looked at. The stored draft still holds it. */
+export function stashDraft(c: ComposerCtx, text: string): void {
+    c.hist.draft = text;
+    if (c.draftBlockId) setStashedDraft(c.draftBlockId, "");
+}
+
+/** The stored draft is about to take `text`: what was left behind is stored apart, or a remount would lose it. */
+function storeStashBefore(c: ComposerCtx, text: string): void {
+    if (c.draftBlockId && c.hist.draft && text !== c.hist.draft) setStashedDraft(c.draftBlockId, c.hist.draft);
 }
 
 /** Record a sent message in the shell-style history, skipping a consecutive duplicate. */
@@ -215,14 +230,16 @@ export function handleSend(c: ComposerCtx): boolean {
     if (c.draftBlockId) void settlePastedCopies(c.draftBlockId, message);
     recordSent(c, message);
     c.hist.pos = c.sentHistory.length;
-    c.hist.draft = "";
     // Hide the suggestion that is current in meta right now (useComposerPlaceholder).
     c.maskCurrentSuggestion();
-    writeComposerValue(c, "");
+    // What was being typed when an older message was taken to be sent again is back in the box, unless it just went.
+    const back = c.hist.draft === message ? "" : c.hist.draft;
+    writeComposerValue(c, back);
+    stashDraft(c, "");
     // A sent message supersedes any pending Esc-cleared snapshot: the empty box must not resurrect old text via Ctrl/Cmd+Z.
     c.escClearedDraft = null;
     c.setAutocompletePrefix(null);
-    c.setIsBangCmd(false);
+    c.setIsBangCmd(isBangCommand(back));
     // Scroll the new user message into view (the document signal is flushed synchronously before this point).
     c.props.onTyping?.();
     markEnd("agent-submit", "sent");
@@ -259,10 +276,15 @@ export function restoreDraftOnMount(c: ComposerCtx): void {
         // What was typed or sent while the answer was out is written now.
         if (ta.value !== own) saveAgentDraft(agent, ta.value);
         if (!stored) return;
-        // Beside text of this window's own, only what stands behind that text in the stored draft is new.
+        // Beside text of this window's own, only what stands behind that text in the stored draft is new. What this
+        // window has set aside may stand in front of it, put there when the composer last went: that is not new either.
         const kept = own.trimEnd();
-        const added = !kept ? stored.text : stored.text.startsWith(`${kept}\n\n`) ? stored.text.slice(kept.length + 2) : "";
-        if (!added || holdsWords(ta.value, added)) return;
+        const aside = c.hist.draft.trimEnd();
+        const rest = aside && stored.text.startsWith(`${aside}\n\n`) ? stored.text.slice(aside.length + 2) : stored.text;
+        const behind = (text: string) => (text === kept ? "" : text.startsWith(`${kept}\n\n`) ? text.slice(kept.length + 2) : null);
+        const added = !kept ? rest : (behind(stored.text) ?? behind(rest) ?? "");
+        // What this window has set aside is not new: it comes back by Esc or a send.
+        if (!added || added === c.hist.draft || holdsWords(ta.value, added)) return;
         if (!ta.value && !kept) restore(added);
         else {
             const { value, selectionStart, selectionEnd } = ta;

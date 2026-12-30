@@ -246,7 +246,7 @@ async fn a_rebind_clears_only_the_failures_of_the_old_account() {
     let before = failed_panes(&state.mstore, &state.identity_store, "agent-x", "claude-code");
     assert_eq!(before.len(), 2, "alias and canonical provider are the same");
     assert!(failed_panes(&state.mstore, &state.identity_store, "agent-x", "github").is_empty(), "another provider's link changes nothing");
-    assert_eq!(after_rebind(&state.mstore, &state.event_bus, before, "new"), 1);
+    assert_eq!(after_rebind(&state.mstore, &state.identity_store, &state.event_bus, before, "new"), 1);
     assert_eq!(stored_failure(&state, &old), None, "its run was on the old account");
     assert!(stored_failure(&state, &already).is_some(), "it failed on the new account itself");
     assert!(stored_failure(&state, &other_agent).is_some(), "another agent");
@@ -267,7 +267,7 @@ async fn linking_an_api_key_account_clears_the_stored_sign_in_failure_of_a_claud
     let before = failed_panes(&state.mstore, &state.identity_store, "agent-claude", "anthropic");
     assert_eq!(before.len(), 1, "an anthropic API-key matches a claude agent's failure");
 
-    assert_eq!(after_rebind(&state.mstore, &state.event_bus, before, "key-acct"), 1);
+    assert_eq!(after_rebind(&state.mstore, &state.identity_store, &state.event_bus, before, "key-acct"), 1);
     assert_eq!(stored_failure(&state, &pane), None, "the failure is gone without a send");
     cleanup(&[&pane]);
 }
@@ -348,7 +348,7 @@ async fn a_rebind_lifts_the_mark_and_leaves_a_failure_that_is_not_the_accounts()
     mark_launch_blocked(&state, &block, json!({}));
     let before = failed_panes(&state.mstore, &state.identity_store, "m2", "claude");
 
-    assert_eq!(after_rebind(&state.mstore, &state.event_bus, before, "acct-new"), 1);
+    assert_eq!(after_rebind(&state.mstore, &state.identity_store, &state.event_bus, before, "acct-new"), 1);
     assert!(!marked(&state, &block));
     assert!(stored_failure(&state, &block).is_some());
     cleanup(&[&block]);
@@ -363,6 +363,20 @@ async fn a_host_accounts_sign_in_leaves_a_container_agents_mark() {
     mark_launch_blocked(&state, &block, json!({ "agentMode": "container" }));
 
     clear_signed_out(&state.mstore, &state.identity_store, &state.event_bus, "acct-a");
+    assert!(marked(&state, &block), "the container's own sign-in is still missing");
+    cleanup(&[&block]);
+}
+
+/// A container agent is not given a plan's sign-in, so linking one leaves its mark.
+#[tokio::test]
+async fn a_linked_plan_leaves_a_container_agents_mark() {
+    let state = test_state();
+    let tab = new_tab(&state).await;
+    let block = pane(&state, &tab, "m4", "Boxed", "", None, false).await;
+    mark_launch_blocked(&state, &block, json!({ "agentMode": "container" }));
+    let before = failed_panes(&state.mstore, &state.identity_store, "m4", "claude");
+
+    after_rebind(&state.mstore, &state.identity_store, &state.event_bus, before, "plan-acct");
     assert!(marked(&state, &block), "the container's own sign-in is still missing");
     cleanup(&[&block]);
 }
@@ -467,9 +481,9 @@ async fn only_a_move_to_a_working_login_tells_the_agent_it_is_signed_in() {
     let unchecked = pane(&state, &tab, "t3", "Unchecked", "old", Some(failure("auth", None, None)), false).await;
     let before = |agent: &str| failed_panes(&state.mstore, &state.identity_store, agent, "claude");
 
-    assert_eq!(after_rebind_telling(&state.mstore, &state.event_bus, before("t2"), "", true), 1, "an unlink clears the failure");
-    assert_eq!(after_rebind_telling(&state.mstore, &state.event_bus, before("t3"), "new", false), 1, "an unchecked key clears it too");
-    assert_eq!(after_rebind_telling(&state.mstore, &state.event_bus, before("t1"), "new", true), 1);
+    assert_eq!(after_rebind_telling(&state.mstore, &state.identity_store, &state.event_bus, before("t2"), "", true), 1, "an unlink clears the failure");
+    assert_eq!(after_rebind_telling(&state.mstore, &state.identity_store, &state.event_bus, before("t3"), "new", false), 1, "an unchecked key clears it too");
+    assert_eq!(after_rebind_telling(&state.mstore, &state.identity_store, &state.event_bus, before("t1"), "new", true), 1);
     for _ in 0..50 {
         if crate::backend::reactive::held_notes::attach(&moved, "x").0.contains("Signed in again at") {
             break;
@@ -498,7 +512,7 @@ async fn a_move_names_the_signed_out_pane_at_the_relink_but_tells_it_only_after_
     let moved = pane(&state, &tab, "u1", "Moved-later", "old", Some(failed), false).await;
     let before = failed_panes(&state.mstore, &state.identity_store, "u1", "claude");
 
-    let (cleared, signed_out) = rebind_clearing(&state.mstore, &state.event_bus, before, "new", true);
+    let (cleared, signed_out) = rebind_clearing(&state.mstore, &state.identity_store, &state.event_bus, before, "new", true);
     assert_eq!(cleared, 1);
     assert_eq!(signed_out, vec![Failed { block_id: moved.clone(), failed_at_ms: Some(1_700_000_000_000), reason: FailedReason::LoginExpired }]);
     assert!(stored_failure(&state, &moved).is_none(), "the failure is cleared at the relink");
@@ -524,7 +538,7 @@ async fn a_rebind_for_an_agent_with_no_account_linked_records_no_account_linked_
     let moved = pane(&state, &tab, "nolink1", "NoLink", "old", Some(failed), false).await;
     let before = failed_panes(&state.mstore, &state.identity_store, "nolink1", "claude");
 
-    let (cleared, signed_out) = rebind_clearing(&state.mstore, &state.event_bus, before, "new", true);
+    let (cleared, signed_out) = rebind_clearing(&state.mstore, &state.identity_store, &state.event_bus, before, "new", true);
     assert_eq!(cleared, 1);
     assert_eq!(signed_out, vec![Failed {
         block_id: moved.clone(),
@@ -1681,7 +1695,7 @@ async fn linking_the_last_account_again_lifts_what_having_none_left() {
     let own = pane(&state, &tab, "r1", "Own", "acct-a", Some(failure("auth", None, None)), false).await;
 
     let before = failed_panes(&state.mstore, &state.identity_store, "r1", "claude");
-    assert_eq!(after_rebind(&state.mstore, &state.event_bus, before, "acct-a"), 2);
+    assert_eq!(after_rebind(&state.mstore, &state.identity_store, &state.event_bus, before, "acct-a"), 2);
     assert_eq!(stored_failure(&state, &refused), None);
     assert!(!marked(&state, &stopped));
     assert!(stored_failure(&state, &own).is_some(), "the account refused this run itself");

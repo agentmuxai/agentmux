@@ -243,10 +243,10 @@ describe("a link to a card", () => {
     });
 });
 
-describe("AgentMux Cloud", () => {
+describe("the AgentMux tile", () => {
     it("is connected, with its email, when its session works", () => {
         const c = byKey(connectorEntries([], CLOUD_OK), "agentmux");
-        expect(c.name).toBe("AgentMux Cloud");
+        expect(c.name).toBe("AgentMux");
         expect(c.state).toBe("Connected · cloud@example.com");
         expect(c.control).toBe("open");
     });

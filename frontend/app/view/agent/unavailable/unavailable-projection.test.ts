@@ -16,6 +16,14 @@ describe("projectUnavailable", () => {
         expect(p.tone).toBe("error");
     });
 
+    it("says a rejected key is to be replaced, not signed in to", () => {
+        const p = projectUnavailable({ reason: "signed_out", key: "Anthropic" }, NOW);
+        expect(p.chip).toBe("Key rejected");
+        expect(p.line).toBe("Replace the key");
+        expect(p.tooltip).toContain("The Anthropic API key was rejected");
+        expect(p.tone).toBe("error");
+    });
+
     it("says an agent not signed in without claiming sign-in was refused", () => {
         const p = projectUnavailable({ reason: "signed_out", notSignedIn: true }, NOW);
         expect(p.chip).toBe("Signed out");

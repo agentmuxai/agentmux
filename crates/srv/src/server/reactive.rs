@@ -311,6 +311,7 @@ pub(crate) mod lan_continuity; pub(crate) mod lan_handover;
 pub(crate) mod lan_refusals;
 pub(crate) mod lan_cause;
 pub(crate) mod replay;
+mod record_watch;
 mod register;
 pub(super) use register::handle_reactive_register;
 #[cfg(test)]
@@ -842,7 +843,7 @@ use super::jekt_hold::{hold_applies, hold_before_delivery};
 
 mod cloud_month;
 mod cloud_tier;
-pub(in crate::server) use cloud_tier::{cloud_relay_verdict, try_cloud_relay, CloudVerdict};
+pub(in crate::server) use cloud_tier::{cloud_relay_verdict, CloudVerdict};
 
 pub(super) async fn handle_reactive_agents(
     State(state): State<AppState>,
@@ -1457,11 +1458,11 @@ mod one_delivery_tests;
 #[path = "tests/reactive/absent_route_tests.rs"]
 mod absent_route_tests;
 
-/// Tier-4 (cloud relay) gating tests: the decisions `try_cloud_relay` makes before it would
+/// Tier-4 (cloud relay) gating tests: the decisions `cloud_relay_verdict` makes before it would
 /// touch the network, the guards that keep it from firing when it must not. The wire contract
 /// (headers, body shape, status handling) is tested against a stub relay in
 /// `crate::muxbus::relay`'s own tests. A `test_state()` has no muxbus credential, so any path
-/// that reaches token resolution returns `None` and no request is made; the tests assert `None`
+/// that reaches token resolution is skipped and no request is made; the tests assert that
 /// rather than mock the relay, because the point is which guard stopped it, and each test
 /// isolates one.
 #[cfg(test)]

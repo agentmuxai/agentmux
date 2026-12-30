@@ -282,7 +282,7 @@ describe("removing a window that holds unsaved Editor text", () => {
     it("asks first, naming the window and how many files, and removes only on yes", async () => {
         h.windowRecord = async () => ({ meta: { "window:unsavedfiles": 2 } });
         await remove();
-        expect(h.modals[0].props.title).toBe("Window 2 has 2 unsaved files. Remove it from Default Workspace?");
+        expect(h.modals[0].props.title).toBe("Window 2 has 2 unsaved items. Remove it from Default Workspace?");
         expect(h.modals[0].props.description).toContain("The unsaved text is lost.");
         expect(h.calls).toEqual(["agents:win-2"]);
         await h.modals[0].props.onConfirm();
@@ -293,7 +293,7 @@ describe("removing a window that holds unsaved Editor text", () => {
         h.agents = [agent("Korp", true)];
         h.windowRecord = async () => ({ meta: { "window:unsavedfiles": 1 } });
         await remove();
-        expect(h.modals[0].props.title).toBe("Window 2 has 1 unsaved file. Remove it from Default Workspace?");
+        expect(h.modals[0].props.title).toBe("Window 2 has 1 unsaved item. Remove it from Default Workspace?");
         expect(h.modals[0].props.description).toContain("The unsaved text is lost.");
         expect(h.modals[0].props.description).toContain("keeps running");
     });

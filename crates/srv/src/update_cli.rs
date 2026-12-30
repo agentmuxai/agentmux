@@ -310,20 +310,23 @@ fn waiting_line(n: u32) -> String {
     format!("Waiting for {n} agent{} to finish {}turn.", if n == 1 { "" } else { "s" }, if n == 1 { "its " } else { "their " })
 }
 
-/// Said while Editor files must be saved first (0: how many couldn't be read). Going on without them is a click in the page.
+/// Said while unsaved changes hold the restart (0: how many couldn't be read). Going on without them is a click in the page.
 fn unsaved_line(files: u32) -> String {
     let what = match files {
-        0 => "Files may have unsaved changes in an AgentMux window.".to_string(),
-        1 => "1 file has unsaved changes in an AgentMux window.".to_string(),
-        n => format!("{n} files have unsaved changes in an AgentMux window."),
+        0 => "Something may have unsaved changes in an AgentMux window.".to_string(),
+        1 => "1 item has unsaved changes in an AgentMux window.".to_string(),
+        n => format!("{n} items have unsaved changes in an AgentMux window."),
     };
-    format!("{what} Save them there, or press Restart anyway in the page.")
+    format!("{what} Save or discard the changes there, or press Restart anyway in the page.")
 }
 
 /// Why a waiting upgrade waits: files to save first, else the agents in a turn, else a command in a terminal.
 fn held_line(d: &PlanDownload) -> String {
     match d.unsaved_files {
         Some(files) => unsaved_line(files),
+        None if d.keyring_locked => {
+            "The keyring is locked. The upgrade goes on once it is unlocked, or press Restart anyway in the page.".to_string()
+        }
         None if d.terminal_command && d.waiting_for == 0 => {
             "A command is still running in a terminal. The upgrade goes on when it ends, or press Restart anyway in the page.".to_string()
         }

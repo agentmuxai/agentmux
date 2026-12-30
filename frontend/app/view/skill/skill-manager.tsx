@@ -33,6 +33,7 @@ import { appHereFact, appPlatform, appStatus, filterSkills, firstRoute, type App
 import "./skill-import.scss";
 import "../agent/components/AgentPrimitiveModal.scss";
 import { Button, Card, CardGrid, ConfirmPanel, Pill, Switch, TextArea, TextInput } from "@/app/element/ui";
+import { holdUnsaved } from "@/app/view/editor/unsaved-holders";
 import { focusOnOpen } from "@/util/focusutil";
 
 /** The agents a skill is bound to, each with Unbind. */
@@ -505,6 +506,7 @@ function SkillForm(p: { model: SkillCatalogModel; draft: Accessor<SkillDraft> })
     const draft = p.draft;
     return (
         <form
+            ref={holdUnsaved(() => (model.unsaved() ? t("unsaved.skill") : null))}
             class="agent-primitive-modal-form"
             onSubmit={(e) => {
                 e.preventDefault();

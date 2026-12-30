@@ -578,6 +578,13 @@ pub fn current_status() -> AppUpdateStatus {
         .unwrap_or_else(|| AppUpdateStatus::initial(env!("CARGO_PKG_VERSION")))
 }
 
+/// Makes `status` what srv knows. For a test in a program of its own: every test of a program shares the one status.
+#[cfg(test)]
+pub(crate) fn set_status_for_tests(status: AppUpdateStatus) {
+    EVENT_BUS.get_or_init(|| Arc::new(crate::backend::eventbus::EventBus::new()));
+    *STATUS.get_or_init(|| RwLock::new(AppUpdateStatus::initial(env!("CARGO_PKG_VERSION")))).write() = status;
+}
+
 /// The latest release's tag, from where `releases/latest` redirects to. Not
 /// the API, so not its limit.
 async fn latest_tag(web: &reqwest::Client) -> Result<String, String> {

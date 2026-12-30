@@ -79,8 +79,8 @@ afterEach(() => {
 
 const card = () => screen.getByRole("button", { name: /^me@example\.com/ });
 /** A Google account is a line in the Google tile, not a card. */
-const line = () => document.querySelector<HTMLElement>(".google-account")!;
-const detailsToggle = () => line().querySelector<HTMLElement>(".google-account-details-toggle")!;
+const line = () => document.querySelector<HTMLElement>(".tile-account")!;
+const detailsToggle = () => line().querySelector<HTMLElement>(".tile-account-details-toggle")!;
 
 /** Renders Connectors' list and opens the connected connector `key`: its account cards show. */
 async function openConnector(key: string) {
@@ -93,8 +93,8 @@ async function openConnector(key: string) {
 describe("a Google account's line, and another account's card", () => {
     it("shows the email, Connected, and the client it uses", async () => {
         await openConnector("google");
-        expect(line().querySelector(".google-account-name")?.textContent).toBe("me@example.com");
-        expect(line().querySelector(".google-account-note")).toBeNull();
+        expect(line().querySelector(".tile-account-name")?.textContent).toBe("me@example.com");
+        expect(line().querySelector(".tile-account-note")).toBeNull();
         expect(screen.getAllByRole("img", { name: "Connected" }).length).toBeGreaterThan(0);
         expect(screen.getAllByText("Your own client").length).toBeGreaterThan(0);
         expect(screen.queryByRole("button", { name: "Reconnect" })).toBeNull();
@@ -114,14 +114,14 @@ describe("a Google account's line, and another account's card", () => {
         // It runs in the details, which show the browser prompt.
         await waitFor(() => expect(line()).toBeTruthy());
         expect(detailsToggle().getAttribute("aria-expanded")).toBe("true");
-        expect(line().querySelector(".google-account-note")?.textContent).toBe("Reconnect needed");
+        expect(line().querySelector(".tile-account-note")?.textContent).toBe("Reconnect needed");
         expect(await screen.findByText(/Waiting for browser authorization/)).toBeTruthy();
     });
 
     it("says which permissions weren't granted", async () => {
         setOAuthNote("g1", { missingScopes: [CAL] });
         await openConnector("google");
-        expect(line().querySelector(".google-account-note")?.textContent).toBe(
+        expect(line().querySelector(".tile-account-note")?.textContent).toBe(
             "Partly granted: Calendar events wasn't allowed",
         );
     });
