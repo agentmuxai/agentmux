@@ -14,7 +14,8 @@ export const atlasPaneTab = lazyPaneTab({
     icon: "map",
     defaultColor: "red",
     // Applies `term:zoom` as CSS zoom; the map fills the pane edge to edge.
-    capabilities: { paneZoom: {}, noPadding: true },
+    // holdsDrafts: the broadcast box typed here stays while another tab of the pane shows.
+    capabilities: { holdsDrafts: true, paneZoom: {}, noPadding: true },
     members: ["liveTitle"],
     load: () => import("./atlas-instance"),
 });

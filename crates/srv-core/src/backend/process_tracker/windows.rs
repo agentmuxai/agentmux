@@ -260,17 +260,18 @@ impl TrackerHandle for JobObjectTracker {
         }
     }
 
-    fn leave_programs_with_windows(&self) -> Vec<u32> {
+    fn leave_programs_with_windows(&self, remembered: &super::ancestry::Ancestry) -> Vec<u32> {
         let mut ended = 0;
         let mut kept = HashSet::new();
         // What is being ended may have started something meanwhile: look again until nothing is left to end.
         for _ in 0..4 {
             let members = self.list_members();
             let windows = pids_showing_a_window();
-            kept = keep::programs_with_windows(&members, |p| keep::Looks {
+            let looks = |p: &TrackedProcess| keep::Looks {
                 gui: std::fs::File::open(&p.command).ok().and_then(|mut f| keep::is_gui_executable(&mut f)),
                 window: windows.contains(&p.pid),
-            });
+            };
+            kept = keep::programs_with_windows(&members, looks, remembered);
             let end: Vec<u32> = members.iter().map(|p| p.pid).filter(|pid| !kept.contains(pid)).collect();
             if end.is_empty() {
                 break;

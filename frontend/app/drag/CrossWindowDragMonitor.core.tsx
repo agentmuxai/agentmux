@@ -11,6 +11,7 @@
  */
 
 import { atoms, getApi } from "@/store/global";
+import { askBeforeMoving } from "@/app/view/editor/editor-unsaved-reveal";
 import { sleep } from "@/util/util";
 import { isSelfRelease } from "./pane-self-release";
 import { paneDragPayload, paneTearOffOf } from "./pane-tearoff";
@@ -200,6 +201,11 @@ async function handleCrossWindowDragEnd(
         }
 
         if (targetWindow && targetWindow !== src) {
+            // The pane is built again there from what is saved: what is not is asked about first, as before a tear-off.
+            if (dragType === "pane" && !(await askBeforeMoving(tearOffMembers))) {
+                await api.cancelCrossDrag(dragId);
+                return;
+            }
             await performCrossWindowDrop(dragType, dragPayloadForApi, workspace.oid, activeTabId);
             await api.completeCrossDrag(dragId, targetWindow, cursorPoint.x, cursorPoint.y);
         } else if (!targetWindow && !isTabHeldInWindow(payload)) {

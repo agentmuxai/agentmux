@@ -137,6 +137,7 @@ export function useFailureHandling(p: {
     // Held "send now" messages go out at the next tool call or turn end
     // (hooks/useTurnReconciliation.ts).
     useHeldMessageDelivery({
+        blockId: model.blockId,
         paneModel,
         hasHeldMessages: commands.hasHeldMessages,
         flushHeldMessages: commands.flushHeldMessages,

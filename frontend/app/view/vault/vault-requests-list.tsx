@@ -18,7 +18,7 @@ import type { VaultRequest } from "@/types/rpc/VaultRequest";
 import { errorText } from "./vault-action";
 import { vaultKind } from "./vault-kinds";
 import { RequestDetails } from "./vault-request-details";
-import { declineRequest, denyAllFrom, pendingFrom, vaultRequests, vaultUses } from "./vault-store";
+import { askerKey, declineRequest, denyAllFrom, pendingFrom, vaultRequests, vaultUses } from "./vault-store";
 import { CLIP, clip } from "./vault-clip";
 import { Clipped, createUseAnswer, promptTitle, UseQuestion } from "./vault-use-question";
 import { t } from "@/app/i18n/i18n";
@@ -119,12 +119,11 @@ export function VaultRequestsList(props: { onFill: (r: VaultRequest) => void; fo
     const isFocused = (id: string) => !!id && props.focused?.() === id;
     const uses = byId(vaultUses);
     const requests = byId(vaultRequests);
+    const asked = (key: string) => [...vaultUses(), ...vaultRequests()].find((r) => askerKey(r) === key);
+    /** The agents waiting on more than one, by [`askerKey`]. */
     const several = createMemo(() => {
-        const agents = new Map<string, string>();
-        for (const a of [...vaultUses().map((u) => u.agent), ...vaultRequests().map((r) => r.agent)]) {
-            if (!agents.has(a.toLowerCase())) agents.set(a.toLowerCase(), a);
-        }
-        return [...agents.values()].filter((a) => pendingFrom(a) > 1);
+        const keys = new Set([...vaultUses(), ...vaultRequests()].map(askerKey));
+        return [...keys].filter((key) => pendingFrom(asked(key)!) > 1);
     });
     return (
         <Show when={vaultUses().length + vaultRequests().length > 0}>
@@ -136,16 +135,19 @@ export function VaultRequestsList(props: { onFill: (r: VaultRequest) => void; fo
                 <Show when={several().length > 0}>
                     <div class="vault-requests-deny-all" data-operator-only="" data-operator-item="">
                         <For each={several()}>
-                            {(agent) => (
-                                <Button
-                                    tone="danger"
-                                    density="compact"
-                                    onClick={() => denyAllFrom(agent)}
-                                    {...tip(clip(agent, CLIP.name) === agent ? undefined : agent)}
-                                >
-                                    {t("vaultRequests.denyAll", { agent: clip(agent, CLIP.name) })}
-                                </Button>
-                            )}
+                            {(key) => {
+                                const of = asked(key)!;
+                                return (
+                                    <Button
+                                        tone="danger"
+                                        density="compact"
+                                        onClick={() => denyAllFrom(of)}
+                                        {...tip(clip(of.agent, CLIP.name) === of.agent ? undefined : of.agent)}
+                                    >
+                                        {t("vaultRequests.denyAll", { agent: clip(of.agent, CLIP.name) })}
+                                    </Button>
+                                );
+                            }}
                         </For>
                     </div>
                 </Show>

@@ -18,7 +18,7 @@
 107 crates/cef/src/browser_api/act.rs::snapshot_route
 153 crates/cef/src/browser_api/routes.rs::dispatch_key
 126 crates/cef/src/browser_api/routes.rs::screenshot
-193 crates/cef/src/browser_pane/creation.rs::CreateBrowserPaneTask::Task::execute
+189 crates/cef/src/browser_pane/creation.rs::CreateBrowserPaneTask::Task::execute
 390 crates/cef/src/browser_pane/creation_views.rs::create_browser_pane_view
 119 crates/cef/src/browser_pane/creation_views.rs::resize_browser_pane_view_inner
 240 crates/cef/src/browser_pane/hwnd.rs::install_browser_pane_subclass
@@ -207,7 +207,7 @@
 163 frontend/app-init.ts::initHostNewWindow
 199 frontend/app-init.ts::initMux
 346 frontend/app/block/block.tsx::Block
-134 frontend/app/block/block.tsx::BlockFull
+127 frontend/app/block/block.tsx::BlockFull
 259 frontend/app/block/blockframe.tsx::BlockFrame_Header
 114 frontend/app/block/blockutil.tsx::ConnectionButton
 109 frontend/app/block/lazy-pane-tab.tsx::createStandIn
@@ -254,7 +254,7 @@
 141 frontend/app/view/agent/components/MyAgentsList.tsx::MyAgentsList
 128 frontend/app/view/agent/components/SeatRosterImport.tsx::SeatRosterImport
 108 frontend/app/view/agent/components/SlashCommandPicker.tsx::SlashCommandPicker
-201 frontend/app/view/agent/components/agent-picker-launch.ts::createPickerLaunch
+200 frontend/app/view/agent/components/agent-picker-launch.ts::createPickerLaunch
 120 frontend/app/view/agent/components/agent-picker-templates.ts::createTemplates
 249 frontend/app/view/agent/components/my-agents-list-data.ts::useMyAgentsData
 326 frontend/app/view/agent/components/shell-highlight/tokenize.ts::Scanner::scanListInner

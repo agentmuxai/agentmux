@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { PICKER_AGENTS, SHOT_AGENT, setup, shots as agentShots } from "./agent-shots.mjs";
-import { appClaudePin, claudePinInImage, COMPLETE_MARKER, discoveryHostPids, homeProblem, installFakeClaude, pinnedClaudeVersion, posixShim, srvExeForHost, windowsShim } from "./install-fake-claude.mjs";
+import { appClaudePin, claudePinInImage, claudePinOfSource, COMPLETE_MARKER, discoveryHostPids, homeProblem, installFakeClaude, pinnedClaudeVersion, posixShim, srvExeForHost, windowsShim } from "./install-fake-claude.mjs";
 import conversation from "./fake-claude/conversation.json" with { type: "json" };
 
 const CLI = join(__dirname, "fake-claude", "cli.mjs");
@@ -123,6 +123,8 @@ describe("install-fake-claude", () => {
         expect(claudePinInImage(Buffer.from("xx@anthropic-ai/claude-code2.1.321yy"))).toBe("2.1.321");
         expect(claudePinInImage(Buffer.from("@anthropic-ai/claude-code\u00002.1.288"))).toBe("2.1.288");
         expect(claudePinInImage(Buffer.from("no package here"))).toBeNull();
+        // The mark wins over whatever happens to sit beside the package name.
+        expect(claudePinInImage(Buffer.from("@anthropic-ai/claude-code9.9.9..agentmux-claude-pin=2.1.354;x"))).toBe("2.1.354");
     });
 
     it("takes the srv that shares the capture host's launcher", () => {
@@ -169,10 +171,21 @@ describe("install-fake-claude", () => {
         );
     });
 
-    it("reads Claude's pinned version from srv's provider table", () => {
-        const src = 'npm_package: "@other/cli",\n pinned_version: "9.9.9",\n npm_package: "@anthropic-ai/claude-code",\n // note\n pinned_version: "2.1.288",';
-        expect(pinnedClaudeVersion(src)).toBe("2.1.288");
-        expect(() => pinnedClaudeVersion("nothing here")).toThrow(/pinned_version/);
+    it("reads Claude's pinned version from the toolchain baseline", () => {
+        expect(pinnedClaudeVersion('{"providers":{"claude":{"version":"2.1.288"}}}')).toBe("2.1.288");
+        expect(() => pinnedClaudeVersion('{"providers":{}}')).toThrow(/baseline/);
+        expect(pinnedClaudeVersion()).toMatch(/^\d+\.\d+\.\d+/);
+    });
+
+    it("reads an older revision's pin from the provider table", () => {
+        const table = 'npm_package: "@other/cli",\n pinned_version: "9.9.9",\n npm_package: "@anthropic-ai/claude-code",\n // note\n pinned_version: "2.1.288",';
+        const older = (path) => {
+            if (path.endsWith("baseline.json")) throw new Error("404");
+            return table;
+        };
+        expect(claudePinOfSource(older)).toBe("2.1.288");
+        expect(claudePinOfSource(() => '{"providers":{"claude":{"version":"2.1.354"}}}')).toBe("2.1.354");
+        expect(() => claudePinOfSource((path) => older(path) && "nothing here")).toThrow(/pinned_version/);
     });
 
     it("installs under the version it is given: a build made before a pin moved looks for the old one", () => {

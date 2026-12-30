@@ -527,8 +527,8 @@ fn describe_status(st: &Value) -> String {
                 "waiting" => {
                     let held = |why: &str| d["waiting_on"].as_array().is_some_and(|on| on.iter().any(|w| s(w, "why") == why));
                     out.push_str(match (held("unsaved_files"), held("terminal_work")) {
-                        (true, true) => " A restart into it is waiting for the person to save Editor files with unsaved changes; a command also still runs in a terminal.",
-                        (true, false) => " A restart into it is waiting for the person to save Editor files with unsaved changes.",
+                        (true, true) => " A restart into it is waiting for the person to save or discard unsaved changes; a command also still runs in a terminal.",
+                        (true, false) => " A restart into it is waiting for the person to save or discard unsaved changes.",
                         (false, true) => " A restart into it is waiting for the person's answer: a command still runs in a terminal.",
                         (false, false) => " A restart into it is waiting for agents to finish their turn.",
                     });
@@ -657,9 +657,9 @@ mod tests {
         // What a restart waits for: agents, the person's unsaved files, or their answer about a command in a terminal.
         for (whys, words) in [
             (&["turn"][..], &["waiting for agents to finish"][..]),
-            (&["unsaved_files"], &["waiting for the person to save Editor files"]),
+            (&["unsaved_files"], &["waiting for the person to save or discard unsaved changes"]),
             (&["terminal_work"], &["waiting for the person's answer: a command still runs in a terminal"]),
-            (&["unsaved_files", "terminal_work"], &["save Editor files", "a command also still runs in a terminal"]),
+            (&["unsaved_files", "terminal_work"], &["save or discard unsaved changes", "a command also still runs in a terminal"]),
         ] {
             let mut waiting = st.clone();
             waiting["download"]["state"] = json!("waiting");

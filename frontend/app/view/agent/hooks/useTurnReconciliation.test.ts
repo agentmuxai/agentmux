@@ -1,11 +1,13 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import type { BlockControllerRuntimeStatus } from "@/types/rpc/BlockControllerRuntimeStatus";
 import { createRoot, createSignal } from "solid-js";
 import { createStore } from "solid-js/store";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { recycleBlockers } from "@/app/store/recycle-blockers";
-import { DEFERRED_REFRESH_REPOLL_MS, useFocusRepoll, useHeldMessageDelivery } from "./useTurnReconciliation";
+import { sendStarts } from "../offline/own-send";
+import { DEFERRED_REFRESH_REPOLL_MS, HELD_REPOLL_MS, useFocusRepoll, useHeldMessageDelivery } from "./useTurnReconciliation";
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
@@ -81,6 +83,7 @@ describe("useHeldMessageDelivery", () => {
         const flushRefresh = vi.fn();
         const dispose = createRoot((d) => {
             useHeldMessageDelivery({
+                blockId: "b1",
                 paneModel: { state } as never,
                 hasHeldMessages: () => held,
                 flushHeldMessages: flushHeld,
@@ -187,6 +190,85 @@ describe("a deferred refresh that waits to hear the turn ended", () => {
         m.state.awaiting = true;
         m.dispose();
         await m.ask(3);
+        expect(m.getStatus).not.toHaveBeenCalled();
+    });
+});
+
+describe("a message held by a pane left on Working with no turn running", () => {
+    afterEach(() => vi.useRealTimers());
+
+    type Answer = () => Promise<Partial<BlockControllerRuntimeStatus>>;
+
+    function mount() {
+        vi.useFakeTimers();
+        const [state, setState] = createStore({
+            currentTool: null,
+            turnPhase: { kind: "Streaming" },
+            lastEventMs: 1,
+            compacting: null as object | null,
+        });
+        const idle: Answer = async () => ({ shellprocstatus: "running" });
+        const srv = { held: true, answer: idle };
+        const dispatchPane = vi.fn();
+        const getStatus = vi.fn(() => srv.answer());
+        const dispose = createRoot((d) => {
+            useHeldMessageDelivery({
+                blockId: "b1",
+                paneModel: { state, dispatchPane } as never,
+                hasHeldMessages: () => srv.held,
+                flushHeldMessages: vi.fn(),
+                flushPendingControllerRefresh: vi.fn(),
+                getControllerStatus: getStatus,
+            });
+            return d;
+        });
+        const ask = (times: number) => vi.advanceTimersByTimeAsync(times * HELD_REPOLL_MS);
+        return { setState, srv, idle, dispatchPane, getStatus, ask, dispose };
+    }
+
+    it("frees the pane on the second idle answer in a row", async () => {
+        const m = mount();
+        await m.ask(1);
+        expect(m.dispatchPane).not.toHaveBeenCalled();
+        await m.ask(1);
+        expect(m.dispatchPane).toHaveBeenCalledWith(expect.objectContaining({ type: "ReconcileTurnActive", active: false }), "system");
+        m.dispose();
+    });
+
+    it("counts again after a turn, a send, a relaunch or a question with no idle answer", async () => {
+        const m = mount();
+        const between: (() => void)[] = [
+            () => m.setState("lastEventMs", (at) => at + 1), // a turn's output
+            () => sendStarts("m1"),
+            () => (m.srv.answer = async () => ({ shellprocstatus: "running", spawn_ts_ms: 7 })), // a relaunch
+            () => (m.srv.answer = async () => ({ shellprocstatus: "running", turn_active: true })),
+            () => (m.srv.answer = async () => ({})), // no controller there
+            () => (m.srv.answer = () => Promise.reject(new Error("down"))),
+            () => (m.srv.answer = () => new Promise(() => {})), // never answered
+        ];
+        for (const start of between) {
+            m.srv.answer = m.idle;
+            await m.ask(1);
+            start();
+            await m.ask(1);
+            expect(m.dispatchPane, String(start)).not.toHaveBeenCalled();
+            m.srv.held = false; // forget this round
+            await m.ask(1);
+            m.srv.held = true;
+        }
+        m.dispose();
+    });
+
+    it("asks nothing once nothing is held, during a compaction, or after the pane has gone", async () => {
+        const m = mount();
+        m.srv.held = false;
+        await m.ask(2);
+        m.srv.held = true;
+        m.setState("compacting", {});
+        await m.ask(2);
+        m.setState("compacting", null);
+        m.dispose();
+        await m.ask(2);
         expect(m.getStatus).not.toHaveBeenCalled();
     });
 });

@@ -9,7 +9,10 @@
 // it. The spec's fallback is to hand the foreground back after the new window is mapped: this reads the active window
 // (`_NET_ACTIVE_WINDOW` of the root) before the show and, whenever the floater is the active one at a check during the
 // next few seconds, asks the window manager (the same EWMH client message a pager sends) to activate the person's
-// window again. It may flicker for a frame. macOS and native Wayland are not handled here: nothing is changed on them.
+// window again. It may flicker for a frame. Native Wayland is not handled here: nothing is changed on it.
+//
+// On macOS such a floater is not `show()`n at all: its window is ordered in without becoming key, which leaves the
+// keyboard and the app in front where they are (`order_in_without_key`).
 //
 // On Windows a floater from the warm pool is shown without activating it (`commands/pane_pool.rs`). A cold one is also
 // shown that way, but creating the browser inside it can still take the foreground, so the same watch hands it back.
@@ -17,7 +20,6 @@
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 use std::sync::Arc;
-#[cfg(any(target_os = "linux", target_os = "windows"))]
 use std::sync::Mutex;
 
 #[allow(unused_imports)]
@@ -106,22 +108,17 @@ pub(crate) fn before_show() -> Option<u32> {
 
 /// Labels of cold-path floaters (the pane pool was empty, so the window is created and shown later by the reveal path)
 /// that an agent opened without the person asking for them.
-#[cfg(any(target_os = "linux", target_os = "windows"))]
 static COLD_INACTIVE: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Remember that the cold-path floater `label` must not take the foreground when it is shown (`activate` is
 /// false: an agent opened it).
 pub(crate) fn note_cold_inactive(label: &str, activate: Option<bool>) {
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
     if activate == Some(false) {
         COLD_INACTIVE.lock().unwrap_or_else(|e| e.into_inner()).push(label.to_string());
     }
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    let _ = (label, activate);
 }
 
 /// Whether `label` was noted by [`note_cold_inactive`]. Asked once: the note is gone after it.
-#[cfg(any(target_os = "linux", target_os = "windows"))]
 pub(crate) fn take_cold_inactive(label: &str) -> bool {
     let mut cold = COLD_INACTIVE.lock().unwrap_or_else(|e| e.into_inner());
     cold.iter().position(|l| l == label).map(|i| cold.remove(i)).is_some()
@@ -135,22 +132,34 @@ pub(crate) fn keep_foreground(label: &str, floater: u32) {
     }
 }
 
-/// Show `window` (the reveal path), handing the foreground back after it when `label` was noted as one that must not
-/// take it. Every other window is shown as before.
-pub(crate) fn show_window(label: &str, window: &cef::Window) {
+/// Show a floater the person did not ask for, leaving them the keyboard.
+pub(crate) fn show_unasked(window: &cef::Window) {
+    #[cfg(target_os = "macos")]
+    if super::order_in_without_key(window.window_handle() as *mut std::ffi::c_void) {
+        return;
+    }
+    let previous = before_show();
+    window.show();
+    after_show(window, previous);
+}
+
+/// Show `window` (the reveal path), as [`show_unasked`] when `label` was noted as one that must not take the keyboard.
+/// Every other window is shown as before. Says whether it was one of those.
+pub(crate) fn show_window(label: &str, window: &cef::Window) -> bool {
     // Windows shows its cold floaters itself (`floating_pane.rs`), not through here.
-    #[cfg(target_os = "linux")]
-    let keep = take_cold_inactive(label);
-    #[cfg(not(target_os = "linux"))]
-    let keep = {
+    #[cfg(not(target_os = "windows"))]
+    let unasked = take_cold_inactive(label);
+    #[cfg(target_os = "windows")]
+    let unasked = {
         let _ = label;
         false
     };
-    let previous = if keep { before_show() } else { None };
-    window.show();
-    if keep {
-        after_show(window, previous);
+    if unasked {
+        show_unasked(window);
+    } else {
+        window.show();
     }
+    unasked
 }
 
 /// After a floater is shown without the person asking for it: hand the foreground back if the show took it. The window
@@ -298,7 +307,6 @@ mod x11 {
 mod tests {
     use super::{Watch, MAX_EPISODES};
 
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
     #[test]
     fn only_a_floater_opened_without_the_person_asking_is_noted_and_only_once() {
         super::note_cold_inactive("floating-asked", Some(true));

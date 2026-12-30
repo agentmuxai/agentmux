@@ -297,8 +297,9 @@ pub trait TrackerHandle: Send + Sync {
 
     /// The pane closing is a terminal the person opened: the programs with windows started from it, and what those
     /// started, go on when this tracker is dropped, and the rest is ended now ([`keep`]). Only a Job Object holds a
-    /// person's terminal, so elsewhere there is nothing to do. Returns the processes left.
-    fn leave_programs_with_windows(&self) -> Vec<u32> {
+    /// person's terminal, so elsewhere there is nothing to do. `remembered` is who started whom while it could still be
+    /// seen. Returns the processes left.
+    fn leave_programs_with_windows(&self, _remembered: &ancestry::Ancestry) -> Vec<u32> {
         Vec::new()
     }
 
