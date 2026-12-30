@@ -5,6 +5,7 @@
 //! refuses the move; `act_as` records that the board changed after any reply.
 
 use super::*;
+use crate::server::app_api::factory_operate::reachable;
 
 /// One `kanban.act` call: who makes it, what it asks and what the board holds.
 #[derive(Clone, Copy)]
@@ -225,7 +226,7 @@ impl Act<'_> {
         let t = self.task()?;
         let agent = req.agent.as_deref().ok_or("start: which agent?")?;
         let reg = agent_named(regs, agent).ok_or_else(|| format!("no agent named {agent} here"))?;
-        if !alive(&reg) {
+        if !reachable(state, &reg) {
             return Err(format!("{} isn't running", reg.agent_id));
         }
         let uid = reg.uid.clone().unwrap_or_default();
@@ -282,7 +283,7 @@ impl Act<'_> {
         if crate::server::assistant::holds_task(state, &t) {
             crate::server::assistant::answered(state, &t, text, actor.is_operator, now)?;
         } else {
-            let reg = holder_of(regs, &t.item).cloned().filter(alive).ok_or("its agent isn't running")?;
+            let reg = holder_of(regs, &t.item).cloned().filter(|r| reachable(state, r)).ok_or("its agent isn't running")?;
             let msg = format!(
                 "Answer{} on task {} \"{}\": {text}\n\nCarry on with it (id {}, attempt {}).",
                 if actor.is_operator { String::new() } else { format!(" from {}", quote_in_system_note(&actor.name)) },
