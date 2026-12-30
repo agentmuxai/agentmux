@@ -7,7 +7,7 @@
  * agent-input-history.ts) and the files are set aside until that agent is back in this pane.
  */
 
-import { whenPaneGone } from "@/app/util/pane-gone-delay";
+import { onPaneLeft, whenPaneGone } from "@/app/util/pane-gone-delay";
 import { paneStillInWindow } from "@/app/util/pane-in-window";
 import { draftFits, flushAgentDraft, saveAgentDraft } from "./agent-input-history";
 import { getAttachmentDraft } from "./attachments/attachment-draft";
@@ -46,6 +46,11 @@ function keepSetAside(blockId: string, agentId: string): boolean {
     return true;
 }
 
+/** For a composer that went: forget this window's copy of its pane's text, once srv has it. */
+const forgetters = new Map<string, () => void>();
+// A tear-off says at once that the pane left: it can be back before the look below.
+onPaneLeft((blockId) => forgetters.get(blockId)?.());
+
 /**
  * Call when the composer of `blockId` goes. The text is written to the agent's draft; if the pane then turns out to have
  * left this window (torn off, moved away), the window's own copy is forgotten. Kept, it would be shown when the pane comes
@@ -54,14 +59,13 @@ function keepSetAside(blockId: string, agentId: string): boolean {
  */
 export function forgetDraftIfPaneLeaves(blockId: string, agentId: string): void {
     const asideKept = keepSetAside(blockId, agentId);
-    void flushAgentDraft(agentId).then((saved) => {
-        if (!saved || !asideKept) return;
-        whenPaneGone(
-            () => paneStillInWindow(blockId),
-            () => {
-                setComposerDraft(blockId, "");
-                setStashedDraft(blockId, "");
-            }
-        );
+    const stored = flushAgentDraft(agentId).then((saved) => saved && asideKept);
+    const forget = () => {
+        setComposerDraft(blockId, "");
+        setStashedDraft(blockId, "");
+    };
+    forgetters.set(blockId, () => void stored.then((ok) => ok && forget()));
+    void stored.then((ok) => {
+        if (ok) whenPaneGone(() => paneStillInWindow(blockId), forget);
     });
 }

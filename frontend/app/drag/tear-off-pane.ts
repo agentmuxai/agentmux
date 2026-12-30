@@ -14,6 +14,7 @@
 import { askBeforeMoving } from "@/app/view/editor/editor-unsaved-reveal";
 import { WorkspaceService } from "@/app/store/services";
 import { getLayoutModelForStaticTab } from "@/layout/lib/layoutModelHooks";
+import { paneLeft } from "@/app/util/pane-gone-delay";
 import { Logger } from "@/util/logger";
 import { openFloatingPaneWindow } from "./floating-pane-open";
 import { removeTornOffPane, rollBackPaneTearOff, type PaneTearOff } from "./pane-tearoff";
@@ -76,5 +77,6 @@ export async function tearOffPane(req: PaneTearOffRequest): Promise<PaneTearOffR
     // pane left with it, so each goes (stack-safe, the pane with the last).
     const layoutModel = getLayoutModelForStaticTab();
     if (layoutModel) removeTornOffPane(layoutModel, pane.members);
+    paneLeft(pane.members);
     return "torn-off";
 }
