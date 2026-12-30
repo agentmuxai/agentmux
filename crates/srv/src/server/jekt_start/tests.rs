@@ -481,6 +481,9 @@ async fn only_an_agent_agentmux_stopped_is_still_listened_for() {
     set_always_available(&state, true);
     stopped_agent(&state, &tabs[0], "ag-asleep", true).await;
     stopped_agent(&state, &tabs[0], "ag-chosen", false).await;
+    // A closed duplicate of it is marked stopped by AgentMux, which does not undo the person's stop.
+    let duplicate = seed_agent_block(&state, &tabs[0], "ag-chosen").await;
+    crate::server::app_api::agent_attach::set_stopped_by_agentmux(&state, &duplicate, "duplicate pane");
 
     assert_eq!(sleeping_agents(&state), vec!["ag-asleep".to_string()]);
 
@@ -599,6 +602,24 @@ async fn from_the_cloud_a_new_install_starts_nothing_and_is_kept() {
     let (woken, kept) = relayed_to_sleeping("ag-cloud-new", signed_by_install("ag-cloud-new", WanInstanceStatus::New)).await;
     let back = crate::backend::reactive::held_request::request_from_held(&kept_from_the_cloud(woken, kept));
     assert_eq!(back.wan_instance.map(|i| i.status), Some(WanInstanceStatus::New), "still a new install, not an approved one");
+}
+
+/// A note asks no turn, so nothing would start the agent before the relay dropped it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn from_the_cloud_a_note_of_the_persons_own_is_kept() {
+    let note = InjectionRequest { reply: Some("none".into()), ..signed_by_install("ag-cloud-note", WanInstanceStatus::Approved) };
+    let (woken, kept) = relayed_to_sleeping("ag-cloud-note", note).await;
+    let back = crate::backend::reactive::held_request::request_from_held(&kept_from_the_cloud(woken, kept));
+    assert_eq!(back.wan_instance.map(|i| i.status), Some(WanInstanceStatus::Approved));
+}
+
+/// The row of a sender that is not an approved install records it too, also when the message asked for no reply.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn from_the_cloud_a_new_installs_note_keeps_who_sent_it() {
+    let note = InjectionRequest { reply: Some("none".into()), ..signed_by_install("ag-cloud-new-note", WanInstanceStatus::New) };
+    let (woken, kept) = relayed_to_sleeping("ag-cloud-new-note", note).await;
+    let back = crate::backend::reactive::held_request::request_from_held(&kept_from_the_cloud(woken, kept));
+    assert_eq!(back.wan_instance.map(|i| i.status), Some(WanInstanceStatus::New));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

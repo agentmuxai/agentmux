@@ -927,7 +927,7 @@ async fn sync_agent_reactive(
     // not take its jekts — and fence the local holder of this agent, if any
     // (the newcomer yields). Fails open on any error (wan_lease::Outcome::Unknown).
     if let super::wan_lease::Outcome::HeldElsewhere(where_) =
-        super::wan_lease::ensure(base, agent_id, &agent_token, http, || is_subscribed(agent_id)).await
+        lease_renewal::claim_for_pull(base, agent_id, &agent_token, http, handler).await
     {
         crate::backend::agent_admission::fence_agent_named(agent_id, &where_);
         return AgentSyncOutcome::Ok;
@@ -1040,11 +1040,7 @@ async fn sync_agents_batched(
     // The lease first, as for a single pull: claimed or renewed (no request
     // while a renewal is fresh), and no pull for an agent another instance
     // holds (SPEC_AGENT_SINGLE_LIVE_INSTANCE_2026_09_24 §4.5).
-    let leases = futures_util::future::join_all(registered.iter().map(|agent_id| {
-        let shared = &shared;
-        async move { super::wan_lease::ensure(base, agent_id, shared, http, || is_subscribed(agent_id)).await }
-    }))
-    .await;
+    let leases = lease_renewal::claim_for_pulls(base, registered, &shared, http, handler).await;
     let mut pull: Vec<&String> = Vec::new();
     for (agent_id, lease) in registered.iter().zip(leases) {
         match lease {

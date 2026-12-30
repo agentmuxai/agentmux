@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use super::{
     delivery_name, directory_from, in_grace, is_held, live_agents, orphaned_subscriptions, seed, subscribe_missing,
-    wanted, with_sleeping, LiveAgent, NameDirectory, FORMER_SLUG_GRACE,
+    only_asleep, wanted, with_sleeping, LiveAgent, NameDirectory, FORMER_SLUG_GRACE,
 };
 use crate::backend::reactive::handler::{LookupOutcome, ReactiveHandler};
 use crate::muxbus::cloud_subscriber::{CloudSubscriber, CtrlMsg};
@@ -222,4 +222,9 @@ fn an_agent_agentmux_stopped_keeps_its_names_subscribed() {
 
     let running = vec![LiveAgent { names: vec!["wren".into()], uid: Some("uid-a".into()) }];
     assert_eq!(with_sleeping(running.clone(), vec!["uid-a".to_string()]), running, "one entry per agent");
+
+    // Only a stopped agent goes without the relay's lease: not one a pane runs, nor a name nobody holds.
+    let names: Vec<String> = ["wren", "klon", "nobody"].map(String::from).into();
+    let sleeping = vec!["uid-a".to_string(), "uid-b".to_string()];
+    assert_eq!(only_asleep(&names, &running, sleeping, &dir), HashSet::from(["klon".to_string()]));
 }

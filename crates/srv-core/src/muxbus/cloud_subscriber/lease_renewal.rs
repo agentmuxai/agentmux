@@ -12,9 +12,26 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::{get_global_subscriber, live_names, shared_token_now};
-use crate::backend::reactive::handler::get_global_handler;
+use super::{get_global_subscriber, is_subscribed, live_names, shared_token_now};
+use crate::backend::reactive::handler::{get_global_handler, ReactiveHandler};
 use crate::backend::storage::store::Store;
+use crate::muxbus::wan_lease::Outcome;
+
+/// Claim or renew `agent_id`'s lease before its pull. An agent only listened for ([`live_names::listen_only`]) claims
+/// nothing: [`Outcome::Unknown`], which pulls.
+pub(super) async fn claim_for_pull(base: &str, agent_id: &str, token: &str, http: &reqwest::Client, handler: &ReactiveHandler) -> Outcome {
+    claim_for_pulls(base, &[agent_id.to_string()], token, http, handler).await.pop().unwrap_or(Outcome::Unknown)
+}
+
+/// [`claim_for_pull`] for each of `agents`, in their order.
+pub(super) async fn claim_for_pulls(base: &str, agents: &[String], token: &str, http: &reqwest::Client, handler: &ReactiveHandler) -> Vec<Outcome> {
+    let listening = live_names::listen_only(handler, agents).await;
+    futures_util::future::join_all(agents.iter().map(|agent_id| {
+        let claims = !listening.contains(agent_id);
+        async move { crate::muxbus::wan_lease::ensure(base, agent_id, token, http, || claims && is_subscribed(agent_id)).await }
+    }))
+    .await
+}
 
 /// Run `session` to its end, with `renew` once at the start and then `every` so often, however long the session stays
 /// inside one step. Both stop when the session ends.
@@ -37,7 +54,8 @@ where
     }
 }
 
-/// Renew the lease of every agent in the subscription. It also brings the subscription up to date with the live panes.
+/// Renew the lease of every agent in the subscription that a pane runs, and release those of agents only listened for
+/// ([`live_names::listen_only`]). It also brings the subscription up to date with the live panes.
 pub(super) async fn renew(base: &str, token: &str, http: &reqwest::Client, agents: &Arc<Mutex<HashSet<String>>>, mstore: &Arc<Store>) {
     let handler = get_global_handler();
     let (live, dir) = live_names::subscribe_live(handler).await;
@@ -59,6 +77,13 @@ pub(super) async fn renew(base: &str, token: &str, http: &reqwest::Client, agent
         }
         registered.retain(|a| !orphans.contains(a));
     }
+    let asleep = live_names::listen_only(handler, &registered).await;
+    for agent_id in asleep.iter().filter(|a| crate::muxbus::wan_lease::is_held(a)) {
+        let token = shared_token_now(mstore, token).await;
+        // Kept if a pane runs it again by the time the release has its turn.
+        crate::muxbus::wan_lease::release(base, agent_id, &token, http, || !handler.has_live_name(agent_id)).await;
+    }
+    registered.retain(|a| !asleep.contains(a));
     // One request renews every held lease that is due (`renew_held_batch`); anything it leaves out, and every agent on a
     // relay without the batch route, goes one by one.
     let shared = shared_token_now(mstore, token).await;

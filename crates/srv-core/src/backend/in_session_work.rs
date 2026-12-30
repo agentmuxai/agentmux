@@ -25,8 +25,8 @@ const WAKE_GRACE_MS: u64 = 60_000;
 
 #[derive(Debug, Default)]
 struct Held {
-    /// When each listed task that is not a shell started.
-    tasks: Vec<u64>,
+    /// The id of each listed task that is not a shell, and when it started (or was first listed).
+    tasks: Vec<(String, u64)>,
     /// When a `ScheduleWakeup` is due, `0` for none.
     wake_at: u64,
     /// When the latest `CronCreate` was called, `0` for none.
@@ -58,12 +58,20 @@ fn note_task_list(block_id: &str, line: &Value, now_ms: u64) {
         return;
     }
     let Some(tasks) = line.get("tasks").and_then(Value::as_array) else { return };
-    let others: Vec<u64> = tasks
+    let mut all = held();
+    let entry = all.entry(block_id.to_string()).or_default();
+    let others = tasks
         .iter()
         .filter(|t| t.get("task_type").and_then(Value::as_str) != Some("local_bash"))
-        .map(|t| t.get("start_time").and_then(Value::as_u64).unwrap_or(now_ms))
+        .map(|t| {
+            let id = t.get("task_id").and_then(Value::as_str).unwrap_or_default().to_string();
+            // Each list replaces the last: a task with no start time keeps the one it was first seen at.
+            let seen = entry.tasks.iter().find(|(held, _)| *held == id).map(|(_, at)| *at);
+            let started = t.get("start_time").and_then(Value::as_u64).or(seen).unwrap_or(now_ms);
+            (id, started)
+        })
         .collect();
-    held().entry(block_id.to_string()).or_default().tasks = others;
+    entry.tasks = others;
 }
 
 fn note_timers(block_id: &str, line: &Value, now_ms: u64) {
@@ -88,7 +96,7 @@ fn note_timers(block_id: &str, line: &Value, now_ms: u64) {
 pub fn keeps_awake(block_id: &str, now_ms: u64) -> Option<&'static str> {
     let held = held();
     let held = held.get(block_id)?;
-    if held.tasks.iter().any(|started| now_ms.saturating_sub(*started) < KEEPS_FOR_MS) {
+    if held.tasks.iter().any(|(_, started)| now_ms.saturating_sub(*started) < KEEPS_FOR_MS) {
         return Some("runs a background subagent or workflow");
     }
     let timer = held.wake_at > now_ms || (held.cron_at > 0 && now_ms.saturating_sub(held.cron_at) < KEEPS_FOR_MS);
@@ -120,6 +128,14 @@ mod tests {
             note_stream_line(&block, &list(json!([])), T + 90_000);
             assert!(keeps_awake(&block, T + 90_000).is_none(), "{kind}: it ended");
         }
+    }
+
+    #[test]
+    fn a_task_listed_without_a_start_time_is_timed_from_when_it_was_first_listed() {
+        let agent = json!({ "task_id": "a1", "task_type": "local_agent" });
+        note_stream_line("isw-untimed", &list(json!([agent.clone()])), T);
+        note_stream_line("isw-untimed", &list(json!([agent, { "task_id": "b1", "task_type": "local_bash" }])), T + KEEPS_FOR_MS - 1);
+        assert!(keeps_awake("isw-untimed", T + KEEPS_FOR_MS).is_none(), "a later list does not restart the limit");
     }
 
     #[test]

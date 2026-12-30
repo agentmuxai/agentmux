@@ -232,6 +232,18 @@ pub(super) fn with_sleeping(mut live: Vec<LiveAgent>, sleeping: Vec<String>) -> 
     live
 }
 
+/// Those of `names` that are only listened for: an agent AgentMux stopped holds them and no running pane does. They are
+/// pulled without the relay's lease, so the agent can be run elsewhere meanwhile; the relay refuses the pull while it is.
+pub(super) async fn listen_only(handler: &ReactiveHandler, names: &[String]) -> HashSet<String> {
+    only_asleep(names, &registered_agents(handler), crate::muxbus::server_hooks::hooks().sleeping_agents(), &*directory().await)
+}
+
+/// [`listen_only`] from what was read: `running` is the live panes, `sleeping` the UIDs AgentMux stopped.
+pub(super) fn only_asleep(names: &[String], running: &[LiveAgent], sleeping: Vec<String>, dir: &NameDirectory) -> HashSet<String> {
+    let asleep = with_sleeping(Vec::new(), sleeping);
+    names.iter().filter(|n| !is_held(n, running, dir) && is_held(n, &asleep, dir)).cloned().collect()
+}
+
 /// The registry's live registrations now, by the same liveness the lease
 /// tick has always used (`has_live_name`). Takes the handler's lock once per
 /// call, never while holding the subscriber's.

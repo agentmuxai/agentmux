@@ -156,7 +156,8 @@ pub(super) fn sleeping_agents(state: &AppState) -> Vec<String> {
         .filter(|(block, _)| super::app_api::agent_attach::stopped_by_agentmux(block))
         .filter_map(|(block, _)| crate::sagas::park_agents::agent_of_block(state, &block.oid, &block))
         .map(|agent| agent.id)
-        .filter(|uid| may_be_started(state, uid))
+        // Judged on the block that keeps the agent: a closed duplicate's stop says nothing of it.
+        .filter(|uid| is_sleeping(state, uid))
         .collect();
     uids.sort();
     uids.dedup();
@@ -218,13 +219,13 @@ pub(super) fn wake_for_relayed(state: &AppState, req: &InjectionRequest) -> bool
 }
 
 /// Keep a relayed message here, for up to a day, for an agent AgentMux stopped by itself, when it may not start the
-/// agent: given back, the relay would drop it before the agent next ran. `true` when it is kept.
+/// agent or would not now (it asks no turn, or a limit refuses the start): given back, the relay would drop it before
+/// the agent next ran. `true` when it is kept.
 ///
 /// One whose check failed is not kept: a held copy does not record the failure, so it would be delivered later as
 /// merely unsigned. Nor is one that a hold for a proven peer would refuse.
 pub(super) fn keep_for_sleeping(state: &AppState, req: &InjectionRequest) -> bool {
-    if own_from_cloud(req)
-        || failed_a_check(req)
+    if failed_a_check(req)
         || super::jekt_hold::carries_service(req)
         || (req.files.is_none() && req.files_delivery.is_some())
         || super::jekt_terms::refuse_hold_of_action(req).is_some()
@@ -237,19 +238,35 @@ pub(super) fn keep_for_sleeping(state: &AppState, req: &InjectionRequest) -> boo
     let Some(uid) = sleeping_target(state, req) else {
         return false;
     };
+    // The person's own message starts the agent instead (`wake_for_relayed`), when that start would happen now.
+    if own_from_cloud(req) && !asks_no_turn(req) && super::agent_lifecycle::start_blocked(state, &uid).is_none() {
+        return false;
+    }
     let mut row = super::jekt_hold::held_row(req, id, agentmux_common::time::now_ms());
     row.target_uid = uid;
     // `held_row` marks only a proven peer as from another machine. This one still came from the cloud.
     row.delivery_tier = "wan".to_string();
-    if row.wan_json.is_empty() && req.wan_check().proves_instance() {
-        row.wan_json = serde_json::json!({ "verified": true, "instance": req.wan_instance }).to_string();
-    }
+    row.wan_json = recording_sender(&row.wan_json, req);
     let kept = matches!(state.mstore.jekt_held_insert(&row), Ok(HoldOutcome::Held | HoldOutcome::AlreadyHeld));
     if kept {
         // Not delivered: the inline budget charged for this attempt goes back. The replay prepares its own.
         super::jekt_files::settle(req, false);
     }
     kept
+}
+
+/// `wan_json` with the sender's proven install and the receipt it is owed, where the row does not record them yet: the
+/// row of a sender that is not an approved install has neither.
+fn recording_sender(wan_json: &str, req: &InjectionRequest) -> String {
+    let mut kept = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(wan_json).unwrap_or_default();
+    if req.wan_check().proves_instance() && !kept.contains_key("instance") {
+        kept.insert("verified".into(), serde_json::json!(true));
+        kept.insert("instance".into(), serde_json::json!(req.wan_instance));
+    }
+    if let Some(owed) = crate::backend::jekt_receipts::Owed::of(req).filter(|_| !kept.contains_key("owed")) {
+        kept.insert("owed".into(), serde_json::json!(owed));
+    }
+    if kept.is_empty() { String::new() } else { serde_json::Value::Object(kept).to_string() }
 }
 
 /// Whether a message asks no turn of its target: it wants no reply (`reply: none`) and is not urgent. A note like that waits for
