@@ -349,6 +349,9 @@ fn a_copy_the_relay_already_holds_ends_the_row_or_sends_it_anew_and_never_waits_
     assert_eq!(after_used_key(None, Some("sent"), Some(true)), UsedKey::Gone);
     // The receiver only has it, whatever the relay says.
     assert_eq!(after_used_key(Some(State::Accepted), Some("sent"), Some(true)), UsedKey::Taken);
+    // The receiver would not have it, or let it expire: picked up is not delivered.
+    assert_eq!(after_used_key(Some(State::Refused), Some("sent"), Some(true)), UsedKey::SendAnew);
+    assert_eq!(after_used_key(Some(State::Expired), Some("sent"), Some(true)), UsedKey::SendAnew);
     // Its window still runs: it may be picked up yet.
     assert_eq!(after_used_key(None, Some("sent"), Some(false)), UsedKey::Later);
     // Its window ran out unpicked: the held one goes under a new id.
@@ -514,6 +517,15 @@ async fn a_held_message_whose_relay_copy_arrived_is_not_sent_over_the_lan_as_wel
     replay_pass(&state).await;
     assert_eq!(sends.load(std::sync::atomic::Ordering::SeqCst), 0, "the agent has it already");
     assert!(state.mstore.jekt_held_for_target("peer:prelayfirst", 10).unwrap().is_empty(), "and the held copy is done");
+}
+
+#[test]
+fn the_lan_copy_takes_the_id_of_a_second_relay_copy_still_waiting() {
+    let (req, _) = request("Plansecond", "req-lan-second");
+    let row = crate::server::jekt_hold::held_row(&req, "req-lan-second".into(), agentmux_common::time::now_ms());
+    assert_eq!(lan_id(&row), "req-lan-second");
+    crate::muxbus::relay_watch::seed_for_test("tester", "plansecond", "inj-lan-second", Some("req-lan-second-again"));
+    assert_eq!(lan_id(&row), "req-lan-second-again", "the receiver takes the two as one");
 }
 
 #[tokio::test]

@@ -339,8 +339,18 @@ fn late_message(row: &HeldJekt, now_ms: i64) -> String {
     format!("{late}{}", row.message)
 }
 
+/// The id the LAN copy goes under: that of the second relay copy while it may still be picked up, so the receiver takes the two as one.
+fn lan_id(row: &HeldJekt) -> String {
+    let second = second_id(row);
+    match crate::muxbus::relay_watch::receipt_of(&row.source_agent, &second) {
+        Some(copy) if copy.state == "sent" && !copy.picked_up => second,
+        _ => row.request_id.clone(),
+    }
+}
+
 async fn send_over_lan(state: &AppState, row: &HeldJekt, url: &str, auth_key: &str) -> Sent {
     let mut req = request_for(row);
+    req.request_id = Some(lan_id(row));
     req.forward_hops = 1;
     let mut on_the_wire = req.clone();
     on_the_wire.message = late_message(row, agentmux_common::time::now_ms());
@@ -475,7 +485,9 @@ fn after_used_key(receipt: Option<crate::backend::jekt_receipts::State>, watched
     match receipt {
         Some(State::Delivered) => return UsedKey::Gone,
         Some(State::Accepted) => return UsedKey::Taken,
-        _ => {}
+        // The receiver would not have that copy, or let it expire: that it was picked up is no delivery, and the held one goes anew.
+        Some(State::Refused | State::Expired) => return UsedKey::SendAnew,
+        None => {}
     }
     if delivered == Some(true) {
         return UsedKey::Gone;
