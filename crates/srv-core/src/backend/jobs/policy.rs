@@ -135,7 +135,8 @@ pub fn decide(job: &CronJob, occ: &Occupancy, waiting: bool) -> Decision {
 /// retried; they alert.
 pub fn infra_retryable(run: &JobRun) -> bool {
     // A refused turn may have done work before the limit came: never the whole run again, however the why is worded.
-    if run.outcome == "failed" || run.summary.starts_with(NOT_FINISHED) {
+    // Read from the links: an agent's report replaces the summary.
+    if run.outcome == "failed" || run.links.get("refused").is_some() {
         return false;
     }
     match run.infra.as_str() {

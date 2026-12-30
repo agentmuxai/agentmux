@@ -45,6 +45,21 @@ fn end(rig: &Rig, run_id: &str) {
     rig.ledger.turn_finished(run_id, infra::OK, None, "");
 }
 
+/// A run the agent reported on before its turn was refused: still not run again, however its report reads.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_report_does_not_make_a_refused_run_retryable() {
+    let rig = rig();
+    let job = make(&rig, "j-refused", |j| j.policy.retries = 2);
+    let run = rig.sched.fire(&job, slot(0)).await.run_id.unwrap();
+    rig.store.job_run_report(&run, "ok", "posted it, then hit a rate limit", &serde_json::Value::Null).unwrap();
+    rig.ledger.turn_refused(&run, "Usage limit reached");
+    rig.ledger.turn_finished(&run, infra::ERROR, None, "not finished: Usage limit reached");
+
+    assert_eq!(rig.runs("j-refused").len(), 1, "no retry");
+    let summary = rig.store.job_run_get(&run).unwrap().unwrap().summary;
+    assert_eq!(summary, "not finished: Usage limit reached. Reported first: posted it, then hit a rate limit");
+}
+
 // ── overlap ─────────────────────────────────────────────────────────────
 
 #[tokio::test(flavor = "multi_thread")]

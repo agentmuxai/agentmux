@@ -90,6 +90,8 @@ pub struct Armed {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
     Bind { turn_id: i64, partial: bool },
+    /// The harness refused the turn, said before the run is finished.
+    Refused { why: String },
     Finish { infra: &'static str, cost: Option<RunCost>, summary: String },
     /// The turn is still going and has spent `cap` dollars: stop it.
     OverBudget { cost: RunCost, cap: f64 },
@@ -129,7 +131,10 @@ pub fn on_turn(a: &mut Armed, t: &TurnSeen) -> Vec<Effect> {
     if let Some(end) = t.end.as_deref() {
         let (status, summary) = match &t.refused {
             // The CLI ends such a turn as any other, having done nothing with what it was given.
-            Some(why) => (infra::ERROR, format!("{}{why}", super::policy::NOT_FINISHED)),
+            Some(why) => {
+                out.push(Effect::Refused { why: why.clone() });
+                (infra::ERROR, format!("{}{why}", super::policy::NOT_FINISHED))
+            }
             None if end == "exited" => (infra::INTERRUPTED, String::new()),
             None => (infra::OK, String::new()),
         };
@@ -267,6 +272,7 @@ async fn apply(ledger: &Arc<RunLedger>, armed: &mut HashMap<String, Vec<Armed>>,
             for e in effects {
                 match e {
                     Effect::Bind { turn_id, partial } => ledger.turn_bound(&run_id, turn_id, partial),
+                    Effect::Refused { why } => ledger.turn_refused(&run_id, &why),
                     Effect::Finish { infra, cost, summary } => ledger.turn_finished(&run_id, infra, cost, &summary),
                     Effect::OverBudget { cost, cap } => ledger.over_budget(&run_id, cost, cap),
                 }

@@ -35,7 +35,7 @@ fn a_refused_turn_does_not_end_its_run_as_done() {
     assert_eq!((*status, summary.as_str()), (infra::ERROR, "not finished: Not signed in"));
     // Never the whole run again: not for the sign-in, the account or the limit, nor for a why that reads as transient.
     for why in ["Not signed in", "Not authenticated", "Account refused", "Usage limit reached", "Overloaded"] {
-        let run = JobRun { infra: (*status).to_string(), summary: format!("{}{why}", policy::NOT_FINISHED), ..Default::default() };
+        let run = JobRun { infra: (*status).to_string(), links: serde_json::json!({ "refused": why }), ..Default::default() };
         assert!(!policy::infra_retryable(&run), "{why}");
     }
 }
