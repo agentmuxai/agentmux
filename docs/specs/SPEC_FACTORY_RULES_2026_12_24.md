@@ -152,7 +152,9 @@ as seating it did; seeing the board is not enough. The rules name the factory by
 
 When an agent loses a job's instructions or its role while its conversation goes on, the note also says it no longer has
 that job, or is no longer that. Rules that only leave them out don't: an agent that has already answered with one may go
-on giving it. A renamed board is the same board: its slug changes in the rules, and no job is said to have ended.
+on giving it. A renamed board is the same board: its slug changes in the rules, and no job is said to have ended. An
+agent may also keep to such a note after it has the job or role again, so the note that gives one back says, once, that
+it replaces what the earlier one said.
 
 Retiring a factory, or archiving its board, ends its jobs for every agent seated there, also for one whose seat is left
 as it is because the caller may not set it. Both take only sight of the board: a factory that is over has no jobs.
