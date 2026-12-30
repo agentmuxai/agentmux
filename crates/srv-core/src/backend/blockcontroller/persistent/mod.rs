@@ -1429,9 +1429,8 @@ impl Controller for PersistentSubprocessController {
     fn interrupt_stuck_turn(&self) -> Result<(), String> { stdout_reader::loop_stop::interrupt_for_supervisor(self) }
 
     fn send_input(&self, input: BlockInputUnion, _seq: Option<u64>) -> Result<(), String> {
-        // No PTY, no raw keystrokes: user messages go through send_message(). The Stop button / Esc sends
-        // `ControllerInputCommand({signame:"SIGINT"})` (useAgentCommands `stopAgent`); route it to the kill path
-        // `stop()` uses, as SubprocessController does. The session_id is retained, so the next message resumes.
+        // No PTY, no raw keystrokes (messages go through send_message()). The Stop button / Esc sends SIGINT (useAgentCommands
+        // `stopAgent`): the kill path `stop()` uses, as SubprocessController does. The session_id is kept, so the next message resumes.
         if let Some(sig) = input.sig_name.as_deref() {
             if sig == "SIGINT" || sig == "SIGTERM" {
                 tracing::info!(
@@ -1439,6 +1438,7 @@ impl Controller for PersistentSubprocessController {
                     sig = %sig,
                     "persistent controller: received signal, stopping current process"
                 );
+                self.inner.lock().unwrap().sent.stopped();
                 return self.stop_process(true);
             }
             return Err(format!(

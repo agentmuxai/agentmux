@@ -217,6 +217,7 @@ impl PersistentSubprocessController {
         inner.stop_watch.note_stop();
         if inner.kill_tx.is_some() {
             inner.stop_watch.last_before_stop = inner.next_message_seq;
+            inner.sent.end_asked();
         }
         inner.kill_tx.take()
     }

@@ -385,7 +385,6 @@ impl PersistentSubprocessController {
         crate::backend::reactive::start_wait::end(block_id);
         if let Some(record) = record {
             crate::backend::reactive::held_notes::written_with(block_id, &record.notes);
-            record.origin.copy.written();
         }
         Ok(())
     }
@@ -447,7 +446,7 @@ impl PersistentSubprocessController {
                 let next = {
                     let mut inner = inner_arc.lock().unwrap();
                     match inner.stdin_tx.clone() {
-                        Some(tx) => inner.pending_send_messages.pop_front().map(|m| (m, tx)),
+                        Some(tx) => inner.next_queued().map(|m| (m, tx)),
                         None => None,
                     }
                 };
