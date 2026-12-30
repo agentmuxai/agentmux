@@ -880,6 +880,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
                 return Err("identity.account.signed_in: account_id is required".to_string());
             }
             // The agents of the account's provider that have no account are linked to it first, so the clearing reaches them (#50889).
+            let server = s.clone();
             let cleared = tokio::task::spawn_blocking(move || {
                 link_unlinked::link(&s, &req.account_id);
                 forget_address(&s, &req.account_id);
@@ -889,7 +890,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
             .map_err(|e| e.to_string())?;
             let count = cleared.len();
             resume::start(cleared, agentmux_common::time::now_ms());
-            crate::server::restart_resume::sign_in_returned(&s);
+            crate::server::restart_resume::sign_in_returned(&server);
             Ok(IdentityAccountSignedInResult { cleared: u32::try_from(count).unwrap_or(u32::MAX) })
         }
     });
