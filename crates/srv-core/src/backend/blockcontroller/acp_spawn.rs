@@ -1290,6 +1290,7 @@ fn flush_held_prompt(
     inner: &mut AcpInner,
     sid: &str,
 ) {
+    crate::backend::blockcontroller::waiting_prompt::WaitingPrompt::drop_over(&mut inner.pending_prompt);
     let Some(prompt) = inner.pending_prompt.take() else { return };
     inner.pending_failed_write = false;
     let reservation = match super::reserve_vertex_prompt(inner, block_id, &prompt) {

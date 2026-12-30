@@ -30,12 +30,14 @@ fn has_kept_copy(config: &SubprocessSpawnConfig) -> bool {
 }
 
 impl SubprocessController {
-    /// A stop reached a turn before its CLI ran. A message with a disk copy is held with what the stop held, ahead
-    /// of it: dropped, it would count as a failed try and start the agent again on a timer. A replace is not a stop.
-    pub(super) fn hold_stopped(&self, config: &SubprocessSpawnConfig) {
-        let mut inner = self.inner.lock().unwrap();
-        if !inner.replaced && has_kept_copy(config) {
-            inner.held_after_stop.push_front(config.clone());
+    /// The person is stopping the running turn: its message is not to be started again, wherever the stop lands.
+    pub(super) fn end_the_turns_copy(&self) {
+        let copy = {
+            let mut inner = self.inner.lock().unwrap();
+            inner.kill_tx.is_some().then(|| inner.turn_copy.take()).flatten()
+        };
+        if let Some(copy) = copy {
+            copy.stop();
         }
     }
 
@@ -70,7 +72,7 @@ impl SubprocessController {
         if !std::mem::take(&mut inner.unsent_first) {
             return (config, None);
         }
-        match inner.pending_messages.pop_front() {
+        match super::pop_runnable(&mut inner.pending_messages) {
             Some(kept) => (kept, Some(config)),
             None => (config, None),
         }
@@ -142,7 +144,7 @@ impl SubprocessController {
         let next = {
             let mut inner = self.inner.lock().unwrap();
             inner.unsent_first = false;
-            inner.pending_messages.pop_front()
+            super::pop_runnable(&mut inner.pending_messages)
         };
         let Some(next) = next else { return true };
         tracing::info!(block_id = %self.block_id, "the container is signed in: running what waited for it");

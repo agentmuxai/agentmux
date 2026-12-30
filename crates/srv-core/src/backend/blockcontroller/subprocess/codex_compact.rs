@@ -222,7 +222,7 @@ impl SubprocessController {
         self.health_monitor.set_active_turn(false);
         self.publish_status();
         self.unlock_run();
-        let next = self.inner.lock().unwrap().pending_messages.pop_front();
+        let next = super::pop_runnable(&mut self.inner.lock().unwrap().pending_messages);
         self.start_queued(
             next,
             |config| self.spawn_turn(config),

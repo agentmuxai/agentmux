@@ -742,7 +742,13 @@ fn write_to_host(block_id: &str, inner: &mut MspInner, fx: &Effects) {
         }
         None => {}
     }
-    let Some(tx) = inner.stdin_tx.clone() else { return };
+    let Some(tx) = inner.stdin_tx.clone() else {
+        // Stopped as the session opened: what was taken for it waits with the rest.
+        if let Some((_, waited)) = &fx.waited {
+            inner.session.put_back(waited.clone());
+        }
+        return;
+    };
     if let Some(waited) = &fx.expect {
         let entry = crate::backend::transcript::origin_ledger::expect(block_id, &waited.text, waited.source.clone());
         inner.noted.insert(waited.request, entry);

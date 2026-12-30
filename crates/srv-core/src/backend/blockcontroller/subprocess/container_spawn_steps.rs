@@ -419,9 +419,6 @@ impl Turn {
             },
             _ = &mut *kill_rx => {
                 tracing::info!(block_id = %block_id, "container turn stopped while its container was starting");
-                if let Some(ctrl) = self.self_ref_done.upgrade() {
-                    ctrl.hold_stopped(&self.config);
-                }
                 Readiness::Stopped
             }
         }
@@ -1097,7 +1094,7 @@ impl QueueDrain {
         // on the host, silently losing the queued message.
         let next_config = {
             let mut inner = inner_arc.lock().unwrap();
-            inner.pending_messages.pop_front()
+            super::pop_runnable(&mut inner.pending_messages)
         };
         if let Some(ctrl) = self_ref_done.upgrade() {
             ctrl.start_queued(

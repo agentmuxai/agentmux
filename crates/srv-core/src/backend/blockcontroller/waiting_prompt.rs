@@ -51,6 +51,11 @@ impl WaitingPrompt {
         Self::take(waiting, |p| p.record.as_ref().filter(|r| r.from_other_person_in(person_ids)).map(|r| r.origin.copy.discarded())).len()
     }
 
+    /// Leave out what is over (stopped, expired, given up) before the rest goes to the agent.
+    pub(super) fn drop_over(waiting: &mut Option<Self>) {
+        Self::take(waiting, |p| p.record.as_ref().is_some_and(|r| r.origin.copy.is_over()).then_some(()));
+    }
+
     /// They are written to the agent's process.
     pub(super) fn written(&self) {
         self.parts.iter().filter_map(|p| p.record.as_ref()).for_each(|r| r.origin.copy.written());

@@ -1288,3 +1288,26 @@ fn a_removed_persons_message_kept_by_a_stop_is_not_given_to_the_next_process() {
     inner.session.begin("C:/a".into(), Map::new(), None);
     assert!(!inner.session.turn_active(), "nothing left for the next process");
 }
+
+/// A stop as the session opens closes stdin before the waiting message can be written: it waits with the rest, and the
+/// stopped process leaves it for the next one instead of counting a try.
+#[test]
+fn a_message_taken_for_a_session_that_is_stopped_waits_again() {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    use crate::backend::reactive::queued_copy::QueuedCopy;
+    let (copy, ticket) = QueuedCopy::new();
+    let mut origin = MessageOrigin::system();
+    origin.copy = copy;
+    let c = controller();
+    let mut inner = c.inner.lock().unwrap();
+    let init = inner.session.begin("C:/a".into(), Map::new(), None);
+    inner.session.prompt("from an agent", Some(&RecordOrigin::new(origin))).unwrap();
+    let fx = inner.session.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
+    let start = id_of(&fx.send[1]);
+    let fx = inner.session.on_message(&json!({"jsonrpc": "2.0", "id": start, "result": {"session": {"sessionId": "s1"}}}));
+    write_to_host("msp-test-block", &mut inner, &fx);
+    drop(fx);
+    inner.session.process_ended(true);
+    assert_eq!(ticket.end(), None);
+    assert!(inner.session.held.is_some(), "kept for the next process");
+}

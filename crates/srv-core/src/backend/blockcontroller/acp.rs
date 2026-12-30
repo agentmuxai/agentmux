@@ -476,6 +476,7 @@ impl AcpInner {
         // Whatever was queued is being taken into a send or a new queueing now: it is no longer the
         // untouched failed-send copy a retry may dedup against.
         self.pending_failed_write = false;
+        WaitingPrompt::drop_over(&mut self.pending_prompt);
         message.behind(self.pending_prompt.take())
     }
 }

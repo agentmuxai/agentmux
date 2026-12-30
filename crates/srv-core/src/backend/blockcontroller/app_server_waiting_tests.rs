@@ -70,3 +70,24 @@ async fn a_note_and_a_disk_copy_count_as_written_only_once_the_app_server_has_th
     until("the message to be written", || ticket.end() == Some(QueuedEnd::Written)).await;
     controller.stop(true, STATUS_DONE).unwrap();
 }
+
+#[test]
+fn the_persons_stop_ends_the_message_of_the_turn_and_not_one_waiting_behind_it() {
+    use crate::backend::reactive::queued_copy::{CopyTicket, QueuedCopy, QueuedEnd, Undelivered};
+    let controller = AppServerController::new("blk-app-server-stop".to_string(), None, None, None, None);
+    let message = |text: &str| -> (QueuedMessage, CopyTicket) {
+        let (copy, ticket) = QueuedCopy::new();
+        let mut origin = MessageOrigin::from_sender("an-agent");
+        origin.copy = copy;
+        (QueuedMessage { text: text.to_string(), images: Vec::new(), record: Some(RecordOrigin::new(origin)) }, ticket)
+    };
+    let (running, stopped) = message("running");
+    let (refused, waits) = message("refused while it runs");
+    controller.turn_takes(&running);
+    controller.turn_takes(&refused);
+    controller.turn_left(&refused);
+    controller.send_input(BlockInputUnion::signal("SIGINT"), None).unwrap();
+    drop((running, refused));
+    assert_eq!(stopped.end(), Some(QueuedEnd::Undelivered(Undelivered::Stopped)));
+    assert_eq!(waits.end(), Some(QueuedEnd::TryFailed), "not the stopped turn's");
+}

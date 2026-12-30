@@ -115,7 +115,6 @@ impl SubprocessController {
                 );
             }
             inner.queued_for_replacement.extend(queued);
-            inner.replaced = true;
         }
         self.stop_subprocess(true)?;
         let mut inner = self.inner.lock().unwrap();
@@ -201,7 +200,7 @@ impl SubprocessController {
                 }
             }
             // The first queued message takes the lock back through the launch.
-            let first = ctrl.inner.lock().unwrap().pending_messages.pop_front();
+            let first = super::pop_runnable(&mut ctrl.inner.lock().unwrap().pending_messages);
             if holding {
                 ctrl.unlock_run();
             }

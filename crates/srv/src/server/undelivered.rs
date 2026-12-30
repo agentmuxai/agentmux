@@ -16,7 +16,7 @@ pub(super) fn receipt(row: &HeldJekt, why: Undelivered) {
     let Some(owed) = row.owed() else { return };
     match why {
         Undelivered::Expired => owed.send(State::Expired),
-        Undelivered::Refused | Undelivered::Failed => owed.send_refused(crate::backend::jekt_dedup::Refusal::NotPermitted),
+        Undelivered::Refused | Undelivered::Failed | Undelivered::Stopped => owed.send_refused(crate::backend::jekt_dedup::Refusal::NotPermitted),
     }
 }
 
@@ -40,6 +40,7 @@ pub(super) fn say(state: &AppState, from: &str, tell_sender: bool, to_uid: &str,
         Undelivered::Refused => "the agent can't run as it is set up",
         Undelivered::Expired => "its time to be delivered passed",
         Undelivered::Failed => "every try to deliver it failed",
+        Undelivered::Stopped => "the turn was stopped",
     };
     // A name that nothing running here has is told nothing.
     let note = format!("One or more messages from {} were not delivered to you: {because}.", quote_in_system_note(from));

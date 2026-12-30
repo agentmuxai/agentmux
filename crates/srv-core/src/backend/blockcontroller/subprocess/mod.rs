@@ -189,6 +189,16 @@ impl SubprocessController {
     }
 }
 
+/// The next message to start a turn with: one that is over (stopped, expired, given up) is left out.
+pub(super) fn pop_runnable(queue: &mut VecDeque<SubprocessSpawnConfig>) -> Option<SubprocessSpawnConfig> {
+    loop {
+        let next = queue.pop_front()?;
+        if !next.record.as_ref().is_some_and(|r| r.origin.copy.is_over()) {
+            return Some(next);
+        }
+    }
+}
+
 /// Where a message waiting for the running turn goes in the queue, and whether that is ahead of messages already
 /// waiting. A compaction runs next: the context it shrinks only grows while the messages ahead of it run, so it goes
 /// behind the compactions already waiting (their order is kept) and in front of everything else. Any other message
@@ -209,8 +219,8 @@ struct SubprocessControllerInner {
     proc_exit_code: i32,
     /// The most recent turn was ended by a Stop or an interrupt; cleared when a turn runs.
     stop_asked: bool,
-    /// Stopped to be replaced, not by a stop: the turn's message is not held.
-    replaced: bool,
+    /// The disk copy of the message the running turn was started with, for a Stop to end.
+    turn_copy: Option<crate::backend::reactive::queued_copy::CopyTicket>,
     /// Status version counter (incremented on each change).
     status_version: i32,
     /// Session ID captured from the first `system/init` message.
@@ -365,7 +375,7 @@ impl SubprocessController {
                 proc_status: STATUS_INIT.to_string(),
                 proc_exit_code: 0,
                 stop_asked: false,
-                replaced: false,
+                turn_copy: None,
                 status_version: 0,
                 session_id,
                 current_pid: None,
@@ -415,7 +425,6 @@ impl SubprocessController {
         inner.proc_status = status.to_string();
         inner.status_version += 1;
         inner.stop_asked &= status != super::STATUS_RUNNING;
-        inner.replaced &= status != super::STATUS_RUNNING;
     }
 
     pub(crate) fn exit_was_asked_for(&self) -> bool {
@@ -516,7 +525,7 @@ impl SubprocessController {
             }
             failed(&error);
             last_failure = Some(failure);
-            next = self.inner.lock().unwrap().pending_messages.pop_front();
+            next = pop_runnable(&mut self.inner.lock().unwrap().pending_messages);
         }
     }
 
@@ -552,6 +561,7 @@ impl SubprocessController {
     pub(super) fn user_record_sink(&self, shown_by_pane: bool, record: Option<RecordOrigin>) -> UserRecordSink {
         // Until the sink writes, the prompt is only in memory.
         record.iter().for_each(|r| r.origin.copy.turn_began());
+        self.inner.lock().unwrap().turn_copy = record.as_ref().and_then(|r| r.origin.copy.ticket());
         UserRecordSink {
             shown_by_pane,
             record,
@@ -736,6 +746,7 @@ impl Controller for SubprocessController {
                     sig = %sig,
                     "subprocess controller: received signal, killing current turn"
                 );
+                self.end_the_turns_copy();
                 return self.stop_subprocess(true);
             }
             return Err(format!(

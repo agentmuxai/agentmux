@@ -225,7 +225,8 @@ impl SubprocessController {
             "subprocess spawned"
         );
 
-        // Store PID
+        // Store PID. The record's sink first, so that a Stop finds the message's copy.
+        let user_record = self.user_record_sink(config.message_id.is_some(), config.record.clone());
         let (kill_tx, kill_rx) = tokio::sync::oneshot::channel::<bool>();
         {
             let mut inner = self.inner.lock().unwrap();
@@ -241,7 +242,6 @@ impl SubprocessController {
         let stderr = child.stderr.take()
             .ok_or_else(|| format!("[subprocess] stderr not captured for block {}", self.block_id))?;
 
-        let user_record = self.user_record_sink(config.message_id.is_some(), config.record.clone());
         let prompt_error = self.write_prompt_and_close_stdin(stdin, config.message, prompt_in_argv, user_record);
 
         // Retain the terminal `result` frame so a failure reported on STDOUT
@@ -879,7 +879,7 @@ impl TurnEnd {
         // self-reference.
         let next_config = {
             let mut inner = self.inner.lock().unwrap();
-            inner.pending_messages.pop_front()
+            super::pop_runnable(&mut inner.pending_messages)
         };
         let Some(ctrl) = self.self_ref.upgrade() else { return };
         ctrl.start_queued(
