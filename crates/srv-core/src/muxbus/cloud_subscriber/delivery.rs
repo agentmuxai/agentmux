@@ -203,6 +203,7 @@ pub(super) async fn claim_and_deliver(
     };
 
     let delivered_at = claimed.delivered_at;
+    let claimed_here = std::time::Instant::now();
     let claimed_ids: std::collections::HashSet<String> = claimed.acknowledged.into_iter().collect();
     let mut delivered_count = 0usize;
     let mut set_aside = Vec::new();
@@ -219,6 +220,7 @@ pub(super) async fn claim_and_deliver(
         else {
             continue;
         };
+        if ended_past_deadline(hooks, base, http, &agent_token, agent_id, inj, (delivered_at.as_str(), claimed_here), &req, mstore).await { continue; }
         // Remembered, so a bare "got it" back to this sender is refused (`backend::ack_policy`); the relay
         // doesn't carry `reply` yet, so a WAN message never arrives marked `REPLY=none`.
         note_arrival(mstore, &req);
@@ -255,6 +257,34 @@ pub(super) async fn claim_and_deliver(
         delivery_status::can_work_again(agent_id);
     }
     AgentSyncOutcome::Ok
+}
+
+/// A claimed message whose sender's deadline has passed is not delivered. Its sender is told with the receipt it asked for; with
+/// none to send, the claim goes back, and the relay ends the message. The pair is the relay's time of the claim, and when it was
+/// answered here. Whether `req` was one.
+#[allow(clippy::too_many_arguments)]
+async fn ended_past_deadline(
+    hooks: &dyn crate::muxbus::server_hooks::ServerHooks,
+    base: &str,
+    http: &reqwest::Client,
+    agent_token: &str,
+    agent_id: &str,
+    inj: &PendingInj,
+    (delivered_at, answered): (&str, std::time::Instant),
+    req: &InjectionRequest,
+    mstore: &Store,
+) -> bool {
+    if !steps::past_deadline(steps::senders_deadline(inj, req), delivered_at, answered.elapsed()) {
+        return false;
+    }
+    tracing::info!(injection_id = %inj.id, agent_id = %agent_id, "cloud_subscriber: the sender's deadline has passed; not delivered");
+    note_flow(req, MessageFlowOutcome::Refused);
+    hooks.settle_files(req, false);
+    match steps::owed_receipt(req) {
+        Some(owed) => owed.send(crate::backend::jekt_receipts::State::Expired),
+        None => release(base, http, agent_token, agent_id, &inj.id, delivered_at, mstore).await,
+    }
+    true
 }
 
 /// A claimed message that is not to be injected now goes back to the relay. One that only `waits` for its agent to be

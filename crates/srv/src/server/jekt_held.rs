@@ -697,6 +697,7 @@ fn record_delivered(state: &AppState, row: &HeldJekt) {
     let now = agentmux_common::time::now_secs();
     let until = now + 3 * agentmux_common::jekt_windows::HELD_TTL_MS / 1000;
     if let Err(e) = state.mstore.jekt_seen_record(DELIVERED_HELD, &row.target_uid, &row.request_id, until, now) {
+        crate::backend::delivered_record::write_failed();
         tracing::warn!(error = %e, "durable jekt: could not record a delivered held message");
     }
 }
@@ -820,6 +821,17 @@ mod tests {
 
         row.target_agent = row.target_uid.clone();
         assert_eq!(request_from_held(&row).marker_target, None, "nothing to add when the name is the UID");
+    }
+
+    #[tokio::test]
+    async fn a_held_messages_delivery_that_cannot_be_written_down_is_counted() {
+        use crate::backend::reactive::types::InjectionRequest;
+        let state = crate::server::tests::test_state();
+        let row = crate::server::jekt_hold::held_row(&InjectionRequest::default(), "req-unrecorded".to_string(), 10);
+        state.mstore.vault_run_sql_for_tests("DROP TABLE IF EXISTS db_jekt_seen; CREATE TABLE db_jekt_seen (unrelated TEXT);");
+        let before = crate::backend::delivered_record::failed_writes();
+        record_delivered(&state, &row);
+        assert!(crate::backend::delivered_record::failed_writes() > before);
     }
 
     /// The race, the pass's side: a row the inbox marked read, or one another pass claimed, is skipped

@@ -479,6 +479,26 @@ fn tell_sender_of(receipt: &str, kept: &crate::backend::jekt_receipts::Kept) {
     crate::backend::jekt_receipts::tell_sender(&crate::backend::reactive::get_global_handler(), &msg, kept);
 }
 
+/// The deadline the sender itself gave `req`: the one its envelope proves, or the one the relay passed on. Not the relay's own limit,
+/// which it puts on a message that came with none: a message handed out just before that is still delivered.
+pub(super) fn senders_deadline(inj: &PendingInj, req: &InjectionRequest) -> Option<i64> {
+    let at = |raw: &Option<String>| raw.as_deref().and_then(delivery_status::notes::parse_created_at);
+    let hold = i64::try_from(crate::muxbus::relay_watch::RELAY_HOLD_MS).unwrap_or(i64::MAX);
+    let limit = at(&inj.created_at).map(|came| came.saturating_add(hold));
+    let passed_on = at(&inj.expires_at).filter(|ends| limit.is_some_and(|limit| ends.abs_diff(limit) > 1_000));
+    let proven = req.v2.as_ref().and_then(|d| d.expires).map(|secs| secs.saturating_mul(1000));
+    passed_on.into_iter().chain(proven).min()
+}
+
+/// Whether `deadline` has passed, `since` after the relay gave the claim the time `claimed_at`. Counted from the relay's
+/// clock, so a wrong one on this computer ends no message. A claim time that can't be read is taken as this computer's.
+pub(super) fn past_deadline(deadline: Option<i64>, claimed_at: &str, since: std::time::Duration) -> bool {
+    let Some(deadline) = deadline else { return false };
+    let since = i64::try_from(since.as_millis()).unwrap_or(i64::MAX);
+    let now = delivery_status::notes::parse_created_at(claimed_at).map_or_else(now_ms, |at| at.saturating_add(since));
+    deadline <= now
+}
+
 /// The receipt a relayed message is owed (`Owed::of`), taken before it is delivered or held.
 pub(super) use crate::backend::jekt_receipts::Owed;
 
