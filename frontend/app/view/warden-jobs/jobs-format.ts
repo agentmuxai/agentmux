@@ -115,6 +115,7 @@ const REASON_KEYS: Record<string, string> = {
     computer_asleep: "jobsFormat.reason.asleep",
     target_missing: "swarm.cron.noTarget",
     target_stopped: "swarm.cron.notRunning",
+    held: "drone.runs.waitingForAgent",
     superseded: "jobsFormat.reason.superseded",
     expired: "jobsFormat.reason.expired",
     overlap: "jobsFormat.reason.overlap",

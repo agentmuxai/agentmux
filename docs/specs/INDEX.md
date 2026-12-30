@@ -294,6 +294,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
+| [`SPEC_FACTORY_TEMPLATE_TRY_AFTER_MERGE_2026_12_29`](SPEC_FACTORY_TEMPLATE_TRY_AFTER_MERGE_2026_12_29.md) | SPEC: a factory template that tries each change after it merges | living | 2026-12-29 |  |
 | [`SPEC_FLEET_ROW_ONE_WRAPPING_LINE_2026_12_27`](SPEC_FLEET_ROW_ONE_WRAPPING_LINE_2026_12_27.md) | Spec: Fleet rows, one wrapping line for the icon, name and every tag | implemented | 2026-12-27 |  |
 | [`SPEC_DEMO_MOCK_REPLIES_2026_12_26`](SPEC_DEMO_MOCK_REPLIES_2026_12_26.md) | Spec: the web demo answers you | living | 2026-12-26 |  |
 | [`SPEC_ONE_LAN_PAIRING_WITH_A_FEATURE_LIST_2026_12_26`](SPEC_ONE_LAN_PAIRING_WITH_A_FEATURE_LIST_2026_12_26.md) | Spec: One LAN pairing that carries a list of what the other computer may do | active | 2026-12-26 |  |

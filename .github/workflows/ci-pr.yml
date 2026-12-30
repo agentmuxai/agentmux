@@ -325,7 +325,7 @@ jobs:
           fi
 
   rust:
-    name: check --tests + test (${{ matrix.os }}${{ matrix.half == 'core' && ', server core' || '' }})
+    name: check --tests + test (${{ matrix.os }}${{ matrix.half == 'core' && ', server core' || matrix.half == 'integration' && ', integration' || '' }})
     needs: changes
     # `!= 'false'` rather than `== 'true'`, and `!cancelled()` rather than the
     # default implicit success(), are both load-bearing. If the `changes` job
@@ -337,16 +337,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.changes.outputs.rust_os || '["windows-latest", "ubuntu-latest"]') }}
+        os: [ubuntu-latest]
         # On Ubuntu the tests run as two legs on two runners: in the merge queue since 2026-12-25, when one runner
         # compiling the two server harnesses one after the other was cut at the job's limit, and on a pull request and
         # a push to main since 2026-12-28, when the one leg there took 54 to 66 minutes. `core` builds the library tests,
         # the server core's among them; `server` builds the other targets, the server layer's harness among them (and in
         # the queue checks the other crates). Together they run what one leg would (scripts/ci-nextest-run.sh,
-        # CI_QUEUE_HALF). Windows only compile-checks, so it has the one leg.
-        half: [server, core]
-        exclude:
-          - { os: windows-latest, half: core }
+        # CI_QUEUE_HALF). Windows only compile-checks, in a job of its own (`rust-windows-check`).
+        # Since 2026-12-29, outside the queue, `server` is split again: `integration` builds the integration tests and the
+        # programs they start, so the server crate's two big compiles run side by side on two runners.
+        half: ${{ fromJSON(needs.changes.outputs.queue == 'true' && '["server", "core"]' || '["server", "integration", "core"]') }}
     runs-on: ${{ matrix.os }}
     # Test binaries with line tables only, not full debug info: backtraces
     # keep file and line, and the biggest part of codegen and link time for 18
@@ -435,9 +435,7 @@ jobs:
     # The core half of the Ubuntu leg gets 27 in the queue, not 38 (2026-12-29: its 29 queue runs since the compile's
     # memory ceiling became 12 GB took 14.0 minutes at most, compiling 7.1 to 12.7, everything else 2 at most). It is over
     # its build step's 21 and its tests' 4, and a runner that is gone is given up about 11 minutes sooner.
-    # Windows leg: 25, as the same job of a release has (release-core.yml). It had 15, twice its median of 7.6 minutes, but
-    # one run in twenty takes over 12 and runs were ended by the limit, which fails a required check.
-    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && (needs.changes.outputs.queue == 'true' && (matrix.half == 'core' && 27 || 38) || 130) || 25 }}
+    timeout-minutes: ${{ needs.changes.outputs.queue == 'true' && (matrix.half == 'core' && 27 || 38) || 130 }}
     steps:
       - uses: actions/checkout@v4
         id: checkout
@@ -478,50 +476,6 @@ jobs:
       - name: Free disk and add swap (Linux)
         if: matrix.os == 'ubuntu-latest'
         run: bash scripts/ci-linux-swap.sh
-
-      # Kept byte-for-byte in sync with the identical step in
-      # ci-nightly-build.yml — the nightly has had this since it was added;
-      # these PR checks never did, while running the same cargo work on the
-      # same runner image. Defender scanning every intermediate .o/.rlib/.pdb
-      # as rustc writes it is the leading explanation for this leg taking
-      # ~2.5x Ubuntu on identical steps. Placed before rust-cache restore and
-      # any cargo invocation so the exclusions are live for all of them.
-      - name: Exclude build paths + toolchain processes from Windows Defender
-        if: matrix.os == 'windows-latest'
-        shell: powershell
-        run: |
-          function Add-ExclusionSafe {
-            param([scriptblock]$Body, [string]$Desc)
-            try {
-              & $Body
-            } catch {
-              Write-Warning "Defender exclusion failed ($Desc): $_"
-            }
-          }
-
-          foreach ($exe in @("node.exe", "cargo.exe", "rustc.exe")) {
-            $resolved = Get-Command $exe -ErrorAction SilentlyContinue
-            if ($resolved) {
-              Add-ExclusionSafe { Add-MpPreference -ExclusionPath $resolved.Source -ErrorAction Stop } "$exe path ($($resolved.Source))"
-            } else {
-              Write-Warning "Defender exclusion: could not resolve a path for $exe via Get-Command"
-            }
-            Add-ExclusionSafe { Add-MpPreference -ExclusionProcess $exe -ErrorAction Stop } "$exe process"
-          }
-
-          # link.exe (MSVC linker) isn't on PATH outside a Developer Command
-          # Prompt, so Get-Command can't resolve it here. Exclude the whole
-          # Visual Studio install root instead — this is an ephemeral,
-          # single-purpose CI runner, so a broad exclusion here carries no
-          # meaningful risk, unlike on a persistent/shared machine.
-          Add-ExclusionSafe { Add-MpPreference -ExclusionPath "C:\Program Files\Microsoft Visual Studio" -ErrorAction Stop } "VS install root (Program Files)"
-          Add-ExclusionSafe { Add-MpPreference -ExclusionPath "C:\Program Files (x86)\Microsoft Visual Studio" -ErrorAction Stop } "VS install root (Program Files x86)"
-          Add-ExclusionSafe { Add-MpPreference -ExclusionProcess "link.exe" -ErrorAction Stop } "link.exe process"
-
-          Add-ExclusionSafe { Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE" -ErrorAction Stop } "workspace path"
-          Add-ExclusionSafe { Add-MpPreference -ExclusionPath "$env:RUNNER_TEMP" -ErrorAction Stop } "runner temp path"
-          Add-ExclusionSafe { Add-MpPreference -ExclusionPath "$env:USERPROFILE\.cargo" -ErrorAction Stop } "cargo home path"
-          Add-ExclusionSafe { Add-MpPreference -ExclusionPath "$env:USERPROFILE\.rustup" -ErrorAction Stop } "rustup toolchains path"
 
       - name: Install build deps (Linux — launcher Wayland toolkit + agentmux-mcp's xcap)
         if: matrix.os == 'ubuntu-latest'
@@ -574,27 +528,8 @@ jobs:
           # copy of what main saves a few minutes after the merge, and the repository's Actions cache is capped at
           # 10 GB, where every copy evicts the least recently used entry, and the nightly's, read once a day, is that.
           # Every job below that also runs on a push to main does the same; the `cef-crate` job is the one that does not.
-          # The two Ubuntu legs have the same cache key, so one of them saves.
-          save-if: ${{ github.event_name == 'push' && matrix.half != 'core' }}
-
-      # CEF-free crates only — see the workflow header comment for why
-      # agentmux-cef is excluded here (it has its own path-conditional
-      # `cef-windows` compile check and `cef-crate` Linux tests below).
-      # Still compiles `#[cfg(test)]` code for everything it does cover, the
-      # same gate that would have caught #1876 (missing fields); a Windows
-      # `cfg` break in agentmux-cef itself (#1823, #10544) is caught by
-      # `cef-windows` before merge.
-      # The `rust-macos` job checks the same crate list; keep them identical.
-      # Not on the Ubuntu legs of a PR: between them their nextest steps below compile every
-      # test target of these same crates (lib, bin, integration, examples) with
-      # the same features and cfgs, a superset of what a check does, and fails
-      # the job on the same errors, so a check first only added about 2.5 min to
-      # the required path. Windows keeps it (it runs no tests). The merge
-      # queue's run builds srv's test targets instead, for the few source-scanning
-      # tests it runs (the nextest step below), and checks the other crates there.
-      - name: cargo check --tests (CEF-free crates)
-        if: matrix.os == 'windows-latest'
-        run: cargo check --tests -p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-local-proof -p agentmux-tray -p agentmux-launcher -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats -p agentmux-tmux-testkit
+          # The Ubuntu legs have the same cache key, so one of them saves.
+          save-if: ${{ github.event_name == 'push' && matrix.half == 'server' }}
 
       # Catches stale-assertion breaks (e.g. #1876's pre-JEKT expectations)
       # in the same CEF-free scope.
@@ -640,6 +575,9 @@ jobs:
           IN_QUEUE: ${{ needs.changes.outputs.queue }}
           CI_PHASE: build
           CI_QUEUE_HALF: ${{ matrix.half }}
+          # The server core is one crate's compile, so more jobs shorten it (measured 2026-12-29: 10 minutes against 13,
+          # the same memory peak). The other legs, and the queue, keep one job for the last build.
+          CI_FINAL_JOBS: ${{ matrix.half == 'core' && needs.changes.outputs.queue != 'true' && 4 || 1 }}
           # The compile's memory ceiling, under the script's 14 GB: at 14 GB the build reached the ceiling and left the
           # runner about 1.6 GB of its 15.6 (2026-12-28). What it wants past this is swapped inside its own cgroup.
           CI_MEM_MAX: 12G
@@ -674,7 +612,9 @@ jobs:
         if: matrix.os != 'windows-latest'
         env:
           IN_QUEUE: ${{ needs.changes.outputs.queue }}
-          CI_PHASE: test
+          # Outside the merge queue the tests run on the `rust-linux-tests` runners, so here they are only packed for them.
+          CI_PHASE: ${{ needs.changes.outputs.queue != 'true' && 'archive' || 'test' }}
+          CI_ARCHIVE_FILE: ${{ runner.temp }}/nextest-linux.tar.zst
           CI_QUEUE_HALF: ${{ matrix.half }}
           CI_ATTEMPT1_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 120 || 1200 }}
           CI_ATTEMPT2_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 90 || 1200 }}
@@ -697,12 +637,6 @@ jobs:
           path: ${{ runner.temp }}/resource-trace.log
           retention-days: 7
           if-no-files-found: ignore
-      # nextest does not run doctests. These four are the CEF-free crates with a library target (the nightly runs
-      # the same four).
-      - name: cargo test --doc (CEF-free crates)
-        if: matrix.half == 'core' && needs.changes.outputs.queue != 'true'
-        run: cargo test --doc -p agentmux-common -p agentmux-remote -p agentmux-procstats -p agentmux-srv-core
-
       # frontend/types/rpc/*.ts is generated from the Rust request/response
       # types by ts-rs. This turns the audit's "keep in sync with the
       # agentmux-srv RPC" comments into a build failure, for the commands
@@ -724,7 +658,7 @@ jobs:
       # core's and common's on `core`, the server layer's on `server`).
       # See scripts/check-rpc-bindings.sh.
       - name: RPC bindings are current
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-latest' && matrix.half != 'integration'
         run: bash scripts/check-rpc-bindings.sh --check-only
 
       # ts-rs ignores a serde attribute item it can't parse, so the generated
@@ -734,8 +668,278 @@ jobs:
       # printed (the derive warns on every compile of these crates), so nothing
       # compiles twice. See scripts/check-tsrs-serde-warnings.mjs and #4802.
       - name: ts-rs parses every serde attribute
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-latest' && matrix.half != 'integration'
         run: node scripts/check-tsrs-serde-warnings.mjs --log "$RUNNER_TEMP/nextest-build.log"
+
+      - uses: actions/upload-artifact@v4
+        id: upload_nextest_linux_archive
+        if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' && needs.changes.outputs.queue != 'true' }}
+        continue-on-error: true
+        with:
+          name: nextest-linux-archive-${{ matrix.half }}
+          path: ${{ runner.temp }}/nextest-linux.tar.zst
+          # Only this run's test runners read it.
+          retention-days: 1
+          compression-level: 0
+      - name: Wait before retrying uploading nextest-linux-archive
+        if: steps.upload_nextest_linux_archive.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading nextest-linux-archive
+        uses: actions/upload-artifact@v4
+        if: steps.upload_nextest_linux_archive.outcome == 'failure'
+        with:
+          overwrite: true
+          name: nextest-linux-archive-${{ matrix.half }}
+          path: ${{ runner.temp }}/nextest-linux.tar.zst
+          # Only this run's test runners read it.
+          retention-days: 1
+          compression-level: 0
+
+  # Windows compile-checks the test targets and runs none. A job of its own, not a leg of `rust`: the Linux
+  # test runners need every leg of `rust` to have ended, and they use nothing this one makes. It keeps the
+  # leg's check name and, by `shared-key`, its build cache. Not in the merge queue (`rust_os` there is Ubuntu only).
+  rust-windows-check:
+    name: check --tests + test (windows-latest)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' && contains(needs.changes.outputs.rust_os || 'windows-latest', 'windows-latest') }}
+    runs-on: windows-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    # 25, as the same job of a release has (release-core.yml). It had 15, twice its median of 7.6 minutes, but
+    # one run in twenty takes over 12 and runs were ended by the limit, which fails a required check.
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
+      - uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          components: clippy, rustfmt
+      # Kept byte-for-byte in sync with the identical step in
+      # ci-nightly-build.yml — the nightly has had this since it was added;
+      # these PR checks never did, while running the same cargo work on the
+      # same runner image. Defender scanning every intermediate .o/.rlib/.pdb
+      # as rustc writes it is the leading explanation for this leg taking
+      # ~2.5x Ubuntu on identical steps. Placed before rust-cache restore and
+      # any cargo invocation so the exclusions are live for all of them.
+      - name: Exclude build paths + toolchain processes from Windows Defender
+        shell: powershell
+        run: |
+          function Add-ExclusionSafe {
+            param([scriptblock]$Body, [string]$Desc)
+            try {
+              & $Body
+            } catch {
+              Write-Warning "Defender exclusion failed ($Desc): $_"
+            }
+          }
+
+          foreach ($exe in @("node.exe", "cargo.exe", "rustc.exe")) {
+            $resolved = Get-Command $exe -ErrorAction SilentlyContinue
+            if ($resolved) {
+              Add-ExclusionSafe { Add-MpPreference -ExclusionPath $resolved.Source -ErrorAction Stop } "$exe path ($($resolved.Source))"
+            } else {
+              Write-Warning "Defender exclusion: could not resolve a path for $exe via Get-Command"
+            }
+            Add-ExclusionSafe { Add-MpPreference -ExclusionProcess $exe -ErrorAction Stop } "$exe process"
+          }
+
+          # link.exe (MSVC linker) isn't on PATH outside a Developer Command
+          # Prompt, so Get-Command can't resolve it here. Exclude the whole
+          # Visual Studio install root instead — this is an ephemeral,
+          # single-purpose CI runner, so a broad exclusion here carries no
+          # meaningful risk, unlike on a persistent/shared machine.
+          Add-ExclusionSafe { Add-MpPreference -ExclusionPath "C:\Program Files\Microsoft Visual Studio" -ErrorAction Stop } "VS install root (Program Files)"
+          Add-ExclusionSafe { Add-MpPreference -ExclusionPath "C:\Program Files (x86)\Microsoft Visual Studio" -ErrorAction Stop } "VS install root (Program Files x86)"
+          Add-ExclusionSafe { Add-MpPreference -ExclusionProcess "link.exe" -ErrorAction Stop } "link.exe process"
+
+          Add-ExclusionSafe { Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE" -ErrorAction Stop } "workspace path"
+          Add-ExclusionSafe { Add-MpPreference -ExclusionPath "$env:RUNNER_TEMP" -ErrorAction Stop } "runner temp path"
+          Add-ExclusionSafe { Add-MpPreference -ExclusionPath "$env:USERPROFILE\.cargo" -ErrorAction Stop } "cargo home path"
+          Add-ExclusionSafe { Add-MpPreference -ExclusionPath "$env:USERPROFILE\.rustup" -ErrorAction Stop } "rustup toolchains path"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust
+          save-if: ${{ github.event_name == 'push' }}
+
+      # CEF-free crates only — see the workflow header comment for why
+      # agentmux-cef is excluded here (it has its own path-conditional
+      # `cef-windows` compile check and `cef-crate` Linux tests below).
+      # Still compiles `#[cfg(test)]` code for everything it does cover, the
+      # same gate that would have caught #1876 (missing fields); a Windows
+      # `cfg` break in agentmux-cef itself (#1823, #10544) is caught by
+      # `cef-windows` before merge.
+      # The `rust-macos` job checks the same crate list; keep them identical.
+      # Not on the Ubuntu legs of a PR: between them the `rust` job's nextest steps compile every
+      # test target of these same crates (lib, bin, integration, examples) with
+      # the same features and cfgs, a superset of what a check does, and fails
+      # the job on the same errors, so a check first only added about 2.5 min to
+      # the required path. Windows keeps it (it runs no tests). The merge
+      # queue's run builds srv's test targets instead, for the few source-scanning
+      # tests it runs (the `rust` job's nextest step), and checks the other crates there.
+      - name: cargo check --tests (CEF-free crates)
+        run: cargo check --tests -p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-local-proof -p agentmux-tray -p agentmux-launcher -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats -p agentmux-tmux-testkit
+
+  # The Rust tests (the libraries', every program's and the integration tests), each built once by its leg of the `rust`
+  # job and run here in four parts. nextest numbers the tests in one fixed order, so the four are disjoint and together
+  # are all of them. Required, like the legs that build them. They also run when a leg of `rust` failed, so a failure
+  # there does not hide theirs until the next push; a leg that packed nothing leaves no archive, and its shards fail.
+  rust-linux-tests:
+    name: nextest (ubuntu-latest, ${{ matrix.shard }}/4)
+    needs: [changes, rust]
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' && needs.changes.outputs.queue != 'true' && (needs.rust.result == 'success' || needs.rust.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
+      - uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          components: clippy, rustfmt
+      - name: Install build deps
+        timeout-minutes: 20
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/google-chrome*
+          bash scripts/ci-apt.sh update
+          bash scripts/ci-apt.sh install -y libwayland-dev libxkbcommon-dev libdbus-1-dev pkg-config libxcb1-dev tmux
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
+      - uses: actions/download-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: nextest-linux-archive-server
+          path: ${{ runner.temp }}/nextest-server
+      - uses: actions/download-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: nextest-linux-archive-integration
+          path: ${{ runner.temp }}/nextest-integration
+      - uses: actions/download-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: nextest-linux-archive-core
+          path: ${{ runner.temp }}/nextest-core
+      # A debug build of some dependencies reads their files from the cargo registry source folder it was compiled
+      # from, and nothing is compiled here.
+      - name: Fetch the crate sources the tests read at run time
+        if: ${{ !cancelled() }}
+        run: cargo fetch --locked --target x86_64-unknown-linux-gnu
+      # Unpacked into the checkout: the integration tests spawn the crates' binaries by the absolute path the building
+      # runner compiled into them, and this runner's checkout has the same path. They go first, so the programs are there
+      # for the programs' own tests too, as they were when one build made both.
+      - name: cargo nextest (integration tests, one quarter)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        run: cargo nextest run --profile ci --archive-file "$RUNNER_TEMP/nextest-integration/nextest-linux.tar.zst" --extract-to "$GITHUB_WORKSPACE" --workspace-remap "$GITHUB_WORKSPACE" --partition count:${{ matrix.shard }}/4
+      - name: cargo nextest (the programs' tests, one quarter)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        run: cargo nextest run --profile ci --archive-file "$RUNNER_TEMP/nextest-server/nextest-linux.tar.zst" --extract-to "$GITHUB_WORKSPACE" --extract-overwrite --workspace-remap "$GITHUB_WORKSPACE" --partition count:${{ matrix.shard }}/4
+      # One of these runs the built wrapper (mcp_selftest), which the integration archive brought, and `node`. It skips
+      # when either is missing unless it is told the wrapper was built for it, as its leg is told.
+      - name: cargo nextest (the libraries' tests, one quarter)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        env:
+          CI_BUILT_BASHWRAP: "1"
+        run: cargo nextest run --profile ci --archive-file "$RUNNER_TEMP/nextest-core/nextest-linux.tar.zst" --extract-to "$GITHUB_WORKSPACE" --extract-overwrite --workspace-remap "$GITHUB_WORKSPACE" --partition count:${{ matrix.shard }}/4
+
+  # nextest does not run doctests. These four are the CEF-free crates with a library target (the nightly runs the same
+  # four). Their own job, beside the test builds instead of after one of them.
+  rust-doctests:
+    name: doctests (ubuntu-latest)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' && needs.changes.outputs.queue != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
+      - uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          components: clippy, rustfmt
+      - name: Install build deps
+        timeout-minutes: 20
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/google-chrome*
+          bash scripts/ci-apt.sh update
+          bash scripts/ci-apt.sh install -y libwayland-dev libxkbcommon-dev libdbus-1-dev pkg-config libxcb1-dev tmux
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # The `rust` job's cache, which a push to main saves; this job only reads it.
+          shared-key: rust
+          save-if: false
+      - name: cargo test --doc (CEF-free crates)
+        run: cargo test --doc -p agentmux-common -p agentmux-remote -p agentmux-procstats -p agentmux-srv-core
 
   # macOS compile check, non-blocking for now (PLAN_MACOS_COMPILE_GATE_2026_10_09.md
   # phase 1): `cargo check --tests` on the same CEF-free crates as the `rust`
@@ -919,7 +1123,7 @@ jobs:
           cargo test --no-run "${pkgs[@]}" "${small[@]}"
           cargo test --no-run "${pkgs[@]}" "${small[@]}" --lib
           cargo test --no-run "${pkgs[@]}" "${small[@]}" --bin agentmux-srv
-      # The same crate list as the `rust` job's.
+      # The same crate list as `rust-windows-check`'s.
       - name: cargo nextest archive (CEF-free crates)
         run: cargo nextest archive -p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-local-proof -p agentmux-tray -p agentmux-launcher -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats --archive-file "$env:RUNNER_TEMP\nextest-windows.tar.zst"
       - uses: actions/upload-artifact@v4
@@ -2143,7 +2347,7 @@ jobs:
   # evaluateRequiredJobs already treats `failure` as fatal.
   ci-required:
     name: CI required
-    needs: [changes, docs, docs-index, rust, frontend, demo, advisories, cef-windows, browser-look]
+    needs: [changes, docs, docs-index, rust, rust-windows-check, rust-linux-tests, rust-doctests, frontend, demo, advisories, cef-windows, browser-look]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 15

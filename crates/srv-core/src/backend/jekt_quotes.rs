@@ -11,6 +11,9 @@
 //! An agent that wants the receiver to see the words gives a message by the number after `TS=` in the header it was shown
 //! (`quote_of`), never the words. [`attest`] looks that message up here, copies the exact text from this record, and signs it with
 //! the install's instance key for the one message and recipient it is made for. No route lets an agent supply the text.
+//!
+//! The record is in memory and also, sealed with the Vault key, in the channel's identity store (`wan.db`), so a message
+//! stays quotable for its seven days across a restart and an upgrade. Without the Vault key it is in memory only.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -18,11 +21,14 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use jekt_core::quote::{self, QuoteError, QuoteSource, MAX_QUOTE_AGE_SECS, MAX_QUOTE_TEXT_BYTES, NONCE_BYTES};
 use serde_json::Value;
 
+use crate::backend::storage::wan_identity::{self, WanIdentityStore};
+use crate::backend::vault::seal;
+
 /// Messages kept per agent: the newest.
 const PER_AGENT: usize = 64;
 
 /// A message a person typed to an agent.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Heard {
     pub person: String,
     /// The exact words, as the person typed them; `None` when they are too long to be quoted.
@@ -43,9 +49,21 @@ fn key_of(agent: &str) -> String {
     agent.trim().to_ascii_lowercase()
 }
 
+/// The copy on disk: the channel's store and the Vault key, when this process holds both.
+type Disk<'a> = Option<(&'a WanIdentityStore, &'a seal::Key)>;
+
+fn with_disk<T>(f: impl FnOnce(Disk<'_>) -> T) -> T {
+    let (store, key) = (wan_identity::global(), seal::cached());
+    f(store.as_deref().zip(key.as_ref()))
+}
+
 /// Note that `person` typed `text` to `agent` at second `at`. Called where the machine writes the person's header, with the
 /// words the person typed (the header is not part of them).
 pub fn record(agent: &str, person: &str, text: &str, at: i64) {
+    with_disk(|disk| record_in(disk, agent, person, text, at));
+}
+
+fn record_in(disk: Disk<'_>, agent: &str, person: &str, text: &str, at: i64) {
     if agent.trim().is_empty() || person.is_empty() {
         return;
     }
@@ -56,15 +74,17 @@ pub fn record(agent: &str, person: &str, text: &str, at: i64) {
     if kept.iter().any(|h| h.at == at && h.person == person && h.text == text) {
         return;
     }
-    kept.push_back(Heard { person: person.to_string(), text, at });
+    let heard = Heard { person: person.to_string(), text, at };
+    kept.push_back(heard.clone());
     while kept.len() > PER_AGENT {
         kept.pop_front();
     }
-}
-
-/// Forget everything noted for `agent` (the agent was removed or its record was cleared).
-pub fn forget(agent: &str) {
-    record_lock().remove(&key_of(agent));
+    drop(all);
+    if let Some((store, key)) = disk {
+        if let Err(e) = store.person_heard_keep(key, &key_of(agent), &heard, MAX_QUOTE_AGE_SECS, PER_AGENT) {
+            tracing::warn!(agent = %agent, "what the person typed was not kept on disk, so a restart will drop it: {e}");
+        }
+    }
 }
 
 /// The second the person's header carries, read from the text srv marked: `None` when it does not start with the mark.
@@ -93,17 +113,32 @@ pub fn note_person_input(from: &crate::backend::message_origin::MessageOrigin, a
 
 /// The message `quote_of` names, or the sentence to tell the agent why it cannot be quoted (draft 8.3 step 1).
 pub fn find(agent: &str, quote_of: &str, now: i64) -> Result<Heard, String> {
+    with_disk(|disk| find_in(disk, agent, quote_of, now))
+}
+
+fn find_in(disk: Disk<'_>, agent: &str, quote_of: &str, now: i64) -> Result<Heard, String> {
     let at: i64 = quote_of
         .trim()
         .trim_start_matches("TS=")
         .parse()
         .map_err(|_| "`quote_of` is the number after TS= in the header of a message your person typed to you".to_string())?;
-    let all = record_lock();
-    let same: Vec<&Heard> = all.get(&key_of(agent)).map(|k| k.iter().filter(|h| h.at == at).collect()).unwrap_or_default();
+    let name = key_of(agent);
+    let mut same: Vec<Heard> = record_lock().get(&name).map(|k| k.iter().filter(|h| h.at == at).cloned().collect()).unwrap_or_default();
+    // With what an earlier run heard: both, so two messages in one second still name neither.
+    if let Some((store, key)) = disk {
+        match store.person_heard_at(key, &name, at) {
+            Ok(kept) => kept.into_iter().for_each(|h| {
+                if !same.contains(&h) {
+                    same.push(h);
+                }
+            }),
+            Err(e) => tracing::warn!(agent = %agent, "what the person typed could not be read from disk: {e}"),
+        }
+    }
     match same.as_slice() {
         [] => Err("this machine has no message your person typed to you at that time (a jekt, a schedule or your own words cannot be quoted)".to_string()),
         [one] if now - one.at > MAX_QUOTE_AGE_SECS => Err("that message is older than seven days and can no longer be quoted".to_string()),
-        [one] => Ok((*one).clone()),
+        [one] => Ok(one.clone()),
         _ => Err("your person typed more than one message to you in that second, so the number does not name one of them".to_string()),
     }
 }

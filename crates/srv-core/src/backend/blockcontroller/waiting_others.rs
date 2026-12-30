@@ -17,6 +17,7 @@ use std::sync::{LazyLock, Mutex, MutexGuard};
 use super::waiting_typed::typed_words;
 use crate::backend::blockcontroller::health::TriggerKind;
 use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+use crate::backend::reactive::queued_copy::Undelivered;
 use crate::backend::rpc_types::AttachmentRef;
 
 /// How long a message is carried for an agent that can't take it: as long as one is held for an agent that isn't running.
@@ -123,7 +124,7 @@ pub fn take_expired(agent: &str, now_ms: i64) -> Vec<WaitingOther> {
     if queue.messages.is_empty() {
         all.remove(agent);
     }
-    over.into_iter().inspect(|c| c.message.origin.copy.discarded()).map(|c| c.message).collect()
+    over.into_iter().inspect(|c| c.message.origin.copy.undelivered(Undelivered::Expired)).map(|c| c.message).collect()
 }
 
 /// Nothing more is to be done with `message`, the one [`next_for`] gave: the agent has it, or no try would get it there. How many
@@ -153,7 +154,7 @@ pub fn failed(agent: &str, message: &WaitingOther, refusal: Option<(String, Stri
         return false;
     }
     queue.tries = MAX_TRIES - 1;
-    message.origin.copy.discarded();
+    message.origin.copy.undelivered(Undelivered::Failed);
     queue.take_first(message);
     if queue.messages.is_empty() {
         all.remove(agent);

@@ -29,6 +29,8 @@ pub enum ActionOutcome {
     MessageDelivered { block_id: Option<String> },
     /// The target agent is not running: the run is missed, `target_stopped`.
     TargetStopped,
+    /// A one-step Message drone's prompt is held for its agent, which can't take it now.
+    MessageHeld,
     /// The machine or the drone a `run_on` names is not there: the run is skipped, `target_missing`. The text says which.
     TargetMissing(String),
     Failed(String),
@@ -59,6 +61,7 @@ impl CronScheduler {
             ActionOutcome::MessageDelivered { block_id } => FireOutcome::Delivered { block_id },
             ActionOutcome::Drone => return Redelivery::DroneStarted,
             ActionOutcome::TargetStopped => FireOutcome::Missed { reason: MissReason::TargetStopped },
+            ActionOutcome::MessageHeld => FireOutcome::Held,
             ActionOutcome::TargetMissing(why) => {
                 tracing::info!(job = %job.name, why, "cron: the run's target is missing");
                 FireOutcome::Missed { reason: MissReason::TargetMissing }
@@ -128,6 +131,9 @@ impl CronScheduler {
                         scheduled,
                         delivery_started,
                     );
+                }
+                ActionOutcome::MessageHeld => {
+                    return self.finish_undelivered(job, run_id, FireOutcome::Held, scheduled, delivery_started);
                 }
                 ActionOutcome::TargetMissing(why) => {
                     tracing::info!(job = %job.name, why, "cron: the run's target is missing");

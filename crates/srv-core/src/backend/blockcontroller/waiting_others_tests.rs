@@ -120,5 +120,5 @@ fn a_message_dropped_on_purpose_says_so() {
     message.origin.copy = copy;
     carry(&agent, vec![message], 0);
     assert_eq!(take_expired(&agent, 100).len(), 1);
-    assert_eq!(ticket.end(), Some(QueuedEnd::Discarded));
+    assert_eq!(ticket.end(), Some(QueuedEnd::Undelivered(crate::backend::reactive::queued_copy::Undelivered::Expired)));
 }

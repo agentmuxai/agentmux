@@ -714,6 +714,24 @@ async fn a_request_with_no_envelope_is_told_why_and_what_to_do() {
     assert!(answer["error"].as_str().unwrap().contains("no install envelope"), "{answer}");
 }
 
+/// A computer that can't open its install key (a locked keyring) signs nothing and announces no install id, at the version it runs.
+#[tokio::test]
+async fn a_sender_new_enough_to_sign_is_not_told_its_version_is_why() {
+    let (state, _d, _wan, _me) = machine();
+    let app = crate::server::build_router(state.clone());
+    let mut locked = announced("192.0.2.46", "");
+    locked.version = env!("CARGO_PKG_VERSION").to_string();
+    locked.os = "linux".to_string();
+    let mut old = announced("192.0.2.47", "");
+    old.version = "0.60.62".to_string();
+    state.lan_discovery.seed_peers_for_test(vec![locked, old]);
+    let said = |answer: serde_json::Value| answer["error"].as_str().unwrap().to_string();
+    let locked = said(old_own_host_asks(&app, &state, "192.0.2.46", "GET", "/agentmux/reactive/agent-names").await.1);
+    assert!(locked.contains("unlock its keyring") && !locked.contains("older than") && !locked.contains("update"), "{locked}");
+    let old = said(old_own_host_asks(&app, &state, "192.0.2.47", "GET", "/agentmux/reactive/agent-names").await.1);
+    assert!(old.contains("older than 0.60.63") && !old.contains("keyring"), "{old}");
+}
+
 #[test]
 fn an_excused_request_is_logged_once_per_install_per_day() {
     let day = 20_000 * 86_400;

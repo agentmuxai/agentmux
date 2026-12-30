@@ -47,7 +47,7 @@ vi.mock("@/app/store/global", () => ({
         getObjectValue: (id: string) => tabs[id],
         // Tabs, workspaces and windows share one id space here (makeORef returns the id).
         reloadMuxObject: async (id: string) => {
-            if (id === "win-stale") throw new Error("not found: window win-stale");
+            if (id === "win-stale" || id === "gone") throw new Error(`not found: ${id}`);
             return (
                 tabs[id] ??
             otherWorkspaces.find((w) => w.workspacedata.oid === id)?.workspacedata ??
@@ -323,6 +323,14 @@ describe("findOpenBlockByView — an open pane the component registry does not l
 
     it("finds an inactive tab of a pane's stack by its block's view", async () => {
         expect(await findOpenBlockByView("memory")).toBe("m1");
+    });
+
+    it("passes over a pane and a window tab that are listed but gone", async () => {
+        ws!.tabids = ["gone", ...ws!.tabids];
+        tabs.t1 = { blockids: ["gone", "m1"] };
+        expect(await findOpenBlockByView("memory")).toBe("m1");
+        expect(await findOpenBlockByView("settings")).toBeNull();
+        expect(await isInAWindow("m1")).toBe(true);
     });
 
     it("prefers the shown window tab, then looks in the others", async () => {

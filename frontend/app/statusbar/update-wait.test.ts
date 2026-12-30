@@ -134,3 +134,13 @@ describe("updateWait: what a restart says while it waits for agents", () => {
         expect(lines).toContain("One is an ACP harness that can't be asked to pause; its turn is cancelled after a short wait.");
     });
 });
+
+describe("updateWait: a locked keyring", () => {
+    it("is asked about beside the files and the agents, and says what going ahead leaves", () => {
+        const on = [{ agent: "", why: "unsaved_files", files: 1 }, { agent: "", why: "keyring_locked" }, ...turn("Vmer")];
+        const waited = updateWait(on, 3);
+        expect(waited?.keyring).toBe(true);
+        expect(waited?.lines[1]).toContain("Your keyring is locked.");
+        expect(waited?.interrupts).toBe("Restart anyway loses unsaved changes, leaves your keyring locked, and interrupts Vmer.");
+    });
+});

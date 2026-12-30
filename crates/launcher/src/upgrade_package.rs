@@ -79,6 +79,21 @@ pub fn package_file_name(version: &str, kind: PackageKind) -> String {
     }
 }
 
+/// The version a system update (apt, dnf, pacman) installed over this one while it ran: this launcher is the installed
+/// one (`own_dir` is `bin_dir`), this version's server is gone and another version's is there. `None` while this
+/// version's server is installed, on any other kind of install, and when there is no server at all (a removed package).
+pub fn replaced_by(own_dir: &Path, bin_dir: &Path) -> Option<String> {
+    let own = agentmux_common::srv_binary::versioned_name("agentmux-srv", "");
+    if own_dir != bin_dir || bin_dir.join(&own).exists() {
+        return None;
+    }
+    let (prefix, suffix) = own.split_once(agentmux_common::srv_binary::VERSION)?;
+    std::fs::read_dir(bin_dir)
+        .ok()?
+        .flatten()
+        .find_map(|e| Some(e.file_name().to_str()?.strip_prefix(prefix)?.strip_suffix(suffix)?.to_string()))
+}
+
 /// Check what srv names to install against this install: `installer` is the release's
 /// package for `version`, as downloaded into this version's `updates/<version>/`
 /// and whole by `sha256`, and this launcher is the installed one (`own_dir` is
@@ -448,6 +463,20 @@ mod tests {
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::write(bin.join(HELPER_NAME), "#!/bin/sh\n").unwrap();
         (dir, installer, data, bin)
+    }
+
+    #[test]
+    fn a_system_update_is_told_from_a_server_that_is_only_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path();
+        let own = agentmux_common::srv_binary::versioned_name("agentmux-srv", "");
+        std::fs::write(bin.join(&own), "").unwrap();
+        assert_eq!(replaced_by(bin, bin), None, "this version is installed");
+        std::fs::remove_file(bin.join(&own)).unwrap();
+        assert_eq!(replaced_by(bin, bin), None, "a removed package");
+        std::fs::write(bin.join(own.replace(agentmux_common::srv_binary::VERSION, "999.0.0")), "").unwrap();
+        assert_eq!(replaced_by(bin, bin).as_deref(), Some("999.0.0"));
+        assert_eq!(replaced_by(&bin.join("portable"), bin), None, "another kind of install");
     }
 
     #[test]
