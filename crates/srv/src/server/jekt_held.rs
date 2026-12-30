@@ -272,6 +272,8 @@ fn tell_expired(owed: Vec<crate::backend::jekt_receipts::Owed>) {
 pub(super) async fn drop_expired(state: &AppState, now: i64) -> Vec<String> {
     // What waits for another person's agent is told to its sender, which the sweep below does not do.
     super::reactive::peer_hold::drop_spent_for_people(state, now).await;
+    // And one whose relay copy got there is not an expiry.
+    super::reactive::peer_hold::settle_spent_that_arrived(state, now).await;
     let mstore = state.mstore.clone();
     let (targets, expired, expiring) = tokio::task::spawn_blocking(move || {
         let mut expired = Vec::new();
