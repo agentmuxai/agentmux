@@ -94,8 +94,8 @@ pub(super) fn expired_with_work_to_held(conn: &Connection, now_ms: i64, only: Op
 
 impl Store {
     /// Gives up the claim of a holder that was quit or stopped, by the rules a run-out lease follows: a task with an open
-    /// pull request goes to Review with its holder, one with work on it and no claims left is held, and any other is
-    /// released as usual. `false` when this holder no longer has it.
+    /// pull request goes to Review with its holder; one with a merged pull request nobody has answered is held, as is
+    /// one with work on it and no claims left; any other is released as usual. `false` when this holder no longer has it.
     pub fn work_queue_stopped(&self, id: &str, holder: &str, holder_uid: &str, attempt: i64, reason: &str, now_ms: i64) -> Result<bool, StoreError> {
         {
             let conn = self.conn().lock().unwrap();

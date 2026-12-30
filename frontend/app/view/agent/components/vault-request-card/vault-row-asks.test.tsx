@@ -9,27 +9,30 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { UseRequest } from "@/types/rpc/UseRequest";
 
-const h = vi.hoisted(() => ({ denied: 0, refusal: "", waits: false, asked: false }));
+const h = vi.hoisted(() => ({ denied: 0, ids: [] as string[], refusal: "", waits: false, asked: false, twin: false }));
 vi.mock("@/app/store/mps", () => ({ onMuxEvent: () => () => {} }));
 vi.mock("@/app/view/vault/open-vault", () => ({ openVault: vi.fn(async () => {}), openVaultAt: vi.fn(async () => {}) }));
 
 const now = Date.now();
 const use = {
-    id: "use-1", agent: "Builder", block_id: "", pane: "", entry_id: "api-key-github", entry_label: "GitHub token", what: "value", origin: "",
+    id: "use-1", agent: "Builder", agent_uid: "uid-builder", block_id: "", pane: "", entry_id: "api-key-github", entry_label: "GitHub token", what: "value", origin: "",
     page: "", field: "GH_TOKEN (value)", offer_always: true, agent_grant: false, reason: "", agent_reason: "", needs_value: false, kind: "api-key",
     command: "gh release create v1", cwd: "", replaces: false, signin: false, share: false, account: false, change: false, requested_ms: now,
     deadline_ms: now + 30_000, expires_ms: now + 120_000, goes_ahead: true, set_by: "", set_ms: 0, set_what: "",
 } as UseRequest;
-const vault = async (op: string): Promise<unknown> => {
+const vault = async (op: string, body?: { id?: string }): Promise<unknown> => {
     if (op === "list") {
-        const ask = { id: "req-1", agent: "Builder", block_id: "", pane: "", label: "Stripe key", kind: "api-key", reason: "", origin: "" };
+        const ask = { id: "req-1", agent: "Builder", agent_uid: "uid-builder", block_id: "", pane: "", label: "Stripe key", kind: "api-key", reason: "", origin: "" };
         const uses = [{ ...use, goes_ahead: !h.waits }];
+        // Another agent that shares the name.
+        if (h.twin) uses.push({ ...use, id: "use-twin", agent_uid: "uid-twin", entry_label: "Their token" });
         return { entries: [], problem: null, requests: h.asked ? [ask] : [], uses, accounts: {}, backend: "keychain" };
     }
     // An ask for a new entry whose decline never ends, beside a use whose Deny arrives.
     if (op === "decline_request") return new Promise(() => {});
     if (op === "answer_use") {
         h.denied++;
+        h.ids.push(body?.id ?? "");
         if (h.asked) return {};
         // A server that hangs: the call never ends.
         if (!h.refusal) return new Promise(() => {});
@@ -46,13 +49,15 @@ beforeEach(() => {
     h.denied = 0;
     h.waits = false;
     h.asked = false;
+    h.twin = false;
+    h.ids = [];
 });
 afterEach(cleanup);
 
 const deny = async (refusal: string) => {
     h.refusal = refusal;
     await refreshVault();
-    render(() => <VaultRowAsks agent="Builder" />);
+    render(() => <VaultRowAsks agent="uid-builder" />);
     fireEvent.click(screen.getByRole("button", { name: "Deny" }));
     await waitFor(() => expect(h.denied).toBe(1));
     await new Promise((r) => setTimeout(r, 0));
@@ -71,7 +76,7 @@ it("a use already answered elsewhere is not a lost Deny", async () => {
 it("a Deny with no answer says the use may still go ahead, and can be pressed again", async () => {
     h.refusal = "";
     await refreshVault();
-    render(() => <VaultRowAsks agent="Builder" />);
+    render(() => <VaultRowAsks agent="uid-builder" />);
     vi.useFakeTimers();
     try {
         fireEvent.click(screen.getByRole("button", { name: "Deny" }));
@@ -93,7 +98,7 @@ it.each([
     h.refusal = "";
     h[which] = true;
     await refreshVault();
-    render(() => <VaultRowAsks agent="Builder" />);
+    render(() => <VaultRowAsks agent="uid-builder" />);
     vi.useFakeTimers();
     try {
         fireEvent.click(screen.getByRole("button", { name: button }));
@@ -102,4 +107,11 @@ it.each([
     } finally {
         vi.useRealTimers();
     }
+});
+
+it("never takes another agent of the same name for this one", async () => {
+    h.twin = true;
+    await deny("that request is no longer waiting");
+    expect(screen.getByTestId("vault-row-asks").textContent).not.toContain("1 more");
+    expect(h.ids).toEqual(["use-1"]);
 });

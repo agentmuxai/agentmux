@@ -29,6 +29,7 @@ vi.mock("@/app/store/mps", () => ({
 import {
     agentDraft,
     agentHistory,
+    flushAgentDraft,
     historyAgentId,
     loadOlderAgentHistory,
     rememberSent,
@@ -183,5 +184,14 @@ describe("agent input history", () => {
         vi.useRealTimers();
         draft.mockResolvedValueOnce({ text: "half a thought", saved_at: 7 });
         expect(await agentDraft("a1")).toEqual({ text: "half a thought", savedAt: 7 });
+    });
+
+    it("says srv does not hold a draft it dropped for its size in bytes", async () => {
+        draft.mockResolvedValue({});
+        // 30,000 characters and 90,000 bytes: srv keeps none over 64 KB.
+        saveAgentDraft("a1", "\u5b57".repeat(30_000));
+        expect(await flushAgentDraft("a1")).toBe(false);
+        saveAgentDraft("a1", "\u5b57".repeat(20_000));
+        expect(await flushAgentDraft("a1")).toBe(true);
     });
 });

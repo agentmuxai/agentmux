@@ -381,6 +381,15 @@ describe("release-core.yml: the suite", () => {
         }
     });
 
+    it("the same jobs are behind the Rust security scan, and sign-release and publish need its `success`", () => {
+        for (const id of ["container-image", "sign-release", "publish", "publish-linux-repo", "winget", "ms-store", "linux-upgrade-check"]) {
+            expect(reachable(id).has("security-scan"), `${id} needs the security scan`).toBe(true);
+        }
+        for (const id of ["sign-release", "publish"]) expect(core[id], id).toMatch(/needs\.security-scan\.result == 'success'/);
+        expect(core["security-scan"]).toMatch(/release-scan-gate\.mjs\?ref=main/);
+        expect(core["security-scan"]).toMatch(/node "\$gate" release --repo "\$REPO" --sha "\$SHA" --tag "\$REF_NAME"/);
+    });
+
     it("sign-release and publish need the suite's result to be `success`, and the signing gate passes it", () => {
         for (const id of ["sign-release", "publish"]) expect(core[id], id).toMatch(/needs\.suite\.result == 'success'/);
         expect(core["sign-release"]).toMatch(/--suite-result "\$SUITE_RESULT"/);

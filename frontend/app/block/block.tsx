@@ -2,6 +2,7 @@
 // Copyright 2025-2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { UnsavedHolderPanel } from "@/app/view/editor/unsaved-holders";
 import {
     BlockComponentModel2,
     BlockNodeModel,
@@ -296,6 +297,21 @@ function BlockPreview({ nodeModel, viewModel }: FullBlockProps): JSX.Element {
     );
 }
 
+/** A hidden input the pane's focus can rest on when its view has nothing to focus. */
+function FocusAnchor(props: { blockId: string }): JSX.Element {
+    return (
+        <div class="block-focuselem">
+            <input
+                type="text"
+                value=""
+                id={`${props.blockId}-dummy-focus`}
+                class="dummy-focus" aria-label={t("block.focusAnchor")} data-raw-text-field="a hidden focus anchor that is never typed into, not a field"
+                onInput={() => {}}
+            />
+        </div>
+    );
+}
+
 function BlockFull({ nodeModel, viewModel, covered, bodyOpen }: FullBlockProps & { bodyOpen?: () => boolean }): JSX.Element {
     counterInc("render-BlockFull");
     let blockRef: { current: HTMLDivElement | null } = { current: null };
@@ -403,15 +419,8 @@ function BlockFull({ nodeModel, viewModel, covered, bodyOpen }: FullBlockProps &
             viewModel={viewModel}
         >
             <PaneModalHost blockId={nodeModel.blockId} paneZoom={paneZoomLevel()}>
-                <div class="block-focuselem">
-                    <input
-                        type="text"
-                        value=""
-                        id={`${nodeModel.blockId}-dummy-focus`}
-                        class="dummy-focus" aria-label={t("block.focusAnchor")} data-raw-text-field="a hidden focus anchor that is never typed into, not a field"
-                        onInput={() => {}}
-                    />
-                </div>
+                <FocusAnchor blockId={nodeModel.blockId} />
+                <UnsavedHolderPanel blockId={nodeModel.blockId} />
                 <div
                     class={clsx("block-content", { "block-no-padding": noPadding, "block-content--held": bodyHold() !== null, "block-content--waiting": bodyOpen?.() === false })}
                     ref={(el) => { contentRef.current = el; }}

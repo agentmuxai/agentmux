@@ -4,6 +4,8 @@
 /** Three regions of the agent pane's layout: the transcript, the view-mode popover and the composer with its slash panels. */
 
 import { Show, type Accessor, type ComponentProps, type JSX } from "solid-js";
+import { t } from "@/app/i18n/i18n";
+import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import type { AgentViewModel } from "../agent-model";
 import type { createAgentViewControls } from "../agent-view-controls";
 import type { JumpPhase } from "../hooks/walk-back";
@@ -115,6 +117,9 @@ export function AgentComposerRegion(props: {
     /** A pane over another computer's agent: it has its own composer (RemoteComposer.tsx). */
     remote?: RemotePaneSource;
 }): JSX.Element {
+    // What would go to a signed-out agent stays in the box. What the pane runs itself (`/login`) goes through.
+    const sendHeld = (message: string, attachments: AttachmentRef[]) =>
+        !props.commands.runsInPane(message, attachments) && props.commands.signedOut() ? t("composerActions.signedOut") : undefined;
     return (
         <div class="agent-composer-region" data-toast-avoid>
             <Show when={props.commands.helpVisible()}>
@@ -144,6 +149,7 @@ export function AgentComposerRegion(props: {
                     <AgentFooter
                         agentName={props.agentName()}
                         onSendMessage={props.offline.submit}
+                        sendHeld={sendHeld}
                         onTyping={props.onTyping}
                         onStopAgent={props.commands.escapeOnEmptyComposer}
                         onRecallLatestQueued={props.commands.recallLatestQueued}

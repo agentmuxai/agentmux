@@ -37,3 +37,21 @@ describe("an unsaved memory edit", () => {
         expect(recycleBlockers()).not.toContain(WHY);
     });
 });
+
+describe("what a pane that goes would lose", () => {
+    it("is typed text: not an untouched new entry, though Esc still asks there", () => {
+        const { model, dispose } = editor();
+        model.startNew("");
+        expect(model.dirtyAtom()).toBe(true);
+        expect(model.holdsTextAtom()).toBe(false);
+        model.setDraft("typed");
+        expect(model.holdsTextAtom()).toBe(true);
+        model.setDraft("");
+        expect(model.holdsTextAtom()).toBe(false);
+        model.startEdit("as saved");
+        expect(model.holdsTextAtom()).toBe(false);
+        model.setDraft("typed");
+        expect(model.holdsTextAtom()).toBe(true);
+        dispose();
+    });
+});

@@ -30,7 +30,7 @@ describe("updateWait: what a restart says while it waits for agents", () => {
 
     it("says so when the number of unsaved files couldn't be read", () => {
         expect(updateWait([{ agent: "", why: "unsaved_files" }], 1)).toEqual({
-            lines: ["AgentMux can't tell whether files have unsaved changes. Check your Editor panes first."],
+            lines: ["AgentMux can't tell whether anything has unsaved changes. Check your panes first."],
             interrupts: "Restart anyway loses unsaved changes.",
             unsaved: true,
         });

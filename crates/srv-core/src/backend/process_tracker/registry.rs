@@ -661,9 +661,11 @@ impl AgentProcessRegistry {
     /// the person opened, the programs with windows are left running.
     pub fn remove(&self, block_id: &str) {
         // Taken out first: what follows reads processes, which needs no lock on the registry.
-        let Some(entry) = self.inner.lock().remove(block_id) else { return };
+        let Some(mut entry) = self.inner.lock().remove(block_id) else { return };
         if entry.persons && !entry.agent {
-            self.note_left(&entry.tracker.leave_programs_with_windows());
+            // Noted once more: what started since the last poll may hang from a process about to end.
+            entry.ancestry.note(&entry.tracker.list_members(), agentmux_common::time::now_ms_u64());
+            self.note_left(&entry.tracker.leave_programs_with_windows(&entry.ancestry));
         }
         tracing::info!(block_id = %block_id, "[process-tracker] dropped tracker on pane close");
     }
@@ -946,6 +948,10 @@ pub fn spawn_poller(registry: Arc<AgentProcessRegistry>) -> tokio::task::JoinHan
         }
     })
 }
+
+#[cfg(test)]
+#[path = "registry_close_tests.rs"]
+mod close_tests;
 
 #[cfg(test)]
 mod tests {
