@@ -11,6 +11,7 @@
 import { createEffect, createMemo, createRoot, createSignal, type Accessor } from "solid-js";
 import { registerEditorPane, snapshot } from "@/app/store/editor-pane-state-store";
 import { makeORef, reloadMuxObject } from "@/app/store/mos";
+import { registerRecycleBlocker } from "@/app/store/recycle-blockers";
 import { blocksWithUnsavedText, dropUnsavedText, markDiscarded } from "./editor-unsaved-text";
 
 /** One Editor's question before a close that would lose its unsaved text. */
@@ -191,6 +192,12 @@ export function holdsTypedText(blockId: string): boolean {
 
 /** How many such texts there are now, over all panes. */
 export const unsavedHeldCount = (): number => [...holders.values()].reduce((sum, held) => sum + namesOf(held).length, 0);
+
+// Such text lives only in the page: a reload would drop it, and the window's own idle reload has nobody there to ask.
+registerRecycleBlocker(() => {
+    const names = new Set([...holders.values()].flatMap(namesOf));
+    return names.size > 0 ? `there are unsaved changes in ${[...names].join(", ")}` : null;
+});
 
 /** Called when one comes or goes. Returns the stop. */
 export function onUnsavedHeldChanged(listener: () => void): () => void {
