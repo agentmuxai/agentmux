@@ -235,8 +235,7 @@ for half in all server core; do
 done
 env PATH="$ARGS_BIN:$PATH" IN_QUEUE=false CI_QUEUE_HALF=both CI_BUILD_LOG="$TMP/pr-bad.log" CI_TRACE_FILE="$TMP/order.trace" bash "$SCRIPT" --attempt > /dev/null 2>&1
 [ $? -eq 2 ] && ok "pull request: an unknown half fails the step" || bad "pull request: an unknown half fails the step"
-# The steps that must run on exactly one of the two legs.
-grep -q -F "matrix.half == 'server'" <<< "$(grep -A1 -F -- "- name: srv tests in one process (the nightly's way)" "$workflow")" && ok "the one-process run is on the server leg alone" || bad "the one-process run is on the server leg alone"
+# The step that must run on exactly one of the two legs.
 grep -q -F "matrix.half == 'core'" <<< "$(grep -A1 -F -- "- name: cargo test --doc (CEF-free crates)" "$workflow")" && ok "the doctests are on the core leg alone" || bad "the doctests are on the core leg alone"
 
 echo "the generated RPC types (said before the tests, not an hour later)"

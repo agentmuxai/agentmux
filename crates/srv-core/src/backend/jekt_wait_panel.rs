@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use serde::Serialize;
 
 use super::mps::Broker;
+use super::reactive::types::FailedChecks;
 use super::storage::jekt_waiting::WaitState;
 use super::storage::store::Store;
 
@@ -46,6 +47,18 @@ pub struct JektWaitView {
     // The messages among those passed to the person for which a second, different message came under the same id: where the first stood
     // when it came, so the person's card can say so.
     pub collided: Vec<JektWaitCollision>,
+    // The messages among those passed to the person of which a check failed, or of which it is not known. One that is in `raised` and not
+    // here failed none.
+    pub failed: Vec<JektWaitFailed>,
+}
+
+/// The checks of a message passed to the person that failed. Two messages under one id count together.
+#[derive(Clone, Debug, Serialize, serde::Deserialize, PartialEq, Eq, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct JektWaitFailed {
+    pub msg_id: String,
+    // `host`, `review`, `lan`, `channel`, `wan` (`FailedChecks::words`). Empty: AgentMux did not keep whether one failed.
+    pub checks: Vec<String>,
 }
 
 /// A message passed to the person because two different ones came under its id.
@@ -74,8 +87,22 @@ pub fn view_at(store: &Store, block_id: &str, now: i64) -> JektWaitView {
         .first()
         .map(|r| store.agent_def_get(&r.lead).ok().flatten().map(|d| d.name).filter(|n| !n.is_empty()).unwrap_or_else(|| r.lead.clone()))
         .unwrap_or_default();
-    let mut raised: Vec<String> = store.jekt_waiting_raised_in_block(block_id, now - RAISED_FOR_SECS).unwrap_or_default().into_iter().map(|r| r.msg_id).collect();
-    raised.extend(unrecorded.iter().filter(|id| !raised.contains(id)).cloned().collect::<Vec<_>>());
+    let mut raised = Vec::new();
+    let mut failed = Vec::new();
+    for row in store.jekt_waiting_raised_in_block(block_id, now - RAISED_FOR_SECS).unwrap_or_default() {
+        if row.failed != Some(FailedChecks::default()) {
+            let checks = row.failed.map(FailedChecks::words).unwrap_or_default();
+            failed.push(JektWaitFailed { msg_id: row.msg_id.clone(), checks: checks.into_iter().map(String::from).collect() });
+        }
+        raised.push(row.msg_id);
+    }
+    // No record of these says how their checks ended.
+    for id in unrecorded.iter() {
+        if !raised.contains(id) {
+            failed.push(JektWaitFailed { msg_id: id.clone(), checks: Vec::new() });
+            raised.push(id.clone());
+        }
+    }
     let collided = store
         .jekt_waiting_collisions_in_block(block_id, now - RAISED_FOR_SECS)
         .unwrap_or_default()
@@ -85,7 +112,7 @@ pub fn view_at(store: &Store, block_id: &str, now: i64) -> JektWaitView {
     let mut led = expected_in(block_id, now);
     led.extend(rows.iter().map(|r| r.msg_id.clone()).filter(|id| !led.contains(id)).collect::<Vec<_>>());
     led.retain(|id| !unrecorded.contains(id));
-    JektWaitView { block_id: block_id.to_string(), led, waiting: waiting.len() as u32, lead, raised, collided }
+    JektWaitView { block_id: block_id.to_string(), led, waiting: waiting.len() as u32, lead, raised, collided, failed }
 }
 
 /// The messages being delivered to the pane `block_id` that srv will record as waiting for its lead, newest first.

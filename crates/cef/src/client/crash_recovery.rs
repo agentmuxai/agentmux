@@ -338,11 +338,16 @@ impl AgentMuxHandler {
 
     /// A browser pane or a popup shows someone else's page, and AgentMux's own pages can't load there. Its crash page
     /// reloads the address it was on and carries it (`failed_url_fragment`), so the pane goes on showing and saving that
-    /// address. False for any other browser, which the recovery below brings back to the app.
+    /// address. False for any other browser, which the recovery below brings back to the app: its window's browser
+    /// panes are hidden first.
     fn recover_web_page(&mut self, browser: &Browser, reason: &str, error_code: i32) -> bool {
         let id = browser.identifier();
         let pane = crate::browser_pane::callbacks::resolve_pane_block_id(&self.state, browser).is_some();
         if !pane && !self.popup_browser_ids.contains(&id) {
+            // A window's own page, and every page shown in its place sits under the window's panes.
+            if let Some(window) = self.window_label_for(&mut browser.clone()) {
+                self.state.browser_panes.hide_window_panes(&self.state, &window);
+            }
             return false;
         }
         // Once past the budget the crash page is loaded; past that, it is what keeps dying, so it isn't loaded again.

@@ -20,6 +20,7 @@ import { commandRegistry } from "@/app/store/command-registry";
 import type { AgentEditResult } from "@/app/store/keybinding-agent-edit";
 import { atoms, getApi, setControlShiftDelayAtom } from "@/app/store/global";
 import { getBlockComponentModel } from "@/app/store/block-component-registry";
+import { personActedInPage } from "@/app/store/focusManager";
 import { pinnedBlockInFocus } from "@/app/store/pin-focus";
 import { keysBlockOf } from "@/app/store/tab-kept-in-front";
 import { getLayoutModelForStaticTab } from "@/layout/index";
@@ -264,6 +265,7 @@ export function registerHostShortcuts() {
         // effective table, so the user's unbinds and remaps apply here too.
         const command = payload.key ? commandForKey(payload.key, keyPlatform()) : payload.command;
         if (!command) return;
+        personActedInPage();
         // The browser pane holds OS keyboard focus; take it back first, or a
         // command that opens something to type in (the palette) shows while
         // the keys still go to the page. DOM focus alone doesn't move it.

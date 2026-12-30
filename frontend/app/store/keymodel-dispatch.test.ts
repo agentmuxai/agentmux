@@ -26,6 +26,7 @@ vi.mock("@/layout/index", () => ({
 }));
 vi.mock("@/app/store/command-registry", () => ({ commandRegistry: { run: vi.fn(() => false) } }));
 
+import * as focusModule from "./focusManager";
 import { appHandleKeyDown, disableGlobalKeybindings, enableGlobalKeybindings, isTypingFocus, keyCommands, registerChordCapture, registerHostShortcuts } from "./keymodel-dispatch";
 import { adaptFromReactOrNativeKeyEvent, setKeyUtilPlatform } from "@/util/keyutil";
 import { setPlatform } from "@/util/platformutil";
@@ -237,6 +238,14 @@ describe("appHandleKeyDown", () => {
         listeners.get("app-shortcut")?.({ block_id: "b1", command: "split:down", key: "ctrl+shift+s x" });
         await new Promise((r) => setTimeout(r, 0));
         expect(handlers["split:down"]).toHaveBeenCalledTimes(1);
+    });
+
+    it("counts a forwarded shortcut as the person acting, so the keys go back to the page afterwards", () => {
+        const acted = vi.spyOn(focusModule, "personActedInPage");
+        registerHostShortcuts();
+        listeners.get("app-shortcut")?.({ block_id: "b1", command: "tab:new" });
+        expect(acted).toHaveBeenCalled();
+        acted.mockRestore();
     });
 
     it("skips a forwarded key the user's keybindings unbound", async () => {
