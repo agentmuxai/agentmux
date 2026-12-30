@@ -187,3 +187,19 @@
     flex-wrap: wrap;
     gap: var(--space-2);
 }
+
+// The four answers side by side, and the question with its name and buttons on one row, where there is room.
+.factory-look .factory-look__explain {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: var(--space-3);
+}
+
+.factory-look .factory-look__ask {
+    flex-flow: row wrap;
+    align-items: center;
+
+    > input {
+        flex: 0 1 18rem;
+    }
+}

@@ -268,8 +268,23 @@ export interface KanbanAgent {
     unavailable?: KanbanUnavailable | null;
 }
 
+/** One part of a task's time: where it was from `at` until the next row's `at` (`work_steps.rs`). */
+export interface KanbanTaskStep {
+    at: number;
+    /** A board source (`progress`, `needs`, …), or `cancelled` or `failed`. */
+    step: string;
+    waiting: boolean;
+    /** The task ended here: no time runs after it. */
+    ended: boolean;
+    who: string;
+    /** Rebuilt from the task's history, not saved as it happened. */
+    rebuilt: boolean;
+}
+
 export interface KanbanTask {
     id: string;
+    /** The steps it went through, oldest first: on `kanban.task`, and on a list asked for them (absent from an older srv). */
+    steps?: KanbanTaskStep[];
     /** The row's version: it differs when anything the list sends of the task differs (absent from an older srv). */
     v?: string;
     title: string;

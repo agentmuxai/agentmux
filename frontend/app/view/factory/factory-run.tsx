@@ -55,6 +55,8 @@ export function FactoryRunSlot(props: {
     slug: string | null;
     boards: readonly { slug: string; name: string }[];
     onSent: (note: string) => void;
+    /** Opens a new agent pane to make one in, for when none is free. */
+    onCreateAgent: () => Promise<void>;
 }) {
     return (
         <Show when={props.run.open()} keyed>
@@ -64,6 +66,7 @@ export function FactoryRunSlot(props: {
                     boardName={props.boards.find((b) => b.slug === props.slug)?.name ?? props.slug ?? ""}
                     template={template}
                     onClose={props.run.close}
+                    onCreateAgent={props.onCreateAgent}
                     onSent={(name) => {
                         props.run.close();
                         props.onSent(t("factory.run.sent", { name }));
@@ -80,6 +83,7 @@ export function FactoryRunPanel(props: {
     template: FactoryTemplateOption;
     onSent: (agentName: string) => void;
     onClose: () => void;
+    onCreateAgent?: () => Promise<void>;
 }) {
     const opened = Date.now();
     const free = createMemo(freeAgents);
@@ -102,6 +106,19 @@ export function FactoryRunPanel(props: {
     };
     const seats = () => (props.template.staffing ?? []).map((s) => s.seat).join(", ");
 
+    // With no free agent the panel offers to make one, and becomes the Run question by itself once one is free.
+    const nobody = () => !!props.onCreateAgent && free().length === 0;
+    const [creating, setCreating] = createSignal(false);
+    const create = async () => {
+        setError(null);
+        try {
+            await props.onCreateAgent?.();
+            setCreating(true);
+        } catch (e) {
+            setError(String((e as Error).message ?? e));
+        }
+    };
+
     const run = async () => {
         if (Date.now() - opened < MAKE_GUARD_MS) return;
         const agent = target();
@@ -122,13 +139,25 @@ export function FactoryRunPanel(props: {
         <ConfirmPanel
             operatorOnly
             class="factory-run"
-            title={t("factory.run.title", { name: props.boardName })}
-            confirmLabel={t("factory.run.button")}
+            title={nobody() ? t("factory.run.nobodyTitle", { name: props.boardName }) : t("factory.run.title", { name: props.boardName })}
+            headless={nobody()}
+            confirmLabel={nobody() ? t("factory.run.create") : t("factory.run.button")}
             cancelLabel={t("factory.run.cancel")}
-            onConfirm={run}
+            onConfirm={() => (nobody() ? create() : run())}
             onCancel={props.onClose}
         >
-            <Show when={free().length > 0} fallback={<p>{t("factory.run.noneFree")}</p>}>
+            <Show
+                when={free().length > 0}
+                fallback={
+                    <p>
+                        {!nobody()
+                            ? t("factory.run.noneFree")
+                            : creating()
+                              ? t("factory.run.creating")
+                              : t("factory.run.createOrWait")}
+                    </p>
+                }
+            >
                 <Select
                     density="compact"
                     ariaLabel={t("factory.run.who")}
