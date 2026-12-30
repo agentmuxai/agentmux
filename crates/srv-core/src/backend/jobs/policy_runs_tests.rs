@@ -11,10 +11,12 @@ use crate::backend::jobs::definition::{CatchUp, Overlap};
 use crate::backend::storage::cron::CronJob;
 use crate::backend::storage::job_runs::reason;
 
-const SLOT0: i64 = 1_800_000_000_000;
+/// The first slot of these tests: the next whole hour of the real clock. The scheduler reads that clock itself, and ends a
+/// waiting run once its job's next slot has passed, so a fixed date would work only until that day.
+static SLOT0: std::sync::LazyLock<i64> = std::sync::LazyLock::new(|| (agentmux_common::time::now_ms() / 3_600_000 + 1) * 3_600_000);
 
 fn slot(n: i64) -> Slot {
-    Slot::Scheduled(SLOT0 + n * 60_000)
+    Slot::Scheduled(*SLOT0 + n * 60_000)
 }
 
 /// A job stored with `edit` applied.
@@ -165,7 +167,7 @@ async fn a_one_time_jobs_run_waiting_for_a_place_ends_on_a_pause_or_a_new_time()
         let mut b = make(&rig, "j-off-b", |j| {
             j.policy.group = Some("g".into());
             j.trigger_kind = "once".into();
-            j.once_at_ms = Some(SLOT0);
+            j.once_at_ms = Some(*SLOT0);
         });
         let busy = rig.sched.fire(&a, slot(0)).await.run_id.unwrap();
         let waits = rig.sched.fire(&b, slot(0)).await.run_id.unwrap();
@@ -173,7 +175,7 @@ async fn a_one_time_jobs_run_waiting_for_a_place_ends_on_a_pause_or_a_new_time()
             rig.store.cron_set_enabled(&b.id, false).unwrap();
             rig.ledger.end_waiting_on_pause(&b);
         } else {
-            b.once_at_ms = Some(SLOT0 + 3_600_000);
+            b.once_at_ms = Some(*SLOT0 + 3_600_000);
             rig.store.cron_update_definition(&b).unwrap();
         }
         end(&rig, &busy);
@@ -190,7 +192,7 @@ async fn a_pause_ends_a_one_time_jobs_runs_another_instance_recorded() {
     let rig = rig();
     let once = |j: &mut CronJob| {
         j.trigger_kind = "once".into();
-        j.once_at_ms = Some(SLOT0);
+        j.once_at_ms = Some(*SLOT0);
     };
     let busy = make(&rig, "j-two-a", |j| j.policy.group = Some("g".into()));
     let queued = make(&rig, "j-two-b", |j| {
@@ -404,7 +406,7 @@ async fn a_slot_another_scheduler_took_does_not_stop_the_running_run() {
     followed_elsewhere(&rig, &first);
 
     // The other scheduler's claim on the next slot.
-    let next = SLOT0 + 60_000;
+    let next = *SLOT0 + 60_000;
     let claimed = rig.ledger.begin_cron(&job, TRIGGER_SCHEDULE, Some(next), BY_SCHEDULER);
     assert!(matches!(claimed, Begin::Run(_)));
     let fired = rig.sched.fire(&job, slot(1)).await;
