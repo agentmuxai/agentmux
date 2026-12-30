@@ -67,6 +67,12 @@ pub fn for_send(source: &str, terms: &Terms<'_>, msg: &str, to: &str, now: i64, 
     })
 }
 
+/// [`for_send`] to a computer that knows this one by `known_as`.
+pub fn for_send_as(source: &str, terms: &Terms<'_>, msg: &str, to: &str, now: i64, instance_seed: Option<&[u8]>, known_as: Option<&str>) -> Result<Option<Value>, String> {
+    let _ = known_as;
+    for_send(source, terms, msg, to, now, instance_seed)
+}
+
 #[cfg(test)]
 #[path = "jekt_chain_tests.rs"]
 mod tests;

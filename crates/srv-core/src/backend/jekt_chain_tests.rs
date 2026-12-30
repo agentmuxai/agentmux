@@ -104,3 +104,51 @@ fn no_message_means_no_chain_and_no_key_means_no_link() {
     note(&["chain-n"], delivered("msg-00000061", None, None));
     assert!(for_send("chain-n", &terms(Some("msg-00000061"), None, None), "msg-00000062", "x", NOW, None).is_err());
 }
+
+/// What the person typed here, as this machine quoted it for a message between two of its own agents.
+fn own_quote(msg: &str, to: &str) -> Value {
+    let key = SigningKey::from_bytes(&SEED);
+    let source = QuoteSource { person: "loc:current", agent: "agent-a", at: NOW - 600, text: "looks good, ship it", nonce: &[9u8; NONCE_BYTES], msg, to, now: NOW };
+    serde_json::to_value(quote::sign(&source, &key).unwrap()).unwrap()
+}
+
+/// What a receiver that ties this machine's key to the root's person makes of `chain`.
+fn checked_here(chain: &Value, msg: &str, to: &str, from: &str) -> jekt_core::chain::ChainCheck {
+    let own = SigningKey::from_bytes(&SEED).verifying_key();
+    let known = |_: &str| true;
+    let instance = jekt_core::keys::instance_id(&own.to_bytes());
+    let ctx = ChainContext { msg_id: msg, to_agent: to, from_agent: from, from_instance: &instance, now: NOW, skew_secs: 300, root_key: Some(&own), knows_instance: &known };
+    jekt_core::chain::check(chain, &ctx).unwrap()
+}
+
+#[test]
+fn a_computer_that_knows_this_one_by_an_earlier_id_is_given_the_root_under_it() {
+    note(&["chain-k"], delivered("msg-00000070", Some(own_quote("msg-00000070", "chain-k")), Some("person-attested")));
+    let t = terms(Some("msg-00000070"), Some("release"), None);
+    let chain = for_send_as("chain-k", &t, "msg-00000071", "chain-l", NOW, Some(&SEED), Some("loc:earlier")).unwrap().unwrap();
+    assert_eq!(chain["root"]["person"], "loc:earlier");
+    assert_eq!(checked_here(&chain, "msg-00000071", "chain-l", "chain-k").status, ChainStatus::Verified);
+}
+
+#[test]
+fn a_longer_chain_of_this_machines_own_is_signed_again_under_the_earlier_id() {
+    note(&["chain-m"], delivered("msg-00000080", Some(own_quote("msg-00000080", "chain-m")), Some("person-attested")));
+    let first = for_send("chain-m", &terms(Some("msg-00000080"), None, None), "msg-00000081", "chain-n", NOW, Some(&SEED)).unwrap().unwrap();
+    let mut second = delivered("msg-00000081", None, None);
+    (second.from, second.chain) = ("chain-m".to_string(), Some(first));
+    note(&["chain-n"], second);
+    let t = terms(Some("msg-00000081"), None, None);
+    let chain = for_send_as("chain-n", &t, "msg-00000082", "chain-o", NOW, Some(&SEED), Some("loc:earlier")).unwrap().unwrap();
+    assert_eq!(chain["root"]["person"], "loc:earlier");
+    let got = checked_here(&chain, "msg-00000082", "chain-o", "chain-n");
+    assert_eq!(got.status, ChainStatus::Verified);
+    assert_eq!(got.path_text(), "loc:earlier>agent-a>chain-m>chain-n");
+}
+
+#[test]
+fn words_another_machine_quoted_are_never_signed_again() {
+    note(&["chain-p"], delivered("msg-00000090", Some(person_quote(NOW - 600)), Some("person-attested")));
+    let t = terms(Some("msg-00000090"), None, None);
+    let chain = for_send_as("chain-p", &t, "msg-00000091", "chain-q", NOW, Some(&SEED), Some("loc:earlier")).unwrap().unwrap();
+    assert_eq!(chain["root"], person_quote(NOW - 600));
+}
