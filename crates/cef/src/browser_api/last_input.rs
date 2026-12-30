@@ -37,6 +37,11 @@ fn note_at(map: &mut HashMap<String, Instant>, block_id: &str, now: Instant) {
     map.insert(block_id.to_string(), now);
 }
 
+/// When the person last used the pane's page; `None` when they have not since the host started.
+pub fn at(block_id: &str) -> Option<Instant> {
+    LAST_INPUT.lock().get(block_id).copied()
+}
+
 /// Seconds since the person last used the pane's page; `None` when they have not since the host started.
 pub fn idle_secs(block_id: &str) -> Option<u64> {
     LAST_INPUT.lock().get(block_id).map(|at| at.elapsed().as_secs())

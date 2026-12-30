@@ -11,10 +11,14 @@
 //! an existing file is never replaced (a numbered name is used), the size is capped, and nothing is
 //! opened or made executable. The agent is told what was saved or why not (`jsdialog::notify`), and srv
 //! logs it as an action of the pane. A person's own pane keeps the dialog.
+//!
+//! A pane in the Personal profile is used by both: there only a download that follows the agent's own
+//! action is saved without asking ([`follows_agent`]).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use cef::*;
 
@@ -32,11 +36,59 @@ const MAX_RUNNING_PER_PANE: usize = 3;
 
 /// The workspace folder of each pane an agent owns, as srv last sent it (`/agentmux/browser/owned_panes`): where a
 /// download in that pane may be saved without a dialog. Empty when the setting is off.
-static WORKDIRS: parking_lot::Mutex<Option<HashMap<String, String>>> = parking_lot::Mutex::new(None);
+struct Workdirs {
+    /// Panes apart from the person: any download.
+    any: HashMap<String, String>,
+    /// Panes in the Personal profile: only a download that follows the agent's own action.
+    after_agent: HashMap<String, String>,
+}
+
+static WORKDIRS: parking_lot::Mutex<Option<Workdirs>> = parking_lot::Mutex::new(None);
 
 /// Replace the copy with srv's whole set.
-pub(crate) fn set_workdirs(workdirs: HashMap<String, String>) {
-    *WORKDIRS.lock() = Some(workdirs);
+pub(crate) fn set_workdirs(any: HashMap<String, String>, after_agent: HashMap<String, String>) {
+    *WORKDIRS.lock() = Some(Workdirs { any, after_agent });
+}
+
+/// How long after an agent acted in a pane a download there is still taken as started by it: a server can take a
+/// while to send a file.
+const AGENT_STARTED_WITHIN: Duration = Duration::from_secs(30);
+
+/// Whether a download that starts `now` follows the agent's own action: the agent acted lately, and the person
+/// has not used the page since.
+fn follows_agent(agent: Option<Instant>, person: Option<Instant>, now: Instant) -> bool {
+    agent.is_some_and(|a| now.saturating_duration_since(a) <= AGENT_STARTED_WITHIN && person.is_none_or(|p| p < a))
+}
+
+/// What became of the latest downloads in agents' panes, for the answer of the click that started them.
+static SAID: parking_lot::Mutex<Vec<(String, Instant, String)>> = parking_lot::Mutex::new(Vec::new());
+const SAID_KEPT: usize = 32;
+/// How long a click's answer waits for a download the click may have started.
+const START_GRACE: Duration = Duration::from_millis(300);
+
+fn say(pane: &str, words: String) {
+    let mut said = SAID.lock();
+    if said.len() >= SAID_KEPT {
+        said.remove(0);
+    }
+    said.push((pane.to_string(), Instant::now(), words));
+}
+
+fn said_since(pane: &str, since: Instant) -> Option<String> {
+    let words: Vec<String> = SAID.lock().iter().filter(|(p, at, _)| p == pane && *at >= since).map(|(_, _, w)| w.clone()).collect();
+    (!words.is_empty()).then(|| words.join("\n"))
+}
+
+/// What became of a download `pane` started since `since`, waiting a moment for one that has not started yet.
+pub(crate) async fn started_since(pane: &str, since: Instant) -> Option<String> {
+    let until = Instant::now() + START_GRACE;
+    loop {
+        match said_since(pane, since) {
+            Some(words) => return Some(words),
+            None if Instant::now() >= until => return None,
+            None => tokio::time::sleep(Duration::from_millis(25)).await,
+        }
+    }
 }
 
 /// A download being saved into a workspace.
@@ -194,7 +246,7 @@ pub(crate) fn target(workdir: &Path, suggested: &str, total: i64) -> Result<(Pat
 
 /// What the download handler does with a download of a pane.
 pub(crate) enum Before {
-    /// Not an agent's pane, or saving into the workspace is off: the person's dialog.
+    /// Not an agent's download, or saving into the workspace is off: the person's dialog.
     Ask,
     /// Save it here, no dialog.
     Save(PathBuf),
@@ -202,12 +254,20 @@ pub(crate) enum Before {
     Refuse,
 }
 
-/// The workspace folder of `pane` when an agent drives it and may save into it.
-fn workdir_of(state: &Arc<crate::state::AppState>, pane: &str) -> Option<PathBuf> {
+/// The workspace folder of `pane` when an agent drives it and this download may be saved into it.
+fn workdir_of(state: &Arc<crate::state::AppState>, browser: Option<&Browser>, pane: &str) -> Option<PathBuf> {
     if !super::jsdialog::driven_pane(state, pane) {
         return None;
     }
-    WORKDIRS.lock().as_ref()?.get(pane).map(PathBuf::from)
+    let held = WORKDIRS.lock();
+    let dirs = held.as_ref()?;
+    if let Some(dir) = dirs.any.get(pane) {
+        return Some(PathBuf::from(dir));
+    }
+    let dir = dirs.after_agent.get(pane)?;
+    let agent = browser.and_then(|b| crate::browser_pane::agent_input::last_act(b.identifier()));
+    let person = crate::browser_api::last_input::at(pane);
+    follows_agent(agent, person, Instant::now()).then(|| PathBuf::from(dir))
 }
 
 /// Tell the agent that drives `browser`'s pane (and srv's log) what happened to a download.
@@ -225,7 +285,13 @@ pub(crate) fn before(
     suggested: &str,
     total: i64,
 ) -> Before {
-    let Some(workdir) = workdir_of(state, pane) else { return Before::Ask };
+    let Some(workdir) = workdir_of(state, browser, pane) else {
+        if super::jsdialog::driven_pane(state, pane) {
+            let name = safe_download_name(suggested);
+            say(pane, format!("A download of {name} was not saved into your workspace: the person's own download settings apply to it."));
+        }
+        return Before::Ask;
+    };
     let running = SAVING.with(|m| m.borrow().keys().filter(|(p, _)| p == pane).count());
     let decided = if running >= MAX_RUNNING_PER_PANE {
         Err(format!("{}: this pane already has {MAX_RUNNING_PER_PANE} downloads running", safe_download_name(suggested)))
@@ -238,10 +304,12 @@ pub(crate) fn before(
             let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
             let saving = Saving { name: safe_download_name(suggested), path: path.clone(), dir, used, expected: total.max(0), received: 0 };
             SAVING.with(|m| m.borrow_mut().insert((pane.to_string(), id), saving));
+            say(pane, format!("A download started: it is being saved to {}", shown(&path)));
             Before::Save(path)
         }
         Err(why) => {
             tracing::info!(target: "pane-download", %pane, id, %why, "refusing an agent pane's download");
+            say(pane, format!("A download was not saved: {why}"));
             tell(state, browser, "download_refused", &why);
             Before::Refuse
         }
@@ -305,6 +373,17 @@ pub(crate) fn forget_pane(pane: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn in_a_personal_pane_only_a_download_that_follows_the_agents_action_is_the_agents() {
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        assert!(follows_agent(Some(at(10)), None, at(11)), "the agent clicked");
+        assert!(follows_agent(Some(at(10)), Some(at(5)), at(11)), "the person was there before, the agent clicked since");
+        assert!(!follows_agent(Some(at(10)), Some(at(12)), at(13)), "the person's own click after the agent's");
+        assert!(!follows_agent(None, Some(at(5)), at(6)), "no agent action at all");
+        assert!(!follows_agent(Some(at(10)), None, at(10) + AGENT_STARTED_WITHIN + Duration::from_secs(1)), "long after");
+    }
 
     #[test]
     fn sizes_read_in_words() {

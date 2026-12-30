@@ -425,7 +425,7 @@ pub async fn route(state: &Arc<AppState>, cdp: &mut CdpSession, table: &RefTable
         return None;
     }
     Some(match run(state, cdp, table, backend, req).await {
-        Ok((after, card, page)) => (StatusCode::OK, Json(ApiResponse::ok(ActData { after, page, card }))),
+        Ok((after, card, page)) => (StatusCode::OK, Json(ApiResponse::ok(ActData { after, page, card, download: None }))),
         Err(e) => fail(e),
     })
 }
