@@ -504,3 +504,29 @@ async fn held_messages_going_ahead_do_not_get_the_new_one_refused() {
     assert_eq!(v["success"], true, "{v}");
     assert_eq!(t.deliveries.lock().unwrap().len(), 11);
 }
+
+/// After a failed try the sweep leaves the agent alone; a new message keeps its place behind what waits and has the row
+/// tried once, in order.
+#[tokio::test]
+async fn after_a_failed_try_a_new_message_waits_its_turn_and_has_the_row_tried() {
+    let t = starting_agent();
+    t.controller.store(true, Ordering::SeqCst);
+    testing::controller_arrived(&t.block_id);
+    let sent = agentmux_common::time::now_ms() - 1_000;
+    let mut row = crate::server::jekt_hold::held_row(&request(&t.slug, "req-first"), "req-first".to_string(), sent);
+    row.target_uid = t.uid.clone();
+    t.state.mstore.jekt_held_insert(&row).unwrap();
+    crate::backend::reactive::start_wait::begin(&t.uid, &t.block_id);
+    let outcomes = replay_pass(&t.state).await;
+    assert!(outcomes.iter().all(|(id, _)| id != "req-first"), "{outcomes:?}");
+    assert_eq!(t.asked.load(Ordering::SeqCst), 0, "the sweep tried nothing");
+
+    let v = crate::server::reactive::deliver(&t.state, crate::server::ReactiveAuthVia::FullAuthKey, "", request(&t.slug, "req-second")).await;
+    assert_eq!((v["held"].as_bool(), v["held_reason"].as_str()), (Some(true), Some("not_running")), "{v}");
+    assert_eq!(t.asked.load(Ordering::SeqCst), 0, "it did not go ahead of the first");
+
+    replay_pass(&t.state).await;
+    let deliveries = t.deliveries.lock().unwrap();
+    assert_eq!(deliveries.len(), 2, "{deliveries:?}");
+    assert!(deliveries[0].contains("MSGID=req-first") && deliveries[1].contains("MSGID=req-second"), "{deliveries:?}");
+}

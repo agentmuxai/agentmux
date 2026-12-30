@@ -191,6 +191,21 @@ async fn a_failure_of_the_whole_agent_does_not_empty_the_queue() {
     assert_eq!(left, ["second", "third"]);
 }
 
+/// A queued message whose start fails is one counted try, not a copy dropped unread that the replay would take at once.
+#[tokio::test]
+async fn a_queued_message_that_cannot_start_is_a_failed_try() {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd};
+    let ctrl = controller("turn-failed-try");
+    let (copy, ticket) = QueuedCopy::new();
+    copy.queued();
+    let mut origin = MessageOrigin::from_sender("some-agent");
+    origin.copy = copy;
+    let first = SubprocessSpawnConfig { record: Some(RecordOrigin::new(origin)), ..config(std::path::Path::new("unused"), "first") };
+    ctrl.start_queued(Some(first), |_| Err("no such program".to_string()), |_| {});
+    assert_eq!(ticket.end(), Some(QueuedEnd::TryFailed));
+}
+
 /// A queued message that can't start is reported, and the one behind it still runs.
 #[tokio::test]
 async fn a_queued_message_that_cannot_start_does_not_strand_the_ones_behind_it() {
