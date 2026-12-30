@@ -151,7 +151,7 @@ impl PersistentSubprocessController {
     /// generation in this same acquisition (reagentx P1 on PR #2373).
     pub(super) fn deliver_direct(&self, json_str: &str, record: &RecordOrigin, was_active: bool) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap();
-        if let Err(e) = Self::try_write_stdin_locked(&mut inner, json_str, Some((record, None))) {
+        if let Err(e) = Self::try_write_stdin_locked(&mut inner, &self.block_id, json_str, Some((record, None))) {
             if !was_active {
                 self.health_monitor.set_active_turn(false);
             }
