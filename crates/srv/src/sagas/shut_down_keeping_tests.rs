@@ -224,6 +224,34 @@ async fn an_agent_that_left_nothing_running_is_shut_down_as_before() {
     }
 }
 
+/// The CLI tells an agent it resumes that its background command has stopped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_started_again_is_told_once_what_still_runs() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let next_message = |block: &str| {
+        crate::server::startup_refresh::before_message(&state, block);
+        let (message, notes) = crate::backend::reactive::held_notes::attach(block, "hello");
+        notes.delivered();
+        message
+    };
+    let block = seed_agent_block(&state, &tabs[0], "ag-again").await;
+    let agent = Agent::start(&state, &block, true).await;
+    let now = agentmux_common::time::now_ms();
+    state.mstore.background_task_observe("task-again", &block, "a dev server", now, now).unwrap();
+    crate::backend::background_task_pid::file_pid(&state.mstore, None, &block, "task-again", agent.program.unwrap() as i64, now);
+    agent.shut_down(Some(false)).await;
+    let _again = Agent::start(&state, &block, false).await;
+
+    let first = next_message(&block);
+    assert!(first.starts_with("hello\n\n[AgentMux] Still running") && first.contains("\"a dev server\""), "{first}");
+    assert_eq!(next_message(&block), "hello", "once is enough");
+
+    let idle = seed_agent_block(&state, &tabs[0], "ag-nothing").await;
+    let _nothing = Agent::start(&state, &idle, false).await;
+    assert_eq!(next_message(&idle), "hello", "nothing runs");
+}
+
 /// Without an answer nothing is kept: the question named no program, or it was never asked.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn programs_the_person_was_not_asked_about_are_not_kept() {
