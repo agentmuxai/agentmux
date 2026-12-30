@@ -108,6 +108,7 @@ async fn a_try_that_reaches_nobody_leaves_a_refused_run_waiting() {
     *rig.present.lock().unwrap() = true;
     let job = make(&rig, "j-nobody", |_| {});
     let id = refused(&rig, &job, None).await;
+    due(&rig, &id);
     let waiting = run_of(&rig, &id);
     // The try marks the run running as its drone starts, then fails.
     rig.store.job_run_mark_running(&id, "", "", "", "", *SLOT0).unwrap();
@@ -117,6 +118,33 @@ async fn a_try_that_reaches_nobody_leaves_a_refused_run_waiting() {
     assert_eq!(rig.sched.deliver_pending().await, 0);
     let run = run_of(&rig, &id);
     assert_eq!((run.state.as_str(), run.reason.as_str(), run.ended_at_ms), (state::PENDING, reason::REFUSED, None));
+    let next = run.links["refused_wait"]["not_before_ms"].as_i64().unwrap();
+    assert!(next > agentmux_common::time::now_ms() + 4 * 60_000, "the next try is a full wait away");
+}
+
+/// The last run a schedule may have is still owed after a refusal, though the schedule is off.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_last_allowed_run_is_still_sent_again() {
+    let rig = rig();
+    *rig.present.lock().unwrap() = true;
+    let job = make(&rig, "j-last", |j| j.max_fires = Some(1));
+    let id = refused(&rig, &job, Some(0)).await;
+    due(&rig, &id);
+    rig.answer(DELIVERED);
+    assert_eq!(rig.sched.deliver_pending().await, 1, "{:?}", run_of(&rig, &id));
+}
+
+/// What another channel noted to follow the refused try does not stay for the next.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waiting_run_is_followed_anew() {
+    let rig = rig();
+    let job = make(&rig, "j-followed", |_| {});
+    let id = rig.sched.fire(&job, slot(0)).await.run_id.unwrap();
+    let noted = serde_json::json!({ "send_again": { "owner": "" }, "followed_by_channel": "other", "followed_by_pid": 1 });
+    rig.store.job_run_add_links(&id, &noted).unwrap();
+    assert!(rig.ledger.turn_refused(&id, "Not signed in", true));
+    let links = run_of(&rig, &id).links;
+    assert!(links.get("followed_by_channel").is_none() && links.get("followed_by_pid").is_none(), "{links}");
 }
 
 /// A Run now refused at every try ends a day after its first fire, not after its latest.

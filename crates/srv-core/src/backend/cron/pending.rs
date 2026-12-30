@@ -38,8 +38,10 @@ impl CronScheduler {
             runs.end_refused(&run.id, "not sent again: the schedule was deleted");
             return false;
         };
-        // A Run now and a one-time fire are replaced by no later one: they wait a day.
-        let alone = run.trigger == jobs::TRIGGER_MANUAL || job.trigger_kind == jobs::definition::trigger_kind::ONCE;
+        // A Run now, a one-time fire and the last of a limited number are replaced by no later one: they wait a day.
+        // The last is off because it has fired that often, not because someone paused it.
+        let spent = job.max_fires.is_some_and(|max| job.fire_count >= max);
+        let alone = run.trigger == jobs::TRIGGER_MANUAL || job.trigger_kind == jobs::definition::trigger_kind::ONCE || spent;
         let once = job.trigger_kind == jobs::definition::trigger_kind::ONCE;
         let over = if once && is_expired_by_age(job.created_at, job.max_age_secs, now / 1000) {
             Some(not_finished(run))

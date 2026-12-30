@@ -953,12 +953,15 @@ impl Store {
         Ok(())
     }
 
-    /// A running run goes back to waiting after a refused turn: `pending`, reason `refused`, `wait` in its links.
+    /// A running run goes back to waiting after a refused turn: `pending`, reason `refused`, `wait` in its links. What
+    /// another channel noted to follow the refused try (`jobs::remote`) goes, so the next try is followed anew.
     pub fn job_run_wait_after_refusal(&self, id: &str, wait: &serde_json::Value) -> Result<bool, StoreError> {
         let conn = self.conn().lock().unwrap();
         let n = conn.execute(
             "UPDATE db_job_runs SET state = ?2, reason = ?3, summary = '',
-                    links = json_set(CASE WHEN json_valid(links) THEN links ELSE '{}' END, '$.refused_wait', json(?4))
+                    links = json_set(json_remove(CASE WHEN json_valid(links) THEN links ELSE '{}' END,
+                        '$.followed_by_channel', '$.followed_by_pid', '$.followed_at_ms', '$.stop_requested', '$.stop_error'),
+                        '$.refused_wait', json(?4))
               WHERE id = ?1 AND state = 'running' AND ended_at_ms IS NULL",
             params![id, state::PENDING, reason::REFUSED, wait.to_string()],
         )?;

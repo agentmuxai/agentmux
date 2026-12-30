@@ -14,6 +14,7 @@ use agentmux_common::time::now_ms;
 use super::policy::NOT_FINISHED;
 use super::RunLedger;
 use crate::backend::storage::job_runs::{reason, JobRun};
+use crate::backend::storage::StoreError;
 
 /// Set in a run's links at its fire when it may be sent again.
 pub const SEND_AGAIN: &str = "send_again";
@@ -65,6 +66,12 @@ impl RunLedger {
         }
         self.changed(&run.job_id);
         true
+    }
+
+    /// The next try of a run that waited is a full wait away.
+    pub(super) fn put_off(&self, run: &JobRun, now: i64) -> Result<(), StoreError> {
+        let wait = serde_json::json!({ "why": run.links[REFUSED_WAIT]["why"], "not_before_ms": now + WAIT_MS });
+        self.store.job_run_add_links(&run.id, &serde_json::json!({ REFUSED_WAIT: wait }))
     }
 
     /// A run waiting after a refusal will not be sent: it ends as missed, saying `summary`.
