@@ -24,6 +24,9 @@ pub const MARGIN: Duration = Duration::from_secs(2);
 pub const LATE: Duration = Duration::from_millis(1500);
 /// The new countdown after srv stood still, and how long the person's activity holds one.
 pub const HOLD: Duration = Duration::from_secs(15);
+/// The longest one sleep of a countdown. A timer may not count the time the computer slept, so the wall clock is
+/// looked at again this often.
+pub const LOOK_EVERY: Duration = Duration::from_millis(500);
 
 /// What a countdown is to do, looked at `now`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,7 +69,7 @@ pub async fn wait_out(mut deadline_ms: u64, margin: Duration, answered: impl Fut
         match look(deadline_ms, margin, now) {
             Look::Wait(until) => tokio::select! {
                 _ = &mut answered => return,
-                _ = tokio::time::sleep(Duration::from_millis(until - now)) => {}
+                _ = tokio::time::sleep(Duration::from_millis(until - now).min(LOOK_EVERY)) => {}
             },
             Look::StoodStill => {
                 deadline_ms = now.saturating_add(ms(HOLD));

@@ -456,7 +456,7 @@ impl Uses {
                 while let Some(next) = at {
                     let now = agentmux_common::time::now_ms_u64();
                     if next > now {
-                        tokio::time::sleep(Duration::from_millis(next - now)).await;
+                        tokio::time::sleep(Duration::from_millis(next - now).min(countdown::LOOK_EVERY)).await;
                     }
                     let look = self.decide_unanswered(&id, agentmux_common::time::now_ms_u64());
                     if look.is_some_and(|l| l.moved) {
