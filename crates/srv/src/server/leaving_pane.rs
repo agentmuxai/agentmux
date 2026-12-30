@@ -127,6 +127,7 @@ pub(crate) fn keep(block_id: &str, message: &str, from: &MessageOrigin, files: &
     if persons {
         going.kept.push((None, Typed { text: message.to_string(), files: files.to_vec(), ..Default::default() }));
     } else {
+        from.copy.queued();
         going.others.push(WaitingOther { text: message.to_string(), origin: from.clone(), files: files.to_vec(), notes: Vec::new(), recorded: resend, expires_at_ms });
     }
     tracing::info!(block_id, to = %going.to, persons, "sent to a pane its agent is leaving: it goes with the agent");
@@ -139,7 +140,13 @@ pub(crate) fn drop_queued_from(person_ids: &[String]) -> usize {
     let mut dropped = 0;
     for going in leaving().values_mut() {
         let before = going.others.len();
-        going.others.retain(|m| !m.from_person_in(person_ids));
+        going.others.retain(|m| {
+            let theirs = m.from_person_in(person_ids);
+            if theirs {
+                m.origin.copy.discarded();
+            }
+            !theirs
+        });
         dropped += before - going.others.len();
     }
     if dropped > 0 {

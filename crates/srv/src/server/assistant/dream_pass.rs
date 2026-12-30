@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use super::dream_ask::{ask_assistant, AssistantCall};
+use super::dream_ask::{ask_assistant, fits, AssistantCall};
 use super::dream_exchange::exchange;
 use super::dreams::DREAM_KIND;
 use super::entry::Entry;
@@ -180,6 +180,7 @@ pub(crate) async fn ask(
     prompt: String,
     claim_wait: Duration,
 ) -> Result<ModelAnswer, CallFailed> {
+    fits(&prompt)?;
     {
         // While the task waits for its claim the pass is not busy: the loop's one-pass rule does not count it.
         let _waiting = super::dream_inflight::wait_for_claim(dream_id);
@@ -299,6 +300,17 @@ mod tests {
         assert_eq!(state.work_store.work_queue_get(&work_id).unwrap().unwrap().state, work_state::CLAIMED);
         assert!(!super::super::dream_inflight::stop_requested(&dream_id), "nothing after it is skipped as stopped");
         super::super::dream_inflight::end_pass(&dream_id);
+    }
+
+    #[tokio::test]
+    async fn a_prompt_too_long_to_be_shown_does_not_wait_for_a_claim() {
+        let state = crate::server::tests::test_state();
+        let e = entry(&["dreams:propose"]);
+        let work_id = make_task(&state, &e).unwrap();
+        let prompt = "x".repeat(super::super::dream_ask::MAX_PROMPT + 1);
+        let asked = ask(&state, &e, &work_id, "d-too-long", prompt, Duration::from_secs(60));
+        let err = tokio::time::timeout(Duration::from_secs(5), asked).await.expect("it is refused at once").unwrap_err();
+        assert!(!err.skip, "the next runner is tried: {}", err.reason);
     }
 
     #[tokio::test]

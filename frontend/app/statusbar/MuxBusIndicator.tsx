@@ -83,7 +83,7 @@ export function MuxBusIndicator(): JSX.Element {
         }
         if (!item()?.signIn || muxbus.loading()) return;
         // A browser signed in to a Headless server pastes a code back, so the sign-in runs where there is a field for it.
-        if (signsInThroughThePage()) return void openConnectors("accounts");
+        if (signsInThroughThePage()) return void openConnectors("accounts", "agentmux");
         void muxbus.connect();
     };
 

@@ -372,3 +372,30 @@ fn a_process_has_the_same_start_mark_each_time_it_is_read() {
     let ticks = mine.rsplit_once(':').expect("boot id and ticks").1;
     assert!(ticks.parse::<u64>().is_ok(), "{mine}");
 }
+
+/// The server an upgrade replaces stays a zombie where nothing collects it (a container with no init). It must not keep
+/// the new version from starting.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_srv_that_has_exited_but_was_never_collected_is_not_running() {
+    let dir = tempfile::tempdir().unwrap();
+    // A process is named after the file it was started by, so a link gives one the server's name.
+    let link = dir.path().join("agentmux-srv-exited");
+    std::os::unix::fs::symlink("/bin/true", &link).unwrap();
+    let mut child = std::process::Command::new(&link).spawn().unwrap();
+    let pid = child.id();
+    let exited = || std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| s.rsplit_once(") ").is_some_and(|(_, rest)| rest.starts_with('Z')));
+    for _ in 0..500 {
+        if exited() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(exited(), "the child did not exit");
+    let sys = crate::backend::transcript::framer::scan_processes();
+    let started_s = crate::backend::transcript::framer::start_time(&sys, pid).expect("a zombie is still in the process table");
+    let w = Writer { start_mark: start_mark(pid), ..writer(pid, started_s, "0.60.10") };
+    let held = running(&sys, &w);
+    child.wait().unwrap();
+    assert!(!held);
+}

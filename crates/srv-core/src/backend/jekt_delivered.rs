@@ -17,6 +17,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use serde_json::Value;
 
+use crate::backend::jekt_sender::SenderProof;
 use crate::backend::reactive::types::InjectionRequest;
 use crate::backend::storage::wan_identity::{self, WanIdentityStore};
 use crate::backend::vault::seal;
@@ -49,6 +50,9 @@ pub struct Delivered {
     pub conflict: bool,
     /// When it was delivered (Unix seconds).
     pub at: i64,
+    /// Who it came from, when this machine's checks named the sender (`jekt_sender`).
+    #[serde(default)]
+    pub proof: Option<SenderProof>,
 }
 
 type Record = HashMap<String, VecDeque<Delivered>>;
@@ -79,7 +83,7 @@ fn kept_on_disk(store: Option<&WanIdentityStore>, key: Option<&seal::Key>, agent
 }
 
 /// Whether two records under one id are of different messages.
-fn differs(a: &Delivered, b: &Delivered) -> bool {
+pub(crate) fn differs(a: &Delivered, b: &Delivered) -> bool {
     a.from != b.from || a.digest != b.digest
 }
 
@@ -100,26 +104,33 @@ fn note_in(store: Option<&WanIdentityStore>, key: Option<&seal::Key>, agents: &[
         // A message delivered twice (a held one that comes back) is one message. A different message under the same id (the id was
         // chosen by its sender) makes the id name neither: it is kept as a conflict, never resolved to the later one.
         let mut entry = delivered.clone();
-        let on_disk = kept_on_disk(store, key, &name, &entry.msg);
         let kept = all.entry(name.clone()).or_default();
-        for earlier in kept.iter().filter(|d| d.msg == delivered.msg).chain(on_disk.iter()) {
+        for earlier in kept.iter().filter(|d| d.msg == delivered.msg) {
             entry.conflict |= earlier.conflict || differs(earlier, &delivered);
         }
         kept.retain(|d| d.msg != delivered.msg);
-        kept.push_back(entry.clone());
+        if let Some(store) = store {
+            keep_on_disk(store, key, &name, &mut entry);
+        }
+        kept.push_back(entry);
         while kept.len() > PER_AGENT {
             kept.pop_front();
         }
-        let Some(store) = store else { continue };
-        let written = key.map(|key| store.delivered_keep(key, &name, &entry, MAX_AGE_SECS, PER_AGENT));
-        if let Some(Err(e)) = &written {
-            tracing::warn!(agent = %agent, "a delivered message was not kept on disk, so a restart will drop it: {e}");
-        }
-        // What an earlier write left under this id no longer says all there is to say about it.
-        if !matches!(written, Some(Ok(()))) {
-            if let Err(e) = store.delivered_drop(&name, &entry.msg) {
-                tracing::warn!(agent = %agent, "an older record of a delivered message could not be removed from disk: {e}");
-            }
+    }
+}
+
+/// Writes `entry` to disk, making it a conflict when what an earlier run left under its id is, or may be, another message.
+fn keep_on_disk(store: &WanIdentityStore, key: Option<&seal::Key>, name: &str, entry: &mut Delivered) {
+    let written = key.map(|key| store.delivered_keep(key, name, entry, MAX_AGE_SECS, PER_AGENT));
+    if let Some(Err(e)) = &written {
+        tracing::warn!(agent = %name, "a delivered message was not kept on disk, so a restart will drop it: {e}");
+    }
+    // What an earlier write left under this id no longer says all there is to say about it.
+    if !matches!(written, Some(Ok(()))) {
+        match store.delivered_drop(name, &entry.msg) {
+            // A row that could not be compared with this message is gone: it may have been of another one.
+            Ok(removed) => entry.conflict |= removed > 0,
+            Err(e) => tracing::warn!(agent = %name, "an older record of a delivered message could not be removed from disk: {e}"),
         }
     }
 }
@@ -132,7 +143,7 @@ pub fn note_delivery(req: &InjectionRequest, block_id: &str, msgid: &str, trust:
     let (quote, quote_status) = (carried.and_then(|q| q.raw.clone()), carried.map(|q| q.status.to_string()));
     let chained = req.v2.as_ref().and_then(|d| d.chain.as_deref()).filter(|c| c.status != "broken");
     let (chain, chain_status) = (chained.map(|c| c.raw.clone()), chained.map(|c| c.status.to_string()));
-    let delivered = Delivered { msg: msgid.to_string(), from: from.to_string(), digest: jekt_core::chain::text_digest(&req.message), trust: trust.to_string(), quote, quote_status, chain, chain_status, conflict: false, at: now };
+    let delivered = Delivered { msg: msgid.to_string(), from: from.to_string(), digest: jekt_core::chain::text_digest(&req.message), trust: trust.to_string(), quote, quote_status, chain, chain_status, conflict: false, at: now, proof: req.sender_proof.as_deref().cloned() };
     let ctrl = crate::backend::blockcontroller::get_controller(block_id);
     let (live, stable) = ctrl.map(|c| (c.agent_id(), c.stable_agent_id())).unwrap_or_default();
     note(&[req.target_agent.as_str(), live.as_deref().unwrap_or_default(), stable.as_deref().unwrap_or_default()], delivered);

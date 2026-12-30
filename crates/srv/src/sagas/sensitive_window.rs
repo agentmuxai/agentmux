@@ -39,6 +39,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::backend::countdown;
 pub use crate::backend::prompt_events::{SensitiveClearedEvent, SensitiveView, EVENT_SENSITIVE_CLEARED, EVENT_SENSITIVE_PENDING};
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::sensitive_ops;
@@ -275,12 +276,11 @@ pub fn open(state: &AppState, request_id: &str, window: Duration) -> Result<Sens
 
     let wake = entries().get(request_id).map(|e| e.wake.clone());
     let (state, v) = (state.clone(), view.clone());
+    // A request asked again after a restart keeps the deadline it had, which can be past: its window is counted here.
+    let until = (view.deadline_ms.max(0) as u64).max(agentmux_common::time::now_ms_u64() + window_ms.max(0) as u64);
     tokio::spawn(async move {
         if let Some(wake) = wake {
-            tokio::select! {
-                _ = tokio::time::sleep(window) => {}
-                _ = wake.notified() => {}
-            }
+            countdown::wait_out(until, countdown::margin_for(window), wake.notified(), |to| extend(&state, &v.request_id, to as i64)).await;
         }
         // The countdown is over, however it ended.
         drop(asking);
@@ -317,6 +317,21 @@ pub fn open(state: &AppState, request_id: &str, window: Duration) -> Result<Sens
         audit(&state, &v, "sensitive.run", error.is_none(), error.as_deref(), status, Some(&request.facts));
     });
     Ok(view)
+}
+
+/// srv stood still through the end of the window: a new one starts, and the banner and the toast show it, so the veto
+/// can still be pressed.
+fn extend(state: &AppState, request_id: &str, deadline_ms: i64) {
+    let view = {
+        let mut map = entries();
+        let Some(e) = map.get_mut(request_id).filter(|e| e.view.status == "pending") else { return };
+        e.view.deadline_ms = deadline_ms;
+        // Published under the lock, so a veto answered meanwhile is published after this, never before.
+        state.broker.publish_event::<crate::backend::mps_events::SensitivePending>(&e.view, vec![], REPLAY_EVENTS);
+        e.view.clone()
+    };
+    // It takes the lock itself, and takes the toast down again if the countdown settled while it was raised.
+    raise_toast(state, &view);
 }
 
 /// A drone's countdown is also announced as the asking agent waiting for the person, in its pane. The banner shows in agent

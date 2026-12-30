@@ -115,6 +115,7 @@ pub(super) fn run(state: &AppState, panes: &[BlockedPane]) {
         tracing::info!(cleared = cleared.len(), "account episode: a login signed in again since a pane's turn failed cleared the pane's signed-out state");
         super::after_clearing();
         super::resume::start(cleared, now_ms);
+        crate::server::restart_resume::sign_in_returned(state);
     }
 }
 

@@ -51,6 +51,7 @@ fn a_sender_sets_no_field_that_only_this_srv_sets() {
             lan_claimed_uid = "u",
             lan_person = json!({ "id": "acct:1", "name": "n", "handle": "h", "relation": "own", "paired": true }),
             lan_origin = json!({ "Install": "i" }),
+            sender_proof = json!({ "Here": { "uid": "u" } }),
             // What the message is, and how it is carried here.
             is_transcript_request = true,
             transcript_request_escalate_forced = true,

@@ -26,6 +26,15 @@ const HELD_PREFIX: &str = "lan_person_held:";
 /// install id.
 const PAST_PREFIX: &str = "lan_past_person:";
 
+/// The `wan_meta` key of the id this machine had before it first took one it shares with another computer of its own.
+const BEFORE_KEY: &str = "lan_person_before";
+
+/// The `wan_meta` key of an id that is this computer's own (it made it, or its account does), before the id.
+const OWN_ID_PREFIX: &str = "lan_person_made:";
+
+/// The `wan_meta` key of an id this computer took from another of this person's own, before the id.
+const TAKEN_PREFIX: &str = "lan_person_taken:";
+
 /// The `wan_meta` key of the name a computer of my own last had, before its install id.
 const OWN_NAME_PREFIX: &str = "lan_own_name:";
 
@@ -311,6 +320,74 @@ impl WanIdentityStore {
             params![person_id, PAST_PREFIX.len() as i64, PAST_PREFIX],
             |r| r.get(0),
         )?)
+    }
+
+    /// The id this machine had before it first took a shared one, if it has not gone back to it or taken a new one since.
+    pub fn lan_person_before(&self) -> Result<Option<String>, StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(conn.query_row("SELECT value FROM wan_meta WHERE key = ?1", params![BEFORE_KEY], |r| r.get(0)).optional()?)
+    }
+
+    /// Remember `person_id` as that id, or keep the one remembered when it is larger: a computer only ever takes a smaller id than its
+    /// own, so the largest it has been known by is its own.
+    pub fn lan_person_before_keep(&self, person_id: &str) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let keep = "INSERT INTO wan_meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = max(value, excluded.value)";
+        conn.execute(keep, params![BEFORE_KEY, person_id])?;
+        Ok(())
+    }
+
+    pub fn lan_person_before_clear(&self) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute("DELETE FROM wan_meta WHERE key = ?1", params![BEFORE_KEY])?;
+        Ok(())
+    }
+
+    /// Keep `person_id` as this computer's own: it made it, or its account does. Such an id is never counted as taken.
+    pub fn lan_person_own_id(&self, person_id: &str) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute("INSERT OR IGNORE INTO wan_meta (key, value) VALUES (?1, 1)", params![format!("{OWN_ID_PREFIX}{person_id}")])?;
+        Ok(())
+    }
+
+    fn lan_person_is_own_id(&self, person_id: &str) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let found = conn.query_row("SELECT 1 FROM wan_meta WHERE key = ?1", params![format!("{OWN_ID_PREFIX}{person_id}")], |_| Ok(())).optional()?;
+        Ok(found.is_some())
+    }
+
+    /// Note that `person_id` is another computer's of this person's own, taken by this one; not for an id this computer made. One from
+    /// before that was written down was made here when this computer has had no larger one, as it only ever takes a smaller one.
+    pub fn lan_person_taken_note(&self, person_id: &str) -> Result<(), StoreError> {
+        if self.lan_person_is_own_id(person_id)? {
+            return Ok(());
+        }
+        let held = self.lan_person_held()?;
+        let had = held.iter().any(|h| h == person_id);
+        if had && person_id.starts_with("loc:") && !held.iter().any(|h| h.starts_with("loc:") && h.as_str() > person_id) {
+            return self.lan_person_own_id(person_id);
+        }
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute("INSERT OR IGNORE INTO wan_meta (key, value) VALUES (?1, 1)", params![format!("{TAKEN_PREFIX}{person_id}")])?;
+        Ok(())
+    }
+
+    /// The ids noted as taken from another computer, less any that is this one's own after all.
+    pub fn lan_person_taken(&self) -> Result<Vec<String>, StoreError> {
+        let noted: Vec<String> = {
+            let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+            let mut stmt = conn.prepare("SELECT substr(key, ?2) FROM wan_meta WHERE substr(key, 1, ?3) = ?1 ORDER BY key")?;
+            let length = TAKEN_PREFIX.len() as i64;
+            let noted = stmt.query_map(params![TAKEN_PREFIX, length + 1, length], |r| r.get::<_, String>(0))?.collect::<Result<_, _>>()?;
+            noted
+        };
+        let mut taken = Vec::new();
+        for id in noted {
+            if !self.lan_person_is_own_id(&id)? {
+                taken.push(id);
+            }
+        }
+        Ok(taken)
     }
 
     /// Keep `person_id` as one this machine's person has had. An id it has had stays "me" to this machine after it has

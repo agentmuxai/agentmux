@@ -1091,7 +1091,7 @@ mod close_pane_tests {
         .into_response();
         assert_eq!(resp.status(), axum::http::StatusCode::ACCEPTED);
         let body = body_json(resp).await;
-        assert!((9_000..=10_000).contains(&body["wait_at_least_ms"].as_u64().unwrap()), "{body}");
+        assert!((11_000..=12_000).contains(&body["wait_at_least_ms"].as_u64().unwrap()), "{body}");
         let request_id = body["request_id"].as_str().unwrap().to_string();
         assert_eq!(crate::sagas::pending_shutdown::keep(&state, &browser, &request_id), "kept_by_user");
     }
@@ -1118,7 +1118,7 @@ mod close_pane_tests {
         assert_eq!(resp.status(), axum::http::StatusCode::ACCEPTED);
         let body = body_json(resp).await;
         assert_eq!(body["status"], "pending_user_override");
-        assert!((9_000..=10_000).contains(&body["wait_at_least_ms"].as_u64().unwrap()), "{body}");
+        assert!((11_000..=12_000).contains(&body["wait_at_least_ms"].as_u64().unwrap()), "{body}");
         let request_id = body["request_id"].as_str().unwrap().to_string();
 
         assert_eq!(crate::sagas::pending_shutdown::keep(&state, &target_block, &request_id), "kept_by_user");

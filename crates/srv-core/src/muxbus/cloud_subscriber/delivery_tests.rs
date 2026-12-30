@@ -83,6 +83,8 @@ fn the_senders_deadline_from_the_relay_rides_into_the_request() {
         let req = wan_request(&pulled(serde_json::json!({ "expires_at": raw })), "agent2");
         assert_eq!(req.expires_at_ms, None, "{raw}");
     }
+    let at_the_limit = pulled(serde_json::json!({ "created_at": "2026-10-08T14:00:00Z", "expires_at": "2026-10-08T14:30:00Z" }));
+    assert_eq!(wan_request(&at_the_limit, "agent2").expires_at_ms, None, "the relay's own limit: no sender gave it");
 }
 
 #[test]
@@ -572,6 +574,35 @@ async fn an_envelope_refused_transiently_gives_its_claim_back_to_pending() {
 
     assert_eq!(lines(&asked), ["POST /reactive/ack", "POST /reactive/release"], "claimed, refused transiently, released for a later pull");
     assert!(typed.lock().unwrap().is_empty(), "nothing was delivered");
+}
+
+/// Past its sender's deadline a message is not delivered; a minute before it, it is, and so is one at the relay's own limit (half an
+/// hour), which no sender gave it. By the relay's clock: the claim time here is weeks from this computer's.
+#[tokio::test]
+async fn a_message_past_its_senders_deadline_is_not_delivered() {
+    let cases = [
+        ("2026-11-06T21:50:00Z", "2026-11-06T21:59:59Z", false),
+        ("2026-11-06T21:50:00Z", STAMP, false),
+        ("2026-11-06T21:50:00Z", "2026-11-06T22:01:00Z", true),
+        ("2026-11-06T21:30:00Z", "2026-11-06T22:00:00.004Z", true),
+    ];
+    for (created_at, expires_at, delivered) in cases {
+        let agent = agent_name();
+        let (handler, typed) = live_pane(&agent);
+        let (base, asked) = relay(vec![won(&["inj-1"]), released()]).await;
+        let pulled = rows(serde_json::json!([{ "id": "inj-1", "source_agent": "camper", "message": "hello", "created_at": created_at, "expires_at": expires_at }]));
+        assert!(matches!(claim(&base, &agent, handler, pulled, true).await, AgentSyncOutcome::Ok));
+        assert_eq!(!typed.lock().unwrap().is_empty(), delivered, "{expires_at}");
+        assert_eq!(body_of(&asked, "POST /reactive/release").len(), usize::from(!delivered), "the relay ends it: {expires_at}");
+    }
+}
+
+#[test]
+fn the_deadline_counts_the_time_spent_here_since_the_claim() {
+    let at = crate::muxbus::delivery_status::notes::parse_created_at(STAMP).unwrap() + 60_000;
+    let after = |secs| steps::past_deadline(Some(at), STAMP, std::time::Duration::from_secs(secs));
+    assert_eq!((after(59), after(60)), (false, true));
+    assert!(!steps::past_deadline(None, STAMP, std::time::Duration::from_secs(9_999)), "no deadline");
 }
 
 /// Whether it was delivered before can't be read: the message goes back to the relay, and is not delivered on a guess.

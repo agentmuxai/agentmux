@@ -33,6 +33,39 @@ impl WaitingPrompt {
         (!parts.is_empty()).then_some(Self { joined, parts })
     }
 
+    /// A queue holds these now, for a process already started, and will say when it writes them
+    /// (`reactive::queued_copy`). Dropped unwritten, that was a failed try: a process that keeps dying is not started
+    /// again at once.
+    pub(super) fn queued(&self) {
+        self.parts.iter().filter_map(|p| p.record.as_ref()).for_each(|r| r.origin.copy.turn_began());
+    }
+
+    /// Whether any of them has a disk copy.
+    pub(super) fn is_kept(&self) -> bool {
+        self.parts.iter().any(|p| p.record.as_ref().is_some_and(|r| r.origin.copy.is_kept()))
+    }
+
+    /// The messages of `waiting` that have a disk copy (another sender's): what a stop keeps.
+    pub(super) fn with_disk_copy(mut waiting: Option<Self>) -> Option<Self> {
+        Self::take(&mut waiting, |p| (!p.record.as_ref().is_some_and(|r| r.origin.copy.is_kept())).then_some(()));
+        waiting
+    }
+
+    /// Drop what another person under one of `person_ids` sent; its disk copy goes too. How many were dropped.
+    pub(super) fn drop_from(waiting: &mut Option<Self>, person_ids: &[String]) -> usize {
+        Self::take(waiting, |p| p.record.as_ref().filter(|r| r.from_other_person_in(person_ids)).map(|r| r.origin.copy.discarded())).len()
+    }
+
+    /// Leave out what is over (stopped, expired, given up) before the rest goes to the agent.
+    pub(super) fn drop_over(waiting: &mut Option<Self>) {
+        Self::take(waiting, |p| p.record.as_ref().is_some_and(|r| r.origin.copy.is_over()).then_some(()));
+    }
+
+    /// They are written to the agent's process.
+    pub(super) fn written(&self) {
+        self.parts.iter().filter_map(|p| p.record.as_ref()).for_each(|r| r.origin.copy.written());
+    }
+
     /// `earlier`, when something waits already, with `self` behind it.
     pub(super) fn behind(self, earlier: Option<Self>) -> Self {
         let Some(mut all) = earlier else { return self };

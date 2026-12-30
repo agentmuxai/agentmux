@@ -210,7 +210,8 @@ pub struct DreamOpView {
 impl DreamOpView {
     /// The operation with what the checks decided about it and whether it was undone since.
     pub fn with_decision(mut self, check: Option<&OpCheck>, undone: bool) -> Self {
-        if let Some(c) = check {
+        // A line srv wrote itself was not checked: it shows no verdict.
+        if let Some(c) = check.filter(|c| !c.srv_wrote()) {
             self.check = c.outcome.clone();
             self.check_by = c.by.clone();
             self.check_why = c.why.clone();

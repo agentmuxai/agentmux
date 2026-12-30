@@ -140,7 +140,7 @@ fn wan_request(inj: &PendingInj, target: &str) -> InjectionRequest {
         jekt_tier: declared_tier(inj.jekt_tier.as_deref()),
         // The sender's deadline, when the relay passed it on: what the hold
         // and the deferred queue then respect (issue #3894).
-        expires_at_ms: inj.expires_at.as_deref().and_then(delivery_status::notes::parse_created_at),
+        expires_at_ms: steps::passed_on_deadline(inj),
         delivery_tier: Some("wan".to_string()),
         forward_hops: 0,
         reagent_key_id: inj.reagent_key_id.clone(),
@@ -203,6 +203,7 @@ pub(super) async fn claim_and_deliver(
     };
 
     let delivered_at = claimed.delivered_at;
+    let claimed_here = std::time::Instant::now();
     let claimed_ids: std::collections::HashSet<String> = claimed.acknowledged.into_iter().collect();
     let mut delivered_count = 0usize;
     let mut set_aside = Vec::new();
@@ -219,6 +220,7 @@ pub(super) async fn claim_and_deliver(
         else {
             continue;
         };
+        if ended_past_deadline(hooks, base, http, &agent_token, agent_id, inj, (delivered_at.as_str(), claimed_here), &req, mstore).await { continue; }
         // Remembered, so a bare "got it" back to this sender is refused (`backend::ack_policy`); the relay
         // doesn't carry `reply` yet, so a WAN message never arrives marked `REPLY=none`.
         note_arrival(mstore, &req);
@@ -255,6 +257,33 @@ pub(super) async fn claim_and_deliver(
         delivery_status::can_work_again(agent_id);
     }
     AgentSyncOutcome::Ok
+}
+
+/// A claimed message whose sender's deadline has passed is not delivered. Its sender is told ([`steps::tell_late`]); with nothing to
+/// send, the claim goes back, and the relay ends the message. The pair is the relay's time of the claim, and when it was answered
+/// here. Whether `req` was one.
+#[allow(clippy::too_many_arguments)]
+async fn ended_past_deadline(
+    hooks: &dyn crate::muxbus::server_hooks::ServerHooks,
+    base: &str,
+    http: &reqwest::Client,
+    agent_token: &str,
+    agent_id: &str,
+    inj: &PendingInj,
+    (delivered_at, answered): (&str, std::time::Instant),
+    req: &InjectionRequest,
+    mstore: &Store,
+) -> bool {
+    if !steps::past_deadline(req.expires_at_ms, delivered_at, answered.elapsed()) {
+        return false;
+    }
+    tracing::info!(injection_id = %inj.id, agent_id = %agent_id, "cloud_subscriber: the sender's deadline has passed; not delivered");
+    note_flow(req, MessageFlowOutcome::Refused);
+    hooks.settle_files(req, false);
+    if !steps::tell_late(steps::owed_receipt(req)) {
+        release(base, http, agent_token, agent_id, &inj.id, delivered_at, mstore).await;
+    }
+    true
 }
 
 /// A claimed message that is not to be injected now goes back to the relay. One that only `waits` for its agent to be
@@ -349,7 +378,10 @@ async fn prepare(
             // claimed and undelivered: releasing it would re-offer it on every pull until its
             // window ends, to the same refusal. No refusal receipt can be made for it here: the
             // envelope never opened, so there is no opened `due` (msg, hash, digest) to sign over.
-            if transient_refusal(code) {
+            // One that only came too late is genuine: its sender is told so, or the relay ends it.
+            let expired = why == jekt_core::Refusal::Expired;
+            let told = expired && steps::tell_late(steps::owed_when_expired(inj, agent_id, &checked));
+            if !told && (expired || transient_refusal(code)) {
                 release(base, http, agent_token, agent_id, &inj.id, delivered_at, mstore).await;
             }
             return None;

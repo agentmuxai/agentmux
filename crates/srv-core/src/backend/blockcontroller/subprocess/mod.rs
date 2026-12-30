@@ -179,10 +179,23 @@ impl SubprocessController {
         let mut dropped = 0;
         for queue in [&mut inner.pending_messages, &mut inner.held_after_stop, &mut inner.queued_for_replacement] {
             let before = queue.len();
-            queue.retain(|c| !c.record.as_ref().is_some_and(|r| r.from_other_person_in(person_ids)));
+            queue.retain(|c| {
+                let theirs = c.record.as_ref().filter(|r| r.from_other_person_in(person_ids));
+                theirs.inspect(|r| r.origin.copy.discarded()).is_none()
+            });
             dropped += before - queue.len();
         }
         dropped
+    }
+}
+
+/// The next message to start a turn with: one that is over (stopped, expired, given up) is left out.
+pub(super) fn pop_runnable(queue: &mut VecDeque<SubprocessSpawnConfig>) -> Option<SubprocessSpawnConfig> {
+    loop {
+        let next = queue.pop_front()?;
+        if !next.record.as_ref().is_some_and(|r| r.origin.copy.is_over()) {
+            return Some(next);
+        }
     }
 }
 
@@ -206,6 +219,8 @@ struct SubprocessControllerInner {
     proc_exit_code: i32,
     /// The most recent turn was ended by a Stop or an interrupt; cleared when a turn runs.
     stop_asked: bool,
+    /// The disk copy of the message the running turn was started with, for a Stop to end.
+    turn_copy: Option<crate::backend::reactive::queued_copy::CopyTicket>,
     /// Status version counter (incremented on each change).
     status_version: i32,
     /// Session ID captured from the first `system/init` message.
@@ -360,6 +375,7 @@ impl SubprocessController {
                 proc_status: STATUS_INIT.to_string(),
                 proc_exit_code: 0,
                 stop_asked: false,
+                turn_copy: None,
                 status_version: 0,
                 session_id,
                 current_pid: None,
@@ -508,8 +524,10 @@ impl SubprocessController {
                 return;
             }
             failed(&error);
+            // A failed try of this message: counted, and its agent's held messages wait (`reactive::start_wait`).
+            again.record.iter().for_each(|r| r.origin.copy.turn_began());
             last_failure = Some(failure);
-            next = self.inner.lock().unwrap().pending_messages.pop_front();
+            next = pop_runnable(&mut self.inner.lock().unwrap().pending_messages);
         }
     }
 
@@ -519,6 +537,7 @@ impl SubprocessController {
         let message_id = config.message_id.clone();
         let (ahead, jumped) = queue_position(&inner.pending_messages, &config);
         tracing::info!(block_id = %self.block_id, queue_depth = inner.pending_messages.len() + 1, jumped, "{what} — message queued");
+        config.record.iter().for_each(|r| r.origin.copy.queued());
         inner.pending_messages.insert(ahead, config);
         (message_id, ahead)
     }
@@ -542,6 +561,9 @@ impl SubprocessController {
     /// jekt, a broadcast, a schedule, the app API) is not on screen, so its
     /// record is published for the pane to show.
     pub(super) fn user_record_sink(&self, shown_by_pane: bool, record: Option<RecordOrigin>) -> UserRecordSink {
+        // Until the sink writes, the prompt is only in memory.
+        record.iter().for_each(|r| r.origin.copy.turn_began());
+        self.inner.lock().unwrap().turn_copy = record.as_ref().and_then(|r| r.origin.copy.ticket());
         UserRecordSink {
             shown_by_pane,
             record,
@@ -669,6 +691,10 @@ impl Controller for SubprocessController {
         Ok(())
     }
 
+    fn end_turn_for_stop(&self) {
+        self.end_the_turns_copy();
+    }
+
     /// A replace is not a user's stop: what was queued behind the turn goes to the replacement to run, not into
     /// `held_after_stop` (replace.rs).
     fn stop_for_replace(&self, new_status: &str) -> Result<(), String> {
@@ -726,6 +752,7 @@ impl Controller for SubprocessController {
                     sig = %sig,
                     "subprocess controller: received signal, killing current turn"
                 );
+                self.end_the_turns_copy();
                 return self.stop_subprocess(true);
             }
             return Err(format!(
@@ -822,6 +849,8 @@ pub(super) struct UserRecordSink {
 
 impl UserRecordSink {
     pub(super) fn write(&self, message: &str) {
+        // The prompt has reached the CLI.
+        self.record.iter().for_each(|r| r.origin.copy.written());
         // The CLI has the words: what waits for the notes in them runs (`held_notes::written_in`).
         crate::backend::reactive::held_notes::written_in(&self.block_id, message);
         let Some(store) = self.mstore.as_ref() else {

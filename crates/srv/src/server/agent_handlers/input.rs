@@ -503,7 +503,7 @@ pub(crate) fn agent_stop(cmd: CommandAgentStopData) -> Result<(), String> {
     match blockcontroller::get_controller(&cmd.blockid) {
         Some(_) => {
             // The one teardown path, Stop policy (SPEC_AGENT_TEARDOWN_SINGLE_PATH §5).
-            crate::sagas::agent_teardown::stop_now(&cmd.blockid, !cmd.force)?;
+            crate::sagas::agent_teardown::stop_asked_now(&cmd.blockid, !cmd.force)?;
             // Deregister: unregister_block cleans up both agent_to_block and
             // block_to_agent maps; remove_agent then removes the cloud poll entry
             // using the logical agent_id recovered from block_to_agent.

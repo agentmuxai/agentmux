@@ -180,10 +180,13 @@ fn same_start(w: &Writer, started_s: u64, mark: Option<&str>) -> bool {
     }
 }
 
-/// Whether the srv that wrote `w` is still running.
+/// Whether the srv that wrote `w` is still running. A zombie has exited: it stays in the process table until its parent
+/// collects it, which in a container with no init process is never.
 fn running(sys: &sysinfo::System, w: &Writer) -> bool {
     sys.process(sysinfo::Pid::from_u32(w.pid)).is_some_and(|p| {
-        crate::backend::transcript::framer::is_srv(&p.name().to_string_lossy()) && same_start(w, p.start_time(), start_mark(w.pid).as_deref())
+        p.status() != sysinfo::ProcessStatus::Zombie
+            && crate::backend::transcript::framer::is_srv(&p.name().to_string_lossy())
+            && same_start(w, p.start_time(), start_mark(w.pid).as_deref())
     })
 }
 
