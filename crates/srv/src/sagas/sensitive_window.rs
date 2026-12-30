@@ -39,8 +39,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-pub use crate::backend::countdown;
-use crate::backend::prompt_events::{SensitiveClearedEvent, SensitiveView, EVENT_SENSITIVE_CLEARED, EVENT_SENSITIVE_PENDING};
+use crate::backend::countdown;
+pub use crate::backend::prompt_events::{SensitiveClearedEvent, SensitiveView, EVENT_SENSITIVE_CLEARED, EVENT_SENSITIVE_PENDING};
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::sensitive_ops;
 use crate::backend::sensitive_requests::{self as requests, End, Request, Status};
