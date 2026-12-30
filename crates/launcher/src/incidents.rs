@@ -95,6 +95,17 @@ pub fn host_restarted_low_memory() -> Incident {
     i
 }
 
+/// A system update installed `version` over the running app, its background service then stopped, and the launcher
+/// started the installed version.
+#[cfg(target_os = "linux")]
+pub fn restarted_after_system_update(version: &str) -> Incident {
+    let mut i = Incident::new("restarted_after_system_update", "AgentMux restarted into the version your system installed", "launcher");
+    i.cause = Some(format!("Your system updated AgentMux to {version} while it was running, and its background service then stopped."));
+    i.did = vec![format!("AgentMux started again as {version}, with your windows, tabs and panes.")];
+    i.lost = vec!["An agent's turn that was under way may have been cut off; its conversation is saved.".to_string()];
+    i
+}
+
 /// Why srv stopped before the launcher started it again.
 #[derive(Debug, Clone, Copy)]
 pub enum SrvStop {
