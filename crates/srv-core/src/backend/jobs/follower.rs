@@ -38,6 +38,8 @@ pub struct TurnSeen {
     pub cost_usd: f64,
     pub output_tokens: i64,
     pub steps: i64,
+    /// Why the harness refused the turn, when it did.
+    pub refused: Option<String>,
 }
 
 impl TurnSeen {
@@ -52,6 +54,7 @@ impl TurnSeen {
             cost_usd: data.get("cost_usd").and_then(|v| v.as_f64()).unwrap_or(0.0),
             output_tokens: i64_at("output_tokens").unwrap_or(0),
             steps: i64_at("steps").unwrap_or(0),
+            refused: data.get("refused").and_then(|v| v.as_str()).map(str::to_string),
         })
     }
 
@@ -87,7 +90,9 @@ pub struct Armed {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
     Bind { turn_id: i64, partial: bool },
-    Finish { infra: &'static str, cost: Option<RunCost>, summary: &'static str },
+    /// The harness refused the turn, said before the run is finished.
+    Refused { why: String },
+    Finish { infra: &'static str, cost: Option<RunCost>, summary: String },
     /// The turn is still going and has spent `cap` dollars: stop it.
     OverBudget { cost: RunCost, cap: f64 },
 }
@@ -112,7 +117,7 @@ pub fn on_turn(a: &mut Armed, t: &TurnSeen) -> Vec<Effect> {
             out.push(Effect::Finish {
                 infra: infra::OK,
                 cost: a.last.as_ref().map(TurnSeen::cost),
-                summary: "",
+                summary: String::new(),
             });
             return out;
         }
@@ -124,8 +129,16 @@ pub fn on_turn(a: &mut Armed, t: &TurnSeen) -> Vec<Effect> {
         return out;
     }
     if let Some(end) = t.end.as_deref() {
-        let status = if end == "exited" { infra::INTERRUPTED } else { infra::OK };
-        out.push(Effect::Finish { infra: status, cost: Some(t.cost()), summary: "" });
+        let (status, summary) = match &t.refused {
+            // The CLI ends such a turn as any other, having done nothing with what it was given.
+            Some(why) => {
+                out.push(Effect::Refused { why: why.clone() });
+                (infra::ERROR, format!("{}{why}", super::policy::NOT_FINISHED))
+            }
+            None if end == "exited" => (infra::INTERRUPTED, String::new()),
+            None => (infra::OK, String::new()),
+        };
+        out.push(Effect::Finish { infra: status, cost: Some(t.cost()), summary });
     }
     out
 }
@@ -259,7 +272,8 @@ async fn apply(ledger: &Arc<RunLedger>, armed: &mut HashMap<String, Vec<Armed>>,
             for e in effects {
                 match e {
                     Effect::Bind { turn_id, partial } => ledger.turn_bound(&run_id, turn_id, partial),
-                    Effect::Finish { infra, cost, summary } => ledger.turn_finished(&run_id, infra, cost, summary),
+                    Effect::Refused { why } => ledger.turn_refused(&run_id, &why),
+                    Effect::Finish { infra, cost, summary } => ledger.turn_finished(&run_id, infra, cost, &summary),
                     Effect::OverBudget { cost, cap } => ledger.over_budget(&run_id, cost, cap),
                 }
             }

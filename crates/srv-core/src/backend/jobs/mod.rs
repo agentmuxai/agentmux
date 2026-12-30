@@ -558,6 +558,13 @@ impl RunLedger {
         self.changed(&job.id);
     }
 
+    /// The followed turn was refused for `why`: said on the run before it is closed.
+    pub fn turn_refused(&self, run_id: &str, why: &str) {
+        if let Err(e) = self.store.job_run_note_refused(run_id, why, &format!("{}{why}", policy::NOT_FINISHED)) {
+            tracing::warn!(run_id, error = %e, "jobs: couldn't record a refused turn");
+        }
+    }
+
     /// The followed turn ended (or never showed up).
     pub fn turn_finished(&self, run_id: &str, infra_status: &str, cost: Option<RunCost>, summary: &str) {
         self.close_run(run_id, infra_status, cost, summary, None);

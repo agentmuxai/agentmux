@@ -928,6 +928,28 @@ impl Store {
         Ok(())
     }
 
+    /// The harness refused the turn of a run still open: `line` heads its summary, ahead of anything the agent reported,
+    /// and `links.refused` keeps `why`, where no report writes.
+    pub fn job_run_note_refused(&self, id: &str, why: &str, line: &str) -> Result<(), StoreError> {
+        let mut conn = self.conn().lock().unwrap();
+        let tx = conn.transaction()?;
+        let current: Option<(String, String)> = tx
+            .query_row(&format!("SELECT links, summary FROM db_job_runs WHERE id = ?1 AND {OPEN_NOT_ENDED}"), params![id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        let Some((links, summary)) = current else {
+            return Ok(());
+        };
+        let mut links: serde_json::Value = serde_json::from_str(&links).unwrap_or_else(|_| serde_json::json!({}));
+        if !links.is_object() {
+            links = serde_json::json!({});
+        }
+        links["refused"] = why.into();
+        let summary = if summary.is_empty() { line.to_string() } else { format!("{line}. Reported first: {summary}") };
+        tx.execute("UPDATE db_job_runs SET links = ?2, summary = ?3 WHERE id = ?1", params![id, links.to_string(), clip_summary(&summary)])?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Every open run of `job_source` this channel wrote (`recorded_by`
     /// `<channel>@…`), in `states`.
     pub fn job_runs_open_recorded_by(
