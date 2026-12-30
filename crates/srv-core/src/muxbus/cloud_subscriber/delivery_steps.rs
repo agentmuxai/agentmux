@@ -38,6 +38,18 @@ pub(super) enum ClaimStep {
     GivenBack,
 }
 
+impl Checked {
+    /// Nothing can be said of the message now, because a record it is checked against can't be read.
+    pub(super) fn must_wait(&self) -> bool {
+        self.wan_verdict.must_wait()
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_verdict(wan_verdict: crate::muxbus::wan_verify::WanVerdict) -> Self {
+        Self { reagent_verified: None, reagent_expired: false, reagent_delivery: None, repeat_of: None, wan_row: Default::default(), wan_store: None, wan_verdict }
+    }
+}
+
 impl ClaimStep {
     fn word(self) -> &'static str {
         match self {
@@ -475,6 +487,17 @@ pub(super) fn send_delivered(owed: Option<Owed>) {
     }
 }
 
+/// A relayed message went to its agent: its sender is told it arrived, as are the copies a resend replaced. One that only
+/// waits in the agent's queue is told when it is written; until then its sender hears `accepted`.
+pub(super) fn landed(hooks: &dyn crate::muxbus::server_hooks::ServerHooks, mstore: &Store, owed: Option<Owed>, id: Option<&str>) {
+    if id.is_some_and(|id| hooks.waits_in_a_queue(mstore, id)) {
+        send_accepted(owed);
+    } else {
+        send_delivered(owed);
+        crate::backend::jekt_receipts::resend_landed(mstore, id);
+    }
+}
+
 /// The message was kept here for its agent to receive later: send its sender the `accepted` receipt (a message delivered at
 /// once gets `delivered` and no `accepted`). The held row carries the receipt on, so how it ends is told too.
 pub(super) fn send_accepted(owed: Option<Owed>) {
@@ -520,6 +543,13 @@ pub(super) fn open_envelope(inj: &PendingInj, target: &str, checked: &Checked) -
         Inbound::V2 { text, delivery } => Ok(Some((text, Some(delivery)))),
         Inbound::Refused(why) => Err(why),
     }
+}
+
+/// The request a claimed message is delivered as. Its envelope is checked against `polled`, the name the message was pulled
+/// for and so the one it was addressed to; it goes to `target`, the name the pane has now.
+pub(super) fn opened_request(inj: &PendingInj, polled: &str, target: &str, checked: &Checked, mstore: &Arc<Store>) -> Result<InjectionRequest, jekt_core::Refusal> {
+    let opened = open_envelope(inj, polled, checked)?;
+    Ok(request(inj, target, checked, mstore, opened.as_ref()))
 }
 
 /// Put an opened envelope's words and values on the request: what the message says, its priority, and the marker's `V=2` fields.
@@ -572,6 +602,7 @@ pub(super) fn request(inj: &PendingInj, target: &str, checked: &Checked, mstore:
 }
 
 /// Fetch the files sent with `inj` into `req`. A relay that cannot be reached gives the claim back.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn attach_files(
     base: &str,
     http: &reqwest::Client,
@@ -580,6 +611,7 @@ pub(super) async fn attach_files(
     inj: &PendingInj,
     req: &mut InjectionRequest,
     delivered_at: &str,
+    mstore: &Store,
 ) -> Result<(), GivenBack> {
     // Files sent with it: fetched now that the claim is ours. A relay that
     // can't be reached gives the claim back, for a retry with its files.
@@ -588,7 +620,7 @@ pub(super) async fn attach_files(
             crate::muxbus::server_hooks::hooks().fetch_files(base, http, agent_token, agent_id, req, files, inj.wan_msg_id.as_deref()).await
         {
             tracing::warn!(injection_id = %inj.id, error = %e, "cloud_subscriber: files not fetched; releasing for a retry");
-            release(base, http, agent_token, agent_id, &inj.id, delivered_at).await;
+            release(base, http, agent_token, agent_id, &inj.id, delivered_at, mstore).await;
             return Err(GivenBack);
         }
         crate::muxbus::server_hooks::hooks().prepare_files(req).await;
@@ -871,6 +903,20 @@ mod tests {
     }
 
     #[test]
+    fn an_envelope_to_a_former_name_is_delivered_to_the_name_the_pane_has_now() {
+        let inj = enveloped("sent to the old name");
+        let mstore = Arc::new(Store::open_in_memory().unwrap());
+        let checked = proved(Some(true), Some(sender_key()));
+        let req = opened_request(&inj, "lazo", "lazo-renamed", &checked, &mstore).unwrap();
+        assert_eq!((req.target_agent.as_str(), req.message.as_str()), ("lazo-renamed", "sent to the old name"));
+        assert!(req.v2.is_some());
+        // Its receipt goes out under the name the sender wrote to: from any other, the sender drops it.
+        assert_eq!(owed_receipt(&req).map(|owed| owed.from).as_deref(), Some("lazo"));
+        // Addressed to another name than the one it was pulled for: refused as before.
+        assert_eq!(opened_request(&inj, "someone", "lazo", &checked, &mstore).unwrap_err(), jekt_core::Refusal::Malformed);
+    }
+
+    #[test]
     fn a_contact_request_is_not_delivered_however_the_relay_carries_it() {
         let request = r#"{"envelope":{"contact":{"type":"request"}},"sig":{}}"#;
         for message in [request.to_string(), format!("{}{request}", crate::backend::jekt_v2::PREFIX)] {
@@ -960,7 +1006,7 @@ mod tests {
                 reply: "optional",
                 priority: "normal",
                 expires: None,
-                due: asked.then(|| Box::new(Due { msg: "msg-owed-0001".into(), env: "hash".into(), digest: "digest".into() })),
+                due: asked.then(|| Box::new(Due { msg: "msg-owed-0001".into(), env: "hash".into(), digest: "digest".into(), to: "lazo".into() })),
                 quote: None,
                 order: None, service: None,
             }),

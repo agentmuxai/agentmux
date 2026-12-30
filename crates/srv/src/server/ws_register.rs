@@ -12,6 +12,7 @@ use crate::backend::blockcontroller;
 use crate::backend::base::normalize_working_dir;
 use crate::backend::obj::{Block, MetaMapType, MuxObjUpdate, mux_obj_to_value};
 use crate::backend::storage::store::Store;
+use crate::backend::wcore::object_meta::change_block;
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
     CommandPersonTimeZoneData, COMMAND_PERSON_TIME_ZONE,
@@ -237,6 +238,10 @@ fn set_meta(state: &AppState, ctx: &RpcContext, data: serde_json::Value) -> Resu
         crate::server::agent_handlers::window_only(ctx)?;
     }
     update_object_meta(&mstore, &oref_str, &rest)?;
+    // A failure taken off a pane ("Try again") ends its signed-out state: say so now, not at the next look.
+    if cmd.meta.contains_key("agent:last_failure") {
+        crate::server::agent_runtime::look_now();
+    }
     if let Some(block_id) = oref_str.strip_prefix("block:") {
         for (key, value) in theirs {
             let value = (!value.is_null()).then_some(value);
@@ -522,16 +527,12 @@ fn create_sub_block(state: &AppState, ctx: &RpcContext, data: serde_json::Value)
         .insert(&mut block)
         .map_err(|e| format!("createsubblock: insert: {e}"))?;
 
-    // Best-effort link into the parent's subblockids. Not a CAS
-    // (Store::update is a blind version-bump) — an acceptable
-    // race for a single lazily-created shell per agent pane.
-    if let Ok(mut parent) = mstore.must_get::<Block>(&cmd.parentblockid) {
-        parent
-            .subblockids
-            .get_or_insert_with(Vec::new)
-            .push(child_id.clone());
-        let _ = mstore.update(&mut parent);
-    }
+    // Best-effort link into the parent's subblockids, in one step: the
+    // agent's process saves on the same block.
+    let _ = change_block(&mstore, &cmd.parentblockid, |parent| {
+        parent.subblockids.get_or_insert_with(Vec::new).push(child_id.clone());
+        true
+    });
 
     tracing::info!(
         child_id = %child_id,
@@ -542,6 +543,14 @@ fn create_sub_block(state: &AppState, ctx: &RpcContext, data: serde_json::Value)
     // `ORef` (srv-types.d.ts) is a plain string — return the
     // bare "block:<id>" string, not a wrapper object.
     Ok(format!("block:{child_id}"))
+}
+
+/// Take `child_id` off the block's list of sub-blocks. Whether it was there.
+pub(super) fn unlink_sub_block(parent: &mut Block, child_id: &str) -> bool {
+    let Some(ids) = parent.subblockids.as_mut() else { return false };
+    let before = ids.len();
+    ids.retain(|id| id != child_id);
+    ids.len() != before
 }
 
 /// `deletesubblock`: tear down a sub-block made by `createsubblock`.
@@ -566,12 +575,7 @@ fn delete_sub_block(state: &AppState, ctx: &RpcContext, cmd: CommandDeleteSubBlo
     // controller is already dead and the row is already gone
     // either way, so don't fail the call over this step.
     if let Some(parent_id) = parent_id {
-        if let Ok(mut parent) = mstore.must_get::<Block>(&parent_id) {
-            if let Some(ids) = parent.subblockids.as_mut() {
-                ids.retain(|id| id != &cmd.blockid);
-                let _ = mstore.update(&mut parent);
-            }
-        }
+        let _ = change_block(&mstore, &parent_id, |parent| unlink_sub_block(parent, &cmd.blockid));
     }
 
     tracing::info!(block_id = %cmd.blockid, "DeleteSubBlock");

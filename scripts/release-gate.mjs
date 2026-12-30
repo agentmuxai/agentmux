@@ -10,6 +10,7 @@
 //   node scripts/release-gate.mjs --ref-type tag --ref-name v0.60.3 \
 //        --sha <40 hex> --repo agentmuxai/agentmux [--github-output <file>]
 //        [--suite-proof <empty|later|a job result> | --suite-result <result> | --suite-checked-later]
+//        [--require-nightly]
 //
 // Every input comes from GitHub's own context for the run (github.ref_type,
 // github.ref_name, github.sha, github.repository), which a caller workflow
@@ -44,6 +45,14 @@
 // beside the suite and only builds inside the run; the jobs that send anything out of the run
 // need the suite themselves. Giving both is refused.
 //
+// And with `--require-nightly`, which the publish job gives:
+//   7. the nightly's Linux test job (`cargo test (ubuntu-latest)` of ci-nightly-build.yml) has passed on the release
+//      commit or on the commit directly under it, which by check 4 differs from it only in what a release changes.
+//      Of the runs on those two commits, the one that finished last decides; a cancelled or skipped one does not count.
+// Why 7: it is the only place the server tests run in one process. Pull requests and the suite of check 6 run one
+// process per test, so a test that depends on what an earlier one left behind shows nowhere else.
+// A release that is refused for it: run ci-nightly-build.yml on the tag, then "Re-run failed jobs".
+//
 // Exits non-zero with every reason on stderr when any check fails: a commit
 // that is not a release commit on main is never built, signed or published.
 
@@ -52,6 +61,9 @@ import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 export const VERSION_FILES = ["Cargo.lock", "Cargo.toml", "VERSION_HISTORY.md", "package-lock.json", "package.json"];
+
+export const NIGHTLY_WORKFLOW = "ci-nightly-build.yml";
+export const NIGHTLY_JOB = "cargo test (ubuntu-latest)";
 
 const TAG_RE = /^v(\d+\.\d+\.\d+)$/;
 const SHA_RE = /^[0-9a-f]{40}$/;
@@ -87,9 +99,10 @@ export const JOB_RESULTS = ["success", "failure", "cancelled", "skipped"];
  * or `null` when there is none, or `undefined` when it could not be read (refused too).
  * `suiteResult` is the result of the release's own suite job when the caller has one: then only `success`
  * passes and the push run is not asked. `suiteCheckedLater` leaves check 6 to the jobs that need the suite.
+ * With `requireNightly`, `nightlyJobs` is what readNightlyJobs() found, or `undefined` when it could not be read.
  * Returns { ok, version, reasons }.
  */
-export function evaluateGate({ refType, refName, sha, commit, versions, pushRun, suiteResult, suiteCheckedLater }) {
+export function evaluateGate({ refType, refName, sha, commit, versions, pushRun, suiteResult, suiteCheckedLater, requireNightly, nightlyJobs }) {
     const reasons = [];
     const tag = TAG_RE.exec(refName ?? "");
     if (refType !== "tag") reasons.push(`the run is for a ${refType || "unknown"} ref, not a tag`);
@@ -137,6 +150,10 @@ export function evaluateGate({ refType, refName, sha, commit, versions, pushRun,
         const pushReason = pushRunReason(pushRun);
         if (pushReason) reasons.push(pushReason);
     }
+    if (requireNightly) {
+        const reason = nightlyReason(nightlyJobs);
+        if (reason) reasons.push(reason);
+    }
     return { ok: reasons.length === 0, version, reasons };
 }
 
@@ -152,6 +169,20 @@ export function pushRunReason(pushRun) {
     return "";
 }
 
+/** Why the nightly's Linux test job does not allow a release, or "" when it last finished green. */
+export function nightlyReason(jobs) {
+    const where = `the nightly job '${NIGHTLY_JOB}' on this commit or the one under it`;
+    if (jobs === undefined) return `${where} could not be read`;
+    const finished = jobs
+        .filter((j) => j.status === "completed" && !["cancelled", "skipped"].includes(j.conclusion))
+        .sort((a, b) => String(a.completedAt).localeCompare(String(b.completedAt)));
+    const last = finished[finished.length - 1];
+    if (last?.conclusion === "success") return "";
+    const fix = `run ${NIGHTLY_WORKFLOW} on the tag, then "Re-run failed jobs"`;
+    if (!last) return `${where} has no finished result: ${fix} once it is green`;
+    return `${where} last finished with '${last.conclusion || "no result"}'${last.url ? ` (${last.url})` : ""}: fix it, or ${fix} if the failure was not the code's`;
+}
+
 // ── the GitHub side ──────────────────────────────────────────────────────
 
 function gh(args) {
@@ -161,7 +192,7 @@ function gh(args) {
 /** compare status, subject and the changed files (paginated: a release deletes dozens of changesets). */
 export function readCommit(repo, sha) {
     const status = gh(["api", `repos/${repo}/compare/main...${sha}`, "--jq", ".status"]).trim();
-    const subject = gh(["api", `repos/${repo}/commits/${sha}`, "--jq", ".commit.message"]).split("\n", 1)[0];
+    const [parent, subject] = gh(["api", `repos/${repo}/commits/${sha}`, "--jq", ".parents[0].sha, .commit.message"]).split("\n");
     const files = gh(["api", "--paginate", `repos/${repo}/commits/${sha}?per_page=100`, "--jq", '.files[] | "\\(.status)\\t\\(.filename)"'])
         .split("\n")
         .filter(Boolean)
@@ -169,7 +200,7 @@ export function readCommit(repo, sha) {
             const [fileStatus, ...name] = l.split("\t");
             return { status: fileStatus, filename: name.join("\t") };
         });
-    return { status, subject, files };
+    return { status, subject, files, parent };
 }
 
 export function readVersions(repo, sha) {
@@ -194,12 +225,11 @@ export function pickPushRun(runs, sha) {
 }
 
 /**
- * Reads the runs through the run's token, and without one when that is refused: the repository is public and its workflow
- * runs are public data, so the release job needs no `actions: read` (the caller, release.yml, keeps the copy of its
- * permissions a tag was made with, and a called workflow cannot ask for more than its caller grants).
+ * Reads workflow runs through the run's token, and without one when that is refused: the repository is public and its
+ * workflow runs are public data, so the release job needs no `actions: read` (the caller, release.yml, keeps the copy of
+ * its permissions a tag was made with, and a called workflow cannot ask for more than its caller grants).
  */
-export function readPushRun(repo, sha) {
-    const query = `repos/${repo}/actions/workflows/ci-pr.yml/runs?head_sha=${sha}&event=push&branch=main&per_page=20`;
+function readActions(query) {
     let text;
     try {
         text = gh(["api", query]);
@@ -209,7 +239,27 @@ export function readPushRun(repo, sha) {
             maxBuffer: 64 * 1024 * 1024,
         });
     }
-    return pickPushRun(JSON.parse(text).workflow_runs, sha);
+    return JSON.parse(text);
+}
+
+export function readPushRun(repo, sha) {
+    const query = `repos/${repo}/actions/workflows/ci-pr.yml/runs?head_sha=${sha}&event=push&branch=main&per_page=20`;
+    return pickPushRun(readActions(query).workflow_runs, sha);
+}
+
+/** The nightly's Linux test job in every nightly run of any of `shas`: `{ status, conclusion, completedAt, url }`. */
+export function readNightlyJobs(repo, shas, read = readActions) {
+    const jobs = [];
+    for (const sha of shas) {
+        const runs = read(`repos/${repo}/actions/workflows/${NIGHTLY_WORKFLOW}/runs?head_sha=${sha}&per_page=30`).workflow_runs;
+        for (const run of runs.filter((r) => r.head_sha === sha)) {
+            // Every attempt: a re-run that is still going, or was cancelled, must not hide the result of the one before it.
+            for (const j of read(`repos/${repo}/actions/runs/${run.id}/jobs?filter=all&per_page=100`).jobs) {
+                if (j.name === NIGHTLY_JOB) jobs.push({ status: j.status, conclusion: j.conclusion, completedAt: j.completed_at, url: j.html_url });
+            }
+        }
+    }
+    return jobs;
 }
 
 /**
@@ -235,6 +285,7 @@ export function main(argv) {
     const sha = arg(argv, "sha");
     const repo = arg(argv, "repo");
     const out = arg(argv, "github-output");
+    const requireNightly = argv.includes("--require-nightly");
     const proof = suiteProofArgs(arg(argv, "suite-proof"));
     let suiteResult = arg(argv, "suite-result");
     let suiteCheckedLater = argv.includes("--suite-checked-later");
@@ -261,6 +312,7 @@ export function main(argv) {
     let commit;
     let versions;
     let pushRun; // undefined stays "could not be read", which is refused
+    let nightlyJobs; // the same
     if (refType === "tag" && TAG_RE.test(refName ?? "") && SHA_RE.test(sha ?? "")) {
         try {
             commit = readCommit(repo, sha);
@@ -277,8 +329,15 @@ export function main(argv) {
                 console.error(`::warning::could not read the push run: ${e.message.split("\n")[0]}`);
             }
         }
+        if (requireNightly) {
+            try {
+                nightlyJobs = readNightlyJobs(repo, [sha, commit.parent].filter(Boolean));
+            } catch (e) {
+                console.error(`::warning::could not read the nightly runs: ${e.message.split("\n")[0]}`);
+            }
+        }
     }
-    const result = evaluateGate({ refType, refName, sha, commit, versions, pushRun, suiteResult, suiteCheckedLater });
+    const result = evaluateGate({ refType, refName, sha, commit, versions, pushRun, suiteResult, suiteCheckedLater, requireNightly, nightlyJobs });
     if (!result.ok) {
         for (const r of result.reasons) console.error(`::error::release gate: ${r}`);
         console.error(`::error::refusing to build, sign or publish ${refName} at ${sha}`);

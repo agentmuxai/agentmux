@@ -241,7 +241,12 @@ async function composerOpensOn(agentId: string, attached: { id: string; name: st
     const textarea = document.body.appendChild(document.createElement("textarea"));
     textarea.value = "typed since";
     const tray = { refs: () => attached, restoreRefs: vi.fn(async (_refs: unknown[]) => {}) };
-    restoreDraftOnMount({ textarea: () => textarea, historyAgent: agentId, attachmentDraft: tray } as any);
+    restoreDraftOnMount({
+        textarea: () => textarea,
+        historyAgent: agentId,
+        attachmentDraft: tray,
+        hist: { pos: 0, draft: "" },
+    } as any);
     await settled();
     textarea.remove();
     return tray.restoreRefs;
@@ -274,7 +279,12 @@ describe("the files of a message that goes to the agent's message box", () => {
         const textarea = document.createElement("textarea"); // never in the page
         textarea.value = "typed since";
         const tray = { refs: () => [], restoreRefs: vi.fn() };
-        restoreDraftOnMount({ textarea: () => textarea, historyAgent: "agent-one", attachmentDraft: tray } as any);
+        restoreDraftOnMount({
+            textarea: () => textarea,
+            historyAgent: "agent-one",
+            attachmentDraft: tray,
+            hist: { pos: 0, draft: "" },
+        } as any);
         await settled();
 
         expect(tray.restoreRefs).not.toHaveBeenCalled();

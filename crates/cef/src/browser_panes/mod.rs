@@ -62,6 +62,7 @@ pub(crate) mod media_grants;
 pub(crate) mod media_prompt;
 pub(crate) mod overlay_holes;
 mod navigation;
+pub(crate) mod unmade;
 #[cfg(not(target_os = "macos"))]
 pub(crate) mod views_clip;
 mod zoom;
@@ -69,6 +70,8 @@ mod zoom;
 // The overlay clip's args and its UI-thread-direct application: read by the HTTP handler (`ipc.rs`) and by the
 // process-message lane (`ipc_query.rs`), whose handler already runs on the CEF UI thread (task #49761).
 pub(crate) use clip::{apply_overlay_clip_on_ui_thread, apply_published_overlays, parse_overlay_clip_args};
+#[cfg(target_os = "macos")]
+pub(crate) use clip::cut_shown_pane;
 
 /// Abstraction over the CEF-side operations `close()` performs on the host
 /// process. Production implements this over `&Arc<AppState>` and Win32;
@@ -322,6 +325,7 @@ impl BrowserPaneManager {
 /// task has run (a focus, a resize, a close) is answered as the task will build it.
 fn post_creation(state: &Arc<AppState>, block_id: &str, label: String, url: &str, rect: Rect, window_label: &str) {
     crate::pane_backend::note_pane_created(state, &label, window_label);
+    unmade::waiting(&label);
     crate::browser_pane::open_timing::begin_open(block_id);
     let mut task = CreateBrowserPaneTask::new(
         state.clone(),

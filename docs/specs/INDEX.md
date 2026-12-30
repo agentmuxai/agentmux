@@ -230,6 +230,7 @@ partial list.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
+| [`SPEC_CONNECTORS_AGENTMUX_TILE_2026_12_28`](SPEC_CONNECTORS_AGENTMUX_TILE_2026_12_28.md) | Connectors: one AgentMux tile | implemented | 2026-12-28 |  |
 | [`SPEC_CONNECTORS_ONE_TILE_PER_VENDOR_2026_12_27`](SPEC_CONNECTORS_ONE_TILE_PER_VENDOR_2026_12_27.md) | Connectors: one tile per vendor | active | 2026-12-27 |  |
 
 ### floating panes / drag-and-dock
@@ -306,6 +307,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 | [`SPEC_SWARM_SUPERVISOR_REFINED_2026_12_22`](SPEC_SWARM_SUPERVISOR_REFINED_2026_12_22.md) | Spec: the Supervisor, refined from what it has actually done | active | 2026-12-22 |  |
 | [`SPEC_VAULT_KEY_RESET_2026_12_22`](SPEC_VAULT_KEY_RESET_2026_12_22.md) | SPEC: A person can reset a lost Vault key | active | 2026-12-22 |  |
 | [`SPEC_SWARM_PANE_RENAMED_FLEET_2026_12_21`](SPEC_SWARM_PANE_RENAMED_FLEET_2026_12_21.md) | Spec: Rename the Swarm pane to Fleet | active | 2026-12-21 |  |
+| [`SPEC_TOOLCHAIN_UPDATES_WITHOUT_A_RELEASE_2026_12_21`](SPEC_TOOLCHAIN_UPDATES_WITHOUT_A_RELEASE_2026_12_21.md) | Spec: the Toolchain keeps models and provider tools current without a new release | active | 2026-12-21 |  |
 | [`SPEC_AGENTS_WITH_MORE_THAN_ONE_LEAD_2026_12_20`](SPEC_AGENTS_WITH_MORE_THAN_ONE_LEAD_2026_12_20.md) | Spec: an agent can report to more than one lead | active | 2026-12-20 |  |
 | [`SPEC_DREAMS_ANY_RUNNER_HARNESS_MODEL_CREDENTIAL_2026_12_20`](SPEC_DREAMS_ANY_RUNNER_HARNESS_MODEL_CREDENTIAL_2026_12_20.md) | SPEC: Dreams on any harness, model and credential, as drones: an Agents node, a Dream template and a Pollination template, recorded per pass | active | 2026-12-20 |  |
 | [`SPEC_DRONES_OWN_TRIGGERS_RUNS_2026_12_20`](SPEC_DRONES_OWN_TRIGGERS_RUNS_2026_12_20.md) | Spec: Drones own "When to run"; Jobs becomes Runs; prompt-only jobs become one-step drones | active | 2026-12-20 |  |

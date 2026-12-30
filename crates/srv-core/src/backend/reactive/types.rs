@@ -900,7 +900,12 @@ impl FailedChecks {
         if !self.any() {
             return Self::NONE_FAILED.to_string();
         }
-        self.each().iter().filter(|(failed, ..)| *failed).map(|(_, word, _)| *word).collect::<Vec<_>>().join(",")
+        self.words().join(",")
+    }
+
+    /// The checks that failed, each by its word in a record.
+    pub fn words(self) -> Vec<&'static str> {
+        self.each().iter().filter(|(failed, ..)| *failed).map(|(_, word, _)| *word).collect()
     }
 
     /// What a record says. `None` when it says nothing, or anything this build does not know: which checks failed is then not known,

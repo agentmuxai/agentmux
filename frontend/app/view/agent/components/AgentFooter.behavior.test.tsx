@@ -94,9 +94,12 @@ vi.mock("../composer-restore", () => ({
     },
 }));
 vi.mock("../reload-persistence", () => ({
+    getStashedDraft: () => "",
+    setStashedDraft: () => {},
     getSentHistory: (blockId: string) => (log(`getSentHistory ${blockId}`), ["block one", "block two"]),
 }));
 vi.mock("../agent-input-history", () => ({
+    flushAgentDraft: () => Promise.resolve(true),
     historyAgentId: (meta: any) => (log(`historyAgentId ${JSON.stringify(meta)}`), meta?.agent ?? null),
     agentHistory: (agent: string) => (log(`agentHistory ${agent}`), ["agent one", "agent two", "agent three"]),
     watchAgentHistory: (agent: string, cb: (where: string, n: number, at: number) => void) => {

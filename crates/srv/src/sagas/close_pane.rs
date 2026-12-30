@@ -951,6 +951,18 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_terminal_released_at_exit_loses_its_controller_first_and_keeps_its_pane() {
+        let state = test_state();
+        let (_ws, tab_id) = seed_tab(&state).await;
+        let a = seed_block(&state, &tab_id).await;
+        register_slow(&a, 0);
+        state.process_tracker.mark_persons_terminal(&a);
+        crate::sagas::agent_teardown::release_persons_terminals(&state);
+        assert!(blockcontroller::get_controller(&a).is_none(), "a controller still registered closes its pane");
+        assert!(state.mstore.get::<Block>(&a).unwrap().is_some(), "the pane is there at the next start");
+    }
+
     /// Spec §9.2: agents in one close stop concurrently under one deadline.
     /// Three that each take 1s finish in about 1s, not 3s.
     #[tokio::test]

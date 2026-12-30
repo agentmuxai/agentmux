@@ -21,6 +21,8 @@ import {
     type WidgetBarState,
 } from "@/app/window/action-widgets-config";
 import { sectionProblem } from "@/app/store/pane-sections";
+import { writeSettings } from "@/app/store/save-settings";
+import { reasonText } from "@/app/util/error-code";
 import { atoms } from "@/store/global";
 import { makeIconClass } from "@/util/util";
 import { settingEntry, type SettingsIndexEntry } from "../settings-model";
@@ -95,11 +97,11 @@ export function WidgetBarSettings(): JSX.Element {
     const write = (f: () => Promise<void>) => {
         f().then(
             () => setError(null),
-            (e: unknown) => setError(e instanceof Error ? e.message : String(e))
+            (e: unknown) => setError(reasonText(e))
         );
     };
     const setState = (entry: WidgetBarEntry, state: WidgetBarState) =>
-        write(() => setWidgetBarState(entry.key, state, settings(), wmap()));
+        write(() => setWidgetBarState(entry.key, state, settings(), wmap(), writeSettings));
 
     const Row = (p: { entry: WidgetBarEntry; child?: boolean }): JSX.Element => (
         <div
@@ -131,13 +133,13 @@ export function WidgetBarSettings(): JSX.Element {
                         icon="arrow-up"
                         label={t("settingsWidgetBar.moveLeft")}
                         disabled={p.entry.pinIndex === 0}
-                        onClick={() => write(() => movePinnedWidget(p.entry.shortName, -1, settings(), wmap()))}
+                        onClick={() => write(() => movePinnedWidget(p.entry.shortName, -1, settings(), wmap(), writeSettings))}
                     />
                     <IconButton
                         icon="arrow-down"
                         label={t("settingsWidgetBar.moveRight")}
                         disabled={p.entry.pinIndex === (p.entry.pinCount ?? 0) - 1}
-                        onClick={() => write(() => movePinnedWidget(p.entry.shortName, 1, settings(), wmap()))}
+                        onClick={() => write(() => movePinnedWidget(p.entry.shortName, 1, settings(), wmap(), writeSettings))}
                     />
                 </Show>
             </span>
@@ -191,7 +193,7 @@ export function WidgetBarSettings(): JSX.Element {
                 label={WIDGET_BAR_SETTINGS.reset.label}
                 description={WIDGET_BAR_SETTINGS.reset.description}
                 control={
-                    <Button icon="rotate-left" onClick={() => write(resetWidgetBar)}>
+                    <Button icon="rotate-left" onClick={() => write(() => resetWidgetBar(writeSettings))}>
                         {t("settingsWidgetBar.reset")}
                     </Button>
                 }

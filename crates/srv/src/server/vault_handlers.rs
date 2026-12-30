@@ -1054,7 +1054,7 @@ pub(crate) async fn handle_vault_request(State(state): State<AppState>, caller: 
             }
         }
     };
-    let uid = pane.is_some().then(|| state.reactive_handler.get_agent(&agent).and_then(|a| a.uid)).flatten();
+    let uid = pane.as_deref().and_then(|p| state.reactive_handler.get_agent_by_block(p)).and_then(|a| a.uid);
     // Nothing is asked of the person when the Vault already holds what the agent asks for: it is told which entries fit.
     let found = {
         let store = state.identity_store.clone();
@@ -1077,6 +1077,7 @@ pub(crate) async fn handle_vault_request(State(state): State<AppState>, caller: 
         vault: vault_id,
         id: uuid::Uuid::new_v4().to_string(),
         agent: agent.clone(),
+        agent_uid: uid.clone().unwrap_or_default(),
         kind: body.kind.clone(),
         label: label.clone(),
         why: reason.clone(),

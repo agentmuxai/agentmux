@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({
     shutdownPreview: vi.fn(),
     openPaneModal: vi.fn(),
     openAgentInActiveTab: vi.fn(),
+    openViewForPerson: vi.fn(),
     /** Every push, in order, and the toasts on screen by id (a click removes its toast, as the real store does). */
     pushed: [] as any[],
     shown: new Map<string, any>(),
@@ -26,6 +27,7 @@ vi.mock("@/app/store/rpc-api", () => ({
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/pane-requests", () => ({ openPaneModal: h.openPaneModal }));
+vi.mock("@/app/deeplinks/open-view", () => ({ openViewForPerson: h.openViewForPerson }));
 vi.mock("./shutdown-log", () => ({ beginShutdownLog: vi.fn(), endShutdownLog: vi.fn() }));
 vi.mock("./shutdown-confirm", () => ({ ShutdownConfirm: () => null }));
 vi.mock("@/app/store/flash-notifications", () => ({
@@ -52,7 +54,7 @@ vi.mock("../commands/global/quit", () => ({
 
 import { noteKeepsRunning } from "./keeps-running-toast";
 
-const idle = { working: false, claims: 0, crons_targeting: [] };
+const idle = { working: false, claims: 0, crons_targeting: [], programs: [] };
 const quit = (agent: string, over = {}) => ({ status: "quit", agent, released_claims: 0, stopped_shells: 0, crons_targeting: [], ...over });
 
 const agent = (id: string, name: string) => ({ agentId: id, name });
@@ -110,7 +112,7 @@ describe("the keeps-running toast", () => {
         noteKeepsRunning([agent("q", "Quen")]);
         await click("keeps-running:q", "Shutdown");
 
-        expect(h.shutdownAgent).toHaveBeenCalledWith("b-q", false);
+        expect(h.shutdownAgent, "nothing to ask about, so no answer").toHaveBeenCalledWith("b-q", undefined);
         expect(titles()).toEqual(["Quen keeps running without a pane", "Shutting down Quen…", "Shutting down Quen…", "Shutting down Quen…", "Quen was shut down"]);
         const working = h.pushed[1];
         expect(working.actions).toBeUndefined();
@@ -150,6 +152,22 @@ describe("the keeps-running toast", () => {
         await click("keeps-running:q", "Shutdown");
         expect(h.shutdownAgent).toHaveBeenCalledTimes(1);
         expect(h.shown.get("keeps-running:q").title).toBe("Quen was shut down");
+    });
+
+    it("asks when something runs in the background, says it goes on, and keeps it", async () => {
+        parkedRow("a", "Quen");
+        h.shutdownPreview.mockResolvedValue({ ...idle, programs: ["vite"] });
+        h.shutdownAgent.mockResolvedValue(quit("Quen", { kept_programs: ["vite"] }));
+        noteKeepsRunning([agent("a", "Quen")]);
+        await click("keeps-running:a", "Shutdown");
+        expect(h.shown.get("keeps-running:a").title).toBe("Shut down Quen?");
+        expect(h.shown.get("keeps-running:a").message).toBe("1 background program is running. The conversation is kept. What runs in the background goes on.");
+        await click("keeps-running:a", "Shutdown");
+        expect(h.shutdownAgent).toHaveBeenCalledWith("b-a", false);
+        expect(h.shown.get("keeps-running:a").title).toBe("Quen was shut down");
+        expect(h.shown.get("keeps-running:a").expiresWithActions, "it goes away by itself, with its button").toBe(true);
+        await click("keeps-running:a", "Open Fleet");
+        expect(h.openViewForPerson).toHaveBeenCalledWith("swarm");
     });
 
     it("asks when it cannot tell what would be lost", async () => {
@@ -237,7 +255,7 @@ describe("the keeps-running toast", () => {
         h.shutdownAgent.mockResolvedValue(quit("Quen"));
         noteKeepsRunning([agent("q", "Quen")]);
         await click("keeps-running:q", "Shutdown");
-        expect(h.shutdownAgent).toHaveBeenCalledWith("b-q", false);
+        expect(h.shutdownAgent).toHaveBeenCalledWith("b-q", undefined);
         expect(h.shown.get("keeps-running:q").title).toBe("Quen was shut down");
     });
 

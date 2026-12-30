@@ -43,6 +43,7 @@
  *   - "fatal"       — CLI missing, docker missing, provider unknown (retry won't help)
  */
 
+import { placeText } from "@/app/deeplinks/place-markup";
 import { translateError } from "@/app/errors/translate";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -56,6 +57,7 @@ import type { LaunchPhase } from "../../../agent-model/launch-phase";
 import { checkCliAuth, linkedAccountFor, resolveProviderCli } from "./login-and-confirm";
 import type { CheckCliAuthResult } from "@/types/rpc/CheckCliAuthResult";
 import { isKeyAccount } from "../failure/key-accounts";
+import { keyServiceLabel } from "./login-key-label";
 import { usesOwnModelServer } from "../providers/vendor-env";
 import { registerController } from "./register-controller";
 import { markLaunchBlockedOnSignIn } from "./launch-blocked";
@@ -122,6 +124,8 @@ interface LaunchFlowOptions {
      * those already have their own explicit outcome.
      */
     onAuthCheckResult?: (confirmed: boolean) => void;
+    /** The launch stopped because the linked key was rejected: no controller was registered. */
+    onStoppedOnKey?: () => void;
 }
 
 type LaunchFlowResult = "success" | "auth_failed" | "fatal";
@@ -134,7 +138,7 @@ function plannedInstallLine(provider: Pick<ProviderDefinition, "id" | "npmPackag
 }
 
 /** The agent's bound account and that account's own auth dir, when it has one. Best-effort: a failed lookup means the generic dir. */
-export async function boundAccountDir(agentDefinitionId: string, providerId: string): Promise<{ accountId?: string; dir?: string; key?: boolean; keyValid?: boolean }> {
+export async function boundAccountDir(agentDefinitionId: string, providerId: string): Promise<{ accountId?: string; dir?: string; key?: boolean; keyValid?: boolean; keyService?: string }> {
     const accountId = await linkedAccountFor(agentDefinitionId, providerId, true);
     if (!accountId) return {};
     try {
@@ -144,7 +148,7 @@ export async function boundAccountDir(agentDefinitionId: string, providerId: str
         // `keyValid: true` means the key is working or unchecked ("valid" / "unknown"); false means known invalid or expired ("invalid" / "expired").
         if (isKeyAccount(account)) {
             const valid = account?.status !== "invalid" && account?.status !== "expired";
-            return { accountId, key: true, keyValid: valid };
+            return { accountId, key: true, keyValid: valid, keyService: account.provider };
         }
         if (account?.secret_ref?.backend === "oauth_config_dir" && account.secret_ref.dir) {
             return { accountId, dir: account.secret_ref.dir };
@@ -353,11 +357,11 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
     const boundAccount = agentDefinitionId && (provider.authType === "oauth" || provider.id === "agy") ? boundAccountDir(agentDefinitionId, provider.id) : undefined;
     const cliResolve = isContainerAgentMode(agentMode) ? undefined : beginCliResolve(blockId, provider, log), routeLookup = onModelRoute(agentDefinitionId);
     const authEnv = await opts.authEnv;
-    let linkedAccountId: string | undefined, linkLookupDone = false, onKey = false, keyInvalid = false, effectiveAuthEnv = authEnv;
+    let linkedAccountId: string | undefined, linkLookupDone = false, onKey = false, keyInvalid = false, keyService = "", effectiveAuthEnv = authEnv;
     if (boundAccount) {
         linkLookupDone = true;
         const bound = await boundAccount;
-        [linkedAccountId, onKey, keyInvalid] = [bound.accountId, !!bound.key, bound.key === true && bound.keyValid === false];
+        [linkedAccountId, onKey, keyInvalid, keyService] = [bound.accountId, !!bound.key, bound.key === true && bound.keyValid === false, bound.keyService ?? ""];
         if (bound.dir) effectiveAuthEnv = withAccountEnv(provider.id, { ...authEnv, [provider.authConfigDirEnvVar]: bound.dir }, provider.authConfigDirEnvVar);
     }
 
@@ -388,6 +392,7 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
             return "auth_failed";
         }
         opts.onAuthCheckResult?.(false);
+        if (await runsOnRejectedKey(keyInvalid, provider, blockId, routeLookup)) return stopOnRejectedKey(opts, log, notify, keyService);
         return finishLaunch(opts, log, setPhase, notify, true);
     }
 
@@ -406,24 +411,9 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
     const cliSourceTag = cliResult.source === "installed" ? `installed ${provider.npmPackage || provider.id}` : `found: ${cliResult.cli_path}`;
     log("cli", `${cliSourceTag} (${cliResult.version})${cliResult.source === "local_install" ? " [local install]" : ""}`);
 
-    // Update block meta with resolved CLI path and auth env vars.
-    // cmd:env is read by AgentInputCommand when spawning the subprocess —
-    // it must include CLAUDE_CONFIG_DIR (or equivalent) so the subprocess
-    // uses the same isolated auth dir that was validated in Phase 2.
-    // Without this, the subprocess runs without the env var and falls back
-    // to the global ~/.claude/ dir, failing auth silently after login.
-    // Merged into the block's env, not replacing it: this runs on every pane
-    // mount, and a replace dropped the launch's AGENTMUX_AGENT_ID, slug and
-    // git identity (REPORT_FORK_AGENT_ISOLATION_2026_10_12.md F2).
-    await RpcApi.SetMetaCommand(TabRpcClient, {
-        oref,
-        meta: {
-            cmd: cliResult.cli_path,
-            ...(effectiveAuthEnv && Object.keys(effectiveAuthEnv).length > 0
-                ? { "cmd:env": { ...blockEnv(blockId), ...effectiveAuthEnv } }
-                : {}),
-        },
-    });
+    await writeCliMeta(blockId, cliResult.cli_path, effectiveAuthEnv);
+
+    if (await runsOnRejectedKey(keyInvalid, provider, blockId, routeLookup)) return stopOnRejectedKey(opts, log, notify, keyService);
 
     // Phase 2: Auth Check → if not authenticated, notify and stop (the user starts login)
     setPhase({ kind: "checking-auth" });
@@ -524,6 +514,41 @@ export function prestartContainerAgent(blockId: string, log: LogFn): void {
     RpcApi.AgentInputCommand(TabRpcClient, { blockid: blockId, message: "", prestart: true }).catch((err: any) =>
         log("container", `pre-start skipped: ${err?.message ?? String(err)}`),
     );
+}
+
+/** Write the resolved CLI and its auth env to the pane's block, for AgentInputCommand to spawn with. */
+async function writeCliMeta(blockId: string, cliPath: string, effectiveAuthEnv: Record<string, string> | undefined): Promise<void> {
+    // cmd:env carries the auth dir the check below validates, or the CLI would fall back to the person's own.
+    // Merged, not replaced: a replace dropped the launch's agent id and git identity (every pane mount runs this).
+    await RpcApi.SetMetaCommand(TabRpcClient, {
+        oref: MOS.makeORef("block", blockId),
+        meta: {
+            cmd: cliPath,
+            ...(effectiveAuthEnv && Object.keys(effectiveAuthEnv).length > 0
+                ? { "cmd:env": { ...blockEnv(blockId), ...effectiveAuthEnv } }
+                : {}),
+        },
+    });
+}
+
+/** Whether the agent would run on the rejected key: one with its own model server or on a model route does not. */
+async function runsOnRejectedKey(rejected: boolean, provider: ProviderDefinition, blockId: string, onRoute: Promise<boolean>): Promise<boolean> {
+    return rejected && !usesOwnModelServer(provider.baseUrlEnvVar, blockEnv(blockId)) && !(await onRoute);
+}
+
+/** A key already known to be refused starts nothing: the start-up turn would only come back refused. */
+async function stopOnRejectedKey(
+    { blockId, provider, onAuthCheckResult, onStoppedOnKey }: LaunchFlowOptions,
+    log: LaunchFlowOptions["log"],
+    notify: NonNullable<LaunchFlowOptions["onNotify"]>,
+    keyService: string,
+): Promise<LaunchFlowResult> {
+    onAuthCheckResult?.(false);
+    onStoppedOnKey?.();
+    notify(placeText("login.keyRejectedAtLaunch", { provider: keyServiceLabel(keyService || provider.id) }), "info", "sign-in");
+    log("auth", "the linked key was rejected: nothing is started");
+    await markLaunchBlockedOnSignIn(blockId);
+    return "auth_failed";
 }
 
 /** Phase 3: register the controller and report how the pane starts (fresh or resumed). */

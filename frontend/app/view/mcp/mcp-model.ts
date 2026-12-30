@@ -134,7 +134,7 @@ export class McpCatalogModel extends CatalogModel<McpServerCatalogItem, McpDraft
     startFromCatalog(entry: McpPreloadEntry): void {
         this.setError(null);
         this.setSelectedId(null);
-        this.setDraft({
+        this.openDraft({
             id: undefined,
             name: entry.name,
             transport: entry.transport,

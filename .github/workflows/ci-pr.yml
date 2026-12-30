@@ -127,6 +127,11 @@ concurrency:
 permissions:
   contents: read
 
+# The tests that open a socket other computers can reach run only when asked (srv-core's test_support::real_network): on a
+# person's Windows each one makes the firewall ask. Nobody sits at these machines, so they run all of them.
+env:
+  AGENTMUX_TEST_NETWORK: "1"
+
 jobs:
   # Decide which of the jobs below this PR's changed files actually require.
   # Spec: docs/specs/SPEC_CI_PATH_CONDITIONAL_CHECKS_2026_09_21.md.
@@ -159,8 +164,6 @@ jobs:
       cef: ${{ steps.classify.outputs.cef }}
       # Browser watch and eval against the real browser engine (the `browser-look` job): the CEF runtime or that code changed (R13).
       look: ${{ steps.classify.outputs.look }}
-      # The srv binary's tests in one process, on the Ubuntu leg (the classifier's R12): a srv crate or this step's files changed.
-      srv: ${{ steps.classify.outputs.srv }}
       # The known-vulnerability check (the `advisories` job): a lock file, a manifest or the check itself changed (R11).
       deps: ${{ steps.classify.outputs.deps }}
       version_only: ${{ steps.classify.outputs.version_only }}
@@ -239,7 +242,7 @@ jobs:
           # $3 is whether the known-vulnerability check runs: yes unless a caller says no (a push to main, where the
           # nightly owns it).
           run_everything() {
-            printf 'rust=true\nfrontend=true\nfrontend_build=true\ndocs_only=false\ndocs_index=true\nversion_only=false\ncef=%s\nlook=%s\ndeps=%s\nsrv=true\n' "${2:-true}" "${2:-true}" "${3:-true}" >> "$GITHUB_OUTPUT"
+            printf 'rust=true\nfrontend=true\nfrontend_build=true\ndocs_only=false\ndocs_index=true\nversion_only=false\ncef=%s\nlook=%s\ndeps=%s\n' "${2:-true}" "${2:-true}" "${3:-true}" >> "$GITHUB_OUTPUT"
             echo "::notice::running all checks — $1"
           }
 
@@ -284,7 +287,7 @@ jobs:
             else
               echo "::notice::merge queue: no usable file list for this entry, so the Rust, frontend and agentmux-cef Windows checks run (R2)"
             fi
-            printf 'rust=%s\nfrontend=%s\nfrontend_build=%s\ndocs_only=false\ndocs_index=true\nversion_only=false\ncef=%s\nlook=false\ndeps=false\nsrv=false\nqueue=true\n' "$QUEUE_RUST" "$QUEUE_FRONTEND" "$QUEUE_FRONTEND" "$QUEUE_CEF" >> "$GITHUB_OUTPUT"
+            printf 'rust=%s\nfrontend=%s\nfrontend_build=%s\ndocs_only=false\ndocs_index=true\nversion_only=false\ncef=%s\nlook=false\ndeps=false\nqueue=true\n' "$QUEUE_RUST" "$QUEUE_FRONTEND" "$QUEUE_FRONTEND" "$QUEUE_CEF" >> "$GITHUB_OUTPUT"
             printf 'rust_os=["ubuntu-latest"]\ndocs_index_os=["ubuntu-latest"]\n' >> "$GITHUB_OUTPUT"
             echo "::notice::merge queue: fast gates and the tests that read the tree (rust job: $QUEUE_RUST; frontend: $QUEUE_FRONTEND; agentmux-cef Windows check: $QUEUE_CEF)"
             exit 0
@@ -393,18 +396,17 @@ jobs:
     # under GitHub s 360-minute default — while leaving ~80% headroom over the
     # slowest observed healthy run rather than 5%.
     #
-    # The ubuntu leg of a PR gets 155, over everything that limits itself inside it: the nextest build step (two attempts
-    # of 40 and 30 minutes, its own limit 72), the nextest step (20 and 20, its limit 42), the single-process step after
-    # them, and the setup. The job's own limit used to
-    # come first and, on a runner that had stopped answering, was only enforced after the service's grace period
+    # The ubuntu leg of a PR gets 130, over everything that limits itself inside it: the nextest build step (two attempts
+    # of 40 and 30 minutes, its own limit 72), the nextest step (20 and 20, its limit 42), and the setup. The job's own
+    # limit used to come first and, on a runner that had stopped answering, was only enforced after the service's grace period
     # (2026-11-12: a 35-minute job was cancelled after 40).
     #
     # The 2026-11-30 re-measure (the leg's last 430 PR and queue runs, and a sample from 11-10 to 11-23): a healthy PR run
     # of the nextest step is about 33 minutes (about 20 compiling in three steps, about 13 running 19,990 tests), up
     # from about 12 on 11-10 (two compile steps, 14,873 tests, 4.5 minutes of tests). The first attempt's limit of 25
     # minutes was set for a run of 13 to 21 and had become shorter than a healthy run: 126 of 161 PR runs hit it, were
-    # ended with the tests a third done, and ran again (25 + 13 = 38 minutes of nextest), which with the single-process
-    # step left no margin under 50 (36 of the 110 runs of 11-28 and 16 of the 62 of 11-30 took more than 45 minutes, and
+    # ended with the tests a third done, and ran again (25 + 13 = 38 minutes of nextest), which, with the single-process
+    # step the job had then, left no margin under 50 (36 of the 110 runs of 11-28 and 16 of the 62 of 11-30 took more than 45 minutes, and
     # seven finished within seconds of the limit, which a slower runner turns into a cancelled required check). The
     # first attempt got 40.
     #
@@ -430,9 +432,12 @@ jobs:
     # which a stalled one cannot). A runner that is gone ignores the step's limit too, and the service ends the job about
     # 10 minutes after this one (2026-12-21 and 22: four queue runs at 55 minutes), so keep this as low as the step allows.
     # 2026-11-13: nine stalls ran to 50 + 5 minutes, the queue 19 deep behind them.
+    # The core half of the Ubuntu leg gets 27 in the queue, not 38 (2026-12-29: its 29 queue runs since the compile's
+    # memory ceiling became 12 GB took 14.0 minutes at most, compiling 7.1 to 12.7, everything else 2 at most). It is over
+    # its build step's 21 and its tests' 4, and a runner that is gone is given up about 11 minutes sooner.
     # Windows leg: 25, as the same job of a release has (release-core.yml). It had 15, twice its median of 7.6 minutes, but
     # one run in twenty takes over 12 and runs were ended by the limit, which fails a required check.
-    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && (needs.changes.outputs.queue == 'true' && 38 || 155) || 25 }}
+    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && (needs.changes.outputs.queue == 'true' && (matrix.half == 'core' && 27 || 38) || 130) || 25 }}
     steps:
       - uses: actions/checkout@v4
         id: checkout
@@ -648,10 +653,11 @@ jobs:
           # whole 13; a retry after a first attempt that ran its full 25 gets about 6 and is ended by the step, because an
           # entry that slow is better taken out of the queue than left in front of it. The step's limit is over the first
           # attempt and the job's (above) is over both steps', so a stall is ended by the script or a step and not by the
-          # job.
-          CI_ATTEMPT1_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 1500 || 2400 }}
+          # job. The core half in the queue compiles less: its first attempt is ended at 17, a third over the slowest of
+          # 29 queue runs (12.7 minutes, 2026-12-29), and its step at 21.
+          CI_ATTEMPT1_SECONDS: ${{ needs.changes.outputs.queue == 'true' && (matrix.half == 'core' && 1020 || 1500) || 2400 }}
           CI_ATTEMPT2_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 780 || 1800 }}
-        timeout-minutes: ${{ needs.changes.outputs.queue == 'true' && 31 || 72 }}
+        timeout-minutes: ${{ needs.changes.outputs.queue == 'true' && (matrix.half == 'core' && 21 || 31) || 72 }}
         # The build's warnings go to a file for the ts-rs check below, which used
         # to read them off a separate `cargo check`; pipefail keeps a failing
         # build or test failing the step.
@@ -675,22 +681,6 @@ jobs:
         timeout-minutes: ${{ needs.changes.outputs.queue == 'true' && 4 || 42 }}
         shell: bash
         run: bash scripts/ci-nextest-run.sh
-      # The srv binary's tests again, in ONE process on one thread: how the nightly's Linux leg runs them (`cargo test --workspace --
-      # --test-threads=1`), which the nextest step above (one process per test) never does. A test that shares a
-      # process-wide value with another passed every PR and failed four nights running (2026-11-21 to 11-24); here it
-      # fails on the PR that adds it. Builds nothing: it runs the binary the nextest step built (the script says how).
-      # Only for a PR that changes a srv crate or this step's files (the classifier's R12), never in the merge queue,
-      # and no other PR waits on it: when it is not needed the step shows as skipped and the next one says so.
-      # The limit is 25 minutes because the run is ~15 (2026-12-07: 906, 906 and 911 s on three runs, every test passing; the
-      # one-process time is the sum of ~6400 tests at ~0.14 s each, steady from the first decile to the last, not a
-      # slowdown with the process's age). With 15 the step passed or failed on the runner's speed.
-      - name: srv tests in one process (the nightly's way)
-        if: matrix.os == 'ubuntu-latest' && matrix.half == 'server' && needs.changes.outputs.srv != 'false' && needs.changes.outputs.queue != 'true'
-        timeout-minutes: 25
-        run: bash scripts/ci-srv-single-process.sh
-      - name: srv tests in one process skipped
-        if: matrix.os == 'ubuntu-latest' && matrix.half == 'server' && (needs.changes.outputs.srv == 'false' || needs.changes.outputs.queue == 'true')
-        run: echo "::notice::the srv single-process step did not run (no srv crate changed in this PR, or this is a merge queue entry); the nightly still runs it"
       # What a stalled or failed step leaves: the 5-second resource trace (the script's watchdog also prints why it
       # killed a process), and the kernel's out-of-memory lines.
       - name: Keep the resource trace of a failed test step
@@ -1418,6 +1408,10 @@ jobs:
       # read it run much later, so a missing row is named here, with the row to add.
       - name: Every start of a program is on the list
         run: node scripts/check-spawn-inventory.mjs
+      # scripts/reachable-sockets.json: a test that opens a socket other computers can reach makes Windows ask the person at
+      # the screen about every new build of the tests.
+      - name: Every socket other computers can reach is on the list
+        run: node scripts/check-reachable-sockets.mjs
       - name: No new hand-rolled epoch time (use agentmux_common::time)
         run: node scripts/check-time-helpers.mjs
       - name: No new untyped RPC handlers (use register_typed)
@@ -1797,10 +1791,6 @@ jobs:
       - name: nextest step script self-test
         run: bash scripts/ci-nextest-run.test.sh
 
-      # The single-process srv step's script: the folder and flag it runs the binary with, and how it finds the binary.
-      - name: srv single-process step script self-test
-        run: bash scripts/ci-srv-single-process.test.sh
-
       - name: Input-handler layout-read gate
         run: bash tools/lint/check-input-handler-layout-reads.sh
 
@@ -2009,76 +1999,17 @@ jobs:
       #     confident green while the checker was failing.
       # Run it bare and read the exit code:  npx tsc --noEmit -p tsconfig.citypecheck.json; echo $?
       #
-      # The checker runs on shard 1 and the lint below on shard 2, once each.
+      # The checker and the checks below run on shard 1, once.
       - name: tsc --noEmit
         if: matrix.shard == 1
         run: npx tsc --noEmit -p tsconfig.citypecheck.json
-      # frontend/app/store/rpc-api/generated.ts is what scripts/gen-rpc-stubs.mjs
-      # writes from frontend/types/rpc/rpc-schema.json and the manifest. Whether
-      # the schema itself is current is check-rpc-bindings.sh's job (rust job).
-      - name: generated RPC stubs are current
+      # Generated files, settings, unused files and theme colours: what needs no build and fails before a test would.
+      # The list is scripts/lib/preflight-gates.mjs (`job: "frontend"`), the one `node scripts/preflight.mjs` reads,
+      # so a push that passed preflight passes here. A new check goes in that list, not in a step of its own.
+      # Each failure names what fixes it.
+      - name: generated files, settings, unused files and theme colours
         if: matrix.shard == 1
-        run: node scripts/gen-rpc-stubs.mjs --check
-      # frontend/app/store/mps-events.generated.ts (typed broker events), from
-      # event-schema.json; also fails a typed event subscribed without onMuxEvent.
-      - name: generated broker event types are current
-        if: matrix.shard == 1
-        run: node scripts/gen-mux-events.mjs --check
-      # frontend/app/store/operator-commands.generated.ts (the commands that wait for the window's proof), from
-      # srv's own decision of who may call what (action_commands.rs and action_access.rs).
-      - name: generated window-only command list is current
-        if: matrix.shard == 1
-        run: node scripts/gen-operator-commands.mjs --check
-      # frontend/app/deeplinks/registry.generated.ts, crates/common/src/deeplinks/registry.rs and
-      # docs/deep-links.md, from crates/common/deeplinks/destinations.json (the deep-link registry).
-      - name: generated deep-link tables are current
-        if: matrix.shard == 1
-        run: node scripts/gen-deeplinks.mjs --check
-      # Three checks the bindings gate (check-rpc-bindings.sh, rust job) CANNOT make: it verifies a generated
-      # file exists per type and is current with the Rust, which a file can be while still describing a wire
-      # format nobody speaks. Each of these was written after the same defect got past review more than once.
-      # Pure node over the committed generated files and frontend/app, no toolchain, under a second. It lives in
-      # this job, not the rust one, because it reads only the frontend: a PR that changes nothing else skips the
-      # Rust legs (scripts/ci-classify-changes.mjs, R8) and this check must still run for it.
-      # See scripts/check-rpc-codegen-hygiene.mjs.
-      - name: RPC codegen hygiene
-        if: matrix.shard == 1
-        run: node scripts/check-rpc-codegen-hygiene.mjs
-      # settings-template.jsonc (what a new install's settings.json starts from) is what
-      # scripts/gen-settings-template.mjs writes from schema/settings.json.
-      - name: generated settings template is current
-        if: matrix.shard == 1
-        run: node scripts/gen-settings-template.mjs --check
-      # The schema and the code that reads settings list the same keys, and every entry has what settings.json shows
-      # for it. Known gaps are in scripts/check-settings-keys.baseline; the list only shrinks.
-      - name: settings schema and code agree (one to one)
-        if: matrix.shard == 1
-        run: node scripts/check-settings-keys.mjs
-      # npm dependencies match the imports (#4207 S2, the npm half of the
-      # cargo machete gate): fails on an unused dependency, or on an import
-      # that only resolves because npm hoisted someone else's dependency.
-      # Also fails on a source file nothing imports: delete it, or if it
-      # is run or loaded another way, say so in knip.json (`entry` for a
-      # script or tool run by hand and the macOS/Linux variants the
-      # platformResolve plugin picks, so their imports are still checked;
-      # `ignoreFiles` for generated or URL-loaded files).
-      # knip.json's ignores: @emnapi/* are pinned on purpose (#2448, npm ci
-      # on Linux); "react" is a dead `/// <reference types>` in
-      # frontend/types/jsx.d.ts; `task` is the go-task binary.
-      - name: npm dependencies match imports, no unused files (knip)
-        if: matrix.shard == 2
-        run: npx knip --dependencies --files --no-progress
-      # Standalone, narrow config (eslint.theme-colors.config.js) --
-      # deliberately NOT eslint.config.js's general ruleset, which has
-      # 1200+ pre-existing violations unrelated to this and would make this
-      # gate meaningless noise. Catches a real, shipped bug class: a raw
-      # Tailwind palette color (text-white, bg-gray-800, hover:text-white)
-      # ignores the app's [data-theme] system entirely and silently breaks
-      # on whichever theme polarity the author wasn't looking at -- see
-      # docs/specs/SPEC_COLOR_THEME_TOKEN_HARDENING_2026_09_21.md.
-      - name: Theme-aware color lint (no hardcoded Tailwind palette colors)
-        if: matrix.shard == 2
-        run: npm run lint:theme-colors
+        run: node scripts/preflight.mjs --job frontend
       # Also in the merge queue: a vitest test can read the source tree or the installed packages (the
       # i18n and colour ratchets, Shiki's bundle), so it can fail on two PRs that each passed it alone.
       - name: vitest run

@@ -982,7 +982,7 @@ describe("boundAccountDir", () => {
             status: "valid",
         });
         const bound = await boundAccountDir("agent-1", "claude");
-        expect(bound).toEqual({ accountId: "acct-key-1", key: true, keyValid: true });
+        expect(bound).toEqual({ accountId: "acct-key-1", key: true, keyValid: true, keyService: "anthropic" });
     });
 
     it("returns key: true and keyValid: false for an invalid or expired API key account", async () => {
@@ -994,10 +994,10 @@ describe("boundAccountDir", () => {
             status: "invalid",
         });
         const bound = await boundAccountDir("agent-1", "claude");
-        expect(bound).toEqual({ accountId: "acct-key-2", key: true, keyValid: false });
+        expect(bound).toEqual({ accountId: "acct-key-2", key: true, keyValid: false, keyService: "anthropic" });
     });
 
-    it("launch with an invalid key does not reach checkCliAuth, asks no sign-in, and reports confirmed as false", async () => {
+    it("starts nothing on an invalid key: the pane is marked and says the key was rejected", async () => {
         hub.listAgentIdentities.mockResolvedValue([{ provider: "anthropic", account_id: "acct-key-invalid" }]);
         hub.getIdentityAccount.mockResolvedValue({
             id: "acct-key-invalid",
@@ -1008,6 +1008,7 @@ describe("boundAccountDir", () => {
         const phases: string[] = [];
         const notices: Array<{ text: string; style: string }> = [];
         let authConfirmed: boolean | undefined;
+        const onStoppedOnKey = vi.fn();
         const result = await runLaunchFlow({
             blockId: "block-1",
             provider: claude,
@@ -1015,17 +1016,24 @@ describe("boundAccountDir", () => {
             setLaunchPhase: (p) => { if (p) phases.push(p.kind); },
             onNotify: (text, style) => notices.push({ text, style }),
             onAuthCheckResult: (confirmed) => { authConfirmed = confirmed; },
+            onStoppedOnKey,
         });
 
-        expect(result).toBe("success");
+        expect(result).toBe("auth_failed");
         expect(hub.checkCliAuth).not.toHaveBeenCalled();
         expect(phases).not.toContain("auth-expired");
         expect(phases).not.toContain("first-login");
         expect(notices.filter((n) => /sign in|log in/i.test(n.text))).toHaveLength(0);
         expect(authConfirmed).toBe(false);
+        expect(onStoppedOnKey).toHaveBeenCalledTimes(1);
+        expect(notices.map((n) => n.text).join(" ")).toMatch(/The Anthropic API key was rejected.*Connectors/);
+        expect(hub.setMeta).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.objectContaining({ meta: expect.objectContaining({ "agent:launch_blocked": "sign_in" }) }),
+        );
     });
 
-    it("launch with an expired key does not reach checkCliAuth, asks no sign-in, and reports confirmed as false", async () => {
+    it("starts nothing on an expired key: the pane is marked and says the key was rejected", async () => {
         hub.listAgentIdentities.mockResolvedValue([{ provider: "anthropic", account_id: "acct-key-expired" }]);
         hub.getIdentityAccount.mockResolvedValue({
             id: "acct-key-expired",
@@ -1045,12 +1053,38 @@ describe("boundAccountDir", () => {
             onAuthCheckResult: (confirmed) => { authConfirmed = confirmed; },
         });
 
-        expect(result).toBe("success");
+        expect(result).toBe("auth_failed");
         expect(hub.checkCliAuth).not.toHaveBeenCalled();
         expect(phases).not.toContain("auth-expired");
         expect(phases).not.toContain("first-login");
         expect(notices.filter((n) => /sign in|log in/i.test(n.text))).toHaveLength(0);
         expect(authConfirmed).toBe(false);
+        expect(notices.map((n) => n.text).join(" ")).toMatch(/The Anthropic API key was rejected.*Connectors/);
+        expect(hub.setMeta).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.objectContaining({ meta: expect.objectContaining({ "agent:launch_blocked": "sign_in" }) }),
+        );
+    });
+
+    it.each(["host", "container"])("starts a %s agent on a model route whatever its linked key", async (agentMode) => {
+        hub.getMuxObjectAtom.mockReturnValue(() => ({ meta: { agentMode, agentId: "agent-1" } }));
+        hub.listAgentIdentities.mockResolvedValue([{ provider: "anthropic", account_id: "acct-key-invalid" }]);
+        hub.getIdentityAccount.mockResolvedValue({ id: "acct-key-invalid", provider: "anthropic", kind: "api_key", status: "invalid" });
+        hub.getAgentContent.mockResolvedValueOnce({ content: '{"route":"openrouter","model":"z-ai/glm-5"}' });
+        const result = await runLaunchFlow({ blockId: "block-1", provider: claude, log: vi.fn(), setLaunchPhase: vi.fn(), onNotify: vi.fn() });
+        expect(result).toBe("success");
+    });
+
+    it.each([
+        ["host", { "ANTHROPIC_BASE_URL": "http://127.0.0.1:9" }, "success"],
+        ["container", {}, "auth_failed"],
+    ])("an invalid key, a %s agent with env %o: %s", async (agentMode, env, expected) => {
+        hub.getMuxObjectAtom.mockReturnValue(() => ({ meta: { agentMode, agentId: "agent-1" } }));
+        hub.getObjectValue.mockReturnValue({ meta: { "cmd:env": env } });
+        hub.listAgentIdentities.mockResolvedValue([{ provider: "anthropic", account_id: "acct-key-invalid" }]);
+        hub.getIdentityAccount.mockResolvedValue({ id: "acct-key-invalid", provider: "anthropic", kind: "api_key", status: "invalid" });
+        const result = await runLaunchFlow({ blockId: "block-1", provider: claude, log: vi.fn(), setLaunchPhase: vi.fn(), onNotify: vi.fn() });
+        expect(result).toBe(expected);
     });
 
     it("launch with a working key does not reach checkCliAuth, asks no sign-in, and reports confirmed as true", async () => {

@@ -568,7 +568,8 @@ async fn deliver_settled(
         replay.delivered();
         flow_notes::note_delivered(state, &req);
         echo_local_delivery(state, &req, &resp);
-        super::jekt_receipt_out::delivered(state, &req);
+        // A queued message's receipt goes when it is written (`jekt_queued`).
+        if !super::jekt_queued::is_waiting(&state.mstore, &resp.request_id) { super::jekt_receipt_out::delivered(state, &req); }
         return super::jekt_files::with_count(serde_json::to_value(&resp).unwrap_or_default(), &req);
     }
 
@@ -606,6 +607,7 @@ async fn deliver_settled(
             return flow_notes::noted(state, &req, held);
         }
     } else if is_not_found {
+        replay.passed_on();
         if let Some(body) = super::lan_watch::during("forwarding", forward_tiers::Tiers::new(state, auth_via, caller_uid, &req, &resp).run(&mut replay)).await {
             return body;
         }
@@ -628,7 +630,7 @@ fn not_running_here(request_id: &str, target: &str) -> serde_json::Value {
 
 /// The answer to a copy of a message this machine delivered (or holds) already, which has no signature that holds: delivered is
 /// what the sender is told, because it was, and a sender told that stops sending it.
-fn already_delivered(req: &InjectionRequest) -> serde_json::Value {
+pub(super) fn already_delivered(req: &InjectionRequest) -> serde_json::Value {
     serde_json::json!({
         "success": true,
         "duplicate": true,
@@ -665,8 +667,11 @@ async fn admit(
     lan_v2::log_receipt(req);
     take_receipt(req, made_here(auth_via, caller_uid, req) && (req.route_install.is_some() || defined_here(&state.mstore, &req.target_agent).is_none()))?; // a Jekt v2 receipt is taken and never delivered; one this machine made, for a sender on a peer, goes on to it
     open_envelope(req)?; // a Jekt v2 envelope in the text is checked and unwrapped before anything else reads the text
+    // Both boxed, as the delivery future must not grow. A copy of a message already taken is answered, not delivered again; one whose
+    // first copy is still on its way waits for how that ends.
+    Box::pin(lan_v2_copy::answer_copy(req)).await?;
     super::lan_gate::jekt::address_shared(state, req); // another person's message goes to the agent its share covers
-    let mut replay = replay::reserve(req, now_unix_secs());
+    let mut replay = super::lan_watch::during("the claim on the message", Box::pin(replay::reserve_in_turn(req))).await?;
     if replay.is_redelivery() { return Err(already_delivered(req)); } // a sender's own hold or outbox sent it again: answered as delivered, so it stops
     if let Some(answer) = super::quiet_remote::intercept(state, req, &mut replay).await { return Err(answer); } // a quiet note is answered, never delivered
     req.route_unsigned_target();
@@ -1439,6 +1444,11 @@ mod lan_retry_tests;
 #[cfg(test)]
 #[path = "tests/reactive/deliver_tiers_tests.rs"]
 mod deliver_tiers_tests;
+
+/// Two copies of one message at the same time, and a first copy that fails.
+#[cfg(test)]
+#[path = "tests/reactive/one_delivery_tests.rs"]
+mod one_delivery_tests;
 
 /// PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02 §5-§6: the relay's lease
 /// answer as a route. Holding here is the default; only "another install

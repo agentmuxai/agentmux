@@ -698,6 +698,12 @@
     overflow-wrap: anywhere;
 }
 
+// Above a pane's body, whose own height must not squeeze the question.
+.editor-unsaved.editor-unsaved--pane {
+    flex-shrink: 0;
+    max-height: 100%;
+}
+
 // Why a pane stayed open. In a narrow pane the words get a line of their own, and Dismiss goes below them,
 // instead of being squeezed into a column a few letters wide.
 .editor-close-refused.ui-notice {

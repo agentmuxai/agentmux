@@ -22,12 +22,12 @@ export const SPINNER_FRAMES = ["|", "/", "-", "\\"] as const;
 export const SPINNER_FRAME_MS = TICKER_MS;
 export const SPINNER_STILL = "*";
 
-/** `class` styles the mark where it sits; the default is the Working row's. */
-export function AsciiSpinner(props: { class?: string }): JSX.Element {
+/** `class` styles the mark where it sits; the default is the Working row's. `paused`: nobody can see it. */
+export function AsciiSpinner(props: { class?: string; paused?: () => boolean }): JSX.Element {
     let el: HTMLSpanElement | undefined;
     const reducedMotion = () => shouldReduceMotion("status");
     const glyph = (tick: number) => (reducedMotion() ? SPINNER_STILL : SPINNER_FRAMES[tick % SPINNER_FRAMES.length]);
-    useTickerGlyph(() => el, glyph);
+    useTickerGlyph(() => el, glyph, undefined, () => !!props.paused?.());
     return (
         <span ref={el} class={props.class ?? "agent-spinner-ascii"} aria-hidden="true">
             {untrack(() => glyph(currentTick()))}

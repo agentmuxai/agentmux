@@ -239,7 +239,7 @@ const SPAWN: &[Param] = &[
 ];
 const API: &[Param] = &[
     p("url", Ty::Text, "URL", "The address, https. {{references}} are filled in. Text from outside may not choose the scheme or host of a call that carries a credential or changes something.").req().default(r#""""#),
-    p("method", Ty::Text, "Method", "GET and HEAD read; any other method writes outside AgentMux.").default(r#""GET""#).choices(&["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"]).any_case(),
+    p("method", Ty::Text, "Method", "GET, HEAD and OPTIONS read; any other method writes outside AgentMux, and the step fails when the answer is not 2xx.").default(r#""GET""#).choices(&["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"]).any_case(),
     p("headers", Ty::Object, "Headers", "Header names and values (text). Names are fixed; values may use {{references}}. Authorization comes from `auth`, never from here.").default("{}"),
     p("body", Ty::Text, "Body", "The request body as text; {{references}} are filled in.").default(r#""""#),
     p("auth", Ty::Object, "Credential", "{ \"vault\": \"<entry id>\", \"as\": \"bearer\" or \"header:<Name>\" }. A reference to a Vault entry; the value is added when the call is sent and is never in the graph."),

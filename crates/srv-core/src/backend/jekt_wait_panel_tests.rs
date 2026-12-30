@@ -102,7 +102,8 @@ fn a_message_the_person_put_away_is_not_named_again() {
     seen(&s, "block-1", &["m1".to_string(), "m2".to_string()]);
     assert!(view(&s, "block-1").raised.is_empty());
     assert_eq!(view(&s, "block-2").raised, vec!["m2".to_string()], "another pane's message is not put away by this pane's call");
-    let open: Vec<_> = snapshot(&s, "").into_iter().map(|v| v.block_id).collect();
+    // What has no record yet is listed for the whole process, so panes of other tests can be here too.
+    let open: Vec<_> = snapshot(&s, "").into_iter().map(|v| v.block_id).filter(|id| ["block-1", "block-2"].contains(&id.as_str())).collect();
     assert_eq!(open, vec!["block-2".to_string()]);
 }
 
@@ -113,7 +114,7 @@ fn the_snapshot_names_every_open_pane_or_the_one_asked_for() {
     let now = agentmux_common::time::now_secs() as i64;
     add(&s, "m1", "block-1", now - 10);
     add(&s, "m2", "block-2", now - 10);
-    let mut all: Vec<_> = snapshot(&s, "").into_iter().map(|v| (v.block_id, v.waiting)).collect();
+    let mut all: Vec<_> = snapshot(&s, "").into_iter().map(|v| (v.block_id, v.waiting)).filter(|(_, waiting)| *waiting > 0).collect();
     all.sort();
     assert_eq!(all, vec![("block-1".to_string(), 1), ("block-2".to_string(), 1)]);
     let one = snapshot(&s, "block-1");
@@ -171,4 +172,34 @@ fn the_view_names_a_collision_and_where_the_first_message_stood() {
     assert_eq!(v.collided, vec![JektWaitCollision { msg_id: "m1".into(), first: "dismissed".into(), at: now - 10 }]);
     seen(&s, "block-1", &["m1".to_string()]);
     assert!(view(&s, "block-1").collided.is_empty());
+}
+
+/// The checks that failed of a message passed to the person are named with it. One that failed none is not listed, and one whose record
+/// does not say, or that has no record, is listed with nothing named.
+#[test]
+fn the_view_names_the_failed_checks_of_what_was_passed_to_the_person() {
+    let s = store();
+    let now = agentmux_common::time::now_secs() as i64;
+    let both = FailedChecks { host: true, lan: true, ..Default::default() };
+    for msg in ["m-none", "m-both", "m-old", "m-led"] {
+        add(&s, msg, "block-failed", now - 100);
+    }
+    for msg in ["m-both", "m-led"] {
+        s.jekt_waiting_failed("beeb", msg, both).unwrap();
+    }
+    for msg in ["m-none", "m-both", "m-old"] {
+        assert!(s.jekt_waiting_decide("beeb", msg, WaitState::Raised, "timer", now - 50).unwrap());
+    }
+    s.vault_run_sql_for_tests("UPDATE db_jekt_waiting SET failed_checks = '' WHERE msg_id = 'm-old';");
+    name_unrecorded(&s, "block-failed", "m-unrecorded");
+    let v = view(&s, "block-failed");
+    assert_eq!(v.raised.len(), 4, "{v:?}");
+    let named = |msg: &str| v.failed.iter().find(|f| f.msg_id == msg).map(|f| f.checks.join(","));
+    assert_eq!(named("m-both").as_deref(), Some("host,lan"));
+    assert_eq!(named("m-none"), None, "none failed");
+    assert_eq!(named("m-old").as_deref(), Some(""), "the record does not say");
+    assert_eq!(named("m-unrecorded").as_deref(), Some(""), "there is no record");
+    assert_eq!(named("m-led"), None, "the lead has it: the person has no card for it");
+    seen(&s, "block-failed", &["m-both".to_string(), "m-old".to_string(), "m-unrecorded".to_string()]);
+    assert!(view(&s, "block-failed").failed.is_empty(), "put away");
 }

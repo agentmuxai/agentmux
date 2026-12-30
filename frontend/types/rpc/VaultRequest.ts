@@ -4,7 +4,12 @@ export type VaultRequest = { id: string,
 /**
  * The agent that asked, as its verified identity names it.
  */
-agent: string, kind: string, label: string, 
+agent: string, 
+/**
+ * The asking agent's permanent id, empty when it has none. A window finds an agent's own row by this, never
+ * by a name, which two agents can share.
+ */
+agent_uid: string, kind: string, label: string, 
 /**
  * The agent's reason, shown to the person.
  */

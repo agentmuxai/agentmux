@@ -20,14 +20,15 @@ impl LanDiscovery {
     /// Withdraws the service, then ends the daemon, waiting for its answer to each: the goodbye has been sent by the
     /// time this returns, and there is still someone to take the answers.
     pub(super) fn stop_daemon(&self) {
-        match self.daemon.unregister(&self.service_fullname) {
+        let Some(daemon) = &self.daemon else { return };
+        match daemon.unregister(&self.service_fullname) {
             Ok(answer) => {
                 let _ = answer.recv_timeout(DAEMON_ANSWER_WAIT);
             }
             // Likely already unregistered; do not warn loudly.
             Err(e) => tracing::debug!("mDNS unregister returned: {e}"),
         }
-        match self.daemon.shutdown() {
+        match daemon.shutdown() {
             Ok(answer) => {
                 let _ = answer.recv_timeout(DAEMON_ANSWER_WAIT);
             }
@@ -87,12 +88,16 @@ mod tests {
     /// to tell (it logs an error for each) and leaves the goodbye unsent for as long as the daemon takes to get to it.
     #[test]
     fn the_daemon_has_ended_by_the_time_shutdown_returns() {
+        if !crate::test_support::real_network() {
+            return;
+        }
         // Nothing is registered, so nothing is announced on the network of whoever runs the tests.
-        let discovery = super::super::handle_event_tests::test_discovery("ended-test", 54327);
+        let mut discovery = super::super::handle_event_tests::test_discovery("ended-test", 54327);
+        discovery.daemon = Some(mdns_sd::ServiceDaemon::new().expect("a daemon"));
 
         discovery.shutdown();
 
-        let status = discovery.daemon.status().expect("status");
+        let status = discovery.daemon.as_ref().unwrap().status().expect("status");
         assert!(matches!(status.try_recv(), Ok(mdns_sd::DaemonStatus::Shutdown)), "shutdown() returned while the daemon was still at work");
     }
 
