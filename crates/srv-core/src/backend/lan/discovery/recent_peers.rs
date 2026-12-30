@@ -13,7 +13,7 @@
 //! install vouches for it, and a key that differs from the pin is refused.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 use super::{peer_staleness_window_secs, LanInstance};
 
@@ -24,9 +24,17 @@ const MAX_KEPT: usize = 64;
 
 type Kept = HashMap<(String, u16), (LanInstance, u64)>;
 
+#[cfg(not(test))]
 fn kept() -> std::sync::MutexGuard<'static, Kept> {
-    static KEPT: OnceLock<Mutex<Kept>> = OnceLock::new();
+    static KEPT: std::sync::OnceLock<Mutex<Kept>> = std::sync::OnceLock::new();
     KEPT.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Each test has a list of its own (it runs on a thread of its own), so none asks the quiet peers of another.
+#[cfg(test)]
+fn kept() -> std::sync::MutexGuard<'static, Kept> {
+    thread_local!(static KEPT: &'static Mutex<Kept> = Box::leak(Box::default()));
+    KEPT.with(|k| *k).lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// `instances` without the peers stale at `now` (what the periodic sweep does), the ones removed being remembered as quiet.

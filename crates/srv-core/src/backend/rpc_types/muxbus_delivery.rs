@@ -20,12 +20,14 @@ pub enum MuxBusDeliveryState {
     Reconnecting,
     /// The sign-in stopped working; only a new sign-in brings messages back.
     NeedsSignIn,
+    /// The keyring that holds the sign-in is locked (Linux); unlocking it brings messages back.
+    KeyringLocked,
 }
 
 impl MuxBusDeliveryState {
     /// Cloud messages aren't arriving although this channel means to get them.
     pub fn is_paused(self) -> bool {
-        matches!(self, MuxBusDeliveryState::Reconnecting | MuxBusDeliveryState::NeedsSignIn)
+        matches!(self, MuxBusDeliveryState::Reconnecting | MuxBusDeliveryState::NeedsSignIn | MuxBusDeliveryState::KeyringLocked)
     }
 }
 
@@ -54,6 +56,14 @@ pub struct MuxBusDeliveryStatus {
     /// relay may still be connected: a sign-out now couldn't be undone.
     #[serde(default)]
     pub sign_in_unreachable: bool,
+    /// The keyring that holds the sign-in is locked. Said while still connected too: the sign-in can't be renewed
+    /// until it is unlocked.
+    #[serde(default)]
+    pub keyring_locked: bool,
+    /// Since when the stored sign-in could not be read (the keyring is locked, silent or gone). `None` while it can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub sign_in_unreadable_since_ms: Option<i64>,
 }
 
 impl Default for MuxBusDeliveryStatus {
@@ -65,6 +75,8 @@ impl Default for MuxBusDeliveryStatus {
             last_error: None,
             account_email: None,
             sign_in_unreachable: false,
+            keyring_locked: false,
+            sign_in_unreadable_since_ms: None,
         }
     }
 }

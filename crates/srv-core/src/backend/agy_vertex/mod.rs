@@ -28,8 +28,10 @@
 //! for the Vault key itself.
 
 mod account;
+pub mod refused;
 mod server;
 pub mod spend;
+pub mod usage;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -79,33 +81,30 @@ pub fn at_launch(
     let Some(entry) = wanted(provider, env)? else { return Ok(None) };
     let (account, who) = account_of(&entry, block_id, env, mstore, identity_store.as_deref()).map_err(|why| not_started(&why))?;
     let (project, service_account) = (account.project_id.clone(), account.client_email.clone());
-    publish_account_details(&project, &service_account);
+    // Resolved from the person's own lines, before point_env fills the defaults: a defaulted quota
+    // project must not shadow a cloud project the person set (see effective_project).
+    let billing = effective_project(env, &project);
+    // The project the person is asked to confirm is the one that is billed.
+    publish_account_details(&billing, &service_account);
     let store = identity_store.ok_or_else(|| not_started("there is no Vault to read it from"))?;
     let (audit, gate) = (recorder(store.clone(), entry.clone(), who.slug), grant_gate(store, entry, who.id));
     let minter = server::Minter::new(account, TOKEN_URI, audit, gate, &format!("agy-vertex:{block_id}"));
     let mut running = server::start(minter).map_err(|why| not_started(&why))?;
     let (folder, file) = write_credentials_file(&running, block_id).map_err(|why| not_started(&why))?;
     running.remove_on_drop(folder);
-    // Resolved from the person's own lines, before point_env fills the defaults: a defaulted quota
-    // project must not shadow a cloud project the person set (see effective_project).
-    let billing = effective_project(env, &project);
     running.set_billing_project(billing.clone());
     point_env(env, &project, &billing, &file);
-    tracing::info!(block_id, account = %service_account, "agy: Vertex tokens are served to this agent from a Vault service account key");
+    tracing::info!(block_id, "agy: Vertex tokens are served to this agent from a Vault service account key");
     Ok(Some(running))
 }
 
-fn publish_account_details(project: &str, service_account: &str) {
+pub fn publish_account_details(project: &str, service_account: &str) {
+    #[cfg(test)]
+    PUBLISHED.with(|last| *last.borrow_mut() = Some(project.to_string()));
     let Some(config) = CONFIG.get() else { return };
     let mut keys = serde_json::Map::new();
     keys.insert(SETTING_PROJECT.to_string(), serde_json::json!(project));
     keys.insert(SETTING_SERVICE_ACCOUNT.to_string(), serde_json::json!(service_account));
-    let settings = config.get_settings();
-    let project_changed = settings.extra.get(SETTING_PROJECT).and_then(serde_json::Value::as_str) != Some(project);
-    if project_changed {
-        keys.insert(SETTING_OWNER_CONFIRMED.to_string(), serde_json::Value::Bool(false));
-        keys.insert(SETTING_CONFIRMED_PROJECT.to_string(), serde_json::Value::Null);
-    }
     if let Err(error) = crate::backend::config_watcher_fs::merge_settings_to_disk(keys.clone()) {
         tracing::warn!(project, error = %error, "could not persist connected Vertex account details");
         return;
@@ -115,6 +114,25 @@ fn publish_account_details(project: &str, service_account: &str) {
     if let Some(event_bus) = EVENT_BUS.get() {
         crate::backend::config_watcher_fs::broadcast_full_config(config, event_bus);
     }
+}
+
+/// A prompt billed to `project` was refused. When it waits for the owner's confirmation, Settings is told of the
+/// project, so it can be confirmed there without starting the agent again.
+pub fn offer_confirmation(project: &str, server: Option<&Running>) {
+    if spend::confirmation_error(project).is_some() {
+        publish_account_details(project, server.map_or("", |s| s.account().client_email.as_str()));
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static PUBLISHED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The project this test's thread last published for Settings.
+#[cfg(test)]
+pub fn last_published_project() -> Option<String> {
+    PUBLISHED.with(|last| last.borrow().clone())
 }
 
 fn not_started(why: &str) -> String {
@@ -149,16 +167,20 @@ fn recorder(store: Arc<Store>, entry: String, agent: String) -> server::Audit {
     })
 }
 
-/// The Vault's say, asked at every token: whether the entry is still one this agent may use (the grant, the kind, the tags).
+/// The Vault's say, asked at every token and again after Google has answered: whether the entry is still one this agent may use (the
+/// grant, the kind, the tags). A Vault that could not be read is not a refusal (`server::Grant::CouldNotCheck`).
 fn grant_gate(store: Arc<Store>, entry: String, agent_id: String) -> server::Gate {
-    Arc::new(move || match crate::backend::vault::endpoint_key::problem(&store, &entry, &agent_id) {
-        None => Ok(()),
-        Some(why) => Err(why),
+    use crate::backend::vault::endpoint_key::{check, Check};
+    Arc::new(move || match check(&store, &entry, &agent_id) {
+        Check::Allowed => server::Grant::Allowed,
+        Check::Denied(why) => server::Grant::Denied(why),
+        Check::CouldNotCheck(why) => server::Grant::CouldNotCheck(why),
     })
 }
 
 /// Removes what a launch left in the data folder (the credentials files of endpoints that were running when srv ended): a file
-/// there names a port nothing listens on any more. Called once, when srv starts.
+/// there names a port nothing listens on any more. Called once, when srv starts. It assumes one srv per data home: a second srv
+/// started on the same data folder would remove the folders of the first one's running endpoints.
 pub fn sweep() {
     let dir = crate::backend::base::get_mux_data_dir().join("agy-vertex");
     if dir.exists() {
@@ -240,8 +262,13 @@ fn write_private(file: &std::path::Path, text: &str) -> std::io::Result<()> {
 /// own. A blank value names nothing and falls through. Read before `point_env` fills its defaults, so
 /// a defaulted quota project (the account's) never shadows a cloud project the person set.
 fn effective_project(env: &HashMap<String, String>, account_project: &str) -> String {
+    named_project(env).unwrap_or_else(|| account_project.to_string())
+}
+
+/// The billing project `env` names itself: the quota project, else the cloud project; a blank value names nothing.
+pub fn named_project(env: &HashMap<String, String>) -> Option<String> {
     let named = |name: &str| env.get(name).map(|v| v.trim()).filter(|v| !v.is_empty()).map(str::to_string);
-    named("GOOGLE_CLOUD_QUOTA_PROJECT").or_else(|| named("GOOGLE_CLOUD_PROJECT")).unwrap_or_else(|| account_project.to_string())
+    named("GOOGLE_CLOUD_QUOTA_PROJECT").or_else(|| named("GOOGLE_CLOUD_PROJECT"))
 }
 
 fn point_env(env: &mut HashMap<String, String>, project: &str, quota_project: &str, credentials: &std::path::Path) {
@@ -307,7 +334,7 @@ mod tests {
     #[tokio::test]
     async fn the_credentials_file_names_the_endpoint_and_holds_nothing_of_the_account() {
         let account = ServiceAccount::parse(&account::tests::key_file("service_account", "proj-1")).unwrap();
-        let (audit, gate): (server::Audit, server::Gate) = (Arc::new(|_| {}), Arc::new(|| Ok(())));
+        let (audit, gate): (server::Audit, server::Gate) = (Arc::new(|_| {}), Arc::new(|| server::Grant::Allowed));
         let running = server::start(server::Minter::new(account, TOKEN_URI, audit, gate, "agy-vertex:test")).unwrap();
         let text = credentials_json(&running);
         let file: serde_json::Value = serde_json::from_str(&text).unwrap();

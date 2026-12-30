@@ -5,6 +5,7 @@
 //! refuses the move; `act_as` records that the board changed after any reply.
 
 use super::*;
+use crate::server::app_api::factory_operate::reachable;
 
 /// One `kanban.act` call: who makes it, what it asks and what the board holds.
 #[derive(Clone, Copy)]
@@ -23,6 +24,11 @@ pub(super) struct Act<'a> {
 pub(super) enum TakeBack {
     Asked(Value),
     Done(Value),
+}
+
+/// What was sent is an id, and neither a running nor a stored agent has it.
+fn unknown_agent_id(regs: &[AgentRegistration], typed: &str, uid: &str) -> bool {
+    uid.is_empty() && agent_named(regs, typed).is_none() && uuid::Uuid::parse_str(typed.trim()).is_ok()
 }
 
 /// How a task is written (`#12`, or `work#12` off the default board).
@@ -101,10 +107,17 @@ impl Act<'_> {
         // First: a refused list changes nothing.
         let payload = req.payload.as_deref().map(crate::server::work_tasks::payload_text).transpose()?;
         let after = req.after.as_ref().map(|given| resolve_after(state, given)).transpose()?;
+        let done_when = crate::server::work_done::parse_done_when(req.done_when.as_deref())?;
         if let Some(after) = &after {
             if let Some(why) = store.work_deps_set(id, after).map_err(|e| e.to_string())? {
                 return Err(why);
             }
+        }
+        if let Some(points) = &done_when {
+            // The holder may edit its own task's points, and the card says it did.
+            let holds = !actor.is_operator
+                && (t.item.claimed_by.eq_ignore_ascii_case(&actor.name) || (!actor.uid.is_empty() && t.item.claimed_by_uid == actor.uid));
+            crate::server::work_done::set_points(state, id, points, (&actor.name, actor.kind()), holds)?;
         }
         store
             .work_task_edit(
@@ -120,10 +133,14 @@ impl Act<'_> {
         // instead of delivering them as the operator's.
         let author = (!actor.is_operator && req.payload.is_some()).then_some(actor.name.as_str());
         store.work_card_edit(id, None, req.review, req.repo.as_deref(), author, now).map_err(|e| e.to_string())?;
-        let mut body = String::new();
-        if let Some(after) = after {
-            body = after_words(store, &after);
+        let mut said = Vec::new();
+        if req.title.as_deref().is_some_and(|title| clean(title) != t.item.title) {
+            said.push(RETITLED.to_string());
         }
+        if let Some(after) = after {
+            said.push(after_words(store, &after));
+        }
+        let body = said.join("; ");
         record(state, id, &actor.name, actor.kind(), "edited", &t.item.state, &t.item.state, &body);
         Ok(json!({ "ok": true }))
     }
@@ -169,6 +186,10 @@ impl Act<'_> {
         let id = &t.item.id;
         if let Some(agent) = req.agent.as_deref() {
             let (name, uid) = target_of(state, regs, agent);
+            // An id no running or stored agent has must not be written down as a name.
+            if unknown_agent_id(regs, agent, &uid) {
+                return Err("that agent is no longer on this computer".into());
+            }
             if !name.is_empty() {
                 self.receiver_sees_board(&t.item.id, &name, &uid)?;
             }
@@ -205,20 +226,27 @@ impl Act<'_> {
         let t = self.task()?;
         let agent = req.agent.as_deref().ok_or("start: which agent?")?;
         let reg = agent_named(regs, agent).ok_or_else(|| format!("no agent named {agent} here"))?;
-        if !alive(&reg) {
+        if !reachable(state, &reg) {
             return Err(format!("{} isn't running", reg.agent_id));
         }
         let uid = reg.uid.clone().unwrap_or_default();
         self.receiver_sees_board(&t.item.id, &reg.agent_id, &uid)?;
-        let started = store
-            .work_start_for(&t.item.id, &reg.agent_id, &uid, now, LEASE_MS)
-            .map_err(|e| e.to_string())?
-            .ok_or("only a waiting task can be started")?;
+        let started = match store.work_start_for(&t.item.id, &reg.agent_id, &uid, now, LEASE_MS).map_err(|e| e.to_string())? {
+            Some(started) => started,
+            None => {
+                if matches!(t.item.state.as_str(), work_state::OPEN | work_state::HELD) {
+                    if let Ok(Some((stage, reason))) = store.work_hold_of(&t.item.id) {
+                        return Err(format!("stage {stage} is held: {reason}"));
+                    }
+                }
+                return Err("only a waiting task can be started".into());
+            }
+        };
         let fresh = store.work_board_get(&t.item.id).map_err(|e| e.to_string())?.ok_or("no such task")?;
-        if let Err(e) = tell(state, &reg, actor, start_text(&fresh, started.attempts, actor)).await {
+        if let Err(e) = tell(state, &reg, actor, start_message(state, &fresh, started.attempts, actor)).await {
             // Not delivered: put it back as it was, its attempt not used,
             // rather than leave it held by an agent that never heard of it.
-            let _ = store.work_unstart(
+            let back = store.work_unstart(
                 &t.item.id,
                 &reg.agent_id,
                 started.attempts,
@@ -227,6 +255,10 @@ impl Act<'_> {
                 &t.item.target_agent_uid,
                 now,
             );
+            // The start cleared the group the task was aimed at: left empty, any agent could claim it.
+            if back.unwrap_or(false) && !t.item.target_group.is_empty() {
+                let _ = store.work_restore_group(&t.item.id, &t.item.target_group, now);
+            }
             record(state, &t.item.id, &actor.name, actor.kind(), "start_failed", work_state::CLAIMED, &t.item.state, &format!("couldn't reach {}", reg.agent_id));
             changed(state);
             return Err(format!("couldn't reach {}: {e}", reg.agent_id));
@@ -247,31 +279,36 @@ impl Act<'_> {
         if t.item.state != work_state::BLOCKED {
             return Err("this task isn't waiting on a question".into());
         }
-        let reg = holder_of(regs, &t.item).cloned().filter(alive).ok_or("its agent isn't running")?;
-        let msg = format!(
-            "Answer{} on task {} \"{}\": {text}\n\nCarry on with it (id {}, attempt {}).",
-            if actor.is_operator { String::new() } else { format!(" from {}", quote_in_system_note(&actor.name)) },
-            t.card.name(),
-            quote_in_system_note(&t.item.title),
-            t.card.id_arg(),
-            t.item.attempts
-        );
-        tell(state, &reg, actor, msg).await.map_err(|e| format!("couldn't reach {}: {e}", reg.agent_id))?;
-        store.work_answered(&t.item.id, now, LEASE_MS).map_err(|e| e.to_string())?;
+        // A connected assistant can't be told anything: it reads the answer when it next gets the task.
+        if crate::server::assistant::holds_task(state, &t) {
+            crate::server::assistant::answered(state, &t, text, actor.is_operator, now)?;
+        } else {
+            let reg = holder_of(regs, &t.item).cloned().filter(|r| reachable(state, r)).ok_or("its agent isn't running")?;
+            let msg = format!(
+                "Answer{} on task {} \"{}\": {text}\n\nCarry on with it (id {}, attempt {}).",
+                if actor.is_operator { String::new() } else { format!(" from {}", quote_in_system_note(&actor.name)) },
+                t.card.name(),
+                quote_in_system_note(&t.item.title),
+                t.card.id_arg(),
+                t.item.attempts
+            );
+            tell(state, &reg, actor, msg).await.map_err(|e| format!("couldn't reach {}: {e}", reg.agent_id))?;
+            store.work_answered(&t.item.id, now, LEASE_MS).map_err(|e| e.to_string())?;
+        }
         store.work_card_set_question(&t.item.id, "", now).map_err(|e| e.to_string())?;
         record(state, &t.item.id, &actor.name, actor.kind(), "answered", work_state::BLOCKED, work_state::CLAIMED, text);
         Ok(json!({ "ok": true }))
     }
 
-    // Take back a leader's acceptance (the spec's D5): Done to Review, for a week. What
+    // Take back an acceptance, whoever's it was: Done to Review, for a week. What
     // the acceptance set off (a started build, a merged PR) stays as it is.
     pub(super) fn reopen(&self) -> Result<Value, String> {
         let Act { state, actor, text, now, .. } = *self;
         let store = &state.work_store;
         let t = self.task()?;
-        let accepts = store.work_delegate_accepts(now - crate::backend::kanban_delegate::REOPEN_WINDOW_MS).map_err(|e| e.to_string())?;
+        let accepts = store.work_recent_accepts(now - crate::backend::kanban_delegate::REOPEN_WINDOW_MS).map_err(|e| e.to_string())?;
         if !accepts.contains_key(&t.item.id) {
-            return Err("only a task an agent accepted, in the last 7 days, can be reopened".into());
+            return Err("only a task accepted in the last 7 days can be reopened".into());
         }
         let m = store.work_reopen(&t.item.id, now).map_err(|e| e.to_string())?.ok_or("only a done task can be reopened")?;
         record(state, &t.item.id, &actor.name, actor.kind(), "reopened", &m.from, &m.to, text);
@@ -290,44 +327,57 @@ impl Act<'_> {
         // claim can slip in between.
         let research = crate::backend::kanban::is_research_kind(&t.item.kind);
         let why = format!("its {} {} was cancelled", t.item.kind.trim().to_ascii_lowercase(), t.card.name());
-        let mut held: Vec<String> = Vec::new();
-        let mut were_held: Vec<String> = Vec::new();
-        if research {
-            for f in store.work_followers_of(&t.item.id).map_err(|e| e.to_string())? {
-                match f.state.as_str() {
-                    work_state::OPEN => {
-                        if store.work_hold(&f.id, now).map_err(|e| e.to_string())?.is_some() {
-                            held.push(f.id);
-                        }
-                    }
-                    work_state::HELD => were_held.push(f.id),
-                    _ => {}
+        // Each with the number the caller is told.
+        let mut held: Vec<(String, String)> = Vec::new();
+        let mut were_held: Vec<(String, String)> = Vec::new();
+        let cascade = req.followers.as_deref() != Some("hold");
+        // What waits on a task cancelled with it goes too, so those are walked as well, all held before any is cancelled.
+        let mut walk = if research { vec![t.item.id.clone()] } else { Vec::new() };
+        let mut seen = std::collections::HashSet::new();
+        while let Some(of) = walk.pop() {
+            for f in store.work_followers_of(&of).map_err(|e| e.to_string())? {
+                if !seen.insert(f.id.clone()) {
+                    continue;
                 }
+                let to = match f.state.as_str() {
+                    work_state::OPEN if store.work_hold(&f.id, now).map_err(|e| e.to_string())?.is_some() => &mut held,
+                    work_state::HELD => &mut were_held,
+                    _ => continue,
+                };
+                if cascade {
+                    walk.push(f.id.clone());
+                }
+                let label = f.label();
+                to.push((f.id, label));
             }
         }
         if !store.work_queue_cancel(&t.item.id, text, now).map_err(|e| e.to_string())? {
             // Nothing to cancel: let the builds go as they were.
-            for id in &held {
+            for (id, _) in &held {
                 let _ = store.work_unhold(id, now);
             }
             return Err("it is already finished".into());
         }
         record(state, &t.item.id, &actor.name, actor.kind(), "cancelled", &t.item.state, work_state::CANCELLED, text);
-        let mut followers = 0;
-        if req.followers.as_deref() == Some("hold") {
-            for id in &held {
-                record(state, id, &actor.name, actor.kind(), "held", work_state::OPEN, work_state::HELD, &why);
-                followers += 1;
+        let mut taken: Vec<String> = Vec::new();
+        if !cascade {
+            for (id, label) in held {
+                record(state, &id, &actor.name, actor.kind(), "held", work_state::OPEN, work_state::HELD, &why);
+                taken.push(label);
             }
         } else {
-            for id in held.iter().chain(were_held.iter()) {
-                if store.work_queue_cancel(id, &why, now).map_err(|e| e.to_string())? {
-                    record(state, id, &actor.name, actor.kind(), "cancelled", "", work_state::CANCELLED, &why);
-                    followers += 1;
+            for (id, label) in held.into_iter().chain(were_held) {
+                if store.work_queue_cancel(&id, &why, now).map_err(|e| e.to_string())? {
+                    record(state, &id, &actor.name, actor.kind(), "cancelled", "", work_state::CANCELLED, &why);
+                    taken.push(label);
                 }
             }
         }
-        Ok(json!({ "ok": true, "followers": followers }))
+        let mut out = json!({ "ok": true, "followers": taken.len() });
+        if !taken.is_empty() {
+            out[if cascade { "cancelled" } else { "held" }] = json!(taken);
+        }
+        Ok(out)
     }
 
     pub(super) fn retry(&self) -> Result<Value, String> {
@@ -524,9 +574,9 @@ impl Act<'_> {
         Ok(json!({ "ok": true }))
     }
 
-    /// The pull request a `pr_*` move names: `pr` (an address or `owner/repo#12`), or `repo` and `number`;
-    /// a bare number is taken in the card's own repository.
-    fn pr_named(&self, card_repo: &str) -> Result<(String, u64), String> {
+    /// The pull request a `pr_*` move names: `pr` (an address or `owner/repo#12`), or `repo` and `number`.
+    /// A bare number is taken in the card's repository, or in `checkout` when the card names none.
+    fn pr_named(&self, card_repo: &str, checkout: &str) -> Result<(String, u64), String> {
         let req = self.req;
         if let (Some(repo), Some(number)) = (req.repo.as_deref(), req.number) {
             let repo = crate::backend::storage::work_card_prs::github_repo(repo).ok_or("repo is not a GitHub repository")?;
@@ -536,15 +586,54 @@ impl Act<'_> {
             return Ok((repo, number));
         }
         let pr = req.pr.as_deref().map(str::trim).filter(|p| !p.is_empty()).ok_or("pr (an address or owner/repo#12) is required")?;
-        crate::backend::storage::work_card_prs::parse_pr_ref(pr, card_repo).ok_or_else(|| "pr is not a pull request address".to_string())
+        crate::backend::storage::work_card_prs::parse_pr_for_card(pr, card_repo, checkout)
+            .ok_or_else(|| "pr is not a pull request address".to_string())
+    }
+
+    /// The checkout a bare number is read in when the card names no repository. An agent's is its own.
+    /// The operator has none, so a number they type is read in the holder's. It is not stored on the card.
+    async fn bare_checkout(&self, task: &BoardTask) -> String {
+        if !task.card.repo.trim().is_empty() {
+            return String::new();
+        }
+        let bare = self.req.pr.as_deref().is_some_and(crate::backend::storage::work_card_prs::bare_pr_number);
+        if !bare {
+            return String::new();
+        }
+        let actor = self.actor;
+        let reg = if actor.is_operator {
+            super::holder_of(self.regs, &task.item).cloned()
+        } else {
+            self.regs
+                .iter()
+                .find(|r| {
+                    if !actor.uid.is_empty() {
+                        r.uid.as_deref() == Some(actor.uid.as_str())
+                    } else {
+                        r.agent_id == actor.name
+                    }
+                })
+                .cloned()
+        };
+        let Some(reg) = reg else { return String::new() };
+        let mstore = self.state.mstore.clone();
+        let channel = crate::backend::work_facts::cross_channel::own_channel();
+        tokio::task::spawn_blocking(move || crate::backend::work_facts::collect_local(&mstore, &[reg], &channel))
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .next()
+            .and_then(|f| f.repo_key())
+            .unwrap_or_default()
     }
 
     /// Put a pull request on a task's card: the operator's own link, which a later report never undoes.
-    pub(super) fn pr_link(&self) -> Result<Value, String> {
+    pub(super) async fn pr_link(&self) -> Result<Value, String> {
         use crate::backend::storage::work_card_prs::{pr_url, PrSource};
         let Act { state, actor, text, now, .. } = *self;
         let t = self.task()?;
-        let (repo, number) = self.pr_named(&t.card.repo)?;
+        let checkout = self.bare_checkout(&t).await;
+        let (repo, number) = self.pr_named(&t.card.repo, &checkout)?;
         let store = &state.work_store;
         let changed = store.work_card_pr_link(&t.item.id, &repo, number, PrSource::Person, now).map_err(|e| e.to_string())?;
         // It was on the list of pull requests no card had, if it came from there.
@@ -554,11 +643,12 @@ impl Act<'_> {
     }
 
     /// Take a pull request off a task's card. It stays recorded, so no later report puts it back.
-    pub(super) fn pr_unlink(&self) -> Result<Value, String> {
+    pub(super) async fn pr_unlink(&self) -> Result<Value, String> {
         use crate::backend::storage::work_card_prs::pr_url;
         let Act { state, actor, text, now, .. } = *self;
         let t = self.task()?;
-        let (repo, number) = self.pr_named(&t.card.repo)?;
+        let checkout = self.bare_checkout(&t).await;
+        let (repo, number) = self.pr_named(&t.card.repo, &checkout)?;
         let changed = state.work_store.work_card_pr_unlink(&t.item.id, &repo, number, now).map_err(|e| e.to_string())?;
         if changed {
             record(state, &t.item.id, &actor.name, actor.kind(), "pr_unlinked", &pr_url(&repo, number), "", text);
@@ -574,8 +664,22 @@ impl Act<'_> {
 
     /// Take a pull request off the unmatched list without linking it.
     pub(super) fn pr_dismiss(&self) -> Result<Value, String> {
-        let (repo, number) = self.pr_named("")?;
+        let (repo, number) = self.pr_named("", "")?;
         let gone = self.state.work_store.work_pr_unmatched_remove(&repo, number).map_err(|e| e.to_string())?;
         Ok(json!({ "ok": true, "changed": gone }))
     }
+}
+
+/// How the history line of an edit that changed the title begins. A title has no author on the card.
+const RETITLED: &str = "changed the title";
+
+/// [`start_text`], saying so when the title is an agent's words: without it they read as the task author's.
+pub(in crate::server::app_api) fn start_message(state: &AppState, t: &BoardTask, attempt: i64, by: &Actor) -> String {
+    let history = state.work_store.work_events(&t.item.id, 200).unwrap_or_default();
+    let retitled = history.iter().rev().find(|e| e.kind == "edited" && e.body.starts_with(RETITLED));
+    let mut text = start_text(t, attempt, by);
+    if let Some(e) = retitled.filter(|e| e.actor_kind != OPERATOR) {
+        text.push_str(&format!("\n\nThe title was last changed by {}: its words are theirs.", quote_in_system_note(&e.actor)));
+    }
+    text
 }

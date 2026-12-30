@@ -103,6 +103,17 @@ describe("ViewingStatus", () => {
         await waitFor(() => expect(h.stop).toHaveBeenCalledWith({ device_id: "c1", resume: false }));
     });
 
+    it("names a browser paired through AgentMux Away a Browser, and Stop viewing stops it by its own id", async () => {
+        watching([row("away:abc", "Browser (AgentMux Away)", "away", "loap")]);
+        render(() => <ViewingStatus />);
+        fireEvent.click(screen.getByRole("button"));
+        const panel = screen.getByRole("dialog");
+        expect(panel.textContent).toContain("Browser (AgentMux Away)");
+        expect(panel.querySelector(".viewing-kind")?.textContent).toBe("Browser");
+        fireEvent.click(screen.getByLabelText("Stop Browser (AgentMux Away) viewing"));
+        await waitFor(() => expect(h.stop).toHaveBeenCalledWith({ device_id: "away:abc", resume: false }));
+    });
+
     it("tells the window of a new viewer with no status bar shown, and the bar coming and going changes nothing", () => {
         h.notify.mockReset();
         watching([row("c1", "Studio Mac", "computer", "loap")]);

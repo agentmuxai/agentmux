@@ -201,3 +201,21 @@ fn ownership_is_judged_on_canonical_slugs() {
     assert_eq!(ensure(&store, "uid-c").1, [UidKeyOrigin::Fresh(FreshReason::SlugShared); 2]);
     assert_eq!(ensure(&store, "uid-d").1, [UidKeyOrigin::Fresh(FreshReason::FormerSlug); 2]);
 }
+
+#[test]
+fn a_uid_row_with_no_key_is_filled_again() {
+    let store = Store::open_in_memory().unwrap();
+    row(&store, "uid-aria", "aria", ROW_MS);
+    store
+        .conn
+        .lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO db_agent_lan_keys_by_uid (uid, public_key, private_key, sealed, created_at, copied_from) VALUES ('uid-aria', 'pub', '', x'', 1, '')",
+            [],
+        )
+        .unwrap();
+    let (keys, _) = ensure(&store, "uid-aria");
+    assert_ne!(keys.lan.public_key, "pub");
+    assert_eq!(ensure(&store, "uid-aria").0.lan.private_key, keys.lan.private_key);
+}

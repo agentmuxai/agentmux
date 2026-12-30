@@ -100,8 +100,7 @@ pub(super) fn read(text: &str) -> Result<Imported, ReadError> {
                     title: attr(&e, "Name"),
                     link: attr(&e, "Link"),
                     group: attr(&e, "ParentID"),
-                    // The export writes a line break in a note as `/n`.
-                    notes: attr(&e, "Comments").replace("/n", "\n"),
+                    notes: note_text(&attr(&e, "Comments")),
                     logins: Vec::new(),
                 };
                 if empty {
@@ -155,6 +154,17 @@ pub(super) fn read(text: &str) -> Result<Imported, ReadError> {
     sink.done(Source::StickyPassword)
 }
 
+/// A note from its `Comments`. The export writes a line break as `/n`, which a path or a link can hold too (`/news`), so
+/// where a `/n` runs into a lowercase letter the text is also kept as it was written.
+fn note_text(written: &str) -> String {
+    let read = written.replace("/n", "\n");
+    let unsure = written.match_indices("/n").any(|(at, _)| written[at + 2..].starts_with(|c: char| c.is_lowercase()));
+    if !unsure {
+        return read;
+    }
+    format!("{read}\n\nAs the export wrote it (each /n above was read as a line break):\n{written}")
+}
+
 /// A group's path from the top (`Work/Servers`), found by walking up its parents.
 fn group_path(groups: &HashMap<String, (String, String)>, id: &str) -> String {
     let mut parts: Vec<&str> = Vec::new();
@@ -168,4 +178,18 @@ fn group_path(groups: &HashMap<String, (String, String)>, id: &str) -> String {
     }
     parts.reverse();
     parts.join("/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_in_a_note_survives_and_a_line_break_is_still_one() {
+        assert_eq!(note_text("PIN on the back/nCall first"), "PIN on the back\nCall first");
+        assert_eq!(note_text("no breaks"), "no breaks");
+        let kept = note_text("Feed: https://example.com/news/nAsk Sam");
+        assert!(kept.contains("\nAsk Sam"), "{kept}");
+        assert!(kept.ends_with("https://example.com/news/nAsk Sam"), "{kept}");
+    }
 }

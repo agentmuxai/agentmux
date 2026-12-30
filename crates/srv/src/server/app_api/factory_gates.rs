@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //! Gates as data (the Factory MuxAPI spec §1.4, §2): the `gate_mark`,
-//! `gate_clear`, `watch` and `unwatch` actions of the `Factory` tool, and what the Factory pane's counts take from
-//! the marks.
+//! `gate_clear`, `watch` and `unwatch` actions of the `Factory` tool, what the stage counts take from the marks,
+//! and one task's marks for the Kanban's task drawer.
 //!
 //! A gate in the graph declares who may mark it (`who`: `computed`, `agent` or `person`), whether a new pull request
 //! head undoes a mark (`resets_on`) and whether the gate needs a `passed` mark at all (`needs`). An agent marks any
 //! gate that is not computed. A gate that needs a **person's** word counts a mark only with a quote of words this
 //! machine itself heard the person type (`quote_of`, `jekt_quotes`): the agent gives the number of the message and
 //! never the words, so nothing here can put words in a person's mouth. A mark without a quote is stored, shown as
-//! "agent says the person approved; no quote", and not counted.
+//! "agent says you approved; no quote", and not counted.
 //!
 //! Every mark is recorded as the agent that made it, never as the person.
 
@@ -26,17 +26,19 @@ use crate::backend::reactive::sanitize::quote_in_system_note;
 use crate::backend::storage::store::Store;
 use crate::backend::storage::work_board::BoardTask;
 use crate::backend::storage::work_boards::{parse_ref, Board, BoardError};
+use crate::backend::storage::work_done_rules::{as_sentence, gate_id, words};
+use crate::backend::storage::work_queue::work_state;
 use crate::backend::storage::work_factory_gates::{
-    effective, mark_state, Effect, FactoryWatch, GateMark, GateResets, GateRule, GateWho, NewMark, DEFAULT_QUOTE_WINDOW_SECS,
+    effective, mark_state, same_heads, Effect, FactoryWatch, GateMark, GateResets, GateRule, GateWho, NewMark, DEFAULT_QUOTE_WINDOW_SECS,
 };
 
 use super::AppState;
 
 /// The events a watch can name (§1.4).
-pub(crate) const WATCH_EVENTS: [&str; 4] = ["over_limit", "age_limit", "gate_failed", "gate_waiting_over"];
+pub(crate) const WATCH_EVENTS: [&str; 5] = ["over_limit", "age_limit", "gate_failed", "gate_waiting_over", "task_failed"];
 
 /// How long a task may wait at a gate before a `gate_waiting_over` watch is told, when the watch names no `minutes`.
-const DEFAULT_WAITING_MINUTES: i64 = 60;
+pub(super) const DEFAULT_WAITING_MINUTES: i64 = 60;
 
 /// At most one note per stage or gate per hour per watcher (§1.4).
 const NOTE_SPACING_MS: i64 = 60 * 60 * 1000;
@@ -71,36 +73,51 @@ pub(crate) fn rules_of(graph: &Value) -> Vec<GateRule> {
                 None => !tracked && who != GateWho::Computed,
             };
             let window_secs = g.get("window_hours").and_then(Value::as_i64).filter(|h| *h > 0).map_or(DEFAULT_QUOTE_WINDOW_SECS, |h| h * 3600);
-            Some(GateRule { id, after, who, resets_on, needs_marks, window_secs })
+            let by = g.get("by").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+            let from_start = g.get("from_start").and_then(Value::as_bool).unwrap_or(false);
+            Some(GateRule { id, after, who, resets_on, needs_marks, window_secs, by, from_start })
         })
         .collect()
 }
 
 /// The heads of a task's pull requests, which a gate that resets on a new head compares: a change of any of them, or
-/// a new pull request, is a new head.
+/// a new pull request, is a new head. Each is the newest commit anything named (a report, the checks or a review notice),
+/// as the card's own flow reads it. This is what a mark made now is on.
 pub(crate) fn head_key(t: &BoardTask) -> String {
-    let heads: BTreeSet<String> = t.card.prs.iter().filter(|p| !p.head.is_empty()).map(|p| p.head.chars().take(12).collect()).collect();
+    head_key_since(t, None)
+}
+
+/// [`head_key`] as a mark made at `since` is compared with: a commit named after the mark counts too.
+pub(crate) fn head_key_since(t: &BoardTask, since: Option<i64>) -> String {
+    let heads: BTreeSet<String> = t.card.prs.iter().flat_map(|p| p.heads_since(since)).map(|h| h.chars().take(12).collect()).collect();
     heads.into_iter().collect::<Vec<_>>().join(",")
+}
+
+/// Whether a task in `stage` (`factory_stage_of`'s, or the counts' column) still stands at `rule`'s gate. A gate counted
+/// from the start after `merged` asks for each change to be tried, so a release doesn't end the wait.
+pub(super) fn still_at(stage: &str, rule: &GateRule) -> bool {
+    let released = stage == "released" || stage == crate::backend::storage::work_spend::AFTER_RELEASE;
+    stage == rule.after || (released && rule.from_start && rule.after == "merged")
 }
 
 // ---- what the counts take from the marks ----
 
-/// The counts of the gates that need marks, for `kanban.stage-counts`: a gate with no mark on the board stays "rule only"; one
-/// with marks is tracked, counting the tasks at its stage that have no counted `passed` mark (§2.2). `placed` is the tasks the
-/// counts cover, each with the stage source it sits in.
+/// The counts of the gates that need marks, for `kanban.stage-counts`: a gate with no mark on the board stays "rule only"
+/// (unless it is counted from the start); one with marks is tracked, counting the tasks at its stage that have no
+/// counted `passed` mark (§2.2). `placed` is the tasks the counts cover, each with the stage source it sits in.
 pub(crate) fn marked_gate_entries(rules: &[GateRule], marks: &[GateMark], placed: &[(&BoardTask, &'static str)], now: i64) -> Vec<Value> {
     let mut out = Vec::new();
     for rule in rules.iter().filter(|r| r.needs_marks && r.who != GateWho::Computed) {
         let of_gate: HashMap<&str, &GateMark> = marks.iter().filter(|m| m.gate == rule.id).map(|m| (m.work_id.as_str(), m)).collect();
-        if of_gate.is_empty() {
+        if of_gate.is_empty() && !rule.from_start {
             continue;
         }
         let (mut waiting, mut failing, mut passed_recent) = (0i64, 0i64, 0i64);
         let mut shown: Vec<(&GateMark, Effect, &BoardTask)> = Vec::new();
         for &(task, source) in placed {
             let mark = of_gate.get(task.item.id.as_str()).copied();
-            let effect = mark.map(|m| effective(m, rule, &head_key(task)));
-            if source == rule.after {
+            let effect = mark.map(|m| effective(m, rule, &head_key_since(task, Some(m.at))));
+            if still_at(source, rule) {
                 match effect {
                     Some(Effect::Passed) => {}
                     Some(Effect::Failed) => failing += 1,
@@ -143,6 +160,28 @@ fn mark_json(m: &GateMark, effect: Effect, task_ref: &str) -> Value {
     v
 }
 
+/// One task's current marks, newest first, each with its gate's name: what the Kanban's task drawer shows. A mark of a gate
+/// the board's graph no longer has is left out.
+pub(super) fn marks_of_task(store: &Store, t: &BoardTask, now: i64) -> Vec<Value> {
+    let Ok(board) = store.work_board_resolve(Some(t.card.board_id.as_str()), now) else { return Vec::new() };
+    let marks = store.factory_gate_marks(Some(&board.id), None).unwrap_or_default();
+    let own: Vec<&GateMark> = marks.iter().filter(|m| m.work_id == t.item.id).collect();
+    if own.is_empty() {
+        return Vec::new();
+    }
+    let graph = super::kanban_counts::graph_of(store, &board);
+    let rules = rules_of(&graph);
+    own.into_iter()
+        .filter_map(|m| {
+            let rule = rules.iter().find(|r| r.id == m.gate)?;
+            let mut v = mark_json(m, effective(m, rule, &head_key_since(t, Some(m.at))), &t.card.task_ref);
+            v["gate"] = json!(rule.id);
+            v["label"] = json!(gate_label(&graph, &rule.id));
+            Some(v)
+        })
+        .collect()
+}
+
 // ---- marking ----
 
 /// What `gate_mark` or `gate_clear` did, for the answer and for the notes it may cause.
@@ -155,6 +194,8 @@ pub(crate) struct MarkOutcome {
     /// `passed`, `failed` or `cleared`.
     pub state: String,
     pub answer: Value,
+    /// A "done means" point marked failed: the task's id and the words, for sending it back.
+    pub failed_point: Option<(String, String)>,
 }
 
 /// The task a request names and the board it is on, when the caller may see it.
@@ -205,7 +246,7 @@ fn gate_of(graph: &Value, id: &str) -> Result<GateRule, String> {
     })
 }
 
-fn gate_label(graph: &Value, id: &str) -> String {
+pub(super) fn gate_label(graph: &Value, id: &str) -> String {
     graph
         .get("gates")
         .and_then(Value::as_array)
@@ -216,6 +257,17 @@ fn gate_label(graph: &Value, id: &str) -> String {
 
 fn text(body: &Value, key: &str) -> String {
     body.get(key).and_then(Value::as_str).unwrap_or_default().trim().to_string()
+}
+
+/// A person's words for a gate that needs them: `quote_of` is the number of a message the person typed to `agent`, and
+/// this machine copies the words from its own record. Empty when the gate needs none or none was named.
+fn persons_words(rule: &GateRule, agent: &str, quote_of: &str, now: i64) -> Result<(String, String, Option<i64>), String> {
+    if rule.who != GateWho::Person || quote_of.is_empty() {
+        return Ok((String::new(), String::new(), None));
+    }
+    let heard = jekt_quotes::find(agent, quote_of, now / 1000).map_err(|why| format!("INVALID_ARG: quote_of: {why}"))?;
+    let words = heard.text.ok_or("INVALID_ARG: quote_of: that message is too long to quote")?;
+    Ok((heard.person, words, Some(heard.at)))
 }
 
 /// `gate_mark`: record that a task passed or failed a gate (§2.2). `who` is the acting agent's (uid, slug).
@@ -229,6 +281,9 @@ pub(crate) fn gate_mark(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: 
     if board.archived {
         return Err(format!("INVALID_ARG: board {} is archived and read-only", board.slug));
     }
+    if let Some(number) = text(body, "gate").trim().strip_prefix("done-") {
+        return mark_point(store, who.1, (&task, &board), number, (&state, &text(body, "note")), now);
+    }
     let graph = graph_of(&board);
     let rule = gate_of(&graph, &text(body, "gate"))?;
     if rule.who == GateWho::Computed {
@@ -238,36 +293,45 @@ pub(crate) fn gate_mark(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: 
         ));
     }
 
-    // A person's words: the number of a message the person typed to this agent; this machine copies the words from its own record.
-    let quote_of = text(body, "quote_of");
-    let (mut quote_person, mut quote_text, mut quote_at) = (String::new(), String::new(), None);
-    if rule.who == GateWho::Person && !quote_of.is_empty() {
-        let heard = jekt_quotes::find(who.1, &quote_of, now / 1000).map_err(|why| format!("INVALID_ARG: quote_of: {why}"))?;
-        let words = heard.text.ok_or("INVALID_ARG: quote_of: that message is too long to quote")?;
-        quote_person = heard.person;
-        quote_text = words;
-        quote_at = Some(heard.at);
+    // A gate that names its agents takes no other agent's mark.
+    if rule.who == GateWho::Agent && !rule.by.is_empty() && !rule.by.iter().any(|a| a.eq_ignore_ascii_case(who.1) || a == who.0) {
+        return Err(format!("FORBIDDEN: gate `{}` is marked only by {}", rule.id, rule.by.join(", ")));
     }
 
+    let (quote_person, quote_text, quote_at) = persons_words(&rule, who.1, &text(body, "quote_of"), now)?;
+
     let head = head_key(&task);
-    let mark = store
-        .factory_gate_mark(
-            &NewMark {
-                board: board.id.clone(),
-                gate: rule.id.clone(),
-                work_id: task.item.id.clone(),
-                state: state.clone(),
-                by: who.1.to_string(),
-                note: text(body, "note"),
-                evidence: text(body, "evidence"),
-                head_key: head.clone(),
-                quote_person,
-                quote_text,
-                quote_at,
-            },
-            now,
-        )
-        .map_err(|e| format!("factory: {e}"))?;
+    let new = NewMark {
+        board: board.id.clone(),
+        gate: rule.id.clone(),
+        work_id: task.item.id.clone(),
+        state: state.clone(),
+        by: who.1.to_string(),
+        note: text(body, "note"),
+        evidence: text(body, "evidence"),
+        head_key: head.clone(),
+        quote_person,
+        quote_text,
+        quote_at,
+    };
+    // One message of the person passes one gate of one task: an unrelated "yes" must not pass the next one.
+    if state == mark_state::PASSED {
+        if let Some(first) = store.factory_quote_use(&new, now).map_err(|e| format!("factory: {e}"))? {
+            if first.board != new.board || first.gate != new.gate || first.work_id != new.work_id {
+                let other = store.work_board_get(&first.work_id).ok().flatten().map_or_else(|| "another task".to_string(), |t| t.card.task_ref);
+                return Err(format!(
+                    "INVALID_ARG: quote_of: those words already passed gate `{}` of {other}. One message passes one gate of one task: ask the person again",
+                    first.gate
+                ));
+            }
+            // The same gate again: only while nothing moved under it since the words first passed.
+            let moved = rule.resets_on == GateResets::NewHead && !same_heads(&first.head_key, &head_key_since(&task, Some(first.at)));
+            if first.spent || moved {
+                return Err("INVALID_ARG: quote_of: those words were typed before the task was sent back or its pull request moved: ask the person again".into());
+            }
+        }
+    }
+    let mark = store.factory_gate_mark(&new, now).map_err(|e| format!("factory: {e}"))?;
     let effect = effective(&mark, &rule, &head);
     let task_ref = task.card.task_ref.clone();
     let mut answer = json!({
@@ -297,6 +361,52 @@ pub(crate) fn gate_mark(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: 
         task_ref,
         state: mark.state,
         answer,
+        failed_point: None,
+    })
+}
+
+/// `gate_mark` on `done-<n>`, the card's n-th "done means" point: anyone may mark it failed, which sends the task back. It is
+/// met only by the holder's hand-in.
+fn mark_point(store: &Store, by: &str, (task, board): (&BoardTask, &Board), number: &str, (state, note): (&str, &str), now: i64) -> Result<MarkOutcome, String> {
+    if state != mark_state::FAILED {
+        return Err("INVALID_ARG: a \"done means\" point is met by its holder's hand-in; mark it `failed` to send the task back".into());
+    }
+    // A mark on a task nobody has could not be answered: whoever claimed it later could never hand it in.
+    if !matches!(task.item.state.as_str(), work_state::CLAIMED | work_state::BLOCKED | work_state::REVIEW) {
+        return Err(format!(
+            "INVALID_ARG: {} is {}; a \"done means\" point is marked failed while the task is claimed or in Review",
+            task.card.task_ref, task.item.state
+        ));
+    }
+    let points = store.work_done_points(&task.item.id).map_err(|e| format!("factory: {e}"))?;
+    let point = number.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).and_then(|i| points.get(i));
+    let Some(point) = point else {
+        return Err(format!("INVALID_ARG: {} has {} \"done means\" points; there is no done-{number}", task.card.task_ref, points.len()));
+    };
+    let gate = gate_id(point.id);
+    let new = NewMark {
+        board: board.id.clone(),
+        gate: gate.clone(),
+        work_id: task.item.id.clone(),
+        state: state.to_string(),
+        by: by.to_string(),
+        note: note.to_string(),
+        ..Default::default()
+    };
+    store.factory_gate_mark(&new, now).map_err(|e| format!("factory: {e}"))?;
+    // This mark sends it back now: the loop over the waiting cards must not count the same failure again.
+    store.work_done_end_wait(&task.item.id).map_err(|e| format!("factory: {e}"))?;
+    let label = words(point).to_string();
+    let reason = format!("point {number} ({label}) is not met. {}", as_sentence(note));
+    Ok(MarkOutcome {
+        board_id: board.id.clone(),
+        board: board.slug.clone(),
+        answer: json!({ "ok": true, "board": board.slug, "gate": format!("done-{number}"), "task": task.card.task_ref, "state": state, "by": by }),
+        gate,
+        failed_point: Some((task.item.id.clone(), reason.trim().to_string())),
+        gate_label: label,
+        task_ref: task.card.task_ref.clone(),
+        state: state.to_string(),
     })
 }
 
@@ -319,6 +429,7 @@ pub(crate) fn gate_clear(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who:
         gate: rule.id,
         task_ref,
         state: "cleared".into(),
+        failed_point: None,
     })
 }
 
@@ -359,6 +470,10 @@ pub(crate) fn watch(store: &Store, who: (&str, &str), body: &Value, now: i64) ->
     } else {
         "told by a note that arrives with your next message, at most once an hour per stage or gate, and once more when it clears"
     };
+    let mut note = note.to_string();
+    if on.iter().any(|o| o == "task_failed") {
+        note.push_str("; task_failed instead names each failed task once, and sends nothing when it clears");
+    }
     Ok(json!({ "ok": true, "board": board.slug, "on": on, "minutes": minutes, "wake": wake, "note": note }))
 }
 
@@ -416,7 +531,7 @@ pub(crate) trait NoteSink {
     fn send(&self, agent: &str, key: &str, text: &str, wake: bool) -> Result<(), String>;
 }
 
-struct AgentNotes;
+pub(super) struct AgentNotes;
 
 impl NoteSink for AgentNotes {
     fn send(&self, agent: &str, key: &str, text: &str, wake: bool) -> Result<(), String> {
@@ -448,27 +563,32 @@ pub(crate) fn tell_watchers(store: &Store, sink: &dyn NoteSink, t: &Telling<'_>,
     let Ok(watches) = store.factory_watches(t.board_id) else { return };
     let board = store.work_board_resolve(Some(t.board_id), now).ok();
     for w in watches.iter().filter(|w| w.agent != t.actor && w.on.iter().any(|o| o == t.kind)) {
-        // A board's agent list can change after a watch was made: an agent that can no longer see the board is told nothing, and
-        // its watch is dropped.
-        if board.as_ref().is_some_and(|b| !b.visible_to(&w.agent, &w.agent_uid)) {
-            let _ = store.factory_watch_remove(t.board_id, &w.agent);
-            continue;
+        tell_one(store, sink, board.as_ref(), w, t, now);
+    }
+}
+
+/// [`tell_watchers`] for one watcher, for a note whose threshold is that watcher's own.
+pub(super) fn tell_one(store: &Store, sink: &dyn NoteSink, board: Option<&Board>, w: &FactoryWatch, t: &Telling<'_>, now: i64) {
+    // A board's agent list can change after a watch was made: an agent that can no longer see the board is told nothing, and
+    // its watch is dropped.
+    if board.is_some_and(|b| !b.visible_to(&w.agent, &w.agent_uid)) {
+        let _ = store.factory_watch_remove(t.board_id, &w.agent);
+        return;
+    }
+    let send = {
+        let mut c = coalescer();
+        if t.problem {
+            c.problem(t.board_id, &w.agent, t.key, now)
+        } else {
+            c.cleared(t.board_id, &w.agent, t.key)
         }
-        let send = {
-            let mut c = coalescer();
-            if t.problem {
-                c.problem(t.board_id, &w.agent, t.key, now)
-            } else {
-                c.cleared(t.board_id, &w.agent, t.key)
-            }
-        };
-        if !send {
-            continue;
-        }
-        if let Err(why) = sink.send(&w.agent, &format!("factory:{}:{}", t.board_id, t.key), t.text, w.wake) {
-            tracing::info!(agent = %w.agent, "factory watch dropped, the note could not be delivered: {why}");
-            let _ = store.factory_watch_remove(t.board_id, &w.agent);
-        }
+    };
+    if !send {
+        return;
+    }
+    if let Err(why) = sink.send(&w.agent, &format!("factory:{}:{}", t.board_id, t.key), t.text, w.wake) {
+        tracing::info!(agent = %w.agent, "factory watch dropped, the note could not be delivered: {why}");
+        let _ = store.factory_watch_remove(t.board_id, &w.agent);
     }
 }
 
@@ -559,8 +679,14 @@ pub(crate) async fn act(state: &AppState, who: (&str, &str), action: &str, body:
     .await;
     Some(match done {
         Ok(Ok((answer, outcome))) => {
-            if let Some(out) = outcome {
+            if let Some(mut out) = outcome {
+                let failed = out.failed_point.take();
                 after_mark(state, out, who.1).await;
+                if let Some((work_id, reason)) = failed {
+                    if let Err(e) = crate::server::work_done::marked_failed(state, &work_id, who.1, &reason).await {
+                        return Some(Err(format!("factory: marked, but the task was not sent back: {e}")));
+                    }
+                }
             }
             Ok(answer)
         }

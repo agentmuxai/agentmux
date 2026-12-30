@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Desktop-to-desktop discovery that does not depend on mDNS
-//! (`docs/specs/SPEC_LAN_FIREWALL_SETUP_2026_10_01.md` §4.7 item 5,
+//! (`SPEC_LAN_FIREWALL_SETUP_2026_10_01` §4.7 item 5,
 //! `docs/specs/SPEC_LAN_UDP_PEER_DISCOVERY_2026_10_02.md`).
 //!
 //! mDNS can fail for reasons nothing on our side can fix: another program holds
-//! UDP 5353 (Area54, 2026-10-01: Chrome, then the DNS Client service), a guest
+//! UDP 5353 (Atrium, 2026-10-01: Chrome, then the DNS Client service), a guest
 //! network filters multicast, an interface never gets a socket. The UDP probe
 //! responder on 47891 only ever served mobile clients, so two desktops had one
 //! route to each other and no second.
@@ -61,6 +61,25 @@ pub(super) const PROBE_ON_MISS_RATE_LIMIT: std::time::Duration = std::time::Dura
 /// before the lookup gives up and answers as it would have without the probe.
 const PROBE_REFRESH_WAIT: std::time::Duration = std::time::Duration::from_millis(400);
 
+/// A socket at `at`, once it can be had; `None` when `cancel` ends the wait first.
+async fn bind_when_free(at: std::net::SocketAddr, retry_every: std::time::Duration, cancel: &mut oneshot::Receiver<()>) -> Option<UdpSocket> {
+    let mut told = false;
+    loop {
+        match crate::backend::sockets::bind_udp(at) {
+            Ok(socket) => return Some(socket),
+            Err(e) if !told => {
+                tracing::debug!(port = at.port(), "UDP peer discovery waiting for its port (likely another local instance holds it): {e}");
+                told = true;
+            }
+            Err(_) => {}
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(retry_every) => {}
+            _ = &mut *cancel => return None,
+        }
+    }
+}
+
 /// State for probing a stale peer's last-known address on a lookup miss, and
 /// for logging a peer once when it crosses into staleness.
 #[derive(Default)]
@@ -75,6 +94,32 @@ pub(super) struct ProbeState {
     /// Keys of entries already logged as stale, so the crossing is logged
     /// once; an entry leaves the set when it is heard from again.
     pub(super) stale_logged: Mutex<std::collections::HashSet<String>>,
+    replies: Mutex<ProbeReplies>,
+    /// What the polls have said of each entry (`restarted`).
+    pub(super) answers: super::restarted::Answers,
+}
+
+#[derive(Default)]
+struct ProbeReplies {
+    generation: u64,
+    endpoints: HashMap<(String, u16), (u64, String)>,
+}
+
+impl ProbeReplies {
+    fn record(&mut self, peer: &UdpPeer) {
+        self.generation += 1;
+        self.endpoints.insert(
+            (peer.address.to_string(), peer.port),
+            (self.generation, peer.hostname.clone()),
+        );
+        if self.endpoints.len() > MAX_UDP_PEERS {
+            let oldest = self.endpoints.iter().min_by_key(|(_, (generation, _))| generation)
+                .map(|(endpoint, _)| endpoint.clone());
+            if let Some(oldest) = oldest {
+                self.endpoints.remove(&oldest);
+            }
+        }
+    }
 }
 
 /// Key prefix of a peer learned over UDP in `LanDiscovery::instances` (mDNS
@@ -318,7 +363,7 @@ pub(super) fn drop_udp_duplicates(instances: &mut HashMap<String, LanInstance>) 
 /// Where to send a probe: the limited broadcast address, plus each non-loopback
 /// IPv4 interface's directed broadcast. The limited broadcast alone leaves by
 /// one interface only on Windows, which is the wrong one on a host with a VPN or
-/// a virtual adapter (narko has four).
+/// a virtual adapter (niche has four).
 pub(super) fn probe_targets(
     broadcasts: impl IntoIterator<Item = Ipv4Addr>,
     port: u16,
@@ -398,31 +443,21 @@ fn best_stale_entry<'a>(
         .min_by_key(|i| probe_target_rank(i))
 }
 
-/// Whether a directed probe to `address` has been answered, seen in `entries`
-/// as an entry at that address heard from after `before`: the probed endpoint
-/// itself (`port`) refreshed, or — the peer restarted on another port, so its
-/// reply inserted a fresh entry — an entry for `hostname` at that address on a
-/// different port heard from at or after `sent_at`, the moment the probe went
-/// out. The `sent_at` bound is what stops an already-fresh sibling instance
-/// of the same host (another channel, another port, heard from by mDNS before
-/// the probe) from satisfying the changed-port clause before any reply
-/// arrives; the probed endpoint needs no such bound, as one address and port
-/// serve one instance. An entry for a different host at the same address (the
-/// address was handed to another machine) never counts.
-fn probe_reply_seen<'a>(
-    mut entries: impl Iterator<Item = &'a LanInstance>,
+/// Whether a directed probe to `address` has been answered: a UDP reply from that address for `hostname` (any port: the
+/// peer may have restarted on another one) recorded after the probe went out, `before` being the reply counter when it did.
+/// Counting replies, not whole-second times, is what stops an entry that was already fresh (a sibling instance of the
+/// same host heard from earlier in the same second) from satisfying the wait before any reply arrives. A reply from a
+/// different host at the same address (the address was handed to another machine) never counts.
+fn probe_reply_seen(
+    replies: &ProbeReplies,
     hostname: &str,
     address: &str,
-    port: u16,
     before: u64,
-    sent_at: u64,
 ) -> bool {
-    entries.any(|i| {
-        i.address == address
-            && ((i.port == port && i.last_seen > before)
-                || (i.port != port
-                    && i.last_seen >= sent_at
-                    && i.hostname.trim().eq_ignore_ascii_case(hostname.trim())))
+    replies.endpoints.iter().any(|((reply_address, _), (generation, reply_hostname))| {
+        reply_address == address
+            && *generation > before
+            && reply_hostname.trim().eq_ignore_ascii_case(hostname.trim())
     })
 }
 
@@ -471,26 +506,26 @@ impl LanDiscovery {
         let target = {
             let instances = self.instances.read();
             match stale_target_for_host(&instances, hostname, now) {
-                Some((_, entry)) => Some((entry.address.clone(), entry.port, entry.last_seen)),
+                Some((_, entry)) => Some(entry.address.clone()),
                 None => {
                     let quiet = super::recent_peers::kept_peers();
                     best_stale_entry(quiet.iter(), hostname, now)
-                        .map(|entry| (entry.address.clone(), entry.port, entry.last_seen))
+                        .map(|entry| entry.address.clone())
                 }
             }
         };
-        let Some((address, port, before)) = target else {
+        let Some(address) = target else {
             return false;
         };
-        let sent_at = agentmux_common::time::now_secs_u64();
+        let before = self.probe_state.replies.lock().generation;
         if !self.directed_probe(&address, DESKTOP_DISCOVERY_PORT).await {
             return false;
         }
         let deadline = std::time::Instant::now() + PROBE_REFRESH_WAIT;
         loop {
             {
-                let instances = self.instances.read();
-                if probe_reply_seen(instances.values(), hostname, &address, port, before, sent_at) {
+                let replies = self.probe_state.replies.lock();
+                if probe_reply_seen(&replies, hostname, &address, before) {
                     return true;
                 }
             }
@@ -519,21 +554,13 @@ impl LanDiscoveryController {
 }
 
 impl LanDiscovery {
-    /// Bind the discovery socket and run [`Self::udp_peer_loop_on`] over it. A
-    /// failed bind (most likely another local instance holds the port) is
-    /// logged at debug and ends the task; mDNS is unaffected.
-    pub(super) async fn udp_peer_loop(self: Arc<Self>, cancel: oneshot::Receiver<()>) {
-        let socket = match UdpSocket::bind(("0.0.0.0", DESKTOP_DISCOVERY_PORT)).await {
-            Ok(s) => s,
-            Err(e) => {
-                tracing::debug!(
-                    port = DESKTOP_DISCOVERY_PORT,
-                    "UDP peer discovery not started (bind failed, likely another local instance \
-                     holds this port): {e}"
-                );
-                return;
-            }
-        };
+    /// Bind the discovery socket and run [`Self::udp_peer_loop_on`] over it. A port
+    /// that is taken is tried again until it is free: the daemon before this one may
+    /// still be closing its socket, or another local instance holds it.
+    pub(super) async fn udp_peer_loop(self: Arc<Self>, mut cancel: oneshot::Receiver<()>) {
+        crate::backend::lan::reachable::opening("the UDP peer discovery");
+        let at = std::net::SocketAddr::from((Ipv4Addr::UNSPECIFIED, DESKTOP_DISCOVERY_PORT));
+        let Some(socket) = bind_when_free(at, UDP_RESPONDER_RETRY, &mut cancel).await else { return };
         if let Err(e) = socket.set_broadcast(true) {
             tracing::warn!(error = %e, "UDP peer discovery: cannot enable broadcast, not starting");
             return;
@@ -645,6 +672,9 @@ impl LanDiscovery {
         }
         let now = agentmux_common::time::now_secs_u64();
         let outcome = merge_udp_peer(&mut self.instances.write(), &peer, now);
+        if outcome != Merge::Dropped {
+            self.probe_state.replies.lock().record(&peer);
+        }
         match outcome {
             Merge::Inserted => {
                 tracing::info!(
@@ -653,6 +683,7 @@ impl LanDiscovery {
                     port = peer.port,
                     "LAN peer discovered (UDP broadcast)"
                 );
+                self.probe_state.answers.wake_if_twice(&self.instances.read());
                 self.broadcast_instances();
             }
             Merge::Refreshed => {}
@@ -667,13 +698,25 @@ impl LanDiscovery {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn a_discovery_port_that_is_held_is_taken_once_it_is_free() {
+        let holder = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let at = holder.local_addr().unwrap();
+        let (_running, mut cancel) = oneshot::channel();
+        let waiting = tokio::spawn(async move { bind_when_free(at, std::time::Duration::from_millis(20), &mut cancel).await });
+        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+        drop(holder);
+        let socket = tokio::time::timeout(std::time::Duration::from_secs(5), waiting).await.expect("taken in time").unwrap();
+        assert_eq!(socket.map(|s| s.local_addr().unwrap()), Some(at));
+    }
+
     fn src(ip: &str) -> std::net::SocketAddr {
         format!("{ip}:{DESKTOP_DISCOVERY_PORT}").parse().unwrap()
     }
 
     fn reply(id: &str, port: u64) -> Vec<u8> {
         serde_json::to_vec(&json!({
-            "type": UDP_RESPONSE_TYPE, "v": 1, "instance_id": id, "hostname": "area54",
+            "type": UDP_RESPONSE_TYPE, "v": 1, "instance_id": id, "hostname": "atrium",
             "version": "0.59.4", "port": port, "auth_key": "k-secret",
         }))
         .unwrap()
@@ -725,9 +768,9 @@ mod tests {
 
     #[test]
     fn a_well_formed_reply_from_a_lan_address_is_a_peer() {
-        let p = parse_peer_reply(&reply("abc", 29700), &src("10.0.0.26")).unwrap();
+        let p = parse_peer_reply(&reply("abc", 29700), &src("10.0.0.23")).unwrap();
         assert_eq!(p.instance_id, "abc");
-        assert_eq!(p.address, "10.0.0.26".parse::<IpAddr>().unwrap());
+        assert_eq!(p.address, "10.0.0.23".parse::<IpAddr>().unwrap());
         assert_eq!(p.port, 29700);
         assert_eq!(p.auth_key, "k-secret");
     }
@@ -736,14 +779,14 @@ mod tests {
     fn the_channel_is_read_when_present_and_optional_when_not() {
         let mut v: serde_json::Value = serde_json::from_slice(&reply("abc", 29700)).unwrap();
         assert_eq!(
-            parse_peer_reply(&serde_json::to_vec(&v).unwrap(), &src("10.0.0.26"))
+            parse_peer_reply(&serde_json::to_vec(&v).unwrap(), &src("10.0.0.23"))
                 .unwrap()
                 .channel,
             ""
         );
         v["channel"] = json!("dev-fix-lan");
         assert_eq!(
-            parse_peer_reply(&serde_json::to_vec(&v).unwrap(), &src("10.0.0.26"))
+            parse_peer_reply(&serde_json::to_vec(&v).unwrap(), &src("10.0.0.23"))
                 .unwrap()
                 .channel,
             "dev-fix-lan"
@@ -751,7 +794,7 @@ mod tests {
         // Oversize: dropped, the reply still counts.
         v["channel"] = json!("c".repeat(MAX_CHANNEL_LEN + 1));
         assert_eq!(
-            parse_peer_reply(&serde_json::to_vec(&v).unwrap(), &src("10.0.0.26"))
+            parse_peer_reply(&serde_json::to_vec(&v).unwrap(), &src("10.0.0.23"))
                 .unwrap()
                 .channel,
             ""
@@ -761,7 +804,7 @@ mod tests {
     #[test]
     fn the_install_id_is_read_when_well_formed_and_optional_when_not() {
         let mut v: serde_json::Value = serde_json::from_slice(&reply("abc", 29700)).unwrap();
-        let id_of = |v: &serde_json::Value| parse_peer_reply(&serde_json::to_vec(v).unwrap(), &src("10.0.0.26")).unwrap().install_id;
+        let id_of = |v: &serde_json::Value| parse_peer_reply(&serde_json::to_vec(v).unwrap(), &src("10.0.0.23")).unwrap().install_id;
         assert_eq!(id_of(&v), "", "an older peer sends none");
         v["install_id"] = json!("mw3am46w5weex4a4fqrc3avnua");
         assert_eq!(id_of(&v), "mw3am46w5weex4a4fqrc3avnua");
@@ -776,7 +819,7 @@ mod tests {
     fn the_os_is_read_when_it_is_a_plain_token_and_dropped_otherwise() {
         let mut v: serde_json::Value = serde_json::from_slice(&reply("abc", 29700)).unwrap();
         let os_of = |v: &serde_json::Value| {
-            parse_peer_reply(&serde_json::to_vec(v).unwrap(), &src("10.0.0.26"))
+            parse_peer_reply(&serde_json::to_vec(v).unwrap(), &src("10.0.0.23"))
                 .unwrap()
                 .os
         };
@@ -797,19 +840,19 @@ mod tests {
     #[test]
     fn a_reply_without_an_os_keeps_the_known_one() {
         let mut t = HashMap::new();
-        let mut with = peer("abc", "10.0.0.26", 29700);
+        let mut with = peer("abc", "10.0.0.23", 29700);
         with.os = "macos".into();
         merge_udp_peer(&mut t, &with, 100);
-        assert_eq!(t["udp:10.0.0.26:29700"].os, "macos");
-        merge_udp_peer(&mut t, &peer("abc", "10.0.0.26", 29700), 200);
-        assert_eq!(t["udp:10.0.0.26:29700"].os, "macos");
+        assert_eq!(t["udp:10.0.0.23:29700"].os, "macos");
+        merge_udp_peer(&mut t, &peer("abc", "10.0.0.23", 29700), 200);
+        assert_eq!(t["udp:10.0.0.23:29700"].os, "macos");
     }
 
     #[test]
     fn an_mdns_entry_with_no_os_learns_it_from_a_udp_reply() {
         let mut t = HashMap::new();
-        t.insert("mdns-full".to_string(), mdns_entry("abc", "10.0.0.26", 29700));
-        let mut udp = peer("abc", "10.0.0.26", 29700);
+        t.insert("mdns-full".to_string(), mdns_entry("abc", "10.0.0.23", 29700));
+        let mut udp = peer("abc", "10.0.0.23", 29700);
         udp.os = "linux".into();
         merge_udp_peer(&mut t, &udp, 100);
         assert_eq!(t["mdns-full"].os, "linux");
@@ -819,13 +862,13 @@ mod tests {
     fn the_address_is_the_datagrams_source_never_a_claimed_one() {
         let mut v: serde_json::Value = serde_json::from_slice(&reply("abc", 29700)).unwrap();
         v["address"] = json!("10.9.9.9");
-        let p = parse_peer_reply(&serde_json::to_vec(&v).unwrap(), &src("10.0.0.26")).unwrap();
-        assert_eq!(p.address.to_string(), "10.0.0.26");
+        let p = parse_peer_reply(&serde_json::to_vec(&v).unwrap(), &src("10.0.0.23")).unwrap();
+        assert_eq!(p.address.to_string(), "10.0.0.23");
     }
 
     #[test]
     fn replies_that_are_not_trustworthy_enough_to_record_are_refused() {
-        let ok = src("10.0.0.26");
+        let ok = src("10.0.0.23");
         // Not from the private ranges: a public host must not seed the table.
         assert!(parse_peer_reply(&reply("abc", 29700), &src("8.8.8.8")).is_none());
         // A probe, noise, another version.
@@ -858,10 +901,10 @@ mod tests {
     fn a_new_peer_is_recorded_under_a_udp_key_with_a_short_ttl() {
         let mut t = HashMap::new();
         assert_eq!(
-            merge_udp_peer(&mut t, &peer("abc", "10.0.0.26", 29700), 100),
+            merge_udp_peer(&mut t, &peer("abc", "10.0.0.23", 29700), 100),
             Merge::Inserted
         );
-        let e = &t["udp:10.0.0.26:29700"];
+        let e = &t["udp:10.0.0.23:29700"];
         assert_eq!(
             (e.last_seen, e.first_seen, e.other_ttl_secs),
             (100, 100, UDP_PEER_TTL_SECS)
@@ -873,13 +916,13 @@ mod tests {
     fn a_peer_mdns_already_knows_is_not_listed_twice() {
         // By address and port, whatever the TXT record says or has not said yet.
         for known in [
-            mdns_entry("abc", "10.0.0.26", 29700),
-            mdns_entry("", "10.0.0.26", 29700),
+            mdns_entry("abc", "10.0.0.23", 29700),
+            mdns_entry("", "10.0.0.23", 29700),
         ] {
             let mut t = HashMap::new();
             t.insert("agentmux-x._agentmux._tcp.local.".to_string(), known);
             assert_eq!(
-                merge_udp_peer(&mut t, &peer("abc", "10.0.0.26", 29700), 500),
+                merge_udp_peer(&mut t, &peer("abc", "10.0.0.23", 29700), 500),
                 Merge::Refreshed
             );
             assert_eq!(t.len(), 1, "no second entry");
@@ -894,24 +937,24 @@ mod tests {
     fn a_reply_without_a_channel_keeps_the_known_one() {
         // Codex P2 on #4241: an older build (or an oversize field) sends none.
         let mut t = HashMap::new();
-        merge_udp_peer(&mut t, &peer("abc", "10.0.0.26", 29700), 100);
-        assert_eq!(t["udp:10.0.0.26:29700"].channel, "stable");
-        let mut no_channel = peer("abc", "10.0.0.26", 29700);
+        merge_udp_peer(&mut t, &peer("abc", "10.0.0.23", 29700), 100);
+        assert_eq!(t["udp:10.0.0.23:29700"].channel, "stable");
+        let mut no_channel = peer("abc", "10.0.0.23", 29700);
         no_channel.channel = String::new();
         merge_udp_peer(&mut t, &no_channel, 200);
-        assert_eq!(t["udp:10.0.0.26:29700"].channel, "stable");
+        assert_eq!(t["udp:10.0.0.23:29700"].channel, "stable");
     }
 
     #[test]
     fn a_later_reply_updates_a_udp_entry_in_place() {
         let mut t = HashMap::new();
-        merge_udp_peer(&mut t, &peer("abc", "10.0.0.26", 29700), 100);
-        let mut renamed = peer("abc", "10.0.0.26", 29700);
-        renamed.hostname = "area54-renamed".into();
+        merge_udp_peer(&mut t, &peer("abc", "10.0.0.23", 29700), 100);
+        let mut renamed = peer("abc", "10.0.0.23", 29700);
+        renamed.hostname = "atrium-renamed".into();
         assert_eq!(merge_udp_peer(&mut t, &renamed, 200), Merge::Refreshed);
         assert_eq!(t.len(), 1);
-        let e = &t["udp:10.0.0.26:29700"];
-        assert_eq!((e.hostname.as_str(), e.last_seen), ("area54-renamed", 200));
+        let e = &t["udp:10.0.0.23:29700"];
+        assert_eq!((e.hostname.as_str(), e.last_seen), ("atrium-renamed", 200));
     }
 
     /// Codex P1 on #4241: the instance id is the release (`v<version>`), so two
@@ -920,22 +963,22 @@ mod tests {
     fn two_machines_on_the_same_release_are_two_peers() {
         let mut t = HashMap::new();
         assert_eq!(
-            merge_udp_peer(&mut t, &peer("v0.59.5", "10.0.0.26", 29700), 1),
+            merge_udp_peer(&mut t, &peer("v0.59.5", "10.0.0.23", 29700), 1),
             Merge::Inserted
         );
         assert_eq!(
-            merge_udp_peer(&mut t, &peer("v0.59.5", "10.0.0.195", 29700), 1),
+            merge_udp_peer(&mut t, &peer("v0.59.5", "10.0.0.180", 29700), 1),
             Merge::Inserted
         );
         assert_eq!(t.len(), 2);
         // And an mDNS entry for one of them does not swallow the other.
         t.insert(
             "mdns-a".into(),
-            mdns_entry("v0.59.5", "10.0.0.26", 29700),
+            mdns_entry("v0.59.5", "10.0.0.23", 29700),
         );
         drop_udp_duplicates(&mut t);
-        assert!(t.contains_key("udp:10.0.0.195:29700"));
-        assert!(!t.contains_key("udp:10.0.0.26:29700"));
+        assert!(t.contains_key("udp:10.0.0.180:29700"));
+        assert!(!t.contains_key("udp:10.0.0.23:29700"));
     }
 
     #[test]
@@ -975,14 +1018,14 @@ mod tests {
     #[test]
     fn an_mdns_resolution_after_the_udp_one_replaces_it() {
         let mut t = HashMap::new();
-        merge_udp_peer(&mut t, &peer("abc", "10.0.0.26", 29700), 100);
+        merge_udp_peer(&mut t, &peer("abc", "10.0.0.23", 29700), 100);
         merge_udp_peer(&mut t, &peer("other", "10.0.0.40", 29700), 100);
         t.insert(
             "agentmux-x._agentmux._tcp.local.".to_string(),
-            mdns_entry("abc", "10.0.0.26", 29700),
+            mdns_entry("abc", "10.0.0.23", 29700),
         );
         drop_udp_duplicates(&mut t);
-        assert!(!t.contains_key("udp:10.0.0.26:29700"));
+        assert!(!t.contains_key("udp:10.0.0.23:29700"));
         assert!(
             t.contains_key("udp:10.0.0.40:29700"),
             "an unrelated UDP peer stays"
@@ -1028,11 +1071,11 @@ mod tests {
         );
     }
 
-    /// A `LanDiscovery` with a real (idle) mDNS daemon but none of `start()`'s
+    /// A `LanDiscovery` with no mDNS daemon and none of `start()`'s
     /// registration or tasks, as `handle_event_tests` builds one.
     fn instance(id: &str, host: &str, port: u16, key: &str) -> Arc<LanDiscovery> {
         Arc::new(LanDiscovery {
-            daemon: ServiceDaemon::new().expect("daemon construction (no register/browse)"),
+            daemon: None,
             instances: Arc::new(RwLock::new(HashMap::new())),
             instance_id: id.to_string(),
             event_bus: Arc::new(crate::backend::eventbus::EventBus::new()),
@@ -1161,7 +1204,7 @@ mod tests {
         for (age, listed) in [(0, true), (floor - 5, true), (floor + 5, false)] {
             merge_udp_peer(
                 &mut a.instances.write(),
-                &peer("abc", "10.0.0.26", 29700),
+                &peer("abc", "10.0.0.23", 29700),
                 now - age,
             );
             assert_eq!(a.get_instances().len(), usize::from(listed), "age {age}s");
@@ -1175,13 +1218,13 @@ mod tests {
     #[test]
     fn a_restarted_peer_keeps_one_entry_under_its_new_id() {
         let mut t = HashMap::new();
-        merge_udp_peer(&mut t, &peer("v0.59.4", "10.0.0.26", 29700), 100);
+        merge_udp_peer(&mut t, &peer("v0.59.4", "10.0.0.23", 29700), 100);
         assert_eq!(
-            merge_udp_peer(&mut t, &peer("v0.59.5", "10.0.0.26", 29700), 200),
+            merge_udp_peer(&mut t, &peer("v0.59.5", "10.0.0.23", 29700), 200),
             Merge::Refreshed
         );
         assert_eq!(t.len(), 1, "{:?}", t.keys().collect::<Vec<_>>());
-        let e = &t["udp:10.0.0.26:29700"];
+        let e = &t["udp:10.0.0.23:29700"];
         assert_eq!(
             (e.instance_id.as_str(), e.first_seen, e.last_seen),
             ("v0.59.5", 100, 200)
@@ -1194,10 +1237,10 @@ mod tests {
         let mut stale_v6 = mdns_entry("b", LINK_LOCAL_V6_FOR_TEST, 29700);
         stale_v6.hostname = "HostB".into();
         stale_v6.last_seen = now - 5000;
-        let mut stale_v4 = mdns_entry("b", "10.0.0.26", 29700);
+        let mut stale_v4 = mdns_entry("b", "10.0.0.23", 29700);
         stale_v4.hostname = "hostb".into();
         stale_v4.last_seen = now - 9000;
-        let mut fresh = mdns_entry("b", "10.0.0.27", 29700);
+        let mut fresh = mdns_entry("b", "10.0.0.24", 29700);
         fresh.hostname = "hostb".into();
         fresh.last_seen = now;
         let mut elsewhere = mdns_entry("c", "10.0.0.28", 29700);
@@ -1210,7 +1253,7 @@ mod tests {
         table.insert("elsewhere".to_string(), elsewhere);
         let (key, entry) = stale_target_for_host(&table, "HOSTB", now).unwrap();
         assert_eq!(key, "v4", "routable IPv4 beats link-local, and a fresh entry is not probed");
-        assert_eq!(entry.address, "10.0.0.26");
+        assert_eq!(entry.address, "10.0.0.23");
         assert!(stale_target_for_host(&table, "nosuchhost", now).is_none());
     }
 
@@ -1219,15 +1262,15 @@ mod tests {
     #[test]
     fn a_swept_peers_last_address_is_still_a_probe_target_from_the_quiet_cache() {
         let now = agentmux_common::time::now_secs_u64();
-        let mut swept = mdns_entry("b", "10.0.0.26", 29700);
+        let mut swept = mdns_entry("b", "10.0.0.23", 29700);
         swept.hostname = "hostb".into();
         swept.last_seen = now - 9000;
-        let mut fresh = mdns_entry("b", "10.0.0.27", 29700);
+        let mut fresh = mdns_entry("b", "10.0.0.24", 29700);
         fresh.hostname = "hostb".into();
         fresh.last_seen = now;
         let quiet = vec![swept, fresh];
         let found = best_stale_entry(quiet.iter(), "hostb", now).unwrap();
-        assert_eq!(found.address, "10.0.0.26");
+        assert_eq!(found.address, "10.0.0.23");
         assert!(best_stale_entry(quiet.iter(), "otherhost", now).is_none());
     }
 
@@ -1237,29 +1280,47 @@ mod tests {
     /// address now answers as a different host.
     #[test]
     fn a_probe_reply_is_recognised_at_the_probed_endpoint_and_at_a_changed_port() {
-        let mut entry = |hostname: &str, address: &str, port: u16, last_seen: u64| {
-            let mut e = mdns_entry("id", address, port);
-            e.hostname = hostname.into();
-            e.last_seen = last_seen;
-            e
-        };
-        let before = 100;
-        let sent_at = 200;
-        let seen = |entries: &Vec<LanInstance>| probe_reply_seen(entries.iter(), "hostb", "10.0.0.26", 29700, before, sent_at);
-        let refreshed = vec![entry("hostb", "10.0.0.26", 29700, 101)];
-        assert!(seen(&refreshed), "the probed endpoint refreshed");
-        let changed_port = vec![entry("HostB", "10.0.0.26", 29701, sent_at)];
-        assert!(seen(&changed_port), "heard at a changed port once the probe went out");
-        let handed_over = vec![entry("otherhost", "10.0.0.26", 29701, sent_at)];
-        assert!(!seen(&handed_over), "the address now answers as another host");
-        let still_stale = vec![entry("hostb", "10.0.0.26", 29701, before)];
-        assert!(!seen(&still_stale));
-        let elsewhere = vec![entry("hostb", "10.0.0.27", 29701, sent_at)];
-        assert!(!seen(&elsewhere));
-        // A sibling instance of the same host (another channel, another port)
-        // already fresh from mDNS before the probe went out is not a reply.
-        let sibling = vec![entry("hostb", "10.0.0.26", 29701, sent_at - 1)];
-        assert!(!seen(&sibling), "already fresh before the probe was sent");
+        for port in [29700, 29701] {
+            let mut replies = ProbeReplies::default();
+            let before = replies.generation;
+            let mut reply = peer("id", "10.0.0.23", port);
+            reply.hostname = "HostB".into();
+            replies.record(&reply);
+            assert!(probe_reply_seen(&replies, "hostb", "10.0.0.23", before));
+            assert!(!probe_reply_seen(&replies, "otherhost", "10.0.0.23", before));
+            assert!(!probe_reply_seen(&replies, "hostb", "10.0.0.24", before));
+        }
+    }
+
+    #[test]
+    fn an_unchanged_sibling_is_not_a_reply_but_a_same_second_update_is() {
+        let mut table = HashMap::new();
+        let mut replies = ProbeReplies::default();
+        let mut sibling = peer("sibling", "10.0.0.23", 29701);
+        sibling.hostname = "hostb".into();
+        merge_udp_peer(&mut table, &sibling, 200);
+        replies.record(&sibling);
+        let before = replies.generation;
+        assert!(!probe_reply_seen(&replies, "hostb", "10.0.0.23", before));
+        merge_udp_peer(&mut table, &sibling, 200);
+        assert!(!probe_reply_seen(&replies, "hostb", "10.0.0.23", before));
+        replies.record(&sibling);
+        assert!(probe_reply_seen(&replies, "hostb", "10.0.0.23", before));
+        assert_eq!(table.values().next().unwrap().last_seen, 200);
+    }
+
+    #[test]
+    fn reply_history_is_bounded_and_keeps_the_latest_endpoint_update() {
+        let mut replies = ProbeReplies::default();
+        for offset in 0..=MAX_UDP_PEERS {
+            replies.record(&peer("id", "10.0.0.23", 29700 + offset as u16));
+        }
+        assert_eq!(replies.endpoints.len(), MAX_UDP_PEERS);
+        assert!(!replies.endpoints.contains_key(&("10.0.0.23".into(), 29700)));
+        let before = replies.generation;
+        replies.record(&peer("id", "10.0.0.23", 29701));
+        assert_eq!(replies.endpoints.len(), MAX_UDP_PEERS);
+        assert!(replies.endpoints[&("10.0.0.23".into(), 29701)].0 > before);
     }
 
     const LINK_LOCAL_V6_FOR_TEST: &str = "fe80::1";
@@ -1296,6 +1357,7 @@ mod tests {
         }
         assert!(a.probe_state.socket.lock().is_some());
 
+        let before = a.probe_state.replies.lock().generation;
         assert!(a.directed_probe("127.0.0.1", addr_b.port()).await, "first probe sent");
         assert!(!a.directed_probe("127.0.0.1", addr_b.port()).await, "rate-limited");
 
@@ -1310,6 +1372,7 @@ mod tests {
         let listed = a.get_all_instances();
         assert_eq!(listed.len(), 1, "the reply refreshed the stale entry: {listed:?}");
         assert_eq!(listed[0].hostname, "host-b");
+        assert!(probe_reply_seen(&a.probe_state.replies.lock(), "host-b", "127.0.0.1", before));
     }
 
     /// When the loop ends the held socket is released, so the port is free for

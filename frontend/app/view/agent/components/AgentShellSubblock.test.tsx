@@ -141,11 +141,25 @@ function resolveDeferredResync(id: string) {
 }
 
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+// What the server says a shell is doing when asked, by sub-block id. As the real call, asking reads which tab is
+// active (mos.ts sends it along), so a caller inside an effect can come to depend on it.
+const { askedStatus, activeTab } = vi.hoisted(() => ({
+    askedStatus: new Map<string, Record<string, unknown>>(),
+    activeTab: { read: (): string => "tab-1" },
+}));
+vi.mock("@/app/store/services", () => ({
+    BlockService: {
+        GetControllerStatus: vi.fn((id: string) => {
+            activeTab.read();
+            return Promise.resolve(askedStatus.get(id) ?? null);
+        }),
+    },
+}));
 vi.mock("@/util/clipboard", () => ({
     readText: vi.fn(() => Promise.resolve("pasted text")),
     writeText: vi.fn(() => Promise.resolve()),
 }));
-vi.mock("@/app/store/ws", () => ({ sendWSCommand: vi.fn() }));
+vi.mock("@/app/store/ws", () => ({ sendWSCommand: vi.fn(), addWSReconnectHandler: vi.fn() }));
 
 vi.mock("@/app/store/global", async () => {
     const { createSignal: realCreateSignal } = await import("solid-js");
@@ -281,6 +295,7 @@ beforeEach(() => {
     seedData.clear();
     mpsHandlers.clear();
     mpsPersisted.clear();
+    askedStatus.clear();
     resyncDeferreds.clear();
     resyncRejections.clear();
     termWrapInstances.length = 0;
@@ -701,6 +716,33 @@ describe("AgentShellSubblock — shell exit collapses the drawer (SPEC_AGENT_PAN
         expect(onShellExited).toHaveBeenCalledTimes(1);
     });
 
+    /** The broker replays a saved status once per connection for a shell, so a drawer closed and opened again
+     *  hears no "running" before the person types `exit`. */
+    it("collapses on exit in a reopened drawer, which no status is replayed to", async () => {
+        askedStatus.set("reopened-shell", { shellprocstatus: "running" });
+        const [tab, switchTab] = createSignal("tab-1");
+        activeTab.read = tab;
+        queueSeedMeta("block:reopened-shell", {});
+        const onShellExited = vi.fn();
+        render(() => (
+            <AgentShellSubblock
+                parentBlockId="parent-1"
+                cwd="/tmp"
+                existingSubBlockId="reopened-shell"
+                onSubBlockCreated={() => {}}
+                onShellExited={onShellExited}
+            />
+        ));
+        resolveSeedFetch("block:reopened-shell");
+        await waitFor(() => expect(termWrapInstances.length).toBe(1));
+
+        switchTab("tab-2"); // must not start the watch over, unarmed
+
+        emitControllerStatus("reopened-shell", { shellprocstatus: "done", shellprocexitcode: 0 });
+
+        expect(onShellExited).toHaveBeenCalledTimes(1);
+    });
+
     it("unsubscribes on unmount", async () => {
         const { onShellExited } = await mountAttached("unmounting-shell");
         cleanup();
@@ -845,6 +887,30 @@ describe("AgentShellSubblock — shell exit collapses the drawer (SPEC_AGENT_PAN
 
         const subBlockId = "vanished-block";
         queueSeedMeta(`block:${subBlockId}`, {});
+
+        render(() => (
+            <AgentShellSubblock
+                parentBlockId="parent-1"
+                cwd="/tmp"
+                existingSubBlockId={subBlockId}
+                onSubBlockCreated={() => {}}
+            />
+        ));
+        resolveSeedFetch(`block:${subBlockId}`);
+        await waitFor(() => expect(RpcApi.CreateSubBlockCommand).toHaveBeenCalled());
+
+        expect(RpcApi.DeleteSubBlockCommand).not.toHaveBeenCalled();
+    });
+
+    /** A reopened drawer asks for the status. That answer is there to watch a live shell: an old exit in it must not
+     *  delete the block, and the output with it. */
+    it("does not delete when only the asked-for status says the shell exited", async () => {
+        const { RpcApi } = await import("@/app/store/rpc-api");
+        (RpcApi.ControllerResyncCommand as any).mockRejectedValueOnce(new Error("already exited"));
+
+        const subBlockId = "exited-while-drawer-was-closed";
+        queueSeedMeta(`block:${subBlockId}`, {});
+        askedStatus.set(subBlockId, { shellprocstatus: "done", shellprocexitcode: 0 });
 
         render(() => (
             <AgentShellSubblock

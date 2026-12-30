@@ -1,0 +1,9 @@
+diag sync urlAtom= addressBar= focused=false willUpdate=false
+listen browser-pane-shortcut
+rpc ListBookmarks
+never read rows=["Couldn't read your bookmarks"]
+why=disk unavailable
+rpc ListBookmarks
+read rows=["Docs"]
+rpc ListBookmarks
+unread again rows=["Couldn't read your bookmarks","Docs"]

@@ -45,6 +45,15 @@
     }
   },
   {
+    "event": "agent-words-returned",
+    "payloadTs": {
+      "imports": [
+        "WordsReturnedEvent"
+      ],
+      "name": "WordsReturnedEvent"
+    }
+  },
+  {
     "event": "agent:endpoint-notice",
     "payloadTs": {
       "imports": [
@@ -756,6 +765,15 @@
     }
   },
   {
+    "event": "jekt:waiting",
+    "payloadTs": {
+      "imports": [
+        "JektWaitView"
+      ],
+      "name": "JektWaitView"
+    }
+  },
+  {
     "event": "jektheld",
     "payloadTs": {
       "imports": [
@@ -966,6 +984,15 @@
     }
   },
   {
+    "event": "packs:changed",
+    "payloadTs": {
+      "imports": [
+        "PacksChangedEvent"
+      ],
+      "name": "PacksChangedEvent"
+    }
+  },
+  {
     "event": "pane:agentopened",
     "payloadTs": {
       "imports": [
@@ -990,15 +1017,6 @@
         "PeopleChangedEvent"
       ],
       "name": "PeopleChangedEvent"
-    }
-  },
-  {
-    "event": "pinasks",
-    "payloadTs": {
-      "imports": [
-        "PinAsksEvent"
-      ],
-      "name": "PinAsksEvent"
     }
   },
   {
@@ -1084,6 +1102,15 @@
         "SensitiveView"
       ],
       "name": "SensitiveView"
+    }
+  },
+  {
+    "event": "sensitive:unknown",
+    "payloadTs": {
+      "imports": [
+        "SensitiveUnknownEvent"
+      ],
+      "name": "SensitiveUnknownEvent"
     }
   },
   {

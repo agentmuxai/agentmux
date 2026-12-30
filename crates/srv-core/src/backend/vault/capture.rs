@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use agentmux_common::api_types::{CaptureFrom, CaptureInto, CaptureRule};
 use agentmux_common::time::now_ms;
+use agentmux_common::typed_secrets::holds_marker;
 use serde_json::value::RawValue;
 use zeroize::Zeroizing;
 
@@ -444,6 +445,20 @@ impl Capture {
         self.rules.iter().map(|r| &r.into).filter(|i| matches!(i, Target::Existing { .. }))
     }
 
+    /// Whether the Vault would take each new entry's fields, asked before anything is read: a page may show a value, or
+    /// give a file, only once. The same settling and checks as [`Capture::store`], with a stand-in for the value.
+    pub fn check_fields(&self) -> Result<(), String> {
+        for rule in &self.rules {
+            let Target::New { kind, label, part, fields, .. } = &rule.into else { continue };
+            let k = kinds::agent_kind(kind).ok_or_else(|| format!("unknown kind {kind:?}"))?;
+            let mut parts = Parts([(part.to_string(), "x".to_string())].into());
+            let mut fields: BTreeMap<String, String> = fields.iter().filter(|(_, v)| !v.trim().is_empty()).map(|(k, v)| (k.clone(), v.trim().to_string())).collect();
+            card::settle(k.name, &mut fields, &mut parts)?;
+            validate(k, label, &fields, &[], &parts)?;
+        }
+        Ok(())
+    }
+
     /// What this capture counts as for an agent's pace, a rule each.
     pub fn acts(&self) -> Vec<super::pace::Act> {
         self.rules
@@ -503,6 +518,10 @@ impl Capture {
     /// entry one replaces changed, or was deleted or made again, while the command
     /// ran. Each old main value is kept as a version in the same transaction.
     pub fn store(&self, store: &Store, found: &[Found]) -> Result<Vec<String>, String> {
+        // The text a read shows in place of a value typed from the Vault is never a value: saving it would lose a real one.
+        if found.iter().any(|f| holds_marker(&f.value) || f.also.iter().any(|(_, x)| holds_marker(&x.value))) {
+            return Err("what was read holds a value from the Vault, hidden, so nothing was saved".into());
+        }
         let _writing = super::write_lock();
         let key = seal::key(store.vault_count().map_err(|e| e.to_string())? == 0)?;
         let now = now_ms();
@@ -571,6 +590,11 @@ impl Capture {
         versions::prune(store);
         if !store.vault_capture_commit(&writes).map_err(|e| e.to_string())? {
             return Err("an entry it replaces changed while the command ran, so nothing was stored".into());
+        }
+        for write in &writes {
+            if let CaptureWrite::Replace { row, was, .. } = write {
+                super::signins::offer_again(store, &row.id, was);
+            }
         }
         let target = clip(&self.cmd, 160);
         for (id, label) in &made {

@@ -55,7 +55,10 @@ else
     # and limiting the diff hides the deletions (the bug that made batch C's
     # rename exemption a silent no-op). Pure renames are skipped for the same
     # reason as in check-doc-status.sh — relocating a file asserts nothing.
-    mapfile -t files < <(
+    files=()
+    while IFS= read -r line; do
+        files+=("$line")
+    done < <(
         node "$(dirname "${BASH_SOURCE[0]}")/lib/branch-changes.mjs" --ref "$ref" 2>/dev/null | awk '
             $1 == "R100" { next }
             $1 ~ /^R/    { print $3; next }

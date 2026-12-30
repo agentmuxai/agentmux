@@ -11,6 +11,15 @@
 /** The editor overlay's width beside the tile: the node's fields at a readable measure. */
 export const EDITOR_W = 248;
 
+/**
+ * Whether the editor docks full-width at the canvas bottom: the visible flow width
+ * (canvas width at the viewport zoom) cannot hold tile + editor side by side. Shared
+ * with the canvas's edge fades, which stand down where the docked editor sits.
+ */
+export function editorDocksAtBottom(canvasWidth: number, zoom: number, tileW: number, editorW: number = EDITOR_W): boolean {
+    return zoom > 0 && canvasWidth / zoom < tileW + 12 + editorW;
+}
+
 // How tall the overlay may grow beside the tile, and as a bottom dock (taller field
 // lists scroll inside it).
 const EDITOR_MAX_H = 480;
@@ -43,7 +52,7 @@ export function editorOverlayStyle(input: EditorOverlayInput) {
     const vx1 = (canvas.w - viewport.x) / zoom;
     const vy0 = -viewport.y / zoom;
     const vy1 = (canvas.h - viewport.y) / zoom;
-    if (vx1 - vx0 < tileW + 12 + editorW) {
+    if (editorDocksAtBottom(canvas.w, zoom, tileW, editorW)) {
         const dockH = Math.min(vy1 - vy0, EDITOR_DOCK_H);
         // Inset past the zoom controls (26px wide, 8px in, at the canvas's bottom-left):
         // they are a sibling stacking context above the viewport layer, so no z-index

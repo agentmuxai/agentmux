@@ -20,6 +20,12 @@
 //!   is never shown from it taken out on the host (`filter`).
 
 pub mod audit;
+pub mod away;
+pub mod away_check;
+pub mod away_computer;
+pub mod away_grant;
+pub mod away_proof;
+pub mod away_seal;
 pub mod cert;
 pub mod client;
 pub mod feed;
@@ -34,7 +40,7 @@ pub mod terminal;
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU16, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use tokio_util::sync::CancellationToken;
@@ -146,6 +152,17 @@ pub struct ViewerService {
     data_dir: Option<PathBuf>,
     tls: parking_lot::Mutex<Option<Arc<cert::ViewerTls>>>,
     pub pairing: pairing::Pairing,
+    /// The challenges my computers sign to connect with no code.
+    pub challenges: parking_lot::Mutex<pairing::Challenges>,
+    /// Why a computer of mine that is ticked could not be told so, by its install id: `too_old` or `unreached`.
+    pub offer_trouble: parking_lot::Mutex<HashMap<String, &'static str>>,
+    /// When a computer of mine that is ticked was last offered to again because it asked, by its install id.
+    pub asked_again: parking_lot::Mutex<HashMap<String, std::time::Instant>>,
+    /// For a computer of mine whose offer this one could not connect to at the last try: the port it offered.
+    pub connect_trouble: parking_lot::Mutex<HashMap<String, u16>>,
+    /// How often Fleet asked the account about announced computers this minute: when the minute began, and the count for
+    /// each announcing address.
+    pub announced_asks: parking_lot::Mutex<(Option<std::time::Instant>, HashMap<String, u32>)>,
     pub hub: Arc<feed::FeedHub>,
     feeds: Arc<parking_lot::Mutex<FeedRegistry>>,
     max_per_device: usize,
@@ -167,6 +184,10 @@ pub struct ViewerService {
     pub nonces: parking_lot::Mutex<signing::NonceLog>,
     /// When each device last sent each agent a message: `(device, agent)` -> unix ms.
     sent_to: parking_lot::Mutex<HashMap<(String, String), i64>>,
+    /// The grants AgentMux Away has used lately (see [`away`]).
+    away_seen: parking_lot::Mutex<away::SeenGrants>,
+    /// When this viewer service started (unix ms): a grant issued before it is refused (see [`away`]).
+    away_since: AtomicI64,
 }
 
 impl ViewerService {
@@ -187,6 +208,11 @@ impl ViewerService {
             data_dir,
             tls: parking_lot::Mutex::new(None),
             pairing: pairing::Pairing::new(),
+            challenges: Default::default(),
+            offer_trouble: Default::default(),
+            asked_again: Default::default(),
+            connect_trouble: Default::default(),
+            announced_asks: Default::default(),
             hub,
             feeds: Arc::new(parking_lot::Mutex::new(FeedRegistry::default())),
             max_per_device,
@@ -198,6 +224,8 @@ impl ViewerService {
             sends: parking_lot::Mutex::new(sends::SendLedger::default()),
             nonces: parking_lot::Mutex::new(signing::NonceLog::default()),
             sent_to: parking_lot::Mutex::new(HashMap::new()),
+            away_seen: parking_lot::Mutex::new(away::SeenGrants::default()),
+            away_since: AtomicI64::new(agentmux_common::time::now_ms()),
         })
     }
 
@@ -206,6 +234,7 @@ impl ViewerService {
     /// strip and chip.
     pub fn install_global(&self, broker: Arc<crate::backend::mps::Broker>) {
         let _ = ADVERTISED_PORT.set(Arc::clone(&self.advertised_port));
+        self.install_away();
         self.set_watching_hook(Arc::new(move || {
             broker.publish_event::<crate::backend::mps_events::ViewerWatchingChanged>(&(), vec![], 0);
         }));
@@ -297,6 +326,11 @@ impl ViewerService {
             hook();
         }
         Ok(FeedLease { registry: Arc::clone(&self.feeds), device_id: device_id.to_string(), id, token, on_close: None })
+    }
+
+    /// Whether `device_id` has a feed open now.
+    pub fn has_feed(&self, device_id: &str) -> bool {
+        self.feeds.lock().by_device.get(device_id).is_some_and(|list| !list.is_empty())
     }
 
     /// Close every open feed of `device_id` (it was revoked, or the host's person stopped its viewing). Returns

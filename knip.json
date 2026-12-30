@@ -10,6 +10,8 @@
         "test/fixtures/fake-upload/server.mjs",
         "frontend/**/*.{darwin,linux}.{ts,tsx}",
         "frontend/web-host/web-host-module.ts",
+        "frontend/demo-host/demo-host-module.ts",
+        "frontend/demo-host/shiki-engine.ts",
         "frontend/app/view/drone/drone-layout-runner.ts"
     ],
     "ignore": ["docs/examples/**"],
@@ -18,7 +20,6 @@
         "public/**",
         "docs/specs/**/*_mocks/**",
         "sdk/**/*.css",
-        "scripts/perf/census/lab-census.ts",
         "frontend/app/chat/chat-presence-view.tsx",
         "frontend/app/chat/chat-presence.scss",
         "frontend/**/*.{darwin,linux,win32}.scss"

@@ -283,6 +283,9 @@ async fn trying_the_reopen_again_leaves_the_agents_that_are_back_in_place() {
 
     close(state, &t.other.oid).await;
     assert!(rpc(state, "TakeClosedWindow", vec![json!(t.other.workspaceid)]).await.success);
+    // A second take while it opens is refused; the host that could not open the window releases it first.
+    assert!(!rpc(state, "TakeClosedWindow", vec![json!(t.other.workspaceid)]).await.success, "already opening");
+    assert!(rpc(state, "ReleaseClosedWindow", vec![json!(t.other.workspaceid)]).await.success);
     assert!(rpc(state, "TakeClosedWindow", vec![json!(t.other.workspaceid)]).await.success, "tried again");
 
     assert_eq!(in_tab(state, &t.agent).await.as_deref(), Some(t.tab.as_str()));
@@ -336,6 +339,52 @@ async fn switching_workspace_parks_its_agents_and_switching_back_puts_them_back(
     assert!(blockcontroller::get_controller(&agent).is_some(), "still running");
 }
 
+/// A window that holds nothing but an agent: its tab is empty while the agent is parked, and it is still the window that comes back.
+#[tokio::test]
+async fn switching_back_to_a_window_with_only_an_agent_brings_back_that_window() {
+    use crate::server::service::user_workspace_switch::{tests::workspace_rpc, wait_for_switch};
+    let state = fresh_state().await;
+    set_always_available(&state, true);
+    let main = open_window(&state, "main", false).await;
+    let tab = first_tab(&state, &main.workspaceid);
+    let agent = seed_agent_block(&state, &tab, "ag-alone").await;
+    for block in block_ids(&state, &main.workspaceid).into_iter().filter(|b| *b != agent) {
+        crate::sagas::park_agents_tests::dispatch_apply(&state, Command::DeleteBlock { tab_id: tab.clone(), block_id: block }).await;
+    }
+    assert_eq!(block_ids(&state, &main.workspaceid), vec![agent.clone()], "nothing but the agent");
+    register_stub(&agent, BLOCK_CONTROLLER_PERSISTENT, STATUS_RUNNING, false);
+    let default_id = user_workspace::current_id(&state.mstore).unwrap();
+
+    let ret = workspace_rpc(&state, "CreateUserWorkspace", vec![json!("Workspace 2"), json!(main.oid)]).await;
+    assert!(ret.success, "{:?}", ret.error);
+    wait_for_switch().await;
+    assert_eq!(parked_meta(&state, &agent), (true, tab.clone()));
+
+    let ret = workspace_rpc(&state, "SwitchUserWorkspace", vec![json!(default_id), json!(main.oid)]).await;
+    assert!(ret.success, "{:?}", ret.error);
+    wait_for_switch().await;
+
+    assert_eq!(in_tab(&state, &agent).await.as_deref(), Some(tab.as_str()), "back in its tab");
+    assert!(!parked_meta(&state, &agent).0, "no longer parked");
+    let shown = state.mstore.get::<crate::backend::obj::Window>(&main.oid).unwrap().unwrap().workspaceid;
+    assert_eq!(shown, main.workspaceid, "the window shows what it showed before, not a copy");
+}
+
+/// The parked agent of such a window is gone: nothing can go back into its tabs, so they are not reused.
+#[tokio::test]
+async fn a_window_whose_only_agent_is_gone_has_nothing_to_go_back() {
+    use crate::sagas::park_agents::any_can_go_back;
+    let t = window_with_an_agent("ag-gone", false).await;
+    let ws = &t.other.workspaceid;
+    let parked = vec![t.agent.clone()];
+    assert!(!any_can_go_back(&t.state.mstore, ws, &parked), "it is in its tab, not parked");
+    close(&t.state, &t.other.oid).await;
+    assert!(any_can_go_back(&t.state.mstore, ws, &parked));
+    assert!(!any_can_go_back(&t.state.mstore, "another-workspace", &parked));
+    t.state.mstore.delete::<Block>(&t.agent).unwrap();
+    assert!(!any_can_go_back(&t.state.mstore, ws, &parked));
+}
+
 /// With the setting off a switch parks nothing, as before.
 #[tokio::test]
 async fn with_the_setting_off_a_switch_parks_no_agent() {
@@ -352,4 +401,63 @@ async fn with_the_setting_off_a_switch_parks_no_agent() {
     wait_for_switch().await;
 
     assert_eq!(in_tab(&state, &agent).await.as_deref(), Some(tab.as_str()), "left in its tab, not parked");
+}
+
+/// Notes which way it was shut down.
+struct Remote(String, std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>);
+
+impl blockcontroller::Controller for Remote {
+    fn start(&self, _: crate::backend::obj::MetaMapType, _: Option<Value>, _: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn stop(&self, _: bool, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn shutdown(&self, _: std::time::Instant) -> blockcontroller::ShutdownFuture {
+        self.1.lock().unwrap().push("ended");
+        Box::pin(async { blockcontroller::StopOutcome::Stopped })
+    }
+    fn shutdown_keeping(&self, _: std::time::Instant) -> blockcontroller::ShutdownFuture {
+        self.1.lock().unwrap().push("kept");
+        Box::pin(async { blockcontroller::StopOutcome::Stopped })
+    }
+    fn get_runtime_status(&self) -> blockcontroller::BlockControllerRuntimeStatus {
+        blockcontroller::BlockControllerRuntimeStatus { blockid: self.0.clone(), ..Default::default() }
+    }
+    fn send_input(&self, _: blockcontroller::BlockInputUnion, _: Option<u64>) -> Result<(), String> {
+        Ok(())
+    }
+    fn controller_type(&self) -> &str {
+        "shell"
+    }
+    fn block_id(&self) -> &str {
+        &self.0
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// Closing a window that stays listed, the last window (a quit), and one that is removed: only the last ends what a
+/// terminal holds on another computer.
+#[tokio::test]
+async fn a_kept_window_leaves_its_remote_sessions_and_a_removed_one_ends_them() {
+    let state = fresh_state().await;
+    let main = open_window(&state, "main", false).await;
+    let (listed, removed) = (open_window(&state, "window-2", false).await, open_window(&state, "window-3", false).await);
+    let mut how = Vec::new();
+    for w in [&listed, &removed, &main] {
+        let term = add_user_pane(&state, &w.workspaceid, "term").await;
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        blockcontroller::register_controller(&term, std::sync::Arc::new(Remote(term.clone(), seen.clone())));
+        how.push(seen);
+    }
+    assert!(rpc(&state, "DiscardWorkspaceOnClose", vec![json!(removed.oid)]).await.success);
+
+    for w in [&listed, &removed, &main] {
+        close(&state, &w.oid).await;
+    }
+
+    let how: Vec<Vec<&str>> = how.iter().map(|h| h.lock().unwrap().clone()).collect();
+    assert_eq!(how, vec![vec!["kept"], vec!["ended"], vec!["kept"]], "listed, removed, last");
 }

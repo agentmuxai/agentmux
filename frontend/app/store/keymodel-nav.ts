@@ -3,10 +3,11 @@
 
 import { atoms, MOS } from "@/app/store/global";
 import { refocusNode } from "@/app/store/block-component-registry";
-import { setActiveTab } from "@/app/store/tab-actions";
+import { setActiveTab, switchIntentTabId } from "@/app/store/tab-actions";
 import { getLayoutModelForStaticTab, NavigateDirection } from "@/layout/index";
 import { fireAndForget } from "@/util/util";
 import { triggerTabCloseRequest } from "@/app/tab/tab-close-request";
+import { tabStrip } from "@/app/tab/tab-strip-bridge";
 import { pinnedLayoutModelInFocus } from "./pin-focus";
 import { WorkspaceService } from "./services";
 
@@ -93,6 +94,19 @@ function getAllTabs(ws: Workspace): string[] {
     return [...(ws.pinnedtabids ?? []), ...(ws.tabids ?? [])];
 }
 
+/** The window tab the person is on. The committed tab moves only after a switch's round trip, so a key pressed inside it
+ *  starts from the tab the strip highlights (or, with no strip, the one being switched to). */
+export function intendedTabId(): string {
+    return tabStrip()?.intended() ?? switchIntentTabId() ?? atoms.activeTabId();
+}
+
+/** Switches as a click in the strip does, whose loop also turns a switch back before the first has committed. */
+function selectTab(tabId: string): void {
+    const strip = tabStrip();
+    if (strip) strip.select(tabId);
+    else setActiveTab(tabId);
+}
+
 export function switchTabAbs(index: number) {
     const ws = atoms.workspace();
     const newTabIdx = index - 1;
@@ -101,14 +115,14 @@ export function switchTabAbs(index: number) {
         return;
     }
     const newActiveTabId = tabids[newTabIdx];
-    setActiveTab(newActiveTabId);
+    selectTab(newActiveTabId);
 }
 
 /** Moves the active tab one place left (-1) or right (+1) in the strip. */
 export function moveActiveTab(offset: -1 | 1) {
     const ws = atoms.workspace();
     const tabids = getAllTabs(ws);
-    const idx = tabids.indexOf(atoms.activeTabId());
+    const idx = tabids.indexOf(intendedTabId());
     const to = idx + offset;
     if (idx < 0 || to < 0 || to >= tabids.length) return;
     fireAndForget(() => WorkspaceService.ReorderTab(ws.oid, tabids[idx], to));
@@ -118,13 +132,13 @@ export function moveActiveTab(offset: -1 | 1) {
 export function switchTabLast() {
     const tabids = getAllTabs(atoms.workspace());
     if (tabids.length > 0) {
-        setActiveTab(tabids[tabids.length - 1]);
+        selectTab(tabids[tabids.length - 1]);
     }
 }
 
 export function switchTab(offset: number) {
     const ws = atoms.workspace();
-    const curTabId = atoms.activeTabId();
+    const curTabId = intendedTabId();
     let tabIdx = -1;
     const tabids = getAllTabs(ws);
     for (let i = 0; i < tabids.length; i++) {
@@ -138,7 +152,7 @@ export function switchTab(offset: number) {
     }
     const newTabIdx = (tabIdx + offset + tabids.length) % tabids.length;
     const newActiveTabId = tabids[newTabIdx];
-    setActiveTab(newActiveTabId);
+    selectTab(newActiveTabId);
 }
 
 export function handleCmdI() {

@@ -45,7 +45,7 @@ export function liveRefit(proposed: GridSize, current: GridSize, bufferLines: nu
  * reallocates the terminal's WebGL canvas, which waits on the GPU process, and
  * with every terminal refitting in the same frame a window drag over a tab of
  * four of them missed every other frame
- * (ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06.md §12).
+ * (ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06 §12).
  */
 const LIVE_REFITS_PER_FRAME = 2;
 
@@ -53,7 +53,7 @@ const LIVE_REFITS_PER_FRAME = 2;
  * Refits may use this share of the time that passes. What a refit costs
  * depends on the GPU: on a Mac one took ~4.5–7.5 ms, nearly all of it waiting,
  * so two a frame left the page drawing half its frames during a drag
- * (ANALYSIS_MACOS_WINDOW_PAINT_2026_10_10.md §6.1). Each refit spends its
+ * (ANALYSIS_MACOS_WINDOW_PAINT_2026_10_10 §6.1). Each refit spends its
  * measured time from a credit that grows by this share of the elapsed time,
  * and a refit starts only while the credit is positive: cheap refits still
  * run `LIVE_REFITS_PER_FRAME` a frame, costly ones about one every other frame.

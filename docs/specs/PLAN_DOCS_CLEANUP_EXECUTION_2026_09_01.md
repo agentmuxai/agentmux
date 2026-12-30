@@ -256,7 +256,7 @@ that reported success without checking anything:
 
 - **"No dangling links; every reference resolves."** The measuring glob was
   `docs/specs/*.md specs/*.md`, which cannot see [`archive/`](archive) subdirectories or
-  [`docs/analysis/`](../analysis). It reported clean for the part of the tree it could see.
+  `docs/analysis/`. It reported clean for the part of the tree it could see.
 - **"0 surviving references to the old tree."** The search used a `(?<!…)`
   lookbehind; ripgrep's default engine rejects lookaround, stderr was redirected
   to `/dev/null`, and `wc -l` faithfully reported `0`. That zero was a silenced
@@ -277,7 +277,7 @@ to exercise the working path.
 
 - **`superseded` without a pointer: 2 → 3.** The measuring glob was
   `docs/specs/*.md specs/*.md`, which silently skipped [`archive/`](archive) subdirectories
-  and [`docs/analysis/`](../analysis) entirely. A verification that cannot see part of the tree
+  and `docs/analysis/` entirely. A verification that cannot see part of the tree
   reports a clean result for the part it can see, which is how "clean" and
   "unchecked" get confused. Later passes used `find docs specs -name "*.md"`.
 - **`INDEX.md` "10 days stale"** understated it. Nothing in the index was

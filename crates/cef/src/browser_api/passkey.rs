@@ -38,6 +38,8 @@ const MIN_SECONDS: u64 = 5;
 const MAX_SECONDS: u64 = 120;
 /// How long `passkey_wait` waits past the step's own time, for the teardown.
 const WAIT_SLACK: Duration = Duration::from_secs(15);
+/// How often a registration step asks its page for ES256 again: the document that asks may have loaded since it was armed.
+const REAPPLY: Duration = Duration::from_millis(250);
 
 /// How a step ended.
 #[derive(Debug, Clone, PartialEq)]
@@ -127,6 +129,13 @@ pub async fn passkey_arm_route(State(state): State<Arc<AppState>>, Json(req): Js
         Ok(a) => a,
         Err(e) => return fail(e),
     };
+    // Before the step is answered as armed, so the click on the site's button can't come first.
+    if register {
+        if let Err(e) = webauthn::keep_to_es256(&mut cdp, &armed, true).await {
+            webauthn::tear_down(&mut cdp, &armed).await;
+            return fail(e);
+        }
+    }
     let frames = armed.parts.len().saturating_sub(1);
     let (tx, rx) = watch::channel(None);
     STEPS.lock().insert(req.block_id.clone(), rx);
@@ -136,27 +145,39 @@ pub async fn passkey_arm_route(State(state): State<Arc<AppState>>, Json(req): Js
 
 /// The step: until a credential is made or asked for, or the time runs out; then the authenticators are removed.
 async fn run(mut cdp: CdpSession, armed: Armed, mut events: (cdp::Subscription, cdp::Subscription), register: bool, within: Duration, tx: watch::Sender<Option<Outcome>>) {
-    let outcome = tokio::select! {
-        _ = tokio::time::sleep(within) => Outcome::TimedOut,
-        made = events.0.rx.recv() => match (register, made) {
-            (true, Some(e)) => webauthn::credential_of(&e).map(|c| Outcome::Registered(webauthn::report(c))).unwrap_or_else(|| Outcome::Failed("the browser reported a credential with nothing in it".into())),
-            (true, None) => Outcome::Failed("the pane closed".into()),
-            // A credential made during a sign-in step is not the step's: it is dropped with the authenticator.
-            (false, _) => Outcome::Failed("the page made a new passkey while the step was for a sign-in: nothing was kept".into()),
-        },
-        asked = events.1.rx.recv() => match (register, asked) {
-            (false, Some(e)) => {
-                let id = webauthn::credential_of(&e).and_then(|c| c.get("credentialId")).and_then(Value::as_str).unwrap_or("").to_string();
-                let from_event = webauthn::credential_of(&e).map(webauthn::sign_count).unwrap_or(0);
-                // What the authenticator holds after the signature is the count to keep.
-                let held = webauthn::held(&mut cdp, &armed).await;
-                let after = held.iter().filter(|c| c.get("credentialId").and_then(Value::as_str) == Some(id.as_str())).map(webauthn::sign_count).max().unwrap_or(0);
-                Outcome::Asserted { sign_count: after.max(from_event) }
+    let deadline = tokio::time::sleep(within);
+    tokio::pin!(deadline);
+    let mut reapply = tokio::time::interval(REAPPLY);
+    reapply.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let outcome = loop {
+        tokio::select! {
+            _ = &mut deadline => break Outcome::TimedOut,
+            made = events.0.rx.recv() => break match (register, made) {
+                (true, Some(e)) => webauthn::credential_of(&e).map(|c| Outcome::Registered(webauthn::report(c))).unwrap_or_else(|| Outcome::Failed("the browser reported a credential with nothing in it".into())),
+                (true, None) => Outcome::Failed("the pane closed".into()),
+                // A credential made during a sign-in step is not the step's: it is dropped with the authenticator.
+                (false, _) => Outcome::Failed("the page made a new passkey while the step was for a sign-in: nothing was kept".into()),
+            },
+            asked = events.1.rx.recv() => break match (register, asked) {
+                (false, Some(e)) => {
+                    let id = webauthn::credential_of(&e).and_then(|c| c.get("credentialId")).and_then(Value::as_str).unwrap_or("").to_string();
+                    let from_event = webauthn::credential_of(&e).map(webauthn::sign_count).unwrap_or(0);
+                    // What the authenticator holds after the signature is the count to keep.
+                    let held = webauthn::held(&mut cdp, &armed).await;
+                    let after = held.iter().filter(|c| c.get("credentialId").and_then(Value::as_str) == Some(id.as_str())).map(webauthn::sign_count).max().unwrap_or(0);
+                    Outcome::Asserted { sign_count: after.max(from_event) }
+                }
+                (false, None) => Outcome::Failed("the pane closed".into()),
+                (true, _) => Outcome::Failed("the page asked for a signature while the step was for a registration: nothing was used".into()),
+            },
+            _ = reapply.tick(), if register => {
+                let _ = webauthn::keep_to_es256(&mut cdp, &armed, true).await;
             }
-            (false, None) => Outcome::Failed("the pane closed".into()),
-            (true, _) => Outcome::Failed("the page asked for a signature while the step was for a registration: nothing was used".into()),
-        },
+        }
     };
+    if register {
+        let _ = webauthn::keep_to_es256(&mut cdp, &armed, false).await;
+    }
     webauthn::tear_down(&mut cdp, &armed).await;
     drop(events);
     tracing::info!(outcome = outcome.name(), "[passkey] a step ended");

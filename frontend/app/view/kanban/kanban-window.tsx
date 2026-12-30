@@ -11,8 +11,14 @@ import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, t
 
 import { Key } from "@/util/keyed";
 
+import { dropWork, queueFirstView, queueRelayout, queueView, type KeptCard, type Relayout } from "./kanban-window-frame";
+
 /** A list this long or shorter is drawn whole. */
 export const WINDOW_MIN = 60;
+/** On a board with more tasks than this, a shorter list is windowed too (`LARGE_BOARD_WINDOW_MIN`): many short
+ *  lists are as many cards outside the view as a long one. */
+export const LARGE_BOARD = 120;
+export const LARGE_BOARD_WINDOW_MIN = 12;
 /** How far past the view, in pixels, cards are drawn, so a scroll shows no blank. */
 const OVERSCAN_PX = 800;
 /** A card's height before any card has been measured. */
@@ -88,6 +94,8 @@ interface Props<T> {
     each: (t: Accessor<T>) => JSX.Element;
     /** Longest list drawn whole (WINDOW_MIN). */
     min?: number;
+    /** The key of a card that is drawn wherever the view is: the one whose drawer is open, which a link scrolls to. */
+    keep?: string | null;
 }
 
 /** The cards of a column or group: whole when short, windowed when long. */
@@ -133,13 +141,37 @@ function createLayout<T>(props: Props<T>) {
     const range = createMemo(() => windowRange(starts(), view().top - OVERSCAN_PX, view().bottom + OVERSCAN_PX), undefined, {
         equals: (a, b) => a.first === b.first && a.last === b.last,
     });
-    const shown = createMemo(() => props.items.slice(range().first, range().last));
+    // Where the kept card is, when it is outside the band; -1 when it is in it, or not in this list.
+    const apart = createMemo(() => {
+        const key = props.keep;
+        if (!key) return -1;
+        const i = props.items.findIndex((t) => props.keyOf(t) === key);
+        return i < range().first || i >= range().last ? i : -1;
+    });
+    // The places in the list of the cards drawn, in order.
+    const drawn = createMemo(() => {
+        const { first, last } = range();
+        const i = apart();
+        const out = Array.from({ length: last - first }, (_, n) => first + n);
+        if (i >= 0) out.splice(i < first ? 0 : out.length, 0, i);
+        return out;
+    });
+    const shown = createMemo(() => drawn().map((i) => props.items[i]));
     // The gap between a spacer and its neighbour is the list's own, so a spacer is its cards' length less one gap.
-    const above = () => (range().first === 0 ? 0 : Math.max(0, starts()[range().first] - gap()));
+    const above = () => {
+        const first = drawn()[0] ?? 0;
+        return first === 0 ? 0 : Math.max(0, starts()[first] - gap());
+    };
     const below = () => {
-        const { last } = range();
+        const last = (drawn()[drawn().length - 1] ?? -1) + 1;
         const s = starts();
         return last >= props.items.length ? 0 : Math.max(0, s[s.length - 1] - s[last] - gap());
+    };
+    /** The room left above a drawn card for the cards skipped between it and the one drawn before it. */
+    const skipped = (key: string): number => {
+        const places = drawn();
+        const n = places.findIndex((i) => props.keyOf(props.items[i]) === key);
+        return n > 0 && places[n] > places[n - 1] + 1 ? starts()[places[n]] - starts()[places[n - 1] + 1] : 0;
     };
     /** Keeps a card's height; false when it is the one already kept, or the card is not laid out (height 0). */
     const measured = (key: string, h: number): boolean => {
@@ -148,7 +180,9 @@ function createLayout<T>(props: Props<T>) {
         heights.set(key, h);
         return true;
     };
-    return { shown, above, below, setGap, setView, measured, relayout: () => setVersion((v) => v + 1) };
+    // Asked by every drawn card; with no card apart there is nothing to look for.
+    const marginOf = (key: string): number => (apart() < 0 ? 0 : skipped(key));
+    return { shown, above, below, marginOf, setGap, setView, measured, relayout: () => setVersion((v) => v + 1) };
 }
 
 /** What ties the layout to the page: the scrolling ancestor, the band in view, and each card's height. */
@@ -156,53 +190,36 @@ function createPageSync(wrap: () => HTMLElement, layout: ReturnType<typeof creat
     let scroller: HTMLElement | null = null;
     // Screen pixels to a layout pixel, as the last update found them.
     let zoom = 1;
-    const update = () => {
+    // Reads now and writes after: every list's reads come before any list's writes (kanban-window-frame.ts).
+    const read = () => {
         const el = wrap();
         if (!el) return;
         scroller = scrollerOf(el);
         const w = el.getBoundingClientRect();
         zoom = zoomOf(el, w);
         const s = scroller ? scroller.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
-        layout.setGap(parseFloat(getComputedStyle(el).rowGap) || 0);
-        layout.setView({ top: (s.top - w.top) / zoom, bottom: (s.bottom - w.top) / zoom });
+        const gap = parseFloat(getComputedStyle(el).rowGap) || 0;
+        return () => {
+            layout.setGap(gap);
+            layout.setView({ top: (s.top - w.top) / zoom, bottom: (s.bottom - w.top) / zoom });
+        };
     };
-    let queued = false;
-    const later = () => {
-        if (queued) return;
-        queued = true;
-        requestAnimationFrame(() => {
-            queued = false;
-            update();
-        });
-    };
+    const later = () => queueView(read);
 
     // A card's height changed: lay the list out again, keeping the card at the top of the view where it was.
-    let remeasure = false;
-    const relayout = () => {
-        remeasure = false;
-        let anchor: HTMLElement | undefined;
-        let before = 0;
-        if (scroller) {
+    const relayout: Relayout = {
+        kept: (): KeptCard | undefined => {
+            if (!scroller) return;
             const edge = scroller.getBoundingClientRect().top;
             for (const el of wrap().querySelectorAll<HTMLElement>(":scope > .kanban-window__item")) {
                 const r = el.getBoundingClientRect();
-                if (r.bottom > edge) {
-                    anchor = el;
-                    before = r.top;
-                    break;
-                }
+                if (r.bottom > edge) return { scroller, el, top: r.top, zoom };
             }
-        }
-        layout.relayout();
-        if (anchor?.isConnected && scroller) {
-            const moved = (anchor.getBoundingClientRect().top - before) / zoom;
-            if (Math.abs(moved) >= 1) scroller.scrollTop += moved;
-        }
+        },
+        apply: () => layout.relayout(),
     };
     const note = (key: string, h: number) => {
-        if (!layout.measured(key, h) || remeasure) return;
-        remeasure = true;
-        requestAnimationFrame(relayout);
+        if (layout.measured(key, h)) queueRelayout(relayout);
     };
     const ro =
         typeof ResizeObserver === "function"
@@ -223,8 +240,9 @@ function createPageSync(wrap: () => HTMLElement, layout: ReturnType<typeof creat
         document.addEventListener("scroll", onScroll, { capture: true, passive: true });
         window.addEventListener("resize", later);
         ro?.observe(wrap());
-        update();
+        queueFirstView(read);
         onCleanup(() => {
+            dropWork(read, relayout);
             document.removeEventListener("scroll", onScroll, { capture: true });
             window.removeEventListener("resize", later);
             ro?.disconnect();
@@ -253,7 +271,11 @@ function Windowed<T>(props: Props<T>): JSX.Element {
             </Show>
             <Key each={layout.shown()} by={props.keyOf}>
                 {(t) => (
-                    <div class="kanban-window__item" ref={(el) => page.watch(el, props.keyOf(t()))}>
+                    <div
+                        class="kanban-window__item"
+                        ref={(el) => page.watch(el, props.keyOf(t()))}
+                        style={{ "margin-top": layout.marginOf(props.keyOf(t())) ? `${layout.marginOf(props.keyOf(t()))}px` : undefined }}
+                    >
                         {props.each(t)}
                     </div>
                 )}

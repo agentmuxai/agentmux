@@ -19,7 +19,11 @@ interface BrowserAuthModalPanelProps {
     origin: string;
     realm: string;
     isProxy: boolean;
+    /** The person cancelled: answer the prompt and close. */
     onCancel: () => void;
+    /** The panel was taken down unanswered (Escape, the pane closing, the host settling the prompt). It closes
+     *  nothing: this runs while the panel is being disposed. */
+    onDiscard: () => void;
     onSubmit: (username: string, password: string, save: boolean) => void;
 }
 
@@ -31,7 +35,7 @@ export const BrowserAuthModalPanel = (props: BrowserAuthModalPanelProps): JSX.El
     const [saveCredential, setSaveCredential] = createSignal(false);
     // True once either footer button fired its handler. onCleanup
     // uses this to detect "modal was unmounted via ESC / backdrop
-    // click / pane close / replace" and fire onCancel exactly once
+    // click / pane close / replace" and fire onDiscard exactly once
     // so the parked CEF AuthCallback gets resolved — the layer's
     // safeClose() unmounts without routing through onCancel.
     let resolved = false;
@@ -46,7 +50,7 @@ export const BrowserAuthModalPanel = (props: BrowserAuthModalPanelProps): JSX.El
     };
 
     onCleanup(() => {
-        if (!resolved) props.onCancel();
+        if (!resolved) props.onDiscard();
     });
 
     const onKeyDown = (e: KeyboardEvent) => {

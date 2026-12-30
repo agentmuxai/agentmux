@@ -162,6 +162,7 @@ fpm -s dir -t rpm \
     --rpm-compression xz \
     --rpm-compression-level 9 \
     --directories /opt/agentmux \
+    --config-files etc/pam.d/agentmux \
     --package "$OUTPUT" \
     -C "$PKGROOT" .
 
@@ -173,6 +174,14 @@ fpm -s dir -t rpm \
 LISTING="$(rpm -qpl "$OUTPUT")"
 if ! grep -qx '/opt/agentmux/bin' <<<"$LISTING"; then
     echo "ERROR: $OUTPUT does not own /opt/agentmux/bin: a remove would leave the folders of /opt/agentmux behind" >&2
+    exit 1
+fi
+
+# The PAM service is the administrator's to change: an update must keep their file (%config(noreplace), which the
+# --config-files flag above asks for), not write the packaged one over it. fpm marks nothing under /etc by itself.
+CONFIGS="$(rpm -qp --configfiles "$OUTPUT")"
+if ! grep -qx '/etc/pam.d/agentmux' <<<"$CONFIGS"; then
+    echo "ERROR: $OUTPUT does not mark /etc/pam.d/agentmux as a configuration file: an update would replace an administrator's change" >&2
     exit 1
 fi
 

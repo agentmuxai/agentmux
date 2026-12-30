@@ -15,7 +15,7 @@ use crate::settings::{check_port, SecretStore, Settings};
 pub struct SetupArgs {
     /// Only look: say what this computer has for the first run and what each goal still needs, ask nothing and change
     /// nothing. Exit 0 when every step is done, 1 when one is left.
-    #[arg(long, conflicts_with_all = ["yes", "service", "no_service", "lan", "no_lan", "no_start", "no_open", "port", "secret_store", "public_origin", "srv_bin", "web_dir"])]
+    #[arg(long, conflicts_with_all = ["yes", "service", "no_service", "lan", "no_lan", "no_start", "no_open", "port", "secret_store", "leave_secrets", "public_origin", "srv_bin", "web_dir"])]
     pub check: bool,
     /// With --check: print the steps as JSON.
     #[arg(long, requires = "check")]
@@ -32,6 +32,10 @@ pub struct SetupArgs {
     /// Where the server keeps secrets.
     #[arg(long, value_enum)]
     pub secret_store: Option<SecretStore>,
+    /// Change where secrets are kept although the connected accounts, the cloud sign-in and the Vault's key saved in the
+    /// old place will not be found in the new one.
+    #[arg(long)]
+    pub leave_secrets: bool,
     /// The address a browser reaches the server on when it is not the server's own: `http://127.0.0.1:<port>`.
     #[arg(long)]
     pub public_origin: Option<String>,
@@ -153,6 +157,25 @@ pub fn plan(args: &SetupArgs, current: &Settings, service_supported: bool, servi
     // Opening the browser needs the person at a terminal to confirm the page; a script is told the command instead.
     let open = start && !args.no_open && ask.interactive() && (!asking || ask.yes_no(OPEN_QUESTION, true));
     Ok(Plan { settings: Settings { port, secret_store, public_origin }, service, lan, start, open })
+}
+
+/// Whether a change of secret store from `from` to `to` may be made. Nothing is copied, so on a channel a server has `ran`
+/// on, what was saved in the old store is not found in the new one: it takes `--leave-secrets` or the person's yes. A file
+/// store that holds nothing (`files_hold`) leaves nothing behind; a keychain is not looked into, so it may hold something.
+pub fn check_store_change(args: &SetupArgs, from: SecretStore, to: SecretStore, ran: bool, files_hold: bool, ask: &mut impl Ask) -> Result<(), String> {
+    if from == to || !ran || (from == SecretStore::File && !files_hold) || args.leave_secrets {
+        return Ok(());
+    }
+    let words = |s: SecretStore| if s == SecretStore::Keychain { "the keychain" } else { "owner-only files" };
+    let missing = format!(
+        "Secrets are kept in {} now. The connected accounts, the cloud sign-in and the Vault's key saved there will not be found in {}: nothing is copied. Switching back finds them again.",
+        words(from),
+        words(to)
+    );
+    if ask.interactive() && !args.yes && ask.yes_no(&format!("{missing}\n  Change where secrets are kept anyway?"), false) {
+        return Ok(());
+    }
+    Err(format!("{missing} Nothing was changed: keep `--secret-store {}`, or add --leave-secrets to change it anyway.", from.flag()))
 }
 
 fn parse_port(text: &str) -> Result<u16, String> {
@@ -484,6 +507,25 @@ mod tests {
         assert!(p.start && !p.open);
         let both = SetupArgs::try_parse_from_flags(&["--service", "--no-service"]);
         assert!(both.is_err(), "the two flags exclude each other");
+    }
+
+    #[test]
+    fn a_change_of_secret_store_that_leaves_secrets_behind_needs_a_yes() {
+        use SecretStore::{File, Keychain};
+        let none = SetupArgs::default();
+        let quiet = |from, to, ran, files_hold| check_store_change(&none, from, to, ran, files_hold, &mut Script::new(false, &[]));
+        assert!(quiet(File, File, true, true).is_ok(), "no change");
+        assert!(quiet(File, Keychain, false, true).is_ok(), "no server has run here");
+        assert!(quiet(File, Keychain, true, false).is_ok(), "the file store holds nothing");
+        let refused = quiet(File, Keychain, true, true).unwrap_err();
+        assert!(refused.contains("Vault's key") && refused.contains("--secret-store file") && refused.contains("--leave-secrets"), "{refused}");
+        assert!(quiet(Keychain, File, true, false).is_err(), "a keychain may hold them");
+
+        let scripted = flags(|a| a.yes = true);
+        assert!(check_store_change(&scripted, File, Keychain, true, true, &mut Script::new(true, &[])).is_err(), "--yes is not a yes to this");
+        assert!(check_store_change(&flags(|a| a.leave_secrets = true), File, Keychain, true, true, &mut Script::new(false, &[])).is_ok());
+        assert!(check_store_change(&none, File, Keychain, true, true, &mut Script::new(true, &["y"])).is_ok());
+        assert!(check_store_change(&none, File, Keychain, true, true, &mut Script::new(true, &[""])).is_err(), "Enter is no");
     }
 
     impl SetupArgs {

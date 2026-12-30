@@ -32,6 +32,7 @@ import { ClientService, WorkspaceService } from "@/app/store/services";
 import { LayoutTreeActionType, newLayoutNode, setActiveBlockInStack, type LayoutTreeInsertNodeAction } from "@/layout/index";
 import { isParkedMeta } from "@/app/store/agent-parked";
 import type { LayoutModel } from "@/layout/lib/layoutModel";
+import { unmaximizeToShow } from "@/layout/lib/layoutRestoreCover";
 import { getLayoutModelForTabById } from "@/layout/lib/layoutModelHooks";
 import type { LayoutNode } from "@/layout/lib/types";
 import { withoutTrail } from "@/app/store/trail-hooks";
@@ -64,11 +65,26 @@ export async function findTabHolding(blockId: string, hint?: string): Promise<st
     const tabIds = [...(ws.pinnedtabids ?? []), ...(ws.tabids ?? [])];
     const candidates = hint && tabIds.includes(hint) ? [hint, ...tabIds.filter((t) => t !== hint)] : tabIds;
     for (const tabId of candidates) {
-        const oref = MOS.makeORef("tab", tabId);
-        const tab = MOS.getObjectValue<Tab>(oref) ?? (await MOS.reloadMuxObject<Tab>(oref));
+        const tab = await loadObject<Tab>("tab", tabId);
         if (tab?.blockids?.includes(blockId)) return tabId;
     }
     return null;
+}
+
+/**
+ * Whether a window shows the agent pane `blockId`: this one, in any of its tabs, or another. Not a parked agent's, which has
+ * no pane, nor one whose workspace is open in no window. It only looks: `revealBlock` opens a window on such a workspace, so a
+ * caller with another place to go asks this first. No when srv can't say.
+ */
+export async function isInAWindow(blockId: string): Promise<boolean> {
+    if (isParkedMeta((await loadObject<Block>("block", blockId))?.meta)) return false;
+    if (await findTabHolding(blockId)) return true;
+    try {
+        const { panes } = await RpcApi.AgentOpenPanesCommand(TabRpcClient, {});
+        return panes.some((p) => p.block_id === blockId && p.window_ids.length > 0);
+    } catch {
+        return false;
+    }
 }
 
 /**
@@ -96,11 +112,9 @@ export async function findOpenBlockByView(view: string, identity?: string, opts:
     const shown = atoms.activeTabId();
     const ordered = opts.shownTabOnly ? (tabIds.includes(shown) ? [shown] : []) : tabIds.includes(shown) ? [shown, ...tabIds.filter((t) => t !== shown)] : tabIds;
     for (const tabId of ordered) {
-        const tabRef = MOS.makeORef("tab", tabId);
-        const tab = MOS.getObjectValue<Tab>(tabRef) ?? (await MOS.reloadMuxObject<Tab>(tabRef));
+        const tab = await loadObject<Tab>("tab", tabId);
         for (const blockId of tab?.blockids ?? []) {
-            const blockRef = MOS.makeORef("block", blockId);
-            const block = MOS.getObjectValue<Block>(blockRef) ?? (await MOS.reloadMuxObject<Block>(blockRef));
+            const block = await loadObject<Block>("block", blockId);
             const stored = block?.meta?.["view"];
             if (block == null || typeof stored !== "string" || resolvePaneTabView(stored) !== resolvePaneTabView(view)) continue;
             if (identity == null || paneIdentity(view, block.meta) === identity) return blockId;
@@ -125,7 +139,7 @@ export function showBlockInPane(model: LayoutModel, node: LayoutNode, blockId: s
     // Another pane magnified would keep the target hidden behind it. A plain
     // toggle requests node focus once committed; this one must not.
     const magnified = model.magnifiedNodeId;
-    if (magnified && magnified !== node.id) model.magnifyNodeToggle(magnified, true, false);
+    if (magnified && magnified !== node.id) unmaximizeToShow(model, magnified);
 
     // A no-op for a single-block pane or the already-active tab.
     setActiveBlockInStack(model, node.id, blockId);
@@ -447,7 +461,7 @@ async function raiseWindowById(windowId: string): Promise<FocusWindowResult | un
 }
 
 /** The object at `oref`, cached or fetched; `null` when srv has no such row
- *  (`Client.windowids` can hold stale ids), so one bad id doesn't end a scan. */
+ *  (`Client.windowids` and a tab's `blockids` can hold stale ids), so one bad id doesn't end a scan. */
 export async function loadObject<T extends MuxObj>(otype: string, oid: string): Promise<T | null> {
     const oref = MOS.makeORef(otype, oid);
     try {

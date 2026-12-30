@@ -17,12 +17,17 @@
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::backend::agent_availability::Availability;
 use crate::backend::agent_status::{decide, AgentStatus, Decision, Intent, Pane, Reach, Wanted};
+use crate::backend::obj::Block;
+use crate::backend::reactive::held_request::request_from_held;
 use crate::backend::reactive::InjectionRequest;
+use crate::backend::storage::jekt_held::HeldJekt;
+use crate::backend::storage::store::Store;
 
+use super::app_api::agent_attach::stopped_on_purpose;
 use super::AppState;
 
 /// How long a Job's fire waits for a started agent to register before it is missed.
@@ -91,7 +96,7 @@ impl Drop for StartSlot {
 
 /// Start the agent `uid` for `sender_key` unless it is registered or a start is in flight. A start that
 /// goes ahead counts against the sender's starts per minute (`start_rate`); a no-op does not.
-async fn start_once(state: &AppState, uid: &str, sender_key: &str) -> Result<(), String> {
+pub(super) async fn start_once(state: &AppState, uid: &str, sender_key: &str) -> Result<(), String> {
     if state.reactive_handler.has_uid_registration(uid) {
         return Ok(());
     }
@@ -104,20 +109,20 @@ async fn start_once(state: &AppState, uid: &str, sender_key: &str) -> Result<(),
 
 /// The start itself, once the sender's budget has been spent and the agent's slot is held.
 async fn launch(state: &AppState, uid: &str) -> Result<(), String> {
-    let block_id = super::app_api::agent_attach::start_agent(state, uid).await?;
-    make_addressable(state, uid, &block_id, 0);
+    // `start_agent` makes the agent addressable (`make_addressable`) for every start, this one included.
+    super::app_api::agent_attach::start_agent(state, uid).await?;
     Ok(())
 }
 
 /// A started agent that has never run (no session to resume) has a controller that spawns on its first
 /// turn and registers for delivery only then, and there is no pane to send that turn. Register it here, so
 /// the replay (or a Job's fire) reaches it and the delivery starts that turn.
-pub(super) fn make_addressable(state: &AppState, uid: &str, block_id: &str, nonce: u64) -> bool {
+pub(super) fn make_addressable(state: &AppState, uid: &str, block_id: &str, registration_nonce: u64) -> bool {
     if state.reactive_handler.has_uid_registration(uid) {
         return false;
     }
     let slug = state.mstore.agent_def_get(uid).ok().flatten().map(|d| d.slug).filter(|s| !s.is_empty()).unwrap_or_else(|| uid.to_string());
-    match state.reactive_handler.register_agent_full(&slug, block_id, None, nonce, Some(&slug), Some(uid), "registration.start") {
+    match state.reactive_handler.register_agent_full(&slug, block_id, None, registration_nonce, Some(&slug), Some(uid), "registration.start") {
         Ok(()) => true,
         Err(e) => {
             tracing::warn!(target_uid = %uid, "start: could not register the started agent for delivery: {e}");
@@ -139,6 +144,118 @@ fn may_start(req: &InjectionRequest) -> bool {
 /// for a message that needed none. Work (any message that may be answered) and an urgent message do start it.
 fn asks_no_turn(req: &InjectionRequest) -> bool {
     req.reply.as_deref() == Some("none") && !crate::backend::cold_hold::asks_to_wake(req.priority.as_deref())
+}
+
+/// Whether somebody stopped the agent `uid` (not AgentMux by itself): then a message is not a reason to run it.
+fn wanted_stopped(state: &AppState, uid: &str) -> bool {
+    super::app_api::agent_block::find_agent_block_by_uid(&state.mstore, uid)
+        .ok()
+        .flatten()
+        .is_some_and(|b| stopped_on_purpose(&b.block))
+}
+
+/// Whether `req` is a message of a job's run (a scheduled prompt is one).
+fn from_a_job_run(req: &InjectionRequest) -> bool {
+    req.source_agent.as_deref() == Some("drone") && req.drone_run.as_ref().is_some_and(|run| !run.job_run_id.is_empty())
+}
+
+/// Whether the agent runs where this instance does not register it: in another channel on this computer, or under a lease
+/// held elsewhere.
+fn runs_elsewhere(uid: &str, slug: &str) -> bool {
+    crate::registry::resolve_shared_reactive_dir().is_some_and(|dir| {
+        crate::backend::jobs::registered_in_another_channel(&dir, uid, &crate::backend::reactive::registry::local_channel_id())
+    }) || crate::muxbus::wan_lease::held_elsewhere(slug).is_some()
+}
+
+/// Whether `req` is a message of a job's run to an agent somebody stopped. That is a missed run: it starts nothing and
+/// nothing keeps it, or every run's copy would arrive together when the agent is started. One that is stopped here and runs
+/// elsewhere misses nothing: the message goes to it there. BLOCKING.
+pub(super) fn misses_a_stopped_agent(state: &AppState, req: &InjectionRequest) -> bool {
+    let agent = || super::jekt_hold::meant_here(&state.mstore, super::jekt_hold::pane_uid(state, &req.target_agent).as_deref(), &req.target_agent);
+    from_a_job_run(req)
+        && agent().is_some_and(|(uid, slug)| {
+            wanted_stopped(state, &uid) && (state.reactive_handler.has_uid_registration(&uid) || !runs_elsewhere(&uid, &slug))
+        })
+}
+
+/// An urgent message from one of the agent's own leads: what starts an agent that is stopped on purpose.
+fn urgent_from_lead(mstore: &Store, req: &InjectionRequest, target_uid: &str) -> bool {
+    crate::backend::cold_hold::asks_to_wake(req.priority.as_deref())
+        && !req.audit_source_uid.is_empty()
+        && crate::backend::agent_seat::lead_relation(mstore, &req.audit_source_uid, target_uid).is_lead()
+}
+
+/// Whether `req` waits for the agent on `block_id` to be started by something else, instead of starting it itself. The one
+/// rule, asked by every path that could start a registered agent (live, relayed, send-ahead and replay), whatever the
+/// message's age:
+/// - an agent somebody stopped is started by `Agents start`, the person's own message or an urgent message from its lead;
+/// - any other agent with no process (it crashed, or was never started) is not started by a message that asks nothing.
+///
+/// The agent stays registered meanwhile: the registration is its address, and a never-run agent is registered so that
+/// work can start it, so registration can't answer this.
+///
+/// Exempt are source `cron`, the scheduler's own send before delivery is installed, and the person's Chat post. A scheduled prompt is a one-step drone
+/// (source `drone`, with a job run) and is not. A job's message is what its run is for, not a note: it starts an agent with no
+/// process whether or not it wants a reply, and one to a stopped agent is not even kept ([`misses_a_stopped_agent`]). BLOCKING.
+pub(super) fn waits_for_a_start(mstore: &Store, req: &InjectionRequest, block_id: &str, target_uid: &str) -> bool {
+    // `chat` is set only by srv's chat bridge, never read from a request body, and the bridge wakes an agent only for a post of
+    // the person's: it is the person's own message.
+    if req.source_agent.as_deref() == Some("cron") || req.chat.is_some() {
+        return false;
+    }
+    if mstore.get::<Block>(block_id).ok().flatten().is_some_and(|b| stopped_on_purpose(&b)) {
+        return !urgent_from_lead(mstore, req, target_uid);
+    }
+    asks_no_turn(req) && !from_a_job_run(req) && super::jekt_digest::awaits_a_process(block_id) && !just_started(block_id)
+}
+
+/// [`waits_for_a_start`] for the agent `uid` where it is registered. BLOCKING.
+pub(super) fn registered_agent_waits(state: &AppState, req: &InjectionRequest, uid: &str) -> bool {
+    state.reactive_handler.block_for_uid(uid).is_some_and(|block| waits_for_a_start(&state.mstore, req, &block, uid))
+}
+
+/// Whether every one of `ready`, what may go now to the agent `uid` on `block_id`, waits for a start, so the replay leaves
+/// it. One message among them that may start the agent lets all of them go, in the order they were sent. One that is still
+/// held back lets nothing go. BLOCKING.
+///
+/// A stop made after a message was taken in answers it: not even a lead's urgent one starts the agent for it then, or the
+/// start would be tried again on every pass.
+pub(super) fn all_wait_for_a_start(mstore: &Store, block_id: &str, uid: &str, ready: &[HeldJekt]) -> bool {
+    let stopped_at = mstore
+        .get::<Block>(block_id)
+        .ok()
+        .flatten()
+        .filter(stopped_on_purpose)
+        .and_then(|_| super::app_api::agent_attach::stopped_at_ms(block_id));
+    !ready.is_empty()
+        && ready.iter().all(|row| {
+            stopped_at.is_some_and(|at| row.sent_at_ms <= at as i64) || waits_for_a_start(mstore, &request_from_held(row), block_id, uid)
+        })
+}
+
+/// How long an agent that was started and waits for its first message counts as running: what was held for it goes then,
+/// and starts that turn.
+const JUST_STARTED: Duration = Duration::from_secs(120);
+
+fn started() -> &'static Mutex<HashMap<String, Instant>> {
+    static MAP: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    MAP.get_or_init(Default::default)
+}
+
+/// A start of the agent on `block_id` made no process: it waits for its first message.
+pub(crate) fn note_started(block_id: &str) {
+    started().lock().unwrap().insert(block_id.to_string(), Instant::now());
+}
+
+fn just_started(block_id: &str) -> bool {
+    started().lock().unwrap().get(block_id).is_some_and(|at| at.elapsed() < JUST_STARTED)
+}
+
+/// One line to the agent's lead that messages wait for it: a later message replaces it, and it starts no turn.
+fn tell_leader_it_waits(state: &AppState, uid: &str) {
+    let name = state.mstore.agent_def_get(uid).ok().flatten().map(|d| d.name).filter(|n| !n.is_empty()).unwrap_or_else(|| uid.to_string());
+    let note = format!("{name} is stopped, so messages to it wait (up to 24 h) and did not start it. Agents start, or an urgent message from you, starts it and delivers them.");
+    crate::backend::worker_notes::tell_leader_held(&state.mstore, uid, &note, &format!("held-for-stopped:{uid}"));
 }
 
 /// Whose starts per minute a message-started agent counts against: the sender's uid, which its token
@@ -165,6 +282,9 @@ pub(super) enum HeldStart {
     No,
     /// The message asks no turn ([`asks_no_turn`]): it waits for the agent's next turn, and `urgent` starts the agent now.
     NoTurn,
+    /// The agent is recorded as stopped on purpose (`agent:desired`): the message waits for an explicit start, and its lead
+    /// was told once. Only an urgent message from the agent's own lead starts it.
+    Stopped,
 }
 
 impl HeldStart {
@@ -176,6 +296,7 @@ impl HeldStart {
             Self::Blocked(why) => format!("agent {target} is not running and was not started — held for up to 24 h, delivered when it starts. {why}"),
             Self::No => format!("agent {target} is not running — held for delivery on this AgentMux instance for up to 24 h"),
             Self::NoTurn => format!("agent {target} is not running — held for up to 24 h and delivered when it next runs: a message that wants no reply does not start it (send it urgent to start it now)"),
+            Self::Stopped => format!("agent {target} is stopped on purpose — held for up to 24 h and delivered when it is started; a message does not start it (its lead's urgent message does)"),
         }
     }
 
@@ -185,7 +306,7 @@ impl HeldStart {
             Self::Starting => answer["starting"] = serde_json::json!(true),
             Self::Later(secs) => answer["starts_in_s"] = serde_json::json!(secs),
             Self::Blocked(why) => answer["start_blocked"] = serde_json::json!(why),
-            Self::No | Self::NoTurn => {}
+            Self::No | Self::NoTurn | Self::Stopped => {}
         }
     }
 }
@@ -196,6 +317,10 @@ impl HeldStart {
 pub(super) fn start_for_held(state: &AppState, req: &InjectionRequest, target_uid: &str) -> HeldStart {
     if !starts_the_agent(enabled(state) && may_start(req)) {
         return HeldStart::No;
+    }
+    if wanted_stopped(state, target_uid) && !urgent_from_lead(&state.mstore, req, target_uid) {
+        tell_leader_it_waits(state, target_uid);
+        return HeldStart::Stopped;
     }
     if asks_no_turn(req) {
         return HeldStart::NoTurn;
@@ -292,15 +417,11 @@ fn name_the_proof(state: &AppState, req: &mut InjectionRequest) {
 async fn start_stopped_local_target(state: &AppState, target: &str, sender_key: &str) {
     let mstore = state.mstore.clone();
     let name = target.to_string();
-    let Some((uid, slug)) = tokio::task::spawn_blocking(move || super::reactive::defined_here(&mstore, &name)).await.ok().flatten() else {
+    let pane = super::jekt_hold::pane_uid(state, target);
+    let Some((uid, slug)) = tokio::task::spawn_blocking(move || super::jekt_hold::meant_here(&mstore, pane.as_deref(), &name)).await.ok().flatten() else {
         return;
     };
-    let running_elsewhere = || {
-        crate::registry::resolve_shared_reactive_dir().is_some_and(|dir| {
-            crate::backend::jobs::registered_in_another_channel(&dir, &uid, &crate::backend::reactive::registry::local_channel_id())
-        }) || crate::muxbus::wan_lease::held_elsewhere(&slug).is_some()
-    };
-    if state.reactive_handler.has_uid_registration(&uid) || running_elsewhere() {
+    if state.reactive_handler.has_uid_registration(&uid) || runs_elsewhere(&uid, &slug) {
         return;
     }
     if let Err(e) = start_once(state, &uid, sender_key).await {
@@ -310,7 +431,7 @@ async fn start_stopped_local_target(state: &AppState, target: &str, sender_key: 
     wait_registered(state, &uid).await;
 }
 
-async fn wait_registered(state: &AppState, uid: &str) -> bool {
+pub(super) async fn wait_registered(state: &AppState, uid: &str) -> bool {
     let deadline = tokio::time::Instant::now() + REGISTER_WAIT;
     while tokio::time::Instant::now() < deadline {
         if state.reactive_handler.has_uid_registration(uid) {
@@ -323,3 +444,5 @@ async fn wait_registered(state: &AppState, uid: &str) -> bool {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) mod waits_tests;

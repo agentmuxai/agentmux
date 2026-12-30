@@ -18,6 +18,7 @@ use jekt_core::receipt::State;
 use jekt_core::reliable::{self, Arrival, DedupRecord};
 
 use crate::backend::jekt_receipts::Owed;
+use crate::backend::storage::error::StoreError;
 use crate::backend::storage::store::Store;
 
 /// Records kept at most; a message past it is refused `busy` (section 4.8), and no record is ever dropped to make room.
@@ -38,20 +39,18 @@ fn records() -> std::sync::MutexGuard<'static, ()> {
 
 /// What to do with a copy of the message `msg` from `source` to `target` that arrived at `now`: its `digest` is what was said
 /// and `env` the hash of this attempt's signed bytes. A copy that is answered with a receipt is counted in the record.
-pub fn answer_for(source: &str, target: &str, msg: &str, digest: &str, env: &str, now: i64) -> Answer {
+/// `Err` when the record can't be read: the message is then neither a first copy nor a later one.
+pub fn answer_for(source: &str, target: &str, msg: &str, digest: &str, env: &str, now: i64) -> Result<Answer, StoreError> {
     match STORE.get() {
         Some(store) => answer_in(store, source, target, msg, digest, env, now),
-        None => Answer::First,
+        None => Ok(Answer::First),
     }
 }
 
-fn answer_in(store: &Store, source: &str, target: &str, msg: &str, digest: &str, env: &str, now: i64) -> Answer {
+fn answer_in(store: &Store, source: &str, target: &str, msg: &str, digest: &str, env: &str, now: i64) -> Result<Answer, StoreError> {
     let _together = records();
-    let record = store.jekt_dedup_get(source, target, msg, now).unwrap_or_else(|e| {
-        tracing::warn!(error = %e, "could not read the dedup record of a jekt");
-        None
-    });
-    let store_full = record.is_none() && store.jekt_dedup_count(now).is_ok_and(|n| n >= MAX_RECORDS);
+    let record = store.jekt_dedup_get(source, target, msg, now)?;
+    let store_full = record.is_none() && store.jekt_dedup_count(now)? >= MAX_RECORDS;
     let answer = reliable::decide_copy(record.as_ref(), &Arrival { digest, env, now, store_full });
     if let (Answer::Receipt { .. }, Some(mut record)) = (&answer, record) {
         record.note_answer(env);
@@ -59,7 +58,7 @@ fn answer_in(store: &Store, source: &str, target: &str, msg: &str, digest: &str,
             tracing::warn!(error = %e, "could not count an answer in the dedup record of a jekt");
         }
     }
-    answer
+    Ok(answer)
 }
 
 /// The message `owed` is about reached `state` (taken for its agent, delivered, expired): keep it. The record is made on the first
@@ -94,6 +93,7 @@ fn note_in(store: &Store, owed: &Owed, state: State, reason: Option<Refusal>, no
     record.state = state;
     record.reason = reason.map(|r| r.code().to_string());
     if let Err(e) = store.jekt_dedup_put(source, target, &owed.msg, &record, now) {
+        crate::backend::delivered_record::write_failed();
         tracing::warn!(error = %e, "could not keep the dedup record of a jekt");
     }
 }

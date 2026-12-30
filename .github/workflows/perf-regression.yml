@@ -1,5 +1,5 @@
 # owner: product (AgentX's seat)
-name: Performance check (nightly, Windows)
+name: Performance check (manual, Windows)
 
 # Compares the latest nightly Windows portable (B) with the previous nightly build (A) on the memory lab
 # (scripts/perf/memory-lab): the same 12-agent workload, runs interleaved A B A B ..., medians and ranges, flags where a
@@ -15,13 +15,10 @@ name: Performance check (nightly, Windows)
 # `perf-data` branch (written by this job only, only when it runs on main), the last 30 nights are drawn as charts in the
 # job summary, and a slow drift (the last 7 nights' median more than 15% above the 30 before) is said once, on the issue.
 #
-# Runs after the nightly artifacts build (which GitHub starts between 10:28 and 11:36 UTC and which takes about
-# 25 minutes). It looks that build up rather than using a workflow_run trigger, which has not fired reliably in this
-# repo (see nightly-release.yml).
+# Started by hand only: performance is judged on the live app, so this no longer runs every night. It looks the latest
+# nightly artifacts build up.
 
 on:
-  schedule:
-    - cron: '37 13 * * *'
   workflow_dispatch:
     inputs:
       b-run:

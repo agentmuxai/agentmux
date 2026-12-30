@@ -5,6 +5,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { recycleBlockers } from "@/app/store/recycle-blockers";
 import { KanbanNewTask } from "./kanban-new-task";
 import type { KanbanModel } from "./kanban-model";
 
@@ -20,6 +21,18 @@ describe("the new-task form", () => {
         await waitFor(() => expect(act).toHaveBeenCalled());
         return act;
     };
+
+    it("holds the window's idle recycle while something is typed, until the form closes", () => {
+        const TYPED = "a new task is typed but not added";
+        for (const label of ["Task title", "Task prompt"]) {
+            const view = render(() => <KanbanNewTask model={{} as KanbanModel} agents={[]} onDone={() => {}} />);
+            expect(recycleBlockers()).not.toContain(TYPED);
+            fireEvent.input(screen.getByLabelText(label), { target: { value: "Plan it" } });
+            expect(recycleBlockers()).toContain(TYPED);
+            view.unmount();
+            expect(recycleBlockers()).not.toContain(TYPED);
+        }
+    });
 
     it("files the task on the board the pane shows", async () => {
         const act = await fill("work");

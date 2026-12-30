@@ -16,6 +16,8 @@
 // This binary must hold this checkout's code (`agentmux_common::checkout`).
 agentmux_common::checkout_guard!();
 
+mod own_files;
+
 use std::process::Command;
 
 /// Set on the child (this binary, run as the wrapper's program) so it prints instead of testing.
@@ -71,6 +73,7 @@ fn main() {
         .arg(me)
         .env("CLAUDE_CODE_SHELL_PREFIX", bin)
         .env(CHILD_ENV, "1")
+        .envs(own_files::vars())
         // The environment a host hands a shell: Git for Windows points SSH_ASKPASS at its GUI
         // askpass, and an older tool may have been given the terminal prompt and the GCM UI.
         .env("SSH_ASKPASS", "C:/Program Files/Git/mingw64/bin/git-askpass.exe")
@@ -84,5 +87,6 @@ fn main() {
     assert!(out.status.success(), "the program did not run: {stdout:?} {}", String::from_utf8_lossy(&out.stderr));
     assert!(stdout.contains(WANTED), "the shell did not get the no-prompt values: {stdout:?}");
     assert!(!stdout.contains("git-askpass.exe"), "the host's askpass survived: {stdout:?}");
+    own_files::assert_used();
     println!("ok: {TEST_NAME}");
 }

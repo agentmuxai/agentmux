@@ -67,7 +67,9 @@ ViewerCanSendCommand {"device_id":"d1","can_send":false}
             <td>
               <span data-stand="Button" data-tone="danger" data-disabled="false">
                 "Revoke"
-    <div data-stand="SettingRow" data-id="devices.allow_computers" data-label="Allow other computers to watch agents here" data-description="Another computer can pair with this one and show its agents in its own panes, seeing what their panes show here. While this is off, a computer can't pair, and one that paired is refused and its open views close. Phones are not affected. Each computer can drive only once you turn on its Can drive.">
+    <div data-stand="SettingRow" data-id="devices.allow_computers" data-label="Allow computers paired by link to watch agents here" data-description="A computer can pair with this one by a pairing link and show its agents in its own panes, seeing what their panes show here. While this is off, no computer can pair by link, and one that did is refused and its open views close. A computer of yours that you ticked in the network panel follows that tick, not this switch. Phones are not affected. A computer paired by link can drive only once you turn on its Can drive.">
+      <span data-stand="ToggleControl" data-checked="false">
+    <div data-stand="SettingRow" data-id="devices.block_computers" data-label="Block every computer" data-description="Stops all watching and driving of agents here by other computers at once, both those paired by link and those you ticked in the network panel. Ticks and pairings are kept for when you turn this off. Phones are not affected.">
       <span data-stand="ToggleControl" data-checked="false">
     <h3 data-stand="SectionHeader">
       "Computers you watch"
@@ -96,7 +98,7 @@ ViewerCanSendCommand {"device_id":"d1","can_send":false}
     <div data-stand="JektInstallCard">
     <div data-stand="SettingRow" data-id="devices.publish_presence" data-label="Publish this computer to my devices" data-description="While you are signed in, your devices can list this computer from anywhere. Turn it off to stop; your devices then show it as offline. Dev builds don't publish.">
       <span data-stand="ToggleControl" data-checked="true">
-    <div data-stand="SettingRow" data-id="devices.share_summaries" data-label="Share what my agents are working on" data-description="Other AgentMux windows on this computer and on your local network show each agent's one-line summary in their Swarm, next to its status. Anyone on your network who can reach AgentMux can read them. Turn it off to share status only.">
+    <div data-stand="SettingRow" data-id="devices.share_summaries" data-label="Share what my agents are working on" data-description="Other AgentMux windows on this computer and on your local network show each agent's one-line summary in their Fleet pane, next to its status. Anyone on your network who can reach AgentMux can read them. Turn it off to share status only.">
       <span data-stand="ToggleControl" data-checked="true">
     <div data-stand="SettingRow" data-id="devices.statusbar_muxbus_cloud" data-label="Show AgentMux Cloud in the status bar" data-description="The cloud dot next to the host name, and the sign-in block in the host menu. Turn it off if you don't use AgentMux Cloud; LAN is not affected. You can still sign in from Accounts, and a dead cloud sign-in is no longer flagged in the status bar.">
       <span data-stand="ToggleControl" data-checked="true">
@@ -168,7 +170,9 @@ store.set [{"device_id":"d1","device_name":"Pixel 9","created_ms":1799992800000,
             <td>
               <span data-stand="Button" data-tone="danger" data-disabled="false">
                 "Revoke"
-    <div data-stand="SettingRow" data-id="devices.allow_computers" data-label="Allow other computers to watch agents here" data-description="Another computer can pair with this one and show its agents in its own panes, seeing what their panes show here. While this is off, a computer can't pair, and one that paired is refused and its open views close. Phones are not affected. Each computer can drive only once you turn on its Can drive.">
+    <div data-stand="SettingRow" data-id="devices.allow_computers" data-label="Allow computers paired by link to watch agents here" data-description="A computer can pair with this one by a pairing link and show its agents in its own panes, seeing what their panes show here. While this is off, no computer can pair by link, and one that did is refused and its open views close. A computer of yours that you ticked in the network panel follows that tick, not this switch. Phones are not affected. A computer paired by link can drive only once you turn on its Can drive.">
+      <span data-stand="ToggleControl" data-checked="false">
+    <div data-stand="SettingRow" data-id="devices.block_computers" data-label="Block every computer" data-description="Stops all watching and driving of agents here by other computers at once, both those paired by link and those you ticked in the network panel. Ticks and pairings are kept for when you turn this off. Phones are not affected.">
       <span data-stand="ToggleControl" data-checked="false">
     <h3 data-stand="SectionHeader">
       "Computers you watch"
@@ -197,7 +201,7 @@ store.set [{"device_id":"d1","device_name":"Pixel 9","created_ms":1799992800000,
     <div data-stand="JektInstallCard">
     <div data-stand="SettingRow" data-id="devices.publish_presence" data-label="Publish this computer to my devices" data-description="While you are signed in, your devices can list this computer from anywhere. Turn it off to stop; your devices then show it as offline. Dev builds don't publish.">
       <span data-stand="ToggleControl" data-checked="true">
-    <div data-stand="SettingRow" data-id="devices.share_summaries" data-label="Share what my agents are working on" data-description="Other AgentMux windows on this computer and on your local network show each agent's one-line summary in their Swarm, next to its status. Anyone on your network who can reach AgentMux can read them. Turn it off to share status only.">
+    <div data-stand="SettingRow" data-id="devices.share_summaries" data-label="Share what my agents are working on" data-description="Other AgentMux windows on this computer and on your local network show each agent's one-line summary in their Fleet pane, next to its status. Anyone on your network who can reach AgentMux can read them. Turn it off to share status only.">
       <span data-stand="ToggleControl" data-checked="true">
     <div data-stand="SettingRow" data-id="devices.statusbar_muxbus_cloud" data-label="Show AgentMux Cloud in the status bar" data-description="The cloud dot next to the host name, and the sign-in block in the host menu. Turn it off if you don't use AgentMux Cloud; LAN is not affected. You can still sign in from Accounts, and a dead cloud sign-in is no longer flagged in the status bar.">
       <span data-stand="ToggleControl" data-checked="true">
@@ -271,7 +275,9 @@ ViewerCanSendCommand {"device_id":"d1","can_send":true}
             <td>
               <span data-stand="Button" data-tone="danger" data-disabled="false">
                 "Revoke"
-    <div data-stand="SettingRow" data-id="devices.allow_computers" data-label="Allow other computers to watch agents here" data-description="Another computer can pair with this one and show its agents in its own panes, seeing what their panes show here. While this is off, a computer can't pair, and one that paired is refused and its open views close. Phones are not affected. Each computer can drive only once you turn on its Can drive.">
+    <div data-stand="SettingRow" data-id="devices.allow_computers" data-label="Allow computers paired by link to watch agents here" data-description="A computer can pair with this one by a pairing link and show its agents in its own panes, seeing what their panes show here. While this is off, no computer can pair by link, and one that did is refused and its open views close. A computer of yours that you ticked in the network panel follows that tick, not this switch. Phones are not affected. A computer paired by link can drive only once you turn on its Can drive.">
+      <span data-stand="ToggleControl" data-checked="false">
+    <div data-stand="SettingRow" data-id="devices.block_computers" data-label="Block every computer" data-description="Stops all watching and driving of agents here by other computers at once, both those paired by link and those you ticked in the network panel. Ticks and pairings are kept for when you turn this off. Phones are not affected.">
       <span data-stand="ToggleControl" data-checked="false">
     <h3 data-stand="SectionHeader">
       "Computers you watch"
@@ -300,7 +306,7 @@ ViewerCanSendCommand {"device_id":"d1","can_send":true}
     <div data-stand="JektInstallCard">
     <div data-stand="SettingRow" data-id="devices.publish_presence" data-label="Publish this computer to my devices" data-description="While you are signed in, your devices can list this computer from anywhere. Turn it off to stop; your devices then show it as offline. Dev builds don't publish.">
       <span data-stand="ToggleControl" data-checked="true">
-    <div data-stand="SettingRow" data-id="devices.share_summaries" data-label="Share what my agents are working on" data-description="Other AgentMux windows on this computer and on your local network show each agent's one-line summary in their Swarm, next to its status. Anyone on your network who can reach AgentMux can read them. Turn it off to share status only.">
+    <div data-stand="SettingRow" data-id="devices.share_summaries" data-label="Share what my agents are working on" data-description="Other AgentMux windows on this computer and on your local network show each agent's one-line summary in their Fleet pane, next to its status. Anyone on your network who can reach AgentMux can read them. Turn it off to share status only.">
       <span data-stand="ToggleControl" data-checked="true">
     <div data-stand="SettingRow" data-id="devices.statusbar_muxbus_cloud" data-label="Show AgentMux Cloud in the status bar" data-description="The cloud dot next to the host name, and the sign-in block in the host menu. Turn it off if you don't use AgentMux Cloud; LAN is not affected. You can still sign in from Accounts, and a dead cloud sign-in is no longer flagged in the status bar.">
       <span data-stand="ToggleControl" data-checked="true">
@@ -374,7 +380,9 @@ ViewerCanSendCommand {"device_id":"d1","can_send":true}
             <td>
               <span data-stand="Button" data-tone="danger" data-disabled="false">
                 "Revoke"
-    <div data-stand="SettingRow" data-id="devices.allow_computers" data-label="Allow other computers to watch agents here" data-description="Another computer can pair with this one and show its agents in its own panes, seeing what their panes show here. While this is off, a computer can't pair, and one that paired is refused and its open views close. Phones are not affected. Each computer can drive only once you turn on its Can drive.">
+    <div data-stand="SettingRow" data-id="devices.allow_computers" data-label="Allow computers paired by link to watch agents here" data-description="A computer can pair with this one by a pairing link and show its agents in its own panes, seeing what their panes show here. While this is off, no computer can pair by link, and one that did is refused and its open views close. A computer of yours that you ticked in the network panel follows that tick, not this switch. Phones are not affected. A computer paired by link can drive only once you turn on its Can drive.">
+      <span data-stand="ToggleControl" data-checked="false">
+    <div data-stand="SettingRow" data-id="devices.block_computers" data-label="Block every computer" data-description="Stops all watching and driving of agents here by other computers at once, both those paired by link and those you ticked in the network panel. Ticks and pairings are kept for when you turn this off. Phones are not affected.">
       <span data-stand="ToggleControl" data-checked="false">
     <h3 data-stand="SectionHeader">
       "Computers you watch"
@@ -403,7 +411,7 @@ ViewerCanSendCommand {"device_id":"d1","can_send":true}
     <div data-stand="JektInstallCard">
     <div data-stand="SettingRow" data-id="devices.publish_presence" data-label="Publish this computer to my devices" data-description="While you are signed in, your devices can list this computer from anywhere. Turn it off to stop; your devices then show it as offline. Dev builds don't publish.">
       <span data-stand="ToggleControl" data-checked="true">
-    <div data-stand="SettingRow" data-id="devices.share_summaries" data-label="Share what my agents are working on" data-description="Other AgentMux windows on this computer and on your local network show each agent's one-line summary in their Swarm, next to its status. Anyone on your network who can reach AgentMux can read them. Turn it off to share status only.">
+    <div data-stand="SettingRow" data-id="devices.share_summaries" data-label="Share what my agents are working on" data-description="Other AgentMux windows on this computer and on your local network show each agent's one-line summary in their Fleet pane, next to its status. Anyone on your network who can reach AgentMux can read them. Turn it off to share status only.">
       <span data-stand="ToggleControl" data-checked="true">
     <div data-stand="SettingRow" data-id="devices.statusbar_muxbus_cloud" data-label="Show AgentMux Cloud in the status bar" data-description="The cloud dot next to the host name, and the sign-in block in the host menu. Turn it off if you don't use AgentMux Cloud; LAN is not affected. You can still sign in from Accounts, and a dead cloud sign-in is no longer flagged in the status bar.">
       <span data-stand="ToggleControl" data-checked="true">
@@ -476,7 +484,9 @@ store.set [{"device_id":"d1","device_name":"Pixel 9","created_ms":1799992800000,
             <td>
               <span data-stand="Button" data-tone="danger" data-disabled="false">
                 "Revoke"
-    <div data-stand="SettingRow" data-id="devices.allow_computers" data-label="Allow other computers to watch agents here" data-description="Another computer can pair with this one and show its agents in its own panes, seeing what their panes show here. While this is off, a computer can't pair, and one that paired is refused and its open views close. Phones are not affected. Each computer can drive only once you turn on its Can drive.">
+    <div data-stand="SettingRow" data-id="devices.allow_computers" data-label="Allow computers paired by link to watch agents here" data-description="A computer can pair with this one by a pairing link and show its agents in its own panes, seeing what their panes show here. While this is off, no computer can pair by link, and one that did is refused and its open views close. A computer of yours that you ticked in the network panel follows that tick, not this switch. Phones are not affected. A computer paired by link can drive only once you turn on its Can drive.">
+      <span data-stand="ToggleControl" data-checked="false">
+    <div data-stand="SettingRow" data-id="devices.block_computers" data-label="Block every computer" data-description="Stops all watching and driving of agents here by other computers at once, both those paired by link and those you ticked in the network panel. Ticks and pairings are kept for when you turn this off. Phones are not affected.">
       <span data-stand="ToggleControl" data-checked="false">
     <h3 data-stand="SectionHeader">
       "Computers you watch"
@@ -505,7 +515,7 @@ store.set [{"device_id":"d1","device_name":"Pixel 9","created_ms":1799992800000,
     <div data-stand="JektInstallCard">
     <div data-stand="SettingRow" data-id="devices.publish_presence" data-label="Publish this computer to my devices" data-description="While you are signed in, your devices can list this computer from anywhere. Turn it off to stop; your devices then show it as offline. Dev builds don't publish.">
       <span data-stand="ToggleControl" data-checked="true">
-    <div data-stand="SettingRow" data-id="devices.share_summaries" data-label="Share what my agents are working on" data-description="Other AgentMux windows on this computer and on your local network show each agent's one-line summary in their Swarm, next to its status. Anyone on your network who can reach AgentMux can read them. Turn it off to share status only.">
+    <div data-stand="SettingRow" data-id="devices.share_summaries" data-label="Share what my agents are working on" data-description="Other AgentMux windows on this computer and on your local network show each agent's one-line summary in their Fleet pane, next to its status. Anyone on your network who can reach AgentMux can read them. Turn it off to share status only.">
       <span data-stand="ToggleControl" data-checked="true">
     <div data-stand="SettingRow" data-id="devices.statusbar_muxbus_cloud" data-label="Show AgentMux Cloud in the status bar" data-description="The cloud dot next to the host name, and the sign-in block in the host menu. Turn it off if you don't use AgentMux Cloud; LAN is not affected. You can still sign in from Accounts, and a dead cloud sign-in is no longer flagged in the status bar.">
       <span data-stand="ToggleControl" data-checked="true">

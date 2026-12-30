@@ -38,7 +38,7 @@ vi.mock("@/app/store/services", () => ({ ObjectService: { DeleteBlock: h.deleteB
 vi.mock("@/app/store/agent-pane-state-store", () => ({ getOpenBlockIdsForDefinition: h.openBlockIds }));
 vi.mock("@/app/store/agent-runtime", () => ({ hasProcess: (state: string) => state === "running" }));
 vi.mock("@/app/store/global", () => ({ pushNotification: h.notify, lanInstancesAtom: () => h.peers() }));
-vi.mock("@/app/store/misc-utils", () => ({ getHostName: () => "narko" }));
+vi.mock("@/app/store/misc-utils", () => ({ getHostName: () => "niche" }));
 vi.mock("@/app/notification/toast-debug", () => ({ errorDetail: (e: unknown) => ({ detailOf: e }) }));
 vi.mock("@/util/logger", () => ({ Logger: { warn: h.warn } }));
 vi.mock("@/util/focusutil", () => ({ eventBelongsToPaneOf: h.belongs }));
@@ -1191,7 +1191,7 @@ describe("the actions", () => {
     const labels = (a: ReturnType<RowPanels["rowActions"]>) => a.map((x) => x.label);
 
     it("offer Move to computer once another computer is on the LAN, and open its view", () => {
-        h.peers.mockReturnValue([{ instance_id: "i1", hostname: "charlie", channel: "stable", os: "linux", install: "" }]);
+        h.peers.mockReturnValue([{ instance_id: "i1", hostname: "chamber", channel: "stable", os: "linux", install: "" }]);
         try {
             const { panels } = build();
             expect(labels(panels.rowActions(A, true))).toContain("Move to computer…");
@@ -1204,7 +1204,7 @@ describe("the actions", () => {
 
     it("offer Bring back instead for an agent that was handed over, even with no other computer", () => {
         const { panels } = build();
-        const gone = { ...A, handover: { state: "moved", to: "charlie", at_ms: 1 } } as RecentSessionRow;
+        const gone = { ...A, handover: { state: "moved", to: "chamber", at_ms: 1 } } as RecentSessionRow;
         const names = labels(panels.rowActions(gone, true));
         expect(names).toContain("Bring back…");
         expect(names).not.toContain("Move to computer…");

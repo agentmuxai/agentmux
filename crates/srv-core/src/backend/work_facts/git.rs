@@ -192,7 +192,7 @@ pub async fn run_git_refresh_loop(mstore: Arc<Store>) {
         // Block meta lives in the store: read it off the async workers.
         let store = mstore.clone();
         let Ok(folders) = tokio::task::spawn_blocking(move || {
-            let home = dirs::home_dir();
+            let home = agentmux_common::home::dir();
             agents
                 .iter()
                 .filter_map(|a| {
@@ -447,11 +447,9 @@ mod tests {
     #[tokio::test]
     async fn a_folder_outside_any_repository_has_no_git_facts() {
         let tmp = tempfile::tempdir().unwrap();
-        // A temp folder might sit inside a repository on a dev machine; only
-        // assert when git agrees it doesn't.
-        if let Some(f) = probe(&tmp.path().to_string_lossy(), 1).await {
-            assert!(!f.root.is_empty());
-        }
+        // A temp folder might sit inside a repository on a dev machine.
+        let in_one = tmp.path().ancestors().any(|dir| dir.join(".git").exists());
+        assert_eq!(probe(&tmp.path().to_string_lossy(), 1).await.is_some(), in_one);
     }
 
     /// The 30 s cache: an entry is reused until it is REFRESH_AFTER_MS old,

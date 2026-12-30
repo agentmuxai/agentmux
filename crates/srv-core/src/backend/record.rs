@@ -303,6 +303,11 @@ pub struct PageRoll {
     pub heap: Option<Stat>,
     pub dom: Stat,
     pub rows: Stat,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub up_min: Option<Stat>,
+    /// Whether the page reloaded inside the hour (holds two loads).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reloaded: bool,
 }
 
 fn stat(mut v: Vec<u64>) -> Option<Stat> {
@@ -370,12 +375,16 @@ fn page_rolls(samples: &[Sample]) -> Vec<PageRoll> {
     let mut out: Vec<PageRoll> = labels
         .into_iter()
         .filter_map(|w| {
-            let seen = || samples.iter().flat_map(|s| s.pages.iter()).filter(move |p| p.w == w);
+            let seen: Vec<&PageLine> = samples.iter().flat_map(|s| s.pages.iter()).filter(|p| p.w == w).collect();
+            let reloaded = seen.windows(2).any(|w| w[1].up_min < w[0].up_min);
+            let up_min = if reloaded { None } else { stat(seen.iter().map(|p| u64::from(p.up_min)).collect()) };
             Some(PageRoll {
                 w: w.to_string(),
-                heap: stat(seen().filter_map(|p| p.heap).map(u64::from).collect()),
-                dom: stat(seen().map(|p| u64::from(p.dom)).collect())?,
-                rows: stat(seen().map(|p| u64::from(p.rows)).collect())?,
+                heap: stat(seen.iter().filter_map(|p| p.heap).map(u64::from).collect()),
+                dom: stat(seen.iter().map(|p| u64::from(p.dom)).collect())?,
+                rows: stat(seen.iter().map(|p| u64::from(p.rows)).collect())?,
+                up_min,
+                reloaded,
             })
         })
         .collect();

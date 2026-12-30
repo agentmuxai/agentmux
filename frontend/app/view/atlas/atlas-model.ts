@@ -15,13 +15,12 @@ import { MOS } from "@/app/store/global";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { awaitsBrowserAnswer, isAwaitingUser } from "@/app/store/swarm-line";
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
-import type { SharedAtlas } from "@/types/rpc/SharedAtlas";
 import { parseRuntimeKind, runtimeKindOfBlockMeta } from "@/util/runtime-kind";
 import { createMemo, type Accessor } from "solid-js";
+import { createPacedMemo } from "../agent/typing-pace";
 import { containerRuntimeNote, containersByAgent, orphanContainers } from "./atlas-containers";
 import type { AtlasFlow } from "./atlas-flow";
 import { useAtlasFlows } from "./atlas-flow-store";
-import { redactAtlasGraph, sameSharedAtlas } from "./atlas-share";
 import {
     buildAtlasGraph,
     type AtlasAgent,
@@ -178,8 +177,6 @@ function remoteAgent(row: RemoteRow, key: string, agentId: string | null, seat: 
 
 export interface AtlasData {
     graph: Accessor<AtlasGraph>;
-    /** The map as it is shared with another person (atlas-share.ts). */
-    shared: Accessor<SharedAtlas>;
     /** The Swarm's model: its selection and fleet actions are the map's too. */
     model: SwarmViewModel;
     /** The Swarm's list, for its filter bar. */
@@ -244,25 +241,30 @@ export function useAtlasData(model: SwarmViewModel, ctx: PaneTabHostContext): At
         }
         return out;
     };
-    const agentList = createMemo<AtlasAgent[]>(() => collectAgents(swarm.filter.shown()));
-
-    // This machine, with what is wrong with its container runtime, if anything.
-    const notedMachines = createMemo(() => {
-        const note = containerRuntimeNote(containerStatus.runtime(), agentList(), containerStatus.containers());
-        return note ? machines().map((m) => (m.key === LOCAL_MACHINE ? { ...m, note } : m)) : machines();
-    });
-    // A container no agent uses matches no filter: with one on, the map is the agents that match.
-    const orphans = createMemo(() => (swarm.filter.shown() ? [] : orphanContainers(containerStatus.containers(), LOCAL_MACHINE)));
+    // The agents and their graph, made again outside the event that changed them and after a pause in typing
+    // (agent/typing-pace.ts): a change to any one agent makes the whole graph, and its layout follows. The filter's
+    // words and the pane coming into view are the person's own, and are applied at once.
+    const drawn = createPacedMemo(
+        () => {
+            const list = collectAgents(swarm.filter.shown());
+            // This machine, with what is wrong with its container runtime, if anything.
+            const note = containerRuntimeNote(containerStatus.runtime(), list, containerStatus.containers());
+            const noted = note ? machines().map((m) => (m.key === LOCAL_MACHINE ? { ...m, note } : m)) : machines();
+            // A container no agent uses matches no filter: with one on, the map is the agents that match.
+            const orphans = swarm.filter.shown() ? [] : orphanContainers(containerStatus.containers(), LOCAL_MACHINE);
+            return { list, graph: buildAtlasGraph(noted, list, { orphans }) };
+        },
+        () => {
+            swarm.filter.query();
+            ctx.visibility();
+        }
+    );
 
     const live = useAtlasFlows();
 
-    const graph = createMemo(() => buildAtlasGraph(notedMachines(), agentList(), { orphans: orphans() }));
-    // What another person is shown: every agent, whatever this pane's Swarm filter hides, and no more than names, states and lines.
-    const shared = createMemo(() => redactAtlasGraph(swarm.filter.shown() ? buildAtlasGraph(notedMachines(), collectAgents(null)) : graph()), undefined, {
-        equals: sameSharedAtlas,
-    });
-    const agents = createMemo(() => new Map(agentList().map((a) => [a.key, a] as const)));
+    const graph = () => drawn().graph;
+    const agents = createMemo(() => new Map(drawn().list.map((a) => [a.key, a] as const)));
     const machineMap = createMemo(() => new Map(machines().map((m) => [m.key, m] as const)));
     const cloudUnavailable = () => model.otherInstancesAtom()?.cloud === "unavailable";
-    return { graph, shared, model, swarm, agents, machines: machineMap, flows: live.flows, cloudUnavailable };
+    return { graph, model, swarm, agents, machines: machineMap, flows: live.flows, cloudUnavailable };
 }

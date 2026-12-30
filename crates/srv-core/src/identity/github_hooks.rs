@@ -62,11 +62,12 @@ pub fn ensure_hooks_dir(root: &Path) -> std::io::Result<PathBuf> {
     Ok(dir)
 }
 
-/// This install's hooks directory, written the first time it is asked for.
+/// The hooks directory, written the first time it is asked for. Under the root every version shares: containers mount it,
+/// and a path that changed with the version would have them made again at each upgrade.
 pub fn hooks_dir() -> Option<PathBuf> {
     static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
     DIR.get_or_init(|| {
-        let root = agentmux_common::data_paths::agentmux_root().ok()?;
+        let root = crate::srv_info::agentmux_root()?;
         match ensure_hooks_dir(&root) {
             Ok(dir) => Some(dir),
             Err(e) => {

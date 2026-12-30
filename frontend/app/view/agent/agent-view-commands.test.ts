@@ -108,9 +108,18 @@ describe("Jump between person messages (palette)", () => {
         const unregister = registerMessageJumpControls("agent-1", {
             previous,
             next,
+            newest: vi.fn(),
             canJump: () => true,
             atOldest: () => false,
             markedId: () => "m",
+            phase: () => "idle",
+            leave: vi.fn(),
+            away: () => false,
+            rest: vi.fn(),
+            landOn: vi.fn(),
+            takeOver: () => false,
+            takeOverStart: () => false,
+            nextIsEnd: () => false,
         });
         expect(isCommandAvailable(entry("agent:message:previous"))).toBe(true);
         expect(isCommandAvailable(entry("agent:message:next"))).toBe(true);

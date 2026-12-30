@@ -1,0 +1,338 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// The Runs section: next-run strip, filters, unified history and one run's detail. Rows are a
+// six-column grid at ordinary widths and wrap to two columns in a narrow pane (inside the strip's
+// own zoom), so nothing runs past the pane's edge at 168px/200%.
+
+.drone-runs-container {
+    container-type: inline-size;
+    flex: 1 1 auto;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    min-width: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    background: var(--main-bg-color);
+}
+
+.drone-runs {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    padding: 8px;
+    background: var(--main-bg-color);
+    color: var(--main-text-color);
+    font-size: var(--text-sm);
+}
+
+.drone-runs-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.drone-runs-toolbar .ui-button {
+    max-width: 100%;
+    white-space: normal;
+}
+
+.drone-runs-banner {
+    margin: 0;
+    padding: 6px 8px;
+    border: 1px solid var(--border-color);
+    background: var(--main-bg-color);
+    color: var(--warning-text-color);
+}
+
+.drone-runs-note {
+    margin: 0;
+    color: var(--secondary-text-color);
+}
+
+.drone-runs-note-error {
+    color: var(--error-text-color);
+}
+
+// No runs yet: the picture above the one line saying when runs appear.
+.drone-runs-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+}
+
+.drone-runs-next {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.drone-runs-next-title {
+    margin: 0;
+    font-size: var(--text-sm);
+    font-weight: 600;
+}
+
+.drone-runs-next-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+    padding: 4px 6px;
+    border: 1px solid var(--border-color);
+}
+
+.ui-button.drone-runs-next-main {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 6px;
+    flex: 1 1 12rem;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.drone-runs-next-drone {
+    font-weight: 600;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.drone-runs-next-when {
+    color: var(--secondary-text-color);
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.drone-runs-filters {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    min-width: 0;
+}
+
+.drone-runs-filters > * {
+    min-width: 0;
+}
+
+// A native select sizes to its widest option; inside a filter cell it takes the cell's width instead.
+.drone-runs-filters select,
+.drone-runs-filters .ui-select {
+    width: 100%;
+    min-width: 0;
+}
+
+.drone-runs-filters .ui-segmented {
+    flex-wrap: wrap;
+    width: 100%;
+    min-width: 0;
+}
+
+.drone-runs-filters .ui-segmented-option {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.drone-runs-detail {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    padding: 8px;
+    border: 1px solid var(--border-color);
+}
+
+.drone-runs-detail-head {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.drone-runs-detail-head strong {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.drone-runs-detail-head .ui-button {
+    max-width: 100%;
+    white-space: normal;
+}
+
+.drone-runs-detail-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(11rem, 100%), 1fr));
+    gap: 6px 12px;
+    min-width: 0;
+}
+
+.drone-runs-detail-field {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.drone-runs-detail-label {
+    color: var(--secondary-text-color);
+    font-size: var(--text-xs);
+}
+
+.drone-runs-detail-value {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.drone-runs-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    align-items: baseline;
+}
+
+.drone-runs-steps {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.drone-runs-step {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+}
+
+.drone-runs-step-id {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-weight: 600;
+}
+
+.drone-runs-step-text {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--secondary-text-color);
+}
+
+.drone-runs-list-head,
+.drone-runs-row {
+    display: grid;
+    // Flexible minimums, not fixed rails: at 200% pane zoom the layout width halves, and fixed
+    // tracks would push Result/Cost (and everything after them) past the pane edge.
+    grid-template-columns: minmax(5rem, 7.5rem) minmax(4rem, 1.3fr) minmax(4rem, 1.2fr) minmax(2.75rem, 3.5rem) minmax(4rem, 6.5rem) minmax(2.5rem, 3.5rem);
+    gap: 8px;
+    align-items: center;
+    min-width: 0;
+}
+
+.drone-runs-list-head {
+    color: var(--secondary-text-color);
+    font-size: var(--text-xs);
+    padding: 0 6px;
+}
+
+// Header cells carry no .drone-runs-cell class: without this, their min-content sets the
+// tracks' minimums and the labels overflow into each other instead of ellipsizing.
+.drone-runs-list-head > span {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.drone-runs-row {
+    width: 100%;
+    padding: 6px;
+    border: 1px solid var(--border-color);
+    background: var(--main-bg-color);
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.ui-button.drone-runs-row {
+    display: grid;
+    justify-content: stretch;
+}
+
+.drone-runs-row--selected {
+    border-color: var(--accent-color);
+}
+
+.drone-runs-row--failing {
+    border-left: 3px solid var(--error-text-color);
+}
+
+.drone-runs-cell {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.drone-runs-cost {
+    text-align: right;
+}
+
+.drone-runs-older {
+    display: flex;
+    justify-content: center;
+}
+
+// Stack the history rows before the fixed tracks can crowd the flexible columns out: the
+// floors are in rem and grow with pane zoom while the container width (and this query's rem)
+// does not, so at 200% the table form needs roughly double the container the floors' 100%
+// sum suggests — below this width Drone/Started by collapse to nothing beside the floors.
+@container (max-width: 62rem) {
+    .drone-runs-list-head {
+        display: none;
+    }
+
+    .drone-runs-row {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+
+    // Cost spans the row: at 200% zoom its text is twice as wide in the same container,
+    // and a half-width cell truncates money values ("$12.35" -> "$…") long before the
+    // other fields (which ellipsise gracefully) run out of room.
+    .drone-runs-row .drone-runs-cost {
+        grid-column: 1 / -1;
+    }
+}
+
+@container (max-width: 34rem) {
+    .drone-runs-filters {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+// At the narrowest panes even the 2-column stack truncates: at 200% zoom the rem-sized
+// padding, gaps and text double inside a container whose query width (unzoomed rem) is
+// ~10rem at a 168px pane — the same at 100%, where the stack fits. A width query cannot
+// tell the zooms apart, so the single-column form covers 168px at both: rows are taller
+// at 100% than the 2-column stack, but every field keeps the full width and nothing is
+// cut off. Above this bound the 2-column stack (with Cost spanning, above) is clean.
+@container (max-width: 11rem) {
+    .drone-runs-row {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

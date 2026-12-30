@@ -21,7 +21,7 @@ const NAME_LABELS: Record<string, string> = {
     editor: "Editor",
     sysinfo: "System Info",
     drone: "Drone",
-    swarm: "Swarm",
+    swarm: "Fleet",
     help: "Help",
     history: "History",
     audit: "Audit",

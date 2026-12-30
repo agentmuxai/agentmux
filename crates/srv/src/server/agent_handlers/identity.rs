@@ -102,6 +102,9 @@ struct VerifyKeyReq {
 #[serde(rename_all = "camelCase")]
 struct OAuthStartReq {
     provider: String,
+    /// The id the caller will know this connect by, so its Cancel can name it before srv answers.
+    #[serde(default)]
+    session_id: Option<String>,
     /// The new account's label; ignored when `accountId` is set.
     #[serde(default)]
     name: String,
@@ -131,6 +134,9 @@ struct OAuthStartReq {
     /// GitHub App choice: its title promises the App).
     #[serde(default)]
     use_builtin_client: bool,
+    /// The address to start the provider's account picker on (a new connection for one already connected).
+    #[serde(default)]
+    login_hint: Option<String>,
 }
 
 #[derive(serde::Deserialize, serde::Serialize, ts_rs::TS)]
@@ -256,7 +262,8 @@ fn panel_start_options(
         cloud_signed_in,
         replace_user: req.replace_github_user,
         open_system_browser: true,
-        login_hint: None,
+        login_hint: req.login_hint.clone().filter(|s| !s.trim().is_empty()),
+        session_id: req.session_id.clone(),
     }
 }
 

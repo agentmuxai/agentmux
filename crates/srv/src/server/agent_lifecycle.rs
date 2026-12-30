@@ -8,7 +8,8 @@
 //!
 //! - **Idle stop (D5).** An agent with no view (its block is parked) that has been idle for the window
 //!   (`agents:idle_stop_minutes`, default 60, 0 = never; `agent:idle_stop_minutes` on its block
-//!   overrides it) is stopped by a sweep once a minute. It stays addressable: a message starts it and
+//!   overrides it; the agent definition's `idle_timeout_minutes` comes first: -1 never, a number its own
+//!   minutes, 0 the host's) is stopped by a sweep once a minute. It stays addressable: a message starts it and
 //!   resumes its session (`jekt_start`). Never stopped: an agent in a turn, one waiting on the user, one
 //!   that holds a claimed Kanban task or has a held message, or one that holds the build slot.
 //! - **Cap (D6).** A start (`agent_attach::start_agent`: `agent.start`, a message, a Job) is admitted
@@ -113,9 +114,31 @@ pub(crate) fn idle_override_of(block: &obj::Block) -> Option<Option<u64>> {
     block.meta.get(META_IDLE_STOP_MINUTES).and_then(|v| v.as_f64()).map(|m| (m > 0.0).then(|| (m * 60_000.0) as u64))
 }
 
+/// The window a definition's `idle_timeout_minutes` sets: `-1` never stops the agent, a positive number is its own
+/// minutes, and `0` (every definition's default) leaves it to the block's setting and the host's.
+pub(crate) fn definition_idle_override(minutes: i64) -> Option<Option<u64>> {
+    match minutes {
+        m if m < 0 => Some(None),
+        0 => None,
+        m => Some(Some(m as u64 * 60_000)),
+    }
+}
+
+/// The agent's own idle window, from its definition and else its block: `Some(None)` never stop it, `Some(Some(ms))` its
+/// own window, `None` the host's.
+fn own_idle_override(state: &AppState, uid: &str, block: &obj::Block) -> Option<Option<u64>> {
+    let from_definition = state.mstore.agent_def_get(uid).ok().flatten().and_then(|d| definition_idle_override(d.idle_timeout_minutes));
+    from_definition.or_else(|| idle_override_of(block))
+}
+
 /// The idle window that applies to `block`: its own, else the default (`None`: no window).
 pub(crate) fn idle_window_of(state: &AppState, block: &obj::Block) -> Option<u64> {
-    idle_override_of(block).unwrap_or(policy(state).idle_stop_ms)
+    let uid = crate::sagas::park_agents::agent_of_block(state, &block.oid, block).map(|a| a.id);
+    let own = match uid {
+        Some(uid) => own_idle_override(state, &uid, block),
+        None => idle_override_of(block),
+    };
+    own.unwrap_or(policy(state).idle_stop_ms)
 }
 
 /// The agent processes running now, one per agent block that has a live controller.
@@ -135,7 +158,7 @@ pub(crate) fn live_agents(state: &AppState) -> Vec<Live> {
             let agent = crate::sagas::park_agents::agent_of_block(state, &block.oid, &block)?;
             let slug = mstore.agent_def_get(&agent.id).ok().flatten().map(|d| d.slug).filter(|s| !s.is_empty());
             let status = agent_status_of_block(mstore, &block.oid);
-            let idle_override = idle_override_of(&block);
+            let idle_override = own_idle_override(state, &agent.id, &block);
             Some(Live {
                 block_id: block.oid.clone(),
                 agent_id: slug.unwrap_or_else(|| agent.id.clone()),
@@ -159,9 +182,12 @@ pub(crate) fn running_agent_ids(state: &AppState) -> std::collections::HashSet<S
 }
 
 /// Why this agent is not stopped even when idle: it holds a claimed Kanban task, has a message held
-/// for it, or holds the build slot. `None`: nothing keeps it.
+/// for it, holds the build slot, or waits on a background command it started. `None`: nothing keeps it.
 pub(crate) fn exempt(state: &AppState, live: &Live) -> Option<&'static str> {
-    exempt_agent(state, &live.agent_id, &live.uid)
+    exempt_agent(state, &live.agent_id, &live.uid).or_else(|| {
+        let now = agentmux_common::time::now_ms();
+        crate::backend::background_set::awaits_a_command(&state.mstore, &live.block_id, now).then_some("waits on a background command")
+    })
 }
 
 /// [`exempt`] for the agent `uid`, whose slug (else its id) is `agent_id`: what a Kanban claim and
@@ -181,12 +207,16 @@ pub(crate) fn exempt_agent(state: &AppState, agent_id: &str, uid: &str) -> Optio
     if build_slot_holder().is_some_and(|holder| holder.eq_ignore_ascii_case(agent_id)) {
         return Some("holds the build slot");
     }
+    let now_secs = agentmux_common::time::now_ms_u64() / 1000;
+    if agentmux_common::build_slot::lock_dir().is_some_and(|root| agentmux_common::build_slot::is_waiting(&root, agent_id, now_secs)) {
+        return Some("waits for the build slot");
+    }
     None
 }
 
 /// The agent that holds the host's build slot (`~/.agentmux/shared/locks/build-slot.sh`), if any.
 fn build_slot_holder() -> Option<String> {
-    let owner = dirs::home_dir()?.join(".agentmux").join("shared").join("locks").join("build").join("slot").join("owner");
+    let owner = agentmux_common::home::dir()?.join(".agentmux").join("shared").join("locks").join("build").join("slot").join("owner");
     holder_in(&std::fs::read_to_string(owner).ok()?)
 }
 
@@ -195,9 +225,10 @@ fn holder_in(owner_file: &str) -> Option<String> {
     owner_file.lines().find_map(|l| l.strip_prefix("agent=")).map(|a| a.trim().to_string()).filter(|a| !a.is_empty())
 }
 
-/// Stop `live` the way an explicit stop does (its process; the block, the transcript and the session stay).
+/// Stop `live`'s process (the block, the transcript and the session stay), recorded as AgentMux's own stop
+/// and not one somebody chose, so a message starts it again.
 async fn stop(state: &AppState, live: &Live, why: &str) -> bool {
-    match crate::sagas::agent_teardown::stop(state, &live.block_id, true, None).await {
+    match crate::sagas::agent_teardown::stop_by_agentmux(state, &live.block_id, why).await {
         Ok(_) => {
             tracing::info!(agent = %live.agent_id, block_id = %live.block_id, "agent lifecycle: stopped it ({why})");
             true
@@ -232,6 +263,14 @@ fn tell_leader_of_stop(state: &AppState, victim: &Live, started: &str, why: &str
     }
 }
 
+/// Tell the stopped agent's lead that the idle sweep stopped it. A note that waits for the lead's next turn: a stop for
+/// idleness is ordinary, and not worth a turn of its own.
+fn tell_leader_of_idle_stop(state: &AppState, victim: &Live) {
+    let name = state.mstore.agent_def_get(&victim.uid).ok().flatten().map(|d| d.name).unwrap_or_else(|| victim.agent_id.clone());
+    let note = format!("Your agent {name} was stopped after sitting idle with no view. A message to it starts it again.");
+    crate::backend::worker_notes::tell_leader_held(&state.mstore, &victim.uid, &note, &format!("idle-stop:{}", victim.uid));
+}
+
 /// One idle sweep: stop each agent with no view that has been idle past its window and that nothing
 /// keeps running. Returns how many were stopped.
 pub(crate) async fn sweep_once(state: &AppState) -> usize {
@@ -243,6 +282,7 @@ pub(crate) async fn sweep_once(state: &AppState) -> usize {
     let mut stopped = 0;
     for live in live_agents(state) {
         if live.idle_expired(now, default_ms) && exempt(state, &live).is_none() && stop(state, &live, "idle with no view").await {
+            tell_leader_of_idle_stop(state, &live);
             stopped += 1;
         }
     }

@@ -23,7 +23,7 @@
 //! refuses suggest requests from an off-the-record profile, so those panes
 //! get local matches only, whatever the setting says.
 //!
-//! Spike and design: docs/analysis/ANALYSIS_BROWSER_ADDRESS_BAR_AUTOCOMPLETE_SPIKE_2026_10_12.md.
+//! Spike and design: ANALYSIS_BROWSER_ADDRESS_BAR_AUTOCOMPLETE_SPIKE_2026_10_12.
 
 use std::sync::Arc;
 use std::time::Duration;

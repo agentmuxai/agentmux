@@ -84,3 +84,15 @@ fn a_group_keeps_its_runners_its_mode_and_its_order_and_refuses_a_bad_list_whole
     assert!(refused(json!({ "mode": "yolo" })).contains("mode \"yolo\""));
     assert!(refused(json!({ "order": "random" })).contains("order \"random\""));
 }
+
+#[test]
+fn an_assistant_runner_names_its_connection_and_nothing_else_and_is_never_a_checker() {
+    let ok = runner(json!({ "id": "claude-asst", "kind": "assistant", "connection": "conn_abc123", "model": "assistant" })).unwrap();
+    assert_eq!((ok.kind, ok.connection.as_str(), ok.credential.clone()), (Kind::Assistant, "conn_abc123", Credential::Own));
+    let why = |v: Value| runner(v).unwrap_err();
+    assert!(why(json!({ "id": "x", "kind": "assistant", "model": "assistant" })).contains("names its connection"));
+    assert!(why(json!({ "id": "x", "kind": "assistant", "connection": "c", "model": "assistant", "route": "bedrock" })).contains("no harness or route"));
+    assert!(why(json!({ "id": "x", "kind": "assistant", "connection": "c", "model": "assistant", "credential": { "kind": "vault" } })).contains("leave the credential out"));
+    let err = validate_lists("g", &[], std::slice::from_ref(&ok)).unwrap_err();
+    assert!(err.contains("not a route"), "{err}");
+}

@@ -6,7 +6,7 @@
 // hooks run in the order the section always ran them: the order they subscribe and register effects in
 // is part of what the section does.
 
-import { createEffect, createMemo, createSignal, onCleanup, onMount, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, onMount, type Accessor, untrack } from "solid-js";
 
 import { useTick } from "@/app/hook/useTick";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -14,6 +14,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import { useAccountEpisodes } from "@/app/store/account-availability";
 import { settingsAtom } from "@/app/store/config-signals";
 import { revealBlock } from "@/app/util/reveal-block";
+import { afterTypingPause, createAfterTypingPause } from "@/app/view/agent/typing-pace";
 
 import {
     columnOf,
@@ -25,16 +26,26 @@ import {
     reviewLimitOf,
     untrackedAgents,
 } from "./kanban-columns";
+import { useShownNow } from "./kanban-shown-clock";
+import { parseSort, sameSortStore, withSort, type SortChoice, type SortStore } from "./kanban-sort";
 import { parseCollapsedStages, stagesOfBoard, toggleCollapsedStage, type KanbanStage } from "./kanban-stages";
 import { sameStages } from "./kanban-stages-draft";
 import { boardSlugOf, defaultSlugOf, infoOf, needsByBoard, resolveBoard, taskForOpenRequestAnywhere, tasksOnLiveBoards } from "./kanban-boards";
 import { KanbanModel } from "./kanban-model";
 import type { KanbanSectionProps } from "./kanban-props";
 import { reportsTo, seatOf, taskReportsTo, useSeatIndex } from "./kanban-seats";
-import type { KanbanStageCounts, KanbanTask } from "./kanban-types";
+import type { KanbanAgent, KanbanBoard, KanbanStageCounts, KanbanTask } from "./kanban-types";
 
 /** What the Kanban pane passes (kanban-props.ts); all but `visible` are optional, so the board also mounts alone. */
 export type SectionProps = Pick<KanbanSectionProps, "visible"> & Partial<Omit<KanbanSectionProps, "visible">>;
+
+/** The same things in the same order. */
+const sameItems = <T,>(a: readonly T[], b: readonly T[]): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
+
+/** A list made from the board, which changes only when what is in it does. */
+const listMemo = <T,>(make: () => T[]) => createMemo<T[]>(make, [], { equals: sameItems });
+
+const NO_AGENTS: KanbanAgent[] = [];
 
 /** The model, followed while the pane is shown, and the Needs-you count it gives the pane. */
 function useBoardModel(props: SectionProps, selected: () => string | null): KanbanModel {
@@ -119,6 +130,33 @@ function useCollapsedColumns(
     return { collapsed, toggleColumn };
 }
 
+/**
+ * A section's sort choice (`kanban:sort`; SPEC_KANBAN_SECTION_SORT_2026_12_20.md D9): the pane's, or this
+ * section's own when it mounts alone. A choice shows at once and holds until the pane's meta says the same
+ * (or a few seconds pass), as the collapsed columns do. Entries of other boards and stages are kept.
+ */
+function useSorts(props: SectionProps, board: () => string) {
+    const [own, setOwn] = createSignal<SortStore>({});
+    const [pending, setPending] = createSignal<SortStore | null>(null);
+    const stored = () => pending() ?? (props.onSort ? (props.sorts ?? {}) : own());
+    const stageSorts = createMemo(() => parseSort(stored(), board()));
+    createEffect(() => {
+        const mine = pending();
+        if (mine && sameSortStore(props.sorts, mine)) setPending(null);
+    });
+    let timer: number | undefined;
+    onCleanup(() => window.clearTimeout(timer));
+    const setSort = (stageId: string, choice: SortChoice | null) => {
+        const next = withSort(stored(), board(), stageId, choice);
+        if (!props.onSort) return setOwn(next);
+        setPending(next);
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => setPending(null), 3000);
+        props.onSort(next);
+    };
+    return { stageSorts, setSort };
+}
+
 /** The lanes folded to their head, by repository. */
 function useFoldedLanes() {
     const [folded, setFolded] = createSignal<ReadonlySet<string>>(new Set());
@@ -157,25 +195,109 @@ function useSelectedBoard(props: SectionProps) {
 }
 
 /**
+ * The task of the open card: the listed one, else one read by id. A task finished over a week ago is in no list,
+ * and a task can leave the list while its card is open; the card shows either, as last read.
+ */
+function useOpenTask(model: KanbanModel, board: () => KanbanBoard | null, openId: () => string | null) {
+    const [read, setRead] = createSignal<KanbanTask | null>(null);
+    const listed = () => (board()?.tasks ?? []).find((t) => t.id === openId()) ?? null;
+    // On some board, shown or not.
+    const anywhere = createMemo(() => !!model.everything()?.tasks.some((t) => t.id === openId()));
+    const loaded = createMemo(() => !!model.everything());
+    const stamp = createMemo(() => model.everything()?.stamp);
+    createEffect(() => {
+        const task = listed();
+        if (task) setRead(task);
+    });
+    createEffect(() => {
+        const id = openId();
+        stamp(); // read again after a change
+        if (!id || !loaded() || anywhere()) return;
+        let live = true;
+        onCleanup(() => (live = false));
+        // A task that can't be read is gone: `detail` says why, and the card closes.
+        void model.detail(id).then((d) => live && setRead(d?.task ?? null));
+    });
+    const openTask = () => listed() ?? (!anywhere() && read()?.id === openId() ? read() : null);
+    return { openTask, remember: setRead };
+}
+
+/**
  * Opened from elsewhere: show the task once the board has it, then clear the request. The task a link opened is
  * `linked` until its drawer shows it (kanban-drawer.tsx): its card is marked and its heading holds the pane's focus
  * (SPEC_DEEP_LINK_FOCUS_2026_11_30.md, step 3).
  */
-function useOpenRequest(props: SectionProps, model: KanbanModel, select: (slug: string) => void, setOpenId: (id: string | null) => void) {
+function useOpenRequest(
+    props: SectionProps,
+    model: KanbanModel,
+    select: (slug: string) => void,
+    setOpenId: (id: string | null) => void,
+    remember: (task: KanbanTask) => void
+) {
     const [linked, setLinked] = createSignal<{ id: string; focus: boolean } | null>(null);
+    // The request being read by name, so a board refresh doesn't ask again.
+    let asking: string | null = null;
+    const show = (task: KanbanTask) => {
+        asking = null;
+        model.dismissError();
+        select(boardSlugOf(task, defaultSlugOf(model.everything())));
+        remember(task);
+        setOpenId(task.id);
+        setLinked({ id: task.id, focus: props.openFocus === true });
+        props.onOpenHandled?.();
+    };
     createEffect(() => {
         const request = props.openRequest;
         // A task's id, its ref (work#12), or its number as the operator sees it ("12": a link, agentmux://task/12),
         // on any board: the pane then shows that task's board.
         const everything = model.everything();
         const task = request ? taskForOpenRequestAnywhere(everything, request) : undefined;
-        if (!task) return;
-        select(boardSlugOf(task, defaultSlugOf(everything)));
-        setOpenId(task.id);
-        setLinked({ id: task.id, focus: props.openFocus === true });
-        props.onOpenHandled?.();
+        if (task) return untrack(() => show(task));
+        if (!request || !everything || asking === request) return;
+        // No list holds it (finished over a week ago, or gone): ask for it by name.
+        asking = request;
+        void model.detail(request).then((d) => {
+            if (asking !== request || props.openRequest !== request) return;
+            if (d) return show(d.task);
+            // `detail` has said why.
+            asking = null;
+            props.onOpenHandled?.();
+        });
     });
     return { linked, setLinked };
+}
+
+/** Opening another task makes a failed open of the last one moot; its red line goes with the new card. */
+function taskOpeners(model: KanbanModel, setOpenId: (id: string | null) => void) {
+    const openById = (id: string) => {
+        model.dismissError();
+        setOpenId(id);
+    };
+    return { openById, open: (t: KanbanTask) => openById(t.id) };
+}
+
+/** The "waits on" filter (kanban-columns WAITS_FILTERS): cards by what their open pull requests wait on. */
+function useWaitsFilter(props: SectionProps) {
+    const [own, setOwn] = createSignal("");
+    const waits = () => props.waits ?? own();
+    const setWaits = (w: string) => (props.onWaits ? props.onWaits(w) : setOwn(w));
+    return { waits, setWaits };
+}
+
+/** How many tasks wait for the operator on each board; the same counts again change nothing. */
+function useNeedsByBoard(model: KanbanModel) {
+    const episodes = useAccountEpisodes();
+    return createMemo(() => needsByBoard(model.everything(), episodes()), {}, {
+        equals: (a, b) => JSON.stringify(a) === JSON.stringify(b),
+    });
+}
+
+/** The board's agents and the colours of those not here, each changing only when it does. */
+function boardAgents(board: () => KanbanBoard | null) {
+    return {
+        agents: createMemo(() => board()?.agents ?? NO_AGENTS),
+        agentColors: createMemo(() => board()?.agent_colors),
+    };
 }
 
 /** The Kanban section's state: everything its markup reads, and what it does. */
@@ -203,16 +325,14 @@ export function createKanbanSection(props: SectionProps) {
         return infoOf(boards, resolveBoard(boards, wanted(), defaultSlugOf(everything))) !== undefined;
     });
     // The shared 10 s tick stops while the window is hidden and keeps running while watched (attention's
-    // contract); the cards memoize their age text/tooltip so an unchanged card does no DOM work on a tick.
-    const tick = useTick(10_000);
+    // contract), waits while the person types, and is not read while the pane is hidden. The cards memoize their age
+    // text and make their tooltip again only when it changes, so an unchanged card costs next to nothing on a tick.
+    const visible = () => props.visible;
+    const now = useShownNow(createAfterTypingPause(useTick(10_000)), visible);
     const { bindContainer, narrow } = useNarrow();
-    const now = () => (tick(), Date.now());
     const [query, setQuery] = createSignal("");
     const [repo, setRepo] = createSignal("");
-    // The "waits on" filter (kanban-columns WAITS_FILTERS): cards by what their open pull requests wait on.
-    const [ownWaits, setOwnWaits] = createSignal("");
-    const waits = () => props.waits ?? ownWaits();
-    const setWaits = (w: string) => (props.onWaits ? props.onWaits(w) : setOwnWaits(w));
+    const { waits, setWaits } = useWaitsFilter(props);
     // "Reports to …" (SPEC_AGENT_SEATS_IN_THE_UI_2026_10_23.md §4): the owner's seat names its lead.
     const [lead, setLead] = createSignal("");
     const seats = useSeatIndex();
@@ -229,21 +349,22 @@ export function createKanbanSection(props: SectionProps) {
     const { folded, fold } = useFoldedLanes();
     const reviewLimit = () => reviewLimitOf(settingsAtom() as unknown as Record<string, unknown>);
 
-    const { linked, setLinked } = useOpenRequest(props, model, select, setOpenId);
+    const { openTask, remember } = useOpenTask(model, () => model.board(), openId);
+    const { linked, setLinked } = useOpenRequest(props, model, select, setOpenId, remember);
 
     const board = () => model.board();
     const boards = () => model.everything()?.boards ?? [];
     const defaultSlug = () => defaultSlugOf(model.everything());
-    const selectedSlug = () => resolveBoard(boards(), wanted(), defaultSlug());
+    const selectedSlug = createMemo(() => resolveBoard(boards(), wanted(), defaultSlug()));
     const selectedInfo = () => infoOf(boards(), selectedSlug());
-    const stageCounts = useStageCounts(model, selectedSlug, () => props.visible);
-    const episodes = useAccountEpisodes();
-    const needsOn = createMemo(() => needsByBoard(model.everything(), episodes()));
+    const { stageSorts, setSort } = useSorts(props, selectedSlug);
+    const stageCounts = useStageCounts(model, selectedSlug, visible);
+    const needsOn = useNeedsByBoard(model);
     // An archived board is read-only: no new tasks.
     const readOnly = () => selectedInfo()?.archived === true;
-    const agents = () => board()?.agents ?? [];
-    const repos = createMemo(() => [...new Set((board()?.tasks ?? []).map((t) => t.card.repo).filter(Boolean))].sort());
-    const tasks = createMemo(() =>
+    const { agents, agentColors } = boardAgents(board);
+    const repos = listMemo(() => [...new Set((board()?.tasks ?? []).map((t) => t.card.repo).filter(Boolean))].sort());
+    const tasks = listMemo(() =>
         (board()?.tasks ?? []).filter(
             (t) =>
                 (!repo() || t.card.repo === repo()) &&
@@ -252,10 +373,8 @@ export function createKanbanSection(props: SectionProps) {
                 taskReportsTo(seats(), t, lead())
         )
     );
-    const openTask = () => (board()?.tasks ?? []).find((t) => t.id === openId()) ?? null;
-    const holding = (agent: string) =>
-        (board()?.tasks ?? []).find((t) => (t.state === "claimed" || t.state === "blocked") && t.claimed_by === agent);
-    const untracked = createMemo(() =>
+    const holding = holdingOn(board);
+    const untracked = listMemo(() =>
         showUntracked()
             ? untrackedAgents(agents(), board()?.tasks ?? []).filter((a) =>
                   reportsTo(seatOf(seats(), a.uid, a.name), lead())
@@ -265,20 +384,30 @@ export function createKanbanSection(props: SectionProps) {
     const laneList = createMemo(() => repoLanes(tasks()));
     // The soft limit is on the board's whole Review column: every lane's, and those a filter hides.
     const reviewTotal = createMemo(() => (board()?.tasks ?? []).filter((t) => columnOf(t) === "review").length);
-    const open = (t: KanbanTask) => setOpenId(t.id);
+    const { openById, open } = taskOpeners(model, setOpenId);
     // "Go to this agent": the pane's owner may place it (`onOpenAgent`); on its own, the agent is revealed where it is.
     const openAgent = (blockId: string) =>
         props.onOpenAgent ? props.onOpenAgent(blockId) : void revealBlock(blockId, { source: "kanban" });
 
     return {
-        model, bindContainer, narrow, now,
+        model, bindContainer, narrow, now, visible,
         query, setQuery, repo, setRepo, waits, setWaits, lead, setLead, showUntracked, setShowUntracked,
         boards, defaultSlug, selectedSlug, selectedInfo, selectBoard: select, needsOn, readOnly, managing, setManaging,
-        stages, adding, setAdding, setOpenId, lanes, setLanes, collapsed, toggleColumn, folded, fold, reviewLimit, stageCounts,
-        board, agents, repos, tasks, openTask, holding, untracked, laneList, reviewTotal, open, openAgent,
+        stages, adding, setAdding, openId, setOpenId, lanes, setLanes, collapsed, toggleColumn, stageSorts, setSort, folded, fold, reviewLimit, stageCounts,
+        board, agents, agentColors, repos, tasks, openTask, openById, holding, untracked, laneList, reviewTotal, open, openAgent,
         linked, setLinked,
     };
 }
+
+/** The lookup of the task an agent is busy on (claimed or blocked). `agent` is a list's id when it has one, else its slug. */
+const holdingOn = (board: () => KanbanBoard | null) => (agent: string) =>
+    (board()?.tasks ?? []).find(
+        (t) => (t.state === "claimed" || t.state === "blocked") && (t.claimed_by_uid === agent || t.claimed_by === agent)
+    );
+
+/** Everything an answer carries but the time it was made at. */
+export const sameCounts = (a: KanbanStageCounts, b: KanbanStageCounts): boolean =>
+    JSON.stringify({ ...a, now: 0 }) === JSON.stringify({ ...b, now: 0 });
 
 /** The counted strip's numbers, from srv's short counts answer. Refetched when the followed board
  *  changes (its stamp moves — already gated on visibility and coalesced by the shared follower, so
@@ -290,15 +419,23 @@ function useStageCounts(model: KanbanModel, slug: () => string, visible: () => b
     const [counts, setCounts] = createSignal<KanbanStageCounts | null>(null);
     const [poked, setPoked] = createSignal(0);
     let shownFor: string | null = null;
+    let held: (() => void) | null = null;
     onMount(() => {
         const iv = setInterval(() => {
-            if (visible()) setPoked((n) => n + 1);
+            held?.();
+            held = visible() ? afterTypingPause(() => setPoked((n) => n + 1)) : null;
         }, 15_000);
-        onCleanup(() => clearInterval(iv));
+        onCleanup(() => {
+            clearInterval(iv);
+            held?.();
+        });
     });
+    // A board read again with nothing changed in it is no reason to count again. The stamp is the newest task's time,
+    // so a task removed moves only the number of them.
+    const moved = createMemo(() => `${model.everything()?.stamp}:${model.everything()?.tasks.length}`);
     createEffect(() => {
         const board = slug();
-        model.everything()?.stamp;
+        moved();
         poked();
         if (!visible() || !board) return;
         if (shownFor !== board) {
@@ -309,7 +446,8 @@ function useStageCounts(model: KanbanModel, slug: () => string, visible: () => b
         void Promise.resolve()
             .then(() => RpcApi.KanbanStageCountsCommand(TabRpcClient, { board }))
             .then((res) => {
-                if (live && res.board === board) setCounts(res);
+                // The same counts again (only `now` differs) leave the strip as it is.
+                if (live && res.board === board) setCounts((old) => (old && sameCounts(old, res) ? old : res));
             })
             .catch(() => undefined);
         onCleanup(() => {

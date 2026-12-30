@@ -18,15 +18,21 @@ import { Rich } from "@/app/i18n/rich";
 import type { VaultEntryInfo } from "@/types/rpc/VaultEntryInfo";
 import type { VaultSection } from "@/types/rpc/VaultSection";
 import { createAsyncAction, errorText, type AsyncAction } from "./vault-action";
+import { howAsked, type HowAsked } from "./vault-confirm-ask";
+import { VaultConfirmPanel } from "./vault-confirm-panel";
 import { SECTION_LABELS } from "./vault-kinds";
 import { isLinked } from "./vault-linked";
 import {
+    answerConfirm,
+    beginConfirm,
+    canAskToConfirm,
     cancelPlainPlace,
     choosePlainPlace,
     exportPlain,
     exportVault,
     suggestPassphrase,
     vaultEntries,
+    type ConfirmStart,
     type PlainFormat,
     type PlainPlace,
 } from "./vault-store";
@@ -64,7 +70,9 @@ type Saved = { count: number; file_name: string; whole?: boolean };
 interface ExportState extends AsyncAction {
     onClose: () => void;
     entries: () => VaultEntryInfo[];
-    /** The entries the chosen format can hold: the linked ones for a file of links only, else all. */
+    /** How many passkeys the Vault holds: they leave it in no file, so none is listed. */
+    passkeys: () => number;
+    /** The entries the chosen format can hold: the linked ones for a file of links only, else all but passkeys. */
     held: () => VaultEntryInfo[];
     chosen: Record<string, boolean>;
     setChosen: SetStoreFunction<Record<string, boolean>>;
@@ -83,6 +91,11 @@ interface ExportState extends AsyncAction {
     setPlace: Setter<PlainPlace | null>;
     typed: Accessor<string>;
     setTyped: Setter<string>;
+    /** The panel that asks before an unencrypted file is written, where the system has no prompt of its own. */
+    asking: Accessor<HowAsked | null>;
+    setAsking: Setter<HowAsked | null>;
+    /** The button an unencrypted export is asked from. */
+    opener?: HTMLButtonElement;
     groups: Accessor<Group[]>;
     strength: Accessor<Strength>;
 }
@@ -99,7 +112,10 @@ function createExportState(props: { onClose: () => void }): ExportState {
     const [format, setFormat] = createSignal<Format>("vault");
     const [place, setPlace] = createSignal<PlainPlace | null>(null);
     const [typed, setTyped] = createSignal("");
-    const held = () => (format() === "links" ? entries().filter((e) => isLinked(e.fields)) : entries());
+    const [asking, setAsking] = createSignal<HowAsked | null>(null);
+    const portable = () => entries().filter((e) => e.kind !== "passkey");
+    const held = () => (format() === "links" ? portable().filter((e) => isLinked(e.fields)) : portable());
+    const passkeys = () => entries().length - portable().length;
     const groups = createMemo(() =>
         ORDER.map((section) => ({ section, entries: held().filter((e) => e.section === section) })).filter(
             (g) => g.entries.length > 0
@@ -109,6 +125,7 @@ function createExportState(props: { onClose: () => void }): ExportState {
     return {
         onClose: props.onClose,
         entries,
+        passkeys,
         held,
         chosen,
         setChosen,
@@ -127,6 +144,8 @@ function createExportState(props: { onClose: () => void }): ExportState {
         setPlace,
         typed,
         setTyped,
+        asking,
+        setAsking,
         groups,
         strength,
     };
@@ -150,26 +169,54 @@ function pickFormat(s: ExportState, f: Format) {
     if (was && s.place()) void cancelPlainPlace(was);
     s.setPlace(null);
     s.setTyped("");
+    s.setAsking(null);
     s.setFormat(f);
 }
 
 async function choosePlace(s: ExportState) {
     const f = plainFormat(s);
     if (!f) return;
+    s.setAsking(null);
     await s.run(async () => s.setPlace(await choosePlainPlace({ format: f, defaultName: `agentmux-${today()}` })));
 }
 
-// Not `async`: the button that asks stops waiting in the turn the answer is shown, so a press right after a
-// refusal is taken. The run's own promise is handed back for that.
-function exportUnencrypted(s: ExportState): Promise<unknown> {
+/** Has srv write the unencrypted file. It does so only against the pass that confirming the person made. */
+async function writePlain(s: ExportState) {
     const f = plainFormat(s);
     const at = s.place();
-    if (!f || !at || !confirmed(s)) return Promise.resolve();
-    return s.run(async () => {
-        s.setDone(await exportPlain({ format: f, pickId: at.pickId, ids: chosenIds(s) }));
-        s.setPlace(null);
-        s.setTyped("");
-    });
+    if (!f || !at || !confirmed(s)) return;
+    s.setDone(await exportPlain({ format: f, pickId: at.pickId, ids: chosenIds(s) }));
+    s.setPlace(null);
+    s.setTyped("");
+}
+
+/** Whether the file can be written now: the system asks as it writes, or has just confirmed. Else the panel asks. */
+async function confirmedFirst(s: ExportState, way?: "passphrase"): Promise<boolean> {
+    let begun: ConfirmStart;
+    try {
+        begun = await beginConfirm("", "", "exported", "", way);
+    } catch (e) {
+        // The person dismissing the desktop's prompt is not an error.
+        if (/\bcancelled\b/i.test(errorText(e))) return false;
+        throw e;
+    }
+    if (begun.confirmed || begun.way === "os") return true;
+    s.setAsking(howAsked(begun));
+    return false;
+}
+
+// Not `async`: the button that asks stops waiting in the turn the answer is shown, so a press right after a
+// refusal is taken. The run's own promise is handed back for that, and the write is a run of its own.
+function exportUnencrypted(s: ExportState, way?: "passphrase"): Promise<unknown> {
+    if (!plainFormat(s) || !s.place() || !confirmed(s)) return Promise.resolve();
+    s.setAsking(null);
+    if (!canAskToConfirm()) return s.run(() => writePlain(s));
+    let now = false;
+    return s
+        .run(async () => {
+            now = await confirmedFirst(s, way);
+        })
+        .then(() => now && s.run(() => writePlain(s)));
 }
 
 function close(s: ExportState) {
@@ -223,6 +270,7 @@ export function VaultExportDialog(props: { onClose: () => void }): JSX.Element {
     const s = createExportState(props);
     return (
         <Modal
+            operatorOnly
             open={true}
             scope="pane"
             onClose={() => close(s)}
@@ -280,6 +328,7 @@ function ExportDone(props: { s: ExportState }): JSX.Element {
             <p>
                 <Rich k="vault.export.saved" params={{ count: s.done()!.count, file: s.done()!.file_name }} />
             </p>
+            <PasskeysLeftOut s={s} />
             <Show when={s.done()!.whole}>
                 <p class="warden-manager-error" role="alert">
                     {t("vault.export.linksNotWritten")}
@@ -356,6 +405,15 @@ function FormatPicker(props: { s: ExportState }): JSX.Element {
     );
 }
 
+/** That the Vault's passkeys are not in the file: said before and after, so a backup is not taken for a whole one. */
+function PasskeysLeftOut(props: { s: ExportState }): JSX.Element {
+    return (
+        <Show when={props.s.passkeys() > 0 && props.s.format() !== "links"}>
+            <p class="warden-manager-dim">{t("vault.export.passkeysLeft", { count: props.s.passkeys() })}</p>
+        </Show>
+    );
+}
+
 /** The entries to export, by section, each with a box. */
 function EntryChoices(props: { s: ExportState }): JSX.Element {
     const s = props.s;
@@ -391,6 +449,7 @@ function EntryChoices(props: { s: ExportState }): JSX.Element {
             <Show when={s.entries().length === 0}>
                 <p class="warden-manager-dim">{t("vault.export.empty")}</p>
             </Show>
+            <PasskeysLeftOut s={s} />
         </div>
     );
 }
@@ -469,7 +528,7 @@ function PlaceChoice(props: { s: ExportState }): JSX.Element {
                     <Field
                         label={t("vault.export.typeWord", { word: PLAIN_CONFIRM_WORD })}
                         layout="stacked"
-                        description={t("vault.export.osConfirm")}
+                        description={t("vault.export.thenConfirm")}
                     >
                         <TextInput
                             autocomplete="off"
@@ -478,7 +537,38 @@ function PlaceChoice(props: { s: ExportState }): JSX.Element {
                             onInput={(e) => s.setTyped(e.currentTarget.value)}
                         />
                     </Field>
+                    <AskBeforeExport s={s} />
                 </div>
+            )}
+        </Show>
+    );
+}
+
+/** "Confirm it's you", inside the panel that asked for the export. */
+function AskBeforeExport(props: { s: ExportState }): JSX.Element {
+    const s = props.s;
+    return (
+        <Show when={s.asking()} keyed>
+            {(a) => (
+                <VaultConfirmPanel
+                    way={a.way}
+                    what=""
+                    use="exported"
+                    setting={a.setting}
+                    waitSecs={a.waitSecs}
+                    answer={(passphrase, repeat) => answerConfirm("", "", "exported", a.way, passphrase, repeat)}
+                    onConfirmed={() => {
+                        s.setAsking(null);
+                        void s.run(() => writePlain(s));
+                    }}
+                    onCancel={() => {
+                        s.setAsking(null);
+                        // Back to the button that asked, which takes presses again now.
+                        s.opener?.focus();
+                    }}
+                    onUsePassphrase={a.canSwitch ? () => void exportUnencrypted(s, "passphrase") : undefined}
+                    onUnavailable={() => void exportUnencrypted(s, "passphrase")}
+                />
             )}
         </Show>
     );
@@ -502,9 +592,10 @@ function ExportButton(props: { s: ExportState }): JSX.Element {
             }
         >
             <Button
+                ref={(el: HTMLButtonElement) => (s.opener = el)}
                 tone="danger"
                 busy={s.busy()}
-                disabled={!ready(s) || !confirmed(s)}
+                disabled={!ready(s) || !confirmed(s) || s.asking() !== null}
                 onClick={() => exportUnencrypted(s)}
             >
                 {t("vault.export.unencrypted")}

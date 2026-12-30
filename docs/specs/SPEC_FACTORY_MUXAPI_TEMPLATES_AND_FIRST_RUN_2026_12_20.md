@@ -1,6 +1,6 @@
 # SPEC: Factories that agents set up and run: a Factory MuxAPI, factory templates, and a first-run offer
 
-**Status:** active, 2026-12-20. Task #50784. Approved. Shipped with this file: PR 4, the setup backend (section 8 item 4) as window RPCs. Left: PRs 1 to 3 and 5 of section 8, and the agent route, staffing and seats of PR 4. Builds on the Factory pane spec
+**Status:** active, 2026-12-20. Task #50784. Approved. Shipped: PR 4, the setup backend (section 8 item 4) as window RPCs and as the Factory tool's actions (templates, create, change, retire, undo, ledger, export, staff), and the read half of PR 1 (line, bottlenecks, boards). Left: PRs 2, 3 and 5 of section 8. Builds on the Factory pane spec
 (`docs/specs/SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md`, shipped: counts endpoint, counted strip, Factory pane,
 Drone per-block status).
 
@@ -17,7 +17,7 @@ can read the board only as a pile of tasks, and nobody is told the feature exist
    that did it.
 3. **Factory templates by type**, so a person or an agent starts from a known shape instead of a blank board.
 4. **A first-run offer**: a new user is told, inside the app and without a modal, that they can set up a factory,
-   and shown the types. One click picks a type; an agent then sets it up and explains what it made.
+   and shown the types. A click shows a type; the person creates it, and starts it with Run.
 
 Constraints that shape everything below:
 
@@ -94,7 +94,7 @@ checks the factory's own gates on top.
 ### 1.4 Watch: `watch` and `unwatch`
 
 An agent registers interest once instead of polling: `watch` (`board`, `on`: any of `over_limit`, `age_limit`,
-`gate_failed`, `gate_waiting_over` with an optional `minutes`, `wake`: bool). srv emits mux events
+`gate_failed`, `gate_waiting_over` with an optional `minutes`, `task_failed`, `wake`: bool). srv emits mux events
 (`factory:limit`, `factory:gate`; added to the events catalogue and `scripts/gen-mux-events.mjs`) when a stage
 crosses a limit or a gate record turns `failed`. Delivery to the watcher is an `[AgentMux]` note, coalesced:
 
@@ -178,10 +178,16 @@ template shape inline, as JSON), plus `name`, `slug`, `agents` (who sees the boa
 
 1. validate the plan (stage rules, graph, gates, seat names) before anything is written;
 2. create the board (`board_create`), set its stages (`board_edit`), and write the factory record;
-3. set the seats named by the plan on agents the caller names (`seats` in the call; `Agents set_seat` rules apply);
-4. with `staff: create`, create the plan's missing agents from seeded templates (`Agents create`, one card for the
-   person with the existing countdown, never started), with suggested models recorded on the record and not forced
-   (a billed route still asks the person, as every route does);
+3. **Seats** are set with the `staff` action (`board`, `seat`, `agent`), one agent at a time, after `create`: it seats an
+   agent in one of the factory's seats (the plan's stage and staffing seats) by writing the agent's own seat with `Agents
+   set_seat`'s rules, as the caller. The seat name goes in the agent's qualifier when that is empty, else its area, so what
+   the agent already owns is never overwritten; an agent with no seat becomes a specialist under the caller. It is one change
+   set: undo puts the agent's seat back unless it was changed since, and `retire` clears the seats the factory set (undoing
+   the retire gives them back);
+4. **Staffing** with `staff: create` is not offered by the call: the agents are made with `Agents create` (a card for the
+   person with the existing countdown for each, never started; the suggested models are in `create`'s answer and never
+   forced), because a Factory call does not act from the caller's pane, which that card needs. `create` answers with the
+   suggested seats and `staff: "create"` is refused with that instruction;
 5. return the **change set** id and a short summary the agent can explain.
 
 **From a description.** The server does not interpret prose. An agent that is given a description ("a factory for
@@ -289,21 +295,25 @@ purpose line of each template of §4. Two links: "What's a factory?" (opens the 
 
 **Rules:**
 
-- **One click picks a type.** The click is the person's approval of that template. It sends the template id to the
-  person's lead agent (the agent in the pane, or the default agent; if none is running, the card says so and its
-  button starts the default one) with a short, fixed brief: create a factory from this template with
-  `Factory create`, staff it with `staff: create`, then explain in this pane what was made, what each stage and gate
-  means, and how to undo it. The agent does the work; the pane shows the ledger as it appears (§3.4).
+- **A click looks, it does not choose.** A click on a template shows it in the same panel: what making it does, and
+  its name. Nothing is sent or made. "Create this factory" in that view makes the board, its stages and its checkpoints,
+  with no agent, and starts nothing. A Drone is made from a template the same way.
+- **Work starts at Run.** A made factory does nothing by itself. Its "▶ Run" opens a panel that names the agent to be
+  asked (the person's lead when it is free, otherwise their pick; never one in the middle of a turn), what it is asked
+  to make and start, that running agents uses the accounts' quota, and that it can be undone. Run in that panel is the
+  person's approval. It does not count on the card for making an agent: a saved "always allow" or a setting skips it.
+  The request is a short, fixed brief with the template id and the board's slug.
 - **Once, and dismissable.** State is `factory:offer` in settings: `unseen`, `dismissed` (with the release it was
   dismissed at), `chosen` or `done`. It shows only when `unseen`. "Not now" sets `dismissed` and it never returns
-  by itself; a later release does not re-show it. Existing users with several boards and tasks see it once, as a
+  by itself; a later release does not re-show it. Creating a factory in the app (from the card, the Factory pane or its
+  template panel) sets `chosen`, so the new factory's board does not open under the card. Existing users with several boards and tasks see it once, as a
   card, not a startup interruption.
 - **Never in the way:** not a toast on every start, not a modal, not above a pane the person is typing in. It sits at
-  the top of the Kanban or the new-tab surface.
+  the top of the Kanban. The Shortcuts pane (the new-tab surface) does not show it.
 - **Always reachable afterwards:** the Factory pane's empty state shows the same types; the command palette has
   "Set up a factory"; and an agent can offer it by calling `Factory templates`.
-- **No agent present:** a user with no agent yet is first walked through creating one (the existing flow); the
-  offer waits, still `unseen`.
+- **No agent present:** a user with no agent yet can look at templates and make a factory; Run says that no agent is
+  free.
 
 ## 6. Open questions for the operator, each with a recommended answer
 
@@ -317,9 +327,10 @@ Defaults below stand unless the operator says otherwise.
 3. **Who may operate a line?** *Recommend:* every agent that can see the board may read, mark agent gates, set
    limits, hold and release a stage and `assign_next`; every action is recorded and undoable from the ledger. No
    "operator only" checks; the one boundary is that a `person` gate is attested only by `quote_of` (§2.3).
-4. **Should creating a factory ask the person first?** *Recommend:* no confirmation for the board and its stage
-   set (reversible, free); the existing countdown card for creating agents (it costs money); the first-run click is
-   the approval of a template; undo is one press in the ledger.
+4. **Should creating a factory ask the person first?** *Decided:* yes. Making one takes a second, named button after
+   looking at the template, and asking an agent to staff and start it takes Run and its own confirm. The card for
+   making an agent is not counted on, since a saved "always allow" or a setting skips it. Undo is one press in the
+   ledger.
 5. **Which templates ship in the first build (§4)?** *Recommend:* Software, Research and reports, Docs and content,
    Support and triage, Personal knowledge and Blank; Legacy porting listed as a preview with staffing off.
 6. **Template format (§4.1).** *Recommend:* an Open Factory Spec tree with `x-agentmux` keys, built-ins embedded,
@@ -376,7 +387,7 @@ needs it, before a design assumption is built on it:
    seats it declares; a broken plan is refused with reasons and writes nothing; `undo` restores the previous
    stage set and archives the board; `undo` is refused when a created agent has since been used; `export` then
    `create` round-trips; a container agent creates and undoes a factory.
-5. **First-run offer.** The card (Kanban and new-tab surface), `factory:offer` state, the Factory pane empty state
+5. **First-run offer.** The card (Kanban), `factory:offer` state, the Factory pane empty state
    and the palette entry; the brief sent on a click. Tests: vitest: shows when `unseen`, not when `dismissed` or
    `chosen`, "Not now" persists, no `role=dialog` anywhere in the card, narrow width keeps every type reachable,
    a click sends the template id and nothing else.

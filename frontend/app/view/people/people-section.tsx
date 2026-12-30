@@ -9,7 +9,7 @@ import { Button, EmptyState, Tag, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { registeredAddPersonPanel, type PeopleSectionHost } from "./people-sections";
 import { filterPeople, initialOf, personName, trustChips, type Person } from "./people-model";
-import { peopleList, peopleStatus, reloadPeople, retainPeople } from "./people-store";
+import { clearStale, peopleList, peopleStale, peopleStatus, reloadPeople, retainPeople } from "./people-store";
 
 /** A person's face: a square with their first letter (a picture arrives with the LAN profile). */
 export function Face(props: { person: Pick<Person, "name" | "nickname"> }): JSX.Element {
@@ -88,6 +88,22 @@ function PeopleList(props: { people: Person[]; host: PeopleSectionHost; filtered
     );
 }
 
+/** What an action that found its entry changed has to say, over the list it left the person at. */
+function StaleNotice(): JSX.Element {
+    return (
+        <Show when={peopleStale()}>
+            {(text) => (
+                <p class="person-notice person-notice--error" role="alert">
+                    {text()}
+                    <Button density="compact" tone="quiet" onClick={clearStale}>
+                        {t("people.dismiss")}
+                    </Button>
+                </p>
+            )}
+        </Show>
+    );
+}
+
 /** The section's body. It holds the People store for as long as it is on screen. */
 export function PeopleSection(props: { host: PeopleSectionHost }): JSX.Element {
     onCleanup(retainPeople());
@@ -110,6 +126,7 @@ export function PeopleSection(props: { host: PeopleSectionHost }): JSX.Element {
                     {t("people.add.button")}
                 </Button>
             </div>
+            <StaleNotice />
             <Show when={adding()}>
                 <AddPersonArea onClose={() => setAdding(false)} />
             </Show>

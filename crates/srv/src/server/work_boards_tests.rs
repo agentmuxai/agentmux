@@ -14,7 +14,7 @@ use crate::server::work_queue::{handle_work_claim, ClaimRequest};
 use crate::server::work_remote::{tasks_enqueue, tasks_list_for};
 use crate::server::AppState;
 
-const ACTOR: &str = "naki@narko";
+const ACTOR: &str = "naki@niche";
 
 fn create(state: &AppState, name: &str, agents: &[&str]) {
     let req = BoardsRequest {
@@ -137,10 +137,10 @@ async fn a_list_hides_the_boards_an_agent_does_not_see_and_says_when_more_waits_
     create(&state, "Work", &[]);
     file(&state, "t", Some("team")).await;
     file(&state, "w", Some("work")).await;
-    let all = tasks_list_for(&state, Some("someone@narko"), json!({ "board": "all" })).unwrap();
+    let all = tasks_list_for(&state, Some("someone@niche"), json!({ "board": "all" })).unwrap();
     let titles: Vec<&str> = all["items"].as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap()).collect();
     assert_eq!(titles, vec!["w"], "the Team board's task is not shown");
-    assert!(tasks_list_for(&state, Some("someone@narko"), json!({ "board": "team" })).is_err());
+    assert!(tasks_list_for(&state, Some("someone@niche"), json!({ "board": "team" })).is_err());
     // A task for the caller on another board is mentioned on the default board's list.
     let mut def = crate::backend::storage::agents::test_agent_def("zed-uid", "Zed", "claude", "host", 1, "");
     state.mstore.agent_def_insert(&mut def).unwrap();
@@ -357,4 +357,31 @@ async fn the_operator_sets_stages_through_the_kanban_act() {
     let state = test_state();
     let out = act_as(&state, json!({ "action": "board_edit", "board": "main", "stages": merged_set(), "stages_rev": 0 }), &Actor::operator()).await;
     assert_eq!(out.unwrap()["board"]["stages_rev"], json!(1));
+}
+
+#[tokio::test]
+async fn a_board_limited_by_an_agents_name_keeps_its_uid_and_says_its_name() {
+    let state = test_state();
+    let mut def = crate::backend::storage::agents::test_agent_def("def-tess", "Tess", "claude", "agent", 1, "");
+    def.slug = "tess-2".to_string();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    create(&state, "Team", &["Tess", "Ada@cedar"]);
+    let view = boards_view(&state, Some(("tess-2", "def-tess")), false).unwrap();
+    let team = view["boards"].as_array().unwrap().iter().find(|b| b["slug"] == "team").expect("the agent it names sees it");
+    assert_eq!(team["agents"], json!(["Ada@cedar", "def-tess"]), "a name of no agent here is kept as written");
+    assert_eq!(team["agent_names"], json!({ "def-tess": "Tess" }));
+}
+
+#[tokio::test]
+async fn deleting_a_board_says_how_many_tasks_go_and_which_are_being_worked_on() {
+    let state = test_state();
+    create(&state, "Work", &[]);
+    file(&state, "one", Some("work")).await;
+    file(&state, "two", Some("work")).await;
+    claim_body(&state, ACTOR, json!({ "board": "work" })).await;
+    let archived = act(&state, "archive", "work").unwrap();
+    assert_eq!(archived["board"]["total"].as_i64(), Some(2), "a changed board is answered with its counts");
+    let out = act(&state, "delete", "work").unwrap();
+    let note = out["note"].as_str().unwrap();
+    assert!(note.contains("its 2 task(s)") && note.contains("work#1 is being worked on"), "{note}");
 }

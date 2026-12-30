@@ -132,6 +132,7 @@ const CONFIGURED = {
     "agent:askquestiontimeoutms": 45000,
     "agent:compactat": 400000,
     "agent:previewskidnotches": 7,
+    "agent:toolrowlineheight": 1.5,
     "agent:container_memory": 4096,
     "agent:container_cpus": 0,
     "model:spend_cap_usd:openrouter": "none",
@@ -217,6 +218,9 @@ describe("AdvancedSection, pinned", () => {
         trigger("preview_skid_notches", 4.6);
         trigger("preview_skid_notches", 999);
         trigger("preview_skid_notches", -2);
+        trigger("tool_row_line_height", 1.1);
+        trigger("tool_row_line_height", 0.2);
+        trigger("tool_row_line_height", 9);
         trigger("sysinfo_sample_interval", 2);
         trigger("sysinfo_history_length", 64);
         await flush();
@@ -231,12 +235,31 @@ describe("AdvancedSection, pinned", () => {
         fireEvent.click(screen.getByRole("button", { name: "Confirm billing guardrails" }));
         await flush();
         expect(T.filter((line) => line.startsWith("setMany "))).toEqual([
-            'setMany {"agy:vertex:monthly_cap_usd":275,"agy:vertex:owner_confirmed":false}',
+            'setMany {"agy:vertex:monthly_cap_usd":275,"agy:vertex:owner_confirmed":false,"agy:vertex:confirmed_project":[]}',
+            'setMany {"agy:vertex:owner_confirmed":true,"agy:vertex:confirmed_project":["project-1"]}',
         ]);
         expect(T).not.toContain('set agy:vertex:monthly_cap_usd 275');
         expect(T).not.toContain('set agy:vertex:owner_confirmed false');
-        expect(T).toContain('set agy:vertex:owner_confirmed true');
-        expect(T).toContain('set agy:vertex:confirmed_project "project-1"');
+        expect(T).not.toContain('set agy:vertex:owner_confirmed true');
+    });
+
+    it("keeps the other confirmed projects when another is confirmed, and says when this one is not", async () => {
+        setSettings({ "agy:vertex:project": "project-2", "agy:vertex:owner_confirmed": true, "agy:vertex:confirmed_project": "project-1" });
+        mount();
+        await flush();
+        expect(screen.getByText(/Not confirmed for this project/)).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Confirm billing guardrails" }));
+        await flush();
+        expect(T).toContain('setMany {"agy:vertex:owner_confirmed":true,"agy:vertex:confirmed_project":["project-1","project-2"]}');
+    });
+
+    it("confirms only the connected project after a cap change, not the name stored from before it", async () => {
+        setSettings({ "agy:vertex:project": "project-2", "agy:vertex:owner_confirmed": false, "agy:vertex:confirmed_project": "project-1" });
+        mount();
+        await flush();
+        fireEvent.click(screen.getByRole("button", { name: "Confirm billing guardrails" }));
+        await flush();
+        expect(T.filter((line) => line.startsWith("set"))).toEqual(['setMany {"agy:vertex:owner_confirmed":true,"agy:vertex:confirmed_project":["project-2"]}']);
     });
 
     it("writes the model settings on blur, and clears one that is left empty", async () => {

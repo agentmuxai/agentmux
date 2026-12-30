@@ -5,6 +5,8 @@ use super::*;
 
 const ONE: &[u8] = include_bytes!("qr_fixtures/qr_one.png");
 const TWO: &[u8] = include_bytes!("qr_fixtures/qr_two.png");
+/// [`TWO`] with most of the second code's data painted over: it is still found, and can't be read.
+const ONE_UNREADABLE: &[u8] = include_bytes!("qr_fixtures/qr_one_unreadable.png");
 const FIRST: &str = "otpauth://totp/Example:me@example.test?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&issuer=Example&algorithm=SHA256&digits=8&period=45";
 const SECOND: &str = "otpauth://totp/Other:you@example.test?secret=MFRGGZDFMZTWQ2LKNNWG23TPOA&issuer=Other";
 
@@ -95,4 +97,12 @@ fn a_bare_key_that_starts_with_bm_is_text_and_a_bitmap_header_is_a_picture() {
     bmp[1] = b'M';
     bmp[14] = 40;
     assert!(looks_like_image(&bmp));
+}
+
+#[test]
+fn a_code_that_is_found_and_cannot_be_read_is_counted() {
+    let found = read_all(ONE_UNREADABLE).unwrap();
+    assert_eq!(found.unread, 1);
+    assert_eq!(texts(found.texts), [FIRST]);
+    assert_eq!(read_all(TWO).unwrap().unread, 0);
 }

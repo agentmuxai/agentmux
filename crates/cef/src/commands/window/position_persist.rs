@@ -85,6 +85,28 @@ pub(crate) fn report_position_for_label(state: &Arc<AppState>, label: &str, rect
     });
 }
 
+/// Windows: the window's place is written when it moves, but its row did not exist yet when it was
+/// placed. Write where it is now once it has registered, so a window that is never moved is still
+/// reopened there. Not a minimized window, nor one parked off every monitor.
+#[cfg(target_os = "windows")]
+pub(crate) fn report_initial_position(state: &Arc<AppState>, label: &str) {
+    use windows_sys::Win32::Foundation::{HWND, RECT};
+    use windows_sys::Win32::Graphics::Gdi::{MonitorFromRect, MONITOR_DEFAULTTONULL};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsIconic};
+    let Some(hwnd) = state.window_hwnd(label) else {
+        return;
+    };
+    let hwnd = hwnd as HWND;
+    // These read the window from any thread.
+    let mut r: RECT = unsafe { std::mem::zeroed() };
+    if unsafe { IsIconic(hwnd) != 0 || GetWindowRect(hwnd, &mut r) == 0 || MonitorFromRect(&r, MONITOR_DEFAULTTONULL).is_null() } {
+        return;
+    }
+    if r.right > r.left && r.bottom > r.top {
+        report_position_for_label(state, label, agentmux_common::ipc::Rect { left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+    }
+}
+
 /// macOS: the window's place is written when it moves (`on_window_bounds_changed`), but its row did
 /// not exist yet when it was placed. Write where it is now once it has registered, so a window that
 /// is never moved is still reopened there, and a recreated one keeps its place through a second crash.

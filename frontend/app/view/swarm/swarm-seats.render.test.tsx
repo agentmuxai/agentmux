@@ -87,12 +87,12 @@ function node(id: string, name: string): AgentTreeNode {
 }
 
 const OTHERS: SwarmOtherInstances = {
-    hostname: "narko",
+    hostname: "niche",
     channel: "stable",
     hosts: [
         {
-            host_id: "lan:area54#1",
-            display_name: "Area54",
+            host_id: "lan:atrium#1",
+            display_name: "Atrium",
             tier: "lan",
             channels: [
                 {
@@ -151,7 +151,7 @@ function setup(groupBy: "lead" | null, others: SwarmOtherInstances = OTHERS) {
     return { ...view, setMeta, tree, children, rowKeys };
 }
 
-const FAR = "lan:area54#1|stable|Far";
+const FAR = "lan:atrium#1|stable|Far";
 
 describe("Swarm seats", () => {
     it("shows the role badge after the name, with the whole seat on hover", () => {
@@ -168,7 +168,10 @@ describe("Swarm seats", () => {
         // The row lays out the badge's slot, which comes right after the name.
         const slot = badge.parentElement!;
         expect(slot.classList.contains("swarm-seat-slot")).toBe(true);
-        expect(slot.previousElementSibling?.classList.contains("swarm-agent-label")).toBe(true);
+        const marks = slot.parentElement!;
+        expect(marks.classList.contains("swarm-row-marks")).toBe(true);
+        expect(marks.firstElementChild).toBe(slot);
+        expect(marks.previousElementSibling?.lastElementChild?.classList.contains("swarm-agent-label")).toBe(true);
         expect(container.querySelector('[data-swarm-key="b-free"] .swarm-seat-badge')).toBeNull();
     });
 
@@ -201,15 +204,30 @@ describe("Swarm seats", () => {
         expect(far.querySelector(".swarm-seat-badge")!.getAttribute("title")).toBe(
             "Leader · product — reports to the operator — builds"
         );
-        expect(children().slice(0, 5)).toEqual(["@ narko", "# The operator", "b-camper", "b-w1", "b-opaz"]);
-        expect(children()).toContain("@ Area54");
+        expect(children().slice(0, 5)).toEqual(["@ niche", "# The operator", "b-camper", "b-w1", "b-opaz"]);
+        expect(children()).toContain("@ Atrium");
         expect(children()).toContain(far.dataset.swarmKey);
+    });
+
+    it("says on a computer's heading how it was found and its system, however the rows are grouped", () => {
+        const [host] = OTHERS.hosts;
+        const onMac = { ...OTHERS, hosts: [{ ...host, channels: [{ ...host.channels[0], os: "macos" }] }] };
+        for (const groupBy of [null, "lead"] as const) {
+            seedAgents();
+            const { container } = setup(groupBy, onMac);
+            const [here, there] = container.querySelectorAll(".swarm-origin-heading");
+            expect(here.querySelectorAll(".ui-tag")).toHaveLength(0);
+            expect(there.querySelector(".swarm-origin-heading__label")!.textContent).toBe("Atrium");
+            expect([...there.querySelectorAll(".ui-tag")].map((t) => t.textContent)).toEqual(["LAN", "macOS"]);
+            expect(container.querySelector(".swarm-remote-agent-group .swarm-remote-title")).toBeNull();
+            cleanup();
+        }
     });
 
     it("lists the rows in one list when not grouped", () => {
         seedAgents();
         const { children } = setup(null);
-        expect(children()).toEqual(["@ narko", "b-w1", "b-free", "b-camper", "b-opaz", expect.stringMatching(/^@ /), expect.stringContaining("Far")]);
+        expect(children()).toEqual(["@ niche", "b-w1", "b-free", "b-camper", "b-opaz", expect.stringMatching(/^@ /), expect.stringContaining("Far")]);
     });
 
     it("groups by lead with rows as direct children of the list, each group in the list's order", () => {
@@ -218,14 +236,14 @@ describe("Swarm seats", () => {
         const far = rowKeys().at(-1)!;
         expect(far).toContain("Far");
         expect(children()).toEqual([
-            "@ narko",
+            "@ niche",
             "# The operator",
             "b-camper",
             "b-w1",
             "b-opaz",
             "# No seat",
             "b-free",
-            "@ Area54",
+            "@ Atrium",
             "# Other instances",
             far,
         ]);

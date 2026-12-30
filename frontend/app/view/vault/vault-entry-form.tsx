@@ -6,7 +6,7 @@
 // one. The form lives inside the pane (scope "pane"), so the pane's own
 // protections cover it.
 
-import { type Accessor, createMemo, createSignal, For, type JSX, type Setter, Show } from "solid-js";
+import { type Accessor, createMemo, createSignal, For, type JSX, onCleanup, type Setter, Show } from "solid-js";
 import { createStore, type SetStoreFunction } from "solid-js/store";
 
 import { Modal } from "@/app/element/modal";
@@ -30,6 +30,7 @@ import {
 import { createAsyncAction, type AsyncAction } from "./vault-action";
 import { ExpirySelects } from "./vault-expiry";
 import { kindsIn, type VaultInput, vaultKind, type VaultKind } from "./vault-kinds";
+import { AskedSite } from "./vault-request-details";
 import { firstSaveNotice } from "./vault-prompts";
 import { MachineCopyFields, offersSource, sourceFields } from "./vault-source";
 import { isBacked, isLinked, LinkedFields, linkFields } from "./vault-linked";
@@ -86,6 +87,8 @@ interface FormState extends AsyncAction {
     props: FormProps;
     t: VaultFormTarget;
     editing: VaultEntryInfo | null;
+    /** The edited entry's `updated_at` as the form opened: what is typed and kept here is of that state. */
+    openedAt: number | undefined;
     request: VaultRequest | undefined;
     kindName: Accessor<string>;
     setKindName: Setter<string>;
@@ -137,6 +140,7 @@ function createFormState(props: FormProps): FormState {
         props,
         t,
         editing,
+        openedAt: editing?.updated_at,
         request,
         kindName,
         setKindName,
@@ -182,45 +186,52 @@ function save(s: FormState): Promise<unknown> {
         s.setError(t("vault.form.chooseExpiry"));
         return Promise.resolve();
     }
+    // Typed values don't outlive a save that was taken. A refused one keeps them, so the next press carries them.
+    const saved = (id: string) => {
+        s.props.onClose(id);
+        wipeParts(s);
+    };
     return s.run(async () => {
-        try {
-            if (s.editing) {
-                await updateEntry({
-                    id: s.editing.id,
-                    label: s.label(),
-                    fields: savedFields(s, k),
-                    tags: s.editing.tags,
-                    parts: savedParts(s, k),
-                    clear: isLinked(s.fields) ? [] : k.parts.filter((p) => s.clear[p.name]).map((p) => p.name),
-                });
-                s.props.onClose(s.editing.id);
-            } else if (s.request && !vaultAvailable()) {
-                // A page with no host (a Headless instance) can answer the DeepSeek key's request and no other: its own
-                // route creates that one entry, so another kind's value never leaves this form.
-                if (k.name !== "api-key" || !deepSeekKeyRequestIds().includes(s.request.id)) throw new Error(t("vault.form.needsDesktop"));
-                await saveDeepSeekKey(String(savedParts(s, k).value ?? ""), s.request.id);
-                s.props.onClose("");
-            } else {
-                const res = await createEntry({
-                    kind: k.name,
-                    label: s.label(),
-                    fields: savedFields(s, k),
-                    parts: savedParts(s, k),
-                    request_id: s.request?.id,
-                    vault: s.vault(),
-                });
-                s.props.onClose(res.id);
-            }
-        } finally {
-            // Typed values don't outlive the form's answer.
-            for (const p of Object.keys(s.parts)) s.setParts(p, "");
+        if (s.editing) {
+            await updateEntry({
+                id: s.editing.id,
+                opened_at: s.openedAt,
+                label: s.label(),
+                fields: savedFields(s, k),
+                tags: s.editing.tags,
+                parts: savedParts(s, k),
+                clear: isLinked(s.fields) ? [] : k.parts.filter((p) => s.clear[p.name]).map((p) => p.name),
+            });
+            saved(s.editing.id);
+        } else if (s.request && !vaultAvailable()) {
+            // A page with no host (a Headless instance) can answer the DeepSeek key's request and no other: its own
+            // route creates that one entry, so another kind's value never leaves this form.
+            if (k.name !== "api-key" || !deepSeekKeyRequestIds().includes(s.request.id)) throw new Error(t("vault.form.needsDesktop"));
+            await saveDeepSeekKey(String(savedParts(s, k).value ?? ""), s.request.id);
+            saved("");
+        } else {
+            const res = await createEntry({
+                kind: k.name,
+                label: s.label(),
+                fields: savedFields(s, k),
+                parts: savedParts(s, k),
+                request_id: s.request?.id,
+                vault: s.vault(),
+            });
+            saved(res.id);
         }
     });
+}
+
+function wipeParts(s: FormState): void {
+    for (const p of Object.keys(s.parts)) s.setParts(p, "");
 }
 
 export function VaultEntryForm(props: FormProps): JSX.Element {
     const s = createFormState(props);
     const { editing, request } = s;
+    // Nor do they outlive the form itself.
+    onCleanup(() => wipeParts(s));
     const title = editing
         ? t("vault.form.titleChange", { label: editing.label })
         : request
@@ -229,6 +240,7 @@ export function VaultEntryForm(props: FormProps): JSX.Element {
 
     return (
         <Modal
+            operatorOnly
             open={true}
             scope="pane"
             onClose={() => props.onClose()}
@@ -311,6 +323,7 @@ function FormFields({ s }: { s: FormState }) {
             <For each={(s.kind()?.fields ?? []).filter((f) => !f.kept && (!f.profile || !!s.fields.site?.trim()))}>
                 {(f) => <FieldRow s={s} f={f} />}
             </For>
+            <FormSite s={s} />
             <Show when={s.kind()?.name === "login"}>
                 <AdvancedLoginFields s={s} />
             </Show>
@@ -321,6 +334,19 @@ function FormFields({ s }: { s: FormState }) {
             {/* Enter in a field saves. */}
             <input type="submit" hidden />
         </form>
+    );
+}
+
+/** The input shows an address from its start, so under a form an agent asked for, the site is also written out. */
+function FormSite({ s }: { s: FormState }) {
+    return (
+        <Show when={s.request && s.fields.site?.trim()}>
+            {(site) => (
+                <div class="vault-form-asked-site">
+                    <span class="warden-manager-dim">{t("vault.form.askedSite")}</span> <AskedSite value={site()} label={s.label()} />
+                </div>
+            )}
+        </Show>
     );
 }
 

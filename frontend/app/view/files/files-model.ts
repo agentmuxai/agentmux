@@ -27,7 +27,7 @@ import type { FsOpResult } from "@/types/rpc/FsOpResult";
 import type { FsGitState } from "@/types/rpc/FsGitState";
 import type { FsGitStatus } from "@/types/rpc/FsGitStatus";
 import type { FsPlace } from "@/types/rpc/FsPlace";
-import { isMacOS, isWindows } from "@/util/platformutil";
+import { srvOnWindows, srvPlatform } from "@/app/store/srv-info";
 import { loadConsentedFolders, macProtectedFolderIn, rememberConsentedFolder } from "@/util/mac-protected-folders";
 import { isSshConnection } from "@/app/view/term/ssh-connection";
 import { isValidAgentColor, pickAgentColor } from "@/app/view/agent/agent-color";
@@ -660,7 +660,7 @@ export class FilesModel {
 
     /** The protected macOS place `path` is in, if any. */
     protectedPlace(raw: string): FsPlace | null {
-        if (!isMacOS() || this.connection()) return null;
+        if (srvPlatform() !== "darwin" || this.connection()) return null;
         // Compare the folder srv will list, not how it was spelled: `~/Documents`
         // or `Desktop/../Documents` from the path box, `mux view` or OpenFiles
         // must not slip past the gate (ReAgent on #4201).
@@ -1106,8 +1106,11 @@ export class FilesModel {
         if (this.refuseInRoot(t("filesWhat.copying"))) return;
         if (entries.length === 0) return;
         setClipboard({ kind, paths: entries.map((e) => this.pathOf(e.name)), connection: this.connection() || undefined });
-        const what = entries.length === 1 ? entries[0].name : t("filesItems.count", { count: entries.length });
-        this.setStatus({ text: kind === "cut" ? t("filesModel.cut", { what }) : t("filesModel.copied", { what }), tone: "info" }, 3000);
+        const cut = kind === "cut";
+        const text = entries.length === 1
+            ? t(cut ? "filesModel.cut" : "filesModel.copied", { what: entries[0].name })
+            : t(cut ? "filesModel.cutItems" : "filesModel.copiedItems", { count: entries.length });
+        this.setStatus({ text, tone: "info" }, 3000);
     }
 
     /** Ctrl+V: copy (or move, after Cut) the clipboard into the folder shown. */
@@ -1169,7 +1172,7 @@ export class FilesModel {
     /** What a finished copy or move says, and Undo for a move that landed as planned. */
     private onOpFinished(op: OpView): void {
         const text = opFinishedText(op);
-        const ms = op.state === "done" && !op.failures?.length ? 4000 : 10000;
+        const ms = op.state === "done" && !op.failures?.length && !op.wrote_anew ? 4000 : 10000;
         this.setStatus(text, ms);
         // Undo is offered once the destination shows the move landed as planned.
         void this.noteMoveForUndo(op).then((undoable) => {
@@ -1463,5 +1466,5 @@ export function errorText(err: unknown): string {
     return msg.replace(/^(Error:\s*)+/, "").replace(/^fs\.[a-z]+:\s*/, "");
 }
 
-/** Windows rules for names, on Windows. */
-export const windowsNames = (): boolean => isWindows();
+/** Windows rules for names, where the files are on Windows. */
+export const windowsNames = (): boolean => srvOnWindows();

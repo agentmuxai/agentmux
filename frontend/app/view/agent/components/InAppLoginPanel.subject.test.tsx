@@ -20,7 +20,7 @@ const COPILOT: LoginSubject = { label: "GitHub Copilot", harness: "Pi", signInOn
 const OPENAI: LoginSubject = { label: "ChatGPT (Codex)", harness: "Pi", apiKeyService: "openai" };
 const LINK = "https://github.com/login/device?user_code=17F8-B565";
 
-function panel(subject: LoginSubject, keyEntry?: { onSave: (k: string) => Promise<string | null>; onUseSaved: () => Promise<string | null>; savedKeyName?: string }) {
+function panel(subject: LoginSubject, keyEntry?: { onSave: (k: string, name: string) => Promise<string | null>; onUseSaved: () => Promise<string | null>; savedKeyName?: string }) {
     render(() => (
         <InAppLoginPanel
             providerId="pi"
@@ -50,6 +50,24 @@ describe("the sign-in panel's title", () => {
     });
 });
 
+describe("a plain note under the panel's own text", () => {
+    it("is shown for a Claude pick in Pi, which takes a key and no subscription", () => {
+        panel({
+            label: "Claude",
+            harness: "Pi",
+            apiKeyService: "anthropic",
+            keyOnly: true,
+            note: "A Claude model in Pi goes by an Anthropic API key or a cloud provider, not a Claude subscription.",
+        });
+        expect(screen.getByText(/goes by an Anthropic API key or a cloud provider/)).toBeInTheDocument();
+    });
+
+    it("is absent when the pick has none", () => {
+        panel(OPENAI);
+        expect(screen.queryByText(/cloud provider/)).toBeNull();
+    });
+});
+
 describe("an API key in place of the sign-in", () => {
     it("is not offered for GitHub Copilot, which says it signs in through GitHub only", () => {
         panel(COPILOT, { onSave: async () => null, onUseSaved: async () => null });
@@ -65,10 +83,11 @@ describe("an API key in place of the sign-in", () => {
         expect(box.type).toBe("password");
         const save = screen.getByText("Save").closest("button") as HTMLButtonElement;
         expect(save.disabled).toBe(true);
+        fireEvent.input(screen.getByLabelText("Name"), { target: { value: "Work key" } });
         fireEvent.input(box, { target: { value: "sk-test-123" } });
         expect(save.disabled).toBe(false);
         fireEvent.click(save);
-        await waitFor(() => expect(onSave).toHaveBeenCalledWith("sk-test-123"));
+        await waitFor(() => expect(onSave).toHaveBeenCalledWith("sk-test-123", "Work key"));
         await waitFor(() => expect(box.value).toBe(""));
         expect(document.body.textContent).not.toContain("sk-test-123");
     });
@@ -77,10 +96,23 @@ describe("an API key in place of the sign-in", () => {
         panel(OPENAI, { onSave: async () => "OpenAI did not accept this key.", onUseSaved: async () => null });
         fireEvent.click(screen.getByText("Use an API key instead"));
         const box = screen.getByLabelText("OpenAI API key") as HTMLInputElement;
+        fireEvent.input(screen.getByLabelText("Name"), { target: { value: "Work key" } });
         fireEvent.input(box, { target: { value: "sk-bad" } });
         fireEvent.keyDown(box, { key: "Enter" });
         expect(await screen.findByText("OpenAI did not accept this key.")).toBeInTheDocument();
         expect(box.value).toBe("");
+    });
+
+    it("asks for a name and saves nothing without one, keeping the key in its box", () => {
+        const onSave = vi.fn().mockResolvedValue(null);
+        panel(OPENAI, { onSave, onUseSaved: async () => null });
+        fireEvent.click(screen.getByText("Use an API key instead"));
+        const box = screen.getByLabelText("OpenAI API key") as HTMLInputElement;
+        fireEvent.input(box, { target: { value: "sk-test-123" } });
+        fireEvent.keyDown(box, { key: "Enter" });
+        expect(document.body.textContent).toContain("Give this key a name");
+        expect(onSave).not.toHaveBeenCalled();
+        expect(box.value).toBe("sk-test-123");
     });
 
     it("offers the key the Vault already holds first", async () => {

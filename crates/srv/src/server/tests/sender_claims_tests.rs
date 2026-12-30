@@ -195,7 +195,7 @@ async fn only_the_operators_window_may_broadcast_as_the_user() {
         RpcContext::default(),
     ] {
         let e = rpc(&state, ctx, "fleet.broadcast", data.clone()).await.unwrap_err();
-        assert!(e.starts_with("FORBIDDEN: a Swarm broadcast arrives as the operator's own words"), "{e}");
+        assert!(e.starts_with("FORBIDDEN: a Fleet broadcast arrives as the operator's own words"), "{e}");
     }
     let sent = rpc(&state, RpcContext::operator_for_tests(), "fleet.broadcast", data).await.unwrap();
     assert_eq!(sent["failed"].as_array().map(Vec::len), Some(1), "the operator's broadcast ran, and its one target was unknown: {sent}");

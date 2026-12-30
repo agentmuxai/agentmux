@@ -38,10 +38,22 @@ pub enum Exchange {
 /// Told of every exchange with Google, and of nothing else: never of a token, an assertion or a key.
 pub type Audit = Arc<dyn Fn(Exchange) + Send + Sync>;
 
-/// Asked before every token, cached or not: whether the Vault still lets this agent use the key (`Err` says why not). Closing the
-/// Vault to the agent, archiving or deleting the entry, or tagging it for the person only all end the minting here, at once; a token
-/// already given lives out its hour.
-pub type Gate = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
+/// What the Vault says to the gate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Grant {
+    /// The agent may still use the key.
+    Allowed,
+    /// The Vault says no, and says why: the endpoint stops for good.
+    Denied(String),
+    /// The Vault could not be read right now (a busy or locked database): nothing is known, so no token is given for this request,
+    /// and the next request asks again.
+    CouldNotCheck(String),
+}
+
+/// Asked before every token, cached or not, and again once Google has answered: whether the Vault still lets this agent use the key.
+/// Closing the Vault to the agent, archiving or deleting the entry, or tagging it for the person only all end the minting here, at
+/// once; a token already given lives out its hour.
+pub type Gate = Arc<dyn Fn() -> Grant + Send + Sync>;
 
 /// Why no token was given.
 enum Refusal {
@@ -70,7 +82,8 @@ pub struct Minter {
     nonce: String,
     audit: Audit,
     gate: Gate,
-    /// Who the transcript withholder holds a token for.
+    /// Who the transcript withholder holds a token for: the agent's name and this launch, so a restart loop of one block does not
+    /// push a live token of an earlier launch out of the owner's bounded set.
     owner: String,
 }
 
@@ -80,7 +93,7 @@ fn now() -> u64 {
 
 impl Minter {
     /// A minter for `account`, exchanging its assertions at `token_uri`. `audit` hears of each exchange; `owner` names the
-    /// agent for the transcript withholder, which holds each token until it expires.
+    /// agent for the transcript withholder, which holds each token until it expires (under a name of this launch alone).
     pub fn new(account: ServiceAccount, token_uri: &str, audit: Audit, gate: Gate, owner: &str) -> Arc<Self> {
         let http = crate::http_client::client_with(|b| b.timeout(Duration::from_secs(20)));
         let mut random = [0u8; 16];
@@ -95,7 +108,7 @@ impl Minter {
             nonce,
             audit,
             gate,
-            owner: owner.to_string(),
+            owner: format!("{owner}#{}", LAUNCHES.fetch_add(1, Ordering::SeqCst)),
         })
     }
 
@@ -123,13 +136,7 @@ impl Minter {
             return Err(Refusal::Revoked);
         }
         // The grant is asked again at every request: a revoked agent gets nothing more, from the cache either.
-        if let Err(why) = (self.gate)() {
-            tracing::info!(reason = %why, "the Vertex token endpoint stopped: the Vault no longer lets the agent use the key");
-            self.stopped.store(true, Ordering::SeqCst);
-            *cached = None;
-            (self.audit)(Exchange::Revoked);
-            return Err(Refusal::Revoked);
-        }
+        self.check_grant(&mut cached)?;
         let at = now();
         if let Some(c) = cached.as_ref().filter(|c| c.until > at + REFRESH_BEFORE_SECONDS) {
             return Ok((c.token.clone(), c.until - at));
@@ -140,8 +147,29 @@ impl Minter {
         if self.is_stopped() {
             return Err(Refusal::Revoked);
         }
+        // Google took its time: the grant may have ended while it answered, and then the new token is neither kept nor given.
+        self.check_grant(&mut cached)?;
         *cached = Some(Cached { token: token.clone(), until: at + lives });
         Ok((token, lives))
+    }
+
+    /// Asks the Vault whether the agent may still use the key. A refusal ends the endpoint for good and drops what it holds; a
+    /// Vault that could not be read refuses only this request, and the endpoint keeps serving.
+    fn check_grant(&self, cached: &mut Option<Cached>) -> Result<(), Refusal> {
+        match (self.gate)() {
+            Grant::Allowed => Ok(()),
+            Grant::Denied(why) => {
+                tracing::info!(reason = %why, "the Vertex token endpoint stopped: the Vault no longer lets the agent use the key");
+                self.stopped.store(true, Ordering::SeqCst);
+                *cached = None;
+                (self.audit)(Exchange::Revoked);
+                Err(Refusal::Revoked)
+            }
+            Grant::CouldNotCheck(why) => {
+                tracing::warn!(reason = %why, "the Vertex token endpoint could not ask the Vault; this request is refused and the next one asks again");
+                Err(Refusal::Failed("the Vault could not be read".to_string()))
+            }
+        }
     }
 
     /// Google's answer to a new assertion. The assertion and the token are never logged; a failure says only how far it got.
@@ -150,15 +178,19 @@ impl Minter {
         let form = [("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"), ("assertion", assertion.as_str())];
         let reply = self.http.post(&self.token_uri).form(&form).send().await.map_err(|_| "the token service could not be reached".to_string())?;
         let status = reply.status();
-        let body: serde_json::Value = reply.json().await.map_err(|_| format!("the token service answered {status} with something that is not a token"))?;
+        let mut body: serde_json::Value = reply.json().await.map_err(|_| format!("the token service answered {status} with something that is not a token"))?;
         if !status.is_success() {
             return Err(format!("the token service refused the key ({status}: {})", body.get("error").and_then(|e| e.as_str()).unwrap_or("no reason given")));
         }
-        let token = body.get("access_token").and_then(|t| t.as_str()).filter(|t| !t.is_empty()).ok_or("the token service gave no token")?;
         let lives = body.get("expires_in").and_then(|e| e.as_u64()).unwrap_or(3600);
+        // Moved out of the parsed answer, so the only copy left to clear is the one returned.
+        let token = match body.get_mut("access_token").map(serde_json::Value::take) {
+            Some(serde_json::Value::String(t)) if !t.is_empty() => Zeroizing::new(t),
+            _ => return Err("the token service gave no token".to_string()),
+        };
         // Withheld from the first moment it exists, until it stops working: the set holds the hour's tokens and no more.
-        crate::backend::transcript::withhold::hold_until(&self.owner, token, agentmux_common::time::now_ms() + (lives as i64 + 60) * 1000);
-        Ok((Zeroizing::new(token.to_string()), lives))
+        crate::backend::transcript::withhold::hold_until(&self.owner, token.as_str(), agentmux_common::time::now_ms() + (lives as i64 + 60) * 1000);
+        Ok((token, lives))
     }
 }
 
@@ -318,7 +350,7 @@ mod tests {
         let heard: Heard = Arc::new(Mutex::new(Vec::new()));
         let sink = heard.clone();
         let audit: Audit = Arc::new(move |e| sink.lock().unwrap().push(e));
-        let gate: Gate = Arc::new(move || if allowed.load(Ordering::SeqCst) { Ok(()) } else { Err("closed".to_string()) });
+        let gate: Gate = Arc::new(move || if allowed.load(Ordering::SeqCst) { Grant::Allowed } else { Grant::Denied("closed".to_string()) });
         let account = ServiceAccount::parse(&key_file("service_account", "proj-1")).unwrap();
         (start(Minter::new(account, &url, audit, gate, "agy-vertex:test")).unwrap(), seen, heard)
     }
@@ -425,5 +457,75 @@ mod tests {
         assert!(minter.is_stopped());
         assert_ne!(waiting.await.unwrap().ok(), Some(200), "the token that came back after the stop was not given");
         assert!(minter.cached.lock().await.is_none(), "and was not kept");
+    }
+
+    /// A minter whose gate says what `answers` lists, one answer per ask, and `Allowed` after the list.
+    async fn serving_asked(delay: Duration, answers: Vec<Grant>) -> (Running, Arc<AtomicUsize>, Heard) {
+        let (url, seen) = fake_google(false, delay).await;
+        let heard: Heard = Arc::new(Mutex::new(Vec::new()));
+        let sink = heard.clone();
+        let audit: Audit = Arc::new(move |e| sink.lock().unwrap().push(e));
+        let asked = Arc::new(Mutex::new(answers.into_iter()));
+        let gate: Gate = Arc::new(move || asked.lock().unwrap().next().unwrap_or(Grant::Allowed));
+        let account = ServiceAccount::parse(&key_file("service_account", "proj-1")).unwrap();
+        (start(Minter::new(account, &url, audit, gate, "agy-vertex:test")).unwrap(), seen, heard)
+    }
+
+    #[tokio::test]
+    async fn a_vault_that_could_not_be_read_refuses_one_request_and_does_not_stop_the_endpoint() {
+        let (run, seen, heard) = serving_asked(Duration::ZERO, vec![Grant::CouldNotCheck("database is locked".to_string())]).await;
+        let (status, body) = ask(&run).await;
+        assert_eq!(status, 503, "this request is refused, as when Google cannot be reached");
+        assert!(!body.contains("locked"), "{body}");
+        assert!(!run.minter.is_stopped(), "the endpoint stays up");
+        assert_eq!(seen.load(Ordering::SeqCst), 0, "nothing was asked of Google");
+        assert!(heard.lock().unwrap().is_empty(), "and nothing was written to the record");
+        // The next request asks the Vault again, and is served.
+        assert_eq!(ask(&run).await.0, 200);
+        assert_eq!(*heard.lock().unwrap(), vec![Exchange::Minted]);
+    }
+
+    #[tokio::test]
+    async fn a_grant_that_ends_while_google_answers_gets_no_token_and_none_is_kept() {
+        // Allowed before the exchange, denied once Google has answered.
+        let (run, seen, heard) = serving_asked(Duration::from_millis(100), vec![Grant::Allowed, Grant::Denied("closed".to_string())]).await;
+        assert_eq!(ask(&run).await.0, 403);
+        assert_eq!(seen.load(Ordering::SeqCst), 1, "Google did answer");
+        assert!(run.minter.cached.lock().await.is_none(), "the token it gave is not kept");
+        assert!(run.minter.is_stopped());
+        assert_eq!(*heard.lock().unwrap(), vec![Exchange::Minted, Exchange::Revoked]);
+        assert_eq!(ask(&run).await.0, 403, "and the endpoint stays closed");
+    }
+
+    #[tokio::test]
+    async fn a_vault_that_cannot_be_read_after_the_exchange_gives_no_token_and_keeps_none() {
+        let (run, _, _) = serving_asked(Duration::from_millis(50), vec![Grant::Allowed, Grant::CouldNotCheck("busy".to_string())]).await;
+        assert_eq!(ask(&run).await.0, 503);
+        assert!(run.minter.cached.lock().await.is_none(), "a token that could not be checked is not kept");
+        assert!(!run.minter.is_stopped());
+        assert_eq!(ask(&run).await.0, 200, "the next request is served");
+    }
+
+    #[tokio::test]
+    async fn each_launch_withholds_its_tokens_under_a_name_of_its_own() {
+        let (a, _, _) = serving(false).await;
+        let (b, _, _) = serving(false).await;
+        assert_ne!(a.minter.owner, b.minter.owner, "two launches of one block do not share an owner");
+        assert!(a.minter.owner.starts_with("agy-vertex:test#"), "{}", a.minter.owner);
+    }
+
+    #[tokio::test]
+    async fn requests_queued_behind_a_slow_exchange_get_nothing_once_the_agent_stops() {
+        let (run, seen, _) = serving_after(false, Duration::from_millis(400)).await;
+        let (uri, minter) = (run.token_uri(), run.minter.clone());
+        let ask_once = |uri: String| tokio::spawn(async move { reqwest::Client::new().post(uri).send().await.map(|r| r.status().as_u16()) });
+        let (first, second) = (ask_once(uri.clone()), ask_once(uri));
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        drop(run);
+        assert!(minter.is_stopped());
+        assert_ne!(first.await.unwrap().ok(), Some(200));
+        assert_ne!(second.await.unwrap().ok(), Some(200), "the request that waited on the cache is refused too");
+        assert!(seen.load(Ordering::SeqCst) <= 1, "no second exchange was made");
+        assert!(minter.cached.lock().await.is_none());
     }
 }

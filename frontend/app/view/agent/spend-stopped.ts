@@ -5,14 +5,17 @@
  * What an agent on a model route has spent today against its daily cap, as srv writes it to the pane's block meta
  * (`crates/srv/src/server/spend_watch.rs`, docs/specs/SPEC_ROUTE_AGENT_BRAKES_2026_11_10.md section 3):
  *
- * - `agent:spend_today`: the figure the chips show, `{day, spent, cap}`.
+ * - `agent:spend_today`: the figure the chips show, `{day, spent, cap}`, with `partial: true` when some of the day could
+ *   not be counted (`spend_watch_dsh.rs`), so the figure is the least it can be.
  * - `agent:spend_warning`: from 80% of the cap, a line above the composer.
  * - `agent:context_warning`: the context stayed far over its compaction budget after srv sent `/compact` twice; the same
  *   line, until the context is back under (`crates/srv/src/server/compact_backstop.rs`).
  * - `agent:spend_stopped`: the cap is used and the gateway refuses the agent's requests; the card offers Raise, Reset
- *   today and Dismiss.
+ *   today and Dismiss. A DeepSeek Harness agent's requests don't pass the gateway ([`refusesNothing`]): nothing refuses
+ *   them, and its day, read from the harness's logs, can't be reset.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { createSignal, onCleanup, type Accessor } from "solid-js";
@@ -27,6 +30,13 @@ export const SPEND_DISMISSED_META_KEY = "agent:spend_stopped_dismissed";
 const DAY_MS = 86_400_000;
 
 export type SpendScope = "agent" | "route";
+
+/**
+ * Whether nothing can refuse the requests, by the card's route or the pane's provider: the DeepSeek Harness calls its
+ * vendor itself, and srv files its day under its own name (`dsh_spend::ROUTE`). Every other agent with a cap goes
+ * through the gateway.
+ */
+export const refusesNothing = (routeOrProvider: unknown): boolean => routeOrProvider === "dsh";
 
 export interface SpendCard {
     /** When srv wrote it, in ms. */
@@ -46,6 +56,8 @@ interface SpendToday {
     spent: number;
     /** Null when the agent has no cap. */
     cap: number | null;
+    /** Some of the day could not be counted: the real figure may be higher. */
+    partial?: boolean;
 }
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -125,35 +137,43 @@ export function readSpendToday(meta: Record<string, unknown> | null | undefined,
     const r = raw as Record<string, unknown>;
     const spent = num(r.spent);
     if (spent == null || num(r.day) !== Math.floor(now / DAY_MS)) return null;
-    return { spent, cap: num(r.cap) };
+    return { spent, cap: num(r.cap), ...(r.partial === true ? { partial: true } : {}) };
 }
 
 const usd = (n: number): string => (Number.isInteger(n) ? `$${n}` : `$${n.toFixed(2)}`);
 
 /** "$4.20 of $20 today", or "$4.20 today" for an agent with no cap. */
 export function spendChipText(today: SpendToday): string {
-    return today.cap == null ? `${usd(today.spent)} today` : `${usd(today.spent)} of ${usd(today.cap)} today`;
+    const figure = today.cap == null ? `${usd(today.spent)} today` : `${usd(today.spent)} of ${usd(today.cap)} today`;
+    return today.partial ? t("agentSpend.chip.atLeast", { figure }) : figure;
 }
 
 /** The chip's tone: warn from 80% of the cap, error at the cap. */
 export function spendChipTone(today: SpendToday): "neutral" | "warn" | "error" {
-    if (today.cap == null || today.cap <= 0) return "neutral";
+    const short = today.partial ? "warn" : "neutral";
+    if (today.cap == null || today.cap <= 0) return short;
     const used = today.spent / today.cap;
-    return used >= 1 ? "error" : used >= 0.8 ? "warn" : "neutral";
+    return used >= 1 ? "error" : used >= 0.8 ? "warn" : short;
 }
 
 /**
  * What the chip's tooltip says. `outOfCredits`: the route's balance stopped the agent, not its cap (#47477).
  * `editable`: a click on the chip opens the Spend cap panel.
  */
-export function spendChipTitle(today: SpendToday, outOfCredits = false, editable = false): string {
+export function spendChipTitle(today: SpendToday, outOfCredits = false, editable = false, unrefused = false): string {
     if (outOfCredits) {
         return `What this agent has used through its model route today (UTC). It is stopped because the route has no credits left, not by a cap: add credits to the route's key in the provider's account.`;
     }
-    const used = "What this agent has used today (UTC) through AgentMux's model gateway, on a model route or an API key.";
+    const used = unrefused
+        ? "What this agent has used today (UTC), counted from the DeepSeek Harness's session logs."
+        : "What this agent has used today (UTC) through AgentMux's model gateway, on a model route or an API key.";
     const change = editable ? " Click to change its cap." : "";
+    if (today.partial) return `${t("agentSpend.chip.partialTitle")}${change}`;
     if (today.cap == null) return `${used} It has no daily cap.${change}`;
-    return `${used} Its daily cap is ${usd(today.cap)}: the gateway stops its requests at the cap, and its leader or you can raise it.${change}`;
+    const atCap = unrefused
+        ? "at the cap a running turn is interrupted, but AgentMux can't refuse the harness's requests."
+        : "the gateway stops its requests at the cap, and its leader or you can raise it.";
+    return `${used} Its daily cap is ${usd(today.cap)}: ${atCap}${change}`;
 }
 
 /** The card's title: "Stopped: this agent used $20 of its $20 today." */
@@ -166,7 +186,8 @@ export function spendStoppedText(card: SpendCard): string {
 /** The 80% line. */
 export function spendWarningText(card: SpendCard): string {
     if (card.context != null) return `Context is ${Math.round(card.context / 1000)}K; compaction did not run.`;
-    return `${usd(card.spent)} of ${usd(card.cap)} used today: the agent stops at its cap.`;
+    const atCap = refusesNothing(card.route) ? "at the cap a running turn is interrupted, but new ones still run" : "the agent stops at its cap";
+    return `${usd(card.spent)} of ${usd(card.cap)} used today: ${atCap}.`;
 }
 
 /** What Raise offers: double the cap, at least $5 more. */

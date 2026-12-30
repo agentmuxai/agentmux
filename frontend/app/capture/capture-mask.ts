@@ -4,7 +4,8 @@
 /**
  * What a `UI` window capture of this window blacks out (docs/specs/SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md §7,
  * G5): the rectangle of each pane showing the Vault, the Audit, Memory or a browser in the person's own profile, and
- * of each panel elsewhere that shows their content (`PRIVATE_PANELS`), and of each tooltip, popover or menu opened
+ * of each panel elsewhere that shows their content (`PRIVATE_PANELS`, and whatever is marked `data-agent-hidden`, as
+ * the Lobby is), and of each tooltip, popover or menu opened
  * from one of them, wherever it is drawn (`overlay-anchors.ts`).
  * Agent panes and terminals stay capturable.
  *
@@ -31,17 +32,32 @@ export const PRIVATE_PANELS: { selector: string; file: string; shows: string }[]
     { selector: ".setting-vault-key", file: "app/view/settings/vault-key-field.tsx", shows: "a Settings key's choice of Vault entries" },
     { selector: ".command-palette-container", file: "app/modals/command-palette.tsx", shows: "Vault entry labels, and the words typed to find them, in the command palette" },
     { selector: ".job-vault-entry", file: "app/view/warden-jobs/job-params-form.tsx", shows: "a job's choice of Vault entry" },
-    { selector: ".job-vault-secrets", file: "app/view/warden-jobs/job-dry-run.tsx", shows: "the Vault entries a job's dry run reads" },
     { selector: ".assistants-token", file: "app/view/connectors/assistants/assistants-token-panel.tsx", shows: "a connection token shown once" },
 ];
 
 /** Why the window can't give its rectangles while `active` (the focused element) is a list inside a private panel:
  *  an open list of a native select is drawn by the system, outside the page. */
 export function openListRefusal(active: Element | null): string | undefined {
-    return active instanceof HTMLSelectElement && active.closest(PRIVATE_SELECTOR) ? "a list of Vault entries may be open" : undefined;
+    return active instanceof HTMLSelectElement && active.closest(PRIVATE_SELECTOR) ? "a list in a private panel may be open" : undefined;
 }
 
-export const PRIVATE_SELECTOR = PRIVATE_PANELS.map((p) => p.selector).join(", ");
+/** What every other agent capture hides (a pane picture, a recording: `__amq_hidden_boxes` in the host's query.js).
+ *  The window mask holds the same mark, so a panel marked once is hidden from every picture. */
+const AGENT_HIDDEN_SELECTOR = "[data-agent-hidden]";
+
+export const PRIVATE_SELECTOR = [...PRIVATE_PANELS.map((p) => p.selector), AGENT_HIDDEN_SELECTOR].join(", ");
+
+/** Whether `el` is the command palette while it is closed: kept in the page with its full box, and drawing nothing.
+ *  Anything less certain, a fade still on screen or a child made visible again, is blacked out. */
+function closedPalette(el: Element): boolean {
+    if (!el.matches(".command-palette-container") || !el.closest(".modal-root[data-closed]")) return false;
+    return [el, ...el.querySelectorAll("*")].every((e) => getComputedStyle(e).visibility === "hidden");
+}
+
+/** Each element of the private panels that draws something. */
+export function drawnPanels(root: ParentNode): Element[] {
+    return [...root.querySelectorAll(PRIVATE_SELECTOR)].filter((el) => !closedPalette(el));
+}
 
 /** The views whose whole pane is blacked out. */
 const BLACKED_OUT_VIEWS = new Set(["vault", "audit", "memory"]);

@@ -4,6 +4,7 @@
 //! The commands every WebSocket connection registers, in the order `register_handlers` adds them.
 //! Moved out of `websocket.rs` unchanged; each command with a body of its own is a named handler.
 
+use crate::backend::storage::person_text;
 use std::sync::Arc;
 
 use crate::backend::background_task_feed::publish_background_task_updated;
@@ -11,8 +12,10 @@ use crate::backend::blockcontroller;
 use crate::backend::base::normalize_working_dir;
 use crate::backend::obj::{Block, MetaMapType, MuxObjUpdate, mux_obj_to_value};
 use crate::backend::storage::store::Store;
+use crate::backend::wcore::object_meta::change_block;
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
+    CommandPersonTimeZoneData, COMMAND_PERSON_TIME_ZONE,
     AgentShutdownKeepResult, AiRateLimitResult, AppInfoResult, CommandAgentAnswerData, CommandAgentCancelData,
     CommandAgentShutdownKeepData, CommandAmbientNarrateData, CommandBackgroundTaskCompletionData,
     CommandBackgroundTaskPidData, CommandBlockInputData, CommandControllerResyncData, CommandCreateSubBlockData,
@@ -25,6 +28,7 @@ use crate::backend::rpc_types::{
     COMMAND_GET_AI_RATE_LIMIT, COMMAND_GET_FULL_CONFIG, COMMAND_GET_META, COMMAND_LIST_BACKGROUND_TASKS,
     COMMAND_ROUTE_ANNOUNCE, COMMAND_ROUTE_UNANNOUNCE, COMMAND_SET_CONFIG, COMMAND_SET_META, COMMAND_TOOL_DECISION,
 };
+use super::app_api::agent_attach::{desired_of, runs_when_shown, set_running_unless_stopped_since, stopped_on_purpose, DESIRED_STOPPED};
 use super::service::{schedule_agent_zoom_mirror, update_object_meta};
 use super::websocket::{parse_block_input, refuse_agent_input, with_question_controller};
 use super::AppState;
@@ -43,8 +47,9 @@ pub(super) fn register_handlers(engine: &Arc<WshRpcEngine>, state: AppState, con
     register_background_tasks(engine, &state);
     register_background_task_list(engine, &state);
     register_agent_questions(engine, &state);
-    register_feature_handlers(engine, &state);
+    register_feature_handlers(engine, &state, &conn_id);
     register_event_history_and_settings(engine, &state);
+    register_person_time_zone(engine, &state, &conn_id);
     register_service_handlers(engine, &state, &conn_id);
 }
 
@@ -207,7 +212,7 @@ fn register_object_meta(engine: &Arc<WshRpcEngine>, state: &AppState) {
 fn set_meta(state: &AppState, ctx: &RpcContext, data: serde_json::Value) -> Result<(), String> {
     let mstore = state.mstore.clone();
     let event_bus = state.event_bus.clone();
-    let cmd: CommandSetMetaData =
+    let mut cmd: CommandSetMetaData =
         serde_json::from_value(data).map_err(|e| format!("setmeta: {e}"))?;
     let oref_str = cmd.oref.to_string();
     refuse_agent_meta_write(&mstore, ctx, &oref_str, &cmd.meta)?;
@@ -219,7 +224,30 @@ fn set_meta(state: &AppState, ctx: &RpcContext, data: serde_json::Value) -> Resu
     // this is now suppressed unless RUST_LOG=debug is set.
     tracing::debug!(oref = %oref_str, keys = ?meta_keys, "SetMeta");
     crate::server::browser_owner::guard_client_meta_write(&oref_str, &cmd.meta)?;
-    update_object_meta(&mstore, &oref_str, &cmd.meta)?;
+    // The window launching an agent into a pane, or taking it out: the Supervisor's settings go with their agent.
+    if ctx.agent_id.is_empty() {
+        let held = oref_str.strip_prefix("block:").and_then(|id| mstore.get::<Block>(id).ok().flatten());
+        if let Some(block) = held {
+            let also = crate::backend::supervisor::control::carried_settings(&block.meta, &cmd.meta);
+            cmd.meta.extend(also);
+        }
+    }
+    // Text kept to be sent as the person's is stored only for the person's window.
+    let (theirs, rest): (MetaMapType, MetaMapType) = cmd.meta.clone().into_iter().partition(|(key, _)| person_text::is_key(key));
+    if !theirs.is_empty() {
+        crate::server::agent_handlers::window_only(ctx)?;
+    }
+    update_object_meta(&mstore, &oref_str, &rest)?;
+    // A failure taken off a pane ("Try again") ends its signed-out state: say so now, not at the next look.
+    if cmd.meta.contains_key("agent:last_failure") {
+        crate::server::agent_runtime::look_now();
+    }
+    if let Some(block_id) = oref_str.strip_prefix("block:") {
+        for (key, value) in theirs {
+            let value = (!value.is_null()).then_some(value);
+            mstore.set_person_text(block_id, &key, value).map_err(|e| format!("setmeta: {e}"))?;
+        }
+    }
     // Per-agent zoom persistence (SPEC_AGENT_ZOOM_PERSISTENCE): the
     // frontend writes term:zoom via this WebSocket path, not the HTTP
     // UpdateObjectMeta handler where the mirror was originally placed.
@@ -258,7 +286,8 @@ fn set_meta(state: &AppState, ctx: &RpcContext, data: serde_json::Value) -> Resu
 
 /// `setmeta` from a connection registered as an agent: a block's meta is written only on the pane that agent runs, the
 /// meta of any other object (tab, window, workspace) is the person's, and Take over (clearing a browser pane's owner) is
-/// the person's too, so an agent never writes it.
+/// the person's too, so an agent never writes it. On its own pane it writes only [`AGENT_PANE_KEYS`], so never a
+/// `supervisor:*` key: such a write is refused by name, since the Supervisor tool is the way in.
 fn refuse_agent_meta_write(mstore: &Store, ctx: &RpcContext, oref: &str, meta: &MetaMapType) -> Result<(), String> {
     if ctx.agent_id.is_empty() {
         return Ok(());
@@ -266,8 +295,19 @@ fn refuse_agent_meta_write(mstore: &Store, ctx: &RpcContext, oref: &str, meta: &
     if meta.get(crate::server::browser_owner::OWNER_META_KEY).is_some_and(serde_json::Value::is_null) {
         return Err("FORBIDDEN: Take over a browser pane is the person's act; an agent that is done with a pane closes it or leaves it".to_string());
     }
-    super::pane_caller::agent_writes_meta_of(mstore, ctx, oref)
+    if meta.keys().any(|key| key.starts_with("supervisor:")) {
+        return Err("FORBIDDEN: a pane's supervisor settings are not written with setmeta; use the Supervisor tool, or ask the person".to_string());
+    }
+    super::pane_caller::agent_writes_meta_of(mstore, ctx, oref)?;
+    if let Some(key) = meta.keys().find(|key| !AGENT_PANE_KEYS.contains(&key.as_str())) {
+        return Err(format!("FORBIDDEN: an agent's connection writes only {} on its pane, not {key}", AGENT_PANE_KEYS.join(", ")));
+    }
+    Ok(())
 }
+
+/// What an agent's connection writes on the pane it runs: how the pane is named. Who it is and how it runs are not
+/// the agent's to write here.
+const AGENT_PANE_KEYS: [&str; 3] = ["frame:title", "term:osc_title", "term:reported_agent"];
 
 /// `getmeta`: an object's metadata (the whole object when it has no `meta` field).
 fn get_meta(state: &AppState, data: serde_json::Value) -> Result<serde_json::Value, String> {
@@ -295,7 +335,7 @@ fn register_block_controller(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let s = state.clone();
     engine.register_typed(COMMAND_CONTROLLER_RESYNC, move |data: serde_json::Value, ctx| {
         let s = s.clone();
-        async move { controller_resync(&s, &ctx, data) }
+        async move { show_pane(&s, &ctx, data).await }
     });
 
     // controllerinput → route keyboard input / signals / resize to block controller
@@ -327,7 +367,7 @@ fn register_block_controller(engine: &Arc<WshRpcEngine>, state: &AppState) {
     // `blockinput` arm below, which has the same lock check via
     // `dispatch_blockinput` (closed 2026-09-16, previously `agent_lock`'s
     // documented "Known gap" — see its module doc history). See also
-    // docs/analysis/ANALYSIS_CROSS_PANE_INPUT_DELAY_REGRESSION_2026_09_15.md.
+    // ANALYSIS_CROSS_PANE_INPUT_DELAY_REGRESSION_2026_09_15.
     engine.register_typed(
         COMMAND_CONTROLLER_INPUT,
         move |cmd: CommandBlockInputData, ctx| {
@@ -369,7 +409,17 @@ fn register_block_controller(engine: &Arc<WshRpcEngine>, state: &AppState) {
     );
 }
 
+/// [`controller_resync`], after the agent of a pane that was closed has come to the one that is shown.
+async fn show_pane(state: &AppState, ctx: &RpcContext, data: serde_json::Value) -> Result<(), String> {
+    let block_id = data.get("blockid").and_then(|v| v.as_str()).unwrap_or_default();
+    super::pane_caller::agent_acts_on_own_pane(&state.mstore, ctx, block_id, "restarting a pane's controller")?;
+    super::agent_move_here::take_from_a_closed_pane(&super::agent_move_here::Panes::of(state), block_id).await;
+    controller_resync(state, ctx, data)
+}
+
 /// `controllerresync`: load the block from the store and create or restart its controller.
+/// An agent AgentMux stopped by itself (idle with no view) that runs again when its pane is shown is recorded as
+/// wanted running, which its pane and its Fleet row read.
 fn controller_resync(state: &AppState, ctx: &RpcContext, data: serde_json::Value) -> Result<(), String> {
     let mstore = state.mstore.clone();
     let broker = state.broker.clone();
@@ -394,7 +444,10 @@ fn controller_resync(state: &AppState, ctx: &RpcContext, data: serde_json::Value
         .get(&cmd.blockid)
         .map_err(|e| format!("controllerresync: load block: {e}"))?
         .ok_or_else(|| format!("controllerresync: block {} not found", cmd.blockid))?;
+    let block = blockcontroller::one_live_pane::settled(block, &mstore, &event_bus, &broker);
     let registry = mstore.shared_agent_registry();
+    let stopped_by_agentmux = desired_of(&block).as_deref() == Some(DESIRED_STOPPED) && !stopped_on_purpose(&block);
+    let asked_at_ms = agentmux_common::time::now_ms_u64();
     blockcontroller::resync_controller(
         &block,
         &cmd.tabid,
@@ -415,6 +468,11 @@ fn controller_resync(state: &AppState, ctx: &RpcContext, data: serde_json::Value
         &auth_key,
         Some(config_watcher),
     )?;
+    // Not over a stop that was decided while it was being shown.
+    if stopped_by_agentmux && runs_when_shown(&block) && set_running_unless_stopped_since(&state.mstore, &block.oid, asked_at_ms) {
+        tracing::info!(block_id = %block.oid, "the pane of an agent AgentMux had stopped is shown: it is wanted running again");
+        blockcontroller::core::broadcast_block_update(&state.mstore, &state.event_bus, &block.oid);
+    }
     Ok(())
 }
 
@@ -469,16 +527,12 @@ fn create_sub_block(state: &AppState, ctx: &RpcContext, data: serde_json::Value)
         .insert(&mut block)
         .map_err(|e| format!("createsubblock: insert: {e}"))?;
 
-    // Best-effort link into the parent's subblockids. Not a CAS
-    // (Store::update is a blind version-bump) — an acceptable
-    // race for a single lazily-created shell per agent pane.
-    if let Ok(mut parent) = mstore.must_get::<Block>(&cmd.parentblockid) {
-        parent
-            .subblockids
-            .get_or_insert_with(Vec::new)
-            .push(child_id.clone());
-        let _ = mstore.update(&mut parent);
-    }
+    // Best-effort link into the parent's subblockids, in one step: the
+    // agent's process saves on the same block.
+    let _ = change_block(&mstore, &cmd.parentblockid, |parent| {
+        parent.subblockids.get_or_insert_with(Vec::new).push(child_id.clone());
+        true
+    });
 
     tracing::info!(
         child_id = %child_id,
@@ -489,6 +543,14 @@ fn create_sub_block(state: &AppState, ctx: &RpcContext, data: serde_json::Value)
     // `ORef` (srv-types.d.ts) is a plain string — return the
     // bare "block:<id>" string, not a wrapper object.
     Ok(format!("block:{child_id}"))
+}
+
+/// Take `child_id` off the block's list of sub-blocks. Whether it was there.
+pub(super) fn unlink_sub_block(parent: &mut Block, child_id: &str) -> bool {
+    let Some(ids) = parent.subblockids.as_mut() else { return false };
+    let before = ids.len();
+    ids.retain(|id| id != child_id);
+    ids.len() != before
 }
 
 /// `deletesubblock`: tear down a sub-block made by `createsubblock`.
@@ -513,12 +575,7 @@ fn delete_sub_block(state: &AppState, ctx: &RpcContext, cmd: CommandDeleteSubBlo
     // controller is already dead and the row is already gone
     // either way, so don't fail the call over this step.
     if let Some(parent_id) = parent_id {
-        if let Ok(mut parent) = mstore.must_get::<Block>(&parent_id) {
-            if let Some(ids) = parent.subblockids.as_mut() {
-                ids.retain(|id| id != &cmd.blockid);
-                let _ = mstore.update(&mut parent);
-            }
-        }
+        let _ = change_block(&mstore, &parent_id, |parent| unlink_sub_block(parent, &cmd.blockid));
     }
 
     tracing::info!(block_id = %cmd.blockid, "DeleteSubBlock");
@@ -976,7 +1033,7 @@ fn agent_cancel(cmd: CommandAgentCancelData) -> Result<(), String> {
 }
 
 /// The features that register their own commands: agent input, shells, files, LSP, CLI, widgets, tools.
-fn register_feature_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
+fn register_feature_handlers(engine: &Arc<WshRpcEngine>, state: &AppState, conn_id: &str) {
     // Agent input/stop + subprocess spawn handlers
     super::agent_handlers::register_agent_input_handlers(engine, &state);
 
@@ -994,7 +1051,7 @@ fn register_feature_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     super::fs_handlers::register_fs_handlers(engine, &state);
 
     // LSP handlers (lspstart, lspsend, lspstop)
-    super::lsp_handlers::register_lsp_handlers(engine, &state);
+    super::lsp_handlers::register_lsp_handlers(engine, &state, conn_id);
 
     // CLI handlers (resolvecli, checkcliauth, runclilogin), then widget packages (widgets.*)
     super::cli_handlers::register_cli_handlers(engine, &state);
@@ -1003,7 +1060,7 @@ fn register_feature_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     // Tool store handlers (gettoolstatus, installtool)
     super::tool_handlers::register_tool_handlers(engine, &state);
 
-    // Provider model catalog (providers.models → authoritative /v1/models list)
+    // Provider model catalog (providers.models → Codex's and ACP harnesses' lists; Claude keeps the bundled catalog)
     super::providers_handlers::register_providers_handlers(engine, &state);
 
     // reactive.registrations → Stash "Registration" tab live status (#2696)
@@ -1034,19 +1091,47 @@ fn register_event_history_and_settings(engine: &Arc<WshRpcEngine>, state: &AppSt
     let s = state.clone();
     engine.register_typed(COMMAND_SET_CONFIG, move |data: serde_json::Value, ctx| {
         let s = s.clone();
-        async move { set_config(&s, data, &ctx) }
+        async move {
+            let held = super::gateway_change::hold(&s, &data, &ctx).await;
+            match held {
+                Some(answer) => answer,
+                None => set_config(&s, data, &ctx),
+            }
+        }
     });
 }
 
-/// `setconfig`: merge settings keys into `settings.json` and the in-memory config, then broadcast it.
+/// `person.timezone`: the page says which zone the person is in. Only the person's own page: the day their daily limits count
+/// starts by it.
+fn register_person_time_zone(engine: &Arc<WshRpcEngine>, state: &AppState, conn_id: &str) {
+    let (s, conn_id, connection) = (state.clone(), conn_id.to_string(), Arc::downgrade(engine));
+    engine.register_typed(COMMAND_PERSON_TIME_ZONE, move |cmd: CommandPersonTimeZoneData, ctx| {
+        let (s, conn_id, connection) = (s.clone(), conn_id.clone(), connection.clone());
+        async move {
+            ctx.operator_only("only the person's own page says their time zone")?;
+            let Some(connection) = connection.upgrade() else { return Ok(()) };
+            crate::backend::person_zone::page_said(&s.id_store, &conn_id, &connection, &cmd.zone)
+        }
+    });
+}
+
+/// `setconfig`: what only the person changes is refused, the rest is written.
 fn set_config(state: &AppState, data: serde_json::Value, ctx: &RpcContext) -> Result<(), String> {
     if let Some(keys) = data.as_object() {
         crate::backend::settings_consent::refuse_unless_person(ctx, keys)?;
+        let now = state.config_watcher.get_settings().extra;
+        crate::backend::settings_consent::refuse_turning_attach_on(ctx, keys, &now)?;
     }
+    write_settings(state, data, &ctx.agent_id)
+}
+
+/// Merge settings keys into `settings.json` and the in-memory config, then broadcast it. The caller has let the write
+/// through; it is recorded as `agent_id`'s.
+pub(crate) fn write_settings(state: &AppState, data: serde_json::Value, agent_id: &str) -> Result<(), String> {
     let cw = state.config_watcher.clone();
     let eb = state.event_bus.clone();
     let lan_listeners = state.lan_listeners.clone();
-    let new_keys = crate::backend::supervisor::settings::parse_setconfig(data, &ctx.agent_id)?;
+    let new_keys = crate::backend::supervisor::settings::parse_setconfig(data, agent_id)?;
     let removed: Vec<String> = new_keys.iter().filter(|(_, v)| v.is_null()).map(|(k, _)| k.clone()).collect();
 
     // 1. Write to disk (fs watcher will re-broadcast, harmlessly)
@@ -1141,6 +1226,9 @@ fn register_service_handlers(engine: &Arc<WshRpcEngine>, state: &AppState, conn_
     // — docs/specs/SPEC_OS_NOTIFICATIONS_SYSTEM_2026_09_24.md §3.3).
     super::notify_handlers::register_notify_handlers(engine, &state, conn_id.to_string());
 
+    // vault.deepseek_key: the DeepSeek key from a page with no host, the person's alone.
+    super::vault_person_key::register(engine, &state);
+
     // operator.challenge: this connection's first step in proving it is the AgentMux window.
     super::operator_proof::register_challenge(engine);
 }
@@ -1148,3 +1236,7 @@ fn register_service_handlers(engine: &Arc<WshRpcEngine>, state: &AppState, conn_
 #[cfg(test)]
 #[path = "tests/ws_register_tests.rs"]
 mod ws_register_tests;
+
+#[cfg(test)]
+#[path = "tests/one_live_pane_tests.rs"]
+mod one_live_pane_tests;

@@ -51,7 +51,7 @@ fn credential_client() -> &'static reqwest::Client {
 /// (reagent P2 on PR #755.)
 static HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
-fn http_client() -> &'static reqwest::Client {
+pub(crate) fn http_client() -> &'static reqwest::Client {
     HTTP_CLIENT.get_or_init(|| {
         crate::http_client::client_with(|b| {
             // Re-run SSRF validation on every redirect target —
@@ -300,10 +300,22 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
 
 /// Send the request and read the whole answer. A timeout says nothing about
 /// whether the other side did the work, so it is worded apart from a failure to
-/// connect: the retry policy runs the second again and never the first.
-async fn exchange(req: reqwest::RequestBuilder, timeout_ms: u64) -> Result<(u16, HashMap<String, String>, Vec<u8>), String> {
+/// connect: the retry policy runs the second again and never the first. So is a
+/// refused redirect (never run again), and a request that broke off after it may
+/// have arrived (run again only when repeating it changes nothing).
+pub(crate) async fn exchange(req: reqwest::RequestBuilder, timeout_ms: u64) -> Result<(u16, HashMap<String, String>, Vec<u8>), String> {
     let timed_out = |e: &reqwest::Error| format!("timed out after {} seconds: {e}", timeout_ms.div_ceil(1000));
-    let resp = req.send().await.map_err(|e| if e.is_timeout() { timed_out(&e) } else { format!("request failed: {e}") })?;
+    let resp = req.send().await.map_err(|e| {
+        if e.is_timeout() {
+            timed_out(&e)
+        } else if e.is_redirect() {
+            format!("redirect refused: {e}")
+        } else if e.is_connect() {
+            format!("request failed: {e}")
+        } else {
+            format!("request broke off: {e}")
+        }
+    })?;
     let status = resp.status().as_u16();
     let headers: HashMap<String, String> = resp
         .headers()

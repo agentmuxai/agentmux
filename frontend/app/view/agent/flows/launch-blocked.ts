@@ -10,10 +10,10 @@ const LAUNCH_BLOCKED = "agent:launch_blocked";
 const LAUNCH_BLOCKED_AT = "agent:launch_blocked_at_ms";
 
 /**
- * Tell srv that this pane's launch stopped at "needs sign-in". The pane has no
- * controller then, so without this a message to its agent fails with "no
- * controller for block" instead of being held for the sign-in. Best effort: the
- * pane's own prompt does not depend on it.
+ * Tell srv that this pane's launch stopped at "needs sign-in". The pane may have
+ * no controller, or a CLI started before the check, so without this a message to
+ * its agent is not held for the sign-in (with no controller it fails with "no
+ * controller for block"). Best effort: the pane's own prompt does not depend on it.
  */
 export async function markLaunchBlockedOnSignIn(blockId: string): Promise<void> {
     try {
@@ -26,13 +26,20 @@ export async function markLaunchBlockedOnSignIn(blockId: string): Promise<void> 
     }
 }
 
-/** The pane registered its controller: it is no longer waiting for a sign-in. Writes only when the flag is set. */
+/**
+ * The pane registered its controller: it is no longer waiting for a sign-in. Writes only when the flag is set, and tries a
+ * failed write once more: srv goes on reading a mark newer than the running process, so one left behind shows the agent
+ * signed out and holds messages to it until a new process or a turn that succeeds, or until its account next signs in.
+ */
 export async function clearLaunchBlocked(blockId: string): Promise<void> {
     const oref = MOS.makeORef("block", blockId);
     if (!MOS.getMuxObjectAtom<Block>(oref)()?.meta?.[LAUNCH_BLOCKED]) return;
+    const clear = () =>
+        RpcApi.SetMetaCommand(TabRpcClient, { oref, meta: { [LAUNCH_BLOCKED]: null, [LAUNCH_BLOCKED_AT]: null } });
     try {
-        await RpcApi.SetMetaCommand(TabRpcClient, { oref, meta: { [LAUNCH_BLOCKED]: null, [LAUNCH_BLOCKED_AT]: null } });
-    } catch {
-        // Best effort: a stale flag only matters while the pane has no controller.
+        await clear().catch(clear);
+    } catch (e: unknown) {
+        // The launch goes on: the registration itself succeeded.
+        console.warn(`[agent] clearing the sign-in mark of block ${blockId} failed`, e);
     }
 }

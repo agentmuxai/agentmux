@@ -169,7 +169,7 @@ impl BrowserPaneManager {
             // clipping the pane alone leaves the wrapper claiming its full rect in the hole: it paints nothing (the
             // DOM shows through) but swallows the input there. Every region therefore goes to both, in the same
             // wrapper-local coordinates; no wrapper (a real race, not the common case) degrades to pane-only.
-            // docs/analysis/ANALYSIS_WINDOWS_PANE_OVERLAY_WRAPPER_HITTEST_GAP_2026_07_13.md.
+            // ANALYSIS_WINDOWS_PANE_OVERLAY_WRAPPER_HITTEST_GAP_2026_07_13.
             let wrapper_hwnd = crate::browser_pane::wrapper::peek_wrapper_hwnd(label)
                 .map(|h| h as *mut std::ffi::c_void);
 
@@ -714,7 +714,7 @@ fn apply_views_clip_to_pane(
     // remains as the fallback when the overlay NSWindow can't
     // be found. See ui_tasks/pane_hole_mask.rs.
     let holes = overlay_holes::holes_in_pane(pane_rect, overlay_rects, passive);
-    let hole_rects: Vec<(i32, i32, i32, i32)> = holes.iter().map(|h| h.rect).collect();
+    let hole_rects = overlay_holes::without_overlap(&holes);
     let wnum = state
         .browser_pane_overlay_wnums
         .lock()
@@ -813,6 +813,20 @@ pub(crate) fn apply_overlay_clip_on_ui_thread(
         .insert(window_label.to_string(), passive.to_vec());
     apply_overlay_clip_views(state, window_label, overlay_rects, passive);
     true
+}
+
+/// macOS: cut pane `label`, just shown, as its window's overlays are now, none included. A mask stays on the pane's
+/// own window while the pane is hidden, where no clip reaches it, so the hole the tab switch cover cut was kept
+/// when the tab it covered was then closed: the pane came back blank and dead to the mouse.
+#[cfg(target_os = "macos")]
+pub(crate) fn cut_shown_pane(state: &Arc<AppState>, window_label: &str, label: &str) {
+    if state.pane_overlay_rects.lock().get(window_label).is_some_and(|rects| !rects.is_empty()) {
+        return apply_published_overlays(state, window_label);
+    }
+    let wnum = state.browser_pane_overlay_wnums.lock().get(label).copied().unwrap_or(0);
+    let rect = state.browser_pane_physical_rects.lock().get(label).copied().unwrap_or_default();
+    let routing = overlay_holes::mouse_routing(&[]);
+    crate::ui_tasks::pane_hole_mask::apply_pane_overlay_hole_mask(wnum, rect, &[], routing);
 }
 
 /// Cut a window's panes from the overlays it last published, now, on every platform. A pane that becomes live while

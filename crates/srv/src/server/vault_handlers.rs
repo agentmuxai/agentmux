@@ -16,6 +16,7 @@
 
 use std::time::Duration;
 
+use agentmux_common::server_kind::VaultRequests;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -210,6 +211,31 @@ fn op_key_restore(state: &AppState, store: &Store, body: &Value) -> OpResult {
     }
 }
 
+/// `key_reset_status`: what a reset of a lost Vault key would discard, or no offer while a key can be had.
+/// `key_reset`: the person's yes to discarding what that key sealed and making a new one.
+fn op_key_reset(state: &AppState, store: &Store, op: &str, body: &Value) -> OpResult {
+    if op == "key_reset_status" {
+        return Ok((json!({ "offer": vault::key_reset::offer(store, &state.mstore)? }), false));
+    }
+    let confirmed = body.get("confirmed").and_then(Value::as_bool) == Some(true);
+    const ACTION: &str = "reset the Vault key";
+    match vault::key_reset::reset(store, &state.mstore, confirmed) {
+        Ok(done) => {
+            let kept = done.kept_file.clone().unwrap_or_default();
+            vault::key_backup::record_activity(store, ACTION, &kept, "done");
+            // Nothing sealed is left that the new key can't open: clear the signing keys' refusal and drop the
+            // discarded agent tokens from the index.
+            let _ = state.mstore.verify_signing_keys();
+            let _ = state.mstore.attach_token_index();
+            Ok((json!(done), true))
+        }
+        Err(e) => {
+            vault::key_backup::record_activity(store, ACTION, "", &vault::key_backup::refused_outcome(&e));
+            Err(e)
+        }
+    }
+}
+
 /// The person's notices on unusual use: the list, and "This is fine" for one kind about an agent and an entry.
 fn op_notice(store: &Store, op: &str, body: &Value) -> OpResult {
     let now = agentmux_common::time::now_ms();
@@ -285,7 +311,8 @@ fn share_list(state: &AppState, id: &str) -> Result<Value, String> {
             let name = if every { "Every agent".to_string() } else { defs.iter().find(|d| &d.id == who).map_or_else(|| "an agent that is gone".to_string(), |d| d.name.clone()) };
             // The person's "Always" for a sign-in the browser answers a prompt with, in this agent's own profile (A11).
             let profile = format!("profile:{}", crate::backend::browser_profiles_store::agent_profile_id(who));
-            let always = !every && vault::shares::prompt_always(store, &row, who, &profile);
+            let slug = defs.iter().find(|d| &d.id == who).map_or("", |d| d.slug.as_str());
+            let always = !every && vault::shares::prompt_always(store, &row, (slug, who), &profile);
             json!({ "agent": who, "name": name, "uses": mine.len(), "last_used_ms": mine.iter().copied().max().unwrap_or(0), "always": always })
         })
         .collect();
@@ -300,9 +327,16 @@ fn audit_shot_json(file: &str) -> Result<Value, String> {
     Ok(json!({ "png_base64": base64::engine::general_purpose::STANDARD.encode(png) }))
 }
 
+/// A list of ids in a host op's body.
+fn ids_arg(body: &Value, key: &str) -> Vec<String> {
+    body.get(key).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
+}
+
 /// The person turns a Vault on for their other machines on this network (`share_lan`), or stops this machine taking part in one
 /// (`stop_sync`: a Vault that arrived loses its copy here), or takes another machine out of one (`sync_remove_machine`: a new key it is never
-/// given, and the entries it could read). The person's own act, never an agent's.
+/// given, and the entries it could read), or keeps one whose removal did not go through and cannot be signed again
+/// (`sync_keep_machine`), or answers which computers leave a Vault they disagree about (`sync_answer`). The person's own act,
+/// never an agent's.
 fn lan_op(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), String> {
     let vault_id = text_arg(body, "id");
     let vault_id = vault_id.as_str();
@@ -315,13 +349,32 @@ fn lan_op(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), Str
         super::remote_ops::vault_share::ask_rejoin(state, vault_id)?;
         return Ok((json!({}), true));
     }
+    // A machine back after a long time away: its person keeps or deletes an entry only it still has.
+    if op == "sync_only_here" {
+        let keep = body.get("keep").and_then(Value::as_bool).ok_or("say whether to keep the entry")?;
+        super::remote_ops::vault_share::answer_only_here(state, vault_id, &text_arg(body, "entry"), keep)?;
+        return Ok((json!({}), true));
+    }
+    // The computers disagree about which of them are in the Vault: the person says which leave.
+    if op == "sync_answer" {
+        super::remote_ops::vault_share::answer_question(state, vault_id, &ids_arg(body, "asked"), &ids_arg(body, "out"))?;
+        return Ok((json!({}), true));
+    }
+    if op == "sync_stop_preview" {
+        let (entries, stay) = super::remote_ops::vault_share::stop_preview(state, vault_id)?;
+        return Ok((json!({ "entries": entries, "stay": stay }), false));
+    }
+    if op == "sync_keep_machine" {
+        let name = super::remote_ops::vault_share::keep_machine(state, vault_id, &text_arg(body, "machine"))?;
+        return Ok((json!({ "machine": name }), true));
+    }
     if op == "sync_remove_machine" {
         let done = super::remote_ops::vault_share::remove_machine(state, vault_id, &text_arg(body, "machine"))?;
         let held: Vec<Value> = done.held.iter().map(|h| json!({ "id": h.id, "label": h.label })).collect();
         return Ok((json!({ "machine": done.name, "epoch": done.epoch, "held": held }), true));
     }
     let stopped = super::remote_ops::vault_share::stop_syncing(state, vault_id)?;
-    Ok((json!({ "entries_deleted": stopped.entries_deleted }), true))
+    Ok((json!({ "entries_deleted": stopped.entries_deleted, "entries_kept": stopped.entries_kept }), true))
 }
 
 /// The person allows a machine that asked to join a shared Vault (`sync_join_allow`). The person's own act, never an agent's.
@@ -339,18 +392,20 @@ fn entry_ops(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), 
         // an entry moved between them. Only the host: a move can open a value to more agents.
         "vault_create" => Ok((json!({ "vault": vault::vaults::create(store, &s("name"), vault_agents(body)?)? }), true)),
         "vault_update" => {
-            vault::vaults::update(store, &s("id"), &s("name"), vault_agents(body)?)?;
+            // Left out, who may use the Vault stays as stored; `vault_agents` would read that as all.
+            let agents = body.get("agents").filter(|a| !a.is_null()).map(|_| vault_agents(body)).transpose()?;
+            vault::vaults::update(store, &s("id"), &s("name"), agents)?;
             Ok((json!({}), true))
         }
         "vault_delete" => {
-            vault::vaults::remove(store, &s("id"))?;
+            vault::vaults::remove_by_person(store, &s("id"))?;
             Ok((json!({}), true))
         }
         "move_entry" => {
             vault::vaults::move_entry(store, &s("id"), &s("vault_id"))?;
             Ok((json!({}), true))
         }
-        "share_lan" | "stop_sync" | "sync_remove_machine" | "sync_rejoin" => lan_op(state, op, &body),
+        "share_lan" | "stop_sync" | "sync_remove_machine" | "sync_keep_machine" | "sync_answer" | "sync_rejoin" | "sync_only_here" | "sync_stop_preview" => lan_op(state, op, &body),
         "sync_join_allow" => join_op(state, &s("id"), &s("machine")),
         // The person shares a login with an agent's own browser profile, or stops (spec section 5). The agent is
         // named by its permanent uid, `*` for every agent.
@@ -403,7 +458,7 @@ fn entry_ops(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), 
             Ok((json!({}), true))
         }
         "changes_seen_all" => {
-            vault::agent_changes::seen_all(store)?;
+            vault::agent_changes::seen_all(store, body.get("through").and_then(Value::as_i64).ok_or("seen all needs the newest change shown")?)?;
             Ok((json!({}), true))
         }
         "change_undo" => {
@@ -482,29 +537,26 @@ fn text_arg(body: &Value, key: &str) -> String {
     body.get(key).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
+/// The edit form's save. `opened_at` is the entry's `updated_at` as the form opened.
+fn op_update(store: &Store, body: Value) -> OpResult {
+    let opened_at = body.get("opened_at").and_then(Value::as_i64);
+    let change: EntryChange = serde_json::from_value(body).map_err(|_| shape_error("a change"))?;
+    vault::update_from_form(store, change, opened_at)?;
+    Ok((json!({}), true))
+}
+
 /// One operation of the pane's route, by name.
 fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
     match op {
         "list" => op_list(state, store),
         "create" => op_create(store, body),
-        "update" => {
-            let change: EntryChange = serde_json::from_value(body).map_err(|_| shape_error("a change"))?;
-            vault::update(store, change)?;
-            Ok((json!({}), true))
-        }
+        "update" => op_update(store, body),
         // One part's value, for Reveal and Copy. The host asks only after
         // the OS has confirmed the person.
         "reveal" => op_reveal(store, &body),
         // A pass: the person has just confirmed it is them, for this entry, part and use. Spent by the
         // `reveal` (or the unencrypted export) that follows, once, within 30 seconds.
-        "pass" => {
-            let action = text_arg(&body, "action");
-            if !matches!(action.as_str(), "revealed" | "copied" | vault::pass::EXPORTED) {
-                return Err(shape_error("a pass"));
-            }
-            vault::pass::issue(&text_arg(&body, "id"), &text_arg(&body, "part"), &action);
-            Ok((json!({}), false))
-        }
+        "pass" => op_pass(&body),
         // The host's report on a copy, after it tried the clipboard.
         "record_copy" => {
             vault::record_copy(store, &text_arg(&body, "id"), &text_arg(&body, "part"), body.get("done").and_then(Value::as_bool).unwrap_or(false))?;
@@ -514,11 +566,12 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
             vault::delete(store, body.get("id").and_then(Value::as_str).unwrap_or(""))?;
             Ok((json!({}), true))
         }
-        "vault_create" | "vault_update" | "vault_delete" | "move_entry" | "share_lan" | "stop_sync" | "sync_join_allow" | "sync_remove_machine" | "sync_rejoin" | "share_add" | "share_remove" | "share_list" | "signin_vault" | "allow_setting" | "check_source" | "versions" | "restore" | "keep_current" | "history" | "history_check" | "audit_shot" | "agent_changes" | "change_seen" | "changes_seen_all" | "change_undo" | "proposal_accept" | "proposal_dismiss" | "restore_archived" => entry_ops(state, op, &body),
+        "vault_create" | "vault_update" | "vault_delete" | "move_entry" | "share_lan" | "stop_sync" | "sync_join_allow" | "sync_remove_machine" | "sync_keep_machine" | "sync_answer" | "sync_rejoin" | "sync_only_here" | "sync_stop_preview" | "share_add" | "share_remove" | "share_list" | "signin_vault" | "allow_setting" | "check_source" | "versions" | "restore" | "keep_current" | "history" | "history_check" | "audit_shot" | "agent_changes" | "change_seen" | "changes_seen_all" | "change_undo" | "proposal_accept" | "proposal_dismiss" | "restore_archived" => entry_ops(state, op, &body),
         "decline_request" => op_decline_request(store, &body),
         "requests" => {
             crate::backend::move_in::vault_store::sync_all(&crate::backend::base::get_mux_data_dir());
-            Ok((json!({ "requests": requests::requests().list(), "uses": vault::uses::uses().list() }), false))
+            let accounts = super::browser_change::asked_accounts();
+            Ok((json!({ "requests": requests::requests().list(), "uses": vault::uses::uses().list(), "accounts": accounts }), false))
         }
         // The withheld value behind a Move in request, for the person's Vault form only (host route).
         "move_in_secret" => {
@@ -537,6 +590,7 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
         "agent_use_list" => Ok((json!({ "agents": vault::agent_off::list(store, agentmux_common::time::now_ms()) }), false)),
         "agent_use_off" => {
             vault::agent_off::turn_off(store, &text_arg(&body, "agent"), &text_arg(&body, "entry_id"), agentmux_common::time::now_ms())?;
+            super::vault_agent_grant::end_for_off_agent(state, &text_arg(&body, "agent"), &text_arg(&body, "entry_id"))?;
             Ok((json!({}), true))
         }
         "agent_use_on" => {
@@ -551,11 +605,14 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
             Ok((json!({ "activity": vault::activity(store, limit)? }), false))
         }
         "kept" => Ok((json!({ "kept": kept(state) }), false)),
+        // Whether the keyring that holds the Vault key is locked: a property read, which asks nothing of anyone.
+        "keyring_state" => Ok((json!(vault::keyring_state()), false)),
         // Export and import: the host picks the file in its native dialog and
         // passes the path, so no agent chooses one (spec section 8.1).
         "suggest_passphrase" => Ok((json!({ "passphrase": vault::transfer::suggest_passphrase()? }), false)),
         "key_backup" => op_key_backup(store, &body),
         "key_restore" => op_key_restore(state, store, &body),
+        "key_reset_status" | "key_reset" => op_key_reset(state, store, op, &body),
         "export" => Ok((export(store, &body)?, true)),
         "import_inspect" => op_import_inspect(store, &body),
         "import_commit" => import_commit(store, &body),
@@ -583,6 +640,15 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
     }
 }
 
+fn op_pass(body: &Value) -> OpResult {
+    let action = text_arg(body, "action");
+    if !matches!(action.as_str(), "revealed" | "copied" | vault::pass::EXPORTED) {
+        return Err(shape_error("a pass"));
+    }
+    vault::pass::issue(&text_arg(body, "id"), &text_arg(body, "part"), &action);
+    Ok((json!({}), false))
+}
+
 fn op_list(state: &AppState, store: &Store) -> OpResult {
     crate::backend::move_in::vault_store::sync_all(&crate::backend::base::get_mux_data_dir());
     let (entries, problem) = vault::list_for_pane(store)?;
@@ -594,6 +660,7 @@ fn op_list(state: &AppState, store: &Store) -> OpResult {
             "problem": problem,
             "requests": requests::requests().list(),
             "uses": vault::uses::uses().list(),
+            "accounts": super::browser_change::asked_accounts(),
             "archived": vault::tidy::list(store)?,
             "backend": crate::identity::secret_store::backend_name(),
         }),
@@ -691,6 +758,7 @@ fn op_grants(store: &Store) -> OpResult {
         .into_iter()
         .filter_map(|r| {
             let g = grants.remove(&r.id)?;
+            let g: Vec<String> = g.into_iter().map(vault::setting_key::shown_grant).collect();
             Some(json!({ "id": r.id, "label": r.label, "kind": r.kind, "grants": g }))
         })
         .collect();
@@ -698,7 +766,7 @@ fn op_grants(store: &Store) -> OpResult {
 }
 
 fn op_revoke_grant(store: &Store, body: &Value) -> OpResult {
-    let (entry, origin) = (text_arg(body, "entry_id"), text_arg(body, "origin"));
+    let (entry, origin) = (text_arg(body, "entry_id"), vault::setting_key::stored_grant(&text_arg(body, "origin")));
     if !store.vault_grant_revoke(&entry, &origin).map_err(|e| e.to_string())? {
         return Err("there is no such grant".into());
     }
@@ -937,9 +1005,19 @@ pub(super) fn asking_agent(
     }
 }
 
+const NOBODY_CAN_GIVE_IT: &str =
+    "this kind of entry can't be given in a web workspace yet: ask the person to use the AgentMux desktop app";
+
+/// Whether a request could ever be answered here (`vault.requests`). Where only the page's one key can be given, an
+/// agent asking for anything else is told so at once instead of waiting for nobody.
+pub(super) fn someone_can_give(requests: VaultRequests, kind: &str, label: &str) -> bool {
+    requests == VaultRequests::Any || super::vault_person_key::is_the_key(kind, label)
+}
+
 /// `POST /api/v1/vault/request`: ask the person for a new entry; answer when
-/// they save or dismiss it, or when the wait runs out (the request stays
-/// open in the Vault, and the agent finds the entry with `list` later).
+/// they save or dismiss it, or when the wait runs out. A verified agent's request
+/// then stays in the Vault, also through a restart, and the agent is told how it
+/// ended (`vault::request_notes`); any other stays for an hour.
 ///
 /// Asking again for the same kind and label is safe: a verified agent whose
 /// session ended mid-wait joins the request already open, or gets the answer
@@ -976,11 +1054,12 @@ pub(crate) async fn handle_vault_request(State(state): State<AppState>, caller: 
             }
         }
     };
+    let uid = pane.as_deref().and_then(|p| state.reactive_handler.get_agent_by_block(p)).and_then(|a| a.uid);
     // Nothing is asked of the person when the Vault already holds what the agent asks for: it is told which entries fit.
     let found = {
         let store = state.identity_store.clone();
         let proven = pane.is_some();
-        let uid = proven.then(|| state.reactive_handler.get_agent(&agent).and_then(|a| a.uid)).flatten();
+        let uid = uid.clone();
         let (who, kind, label, asked, in_vault) = (agent.clone(), body.kind.clone(), label.clone(), fields.clone(), vault_id.clone());
         match tokio::task::spawn_blocking(move || vault::request_match::find(&store, proven.then_some(who.as_str()), uid.as_deref(), &in_vault, &kind, &label, &asked)).await {
             Ok(Ok(found)) => found,
@@ -991,10 +1070,14 @@ pub(crate) async fn handle_vault_request(State(state): State<AppState>, caller: 
     if !found.is_empty() {
         return Json(json!({ "status": "found", "matches": found, "message": requests::FOUND_MESSAGE })).into_response();
     }
+    if !someone_can_give(agentmux_common::server_kind::caps().vault_requests, &body.kind, &label) {
+        return error(StatusCode::CONFLICT, NOBODY_CAN_GIVE_IT);
+    }
     let req = requests::VaultRequest {
         vault: vault_id,
         id: uuid::Uuid::new_v4().to_string(),
         agent: agent.clone(),
+        agent_uid: uid.clone().unwrap_or_default(),
         kind: body.kind.clone(),
         label: label.clone(),
         why: reason.clone(),
@@ -1003,10 +1086,15 @@ pub(crate) async fn handle_vault_request(State(state): State<AppState>, caller: 
         pane: pane.clone().unwrap_or_default(),
         fields,
     };
-    let (request_id, answer) = match requests::requests().ask(req, pane.is_some()) {
+    let asked = match file_request(req, uid, pane.is_some()).await {
+        Ok(asked) => asked,
+        Err((status, why)) => return error(status, why),
+    };
+    let (request_id, stays, mut call) = match asked {
         // The person already answered this agent's ask for this entry.
-        requests::Asked::Answered { request_id, answer } => return answered(&request_id, Ok(answer)),
-        requests::Asked::Waiting { request_id, new, answer } => {
+        requests::Asked::Answered { request_id, answer, call } => return answered(&request_id, Some(answer), call),
+        requests::Asked::OnItsWay { request_id } => return pending(&request_id, ON_ITS_WAY),
+        requests::Asked::Waiting { request_id, new, stays, call } => {
             if new {
                 let store = state.identity_store.clone();
                 let (label, agent, kind, reason) = (label.clone(), agent.clone(), body.kind.clone(), reason.clone());
@@ -1014,7 +1102,7 @@ pub(crate) async fn handle_vault_request(State(state): State<AppState>, caller: 
                 let _ = tokio::task::spawn_blocking(line).await;
                 publish(&state);
             }
-            (request_id, answer)
+            (request_id, stays, call)
         }
     };
     let _asking = crate::backend::user_attention::Asking::start(
@@ -1025,30 +1113,64 @@ pub(crate) async fn handle_vault_request(State(state): State<AppState>, caller: 
         &format!("{agent} asks for a Vault entry: {label}"),
     );
     let wait = body.wait_secs.map(Duration::from_secs).unwrap_or(DEFAULT_WAIT).min(MAX_WAIT);
-    match tokio::time::timeout(wait, answer).await {
-        Ok(a) => answered(&request_id, a.map_err(|_| ())),
-        Err(_) => Json(json!({
-            "status": "pending",
-            "request_id": request_id,
-            "message": "the person hasn't answered yet; the request stays open in the Vault for an hour. Ask again with the same kind and label to wait again or get the answer: it opens no second form. A saved entry also shows up in list",
-        }))
-        .into_response(),
+    match tokio::time::timeout(wait, call.answer()).await {
+        Ok(answer) => answered(&request_id, answer, call),
+        Err(_) => pending(&request_id, if stays { STAYS } else { STAYS_AN_HOUR }),
     }
 }
 
-/// The answer to a request, with its id.
-fn answered(request_id: &str, answer: Result<requests::Answer, ()>) -> Response {
-    match answer {
-        Ok(requests::Answer::Created(id)) => Json(json!({ "status": "created", "id": id, "request_id": request_id })).into_response(),
-        Ok(requests::Answer::Declined) | Err(()) => {
-            Json(json!({ "status": "declined", "request_id": request_id, "message": "the person dismissed the request" })).into_response()
-        }
+/// Asks the person for `req`. A verified agent known by its permanent id has it kept on disk, written before anybody sees it.
+async fn file_request(req: requests::VaultRequest, uid: Option<String>, verified: bool) -> Result<requests::Asked<'static>, (StatusCode, String)> {
+    let filed = tokio::task::spawn_blocking(move || match uid {
+        Some(uid) => requests::requests().ask_kept(req, &uid),
+        None => Ok(requests::requests().ask(req, verified)),
+    });
+    match filed.await {
+        Ok(asked) => asked.map_err(|too_many| (StatusCode::CONFLICT, too_many)),
+        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
     }
+}
+
+/// What an agent is told when its wait ends before the person answers.
+const STAYS: &str = "the person hasn't answered yet. The request stays in the Vault until they do, for 7 days, also when AgentMux restarts, and you get a message when it is answered: go on with other work or end your turn, and don't poll. Asking again with the same kind and label waits for it again and opens no second form";
+const STAYS_AN_HOUR: &str = "the person hasn't answered yet; the request stays open in the Vault for an hour. Ask again with the same kind and label to wait again or get the answer: it opens no second form. A saved entry also shows up in list";
+
+/// What it is told when the person's answer is in a message that is being handed to it.
+const ON_ITS_WAY: &str = "this request has ended, and a message that says how is on its way to you: go on with other work or end your turn, and don't ask again before you have it";
+
+/// The agent has no answer yet, and `message` says when it gets one.
+fn pending(request_id: &str, message: &str) -> Response {
+    Json(json!({ "status": "pending", "request_id": request_id, "message": message })).into_response()
+}
+
+/// The answer to a request, with its id, as the reply to `call`. None: it ended without one.
+fn answered(request_id: &str, answer: Option<requests::Answer>, call: requests::ForCall<'static>) -> Response {
+    let body = match answer {
+        Some(requests::Answer::Created(id)) => json!({ "status": "created", "id": id, "request_id": request_id }),
+        Some(requests::Answer::Declined) | None => json!({ "status": "declined", "request_id": request_id, "message": "the person dismissed the request" }),
+    };
+    reply_then(&body, move || call.told())
+}
+
+/// `body` as a reply that knows whether it went out: `sent` runs (it may write to the disk) once the connection took all of it
+/// and is still there. When the caller is gone before that, `sent` is dropped and never runs.
+fn reply_then(body: &Value, sent: impl FnOnce() + Send + 'static) -> Response {
+    let text = axum::body::Bytes::from(body.to_string());
+    let reply = async_stream::stream! {
+        yield Ok::<_, std::convert::Infallible>(text);
+        // The server writes what it has out when there is no more yet, and looks whether the caller is still there.
+        tokio::task::yield_now().await;
+        // Not waited for: the caller has its answer.
+        drop(tokio::task::spawn_blocking(sent));
+    };
+    ([(axum::http::header::CONTENT_TYPE, "application/json")], axum::body::Body::from_stream(reply)).into_response()
 }
 
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod reply_tests;
 #[cfg(test)]
 mod identity_tests;
 #[cfg(test)]

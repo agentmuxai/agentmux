@@ -257,7 +257,7 @@ impl WsConn {
     /// immediately-available events and round-robining them by pane (see
     /// `fair_drain_priority`) bounds that delay to one "round" per distinct
     /// active pane instead of the length of the noisy pane's backlog. See
-    /// docs/analysis/ANALYSIS_CROSS_PANE_INPUT_DELAY_UNDER_OUTPUT_LOAD_2026_09_04.md.
+    /// ANALYSIS_CROSS_PANE_INPUT_DELAY_UNDER_OUTPUT_LOAD_2026_09_04.
     ///
     /// Only called when `pending_priority` is empty: while it is still being flushed (one per
     /// iteration), the lane stays unread so we don't pull more out of `priority_rx` than we have
@@ -267,14 +267,14 @@ impl WsConn {
         // `fair` always has >= 1 element (it contains at least `event`).
         let first = fair.remove(0);
         self.pending_priority.extend(fair);
-        forward_event(&mut self.socket, first, &self.conn_id, self.liveness.as_deref()).await || self.report_drops().await
+        forward_event(&mut self.socket, push_filter::as_this_connection_may_see(&self.engine, first), &self.conn_id, self.liveness.as_deref()).await || self.report_drops().await
     }
 
     /// Flush one fairly-ordered priority event per iteration: a branch guarded on
     /// `pending_priority` being non-empty, see its declaration for why it is not a loop.
     async fn flush_one_priority(&mut self) -> bool {
         let ev = self.pending_priority.pop_front().expect("guarded non-empty");
-        forward_event(&mut self.socket, ev, &self.conn_id, self.liveness.as_deref()).await || self.report_drops().await
+        forward_event(&mut self.socket, push_filter::as_this_connection_may_see(&self.engine, ev), &self.conn_id, self.liveness.as_deref()).await || self.report_drops().await
     }
 
     /// Background event lane → WebSocket. Droppable perf telemetry
@@ -321,7 +321,7 @@ impl WsConn {
     }
 
     /// Release everything the connection registered.
-    fn close(self) {
+    async fn close(self) {
         if let Some(window) = self.window {
             window.stop();
         }
@@ -335,6 +335,8 @@ impl WsConn {
         if let Some(ref agent_id) = self.bus_agent_id {
             self.state.messagebus.unregister(agent_id);
         }
+        // Last, so killing a language server (and waiting for it to end) does not hold up the other releases.
+        self.state.lsp_supervisor.release_connection(&self.conn_id).await;
     }
 }
 
@@ -467,7 +469,7 @@ async fn handle_ws_connection(mut socket: WebSocket, state: AppState, session: O
             break;
         }
     }
-    conn.close();
+    conn.close().await;
 }
 
 /// Forward a queued event-bus value to the WebSocket. Returns `true` if the
@@ -829,6 +831,7 @@ async fn bus_inject(incoming: &WSIncoming, state: &AppState, socket: &mut WebSoc
                     reagent_verified: None,
                     lan_verified: None,
                     channel_verified: None,
+                    person: None,
                 },
                 incoming.priority.as_deref().unwrap_or("normal"),
             );
@@ -962,11 +965,7 @@ pub(super) fn with_question_controller<T>(
         .downcast_ref::<blockcontroller::persistent::PersistentSubprocessController>()
     {
         Some(persistent_ctrl) => f(persistent_ctrl),
-        None => Err(format!(
-            "{command}: UNSUPPORTED_CONTROLLER: {action} AskUserQuestion \
-             requires a persistent (host) agent; container/one-shot agents are \
-             not yet supported (Phase 2)"
-        )),
+        None => Err(one_shot::refusal(command, action, block_id)),
     }
 }
 
@@ -1482,6 +1481,11 @@ mod tests {
         assert!(ev["data"]["data"]["data"].is_array());
     }
 }
+
+#[path = "websocket_push_filter.rs"]
+mod push_filter;
+#[path = "websocket_one_shot.rs"]
+mod one_shot;
 
 #[cfg(test)]
 #[path = "websocket_stall_tests.rs"]

@@ -58,6 +58,19 @@ describe("HistoryStorage", () => {
         expect(screen.queryByRole("button", { name: /Reclaim/ })).toBeNull();
     });
 
+    it("asks once after an error, and again only when the person asks", async () => {
+        historyUsageCommand.mockRejectedValue(new Error("srv is down"));
+        const { container } = render(() => <HistoryStorage visible={true} />);
+        await waitFor(() => expect(container).toHaveTextContent("srv is down"));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(historyUsageCommand).toHaveBeenCalledTimes(1);
+
+        historyUsageCommand.mockResolvedValue(usage);
+        screen.getByRole("button", { name: "Retry" }).click();
+        await waitFor(() => expect(container.querySelector(".warden-history-total-bytes")).toHaveTextContent("1.0 GB"));
+        expect(historyUsageCommand).toHaveBeenCalledTimes(2);
+    });
+
     it("says what a person can act on, and only that", async () => {
         historyUsageCommand.mockResolvedValue({ ...usage, problem: { key: "compression_waiting", detail: "agentmux-srv.exe (pid 7)" } });
         const { container } = render(() => <HistoryStorage visible={true} />);

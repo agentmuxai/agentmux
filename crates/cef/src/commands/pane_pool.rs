@@ -349,20 +349,7 @@ pub fn spawn_pane_pool_window(state: &Arc<AppState>) {
         return;
     }
 
-    let ipc_port = *state.ipc_port.lock();
-    let url = match super::window::resolve_frontend_base_url(ipc_port) {
-        Ok(base_url) => {
-            let sep = if base_url.contains('?') { "&" } else { "?" };
-            format!(
-                "{}{}ipc_port={}&windowLabel={}&pane-pool=1",
-                base_url, sep, ipc_port, label
-            )
-        }
-        Err(e) => {
-            tracing::error!(error = %e, label = %label, "[pane-pool] frontend assets unavailable");
-            super::window::assets_missing_data_url(&e)
-        }
-    };
+    let url = pane_pool_frontend_url(state, &label);
 
     state.host_dispatch(
         crate::reducer::HostCommand::EnqueuePendingWindowCreation {
@@ -396,6 +383,43 @@ pub fn spawn_pane_pool_window(state: &Arc<AppState>) {
             PANE_POOL_HEIGHT,
             true,
         );
+    }
+}
+
+/// The page a pane-pool window boots with: the frontend with the `pane-pool=1` flag, or the error page when its
+/// files are missing.
+fn pane_pool_frontend_url(state: &Arc<AppState>, label: &str) -> String {
+    let ipc_port = *state.ipc_port.lock();
+    match super::window::resolve_frontend_base_url(ipc_port) {
+        Ok(base_url) => {
+            let sep = if base_url.contains('?') { "&" } else { "?" };
+            format!(
+                "{}{}ipc_port={}&windowLabel={}&pane-pool=1",
+                base_url, sep, ipc_port, label
+            )
+        }
+        Err(e) => {
+            tracing::error!(error = %e, label = %label, "[pane-pool] frontend assets unavailable");
+            super::window::assets_missing_data_url(&e)
+        }
+    }
+}
+
+/// Whether `label` is a spare window of either pool: loading or ready, not yet handed out.
+pub(crate) fn is_spare_window(state: &Arc<AppState>, label: &str) -> bool {
+    let st = state.host_state.lock();
+    st.pool.unpromoted.contains(label)
+        || st.pane_pool.unpromoted.contains(label)
+        || st.pool.queue.iter().any(|l| l == label)
+        || st.pane_pool.queue.iter().any(|l| l == label)
+}
+
+/// The page a spare window of either pool loads.
+pub(crate) fn spare_page_url(state: &Arc<AppState>, label: &str) -> String {
+    if label.starts_with("floating-pool-") {
+        pane_pool_frontend_url(state, label)
+    } else {
+        super::window_pool::pool_frontend_url(state, label)
     }
 }
 
@@ -472,15 +496,52 @@ pub fn on_pane_pool_window_destroyed(state: &Arc<AppState>, label: &str) {
     }
 }
 
+/// Pool labels that were renamed by `relabel_promoted`, for the callbacks of a window that keep the label it was made with
+/// (`current_label`). Dropped when the window is destroyed.
+static RENAMED: Mutex<std::collections::BTreeSet<String>> = Mutex::new(std::collections::BTreeSet::new());
+
+fn promoted_label(label: &str) -> String {
+    label.replacen("floating-pool-", "floating-", 1)
+}
+
+/// The label a window goes by now, from the one it was made with: a warm pool window is renamed when it becomes a
+/// floater. A window's own callbacks (focus, resize, destroy) know only the first one.
+pub(crate) fn current_label(made_with: &str) -> String {
+    let renamed = made_with.starts_with("floating-pool-") && RENAMED.lock().unwrap_or_else(|e| e.into_inner()).contains(made_with);
+    if renamed { promoted_label(made_with) } else { made_with.to_string() }
+}
+
+/// Moves the window `label` in `windows` (`AppState::windows`) to `new_label`, so a pane finds its floater there. Its
+/// callbacks follow (`current_label`). Under the one lock, as `forget_window` is, so a close at the same moment finds it
+/// under one of the two.
+fn rename_window<W>(windows: &mut HashMap<String, W>, label: &str, new_label: &str) {
+    if label == new_label {
+        return;
+    }
+    if let Some(window) = windows.remove(label) {
+        windows.insert(new_label.to_string(), window);
+        RENAMED.lock().unwrap_or_else(|e| e.into_inner()).insert(label.to_string());
+    }
+}
+
+/// Takes the destroyed window made with the label `made_with` out of `windows`, under the label it goes by now, which is
+/// returned.
+pub(crate) fn forget_window<W>(windows: &mut HashMap<String, W>, made_with: &str) -> String {
+    let label = current_label(made_with);
+    windows.remove(&label);
+    RENAMED.lock().unwrap_or_else(|e| e.into_inner()).remove(made_with);
+    label
+}
+
 /// Rename a promoted pool window `floating-pool-<uuid>` → `floating-<uuid>` so it is counted as a real user floater
 /// (it gets its status bar icon and Instance row) rather than filtered out as a warm pool window
 /// (SPEC_FLOATING_PANE_POOL_RELABEL_2026_06_30). Re-keys every per-label store: the reducer's (`browsers`, and
-/// `window_opacities` / `pane_window_states` when present) and `window_meta`. Do it BEFORE emitting to the window:
+/// `window_opacities` / `pane_window_states` when present), `window_meta` and `windows`. Do it BEFORE emitting to the window:
 /// `emit_event_to_window` resolves its target through `get_browser(label)`, which after the re-key lives under the new
 /// label. None when the browser vanished between promote and relabel (a close racing the promote): nothing is re-keyed
 /// and the orphan is cleaned up under the old label.
 fn relabel_promoted(state: &Arc<AppState>, label: &str) -> Option<String> {
-    let new_label = label.replacen("floating-pool-", "floating-", 1);
+    let new_label = promoted_label(label);
     let relabel = state.host_dispatch(crate::reducer::HostCommand::RelabelBrowser {
         old_label: label.to_string(),
         new_label: new_label.clone(),
@@ -504,6 +565,7 @@ fn relabel_promoted(state: &Arc<AppState>, label: &str) -> Option<String> {
             "[relabel] browser re-keyed on pane-pool promotion"
         );
     }
+    rename_window(&mut state.windows.lock(), label, &new_label);
     // `window_meta` is AppState, not reducer state (`RelabelBrowser` re-keyed `window_hwnds` with the browser).
     let mut meta = state.window_meta.lock();
     if let Some(mut m) = meta.remove(label) {
@@ -584,10 +646,7 @@ pub fn promote_pane_pool_window(
             IsWindow, SetWindowPos, HWND_TOP, SWP_NOACTIVATE,
         };
 
-        let dispatch = state.host_dispatch(
-            crate::reducer::HostCommand::PopAndPromoteFrontPanePoolWindow,
-        );
-        let label = dispatch.promoted_pane_pool_label?;
+        let label = super::promote_report::pop_pane_pool_window(state)?;
 
         tracing::info!(
             target: "pool:pane",
@@ -650,6 +709,8 @@ pub fn promote_pane_pool_window(
         }
 
         let new_label = relabel_promoted(state, &label)?;
+        super::promote_report::report_floater_opened(state, &new_label);
+        super::promote_report::report_floater_window(&new_label, outer_hwnd as u64);
 
         // Bind this floater to the source window's cascade hook. Deferred from
         // spawn time because the parent HWND is only known at tear-off.
@@ -694,10 +755,7 @@ pub fn promote_pane_pool_window(
     {
         let _ = parent_hwnd; // unused on non-Windows; `activate: false` hands the foreground back on Linux (`ui_tasks::floater_focus`)
         let _ = snapshot; // Windows only for now (phase 3.1)
-        let dispatch = state.host_dispatch(
-            crate::reducer::HostCommand::PopAndPromoteFrontPanePoolWindow,
-        );
-        let label = dispatch.promoted_pane_pool_label?;
+        let label = super::promote_report::pop_pane_pool_window(state)?;
 
         tracing::info!(
             target: "pool:pane",
@@ -721,6 +779,7 @@ pub fn promote_pane_pool_window(
         // The same relabel as on Windows, before the window is told: the floater is a `floating-*` window from here
         // on, and the renderer is handed the new label (`pool:pane-promote`'s `windowLabel`).
         let label = relabel_promoted(state, &label)?;
+        super::promote_report::report_floater_opened(state, &label);
         crate::ui_tasks::post_promote_pane_pool_window(
             state, &label, pane_id, workspace_id, x, y, width, height, activate,
         );
@@ -732,6 +791,45 @@ pub fn promote_pane_pool_window(
 
 #[cfg(test)]
 mod relabel_tests {
+    use super::{current_label, forget_window, rename_window};
+
+    /// A torn-off Browser pane looks its window up by the floater's new label: left under the pool label, the page was
+    /// never made and the floater stayed blank.
+    #[test]
+    fn a_promoted_floater_is_found_under_its_new_label_and_is_gone_after_its_close() {
+        let mut windows = std::collections::HashMap::from([("floating-pool-t1".to_string(), 1), ("floating-pool-t2".to_string(), 2), ("main".to_string(), 0)]);
+        assert_eq!(current_label("floating-pool-t1"), "floating-pool-t1", "still a warm pool window");
+
+        rename_window(&mut windows, "floating-pool-t1", "floating-t1");
+        assert_eq!((windows.get("floating-t1"), windows.get("floating-pool-t1")), (Some(&1), None));
+        assert_eq!(current_label("floating-pool-t1"), "floating-t1", "its own callbacks follow");
+        assert_eq!(current_label("floating-pool-t2"), "floating-pool-t2");
+
+        assert_eq!(forget_window(&mut windows, "floating-pool-t1"), "floating-t1");
+        assert_eq!(forget_window(&mut windows, "main"), "main");
+        assert_eq!(windows.into_keys().collect::<Vec<_>>(), ["floating-pool-t2"]);
+        assert_eq!(current_label("floating-pool-t1"), "floating-pool-t1", "nothing is kept of a closed window");
+    }
+
+    /// A floater closed at the same moment as its promote is not put back in the list.
+    #[test]
+    fn a_window_closed_before_the_rename_stays_gone() {
+        let mut windows = std::collections::HashMap::from([("floating-pool-t3".to_string(), 3)]);
+        forget_window(&mut windows, "floating-pool-t3");
+        rename_window(&mut windows, "floating-pool-t3", "floating-t3");
+        assert!(windows.is_empty());
+        assert_eq!(current_label("floating-pool-t3"), "floating-pool-t3");
+    }
+
+    /// Everything the rename has to move: a store left out keeps the dead pool label.
+    #[test]
+    fn the_relabel_moves_the_window_itself_too() {
+        let src = include_str!("pane_pool.rs");
+        let relabel = &src[src.find("fn relabel_promoted").expect("relabel fn")..];
+        let relabel = &relabel[..relabel.find("\n}\n").expect("its end")];
+        assert!(relabel.contains("rename_window(&mut state.windows.lock(), label, &new_label);"));
+    }
+
     /// Every platform's promote renames the floater, so it gets its status bar icon and Instance row (macOS and Linux
     /// kept the `floating-pool-*` label, which the frontend filters out as a warm pool window).
     #[test]

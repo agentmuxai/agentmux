@@ -8,6 +8,8 @@
  */
 
 const ASKS_FIRST = /^\[asks-first:([^\]]*)\] /;
+/** The same for a file that opening would run: it starts `[asks-first-run] `. */
+const ASKS_TO_RUN = /^\[asks-first-run\] /;
 
 function textOf(err: unknown): string {
     return err instanceof Error ? err.message : String(err);
@@ -19,7 +21,12 @@ export function askedFirstAgent(err: unknown): string | null {
     return ASKS_FIRST.exec(textOf(err))?.[1] ?? null;
 }
 
-/** The sentence of a failed open without the marker that goes in front of the one that asks first. */
+/** Whether a failed open says the person has to be asked whether to run the file. */
+export function asksToRun(err: unknown): boolean {
+    return ASKS_TO_RUN.test(textOf(err));
+}
+
+/** The sentence of a failed open without the marker that goes in front of one that asks first. */
 export function withoutAskMarker(text: string): string {
-    return text.replace(ASKS_FIRST, "");
+    return text.replace(ASKS_FIRST, "").replace(ASKS_TO_RUN, "");
 }

@@ -78,21 +78,23 @@ afterEach(() => {
 });
 
 const card = () => screen.getByRole("button", { name: /^me@example\.com/ });
+/** A Google account is a line in the Google tile, not a card. */
+const line = () => document.querySelector<HTMLElement>(".tile-account")!;
+const detailsToggle = () => line().querySelector<HTMLElement>(".tile-account-details-toggle")!;
 
 /** Renders Connectors' list and opens the connected connector `key`: its account cards show. */
 async function openConnector(key: string) {
     render(() => <ConnectorsList />);
     await waitFor(() => expect(document.querySelector(`[data-connector="${key}"] .connector-card-disclosure`)).toBeTruthy());
     fireEvent.click(document.querySelector(`[data-connector="${key}"] .connector-card-disclosure`)!);
-    await waitFor(() => expect(card()).toBeTruthy());
+    await waitFor(() => expect(key === "google" ? line() : card()).toBeTruthy());
 }
 
-describe("a Google account's card", () => {
+describe("a Google account's line, and another account's card", () => {
     it("shows the email, Connected, and the client it uses", async () => {
-        await openConnector("gmail");
-        expect(card().querySelector(".ui-card-title")?.textContent).toBe("me@example.com");
-        // The display name only repeats the email, so the brand shows instead.
-        expect(card().querySelector(".ui-card-subtitle")?.textContent).toBe("Google");
+        await openConnector("google");
+        expect(line().querySelector(".tile-account-name")?.textContent).toBe("me@example.com");
+        expect(line().querySelector(".tile-account-note")).toBeNull();
         expect(screen.getAllByRole("img", { name: "Connected" }).length).toBeGreaterThan(0);
         expect(screen.getAllByText("Your own client").length).toBeGreaterThan(0);
         expect(screen.queryByRole("button", { name: "Reconnect" })).toBeNull();
@@ -101,34 +103,34 @@ describe("a Google account's card", () => {
     it("says Reconnect needed, and the connector's Reconnect re-runs the consent for the same account", async () => {
         rpc.ListIdentityAccountsCommand.mockResolvedValue([google({ status: "needs_reauth" })]);
         render(() => <ConnectorsList />);
-        fireEvent.click(await screen.findByRole("button", { name: "Reconnect Gmail" }));
+        fireEvent.click(await screen.findByRole("button", { name: "Reconnect Google" }));
         await waitFor(() => expect(rpc.AccountOAuthStartCommand).toHaveBeenCalledTimes(1));
-        expect(rpc.AccountOAuthStartCommand.mock.calls[0][1]).toEqual({
+        expect(rpc.AccountOAuthStartCommand.mock.calls[0][1]).toEqual({ sessionId: expect.stringMatching(/^oauth-/),
             provider: "google",
             name: undefined,
             accountId: "g1",
             scopes: [CAL],
         });
         // It runs in the details, which show the browser prompt.
-        await waitFor(() => expect(card()).toBeTruthy());
-        expect(card().getAttribute("aria-expanded")).toBe("true");
-        expect(card().querySelector(".account-card-note")?.textContent).toBe("Reconnect needed");
+        await waitFor(() => expect(line()).toBeTruthy());
+        expect(detailsToggle().getAttribute("aria-expanded")).toBe("true");
+        expect(line().querySelector(".tile-account-note")?.textContent).toBe("Reconnect needed");
         expect(await screen.findByText(/Waiting for browser authorization/)).toBeTruthy();
     });
 
     it("says which permissions weren't granted", async () => {
         setOAuthNote("g1", { missingScopes: [CAL] });
-        await openConnector("gmail");
-        expect(card().querySelector(".account-card-note")?.textContent).toBe(
+        await openConnector("google");
+        expect(line().querySelector(".tile-account-note")?.textContent).toBe(
             "Partly granted: Calendar events wasn't allowed",
         );
     });
 
     it("shows Blocked by your organization after a blocked sign-in", async () => {
         setOAuthNote("g1", { blocked: "blocked by your organization: … (admin_policy_enforced)." });
-        await openConnector("gmail");
+        await openConnector("google");
         expect(screen.getAllByRole("img", { name: "Blocked by your organization" }).length).toBeGreaterThan(0);
-        expect(card().classList.contains("is-attention")).toBe(true);
+        expect(line().classList.contains("is-attention")).toBe(true);
         expect(screen.getAllByRole("button", { name: "Reconnect" }).length).toBeGreaterThan(0);
     });
 

@@ -124,6 +124,19 @@ async fn a_conversation_comes_from_its_home_and_goes_when_the_person_is_not_list
 }
 
 #[tokio::test]
+async fn no_machine_hands_this_one_a_direct_message_to_keep_a_copy_of() {
+    let state = crate::server::tests::test_state();
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let members = [ME, "loc:cy"].map(|p| WireMember { person: p.into(), name: p.into(), owner: false }).to_vec();
+    let conversation = WireConversation { id: "D1".into(), kind: ChatConversationKind::Dm, name: String::new(), topic: String::new(), created: 5, members };
+    let told = apply(&state, &bob, &ids_of(ME, &bob), WireOp::Conv { v: WIRE_VERSION, conversation });
+    assert!(matches!(told, Err(ChatError::Forbidden(_))));
+    let new = NewConversation { kind: ChatConversationKind::Dm, name: None, topic: None, members: vec![principal("loc_cy")] };
+    let dm = state.mstore.chat_conversation_create(&new, &local_person(), 10).unwrap();
+    assert_eq!(state.mstore.chat_home(&dm.id).unwrap(), None);
+}
+
+#[tokio::test]
 async fn a_person_of_another_machine_is_a_member_only_when_paired_by_a_code() {
     let state = crate::server::tests::test_state();
     // No pairing: refused, with a sentence to read; local people need nothing.
@@ -221,12 +234,45 @@ async fn a_member_asks_the_home_what_it_missed_and_is_answered_as_the_member_onl
     // After the newest it has, only what came later.
     let later = serve_sync(&state, &bob, &ids, &id, Some("01-B"));
     assert_eq!(later.messages.iter().map(|m| m.body.as_str()).collect::<Vec<_>>(), vec!["three"]);
-    // Someone who is not in it is told it is gone, and so is a conversation that does not exist; a copy is not asked here.
+    assert_eq!((later.upto.as_deref(), later.more), (Some("01-C"), false));
+    // Someone who is not in it is told it is gone; a copy is not asked here.
     let eve = peer("install-eve", "loc:eve", "Eve");
     assert!(serve_sync(&state, &eve, &ids_of(ME, &eve), &id, None).gone);
-    assert!(serve_sync(&state, &bob, &ids, "NOPE", None).gone);
     copy_of(&state, "COPY1", "install-home");
     assert!(!serve_sync(&state, &bob, &ids, "COPY1", None).ok);
+}
+
+#[tokio::test]
+async fn a_copy_stays_when_this_machine_has_a_new_person_id_and_its_home_lists_an_old_one() {
+    let state = crate::server::tests::test_state();
+    let dir = tempfile::tempdir().unwrap();
+    let wan = std::sync::Arc::new(crate::backend::storage::wan_identity::WanIdentityStore::open(&dir.path().join("wan.db")).unwrap());
+    wan.lan_person_set("loc:x", "Me").unwrap();
+    state.mstore.set_wan_identity(wan);
+    copy_of(&state, "COPY1", "install-bob");
+    say(&state, "COPY1", "01-MINE", "written before I signed in", 10);
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    // This machine is `acct:y` now; its home still lists it as `loc:x`.
+    let ids = ids_of("acct:y", &bob);
+    let answer = |people: &[&str]| WireAnswer {
+        conversation: Some(WireConversation {
+            id: "COPY1".into(),
+            kind: ChatConversationKind::Group,
+            name: "Crew".into(),
+            topic: String::new(),
+            created: 5,
+            members: people.iter().map(|p| WireMember { person: (*p).into(), name: (*p).into(), owner: false }).collect(),
+        }),
+        ..WireAnswer::yes()
+    };
+    apply_sync_answer(&state, &bob, &ids, "COPY1", answer(&["loc:bob", "loc:x"]));
+    let kept = state.mstore.chat_conversation_for("COPY1", &local_person()).unwrap();
+    assert!(kept.members.iter().any(|m| m.principal.key() == "person:local"), "{:?}", kept.members);
+    let page = state.mstore.chat_read("COPY1", &local_person(), None, None, None).unwrap();
+    assert_eq!(page.messages.iter().map(|m| m.body.as_str()).collect::<Vec<_>>(), vec!["written before I signed in"]);
+    // Listed under no id this machine has had: taken out, and the copy goes.
+    apply_sync_answer(&state, &bob, &ids, "COPY1", answer(&["loc:bob", "loc:z"]));
+    assert!(state.mstore.chat_conversation_for("COPY1", &local_person()).is_err());
 }
 
 #[tokio::test]
@@ -284,7 +330,7 @@ async fn the_picker_lists_people_of_other_machines_and_says_which_can_be_chatted
 }
 
 #[tokio::test]
-async fn a_sync_with_a_cursor_the_home_does_not_know_brings_everything_and_the_copy_asks_from_what_the_home_has() {
+async fn a_sync_with_a_cursor_the_home_does_not_know_brings_everything_and_a_copy_no_sync_answered_asks_from_the_start() {
     let state = crate::server::tests::test_state();
     let id = started_here(&state);
     say(&state, &id, "01-A", "one", 10);
@@ -292,13 +338,13 @@ async fn a_sync_with_a_cursor_the_home_does_not_know_brings_everything_and_the_c
     let unknown = serve_sync(&state, &bob, &ids_of(ME, &bob), &id, Some("01-NEVER-THERE"));
     assert!(unknown.ok, "an unknown cursor is not a failure: {}", unknown.why);
     assert_eq!(unknown.messages.len(), 1);
-    // In a copy, a message of mine that the home never took is not where the next sync starts from.
+    // A copy that was only told of messages, and never answered a sync, asks from the start.
     copy_of(&state, "COPY1", "install-bob");
     apply(&state, &bob, &ids_of(ME, &bob), WireOp::Msg { v: WIRE_VERSION, message: message("01-HOME-1", "COPY1", "loc:cy", "from the home") }).unwrap();
     let own = NewMessage { body: "never arrived".into(), id: Some("01-ME-9".into()), sending: true, ..Default::default() };
     let (mine, _) = state.mstore.chat_post("COPY1", &local_person(), &own, 50).unwrap();
     state.mstore.chat_message_state_set(&mine.id, ChatMessageState::Failed).unwrap();
-    assert_eq!(state.mstore.chat_last_message_id("COPY1").unwrap().as_deref(), Some("01-HOME-1"));
+    assert_eq!(state.mstore.chat_sync_after("COPY1").unwrap(), None);
 }
 
 fn change_op(conversation: &str, message: &str, change: WireChange) -> WireOp {
@@ -549,4 +595,220 @@ async fn a_file_is_read_a_chunk_at_a_time_to_its_end() {
     assert_eq!(rest.len(), 1_000);
     assert_eq!([first, rest].concat(), bytes);
     assert!(read_chunk(&path, total + 5).await.unwrap().0.is_empty());
+}
+
+#[tokio::test]
+async fn a_conversation_first_arrives_only_with_its_keepers_person_in_it() {
+    let state = crate::server::tests::test_state();
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let ids = ids_of(ME, &bob);
+    let conv = |people: &[&str]| {
+        let members = people.iter().map(|p| WireMember { person: (*p).into(), name: (*p).into(), owner: false }).collect();
+        let conversation = WireConversation { id: "G2".into(), kind: ChatConversationKind::Group, name: "Crew".into(), topic: String::new(), created: 5, members };
+        WireOp::Conv { v: WIRE_VERSION, conversation }
+    };
+    assert!(matches!(apply(&state, &bob, &ids, conv(&[ME, "loc:cy"])), Err(ChatError::Forbidden(_))));
+    assert!(state.mstore.chat_conversation_for("G2", &local_person()).is_err(), "nothing was stored");
+    apply(&state, &bob, &ids, conv(&["loc:bob", ME, "loc:cy"])).unwrap();
+    // Once here it stays, also when the person who keeps it has left.
+    apply(&state, &bob, &ids, conv(&[ME, "loc:cy"])).unwrap();
+    assert_eq!(state.mstore.chat_conversation_for("G2", &local_person()).unwrap().members.len(), 2);
+}
+
+#[tokio::test]
+async fn a_member_is_told_who_left_when_nobody_can_be_added_any_more() {
+    let state = crate::server::tests::test_state();
+    crate::server::lan_gate::test_support::peer_id(&state);
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    wan(&state).unwrap().lan_pairing_put(&bob).unwrap();
+    copy_of(&state, "COPY1", "install-bob");
+    // Bob's machine says who is in it now: Bob is not.
+    let members = [ME, "loc:cy"].map(|p| WireMember { person: p.into(), name: p.into(), owner: false }).to_vec();
+    let conversation = WireConversation { id: "COPY1".into(), kind: ChatConversationKind::Group, name: String::new(), topic: String::new(), created: 5, members };
+    apply(&state, &bob, &ids_of(ME, &bob), WireOp::Conv { v: WIRE_VERSION, conversation }).unwrap();
+    let handle = crate::server::chat_handlers::ChatHandle::new(&state);
+    let asked = members_in_copy(&state, &handle, "install-bob", "COPY1", MemberChange::Add(principal("loc_dee"))).await;
+    let told = "Bob's computer keeps this group and Bob has left, so nobody can be added. Start a new group.";
+    assert!(matches!(&asked, Err(ChatError::Forbidden(why)) if why == told), "{asked:?}");
+    assert_eq!(state.mstore.chat_conversation_for("COPY1", &local_person()).unwrap().members.len(), 2);
+}
+
+#[tokio::test]
+async fn a_failed_message_sent_again_by_its_id_waits_again_and_is_queued_again() {
+    let state = crate::server::tests::test_state();
+    copy_of(&state, "COPY1", "install-home");
+    let new = NewMessage { body: "anyone there?".into(), id: Some("01-ME-1".into()), sending: true, ..Default::default() };
+    state.mstore.chat_post("COPY1", &local_person(), &new, 20).unwrap();
+    state.mstore.chat_message_state_set("01-ME-1", ChatMessageState::Failed).unwrap();
+    let again = crate::backend::chat::CommandChatPostData { client_id: Some("01-ME-1".into()), ..post_cmd("COPY1", "anyone there?") };
+    let handle = crate::server::chat_handlers::ChatHandle::new(&state);
+    let message = handle.post(&local_person(), crate::backend::chat::bridge::Sender::LocalPerson, again, (Vec::new(), Vec::new())).unwrap();
+    assert_eq!((message.id.as_str(), message.state), ("01-ME-1", ChatMessageState::Sending));
+    assert_eq!(state.mstore.chat_read("COPY1", &local_person(), None, None, None).unwrap().messages.len(), 1);
+    // It was queued again: with no pairing with the home, the queueing fails it, which only that step would do.
+    let mut state_now = ChatMessageState::Sending;
+    for _ in 0..40 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        state_now = state.mstore.chat_message("01-ME-1", &local_person()).unwrap().state;
+        if state_now != ChatMessageState::Sending {
+            break;
+        }
+    }
+    assert_eq!(state_now, ChatMessageState::Failed);
+}
+
+#[test]
+fn a_file_another_machine_sent_is_not_removed_after_the_week_a_file_nothing_sent_is_given() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::backend::attachments::store::Store::new(dir.path().join("attachments"));
+    store.ensure_dirs().unwrap();
+    let src = dir.path().join("plan.bin");
+    std::fs::write(&src, b"plan").unwrap();
+    let (tmp, id, _) = store.copy_in(&src, |_| true).unwrap();
+    store.place_undecoded(&tmp, &id, "plan.bin").unwrap();
+    assert!(keep_if_here(&store, &id));
+    let then = std::time::SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60);
+    for path in [store.find_blob(&id).unwrap().0, store.root().join("unread").join(&id)] {
+        std::fs::File::options().write(true).open(path).unwrap().set_modified(then).unwrap();
+    }
+    store.sweep_counted(Duration::from_secs(90 * 24 * 60 * 60));
+    assert!(store.has_blob(&id), "the message still names it");
+    assert!(!keep_if_here(&store, &sha(9)), "a file that never came is still to be fetched");
+}
+
+#[tokio::test]
+async fn a_home_that_does_not_have_the_conversation_does_not_make_the_copy_go() {
+    // The home was rolled back to before the conversation, or started afresh.
+    let home = crate::server::tests::test_state();
+    let cy = peer("install-cy", "loc:cy", "Cy");
+    let answer = serve_sync(&home, &cy, &ids_of(ME, &cy), "COPY1", None);
+    assert!(!answer.gone && !answer.ok);
+    let state = crate::server::tests::test_state();
+    copy_of(&state, "COPY1", "install-bob");
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    apply_sync_answer(&state, &bob, &ids_of(ME, &bob), "COPY1", answer);
+    assert!(state.mstore.chat_conversation_for("COPY1", &local_person()).is_ok());
+}
+
+#[tokio::test]
+async fn an_answer_to_a_message_that_never_came_here_is_kept_without_the_link() {
+    let state = crate::server::tests::test_state();
+    copy_of(&state, "COPY1", "install-bob");
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let ids = ids_of(ME, &bob);
+    let answer = |id: &str, to: &str, body: &str| WireOp::Msg { v: WIRE_VERSION, message: WireMessage { reply_to: Some(to.into()), ..message(id, "COPY1", "loc:cy", body) } };
+    apply(&state, &bob, &ids, answer("01-CY-1", "01-AN-AGENTS-WORDS", "yes, do that")).unwrap();
+    let stored = state.mstore.chat_message("01-CY-1", &local_person()).unwrap();
+    assert_eq!((stored.body.as_str(), stored.reply_to), ("yes, do that", None));
+    // One that is here stays linked.
+    apply(&state, &bob, &ids, answer("01-CY-2", "01-CY-1", "and this")).unwrap();
+    assert_eq!(state.mstore.chat_message("01-CY-2", &local_person()).unwrap().reply_to.as_deref(), Some("01-CY-1"));
+}
+
+#[tokio::test]
+async fn a_message_told_as_it_was_written_does_not_move_a_copy_past_what_it_missed() {
+    let state = crate::server::tests::test_state();
+    copy_of(&state, "COPY1", "install-bob");
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let ids = ids_of(ME, &bob);
+    let said = |id: &str| message(id, "COPY1", "loc:cy", id);
+    let synced = |sent: &[&str], upto: &str, more: bool| WireAnswer { messages: sent.iter().map(|id| said(id)).collect(), upto: Some(upto.into()), more, ..WireAnswer::yes() };
+    let after = || state.mstore.chat_sync_after("COPY1").unwrap();
+    assert!(!apply_sync_answer(&state, &bob, &ids, "COPY1", synced(&["01-M0"], "01-M0", false)));
+    // Away while 01-M1 and 01-M2 were written; 01-M3 is told as it is written.
+    apply(&state, &bob, &ids, WireOp::Msg { v: WIRE_VERSION, message: said("01-M3") }).unwrap();
+    assert_eq!(after().as_deref(), Some("01-M0"), "the next sync still asks for what came in between");
+    assert!(!apply_sync_answer(&state, &bob, &ids, "COPY1", synced(&["01-M1", "01-M2", "01-M3"], "01-M3", false)));
+    assert_eq!(after().as_deref(), Some("01-M3"));
+    // A page whose end is not sent (an agent's words) is passed, and more is asked for.
+    assert!(apply_sync_answer(&state, &bob, &ids, "COPY1", synced(&[], "01-N-AGENT", true)));
+    assert_eq!(after().as_deref(), Some("01-N-AGENT"));
+}
+
+#[tokio::test]
+async fn a_sync_with_no_cursor_or_an_unknown_one_brings_the_oldest_page_first() {
+    let state = crate::server::tests::test_state();
+    let id = started_here(&state);
+    let count = SYNC_PAGE as usize + 5;
+    for i in 0..count {
+        say(&state, &id, &format!("01-{i:04}"), &format!("m{i}"), 10 + i as i64);
+    }
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let ids = ids_of(ME, &bob);
+    for after in [None, Some("01-NEVER-THERE")] {
+        let first = serve_sync(&state, &bob, &ids, &id, after);
+        assert_eq!((first.messages.len(), first.messages[0].body.as_str(), first.more), (SYNC_PAGE as usize, "m0", true), "{after:?}");
+        assert_eq!(first.upto.as_deref(), Some(format!("01-{:04}", SYNC_PAGE - 1).as_str()));
+        let rest = serve_sync(&state, &bob, &ids, &id, first.upto.as_deref());
+        assert_eq!((rest.messages.len(), rest.more), (5, false));
+    }
+}
+
+#[tokio::test]
+async fn a_message_told_before_the_first_sync_does_not_hide_the_ones_missed_before_it() {
+    let state = crate::server::tests::test_state();
+    copy_of(&state, "COPY1", "install-bob");
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let ids = ids_of(ME, &bob);
+    let said = |id: &str| message(id, "COPY1", "loc:cy", id);
+    apply(&state, &bob, &ids, WireOp::Msg { v: WIRE_VERSION, message: said("01-M3") }).unwrap();
+    assert_eq!(state.mstore.chat_sync_after("COPY1").unwrap(), None, "the first sync asks from the start");
+    let answer = WireAnswer { messages: ["01-M1", "01-M2", "01-M3"].iter().map(|id| said(id)).collect(), upto: Some("01-M3".into()), ..WireAnswer::yes() };
+    assert!(!apply_sync_answer(&state, &bob, &ids, "COPY1", answer));
+    assert_eq!(state.mstore.chat_read("COPY1", &local_person(), None, None, None).unwrap().messages.len(), 3, "the one already here once");
+}
+
+#[tokio::test]
+async fn the_sending_machines_own_person_is_named_by_the_pairing_not_by_what_it_calls_itself() {
+    let state = crate::server::tests::test_state();
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let ids = ids_of(ME, &bob);
+    let member = |person: &str, name: &str| WireMember { person: person.into(), name: name.into(), owner: false };
+    let members = vec![member("loc:bob", "You"), member(ME, "Me"), member("loc:cy", "Cy")];
+    let conversation = WireConversation { id: "G1".into(), kind: ChatConversationKind::Group, name: "Crew".into(), topic: String::new(), created: 5, members };
+    apply(&state, &bob, &ids, WireOp::Conv { v: WIRE_VERSION, conversation }).unwrap();
+    let listed = state.mstore.chat_conversation_for("G1", &local_person()).unwrap();
+    let named = |key: &str| listed.members.iter().find(|m| m.principal.key() == key).map(|m| m.principal.name.clone());
+    assert_eq!(named("person:loc_bob").as_deref(), Some("Bob"));
+    assert_eq!(named("person:loc_cy").as_deref(), Some("Cy"), "another person keeps the name the home gives");
+
+    let told = WireMessage { author_name: "You".into(), ..message("01-BOB-9", "G1", "loc:bob", "hi") };
+    apply(&state, &bob, &ids, WireOp::Msg { v: WIRE_VERSION, message: told }).unwrap();
+    assert_eq!(state.mstore.chat_message("01-BOB-9", &local_person()).unwrap().author.name, "Bob");
+}
+
+/// A paired person's words are theirs on every path, whatever id their computer is kept under.
+#[tokio::test]
+async fn another_persons_computer_never_acts_as_me_on_the_home_paths() {
+    let state = crate::server::tests::test_state();
+    let id = started_here(&state);
+    let mine = NewMessage { body: "mine".into(), id: Some("01-ME-9".into()), ..Default::default() };
+    state.mstore.chat_post(&id, &local_person(), &mine, 2).unwrap();
+    let them = peer("install-them", ME, "Pat");
+    let ids = ids_of(ME, &them);
+    let change = |change: WireChange| WireOp::Change { v: WIRE_VERSION, conversation: id.clone(), message: "01-ME-9".into(), change };
+    let ops = [
+        WireOp::Post { v: WIRE_VERSION, message: message("01-THEM-1", &id, ME, "as you") },
+        change(WireChange::Edit { body: "rewritten".into() }),
+        change(WireChange::Delete),
+        WireOp::Members { v: WIRE_VERSION, conversation: id.clone(), change: crate::backend::chat::wire::WireMembers::Add { person: "loc:dee".into(), name: "Dee".into() } },
+    ];
+    for op in ops {
+        assert!(apply(&state, &them, &ids, op.clone()).is_err(), "{op:?}");
+    }
+    assert_eq!(state.mstore.chat_message("01-ME-9", &local_person()).unwrap().body, "mine");
+}
+
+/// A file in a conversation another computer keeps is sent only to that computer.
+#[tokio::test]
+async fn a_file_in_a_copied_conversation_is_sent_only_to_its_keeper() {
+    let state = crate::server::tests::test_state();
+    let id = "01-COPY".to_string();
+    copy_of(&state, &id, "install-bob");
+    let file = "ab".repeat(32);
+    let attachments = vec![crate::backend::chat::ChatAttachmentRef { hash: file.clone(), name: "notes.txt".into() }];
+    state.mstore.chat_post(&id, &local_person(), &NewMessage { attachments, sending: true, ..Default::default() }, 6).unwrap();
+    let cy = peer("install-cy", "loc:cy", "Cy");
+    let answer = serve_file(&state, &cy, &ids_of(ME, &cy), &file, 0).await;
+    assert_eq!((answer.ok, answer.why.as_str()), (false, "that file is not one you may read here"));
 }

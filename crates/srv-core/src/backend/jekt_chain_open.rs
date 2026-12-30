@@ -134,7 +134,7 @@ fn check_parts(
         let agent = quote.and_then(|q| q.get("agent")).and_then(Value::as_str).unwrap_or_default().to_string();
         ChainRoot { person, agent, at: quote.and_then(|q| q.get("at")).and_then(Value::as_i64).unwrap_or_default(), text, status: status.as_str() }
     });
-    Ok(Some(Box::new(Chained { status: got.status.as_str(), path, raw: raw.clone(), root })))
+    Ok(Some(Box::new(Chained { status: got.status.as_str(), path, raw: raw.clone(), root, action: action.map(|a| a.code()) })))
 }
 
 /// Whether a chain's status says the person's words are behind it as far as the machine could prove (section 5.2).

@@ -1,0 +1,14 @@
+[
+  { "repo": "acme/app", "github": true },
+  { "repo": "https://github.com/acme/app", "github": true },
+  { "repo": "github.com/acme/app", "github": true },
+  { "repo": "https://www.github.com/acme/app", "github": true },
+  { "repo": "host/group/project", "github": false },
+  { "repo": "local:/home/x/proj", "github": false },
+  { "repo": "local:C:/w/x", "github": false },
+  { "repo": "gitlab.example.com/group/project", "github": false },
+  { "repo": "https://gitlab.com/group/project", "github": false },
+  { "repo": "git@gitlab.com:group/project.git", "github": false },
+  { "repo": "gitlab.example.com/project", "github": true },
+  { "repo": "", "github": false }
+]

@@ -111,7 +111,7 @@ pub(crate) fn peer_row(peer: &LanInstance, classified: Option<&Classified>) -> V
 pub(crate) fn people_now(state: &AppState) -> Vec<Value> {
     let Some(wan) = super::wan(state) else { return Vec::new() };
     let pairings = wan.lan_pairings_list().unwrap_or_default();
-    let on_network: Vec<String> = state.lan_discovery.get_all_instances().into_iter().map(|p| p.install_id).collect();
+    let on_network = super::presence::on_network(state);
     let facts = |id: &str| InstallFacts {
         on_network: !id.is_empty() && on_network.iter().any(|n| n == id),
         shares_with_me: wan.lan_person_agents_list(id).unwrap_or_default().into_iter().map(|(name, _)| name).collect(),
@@ -124,7 +124,7 @@ pub(crate) fn people_now(state: &AppState) -> Vec<Value> {
 /// within `classify`'s own budget.
 pub(crate) async fn peers_now(state: &AppState) -> Vec<Value> {
     let mut rows = Vec::new();
-    for peer in state.lan_discovery.get_all_instances() {
+    for peer in state.lan_discovery.listed_instances() {
         if peer.address.is_empty() {
             continue;
         }

@@ -20,6 +20,5 @@
     "frontend/app/view/settings/sections/recording-section.tsx": 2,
     "frontend/app/view/settings/sections/terminal-section-parts.tsx": 1,
     "frontend/app/view/settings/sections/window-panes-section.tsx": 1,
-    "frontend/app/view/settings/settings-controls.tsx": 1,
-    "frontend/app/view/warden-jobs/job-editor.tsx": 1
+    "frontend/app/view/settings/settings-controls.tsx": 1
 }

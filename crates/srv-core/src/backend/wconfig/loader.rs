@@ -316,13 +316,13 @@ mod tests {
             assert!(old.section.is_empty());
         }
 
-        // Warden's Jobs is the Drone pane's Jobs section now: an entry naming it resolves to Drone.
+        // Warden's Jobs is the Drone pane's default, Drones: an entry naming it resolves to Drone with no section.
         let mut jobs: WidgetConfigType =
-            serde_json::from_str(r#"{"label":"Jobs","section":"jobs","blockdef":{"meta":{"view":"warden"}}}"#).unwrap();
+            serde_json::from_str(r#"{"label":"Runs","section":"jobs","blockdef":{"meta":{"view":"warden"}}}"#).unwrap();
         jobs.resolve_section();
         assert_eq!(jobs.block_def.meta.get("view").and_then(|v| v.as_str()), Some("drone"));
         assert!(jobs.block_def.meta.get("warden:section").is_none());
-        assert_eq!(jobs.block_def.meta.get("drone:section").and_then(|v| v.as_str()), Some("jobs"));
+        assert_eq!(jobs.block_def.meta.get("drone:section").and_then(|v| v.as_str()), Some("drones"), "Drones is explicit so the pin stays recognized");
         assert!(jobs.section.is_empty());
 
         // No view: nothing to key it by, so the meta is left alone.

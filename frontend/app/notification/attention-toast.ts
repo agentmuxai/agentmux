@@ -58,6 +58,9 @@ interface AttentionToastDeps {
 
 const goKey = (blockId: string) => `attention:go:${blockId}`;
 
+/** Which request of a pane this is: a countdown alone is not the ask the same pane's agent may make while it runs. */
+const askKey = (i: AttentionItem) => (i.kinds?.length && i.kinds.every((k) => k === "countdown") ? `${i.blockId}#countdown` : i.blockId);
+
 /** The toast for `items`, which are not empty. A pure function of the list, for tests. */
 export function buildToast(
     items: AttentionItem[],
@@ -132,15 +135,15 @@ export function createAttentionToast(deps: AttentionToastDeps): { update: () => 
         update() {
             const now = deps.now();
             const all = deps.items();
-            dismissed = new Set([...dismissed].filter((id) => all.some((i) => i.blockId === id)));
+            dismissed = new Set([...dismissed].filter((id) => all.some((i) => askKey(i) === id)));
             // The pane the person is looking at in the front window shows its own request: it is not considered, so
             // it is new when they look away.
             const focused = deps.inFront() ? deps.focusedBlock() : null;
-            const items = all.filter((i) => i.blockId !== focused && !dismissed.has(i.blockId));
-            const fresh = items.filter((i) => !known.has(i.blockId));
-            for (const i of items) known.set(i.blockId, now);
+            const items = all.filter((i) => i.blockId !== focused && !dismissed.has(askKey(i)));
+            const fresh = items.filter((i) => !known.has(askKey(i)));
+            for (const i of items) known.set(askKey(i), now);
             for (const [id, last] of known)
-                if (!items.some((i) => i.blockId === id) && now - last > RETURN_MS) known.delete(id);
+                if (!items.some((i) => askKey(i) === id) && now - last > RETURN_MS) known.delete(id);
             if (items.length === 0 || !deps.enabled() || deps.paused()) return hide();
             const isNew = fresh.length > 0 && now - startedAt >= (deps.graceMs ?? START_GRACE_MS);
             // A window that is not in front starts none (the OS notification is the signal) but leaves the one it has:
@@ -155,7 +158,7 @@ export function createAttentionToast(deps: AttentionToastDeps): { update: () => 
                 cancelExpiry = undefined;
                 shown = false;
                 said = "";
-                for (const i of items) dismissed.add(i.blockId);
+                for (const i of items) dismissed.add(askKey(i));
             };
             const toast = buildToast(
                 items,

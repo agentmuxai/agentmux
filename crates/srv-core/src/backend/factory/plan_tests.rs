@@ -15,7 +15,7 @@ fn reasons(p: &Plan) -> String {
 #[test]
 fn every_built_in_template_parses_and_validates() {
     let ids = builtin::ids();
-    assert_eq!(ids.len(), 7);
+    assert_eq!(ids.len(), 8);
     assert_eq!(builtin::all().len(), ids.len(), "a template document that does not parse is missing from all()");
     for id in ids {
         let plan = builtin::get(id).unwrap_or_else(|| panic!("template {id} does not parse"));
@@ -30,7 +30,7 @@ fn every_built_in_template_parses_and_validates() {
 #[test]
 fn the_legacy_porting_template_is_a_preview_and_the_rest_are_not() {
     assert!(builtin::get("legacy-porting").unwrap().preview);
-    for id in ["software", "research", "docs", "support", "personal", "blank"] {
+    for id in ["software", "software-tried", "research", "docs", "support", "personal", "blank"] {
         assert!(!builtin::get(id).unwrap().preview, "{id}");
     }
     assert!(builtin::get("nope").is_none());
@@ -228,4 +228,23 @@ fn a_padded_stage_id_keeps_its_limits_in_the_record() {
     let rec = p.record_json();
     let progress = rec["stages"].as_array().unwrap().iter().find(|s| s["id"] == "progress").expect("the id is trimmed like the board's");
     assert_eq!(progress["wip"], 2);
+}
+
+#[test]
+fn the_upgrades_plan_saved_in_the_docs_is_one_this_agentmux_accepts_and_carries_over() {
+    let plan = builtin::parse(include_str!("../../../../../docs/cef-build/upgrades-factory-plan.json")).expect("the Upgrades plan parses");
+    assert!(validate(&plan).is_empty(), "{:?}", validate(&plan));
+    assert_eq!((plan.stages.len(), plan.gates.len(), plan.workers.len()), (7, 11, 9));
+    // The twelfth gate stays free for a later line.
+    assert!(plan.gates.len() < MAX_GATES);
+    let build = plan.stages.iter().find(|s| s.id == "bump-and-build").expect("a bump and build stage");
+    assert_eq!((build.wip, build.enforce), (Some(1), true));
+    let seats: Vec<&str> = plan.workers.iter().map(|w| w.seat.as_str()).collect();
+    for want in ["watcher", "cef-owner", "reviewer", "release", "build-windows", "build-macos", "build-linux", "smoke", "checker"] {
+        assert!(seats.contains(&want), "the seat {want}");
+    }
+    // A later line is made from this board's export: the plan read back from a board is the same plan.
+    let back = Plan::from_board(&plan.name, &plan.stage_set(), &record_of(&plan));
+    assert_eq!((&back.stages, &back.workers, back.gates.len()), (&plan.stages, &plan.workers, plan.gates.len()));
+    assert!(validate(&back).is_empty(), "{:?}", validate(&back));
 }

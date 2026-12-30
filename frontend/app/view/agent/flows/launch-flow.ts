@@ -43,9 +43,11 @@
  *   - "fatal"       — CLI missing, docker missing, provider unknown (retry won't help)
  */
 
+import { placeText } from "@/app/deeplinks/place-markup";
 import { translateError } from "@/app/errors/translate";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { serverCapIs } from "@/app/store/server-caps";
 import { ensureCapability, getCapability } from "@/app/store/toolchain-capabilities";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
@@ -55,10 +57,12 @@ import type { LaunchPhase } from "../../../agent-model/launch-phase";
 import { checkCliAuth, linkedAccountFor, resolveProviderCli } from "./login-and-confirm";
 import type { CheckCliAuthResult } from "@/types/rpc/CheckCliAuthResult";
 import { isKeyAccount } from "../failure/key-accounts";
+import { keyServiceLabel } from "./login-key-label";
 import { usesOwnModelServer } from "../providers/vendor-env";
 import { registerController } from "./register-controller";
 import { markLaunchBlockedOnSignIn } from "./launch-blocked";
 import { withAccountEnv } from "./agy-account";
+import { geminiCheckEnv } from "./gemini-sign-in";
 import type { ProviderDefinition } from "../providers";
 
 import type { LogFn } from "../../../agent-model/types";
@@ -68,6 +72,7 @@ import { markAgentOpen } from "../open-trace";
 import type { BlockControllerRuntimeStatus } from "@/types/rpc/BlockControllerRuntimeStatus";
 import { isContainerAgentMode } from "@/util/runtime-kind";
 import { getCliCatalogEntry } from "../defaults/cli-catalog";
+import { explainsItself } from "../failure/refused-message";
 interface LaunchFlowOptions {
     blockId: string;
     provider: ProviderDefinition | undefined;
@@ -91,7 +96,7 @@ interface LaunchFlowOptions {
      * Returns the pane's current `{rows, cols}` (or undefined if not laid out
      * yet). Used to seed the PTY size on the Phase-3 resync so the agent CLI is
      * born at the right width, avoiding the post-spawn resize race. See
-     * docs/analysis/AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.md.
+     * AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.
      */
     getInitialTermSize?: () => { rows: number; cols: number } | undefined;
     /**
@@ -119,6 +124,8 @@ interface LaunchFlowOptions {
      * those already have their own explicit outcome.
      */
     onAuthCheckResult?: (confirmed: boolean) => void;
+    /** The launch stopped because the linked key was rejected: no controller was registered. */
+    onStoppedOnKey?: () => void;
 }
 
 type LaunchFlowResult = "success" | "auth_failed" | "fatal";
@@ -131,13 +138,18 @@ function plannedInstallLine(provider: Pick<ProviderDefinition, "id" | "npmPackag
 }
 
 /** The agent's bound account and that account's own auth dir, when it has one. Best-effort: a failed lookup means the generic dir. */
-async function boundAccountDir(agentDefinitionId: string, providerId: string): Promise<{ accountId?: string; dir?: string; key?: boolean }> {
+export async function boundAccountDir(agentDefinitionId: string, providerId: string): Promise<{ accountId?: string; dir?: string; key?: boolean; keyValid?: boolean; keyService?: string }> {
     const accountId = await linkedAccountFor(agentDefinitionId, providerId, true);
     if (!accountId) return {};
     try {
         const account = await RpcApi.GetIdentityAccountCommand(TabRpcClient, { id: accountId });
         // An API key signs in nowhere: the gateway carries it, so the CLI's own sign-in is not what is checked.
-        if (isKeyAccount(account)) return { accountId, key: true };
+        // `key: true` means the bound account is an API key (no CLI login check applies).
+        // `keyValid: true` means the key is working or unchecked ("valid" / "unknown"); false means known invalid or expired ("invalid" / "expired").
+        if (isKeyAccount(account)) {
+            const valid = account?.status !== "invalid" && account?.status !== "expired";
+            return { accountId, key: true, keyValid: valid, keyService: account.provider };
+        }
         if (account?.secret_ref?.backend === "oauth_config_dir" && account.secret_ref.dir) {
             return { accountId, dir: account.secret_ref.dir };
         }
@@ -154,7 +166,7 @@ export const RUNTIME_CHECK_RETRY_MS = 2000;
 /**
  * Whether the container runtime is up, for a container agent's launch (`containerRuntimeMissing` acts on it). A probe that got no answer is not a "no": a
  * restart that re-creates the containers keeps the daemon busy for longer than the probe's timeout, and a "no" there
- * ended the launch as fatal, which leaves the pane on a "Working…" row that never clears. So an unanswered probe is
+ * would end as fatal the launch of a container agent that was only slow to answer. So an unanswered probe is
  * asked again, and after the last attempt it is `unknown`, which the launch goes on from (the backend starts the
  * container with the first message and says so if it cannot). Only the daemon's own "not available" is `missing`.
  */
@@ -171,7 +183,7 @@ async function probeContainerRuntime(log: LogFn): Promise<"available" | "missing
 }
 
 /** Phase 0 for a container agent: true when the launch must stop (the runtime is missing), after saying so. */
-async function containerRuntimeMissing(log: LogFn, setPhase: (phase: LaunchPhase | null) => void): Promise<boolean> {
+async function containerRuntimeMissing(log: LogFn, setPhase: (phase: LaunchPhase | null) => void, notify: NonNullable<LaunchFlowOptions["onNotify"]>): Promise<boolean> {
     const docker = await probeContainerRuntime(log);
     if (docker === "available") {
         log("docker", "container runtime available");
@@ -182,7 +194,13 @@ async function containerRuntimeMissing(log: LogFn, setPhase: (phase: LaunchPhase
         return false;
     }
     log("docker", "Container runtime not found", "error");
-    log("docker", "Container agents require a compatible container runtime (e.g. Docker) to run.", "error");
+    const cloud = serverCapIs("container.agents", "no");
+    const why = cloud
+        ? "A cloud workspace can't run container agents. A new agent made here runs in the workspace itself."
+        : "Container agents require a compatible container runtime (e.g. Docker) to run.";
+    log("docker", why, "error");
+    // The launch log is not shown, so the pane is told too.
+    notify(cloud ? why : "This agent runs in a container, and Docker or Podman isn't running. Start it, then send your message.", "warning");
     setPhase({ kind: "failed", reason: "container runtime not found" });
     return true;
 }
@@ -240,6 +258,7 @@ function noSignInResult(provider: ProviderDefinition, blockId: string, onKey: bo
 const AGY_ROUTE_VARS = ["GEMINI_API_KEY", "AGY_ADC_AUTH", "GOOGLE_CLOUD_PROJECT", "AGY_VERTEX_CREDENTIALS_ENTRY"];
 
 function authCheckEnv(provider: ProviderDefinition, blockId: string, authEnv: Record<string, string> | undefined) {
+    if (provider.id === "gemini") return geminiCheckEnv(blockId, authEnv);
     if (provider.id !== "agy") return authEnv;
     const env = blockEnv(blockId);
     return { ...Object.fromEntries(AGY_ROUTE_VARS.filter((name) => env[name]?.trim()).map((name) => [name, env[name]])), ...authEnv };
@@ -255,6 +274,23 @@ function refusedForContainer(provider: ProviderDefinition, agentMode: string, lo
     setPhase({ kind: "failed", reason: why });
     notify(why, "warning");
     return true;
+}
+
+/** Phase 1's failure: say why ResolveCli failed, in the log and in the pane. */
+function cliResolveFailed(err: unknown, log: LogFn, setPhase: (phase: LaunchPhase | null) => void, notify: NonNullable<LaunchFlowOptions["onNotify"]>): void {
+    // Route through translateError so typed wire-format errors
+    // from ResolveCli render as readable text in the activity
+    // log instead of raw JSON like `{"code":"AMX-CLI-001",...}`.
+    // Legacy free-text errors pass through unchanged.
+    const t = translateError(err);
+    // Log the retry hint FIRST so the error line is the most
+    // recent entry — reads better in the shell terminal with the
+    // error message last, right before the user's eye.
+    if (t.retry) log("cli", t.retry, "warn");
+    log("cli", `${t.title}: ${t.message}`, "error");
+    setPhase({ kind: "failed", reason: t.message });
+    // The launch log is not shown, so the pane is told too.
+    notify(`${t.title}: ${t.message}`, "warning");
 }
 
 export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlowResult> {
@@ -318,23 +354,20 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
     // The lookups that don't depend on each other start together: the caller's auth dir, this agent's bound
     // account, and, for a host agent, the CLI itself. Run one after the other, a restart's burst of panes made
     // each of them wait three round trips before its CLI request even left the pane.
-    const boundAccount =
-        agentDefinitionId && (provider.authType === "oauth" || provider.id === "agy") ? boundAccountDir(agentDefinitionId, provider.id) : undefined;
+    const boundAccount = agentDefinitionId && (provider.authType === "oauth" || provider.id === "agy") ? boundAccountDir(agentDefinitionId, provider.id) : undefined;
     const cliResolve = isContainerAgentMode(agentMode) ? undefined : beginCliResolve(blockId, provider, log), routeLookup = onModelRoute(agentDefinitionId);
     const authEnv = await opts.authEnv;
-    let linkedAccountId: string | undefined;
-    let linkLookupDone = false, onKey = false;
-    let effectiveAuthEnv = authEnv;
+    let linkedAccountId: string | undefined, linkLookupDone = false, onKey = false, keyInvalid = false, keyService = "", effectiveAuthEnv = authEnv;
     if (boundAccount) {
         linkLookupDone = true;
         const bound = await boundAccount;
-        [linkedAccountId, onKey] = [bound.accountId, !!bound.key];
+        [linkedAccountId, onKey, keyInvalid, keyService] = [bound.accountId, !!bound.key, bound.key === true && bound.keyValid === false, bound.keyService ?? ""];
         if (bound.dir) effectiveAuthEnv = withAccountEnv(provider.id, { ...authEnv, [provider.authConfigDirEnvVar]: bound.dir }, provider.authConfigDirEnvVar);
     }
 
     if (isContainerAgentMode(agentMode)) {
         log("docker", "container agent — checking for container runtime...");
-        if (await containerRuntimeMissing(log, setPhase)) return "fatal";
+        if (await containerRuntimeMissing(log, setPhase, notify)) return "fatal";
     }
 
     // A container agent's CLI is installed inside its container on the first
@@ -353,12 +386,13 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
         }
         if (provider.authType === "oauth" && !linkedAccountId && !noSignInResult(provider, blockId, false, await routeLookup)) {
             setPhase({ kind: "first-login" });
-            notify(`${provider.displayName} needs you to sign in before this agent can start. Sign in to continue.`, "info", "sign-in");
+            notify(provider.signInHelp ?? `${provider.displayName} needs you to sign in before this agent can start. Sign in to continue.`, "info", "sign-in");
             log("auth", "no account linked: waiting for the user to start a login");
             await markLaunchBlockedOnSignIn(blockId);
             return "auth_failed";
         }
         opts.onAuthCheckResult?.(false);
+        if (await runsOnRejectedKey(keyInvalid, provider, blockId, routeLookup)) return stopOnRejectedKey(opts, log, notify, keyService);
         return finishLaunch(opts, log, setPhase, notify, true);
     }
 
@@ -369,47 +403,17 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
         cliResult = await cliDone;
     } catch (err: any) {
         unsubInstall();
-        // Route through translateError so typed wire-format errors
-        // from ResolveCli render as readable text in the activity
-        // log instead of raw JSON like `{"code":"AMX-CLI-001",...}`.
-        // Legacy free-text errors pass through unchanged.
-        const t = translateError(err);
-        // Log the retry hint FIRST so the error line is the most
-        // recent entry — reads better in the shell terminal with the
-        // error message last, right before the user's eye.
-        if (t.retry) log("cli", t.retry, "warn");
-        log("cli", `${t.title}: ${t.message}`, "error");
-        setPhase({ kind: "failed", reason: t.message });
+        cliResolveFailed(err, log, setPhase, notify);
         return "fatal";
     }
     unsubInstall();
 
-    if (cliResult.source === "installed") {
-        log("cli", `installed ${provider.npmPackage || provider.id} (${cliResult.version})`);
-    } else if (cliResult.source === "local_install") {
-        log("cli", `found: ${cliResult.cli_path} (${cliResult.version}) [local install]`);
-    } else {
-        log("cli", `found: ${cliResult.cli_path} (${cliResult.version})`);
-    }
+    const cliSourceTag = cliResult.source === "installed" ? `installed ${provider.npmPackage || provider.id}` : `found: ${cliResult.cli_path}`;
+    log("cli", `${cliSourceTag} (${cliResult.version})${cliResult.source === "local_install" ? " [local install]" : ""}`);
 
-    // Update block meta with resolved CLI path and auth env vars.
-    // cmd:env is read by AgentInputCommand when spawning the subprocess —
-    // it must include CLAUDE_CONFIG_DIR (or equivalent) so the subprocess
-    // uses the same isolated auth dir that was validated in Phase 2.
-    // Without this, the subprocess runs without the env var and falls back
-    // to the global ~/.claude/ dir, failing auth silently after login.
-    // Merged into the block's env, not replacing it: this runs on every pane
-    // mount, and a replace dropped the launch's AGENTMUX_AGENT_ID, slug and
-    // git identity (REPORT_FORK_AGENT_ISOLATION_2026_10_12.md F2).
-    await RpcApi.SetMetaCommand(TabRpcClient, {
-        oref,
-        meta: {
-            cmd: cliResult.cli_path,
-            ...(effectiveAuthEnv && Object.keys(effectiveAuthEnv).length > 0
-                ? { "cmd:env": { ...blockEnv(blockId), ...effectiveAuthEnv } }
-                : {}),
-        },
-    });
+    await writeCliMeta(blockId, cliResult.cli_path, effectiveAuthEnv);
+
+    if (await runsOnRejectedKey(keyInvalid, provider, blockId, routeLookup)) return stopOnRejectedKey(opts, log, notify, keyService);
 
     // Phase 2: Auth Check → if not authenticated, notify and stop (the user starts login)
     setPhase({ kind: "checking-auth" });
@@ -421,7 +425,7 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
             const emailPart = authResult.email ? ` as ${authResult.email}` : "";
             const methodPart = authResult.auth_method ? ` (${authResult.auth_method})` : "";
             log("auth", `authenticated${emailPart}${methodPart}`);
-            opts.onAuthCheckResult?.(true);
+            opts.onAuthCheckResult?.(authResult.auth_method === "api key" ? !keyInvalid : true);
         } else {
             needsLogin = true;
         }
@@ -463,10 +467,10 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
         // for why first-login and auth-expired still get different wording.
         if (existingAccountId) {
             setPhase({ kind: "auth-expired" });
-            notify(`Your ${provider.displayName} login has expired. Sign in again to continue.`, "warning", "sign-in");
+            notify(provider.signInHelp ?? `Your ${provider.displayName} login has expired. Sign in again to continue.`, "warning", "sign-in");
         } else {
             setPhase({ kind: "first-login" });
-            notify(`${provider.displayName} needs you to sign in before this agent can start. Sign in to continue.`, "info", "sign-in");
+            notify(provider.signInHelp ?? `${provider.displayName} needs you to sign in before this agent can start. Sign in to continue.`, "info", "sign-in");
         }
         log("auth", "not authenticated — waiting for the user to start a login");
         await markLaunchBlockedOnSignIn(blockId);
@@ -512,6 +516,41 @@ export function prestartContainerAgent(blockId: string, log: LogFn): void {
     );
 }
 
+/** Write the resolved CLI and its auth env to the pane's block, for AgentInputCommand to spawn with. */
+async function writeCliMeta(blockId: string, cliPath: string, effectiveAuthEnv: Record<string, string> | undefined): Promise<void> {
+    // cmd:env carries the auth dir the check below validates, or the CLI would fall back to the person's own.
+    // Merged, not replaced: a replace dropped the launch's agent id and git identity (every pane mount runs this).
+    await RpcApi.SetMetaCommand(TabRpcClient, {
+        oref: MOS.makeORef("block", blockId),
+        meta: {
+            cmd: cliPath,
+            ...(effectiveAuthEnv && Object.keys(effectiveAuthEnv).length > 0
+                ? { "cmd:env": { ...blockEnv(blockId), ...effectiveAuthEnv } }
+                : {}),
+        },
+    });
+}
+
+/** Whether the agent would run on the rejected key: one with its own model server or on a model route does not. */
+async function runsOnRejectedKey(rejected: boolean, provider: ProviderDefinition, blockId: string, onRoute: Promise<boolean>): Promise<boolean> {
+    return rejected && !usesOwnModelServer(provider.baseUrlEnvVar, blockEnv(blockId)) && !(await onRoute);
+}
+
+/** A key already known to be refused starts nothing: the start-up turn would only come back refused. */
+async function stopOnRejectedKey(
+    { blockId, provider, onAuthCheckResult, onStoppedOnKey }: LaunchFlowOptions,
+    log: LaunchFlowOptions["log"],
+    notify: NonNullable<LaunchFlowOptions["onNotify"]>,
+    keyService: string,
+): Promise<LaunchFlowResult> {
+    onAuthCheckResult?.(false);
+    onStoppedOnKey?.();
+    notify(placeText("login.keyRejectedAtLaunch", { provider: keyServiceLabel(keyService || provider.id) }), "info", "sign-in");
+    log("auth", "the linked key was rejected: nothing is started");
+    await markLaunchBlockedOnSignIn(blockId);
+    return "auth_failed";
+}
+
 /** Phase 3: register the controller and report how the pane starts (fresh or resumed). */
 async function finishLaunch(
     opts: LaunchFlowOptions,
@@ -527,6 +566,7 @@ async function finishLaunch(
     log("controller", "registering subprocess controller...");
     let resumed = false;
     let resyncFailed = false;
+    let explained = false;
     try {
         // Seed the PTY at the pane's current width so the agent CLI wraps
         // correctly from its first byte — the backend opens the PTY at this
@@ -569,6 +609,9 @@ async function finishLaunch(
         // when the resync itself failed to tell us which case this is.
         log("controller", `resync failed: ${err?.message ?? String(err)}`, "error");
         resyncFailed = true;
+        // A refusal every send will meet and explain (a billing guard, say): reopening the pane would not help, so the
+        // general warning below is not given for it.
+        explained = explainsItself(err?.message ?? String(err));
     }
 
     // reagent P1 on PR #2304: this used to fall through to the cheerful
@@ -580,7 +623,7 @@ async function finishLaunch(
     // this only stops the visible notification from lying about it.
     if (resyncFailed) {
         setPhase({ kind: "fresh-ready" });
-        notify("Something went wrong finishing setup — if the agent doesn't respond, try reopening this pane.", "warning");
+        if (!explained) notify("Something went wrong finishing setup — if the agent doesn't respond, try reopening this pane.", "warning");
     } else if (resumed) {
         // No transcript notification here (reagent P1 on #2420 / #6191a1928
         // precedent): "Resumed — continuing where you left off" narrated

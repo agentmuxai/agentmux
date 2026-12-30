@@ -177,7 +177,7 @@ exactly the things still rendered inline in
 
 Verified live against the running dev instance via its CDP debug port
 (`Runtime.evaluate`/`Page.captureScreenshot`, the same technique used in
-[`docs/analysis/ANALYSIS_PANE_TAB_COLOR_COLLAPSE_2026_09_21.md`](../analysis/ANALYSIS_PANE_TAB_COLOR_COLLAPSE_2026_09_21.md)):
+`ANALYSIS_PANE_TAB_COLOR_COLLAPSE_2026_09_21.md`):
 - `.block-frame-textelems-wrapper`'s `textContent` is empty across every
   pane after the change (previously held the command/OSC-title text).
 - Dispatching `mouseenter` on a terminal pane's header (`[data-role="block-header"]`)

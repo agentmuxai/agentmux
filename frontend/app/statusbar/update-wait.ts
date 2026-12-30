@@ -4,10 +4,12 @@
 /**
  * What a restart into a staged release says while it waits: who it waits for,
  * in words a person can act on, and what "Restart anyway" would cut short.
- * srv waits for agents in the middle of a turn and for nothing else
+ * srv waits for agents in the middle of a turn, for Editor files with unsaved changes, for a locked keyring (Linux) and,
+ * for a person's press, for a command still running in a terminal
  * (`crates/srv-core/src/backend/update/restart.rs`), and says so for each one.
  */
 
+import { appLocale, t } from "@/app/i18n/i18n";
 import type { WaitingOn } from "@/types/rpc/WaitingOn";
 
 /**
@@ -29,6 +31,12 @@ interface UpdateWait {
     lines: string[];
     /** What going ahead now cuts short. */
     interrupts: string;
+    /** Set when files must be saved first: going ahead now loses their changes. */
+    unsaved?: true;
+    /** Set when a command still runs in a terminal: going ahead now stops it. */
+    terminal?: true;
+    /** Set when the keyring is locked: going ahead now brings AgentMux back unable to open what is in it. */
+    keyring?: true;
 }
 
 /** "Vmer", "Vmer and Deke", "Vmer, Deke and Posa". */
@@ -55,15 +63,71 @@ function acpLine(w: WaitingOn): string {
         : `${w.agent}, an ACP harness that can't be asked to pause, is being asked to end its turn.`;
 }
 
+/** One thing going ahead cuts short: a sentence when it is the only one, a phrase when a sentence names several. */
+interface Loss {
+    alone: string;
+    phrase: string;
+}
+
+interface Wait extends Omit<UpdateWait, "interrupts"> {
+    losses: Loss[];
+}
+
+/** "a, b, and c", as the app's language joins a list. */
+const inList = (items: string[]): string => new Intl.ListFormat(appLocale(), { type: "conjunction" }).format(items);
+
 /**
  * The wait for `waitingOn` (srv's list), or for `count` agents when srv gave no
  * list. Null when there is nobody to wait for: that is not a wait, and nothing
  * may say "waiting for 0 agents".
  */
 export function updateWait(waitingOn: readonly WaitingOn[] | undefined, count: number): UpdateWait | null {
-    const on = waitingOn ?? [];
+    const wait = waitFor(waitingOn ?? [], count);
+    if (!wait) return null;
+    const { losses, ...rest } = wait;
+    const interrupts = losses.length === 1 ? losses[0].alone : t("restartPopover.anyway", { losses: inList(losses.map((l) => l.phrase)) });
+    return { ...rest, interrupts };
+}
+
+function waitFor(on: readonly WaitingOn[], count: number): Wait | null {
+    const unsaved = on.find((w) => w.why === "unsaved_files");
+    if (unsaved) {
+        const others = waitFor(on.filter((w) => w !== unsaved), 0);
+        // No number: srv couldn't read it.
+        const files = unsaved.files === undefined ? t("restartPopover.unsavedUnknown") : t("restartPopover.unsaved", { count: unsaved.files });
+        const loss = { alone: t("restartPopover.losesUnsaved"), phrase: t("restartPopover.loss.unsaved") };
+        return {
+            lines: [files, ...(others?.lines ?? [])],
+            losses: [loss, ...(others?.losses ?? [])],
+            unsaved: true,
+            // A command or the keyring waits beside the files: what going ahead costs is still to be named.
+            ...(others?.terminal ? { terminal: true as const } : {}),
+            ...(others?.keyring ? { keyring: true as const } : {}),
+        };
+    }
+    const keyring = on.find((w) => w.why === "keyring_locked");
+    if (keyring) {
+        const others = waitFor(on.filter((w) => w !== keyring), 0);
+        const loss = { alone: t("restartPopover.leavesKeyring"), phrase: t("restartPopover.loss.keyring") };
+        return {
+            lines: [t("restartPopover.keyringWait"), ...(others?.lines ?? [])],
+            losses: [loss, ...(others?.losses ?? [])],
+            keyring: true,
+            ...(others?.terminal ? { terminal: true as const } : {}),
+        };
+    }
+    const command = on.find((w) => w.why === "terminal_work");
+    if (command) {
+        const agents = waitFor(on.filter((w) => w !== command), 0);
+        const loss = { alone: t("restartPopover.stopsTerminals"), phrase: t("restartPopover.loss.terminals") };
+        return {
+            lines: [t("restartPopover.terminalWait"), ...(agents?.lines ?? [])],
+            losses: [loss, ...(agents?.losses ?? [])],
+            terminal: true,
+        };
+    }
     const n = on.length || count;
-    if (n <= 0) return null;
+    if (!(n > 0)) return null;
     const retrying = on.filter(isRetry);
     const acp = on.filter((w) => w.why === "acp_turn");
     if (on.length === 0 || on.length > NAMED_AT_MOST || on.some((w) => !w.agent)) {
@@ -82,7 +146,8 @@ export function updateWait(waitingOn: readonly WaitingOn[] | undefined, count: n
                     : `${retrying.length} of them ${retrying.length === 1 ? "is" : "are"} retrying after an error.`,
             );
         }
-        return { lines, interrupts: n === 1 ? "Restart anyway interrupts its turn." : "Restart anyway interrupts their turns." };
+        const alone = n === 1 ? "Restart anyway interrupts its turn." : "Restart anyway interrupts their turns.";
+        return { lines, losses: [{ alone, phrase: t("restartPopover.loss.turns", { count: n }) }] };
     }
     const working = on.filter((w) => w.why === "turn").map((w) => w.agent);
     const lines: string[] = [];
@@ -91,5 +156,7 @@ export function updateWait(waitingOn: readonly WaitingOn[] | undefined, count: n
     }
     for (const w of retrying) lines.push(`Waiting for ${w.agent}, which is retrying after ${heldUpBy(w.why)}.`);
     for (const w of acp) lines.push(acpLine(w));
-    return { lines, interrupts: `Restart anyway interrupts ${listed(on.map((w) => w.agent))}.` };
+    const names = on.map((w) => w.agent);
+    const phrase = t("restartPopover.loss.agents", { names: inList(names) });
+    return { lines, losses: [{ alone: `Restart anyway interrupts ${listed(names)}.`, phrase }] };
 }

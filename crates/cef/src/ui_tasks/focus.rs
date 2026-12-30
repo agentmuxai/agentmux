@@ -100,6 +100,9 @@ pub(crate) fn focus_on_ui(state: &Arc<AppState>, label: &str) -> FocusOutcome {
     #[cfg(target_os = "windows")]
     if let Some(hwnd) = crate::floating_pane::floater_hwnd_for_label(label) {
         use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE};
+        // A raise is the person asking for it, so the focus hook must not hand it back. It arrives as a plain
+        // activation, not a click, and restoring activates too: say so before either.
+        crate::client::wndproc::asked_for(hwnd as _);
         let restored = unsafe {
             // SetForegroundWindow on a minimized window activates it without un-minimizing.
             let minimized = IsIconic(hwnd as _) != 0;
@@ -276,7 +279,8 @@ pub(crate) fn report(outcome: Option<FocusOutcome>, foreground: bool) -> serde_j
 /// Raise the window `label` and wait for what happened. From the IPC thread (never the UI thread).
 pub(crate) fn focus_window_blocking(state: &Arc<AppState>, label: &str) -> serde_json::Value {
     // A held "main" (a notification click, the macOS Dock) is shown, not raised: AgentMux itself reveals it.
-    if label == crate::start_hidden::HELD_LABEL && crate::start_hidden::release_for_request(state, "focus_window") {
+    // Any other held window is shown by the release, then raised as usual.
+    if crate::start_hidden::release_for_focus(state, label) {
         return serde_json::json!({ "found": true, "raised": true, "restored": false, "moved": false, "foreground": true, "held_main_shown": true });
     }
     let (tx, rx) = std::sync::mpsc::sync_channel::<FocusOutcome>(1);

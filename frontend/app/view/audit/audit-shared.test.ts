@@ -107,6 +107,15 @@ describe("wording", () => {
         expect(costLabel({ input: 1500, cache_read: 0, output: 500, usd: 0.5, basis: "measured" })).toBe("2.0k tokens · $0.50");
     });
 
+    it("says why a turn has no dollars, and never $0.00 in their place", () => {
+        const turn = { input: 1500, cache_read: 0, output: 500, basis: "measured" };
+        expect(costLabel({ ...turn, usd_missing: "after_resume" })).toBe("2.0k tokens · cost not known for the first turn after a resume");
+        expect(costLabel({ ...turn, usd_missing: "older_row" })).toBe("2.0k tokens · cost not known for turns recorded by an older version");
+        expect(costLabel({ ...turn, usd_missing: "no_price" })).toBe("2.0k tokens · cost not known: no price for this model");
+        expect(costLabel({ ...turn, usd_missing: "a reason of a later version" })).toBe("2.0k tokens");
+        expect(costLabel(turn)).toBe("2.0k tokens");
+    });
+
     it("words the totals, estimated or not", () => {
         expect(totalsLabel({ entries: 1, input: 10, cache_read: 0, output: 0, estimated: false })).toBe("1 entry · 10 tokens");
         expect(totalsLabel({ entries: 3, input: 1000, cache_read: 0, output: 0, usd: 1.234, estimated: true })).toBe(
@@ -227,11 +236,11 @@ describe("sections", () => {
     });
 
     it("are labelled host, channel and version as far as the entries say", () => {
-        const [full, bare] = sectionsOf([from("a", "stable", { host: "narko", version: "0.60.19" }), from("b", "dev")], undefined);
-        expect(full.label).toBe("narko · stable · 0.60.19");
+        const [full, bare] = sectionsOf([from("a", "stable", { host: "niche", version: "0.60.19" }), from("b", "dev")], undefined);
+        expect(full.label).toBe("niche · stable · 0.60.19");
         expect(bare.label).toBe("dev");
         expect(sectionsOf([from("c")], undefined)[0].label).toBe("this channel");
         // A channel with no name is left out of the label, not named "this channel" between a host and a version.
-        expect(sectionsOf([from("d", "", { host: "starpower", version: "0.60.19" })], undefined)[0].label).toBe("starpower · 0.60.19");
+        expect(sectionsOf([from("d", "", { host: "stockroom", version: "0.60.19" })], undefined)[0].label).toBe("stockroom · 0.60.19");
     });
 });

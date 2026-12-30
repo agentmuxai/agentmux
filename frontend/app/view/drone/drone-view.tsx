@@ -1,38 +1,51 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { createEffect, createMemo, createResource, createSignal, For, onCleanup, onMount, Show, untrack, type Accessor, type JSX, type Setter } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Index, onCleanup, onMount, Show, untrack, type Accessor, type JSX, type Setter } from "solid-js";
 import { beginDrag, endDrag, session, type DragEndReason } from "@/app/drag/drag-session";
 
-import { RpcApi } from "@/app/store/rpc-api";
 import { NodeStatusBadge } from "./drone-node-status";
-import { TabRpcClient } from "@/app/store/rpc-util";
 import { showCopyContextMenu, showTextInputContextMenu } from "@/app/store/contextmenu";
 import { t } from "@/app/i18n/i18n";
 import { BLOCK_KINDS, blockMeta } from "./block-registry";
 import { DRONE_SECTIONS, type DroneSection } from "./drone-sections";
-import { DroneJobsSection } from "./drone-jobs-section";
+import { DroneRunsSection } from "./drone-runs-section";
 import { MoreFields } from "./drone-more-fields";
 import { AgentPicker } from "./drone-agent-picker";
-import { nodeLabel, nodeSummary, readAgentRef, truncate, type AgentRefShape } from "./drone-node-summary";
-import { EDITOR_W, editorOverlayStyle } from "./drone-node-editor-placement";
-import { boxOf, boxOutsideView, fitViewFor } from "./drone-fit";
-import { columnsFor } from "./drone-layout";
+import { nodeLabel, nodeSummary, readAgentRef, truncate } from "./drone-node-summary";
+import { EDITOR_W, editorDocksAtBottom, editorOverlayStyle } from "./drone-node-editor-placement";
+import { clampZoom, fitView, setupAutoLayoutEffects } from "./drone-auto-layout-effects";
 
 export { nodeSummary };
 import type { DroneViewModel } from "./drone-model";
-import { bezierPath, displayPos, nodeCopyEntries, portFlowPos, portOffsetY, runCopyEntries, TILE_H, TILE_W } from "./drone-canvas-helpers";
+import {
+    bezierPath,
+    displayPos,
+    edgeDrawPoints,
+    loopEdgeLanes,
+    lowestTileBottom,
+    nodeCopyEntries,
+    polylinePathD,
+    portFlowPos,
+    portOffsetY,
+    runCopyEntries,
+    TILE_H,
+    TILE_W,
+} from "./drone-canvas-helpers";
+import { boxBeyondEdges, boxOf } from "./drone-fit";
 
 export { nodeCopyEntries, runCopyEntries, TILE_H, TILE_W } from "./drone-canvas-helpers";
-import { DroneChangedNotice } from "./drone-changed-notice";
+import { pollWhileVisible } from "@/app/view/warden-shared/warden-shared";
+import { DroneChangedNotice, DroneLeaveNotice } from "./drone-changed-notice";
 import { DroneLanding } from "./drone-landing";
 import { DroneTemplatePicker } from "./drone-template-picker";
-import { TriggerCard } from "./drone-trigger-card";
+import { WhenToRunCard } from "./drone-trigger-card";
 import { DroneApprovals } from "./drone-approval-cards";
+import { DroneRunAnswer } from "./drone-run-answer";
+import type { DroneRun } from "@/types/rpc/DroneRun";
 import { ApprovalFields } from "./drone-approval-fields";
 import type { BlockKind, FlowEdge, FlowNode } from "./drone-types";
 import "./drone-view.scss";
-import type { Bundle } from "@/app/store/rpc-api";
 import { Button, CloseButton, Field, TabbedPane, TextArea, TextInput, useField } from "@/app/element/ui";
 import { focusWhenRendered } from "@/util/focusutil";
 import { isModKey } from "@/util/platformutil";
@@ -55,11 +68,11 @@ export const DroneView = (props: { model: DroneViewModel }): JSX.Element => {
     const m = props.model;
     const [templatesOpen, setTemplatesOpen] = createSignal(false);
     const section = m.sectionAtom;
-    // The Jobs view mounts the first time its section is shown, then stays mounted (as the other section panes do),
-    // so switching back keeps its selection and an open panel. A pane opened on Drones never touches the Jobs model.
-    const [jobsShown, setJobsShown] = createSignal(section() === "jobs");
+    // The Runs section mounts the first time it is shown, then stays mounted (as the other section panes do),
+    // so switching back keeps its selection and an open panel. A pane opened on Drones never touches the Runs model.
+    const [runsShown, setRunsShown] = createSignal(section() === "runs");
     createEffect(() => {
-        if (section() === "jobs") setJobsShown(true);
+        if (section() === "runs") setRunsShown(true);
     });
 
     return (
@@ -72,9 +85,9 @@ export const DroneView = (props: { model: DroneViewModel }): JSX.Element => {
                 ariaLabel={t("drone.sections.aria")}
                 panelClass="drone-tab-panel"
             >
-                <div class="drone-section-pane" classList={{ "is-hidden": section() !== "jobs" }}>
-                    <Show when={jobsShown()}>
-                        <DroneJobsSection model={m} />
+                <div class="drone-section-pane" classList={{ "is-hidden": section() !== "runs" }}>
+                    <Show when={runsShown()}>
+                        <DroneRunsSection model={m} />
                     </Show>
                 </div>
                 <div class="drone-section-pane" classList={{ "is-hidden": section() !== "drones" }}>
@@ -82,11 +95,12 @@ export const DroneView = (props: { model: DroneViewModel }): JSX.Element => {
                         <Show when={m.screenAtom() === "canvas"} fallback={<DroneLanding model={m} />}>
                             <NodeTypeBar model={m} onTemplates={() => setTemplatesOpen(!templatesOpen())} />
                             <DroneChangedNotice model={m} />
+                            <DroneLeaveNotice model={m} />
                             <div class="drone-stage">
                                 <Show when={templatesOpen()}>
                                     <DroneTemplatePicker model={m} onClose={() => setTemplatesOpen(false)} />
                                 </Show>
-                                <TriggerCard model={m} />
+                                <WhenToRunCard model={m} />
                                 <DroneApprovals droneId={() => m.draftAtom().id} />
                                 <div class="drone-stage-body">
                                     <Canvas model={m} />
@@ -137,8 +151,7 @@ const NodeTypeBar = (p: { model: DroneViewModel; onTemplates: () => void }): JSX
                 <Button
                     class="drone-btn"
                     onClick={() => {
-                        m.newDrone();
-                        focusWhenRendered(() => nameEl, { select: true });
+                        m.newDrone(() => focusWhenRendered(() => nameEl, { select: true }));
                     }}
                 >
                     {t("drone.view.new")}
@@ -205,10 +218,6 @@ const NodeChip = (p: { model: DroneViewModel; kind: BlockKind }): JSX.Element =>
 // off. The viewport transform + pointer drag are hand-rolled (spec §3.1).
 // Supports: drag-from-bar to create, node drag, pan/zoom + fit, and
 // port-to-port drag wiring. See SPEC_DRONE_CANVAS_NODE_EDITOR_2026_06_05.md.
-
-const ZMIN = 0.2,
-    ZMAX = 2.5;
-const clampZoom = (z: number) => Math.min(ZMAX, Math.max(ZMIN, z));
 
 interface NodeDrag {
     id: string;
@@ -302,6 +311,7 @@ function onWheel(s: CanvasState, e: WheelEvent) {
     // Anchor the flow-point under the cursor so zoom feels natural.
     const fx = (mx - v.x) / v.zoom;
     const fy = (my - v.y) / v.zoom;
+    m.noteViewportGesture();
     m.setViewport({ zoom, x: mx - fx * zoom, y: my - fy * zoom });
 }
 
@@ -314,23 +324,8 @@ function zoomByCenter(s: CanvasState, factor: number) {
     const zoom = clampZoom(v.zoom * factor);
     const fx = (cx - v.x) / v.zoom;
     const fy = (cy - v.y) / v.zoom;
+    m.noteViewportGesture();
     m.setViewport({ zoom, x: cx - fx * zoom, y: cy - fy * zoom });
-}
-
-/** The box the drawn tiles cover: in Auto the derived positions, in Manual the stored ones. */
-function drawnBox(s: CanvasState) {
-    return boxOf(s.m.draftAtom().graph.nodes.map((n) => displayPos(s.m, n)), { width: TILE_W, height: TILE_H });
-}
-
-function fitView(s: CanvasState) {
-    const { m } = s;
-    const box = drawnBox(s);
-    if (!box) {
-        m.setViewport({ x: 0, y: 0, zoom: 1 });
-        return;
-    }
-    const rect = s.el.getBoundingClientRect();
-    m.setViewport(fitViewFor(box, { w: rect.width, h: rect.height }, clampZoom));
 }
 
 // ── node drag (zoom-aware: divide client delta by zoom) ─────────
@@ -354,6 +349,7 @@ function onNodePointerDown(s: CanvasState, e: PointerEvent, n: FlowNode) {
     const t = e.target as HTMLElement;
     if (t.closest(".nodrag") || t.closest(".drone-node-close")) return;
     e.stopPropagation(); // don't let the canvas start a pan
+    m.cancelLayoutAnimation();
     m.setSelected(n.id);
     m.setSelectedEdge(null);
     // In Auto the positions are derived, not the person's to drag: selecting still works
@@ -379,6 +375,7 @@ function onPanMove(s: CanvasState, e: PointerEvent) {
     const dx = e.clientX - pan.sx,
         dy = e.clientY - pan.sy;
     if (Math.abs(dx) > 2 || Math.abs(dy) > 2) pan.moved = true;
+    m.noteViewportGesture();
     m.setViewport({ x: pan.ox + dx, y: pan.oy + dy });
 }
 
@@ -540,85 +537,6 @@ function onKey(s: CanvasState, e: KeyboardEvent) {
     }
 }
 
-/**
- * The canvas's Auto-layout wiring: ask the worker for derived positions when the mode, the
- * graph's shape, or the wrap width's column count changes — quantized by column count, so a
- * resize inside the same count asks nothing (the worker also supersedes stale asks);
- * hysteresis and animation land with the live-reflow step. And fit the view once a fresh
- * layout for a new structure (or a switch into Auto) lands.
- *
- * The wrap width is the pane's pixel width alone — deliberately NOT divided by the graph
- * zoom. Fit-view sets that zoom from the laid-out bounds, so feeding it back into the wrap
- * width loops: fit shrinks the zoom, the wrap widens, more tiles fit per row, fit shrinks
- * again, until a long chain collapses into the single-row sliver Auto exists to prevent
- * (seen at 200% in a wide, short pane). Graph zoom (fit, pan, wheel) therefore never
- * triggers a relayout; pane resizes and pane zoom-change-driven width changes still
- * requantize by column count.
- */
-/** Whether the drawn tiles reach past an edge of the canvas as it is panned and zoomed now. */
-const layoutOutsideView = (s: CanvasState): boolean => {
-    const box = drawnBox(s);
-    const size = s.m.canvasSizeAtom();
-    return box !== null && size.w > 0 && size.h > 0 && boxOutsideView(box, s.m.viewportAtom(), size);
-};
-
-const setupAutoLayoutEffects = (s: CanvasState): void => {
-    const m = s.m;
-    let lastLayoutKey = "";
-    let prevStructureKey = "";
-    let prevMode = m.layoutModeAtom();
-    // The structure a fresh derived layout should fit the view to, once it lands. Keyed by
-    // structure (not a consumed flag) so effect ordering cannot lose it: the fit runs when
-    // derived positions are present for exactly this structure, whenever that happens.
-    let fitForStructureKey = "";
-    createEffect(() => {
-        const mode = m.layoutModeAtom();
-        const graph = m.draftAtom().graph;
-        const nodeIds = graph.nodes.map((n) => n.id).join(",");
-        const edgeIds = graph.edges.map((e) => `${e.id}:${e.source}>${e.target}`).join(",");
-        const size = m.canvasSizeAtom();
-        const structureKey = `${nodeIds}|${edgeIds}`;
-        if (mode !== "auto") {
-            lastLayoutKey = "";
-            prevMode = mode;
-            fitForStructureKey = "";
-            return;
-        }
-        if (graph.nodes.length === 0 || size.w <= 0) return;
-        const wrapWidth = size.w;
-        const cols = columnsFor(wrapWidth, TILE_W);
-        const key = `${mode}|${cols}|${structureKey}`;
-        if (key === lastLayoutKey) return;
-        lastLayoutKey = key;
-        // Fit once the layout for a new structure (or a fresh switch into Auto) lands:
-        // the engine's rows can overshoot the wrap width by its left offset, so without
-        // a fit the last tile of each row sits clipped past the edge. A pure resize
-        // requantize (same structure, new column count) does not refit — the person's
-        // pan/zoom stands (anchoring proper lands with the live-reflow step).
-        if (structureKey !== prevStructureKey || prevMode !== "auto") fitForStructureKey = structureKey;
-        prevStructureKey = structureKey;
-        prevMode = mode;
-        m.requestAutoLayout(wrapWidth, { width: TILE_W, height: TILE_H });
-    });
-    createEffect(() => {
-        // Read both signals before any guard: short-circuiting past them leaves this effect
-        // subscribed to nothing (plain variables are not tracked) and it never runs again —
-        // which is why Manual -> Auto switches in an already-mounted canvas did not fit,
-        // while opening in Auto (where the layout effect set the flag first) did.
-        const derived = m.derivedPositionsAtom();
-        const mode = m.layoutModeAtom();
-        if (!derived || mode !== "auto") return;
-        const graph = untrack(() => m.draftAtom().graph);
-        const currentKey = `${graph.nodes.map((n) => n.id).join(",")}|${graph.edges.map((e) => `${e.id}:${e.source}>${e.target}`).join(",")}`;
-        if (fitForStructureKey && currentKey !== fitForStructureKey) return;
-        // A layout that lands with tiles past an edge (steps added live, a pane narrowed to fewer columns) is framed
-        // again; one that lands inside the view leaves the person's pan and zoom alone.
-        if (!fitForStructureKey && !untrack(() => layoutOutsideView(s))) return;
-        fitForStructureKey = "";
-        fitView(s);
-    });
-};
-
 const Canvas = (p: { model: DroneViewModel }): JSX.Element => {
     const s = createCanvasState(p.model);
     const m = s.m;
@@ -634,6 +552,40 @@ const Canvas = (p: { model: DroneViewModel }): JSX.Element => {
     });
 
     setupAutoLayoutEffects(s);
+
+    // Whether the drawn graph continues past the canvas's top/bottom edges (a short
+    // canvas at the minimum zoom shows only some rows): the edge fades below say so
+    // instead of leaving tiles cut mid-tile at the edge.
+    const beyond = () => {
+        const size = m.canvasSizeAtom();
+        if (size.w <= 0 || size.h <= 0) return { top: false, bottom: false };
+        const box = boxOf(
+            m.draftAtom().graph.nodes.map((n) => displayPos(m, n)),
+            { width: TILE_W, height: TILE_H },
+        );
+        if (!box) return { top: false, bottom: false };
+        const edges = boxBeyondEdges(box, m.viewportAtom(), size);
+        // The selected node's editor lives inside the viewport's stacking context, so
+        // no fade z-index can stay below it: where the editor sits, it wins instead.
+        // Bottom: it docks across the canvas bottom in a narrow pane
+        // (editorDocksAtBottom). Top: beside the tile, clamped to the canvas top when
+        // the tile is cut above — the fade band is 1.75rem (28px) tall (drone-view.scss).
+        const selectedId = m.selectedAtom();
+        if (selectedId && (edges.bottom || edges.top)) {
+            const node = m.draftAtom().graph.nodes.find((n) => n.id === selectedId);
+            if (node) {
+                const vp = m.viewportAtom();
+                if (edges.bottom && editorDocksAtBottom(size.w, vp.zoom, TILE_W, EDITOR_W)) edges.bottom = false;
+                if (edges.top && vp.zoom > 0) {
+                    const pos = displayPos(m, node);
+                    const style = editorOverlayStyle({ node: pos, tileW: TILE_W, editorW: EDITOR_W, canvas: size, viewport: vp });
+                    const editorTop = (pos.y + parseFloat(style.top)) * vp.zoom + vp.y;
+                    if (editorTop < 28) edges.top = false;
+                }
+            }
+        }
+        return edges;
+    };
 
     return (
         <div class="drone-canvas-frame">
@@ -657,28 +609,66 @@ const Canvas = (p: { model: DroneViewModel }): JSX.Element => {
                         {t("drone.view.hint")}
                     </div>
                 </Show>
+                <Show when={beyond().top}>
+                    <div class="drone-canvas-fade drone-canvas-fade--top" />
+                </Show>
+                <Show when={beyond().bottom}>
+                    <div class="drone-canvas-fade drone-canvas-fade--bottom" />
+                </Show>
             </div>
         </div>
     );
 };
 
-const EdgesLayer = (p: { model: DroneViewModel; conn: Accessor<ConnDrag | null> }): JSX.Element => (
-    <svg class="drone-canvas-edges">
-        <For each={p.model.draftAtom().graph.edges}>{(edge) => <DroneEdge model={p.model} edge={edge} />}</For>
-        <Show when={p.conn()}>
-            {(c) => <path class="drone-edge-preview" d={bezierPath(c().x1, c().y1, c().x2, c().y2)} />}
-        </Show>
-    </svg>
-);
+const EdgesLayer = (p: { model: DroneViewModel; conn: Accessor<ConnDrag | null> }): JSX.Element => {
+    // Loop (back) edges by lane, from the graph's shape alone: loop classification
+    // needs no layout, so their arcs draw in Manual too, and before the first
+    // Auto layout lands.
+    const lanes = createMemo(() => loopEdgeLanes(p.model.draftAtom().graph));
+    // The lowest tile bottom as drawn: loop arcs channel below it. The shared
+    // helper (lowestTileBottom) keeps this the same value Fit frames.
+    const drawingBottomY = createMemo(() =>
+        lowestTileBottom(
+            p.model.draftAtom().graph.nodes.map((n) => displayPos(p.model, n)),
+            TILE_H,
+        ),
+    );
+    return (
+        <svg class="drone-canvas-edges">
+            <For each={p.model.draftAtom().graph.edges}>
+                {(edge) => <DroneEdge model={p.model} edge={edge} laneOf={(id) => lanes().get(id)} drawingBottomY={drawingBottomY} />}
+            </For>
+            <Show when={p.conn()}>
+                {(c) => <path class="drone-edge-preview" d={bezierPath(c().x1, c().y1, c().x2, c().y2)} />}
+            </Show>
+        </svg>
+    );
+};
 
-const DroneEdge = (p: { model: DroneViewModel; edge: FlowEdge }): JSX.Element => {
+const DroneEdge = (p: {
+    model: DroneViewModel;
+    edge: FlowEdge;
+    laneOf: (edgeId: string) => number | undefined;
+    drawingBottomY: Accessor<number>;
+}): JSX.Element => {
     const m = p.model;
     const edge = p.edge;
     const src = () => m.draftAtom().graph.nodes.find((n) => n.id === edge.source);
     const dst = () => m.draftAtom().graph.nodes.find((n) => n.id === edge.target);
     const d = () => {
-        const a = portFlowPos(src()!, "out", edge.sourceHandle ?? "out", displayPos(m, src()!));
-        const b = portFlowPos(dst()!, "in", edge.targetHandle ?? "in", displayPos(m, dst()!));
+        const s = src()!;
+        const t = dst()!;
+        const sp = displayPos(m, s);
+        const tp = displayPos(m, t);
+        // Settled Auto layouts draw through the engine's bends; while a glide runs
+        // (animated positions non-null) or in Manual, the wire follows the ports.
+        const lane = p.laneOf(edge.id);
+        const bends =
+            lane === undefined && m.layoutModeAtom() === "auto" && !m.animatedPositionsAtom() ? m.derivedBendsAtom()?.[edge.id] : undefined;
+        const drawn = edgeDrawPoints(edge, s, t, sp, tp, { bends, lane, drawingBottomY: p.drawingBottomY() });
+        if (drawn) return polylinePathD(drawn);
+        const a = portFlowPos(s, "out", edge.sourceHandle ?? "out", sp);
+        const b = portFlowPos(t, "in", edge.targetHandle ?? "in", tp);
         return bezierPath(a.x, a.y, b.x, b.y);
     };
     return (
@@ -731,7 +721,7 @@ const CanvasNode = (p: { s: CanvasState; n: FlowNode }): JSX.Element => {
         >
             <header class="drone-node-header">
                 <span class="drone-node-emoji">{meta.emoji}</span>
-                <span class="drone-node-label" {...(nodeLabel(n) ? tip(meta.label, { label: true }) : {})}>
+                <span class="drone-node-label" {...tip(nodeLabel(n) ? `${nodeLabel(n)} · ${meta.label}` : meta.label)}>
                     {nodeLabel(n) || meta.label}
                 </span>
                 <CloseButton
@@ -840,7 +830,15 @@ const CanvasControls = (p: { s: CanvasState }): JSX.Element => (
         <Button class="ui-icon-button drone-ctrl" density="compact" title={t("drone.view.zoomOut")} onClick={() => zoomByCenter(p.s, 1 / 1.2)}>
             −
         </Button>
-        <Button class="ui-icon-button drone-ctrl" density="compact" title={t("drone.view.fit")} onClick={() => fitView(p.s)}>
+        <Button
+            class="ui-icon-button drone-ctrl"
+            density="compact"
+            title={t("drone.view.fit")}
+            onClick={() => {
+                p.s.m.noteViewportGesture();
+                fitView(p.s);
+            }}
+        >
             ⤢
         </Button>
     </div>
@@ -1166,12 +1164,13 @@ const MessageFields = (p: { node: FlowNode; update: (patch: Record<string, unkno
     </>
 );
 
-/** The Task block's fields: the title, the text, who it is for, and the key that makes it one task per incident. */
+/** The Task block's fields: the title, the text, who it is for, the board it is filed on, and the key that makes it one task per incident. */
 const TaskFields = (p: { node: FlowNode; update: (patch: Record<string, unknown>) => void }): JSX.Element => (
     <>
         <NodeText node={p.node} update={p.update} label={t("drone.field.title")} key="title" description={t("drone.field.taskTitleHint")} />
         <NodeLongText node={p.node} update={p.update} label={t("drone.field.text")} key="body" description={t("drone.field.taskTextHint")} />
         <NodeAgent node={p.node} update={p.update} label={t("drone.field.for")} key="target" description={t("drone.field.forHint")} />
+        <NodeText node={p.node} update={p.update} label={t("drone.field.board")} key="board" description={t("drone.field.boardHint")} />
         <NodeText node={p.node} update={p.update} label={t("drone.field.key")} key="dedupe" description={t("drone.field.keyHint")} />
         <NodeText node={p.node} update={p.update} label={t("drone.node.noteTask")} key="note_task" description={t("drone.node.noteTaskHint")} />
         <NodeLongText node={p.node} update={p.update} label={t("drone.node.note")} key="note" description={t("drone.node.noteHint")} />
@@ -1274,20 +1273,21 @@ const VariablesEditor = (p: {
     };
     return (
         <div class="drone-vars">
-            <For each={p.entries}>
+            {/* By index: an edit replaces the row's object, and a row keyed on it would be rebuilt under the caret. */}
+            <Index each={p.entries}>
                 {(entry, i) => (
                     <div class="drone-vars-row">
                         <TextInput
                             variant="plain" class="drone-input nodrag"
-                            value={entry.name}
-                            onInput={(e) => update(i(), { name: e.currentTarget.value })}
+                            value={entry().name}
+                            onInput={(e) => update(i, { name: e.currentTarget.value })}
                             onContextMenu={showTextInputContextMenu}
                             placeholder={t("drone.view.varName")}
                         />
                         <TextInput
                             variant="plain" class="drone-input nodrag"
-                            value={entry.value}
-                            onInput={(e) => update(i(), { value: e.currentTarget.value })}
+                            value={entry().value}
+                            onInput={(e) => update(i, { value: e.currentTarget.value })}
                             onContextMenu={showTextInputContextMenu}
                             placeholder={t("drone.view.varValue")}
                         />
@@ -1295,11 +1295,11 @@ const VariablesEditor = (p: {
                             size="sm"
                             label={t("drone.view.removeVar")}
                             class="drone-btn drone-btn--small nodrag"
-                            onClick={() => p.onChange(p.entries.filter((_, idx) => idx !== i()))}
+                            onClick={() => p.onChange(p.entries.filter((_, idx) => idx !== i))}
                         />
                     </div>
                 )}
-            </For>
+            </Index>
             <Button
                 density="compact"
                 class="drone-btn drone-btn--small nodrag"
@@ -1314,18 +1314,6 @@ const VariablesEditor = (p: {
         </div>
     );
 };
-
-// ── AgentRef editor ───────────────────────────────────────────────────
-//
-// PR 3 of Phase 1.5 (closes #835). Replaces the prior single
-// `forge_agent_id` text field with Memory / instance-name pickers backed
-// by the launch-modal RPCs. The Identity picker that originally shipped
-// here was removed in Phase 4b of SPEC_PRESET_TO_BUNDLE_REFACTOR_2026_07_02.md
-// — the drone runner never read `agent_ref.identityId` for credential
-// injection, so the control was already inert; `identityId` is still
-// carried in `AgentRefShape`/`readAgentRef` below but has no picker UI.
-
-
 
 /**
  * The Agent block's reply fields (`output_schema`): the few short fields the reply must carry, so the next node reads
@@ -1375,42 +1363,22 @@ const AgentOutputField = (p: { node: FlowNode; update: (patch: Record<string, un
     );
 };
 
+// A step runs a plain CLI: it cannot be given an agent or an instruction set yet, and a drone saved with one is refused
+// when it runs. The person is told on the step, and can clear it there.
 const AgentRefEditor = (p: {
     node: FlowNode;
     update: (patch: Record<string, unknown>) => void;
 }): JSX.Element => {
-    const [bundles] = createResource(() =>
-        RpcApi.ListBundlesCommand(TabRpcClient, {}).catch(() => [] as Bundle[]),
-    );
     const ref = () => readAgentRef(p.node);
-    const setRef = (patch: Partial<AgentRefShape>) =>
-        p.update({ agent_ref: { ...ref(), ...patch } });
+    const named = () => [ref().instanceName, ref().memoryId, ref().identityId].some((v) => v.trim() !== "");
 
     return (
-        <>
-            <NodeField label={t("drone.field.bundle")}>
-                <NodeSelect
-                    
-                    value={ref().memoryId}
-                    onChange={(e) => setRef({ memoryId: e.currentTarget.value })}
-                >
-                    <option value="">{t("drone.field.blank")}</option>
-                    {/* is_system entries are AgentMux-controlled workspace policy,
-                        not a selectable per-agent bundle (reagent P1, PR #2782). */}
-                    <For each={(bundles() ?? []).filter((m) => !m.is_blank && !m.is_system)}>
-                        {(memory) => <option value={memory.id}>{memory.name}</option>}
-                    </For>
-                </NodeSelect>
-            </NodeField>
-            <NodeField label={t("drone.field.instance")} description={t("drone.field.instanceHint")}>
-                <AgentPicker
-                    value={ref().instanceName}
-                    onChange={(v) => setRef({ instanceName: v })}
-                    writes="name"
-                    onContextMenu={showTextInputContextMenu}
-                />
-            </NodeField>
-        </>
+        <Show when={named()}>
+            <span class="drone-node-field-note">{t("drone.field.unusedAgent")}</span>
+            <Button class="drone-btn nodrag" onClick={() => p.update({ agent_ref: { workingDirectory: ref().workingDirectory } })}>
+                {t("drone.field.unusedAgentClear")}
+            </Button>
+        </Show>
     );
 };
 
@@ -1454,8 +1422,23 @@ const AgentResultPanel = (p: {
 
 // ── Run panel ─────────────────────────────────────────────────────────
 
+// `interrupted`: a run cut off by a restart (srv: jobs, `DRONE_STATUS_INTERRUPTED`).
+const ENDED_RUN = new Set(["done", "failed", "cancelled", "interrupted"]);
+
+/** The run's status as its row says it: a step that waits for a free agent slot is not yet running. */
+function runStatus(run: DroneRun): string {
+    // srv marks such a step `pending`; no other step of a run that is going has that.
+    const waits = run.status === "running" && Object.values(run.block_states ?? {}).some((step) => step.status === "pending");
+    return waits ? t("drone.view.waitingForAgent") : run.status;
+}
+
 const RunPanel = (p: { model: DroneViewModel }): JSX.Element => {
     const m = p.model;
+    // Only a run this pane started sends it events, so one that a trigger or an agent started, or that waited across
+    // a reopen, is read again until it has ended. A memo, so reading the list again does not restart the poll.
+    const unended = createMemo(() => m.shown() && m.runsAtom().some((r) => !ENDED_RUN.has(r.status)));
+    pollWhileVisible(() => void m.refreshRuns(untrack(() => m.draftAtom().id)), unended);
+    const runIds = createMemo(() => m.runsAtom().map((r) => r.id));
     // Bottom overlay drawer — only present when there's something to
     // show, so the empty canvas stays clean.
     return (
@@ -1474,23 +1457,32 @@ const RunPanel = (p: { model: DroneViewModel }): JSX.Element => {
                         when={m.runsAtom().length > 0}
                         fallback={<div class="drone-runpanel-empty">{t("drone.view.noRuns")}</div>}
                     >
-                        <For each={m.runsAtom()}>
-                            {(r) => (
-                                <div
-                                    class="drone-runpanel-row"
-                                    classList={{
-                                        "drone-runpanel-row--ok": r.status === "done",
-                                        "drone-runpanel-row--err": r.status === "failed",
-                                    }}
-                                    onContextMenu={(e) => showCopyContextMenu(runCopyEntries(r), e)}
-                                >
-                                    <span class="drone-runpanel-status">{r.status}</span>
-                                    <span class="drone-runpanel-id">{r.id.slice(0, 8)}</span>
-                                    <span class="drone-runpanel-output">
-                                        {r.error ? r.error : r.output}
-                                    </span>
-                                </div>
-                            )}
+                        {/* By id, so a row (and an answer half given in it) stays while the runs are read again. */}
+                        <For each={runIds()}>
+                            {(id) => {
+                                const r = createMemo((last: DroneRun) => m.runsAtom().find((run) => run.id === id) ?? last, m.runsAtom().find((run) => run.id === id)!);
+                                return (
+                                    <>
+                                        <div
+                                            class="drone-runpanel-row"
+                                            classList={{
+                                                "drone-runpanel-row--ok": r().status === "done",
+                                                "drone-runpanel-row--err": r().status === "failed",
+                                            }}
+                                            onContextMenu={(e) => showCopyContextMenu(runCopyEntries(r()), e)}
+                                        >
+                                            <span class="drone-runpanel-status">{runStatus(r())}</span>
+                                            <span class="drone-runpanel-id">{id.slice(0, 8)}</span>
+                                            <span class="drone-runpanel-output">
+                                                {r().error ? r().error : r().output}
+                                            </span>
+                                        </div>
+                                        <Show when={r().status === "needs_attention"}>
+                                            <DroneRunAnswer runId={id} reason={r().error} onAnswered={() => void m.refreshRuns(m.draftAtom().id)} />
+                                        </Show>
+                                    </>
+                                );
+                            }}
                         </For>
                     </Show>
                 </div>

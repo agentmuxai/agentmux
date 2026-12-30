@@ -797,6 +797,20 @@ describe("RecordingSection microphone test", () => {
             expect(startBtn().textContent).toBe("Start test");
         });
 
+        it("the section going away while the prompt is open: the late stream is let go and nothing is recorded or sent", async () => {
+            let grant!: (s: MediaStream) => void;
+            getUserMedia.mockReturnValue(new Promise((r) => (grant = r)));
+            await start();
+            cleanup();
+            grant(st.stream);
+            await flush(10000);
+            expect(st.tracks[0].stop).toHaveBeenCalledTimes(1);
+            expect(st.tracks[1].stop).toHaveBeenCalledTimes(1);
+            expect(h.meterStart).not.toHaveBeenCalled();
+            expect(FakeRecorder.instances).toHaveLength(0);
+            expect(fetchMock).not.toHaveBeenCalled();
+        });
+
         it("is also superseded by a second Start", async () => {
             let grant!: (s: MediaStream) => void;
             getUserMedia.mockReturnValueOnce(new Promise((r) => (grant = r)));
@@ -845,6 +859,17 @@ describe("RecordingSection microphone test", () => {
             expect(startBtn().textContent).toBe("Transcribing…");
             expect(startBtn().disabled).toBe(true);
             expect(cancelBtn()).not.toBeNull();
+        });
+
+        it("lets the microphone go once the clip is taken, while it is still being transcribed", async () => {
+            fetchMock.mockReturnValue(new Promise(() => {}));
+            await start();
+            await flush(1200);
+            expect(st.tracks[0].stop).not.toHaveBeenCalled();
+            await flush(2500);
+            expect(startBtn().textContent).toBe("Transcribing…");
+            expect(st.tracks[0].stop).toHaveBeenCalledTimes(1);
+            expect(st.tracks[1].stop).toHaveBeenCalledTimes(1);
         });
 
         it("does not stop a recorder that already stopped itself", async () => {
@@ -1079,11 +1104,11 @@ describe("RecordingSection microphone test", () => {
             expect(result()!.textContent).toBe("second");
         });
 
-        it("a second test after a finished one releases the first stream before opening another", async () => {
+        it("a finished test has already let its stream go, and a second test does not stop it again", async () => {
             fetchMock.mockResolvedValue({ ok: true, json: async () => ({ text: "one" }) });
             await start();
             await flush(1200 + 2500);
-            expect(st.tracks[0].stop).not.toHaveBeenCalled();
+            expect(st.tracks[0].stop).toHaveBeenCalledTimes(1);
             getUserMedia.mockResolvedValue(fakeStream().stream);
             fireEvent.click(startBtn());
             expect(st.tracks[0].stop).toHaveBeenCalledTimes(1);

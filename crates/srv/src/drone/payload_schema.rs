@@ -83,17 +83,19 @@ fn poll_fields(query: &str) -> Vec<PayloadField> {
             field("item.pr", "text", false, "the pull request link"),
             field("item.branch", "text", false, "the branch name"),
         ]),
-        "jobs" => out.extend([
+        "jobs" | "runs" => out.extend([
             field("key", "id", true, "the run's id"),
             field("item.id", "id", true, "the run's id"),
-            field("item.job_id", "id", true, "the job's id"),
+            field("item.job_id", "id", true, "the trigger's (or old job's) id"),
+            field("item.job", "text", false, "the trigger's (or old job's) name"),
+            field("item.drone_id", "id", true, "the drone's id"),
+            field("item.drone", "text", false, "the drone's name"),
             field("item.state", "choice", true, "the run's state"),
             field("item.outcome", "choice", true, "how the run ended"),
             field("item.trigger", "choice", true, "how the run started"),
             field("item.started_ms", "number", true, "when it started"),
             field("item.ended_ms", "number", true, "when it ended"),
             field("item.cost_usd", "number", true, "what it cost"),
-            field("item.job", "text", false, "the job's name"),
             field("item.summary", "text", false, "the run's summary line"),
         ]),
         "agents" => out.extend([

@@ -101,7 +101,7 @@ async fn a_call_must_name_a_template_or_a_plan_and_not_both_and_staff_create_wai
     let unknown = by_template("nope", "X");
     assert!(create(&state, &tess, unknown).unwrap_err().message.contains("no template"));
     let staffed = CreateRequest { staff: Some("create".into()), ..by_template("software", "X") };
-    assert!(create(&state, &tess, staffed).unwrap_err().message.contains("not available yet"));
+    assert!(create(&state, &tess, staffed).unwrap_err().message.contains("not offered"));
     assert_eq!(state.work_store.factory_records_list().unwrap().len(), 0);
 }
 
@@ -141,4 +141,15 @@ async fn a_taken_slug_is_refused_before_a_second_record_is_written() {
     let again = CreateRequest { slug: Some("ops".into()), ..by_template("blank", "Ops two") };
     assert!(create(&state, &tess, again).is_err());
     assert_eq!(state.work_store.factory_records_list().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_count_of_one_is_written_in_the_singular() {
+    let state = test_state();
+    let out = create(&state, &Actor::operator(), by_template("personal", "Just mine")).unwrap();
+    let slug = out["board"]["slug"].as_str().unwrap().to_string();
+    let summary = ledger(&state, &Actor::operator(), &slug).unwrap()["changes"][0]["summary"].as_str().unwrap().to_string();
+    assert!(summary.ends_with("4 stages, 1 gate, 1 seat suggested"), "{summary}");
+    let said: Vec<&str> = out["steps"].as_array().unwrap().iter().filter_map(|s| s["detail"].as_str()).collect();
+    assert!(said.contains(&"wrote the factory record (1 gate)") && said.contains(&"1 seat suggested, none created"), "{said:?}");
 }

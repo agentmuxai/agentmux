@@ -44,6 +44,77 @@ function card(over: Partial<JektMessageNode> = {}) {
     return container.querySelector(".jekt-needs-you-trust") as HTMLElement;
 }
 
+describe("the Needs-you card's collision line", () => {
+    const line = (collision?: string) => {
+        const { container } = render(() => (
+            <JektNeedsYouCard jekt={jekt()} earlier={0} collision={collision} onShow={vi.fn()} onDismiss={vi.fn()} close={vi.fn()} />
+        ));
+        return container.querySelector(".jekt-needs-you-collision")?.textContent ?? null;
+    };
+
+    it("says nothing when no second message came under the id", () => {
+        expect(line()).toBeNull();
+    });
+
+    it("says where the leader stood on the first of two messages under one id", () => {
+        expect(line("dismissed")).toContain("Your leader dismissed the first one");
+        cleanup();
+        expect(line("confirmed")).toContain("The first one was already confirmed");
+        cleanup();
+        expect(line("waiting")).toContain("had not answered the first one");
+        cleanup();
+        expect(line("raised")).toContain("The first had already been passed to you");
+        cleanup();
+        expect(line("something-new")).toBe("Two different messages arrived under this message's id.");
+    });
+});
+
+describe("the Needs-you card's line on failed checks", () => {
+    const line = (failedChecks?: string[], over: Partial<JektMessageNode> = {}, collision?: string) => {
+        const { container } = render(() => (
+            <JektNeedsYouCard
+                jekt={jekt(over)}
+                earlier={0}
+                collision={collision}
+                failedChecks={failedChecks}
+                onShow={vi.fn()}
+                onDismiss={vi.fn()}
+                close={vi.fn()}
+            />
+        ));
+        const text = container.querySelector(".jekt-needs-you-failed")?.textContent ?? null;
+        cleanup();
+        return text;
+    };
+
+    it("says nothing when no check failed", () => {
+        expect(line()).toBeNull();
+    });
+
+    it("names each check that failed", () => {
+        expect(line(["host"])).toBe("A check of this message failed: this computer's own (host) signature.");
+        expect(line(["review"], { sig: "invalid" })).toBe("A check of this message failed: the review signature.");
+        expect(line(["channel"])).toBe("A check of this message failed: the signature of another AgentMux on this computer (channel).");
+        expect(line(["lan", "wan"])).toBe("A check of this message failed: the LAN signature and the cloud relay (WAN) signature.");
+        expect(line(["added-later"])).toBe("A check of this message failed: another signature.");
+    });
+
+    it("says so when AgentMux did not keep whether a check failed", () => {
+        expect(line([])).toBe("AgentMux did not keep whether a check of this message failed.");
+    });
+
+    it("names a review signature that only arrived late once, in the trust line", () => {
+        expect(line(["review"], { sig: "expired" })).toBeNull();
+        expect(line(["review", "wan"], { sig: "expired" })).toBe("A check of this message failed: the cloud relay (WAN) signature.");
+    });
+
+    it("says that the checks are those of two messages when two came under the id", () => {
+        const both = "A check of at least one of the two messages failed: the review signature.";
+        expect(line(["review"], {}, "waiting")).toBe(both);
+        expect(line(["review"], { sig: "expired" }, "waiting")).toBe(both);
+    });
+});
+
 describe("the Needs-you card's trust line", () => {
     it("says a late but genuine signature expired and arrived late, muted", () => {
         const line = card({ sig: "expired" });

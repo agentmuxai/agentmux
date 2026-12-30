@@ -36,10 +36,19 @@ vi.mock("@/app/store/rpc-api", () => ({
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+// What srv says of the running process; nothing unless a test sets it.
+const processSaid = vi.hoisted(() => ({ value: undefined as { running: boolean; observedModel?: string } | undefined }));
+vi.mock("../process-runtime", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../process-runtime")>()),
+    useProcessRuntime: () => () => processSaid.value,
+}));
 const rememberRuntime = vi.fn();
 vi.mock("../remembered-runtime", () => ({ rememberRuntime: (...a: unknown[]) => rememberRuntime(...a) }));
 const patchRuntime = vi.fn();
 vi.mock("../runtime-apply", () => ({ patchRuntime: (...a: unknown[]) => patchRuntime(...a), applyRuntimeChange: vi.fn() }));
+
+const dropRouteRow = vi.fn();
+vi.mock("../failure/unusable-route-row", () => ({ dropUnusableRouteFailure: (...a: unknown[]) => dropRouteRow(...a) }));
 
 const LEVELS = [
     { value: "xhigh", label: "Extra High" },
@@ -76,6 +85,7 @@ async function open() {
 }
 
 beforeEach(() => {
+    processSaid.value = undefined;
     _resetHarnessRefreshForTests();
     patchRuntime.mockReset().mockResolvedValue({});
     rememberRuntime.mockReset();
@@ -91,6 +101,14 @@ describe("AgentRuntimeDropup for an ACP harness", () => {
     it("shows the model and effort the harness runs on its trigger, with the harness's own names", () => {
         renderDropup(paneMeta("grok-4.7", "high"));
         expect(screen.getByRole("button", { name: /Runtime settings: Grok 4\.7 · High/ })).toBeInTheDocument();
+    });
+
+    it("never says the harness answered with another model than the one asked for: nothing asked it for Claude's default", () => {
+        processSaid.value = { running: true, observedModel: "grok-4.7" };
+        render(() => <AgentRuntimeDropup blockId="block-1" blockAtom={() => ({ meta: paneMeta("grok-4.7", "high") }) as Block} providerId="grok" lastReplyModel="grok-4.7" />);
+        const trigger = screen.getByRole("button", { name: /Runtime settings/i });
+        expect(trigger).toHaveAccessibleName("Runtime settings: Grok 4.7 · High");
+        expect(trigger.textContent).not.toContain("⚠");
     });
 
     it("lists the models the harness reported and the levels of the running model, with no Mode, and no routes when none serve it", async () => {
@@ -217,6 +235,37 @@ describe("AgentRuntimeDropup model routes for an ACP harness", () => {
         expect(screen.getByRole("option", { name: /Grok 4\.7 Fast/ })).toHaveAttribute("aria-selected", "false");
     });
 
+    it("starts a fresh session on an ACP harness's own model with the switch on, saving without moving the open session", async () => {
+        modelPanel.mockResolvedValue(routed());
+        renderDropup(paneMeta("grok-4.7", "high"));
+        await openRoute();
+        await userEvent.click(screen.getByRole("option", { name: /Start a fresh session/ }));
+        await userEvent.click(screen.getByRole("option", { name: /Grok 4\.5/ }));
+        expect(setMeta).toHaveBeenCalledWith({}, { oref: "block:block-1", meta: { "agent:harness-choice": { model: "grok-4.5" } } });
+        expect(switchOption).not.toHaveBeenCalled();
+        expect(patchRuntime).toHaveBeenCalledWith("block-1", expect.anything(), { model: "grok-4.5" }, expect.any(Function), { restart: false });
+        expect(moveAgent).toHaveBeenCalledTimes(1);
+        expect(moveAgent).toHaveBeenCalledWith(
+            {},
+            { blockid: "block-1", route: "", model: "grok-4.5", restart: false, fresh: true, handoff: null },
+            { timeout: 120_000 }
+        );
+        expect(screen.getByRole("option", { name: /Start a fresh session/ })).toHaveAttribute("aria-selected", "false");
+    });
+
+    it("makes no switch call when an ACP harness runtime save fails with the fresh choice on", async () => {
+        modelPanel.mockResolvedValue(routed());
+        patchRuntime.mockRejectedValueOnce(new Error("rpc down"));
+        renderDropup(paneMeta("grok-4.7", "high"));
+        await openRoute();
+        await userEvent.click(screen.getByRole("option", { name: /Start a fresh session/ }));
+        await userEvent.click(screen.getByRole("option", { name: /Grok 4\.5/ }));
+        expect(switchOption).not.toHaveBeenCalled();
+        expect(moveAgent).not.toHaveBeenCalled();
+        expect(await screen.findByRole("button", { name: /last change failed to apply/ })).toBeInTheDocument();
+        expect(screen.getByRole("option", { name: /Start a fresh session/ })).toHaveAttribute("aria-selected", "true");
+    });
+
     it("leaves a route for the harness's own model by saving the pick and restarting off the route", async () => {
         modelPanel.mockResolvedValue(routed({}, true));
         renderDropup(onRoute());
@@ -237,6 +286,16 @@ describe("AgentRuntimeDropup model routes for an ACP harness", () => {
         expect(moved).toHaveBeenCalledTimes(1);
         await userEvent.click(screen.getByRole("option", { name: /Grok 4\.5/ }));
         expect(moved).toHaveBeenCalledTimes(1);
+    });
+
+    it("takes down the pane's saved-route failure once a model is picked", async () => {
+        modelPanel.mockResolvedValue(routed());
+        dropRouteRow.mockClear();
+        renderDropup(paneMeta("grok-4.7", "high"));
+        await openRoute();
+        expect(dropRouteRow).not.toHaveBeenCalled();
+        await userEvent.click(screen.getByRole("option", { name: /GLM 5/ }));
+        expect(dropRouteRow).toHaveBeenCalledWith("block-1");
     });
 
     it("offers the routes to a harness that has reported no model of its own", async () => {

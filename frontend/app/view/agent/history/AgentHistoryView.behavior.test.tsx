@@ -34,7 +34,7 @@ const release = async (kind: "count" | "range") => {
 };
 const ev = (event: object): string => JSON.stringify(event);
 const text = (content: string) => ev({ type: "text", content });
-const user = (message: string) => ev({ type: "user_message", message });
+const user = (message: string) => ev({ type: "user", message: { role: "user", content: message }, amx: { v: 1, verified: true, origin: { kind: "user" } } });
 const fmt = (v: unknown): string => JSON.stringify(v, (_k, x) => (typeof x === "function" ? "fn" : x)) ?? "undefined";
 
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
@@ -131,6 +131,7 @@ vi.mock("./HistoryNavigator", async (orig) => ({
 const [following, setFollowing] = createSignal(true);
 
 import { AgentHistoryView, HISTORY_PAGE, HISTORY_PUBLISH_MIN_INTERVAL_MS } from "./AgentHistoryView";
+import { resetHistoryPlacesForTests } from "./history-place";
 
 const flush = async (ms = 0) => {
     await vi.advanceTimersByTimeAsync(ms);
@@ -174,6 +175,7 @@ beforeEach(() => {
 });
 afterEach(() => {
     cleanup();
+    resetHistoryPlacesForTests();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.useRealTimers();

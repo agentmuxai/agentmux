@@ -45,7 +45,7 @@
 //!    only after the view is added to a Widget hierarchy via `AddedToWidget`.
 //! 2. Look up the cached primary `CefWindow` from `state.windows`
 //!    (populated by `AgentMuxWindowDelegate::on_window_created`).
-//! 3. `window.add_overlay_view(view, DockingMode::CUSTOM, can_activate=1)`
+//! 3. `window.add_overlay_view(view, DockingMode::CUSTOM, can_activate)`
 //!    returns an `OverlayController`. CEF then creates the underlying
 //!    Browser, which fires `on_after_created` on our existing handler — same
 //!    callback path as the Windows pane (`callbacks::on_after_created_browser_pane`).
@@ -59,6 +59,7 @@
 //! the rest of the pane API (`navigate`, frame access, etc.) works through the
 //! same Browser-handle path as on Windows.
 
+use crate::browser_pane::identity::address_for_log;
 use std::sync::Arc;
 
 use cef::{
@@ -153,10 +154,34 @@ pub(crate) fn place_overlay(controller: &cef::OverlayController, window: Option<
 /// origin, was cut where that ran past the window's edge, and kept the cut size at its new origin: the
 /// page stayed short of its pane until the next layout change. With the origin first, the size is set
 /// where the pane ends up, so it is cut only if the rect itself is outside the window.
+///
+/// Then the origin again. CEF drops a change that would leave an overlay with empty bounds, so on one
+/// that has none yet (a pane opened into a hidden tab) the first origin is lost, and the size is set at
+/// the window's top left corner.
 #[cfg(any(not(target_os = "windows"), test))]
 fn place_at(controller: &impl OverlayPlace, rect: &Rect) {
     controller.set_origin(rect.x, rect.y);
     controller.set_extent(rect.width, rect.height);
+    controller.set_origin(rect.x, rect.y);
+}
+
+/// `add_overlay_view`'s `can_activate` for a pane's overlay.
+///
+/// Linux needs it: there a window takes keyboard focus only if every window it is in may take it, and one
+/// that may not be activated may not. In such an overlay a click still puts the caret in the page's field and
+/// Views reports the pane as focused, but `document.hasFocus()` stays false and no key reaches the page.
+///
+/// Elsewhere it stays off. On macOS an activatable overlay takes key and main status from the window, and
+/// the app's own page stops taking clicks; there the page gets the keyboard when `give_pane_overlay_key`
+/// makes its window key.
+const fn overlay_can_activate(linux: bool) -> std::os::raw::c_int {
+    linux as std::os::raw::c_int
+}
+
+/// How a pane's page view is made. The base under a page is white, as in every browser: a page that sets no colours of
+/// its own is black text on it. (Black here left such a page black on black: it looked empty.)
+fn pane_settings() -> BrowserSettings {
+    BrowserSettings { windowless_frame_rate: 60, background_color: 0xFFFF_FFFF, ..Default::default() }
 }
 
 /// Create a Views-based browser pane on the CEF UI thread, in `jar` (a named
@@ -177,7 +202,7 @@ pub fn create_browser_pane_view(
     tracing::info!(
         block_id = %block_id,
         label = %label,
-        url = %url,
+        url = %address_for_log(&block_id, &url),
         window_label = %window_label,
         x = rect.x, y = rect.y, w = rect.width, h = rect.height,
         "[browser-pane] views: create_browser_pane_view begin"
@@ -214,7 +239,7 @@ pub fn create_browser_pane_view(
 
     // 3. Build the per-pane CEF Client (handler with is_browser_pane = true).
     let handler = crate::client::AgentMuxHandler::new_for_creation(state.clone(), true, &label);
-    let mut client = Some(crate::client::AgentMuxClient::new(handler, true, false));
+    let mut client = Some(crate::client::AgentMuxClient::for_handler(handler, true, false));
 
     // 4. BrowserViewDelegate. Reuse the same delegate as the main browser —
     //    its on_popup_browser_view_created behavior (popups → new top-level
@@ -222,11 +247,7 @@ pub fn create_browser_pane_view(
     let mut view_delegate =
         crate::app::AgentMuxBrowserViewDelegate::new(RuntimeStyle::ALLOY);
 
-    let settings = BrowserSettings {
-        windowless_frame_rate: 60,
-        background_color: 0xFF000000, // opaque black baseline
-        ..Default::default()
-    };
+    let settings = pane_settings();
 
     let url_cef = CefString::from(url.as_str());
 
@@ -281,15 +302,12 @@ pub fn create_browser_pane_view(
     //    myself" — the corner modes (TOP_LEFT etc.) IGNORE subsequent
     //    set_bounds calls (verified empirically: spike with TOP_LEFT showed
     //    set_bounds returning success but bounds() reading back as 0,0,0,0).
-    //    can_activate=1 — pane should be able to receive keyboard focus
-    //    (clicking inside the pane focuses it).
+    //    can_activate: `overlay_can_activate`.
     let mut view = View::from(&pane_view);
     let overlay_controller = parent_window.add_overlay_view(
         Some(&mut view),
         DockingMode::CUSTOM,
-        0, // can_activate=0: overlay never steals key/main status.
-           // RWHVC::mouseDown: processes clicks because we swizzle
-           // NativeWidgetMacNSWindow::isMainWindow → YES in the task.
+        overlay_can_activate(cfg!(target_os = "linux")),
     );
 
     let overlay_controller = match overlay_controller {
@@ -315,7 +333,7 @@ pub fn create_browser_pane_view(
     // that MAY commit the bounds on Linux but silently does nothing on macOS
     // (readback: oc_w=0 oc_h=0). Without committed bounds the overlay defaults
     // to filling the entire parent window, which (a) covers the UI with the
-    // pane's opaque-black background_color and (b) intercepts all mouse events
+    // pane's opaque background_color and (b) intercepts all mouse events
     // for the window — the "black screen + UI freeze" bug.
     //
     // macOS strategy (v15): [NSWindow windowWithWindowNumber:] was removed in
@@ -638,7 +656,7 @@ pub(crate) fn resize_browser_pane_view_inner(
         // now. The full task below re-shows the pane, which makes CEF reset
         // its frame and needs a repair 50 ms later; run on every resize tick,
         // that kept panes ~0.3 s behind a window drag
-        // (ANALYSIS_MACOS_WINDOW_PAINT_2026_10_10.md §6.2).
+        // (ANALYSIS_MACOS_WINDOW_PAINT_2026_10_10 §6.2).
         let base = crate::browser_panes::bounds::layout_base(label);
         if crate::ui_tasks::move_shown_pane_overlay(&controller, overlay_wnum, &rect, base.as_ref()) {
             return None;
@@ -740,7 +758,7 @@ pub fn detach_browser_pane_view(state: &Arc<AppState>, label: &str) {
     crate::browser_panes::bounds::note_layout_base(label, None);
     #[cfg(not(target_os = "macos"))]
     crate::browser_panes::views_clip::forget(label);
-    let Some((_, controller)) = entry else {
+    let Some((window_label, controller)) = entry else {
         tracing::debug!(
             label = %label,
             "[browser-pane] views: detach requested but no OverlayController found"
@@ -774,7 +792,7 @@ pub fn detach_browser_pane_view(state: &Arc<AppState>, label: &str) {
         state
             .pending_overlay_destroy
             .lock()
-            .insert(label.to_string(), controller);
+            .insert(label.to_string(), (window_label, controller));
         host.close_browser(1);
         tracing::info!(
             label = %label,
@@ -794,7 +812,12 @@ pub fn detach_browser_pane_view(state: &Arc<AppState>, label: &str) {
 
 #[cfg(test)]
 mod place_tests {
-    use super::{dip_rect, place_at, OverlayPlace, Rect};
+    use super::{dip_rect, overlay_can_activate, pane_settings, place_at, OverlayPlace, Rect};
+
+    #[test]
+    fn a_page_with_no_colours_of_its_own_is_drawn_on_opaque_white() {
+        assert_eq!(pane_settings().background_color, 0xFFFF_FFFF);
+    }
 
     /// A pane's rect is in physical pixels; Views takes it in units of the display's scale. The one
     /// macOS sizes a new pane with before its frame is set, so a 2x display gets half of it.
@@ -808,7 +831,7 @@ mod place_tests {
     }
     use std::cell::Cell;
 
-    /// An overlay as CEF keeps one: every new bounds is cut to the window's.
+    /// An overlay as CEF keeps one: empty new bounds are dropped, and others are cut to the window's.
     struct Overlay {
         window: (i32, i32),
         bounds: Cell<(i32, i32, i32, i32)>,
@@ -819,6 +842,9 @@ mod place_tests {
             Self { window, bounds: Cell::new(bounds) }
         }
         fn cut(&self, (x, y, w, h): (i32, i32, i32, i32)) {
+            if w <= 0 || h <= 0 {
+                return;
+            }
             let (right, bottom) = ((x + w).min(self.window.0), (y + h).min(self.window.1));
             self.bounds.set((x, y, (right - x).max(0), (bottom - y).max(0)));
         }
@@ -859,10 +885,27 @@ mod place_tests {
         assert_eq!(overlay.bounds.get(), (2000, 1000, 689, 470));
     }
 
+    /// A pane opened into a hidden tab is made with an empty rect, and placed when its tab is shown.
+    #[test]
+    fn an_overlay_with_no_bounds_yet_takes_its_whole_rect() {
+        let overlay = Overlay::at((2689, 1470), (0, 0, 0, 0));
+        place_at(&overlay, &rect(0, 0, 0, 0));
+        place_at(&overlay, &rect(1349, 134, 661, 859));
+        assert_eq!(overlay.bounds.get(), (1349, 134, 661, 859));
+    }
+
     #[test]
     fn a_rect_past_the_window_is_cut_to_it() {
         let overlay = Overlay::at((1000, 800), (0, 0, 500, 400));
         place_at(&overlay, &rect(600, 500, 500, 400));
         assert_eq!(overlay.bounds.get(), (600, 500, 400, 300));
+    }
+
+    /// A page in a pane gets no key on Linux unless its overlay may be activated; on macOS an overlay that
+    /// may be takes clicks from the app's page.
+    #[test]
+    fn a_pane_overlay_may_be_activated_on_linux_only() {
+        assert_eq!(overlay_can_activate(true), 1);
+        assert_eq!(overlay_can_activate(false), 0);
     }
 }

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! `lan:firewall:setup`: the person asks AgentMux to let other computers reach it through Windows Firewall
-//! (`docs/specs/SPEC_LAN_FIREWALL_SETUP_2026_10_01.md` 4.2). Taken from the AgentMux window only: Windows then asks
+//! (`SPEC_LAN_FIREWALL_SETUP_2026_10_01` 4.2). Taken from the AgentMux window only: Windows then asks
 //! for administrator permission, and that prompt should follow the person's own click.
 
 use serde::{Deserialize, Serialize};

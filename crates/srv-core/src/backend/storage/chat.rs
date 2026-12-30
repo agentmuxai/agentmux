@@ -17,7 +17,7 @@ use crate::backend::chat::rules::{
     MAX_MEMBERS, MAX_MENTIONS, MAX_NAME_CHARS, MAX_TOPIC_CHARS,
 };
 use crate::backend::chat::{
-    ChatAttachment, ChatAttachmentKind, ChatAttachmentRef, ChatConversation, ChatConversationKind, ChatError, ChatMember, ChatMessage,
+    local_person, ChatAttachment, ChatAttachmentKind, ChatAttachmentRef, ChatConversation, ChatConversationKind, ChatError, ChatMember, ChatMessage,
     ChatMessageState, ChatPrincipal, ChatPrincipalKind, ChatReaction, ChatRole, ChatUnread,
 };
 
@@ -68,6 +68,7 @@ pub(crate) const SCHEMA: &str = "
         mentions     TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS idx_chat_message_conversation ON chat_message(conversation, seq);
+    CREATE INDEX IF NOT EXISTS idx_chat_message_written ON chat_message(conversation, id);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_message_client ON chat_message(conversation, author_kind, author_id, client_id) WHERE client_id IS NOT NULL;
     CREATE TABLE IF NOT EXISTS chat_reaction (
         message TEXT NOT NULL REFERENCES chat_message(id) ON DELETE CASCADE,
@@ -85,6 +86,10 @@ pub(crate) const SCHEMA: &str = "
         size    INTEGER NOT NULL DEFAULT 0,
         kind    TEXT NOT NULL DEFAULT 'file',
         PRIMARY KEY (message, hash)
+    );
+    CREATE TABLE IF NOT EXISTS chat_sync_cursor (
+        conversation TEXT PRIMARY KEY REFERENCES chat_conversation(id) ON DELETE CASCADE,
+        after_id     TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS chat_outbox (
         id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -107,14 +112,22 @@ pub(crate) const SCHEMA: &str = "
         INSERT INTO chat_search(rowid, body) VALUES (new.seq, new.body);
     END;";
 
+/// A direct message has no home (each side keeps its own): a stored one that names another machine as its home goes, with
+/// what still waited to be sent from it.
+const DROP_HOMED_DMS: &str = "
+    DELETE FROM chat_outbox WHERE message IN (SELECT m.id FROM chat_message m JOIN chat_conversation c ON c.id = m.conversation WHERE c.kind = 'dm' AND c.home_instance <> '');
+    DELETE FROM chat_conversation WHERE kind = 'dm' AND home_instance <> '';";
+
 /// Create the tables (on an open connection), and index the messages stored before the search index existed.
 pub(crate) fn apply_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
     conn.execute_batch(SCHEMA)?;
+    conn.execute_batch(DROP_HOMED_DMS)?;
     let (messages, indexed): (i64, i64) =
         conn.query_row("SELECT (SELECT COUNT(*) FROM chat_message), (SELECT COUNT(*) FROM chat_search_docsize)", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
     if messages > 0 && indexed == 0 {
         conn.execute("INSERT INTO chat_search(chat_search) VALUES ('rebuild')", [])?;
     }
+    super::chat_departed::end_deleted_agents_memberships(conn, None)?;
     Ok(())
 }
 
@@ -300,6 +313,24 @@ impl Store {
         Ok(id)
     }
 
+    /// Whether this machine's own Chat keeps anything under the person `id`: a membership, a message or a reaction in a
+    /// conversation kept here (a direct message is one), or a block on them. A copy of a conversation another computer
+    /// keeps lists whoever its keeper lists, so it does not count.
+    pub fn chat_knows_person(&self, id: &str) -> Result<bool, ChatError> {
+        let conn = self.conn().lock().unwrap();
+        Ok(conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM chat_member m JOIN chat_conversation c ON c.id = m.conversation
+                            WHERE c.home_instance = '' AND m.kind = ?1 AND m.id = ?2)
+                 OR EXISTS(SELECT 1 FROM chat_message g JOIN chat_conversation c ON c.id = g.conversation
+                            WHERE c.home_instance = '' AND g.author_kind = ?1 AND g.author_id = ?2)
+                 OR EXISTS(SELECT 1 FROM chat_reaction r JOIN chat_message g ON g.id = r.message
+                            JOIN chat_conversation c ON c.id = g.conversation WHERE c.home_instance = '' AND r.kind = ?1 AND r.id = ?2)
+                 OR EXISTS(SELECT 1 FROM chat_block WHERE kind = ?1 AND id = ?2)",
+            params![ChatPrincipalKind::Person.as_str(), id],
+            |r| r.get(0),
+        )?)
+    }
+
     /// The ids of the conversations `who` is a member of (not the system ones): where a drone posts its runs.
     pub fn chat_member_conversations(&self, who: &ChatPrincipal) -> Result<Vec<String>, ChatError> {
         let conn = self.conn().lock().unwrap();
@@ -435,31 +466,40 @@ impl Store {
         let conn = self.conn().lock().unwrap();
         require_visible(&conn, conversation, me)?;
         let joined = join_seq_of(&conn, conversation, me)?;
-        let seq_of = |id: &str| -> Result<i64, ChatError> {
-            conn.query_row("SELECT seq FROM chat_message WHERE id = ?1 AND conversation = ?2", params![id, conversation], |r| r.get(0))
+        // A page of history is in the order the messages were written (their ids), not the order they arrived (`seq`): a
+        // computer that was away gets older messages after newer ones. `seq` still says what arrived after `me` joined, and an
+        // `after` page is in that order, so that its last message is the one to go on from.
+        let known = |id: &str| -> Result<(), ChatError> {
+            conn.query_row("SELECT 1 FROM chat_message WHERE id = ?1 AND conversation = ?2", params![id, conversation], |_| Ok(()))
                 .optional()?
                 .ok_or_else(|| ChatError::NotFound("that message".to_string()))
         };
         let seqs: Vec<i64> = if let Some(a) = after {
-            let from = seq_of(a)?;
+            // `after` is what has arrived since that message, not what was written since: a late one is not missed.
+            let from: i64 = conn
+                .query_row("SELECT seq FROM chat_message WHERE id = ?1 AND conversation = ?2", params![a, conversation], |r| r.get(0))
+                .optional()?
+                .ok_or_else(|| ChatError::NotFound("that message".to_string()))?;
             let mut stmt = conn.prepare("SELECT seq FROM chat_message WHERE conversation = ?1 AND seq > ?2 AND seq > ?3 ORDER BY seq ASC LIMIT ?4")?;
             let rows = stmt.query_map(params![conversation, from, joined, limit], |r| r.get(0))?;
             rows.collect::<Result<_, _>>()?
         } else {
-            let upto = match before {
-                Some(b) => seq_of(b)?,
-                None => i64::MAX,
-            };
-            let mut stmt = conn.prepare("SELECT seq FROM chat_message WHERE conversation = ?1 AND seq < ?2 AND seq > ?3 ORDER BY seq DESC LIMIT ?4")?;
-            let rows = stmt.query_map(params![conversation, upto, joined, limit], |r| r.get(0))?;
+            if let Some(b) = before {
+                known(b)?;
+            }
+            let mut stmt = conn.prepare("SELECT seq FROM chat_message WHERE conversation = ?1 AND (?2 IS NULL OR id < ?2) AND seq > ?3 ORDER BY id DESC LIMIT ?4")?;
+            let rows = stmt.query_map(params![conversation, before, joined, limit], |r| r.get(0))?;
             let mut newest_first: Vec<i64> = rows.collect::<Result<_, _>>()?;
             newest_first.reverse();
             newest_first
         };
         let mut messages = seqs.iter().map(|s| message_by_seq(&conn, *s)).collect::<Result<Vec<_>, _>>()?;
         super::chat_block::mark_collapsed(&conn, me, &mut messages)?;
-        let has_older = seqs.first().is_some_and(|first| exists_before(&conn, conversation, *first, joined));
-        let has_newer = seqs.last().is_some_and(|last| exists_after(&conn, conversation, *last));
+        let has_older = messages.iter().map(|m| &m.id).min().is_some_and(|first| exists_before(&conn, conversation, first, joined));
+        let has_newer = match after {
+            Some(_) => seqs.iter().max().is_some_and(|last| exists_arrived_after(&conn, conversation, *last)),
+            None => messages.last().is_some_and(|last| exists_after(&conn, conversation, &last.id, joined)),
+        };
         Ok(MessagePage { messages, has_older, has_newer })
     }
 
@@ -475,20 +515,18 @@ impl Store {
             return Ok(SearchPage { messages: vec![], has_more: false });
         };
         let joined = join_seq_of(&conn, conversation, me)?;
-        let upto = match before {
-            Some(id) => conn
-                .query_row("SELECT seq FROM chat_message WHERE id = ?1 AND conversation = ?2", params![id, conversation], |r| r.get(0))
+        if let Some(id) = before {
+            conn.query_row("SELECT 1 FROM chat_message WHERE id = ?1 AND conversation = ?2", params![id, conversation], |_| Ok(()))
                 .optional()?
-                .ok_or_else(|| ChatError::NotFound("that message".to_string()))?,
-            None => i64::MAX,
-        };
+                .ok_or_else(|| ChatError::NotFound("that message".to_string()))?;
+        }
         // One more than a page, to know whether there is another. The expression is a bound parameter, never part of the SQL.
         let mut stmt = conn.prepare(
             "SELECT m.seq FROM chat_search JOIN chat_message m ON m.seq = chat_search.rowid
-              WHERE chat_search MATCH ?1 AND m.conversation = ?2 AND m.seq > ?3 AND m.seq < ?4 AND m.deleted = 0
-              ORDER BY m.seq DESC LIMIT ?5",
+              WHERE chat_search MATCH ?1 AND m.conversation = ?2 AND m.seq > ?3 AND (?4 IS NULL OR m.id < ?4) AND m.deleted = 0
+              ORDER BY m.id DESC LIMIT ?5",
         )?;
-        let rows = stmt.query_map(params![expression, conversation, joined, upto, limit + 1], |r| r.get::<_, i64>(0))?;
+        let rows = stmt.query_map(params![expression, conversation, joined, before, limit + 1], |r| r.get::<_, i64>(0))?;
         let mut seqs: Vec<i64> = rows.collect::<Result<_, _>>()?;
         let has_more = seqs.len() as i64 > limit;
         seqs.truncate(limit as usize);
@@ -510,10 +548,12 @@ impl Store {
     pub fn chat_mark_read(&self, conversation: &str, me: &ChatPrincipal, up_to: &str) -> Result<ChatUnread, ChatError> {
         let conn = self.conn().lock().unwrap();
         require_visible(&conn, conversation, me)?;
-        let seq: i64 = conn
-            .query_row("SELECT seq FROM chat_message WHERE id = ?1 AND conversation = ?2", params![up_to, conversation], |r| r.get(0))
+        conn.query_row("SELECT 1 FROM chat_message WHERE id = ?1 AND conversation = ?2", params![up_to, conversation], |_| Ok(()))
             .optional()?
             .ok_or_else(|| ChatError::NotFound("that message".to_string()))?;
+        // A reader sees messages in id order, and an id carries its author's clock: what is shown above `up_to` may have
+        // arrived after it. Read through the latest arrival of them all, or it stays unread for ever.
+        let seq: i64 = conn.query_row("SELECT MAX(seq) FROM chat_message WHERE conversation = ?1 AND id <= ?2", params![conversation, up_to], |r| r.get(0))?;
         conn.execute(
             "UPDATE chat_member SET read_seq = MAX(read_seq, ?4) WHERE conversation = ?1 AND kind = ?2 AND id = ?3",
             params![conversation, me.kind.as_str(), me.id, seq],
@@ -622,6 +662,12 @@ impl Store {
         if by.kind != ChatPrincipalKind::Person {
             return Err(ChatError::Forbidden("only a person adds members".to_string()));
         }
+        // A conversation shared with other computers takes nobody new once this computer's person has left it: the newcomer's
+        // computer would refuse one without them.
+        if has_remote_people(&conn, conversation)? && role_in(&conn, conversation, &local_person())?.is_none() {
+            let what = if kind == ChatConversationKind::Channel { "channel" } else { "group" };
+            return Err(ChatError::Forbidden(format!("The person whose computer keeps this {what} has left it, so nobody can be added. Start a new {what}.")));
+        }
         let count: i64 = conn.query_row("SELECT COUNT(*) FROM chat_member WHERE conversation = ?1", params![conversation], |r| r.get(0))?;
         let already = role_in(&conn, conversation, member)?.is_some();
         if !already && count as usize >= MAX_MEMBERS {
@@ -704,7 +750,8 @@ fn kind_of_name(name: &str) -> ChatAttachmentKind {
 }
 
 /// The message a post would store again: the one with the id the author's machine gave it, or the one the same author sent in this conversation
-/// under the same client id. A given id that belongs to another conversation is refused.
+/// under the same client id, or the author's own message the client id names (how a stored message is sent again: its reader has no client id).
+/// A given id that belongs to another conversation is refused.
 fn already_stored(
     tx: &rusqlite::Transaction<'_>,
     conversation: &str,
@@ -724,7 +771,7 @@ fn already_stored(
     let Some(client_id) = client_id else { return Ok(None) };
     let id: Option<String> = tx
         .query_row(
-            "SELECT id FROM chat_message WHERE conversation = ?1 AND author_kind = ?2 AND author_id = ?3 AND client_id = ?4",
+            "SELECT id FROM chat_message WHERE conversation = ?1 AND author_kind = ?2 AND author_id = ?3 AND (client_id = ?4 OR id = ?4)",
             params![conversation, author.kind.as_str(), author.id, client_id],
             |r| r.get(0),
         )
@@ -746,7 +793,7 @@ pub(super) fn insert_member(conn: &Connection, conversation: &str, who: &ChatPri
 fn dm_between(conn: &Connection, a: &ChatPrincipal, b: &ChatPrincipal) -> Result<Option<String>, rusqlite::Error> {
     conn.query_row(
         "SELECT c.id FROM chat_conversation c
-          WHERE c.kind = 'dm'
+          WHERE c.kind = 'dm' AND c.home_instance = ''
             AND EXISTS (SELECT 1 FROM chat_member m WHERE m.conversation = c.id AND m.kind = ?1 AND m.id = ?2)
             AND EXISTS (SELECT 1 FROM chat_member m WHERE m.conversation = c.id AND m.kind = ?3 AND m.id = ?4)
           LIMIT 1",
@@ -823,10 +870,10 @@ fn join_seq_of(conn: &Connection, conversation: &str, me: &ChatPrincipal) -> Res
         .unwrap_or(0))
 }
 
-fn exists_before(conn: &Connection, conversation: &str, seq: i64, join_seq: i64) -> bool {
+fn exists_before(conn: &Connection, conversation: &str, id: &str, join_seq: i64) -> bool {
     conn.query_row(
-        "SELECT 1 FROM chat_message WHERE conversation = ?1 AND seq < ?2 AND seq > ?3 LIMIT 1",
-        params![conversation, seq, join_seq],
+        "SELECT 1 FROM chat_message WHERE conversation = ?1 AND id < ?2 AND seq > ?3 LIMIT 1",
+        params![conversation, id, join_seq],
         |_| Ok(true),
     )
     .optional()
@@ -835,7 +882,19 @@ fn exists_before(conn: &Connection, conversation: &str, seq: i64, join_seq: i64)
     .unwrap_or(false)
 }
 
-fn exists_after(conn: &Connection, conversation: &str, seq: i64) -> bool {
+fn exists_after(conn: &Connection, conversation: &str, id: &str, join_seq: i64) -> bool {
+    conn.query_row(
+        "SELECT 1 FROM chat_message WHERE conversation = ?1 AND id > ?2 AND seq > ?3 LIMIT 1",
+        params![conversation, id, join_seq],
+        |_| Ok(true),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .unwrap_or(false)
+}
+
+fn exists_arrived_after(conn: &Connection, conversation: &str, seq: i64) -> bool {
     conn.query_row("SELECT 1 FROM chat_message WHERE conversation = ?1 AND seq > ?2 LIMIT 1", params![conversation, seq], |_| Ok(true))
         .optional()
         .ok()

@@ -7,7 +7,7 @@
 //! A pane is recorded when Browser `signin` typed a saved login into it (the fill is the closest
 //! thing srv sees to a sign-in: the page finishes it). The record is in memory and ends with the
 //! pane. A profile's panes share their cookies, so a pane only matters when no other pane of the
-//! same profile is recorded for the site; an Incognito pane has a jar of its own, so it is always the only one.
+//! same jar is recorded for the site (an Incognito jar is its identity: panes that share it share the session).
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -17,9 +17,10 @@ use parking_lot::Mutex;
 /// Block id to the `(jar, site)` pairs the agent signed in on there.
 static SIGNED_IN: LazyLock<Mutex<HashMap<String, Vec<(String, String)>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// The cookie jar a pane's page uses: its profile, or a jar of its own when it is Incognito.
-pub(crate) fn jar_of(block_id: &str, profile: &str, incognito: bool) -> String {
-    if incognito { format!("incognito:{block_id}") } else { profile.to_string() }
+/// The cookie jar a pane's page uses: its profile, or its Incognito identity. Panes that share an Incognito
+/// identity (a popup inherits its opener's) share one jar, so they are keyed by the identity, not by the pane.
+pub(crate) fn jar_of(profile: &str, incognito_identity: Option<&str>) -> String {
+    incognito_identity.map_or_else(|| profile.to_string(), str::to_string)
 }
 
 /// Note that `block_id` was signed in to `site` in `jar`.
@@ -54,7 +55,7 @@ pub(crate) fn only_session_sites(block_id: &str) -> Vec<String> {
 /// What Browser `close` answers when it stopped short of closing: what the close would lose, and how to go on.
 pub(crate) fn warning(sites: &[String]) -> String {
     let what = if let [one] = sites { format!("the only signed-in session for {one}") } else { format!("the only signed-in sessions for {}", sites.join(", ")) };
-    format!("this pane holds {what}; closing it signs you out. Pass force: true to close it anyway")
+    format!("this pane holds {what}; closing it signs you out of the page (a persistent profile keeps its cookies). Pass force: true to close it anyway")
 }
 
 #[cfg(test)]
@@ -85,11 +86,15 @@ mod tests {
         record(c, "profile:cover-test", "https://other.example");
         assert_eq!(only_session_sites(a), vec!["https://site.example".to_string()]);
         let (i, j) = ("si2-i", "si2-j");
-        let (ji, jj) = (jar_of(i, "personal", true), jar_of(j, "personal", true));
+        let (ji, jj) = (jar_of("personal", Some("incognito:aaaaaaaa-1111")), jar_of("personal", Some("incognito:bbbbbbbb-2222")));
         record(i, &ji, "https://site.example");
         record(j, &jj, "https://site.example");
         assert_eq!(only_session_sites(i).len(), 1);
-        for pane in [a, b, c, i, j] {
+        // Two panes of one Incognito identity share its jar: each covers the other.
+        let k = "si2-k";
+        record(k, &ji, "https://site.example");
+        assert!(only_session_sites(i).is_empty() && only_session_sites(k).is_empty());
+        for pane in [a, b, c, i, j, k] {
             forget(pane);
         }
     }
@@ -98,6 +103,7 @@ mod tests {
     fn the_warning_names_the_site_and_the_way_on() {
         let w = warning(&["https://site.example".to_string()]);
         assert!(w.contains("only signed-in session for https://site.example") && w.contains("force: true"), "{w}");
+        assert!(w.contains("signs you out of the page (a persistent profile keeps its cookies)"), "{w}");
         assert!(warning(&["https://a.example".into(), "https://b.example".into()]).contains("sessions for https://a.example, https://b.example"));
     }
 }

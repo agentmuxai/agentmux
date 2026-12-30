@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_KEYBINDINGS } from "./defaults";
 import { formatKey, matchKey, parseKey, type KeyEventLike } from "./keys";
 import { helpSections } from "./help";
-import { _rowsForTests, commandForKey, findConflicts, formatCommand, keybindingsVersion, matchPaneKey, resolveKey, setUserKeybindings, whenDisjoint, type KeyContext } from "./registry";
+import { _rowsForTests, chordLeaderOf, commandForKey, entryIssue, findConflicts, formatCommand, keybindingsVersion, matchPaneKey, resolveKey, setUserKeybindings, validEntries, whenDisjoint, type KeyContext } from "./registry";
 
 function ev(key: string, code: string, mods: Partial<KeyEventLike> = {}): KeyEventLike {
     return { key, code, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, ...mods };
@@ -129,6 +129,31 @@ describe("resolveKey", () => {
         expect(resolveKey(ev("v", "KeyV", { ctrlKey: true }), TERM, "mac")).toBeNull();
     });
 
+    it("matches a chord's first key by the keys pressed, not by how a binding wrote them", () => {
+        // Settings writes ctrl, alt, shift, meta; the defaults write meta first.
+        setUserKeybindings([{ key: "shift+meta+o n", command: "open:terminal" }]);
+        try {
+            const lead = ev("O", "KeyO", { metaKey: true, shiftKey: true });
+            const leader = chordLeaderOf(lead, "mac")!;
+            expect(resolveKey(ev("f", "KeyF"), NONE, "mac", leader)?.row.command).toBe("open:files");
+            expect(resolveKey(ev("n", "KeyN"), NONE, "mac", leader)?.row.command).toBe("open:terminal");
+        } finally {
+            setUserKeybindings([]);
+        }
+    });
+
+    it("keeps the default chords when a binding spells their first key another way", () => {
+        // As an agent's entry is stored: as typed, with the "mod" the docs teach.
+        setUserKeybindings([{ key: "mod+shift+o x", command: "open:terminal" }]);
+        try {
+            const lead = ev("O", "KeyO", { ctrlKey: true, shiftKey: true });
+            const leader = chordLeaderOf(lead, "other")!;
+            expect(resolveKey(ev("f", "KeyF"), NONE, "other", leader)?.row.command).toBe("open:files");
+        } finally {
+            setUserKeybindings([]);
+        }
+    });
+
     it("keeps Ctrl+P for the palette outside a terminal", () => {
         expect(resolveKey(ev("p", "KeyP", { ctrlKey: true }), NONE, "other")?.row.command).toBe("view:command-palette");
     });
@@ -247,6 +272,14 @@ describe("pane rows", () => {
 
 describe("the keybindings setting", () => {
     afterEach(() => setUserKeybindings([]));
+
+    it("takes a command by the name it is being renamed to", () => {
+        const known = (id: string) => id === "open:swarm";
+        expect(setUserKeybindings([{ key: "ctrl+shift+e", command: "open:fleet" }], known)).toEqual([]);
+        expect(validEntries([{ key: "ctrl+shift+e", command: "-open:fleet" }])).toEqual([{ key: "ctrl+shift+e", command: "-open:swarm" }]);
+        // A list not saved yet (an import) is judged the same way.
+        expect(entryIssue({ key: "ctrl+shift+e", command: "open:fleet" })).toBeNull();
+    });
     const CSE = ev("E", "KeyE", { ctrlKey: true, shiftKey: true });
     const CST = ev("T", "KeyT", { ctrlKey: true, shiftKey: true });
 

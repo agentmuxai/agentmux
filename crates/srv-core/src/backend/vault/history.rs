@@ -141,7 +141,7 @@ pub fn append(store: &Store, mut row: VaultActivityRow) {
 pub fn history_for(store: &Store, entry_id: &str, agent: Asker<'_>, limit: i64) -> Result<Vec<VaultActivity>, String> {
     let row = store.vault_get(entry_id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {entry_id}"))?;
     if let Asker::Agent(agent) = agent {
-        let allowed = store.vaults().map_err(|e| e.to_string())?.iter().find(|v| v.id == row.vault_id).is_none_or(|v| vaults::may_use(v, agent));
+        let allowed = vaults::open_to(store.vaults().map_err(|e| e.to_string())?.iter().find(|v| v.id == row.vault_id), &row.vault_id, agent);
         if !allowed {
             // The same answer as for an id that isn't there.
             return Err(format!("no entry {entry_id}"));

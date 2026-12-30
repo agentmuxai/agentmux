@@ -205,10 +205,9 @@ impl Episodes {
     }
 }
 
-/// "until Sun 7:00 PM", in this machine's time zone.
+/// "until Sun 7:00 PM", in the person's time zone.
 pub(crate) fn until_label(resets_at_ms: u64) -> Option<String> {
-    let t = chrono::DateTime::from_timestamp_millis(resets_at_ms as i64)?;
-    Some(format!("until {}", t.with_timezone(&chrono::Local).format("%a %-I:%M %p")))
+    crate::backend::person_zone::format(resets_at_ms as i64, "until %a %-I:%M %p")
 }
 
 /// The toast's body: how many agents, and why. Never the account (spec §6.2).

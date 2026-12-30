@@ -15,7 +15,8 @@ vi.mock("@floating-ui/dom", () => ({
 import { autoUpdate, computePosition, type VirtualElement } from "@floating-ui/dom";
 import { giveTitleBack, initTitleTooltips, takeTitle, tipTarget } from "./title-tooltip";
 import { beginDrag, endDrag } from "@/app/drag/drag-session";
-import { claimOpen, forgetOpen, isWarm, resetTooltipTiming } from "./tooltip-timing";
+import { claimOpen, closeOpenTips, forgetOpen, isWarm, resetTooltipTiming } from "./tooltip-timing";
+import { setOpenMenuAt } from "@/app/util/menu-at-open";
 
 let stop: () => void;
 beforeEach(() => {
@@ -596,11 +597,59 @@ describe("the delegated tooltip in the drag mode of a pane or a tab", () => {
         expect(el.getAttribute("title")).toBe("Cancel sign-in");
     });
 
+    // The press closes the handle's tip and the drag takes the pointer away. When the drag ends the browser still
+    // reports the handle as entered, from where the pointer was, and no leave follows.
+    it("keeps the dragged handle's tip away until the pointer has left the handle and come back", async () => {
+        const handle = add('<div data-hover-tip="Drag to move this pane">x</div>');
+        const other = add("<div>pane body</div>");
+        over(handle);
+        await settle(200);
+        handle.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+        const drag = beginDrag("tile");
+        endDrag("drop", drag.dragId);
+        over(handle);
+        await settle(200);
+        expect(panel()).toBeNull();
+        over(other);
+        over(handle);
+        await settle(200);
+        expect(panel()).not.toBeNull();
+    });
+
     it("shows a tip again for a hover after the drag has ended", async () => {
         const el = add('<button title="Cancel sign-in">x</button>');
         const drag = beginDrag("window-tab");
         endDrag("drop", drag.dragId);
         over(el);
+        await settle(200);
+        expect(panel()).not.toBeNull();
+    });
+});
+
+describe("with a pane's menu open", () => {
+    afterEach(() => setOpenMenuAt(null));
+
+    it("takes the open tip down and keeps it away while the pointer rests", async () => {
+        const el = add('<button title="Path">x</button>');
+        over(el);
+        await settle(200);
+        expect(panel()).not.toBeNull();
+        setOpenMenuAt(() => {});
+        closeOpenTips();
+        over(el);
+        await settle(200);
+        expect(panel()).toBeNull();
+        expect(el.getAttribute("title")).toBe("");
+    });
+
+    it("shows none outside the menu, and the menu's own", async () => {
+        const outside = add('<button title="Path">x</button>');
+        const menu = add('<div role="menu"><button title="Split Left">y</button></div>');
+        setOpenMenuAt(() => {});
+        over(outside);
+        await settle(200);
+        expect(panel()).toBeNull();
+        over(menu.firstElementChild!);
         await settle(200);
         expect(panel()).not.toBeNull();
     });

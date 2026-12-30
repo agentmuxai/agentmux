@@ -252,6 +252,22 @@ async fn read_option(probe: &Probe, socket: &Socket) -> String {
     text.strip_suffix('\n').unwrap_or(&text).to_string()
 }
 
+/// Asserts that the option holds exactly `text`. tmux 3.4 stores a carriage return as it is but prints it as the two
+/// characters `\r`: what it printed is then compared that way, and the length it holds shows it is one byte.
+async fn assert_option_holds(probe: &Probe, socket: &Socket, text: &str) {
+    let shown = read_option(probe, socket).await;
+    if shown == text {
+        return;
+    }
+    assert_eq!(shown, text.replace('\r', "\\r"), "{text:?}");
+    let length = format!("#{{n:{FUZZ_OPTION}}}");
+    let held = probe
+        .run(socket, &["display-message", "-p", length.as_str()])
+        .await
+        .expect("display-message runs");
+    assert_eq!(held.stdout_lossy().trim(), text.len().to_string(), "{text:?}");
+}
+
 #[tokio::test]
 async fn any_text_arrives_unchanged_and_runs_no_second_command() {
     let _version = require_tmux!();
@@ -266,7 +282,7 @@ async fn any_text_arrives_unchanged_and_runs_no_second_command() {
             .await
             .expect("set-option runs");
         assert!(output.success(), "{text:?}: {}", output.stderr_lossy());
-        assert_eq!(read_option(&probe, &socket).await, text, "{text:?}");
+        assert_option_holds(&probe, &socket, &text).await;
         assert!(
             server.is_alive(),
             "a value ended the command and ran another one: {text:?}"
@@ -346,7 +362,7 @@ async fn the_same_words_through_a_remote_shell_reach_tmux_unchanged() {
             "{text:?}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
-        assert_eq!(read_option(&probe, &socket).await, text, "{text:?}");
+        assert_option_holds(&probe, &socket, &text).await;
         assert!(server.is_alive(), "{text:?}");
     }
 }
@@ -419,9 +435,23 @@ async fn the_attach_command_creates_the_session_and_keeps_utf8_without_a_locale(
     let probe = test_probe().await;
     let name = SessionName::from_id("amx-p2-attach-test").expect("a session name");
 
-    // The client the pane runs, on a pty: socket words, then §4.3's command.
+    // The client the pane runs, on a pty: socket words, then §4.3's command. The session is given a
+    // program that prints the text itself, so nothing depends on a shell's line editor or on when
+    // the client takes input.
     let mut words = socket.options();
     words.extend(attach_argv(&name, PANE_TERM, probe.version()));
+    let new_session = words
+        .iter()
+        .position(|w| w == "new-session")
+        .expect("a new-session command");
+    let next = words[new_session..]
+        .iter()
+        .position(|w| w == ";")
+        .expect("more commands follow it");
+    words.insert(
+        new_session + next,
+        r"printf '\303\251 \346\227\245\346\234\254\n'; read -r _".to_string(),
+    );
     let pair = native_pty_system()
         .openpty(PtySize {
             rows: 24,
@@ -434,7 +464,9 @@ async fn the_attach_command_creates_the_session_and_keeps_utf8_without_a_locale(
     let mut command = CommandBuilder::new(&client);
     command.args(&words);
     command.env("TERM", PANE_TERM);
-    for key in ["LC_ALL", "LC_CTYPE", "LANG"] {
+    command.env("SHELL", "/bin/sh");
+    // A `TMUX` from around the test would make the client speak UTF-8 whatever its flags say.
+    for key in ["LC_ALL", "LC_CTYPE", "LANG", "TMUX"] {
         command.env_remove(key);
     }
     let mut child = pair
@@ -461,17 +493,19 @@ async fn the_attach_command_creates_the_session_and_keeps_utf8_without_a_locale(
             }
         }
     });
-    let mut text = String::new();
-    let collect = |text: &mut String| {
+    // Kept as bytes: a read can end in the middle of a character.
+    let mut output = Vec::new();
+    let collect = |output: &mut Vec<u8>| {
         while let Ok(bytes) = rx.try_recv() {
-            text.push_str(&String::from_utf8_lossy(&bytes));
+            output.extend(bytes);
         }
     };
+    let shown = |output: &[u8]| String::from_utf8_lossy(output).into_owned();
 
     // The session appears, with the status bar off and no prefix (§4.2).
     let mut created = false;
     for _ in 0..100 {
-        collect(&mut text);
+        collect(&mut output);
         if let Ok(out) = probe
             .run(&socket, &["list-sessions", "-F", "#{session_name}"])
             .await
@@ -483,7 +517,11 @@ async fn the_attach_command_creates_the_session_and_keeps_utf8_without_a_locale(
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    assert!(created, "the client did not create the session: {text:?}");
+    assert!(
+        created,
+        "the client did not create the session: {:?}",
+        shown(&output)
+    );
     let options = probe
         .run(&socket, &["show-options", "-t", name.as_str(), "status"])
         .await
@@ -495,19 +533,20 @@ async fn the_attach_command_creates_the_session_and_keeps_utf8_without_a_locale(
     );
 
     // No locale, non-ASCII text: whole with `-u`, `_` without it.
-    writer
-        .write_all("printf 'é 日本\\n'\n".as_bytes())
-        .expect("the shell's input");
-    writer.flush().ok();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    while tokio::time::Instant::now() < deadline && !text.contains("日本") {
-        collect(&mut text);
+    while tokio::time::Instant::now() < deadline && !shown(&output).contains("é 日本") {
+        collect(&mut output);
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert!(text.contains("é 日本"), "the client drew {text:?}");
+    assert!(
+        shown(&output).contains("é 日本"),
+        "the client drew {:?}",
+        shown(&output)
+    );
 
-    // The shell's exit ends the session and the client.
-    writer.write_all(b"exit\n").ok();
+    // A line on its input ends the program, and with it the session and the client.
+    writer.write_all(b"\n").ok();
+    writer.flush().ok();
     let _ = tokio::task::spawn_blocking(move || {
         let mut child = child;
         child.wait()
@@ -519,6 +558,111 @@ async fn the_attach_command_creates_the_session_and_keeps_utf8_without_a_locale(
             .await
             .map(|o| o.success())
             .unwrap_or(false),
-        "the session outlived its shell"
+        "the session outlived its program"
+    );
+}
+
+/// Windows' ssh can hand the console tmux's opening output twice, so tmux's `ESC [ c` is answered
+/// twice. The first answer is tmux's; the second must not reach the program in the pane as typing.
+#[tokio::test]
+async fn a_second_console_answer_is_not_typed_into_the_pane() {
+    use std::io::{Read as _, Write as _};
+
+    use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+
+    use super::session::{attach_argv, SessionName, PANE_TERM};
+
+    let _version = require_tmux!();
+    let server = TmuxServer::start();
+    let socket = test_socket(&server);
+    std::fs::create_dir_all(
+        std::path::Path::new(&socket_path(&server))
+            .parent()
+            .expect("a socket directory"),
+    )
+    .expect("the socket directory");
+    let probe = test_probe().await;
+    let name = SessionName::from_id("amx-second-answer").expect("a session name");
+
+    // The pane's client, with a program that shows whatever is typed to it.
+    let mut words = socket.options();
+    words.extend(attach_argv(&name, PANE_TERM, probe.version()));
+    let new_session = words
+        .iter()
+        .position(|w| w == "new-session")
+        .expect("new-session");
+    let next = words[new_session..]
+        .iter()
+        .position(|w| w == ";")
+        .expect("more commands");
+    words.insert(new_session + next, "cat".to_string());
+    let pair = native_pty_system()
+        .openpty(PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .expect("a pty");
+    let mut command = CommandBuilder::new(&tmux_bin());
+    command.args(&words);
+    command.env("TERM", PANE_TERM);
+    command.env("SHELL", "/bin/sh");
+    command.env_remove("TMUX");
+    let mut child = pair
+        .slave
+        .spawn_command(command)
+        .expect("the tmux client starts");
+    drop(pair.slave);
+    let mut reader = pair.master.try_clone_reader().expect("the client's output");
+    let mut writer = pair.master.take_writer().expect("the client's input");
+    let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        while let Ok(n) = reader.read(&mut buf) {
+            if n == 0 || tx.send(buf[..n].to_vec()).is_err() {
+                break;
+            }
+        }
+    });
+
+    // Answer once tmux has asked, then once more, as the doubled console does. Not every tmux asks
+    // `ESC [ c`, so after a while answer a client that has drawn anyway.
+    let mut output = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while !output.windows(3).any(|w| w == b"\x1b[c") && tokio::time::Instant::now() < deadline {
+        while let Ok(bytes) = rx.try_recv() {
+            output.extend(bytes);
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(!output.is_empty(), "the client drew nothing");
+    for typed in [&b"\x1b[?1;0c"[..], b"\x1b[?1;0c", b"done\r"] {
+        writer.write_all(typed).expect("the client takes input");
+        writer.flush().expect("flush");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    // Input is handled in order: once the marker shows, whatever came before it shows too.
+    let mut pane = String::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !pane.contains("done") {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the marker never showed: {pane:?}"
+        );
+        while rx.try_recv().is_ok() {}
+        if let Ok(out) = probe
+            .run(&socket, &["capture-pane", "-p", "-t", name.as_str()])
+            .await
+        {
+            pane = out.stdout_lossy();
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let _ = child.kill();
+    assert!(
+        !pane.contains("1;0c"),
+        "the second answer was typed: {pane:?}"
     );
 }

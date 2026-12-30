@@ -102,6 +102,11 @@ fn the_frame_of_a_turn_we_ended_says_why_instead_of_the_generic_error() {
     let plain: serde_json::Value = serde_json::from_str(&stdout_reader::loop_stop::plain_end_frame(frame, "stuck: repeating the same thought")).unwrap();
     assert_eq!(plain["result"], "Stopped by AgentMux: stuck: repeating the same thought.");
     assert_eq!(plain["is_error"], true, "still the turn's error result");
+    assert_eq!(plain["agentmux_stopped"], true, "marked so the translator does not treat it as a failed turn");
     assert_eq!(plain["session_id"], "s1", "the rest of the frame is kept");
     assert_eq!(stdout_reader::loop_stop::plain_end_frame("not json", "x"), "not json");
+    let marked: serde_json::Value = serde_json::from_str(&stdout_reader::loop_stop::mark_stopped_frame(frame)).unwrap();
+    assert_eq!(marked["agentmux_stopped"], true);
+    assert_eq!(marked["session_id"], "s1");
+    assert_eq!(stdout_reader::loop_stop::mark_stopped_frame("not json"), "not json");
 }

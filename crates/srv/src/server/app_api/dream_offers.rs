@@ -235,17 +235,41 @@ fn refreshes(state_: &AppState, groups: &[Group], files: &[MemoryFile]) -> Vec<W
         .collect()
 }
 
+/// Dreams of an agent read per page, and the pages `refresh_seen` follows before it gives up.
+const SEEN_PAGE: usize = 100;
+const SEEN_PAGES: usize = 50;
+
 /// Whether a pass of this agent already proposed this very text for the note and it did not stand: it is waiting for a person, was
-/// rejected or held, or was applied and then undone. Such a refresh is proposed once, like a first pointer the person decided
-/// about. An applied one does not count: the note itself says whether it is current, so a receiver renamed back to an earlier name
-/// (whose text an older pass carried) is refreshed again. A pass that failed carried nothing. A store that cannot be read says
-/// yes: no refresh is the safe answer.
-fn refresh_seen(state_: &AppState, agent: &str, file: &str, text: &str) -> bool {
-    let Ok(dreams) = state_.id_store.dream_list(None, Some(agent), None, 100) else { return true };
-    dreams.iter().filter(|d| d.state != dstate::FAILED).any(|d| {
-        let undone = d.state == dstate::REVERTED;
-        state_.id_store.dream_ops(&d.id).map_or(true, |ops| ops.iter().any(|x| x.filename == file && x.new_text == text && (x.applied_version_id.is_empty() || undone)))
-    })
+/// rejected or held, or was applied and then undone (the whole pass, or this operation alone: `dream_undone`). Such a refresh is
+/// proposed once, like a first pointer the person decided about. An applied one does not count: the note itself says whether it
+/// is current, so a receiver renamed back to an earlier name (whose text an older pass carried) is refreshed again. A pass that
+/// failed carried nothing. The agent's whole history is read, a page at a time, so an old decision is not forgotten. A store that
+/// cannot be read, or a history longer than `SEEN_PAGES` pages, says yes: no refresh is the safe answer.
+pub(super) fn refresh_seen(state_: &AppState, agent: &str, file: &str, text: &str) -> bool {
+    let mut before: Option<(i64, String)> = None;
+    for _ in 0..SEEN_PAGES {
+        let cursor = before.as_ref().map(|(ms, id)| (*ms, id.as_str()));
+        let Ok(page) = state_.id_store.dream_list(None, Some(agent), cursor, SEEN_PAGE) else { return true };
+        if page.iter().any(|d| d.state != dstate::FAILED && dream_refused(state_, d, file, text)) {
+            return true;
+        }
+        if page.len() < SEEN_PAGE {
+            return false;
+        }
+        before = page.last().map(|d| (d.created_at_ms, d.id.clone()));
+    }
+    true
+}
+
+/// Whether this pass carried the refresh and it does not stand: not applied, or applied and undone. A store that cannot be read says yes.
+fn dream_refused(state_: &AppState, d: &Dream, file: &str, text: &str) -> bool {
+    let Ok(ops) = state_.id_store.dream_ops(&d.id) else { return true };
+    let mut same = ops.iter().filter(|x| x.filename == file && x.new_text == text).peekable();
+    if same.peek().is_none() {
+        return false;
+    }
+    let Ok(undone) = state_.id_store.dream_undone(&d.id) else { return true };
+    same.any(|x| x.applied_version_id.is_empty() || d.state == dstate::REVERTED || undone.contains(&x.id))
 }
 
 /// The pointers still standing that their sources wrote for the offers these operations of a receiver's dream carry out, as
@@ -334,3 +358,7 @@ pub(super) fn undone(state_: &AppState, dream_id: &str, ops: &[DreamOp], now_ms:
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests/dream_offers_refresh_tests.rs"]
+mod refresh_tests;

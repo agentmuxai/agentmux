@@ -18,6 +18,7 @@ const ACTIONS: &[&str] = &[
     "line",
     "bottlenecks",
     "boards",
+    "staff",
     "gate_mark",
     "gate_clear",
     "watch",
@@ -53,9 +54,15 @@ fn body_of(self_id: &str, arguments: &Value) -> Value {
         "board", "id", "template", "plan", "name", "slug", "agents", "staff", "patch", "stages_rev", "change_set", "task", "gate", "state", "note", "evidence",
         "quote_of", "on", "minutes", "wake", "stage", "limit", "enforce", "age_limit_s", "reason", "seat",
     ] {
-        if let Some(v) = arguments.get(key).filter(|v| !v.is_null()) {
+        // `wip` clears a limit with an explicit null, so those two nulls are sent.
+        let clears = matches!(key, "limit" | "age_limit_s") && arguments.get("action").and_then(Value::as_str) == Some("wip");
+        if let Some(v) = arguments.get(key).filter(|v| clears || !v.is_null()) {
             body[key] = v.clone();
         }
+    }
+    // The agent to seat goes by another name: srv's agent-token guard takes a body field `agent` for the agent that is acting.
+    if let Some(v) = arguments.get("agent").filter(|v| !v.is_null()) {
+        body["staff_agent"] = v.clone();
     }
     body
 }
@@ -63,6 +70,16 @@ fn body_of(self_id: &str, arguments: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wip_sends_a_null_limit_and_other_actions_drop_nulls() {
+        let wip = body_of("me", &json!({ "action": "wip", "stage": "review", "seat": "x", "limit": null, "age_limit_s": null, "reason": null }));
+        assert_eq!(wip.get("limit"), Some(&Value::Null));
+        assert_eq!(wip.get("age_limit_s"), Some(&Value::Null));
+        assert!(wip.get("reason").is_none());
+        let other = body_of("me", &json!({ "action": "bottlenecks", "limit": null }));
+        assert!(other.get("limit").is_none());
+    }
 
     #[test]
     fn every_action_is_in_the_schema() {
@@ -79,6 +96,15 @@ mod tests {
         let args = json!({ "action": "gate_mark", "task": "#7", "gate": "operator-word", "state": "passed", "quote_of": "1797000000", "agent_id": "someone-else", "words": "the person said yes" });
         let body = body_of("agent-one", &args);
         assert_eq!(body, json!({ "agent_id": "agent-one", "task": "#7", "gate": "operator-word", "state": "passed", "quote_of": "1797000000" }));
+    }
+
+    #[test]
+    fn the_agent_to_seat_is_not_sent_as_the_acting_agent() {
+        // srv's agent-token guard reads a body field `agent` as the agent that is acting and refuses another's name.
+        let args = json!({ "action": "staff", "board": "upgrades", "seat": "cef-owner", "agent": "hollis" });
+        let body = body_of("agent-one", &args);
+        assert_eq!(body, json!({ "agent_id": "agent-one", "board": "upgrades", "seat": "cef-owner", "staff_agent": "hollis" }));
+        assert!(body.get("agent").is_none());
     }
 
     #[tokio::test]

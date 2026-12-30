@@ -214,9 +214,9 @@ fn send_message_outcome_names_the_state_and_the_id() {
     let t = ok(json!({ "success": true, "request_id": "inj-48", "did_you_mean": [] }));
     assert!(!t.contains("Did you mean"), "{t}");
     // srv says which LAN peers it saw: the sender can tell at once the target is not on any of them.
-    let t = ok(json!({ "success": true, "request_id": "inj-45", "lan_peers": ["Area54/stable (Microsoft Store, no agents)", "charlie/stable"] }));
+    let t = ok(json!({ "success": true, "request_id": "inj-45", "lan_peers": ["Atrium/stable (Microsoft Store, no agents)", "chamber/stable"] }));
     assert!(t.contains("Camper is not running on this machine or on any LAN peer"), "{t}");
-    assert!(t.contains("LAN peers: Area54/stable (Microsoft Store, no agents); charlie/stable"), "{t}");
+    assert!(t.contains("LAN peers: Atrium/stable (Microsoft Store, no agents); chamber/stable"), "{t}");
     assert!(t.contains("you get a note that it was never confirmed"), "{t}");
     let t = ok(json!({ "success": true, "request_id": "inj-46", "lan_peers": [] }));
     assert!(t.contains("(no LAN peers found)") && t.ends_with(" id=inj-46") && !t.contains("  "), "{t:?}");
@@ -254,6 +254,15 @@ fn send_message_outcome_names_the_state_and_the_id() {
     assert!(t.contains("signing in") && t.ends_with(" id=1-2-3"), "{t}");
     assert!(!t.contains("  "), "no runs of spaces: {t:?}");
 
+    // Held because the receiver's saved model route can't be used: no sign-in releases that one.
+    let route = json!({ "success": false, "held": true, "held_reason": "needs_login", "retry_when": "sign_in", "request_id": "1-2-3",
+        "error": "agent Camper's model route can't be used — held for delivery on this AgentMux instance for up to 24 h, delivered once a usable model is picked for it" });
+    assert_eq!(crate::tool_helpers::held_for(&route).as_deref(), Some("model_route"));
+    let t = ok(route);
+    assert!(t.starts_with("HELD for Camper (model_route)"), "{t}");
+    assert!(t.contains("model is picked for Camper") && t.contains("24 hours") && t.contains("Do not resend"), "{t}");
+    assert!(!t.contains("sign") && !t.contains("  ") && t.ends_with(" id=1-2-3"), "{t:?}");
+
     // Held because the receiver's account is out of quota (unresponsive
     // agents step 2c), with and without a known reset.
     let t = ok(json!({ "success": false, "held": true, "held_reason": "usage_limit", "request_id": "1-2-3",
@@ -276,18 +285,27 @@ fn send_message_outcome_names_the_state_and_the_id() {
     assert!(t.starts_with("HELD for Camper (quota)"), "{t}");
     assert!(t.contains("urgent: true") && t.contains("the mode is off") && t.ends_with(" id=1-2-3"), "{t}");
     assert!(!t.contains("not running") && !t.contains("  "), "{t:?}");
+    // Waiting in the receiver's digest: it says until when, and what must not wait there.
+    let t = ok(json!({ "success": false, "held": true, "held_reason": "digest", "retry_when": "digest_sent",
+        "deliver_by_ms": 1_792_886_400_000u64, "request_id": "1-2-3", "error": "agent Camper takes messages like this in a digest" }));
+    assert!(t.starts_with("HELD for Camper (digest)"), "{t}");
+    assert!(t.contains("at 00:00 UTC at the latest") && t.contains("urgent: true") && t.contains("changed head"), "{t}");
+    assert!(t.ends_with(" id=1-2-3") && !t.contains("  ") && !t.contains("not running"), "{t:?}");
     // Held for an agent of a LAN peer that is down: the cloud relay would have dropped it after 30 minutes.
     let t = ok(json!({ "success": false, "held": true, "held_reason": "peer_offline", "retry_when": "peer_online",
-        "held_host": "charlie", "request_id": "1-2-3", "error": "agent Camper is on charlie, which is not answering" }));
+        "held_host": "chamber", "request_id": "1-2-3", "error": "agent Camper is on chamber, which is not answering" }));
     assert!(t.starts_with("HELD for Camper (peer_offline)"), "{t}");
-    assert!(t.contains("charlie") && t.contains("24 hours") && t.contains("30 minutes") && t.contains("Do not resend"), "{t}");
+    assert!(t.contains("chamber") && t.contains("24 hours") && t.contains("30 minutes") && t.contains("Do not resend"), "{t}");
     assert!(t.ends_with(" id=1-2-3") && !t.contains("  ") && !t.contains("not running"), "{t:?}");
     let t = ok(json!({ "success": false, "held": true, "held_reason": "peer_offline", "request_id": "1-2-3" }));
     assert!(t.contains("its machine"), "{t}");
-    // A send to many files both holds under `held`, and anything else not delivered stays a failure.
-    let held = |reason: &str| crate::tool_helpers::held_until_active(&json!({ "success": false, "held_reason": reason }));
-    assert_eq!((held("idle"), held("quota")), (Some("idle"), Some("quota")));
-    assert_eq!((held("needs_login"), held("usage_limit"), held("")), (None, None, None));
+    // A send to many files every hold under `held`, whatever the reason; only what srv did not keep is a failure.
+    let held = |body: serde_json::Value| crate::tool_helpers::held_for(&body);
+    for reason in ["idle", "quota", "needs_login", "usage_limit", "api_offline", "peer_offline"] {
+        assert_eq!(held(json!({ "success": false, "held": true, "held_reason": reason })).as_deref(), Some(reason));
+    }
+    assert_eq!(held(json!({ "success": false, "held": true, "starting": true })).as_deref(), Some("not_running"));
+    assert_eq!(held(json!({ "success": false, "error": "agent unavailable: not kept" })), None);
 
     // Out of quota where it can't be held (a LAN hop): refused, not kept.
     let e = err(json!({ "success": false, "error": "agent unavailable: Camper's account is out of quota until Sun 7:00 PM" }));
@@ -333,11 +351,12 @@ fn send_message_outcome_names_the_state_and_the_id() {
 #[test]
 fn a_message_that_went_by_the_relay_and_is_also_held_says_so() {
     use serde_json::json;
-    let t = send_message_outcome("Posa", &json!({ "success": true, "request_id": "inj-1", "held_copy_host": "Area54" })).unwrap();
+    let t = send_message_outcome("Posa", &json!({ "success": true, "request_id": "inj-1", "held_copy_host": "Atrium" })).unwrap();
     assert!(t.starts_with("QUEUED for Posa via the cloud relay"), "{t}");
-    assert!(t.contains("A copy is also held on this AgentMux for up to 24 hours and sent when Area54 answers again"), "{t}");
+    assert!(t.contains("A copy is also held on this AgentMux for up to 24 hours and sent over the LAN when Atrium can be reached"), "{t}");
+    assert!(!t.contains("time to send it again") && t.contains("Do not send it again"), "{t}");
     let plain = send_message_outcome("Posa", &json!({ "success": true, "request_id": "inj-1" })).unwrap();
-    assert!(!plain.contains("also held"), "{plain}");
+    assert!(!plain.contains("also held") && plain.contains("time to send it again"), "{plain}");
 }
 
 /// The order srv's answer fields are read in, which decides the reply when several are set,
@@ -359,6 +378,8 @@ fn send_message_outcome_reads_the_answer_in_a_fixed_order() {
     assert_eq!(ok(json!({ "success": true, "block_id": "b1", "request_id": "" })), "Delivered to Camper — injected into their running conversation.");
     let said = ok(json!({ "success": true, "block_id": "b1", "request_id": "1-2-3", "quote_left_off": true }));
     assert!(said.starts_with("Delivered to Camper") && said.contains("quote_of did NOT travel") && said.ends_with(" id=1-2-3"), "{said}");
+    let said = ok(json!({ "success": true, "block_id": "b1", "request_id": "1-2-3", "act_on_left_off": true }));
+    assert!(said.contains("act_on was left off") && said.ends_with(" id=1-2-3"), "{said}");
     // `deferred` only counts with a receiving block.
     assert!(ok(json!({ "success": true, "deferred": true })).starts_with("QUEUED for Camper via the cloud relay"));
 
@@ -386,7 +407,7 @@ fn send_message_outcome_reads_the_answer_in_a_fixed_order() {
 fn message_send_description_lists_every_answer() {
     let v: Value = serde_json::from_str(MESSAGE_TOOL).unwrap();
     let d = v["description"].as_str().unwrap();
-    for s in ["Delivered to X", "QUEUED for X — their agent cannot take it yet", "HELD for X (not_running)", "HELD for X (needs_login)", "HELD for X (peer_offline)", "HELD for X (usage_limit", "(unavailable)",
+    for s in ["Delivered to X", "QUEUED for X — their agent cannot take it yet", "HELD for X (not_running)", "HELD for X (needs_login)", "HELD for X (model_route)", "HELD for X (peer_offline)", "HELD for X (digest)", "HELD for X (usage_limit", "(unavailable)",
               "via the cloud relay (unconfirmed", "signed in from your account", "(needs_login)", "(not_found)", "id="] {
         assert!(d.contains(s), "missing {s:?}");
     }
@@ -457,6 +478,27 @@ async fn srv_get_json_says_when_agentmux_cannot_be_reached() {
     // The listener is dropped: nothing is listening on `port` now.
     let err = get(&format!("http://127.0.0.1:{port}")).await.unwrap_err().to_string();
     assert!(err.contains("can't reach AgentMux"), "{err}");
+}
+
+/// A browser call srv bounds itself waits longer than srv does, past the client's shared limit, so srv's words arrive.
+#[tokio::test]
+async fn a_call_that_outlasts_srv_hears_why_it_refused() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let (mut conn, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 1024];
+        let _ = conn.read(&mut buf).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let body = "the pane was not drawn";
+        let response = format!("HTTP/1.1 409 Conflict\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+        conn.write_all(response.as_bytes()).unwrap();
+    });
+    let client = reqwest::Client::builder().timeout(std::time::Duration::from_millis(50)).build().unwrap();
+    let resp = outlasting(client.post(&url), std::time::Duration::from_millis(500)).send().await.unwrap();
+    assert_eq!(resp.status(), reqwest::StatusCode::CONFLICT);
+    assert_eq!(resp.text().await.unwrap(), "the pane was not drawn");
 }
 
 #[test]
@@ -1180,5 +1222,51 @@ fn the_agent_token_header_is_trimmed_secret_and_only_there_when_the_token_is_usa
     assert_eq!(headers.len(), 1);
     for unusable in [None, Some(String::new()), Some("   ".to_string()), Some("a\nb".to_string())] {
         assert!(agent_token_headers(unusable.clone()).is_empty(), "{unusable:?}");
+    }
+}
+
+/// A resend of a message that is still held says so: srv did not store the second copy (`duplicate_of`).
+#[test]
+fn a_held_answer_to_a_resend_says_the_copy_was_not_stored() {
+    use serde_json::json;
+    let said = |more: serde_json::Value| {
+        let mut answer = json!({ "success": false, "held": true, "request_id": "1-2-3", "error": "kept" });
+        answer.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        send_message_outcome("Camper", &answer).unwrap()
+    };
+    for more in [json!({}), json!({ "starting": true }), json!({ "starts_in_s": 41 }), json!({ "start_blocked": "capacity: no room" })] {
+        let first = said(more.clone());
+        assert!(!first.contains("already held"), "{more}: {first}");
+        let mut resend = more.clone();
+        resend["duplicate_of"] = json!("1-2-3");
+        let again = said(resend);
+        assert!(again.starts_with(&first), "the state and the id are told as for the first send, {more}: {again}");
+        assert!(again.contains("already held") && again.contains("this copy was not stored"), "{more}: {again}");
+    }
+}
+
+/// A held answer names the sender's own deadline when srv says it ends before the 24 hours a held message is kept.
+#[test]
+fn a_held_answer_names_the_senders_deadline() {
+    use serde_json::json;
+    let held = |more: serde_json::Value| {
+        let mut answer = json!({ "success": false, "held": true, "held_for_s": 60, "request_id": "1-2-3", "error": "kept" });
+        answer.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        send_message_outcome("Camper", &answer).unwrap()
+    };
+    for more in [
+        json!({}),
+        json!({ "starting": true }),
+        json!({ "starts_in_s": 41 }),
+        json!({ "start_blocked": "capacity: no room" }),
+        json!({ "held_reason": "usage_limit" }),
+        json!({ "held_reason": "idle" }),
+        json!({ "held_reason": "quota" }),
+        json!({ "held_reason": "needs_login" }),
+        json!({ "held_reason": "peer_offline" }),
+        json!({ "success": true, "held": false, "held_copy_host": "Atrium" }),
+    ] {
+        let t = held(more.clone());
+        assert!(t.contains("up to 60 seconds") && !t.contains("24 hours"), "{more}: {t}");
     }
 }

@@ -113,7 +113,9 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         async move {
             ctx.operator_only("only the operator retires a factory from the pane; an agent uses the Factory tool")?;
             let req: BoardRequest = serde_json::from_value(data).map_err(|e| format!("factory.retire: {e}"))?;
-            factory_edit::retire(&s, &Actor::operator(), &req.board).map_err(|e| e.text())
+            let done = factory_edit::retire(&s, &Actor::operator(), &req.board).map_err(|e| e.text());
+            crate::server::agent_handlers::seat::refresh_pane_seats(&s).await;
+            done
         }
     });
     let s = state.clone();
@@ -122,7 +124,9 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         async move {
             ctx.operator_only("only the operator undoes a change from the pane; an agent uses the Factory tool")?;
             let req: UndoRequest = serde_json::from_value(data).map_err(|e| format!("factory.undo: {e}"))?;
-            factory_edit::undo(&s, &Actor::operator(), req).map_err(|e| e.text())
+            let done = factory_edit::undo(&s, &Actor::operator(), req).map_err(|e| e.text());
+            crate::server::agent_handlers::seat::refresh_pane_seats(&s).await;
+            done
         }
     });
     let s = state.clone();
@@ -190,6 +194,11 @@ fn step(name: &str, detail: impl Into<String>) -> Value {
     json!({ "step": name, "ok": true, "detail": detail.into() })
 }
 
+/// `n` of `noun`, with the noun agreeing.
+fn counted(n: usize, noun: &str) -> String {
+    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
+}
+
 fn event(actor: &Actor, kind: &str, body: String, detail: Value, now: i64) -> BoardEvent {
     BoardEvent {
         at: now,
@@ -220,7 +229,7 @@ pub(crate) fn create(state: &AppState, actor: &Actor, req: CreateRequest) -> Res
     let staff = match req.staff.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("suggest") {
         "none" => "none",
         "suggest" => "suggest",
-        "create" => return Err(Refused::new("staff \"create\" is not available yet: use \"suggest\", then create the agents with Agents create")),
+        "create" => return Err(Refused::new("staff \"create\" is not offered: use \"suggest\", make each suggested agent with Agents create (the person is asked for each), then seat it with the Factory tool's staff action")),
         other => return Err(Refused::new(format!("staff \"{other}\" is not one of none, suggest"))),
     };
     // A preview template (legacy porting) is listed and usable as a plan, with staffing off.
@@ -254,12 +263,12 @@ pub(crate) fn create(state: &AppState, actor: &Actor, req: CreateRequest) -> Res
     store.factory_record_put(&record).map_err(|e| undo_board(e.to_string()))?;
 
     let summary = format!(
-        "Made by {}: board {}, {} stages, {} gates, {} seats suggested",
+        "Made by {}: board {}, {}, {}, {} suggested",
         actor.name,
         board.slug,
-        plan.stages.len(),
-        plan.gates.len(),
-        if staff == "none" { 0 } else { plan.workers.len() }
+        counted(plan.stages.len(), "stage"),
+        counted(plan.gates.len(), "gate"),
+        counted(if staff == "none" { 0 } else { plan.workers.len() }, "seat")
     );
     let change_id = uuid::Uuid::new_v4().to_string();
     let change = FactoryChange {
@@ -286,9 +295,9 @@ pub(crate) fn create(state: &AppState, actor: &Actor, req: CreateRequest) -> Res
     let steps = vec![
         step("validate", "the plan passed every rule"),
         step("board", format!("made the board {}", board.slug)),
-        step("stages", format!("set {} stages", plan.stages.len())),
-        step("record", format!("wrote the factory record ({} gates)", plan.gates.len())),
-        step("staffing", if staff == "none" { "none requested".to_string() } else { format!("{} seats suggested, none created", staffing.len()) }),
+        step("stages", format!("set {}", counted(plan.stages.len(), "stage"))),
+        step("record", format!("wrote the factory record ({})", counted(plan.gates.len(), "gate"))),
+        step("staffing", if staff == "none" { "none requested".to_string() } else { format!("{} suggested, none created", counted(staffing.len(), "seat")) }),
     ];
     tracing::info!(target: "workqueue", actor = %actor.name, board = %board.slug, template = %template_id, "factory created");
     Ok(json!({

@@ -14,9 +14,10 @@
 import { join } from "node:path";
 import * as sass from "sass";
 import { describe, expect, it } from "vitest";
-import { findBrowser, measureInBrowser } from "@/app/view/agent/components/layout-browser";
+import { findBrowser, measureInBrowser, NO_BROWSER_HINT } from "@/app/view/agent/components/layout-browser";
 
 const BROWSER = findBrowser();
+if (!BROWSER) console.info(NO_BROWSER_HINT);
 const css = sass.compile(join(__dirname, "ui.scss")).css;
 const TOKENS = `:root{--accent-color:#58c142;--secondary-text-color:#aaa;--main-text-color:#eee;--border-color:#555;--highlight-bg-color:#333;
 --ui-height:28px;--ui-pad-x:12px;--ui-pad-y:4px;--ui-gap:6px;--ui-font-size:13px;--ui-icon-size:12px;--ui-font-weight:500;--leading-tight:1.2;--radius-sm:2px}

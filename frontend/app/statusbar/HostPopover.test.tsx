@@ -21,7 +21,7 @@ vi.mock("@/app/util/menu-position", () => ({
         style: { position: "fixed", left: "0px", top: "0px" },
     })),
 }));
-const hostName = vi.hoisted(() => ({ value: "narko" }));
+const hostName = vi.hoisted(() => ({ value: "niche" }));
 vi.mock("@/store/global", () => ({
     getHostName: () => hostName.value,
     getApi: () => ({
@@ -79,15 +79,16 @@ vi.mock("@/util/platformutil", () => ({
 
 import { useMuxBusStatus } from "@/app/view/accounts/AgentMuxConnectPanel";
 import { HostPopover, HostPopoverPanel } from "./HostPopover";
+import { onSrvInfo, UI_VERSION } from "@/app/store/srv-info";
 
 const settingsMock = vi.fn((): Record<string, unknown> => ({}));
 
 const DATA_DIR = "C:\\Users\\me\\.agentmux\\channels\\stable\\data";
 
 const hostInfo = {
-    hostname: "narko",
+    hostname: "niche",
     os: "Windows x86_64",
-    localIp: "192.168.1.20",
+    localIp: "198.51.100.20",
     version: "0.57.5",
     dataDir: DATA_DIR,
     pid: 4242,
@@ -99,6 +100,10 @@ const muxbus = {
     loading: () => false,
     signingIn: () => false,
     error: () => null,
+    codeWanted: () => false,
+    submitCode: async () => true,
+    canUseCodeInstead: () => false,
+    useCodeInstead: async () => {},
     signInUrl: () => null,
     refresh: async () => {},
     connect: async () => {},
@@ -111,7 +116,7 @@ function renderPanel(mux = muxbus, extra: Record<string, unknown> = {}) {
         <HostPopoverPanel
             anchor={null}
             onClose={() => {}}
-            hostname="narko"
+            hostname="niche"
             hostInfo={() => hostInfo}
             lanInstances={() => []}
             lanCount={() => 0}
@@ -331,7 +336,7 @@ describe("MuxBus Cloud visibility setting", () => {
         const { container } = renderTrigger(signedIn);
         expect(container.querySelector(".status-muxbus-dot")).toBeNull();
         expect(container.querySelector(".status-lan-diamond")).not.toBeNull();
-        expect(screen.getByText("narko")).toBeInTheDocument();
+        expect(screen.getByText("niche")).toBeInTheDocument();
     });
 
     it("trigger: a highlight runs along the LAN diamond while LAN is on and searching, and not when it is off", () => {
@@ -421,7 +426,7 @@ describe("MuxBus Cloud visibility setting", () => {
             await new Promise((r) => setTimeout(r, 30));
             expect(screen.queryByRole("dialog")).toBeNull();
         } finally {
-            hostName.value = "narko";
+            hostName.value = "niche";
             pairingMock.list = null;
         }
     });
@@ -460,7 +465,7 @@ describe("MuxBus Cloud visibility setting", () => {
             // The open path was never taken, so nothing is left open for when the name arrives.
             expect(invokeCommandMock).not.toHaveBeenCalledWith("get_host_info", expect.anything());
         } finally {
-            hostName.value = "narko";
+            hostName.value = "niche";
         }
     });
 
@@ -494,7 +499,7 @@ describe("HostPopoverPanel — many LAN peers on a short window", () => {
         cleanup();
     });
 
-    // Clare@starpower, macOS look check of #7002: four open peers made the popover 795 px tall in a 750 px
+    // Clare@stockroom, macOS look check of #7002: four open peers made the popover 795 px tall in a 750 px
     // window, so its top went off the window. jsdom has no layout; guard the structure and the two declarations.
     it("keeps the peer list in its own scroll area, between the peer count and the MuxBus section", () => {
         renderPanel(muxbus, {
@@ -527,12 +532,12 @@ describe("HostPopoverPanel — undiscoverable warning", () => {
         cleanup();
     });
 
-    // Area54, 2026-10-01: it listed three peers while none of them listed it.
+    // Atrium, 2026-10-01: it listed three peers while none of them listed it.
     it("warns that other machines cannot see this one, even with peers listed", () => {
         renderPanel(muxbus, {
             lanDiscoveryEnabled: () => true,
             lanCount: () => 3,
-            lanDiscoverability: () => ({ state: "undiscoverable", missing: ["192.168.1.26"], rebuilds: 2 }),
+            lanDiscoverability: () => ({ state: "undiscoverable", missing: ["198.51.100.23"], rebuilds: 2 }),
         });
         const row = screen.getByTestId("lan-undiscoverable");
         expect(row).toHaveTextContent("Other machines can't see this one");
@@ -551,7 +556,7 @@ describe("HostPopoverPanel — undiscoverable warning", () => {
 
         renderPanel(muxbus, {
             lanDiscoveryEnabled: () => false,
-            lanDiscoverability: () => ({ state: "undiscoverable", missing: ["192.168.1.26"], rebuilds: 1 }),
+            lanDiscoverability: () => ({ state: "undiscoverable", missing: ["198.51.100.23"], rebuilds: 1 }),
         });
         expect(screen.queryByTestId("lan-undiscoverable")).not.toBeInTheDocument();
         cleanup();
@@ -605,8 +610,8 @@ describe("HostPopoverPanel — firewall warning", () => {
         expect(screen.getByTestId("lan-firewall")).toHaveTextContent("administrator");
     });
 
-    it("shows nothing when the firewall is fine, unknown, off, absent, or LAN is off", () => {
-        for (const status of ["ok", "unknown", "off"] as const) {
+    it("shows nothing when the firewall is fine, off, absent, or LAN is off", () => {
+        for (const status of ["ok", "off"] as const) {
             renderPanel(muxbus, {
                 lanDiscoveryEnabled: () => true,
                 lanFirewall: () => ({ status, adapters: [], localRulesIgnored: false }),
@@ -659,7 +664,7 @@ describe("HostPopoverPanel — the network block without the host's facts (the H
         renderPanel(muxbus, { hostInfo: () => null });
         expect(screen.getByRole("switch", { name: "LAN discovery" })).toBeInTheDocument();
         expect(screen.getByTestId("network-settings-link")).toBeInTheDocument();
-        expect(screen.getByTestId("lan-this-computer")).toHaveTextContent("narko");
+        expect(screen.getByTestId("lan-this-computer")).toHaveTextContent("niche");
         // The host's own facts stay out: they would describe another machine.
         expect(screen.queryByText("PID")).toBeNull();
         expect(screen.queryByText("IPC")).toBeNull();
@@ -731,3 +736,74 @@ describe("HostPopoverPanel — the LAN switch follows the server's capability ta
     });
 });
 
+
+describe("in a cloud workspace", () => {
+    beforeEach(() => {
+        cleanup();
+        onSrvInfo({ version: UI_VERSION, serverKind: "web", caps: { "lan.discovery": "never", "relay.connect": "no", "container.agents": "no", "secrets.store": "workspace-files" } });
+        vi.mocked(useMuxBusStatus).mockReturnValue(muxbus);
+    });
+    afterEach(() => {
+        cleanup();
+        onSrvInfo({ version: UI_VERSION });
+    });
+
+    it("the panel says nothing can connect to it, in place of the LAN state and the publish switch", () => {
+        renderPanel(muxbus, { onPublishToggle: () => {} });
+        expect(screen.getByTestId("workspace-unreachable").textContent).toBe("Phones and other computers can't connect to a cloud workspace yet.");
+        expect(screen.queryByTestId("lan-state")).toBeNull();
+        expect(screen.queryByTestId("publish-presence")).toBeNull();
+    });
+
+    it("the pill has no LAN mark", () => {
+        const { container } = render(() => <HostPopover />);
+        expect(container.querySelector(".status-hostname")?.textContent).toBe("niche");
+        expect(container.querySelector(".status-lan-diamond")).toBeNull();
+    });
+});
+
+it("elsewhere the panel keeps the LAN state and the publish switch, and the pill its mark", () => {
+    vi.mocked(useMuxBusStatus).mockReturnValue(muxbus);
+    renderPanel(muxbus, { onPublishToggle: () => {} });
+    expect(screen.queryByTestId("workspace-unreachable")).toBeNull();
+    expect(screen.getByTestId("lan-state")).toBeTruthy();
+    expect(screen.getByTestId("publish-presence")).toBeTruthy();
+    cleanup();
+    const { container } = render(() => <HostPopover />);
+    expect(container.querySelector(".status-lan-diamond")).not.toBeNull();
+    cleanup();
+});
+
+describe("HostPopoverPanel — text about the server's system", () => {
+    afterEach(() => {
+        cleanup();
+        onSrvInfo({ version: UI_VERSION });
+    });
+
+    const signedOut = { ...muxbus, isConfigured: () => true } as any;
+    const shownOn = (server: string | undefined) => {
+        onSrvInfo({ version: UI_VERSION, platform: server });
+        renderPanel(signedOut, { lanDiscoveryEnabled: () => false });
+        const text = document.body.textContent ?? "";
+        const tips = [...document.body.querySelectorAll("[data-tip]")].map((e) => e.getAttribute("data-tip")).join("\n");
+        cleanup();
+        return { text, tips };
+    };
+
+    it("names the sign-in's key store by the server's system, not the page's", () => {
+        platform = "win";
+        expect(shownOn("darwin").text).toContain("Keychain");
+        expect(shownOn("linux").text).toContain("keyring");
+        platform = "mac";
+        expect(shownOn("win32").text).not.toMatch(/Keychain|keyring/);
+        expect(shownOn(undefined).text).not.toMatch(/Keychain|keyring/);
+        platform = "win";
+    });
+
+    it("warns of a system's own prompt on the LAN button only there", () => {
+        expect(shownOn("win32").tips).toContain("Windows Firewall");
+        expect(shownOn("darwin").tips).toContain("macOS may ask");
+        expect(shownOn("linux").tips).not.toMatch(/Windows|macOS/);
+        expect(shownOn(undefined).tips).not.toMatch(/Windows|macOS/);
+    });
+});

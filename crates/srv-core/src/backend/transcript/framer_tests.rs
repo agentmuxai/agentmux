@@ -658,6 +658,15 @@ fn the_process_scan_knows_where_a_process_runs_from() {
     assert!(me.exe().is_some(), "the scan asks for each process's path, so a blocker's sentence can name it");
 }
 
+/// Run by `lingering_process` as a process of its own that only waits.
+#[test]
+#[ignore]
+fn lingering_child() {
+    if std::env::var_os("FRAMER_TEST_LINGER").is_some() {
+        std::thread::sleep(std::time::Duration::from_secs(30));
+    }
+}
+
 /// A process that runs for a few seconds with `home` as its home override (or none), for the check that reads another
 /// process's environment.
 fn lingering_process(home: Option<&Path>) -> std::process::Child {
@@ -666,8 +675,8 @@ fn lingering_process(home: Option<&Path>) -> std::process::Child {
         c.args(["-n", "30", "127.0.0.1"]);
         c
     } else {
-        let mut c = std::process::Command::new("sleep");
-        c.arg("30");
+        let mut c = std::process::Command::new(std::env::current_exe().expect("this test's program"));
+        c.args(["--ignored", "--exact", "backend::transcript::framer::tests::lingering_child"]).env("FRAMER_TEST_LINGER", "1");
         c
     };
     cmd.env_remove("AGENTMUX_HOME_OVERRIDE").env_remove("AGENTMUX_SHARED_DIR").stdout(std::process::Stdio::null());
@@ -730,4 +739,27 @@ async fn an_append_that_puts_a_group_behind_the_tail_wakes_the_framer() {
     // And the pass that follows takes the group at once.
     let report = pass_with(&fs, &nobody_blocks, PASS_FRAMES, &mut HashSet::new(), agentmux_common::time::now_ms()).unwrap();
     assert_eq!(report.frames, 1);
+}
+
+#[test]
+fn a_child_of_this_srv_is_not_a_second_srv() {
+    let me = (100, 5_000);
+    let other = |pid, parent, name, monitor| super::is_another_srv(pid, Some(parent), 5_001, me, name, monitor);
+    assert!(other(200, 1, "agentmux-srv", false));
+    assert!(!other(200, 100, "agentmux-srv", false), "srv starting git, caught before git took its place");
+    assert!(!other(100, 1, "agentmux-srv", false));
+    assert!(!other(200, 1, "agentmux-srv", true));
+    assert!(!other(200, 1, "git", false));
+}
+
+#[test]
+fn our_pid_as_a_parent_does_not_alone_make_a_srv_our_child() {
+    let other = |started_s, my_start_s| {
+        super::is_another_srv(200, Some(100), started_s, (100, my_start_s), "agentmux-srv", false)
+    };
+    assert!(other(4_000, 5_000), "its parent had our pid before we did");
+    assert!(!other(5_001, 5_000), "started after us: ours");
+    assert!(other(5_000, 5_000), "an equal second proves nothing");
+    assert!(other(0, 5_000), "its start time unread");
+    assert!(other(5_001, 0), "ours unread");
 }

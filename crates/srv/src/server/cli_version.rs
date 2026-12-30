@@ -5,9 +5,9 @@
 //!
 //! `ResolveCli` runs for every agent that opens (and resumes), and each run spawned
 //! `<cli> --version`: a node process that takes 270-300 ms of CPU when the machine is idle
-//! (Area54, `claude --version`, warm; 3.2 s the first time) and more than the 5 s timeout
+//! (Atrium, `claude --version`, warm; 3.2 s the first time) and more than the 5 s timeout
 //! when it isn't. Resuming a window of agents on a saturated machine spawned them all at once,
-//! most timed out ("get_cli_version timed out after 5s", narko 0.60.6), and every agent waited
+//! most timed out ("get_cli_version timed out after 5s", niche 0.60.6), and every agent waited
 //! on its own probe before it could start. A CLI's version only changes when its file does.
 
 use std::collections::HashMap;

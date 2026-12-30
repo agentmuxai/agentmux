@@ -38,8 +38,8 @@ fn edge(from: &str, to: &str) -> SharedAtlasEdge {
 /// Two hosts; `a` leads `b` (same host), `b` leads `c` (other host), and `r` is another computer's agent.
 fn map() -> SharedAtlas {
     SharedAtlas {
-        hosts: vec![host("local"), host("starpower")],
-        agents: vec![agent("a", Some("ua"), "local"), agent("b", Some("ub"), "local"), agent("c", Some("uc"), "starpower"), agent("r", None, "starpower")],
+        hosts: vec![host("local"), host("stockroom")],
+        agents: vec![agent("a", Some("ua"), "local"), agent("b", Some("ub"), "local"), agent("c", Some("uc"), "stockroom"), agent("r", None, "stockroom")],
         edges: vec![edge("a", "b"), edge("b", "c")],
     }
 }
@@ -88,7 +88,7 @@ async fn an_agent_grant_shows_that_agent_and_its_host_but_no_other_agent_of_it()
     let seen = view(&state.work_store, SAM, &map());
     assert_eq!(names(&seen), ["c"]);
     assert_eq!(seen.hosts.len(), 1);
-    assert_eq!(seen.hosts[0].r#ref, "host:starpower");
+    assert_eq!(seen.hosts[0].r#ref, "host:stockroom");
     assert!(seen.edges.is_empty());
 }
 
@@ -97,7 +97,7 @@ async fn an_agent_of_another_computer_has_no_ref_so_only_the_whole_map_or_its_ho
     let state = store_with_people();
     grant(&state, SAM, "agent:uc");
     assert!(!names(&view(&state.work_store, SAM, &map())).contains(&"r"));
-    grant(&state, SAM, "host:starpower");
+    grant(&state, SAM, "host:stockroom");
     assert!(names(&view(&state.work_store, SAM, &map())).contains(&"r"));
 }
 
@@ -152,4 +152,15 @@ async fn only_the_window_reports_the_map_and_a_person_sees_it_through_the_check(
     assert_eq!(names(&seen.atlas), ["a", "b"]);
     assert!(seen.as_of_ms > 0);
     assert!(shared_map(&state.work_store, KIT).unwrap().atlas.agents.is_empty());
+}
+
+/// A window that reports the further-lead line is believed; any kind it makes up is a plain reports-to line.
+#[test]
+fn the_kinds_of_line_are_the_three_the_map_draws_and_any_other_is_a_reports_to_line() {
+    let kinds = |kinds: &[&str]| {
+        let mut m = map();
+        m.edges = kinds.iter().map(|k| SharedAtlasEdge { kind: (*k).into(), ..edge("a", "b") }).collect();
+        sanitize(m).edges.into_iter().map(|e| e.kind).collect::<Vec<_>>()
+    };
+    assert_eq!(kinds(&["lead", "spawned", "also_lead", "dotted", ""]), ["lead", "spawned", "also_lead", "lead", "lead"]);
 }

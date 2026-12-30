@@ -366,7 +366,7 @@ impl Store {
         }
         drop(allocating);
         let canonical = self.instance_get(&key)?.ok_or(StoreError::NotFound)?;
-        self.registry_upsert_if_named(&canonical, !inst.session_id.is_empty());
+        self.mirror_launch(&canonical, !inst.session_id.is_empty());
         // A freshly created launch's session_id is never a genuine capture
         // in production (continuations start with ""), so only a non-empty
         // one is worth propagating to the registry.
@@ -374,6 +374,12 @@ impl Store {
             self.registry_propagate_continuation_session_id(&canonical);
         }
         Ok(canonical)
+    }
+
+    /// The shared records of an agent whose launch was just saved here: its launch, and the folder it runs in.
+    fn mirror_launch(&self, row: &AgentInstance, has_session: bool) {
+        self.registry_upsert_if_named(row, has_session);
+        self.registry_def_fill_folder(&row.id, &row.working_directory);
     }
 
     /// An `updated_at` strictly greater than any already on `db_agents`, so
@@ -443,6 +449,35 @@ impl Store {
             }
         }
         Ok(rows > 0 || registry_acted)
+    }
+
+    /// Give user agent `id` the name row My Agents lists it by, if it has none: for an agent made with its definition alone.
+    /// Its name there is its own. Nothing else it has is touched, so one that has run keeps its session, its pane and its
+    /// times (`instance_create` would write a launch over them); one that never ran is stopped, since it was made.
+    /// `identity_id` is saved when the row names no account. `None` when there is nothing to do.
+    pub fn instance_name_if_unnamed(&self, id: &str, identity_id: &str) -> Result<Option<AgentInstance>, StoreError> {
+        let rows = {
+            let conn = self.conn.lock().unwrap();
+            let now_ms = Self::monotonic_updated_at(&conn, 0);
+            conn.execute(
+                "UPDATE db_agents
+                 SET instance_name = name, updated_at = ?3,
+                     identity_id = CASE WHEN identity_id = '' THEN ?2 ELSE identity_id END,
+                     status = CASE WHEN started_at = 0 THEN 'stopped' ELSE status END,
+                     started_at = CASE WHEN started_at = 0 THEN created_at ELSE started_at END
+                 WHERE id = ?1 AND is_template = 0 AND instance_name = ''",
+                params![id, identity_id, now_ms],
+            )?
+        };
+        if rows == 0 {
+            return Ok(None);
+        }
+        let named = self.instance_get(id)?;
+        if let Some(agent) = &named {
+            // One that has been launched and has no session had it ended: the registry has to say so, or a start brings an older one back.
+            self.registry_upsert_if_named(agent, !agent.block_id.is_empty());
+        }
+        Ok(named)
     }
 
     /// Rename the agent's PICKER-VISIBLE display name (`instance_name`),
@@ -700,6 +735,29 @@ impl Store {
         Ok(rows.into_iter().filter(|r| answers_to(r, name)).collect())
     }
 
+    /// Whether `name` is an agent's of this AgentMux: the id, slug or name of an agent defined here or one it was renamed from, compared
+    /// by route name and ignoring ASCII case, as messages are routed. A template is not an agent. A pane with no agent may not be
+    /// registered under such a name. A read that fails answers yes: the pane then stays unregistered.
+    pub fn name_is_an_agents(&self, name: &str) -> bool {
+        let name = name.trim();
+        if name.is_empty() {
+            return false;
+        }
+        let route = agentmux_common::slug::agent_route_name(name);
+        let is = |own: &str| !own.is_empty() && (own.eq_ignore_ascii_case(name) || agentmux_common::slug::agent_route_name(own).eq_ignore_ascii_case(&route));
+        let local = {
+            let shared = self.shared_slugs();
+            let conn = self.conn.lock().unwrap();
+            rows_with_canonical_slugs(&conn, "WHERE is_template = 0", &shared)
+        };
+        let (Ok(local), Ok(defs)) = (local, self.agent_def_list()) else {
+            return true;
+        };
+        local.iter().any(|r| [&r.id, &r.slug, &r.name, &r.instance_name].into_iter().any(|own| is(own)))
+            || defs.iter().filter(|d| d.is_seeded == 0).any(|d| [&d.id, &d.slug, &d.name].into_iter().any(|own| is(own)))
+            || !matches!(self.former_name_owner(name), Ok(None))
+    }
+
     /// The names row `id` answers to — the by-id counterpart of
     /// [`Self::agents_matching_name`], for checking a body's actor name
     /// against the calling agent's own row (identity M4a-2, spec §6.5.3).
@@ -784,27 +842,33 @@ impl Store {
     /// `instance_name`, `github_context`, `user_hidden`). Identity M4b-4 (spec
     /// §6.5.8), for `agent.open`, which has no such record. Returns false for
     /// a template or a missing row.
+    ///
+    /// `folder` is where the agent runs: saved when the row names none, so
+    /// every later open, by any way and under any name, finds its files there.
     pub fn instance_record_launch(
         &self,
         id: &str,
         block_id: &str,
         started_at: i64,
+        folder: &str,
     ) -> Result<bool, StoreError> {
         let rows = {
             let conn = self.conn.lock().unwrap();
             let now_ms = Self::monotonic_updated_at(&conn, 0);
             conn.execute(
                 "UPDATE db_agents
-                 SET last_block_id = ?2, status = 'running', started_at = ?3, ended_at = 0, updated_at = ?4
+                 SET last_block_id = ?2, status = 'running', started_at = ?3, ended_at = 0, updated_at = ?4,
+                     working_directory = CASE WHEN TRIM(working_directory) = '' THEN ?5 ELSE working_directory END
                  WHERE id = ?1 AND is_template = 0",
-                params![id, block_id, started_at, now_ms],
+                params![id, block_id, started_at, now_ms, folder],
             )?
         };
         if rows == 0 {
             return Ok(false);
         }
         if let Some(fresh) = self.instance_get(id)? {
-            self.registry_upsert_if_named(&fresh, false);
+            self.registry_note_launch(&fresh, false);
+            self.registry_def_fill_folder(&fresh.id, &fresh.working_directory);
         }
         Ok(true)
     }
@@ -866,7 +930,7 @@ impl Store {
         }
         let fresh = self.instance_get(id)?;
         if let Some(f) = &fresh {
-            self.registry_upsert_if_named(f, upd.session_id.is_some());
+            self.registry_note_launch(f, upd.session_id.is_some());
             // Only propagate when THIS call actually targeted session_id —
             // `Some("")` (a deliberate clear) and `Some(real_sid)` both mean
             // this call wrote it; `None` means the row's existing value is

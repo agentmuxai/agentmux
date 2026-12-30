@@ -149,7 +149,22 @@ fn test_run(state: &crate::test_support::CoreParts, block: &str, conn: &str, ses
         tmux_path: None,
         mstore: Some(state.mstore.clone()),
         event_bus: Some(state.event_bus.clone()),
+        waits: false,
     }
+}
+
+/// The pane `id` in the store, let go of before or not.
+pub(crate) fn stored_pane(state: &crate::test_support::CoreParts, id: &str, let_go: bool) {
+    let mut block = obj::Block { oid: id.into(), ..Default::default() };
+    if let_go {
+        block.meta.insert(META_KEY_LET_GO.into(), serde_json::json!("some-host"));
+    }
+    state.mstore.insert(&mut block).unwrap();
+}
+
+/// Whether the store says the pane `id` let its session go.
+pub(crate) fn marked_let_go(state: &crate::test_support::CoreParts, id: &str) -> bool {
+    state.mstore.must_get::<obj::Block>(id).unwrap().meta.contains_key(META_KEY_LET_GO)
 }
 
 /// The reconnect loop for real: a dropped link reattaches at exactly the
@@ -166,7 +181,8 @@ async fn a_dropped_link_reattaches_at_its_offset_and_appends_nothing_twice() {
     std::env::set_var("FAKE_SSH_LOG", dir.path().join("log"));
 
     let state = crate::test_support::core_parts();
-    let block = "durable-test-block";
+    let block = "5b1c0a52-6d0e-4b0b-9a53-0f1c5f7f0001";
+    stored_pane(&state, block, true);
     let run = test_run(&state, block, "fakehost", "amx-test", ssh_path);
     let (_input_tx, input_rx) = mpsc::unbounded_channel();
     let (_leave_tx, leave_rx) = watch::channel(Leave::Stay);
@@ -207,6 +223,7 @@ async fn a_dropped_link_reattaches_at_its_offset_and_appends_nothing_twice() {
         .meta
         .get(FILE_META_REMOTE_OFFSET)
         .cloned();
+    assert!(!marked_let_go(&state, block), "a pane that attached holds its session again");
     // Over, so the next session starts from 0 (no "the previous session
     // is gone" for a plain `exit`).
     assert_eq!(offset, Some(serde_json::json!(0)));
@@ -222,17 +239,17 @@ async fn until_logged(log: &std::path::Path, prefix: &str) {
     logged.await.unwrap_or_else(|_| panic!("nothing logged starting with {prefix:?}"));
 }
 
-/// Every attach fails (the host is unreachable); `end` is logged.
+/// Every attach fails (the host is unreachable); `end-detached` is logged.
 const FAKE_SSH_DOWN: &str = r#"
 import os, sys
 remote = sys.argv[-1].split()
 with open(os.environ['FAKE_SSH_LOG2'], 'ab') as log:
     log.write((' '.join(remote[1:3]) + '\n').encode())
-sys.exit(0 if remote[1] == 'end' else 255)
+sys.exit(0 if remote[1] == 'end-detached' else 255)
 "#;
 
 /// A pane closed while its host is unreachable still ends its session
-/// there (one `agentmux-remote end`), rather than leaving the shell
+/// there (one `agentmux-remote end-detached`), rather than leaving the shell
 /// running with nothing able to reach it.
 #[tokio::test]
 async fn closing_while_disconnected_still_ends_the_session() {
@@ -264,19 +281,19 @@ async fn closing_while_disconnected_still_ends_the_session() {
     assert!(calls.lines().any(|l| l.starts_with("attach")), "{calls:?}");
     assert_eq!(
         calls.lines().last(),
-        Some("end --session"),
+        Some("end-detached --session"),
         "the last ssh ends the session: {calls:?}"
     );
 }
 
 /// A host slow to answer: attach hangs, as ssh does while its connection
-/// is being made; `end` answers at once.
+/// is being made; `end-detached` answers at once.
 const FAKE_SSH_SLOW: &str = r#"
 import os, sys, time
 remote = sys.argv[-1].split()
 with open(os.environ['FAKE_SSH_LOG_SLOW'], 'ab') as log:
     log.write((' '.join(remote[1:3]) + '\n').encode())
-if remote[1] == 'end':
+if remote[1] == 'end-detached':
     sys.exit(0)
 time.sleep(30)
 sys.exit(255)
@@ -310,7 +327,61 @@ async fn closing_while_still_connecting_ends_the_session() {
         .unwrap();
     assert_eq!(ended, None, "closed, not the session's own end");
     let calls = std::fs::read_to_string(&log).unwrap();
-    assert_eq!(calls.lines().collect::<Vec<_>>(), ["attach --session", "end --session"], "{calls:?}");
+    assert_eq!(calls.lines().collect::<Vec<_>>(), ["attach --session", "end-detached --session"], "{calls:?}");
+}
+
+/// An attach that hears what is written to it, as a connection that completes in the end does, and never answers. The host
+/// says that somebody is attached.
+const FAKE_SSH_LISTENS: &str = r#"
+import os, struct, sys
+remote = sys.argv[-1].split()
+log = open(os.environ['FAKE_SSH_LOG_LISTENS'], 'ab', buffering=0)
+log.write((remote[1] + '\n').encode())
+if remote[1] == 'end-detached':
+    print('attached')
+    sys.exit(0)
+while True:
+    head = sys.stdin.buffer.read(5)
+    if len(head) < 5:
+        break
+    kind, size = struct.unpack('>BI', head)
+    sys.stdin.buffer.read(size)
+    log.write(b'frame %d\n' % kind)
+"#;
+
+/// The pane is closed, or its shell is told to end, before the helper has answered: the session may be open on another
+/// computer, so nothing goes down that ssh that would end it, or let it go, once it gets there. The host decides, and is
+/// asked again, as the client it still sees may be this pane's own.
+#[tokio::test]
+async fn closing_before_the_helper_answers_sends_the_session_no_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(ssh_path) = fake_ssh(dir.path(), "fake_ssh_listens", FAKE_SSH_LISTENS) else {
+        eprintln!("skipped: no python to stand in for ssh");
+        return;
+    };
+    let kind = |frame: Frame| format!("frame {}", frame.encode()[0]);
+    for by_signal in [false, true] {
+        let log = dir.path().join(format!("log_{by_signal}"));
+        std::env::set_var("FAKE_SSH_LOG_LISTENS", &log);
+        let state = crate::test_support::core_parts();
+        let run = test_run(&state, "durable-listens-block", "listenshost", "amx-listens", ssh_path.clone());
+        let (input_tx, input_rx) = mpsc::unbounded_channel();
+        let (leave_tx, leave_rx) = watch::channel(Leave::Stay);
+        let task = tokio::spawn(run.run(input_rx, leave_rx, Box::new(|_| {})));
+        until_logged(&log, &format!("attach\n{}\n", kind(Frame::Ping))).await;
+        if by_signal {
+            input_tx.send(Frame::End).unwrap();
+        } else {
+            leave_tx.send(Leave::End).unwrap();
+        }
+        let ended = tokio::time::timeout(Duration::from_secs(20), task).await.expect("the run ends").unwrap();
+        assert_eq!(ended, by_signal.then_some(Done { code: -1, session_over: true }));
+        let said = std::fs::read_to_string(&log).unwrap();
+        for frame in [Frame::End, Frame::Detach] {
+            assert!(!said.lines().any(|l| l == kind(frame.clone())), "{frame:?} was sent: {said:?}");
+        }
+        assert_eq!(said.lines().filter(|l| *l == "end-detached").count(), 2, "{said:?}");
+    }
 }
 
 /// A host without the helper: attach fails with 127 until the helper is
@@ -602,7 +673,7 @@ fn windows_shells_are_told_by_their_answer() {
 }
 
 /// The host refuses the login (stderr is the point); each run logs its
-/// helper command (`attach` or `end`).
+/// helper command (`attach` or `end-detached`).
 const FAKE_SSH_REFUSED: &str = r#"
 import os, sys
 with open(os.environ['FAKE_SSH_LOG3'], 'ab') as log:
@@ -660,7 +731,7 @@ async fn a_refused_login_stops_the_pane_and_keeps_its_session() {
         .unwrap();
     assert_eq!(ended, None);
     let log = std::fs::read_to_string(dir.path().join("log")).unwrap();
-    assert_eq!(log, "attach\nend\n");
+    assert_eq!(log, "attach\nend-detached\n");
     let term = state.filestore.read_file(block, "term").unwrap().unwrap();
     let text = String::from_utf8_lossy(&term).into_owned();
     assert!(
@@ -960,4 +1031,141 @@ async fn a_recorded_tmux_session_is_kept_until_it_is_gone() {
         "only a session that is gone lets the backend be chosen again"
     );
     let _ = run(&["kill-session", "-t", "amx-49345-keeper"]);
+}
+
+/// A window that closes and is kept leaves its panes' sessions on their hosts (a quit, a workspace switch, a closed window
+/// that stays listed); a pane that closes ends its own.
+#[tokio::test]
+async fn a_kept_pane_detaches_and_a_closed_one_ends_its_session() {
+    let leaves_with = |keeping: bool| {
+        let ctrl = DurableSshController::new("durable-kept".into(), None, None, None, None, String::new(), None, None);
+        let (leave_tx, leave_rx) = watch::channel(Leave::Stay);
+        ctrl.inner.lock().unwrap().leave_tx = Some(leave_tx);
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        let _ = if keeping { ctrl.shutdown_keeping(deadline) } else { ctrl.shutdown(deadline) };
+        let how = *leave_rx.borrow();
+        how
+    };
+    assert_eq!(leaves_with(true), Leave::Detach);
+    assert_eq!(leaves_with(false), Leave::End);
+}
+
+/// The host hands the session to another client a moment after each attach.
+const FAKE_SSH_TAKEN: &str = r#"
+import os, struct, sys, time
+with open(os.environ['FAKE_SSH_LOG_TAKEN'], 'ab') as log:
+    log.write((sys.argv[-1].split()[1] + '\n').encode())
+if ' attach ' not in sys.argv[-1]:
+    sys.exit(0)
+out = sys.stdout.buffer
+def frame(kind, payload):
+    out.write(struct.pack('>BI', kind, len(payload)) + payload)
+    out.flush()
+frame(14, struct.pack('>Q', 0) + bytes([1]) + b'amx-taken')
+time.sleep(0.2)
+frame(16, b'')
+"#;
+
+/// Two computers with the same session open took it from each other every second: the one that lost it waits for the
+/// person, keeps the session's id, and doesn't end the session when it closes.
+#[tokio::test]
+async fn a_session_taken_over_elsewhere_is_not_taken_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(ssh_path) = fake_ssh(dir.path(), "fake_ssh_taken", FAKE_SSH_TAKEN) else {
+        eprintln!("skipped: no python to stand in for ssh");
+        return;
+    };
+    let log = dir.path().join("log");
+    std::env::set_var("FAKE_SSH_LOG_TAKEN", &log);
+    let state = crate::test_support::core_parts();
+    let block = "5b1c0a52-6d0e-4b0b-9a53-0f1c5f7f0002";
+    stored_pane(&state, block, false);
+    let run = test_run(&state, block, "takenhost", "amx-taken", ssh_path);
+    let (_input_tx, input_rx) = mpsc::unbounded_channel();
+    let (leave_tx, leave_rx) = watch::channel(Leave::Stay);
+    let (stopped_tx, stopped_rx) = tokio::sync::oneshot::channel();
+    let task = tokio::spawn(run.run(input_rx, leave_rx, Box::new(move |done| {
+        let _ = stopped_tx.send(done);
+    })));
+    let stopped = tokio::time::timeout(Duration::from_secs(15), stopped_rx).await.expect("the pane is shown stopped").unwrap();
+    assert!(!stopped.session_over, "the session id is kept");
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "attach\n", "it does not attach again by itself");
+    let term = state.filestore.read_file(block, "term").unwrap().unwrap();
+    assert!(String::from_utf8_lossy(&term).contains("still runs on takenhost"));
+    assert!(marked_let_go(&state, block), "so deleting it after its window was closed and kept leaves the session too");
+    leave_tx.send(Leave::End).unwrap();
+    assert_eq!(tokio::time::timeout(Duration::from_secs(15), task).await.expect("the run ends").unwrap(), None);
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "attach\n", "the other client's session is not ended");
+}
+
+/// The window of a pane that let its session go was opened again, or AgentMux restarted: the pane took the session back from
+/// whoever was working in it. It waits for a press, and closing it ends nothing.
+#[tokio::test]
+async fn a_pane_that_let_its_session_go_waits_when_its_window_comes_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("ran");
+    let ssh = dir.path().join("ssh-that-tells");
+    std::fs::write(&ssh, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+    #[cfg(unix)]
+    std::fs::set_permissions(&ssh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let state = crate::test_support::core_parts();
+    let block = "5b1c0a52-6d0e-4b0b-9a53-0f1c5f7f0005";
+    stored_pane(&state, block, true);
+    let mut run = test_run(&state, block, "waitinghost", "amx-waiting", ssh);
+    run.waits = true;
+    let (_input_tx, input_rx) = mpsc::unbounded_channel();
+    let (leave_tx, leave_rx) = watch::channel(Leave::Stay);
+    let (stopped_tx, stopped_rx) = tokio::sync::oneshot::channel();
+    let task = tokio::spawn(run.begin(input_rx, leave_rx, Box::new(move |done| {
+        let _ = stopped_tx.send(done);
+    })));
+    let stopped = tokio::time::timeout(Duration::from_secs(5), stopped_rx).await.expect("the pane is shown stopped").unwrap();
+    assert!(!stopped.session_over, "the session id is kept");
+    let term = state.filestore.read_file(block, "term").unwrap().unwrap();
+    assert!(String::from_utf8_lossy(&term).contains("still runs on waitinghost"));
+    leave_tx.send(Leave::End).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), task).await.expect("the run ends").unwrap();
+    assert!(!marker.exists(), "nothing was asked of the host");
+    assert!(marked_let_go(&state, block));
+}
+
+/// The pane let its session go on one host and was then switched to another: it connects there, and doesn't say that a
+/// session was opened somewhere else.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_pane_switched_to_another_host_does_not_wait_for_the_session_it_let_go() {
+    let state = crate::test_support::core_parts();
+    let block = "5b1c0a52-6d0e-4b0b-9a53-0f1c5f7f0006";
+    stored_pane(&state, block, false);
+    note_let_go(&Some(state.mstore.clone()), &None, block, Some("me@first"));
+    let on = |conn: &str| {
+        let mut meta = state.mstore.must_get::<obj::Block>(block).unwrap().meta;
+        meta.insert(crate::backend::blockcontroller::META_KEY_CONNECTION.into(), serde_json::json!(conn));
+        let_its_session_go(&meta)
+    };
+    assert!(on("me@first"), "on the host where it is open somewhere else, the pane waits");
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("ran");
+    let ssh = dir.path().join("ssh-that-tells");
+    std::fs::write(&ssh, format!("#!/bin/sh\ntouch '{}'\nexit 255\n", marker.display())).unwrap();
+    std::fs::set_permissions(&ssh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let mut run = test_run(&state, block, "me@second", "amx-moved", ssh);
+    run.waits = on("me@second");
+    let (_input_tx, input_rx) = mpsc::unbounded_channel();
+    let (leave_tx, leave_rx) = watch::channel(Leave::Stay);
+    let task = tokio::spawn(run.begin(input_rx, leave_rx, Box::new(|_| {})));
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !marker.exists() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("it connects to the new host");
+    leave_tx.send(Leave::Detach).unwrap();
+    tokio::time::timeout(Duration::from_secs(15), task).await.expect("the run ends").unwrap();
+    let term = state.filestore.read_file(block, "term").ok().flatten().unwrap_or_default();
+    assert!(!String::from_utf8_lossy(&term).contains("opened somewhere else"));
+    note_let_go(&Some(state.mstore.clone()), &None, block, None);
+    assert!(!on("me@first"), "once it has attached, the mark is gone");
 }

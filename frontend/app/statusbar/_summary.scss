@@ -1,13 +1,16 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+@use "../mixins.scss";
+
 // One status-bar item per part: an icon and a number. A narrow bar sheds the slot (status-bar-fit.ts), not a button inside it.
 
 .status-summary {
     gap: 2px;
     padding: 0;
 
-    // The kit's chrome button gives the hover, the focus ring and the opacity; the part is an icon and a number in a row.
+    // The kit's chrome button gives the hover and the opacity; this part is an icon and a number in a row, and it
+    // shows the bar's inset accent ring when the keyboard reaches it.
     .status-summary__part {
         display: flex;
         align-items: center;
@@ -16,6 +19,10 @@
         padding: 0 5px;
         color: inherit;
         font: inherit;
+
+        &:focus-visible {
+            @include mixins.focus-ring-inset(2px);
+        }
     }
 
     // What waits is in the warning colour; the agents item is quiet.

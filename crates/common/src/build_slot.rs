@@ -82,8 +82,31 @@ impl SlotHolder {
 pub fn lock_dir() -> Option<PathBuf> {
     match std::env::var_os("AGENTMUX_BUILD_SLOT_DIR").filter(|d| !d.is_empty()) {
         Some(dir) => Some(PathBuf::from(dir)),
-        None => dirs::home_dir().map(|h| h.join(".agentmux").join("shared").join("locks").join("build")),
+        None => crate::home::dir().map(|h| h.join(".agentmux").join("shared").join("locks").join("build")),
     }
+}
+
+/// The longest a waiter's ticket counts without being touched: the script's own `TICKET_MAX_SECS`.
+const TICKET_MAX_SECS: u64 = 300;
+
+/// Whether `agent` has a run waiting in either of the lock's queues under `root`. A waiter's ticket holds
+/// `<agent>: <command>`, is touched as the waiter polls, and is removed when its turn comes.
+pub fn is_waiting(root: &Path, agent: &str, now_secs: u64) -> bool {
+    ["queue", "queue-light"].iter().any(|queue| {
+        let Ok(tickets) = std::fs::read_dir(root.join(queue)) else { return false };
+        tickets.flatten().any(|ticket| {
+            // A dot-file is a ticket still being written.
+            !ticket.file_name().to_string_lossy().starts_with('.')
+                && ticket
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+                    .is_some_and(|at| now_secs.saturating_sub(at.as_secs()) <= TICKET_MAX_SECS)
+                && std::fs::read_to_string(ticket.path())
+                    .is_ok_and(|text| text.split_once(':').is_some_and(|(who, _)| who.trim().eq_ignore_ascii_case(agent)))
+        })
+    })
 }
 
 /// The current holder of this machine's build slot, if there is a live one.
@@ -132,12 +155,39 @@ fn idle_path(root: &Path) -> PathBuf {
 /// Records that the holder with `token` has been idle since `since_secs` (epoch seconds). Does
 /// nothing when the slot now belongs to another holder: a note about the last run must never
 /// land on the next one.
-pub fn write_idle(root: &Path, token: &str, since_secs: u64) -> io::Result<()> {
+/// `partial`: not every process of the run could be looked at, so no CPU seen is not no CPU used.
+pub fn write_idle(root: &Path, token: &str, since_secs: u64, partial: bool) -> io::Result<()> {
     let owner = std::fs::read_to_string(root.join("slot").join("owner")).unwrap_or_default();
     if !owner.lines().any(|l| l.strip_prefix("token=").is_some_and(|t| t.trim() == token)) {
         return Ok(());
     }
-    std::fs::write(idle_path(root), format!("token={token}\nidle_since={since_secs}\n"))
+    let partial = if partial { "partial=1\n" } else { "" };
+    std::fs::write(idle_path(root), format!("token={token}\nidle_since={since_secs}\n{partial}"))
+}
+
+/// What the holder's script says of its processes (`write_links`), as Windows process ids. Git
+/// Bash keeps the parent links that Windows loses.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TreeLinks {
+    /// (child, parent)
+    pub links: Vec<(u32, u32)>,
+    /// The script's own heartbeat: it and what is below it are not the run.
+    pub skip: Option<u32>,
+}
+
+/// The links of the held slot under `root`, or `None` when its script wrote none: one from before
+/// version 12, or not under Git Bash.
+pub fn read_tree_links(root: &Path) -> Option<TreeLinks> {
+    let text = std::fs::read_to_string(root.join("slot").join("links")).ok()?;
+    let mut lines = text.lines();
+    let skip = lines.next()?.strip_prefix("skip ")?.trim().parse().ok()?;
+    let links = lines
+        .filter_map(|line| {
+            let (child, parent) = line.trim().split_once(' ')?;
+            Some((child.parse().ok()?, parent.parse().ok()?))
+        })
+        .collect();
+    Some(TreeLinks { links, skip: Some(skip) })
 }
 
 /// Removes the idle note: the holder is busy again, or gone.
@@ -177,7 +227,7 @@ pub fn shim_function_env(home: &Path, off: bool) -> Vec<(String, String)> {
 /// environment.
 pub fn shim_function_env_for_current_user() -> Vec<(String, String)> {
     let off = std::env::var_os("AGENTMUX_BUILD_SLOT_OFF").is_some_and(|v| !v.is_empty());
-    dirs::home_dir().map(|h| shim_function_env(&h, off)).unwrap_or_default()
+    crate::home::dir().map(|h| shim_function_env(&h, off)).unwrap_or_default()
 }
 
 /// What one `install` call did.
@@ -194,7 +244,7 @@ pub struct Installed {
 /// by every AgentMux on the machine, so a test or capture instance must not change them.
 pub fn install_for_current_user() -> io::Result<Installed> {
     let isolated = std::env::var_os("AGENTMUX_HOME_OVERRIDE").is_some_and(|v| !v.is_empty());
-    install_unless_isolated(isolated, dirs::home_dir().as_deref())
+    install_unless_isolated(isolated, crate::home::dir().as_deref())
 }
 
 /// [`install`] into `home`, unless `isolated`: then nothing is written, so the start of a test or
@@ -300,6 +350,21 @@ mod tests {
     }
 
     #[test]
+    fn a_waiting_run_is_found_in_either_queue_until_its_ticket_goes_stale() {
+        let h = home();
+        let root = h.path();
+        assert!(!is_waiting(root, "lazo", now_secs()), "no queue yet");
+        for (queue, name, text) in [("queue", "100-1", "Lazo: cargo test"), ("queue-light", "100-2", "posa: cargo fmt"), ("queue", ".101-3.tmp", "mavi: x")] {
+            std::fs::create_dir_all(root.join(queue)).unwrap();
+            std::fs::write(root.join(queue).join(name), text).unwrap();
+        }
+        assert!(is_waiting(root, "lazo", now_secs()) && is_waiting(root, "posa", now_secs()));
+        assert!(!is_waiting(root, "mavi", now_secs()), "a ticket still being written");
+        assert!(!is_waiting(root, "laz", now_secs()), "a name in full");
+        assert!(!is_waiting(root, "lazo", now_secs() + TICKET_MAX_SECS + 5), "a ticket nobody touches");
+    }
+
+    #[test]
     fn the_holder_is_read_from_the_owner_file_and_a_dead_one_is_not_a_holder() {
         let h = home();
         let root = h.path();
@@ -335,7 +400,7 @@ mod tests {
 
     #[test]
     fn the_embedded_files_are_what_the_installer_expects() {
-        assert_eq!(version_of(SCRIPT), Some(11), "build-slot.sh needs a `# build-slot-version: 11` line");
+        assert_eq!(version_of(SCRIPT), Some(12), "build-slot.sh needs a `# build-slot-version: 12` line");
         assert!(SHIM_SH.contains(SHIM_MARKER), "the cargo shim must carry its marker");
         assert!(SHIM_CMD.contains(SHIM_MARKER), "the cargo.cmd shim must carry its marker");
         assert!(SHIM_SH.contains("agentmux-build-slot-shim v6"), "the bash shim is version 6");
@@ -885,6 +950,10 @@ mod tests {
         let run = |with_functions: bool| {
             let mut cmd = std::process::Command::new(&bash);
             cmd.args(["-c", "cargo test -p x"]).env("PATH", &path).env("HOME", h.path()).env_remove("BUILD_SLOT_HELD").env_remove("AGENTMUX_BUILD_SLOT_OFF");
+            // An agent's shell, which may run this test, hands its own functions down.
+            for (name, _) in shim_function_env(h.path(), false) {
+                cmd.env_remove(name);
+            }
             if with_functions {
                 cmd.envs(shim_function_env(h.path(), false));
             }
@@ -1155,12 +1224,12 @@ mod tests {
         let busy = status();
         assert!(busy.contains("HELD by") && !busy.contains("idle"), "a holder srv has not flagged is not idle: {busy}");
 
-        write_idle(&root, "some-other-run", now_secs() - 5 * 60).unwrap();
+        write_idle(&root, "some-other-run", now_secs() - 5 * 60, false).unwrap();
         assert!(!root.join("slot").join("idle").exists(), "a note for another run is not written onto this one");
         std::fs::write(root.join("slot").join("idle"), format!("token=an-earlier-run\nidle_since={}\n", now_secs() - 5 * 60)).unwrap();
         assert!(!status().contains("idle"), "a note an earlier holder left is not this holder's");
 
-        write_idle(&root, &held.token, now_secs() - 12 * 60).unwrap();
+        write_idle(&root, &held.token, now_secs() - 12 * 60, false).unwrap();
         let idle = status();
         assert!(
             idle.contains("idle for 12 min, no CPU") && idle.contains("not stopped"),
@@ -1253,7 +1322,8 @@ mod tests {
         let (name, text) = queue_tickets(&root).remove(0);
         assert!(text.contains("true"), "the ticket says who waits and for what: {text:?}");
         std::fs::remove_file(root.join("queue").join(&name)).unwrap();
-        wait_for("the ticket again", || !queue_tickets(&root).is_empty());
+        // Not its name alone: the file is there a moment before its text is.
+        wait_for("the ticket again", || queue_tickets(&root).first().is_some_and(|t| !t.1.is_empty()));
         assert_eq!(queue_tickets(&root), vec![(name, text)], "back under its own name, with its text");
         assert_eq!(waiter.wait_with_output().unwrap().status.code(), Some(0));
         holder.wait_with_output().unwrap();

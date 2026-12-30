@@ -58,6 +58,7 @@ interface WakeVars {
 /** What the window knows that keeps the pane awake (spec §5.3). */
 function paneFacts(model: BrowserViewModel, activity: PageActivity): PaneFacts {
     const entries = model.actionsAtom().entries;
+    const downloads = model.downloadsAtom?.() ?? [];
     return {
         url: model.urlAtom() || ((model.meta()?.["url"] as string | undefined) ?? ""),
         keepAwake: model.keepAwakeAtom(),
@@ -67,6 +68,7 @@ function paneFacts(model: BrowserViewModel, activity: PageActivity): PaneFacts {
         popupWindows: model.popupWindowsAtom().length > 0,
         lastAgentActionAt: lastAgentTouch(entries.length ? entries[entries.length - 1].ts : undefined, model.meta()?.[LAST_CALL_META_KEY]),
         capturing: isCapturing(model.blockId),
+        downloading: downloads.some((r) => r.state === "running"),
         activeWhileHidden: activity.active(Date.now()),
     };
 }

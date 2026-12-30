@@ -115,6 +115,17 @@ fn files_over_the_cap_are_named_and_a_smaller_later_one_still_fits() {
     assert!(b.input_tokens <= caps.max_input_tokens, "{} > {}", b.input_tokens, caps.max_input_tokens);
 }
 
+/// A change to `api.v2.md` could not be written, so it is not sent, and it is named with why.
+#[test]
+fn a_note_whose_name_cannot_be_written_is_left_out_and_named() {
+    let files = [file("MEMORY.md", "h0", "- [API](api.v2.md)\n"), file("api.v2.md", "h1", "The second version.\n"), file("b.md", "h2", "Ask first.\n")];
+    let b = build(&input(&files, &[], &[]), &Caps::default()).unwrap();
+    assert_eq!(b.included.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["MEMORY.md", "b.md"]);
+    assert_eq!(b.caps_hit, ["file omitted: api.v2.md (its name is not one AgentMux writes)"]);
+    assert!(!b.prompt.contains("The second version."));
+    assert_eq!(build(&input(&files[1..2], &[], &[]), &Caps::default()).unwrap_err(), Refused::Nothing, "nothing else to read");
+}
+
 #[test]
 fn the_newest_session_text_is_kept_when_there_is_too_much() {
     let old = format!("OLD {}", "a".repeat(2000));
@@ -313,4 +324,108 @@ fn only_a_lessons_pass_allowed_to_route_is_told_of_global_memory_and_the_quote_i
     assert!(!build(&Input { lessons: true, ..base }, &Caps::default()).unwrap().prompt.contains("Global Memory instead"), "a lessons pass that may not route");
     let base = input(&files, &sessions, &[]);
     assert!(!build(&Input { routing: true, ..base }, &Caps::default()).unwrap().prompt.contains("Global Memory instead"), "not a lessons pass");
+}
+
+#[test]
+fn a_pass_is_told_to_quote_the_note_that_keeps_a_removed_duplicates_facts() {
+    let files = [file("tests.md", "h0", "Never run two builds.\n"), file("tests__conflict_1.md", "h1", "Never run two builds.\n")];
+    let prompt = build(&input(&files, &[], &[]), &Caps::default()).unwrap().prompt;
+    assert!(prompt.contains("A remove of a duplicate quotes the note that stays"));
+}
+
+#[test]
+fn a_prompt_built_within_a_number_of_bytes_is_never_longer() {
+    let files: Vec<MemoryFile> = (0..60).map(|i| file(&format!("n{i}.md"), &format!("h{i}"), &"é wide text\n".repeat(20 + i * 7))).collect();
+    let sessions = [session(label::PERSON, "s1", &"We always run the gates before a push. ".repeat(900))];
+    for bytes in [9_000, 20_001, 36_000] {
+        let caps = Caps::default().within_bytes(bytes);
+        let b = build(&input(&files, &sessions, &[]), &caps).unwrap();
+        assert!(b.prompt.len() <= bytes, "{} for {bytes}", b.prompt.len());
+        assert!(!b.included.is_empty() && !b.caps_hit.is_empty());
+    }
+    let low = Caps { max_input_tokens: 2_000, ..Caps::default() };
+    assert_eq!(low.within_bytes(36_000), low, "a lower cap of the person's stays");
+}
+
+#[test]
+fn a_note_that_looks_like_it_holds_a_secret_is_left_out_whole_and_named() {
+    let token = format!("ghp_{}", "a1B2".repeat(9));
+    let files = [
+        file("keys.md", "h0", &format!("The build uses {token}.\n")),
+        file("tests.md", "h1", "See disk-usage-report-weekly-summary.md before a long run.\n"),
+    ];
+    let sessions = [session(label::PERSON, "s1", &format!("use {token} for this"))];
+    let b = build(&input(&files, &sessions, &[]), &Caps::default()).unwrap();
+    assert!(!b.prompt.contains(&token), "{}", b.prompt);
+    assert_eq!(b.included.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["tests.md"], "an ordinary word is no secret");
+    assert!(b.caps_hit.iter().any(|c| c == "file omitted: keys.md (it looks like it holds a secret)"), "{:?}", b.caps_hit);
+}
+
+#[test]
+fn a_secret_is_found_however_it_stands_in_a_note() {
+    let token = format!("ghp_{}", "a1B2".repeat(9));
+    for held in ["KEY={t}", "key:{t}", "\"{t}\"", "`{t}`", "{t} opens it", "https://{t}@github.com/o/r.git"] {
+        let note = format!("# Keys\n{}\n", held.replace("{t}", &token));
+        let files = [file("keys.md", "h0", &note), file("tests.md", "h1", "Never run two builds.\n")];
+        let b = build(&input(&files, &[], &[]), &Caps::default()).unwrap();
+        assert!(!b.prompt.contains(&token), "{held}");
+    }
+}
+
+#[test]
+fn line_endings_alone_are_no_secret() {
+    let token = format!("ghp_{}", "a1B2".repeat(9));
+    let files = [
+        file("crlf.md", "h0", "# Builds\r\nNever run two builds.\r\n"),
+        file("blank.md", "h1", "Run the gates.\n\n"),
+        file("keys.md", "h2", &format!("# Keys\r\nThe build uses {token}.\r\n")),
+    ];
+    let b = build(&input(&files, &[], &[]), &Caps::default()).unwrap();
+    assert_eq!(b.included.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["crlf.md", "blank.md"], "{:?}", b.caps_hit);
+    assert!(!b.prompt.contains(&token), "{}", b.prompt);
+}
+
+#[test]
+fn a_line_that_only_names_a_credential_leaves_its_note_in() {
+    let files = [
+        file("limits.md", "h0", "max_tokens: 4096\n## Credentials: brokered per use\nSee token::Kind.\ntoken: TokenKind\nCredentials: GitHub App\n"),
+        file("rules.md", "h1", "Passwords: never typed by an agent.\nSecret store: ask the lead.\nsecret = $DEPLOY_SECRET\npassword: never typed by an agent\n"),
+    ];
+    let b = build(&input(&files, &[], &[]), &Caps::default()).unwrap();
+    assert_eq!(b.included.len(), 2, "{:?}", b.caps_hit);
+}
+
+#[test]
+fn a_value_written_after_a_credentials_name_leaves_its_note_out() {
+    for held in [
+        "password: hunter2",
+        "**Password:** `correcthorse`",
+        "db_password=84219377",
+        "api_key: q7Rm2xLp9Tz4",
+        "**Token:** q7Rm2xLp9Tz4",
+        "**client_secret**: q7Rm2xLp9Tz4",
+        "`API_KEY`: q7Rm2xLp9Tz4",
+        "Authorization: Bearer abcDEF123456",
+        "NAS: password=sunflower",
+        "NAS login: admin, password: sunflower",
+        "password: sunflower, user: admin",
+        r#"{"password": "sunflower", "user": "x"}"#,
+        "password: sunflower # old",
+        r#"password: "correct horse battery""#,
+    ] {
+        let files = [file("keys.md", "h0", &format!("# Keys\n{held}\n")), file("tests.md", "h1", "Never run two builds.\n")];
+        let b = build(&input(&files, &[], &[]), &Caps::default()).unwrap();
+        assert_eq!(b.included.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["tests.md"], "{held}");
+    }
+}
+
+#[test]
+fn an_offer_is_held_to_a_wider_check_than_a_note() {
+    let offer = Offered { id: "o1", source_name: "Builder", source_note: "cache.md", kind: Kind::Fact, text: "secret: correcthorsebattery\n", why: "their area" };
+    let files = [file("tests.md", "h1", "secret: correcthorsebattery\n")];
+    let offers = [offer];
+    let b = build(&Input { offers: &offers, ..input(&files, &[], &[]) }, &Caps::default()).unwrap();
+    assert_eq!(b.included.len(), 1, "a note keeps it: {:?}", b.caps_hit);
+    assert!(b.offers.is_empty(), "{:?}", b.caps_hit);
+    assert!(b.caps_hit.iter().any(|c| c == "offer omitted: o1 (it looks like it holds a secret)"), "{:?}", b.caps_hit);
 }

@@ -177,6 +177,7 @@ async fn import_refuses_a_file_it_cant_read_and_leaves_no_workspace() {
 fn a_file_with_only_closed_windows_opens_its_first() {
     let tab = layout_file::PlanTab {
         name: "t".into(),
+        color: None,
         blocks: vec![json!({ "view": "term" })],
         rootnode: None,
         focused: String::new(),

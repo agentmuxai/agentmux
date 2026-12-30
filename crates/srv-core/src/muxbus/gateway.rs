@@ -53,7 +53,7 @@ impl Gateway {
             _ => {}
         }
         // The reason never repeats the text: it may hold a password someone pasted.
-        let url = url::Url::parse(text).map_err(|_| "a gateway is production, staging or an https address".to_string())?;
+        let url = url::Url::parse(text).map_err(|_| "a gateway is production or an https address".to_string())?;
         if url.scheme() != "https" {
             return Err("a gateway of your own must be an https address".to_string());
         }
@@ -316,6 +316,11 @@ fn env_override() -> Option<String> {
     std::env::var(ENV_VAR).ok().filter(|v| !v.is_empty())
 }
 
+/// Whether the environment override is set (a cloud of the developer's own).
+pub fn has_env_override() -> bool {
+    env_override().is_some()
+}
+
 /// The gateway srv is using, not counting the environment override.
 pub fn active() -> Gateway {
     state().active
@@ -529,6 +534,9 @@ mod tests {
 
     #[test]
     fn a_record_written_after_init_is_found_when_the_status_is_asked() {
+        if crate::test_support::ran_in_own_process() {
+            return;
+        }
         let _env = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().unwrap();
         let saved: Vec<(&str, Option<std::ffi::OsString>)> = ["AGENTMUX_STATE_DIR", "AGENTMUX_HOME_OVERRIDE", "AGENTMUX_SHARED_DIR", ENV_VAR]
@@ -563,6 +571,9 @@ mod tests {
 
     #[test]
     fn the_bound_mismatch_names_the_recorded_gateways_scope_and_skips_an_unparsable_record() {
+        if crate::test_support::ran_in_own_process() {
+            return;
+        }
         let _env = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let set_bound = |bound: &str| {
             *MISMATCH.write().unwrap_or_else(|e| e.into_inner()) = Some(super::super::gateway_binding::Mismatch { bound: bound.to_string(), active: "staging".to_string() });

@@ -18,8 +18,9 @@
 //! - the size of the prompt is counted at the measured rate of memory text (`BYTES_PER_TOKEN_TENTHS`), so the cap is a
 //!   count of real tokens, not a guess that a pass then overruns.
 
+use crate::backend::move_in::secrets::{scan, scrub};
 use super::dream_index;
-use super::dream_proposal::{label, MemoryFile, Source};
+use super::dream_proposal::{can_be_changed, label, MemoryFile, Source};
 use super::pollination_give::Target;
 use super::pollination_match::Kind;
 use super::pollination_receive::{source_text, Offered};
@@ -67,6 +68,12 @@ impl Caps {
         let max_input_tokens = (context_tokens * 90 / 100).saturating_sub(max_output_tokens);
         Self { max_input_tokens, max_output_tokens, bytes_per_token_tenths: bytes_per_token_tenths.clamp(RATE_FLOOR_TENTHS, RATE_CEILING_TENTHS), ..Self::default() }
     }
+
+    /// These caps, lowered so that the prompt is at most `bytes` long.
+    pub fn within_bytes(self, bytes: usize) -> Self {
+        let fits = bytes as u64 * 10 / self.bytes_per_token_tenths.max(1);
+        Self { max_input_tokens: self.max_input_tokens.min(fits), ..self }
+    }
 }
 
 /// What a pass read, and what it was asked to do.
@@ -102,7 +109,7 @@ pub struct Built {
     pub included: Vec<MemoryFile>,
     /// The text a quote may cite, with its label: each included file, each session part carried.
     pub sources: Vec<Source>,
-    /// What the input cap kept out, one line each (`file omitted: x.md`, `session cut: s1 (oldest part left out)`).
+    /// What was kept out, by the input cap or a note's name, one line each (`file omitted: x.md`, `session cut: s1 (oldest part left out)`).
     pub caps_hit: Vec<String>,
     /// The estimate of what the prompt costs to send.
     pub input_tokens: u64,
@@ -117,7 +124,7 @@ pub struct Built {
 pub enum Refused {
     /// A session carried a label other than `person` or `agent`: untrusted text, never sent (§6.1).
     UntrustedSource(String),
-    /// There is nothing to organize: no memory file and no session text.
+    /// There is nothing to organize: no memory file a pass can change and no session text.
     Nothing,
     /// The instructions alone fill the input cap, so no memory text could be carried.
     HeadTooLarge,
@@ -221,7 +228,8 @@ fn instructions_for(input: &Input, caps: &Caps, mark: &str, show_gives: bool) ->
            \"new_text\": \"the file's whole new text (empty for remove)\", \"reason\": \"one line\",\n\
            \"evidence\": [{{\"source\": \"the name after FILE or the id after SESSION id= that the quote is from\", \"quote\": \"an exact quote of at least {min_quote} characters\"}}]}}]}}\n\
          Every add, merge and rewrite needs at least one evidence quote copied letter for letter from the carried text;\n\
-         one that is not found there counts for nothing.\n\
+         one that is not found there counts for nothing. A remove of a duplicate quotes the note that stays and keeps its\n\
+         facts, with that note as the source: the reviewer is shown it, and refuses a removal when it can't see the facts kept.\n\
          \n\
          Each block starts with a line `{mark} FILE name=<name> version=<id>`, `{mark} SESSION id=<id> by=<person|agent>` or `{mark} OFFER id=<id> from=<agent> kind=<fact|pointer> note=<name> why=<their reason>`\n\
          and ends with a line `{mark} END`.\n",
@@ -352,6 +360,78 @@ fn carry_sessions(sessions: &[Source], mark: &str, budget: u64, bytes_per_token_
     (kept, used)
 }
 
+/// Whether a note holds what looks like a credential: a value Move in would ask a Vault entry for, or a password written
+/// after its name. A line of prose or a setting that only names one (`max_tokens: 4096`, `Credentials: GitHub`,
+/// `token::Kind`) is not one, and a note is not left out for it. Only after a password's name is a value of letters alone
+/// read as one.
+fn holds_a_secret(text: &str) -> bool {
+    // After a name, only a value with a digit in it: a capital inside a word is a product or a type name.
+    let has_digit = |value: &str| value.chars().any(|c| c.is_ascii_digit());
+    let found = scan(text).iter().any(|f| f.shape != "key-value" || has_digit(&f.value));
+    // Bold and backticks are only marks: the text is read without them too.
+    let unmarked = scan(&text.replace(['*', '`'], "")).iter().any(|f| has_digit(&f.value));
+    found || unmarked || text.lines().any(writes_a_password)
+}
+
+/// Whether any `:` or `=` of a line follows a password's name and has a password after it.
+fn writes_a_password(line: &str) -> bool {
+    line.match_indices([':', '=']).any(|(at, _)| {
+        let name = line[..at].to_ascii_lowercase();
+        let name = name.trim_end_matches(['`', '"', '\'', '*', ' ']);
+        ["password", "passwd", "pwd"].iter().any(|p| name.ends_with(p)) && is_a_password(&line[at + 1..])
+    })
+}
+
+/// Whether what follows a password's name is one: anything in quotes, or a single word before the next separator.
+fn is_a_password(rest: &str) -> bool {
+    let value = rest.trim_start_matches(['*', ' ', '\t']);
+    if let Some(quote) = value.chars().next().filter(|c| matches!(c, '"' | '\'' | '`')) {
+        return value[1..].find(quote).map_or(value.len() > 1, |end| end > 0);
+    }
+    let end = [",", ";", "}", ")", " (", " #"].iter().filter_map(|s| value.find(s)).min().unwrap_or(value.len());
+    let word = value[..end].trim_matches(['*', ' ', '\t']);
+    word.chars().count() >= 4 && !word.contains(char::is_whitespace) && !word.starts_with(['$', '<', '{', '%', '[', ':'])
+}
+
+/// The notes a pass may read, and what it says of the others. A note no change could be applied to is not read, and nor is one
+/// that looks like it holds a secret: it is left out whole, since a scrubbed copy could be written back over the real text.
+fn readable(files: &[MemoryFile]) -> (Vec<&MemoryFile>, Vec<String>) {
+    let mut read = Vec::new();
+    let mut left = Vec::new();
+    for f in files {
+        if !can_be_changed(&f.name) {
+            left.push(format!("file omitted: {} (its name is not one AgentMux writes)", f.name));
+        } else if holds_a_secret(&f.text) {
+            left.push(format!("file omitted: {} (it looks like it holds a secret)", f.name));
+        } else {
+            read.push(f);
+        }
+    }
+    (read, left)
+}
+
+/// The offers a pass may carry, and what it says of the others. One that looks like it holds a secret is not sent and stays
+/// open: what a model keeps of an offer is written into this agent's memory. The check is
+/// the wider one on purpose: an offer goes to another agent, and holding one back by mistake costs little.
+fn sendable<'a>(offers: &[Offered<'a>]) -> (Vec<Offered<'a>>, Vec<String>) {
+    let mut send = Vec::new();
+    let mut left = Vec::new();
+    for o in offers {
+        let text = source_text(o);
+        if [text.as_str(), o.why, o.source_note, o.source_name].iter().any(|t| scrub(t).1) {
+            left.push(format!("offer omitted: {} (it looks like it holds a secret)", o.id));
+        } else {
+            send.push(*o);
+        }
+    }
+    (send, left)
+}
+
+/// Conversation text with its secrets blanked. It is never written back, so it is scrubbed rather than left out.
+fn scrubbed(sessions: &[Source]) -> Vec<Source> {
+    sessions.iter().map(|s| Source { text: scrub(&s.text).0, ..s.clone() }).collect()
+}
+
 /// Assemble the prompt, within `caps`.
 pub fn build(input: &Input, caps: &Caps) -> Result<Built, Refused> {
     for s in input.sessions {
@@ -359,15 +439,18 @@ pub fn build(input: &Input, caps: &Caps) -> Result<Built, Refused> {
             return Err(Refused::UntrustedSource(s.label.to_string()));
         }
     }
-    if input.files.is_empty() && input.sessions.iter().all(|s| s.text.trim().is_empty()) {
+    // What is left out is named below, as a note that does not fit is.
+    let (files, left_out) = readable(input.files);
+    let sessions = scrubbed(input.sessions);
+    if files.is_empty() && sessions.iter().all(|s| s.text.trim().is_empty()) {
         return Err(Refused::Nothing);
     }
-    let offered: Vec<String> = input.offers.iter().map(source_text).collect();
-    let texts: Vec<&str> = input
-        .files
+    let (offers, offers_left) = sendable(input.offers);
+    let offered: Vec<String> = offers.iter().map(source_text).collect();
+    let texts: Vec<&str> = files
         .iter()
         .map(|f| f.text.as_str())
-        .chain(input.sessions.iter().map(|s| s.text.as_str()))
+        .chain(sessions.iter().map(|s| s.text.as_str()))
         .chain(offered.iter().map(String::as_str))
         .collect();
     let mark = marker(input.dream_id, &texts);
@@ -379,11 +462,12 @@ pub fn build(input: &Input, caps: &Caps) -> Result<Built, Refused> {
         return Err(Refused::HeadTooLarge);
     }
     let mut budget = caps.max_input_tokens - head_tokens;
-    let mut caps_hit = Vec::new();
+    let mut caps_hit = left_out;
 
     // The offers come before the rest: they are few and short (an offer is at most 2,000 characters), and what is decided about
     // one is the reason the pass runs. An offer that does not fit is named and stays open for a later pass.
-    let carried_offers = carry_offers(input.offers, &mark, &mut budget, &tk, &mut caps_hit);
+    caps_hit.extend(offers_left);
+    let carried_offers = carry_offers(&offers, &mark, &mut budget, &tk, &mut caps_hit);
     let (targets, targets_text) = carry_targets(input.targets, &mark, &mut budget, &tk, &mut caps_hit);
     if targets.is_empty() && !input.targets.is_empty() {
         // No TARGETS block was carried, so the model must not be told to look for one or to give notes to it. Build the head
@@ -394,18 +478,18 @@ pub fn build(input: &Input, caps: &Caps) -> Result<Built, Refused> {
     // The files, pinned ones first: the index, then every other index and conflict copy. What a merge is about is never
     // left out for being old (the first real test lost the one file the index said to merge to the cap). The rest follow
     // newest change first, as given.
-    let ordered: Vec<&MemoryFile> = input
-        .files
+    let ordered: Vec<&MemoryFile> = files
         .iter()
+        .copied()
         .filter(|f| f.name == INDEX_NAME)
-        .chain(input.files.iter().filter(|f| f.name != INDEX_NAME && pinned(f)))
-        .chain(input.files.iter().filter(|f| !pinned(f)))
+        .chain(files.iter().copied().filter(|f| f.name != INDEX_NAME && pinned(f)))
+        .chain(files.iter().copied().filter(|f| !pinned(f)))
         .collect();
     let pin_cost: u64 = ordered.iter().filter(|f| pinned(f)).map(|f| tk(&file_block(&mark, f))).sum();
     // Session text yields to the pinned files: it takes its share, but never what they need.
     let session_budget = (budget * caps.session_share_pct.min(100) / 100).min(budget.saturating_sub(pin_cost));
 
-    let (kept, used) = carry_sessions(input.sessions, &mark, session_budget, caps.bytes_per_token_tenths, &mut caps_hit);
+    let (kept, used) = carry_sessions(&sessions, &mark, session_budget, caps.bytes_per_token_tenths, &mut caps_hit);
 
     // Files, in the order above, while the budget holds. A file that does not fit is named, and a later, smaller one may
     // still fit.

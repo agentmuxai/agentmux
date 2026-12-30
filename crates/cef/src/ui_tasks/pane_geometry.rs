@@ -428,11 +428,6 @@ wrap_task! {
             // non-activating NSPanel — clicks reach its content view without being
             // consumed for window activation, so pane clicks should reach Chromium
             // even though the main window remains KEY.
-            //
-            // Belt-and-suspenders: also inject acceptsFirstMouse:YES into the overlay
-            // contentView's class so that even if can_activate ever changes, the first
-            // click in the pane is always processed as a content click, not an
-            // activation click.
             #[cfg(target_os = "macos")]
             if !task_overlay_win.is_null() {
                 unsafe {
@@ -443,7 +438,6 @@ wrap_task! {
                         fn objc_msgSend();
                         fn sel_registerName(name: *const c_char) -> Sel;
                         fn object_getClass(obj: Id) -> Id;
-                        fn class_addMethod(cls: Id, sel: Sel, imp: *const std::ffi::c_void, types: *const c_char) -> u8;
                         fn object_getClassName(obj: Id) -> *const c_char;
                     }
                     let get_id:   extern "C" fn(Id, Sel) -> Id = std::mem::transmute(objc_msgSend as *const std::ffi::c_void);
@@ -560,44 +554,13 @@ wrap_task! {
                         tracing::info!(retry = self.retry, "[browser-pane] overlay re-tagged (swizzle already installed)");
                     }
 
-                    // BridgedContentView stores acceptsFirstMouse as an INSTANCE
-                    // VARIABLE set by initWithStyle:isFrameless:acceptsFirstMouse:.
-                    // The overlay is initialized with acceptsFirstMouse=NO, so the
-                    // existing implementation returns NO and NSWindow::sendEvent:
-                    // drops mouseDown events (it only dispatches if isKeyWindow OR
-                    // acceptsFirstMouse:YES). class_addMethod is a no-op when the
-                    // method exists; we must use method_setImplementation to forcibly
-                    // replace the implementation so it always returns YES regardless
-                    // of the ivar. This affects all BridgedContentView instances
-                    // (including the main window), which is fine: the main window is
-                    // KEY so acceptsFirstMouse: is never consulted for it.
-                    extern "C" fn afm_yes(_self: Id, _cmd: Sel, _event: Id) -> u8 { 1 }
+                    // The overlay is not the key window, so a press reaches its page only when the page view takes
+                    // a first press (`acceptsFirstMouse:`), which it does in a tagged overlay.
+                    crate::ui_tasks::first_press::answer_for_page_views(&self.state);
 
                     let sel_cv = sel_registerName(b"contentView\0".as_ptr() as _);
                     let content_view = get_id(task_overlay_win, sel_cv);
                     if !content_view.is_null() {
-                        let cls = object_getClass(content_view);
-                        let cls_name = if !cls.is_null() {
-                            let cp = object_getClassName(cls);
-                            if !cp.is_null() { std::ffi::CStr::from_ptr(cp).to_str().unwrap_or("?") } else { "?" }
-                        } else { "null" };
-                        if !cls.is_null() {
-                            let sel_afm = sel_registerName(b"acceptsFirstMouse:\0".as_ptr() as _);
-                            let method = class_getInstanceMethod(cls, sel_afm);
-                            let old_imp = if !method.is_null() {
-                                method_setImplementation(method, afm_yes as *const std::ffi::c_void)
-                            } else {
-                                // Doesn't exist yet — add it
-                                class_addMethod(cls, sel_afm, afm_yes as *const std::ffi::c_void, b"c@:@\0".as_ptr() as _);
-                                std::ptr::null()
-                            };
-                            tracing::info!(
-                                retry = self.retry, cls_name,
-                                replaced = !old_imp.is_null(),
-                                "[browser-pane] acceptsFirstMouse: REPLACED → YES on BridgedContentView"
-                            );
-                        }
-
                         // Diagnostic: how many NSView subviews does contentView have,
                         // and what does hitTest: return at the pane center?
                         // macOS routes mouseDown: to the DEEPEST subview found by
@@ -632,36 +595,9 @@ wrap_task! {
                             "[browser-pane] overlay contentView subviews + hitTest diag"
                         );
 
-                        // NSWindow::sendEvent:mouseDown: checks acceptsFirstMouse: on
-                        // the DEEPEST view returned by hitTest (hit_view), not on the
-                        // contentView. We replaced acceptsFirstMouse: on BridgedContentView
-                        // but the target is RenderWidgetHostViewCocoa, which has its own
-                        // method. Replace it on the hit_view class as well so the non-key
-                        // overlay window dispatches mouseDown: to the renderer.
                         if !hit_view.is_null() {
                             let hit_vcls = object_getClass(hit_view);
                             if !hit_vcls.is_null() {
-                                let sel_afm2 = sel_registerName(b"acceptsFirstMouse:\0".as_ptr() as _);
-                                // Log the current return value before replacement
-                                let afm_pre: extern "C" fn(Id, Sel, Id) -> u8 = std::mem::transmute(objc_msgSend as *const std::ffi::c_void);
-                                let afm_before = afm_pre(hit_view, sel_afm2, std::ptr::null_mut());
-                                let hit_method = class_getInstanceMethod(hit_vcls, sel_afm2);
-                                let hit_old_imp = if !hit_method.is_null() {
-                                    method_setImplementation(hit_method, afm_yes as *const std::ffi::c_void)
-                                } else {
-                                    class_addMethod(hit_vcls, sel_afm2, afm_yes as *const std::ffi::c_void, b"c@:@\0".as_ptr() as _);
-                                    std::ptr::null()
-                                };
-                                let hit_vcls_name = {
-                                    let cp = object_getClassName(hit_vcls);
-                                    if !cp.is_null() { std::ffi::CStr::from_ptr(cp).to_str().unwrap_or("?") } else { "?" }
-                                };
-                                tracing::debug!(
-                                    retry = self.retry, hit_vcls_name, afm_before,
-                                    hit_replaced = !hit_old_imp.is_null(),
-                                    "[browser-pane] acceptsFirstMouse BEFORE+REPLACED on hit view class"
-                                );
-
                                 // Swizzle mouseDown:, mouseUp:, hitTest:, and
                                 // shouldIgnoreMouseEvent: on the RenderWidgetHostViewCocoa
                                 // CLASS (not on hit_vcls which may be BridgedContentView if
@@ -865,7 +801,7 @@ wrap_task! {
             // the app page, and the clip that went up before this pane existed never reached its own window. Cut it
             // from the overlays its window last published (task #50045).
             #[cfg(target_os = "macos")]
-            crate::browser_panes::apply_published_overlays(&self.state, &self.window_label);
+            crate::browser_panes::cut_shown_pane(&self.state, &self.window_label, &self.label);
         }
     }
 }

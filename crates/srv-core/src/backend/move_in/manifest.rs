@@ -115,9 +115,7 @@ pub fn read(data_dir: &std::path::Path, plan_id: &str) -> Result<Option<Manifest
 /// Build the manifest from the plan's own records, keeping an existing `undone_ms`.
 pub fn build(data_dir: &std::path::Path, plan_id: &str, now_ms: i64) -> Manifest {
     let previous = read(data_dir, plan_id).ok().flatten();
-    let checkpoint = ingest::read_checkpoint(data_dir, plan_id).unwrap_or_default();
-    let imported = checkpoint
-        .entries
+    let imported = ingest::written(data_dir, plan_id)
         .iter()
         .map(|entry| ManifestImport {
             tool: entry.tool.clone(),
@@ -250,7 +248,9 @@ mod tests {
                 name: "import/s1/hash/transcript.jsonl".into(),
                 bytes: 10,
                 source_session_id: "s1".into(),
+                source_hash: String::new(),
             }],
+            replaced: Vec::new(),
         };
         std::fs::create_dir_all(plan::plan_dir(data, "p1")).unwrap();
         std::fs::write(plan::plan_dir(data, "p1").join(ingest::CHECKPOINT), serde_json::to_vec(&book).unwrap()).unwrap();

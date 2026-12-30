@@ -151,7 +151,7 @@ pub(super) fn ask_the_host(state: &AppState, agent: &str, refused_key_b64: &str)
         let says = match bound {
             None => HostSays::NoPeer,
             Some(install) => {
-                let answer = state.lan_discovery.ask_install_about(&install.instance_id, &agent, &state.http_client).await;
+                let answer = state.lan_discovery.ask_install_about(&install.instance_id, &agent, &state.local_http_client).await;
                 HostSays::read(&answer, pinned.as_deref(), &refused)
             }
         };

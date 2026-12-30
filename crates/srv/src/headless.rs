@@ -29,6 +29,10 @@
 //! behind the LAN key and the pins. A browser on another machine is a reverse proxy's job, not srv's. For a
 //! client behind such a proxy, `--frontend-dir` serves the built frontend and
 //! `--allowed-origin` names the proxy's origin for CORS and the /ws check.
+//!
+//! The key opens the HTTP routes, not the app's own socket (`/ws`) or service route: a headless srv with no registered host
+//! (`--external-host-key-file`) and no sign-in of its own (`--frontend-dir`) admits no connection there, whatever key is
+//! sent (`server::channel_policy`).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -515,6 +519,11 @@ async fn bind_exclusive_to(addr: &str) -> std::io::Result<tokio::net::TcpListene
         use windows_sys::Win32::Networking::WinSock::{setsockopt, SOCKET_ERROR, SOL_SOCKET, SO_EXCLUSIVEADDRUSE};
         let wanted: std::net::SocketAddr = addr.parse().map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("{addr}: {e}")))?;
         let socket = if wanted.is_ipv4() { tokio::net::TcpSocket::new_v4()? } else { tokio::net::TcpSocket::new_v6()? };
+        // Tokio's socket is inheritable: a program started from here would keep the port taken after this server has gone.
+        // SAFETY: a socket this function owns.
+        if unsafe { windows_sys::Win32::Foundation::SetHandleInformation(socket.as_raw_socket() as _, windows_sys::Win32::Foundation::HANDLE_FLAG_INHERIT, 0) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
         let on: i32 = 1;
         // SAFETY: a socket this function owns, and a value that outlives the call.
         let set = unsafe { setsockopt(socket.as_raw_socket() as usize, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (&on as *const i32).cast(), std::mem::size_of::<i32>() as i32) };
@@ -569,6 +578,7 @@ mod tests {
     async fn the_address_the_server_holds_is_not_given_to_a_second_binder() {
         let held = bind_exclusive("127.0.0.1:0").await.unwrap();
         let addr = held.local_addr().unwrap();
+        let _guard = crate::server::streamed_browser::note_own_port_scoped(addr.port());
         assert!(bind_exclusive(&addr.to_string()).await.is_err(), "a second exclusive bind");
         let sharing = tokio::net::TcpSocket::new_v4().unwrap();
         sharing.set_reuseaddr(true).unwrap();

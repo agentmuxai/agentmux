@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use super::{claim_and_deliver, origin_msg_id, taken_ids, wan_request, AgentSyncOutcome, PendingInj, PendingResp};
+use super::{claim_and_deliver, given_back_undecided, origin_msg_id, steps, taken_ids, wan_request, AgentSyncOutcome, PendingInj, PendingResp};
 use crate::backend::reactive::handler::ReactiveHandler;
 use crate::backend::reactive::types::JektTier;
 use crate::backend::storage::store::Store;
@@ -143,6 +143,11 @@ async fn relay(script: Vec<Route>) -> (String, Asked) {
                         (entry.1, entry.2)
                     }
                 };
+                drop(left);
+                // Status 0: the connection is dropped with no answer.
+                if answer.0 == 0 {
+                    panic!("fake relay: the answer to {line} is lost");
+                }
                 (axum::http::StatusCode::from_u16(answer.0).unwrap(), axum::Json(answer.1))
             }
         }
@@ -228,11 +233,51 @@ async fn every_pulled_id_is_claimed_once_before_any_is_delivered_and_each_won_on
     assert!(matches!(claim(&base, &agent, handler, pulled, true).await, AgentSyncOutcome::Ok));
 
     assert_eq!(lines(&asked), ["POST /reactive/ack"], "one claim for the whole pull, nothing released");
-    assert_eq!(body_of(&asked, "POST /reactive/ack"), [serde_json::json!({ "injection_ids": ["inj-1", "inj-2"] })]);
+    let claims = body_of(&asked, "POST /reactive/ack");
+    assert_eq!(claims[0]["injection_ids"], serde_json::json!(["inj-1", "inj-2"]));
+    assert!(claims[0]["attempt"].as_str().is_some_and(|a| a.len() == 36), "the claim names itself: {claims:?}");
     let typed = typed.lock().unwrap().join("\n");
     let (first, second) = (typed.find("first words"), typed.find("second words"));
     assert!(first.is_some() && second.is_some_and(|s| s > first.unwrap()), "delivered once each, in pull order: {typed}");
     assert_eq!(typed.matches("first words").count(), 1, "{typed}");
+}
+
+/// The first claim's answer is lost in the way `lost` says; the repeat is answered.
+async fn claim_after_a_lost_answer(lost: Route) {
+    let agent = agent_name();
+    let (handler, typed) = live_pane(&agent);
+    let (base, asked) = relay(vec![lost, won(&["inj-1"])]).await;
+
+    let pulled = rows(serde_json::json!([{ "id": "inj-1", "source_agent": "camper", "message": "once only" }]));
+    assert!(matches!(claim(&base, &agent, handler, pulled, true).await, AgentSyncOutcome::Ok));
+
+    let claims = body_of(&asked, "POST /reactive/ack");
+    assert_eq!(claims.len(), 2, "asked once more");
+    assert_eq!(claims[0], claims[1], "as the same claim");
+    assert_eq!(typed.lock().unwrap().join("\n").matches("once only").count(), 1);
+}
+
+#[tokio::test]
+async fn a_claim_whose_connection_drops_is_asked_again_as_the_same_claim() {
+    claim_after_a_lost_answer(("POST /reactive/ack".into(), 0, serde_json::Value::Null)).await;
+}
+
+#[tokio::test]
+async fn a_claim_whose_answer_cannot_be_read_is_asked_again_as_the_same_claim() {
+    claim_after_a_lost_answer(("POST /reactive/ack".into(), 200, serde_json::json!("cut off"))).await;
+}
+
+#[tokio::test]
+async fn a_claim_that_gets_no_answer_twice_is_left_for_the_next_pull() {
+    let agent = agent_name();
+    let (handler, typed) = live_pane(&agent);
+    let (base, asked) = relay(vec![("POST /reactive/ack".into(), 0, serde_json::Value::Null)]).await;
+
+    let pulled = rows(serde_json::json!([{ "id": "inj-1", "message": "not yet" }]));
+    assert!(matches!(claim(&base, &agent, handler, pulled, true).await, AgentSyncOutcome::Ok));
+
+    assert_eq!(lines(&asked), ["POST /reactive/ack", "POST /reactive/ack"], "twice and no more");
+    assert!(typed.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -404,15 +449,18 @@ async fn a_claim_that_did_not_succeed_delivers_and_releases_nothing() {
     let (handler, typed) = live_pane(&agent);
     let one = || rows(serde_json::json!([{ "id": "inj-1", "message": "hello" }]));
     let not_json = ("POST /reactive/ack".to_string(), 200, serde_json::json!("not an ack"));
-    for answer in [
-        ("POST /reactive/ack".to_string(), 500, serde_json::json!({})),
-        ("POST /reactive/ack".to_string(), 409, serde_json::json!({ "error": "not_holder" })),
-        not_json,
+    // A 200 nobody can read may be a claim whose answer was lost, so it is asked once more; a refusal is not.
+    for (answer, asks) in [
+        (("POST /reactive/ack".to_string(), 500, serde_json::json!({})), 1),
+        (("POST /reactive/ack".to_string(), 409, serde_json::json!({ "error": "not_holder" })), 1),
+        (not_json, 2),
     ] {
         let status = answer.1;
         let (base, asked) = relay(vec![answer, released()]).await;
         assert!(matches!(claim(&base, &agent, handler, one(), true).await, AgentSyncOutcome::Ok), "{status}");
-        assert_eq!(lines(&asked), ["POST /reactive/ack"], "{status}: nothing to give back, nothing claimed");
+        assert_eq!(lines(&asked), vec!["POST /reactive/ack"; asks], "{status}: nothing to give back, nothing claimed");
+        let names: std::collections::HashSet<_> = body_of(&asked, "POST /reactive/ack").iter().map(|b| b["attempt"].to_string()).collect();
+        assert_eq!(names.len(), 1, "{status}: asked again as the same claim");
     }
     assert!(typed.lock().unwrap().is_empty());
 }
@@ -443,6 +491,46 @@ async fn a_release_the_relay_refuses_does_not_stop_the_next_one() {
     assert!(matches!(claim(&base, &nobody, handler, pulled, true).await, AgentSyncOutcome::Ok));
 
     assert_eq!(body_of(&asked, "POST /reactive/release").len(), 2);
+}
+
+#[tokio::test]
+async fn a_release_that_got_no_answer_is_sent_again_at_the_next_pull_and_then_forgotten() {
+    // The pane holds another name: the delivery is refused, so the claim is given back.
+    let nobody = agent_name();
+    let (handler, _) = live_pane(&agent_name());
+    let lost = ("POST /reactive/release".into(), 0, serde_json::Value::Null);
+    let (base, asked) = relay(vec![won(&["inj-1"]), lost, released()]).await;
+    let mstore = Arc::new(Store::open_in_memory().unwrap());
+    let http = reqwest::Client::new();
+    let pull = |body| claim_and_deliver(&base, &nobody, "shared-token", &http, &mstore, handler, body, "agent-token".into(), true);
+
+    pull(rows(serde_json::json!([{ "id": "inj-1", "message": "hello" }]))).await;
+    assert_eq!(mstore.relay_releases_for(&nobody).unwrap().len(), 1, "kept");
+
+    pull(rows(serde_json::json!([]))).await;
+    assert!(mstore.relay_releases_for(&nobody).unwrap().is_empty(), "taken, so forgotten");
+
+    pull(rows(serde_json::json!([]))).await;
+    let releases = body_of(&asked, "POST /reactive/release");
+    assert_eq!(releases.len(), 2, "once, and once more");
+    assert_eq!(releases[0], releases[1]);
+}
+
+#[tokio::test]
+async fn a_kept_release_the_relay_does_not_allow_holds_up_no_other() {
+    let agent = agent_name();
+    let (handler, _) = live_pane(&agent);
+    let (base, asked) = relay(vec![("POST /reactive/release".into(), 403, serde_json::json!({})), released()]).await;
+    let mstore = Arc::new(Store::open_in_memory().unwrap());
+    let now = agentmux_common::time::now_ms();
+    mstore.relay_release_keep(&agent, "inj-1", STAMP, now - 1).unwrap();
+    mstore.relay_release_keep(&agent, "inj-2", STAMP, now).unwrap();
+
+    claim_and_deliver(&base, &agent, "shared-token", &reqwest::Client::new(), &mstore, handler, rows(serde_json::json!([])), "agent-token".into(), true).await;
+
+    assert_eq!(body_of(&asked, "POST /reactive/release").len(), 2, "both were sent");
+    let kept = mstore.relay_releases_for(&agent).unwrap();
+    assert_eq!(kept.iter().map(|k| k.injection_id.as_str()).collect::<Vec<_>>(), ["inj-1"]);
 }
 
 #[test]
@@ -484,6 +572,59 @@ async fn an_envelope_refused_transiently_gives_its_claim_back_to_pending() {
 
     assert_eq!(lines(&asked), ["POST /reactive/ack", "POST /reactive/release"], "claimed, refused transiently, released for a later pull");
     assert!(typed.lock().unwrap().is_empty(), "nothing was delivered");
+}
+
+/// Whether it was delivered before can't be read: the message goes back to the relay, and is not delivered on a guess.
+#[tokio::test]
+async fn a_message_that_cannot_be_checked_now_gives_its_claim_back() {
+    use crate::muxbus::wan_verify::{WanVerdict, NO_OWN_INSTANCE, REVOCATION_UNREADABLE, SEEN_UNREADABLE};
+    let (base, asked) = relay(vec![released(), released(), released()]).await;
+    let mstore = Store::open_in_memory().unwrap();
+    let inj = pulled(serde_json::json!({ "id": "inj-1" }));
+    let back = |mut checked: steps::Checked| {
+        let (base, inj, mstore) = (&base, &inj, &mstore);
+        async move { given_back_undecided(base, &reqwest::Client::new(), "agent-token", "agenty", inj, STAMP, &mut checked, mstore).await }
+    };
+    assert!(!back(steps::Checked::with_verdict(WanVerdict::default())).await, "nothing to wait for");
+    assert!(!back(steps::Checked::with_verdict(WanVerdict::unchecked("wan_key_unavailable", "503"))).await, "delivered unproven, as before");
+    assert!(lines(&asked).is_empty());
+    for reason in [SEEN_UNREADABLE, REVOCATION_UNREADABLE, NO_OWN_INSTANCE] {
+        assert!(back(steps::Checked::with_verdict(WanVerdict::unchecked(reason, "disk I/O error"))).await, "{reason}");
+    }
+    assert_eq!(lines(&asked), ["POST /reactive/release"; 3]);
+    assert_eq!(body_of(&asked, "POST /reactive/release")[0]["injection_id"], "inj-1");
+}
+
+/// The relay is about to drop it: it is delivered, as a message nobody proved, and it says it may be a second copy.
+#[tokio::test]
+async fn a_message_that_can_wait_no_longer_is_delivered_unproven_as_a_possible_second_copy() {
+    use crate::muxbus::wan_verify::{WanVerdict, SEEN_UNREADABLE};
+    let (base, asked) = relay(vec![released()]).await;
+    let mstore = Arc::new(Store::open_in_memory().unwrap());
+    let inj = pulled(serde_json::json!({ "expires_at": STAMP }));
+    let mut checked = steps::Checked::with_verdict(WanVerdict::unchecked(SEEN_UNREADABLE, "disk I/O error"));
+    assert!(!given_back_undecided(&base, &reqwest::Client::new(), "agent-token", "agenty", &inj, STAMP, &mut checked, &mstore).await);
+    assert!(lines(&asked).is_empty(), "nothing is given back");
+    let req = steps::opened_request(&inj, "agenty", "agenty", &checked, &mstore).unwrap();
+    assert_eq!(req.message, format!("{}hello", super::undecided::MAY_BE_A_COPY));
+    assert_eq!((req.wan_verified, req.wan_instance.is_none(), req.wan_reason.as_deref()), (None, true, Some(SEEN_UNREADABLE)));
+
+    // A message that could be checked says nothing of the kind.
+    let checked = steps::Checked::with_verdict(WanVerdict::default());
+    assert_eq!(steps::opened_request(&inj, "agenty", "agenty", &checked, &mstore).unwrap().message, "hello");
+}
+
+/// Unproven, a receipt counts for nothing: it goes back to the relay when another message would be delivered.
+#[tokio::test]
+async fn a_receipt_that_cannot_be_checked_goes_back_however_long_it_lasts() {
+    use crate::muxbus::wan_verify::{WanVerdict, SEEN_UNREADABLE};
+    let (base, asked) = relay(vec![released()]).await;
+    let mstore = Store::open_in_memory().unwrap();
+    let receipt = format!("{}{{}}", crate::backend::jekt_receipts::PREFIX);
+    let inj = pulled(serde_json::json!({ "message": receipt, "expires_at": STAMP }));
+    let mut checked = steps::Checked::with_verdict(WanVerdict::unchecked(SEEN_UNREADABLE, "disk I/O error"));
+    assert!(given_back_undecided(&base, &reqwest::Client::new(), "agent-token", "agenty", &inj, STAMP, &mut checked, &mstore).await);
+    assert_eq!(lines(&asked), ["POST /reactive/release"]);
 }
 
 #[tokio::test]
@@ -611,7 +752,7 @@ async fn a_message_the_relay_held_for_minutes_says_when_it_was_sent() {
 fn sealing_agent(seed: u8, name: &str) -> (crate::backend::jekt_seal::Recipient, ([u8; 32], [u8; 32])) {
     use agentmux_common::jekt_sign::{generate_wan_keypair, WanKeyRecord};
     let (public, private) = generate_wan_keypair([seed; 32]);
-    let record = WanKeyRecord::certify(&[9; 32], name, "stable", &public, "starpower", 1_792_000_000).unwrap();
+    let record = WanKeyRecord::certify(&[9; 32], name, "stable", &public, "stockroom", 1_792_000_000).unwrap();
     let offer = crate::backend::jekt_seal::offer(&record.instance_id, name, &public, &private).unwrap();
     (crate::backend::jekt_seal::check_offer(&offer, &record, name).unwrap(), (public, private))
 }
@@ -664,7 +805,8 @@ async fn a_sealed_body_that_does_not_open_is_not_claimed_and_a_plain_one_beside_
     let pulled = PendingResp { injections: vec![sealed_row("inj-1", "sealed words", &to, &agent), self::pulled(serde_json::json!({ "id": "inj-2", "source_agent": "camper", "message": "plain words" }))], expired: Vec::new() };
     claim(&base, &agent, handler, pulled, true).await;
 
-    assert_eq!(body_of(&asked, "POST /reactive/ack"), [serde_json::json!({ "injection_ids": ["inj-2"] })], "only the plain one is claimed");
+    let claims = body_of(&asked, "POST /reactive/ack");
+    assert_eq!(claims.iter().map(|c| c["injection_ids"].clone()).collect::<Vec<_>>(), [serde_json::json!(["inj-2"])], "only the plain one is claimed");
     let typed = typed.lock().unwrap().join("\n");
     assert!(typed.contains("plain words") && !typed.contains("sealed words") && !typed.contains(crate::muxbus::body_seal::PREFIX), "{typed}");
 }
@@ -681,4 +823,51 @@ async fn a_pull_of_only_sealed_bodies_that_do_not_open_claims_nothing() {
 
     assert!(lines(&asked).is_empty(), "nothing claimed, nothing released");
     assert!(typed.lock().unwrap().is_empty());
+}
+
+/// A stopped agent's relayed message is waiting, not left because the agent could not work: no note about it, and it is
+/// not claimed and handed back again on every pull.
+#[tokio::test]
+async fn a_relayed_message_that_waits_for_a_start_is_given_back_once_and_no_note_is_queued() {
+    let agent = agent_name();
+    let (handler, typed) = live_pane(&agent);
+    // Notes are held on the process's own handler.
+    let global = crate::backend::reactive::handler::get_global_handler();
+    let block = format!("notes-{agent}");
+    global.register_agent(&agent, &block, None).unwrap();
+    crate::muxbus::server_hooks::TEST_WAITING.lock().unwrap().push(agent.clone());
+    let pulled = || rows(serde_json::json!([{ "id": "inj-1", "message": "[muxreview] reviewed" }]));
+    let (base, asked) = relay(vec![won(&["inj-1"]), released()]).await;
+
+    claim(&base, &agent, handler, pulled(), true).await;
+    assert_eq!(lines(&asked), ["POST /reactive/ack", "POST /reactive/release"]);
+    claim(&base, &agent, handler, pulled(), true).await;
+    assert_eq!(lines(&asked).len(), 2, "not claimed again while it waits: {:?}", lines(&asked));
+    assert!(typed.lock().unwrap().is_empty());
+
+    crate::muxbus::server_hooks::TEST_WAITING.lock().unwrap().retain(|a| a != &agent);
+    let (base, asked) = relay(vec![won(&["inj-1"])]).await;
+    claim(&base, &agent, handler, pulled(), true).await;
+    assert_eq!(lines(&asked), ["POST /reactive/ack"]);
+    assert_eq!(typed.lock().unwrap().join("").matches("[muxreview] reviewed").count(), 1);
+
+    let (message, notes) = crate::backend::reactive::held_notes::attach(&block, "hi");
+    notes.delivered();
+    assert_eq!(message, "hi", "nothing to tell: the message only waited");
+    global.unregister_block(&block);
+}
+
+/// A relayed message that only waits in its agent's queue has not landed: the copies it replaced are told when it is written.
+#[tokio::test]
+async fn a_relayed_message_that_only_waits_in_a_queue_is_not_called_delivered() {
+    use crate::backend::jekt_receipts::{take_waiting, tell_when_resent, Owed};
+    let agent = agent_name();
+    let (handler, typed) = live_pane(&agent);
+    crate::muxbus::server_hooks::TEST_QUEUED.lock().unwrap().push("inj-queued-1".to_string());
+    let owed = Owed { msg: "m-replaced".into(), env: "hash".into(), from: "loap".into(), to: "sender".into(), ..Default::default() };
+    tell_when_resent("inj-queued-1", vec![owed]);
+    let (base, _asked) = relay(vec![won(&["inj-queued-1"])]).await;
+    claim(&base, &agent, handler, rows(serde_json::json!([{ "id": "inj-queued-1", "message": "hello" }])), true).await;
+    assert_eq!(typed.lock().unwrap().join("").matches("hello").count(), 1);
+    assert_eq!(take_waiting("inj-queued-1").len(), 1, "not told while it waits");
 }

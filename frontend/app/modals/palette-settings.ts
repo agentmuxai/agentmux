@@ -28,6 +28,7 @@ import { deepLinkView } from "@/app/deeplinks/registry";
 import { devModeOn } from "@/app/store/dev-mode";
 import type { CommandEntry } from "@/app/store/command-registry";
 import { settingsPath, type SettingsIndexEntry } from "@/app/view/settings/settings-model";
+import { shownHere } from "@/app/view/settings/settings-model";
 
 /** The palette group these entries list under while browsing. */
 export const SETTINGS_GROUP = "Settings";
@@ -57,7 +58,7 @@ export function settingsEntriesFrom(index: readonly SettingsIndexEntry[]): Comma
         get detail() {
             return settingsPath(entry).slice(0, -1).join(" › ");
         },
-        when: () => !entry.devOnly || devModeOn(),
+        when: () => (!entry.devOnly || devModeOn()) && shownHere(entry),
         execute: async (opts) => {
             if (entry.opens) return entry.opens();
             const [{ openDestination }, { showRefusal }] = await Promise.all([

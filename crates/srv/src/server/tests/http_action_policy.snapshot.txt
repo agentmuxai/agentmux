@@ -25,7 +25,10 @@ POST /agentmux/lan/pair/hello	Handler
 POST /agentmux/lan/pair/reveal	Handler
 POST /agentmux/lan/pair/seal	Handler
 POST /agentmux/lan/pair/share	Handler
+POST /agentmux/lan/pair/status	Handler
 POST /agentmux/lan/pair/unpair	Handler
+POST /agentmux/lan/viewer-offer	Handler
+POST /agentmux/lan/viewer-offer/ask	Handler
 POST /agentmux/notify	Always
 POST /agentmux/old-versions	Always
 POST /agentmux/reactive/ensure-signing-key	Always
@@ -36,9 +39,14 @@ POST /agentmux/reactive/inject-files	Handler
 POST /agentmux/reactive/poller/config	Always
 POST /agentmux/reactive/register	Always
 POST /agentmux/reactive/unregister	Always
+POST /agentmux/reactive/waiting/confirm	Always
+POST /agentmux/reactive/waiting/dismiss	Always
+POST /agentmux/reactive/waiting/raise	Always
+POST /agentmux/reactive/waiting/verify	Always
 POST /agentmux/remote/op	Always
 POST /agentmux/service	Plumbing
 POST /agentmux/service/notice	Always
+POST /agentmux/widget/call	Always
 POST /agentmux/work	Always
 POST /agentmux/work/:id/accept	Always
 POST /agentmux/work/:id/ask	Always
@@ -94,10 +102,12 @@ POST /api/v1/agent/identity/switch	Always
 POST /api/v1/agent/identity/validate	Always
 POST /api/v1/agent/import	Handler
 POST /api/v1/agent/keep-running	Always
+POST /api/v1/agent/memory/dream-all	Always
 POST /api/v1/agent/memory/revert	Always
 POST /api/v1/agent/memory/session-start/ack	Never
 POST /api/v1/agent/memory/session-start/part	Never
 POST /api/v1/agent/memory/write	Always
+POST /api/v1/agent/message-cancel	Always
 POST /api/v1/agent/migrate-ids	Handler
 POST /api/v1/agent/move	Handler
 POST /api/v1/agent/move-in	Always
@@ -186,6 +196,7 @@ POST /api/v1/host/jobs	Plumbing
 POST /api/v1/host/lan_pairing	Plumbing
 POST /api/v1/host/notice	Plumbing
 POST /api/v1/host/operator_attest	Plumbing
+POST /api/v1/host/pack_approval	Plumbing
 POST /api/v1/host/shutdown	Plumbing
 POST /api/v1/host/upgrade_request	Plumbing
 POST /api/v1/host/vault	Plumbing
@@ -266,6 +277,7 @@ POST /api/v1/ui/browser/take_control	Always
 POST /api/v1/ui/browser/terminal	Always
 POST /api/v1/ui/browser/vault_fill	Always
 POST /api/v1/ui/browser/wait_for	Never
+POST /api/v1/ui/browser/watch	Always
 POST /api/v1/ui/browser/zoom	Always
 POST /api/v1/ui/capture_mask	Never
 POST /api/v1/ui/click	Always

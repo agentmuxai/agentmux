@@ -139,6 +139,32 @@ impl FileStore {
         Ok(gone)
     }
 
+    /// Append `record` to `record_name` only while `name` is still the generation `base.gen`, is at least
+    /// `base.size` bytes and ends a line there: one transaction, so the record never describes a file that changed.
+    /// `false` when it is not.
+    #[track_caller]
+    pub fn record_if_unchanged(&self, zone_id: &str, name: &str, base: &SwapBase, record_name: &str, record: &[u8]) -> Result<bool, StoreError> {
+        let now = agentmux_common::time::now_ms();
+        let opts_json = serde_json::to_string(&super::FileOpts::default())?;
+        let written = self.write_txn(|tx| {
+            let Some(old) = super::counter::read_row(tx, zone_id, name)? else { return Ok(false) };
+            let Some((gen, _)) = old.counter() else { return Ok(false) };
+            if gen != base.gen || base.size < 0 || old.size < base.size {
+                return Ok(false);
+            }
+            if base.size > 0 && super::counter::read_bytes_exact(tx, zone_id, name, base.size - 1, 1)?.as_deref() != Some(b"\n") {
+                return Ok(false);
+            }
+            ensure_counted_file(tx, zone_id, record_name, now, &opts_json)?;
+            Self::append_in_tx(tx, zone_id, record_name, record, AppendMode::Raw, now)?;
+            Ok(true)
+        })?;
+        if written {
+            self.forget_cached(zone_id, &[record_name]);
+        }
+        Ok(written)
+    }
+
     /// Swap a built `next` file in for `name` in one transaction (see the module doc).
     #[track_caller]
     pub fn swap_in_next(&self, zone_id: &str, base: &SwapBase, plan: &SwapPlan<'_>) -> Result<SwapOutcome, StoreError> {
@@ -191,6 +217,7 @@ impl FileStore {
                 ensure_counted_file(tx, zone_id, name, now, &opts_json)?;
                 Self::append_in_tx(tx, zone_id, name, bytes, AppendMode::Raw, now)?;
             }
+            keep_write_time(tx, zone_id, plan.name, old.modts)?;
             let new_gen = super::counter::read_row(tx, zone_id, plan.name)?
                 .and_then(|r| r.counter())
                 .map(|(gen, _)| gen)
@@ -301,6 +328,7 @@ impl FileStore {
                 return Ok(SwapOutcome::PlanMismatch);
             }
             Self::in_place_body_in_tx(tx, zone_id, name, plan, now)?;
+            keep_write_time(tx, zone_id, name, old.modts)?;
             Ok(SwapOutcome::Swapped { old_size: old.size, tail: plan.tail.len() as i64, new_gen: plan.new_gen.to_string(), hold_ms: 0 })
         })?;
         let hold_ms = started.elapsed().as_millis() as u64;
@@ -510,6 +538,18 @@ fn delete_rows(tx: &rusqlite::Transaction<'_>, zone_id: &str, name: &str) -> Res
     tx.execute("DELETE FROM db_wave_file WHERE zoneid = ?1 AND name = ?2", params![zone_id, name])?;
     tx.execute("DELETE FROM db_file_data WHERE zoneid = ?1 AND name = ?2", params![zone_id, name])?;
     super::frames::delete_frames(tx, zone_id, Some(name))?;
+    Ok(())
+}
+
+/// Put `name`'s write time back to `modts`, the one it had before a compaction rewrote it: the rewrite says nothing new.
+/// `modts` is read as the conversation's last activity, and [`FileStore::output_written_within`] holds large exchanges
+/// back while one is recent. `lines_modts` moves with it, so the line count stays valid.
+fn keep_write_time(tx: &rusqlite::Transaction<'_>, zone_id: &str, name: &str, modts: i64) -> Result<(), StoreError> {
+    tx.execute(
+        "UPDATE db_wave_file SET modts = ?1, lines_modts = CASE WHEN lines_modts = modts THEN ?1 ELSE lines_modts END
+         WHERE zoneid = ?2 AND name = ?3",
+        params![modts, zone_id, name],
+    )?;
     Ok(())
 }
 

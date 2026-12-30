@@ -50,7 +50,7 @@ pub(super) fn codex_home(env_vars: &std::collections::HashMap<String, String>) -
         .filter(|h| !h.is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("CODEX_HOME").filter(|h| !h.is_empty()).map(PathBuf::from))
-        .or_else(|| dirs::home_dir().map(|h| h.join(".codex")))
+        .or_else(|| agentmux_common::home::dir().map(|h| h.join(".codex")))
 }
 
 /// The thread's context after its last turn, or None when its session file
@@ -67,7 +67,7 @@ pub(super) fn frame(ctx: &CodexContext) -> Value {
 /// The thread's session file. A thread id is a UUIDv7, whose first 48 bits
 /// are when it started (unix ms), and Codex files it under that local date;
 /// the days either side are tried too, for a clock or time zone that moved.
-pub(super) fn session_file(codex_home: &Path, thread_id: &str) -> Option<PathBuf> {
+pub(crate) fn session_file(codex_home: &Path, thread_id: &str) -> Option<PathBuf> {
     let hex: String = thread_id.chars().filter(|c| *c != '-').take(12).collect();
     let started_ms = i64::from_str_radix(&hex, 16).ok().filter(|_| hex.len() == 12)?;
     let started = Local.timestamp_millis_opt(started_ms).single()?;

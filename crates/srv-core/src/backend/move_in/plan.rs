@@ -35,6 +35,8 @@ pub const TEAM_JSON: &str = "team.json";
 pub const READY_JSON: &str = "ready.json";
 /// The dreaming jobs for the plan's created agents: each agent's scope, its estimate, and every pass it ran (§10).
 pub const DREAMING_JSON: &str = "dreaming.json";
+/// The approved agents the last create could not make, and why.
+pub const FAILURES_JSON: &str = "create_failures.json";
 /// The decisions the person gave the MuxAPI actions for this plan: who asked, what they allowed, and how the
 /// person answered (§15).
 pub const APPROVALS_JSON: &str = "approvals.json";
@@ -52,7 +54,8 @@ pub struct Approval {
     pub at_ms: i64,
     /// The agent that asked, as the srv recorded it (its name and slug).
     pub requested_by: String,
-    /// The person's answer (`approved` or `refused`), or how an approved step ended (`completed` or `failed`).
+    /// The person's answer (`approved` or `refused`), or how an approved step ended (`completed`, `partly_done`
+    /// when some approved agents were not made, or `failed`).
     pub outcome: String,
     /// How the answer was given: `user_turn`, `now`, `deadline`, `headless`, `setting`, `existing_consent`,
     /// `stopped` or `gone`.
@@ -377,6 +380,20 @@ pub fn read_ready(data_dir: &Path, plan_id: &str) -> Result<Option<super::create
     Ok(Some(state))
 }
 
+/// Keep which approved agents the last create could not make, so a later status, also after a restart, names
+/// them. An empty list replaces an earlier one.
+pub fn write_create_failures(data_dir: &Path, plan_id: &str, failures: &[super::create::CreateFailure]) -> std::io::Result<()> {
+    let dir = plan_dir(data_dir, plan_id);
+    std::fs::create_dir_all(&dir)?;
+    write_atomic(&dir.join(FAILURES_JSON), serde_json::to_string_pretty(failures)?.as_bytes())
+}
+
+/// What the last create could not make: none when no create ran or it cannot be read.
+pub fn read_create_failures(data_dir: &Path, plan_id: &str) -> Vec<super::create::CreateFailure> {
+    let text = std::fs::read_to_string(plan_dir(data_dir, plan_id).join(FAILURES_JSON)).ok();
+    text.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+}
+
 /// Write the dreaming record beside the plan.
 pub fn write_dreaming(data_dir: &Path, state: &super::dream::State) -> std::io::Result<()> {
     let dir = plan_dir(data_dir, &state.plan_id);
@@ -457,11 +474,91 @@ fn write_atomic_with(path: &Path, bytes: &[u8], private: bool) -> std::io::Resul
     renamed
 }
 
+/// A plan whose agents are still there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EarlierPlan {
+    pub plan_id: String,
+    pub created_ms: i64,
+    pub agents: usize,
+}
+
+/// The plans other than `except` with agents no Undo has taken away, newest first: a later dry run moves the
+/// pane on, and these are how it is brought back to one.
+pub fn plans_with_agents(data_dir: &Path, except: &str) -> Vec<EarlierPlan> {
+    let Ok(entries) = std::fs::read_dir(data_dir.join(PLAN_ROOT)) else { return Vec::new() };
+    let mut found: Vec<EarlierPlan> = entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
+        .filter(|id| id != except && valid_plan_id(id))
+        .filter_map(|id| {
+            let ready = read_ready(data_dir, &id).ok().flatten()?;
+            // `removed` alone is an Undo that could not finish: the plan stays listed so it can be finished.
+            (ready.undone_ms.is_none() && !(ready.agents.is_empty() && ready.removed.is_empty()))
+                .then(|| EarlierPlan { plan_id: id, created_ms: ready.created_ms, agents: ready.agents.len() })
+        })
+        .collect();
+    found.sort_by(|a, b| b.created_ms.cmp(&a.created_ms).then_with(|| b.plan_id.cmp(&a.plan_id)));
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::backend::move_in::inventory::{Problem, RowState, SessionRow, Summary, ToolInventory};
     use crate::backend::move_in::stores::Tool;
+
+    #[test]
+    fn earlier_plans_are_those_whose_agents_are_still_there() {
+        use crate::backend::move_in::create::{CreatedAgent, ReadyState};
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let agent = CreatedAgent {
+            proposed_id: "a-1".into(),
+            domain_id: "d".into(),
+            domain_name: "Site".into(),
+            definition_id: "def-1".into(),
+            slug: "webby".into(),
+            name: "Webby".into(),
+            provider: "claude".into(),
+            workspace: String::new(),
+            workspace_created: false,
+            instance_stub_id: None,
+            sessions: Vec::new(),
+            created_ms: 1,
+        };
+        let ready = |plan_id: &str, created_ms: i64, undone_ms: Option<i64>, agents: Vec<CreatedAgent>| ReadyState {
+            version: 1,
+            plan_id: plan_id.into(),
+            created_ms,
+            undone_ms,
+            agents,
+            removed: Vec::new(),
+        };
+        for state in [
+            ready("old", 1, None, vec![agent.clone()]),
+            ready("undone", 2, Some(3), vec![agent.clone()]),
+            ready("empty", 4, None, Vec::new()),
+            ready("current", 5, None, vec![agent.clone()]),
+        ] {
+            super::write_ready(data, &state).unwrap();
+        }
+
+        // Every agent gone, but the Undo did not finish.
+        let mut unfinished = ready("unfinished", 0, None, Vec::new());
+        unfinished.removed.push(agent.clone());
+        super::write_ready(data, &unfinished).unwrap();
+
+        let found = super::plans_with_agents(data, "current");
+
+        assert_eq!(
+            found,
+            [
+                super::EarlierPlan { plan_id: "old".into(), created_ms: 1, agents: 1 },
+                super::EarlierPlan { plan_id: "unfinished".into(), created_ms: 0, agents: 0 },
+            ]
+        );
+    }
 
     /// A private part file is the owner's alone from the moment it exists, whatever the umask makes of a plain create, and
     /// the file it is renamed to keeps that.

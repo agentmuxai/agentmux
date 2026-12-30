@@ -41,6 +41,13 @@ export interface LayoutGraphInput {
     gapX?: number;
     /** Vertical gap between rows. */
     gapY?: number;
+    /**
+     * Reading direction: RIGHT (default) layers run left to right, each leading to the next.
+     * DOWN layers run top to bottom instead — a node above the ones it leads to (the Atlas's
+     * trees). `gapX`/`gapY` stay the canvas's horizontal/vertical gaps either way; the wrap
+     * width still caps the drawing's width.
+     */
+    direction?: "RIGHT" | "DOWN";
 }
 
 export interface LayoutPoint {
@@ -144,31 +151,137 @@ export function columnsFor(wrapWidth: number, tileWidth: number, gapX: number = 
     return Math.max(1, Math.floor((usable + gapX) / (tileWidth + gapX)));
 }
 
-/** The aspect-ratio target that makes the engine wrap to about the wanted column count. */
+/**
+ * How far past a column-count threshold the width must move before the count changes
+ * (live reflow, report §6): about a scrollbar's width, so a scrollbar appearing or
+ * disappearing at the threshold cannot flap the layout back and forth.
+ */
+export const WRAP_HYSTERESIS_PX = 20;
+
+/** The smallest wrap width that yields `cols` columns (the inverse of `columnsFor`). */
+export function wrapWidthForColumns(cols: number, tileWidth: number, gapX: number = DEFAULT_GAP_X): number {
+    return 2 * ENGINE_PAD - gapX + cols * (tileWidth + gapX);
+}
+
+/**
+ * The column count to lay out at: `columnsFor`, held at `current` until the width has
+ * moved `margin` past a threshold — stepped only as far as the margins honestly allow:
+ * up to the largest count whose threshold the width has passed by `margin`, down to the
+ * smallest count whose band the width is within `margin` of (`current` 0: no count held yet).
+ */
+export function columnsWithHysteresis(
+    wrapWidth: number,
+    current: number,
+    tileWidth: number,
+    gapX: number = DEFAULT_GAP_X,
+    margin: number = WRAP_HYSTERESIS_PX,
+): number {
+    const target = columnsFor(wrapWidth, tileWidth, gapX);
+    if (current <= 0 || target === current) return target;
+    let cols = current;
+    if (target > current) {
+        while (cols < target && wrapWidth >= wrapWidthForColumns(cols + 1, tileWidth, gapX) + margin) cols++;
+    } else {
+        while (cols > target && wrapWidth < wrapWidthForColumns(cols, tileWidth, gapX) - margin) cols--;
+    }
+    return cols;
+}
+
+/**
+ * Room the engine leaves at each wrap boundary for the edge that turns back to the next
+ * row, on top of the row gap (measured against the engine's own drawings: a wrapped
+ * chain's rows sit about this much farther apart than tile-plus-gap).
+ */
+const WRAP_BEND_ROOM = 20;
+
+/** The height a drawing of `rows` rows covers, in flow units (the box the tiles span). */
+function estimatedHeight(rows: number, tileHeight: number, gapY: number): number {
+    return rows * tileHeight + Math.max(0, rows - 1) * (gapY + WRAP_BEND_ROOM);
+}
+
+/** The width a drawing of `cols` columns covers, in flow units (the box the tiles span). */
+function estimatedWidth(cols: number, tileWidth: number, gapX: number): number {
+    return cols * tileWidth + Math.max(0, cols - 1) * gapX;
+}
+
+/**
+ * The column count to ask for in a canvas of the given size: the width-chosen count,
+ * raised while the drawing would still not fit the canvas HEIGHT at the minimum zoom
+ * (a short canvas: the trigger strip wraps tall in a narrow pane and leaves the canvas
+ * at its floor, so a one-column chain is cut in half while three shorter rows would
+ * show whole). A raise never makes the drawing wider than the canvas at that zoom —
+ * past that, extra columns only trade a vertical cut for a horizontal one, and the
+ * canvas's own edge fade says the graph continues instead.
+ */
+export function columnsForCanvas(input: {
+    nodeCount: number;
+    widthCols: number;
+    canvasWidth: number;
+    canvasHeight: number;
+    tileWidth: number;
+    tileHeight: number;
+    gapX?: number;
+    gapY?: number;
+    minZoom: number;
+}): number {
+    const { nodeCount, canvasWidth, canvasHeight, tileWidth, tileHeight, minZoom } = input;
+    const gapX = input.gapX ?? DEFAULT_GAP_X;
+    const gapY = input.gapY ?? DEFAULT_GAP_Y;
+    let cols = Math.max(1, Math.min(input.widthCols, Math.max(1, nodeCount)));
+    while (cols < nodeCount) {
+        const rows = Math.ceil(nodeCount / cols);
+        if (estimatedHeight(rows, tileHeight, gapY) * minZoom <= canvasHeight) break;
+        if (estimatedWidth(cols + 1, tileWidth, gapX) * minZoom > canvasWidth) break;
+        cols += 1;
+    }
+    return cols;
+}
+
+/** The width to hand the engine so it wraps to `cols` columns: the actual width clamped into that count's band. */
+export function wrapWidthWithinColumns(
+    wrapWidth: number,
+    cols: number,
+    tileWidth: number,
+    gapX: number = DEFAULT_GAP_X,
+): number {
+    const lo = wrapWidthForColumns(cols, tileWidth, gapX);
+    const hi = wrapWidthForColumns(cols + 1, tileWidth, gapX) - 1;
+    return Math.min(hi, Math.max(lo, wrapWidth));
+}
+
+/**
+ * The aspect-ratio target that makes the engine wrap to about the wanted column count:
+ * the intended drawing's own ratio (intended columns by rows, pads and gaps included),
+ * so the target does not drift with where the pane sits inside the count's band.
+ */
 function aspectRatioFor(input: LayoutGraphInput, gapX: number, gapY: number): number {
     const { nodes, tile, wrapWidth } = input;
     if (wrapWidth <= 0 || nodes.length === 0) return 100;
     const cols = columnsFor(wrapWidth, tile.width, gapX);
     const rows = Math.ceil(nodes.length / cols);
-    const targetHeight = rows * tile.height + Math.max(0, rows - 1) * gapY;
-    const ratio = wrapWidth / Math.max(1, targetHeight);
-    return Math.min(100, Math.max(0.2, ratio));
+    const intendedWidth = cols * tile.width + Math.max(0, cols - 1) * gapX + 2 * ENGINE_PAD;
+    const intendedHeight = rows * tile.height + Math.max(0, rows - 1) * gapY + 2 * ENGINE_PAD;
+    const ratio = intendedWidth / Math.max(1, intendedHeight);
+    return Math.min(100, Math.max(0.05, ratio));
 }
 
 /** Lay out one acyclic skeleton with ELK and map the result back to ids. */
 export async function layoutGraph(elk: ElkLike, input: LayoutGraphInput): Promise<LayoutGraphResult> {
     const gapX = input.gapX ?? DEFAULT_GAP_X;
     const gapY = input.gapY ?? DEFAULT_GAP_Y;
+    // DOWN turns the layers: neighbours within a layer now stand side by side (the horizontal
+    // gap), and the layers stack downward (the vertical one). RIGHT is the canvas's own shape.
+    const down = input.direction === "DOWN";
     const { skeleton, loopEdgeIds } = splitLoopEdges(input.nodes, input.edges);
     const result = await elk.layout({
         id: "root",
         layoutOptions: {
             "elk.algorithm": "layered",
-            "elk.direction": "RIGHT",
+            "elk.direction": down ? "DOWN" : "RIGHT",
             "elk.edgeRouting": "ORTHOGONAL",
             "elk.padding": `[top=${ENGINE_PAD},left=${ENGINE_PAD},bottom=${ENGINE_PAD},right=${ENGINE_PAD}]`,
-            "elk.spacing.nodeNode": String(gapY),
-            "elk.layered.spacing.nodeNodeBetweenLayers": String(gapX),
+            "elk.spacing.nodeNode": String(down ? gapX : gapY),
+            "elk.layered.spacing.nodeNodeBetweenLayers": String(down ? gapY : gapX),
             "elk.layered.wrapping.strategy": "MULTI_EDGE",
             "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES",
             "elk.layered.cycleBreaking.strategy": "MODEL_ORDER",

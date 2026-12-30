@@ -21,7 +21,6 @@ function entryFor(subject: LoginSubject | null) {
         const entry = createLoginKeyEntry(
             () => subject,
             () => "block-1",
-            () => "Pi test",
             () => {},
         )();
         dispose();
@@ -33,7 +32,7 @@ describe("createLoginKeyEntry", () => {
     it("gives a sign-in-only provider an entry that saves nothing", async () => {
         const entry = entryFor({ label: "GitHub Copilot", harness: "Pi", signInOnlyVia: "GitHub" });
         expect(entry).toBeDefined();
-        expect(await entry!.onSave("anything")).toBeNull();
+        expect(await entry!.onSave("anything", "a name")).toBeNull();
     });
 
     it("gives a key provider an entry", () => {

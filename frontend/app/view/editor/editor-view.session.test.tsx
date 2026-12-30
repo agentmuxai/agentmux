@@ -37,6 +37,8 @@ const h = vi.hoisted(() => ({
     readOnly: new Set<string>(),
     listing: [] as { name: string; is_dir: boolean; is_symlink: boolean }[],
     inflight: new Set<Promise<unknown>>(),
+    /** Reads that do not answer until the test says so. */
+    held: new Map<string, Promise<unknown>>(),
     copied: [] as string[],
 }));
 
@@ -59,7 +61,7 @@ vi.mock("@/app/store/rpc-api", () => {
         GetEditorRootsCommand: async () => ({ home: "/home/u", drives: [] }),
         FsListCommand: async (_c, req) => ({ path: req.path, entries: req.path === "/home/u" ? h.listing : [] }),
         FileProbeCommand: async (_c, req) => ({ size: 0, mtime: 0, kind: "text", mime: "text/plain", text: { encoding: "utf-8", bom: "none" }, read_only: h.readOnly.has(req.path) }),
-        ReadEditorFileCommand: (_c, req) => track(Promise.resolve({ content: h.files.get(req.path) ?? "", mtime: 1, size: 1, read_only: h.readOnly.has(req.path) })),
+        ReadEditorFileCommand: (_c, req) => h.held.get(req.path) ?? track(Promise.resolve({ content: h.files.get(req.path) ?? "", mtime: 1, size: 1, read_only: h.readOnly.has(req.path), line_ending: /\r\n/.test(h.files.get(req.path) ?? "") ? "crlf" : "lf" })),
         CreateScratchFileCommand: async () => ({ file_path: "/tmp/scratch-1.md", scratch_id: "scratch-1", display_name: "Untitled-1" }),
         // As srv's `fs.rename`: a new name in the same folder, and a taken one refused in words.
         FsRenameCommand: async (_c, req) => {
@@ -280,6 +282,7 @@ beforeEach(() => {
     h.runners.clear();
     h.settings = {};
     h.readOnly.clear();
+    h.held.clear();
     h.listing = [{ name: "src", is_dir: true, is_symlink: false }, { name: "a.ts", is_dir: false, is_symlink: false }];
     h.lsp.startOk = true;
     h.lsp.n = 0;
@@ -453,6 +456,27 @@ describe("switching and closing tabs", () => {
     });
 });
 
+describe("coming back before the next file has loaded", () => {
+    it("shows the file again, with its caret, in the pane", async () => {
+        const v = await mountView();
+        const a = await open(v.model, "/home/u/a.ts");
+        moveCaret(v.model, 7);
+        let answer!: (read: unknown) => void;
+        h.held.set("/home/u/b.ts", new Promise((r) => (answer = r)));
+        void v.model.openFile("/home/u/b.ts");
+        await sleep(50);
+        v.model.switchTab(a);
+        await sleep(50);
+        expect(v.container.querySelectorAll(".cm-editor").length).toBe(1);
+        expect(cm(v.model)!.dom.isConnected).toBe(true);
+        expect(cm(v.model)!.state.selection.main.head).toBe(7);
+        answer({ content: "export const b = 2;\n", mtime: 1, size: 1, read_only: false });
+        await settle();
+        expect(cm(v.model)!.state.doc.toString()).toBe("export const a = 1;\n");
+        expect(v.container.querySelectorAll(".cm-editor").length).toBe(1);
+    });
+});
+
 describe("editing the open tab", () => {
     const docOf = (model: EditorViewModel) => cm(model)?.state.doc.toString();
     /** The language server traffic since `from`: a rebuilt view closes and reopens the file. */
@@ -511,6 +535,89 @@ describe("editing the open tab", () => {
         expect(cm(v.model)).toBe(before);
         expect(docOf(v.model)).toBe("xexport const a = 1;\n");
         expect(v.model.dirtyAtom()).toBe(true);
+    });
+
+    /** Another program writes `path`, which is open in a tab. */
+    const changeOnDisk = async (model: EditorViewModel, path: string, text: string) => {
+        h.files.set(path, text);
+        await (model as any)._handleExternalFileChanged(path);
+        await settle();
+    };
+
+    it("another tab's file changing on disk leaves the text being typed, its caret and its undo history alone", async () => {
+        const v = await mountView();
+        await open(v.model, "/home/u/b.ts");
+        await open(v.model, "/home/u/a.ts");
+        await type(v.model, 0, "x");
+        const before = cm(v.model);
+        const mark = h.log.length;
+        await changeOnDisk(v.model, "/home/u/b.ts", "export const b = 20;\n");
+        expect(cm(v.model)).toBe(before);
+        expect(docOf(v.model)).toBe("xexport const a = 1;\n");
+        expect(cm(v.model)!.state.selection.main.head).toBe(1);
+        expect(lspSince(mark)).toEqual([]);
+        undo(cm(v.model)!);
+        expect(docOf(v.model)).toBe("export const a = 1;\n");
+    });
+
+    it("the same after switching away and back: the text from before the switch doesn't return over what was typed since", async () => {
+        const v = await mountView();
+        const a = await open(v.model, "/home/u/a.ts");
+        const b = await open(v.model, "/home/u/b.ts");
+        v.model.switchTab(a);
+        await settle();
+        await type(v.model, 0, "x");
+        await changeOnDisk(v.model, "/home/u/b.ts", "export const b = 20;\n");
+        expect(docOf(v.model)).toBe("xexport const a = 1;\n");
+        v.model.switchTab(b);
+        await settle();
+        expect(docOf(v.model)).toBe("export const b = 20;\n");
+        v.model.switchTab(a);
+        await settle();
+        expect(docOf(v.model)).toBe("xexport const a = 1;\n");
+    });
+
+    it("Reload of a tab that was left and returned to shows the file's text, not the text from before it was left", async () => {
+        const v = await mountView();
+        const a = await open(v.model, "/home/u/a.ts");
+        await open(v.model, "/home/u/b.ts");
+        v.model.switchTab(a);
+        await settle();
+        await type(v.model, 0, "x");
+        await changeOnDisk(v.model, "/home/u/a.ts", "export const a = 100;\n");
+        expect(docOf(v.model)).toBe("xexport const a = 1;\n");
+        await v.model.diskConflicts.reload(v.model.activeTabAtom()!);
+        await settle();
+        expect(docOf(v.model)).toBe("export const a = 100;\n");
+        expect(v.model.dirtyAtom()).toBe(false);
+    });
+
+    it("a renamed file keeps its view too when another tab's file changes", async () => {
+        const v = await mountView();
+        await open(v.model, "/home/u/b.ts");
+        await open(v.model, "/home/u/a.ts");
+        await type(v.model, 0, "x");
+        await v.model.renameFile("/home/u/a.ts", "z.ts");
+        await settle();
+        await type(v.model, 1, "y");
+        const before = cm(v.model);
+        await changeOnDisk(v.model, "/home/u/b.ts", "export const b = 20;\n");
+        expect(cm(v.model)).toBe(before);
+        expect(docOf(v.model)).toBe("xyexport const a = 1;\n");
+    });
+
+    it("a preview tab that moves on to a file with the same text is built for that file", async () => {
+        h.files.set("/home/u/one.ts", "same = 1\n");
+        h.files.set("/home/u/two.py", "same = 1\n");
+        const v = await mountView();
+        await v.model.openFilePreview("/home/u/one.ts");
+        await settle();
+        const before = cm(v.model);
+        await v.model.openFilePreview("/home/u/two.py");
+        await settle();
+        expect(v.model.tabsAtom().length).toBe(1);
+        expect(cm(v.model)).not.toBe(before);
+        expect(cm(v.model)!.state.facet(language)?.name).toBe("python");
     });
 
     it("switching to another tab and back rebuilds the view for the other file and restores this one's edit", async () => {
@@ -1292,6 +1399,71 @@ describe("renaming a file from its tab", () => {
         expect(h.log.filter((l) => l.startsWith("rpc MoveScratchFile"))).toEqual([
             'rpc MoveScratchFile {"scratch_id":"scratch-1","destination_path":"/home/u/src/notes.md"}',
         ]);
+    });
+});
+
+/** srv hands the text over as it is on disk and writes the file's own line endings back; CodeMirror's lines end in \n. */
+describe("a file with Windows line endings", () => {
+    const path = "/home/u/win.ts";
+    const docOf = (model: EditorViewModel) => cm(model)?.state.doc.toString();
+    const opened = async () => {
+        h.files.set(path, "one\r\ntwo\r\n");
+        const v = await mountView();
+        const id = await open(v.model, path);
+        return { v, id };
+    };
+    /** What srv leaves on disk after a save, and the watcher's word about it. */
+    const echo = async (model: EditorViewModel, text: string) => {
+        h.files.set(path, text);
+        await (model as any)._handleExternalFileChanged(path);
+        await settle();
+    };
+    const writes = () => h.log.filter((l) => l.startsWith("rpc WriteEditorFile "));
+
+    it("a save leaves the view, its caret and its undo history as they are", async () => {
+        const { v } = await opened();
+        await type(v.model, 4, "X");
+        const before = cm(v.model);
+        await v.model.saveFile();
+        await echo(v.model, "one\r\nXtwo\r\n");
+        expect(cm(v.model)).toBe(before);
+        expect(cm(v.model)!.state.selection.main.head).toBe(5);
+        expect(writes()[0]).toContain('"line_ending":"crlf"');
+        undo(cm(v.model)!);
+        expect(docOf(v.model)).toBe("one\ntwo\n");
+    });
+
+    it("typing on after a save, and saving again, never asks about a change on disk that is the save itself", async () => {
+        const { v, id } = await opened();
+        await type(v.model, 0, "X");
+        await v.model.saveFile();
+        await type(v.model, 1, "Y");
+        await echo(v.model, "Xone\r\ntwo\r\n");
+        expect(v.model.diskConflicts.has(id)).toBe(false);
+        await v.model.saveFile();
+        await settle();
+        expect(v.model.diskConflicts.has(id)).toBe(false);
+        expect(writes().length).toBe(2);
+        expect(v.model.dirtyAtom()).toBe(false);
+    });
+
+    it("a tab keeps its caret across a switch", async () => {
+        const { v, id } = await opened();
+        moveCaret(v.model, 5);
+        await open(v.model, "/home/u/a.ts");
+        v.model.switchTab(id);
+        await settle();
+        expect(cm(v.model)!.state.selection.main.head).toBe(5);
+    });
+
+    it("line endings that another program changed are the ones the next save writes", async () => {
+        const { v } = await opened();
+        const before = cm(v.model);
+        await echo(v.model, "one\ntwo\n");
+        expect(cm(v.model)).toBe(before);
+        await type(v.model, 0, "X");
+        await v.model.saveFile();
+        expect(writes()[0]).toContain('"line_ending":"lf"');
     });
 });
 

@@ -32,7 +32,7 @@ export { isNodeLocked, isEffectivelyMinimized };
  * This replaces the previous size-arithmetic model (squeeze `size` to header
  * height + `minimizedSize` restore bookkeeping + "slip" and "column dissolve"
  * as STRUCTURAL TREE SURGERY), which produced four distinct bug classes in
- * two weeks (see `docs/research/RESEARCH_PANE_MINIMIZE_BEST_PRACTICES_2026_07_16.md`
+ * two weeks (see `RESEARCH_PANE_MINIMIZE_BEST_PRACTICES_2026_07_16`
  * §2). The research verdict: every mature system models collapse as either
  * out-of-tree docking or a render-derived display mode; none stores squeezed
  * sizes in the layout tree or splices nodes around to achieve it. Derived

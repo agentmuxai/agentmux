@@ -7,13 +7,22 @@ import { mpsReconnectHandler } from "@/app/store/mps";
 import { RpcRouter } from "@/app/store/rpc-router";
 import { getWSServerEndpoint } from "@/util/endpoints";
 import { noteClosedRpc, noteOpenRpc } from "./ws-slow-handler";
-import { addWSReconnectHandler, globalWS, initGlobalWS } from "./ws";
+import { CONNECTION_LOST } from "./connection-lost";
+import { addWSCallsLostHandler, addWSSubscriptionHandler, globalWS, initGlobalWS } from "./ws";
 
 let DefaultRouter: RpcRouter;
 
 function setDefaultRouter(router: RpcRouter) {
     DefaultRouter = router;
 }
+
+/** The calls srv has not answered, by request id. */
+const openCalls = new Map<string, (msg: RpcMessage) => void>();
+
+// The connection took them with it: each ends with `CONNECTION_LOST`, whatever its time limit, and is not sent again here.
+addWSCallsLostHandler((unsent) => {
+    for (const [reqid, end] of [...openCalls]) if (!unsent.has(reqid)) end({ resid: reqid, error: CONNECTION_LOST });
+});
 
 async function* rpcResponseGenerator(
     openRpcs: Map<string, ClientRpcEntry>,
@@ -43,6 +52,7 @@ async function* rpcResponseGenerator(
         command: command,
         msgFn: msgFn,
     });
+    openCalls.set(reqid, msgFn);
     noteOpenRpc(reqid, command);
     yield null;
     try {
@@ -68,6 +78,7 @@ async function* rpcResponseGenerator(
         }
     } finally {
         openRpcs.delete(reqid);
+        openCalls.delete(reqid);
         noteClosedRpc(reqid);
         if (timeoutId != null) {
             clearTimeout(timeoutId);

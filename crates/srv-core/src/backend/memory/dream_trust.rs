@@ -37,6 +37,17 @@ pub enum State {
 }
 
 impl State {
+    /// The state a row names; `None` for a word this build does not know.
+    pub fn parse(s: &str) -> Option<State> {
+        match s {
+            "new" => Some(State::New),
+            "review" => Some(State::Review),
+            "trusted" => Some(State::Trusted),
+            "demoted" => Some(State::Demoted),
+            _ => None,
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             State::New => "new",
@@ -56,6 +67,19 @@ pub enum Demotion {
 }
 
 impl Demotion {
+    /// The word a row keeps, and `parse` reads back.
+    pub fn code(self) -> &'static str {
+        match self {
+            Demotion::Reverted => "reverted",
+            Demotion::InvariantRefused => "invariant_refused",
+            Demotion::PoorAgreement => "poor_agreement",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Demotion> {
+        [Demotion::Reverted, Demotion::InvariantRefused, Demotion::PoorAgreement].into_iter().find(|d| d.code() == s)
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Demotion::Reverted => "a person reverted an operation it proposed",
@@ -78,8 +102,9 @@ pub enum Event {
 pub struct Trust {
     pub state: State,
     pub passes: u32,
-    pub ops: u32,
-    pub agreed: u32,
+    /// Lifetime counts: wide, so a model that runs for years cannot overflow them.
+    pub ops: u64,
+    pub agreed: u64,
     /// The last passes' `(ops, agreed)`, newest last.
     pub recent: VecDeque<(u32, u32)>,
     pub demoted_for: Option<Demotion>,
@@ -105,7 +130,7 @@ impl Trust {
     pub fn label(&self, bar: &Bar) -> String {
         match self.state {
             State::Trusted => "trusted".to_string(),
-            State::Demoted => format!("demoted: {} ({} of {} passes since)", self.demoted_for.map_or("", Demotion::as_str), self.passes, bar.passes),
+            State::Demoted => format!("demoted: {} ({} of {} passes since)", self.demoted_for.map_or("", Demotion::as_str), self.passes.min(bar.passes), bar.passes),
             s => format!("{}: {} of {} passes", s.as_str(), self.passes.min(bar.passes), bar.passes),
         }
     }
@@ -119,8 +144,8 @@ impl Trust {
                     return self.demote(Demotion::InvariantRefused);
                 }
                 self.passes += 1;
-                self.ops += ops;
-                self.agreed += agreed.min(ops);
+                self.ops += u64::from(ops);
+                self.agreed += u64::from(agreed.min(ops));
                 self.recent.push_back((ops, agreed.min(ops)));
                 while self.recent.len() > bar.window {
                     self.recent.pop_front();
@@ -140,7 +165,7 @@ impl Trust {
     }
 
     fn earned(&self, bar: &Bar, test_ok: bool) -> bool {
-        test_ok && self.passes >= bar.passes && self.ops > 0 && self.agreed * 100 >= self.ops * bar.agreed_percent
+        test_ok && self.passes >= bar.passes && self.ops > 0 && self.agreed * 100 >= self.ops * u64::from(bar.agreed_percent)
     }
 
     /// Agreement over a full window of passes is under the demotion share.
@@ -148,8 +173,8 @@ impl Trust {
         if self.recent.len() < bar.window {
             return false;
         }
-        let (ops, agreed) = self.recent.iter().fold((0, 0), |(o, a), (po, pa)| (o + po, a + pa));
-        ops > 0 && agreed * 100 < ops * bar.demote_below_percent
+        let (ops, agreed) = self.recent.iter().fold((0u64, 0u64), |(o, a), (po, pa)| (o + u64::from(*po), a + u64::from(*pa)));
+        ops > 0 && agreed * 100 < ops * u64::from(bar.demote_below_percent)
     }
 
     /// Back to review, and the bar starts again from zero.

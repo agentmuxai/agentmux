@@ -296,7 +296,7 @@ fn an_app_query_names_what_its_mode_needs() {
         assert!(fields(q("presence", one.clone())).is_empty(), "{one}");
     }
     // The modes that need nothing, and a field for another mode, are left alone.
-    for mode in ["muxbus", "agents", "lan_peers", "tasks", "jobs"] {
+    for mode in ["muxbus", "agents", "lan_peers", "tasks", "runs"] {
         assert!(fields(q(mode, json!({}))).is_empty(), "{mode}");
     }
 }
@@ -322,6 +322,8 @@ fn a_reference_is_refused_where_the_executor_reads_the_field_as_written() {
     assert!(bad(json!({ "kind": "wait", "for": "{{trigger.delay}}" })).is_empty(), "a wait's length is a template");
     assert!(bad(json!({ "kind": "app_query", "query": "tasks", "idle_days": "{{trigger.days}}" })).is_empty());
     assert!(bad(json!({ "kind": "task", "note_task": "{{trigger.task}}", "note": "x" })).is_empty());
+    assert_eq!(bad(json!({ "kind": "task", "title": "x", "task_kind": "{{var.kind}}" })), [("task_kind".to_string(), "reference_not_allowed")]);
+    assert!(bad(json!({ "kind": "task", "title": "x", "task_kind": "research" })).is_empty());
     // A template's own `{{param.x}}` is filled in before the graph is kept, so it is no reference from outside.
     assert!(bad(agent(json!({ "max_turns": "{{param.turns}}" }))).is_empty());
 }
@@ -365,4 +367,21 @@ fn a_choice_is_checked_the_way_its_executor_reads_it() {
     let foreach = |e: &str| json!({ "kind": "foreach", "items": "{{trigger.list}}", "body": "b", "on_item_error": e });
     assert_eq!(bad(foreach("Stop")), ["on_item_error"], "a for-each reads its failure choice exactly");
     assert_eq!(bad(foreach(" stop")), ["on_item_error"]);
+}
+
+#[test]
+fn an_allowed_line_the_cli_splits_is_warned_about() {
+    let g = graph(
+        json!([
+            node("a", json!({ "kind": "agent", "task": "x", "allow_commands": ["git status", "npm test && npm run build"] })),
+            node("done", json!({ "kind": "response", "template": "x" })),
+        ]),
+        json!([edge("e1", "a", "done", None)]),
+    );
+    let r = run(&g);
+    let warned: Vec<&Problem> = r.warnings.iter().filter(|p| p.code == "compound_command").collect();
+    assert_eq!(warned.len(), 1, "{:#?}", r.to_json());
+    assert_eq!((warned[0].node.as_deref(), warned[0].field.as_deref()), (Some("a"), Some("allow_commands")));
+    assert!(warned[0].message.contains("npm test && npm run build"), "{}", warned[0].message);
+    assert!(!r.errors.iter().any(|p| p.field.as_deref() == Some("allow_commands")), "{:#?}", r.to_json());
 }

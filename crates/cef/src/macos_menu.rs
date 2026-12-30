@@ -131,12 +131,50 @@ unsafe fn terminate_app_on_main_thread() {
     perform(app, sel(b"performSelectorOnMainThread:withObject:waitUntilDone:\0"), sel(b"terminate:\0"), std::ptr::null_mut(), 0);
 }
 
+/// How long the launcher has to send the quit back before the host quits itself.
+const LAUNCHER_ANSWER: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The person said quit. The launcher carries it out, as for its menu bar icon's Quit, so it knows the host's exit was
+/// asked for: an exit it was not told about is a vanished window, and the app comes back. Without a launcher (a dev
+/// host), `terminate:` as before.
+fn quit_as_asked(state: &Arc<AppState>) {
+    if !crate::launcher_ipc::report_quit_asked() {
+        unsafe { terminate_app_on_main_thread() };
+        return;
+    }
+    let state = state.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(LAUNCHER_ANSWER);
+        if !state.is_quitting() {
+            tracing::warn!("quit: the launcher did not answer; quitting from the host");
+            if let Err(e) = crate::commands::window::quit_app(&state) {
+                tracing::warn!("quit: {e}");
+            }
+        }
+    });
+}
+
+/// Set once a quit has been let through, so the `terminate:` it ends in does not ask again.
+static QUIT_ALLOWED: AtomicBool = AtomicBool::new(false);
+
+/// Puts `question` to the person, one dialog for this AgentMux's two processes. True when there is nothing to ask;
+/// when no dialog can be shown, true only if nothing is unsaved.
+fn person_says_quit(endpoint: &str, question: Option<quit_question::Question>) -> bool {
+    let Some(q) = question else { return true };
+    tracing::info!("quit: {} of {} agents working, {} files unsaved; asking", q.working.len(), q.agents, q.unsaved);
+    quit_question::goes_ahead_once(endpoint, &q, quit_question::confirm_macos, log_quit)
+}
+
+fn log_quit(line: &str) {
+    tracing::warn!("{line}");
+}
+
 /// `agentmuxMenuQuit:` — the app menu's Quit and ⌘Q. They stop every agent, and used to go straight
 /// to `terminate:`; now they ask first, as the tray's Quit does, when an agent is in the middle of a
-/// turn and the close warning is on (srv decides: `GET /agentmux/quit-question`). The question is
+/// turn and the close warning is on, or an Editor file is unsaved (srv decides: `GET /agentmux/quit-question`). The question is
 /// asked off the main thread, so the windows keep painting while the dialog is open; a second Quit
 /// meanwhile is dropped. A quit already under way (an agreed upgrade restart, the tray's Quit) is
-/// not asked again, and any failure to ask quits as before.
+/// not asked again. No answer from srv quits as before.
 unsafe extern "C" fn menu_quit(_self: Id, _cmd: Sel, _sender: Id) {
     static ASKING: AtomicBool = AtomicBool::new(false);
     let Some(state) = MENU_STATE.get().cloned() else {
@@ -153,22 +191,11 @@ unsafe extern "C" fn menu_quit(_self: Id, _cmd: Sel, _sender: Id) {
     }
     let (endpoint, key) = (state.backend_endpoints.lock().web_endpoint.clone(), state.auth_key.lock().clone());
     let spawned = std::thread::Builder::new().name("agentmux-quit-ask".into()).spawn(move || {
-        let question = quit_question::ask_srv(&endpoint, &key);
-        if let Some(q) = &question {
-            tracing::info!("quit: {} of {} agents working; asking", q.working.len(), q.agents);
-        }
-        let go = quit_question::goes_ahead(question.as_ref(), |body| match quit_question::confirm_macos(body) {
-            Ok(answer) => Some(answer),
-            Err(why) => {
-                tracing::warn!("quit: {why}; quitting");
-                None
-            }
-        });
+        let go = person_says_quit(&endpoint, quit_question::ask_srv(&endpoint, &key));
         ASKING.store(false, Ordering::SeqCst);
         if go {
-            terminate_app_on_main_thread();
-        } else {
-            tracing::info!("quit: the person chose to keep running");
+            QUIT_ALLOWED.store(true, Ordering::SeqCst);
+            quit_as_asked(&state);
         }
     });
     if spawned.is_err() {
@@ -261,6 +288,14 @@ unsafe fn make_target() -> Id {
             quit_imp as usize,
             b"v@:@\0".as_ptr() as *const c_char,
         );
+        // -(void)agentmuxMenuReplyQuit:(id)go  →  "v@:@"
+        let reply_imp: unsafe extern "C" fn(Id, Sel, Id) = menu_reply_quit;
+        class_addMethod(
+            cls,
+            sel(b"agentmuxMenuReplyQuit:\0"),
+            reply_imp as usize,
+            b"v@:@\0".as_ptr() as *const c_char,
+        );
         // -(void)agentmuxMenuApplyKeys:(id)unused  →  "v@:@"
         let keys_imp: unsafe extern "C" fn(Id, Sel, Id) = menu_apply_keys;
         class_addMethod(
@@ -327,6 +362,82 @@ unsafe extern "C" fn should_handle_reopen(
     0 // NO — handled; AppKit must not also run its default reopen
 }
 
+/// Long enough for the report to the launcher to leave this process before AppKit ends it.
+const REPORT_FLUSH: std::time::Duration = std::time::Duration::from_millis(200);
+
+const TERMINATE_CANCEL: usize = 0;
+const TERMINATE_NOW: usize = 1;
+const TERMINATE_LATER: usize = 2;
+
+/// `-(NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)sender` (`Q@:@`). AppKit asks on every
+/// `terminate:`: the Dock's Quit, logout and shutdown, which pass no menu. They get the same question as ⌘Q: AppKit is
+/// told to wait while the person answers, and "keep running" cancels the quit (and with it a logout or restart), as
+/// does having no way to ask while files are unsaved.
+unsafe extern "C" fn should_terminate(_self: Id, _cmd: Sel, _app: Id) -> usize {
+    let Some(state) = REOPEN_STATE.get() else { return TERMINATE_NOW };
+    if !state.is_quitting() && !QUIT_ALLOWED.load(Ordering::SeqCst) {
+        let (endpoint, key) = (state.backend_endpoints.lock().web_endpoint.clone(), state.auth_key.lock().clone());
+        if let Some(question) = quit_question::ask_srv(&endpoint, &key) {
+            if ask_then_answer_terminate(state.clone(), endpoint, question.clone()) {
+                return TERMINATE_LATER;
+            }
+            if !quit_question::goes_unasked(&question, "couldn't start a thread to ask on", log_quit) {
+                return TERMINATE_CANCEL;
+            }
+        }
+    }
+    announce_exit(state);
+    TERMINATE_NOW
+}
+
+/// The exit after `terminate:` is code 0, which the launcher reads as a vanished window unless it was told. So save
+/// the windows as a quit does, then tell it.
+fn announce_exit(state: &Arc<AppState>) {
+    if !state.is_quitting() {
+        crate::commands::window::save_windows_for_quit(state);
+    }
+    if crate::launcher_ipc::report_quit_asked() {
+        std::thread::sleep(REPORT_FLUSH);
+    }
+}
+
+/// Asks off the main thread, then answers the waiting `terminate:`. False when it can't ask.
+fn ask_then_answer_terminate(state: Arc<AppState>, endpoint: String, question: quit_question::Question) -> bool {
+    static PENDING: AtomicBool = AtomicBool::new(false);
+    if PENDING.swap(true, Ordering::SeqCst) {
+        return true;
+    }
+    let spawned = std::thread::Builder::new().name("agentmux-quit-ask".into()).spawn(move || {
+        let go = person_says_quit(&endpoint, Some(question));
+        if go {
+            QUIT_ALLOWED.store(true, Ordering::SeqCst);
+            announce_exit(&state);
+        }
+        PENDING.store(false, Ordering::SeqCst);
+        unsafe { answer_terminate(go) };
+    });
+    if spawned.is_err() {
+        PENDING.store(false, Ordering::SeqCst);
+    }
+    spawned.is_ok()
+}
+
+/// Answers a `terminate:` that was told to wait, from any thread.
+unsafe fn answer_terminate(go: bool) {
+    let target = make_target();
+    let perform: extern "C" fn(Id, Sel, Sel, Id, u8) = std::mem::transmute(objc_msgSend as *const c_void);
+    // The argument is retained until the call runs, so it must be an object: the target for yes, nil for no.
+    let arg = if go { target } else { std::ptr::null_mut() };
+    perform(target, sel(b"performSelectorOnMainThread:withObject:waitUntilDone:\0"), sel(b"agentmuxMenuReplyQuit:\0"), arg, 0);
+}
+
+/// `agentmuxMenuReplyQuit:` — main thread: tells AppKit whether the waiting quit goes ahead.
+unsafe extern "C" fn menu_reply_quit(_self: Id, _cmd: Sel, go: Id) {
+    let app = msg(class(b"NSApplication\0") as Id, sel(b"sharedApplication\0"));
+    let reply: extern "C" fn(Id, Sel, u8) = std::mem::transmute(objc_msgSend as *const c_void);
+    reply(app, sel(b"replyToApplicationShouldTerminate:\0"), u8::from(!go.is_null()));
+}
+
 /// Install the reopen handler by wiring `applicationShouldHandleReopen:` onto
 /// the NSApp delegate. If CEF set no delegate, install a dedicated one; if a
 /// delegate already exists, add/swizzle the method onto its class so the call
@@ -344,6 +455,10 @@ pub fn install_reopen_handler(state: Arc<AppState>) {
         let sel_reopen = sel(b"applicationShouldHandleReopen:hasVisibleWindows:\0");
         let types = b"c@:@c\0".as_ptr() as *const c_char;
 
+        let quit_imp: unsafe extern "C" fn(Id, Sel, Id) -> usize = should_terminate;
+        let sel_quit = sel(b"applicationShouldTerminate:\0");
+        let quit_types = b"Q@:@\0".as_ptr() as *const c_char;
+
         // Add/override the method onto a class WITHOUT mutating an inherited
         // superclass IMP. `class_getInstanceMethod` also returns *inherited*
         // methods, so swizzling its result with `method_setImplementation` could
@@ -354,6 +469,12 @@ pub fn install_reopen_handler(state: Arc<AppState>) {
         // — in which case the method is guaranteed to be the class's own and we
         // replace its IMP. (reagent P2 on PR #1572.)
         let hook_class = |cls: Class, what: &str| {
+            if class_addMethod(cls, sel_quit, quit_imp as usize, quit_types) == 0 {
+                let m = class_getInstanceMethod(cls, sel_quit);
+                if !m.is_null() {
+                    method_setImplementation(m, quit_imp as *const c_void);
+                }
+            }
             if class_addMethod(cls, sel_reopen, imp as usize, types) != 0 {
                 tracing::info!("reopen-hook: added applicationShouldHandleReopen override to {}", what);
             } else {
@@ -378,6 +499,7 @@ pub fn install_reopen_handler(state: Arc<AppState>) {
             if dcls.is_null() {
                 dcls = objc_allocateClassPair(class(b"NSObject\0"), name.as_ptr() as *const c_char, 0);
                 class_addMethod(dcls, sel_reopen, imp as usize, types);
+                class_addMethod(dcls, sel_quit, quit_imp as usize, quit_types);
                 objc_registerClassPair(dcls);
             }
             // Leaked on purpose: the delegate lives for the process lifetime.

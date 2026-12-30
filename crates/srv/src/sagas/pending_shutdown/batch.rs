@@ -3,7 +3,7 @@
 
 //! One window for several agents (`SPEC_COUNTDOWN_BUTTONS_AND_BATCH_AGENT_ACTIONS_2026_10_28.md` §4).
 //! A `Stop agents` over five agents is one request: one deadline, one OS notification ("Closing 5
-//! agents: A, B, C and 2 more in 30 s") with Keep running and Close now for all of them, and one
+//! agents: A, B, C and 2 more in 10 s") with Keep running and Close now for all of them, and one
 //! audit entry. Each agent's own pane keeps its banner, and its Keep running keeps that agent only.
 //!
 //! A block that already has an active request joins that one, as it always did; only the blocks no
@@ -174,6 +174,7 @@ pub(super) fn keep_member(state: &AppState, block_id: &str, request_id: &str) ->
         (e.view.clone(), e.covers.clone())
     };
     let data = PendingClearedEvent { block_id: block_id.to_string(), request_id: request_id.to_string(), outcome: "kept_by_user".to_string() };
+    forget_pending(state, block_id, request_id);
     state.broker.publish_event::<crate::backend::mps_events::AgentShutdownPendingCleared>(&data, vec![format!("block:{block_id}")], 1);
     if left.is_empty() {
         if let Some(router) = notify_router(state) {
@@ -295,6 +296,8 @@ mod tests {
         assert_eq!((now.status, now.deadline_ms), ("pending", deadline));
         assert_eq!(now.blocks.as_ref().unwrap().len(), 4);
         assert!(active_for(&blocks[2]).is_none(), "the kept agent is free again");
+        let replayable = |b: &str| state.broker.read_event_history(EVENT_SHUTDOWN_PENDING, &format!("block:{b}"), 8).len();
+        assert_eq!((replayable(&blocks[2]), replayable(&blocks[0])), (0, 1), "only the kept agent's banner is gone");
         assert_eq!(keep(&state, &blocks[2], &id), "too_late", "once");
         expire_now(&id);
         let done = settled(&id).await;

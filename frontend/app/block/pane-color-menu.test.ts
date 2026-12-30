@@ -6,6 +6,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const setMetaCommand = vi.fn().mockResolvedValue(undefined);
 const setAgentContentCommand = vi.fn().mockResolvedValue(undefined);
 const setConfigCommand = vi.fn().mockResolvedValue(undefined);
+const getAgentContentCommand = vi.fn().mockResolvedValue(null);
+const listAgents = vi.fn();
+let paneMeta: Record<string, unknown> | undefined;
 let paneColors: Record<string, string | number | null> | undefined;
 
 vi.mock("@/app/store/rpc-api", () => ({
@@ -13,6 +16,8 @@ vi.mock("@/app/store/rpc-api", () => ({
         SetMetaCommand: (...args: unknown[]) => setMetaCommand(...args),
         SetAgentContentCommand: (...args: unknown[]) => setAgentContentCommand(...args),
         SetConfigCommand: (...args: unknown[]) => setConfigCommand(...args),
+        GetAgentContentCommand: (...args: unknown[]) => getAgentContentCommand(...args),
+        ListAgentDefinitionsCommand: (...args: unknown[]) => listAgents(...args),
     },
 }));
 vi.mock("@/app/store/block-atom-cache", () => ({
@@ -20,7 +25,10 @@ vi.mock("@/app/store/block-atom-cache", () => ({
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/global", () => ({
-    MOS: { makeORef: (t: string, id: string) => `${t}:${id}` },
+    MOS: {
+        makeORef: (t: string, id: string) => `${t}:${id}`,
+        getMuxObjectAtom: () => () => (paneMeta ? { meta: paneMeta } : undefined),
+    },
 }));
 
 import { applyColorToAllPanes, setPaneColor, setWidgetColor } from "./pane-color-menu";
@@ -124,6 +132,75 @@ describe("setPaneColor", () => {
 });
 
 // SPEC_WIDGET_DEFAULT_PANE_COLORS_2026_10_05.md §3.4 and §3.7.
+describe("setPaneColor and the pane's backdrop", () => {
+    const hue = (id: string) => ({ kind: "builtin", id, polarity: "follow", version: 1 });
+    const written = () => setMetaCommand.mock.calls.map((c) => c[1].meta).filter((m) => "backdrop" in m);
+    const settle = () => new Promise((r) => setTimeout(r, 0));
+
+    beforeEach(() => {
+        setMetaCommand.mockClear();
+        getAgentContentCommand.mockReset().mockResolvedValue({ content: "border" });
+        listAgents.mockReset().mockResolvedValue([{ id: "agent-42" }]);
+        paneMeta = { view: "agent", agentId: "agent-42", "frame:activebordercolor": slotById("teal")!.hex };
+    });
+
+    it("follows a new border color, and Default goes back to the pane's own", async () => {
+        setPaneColor("block-1", "rose", "agent-42");
+        await settle();
+        setPaneColor("block-1", null, "agent-42");
+        await settle();
+        expect(written()).toEqual([{ backdrop: hue("rose") }, { backdrop: hue("teal") }]);
+    });
+
+    it("clears it for a black or white border", async () => {
+        setPaneColor("block-1", "black", "agent-42");
+        await settle();
+        expect(written()).toEqual([{ backdrop: null }]);
+    });
+
+    it("follows the border for an agent with no choice saved", async () => {
+        getAgentContentCommand.mockResolvedValue(null);
+        setPaneColor("block-1", "rose", "agent-42");
+        await settle();
+        expect(written()).toEqual([{ backdrop: hue("rose") }]);
+    });
+
+    it("gives a template's pane none", async () => {
+        getAgentContentCommand.mockResolvedValue(null);
+        listAgents.mockResolvedValue([{ id: "another-agent" }]);
+        setPaneColor("block-1", "rose", "agent-42");
+        await settle();
+        expect(written()).toEqual([]);
+    });
+
+    it("leaves the backdrop alone when the choice can't be read, or whether it is a template", async () => {
+        getAgentContentCommand.mockRejectedValueOnce(new Error("no answer"));
+        setPaneColor("block-1", "rose", "agent-42");
+        await settle();
+        getAgentContentCommand.mockResolvedValue(null);
+        listAgents.mockRejectedValueOnce(new Error("no answer"));
+        setPaneColor("block-1", "rose", "agent-42");
+        await settle();
+        expect(written()).toEqual([]);
+    });
+
+    it("leaves a backdrop the person picked, or None", async () => {
+        for (const content of ["none", JSON.stringify(hue("amber"))]) {
+            getAgentContentCommand.mockResolvedValue({ content });
+            setPaneColor("block-1", "rose", "agent-42");
+            await settle();
+        }
+        expect(written()).toEqual([]);
+    });
+
+    it("leaves a pane that is not an agent's", async () => {
+        paneMeta = { view: "term", agentId: "agent-42" };
+        setPaneColor("block-1", "rose", "agent-42");
+        await settle();
+        expect(written()).toEqual([]);
+    });
+});
+
 describe("setWidgetColor", () => {
     beforeEach(() => {
         setConfigCommand.mockClear();

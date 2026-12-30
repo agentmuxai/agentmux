@@ -35,11 +35,10 @@ pub fn request_from_held(row: &HeldJekt) -> InjectionRequest {
     // A message from a Chat conversation is never replayed as proven, whatever the row says: it comes back as an ordinary
     // jekt from a sender that only names itself (the chat fact is not stored, and nothing else proves the sender).
     req.sig_verified = if row.source_agent == crate::backend::reactive::types::CHAT_SENDER { None } else { row.sig_verified };
-    // Not restored: reagent verification is WAN-only and no held row carries a
-    // real reagent verdict (a verified WAN peer is held on its `wan_verified`
-    // verdict, restored above), and a replayed `Some(true)` without its key id
-    // would read as a failed verification.
-    req.reagent_verified = None;
+    // A review signature that failed comes back as failed. One that held does not come back: without its key id it would read as
+    // a failed one, and a held message has its sender's own proof (`wan_verified`, restored above).
+    req.reagent_verified = row.reagent_verified.filter(|held| !held);
+    req.drone_run = drone_of(row);
     req.lan_verified = row.lan_verified;
     req.channel_verified = row.channel_verified;
     req.is_transcript_request = row.is_transcript_request;
@@ -51,8 +50,8 @@ pub fn request_from_held(row: &HeldJekt) -> InjectionRequest {
     // once more (the controller's startup queue, a re-hold) still drops the
     // message at its own deadline rather than delivering it stale.
     req.expires_at_ms = row.sender_expires_at_ms;
-    // The row has no `reply` column; srv remembers an hour of `reply: none` ids, which covers most holds.
-    req.reply = crate::backend::ack_policy::asked_for_no_reply(&row.request_id).then(|| "none".to_string());
+    // The row has no `reply` column: the hold notes a `reply: none` in `wan_json`, and srv remembers an hour of such ids.
+    req.reply = (noted_no_reply(row) || crate::backend::ack_policy::asked_for_no_reply(&row.request_id)).then(|| "none".to_string());
     req.files = (!row.files_json.is_empty())
         .then(|| serde_json::from_str(&row.files_json).ok())
         .flatten();
@@ -61,7 +60,50 @@ pub fn request_from_held(row: &HeldJekt) -> InjectionRequest {
         req.delivery_tier = Some("wan".to_string());
         req.v2 = Some(delivery);
     }
+    // Waited in a digest because it asked for no reply: the marker says so however long ago srv restarted, and keeps the
+    // kind a checked envelope proved.
+    if row.is_digest() {
+        req.reply = Some("none".to_string());
+        req.v2 = digest_delivery_of(row);
+    }
+    // Proven here, so the inbox's marker says what the replay's does.
+    req.prove_drone();
     req
+}
+
+/// Whether the hold noted that the sender wanted no reply.
+fn noted_no_reply(row: &HeldJekt) -> bool {
+    serde_json::from_str::<serde_json::Value>(&row.wan_json).ok().is_some_and(|kept| kept["no_reply"] == true)
+}
+
+/// The envelope facts of a message held for a digest, from what the digest hold wrote in the row: only for a message that
+/// arrived in a checked envelope (a message made here without one has none, live or replayed). What else an envelope can
+/// prove (a quote, a chain, a service, a receipt, a number) never waits, so there is nothing else to restore.
+fn digest_delivery_of(row: &HeldJekt) -> Option<crate::backend::jekt_v2::Delivery> {
+    let kept: serde_json::Value = serde_json::from_str(&row.wan_json).ok()?;
+    let digest = kept.get("digest")?;
+    let kind = match digest.get("kind")?.as_str()? {
+        "info" => "info",
+        "status" => "status",
+        "result" => "result",
+        _ => return None,
+    };
+    let expires = digest.get("expires").and_then(serde_json::Value::as_i64);
+    Some(crate::backend::jekt_v2::Delivery { kind, reply: "none", priority: "normal", expires, due: None, quote: None, service: None, order: None, chain: None })
+}
+
+/// The drone run a held message of a drone's own Message block was proven to come from, as `held_row` kept it when the hold ran (the
+/// hold is before the handler proves it). Only a host-tier row from the sender `drone` gives one, and only with a drone id;
+/// `prove_drone` still decides whether it counts, as for a delivery. Nothing else gives a row this fact.
+fn drone_of(row: &HeldJekt) -> Option<Box<crate::backend::reactive::types::DroneRun>> {
+    if row.source_agent != crate::backend::reactive::types::DRONE_SENDER || matches!(row.delivery_tier.as_str(), "lan" | "wan") {
+        return None;
+    }
+    let kept: serde_json::Value = serde_json::from_str(&row.wan_json).ok()?;
+    let run = kept.get("drone")?;
+    let text = |key: &str| run.get(key).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let drone_id = text("drone_id");
+    (!drone_id.trim().is_empty()).then(|| Box::new(crate::backend::reactive::types::DroneRun { drone_id, run_id: text("run_id"), job_run_id: text("job_run_id"), owner: text("owner"), editor: text("editor") }))
 }
 
 /// The service delivery of a held message of an outside assistant, from what the assistant hold wrote in the row: its sender is an
@@ -171,6 +213,20 @@ mod tests {
         }
     }
 
+    /// A drone run's message that waited is shown in the inbox as it would have arrived: proven, naming its drone. The name alone,
+    /// with no fact in the row, proves nothing.
+    #[test]
+    fn a_held_message_of_a_drone_run_shows_its_proof_in_the_inbox() {
+        let mut held = row("", None, "the sweep found 3 stale branches");
+        held.source_agent = "drone".into();
+        held.wan_json = r#"{"drone":{"drone_id":"sweep","run_id":"run-1234567890","owner":"","editor":""}}"#.into();
+        let marker = held_marker(&held, None).marker;
+        assert!(marker.contains("TRUST=host-verified") && marker.contains("JOB=drone:sweep~run-1234"), "{marker}");
+        held.wan_json = String::new();
+        let marker = held_marker(&held, None).marker;
+        assert!(marker.contains("TRUST=self-declared") && !marker.contains("JOB="), "{marker}");
+    }
+
     /// An outside assistant's message that waited comes back as the service delivery it was: the same TRUST, SERVICE and tier as
     /// a delivery at once would have had, and never an agent's.
     #[test]
@@ -205,6 +261,39 @@ mod tests {
         damaged.wan_json = "{ not json".into();
         assert!(request_from_held(&damaged).v2.is_none());
         assert!(!held_marker(&damaged, None).marker.contains("service-verified"));
+    }
+
+    /// A message that waited in a digest says what it said when it was sent: that it wants no reply, and the kind its
+    /// envelope proved. A message made here had no envelope, and gets none.
+    #[test]
+    fn a_message_that_waited_in_a_digest_keeps_its_reply_and_kind() {
+        let mut held = row("", Some(true), "the build is green");
+        held.hold_reason = crate::backend::message_digest::REASON_DIGEST.into();
+        let marker = held_marker(&held, None).marker;
+        assert!(marker.contains("REPLY=none") && marker.contains("V=1") && !marker.contains("KIND="), "{marker}");
+        held.delivery_tier = "lan".into();
+        held.lan_verified = Some(true);
+        held.wan_json = r#"{"digest":{"kind":"result","expires":null}}"#.into();
+        let marker = held_marker(&held, None).marker;
+        assert!(marker.contains("V=2") && marker.contains("KIND=result") && marker.contains("REPLY=none"), "{marker}");
+    }
+
+    /// A review signature's result comes back only when it failed. One that passed comes back as not checked, because the row does
+    /// not keep its key id, and a row that has no result has none to give.
+    #[test]
+    fn a_held_message_keeps_a_failed_review_signature_and_not_a_passed_one() {
+        let back = |stored: Option<bool>| {
+            let mut held = row("", None, "the build is green");
+            held.delivery_tier = "wan".into();
+            held.wan_json = r#"{"verified":true,"instance":{"id":"I1","label":"host~I1","status":"approved"}}"#.into();
+            held.reagent_verified = stored;
+            let req = request_from_held(&held);
+            assert_eq!(req.wan_verified, Some(true), "the sender's own proof is kept beside it");
+            (req.reagent_verified, held_requires_stop(&held))
+        };
+        assert_eq!(back(Some(false)), (Some(false), true), "failed");
+        assert_eq!(back(Some(true)), (None, false), "passed");
+        assert_eq!(back(None), (None, false), "a row without a result");
     }
 
     /// A released message's inbox marker is the one a delivery renders: same tag, same TRUST, body included.

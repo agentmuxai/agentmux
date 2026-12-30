@@ -50,6 +50,13 @@
     color: var(--secondary-text-color);
 }
 
+// A check of the message failed, or two different messages came under one id: the person is not to be steered by the answer given to the
+// first.
+.jekt-needs-you-failed,
+.jekt-needs-you-collision {
+    color: var(--warning-text-color);
+}
+
 .jekt-needs-you-actions {
     display: flex;
     flex-wrap: wrap;

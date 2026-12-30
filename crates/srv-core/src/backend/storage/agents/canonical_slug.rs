@@ -237,26 +237,6 @@ mod tests {
     use crate::registry::{DefinitionStore, FormerSlug};
     use std::sync::Arc;
 
-    #[derive(Clone, Default)]
-    struct Capture(Arc<Mutex<Vec<u8>>>);
-
-    impl std::io::Write for Capture {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(buf);
-            Ok(buf.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Capture {
-        type Writer = Capture;
-        fn make_writer(&'a self) -> Capture {
-            self.clone()
-        }
-    }
-
     /// A local row holding `local` and a shared record that has moved on to
     /// `shared` (with `local` among its former slugs), as a rename leaves a
     /// channel it hasn't reached yet.
@@ -313,14 +293,11 @@ mod tests {
     /// The disagreement is logged, once per agent and pair of values.
     #[test]
     fn a_disagreement_is_logged_once() {
-        let out = Capture::default();
-        let subscriber = tracing_subscriber::fmt().with_writer(out.clone()).with_max_level(tracing::Level::WARN).finish();
-        tracing::subscriber::with_default(subscriber, || {
+        let text = crate::test_support::captured_log(|| {
             for _ in 0..3 {
                 canonical_slug("uid-p01-log", "naki-naki-2", Some("naki-2"));
             }
         });
-        let text = String::from_utf8(out.0.lock().unwrap().clone()).unwrap();
         assert_eq!(text.matches("disagree").count(), 1, "{text}");
         assert!(text.contains("uid-p01-log") && text.contains("naki-naki-2") && text.contains("naki-2"), "{text}");
     }

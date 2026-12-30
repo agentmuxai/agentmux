@@ -8,7 +8,7 @@
  * quota, billing or plan is the "out of quota" state (srv stores it as a usage limit), whatever its status.
  */
 
-const LIMIT_WORDS = /quota|usage limit|rate limit|rate-limit|billing|subscription|upgrade your|credits|exhausted|resource_exhausted|limit reached/i;
+export const LIMIT_WORDS = /quota|usage limit|rate limit|rate-limit|billing|subscription|upgrade your|credits|exhausted|resource_exhausted|limit reached/i;
 
 /** An error with an HTTP-like `code` and its `message`, as the transcript's error node has them. */
 export function isSignInError(n: { code: number; message?: string }): boolean {

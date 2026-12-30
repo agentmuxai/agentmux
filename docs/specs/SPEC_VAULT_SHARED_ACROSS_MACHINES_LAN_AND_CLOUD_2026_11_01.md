@@ -93,7 +93,7 @@ Each browser profile has a **Vault for sign-ins** setting (default Personal). Sa
 
 ### 5.4 Moving an entry between Vaults
 
-The person moves an entry in the Vault pane (drag, or "Move to"). A move is a delete in one Vault and a create in the other, under the new Vault's key, keeping the entry's id, versions and grants. Activity records it in both. An agent can't move entries: a move can widen who sees a value (into a Vault with more machines or more agents), which is the person's to decide, like a reveal.
+The person moves an entry in the Vault pane (drag, or "Move to"). A move is a delete in one Vault and a create in the other, under the new Vault's key, keeping the entry's id, versions and grants. Activity records it in both. The delete is made when the new Vault is shared and writes the entry, or at the move when it isn't shared. A sign-in moved to Personal because its browser profile was deleted is not deleted for the other machines when Personal isn't shared: they keep it, and nothing done here reaches it. An agent can't move entries: a move can widen who sees a value (into a Vault with more machines or more agents), which is the person's to decide, like a reveal.
 
 ### 5.5 Creating and deleting Vaults
 
@@ -127,9 +127,13 @@ When two members change the same entry before seeing each other's change:
 
 A rotation in progress (a pending version) is never overwritten by a sync: a record whose base is older than a pending rotation waits as a conflict until the rotation ends. A rotation started on one member marks the entry "rotating on <machine>" for the others, which refuse to start a second rotation of it; the mark lapses with the rotation's own 30-minute timeout.
 
+A change made on a machine while another machine's change has arrived but is not yet in its Vault counts as made apart from it: neither follows on from the other, so every member keeps the one that lost.
+
 ### 6.4 Deletes and tombstones
 
-A deleted entry becomes a tombstone carrying only its id and version: no value, no label. Each member deletes the entry and its versions when the tombstone arrives. Tombstones are kept until every member has acknowledged them, and at most 90 days: the layer's horizon is a per-collection setting (default 30 days), and the Vault sets 90 (asked of the layer). A member offline longer than that resyncs the whole Vault from scratch: its entries that the others no longer have are shown to the person as "Only on this machine: keep or delete", never silently brought back.
+A deleted entry becomes a tombstone carrying only its id and version: no value, no label. Each member deletes the entry and its versions when the tombstone arrives (one that still holds a value changed apart from the delete archives the entry instead, for 30 days). Clearing an entry that has been archived for 30 days is that machine's own: no tombstone is written for it. Tombstones are kept until every member has acknowledged them, and at most 90 days: the layer's horizon is a per-collection setting (default 30 days), and the Vault sets 90 (asked of the layer). A member offline longer than that resyncs the whole Vault from scratch: its entries that the others no longer have are shown to the person as "Only on this machine: keep or delete", never silently brought back.
+
+A delete made on a machine while another member's edit of the entry had arrived there and was not yet in its Vault had not seen that edit. It is not sent: the entry comes back with the edit, without the grants and shares the delete removed, and is marked as changed on two machines. An edit that can never be opened brings nothing back and does not hold the delete. A delete made after the edit is in the Vault wins on every member.
 
 ### 6.5 Offline edits
 
@@ -196,6 +200,8 @@ From any remaining member: **Remove <machine>** (the person again, as for a join
 2. signs a member list without the removed machine, which members and the cloud then use to refuse its records;
 3. re-seals every record at the new epoch (the cloud copy is replaced);
 4. lists the entries the removed machine held, offering to rotate those that have a rotation recipe.
+
+Two changes to the member list made apart hold one place in it, and only one stands. A removal that lost its place is signed again by the machine that made it, at its next round, unless the removed machine has been added back since. Remove stays available while such changes are unsettled.
 
 A removed machine still holds what it had when it was lost: no design can take that back. What it loses is every later change. The same steps run when an install retires itself with a signed revocation (built), without asking, since that install asked.
 

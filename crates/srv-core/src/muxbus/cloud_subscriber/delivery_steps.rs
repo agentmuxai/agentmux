@@ -19,6 +19,8 @@ pub(super) struct Checked {
     wan_row: crate::muxbus::wan_verify::CarriedRow,
     wan_store: Option<Arc<crate::backend::storage::wan_identity::WanIdentityStore>>,
     wan_verdict: crate::muxbus::wan_verify::WanVerdict,
+    /// It is delivered although a record it is checked against can't be read: whether it came before is not known.
+    may_be_a_copy: bool,
 }
 
 /// The files could not be fetched and the claim was given back to the relay.
@@ -36,6 +38,24 @@ pub(super) enum ClaimStep {
     HeldHere,
     /// The claim went back to the relay.
     GivenBack,
+}
+
+impl Checked {
+    /// Whether `inj`, claimed at `claimed_at`, goes back to the relay because a record it is checked against can't be read. One that has
+    /// waited as long as it may is marked as a possible second copy instead (`undecided`). A receipt always goes back: nobody reads one,
+    /// and one that is not proven counts for nothing.
+    pub(super) fn waits(&mut self, inj: &PendingInj, claimed_at: &str) -> bool {
+        let decided = undecided::decide(inj, claimed_at, &self.wan_verdict);
+        let unchecked = decided == undecided::Decided::Unchecked;
+        let receipt = inj.message.starts_with(crate::backend::jekt_receipts::PREFIX);
+        self.may_be_a_copy = unchecked && !receipt;
+        decided == undecided::Decided::Waits || (unchecked && receipt)
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_verdict(wan_verdict: crate::muxbus::wan_verify::WanVerdict) -> Self {
+        Self { reagent_verified: None, reagent_expired: false, reagent_delivery: None, repeat_of: None, wan_row: Default::default(), wan_store: None, wan_verdict, may_be_a_copy: false }
+    }
 }
 
 impl ClaimStep {
@@ -80,6 +100,10 @@ pub(super) async fn claim(
     mut using_per_agent: bool,
 ) -> Result<(AckResp, String), AgentSyncOutcome> {
     let ack_url = format!("{}/reactive/ack", base);
+    // Names this claim. When its answer is lost on the way, the relay has already marked the messages claimed; asking
+    // once more under the same name is answered with what was claimed, where a new claim would be refused.
+    let attempt = uuid::Uuid::new_v4().to_string();
+    let mut asked_again = false;
     let claimed: AckResp = loop {
         // For telling a 409 from before a Take over apart (note_not_holder_since).
         let claim_resp_started = std::time::Instant::now();
@@ -88,12 +112,17 @@ pub(super) async fn claim(
             .header("Authorization", format!("Bearer {}", agent_token))
             .header("X-Agent-ID", agent_id)
             .header("X-Agent-Instance", crate::muxbus::wan_lease::instance_id())
-            .json(&serde_json::json!({ "injection_ids": all_ids }))
+            .json(&serde_json::json!({ "injection_ids": all_ids, "attempt": attempt }))
             .send()
             .await
         {
             Ok(r) => r,
             Err(e) => {
+                if !asked_again {
+                    asked_again = true;
+                    tracing::warn!(agent_id = %agent_id, error = %e, "cloud_subscriber: claim got no answer, asking once more");
+                    continue;
+                }
                 tracing::warn!(agent_id = %agent_id, error = %e, "cloud_subscriber: claim request failed");
                 delivery_status::pull_failed(agent_id, "couldn't claim messages from the relay");
                 return Err(AgentSyncOutcome::Ok); // nothing claimed — retried on the next wake/poll
@@ -137,31 +166,36 @@ pub(super) async fn claim(
         break match claim_resp.json().await {
             Ok(b) => b,
             Err(e) => {
-                // The server processed the claim (status was 2xx) before this
-                // body failed to parse — some subset of `all_ids` may now be
-                // flipped to "delivered" server-side with no local delivery
-                // and no way for us to release them, since we don't know
-                // which ids succeeded or their delivered_at stamp (required
-                // by /reactive/release). We deliberately do NOT guess (e.g.
-                // via /reactive/status) and release whatever looks delivered:
-                // some of `all_ids` may have been legitimately claimed and
-                // delivered by a *different* concurrent poller (another
-                // channel/seat racing for the same agent_id), and blindly
-                // releasing those would reintroduce the exact duplicate-
-                // delivery bug this change exists to fix. Logging every
-                // affected id loudly is the safe tradeoff: rare silent
-                // message loss here, never a resurrected duplicate.
-                tracing::error!(
-                    agent_id = %agent_id,
-                    injection_ids = ?all_ids,
-                    error = %e,
-                    "cloud_subscriber: parse claim response failed — these injections may be claimed server-side with no local delivery and cannot be safely auto-recovered"
-                );
+                // The answer was lost on the way here: ask once more, as the same claim.
+                if !asked_again {
+                    asked_again = true;
+                    tracing::warn!(agent_id = %agent_id, error = %e, "cloud_subscriber: claim answer unreadable, asking once more");
+                    continue;
+                }
+                log_claim_answer_lost(agent_id, all_ids, &e);
                 return Err(AgentSyncOutcome::Ok);
             }
         };
     };
     Ok((claimed, agent_token))
+}
+
+/// Say which messages may be marked claimed at the relay with nothing delivered here.
+///
+/// The server processed the claim (status was 2xx) before its body failed to parse: some subset of `all_ids` may now be
+/// flipped to "delivered" server-side with no local delivery and no way for us to release them, since we don't know which
+/// ids succeeded or their delivered_at stamp (required by /reactive/release). We deliberately do NOT guess (e.g. via
+/// /reactive/status) and release whatever looks delivered: some of `all_ids` may have been legitimately claimed and
+/// delivered by a *different* concurrent poller (another channel/seat racing for the same agent_id), and blindly releasing
+/// those would reintroduce the exact duplicate-delivery bug this exists to fix. Logging every affected id loudly is the
+/// safe tradeoff: rare silent message loss here, never a resurrected duplicate.
+fn log_claim_answer_lost(agent_id: &str, all_ids: &[String], e: &reqwest::Error) {
+    tracing::error!(
+        agent_id = %agent_id,
+        injection_ids = ?all_ids,
+        error = %e,
+        "cloud_subscriber: parse claim response failed — these injections may be claimed server-side with no local delivery and cannot be safely auto-recovered"
+    );
 }
 
 /// Drop the per-agent credential a claim was rejected with: a 403 (binding mismatch) records its
@@ -296,13 +330,13 @@ pub(super) async fn verify(
                 )
                 .await
             }
-            Err(e) => crate::muxbus::wan_verify::WanVerdict::unchecked("wan_no_local_instance", e.to_string()),
+            Err(e) => crate::muxbus::wan_verify::WanVerdict::unchecked(crate::muxbus::wan_verify::NO_OWN_INSTANCE, e.to_string()),
         },
         (None, Some(_)) => crate::muxbus::wan_verify::WanVerdict::unchecked("wan_no_local_store", "no wan.db attached"),
         (_, None) => crate::muxbus::wan_verify::WanVerdict::default(),
     };
     log_wan_outcome(inj, &wan_verdict);
-    Checked { reagent_verified, reagent_expired, reagent_delivery, repeat_of, wan_row, wan_store, wan_verdict }
+    Checked { reagent_verified, reagent_expired, reagent_delivery, repeat_of, wan_row, wan_store, wan_verdict, may_be_a_copy: false }
 }
 
 /// The verdict on a reagent-signed message; `None` when it carries no complete signature.
@@ -461,6 +495,17 @@ pub(super) fn send_delivered(owed: Option<Owed>) {
     }
 }
 
+/// A relayed message went to its agent: its sender is told it arrived, as are the copies a resend replaced. One that only
+/// waits in the agent's queue is told when it is written; until then its sender hears `accepted`.
+pub(super) fn landed(hooks: &dyn crate::muxbus::server_hooks::ServerHooks, mstore: &Store, owed: Option<Owed>, id: Option<&str>) {
+    if id.is_some_and(|id| hooks.waits_in_a_queue(mstore, id)) {
+        send_accepted(owed);
+    } else {
+        send_delivered(owed);
+        crate::backend::jekt_receipts::resend_landed(mstore, id);
+    }
+}
+
 /// The message was kept here for its agent to receive later: send its sender the `accepted` receipt (a message delivered at
 /// once gets `delivered` and no `accepted`). The held row carries the receipt on, so how it ends is told too.
 pub(super) fn send_accepted(owed: Option<Owed>) {
@@ -478,6 +523,10 @@ pub(super) type Opened = (String, Option<crate::backend::jekt_v2::Delivery>);
 /// envelope that fails a check: it is not delivered.
 pub(super) fn open_envelope(inj: &PendingInj, target: &str, checked: &Checked) -> Result<Option<Opened>, jekt_core::Refusal> {
     use crate::backend::jekt_v2::{self, Expect, Inbound, QuoteTie};
+    // Asked here as well as at delivery: a late message gets a note in front of it before it is delivered.
+    if crate::backend::contact_requests::is_contact_request(&inj.message) {
+        return Err(jekt_core::Refusal::UnknownRecipient);
+    }
     if !inj.message.starts_with(jekt_v2::PREFIX) {
         return Ok(None);
     }
@@ -502,6 +551,13 @@ pub(super) fn open_envelope(inj: &PendingInj, target: &str, checked: &Checked) -
         Inbound::V2 { text, delivery } => Ok(Some((text, Some(delivery)))),
         Inbound::Refused(why) => Err(why),
     }
+}
+
+/// The request a claimed message is delivered as. Its envelope is checked against `polled`, the name the message was pulled
+/// for and so the one it was addressed to; it goes to `target`, the name the pane has now.
+pub(super) fn opened_request(inj: &PendingInj, polled: &str, target: &str, checked: &Checked, mstore: &Arc<Store>) -> Result<InjectionRequest, jekt_core::Refusal> {
+    let opened = open_envelope(inj, polled, checked)?;
+    Ok(request(inj, target, checked, mstore, opened.as_ref()))
 }
 
 /// Put an opened envelope's words and values on the request: what the message says, its priority, and the marker's `V=2` fields.
@@ -547,13 +603,15 @@ pub(super) fn request(inj: &PendingInj, target: &str, checked: &Checked, mstore:
     // Marked only after the verdicts and the transcript-request fields have read the message as sent.
     let created_ms = inj.created_at.as_deref().and_then(delivery_status::notes::parse_created_at);
     let late = delivery_status::notes::delayed_prefix(created_ms, now_ms());
-    if !late.is_empty() {
-        req.message = format!("{late}{}", req.message);
+    let copy = if checked.may_be_a_copy { undecided::MAY_BE_A_COPY } else { "" };
+    if !late.is_empty() || !copy.is_empty() {
+        req.message = format!("{late}{copy}{}", req.message);
     }
     req
 }
 
 /// Fetch the files sent with `inj` into `req`. A relay that cannot be reached gives the claim back.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn attach_files(
     base: &str,
     http: &reqwest::Client,
@@ -562,6 +620,7 @@ pub(super) async fn attach_files(
     inj: &PendingInj,
     req: &mut InjectionRequest,
     delivered_at: &str,
+    mstore: &Store,
 ) -> Result<(), GivenBack> {
     // Files sent with it: fetched now that the claim is ours. A relay that
     // can't be reached gives the claim back, for a retry with its files.
@@ -570,7 +629,7 @@ pub(super) async fn attach_files(
             crate::muxbus::server_hooks::hooks().fetch_files(base, http, agent_token, agent_id, req, files, inj.wan_msg_id.as_deref()).await
         {
             tracing::warn!(injection_id = %inj.id, error = %e, "cloud_subscriber: files not fetched; releasing for a retry");
-            release(base, http, agent_token, agent_id, &inj.id, delivered_at).await;
+            release(base, http, agent_token, agent_id, &inj.id, delivered_at, mstore).await;
             return Err(GivenBack);
         }
         crate::muxbus::server_hooks::hooks().prepare_files(req).await;
@@ -797,6 +856,7 @@ mod tests {
             wan_row: Default::default(),
             wan_store: None,
             wan_verdict: Default::default(),
+            may_be_a_copy: false,
         }
     }
 
@@ -849,6 +909,30 @@ mod tests {
         for checked in [proved(None, None), proved(Some(false), None), proved(Some(false), Some(sender_key()))] {
             let (text, delivery) = open_envelope(&inj, "lazo", &checked).unwrap().unwrap();
             assert_eq!((text.as_str(), delivery), ("hello", None));
+        }
+    }
+
+    #[test]
+    fn an_envelope_to_a_former_name_is_delivered_to_the_name_the_pane_has_now() {
+        let inj = enveloped("sent to the old name");
+        let mstore = Arc::new(Store::open_in_memory().unwrap());
+        let checked = proved(Some(true), Some(sender_key()));
+        let req = opened_request(&inj, "lazo", "lazo-renamed", &checked, &mstore).unwrap();
+        assert_eq!((req.target_agent.as_str(), req.message.as_str()), ("lazo-renamed", "sent to the old name"));
+        assert!(req.v2.is_some());
+        // Its receipt goes out under the name the sender wrote to: from any other, the sender drops it.
+        assert_eq!(owed_receipt(&req).map(|owed| owed.from).as_deref(), Some("lazo"));
+        // Addressed to another name than the one it was pulled for: refused as before.
+        assert_eq!(opened_request(&inj, "someone", "lazo", &checked, &mstore).unwrap_err(), jekt_core::Refusal::Malformed);
+    }
+
+    #[test]
+    fn a_contact_request_is_not_delivered_however_the_relay_carries_it() {
+        let request = r#"{"envelope":{"contact":{"type":"request"}},"sig":{}}"#;
+        for message in [request.to_string(), format!("{}{request}", crate::backend::jekt_v2::PREFIX)] {
+            let mut inj = enveloped("hello");
+            inj.message = message;
+            assert_eq!(open_envelope(&inj, "lazo", &proved(Some(true), Some(sender_key()))).unwrap_err(), jekt_core::Refusal::UnknownRecipient);
         }
     }
 
@@ -932,7 +1016,7 @@ mod tests {
                 reply: "optional",
                 priority: "normal",
                 expires: None,
-                due: asked.then(|| Box::new(Due { msg: "msg-owed-0001".into(), env: "hash".into(), digest: "digest".into() })),
+                due: asked.then(|| Box::new(Due { msg: "msg-owed-0001".into(), env: "hash".into(), digest: "digest".into(), to: "lazo".into() })),
                 quote: None,
                 order: None, service: None,
             }),

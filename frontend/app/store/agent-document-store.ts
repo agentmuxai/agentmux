@@ -50,8 +50,9 @@ function pushResolvedDockNodes(blockId: string, events: AgentDocumentEvent[]) {
     // A remote pane writes nothing for the agent it shows (remote-pane-guard.ts).
     if (isRemotePane(blockId)) return;
     for (const ev of events) {
-        if (ev.type !== "orphans-scrubbed") continue;
-        for (const n of ev.resolvedToolNodes) {
+        // A call that runs after all is pushed too, after the close that reading the conversation pushed for it.
+        const nodes = ev.type === "orphans-scrubbed" ? ev.resolvedToolNodes : ev.type === "calls-resumed" ? ev.toolNodes : [];
+        for (const n of nodes) {
             void RpcApi.DockNodeStatusCommand(TabRpcClient, {
                 blockid: blockId,
                 node_id: n.id,
@@ -338,7 +339,7 @@ export function dispatch(
     if (slot.hold != null && command.type === "ToolChunkAppend") {
         const unknown = (e: AgentDocumentEvent) => e.type === "tool-chunk-dropped" && e.reason === "unknown-tool-id";
         if (events.some(unknown)) {
-            holdChunk(blockId, slot.hold, command.toolId, command.chunk);
+            for (const chunk of [command.chunk, ...(command.more ?? [])]) holdChunk(blockId, slot.hold, command.toolId, chunk);
             events = events.filter((e) => !unknown(e));
         }
     }
@@ -348,7 +349,7 @@ export function dispatch(
     if (slot.state.nodes !== prevNodes) {
         const nodes = slot.state.nodes;
         slot.setNodes(() => nodes);
-        // Cascade detection: docs/analysis/LIFECYCLE_DISPATCH_LEAK_2026_05_15.md.
+        // Cascade detection: LIFECYCLE_DISPATCH_LEAK_2026_05_15.
         // A `nodes` subscriber can unmount the pane synchronously during
         // this publish; the slot then vanishes mid-dispatch and the
         // caller's next dispatch (often dispatchPane on a sibling store)
@@ -386,7 +387,7 @@ export function dispatch(
  * (RAF / setTimeout / setInterval / await continuations / subscription
  * handlers) where a normal dispatch can race against the pane's
  * onCleanup unregistering the slot — see
- * docs/analysis/LIFECYCLE_DISPATCH_LEAK_2026_05_15.md §6.1 option B.
+ * LIFECYCLE_DISPATCH_LEAK_2026_05_15 §6.1 option B.
  *
  * Synchronous component-body dispatches MUST continue to use `dispatch`
  * — a missing slot there is a registration-order bug and the throw is

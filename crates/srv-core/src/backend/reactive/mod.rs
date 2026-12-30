@@ -20,11 +20,14 @@ pub mod handler;
 mod handler_lock;
 pub mod held_notes;
 pub mod held_request;
+mod heard;
+pub mod leader_confirm;
 pub mod progress_watcher;
 pub mod poller;
 pub mod rate_limiter;
 pub mod registry;
 pub mod post_secrets;
+pub mod queued_copy;
 pub mod sanitize;
 pub mod sender;
 pub mod sensitive_audit;
@@ -48,6 +51,8 @@ mod trust_property_tests;
 mod drone_run_tests;
 #[cfg(test)]
 mod trust_stop_label_tests;
+#[cfg(test)]
+mod request_fields_tests;
 #[cfg(kani)]
 mod trust_proofs;
 
@@ -87,6 +92,14 @@ pub fn is_spawn_gate_refusal(error: &str) -> bool {
     error.starts_with("identity spawn gate")
 }
 
+/// How the refusal of a turn that would have to wait for another spawn to renew the account's sign-in begins.
+pub const SIGN_IN_RENEWING: &str = "sign-in is being renewed";
+
+/// Whether a delivery error is [`SIGN_IN_RENEWING`]'s: the message is held and goes once the sign-in is renewed.
+pub fn is_sign_in_renewing(error: &str) -> bool {
+    error.starts_with(SIGN_IN_RENEWING)
+}
+
 /// How a refusal to deliver to an agent that can't work now begins: its
 /// account is out of quota or signed out (`SPEC_UNRESPONSIVE_AGENTS_2026_10_23.md` §5).
 /// Only where the message can't be
@@ -123,6 +136,8 @@ pub fn registered(block_id: &str) {
     crate::backend::jobs::pending_wake().notify_one();
     crate::backend::upgrade_notice::on_registered(block_id);
     crate::backend::background_work::on_registered(block_id);
+    crate::backend::sensitive_restart::on_registered(block_id);
+    crate::backend::vault::request_notes::on_registered(block_id);
     crate::muxbus::cloud_subscriber::live_names::registration_changed();
 }
 

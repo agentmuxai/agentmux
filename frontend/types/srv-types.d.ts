@@ -718,6 +718,8 @@ declare global {
         // A remote pane: the paired computer and its agent it shows (frontend/app/store/remote-pane-guard.ts).
         "remote:computer"?: string;
         "remote:agent"?: string;
+        // That computer's name, so an ended pane still says it after the pairing is no longer kept.
+        "remote:computer_name"?: string;
         "term:allowbracketedpaste"?: boolean;
         "term:shiftenternewline"?: boolean;
         "term:macoptionismeta"?: boolean;
@@ -782,6 +784,9 @@ declare global {
          *  account move notice itself; only an upgrading install still carries it, and srv clears a move it covers
          *  at start (view/agent/unavailable/). */
         "agent:last_completed_turn"?: number | null;
+        /** What an Antigravity launch signed in with when that is not the agent's linked account (srv
+         *  `run_identity.rs`): the route, the address when it is known and the Google Cloud project. Null when none. */
+        "agent:run_identity"?: { source: "cloud_key" | "cloud_sign_in" | "api_key"; email?: string; project?: string } | null;
         /** A switch of the agent's account asked for mid-turn, applied by srv when no pane of the agent is in a
          *  turn (agent.account.switch, `after_turn`): the account id, and who asked. */
         "agent:pending_account"?: string;
@@ -799,9 +804,11 @@ declare global {
          *  each start (blockcontroller/core.rs `attach_model_api`), cleared when the default is back. */
         "agent:api_endpoint"?: { service: string; url: string } | null;
         /** Messages typed while the agent's model API was unreachable, not yet
-         *  sent, and the agent they were typed to. Frontend-only
-         *  (view/agent/offline/useOfflineInput.ts). */
+         *  sent, and the agent they were typed to. Set by the person's window
+         *  (view/agent/offline/useOfflineInput.ts) and by srv, which marks what
+         *  it stores `proven`. */
         "agent:held_input"?: {
+            proven?: boolean;
             agentId: string;
             messages: {
                 id: string;
@@ -809,12 +816,14 @@ declare global {
                 heldAt: number;
                 attachments?: import("@/types/rpc/AttachmentRef").AttachmentRef[];
                 unconfirmed?: boolean;
+                sentAs?: string;
             }[];
         } | null;
         /** The latest retry of a turn that failed while the model API was
          *  unreachable, stored before it is sent, so it never goes twice.
-         *  Frontend-only, as above (view/agent/offline/failed-turn.ts). */
+         *  Set as above (view/agent/offline/failed-turn.ts). */
         "agent:retried_turn"?: {
+            proven?: boolean;
             agentId: string;
             text: string;
             at: number;
@@ -860,12 +869,18 @@ declare global {
         "swarm:section"?: "supervisor" | "broadcast";
         /** The Swarm sections that are open, Broadcast and Supervise (swarm-section.ts). */
         "swarm:open"?: ("supervisor" | "broadcast")[];
-        /** The Drone pane's selected section: Jobs (its default) or Drones (the cards and builder). */
-        "drone:section"?: "jobs" | "drones";
-        /** A saved drone to put on the canvas, set by a link from elsewhere (the Jobs tab's Open graph) and cleared once shown. Read by the Drone pane. */
+        /** The Drone pane's selected section: Drones (its default, the cards and builder) or Runs (the run history). */
+        "drone:section"?: "drones" | "runs";
+        /** A saved drone to put on the canvas, set by a link from elsewhere (a graph link) and cleared once shown. Read by the Drone pane. */
         "drone:open"?: string | null;
-        /** One-shot job to open in the Drone pane's Jobs view, set by the builder's Open job and cleared once selected. */
+        /** One-shot run (or old job/trigger id) to open in the Drone pane's Runs view, set by a runs link and cleared once selected. */
         "drone:job"?: string | null;
+        /** The Factory pane's board, by slug; the board's default when absent. Read by the Factory pane. */
+        "factory:board"?: string | null;
+        /** One-shot: open the Factory pane at its template picker ("New factory" in the widget bar's menu), cleared once shown. */
+        "factory:new"?: string | null;
+        /** One-shot: open the Factory pane on the always-reachable type list ("Set up a factory"), cleared once shown. */
+        "factory:setup"?: string | null;
         /** A Kanban task to open in the drawer, set by a link from elsewhere (a Swarm row's task chip) and cleared once opened. Read by the Kanban pane. */
         "kanban:open"?: string | null;
         /** The Kanban pane shows one lane per repository. */
@@ -887,6 +902,9 @@ declare global {
         // lose; ForkProviderFallbackBanner (agent-view.tsx) reads it.
         // SPEC_AGENT_QUICK_FORK_NEW_TAB_2026_08_21.md §4.4.
         "quickfork:noHistoryFallback"?: boolean;
+        // Why a fork's pane lacks its parent's history, and the fork it is about
+        // (quick-fork.ts; ForkProviderFallbackBanner reads it).
+        "quickfork:historyNotCopied"?: { agentId: string; reason: string } | null;
         // The client's: the open workspace (a named set of windows), its name,
         // and which older copy a launch had to open, if one
         // (srv `user_workspace.rs`, SPEC_WORKSPACES_2026_10_23.md).
@@ -1026,6 +1044,8 @@ declare global {
         "app:startatlogin"?: boolean;
         "app:devmode"?: boolean;
         "app:locale"?: string;
+        /** The first-run factory offer: absent or "unseen" shows it; "dismissed", "chosen" and "done" hide it. */
+        "factory:offer"?: string;
         "widget:*"?: boolean;
         "widget:icononly"?: boolean;
         /** Pinned widget-bar icons, in order: a built-in's short name (`agent` for `defwidget@agent`), or an installed package widget's full key (`ext@<id>/<pane>`). */
@@ -1063,6 +1083,8 @@ declare global {
         "dreams:model"?: string;
         /** The most tokens one Dreams pass reads. Default 120000. */
         "dreams:maxtokens"?: number;
+        /** The most Dreams passes one connected assistant is offered in 24 hours. Default 10. */
+        "dreams:assistantmaxpasses"?: number;
         /** Dreams: have a pass checked by a second model. "off" waits for a person with no check, "review" waits for a person with the checker's verdicts, "autonomous" applies a pass that passes. Default empty (autonomous where a second model can check, else off). */
         "dreams:mode"?: "" | "off" | "review" | "autonomous";
         /** Where a Dreams pass's model call goes: the agent's sign-in ("cli") or the private cloud route ("bedrock"). Default "cli". */
@@ -1102,7 +1124,6 @@ declare global {
         "files:recentplaces"?: { path: string; connection?: string }[];
         "memoryeditor:split"?: { [surface: string]: number };
         "swarm:retiredrows"?: [string, number][];
-        "toolchain:widgetports"?: { [widget: string]: number };
         "telemetry:*"?: boolean;
         "telemetry:interval"?: number;
         "telemetry:numpoints"?: number;
@@ -1197,6 +1218,9 @@ declare global {
         "supervisor:drive:continuations"?: number;
         "supervisor:drive:minutes"?: number;
         "supervisor:noprogress"?: number;
+        "supervisor:quiet"?: number;
+        "supervisor:initiatives:quiet"?: number;
+        "supervisor:initiatives:busy"?: number;
         "supervisor:cooldown"?: number;
         "supervisor:hourly"?: number;
         "supervisor:daily"?: number;
@@ -1205,6 +1229,7 @@ declare global {
         "supervisor:judge:route"?: string;
         "supervisor:judge:model"?: string;
         "supervisor:judge:local"?: string;
+        "supervisor:judge:othervendors"?: boolean;
         "supervisor:autoworkers"?: boolean;
         "supervisor:stuck:minutes"?: number;
         "supervisor:stuck:toolminutes"?: number;
@@ -1230,6 +1255,7 @@ declare global {
         "agent:livefeed"?: boolean;
         "agent:livefeedturns"?: number;
         "agent:previewskidnotches"?: number;
+        "agent:toolrowlineheight"?: number;
         "agent:container_memory"?: string | number;
         "agent:container_cpus"?: string | number;
         "agent:view"?: string | { thinking?: string; tools?: string; jekts?: string; notes?: string; context?: string };

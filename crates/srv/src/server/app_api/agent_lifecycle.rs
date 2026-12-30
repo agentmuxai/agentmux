@@ -11,7 +11,7 @@
 //!   apply), after the per-sender start limit (`start_rate`). Running already is not a start.
 //! - stop: `agent_teardown::stop`, which also records the agent as wanted stopped. Not your own
 //!   agent: `Stop` `self` is the way to end yourself. Another agent's stop waits for the person's
-//!   30 s override window, like `Stop agents` (`fleet_stop_keep_pane_with_override`); a worker the
+//!   10 s override window, like `Stop agents` (`fleet_stop_keep_pane_with_override`); a worker the
 //!   caller opened is stopped at once.
 //! - detach: the agent's pane closes and its block is parked, whatever `agents:always_available`
 //!   says (the setting decides what closing a pane does; this is the explicit action).
@@ -42,6 +42,7 @@ impl LifecycleRequest {
     }
 }
 
+#[derive(Debug)]
 pub(super) struct Refusal {
     pub(super) status: StatusCode,
     pub(super) message: String,
@@ -76,6 +77,22 @@ impl Actor {
         self.person
     }
 
+    /// Who the Audit names as the source of this actor's act: a person's own act is theirs ("you"), not that of the
+    /// agent it goes through. AgentMux's own ([`Self::system`]) is under its own name.
+    pub(super) fn audit_source(&self) -> &str {
+        if self.is_the_person() { "you" } else { &self.slug }
+    }
+
+    /// The note of that Audit line: who acted, with the agent a person acted through named as such.
+    pub(super) fn audit_note(&self, note: &str) -> String {
+        let through = if self.is_the_person() { "the person, through " } else { "" };
+        format!("{through}{} (uid {}): {note}", self.slug, self.uid)
+    }
+
+    fn is_the_person(&self) -> bool {
+        self.person && !self.uid.starts_with("system:")
+    }
+
     /// AgentMux itself acting on a person's behalf under a rule they can see and stop (a retirement whose countdown ran out):
     /// not an agent, so the agent-only refusals and the other-agent stop window do not apply.
     pub(super) fn system(label: &str) -> Self {
@@ -92,7 +109,7 @@ pub(super) fn actor_of(state: &AppState, caller: Option<&Caller>, action: &str) 
     let Some(uid) = caller.and_then(Caller::uid) else {
         return Err(refuse(
             StatusCode::UNAUTHORIZED,
-            format!("no agent token: Agents {action} acts as the calling agent; the operator uses the Swarm or My Agents"),
+            format!("no agent token: Agents {action} acts as the calling agent; the operator uses the Fleet pane or My Agents"),
         ));
     };
     let def = state
@@ -113,7 +130,7 @@ pub(super) fn acting(state: &AppState, caller: Option<&Caller>, action: &str, na
     let named = named.map(str::trim).filter(|n| !n.is_empty()).ok_or_else(|| refuse(StatusCode::BAD_REQUEST, format!("INVALID_ARG: agent is empty; a person names the agent to {action}")))?;
     let uid = crate::backend::agent_resolve::resolve_agent_named(&state.mstore, named)
         .map_err(|e| refuse(StatusCode::NOT_FOUND, format!("no agent '{named}' on this machine: {e}")))?;
-    let lead = crate::backend::agent_seat::effective_seat_by_id(&state.mstore, &uid).and_then(|s| s.lead);
+    let lead = crate::backend::agent_seat::primary_lead_of(&state.mstore, &uid);
     let through = lead.as_deref().and_then(|l| state.mstore.agent_def_get(l).ok().flatten()).or_else(|| state.mstore.agent_def_get(&uid).ok().flatten());
     let def = through.ok_or_else(|| refuse(StatusCode::NOT_FOUND, "no such agent on this machine"))?;
     Ok(Actor { uid: def.id, slug: def.slug, person: true })
@@ -171,6 +188,29 @@ pub(super) fn row_json(state: &AppState, agent_id: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
+/// An agent that is running but shown `signed_out` or `limited`: its lead or the super seat clears the stale state with a start (#50884).
+/// What is cleared, and what the answer says about it.
+async fn clear_stale_state(state: &AppState, actor: &Actor, target: &AgentRuntime) -> (Option<&'static str>, String) {
+    use AgentRuntimeState as S;
+    if !matches!(target.state, S::Limited | S::SignedOut) {
+        return (None, "already running".to_string());
+    }
+    let shown = if target.state == S::Limited { "limited" } else { "signed_out" };
+    let Some(block_id) = target.block_id.clone() else { return (None, format!("already running, shown {shown}, with no pane of its own to clear")) };
+    if !actor.person && !crate::server::account_episodes::clear_stale::may_clear(state, &actor.uid, &target.agent_id) {
+        return (None, format!("already running, shown {shown}: only its lead or the super seat clears that with a start"));
+    }
+    let blocking = state.clone();
+    let cleared = tokio::task::spawn_blocking(move || crate::server::account_episodes::clear_stale::clear(&blocking, &block_id)).await.ok().flatten();
+    match cleared {
+        Some(c) => {
+            audit(state, actor, "clear_stale_state", &target.name, target.block_id.as_deref().unwrap_or(""), true, None, &format!("cleared a stale {} state", c.word()));
+            (Some(c.word()), format!("cleared a stale {} state: held messages are replayed and its next turn finds out whether the cause is still there (if it is, the state comes back)", c.word()))
+        }
+        None => (None, format!("already running, shown {shown}: it holds no failure of its own to clear (a pane waiting for a sign-in clears when the sign-in completes)")),
+    }
+}
+
 async fn start(state: &AppState, actor: &Actor, req: &LifecycleRequest) -> Result<Value, Refusal> {
     let blocking = state.clone();
     let named = req.agent.clone();
@@ -179,9 +219,10 @@ async fn start(state: &AppState, actor: &Actor, req: &LifecycleRequest) -> Resul
         .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents start: {e}")))??;
     // Running already is not a start: it costs nothing, so it does not use the sender's minute.
     if is_running(&target) {
+        let (cleared, note) = clear_stale_state(state, actor, &target).await;
         return Ok(json!({
-            "agent": target.name, "agent_id": target.agent_id, "started": false,
-            "note": "already running", "runtime": { "state": target.state, "desired": target.desired, "block_id": target.block_id },
+            "agent": target.name, "agent_id": target.agent_id, "started": false, "cleared": cleared,
+            "note": note, "runtime": { "state": target.state, "desired": target.desired, "block_id": target.block_id },
         }));
     }
     crate::server::start_rate::allow(state, &actor.uid).map_err(|e| refuse(StatusCode::TOO_MANY_REQUESTS, e))?;
@@ -219,7 +260,7 @@ pub(super) async fn stop(state: &AppState, actor: &Actor, req: &LifecycleRequest
     // No controller is no process to end (a signed-out agent's launch was refused, a stopped one's registration lingers): the
     // stop is the wanted state alone, and answers at once rather than waiting out a window for a teardown that finds nothing.
     if !may_have_process(&target) || crate::backend::blockcontroller::get_controller(&block_id).is_none() {
-        crate::server::app_api::agent_attach::set_desired(&state.mstore, &block_id, crate::server::app_api::agent_attach::DESIRED_STOPPED);
+        crate::server::app_api::agent_attach::set_desired(state, &block_id, crate::server::app_api::agent_attach::DESIRED_STOPPED);
         return Ok(json!({ "agent": target.name, "agent_id": target.agent_id, "stopped": false, "block_id": block_id, "note": "already stopped" }));
     }
     // Another agent's stop waits for its user's override window; the agent's own worker is the
@@ -230,7 +271,7 @@ pub(super) async fn stop(state: &AppState, actor: &Actor, req: &LifecycleRequest
         if let Some(v) = pending.into_iter().next() {
             return Ok(json!({
                 "agent": target.name, "agent_id": target.agent_id, "stopped": false, "block_id": block_id, "pending": v,
-                "note": "its user has 30 seconds to keep it running; it stops after that unless they do",
+                "note": format!("its user has {} seconds to keep it running; it stops after that unless they do", crate::sagas::pending_shutdown::OVERRIDE_WINDOW.as_secs()),
                 "runtime": row_json(state, &target.agent_id),
             }));
         }
@@ -238,6 +279,9 @@ pub(super) async fn stop(state: &AppState, actor: &Actor, req: &LifecycleRequest
             return Err(refuse(StatusCode::CONFLICT, format!("Agents stop {}: {}", target.name, failed.error)));
         }
     } else {
+        if !actor.person {
+            crate::backend::user_stop::note_agent_stop(&block_id, &actor.slug);
+        }
         crate::sagas::agent_teardown::stop(state, &block_id, true, None)
             .await
             .map_err(|e| refuse(StatusCode::CONFLICT, format!("Agents stop {}: {e}", target.name)))?;
@@ -324,24 +368,28 @@ async fn delete(state: &AppState, actor: &Actor, req: &LifecycleRequest) -> Resu
 }
 
 /// The folder an agent worked in, when it is on this machine. A delete leaves it: it may hold work that
-/// was never pushed, and deleting an agent is not a reason to lose it. (A new agent made with the same name
-/// gets this folder again, clone and all, unless its owner removes it first.)
-fn kept_workspace(def: &crate::backend::storage::AgentDefinition) -> Option<std::path::PathBuf> {
+/// was never pushed, and deleting an agent is not a reason to lose it. With whether it is the default one of
+/// its name: a new agent of that name that agents open gets it again, clone and all, unless its owner removes
+/// it first.
+fn kept_workspace(def: &crate::backend::storage::AgentDefinition) -> Option<(std::path::PathBuf, bool)> {
     // Where the agent was launched, by the launch path's own rule (a blank folder is named from the agent's name).
     let folder = crate::backend::base::expand_home_dir_safe(super::agent_open_steps::agent_work_dir(def).trim());
-    folder.is_dir().then_some(folder)
+    let of_the_name = crate::backend::base::expand_home_dir_safe(&crate::backend::storage::agents::default_agent_working_dir(&def.name));
+    let shared = folder == of_the_name;
+    folder.is_dir().then_some((folder, shared))
 }
 
 /// `Agents delete`'s answer: what went, and that the workspace folder did not (with where it is).
-fn delete_answer(name: &str, agent_id: &str, kept: Option<std::path::PathBuf>) -> Value {
+fn delete_answer(name: &str, agent_id: &str, kept: Option<(std::path::PathBuf, bool)>) -> Value {
     const GONE: &str = "the agent's definition, its parked block and its container storage are gone; this cannot be undone";
     match kept {
-        Some(folder) => {
+        Some((folder, shared)) => {
+            let again = if shared { " A new agent given the same name uses it again, clone included." } else { "" };
             let folder = folder.to_string_lossy().replace('\\', "/");
             json!({
                 "agent": name, "agent_id": agent_id, "deleted": true,
                 "workspace_kept": true, "workspace": folder,
-                "note": format!("{GONE}. Its workspace folder {folder} is kept, because it may hold work that was never pushed; remove it yourself when it does not. A new agent given the same name uses it again, clone included."),
+                "note": format!("{GONE}. Its workspace folder {folder} is kept, because it may hold work that was never pushed; remove it yourself when it does not.{again}"),
             })
         }
         None => json!({ "agent": name, "agent_id": agent_id, "deleted": true, "workspace_kept": false, "note": GONE }),

@@ -14,6 +14,30 @@ use serde::{Deserialize, Serialize};
 
 use super::{StoreError, WanIdentityStore};
 
+/// The `wan_meta` key that says an unpair of `install_id` is owed to it.
+fn owed_key(install_id: &str) -> String {
+    format!("lan_unpair_owed:{install_id}")
+}
+
+/// The `wan_meta` key of a person id this machine has had, before the id itself.
+const HELD_PREFIX: &str = "lan_person_held:";
+
+/// The `wan_meta` key of the person id another person's computer was kept under when its pairing ended, before its
+/// install id.
+const PAST_PREFIX: &str = "lan_past_person:";
+
+/// The `wan_meta` key of the id this machine had before it first took one it shares with another computer of its own.
+const BEFORE_KEY: &str = "lan_person_before";
+
+/// The `wan_meta` key of an id that is this computer's own (it made it, or its account does), before the id.
+const OWN_ID_PREFIX: &str = "lan_person_made:";
+
+/// The `wan_meta` key of an id this computer took from another of this person's own, before the id.
+const TAKEN_PREFIX: &str = "lan_person_taken:";
+
+/// The `wan_meta` key of the name a computer of my own last had, before its install id.
+const OWN_NAME_PREFIX: &str = "lan_own_name:";
+
 /// What one person said of the other machine, or the lower of the two answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -150,6 +174,7 @@ impl WanIdentityStore {
         let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute("DELETE FROM lan_pairing_revoked WHERE install_id = ?1", params![p.install_id])?;
+        tx.execute("DELETE FROM wan_meta WHERE key = ?1", params![owed_key(&p.install_id)])?; // paired again: the old unpair is no longer owed
         tx.execute(
             &format!(
                 "INSERT INTO lan_pairings ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
@@ -229,8 +254,22 @@ impl WanIdentityStore {
     pub fn lan_pairing_end(&self, install_id: &str, now: i64, by: &str) -> Result<(), StoreError> {
         let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        tx.execute("DELETE FROM lan_pairings WHERE install_id = ?1", params![install_id])?;
+        // Whose it was, if another person's: pairing that install again keeps the id, and no other install is given it.
+        tx.execute(
+            "INSERT INTO wan_meta (key, value) SELECT ?1, person_id FROM lan_pairings WHERE install_id = ?2 AND relation = ?3 \
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![format!("{PAST_PREFIX}{install_id}"), install_id, Relation::Other.as_str()],
+        )?;
+        let was_paired = tx.execute("DELETE FROM lan_pairings WHERE install_id = ?1", params![install_id])? > 0;
         tx.execute("DELETE FROM lan_person_agents WHERE install_id = ?1", params![install_id])?;
+        tx.execute("DELETE FROM lan_computer_grants WHERE install_id = ?1", params![install_id])?;
+        tx.execute("DELETE FROM wan_meta WHERE key = ?1", params![format!("{OWN_NAME_PREFIX}{install_id}")])?;
+        // An unpair of mine is owed to the other machine until it has been told, however late (`lan_unpair_owed`); one the peer ended already knows.
+        if was_paired && by == "me" {
+            tx.execute("INSERT INTO wan_meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![owed_key(install_id), now])?;
+        } else {
+            tx.execute("DELETE FROM wan_meta WHERE key = ?1", params![owed_key(install_id)])?;
+        }
         tx.execute(
             "INSERT INTO lan_pairing_revoked (install_id, revoked_at, revoked_by) VALUES (?1, ?2, ?3) \
              ON CONFLICT(install_id) DO UPDATE SET revoked_at = excluded.revoked_at, revoked_by = excluded.revoked_by",
@@ -240,6 +279,25 @@ impl WanIdentityStore {
         Ok(())
     }
 
+    /// Keep the name the computer `install_id`, one of my own, goes by. An unpair drops it.
+    pub fn lan_own_name_set(&self, install_id: &str, name: &str) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute(
+            "INSERT INTO wan_meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE value IS NOT excluded.value",
+            params![format!("{OWN_NAME_PREFIX}{install_id}"), name],
+        )?;
+        Ok(())
+    }
+
+    /// Every computer of my own whose name is kept, as `(install id, name)`.
+    pub fn lan_own_names_list(&self) -> Result<Vec<(String, String)>, StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut stmt = conn.prepare("SELECT substr(key, ?2), CAST(value AS TEXT) FROM wan_meta WHERE substr(key, 1, ?3) = ?1 ORDER BY key")?;
+        let length = OWN_NAME_PREFIX.len() as i64;
+        let names = stmt.query_map(params![OWN_NAME_PREFIX, length + 1, length], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+        Ok(names)
+    }
+
     /// This machine's own person (section 3.1): the id and the display name it shows when it pairs. `None` until it first pairs.
     pub fn lan_person_get(&self) -> Result<Option<(String, String)>, StoreError> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
@@ -247,8 +305,114 @@ impl WanIdentityStore {
         Ok(get("lan_person_id")?.map(|id| (id, get("lan_person_name").ok().flatten().unwrap_or_default())))
     }
 
+    /// The person id another person's computer `install_id` was kept under when its pairing here last ended.
+    pub fn lan_past_person(&self, install_id: &str) -> Result<Option<String>, StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(conn.query_row("SELECT value FROM wan_meta WHERE key = ?1", params![format!("{PAST_PREFIX}{install_id}")], |r| r.get(0)).optional()?)
+    }
+
+    /// Whether this store keeps something of someone else's under `person_id`: an ended pairing, or what is shared with them.
+    pub fn lan_person_known(&self, person_id: &str) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM wan_meta WHERE substr(key, 1, ?2) = ?3 AND value = ?1) \
+                 OR EXISTS(SELECT 1 FROM lan_person_shares WHERE person_id = ?1)",
+            params![person_id, PAST_PREFIX.len() as i64, PAST_PREFIX],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// The id this machine had before it first took a shared one, if it has not gone back to it or taken a new one since.
+    pub fn lan_person_before(&self) -> Result<Option<String>, StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(conn.query_row("SELECT value FROM wan_meta WHERE key = ?1", params![BEFORE_KEY], |r| r.get(0)).optional()?)
+    }
+
+    /// Remember `person_id` as that id, or keep the one remembered when it is larger: a computer only ever takes a smaller id than its
+    /// own, so the largest it has been known by is its own.
+    pub fn lan_person_before_keep(&self, person_id: &str) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let keep = "INSERT INTO wan_meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = max(value, excluded.value)";
+        conn.execute(keep, params![BEFORE_KEY, person_id])?;
+        Ok(())
+    }
+
+    pub fn lan_person_before_clear(&self) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute("DELETE FROM wan_meta WHERE key = ?1", params![BEFORE_KEY])?;
+        Ok(())
+    }
+
+    /// Keep `person_id` as this computer's own: it made it, or its account does. Such an id is never counted as taken.
+    pub fn lan_person_own_id(&self, person_id: &str) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute("INSERT OR IGNORE INTO wan_meta (key, value) VALUES (?1, 1)", params![format!("{OWN_ID_PREFIX}{person_id}")])?;
+        Ok(())
+    }
+
+    fn lan_person_is_own_id(&self, person_id: &str) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let found = conn.query_row("SELECT 1 FROM wan_meta WHERE key = ?1", params![format!("{OWN_ID_PREFIX}{person_id}")], |_| Ok(())).optional()?;
+        Ok(found.is_some())
+    }
+
+    /// Note that `person_id` is another computer's of this person's own, taken by this one; not for an id this computer made. One from
+    /// before that was written down was made here when this computer has had no larger one, as it only ever takes a smaller one.
+    pub fn lan_person_taken_note(&self, person_id: &str) -> Result<(), StoreError> {
+        if self.lan_person_is_own_id(person_id)? {
+            return Ok(());
+        }
+        let held = self.lan_person_held()?;
+        let had = held.iter().any(|h| h == person_id);
+        if had && person_id.starts_with("loc:") && !held.iter().any(|h| h.starts_with("loc:") && h.as_str() > person_id) {
+            return self.lan_person_own_id(person_id);
+        }
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute("INSERT OR IGNORE INTO wan_meta (key, value) VALUES (?1, 1)", params![format!("{TAKEN_PREFIX}{person_id}")])?;
+        Ok(())
+    }
+
+    /// The ids noted as taken from another computer, less any that is this one's own after all.
+    pub fn lan_person_taken(&self) -> Result<Vec<String>, StoreError> {
+        let noted: Vec<String> = {
+            let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+            let mut stmt = conn.prepare("SELECT substr(key, ?2) FROM wan_meta WHERE substr(key, 1, ?3) = ?1 ORDER BY key")?;
+            let length = TAKEN_PREFIX.len() as i64;
+            let noted = stmt.query_map(params![TAKEN_PREFIX, length + 1, length], |r| r.get::<_, String>(0))?.collect::<Result<_, _>>()?;
+            noted
+        };
+        let mut taken = Vec::new();
+        for id in noted {
+            if !self.lan_person_is_own_id(&id)? {
+                taken.push(id);
+            }
+        }
+        Ok(taken)
+    }
+
+    /// Keep `person_id` as one this machine's person has had. An id it has had stays "me" to this machine after it has
+    /// another one (a sign-in, a sign-out), so it is only ever given ids this machine itself used, never one a peer names.
+    pub fn lan_person_hold(&self, person_id: &str) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute("INSERT OR IGNORE INTO wan_meta (key, value) VALUES (?1, 1)", params![format!("{HELD_PREFIX}{person_id}")])?;
+        Ok(())
+    }
+
+    /// Every person id this machine's person has had.
+    pub fn lan_person_held(&self) -> Result<Vec<String>, StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut stmt = conn.prepare("SELECT substr(key, ?2) FROM wan_meta WHERE substr(key, 1, ?3) = ?1 ORDER BY key")?;
+        let length = HELD_PREFIX.len() as i64;
+        let held = stmt.query_map(params![HELD_PREFIX, length + 1, length], |r| r.get::<_, String>(0))?.collect::<Result<_, _>>()?;
+        Ok(held)
+    }
+
     /// Set this machine's person id and display name. The id changes only when two machines paired as "my own" adopt the smaller of their two.
     pub fn lan_person_set(&self, person_id: &str, name: &str) -> Result<(), StoreError> {
+        if let Some((before, _)) = self.lan_person_get()? {
+            self.lan_person_hold(&before)?;
+        }
+        self.lan_person_hold(person_id)?;
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         for (key, value) in [("lan_person_id", person_id), ("lan_person_name", name)] {
             conn.execute("INSERT INTO wan_meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![key, value])?;
@@ -288,6 +452,23 @@ impl WanIdentityStore {
         Ok(conn
             .query_row("SELECT revoked_at, revoked_by FROM lan_pairing_revoked WHERE install_id = ?1", params![install_id], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?)
+    }
+
+    /// The installs this machine unpaired that have not been told of it, and when each was unpaired. The revoked entry already makes this side
+    /// refuse them; this is what is still owed to the other side.
+    pub fn lan_unpair_owed(&self) -> Result<Vec<(String, i64)>, StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut stmt = conn.prepare("SELECT key, value FROM wan_meta WHERE key LIKE 'lan_unpair_owed:%' ORDER BY value")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+        Ok(rows.filter_map(Result::ok).filter_map(|(key, at)| key.strip_prefix("lan_unpair_owed:").map(|id| (id.to_string(), at))).collect())
+    }
+
+    /// `install_id` has been told it was unpaired at `unpaired_at` (or says it has no pairing with this machine): that unpair is no longer
+    /// owed. A later one of the same install stays owed.
+    pub fn lan_unpair_settled(&self, install_id: &str, unpaired_at: i64) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute("DELETE FROM wan_meta WHERE key = ?1 AND value = ?2", params![owed_key(install_id), unpaired_at])?;
+        Ok(())
     }
 
     /// Note that the account's directory listed `install_id` live at `now`. Written at most once a minute per install.
@@ -363,11 +544,23 @@ mod tests {
         (dir, store)
     }
 
+    #[test]
+    fn every_person_id_this_machine_has_had_is_kept() {
+        let (_dir, store) = store();
+        assert!(store.lan_person_held().unwrap().is_empty());
+        store.lan_person_set("loc:first", "Me").unwrap();
+        store.lan_person_set("loc:second", "Me").unwrap();
+        store.lan_person_hold("acct:signed-in").unwrap();
+        store.lan_person_hold("acct:signed-in").unwrap();
+        assert_eq!(store.lan_person_held().unwrap(), ["acct:signed-in", "loc:first", "loc:second"]);
+        assert_eq!(store.lan_person_get().unwrap().unwrap().0, "loc:second", "holding an id does not make it the current one");
+    }
+
     fn pairing(id: &str, relation: Relation) -> Pairing {
         Pairing {
             install_id: id.into(),
             public_key: "k".into(),
-            host_hint: "narko".into(),
+            host_hint: "niche".into(),
             person_id: "loc:aaaa".into(),
             person_name: "Pat".into(),
             nickname: "pat".into(),
@@ -410,6 +603,46 @@ mod tests {
         // Ending an install that was never paired still records it (a legacy peer's Unpair).
         s.lan_pairing_end("never", 5, "me").unwrap();
         assert!(s.lan_pairing_revoked_get("never").unwrap().is_some());
+    }
+
+    #[test]
+    fn an_unpair_the_other_machine_has_not_been_told_of_is_owed_until_it_is_told() {
+        let (_d, s) = store();
+        s.lan_pairing_put(&pairing("i1", Relation::Own)).unwrap();
+        s.lan_pairing_end("i1", 20, "me").unwrap();
+        assert_eq!(s.lan_unpair_owed().unwrap(), vec![("i1".to_string(), 20)], "it was away when I unpaired it");
+        s.lan_unpair_settled("i1", 20).unwrap();
+        assert!(s.lan_unpair_owed().unwrap().is_empty(), "told once, no longer owed");
+        assert!(s.lan_pairing_revoked_get("i1").unwrap().is_some(), "the revoked entry stays: this side still refuses it");
+    }
+
+    #[test]
+    fn an_answer_to_an_earlier_unpair_does_not_settle_a_later_one() {
+        let (_d, s) = store();
+        s.lan_pairing_put(&pairing("i1", Relation::Own)).unwrap();
+        s.lan_pairing_end("i1", 20, "me").unwrap();
+        // The notice for that unpair is on its way; meanwhile the machines pair again and are unpaired again.
+        s.lan_pairing_put(&pairing("i1", Relation::Own)).unwrap();
+        s.lan_pairing_end("i1", 30, "me").unwrap();
+        s.lan_unpair_settled("i1", 20).unwrap();
+        assert_eq!(s.lan_unpair_owed().unwrap(), vec![("i1".to_string(), 30)], "the newer notice is still owed");
+    }
+
+    #[test]
+    fn only_my_own_unpair_of_a_paired_machine_is_owed_and_a_new_pairing_clears_it() {
+        let (_d, s) = store();
+        // The peer ended it: it already knows.
+        s.lan_pairing_put(&pairing("i2", Relation::Other)).unwrap();
+        s.lan_pairing_end("i2", 20, "peer").unwrap();
+        // An install that was never paired (a legacy peer's Unpair) is owed nothing.
+        s.lan_pairing_end("never", 20, "me").unwrap();
+        assert!(s.lan_unpair_owed().unwrap().is_empty());
+        // Unpaired by me and then paired again by a new code: nothing is owed to a machine that is paired.
+        s.lan_pairing_put(&pairing("i3", Relation::Own)).unwrap();
+        s.lan_pairing_end("i3", 20, "me").unwrap();
+        assert_eq!(s.lan_unpair_owed().unwrap().len(), 1);
+        s.lan_pairing_put(&pairing("i3", Relation::Own)).unwrap();
+        assert!(s.lan_unpair_owed().unwrap().is_empty());
     }
 
     #[test]

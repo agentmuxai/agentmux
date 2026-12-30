@@ -13,6 +13,7 @@ import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DocumentNode, DocumentState } from "../../../agent-model/types";
+import type { ScrollCommand } from "../hooks/useScrollToNode";
 import { AgentDocumentVirtualList } from "./AgentDocumentVirtualList";
 import { createAgentViewState } from "./state";
 
@@ -137,7 +138,9 @@ afterEach(() => {
 const followLines = (): string[] =>
     info.mock.calls.filter((c) => c[0] === "[scroll-follow]").map((c) => c.slice(1).join(" "));
 
-function setup(opts: { geo: Geo; hasOlder?: boolean | (() => boolean); loadOlder?: () => Promise<void> }) {
+function setup(opts: { geo: Geo; hasOlder?: boolean | (() => boolean); loadOlder?: () => Promise<void>; tailPolicy?: "count" }) {
+    const [command, setCommand] = createSignal<ScrollCommand | null>(null);
+    let pageOlder: (() => boolean) | undefined;
     const [nodes, setNodes] = createSignal<DocumentNode[]>([md("a")]);
     const viewState = createAgentViewState(nodes);
     const [docState] = createSignal(emptyDocumentState());
@@ -154,6 +157,11 @@ function setup(opts: { geo: Geo; hasOlder?: boolean | (() => boolean); loadOlder
             hasOlderHistory={() => (typeof opts.hasOlder === "function" ? opts.hasOlder() : (opts.hasOlder ?? false))}
             scrollToBottomRef={(fn) => {
                 jump = fn;
+            }}
+            scrollCommand={command}
+            tailPolicy={opts.tailPolicy}
+            pageOlderRef={(fn) => {
+                pageOlder = fn;
             }}
         />
     ));
@@ -174,6 +182,8 @@ function setup(opts: { geo: Geo; hasOlder?: boolean | (() => boolean); loadOlder
         onLoadOlder,
         setNodes,
         jump: (r?: string) => jump!(r),
+        jumpToTopOf: (nodeId: string, align: "top" | "latest" = "top") => setCommand((c) => ({ nodeId, align, seq: (c?.seq ?? 0) + 1 })),
+        pageOlder: () => pageOlder!(),
         /** Content grows: the browser lays it out and runs the ResizeObservers. */
         grow(px: number) {
             g.set({ scrollHeight: g.content + px });
@@ -351,6 +361,135 @@ describe("follow controller (one-way flow)", () => {
         clock += 1_000;
         s.wheel(-5);
         s.scrollTo(5); // the page is still loading: no second request
+        expect(s.onLoadOlder).toHaveBeenCalledTimes(1);
+    });
+
+    /** Row `id` sits at `px` in the transcript. */
+    const place = (s: ReturnType<typeof setup>, id: string, px: number) =>
+        Object.defineProperty(s.scrollRef.querySelector(`[data-node-id="${id}"]`)!, "offsetTop", { configurable: true, get: () => px });
+    const scrolledNearTopWhileLoading = () => {
+        let land = () => {};
+        const s = setup({ geo, hasOlder: true, loadOlder: () => new Promise<void>((r) => (land = r)), tailPolicy: "count" });
+        s.grow(0);
+        s.wheel(-700);
+        s.scrollTo(10);
+        expect(s.onLoadOlder).toHaveBeenCalledTimes(1);
+        return {
+            s,
+            /** The page comes in: 500 px of older rows above the one that was there. */
+            land: async () => {
+                s.setNodes([md("old"), md("a")]);
+                s.g.set({ scrollHeight: 1500 });
+                place(s, "old", 200);
+                place(s, "a", 500);
+                land();
+                await Promise.resolve();
+                await Promise.resolve();
+            },
+        };
+    };
+
+    // The page asked for by Up, or read ahead of it, is to go unnoticed by a reader who has moved on; so is one that failed.
+    it.each([
+        ["comes in", true],
+        ["fails", false],
+    ])("leaves a reader who scrolled on while a page was read for Up where they are when it %s", async (_, comes) => {
+        let land = () => {};
+        const s = setup({ geo, hasOlder: true, loadOlder: () => new Promise<void>((r) => (land = r)), tailPolicy: "count" });
+        s.grow(0);
+        s.wheel(-300);
+        s.scrollTo(400);
+        expect(s.pageOlder()).toBe(true);
+        clock += 1_000;
+        s.wheel(150);
+        s.scrollTo(550);
+        if (comes) {
+            s.setNodes([md("old"), md("a")]);
+            s.g.set({ scrollHeight: 1500 });
+            place(s, "old", 200);
+            place(s, "a", 500);
+        }
+        land(); // a read that failed ends the same way, with nothing new
+        await Promise.resolve();
+        await Promise.resolve();
+        flushRaf();
+        expect(s.g.top).toBe(550);
+    });
+
+    /** Scrolled up in 1000 px of rows, then a jump to the newest message, whose row begins at `px`. */
+    const jumpedToLatest = (px: number, align?: "top") => {
+        const s = setup({ geo, tailPolicy: "count" });
+        s.setNodes([md("a"), md("newest")]);
+        s.grow(0);
+        s.wheel(-700);
+        s.scrollTo(10);
+        clock += 1_000; // the wheel is over
+        place(s, "newest", px);
+        s.jumpToTopOf("newest", align ?? "latest");
+        expect(s.following()).toBe(false);
+        flushRaf();
+        return s;
+    };
+
+    it("follows again after a jump to the newest message that brings the end into view, also as the answer grows", () => {
+        const s = jumpedToLatest(850);
+        expect([s.g.top, s.following()]).toEqual([700, true]);
+        s.grow(500);
+        expect(s.following()).toBe(true);
+        expectAt(s.g.top, 1200);
+    });
+
+    it("stays on the newest message when what follows it is longer than the view", () => {
+        const s = jumpedToLatest(600);
+        expect([s.g.top, s.following()]).toEqual([600, false]);
+        s.grow(500);
+        expect([s.g.top, s.following()]).toEqual([600, false]);
+    });
+
+    it("stays on any other message with the end in view", () => {
+        const s = jumpedToLatest(850, "top");
+        expect([s.g.top, s.following()]).toEqual([700, false]);
+    });
+
+    it("leaves a jump made as that page came in where it landed", async () => {
+        const { s, land } = scrolledNearTopWhileLoading();
+        await land();
+        s.jumpToTopOf("old"); // Up was waiting for this page
+        expect(s.g.top).toBe(200);
+        flushRaf();
+        expect(s.g.top).toBe(200);
+    });
+
+    it("shows no new activity for older rows coming in above, and does for what arrives below them", async () => {
+        const { s, land } = scrolledNearTopWhileLoading();
+        await land();
+        s.grow(0); // the page's rows are laid out: 500 px more, all above
+        expect(s.g.content).toBe(1500);
+        expect(s.viewState.newActivity()).toBe(false);
+        place(s, "a", 528); // a row of the page is measured a little taller
+        s.grow(28);
+        expect(s.viewState.newActivity()).toBe(false);
+        s.setNodes((prev) => [...prev, md("b")]);
+        s.grow(60);
+        expect(s.viewState.newActivity()).toBe(true);
+    });
+
+    it("still goes by the height when the newest row the reader saw is gone", async () => {
+        const { s, land } = scrolledNearTopWhileLoading();
+        await land();
+        s.grow(0);
+        s.setNodes([md("old"), md("c")]);
+        s.grow(0);
+        expect(s.viewState.newActivity()).toBe(false);
+        s.grow(60);
+        expect(s.viewState.newActivity()).toBe(true);
+    });
+
+    it("pages for its parent one page at a time, and says so when it is busy", () => {
+        const s = setup({ geo, hasOlder: true });
+        expect(s.pageOlder()).toBe(true);
+        expect(s.following()).toBe(true); // a pane at the bottom stays there
+        expect(s.pageOlder()).toBe(false);
         expect(s.onLoadOlder).toHaveBeenCalledTimes(1);
     });
 
@@ -532,6 +671,17 @@ describe("a pane too short to scroll fills itself from older history", () => {
         expect(s.scrollRef.querySelector(".agent-load-earlier button")?.textContent).toBe("Load earlier messages");
     });
 
+    it("stays at the bottom when the offer takes its room", async () => {
+        const s = setup({ geo: short, hasOlder: true, loadOlder: async () => {} });
+        await settle(60);
+        expect(s.scrollRef.querySelector(".agent-load-earlier")).not.toBeNull();
+        // The box's height joins the content's, with no size observation to say so.
+        s.g.set({ scrollHeight: 342 });
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        flushRaf();
+        expectAt(s.g.top, 42);
+    });
+
     it("the button starts another pass; a taller viewport or enough content ends the offer", async () => {
         const s = setup({ geo: short, hasOlder: true, loadOlder: async () => {} });
         await settle(60);
@@ -554,17 +704,36 @@ describe("a pane too short to scroll fills itself from older history", () => {
         expect(button()).toBeNull();
     });
 
-    it("offers the button only while the pane follows the bottom", async () => {
-        const s = setup({ geo: { ...short, scrollHeight: 500 }, hasOlder: true, loadOlder: async () => {} });
+    const scrolledUp = async (opts: Parameters<typeof setup>[0]) => {
+        const s = setup(opts);
         await settle(60);
-        const button = () => s.scrollRef.querySelector(".agent-load-earlier button");
-        expect(button()).not.toBeNull();
         s.wheel(-300);
-        s.g.set({ scrollTop: 100 });
-        s.scrollRef.dispatchEvent(new Event("scroll"));
-        flushRaf();
+        s.scrollTo(100);
         expect(s.following()).toBe(false);
-        expect(button()).toBeNull();
+        return s;
+    };
+
+    it("stays offered, as part of what scrolls, while the reader is away from the bottom", async () => {
+        const s = await scrolledUp({ geo: { ...short, scrollHeight: 500 }, hasOlder: true, loadOlder: async () => {} });
+        expect(s.scrollRef.querySelector(".agent-load-earlier button")).not.toBeNull();
+    });
+
+    it("keeps a scrolled-up reader's place when they click it", async () => {
+        const s = await scrolledUp({ geo: { ...short, scrollHeight: 500 }, hasOlder: true, loadOlder: async () => {} });
+        const before = s.onLoadOlder.mock.calls.length;
+        s.onLoadOlder.mockImplementation(() => new Promise<void>(() => {})); // still loading
+        s.scrollRef.querySelector<HTMLButtonElement>(".agent-load-earlier button")!.click();
+        expect(s.onLoadOlder.mock.calls.length).toBe(before + 1);
+        expect(s.following()).toBe(false);
+    });
+
+    it("goes once no older history is left", async () => {
+        const [older, setOlder] = createSignal(true);
+        const s = setup({ geo: short, hasOlder: older, loadOlder: async () => {} });
+        await settle(60);
+        expect(s.scrollRef.querySelector(".agent-load-earlier")).not.toBeNull();
+        setOlder(false);
+        expect(s.scrollRef.querySelector(".agent-load-earlier")).toBeNull();
     });
 
     it("asks for no page after the list is gone", async () => {

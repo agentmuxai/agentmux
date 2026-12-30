@@ -14,13 +14,12 @@
  */
 
 import { t } from "@/app/i18n/i18n";
-import { RpcApi } from "@/app/store/rpc-api";
-import { TabRpcClient } from "@/app/store/rpc-util";
 import { createBlock } from "@/store/block-layout-actions";
 import { openOrFocusPaneByView } from "@/store/block-component-registry";
 import { isSingletonView } from "@/app/store/widget-singleton";
 import { getPaneTab } from "@/app/store/pane-tab-registry";
 import { fireAndForget } from "@/util/util";
+import { saveSettings } from "@/app/store/save-settings";
 import { isLightThemeCurrent, widgetRoleColor } from "@/app/block/pane-identity";
 import { movedMeta, sectionKeyOf, sectionKeysIn, sectionMetaOf } from "@/app/store/pane-sections";
 import { paneRoleColor, type PaneColorRole } from "@/app/block/pane-color-scheme";
@@ -197,7 +196,10 @@ export function getPinnedKeys(
     wmap: Record<string, WidgetConfigType>
 ): string[] {
     const hidden = getHiddenKeys(settings);
-    return getSavedPinNames(settings, wmap).filter((id) => !isWidgetHidden(keyOfPinId(id), wmap, settings, hidden));
+    return getSavedPinNames(settings, wmap).filter((id) => {
+        const key = keyOfPinId(id);
+        return wmap[key] != null && !isWidgetHidden(key, wmap, settings, hidden);
+    });
 }
 
 /** A pin whose widget was folded into another, and the pin that takes its place: the Media
@@ -207,15 +209,17 @@ const RETIRED_PINS = new Map<string, string>([
     ["media", "editor"],
     // The Reviews pane is part of the Kanban (SPEC_FOLD_REVIEWS_INTO_THE_KANBAN_2026_11_22.md): its pin is the Kanban's.
     ["reviews", "kanban"],
-    // The Jobs pane was folded into the Drone pane's Jobs section (SPEC_FOLD_JOBS_INTO_THE_DRONE_PANE_2026_12_18.md):
-    // both old pins open the Drone pane, which opens on Jobs.
+    // The Jobs pane was folded into the Drone pane (SPEC_DRONES_OWN_TRIGGERS_RUNS_2026_12_20.md §5.5): both old pins
+    // open the Drone pane, which opens on Drones.
     ["warden", "drone"],
     ["jobs", "drone"],
+    // The Swarm pane's coming name (docs/specs/SPEC_SWARM_PANE_RENAMED_FLEET_2026_12_21.md) pins today's pane.
+    ["fleet", "swarm"],
 ]);
 
 /** What a retired pin opens its replacement on: a saved Reviews pin opens the Kanban on the cards
  *  with open pull requests, which is what the Reviews pane showed (the spec's choice B). Warden and
- *  Jobs need no entry: the Drone pane opens on its default Jobs section. */
+ *  Jobs need no entry: the Drone pane opens on its default Drones section. */
 const RETIRED_PIN_META: Record<string, Record<string, unknown>> = {
     reviews: { "kanban:waits": "open" },
 };
@@ -256,7 +260,8 @@ export function pinsToSave(names: string[], settings: Record<string, any>): stri
 export function getSavedPinNames(settings: Record<string, any>, wmap: Record<string, WidgetConfigType>): string[] {
     const pinned: string[] | undefined = settings["widget:pinned"];
     if (pinned !== undefined) {
-        return [...new Set(pinned.map((id) => RETIRED_PINS.get(id) ?? id))].filter((id) => wmap[keyOfPinId(id)] != null);
+        // A pin whose widget isn't loaded right now stays saved: getPinnedKeys keeps it off the bar.
+        return [...new Set(pinned.map((id) => RETIRED_PINS.get(id) ?? id))];
     }
     const grouped = getGroupedChildKeys(wmap);
     return Object.entries(wmap)
@@ -414,10 +419,10 @@ export async function openWidget(widget: WidgetConfigType, opts: { forceNew?: bo
     const view = meta?.["view"] as string | undefined;
     if (view && (widget.singleton ?? isSingletonView(view)) && !opts.forceNew && !widget.magnified) {
         let focus = focusKeysIn(meta);
-        // The Drone pane opens on its default Jobs section: a widget entry that names no section
-        // brings an open Drone pane left on Drones back to Jobs.
+        // The Drone pane opens on its default Drones section: a widget entry that names no section
+        // brings an open Drone pane left on Runs back to Drones.
         if (view === "drone" && focus?.[sectionKeyOf("drone")] === undefined) {
-            focus = { ...(focus ?? {}), ...sectionMetaOf("drone", "jobs") } as MetaType;
+            focus = { ...(focus ?? {}), ...sectionMetaOf("drone", "drones") } as MetaType;
         }
         await openOrFocusPaneByView(view, blockdef, focus);
         return;
@@ -429,14 +434,14 @@ export function pinWidget(shortName: string, settings: Record<string, any>, wmap
     fireAndForget(async () => {
         const current = getSavedPinNames(settings, wmap);
         if (current.includes(shortName)) return;
-        await RpcApi.SetConfigCommand(TabRpcClient, { "widget:pinned": pinsToSave([...current, shortName], settings) });
+        await saveSettings({ "widget:pinned": pinsToSave([...current, shortName], settings) });
     });
 }
 
 export function unpinWidget(shortName: string, settings: Record<string, any>, wmap: Record<string, WidgetConfigType>) {
     fireAndForget(async () => {
         const current = getSavedPinNames(settings, wmap);
-        await RpcApi.SetConfigCommand(TabRpcClient, {
+        await saveSettings({
             "widget:pinned": pinsToSave(current.filter((k) => k !== shortName), settings),
         });
     });
@@ -564,11 +569,12 @@ export async function setWidgetBarState(
     key: string,
     state: WidgetBarState,
     settings: Record<string, any>,
-    wmap: Record<string, WidgetConfigType>
+    wmap: Record<string, WidgetConfigType>,
+    save = saveSettings
 ): Promise<void> {
     const next = nextWidgetBarConfig(key, state, settings, wmap);
     if (Object.keys(next).length === 0) return;
-    await RpcApi.SetConfigCommand(TabRpcClient, next as SettingsType);
+    await save(next);
 }
 
 /** Move a pinned entry one place left (-1) or right (+1). */
@@ -576,7 +582,8 @@ export async function movePinnedWidget(
     shortName: string,
     delta: -1 | 1,
     settings: Record<string, any>,
-    wmap: Record<string, WidgetConfigType>
+    wmap: Record<string, WidgetConfigType>,
+    save = saveSettings
 ): Promise<void> {
     const visible = getPinnedKeys(settings, wmap);
     const from = visible.indexOf(shortName);
@@ -584,10 +591,10 @@ export async function movePinnedWidget(
     if (from < 0 || to < 0 || to >= visible.length) return;
     const next = [...visible];
     [next[from], next[to]] = [next[to], next[from]];
-    await RpcApi.SetConfigCommand(TabRpcClient, { "widget:pinned": pinsToSave(withVisibleOrder(getSavedPinNames(settings, wmap), next), settings) });
+    await save({ "widget:pinned": pinsToSave(withVisibleOrder(getSavedPinNames(settings, wmap), next), settings) });
 }
 
 /** Back to the fresh-install bar: the default pins, nothing hidden. */
-export async function resetWidgetBar(): Promise<void> {
-    await RpcApi.SetConfigCommand(TabRpcClient, { "widget:pinned": null, "widget:hidden": null } as unknown as SettingsType);
+export async function resetWidgetBar(save = saveSettings): Promise<void> {
+    await save({ "widget:pinned": null, "widget:hidden": null });
 }

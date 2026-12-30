@@ -19,6 +19,7 @@ import {
     readVersionReloadAttempt,
     refreshOnFreshServer,
     stepOf,
+    serverAnswering,
     upgradeView,
     versionAction,
     viewOf,
@@ -352,6 +353,48 @@ describe("a page left open across a Headless restart, that did not start the upg
         expect(viewOf(null, null, undefined, false, null, waited(), "", null, "headless", RECONNECT_GRACE_MS)).toEqual({ kind: "hidden" });
     });
 
+    it("covers an AgentMux Web page too, past the grace, and lets it go when the connection is back", () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(1_000_000);
+            window.sessionStorage.clear();
+            clearUpgradeStarted();
+            onSrvInfo({ version: UI_VERSION, serverKind: "web" });
+            noteSrvConnectionLost();
+            pulseClock(Date.now() + RECONNECT_GRACE_MS - 1);
+            expect(upgradeView(undefined, null)).toEqual({ kind: "hidden" });
+            pulseClock(Date.now() + RECONNECT_GRACE_MS);
+            expect(upgradeView(undefined, null)).toEqual({ kind: "reconnecting" });
+            noteSrvConnectionOpened();
+            expect(upgradeView(undefined, null)).toEqual({ kind: "hidden" });
+        } finally {
+            vi.useRealTimers();
+            noteSrvConnectionOpened();
+        }
+    });
+
+    it("knows the server is answering only while the connection is down and an answer names its version", async () => {
+        vi.useFakeTimers();
+        try {
+            window.sessionStorage.clear();
+            clearUpgradeStarted();
+            onSrvInfo({ version: UI_VERSION, serverKind: "web" });
+            noteSrvConnectionLost();
+            const probe = vi.fn().mockResolvedValue({ reachable: false, version: null });
+            const stop = startWatching(probe, 2_000);
+            await vi.advanceTimersByTimeAsync(4_000);
+            expect(serverAnswering()).toBe(false);
+            probe.mockResolvedValue({ reachable: true, version: UI_VERSION });
+            await vi.advanceTimersByTimeAsync(2_000);
+            expect(serverAnswering()).toBe(true);
+            stop();
+            expect(serverAnswering()).toBe(false);
+        } finally {
+            vi.useRealTimers();
+            noteSrvConnectionOpened();
+        }
+    });
+
     it("says it was signed out when the server answers its public route for a while and this page has not joined it", () => {
         expect(viewOf(null, null, undefined, true, null, pastGrace({ answering: "0.60.55", answeringMs: SIGNED_OUT_AFTER_MS - 1 }), "", null, "headless", RECONNECT_GRACE_MS)).toEqual({
             kind: "reconnecting",
@@ -490,12 +533,14 @@ describe("a page whose socket never reconnects reloads from the public health pr
 
     it("reloads once when the probe answers a changed version while the link is down, and once only", () => {
         const reload = vi.fn();
-        expect(actOnProbeVersion("0.60.99", false, reload)).toBe("none");
+        // Never the running version: a literal release number stops being a change once that release is cut.
+        const changed = `${UI_VERSION}-changed`;
+        expect(actOnProbeVersion(changed, false, reload)).toBe("none");
         expect(reload).not.toHaveBeenCalled();
-        expect(actOnProbeVersion("0.60.99", true, reload)).toBe("reload");
+        expect(actOnProbeVersion(changed, true, reload)).toBe("reload");
         expect(reload).toHaveBeenCalledTimes(1);
-        expect(readVersionReloadAttempt()).toBe("0.60.99");
-        expect(actOnProbeVersion("0.60.99", true, reload)).toBe("mismatch");
+        expect(readVersionReloadAttempt()).toBe(changed);
+        expect(actOnProbeVersion(changed, true, reload)).toBe("mismatch");
         expect(reload).toHaveBeenCalledTimes(1);
     });
 

@@ -109,6 +109,21 @@ describe("useShellNodeStream — real exit vs. synthesized correction ordering",
         return { queue, createHandler, dispose: dispose! };
     }
 
+    // The server publishes one line per chunk, without its line break; the preview joins chunks as a stream.
+    it("keeps a job's output lines apart", () => {
+        hub.shellStatus.mockReturnValue(new Promise(() => {}));
+        const { queue, createHandler } = setup();
+        createHandler({ data: { shell_id: "sh3", cmd: "echo", timestamp: 1 } });
+        const chunkHandler = hub.handlers.get(`${WpsEvent.ShellChunk}:shell:sh3`)!;
+
+        for (const content of ["line-one", "", "line-two"]) {
+            chunkHandler({ data: { shell_id: "sh3", op: "chunk", kind: "stdout", content, timestamp: 2 } });
+        }
+
+        const pushed = vi.mocked(queue.pushShellChunk).mock.calls.map(([, chunk]) => chunk.content);
+        expect(pushed.join("")).toBe("line-one\n\nline-two\n");
+    });
+
     // Reagent P1 round 3 / codex on PR #2770: the shell exits/stops for
     // real BEFORE the ShellStatusCommand round trip resolves. The real
     // event must win — the synthesized correction must be a no-op once it

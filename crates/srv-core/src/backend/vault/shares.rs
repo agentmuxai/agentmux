@@ -20,6 +20,7 @@ use std::collections::BTreeMap;
 use agentmux_common::time::now_ms;
 
 use super::signins::{fields_of, REALM, SITE, USERNAME};
+use super::agent_off;
 use super::{history, inspect, record, record_line, signins, Line, PERSON};
 use crate::backend::storage::store::Store;
 
@@ -77,18 +78,18 @@ fn joined(list: &[String]) -> String {
 /// Share entry `id` with `who` (an agent's uid, or [`EVERY_AGENT`]), as the person: a login saved for a site.
 /// Returns false when it already was.
 pub fn add(store: &Store, id: &str, who: &str) -> Result<bool, String> {
-    add_shown(store, id, who, None)
+    add_shown(store, id, who, None, PERSON)
 }
 
 /// [`add`], for a share the person allowed when shown `ask`: made only if the login is still the one they were shown.
-fn add_shown(store: &Store, id: &str, who: &str, shown: Option<&Ask>) -> Result<bool, String> {
+fn add_shown(store: &Store, id: &str, who: &str, shown: Option<&Ask>, by: &str) -> Result<bool, String> {
     if who != EVERY_AGENT && !is_uid(who) {
         return Err("name the agent by its permanent uid, or * for every agent".into());
     }
     // A new share starts by asking: an "Always" this agent holds for the entry from before, or one answered while an
     // earlier share was being removed, goes first.
     revoke_always(store, id, who, None)?;
-    change(store, id, who, "shared", true, shown, |list| {
+    change(store, id, who, "shared", by, true, shown, |list| {
         if list.iter().any(|w| w == who) {
             return Ok(false);
         }
@@ -103,7 +104,7 @@ fn add_shown(store: &Store, id: &str, who: &str, shown: Option<&Ask>) -> Result<
 /// Stop sharing entry `id` with `who`. Ends the "Always" the agent holds for it and returns whether a share was removed.
 pub fn remove(store: &Store, id: &str, who: &str) -> Result<bool, String> {
     // A removal needs no eligibility: a login that has since lost its site, or gained a realm, can still be unshared.
-    let removed = change(store, id, who, "unshared", false, None, |list| {
+    let removed = change(store, id, who, "unshared", PERSON, false, None, |list| {
         let before = list.len();
         list.retain(|w| w != who);
         Ok(list.len() != before)
@@ -121,7 +122,7 @@ pub fn check_shareable(kind: &str, fields: &BTreeMap<String, String>) -> Result<
     Ok(())
 }
 
-fn change(store: &Store, id: &str, who: &str, action: &str, eligible: bool, shown: Option<&Ask>, edit: impl Fn(&mut Vec<String>) -> Result<bool, String>) -> Result<bool, String> {
+fn change(store: &Store, id: &str, who: &str, action: &str, by: &str, eligible: bool, shown: Option<&Ask>, edit: impl Fn(&mut Vec<String>) -> Result<bool, String>) -> Result<bool, String> {
     for _ in 0..3 {
         let row = store.vault_get(id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {id}"))?;
         let mut fields = fields_of(&row);
@@ -147,9 +148,9 @@ fn change(store: &Store, id: &str, who: &str, action: &str, eligible: bool, show
         // other has undone (one removing an agent while another adds one must not bring the removed share back).
         let new_fields = serde_json::to_string(&fields).map_err(|e| e.to_string())?;
         if store.vault_set_fields_if(&row.id, row.created_at, &row.sealed, &row.fields, &new_fields, now_ms()).map_err(|e| e.to_string())? {
-            // The line names no agent: an agent may read an entry's history, and who a login is shared with is not
-            // for it (A8). The entry's card lists each share for the person.
-            record(store, &row.id, &row.label, PERSON, action, if who == EVERY_AGENT { "every agent" } else { "an agent" }, "done");
+            // The target names no agent: an agent may read an entry's history, and who a login is shared with is not
+            // for it (A8). The entry's card lists each share for the person. The actor is who made this change.
+            record(store, &row.id, &row.label, by, action, if who == EVERY_AGENT { "every agent" } else { "an agent" }, "done");
             return Ok(true);
         }
     }
@@ -239,33 +240,34 @@ pub fn plan_ask(store: &Store, id: &str, agent: &str, uid: &str, reason: Option<
     Ok(Asked::Ask(asked_of(&row, &fields, &reason)))
 }
 
-/// The person allowed `ask`: shares the login with the agent `uid`, if it is still the login they were shown.
-pub fn grant_asked(store: &Store, ask: &Ask, uid: &str) -> Result<(), String> {
-    add_shown(store, &ask.entry_id, uid, Some(ask)).map(|_| ())
+/// `ask` was allowed, `by` the person or, when no card was shown, by the agent itself: shares the login with the agent `uid`, if it is still the login they were shown.
+pub fn grant_asked(store: &Store, ask: &Ask, uid: &str, by: &str) -> Result<(), String> {
+    add_shown(store, &ask.entry_id, uid, Some(ask), by).map(|_| ())
 }
 
 /// The person answered "Always" to `ask` for an HTTP-prompt sign-in: [`grant_asked`], and the browser then answers
 /// the prompt in the agent's own `profile` without asking again. Only a login that answers a prompt has this: a form
 /// login's "Always" is given at its first `signin`, never with the share (A6).
-pub fn grant_asked_always(store: &Store, ask: &Ask, uid: &str, profile: &str) -> Result<(), String> {
+pub fn grant_asked_always(store: &Store, ask: &Ask, uid: &str, profile: &str, by: &str) -> Result<(), String> {
     if !ask.prompt {
         return Err("only a sign-in for a site's HTTP prompt or a proxy is shared with an Always".into());
     }
-    grant_asked(store, ask, uid)?;
+    grant_asked(store, ask, uid, by)?;
     let key = prompt_grant_key(uid, profile, &ask.site, &ask.realm, ask.proxy);
     store.vault_grant_add(&ask.entry_id, &key, now_ms(), ask.created_at).map_err(|e| e.to_string())
 }
 
-/// Whether the person gave agent `uid` an "Always" for the shared HTTP-prompt sign-in `row`, used in `profile`: the
-/// login is still shared with it and still names the site and realm the "Always" was given for.
-pub fn prompt_always(store: &Store, row: &super::VaultRow, uid: &str, profile: &str) -> bool {
+/// Whether the person's "Always" still lets the agent (`agent` by name, `uid`) answer the prompt of the shared sign-in
+/// `row` in `profile`: the login is still shared with it, still names the site and realm the "Always" was given for, and
+/// [`agent_off::yes_stands`].
+pub fn prompt_always(store: &Store, row: &super::VaultRow, (agent, uid): (&str, &str), profile: &str) -> bool {
     let fields = fields_of(row);
     if !answers_prompt(&fields) || !names(&fields, uid) {
         return false;
     }
     let get = |k: &str| fields.get(k).map(String::as_str).unwrap_or("");
     let key = prompt_grant_key(uid, profile, get(SITE), get(REALM), fields.contains_key(super::signins::PROXY));
-    store.vault_grant_check(&row.id, &key).unwrap_or(false)
+    agent_off::yes_stands(store, agent, &row.id, &key)
 }
 
 /// The history line of an ask that did not end in a share: `outcome` is `denied`, `expired` or the like.

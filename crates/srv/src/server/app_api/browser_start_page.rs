@@ -42,7 +42,7 @@ fn register_browser_start_page_set(engine: &Arc<WshRpcEngine>, state: &AppState)
                     return Err("browser_start_page.set: url must not be empty".to_string());
                 }
 
-                // 1. Write to disk. Unlike bookmarks.set, a failure to
+                // 1. Write to disk. Unlike bookmarks.add, a failure to
                 //    resolve the shared dir must fail loudly here too — the
                 //    same "don't tell the caller it saved when it didn't"
                 //    posture, not silently no-oping.

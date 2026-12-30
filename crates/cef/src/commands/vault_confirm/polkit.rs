@@ -13,7 +13,10 @@ use std::path::Path;
 /// What the Vault asks the desktop to confirm: Reveal and Copy.
 pub const ACTION_CONFIRM: &str = "ai.agentmux.vault-confirm";
 
-/// The policy file that registers [`ACTION_CONFIRM`]. Without it polkit refuses the call as an unknown action.
+/// The unencrypted export has a prompt of its own, which says that everything goes out without encryption.
+pub const ACTION_EXPORT: &str = "ai.agentmux.vault-export";
+
+/// The policy file that registers both actions. Without it polkit refuses the call as an unknown action.
 pub const POLICY_FILE: &str = "/usr/share/polkit-1/actions/ai.agentmux.vault-confirm.policy";
 
 /// The policy file's text, for Settings' "copy command" where no package installed it.

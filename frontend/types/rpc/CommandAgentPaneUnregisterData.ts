@@ -5,4 +5,4 @@
  * `block_id` (or by `agent_id` alone, which srv refuses when several panes
  * hold the name). The operator's own client only.
  */
-export type CommandAgentPaneUnregisterData = { agent_id: string, block_id: string, };
+export type CommandAgentPaneUnregisterData = { agent_id: string, block_id: string, explicit?: boolean, };

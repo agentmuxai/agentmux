@@ -1603,16 +1603,24 @@ fn a_blank_working_directory_with_a_spawn_of_another_harness_is_verified() {
 fn container_agents_with_no_working_directory_each_resolve_their_own_verified_folder() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mstore = Store::open_in_memory().unwrap();
+    // A name whose slug (`agent-container-a`) and launch default
+    // (`zed--2`) differ: the container mounts the memory folder derived
+    // from the working directory the launch gives its pane, so the
+    // resolver must name that folder, not a slug-derived one.
     let mut a = agent_def("agent-container-a", "");
     a.agent_type = "container".to_string();
+    a.name = "Zed #2".to_string();
     mstore.agent_def_insert(&mut a).unwrap();
     let mut b = agent_def("agent-container-b", "");
     b.agent_type = "container".to_string();
+    b.name = "Other Agent".to_string();
     mstore.agent_def_insert(&mut b).unwrap();
 
     let ra = resolve_memory_dir_with(&mstore, &a, None).unwrap();
     let rb = resolve_memory_dir_with(&mstore, &b, None).unwrap();
     assert_eq!(ra.provenance, MemoryDirProvenance::Container);
+    let mounted = memory_dir_for_cwd("", &crate::backend::storage::agents::default_agent_working_dir("Zed #2"));
+    assert_eq!(ra.path, mounted, "must be the folder the container mounts for the launch's working directory");
     assert_ne!(ra.path, rb.path, "each container agent gets its own folder: {} vs {}", ra.path.display(), rb.path.display());
     assert!(memory_dir_for_write_by_id(&mstore, &a).is_ok(), "a container write must resolve without a working directory");
 }

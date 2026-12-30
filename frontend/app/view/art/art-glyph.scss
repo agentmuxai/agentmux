@@ -1,0 +1,39 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+@use "../../mixins.scss";
+
+// The HwN picture is inline SVG so its theme-role fills follow the theme.
+// The width belongs to the placing surface; the picture keeps its aspect.
+.art-picture {
+    display: block;
+    width: 160px;
+    max-width: 100%;
+
+    svg {
+        display: block;
+        width: 100%;
+        height: auto;
+    }
+}
+
+// A small state glyph in a pill: currentColor, so it takes the pill's text
+// colour. The --in form (first sight of an outcome) plays in once.
+.art-glyph {
+    display: inline-flex;
+    vertical-align: -2px;
+    margin-right: 4px;
+
+    svg {
+        width: 12px;
+        height: 12px;
+    }
+
+    &--in svg {
+        animation: am-art-in var(--duration-quick) ease-out;
+
+        @include mixins.when-motion-reduced(feedback) {
+            animation: none;
+        }
+    }
+}

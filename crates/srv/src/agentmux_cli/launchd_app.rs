@@ -154,9 +154,10 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Tell Launch Services the app is there, so the system finds it by its identifier. Best effort: it is a no-op elsewhere.
+/// Tell Launch Services the app is there, so the system finds it by its identifier. Best effort: it is a no-op elsewhere,
+/// and in a test, whose app in a temp folder the system would go on naming.
 fn register_app(app: &Path) {
-    if !cfg!(target_os = "macos") {
+    if !cfg!(target_os = "macos") || cfg!(test) {
         return;
     }
     let lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
@@ -197,11 +198,11 @@ pub struct Real;
 impl Real {
     /// `what` names the command in an error; the arguments are not repeated there (they carry the user's id, which a log has no use for).
     fn run(what: &str, args: &[&str]) -> Result<(), String> {
-        let out = Command::new("launchctl").args(args).stdin(Stdio::null()).stdout(Stdio::null()).no_window().output().map_err(|e| format!("cannot run launchctl: {e}"))?;
-        if out.status.success() {
+        let said = crate::manager_program::run("launchctl", args)?;
+        if said.ok {
             return Ok(());
         }
-        Err(format!("`launchctl {what}` failed: {}", String::from_utf8_lossy(&out.stderr).trim()))
+        Err(format!("`launchctl {what}` failed: {}", said.err.trim()))
     }
 }
 

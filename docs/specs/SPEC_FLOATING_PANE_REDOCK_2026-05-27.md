@@ -304,7 +304,7 @@ as Phase 7 of the original spec.
 
 - [`docs/specs/SPEC_FLOATING_PANE_TEAROFF_2026_05_11.md`](SPEC_FLOATING_PANE_TEAROFF_2026_05_11.md) §5 (re-dock
   acceptance criteria), §9 (Phase 4 scope).
-- [`docs/analysis/ANALYSIS_FLOATING_PANE_HEADER_DRAG_2026-05-27.md`](../analysis/ANALYSIS_FLOATING_PANE_HEADER_DRAG_2026-05-27.md) —
+- `ANALYSIS_FLOATING_PANE_HEADER_DRAG_2026-05-27.md` —
   why we have JS-driven drag today and the trade-offs vs. pragmatic-dnd
   for the floater header.
 - `ANALYSIS_EXTERNAL_APP_ACCEPTS_PANE_DRAG_2026-05-26.md (no longer in this repo)`

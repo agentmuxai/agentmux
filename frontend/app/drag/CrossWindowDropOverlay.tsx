@@ -12,8 +12,7 @@
  */
 
 import { atoms, getApi } from "@/store/global";
-import { WorkspaceService } from "@/app/store/services";
-import { deleteLayoutModelForTab } from "@/layout/index";
+import { redockFloaterPane } from "@/app/workspace/floater-panes";
 import { Logger } from "@/util/logger";
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import type { JSX } from "solid-js";
@@ -23,7 +22,7 @@ import { t } from "@/app/i18n/i18n";
 interface CrossDragUpdateEvent {
     dragId: string;
     dragType: "pane" | "tab";
-    payload: { blockId?: string; tabId?: string };
+    payload: { blockId?: string; tabId?: string; members?: string[] };
     targetWindow: string | null;
     sourceWindow: string;
     screenX: number;
@@ -36,7 +35,7 @@ interface CrossDragEndEvent {
     targetWindow: string | null;
     sourceWindow: string;
     dragType: "pane" | "tab";
-    payload: { blockId?: string; tabId?: string };
+    payload: { blockId?: string; tabId?: string; members?: string[] };
     sourceWorkspaceId: string;
     sourceTabId: string;
 }
@@ -100,12 +99,12 @@ function CrossWindowDropOverlay(): JSX.Element {
                     // in the windows, and only the redock queues the leaf for
                     // this tab and the source tab's delete. A bare block move
                     // left the pane drawn in neither window.
-                    WorkspaceService.RedockFloatingPane(
-                        data.payload.blockId,
-                        data.sourceTabId,
-                        data.sourceWorkspaceId,
-                        myActiveTabId,
-                        myWsId,
+                    // The whole pane: every tab it holds, in order, the visible one still visible.
+                    const members = data.payload.members ?? [data.payload.blockId];
+                    redockFloaterPane(
+                        { blockId: members[0], members, activeBlockId: data.payload.blockId },
+                        { tabId: data.sourceTabId, workspaceId: data.sourceWorkspaceId },
+                        { tabId: myActiveTabId, workspaceId: myWsId },
                     ).catch((e) => {
                         Logger.error("dnd:overlay", "RedockFloatingPane failed", { error: String(e) });
                     });
@@ -114,14 +113,6 @@ function CrossWindowDropOverlay(): JSX.Element {
                 // window's tab strip, through the strip's own merge (the
                 // hooks' tabdrag:merge-direct, or a Linux strip drop), and
                 // anywhere else it tears off, as in Chrome.
-            }
-
-            // Source window: clean up the LayoutModel for a tab that was successfully dragged out.
-            // The model lives in this window's layoutModelMap; the destination window has no model to clean.
-            if (data.result === "drop" && data.sourceWindow === wl && data.targetWindow !== wl) {
-                if (data.dragType === "tab" && data.payload.tabId) {
-                    deleteLayoutModelForTab(data.payload.tabId);
-                }
             }
         }).then((fn) => { unlistenEnd = fn; });
 

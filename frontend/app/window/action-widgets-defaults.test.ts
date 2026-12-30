@@ -90,9 +90,9 @@ describe("the singleton flag in the default widget config", () => {
         );
     });
 
-    it("opens the Drone pane on Jobs when it is already open (a Drone widget names no section)", async () => {
+    it("opens the Drone pane on Drones when it is already open (a Drone widget names no section)", async () => {
         await openWidget(wmap["defwidget@drone"]);
-        expect(store.openOrFocusPaneByView).toHaveBeenCalledWith("drone", wmap["defwidget@drone"].blockdef, { "drone:section": "jobs" });
+        expect(store.openOrFocusPaneByView).toHaveBeenCalledWith("drone", wmap["defwidget@drone"].blockdef, { "drone:section": "drones" });
     });
 
     it("the built-in policy list is the views those flags open", () => {

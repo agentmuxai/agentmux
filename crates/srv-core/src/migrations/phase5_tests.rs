@@ -24,13 +24,17 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::MutexGuard;
+use std::time::Duration;
 
 use rusqlite::{params, Connection};
 
 use crate::backend::storage::store::Store;
 use crate::test_support::ISOLATED_AUTH_ENV_LOCK as ENV_LOCK;
 
-use super::runner::{apply_pending, read_applied_ids, verify_applied, AppliedIds, ApplyProgress};
+use super::runner::{
+    apply_pending, read_applied_ids, run_migrate_command, verify_applied, AppliedIds, ApplyProgress, MigrationLock, HOLDS_THE_LOCKS,
+    MIGRATION_LOCK_FILE,
+};
 use super::{Migration, MigrationContext, MigrationScope, VerifyOutcome, REGISTRY};
 
 const CONSOLIDATE_ID: &str = "0007_agents_consolidate";
@@ -495,6 +499,40 @@ fn prepare_copies_the_previous_version_forward_migrates_and_backs_up_once() {
     assert!(!backup.join("objects.db").exists(), "no second copy of the carried-forward objects.db");
 }
 
+/// The update works and the new version runs, but the person goes back at once and works in the older one before taking the
+/// same update again.
+#[test]
+fn a_desktop_update_undone_at_once_and_taken_again_starts_from_the_work_done_since() {
+    let home = TempHome::new();
+    home.mark_as_existing_install();
+    let channel = home.home().join("channels").join("stable");
+    let data_dir = channel.join("versions").join("0.2.0").join("data");
+    // What a start does with the record and the marks (`upgrade_notice::init`).
+    let started = |version: &str, at_ms: i64| {
+        crate::backend::upgrade_notice::observe_start(&channel, version, at_ms);
+        super::carry_started::mark_started(&channel.join("versions").join(version).join("data"));
+    };
+    let old_db = channel.join("versions").join("0.1.0").join("data").join("db");
+    std::fs::create_dir_all(&old_db).unwrap();
+    drop(Store::open(&old_db.join("objects.db")).unwrap());
+    let old = Connection::open(old_db.join("objects.db")).unwrap();
+    old.execute_batch("CREATE TABLE work (v TEXT); INSERT INTO work VALUES ('before the update');").unwrap();
+    drop(Store::open_shared(&home.shared_store()).unwrap());
+    let update = || super::prepare::run_for_version(&data_dir, home.home(), &home.shared_store(), "0.2.0");
+
+    started("0.1.0", 0);
+    assert_eq!(update(), 0);
+    let now = agentmux_common::time::now_ms();
+    started("0.2.0", now);
+
+    started("0.1.0", now + 60_000);
+    old.execute("UPDATE work SET v = 'a week of work since'", []).unwrap();
+    assert_eq!(update(), 0);
+
+    let work: String = Connection::open(data_dir.join("db").join("objects.db")).unwrap().query_row("SELECT v FROM work", [], |r| r.get(0)).unwrap();
+    assert_eq!(work, "a week of work since", "0.2.0 opened what it held on the day of the first update");
+}
+
 /// A previous version whose data can't be copied is a failure, not a fresh
 /// start: the new version must not come up without the user's data.
 #[test]
@@ -510,4 +548,42 @@ fn prepare_fails_when_the_previous_versions_data_cannot_be_copied() {
     let code = super::prepare::run_for_version(&data_dir, home.home(), &home.shared_store(), "0.2.0");
     assert_eq!(code, 1);
     assert!(!data_dir.join("db").join("objects.db").exists(), "no fresh objects.db in place of the user's data");
+}
+
+/// Both migration locks of a home, held as another runner would, while this thread must not ask for one.
+struct HeldLocks {
+    paths: [PathBuf; 2],
+    _held: [MigrationLock; 2],
+}
+
+impl HeldLocks {
+    fn of(h: &TempHome) -> Self {
+        let paths = [h.shared_store(), h.channel_store()].map(|store| store.with_file_name(MIGRATION_LOCK_FILE));
+        let held = paths.each_ref().map(|p| MigrationLock::acquire(p, Duration::ZERO).expect("nobody else holds it"));
+        HOLDS_THE_LOCKS.set(true);
+        Self { paths, _held: held }
+    }
+}
+
+impl Drop for HeldLocks {
+    fn drop(&mut self) {
+        HOLDS_THE_LOCKS.set(false);
+    }
+}
+
+/// `--list` and `--dry-run` are for looking while another process migrates, so the whole command must end while that process
+/// still holds both locks. No clock: how long opening the stores takes says nothing about the locks.
+#[test]
+fn the_previews_end_while_another_runner_holds_both_migration_locks() {
+    let h = TempHome::new();
+    let locks = HeldLocks::of(&h);
+    for (dry_run, list) in [(false, true), (true, false)] {
+        assert_eq!(run_migrate_command(&h.data_dir(), dry_run, list, false, false), 0, "dry_run {dry_run}, list {list}");
+    }
+    assert!(h.shared_store().exists() && h.channel_store().exists(), "it looked at this home's stores");
+    assert!(h.applied(MigrationScope::Global).is_empty() && h.applied(MigrationScope::Channel).is_empty(), "and applied nothing");
+    HOLDS_THE_LOCKS.set(false);
+    for path in &locks.paths {
+        assert!(MigrationLock::acquire(path, Duration::ZERO).is_err(), "{} was held to the end", path.display());
+    }
 }

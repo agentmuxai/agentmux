@@ -93,6 +93,17 @@ pub fn attach_identity_stores(
 /// env override and a linked account resolved to the shared default, so
 /// `MemoryList` listed nothing while its memories sat in the account's dir.
 pub fn agent_claude_config_dir(mstore: &crate::backend::storage::store::Store, agent_id: &str) -> String {
+    agent_claude_config_dir_checked(mstore, agent_id).unwrap_or_else(|e| {
+        // A sealed environment this process can't open: no override is known, so memory is looked up in the default
+        // config folder. Nothing is written by this lookup; a caller that writes asks `agent_claude_config_dir_checked`.
+        tracing::warn!(agent_id, error = %e, "memory: the agent's environment can't be read; its config folder override is not applied");
+        String::new()
+    })
+}
+
+/// [`agent_claude_config_dir`], but an agent whose sealed environment can't be opened is an error, not `""`: its override
+/// may name another account's folder, so the shared default is no answer for a write, only for a read.
+pub fn agent_claude_config_dir_checked(mstore: &crate::backend::storage::store::Store, agent_id: &str) -> Result<String, String> {
     let linked = IDENTITY_STORES.get().and_then(|(id_store, identity_store)| {
         // Only an agent with a binding — its own, or its template's (the
         // spawn's fallback) — reaches the resolver, which logs a warning for
@@ -106,17 +117,25 @@ pub fn agent_claude_config_dir(mstore: &crate::backend::storage::store::Store, a
             .flatten()
     });
     if let Some(dir) = linked {
-        return dir.to_string_lossy().into_owned();
+        return Ok(dir.to_string_lossy().into_owned());
     }
     match mstore.agent_content_get(agent_id, "env") {
-        Ok(env) => env.map(|c| parse_claude_config_dir(&c.content)).unwrap_or_default(),
-        Err(e) => {
-            // A sealed environment this process can't open: no override is known, so memory is looked up in the default
-            // config folder. Nothing is written by this lookup; the launch of the agent itself stops (`launch_env`).
-            tracing::warn!(agent_id, error = %e, "memory: the agent's environment can't be read; its config folder override is not applied");
-            String::new()
-        }
+        Ok(env) => Ok(env.map(|c| parse_claude_config_dir(&c.content)).unwrap_or_default()),
+        Err(e) => Err(e.to_string()),
     }
+}
+
+/// Why a write is refused for an agent whose environment can't be read.
+pub fn unreadable_env_write_refusal(agent_id: &str) -> String {
+    let (why, fix) = if crate::identity::linux_keyring::keeps_the_vault_key() {
+        ("the keyring is locked", "Unlock your keyring with Unlock in the Vault and try again")
+    } else {
+        ("it is sealed with a Vault key this AgentMux does not have", "Restore the Vault key and try again")
+    };
+    format!(
+        "agent {agent_id}'s environment can't be read ({why}), so its memory folder can't be told from another account's; nothing is \
+         written. {fix}"
+    )
 }
 
 /// The account a Dreams pass of an agent's memory runs on.
@@ -404,7 +423,7 @@ pub fn list_memory_targets_with(
             continue;
         }
         if let Some(r) = resolve_memory_dir_with(mstore, agent, segments_fs) {
-            if r.provenance != MemoryDirProvenance::Unverified {
+            if r.provenance.is_verified() {
                 targets.push((agent.id.clone(), r.path));
             }
         }
@@ -435,7 +454,7 @@ pub fn claude_config_dir_for_identity(identity_id: Option<&str>) -> String {
         Some(id) if !id.is_empty() && id != "default" => {
             let shared = agentmux_common::state_dir_env()
                 .map(PathBuf::from)
-                .or_else(|| dirs::home_dir().map(|h| h.join(".agentmux").join("shared")));
+                .or_else(|| agentmux_common::home::dir().map(|h| h.join(".agentmux").join("shared")));
             match shared {
                 Some(s) => s
                     .join("identities")
@@ -681,15 +700,26 @@ pub enum MemoryDirProvenance {
     /// `identity_id` behind it once read another agent's files — so it is
     /// read-only and never swept for drift.
     Unverified,
-    /// A container agent with no recorded host working directory: its
-    /// own folder, named by its slug (its id when it has no slug). A
-    /// container records no host working directory by design — its
+    /// A container agent with no recorded host working directory and no
+    /// launch on record: the folder its container will mount, from the
+    /// registry record bound to its definition or the same default
+    /// working directory `agent.open` substitutes for a blank field.
+    /// A container records no host working directory by design — its
     /// workspace is `/workspace` inside the container, shared by every
-    /// container agent — so neither the host spawn record nor the
-    /// name-derived default can name its folder. The slug is stable and
-    /// unique to this agent, so this folder is verified, not a guess
-    /// (wish#126).
+    /// container agent — so the blank-working-dir guess for host agents
+    /// (read-only) left its writes refused forever (wish#126). This
+    /// folder is the one the launch itself will use, so it is verified.
     Container,
+    /// The folder is under the machine's default config folder only because the agent's own sealed environment (which may
+    /// name another account's folder) can't be opened. Readable; never written, never swept for drift.
+    ConfigDirUnreadable,
+}
+
+impl MemoryDirProvenance {
+    /// Whether the folder is known for certain, so AgentMux may write to it and watch it.
+    pub fn is_verified(self) -> bool {
+        matches!(self, Self::Spawn | Self::WorkingDirectory | Self::Container)
+    }
 }
 
 pub struct ResolvedMemoryDir {
@@ -733,21 +763,31 @@ pub fn resolve_memory_dir_by_id(
 }
 
 /// The memory folder of a container agent that records no host working
-/// directory, named by the agent itself: `~/.agentmux/agents/<slug>`
-/// (its id when it has no slug), laid out as Claude lays it out under the
-/// agent's Claude config dir. `None` only when the agent names neither —
-/// there is then no folder that is provably its own.
+/// directory and has no launch on record to learn one from: the folder
+/// its container will mount, which `personal_memory_host_dir` derives
+/// from the working directory the launch gives the pane. That directory
+/// is the registry record bound to this definition when one exists,
+/// else the same default `agent.open` substitutes for a blank field
+/// (`default_agent_working_dir(name)`) — never the definition slug,
+/// which names a different folder for names such as `Zed #2`, renamed
+/// agents and collision-suffixed slugs. `None` only when the agent has
+/// no name to derive the default from.
 pub fn container_memory_dir(
     mstore: &crate::backend::storage::store::Store,
     agent: &crate::backend::storage::AgentDefinition,
 ) -> Option<std::path::PathBuf> {
-    let own = if !agent.slug.is_empty() { agent.slug.as_str() } else { agent.id.as_str() };
-    if own.is_empty() {
+    if !agent.slug.is_empty() {
+        if let Some(rec) = crate::backend::agent_registry_lookup::find_active_record_by_slug_and_definition(&agent.slug, &agent.id) {
+            if let Some(dir) = memory_dir_for_registry_record(&rec) {
+                return Some(dir);
+            }
+        }
+    }
+    if agent.name.is_empty() {
         return None;
     }
-    let work_dir = crate::backend::base::expand_home_dir_safe(&format!("~/.agentmux/agents/{own}"));
     let config_dir = agent_claude_config_dir(mstore, &agent.id);
-    Some(memory_dir_for_cwd(&config_dir, &work_dir.to_string_lossy()))
+    Some(memory_dir_for_cwd(&config_dir, &crate::backend::storage::agents::default_agent_working_dir(&agent.name)))
 }
 
 pub fn resolve_memory_dir_with(
@@ -755,24 +795,44 @@ pub fn resolve_memory_dir_with(
     agent: &crate::backend::storage::AgentDefinition,
     segments_fs: Option<&crate::backend::storage::filestore::FileStore>,
 ) -> Option<ResolvedMemoryDir> {
-    // A container agent with no recorded host working directory: its own
-    // folder by id wins over any spawn record, whose cwd (`/workspace`
-    // inside the container) every container agent shares (wish#126).
-    if agent.working_directory.is_empty() && agent.runtime().is_container() {
-        if let Some(path) = container_memory_dir(mstore, agent) {
-            return Some(ResolvedMemoryDir { path, provenance: MemoryDirProvenance::Container });
-        }
-    }
     if let Some(path) = memory_dir_from_latest_segment(segments_fs, &agent.id) {
         return Some(ResolvedMemoryDir { path, provenance: MemoryDirProvenance::Spawn });
     }
     // An agent of another harness (agy, Codex, ...) with no working directory of its own: the folder its spawn ran in is
     // its verified one, so its first memory write is not refused until some later launch.
     if let Some(cwd) = spawn_cwd_of_other_harness(segments_fs, &agent.id) {
-        let path = memory_dir_for_cwd(&agent_claude_config_dir(mstore, &agent.id), &cwd);
-        return Some(ResolvedMemoryDir { path, provenance: MemoryDirProvenance::Spawn });
+        return Some(spawned_memory_dir(mstore, &agent.id, &cwd));
+    }
+    // Not every spawn is on record: a container agent's leaves none, and another harness's only once it names its
+    // session. Its pane says which folder it was launched in, so a running agent isn't refused its own memory.
+    if agent.working_directory.is_empty() {
+        if let Some(cwd) = launched_cwd_of_pane(mstore, &agent.id) {
+            return Some(spawned_memory_dir(mstore, &agent.id, &cwd));
+        }
     }
     legacy_memory_dir_by_id(mstore, agent).map(|(path, provenance)| ResolvedMemoryDir { path, provenance })
+}
+
+/// The memory dir of an agent known to run in `cwd`. When its environment can't be opened the folder is only to look at:
+/// it may name another account's, so a write is refused.
+fn spawned_memory_dir(mstore: &crate::backend::storage::store::Store, agent_uid: &str, cwd: &str) -> ResolvedMemoryDir {
+    let (config_dir, provenance) = match agent_claude_config_dir_checked(mstore, agent_uid) {
+        Ok(dir) => (dir, MemoryDirProvenance::Spawn),
+        Err(_) => (agent_claude_config_dir(mstore, agent_uid), MemoryDirProvenance::ConfigDirUnreadable),
+    };
+    ResolvedMemoryDir { path: memory_dir_for_cwd(&config_dir, cwd), provenance }
+}
+
+/// The folder the agent's last launch gave its pane. `None` when it was never launched, or the pane it names is gone or
+/// has become another agent's.
+fn launched_cwd_of_pane(mstore: &crate::backend::storage::store::Store, agent_uid: &str) -> Option<String> {
+    use crate::backend::obj::{meta_get_string, Block};
+    let row = mstore.instance_get(agent_uid).ok().flatten().filter(|row| row.started_at > 0 && !row.block_id.is_empty())?;
+    let pane = mstore.get::<Block>(&row.block_id).ok().flatten()?;
+    if meta_get_string(&pane.meta, "agentId", "") != agent_uid {
+        return None;
+    }
+    Some(meta_get_string(&pane.meta, "cmd:cwd", "")).filter(|cwd| !cwd.is_empty())
 }
 
 /// The memory dir of `agent_uid`'s latest spawn, if one is on record — for a
@@ -788,10 +848,11 @@ pub fn memory_dir_for_write_by_id(
     agent: &crate::backend::storage::AgentDefinition,
 ) -> Result<std::path::PathBuf, String> {
     match resolve_memory_dir_by_id(mstore, agent) {
-        Some(r) if r.provenance != MemoryDirProvenance::Unverified => Ok(r.path),
+        Some(r) if r.provenance.is_verified() => Ok(r.path),
+        Some(r) if r.provenance == MemoryDirProvenance::ConfigDirUnreadable => Err(unreadable_env_write_refusal(&agent.id)),
         Some(_) => Err(format!(
             "agent {} has no verified memory directory yet (no working directory and no spawn on record); \
-             it becomes writable after the agent's next launch",
+             it becomes writable at the agent's next launch: start it, or give it a working directory in its settings, and try again",
             agent.id
         )),
         None => Err(format!("agent {} has no resolvable memory directory", agent.id)),
@@ -821,11 +882,11 @@ pub fn legacy_memory_dir_by_id(
     //     bypassed a data-loss guard.
     // Both for the common case, since `working_directory` is blank by default.
     if !agent.working_directory.is_empty() {
-        let config_dir = agent_claude_config_dir(mstore, &agent.id);
-        return Some((
-            memory_dir_for_cwd(&config_dir, &agent.working_directory),
-            MemoryDirProvenance::WorkingDirectory,
-        ));
+        let (config_dir, provenance) = match agent_claude_config_dir_checked(mstore, &agent.id) {
+            Ok(dir) => (dir, MemoryDirProvenance::WorkingDirectory),
+            Err(_) => (agent_claude_config_dir(mstore, &agent.id), MemoryDirProvenance::ConfigDirUnreadable),
+        };
+        return Some((memory_dir_for_cwd(&config_dir, &agent.working_directory), provenance));
     }
     if agent.runtime().is_container() {
         if let Some(dir) = container_memory_dir(mstore, agent) {

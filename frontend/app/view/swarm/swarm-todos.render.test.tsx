@@ -154,7 +154,7 @@ describe("agentChildRowCount — todos must be countable", () => {
 
     it("surfaces that work in the collapsed count too", () => {
         const { container } = renderRow(treeNode({ todoRows: TODOS }), true);
-        expect(container.querySelector(".swarm-agent-collapsed-count")?.textContent).toBe("3");
+        expect(container.querySelector(".swarm-agent-collapsed-count")?.textContent).toBe("3 hidden");
     });
 });
 

@@ -5,6 +5,7 @@
 import { isBlank } from "@/util/util";
 import { Emitter } from "@/util/emitter";
 import { sendRawRpcMessage } from "./ws";
+import { announceMpsReconnect } from "./mps-resent";
 import { noteListenerTime } from "./ws-slow-handler";
 import { noteSwitchActivity } from "./switch-activity";
 import { flushPendingMuxUpdates, MUX_OBJ_UPDATE_EVENT, ORDER_INDEPENDENT_EVENTS } from "./mos-update-queue";
@@ -39,6 +40,17 @@ const fileSubjects = new Map<string, SubjectWithRef<WSFileEventData>>();
 const muxEventSubjects = new Map<string, MuxEventSubjectContainer[]>();
 
 function mpsReconnectHandler() {
+    // What came before the drop and is still held (a tab switch's fade) is handed on first: a subscriber counts what
+    // it has had, to tell it from what srv now sends again (mps-resent.ts).
+    while (heldEvents.length > 0) {
+        // One subscriber's failure must not leave the window without its events: the subscriptions are sent below.
+        try {
+            dispatchEventNow(heldEvents.shift()!);
+        } catch (err) {
+            console.error("[mps] a subscriber failed on a held event", err);
+        }
+    }
+    announceMpsReconnect();
     for (const eventType of muxEventSubjects.keys()) {
         updateMuxEventSub(eventType);
     }
@@ -210,6 +222,11 @@ function getFileSubject(zoneId: string, fileName: string): SubjectWithRef<WSFile
         };
         fileSubjects.set(subjectKey, subject);
         followBlockFile(zoneId);
+    } else {
+        // Another reader of a file the window already follows: ask srv again. The first ask may have been refused (sent before the
+        // window's connection was proven), and a reader that finds the subject held would otherwise send nothing and wait for output
+        // srv never pushes, however often its pane is reopened. The message carries the same scopes as before.
+        updateMuxEventSub("blockfile");
     }
     subject.refCount++;
     return subject;

@@ -29,3 +29,14 @@ pub fn effective_identity_links(
     }
     identity_store.agent_identity_list_for_agent(&parent)
 }
+
+/// The agents that resolve through the links of the seeded template `template_id`: made from it, with no link of their own
+/// ([`effective_identity_links`]). None when `template_id` is no such template.
+pub fn agents_on_template_links(mstore: &Store, identity_store: &Store, template_id: &str) -> Vec<String> {
+    if template_parent_id_if_seeded(mstore, template_id).is_empty() {
+        return Vec::new();
+    }
+    let has_none = |id: &str| identity_store.agent_identity_list_for_agent(id).is_ok_and(|links| links.is_empty());
+    let defs = mstore.agent_def_list().unwrap_or_default();
+    defs.into_iter().filter(|d| d.parent_id == template_id && has_none(&d.id)).map(|d| d.id).collect()
+}

@@ -17,6 +17,8 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
+use super::mps_failure::{mark_replayed, record_time};
+
 // ---- Event type constants (match Go) ----
 
 #[allow(dead_code)]
@@ -33,11 +35,11 @@ pub const EVENT_WIDGET_PACKAGES: &str = "widgetpackages";
 pub const EVENT_WIDGET_STORAGE: &str = "widgetstorage";
 /// Agents' widget install requests waiting for the user: `{ requests }`.
 pub const EVENT_WIDGET_REQUESTS: &str = "widgetrequests";
+/// The packs changed, or what waits for the person did: `{ waiting }`.
+pub const EVENT_PACKS_CHANGED: &str = "packs:changed";
 /// The asks agents made for the person's go-ahead with a host agent that shares a folder with a container agent:
 /// `{ asks }` (`backend/folder_overlap_asks.rs`).
 pub const EVENT_FOLDER_OVERLAP_ASKS: &str = "folderoverlapasks";
-/// The asks agents made to move or forget a pin, waiting for the person: `{ asks }` (`backend/pin_asks.rs`).
-pub const EVENT_PIN_ASKS: &str = "pinasks";
 /// The agents' proposals to add a service to the Jekt registry, waiting for the person.
 pub const EVENT_SERVICE_ASKS: &str = "serviceasks";
 /// The Vault changed, or its agents' requests did: `{ requests, changed_ms }`,
@@ -72,6 +74,9 @@ pub const EVENT_AGENT_MESSAGE_ACCEPTED: &str = "agent-message-accepted";
 /// model sent to the background), so the message waits for that process to end. Lets the pane say so, and how many
 /// messages are ahead, instead of "reaching the agent any moment". Payload: `{ block_id, message_id, ahead }`.
 pub const EVENT_AGENT_MESSAGE_QUEUED: &str = "agent-message-queued";
+/// An agent left a pane (Move here) while messages the person had typed there still waited in srv: they are in the agent's
+/// message box now. Scoped to the pane they waited in and the one that has the agent. Payload: `WordsReturnedEvent`.
+pub const EVENT_AGENT_WORDS_RETURNED: &str = "agent-words-returned";
 /// One message between two agents was handled by this srv: ids and times only, never its text
 /// (`message_flow`). Not scoped: any window may subscribe. Payload: `MessageFlowEvent`.
 pub const EVENT_MESSAGE_FLOW: &str = "message-flow";
@@ -497,7 +502,9 @@ impl Broker {
             };
             if let Some(pe) = inner.persist_map.get(&pkey) {
                 for kept in &pe.events {
-                    to_send.push(MuxEvent::clone(&kept.event));
+                    let mut event = MuxEvent::clone(&kept.event);
+                    mark_replayed(&mut event);
+                    to_send.push(event);
                 }
             }
             inner.replayed.insert(key);
@@ -587,10 +594,11 @@ impl Broker {
     }
 
     /// Publish an event to all matching subscribers.
-    pub fn publish(&self, event: MuxEvent) {
+    pub fn publish(&self, mut event: MuxEvent) {
         for o in self.observers.read().unwrap_or_else(|e| e.into_inner()).iter() {
             o(&event);
         }
+        record_time(&mut event);
         let mut inner = self.inner.lock().unwrap();
 
         // Persist if requested
@@ -668,6 +676,18 @@ impl Broker {
             all.events.retain(|k| !k.event.scopes.iter().any(|s| s == scope));
             all.bytes = all.events.iter().map(|k| k.bytes).sum();
             all.arr_total_adds = all.events.len();
+        }
+    }
+
+    /// `forget_event_history` for only the events `gone` picks, so one that took their place meanwhile stays.
+    pub fn forget_events_where(&self, event_type: &str, scope: &str, gone: impl Fn(&MuxEvent) -> bool) {
+        let mut inner = self.inner.lock().unwrap();
+        for list in [scope, ""] {
+            let key = PersistKey { event: event_type.to_string(), scope: list.to_string() };
+            let Some(pe) = inner.persist_map.get_mut(&key) else { continue };
+            pe.events.retain(|k| !(k.event.scopes.iter().any(|s| s == scope) && gone(&k.event)));
+            pe.bytes = pe.events.iter().map(|k| k.bytes).sum();
+            pe.arr_total_adds = pe.events.len();
         }
     }
 

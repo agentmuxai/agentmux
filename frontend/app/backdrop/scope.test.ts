@@ -43,6 +43,7 @@ describe("scopeVars", () => {
     it("points the text, border, accent and status tokens at the matching ink", () => {
         expect(vars["--main-text-color"]).toBe("var(--ink-text)");
         expect(vars["--secondary-text-color"]).toBe("var(--ink-muted)");
+        expect(vars["--placeholder-text-color"]).toBe("var(--ink-muted)");
         expect(vars["--tertiary-text-color"]).toBe("var(--ink-faint)");
         expect(vars["--border-color"]).toBe("var(--ink-border)");
         expect(vars["--menu-edge-color"]).toBe("var(--ink-border)");

@@ -1,6 +1,6 @@
 diag [browser-pane:diag][ctor-bl vm=<id>] viewmodel-constructed
-diag [browser-pane:diag][ctor-bl] ctor meta.url="https://a.example/"
-diag [browser-pane:diag][ctor-bl vm=<id>] vm-favicon-memo-eval value=""
+diag [browser-pane:diag][ctor-bl] ctor meta.url=https://a.example
+diag [browser-pane:diag][ctor-bl vm=<id>] vm-favicon-memo-eval set=false
 listen browser-pane-title-change
 listen browser-pane-favicon-urls
 listen browser-pane-nav-state
@@ -11,12 +11,12 @@ listen pane-download-update
 diag [browser-pane:diag][ctor-bl vm=<id>] dispatch type=OpenTab src=ctor-open-initial-tab
 diag [browser-pane:diag][ctor-bl vm=<id>] state-write key=tabs value-len=1
 diag [browser-pane:diag][ctor-bl vm=<id>] state-write key=activeTabId value="<uuid>"
-diag [browser-pane:diag][ctor-bl vm=<id>] state-write key=url value="https://a.example/"
-diag [browser-pane:diag][ctor-bl vm=<id>] state-write key=title value="a.example"
-diag [browser-pane:diag][ctor-bl vm=<id>] state-write key=faviconUrl value="https://a.example/favicon.ico"
-diag [browser-pane:diag][ctor-bl vm=<id>] vm-favicon-memo-eval value="https://a.example/favicon.ico"
+diag [browser-pane:diag][ctor-bl vm=<id>] state-write key=url value=https://a.example
+diag [browser-pane:diag][ctor-bl vm=<id>] state-write key=title len=9
+diag [browser-pane:diag][ctor-bl vm=<id>] state-write key=faviconUrl set=true
+diag [browser-pane:diag][ctor-bl vm=<id>] vm-favicon-memo-eval set=true
 diag [browser-pane:diag][ctor-bl vm=<id>] state-write key=loading value=true
-diag [browser-pane:diag][ctor-bl vm=<id>] navigate(url="https://a.example/") closed=false
+diag [browser-pane:diag][ctor-bl vm=<id>] navigate(url=https://a.example) closed=false
 diag [browser-pane:diag][ctor-bl vm=<id>] dispatch type=Navigate src=navigate
 diag [browser-pane:diag][ctor-bl vm=<id>] state-write key=tabs value-len=1
 ctx.setMeta {"url":"https://a.example/"}
@@ -24,7 +24,7 @@ diag [browser-pane:diag][ctor-bl vm=<id>] sub-registered name=browser-pane-title
 diag [browser-pane:diag][ctor-bl vm=<id>] sub-registered name=browser-pane-favicon-urls
 diag [browser-pane:diag][ctor-bl vm=<id>] sub-registered name=browser-pane-nav-state
 diag [browser-pane:diag][ctor-bl vm=<id>] sub-registered name=browser-pane-clicked
-diag [browser-pane:diag][ctor-bl vm=<id>] notice recv url="https://blocked.example/path?q=1"
+diag [browser-pane:diag][ctor-bl vm=<id>] notice recv url=https://blocked.example
 attention {
  "id": "local-1793707200000",
  "kind": "notice",
@@ -36,7 +36,7 @@ attention {
  ],
  "why": "Not on the list."
 }
-diag [browser-pane:diag][ctor-bl vm=<id>] notice recv url="not a url"
+diag [browser-pane:diag][ctor-bl vm=<id>] notice recv url=(not an address)
 attention {
  "id": "local-1793707200000",
  "kind": "notice",

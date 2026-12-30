@@ -104,6 +104,38 @@ fn the_checkers_counts_are_the_operations_it_agreed_refused_and_left_unchecked()
 }
 
 #[test]
+fn a_walked_passs_verdicts_name_the_checker_that_answered_and_keep_the_placeholder_when_none_did() {
+    let (_dir, s) = store();
+    s.dream_insert(&Dream::queued("d1", memory_kind::PERSONAL, "a", trigger::NIGHTLY, NOW)).unwrap();
+    let op = DreamOp {
+        id: "o1".into(),
+        dream_id: "d1".into(),
+        seq: 0,
+        op: "edit".into(),
+        filename: "a.md".into(),
+        merged_from: "[]".into(),
+        base_hash: String::new(),
+        base_text: String::new(),
+        new_text: "x".into(),
+        reason: String::new(),
+        evidence: "[]".into(),
+        flags: "[]".into(),
+        applied_version_id: String::new(),
+        merged_bases: "[]".into(),
+    };
+    s.dream_ops_insert("d1", &[op]).unwrap();
+    s.dream_checks_insert("d1", &[OpCheck::approved("o1", "[]", "walked")]).unwrap();
+    name_walked_checker(&s, "d1", "walked");
+    assert_eq!(s.dream_checks("d1").unwrap()[0].checker_model, "walked", "no checker run answered: nobody read it");
+    record(&s, "d1", 1, &checker(&extra(&[]), "openai.gpt-oss-120b-1:0"), NOW, NOW + 1, &Err(CallFailed { reason: "same_maker".into(), spent: None, skip: true }));
+    name_walked_checker(&s, "d1", "walked");
+    assert_eq!(s.dream_checks("d1").unwrap()[0].checker_model, "walked", "a skipped step is not a reader");
+    record(&s, "d1", 2, &checker(&extra(&[]), "openai.gpt-oss-120b-1:0"), NOW + 2, NOW + 3, &Ok(answer(Some(0.01))));
+    name_walked_checker(&s, "d1", "walked");
+    assert_eq!(s.dream_checks("d1").unwrap()[0].checker_model, "claude-sonnet-5-5", "the model that answered is the one on the run");
+}
+
+#[test]
 fn a_harness_runner_of_a_group_is_recorded_by_name_and_a_harness_the_table_does_not_know_as_other() {
     let known = harness_runner(&extra(&[]), role::PROPOSER, "muse-own", "muse", "m", credential::OWN);
     assert_eq!((known.kind, known.harness, known.credential_kind, known.privacy_level, known.maker.as_str()), ("harness", "muse", "own", "limited", "meta"));

@@ -324,7 +324,7 @@ When macOS becomes a build target:
 
 ## Source references
 
-The full source-cited research backing this spec lives at `/tmp/cef-pane-research.md` (also archive at [`docs/research/cef-pane-research-2026-05-03.md`](../research/cef-pane-research-2026-05-03.md) if needed). Primary sources:
+The full source-cited research backing this spec lives at `/tmp/cef-pane-research.md` (also archive at `cef-pane-research-2026-05-03.md` if needed). Primary sources:
 
 - [chromiumembedded/cef issue #2804 — embedded Ozone/Wayland windows](https://github.com/chromiumembedded/cef/issues/2804)
 - [chromiumembedded/cef issue #3681 — Lightweight Alloy-style windows in Chrome runtime](https://github.com/chromiumembedded/cef/issues/3681)

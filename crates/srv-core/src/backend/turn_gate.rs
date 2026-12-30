@@ -6,7 +6,9 @@
 //! refused by AgentMux, whatever the agent was told or decided.
 //!
 //! - **The mark** is set where the message is delivered, by the decision that renders the marker, and lifted by the person's own
-//!   input in the agent's pane ([`person_spoke`]). It is kept with the agent's block and survives a restart of AgentMux.
+//!   input in the agent's pane ([`person_spoke`]). It is kept with the agent's block and survives a restart of AgentMux. Under
+//!   `shadow` a message of the agent's own also ends a day after the last of them, and the mark of a block that no longer
+//!   exists is removed ([`expire_marks`]).
 //! - **The calls** are the rows of [`ROWS`]: one table, by method and route. A call that is on no row is free.
 //! - **The mode** is the setting `turn_gate`: `off`, `shadow` (the default: the gate only counts what it would refuse) or `enforce`.
 
@@ -48,20 +50,148 @@ impl GateMode {
 
 /// What marked an agent: the message that did, by who sent it and how far it was proven. Never its body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Stored")]
 pub struct Mark {
     pub from: String,
     pub trust: String,
     pub msg_id: String,
     pub at_ms: u64,
-    /// The agent whose mark this one was carried from (its block), or empty when a message AgentMux could not prove marked this
-    /// agent itself. Clearing the root clears every mark carried from it.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub root: String,
+    /// The roots of the message this mark names: the agents (their blocks) whose own unproven messages it was carried from.
+    /// Empty when a message AgentMux could not prove marked this agent itself.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub roots: Vec<String>,
+    /// The other messages that hold this mark, besides the one it names. The mark stands while any message holds it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<Holder>,
 }
 
-/// How long a mark is kept with nobody to lift it: an agent that was deleted, or whose pane the person never opened, does not keep an
-/// entry in the file for ever.
-const KEEP_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+/// A message that holds a mark besides the one the mark names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Holder {
+    pub from: String,
+    pub trust: String,
+    pub msg_id: String,
+    /// As [`Mark::roots`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roots: Vec<String>,
+}
+
+/// A mark as the file holds it. One written before a mark had `roots` names the one `root` its whole mark was carried from.
+#[derive(Deserialize)]
+struct Stored {
+    from: String,
+    trust: String,
+    msg_id: String,
+    at_ms: u64,
+    #[serde(default)]
+    roots: Vec<String>,
+    #[serde(default)]
+    root: String,
+    #[serde(default)]
+    earlier: Vec<Holder>,
+}
+
+impl From<Stored> for Mark {
+    fn from(s: Stored) -> Self {
+        let mut mark = Mark { from: s.from, trust: s.trust, msg_id: s.msg_id, at_ms: s.at_ms, roots: s.roots, earlier: s.earlier };
+        if !s.root.is_empty() {
+            for roots in std::iter::once(&mut mark.roots).chain(mark.earlier.iter_mut().map(|h| &mut h.roots)) {
+                if roots.is_empty() {
+                    roots.push(s.root.clone());
+                }
+            }
+        }
+        mark
+    }
+}
+
+/// How many other messages a mark keeps by id. Past this it keeps one holder with no id and no root, which no confirm names
+/// and no root ends, so only the person lifts it.
+const MAX_EARLIER: usize = 32;
+
+/// The roots of one message seen twice (a task started and then claimed): every root of either, or none, the agent's own,
+/// when either was its own.
+fn merge_roots(have: &mut Vec<String>, more: &[String]) {
+    if have.is_empty() || more.is_empty() {
+        have.clear();
+        return;
+    }
+    have.extend_from_slice(more);
+    have.sort_unstable();
+    have.dedup();
+}
+
+/// Take `root`, which ended, out of one message's roots. Whether the message still holds the mark: one carried from nothing
+/// else does not.
+fn still_holds(roots: &mut Vec<String>, root: &str) -> bool {
+    let before = roots.len();
+    roots.retain(|r| r != root);
+    roots.len() == before || !roots.is_empty()
+}
+
+impl Mark {
+    /// Keep `holder` among the messages that hold this mark.
+    fn hold(&mut self, mut holder: Holder) {
+        if holder.msg_id == self.msg_id {
+            merge_roots(&mut self.roots, &holder.roots);
+            return;
+        }
+        if let Some(same) = self.earlier.iter_mut().find(|h| h.msg_id == holder.msg_id) {
+            merge_roots(&mut same.roots, &holder.roots);
+            return;
+        }
+        // Messages carried from the same roots end together: one of them stands for all.
+        if !holder.roots.is_empty() && (self.roots == holder.roots || self.earlier.iter().any(|h| h.roots == holder.roots)) {
+            return;
+        }
+        if self.earlier.len() >= MAX_EARLIER {
+            if self.earlier.iter().any(|h| h.msg_id.is_empty()) {
+                return;
+            }
+            holder.msg_id = String::new();
+            holder.roots = Vec::new();
+        }
+        self.earlier.push(holder);
+    }
+
+    /// The message this mark names, as a holder.
+    fn named(&self) -> Holder {
+        Holder { from: self.from.clone(), trust: self.trust.clone(), msg_id: self.msg_id.clone(), roots: self.roots.clone() }
+    }
+
+    /// The message it names holds it no more: name the next that does. Whether there is one.
+    fn name_next(&mut self) -> bool {
+        let Some(next) = self.earlier.pop() else { return false };
+        (self.from, self.trust, self.msg_id, self.roots) = (next.from, next.trust, next.msg_id, next.roots);
+        true
+    }
+
+    /// Whether a message of the agent's own holds this mark, so that what it passes on is rooted at it.
+    fn is_root(&self) -> bool {
+        self.roots.is_empty() || self.earlier.iter().any(|h| h.roots.is_empty())
+    }
+
+    /// The roots a message of work from this agent (`block_id`) carries: itself when a message of its own holds the mark, and
+    /// every root of what was carried to it.
+    fn roots_passed_on(&self, block_id: &str) -> Vec<String> {
+        let carried = self.roots.iter().chain(self.earlier.iter().flat_map(|h| &h.roots)).cloned();
+        let mut roots: Vec<String> = carried.chain(self.is_root().then(|| block_id.to_string())).collect();
+        roots.sort_unstable();
+        roots.dedup();
+        roots
+    }
+}
+
+/// What a root's end did to the other marks: the agents whose marks ended with it, and those whose mark names another message now.
+#[derive(Default)]
+struct Touched {
+    ended: Vec<String>,
+    renamed: Vec<String>,
+}
+
+/// How long a message of the agent's own holds its mark under `shadow` after the last of them, with nobody to lift it: a mark
+/// that never ends marks every agent it was carried to for good, and then says nothing. What was carried ends with its roots.
+pub const EXPIRE_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// The marks, by the agent's block.
 #[derive(Default)]
@@ -98,26 +228,129 @@ impl Snapshot {
 }
 
 impl Marks {
-    fn set(&mut self, block_id: &str, mark: Mark) -> Option<Snapshot> {
-        let now = mark.at_ms;
-        self.held.retain(|_, held| now.saturating_sub(held.at_ms) < KEEP_MS);
+    fn set(&mut self, block_id: &str, mut mark: Mark) -> Option<Snapshot> {
+        // The newest message names the mark; the ones that held it before still do.
+        if let Some(old) = self.held.get(block_id) {
+            for holder in old.earlier.iter().cloned().chain(std::iter::once(old.named())) {
+                mark.hold(holder);
+            }
+        }
         self.held.insert(block_id.to_string(), mark);
         self.snapshot()
     }
 
-    /// Whether the agent had a mark, and what to write when it did.
-    fn clear(&mut self, block_id: &str) -> (bool, Option<Snapshot>) {
-        let was = self.held.remove(block_id).is_some();
-        if was {
-            // The marks carried from this one go with it.
-            self.held.retain(|_, carried| carried.root != block_id);
+    /// The person released the agent in `block_id`: its mark goes, and what was carried from it. Whether it had a mark, what
+    /// that did to the others, and what to write.
+    fn clear(&mut self, block_id: &str) -> (bool, Touched, Option<Snapshot>) {
+        if self.held.remove(block_id).is_none() {
+            return (false, Touched::default(), None);
         }
-        (was, if was { self.snapshot() } else { None })
+        let mut touched = Touched::default();
+        self.end_root(block_id, &mut touched);
+        (true, touched, self.snapshot())
     }
 
-    /// The agents marked by a mark carried from the one on `block_id`.
-    fn carried_from(&self, block_id: &str) -> Vec<String> {
-        self.held.iter().filter(|(_, m)| m.root == block_id).map(|(b, _)| b.clone()).collect()
+    /// Another message holds the mark the agent in `block_id` has, which keeps naming the one it named. One of the agent's
+    /// own starts the mark's day again; a carried one does not, or two agents that send each other work would never see it end.
+    fn hold(&mut self, block_id: &str, holder: Holder, at_ms: u64) -> Option<Snapshot> {
+        let mark = self.held.get_mut(block_id)?;
+        if holder.roots.is_empty() {
+            mark.at_ms = mark.at_ms.max(at_ms);
+        }
+        mark.hold(holder);
+        self.snapshot()
+    }
+
+    /// `root` ended (the person released it, its day is over, or no message of its own holds its mark): every message carried
+    /// from it alone holds nothing more, and a mark no message holds is gone.
+    fn end_root(&mut self, root: &str, touched: &mut Touched) {
+        self.held.retain(|block, mark| {
+            mark.earlier.retain_mut(|h| still_holds(&mut h.roots, root));
+            if still_holds(&mut mark.roots, root) {
+                return true;
+            }
+            let held = mark.name_next();
+            let list = if held { &mut touched.renamed } else { &mut touched.ended };
+            list.push(block.clone());
+            held
+        });
+    }
+
+    /// End the messages of its own that a mark holds once its day is over at `now_ms`, then what was carried from an agent
+    /// that is no root: what was carried from one that still is ends with it, however old. What the other marks lost.
+    fn expire(&mut self, now_ms: u64) -> (Touched, Option<Snapshot>) {
+        let mut touched = Touched::default();
+        let mut changed = false;
+        self.held.retain(|block, mark| {
+            if now_ms.saturating_sub(mark.at_ms) < EXPIRE_MS || !mark.is_root() {
+                return true;
+            }
+            changed = true;
+            mark.earlier.retain(|h| !h.roots.is_empty());
+            if !mark.roots.is_empty() {
+                return true;
+            }
+            let held = mark.name_next();
+            let list = if held { &mut touched.renamed } else { &mut touched.ended };
+            list.push(block.clone());
+            held
+        });
+        let carried = self.held.values().flat_map(|m| m.roots.iter().chain(m.earlier.iter().flat_map(|h| &h.roots)));
+        let mut stale: Vec<String> = carried.filter(|root| !self.held.get(root.as_str()).is_some_and(Mark::is_root)).cloned().collect();
+        stale.sort_unstable();
+        stale.dedup();
+        for root in &stale {
+            self.end_root(root, &mut touched);
+        }
+        let snapshot = if changed || !stale.is_empty() { self.snapshot() } else { None };
+        (touched, snapshot)
+    }
+
+    /// Remove the marks of the blocks in `blocks`, which no longer exist. A message carried from one of them, alone or with
+    /// others, can no longer be answered at every root: it stays, as its receiver's own, with a day from `now_ms`.
+    fn drop_blocks(&mut self, blocks: &[String], now_ms: u64) -> (Vec<String>, Option<Snapshot>) {
+        let gone: Vec<String> = blocks.iter().filter(|block| self.held.remove(block.as_str()).is_some()).cloned().collect();
+        for mark in self.held.values_mut() {
+            let mut orphaned = false;
+            for roots in std::iter::once(&mut mark.roots).chain(mark.earlier.iter_mut().map(|h| &mut h.roots)) {
+                if roots.iter().any(|root| gone.contains(root)) {
+                    roots.clear();
+                    orphaned = true;
+                }
+            }
+            if orphaned {
+                mark.at_ms = mark.at_ms.max(now_ms);
+            }
+        }
+        let snapshot = if gone.is_empty() { None } else { self.snapshot() };
+        (gone, snapshot)
+    }
+
+    /// The message `msg_id` was confirmed: it holds the mark on `block_id` no more. Whether that lifted the mark (no other
+    /// message held it), what it did to the others, and what to write. A message carried from another agent is not confirmed
+    /// here: it ends with its roots.
+    fn confirm(&mut self, block_id: &str, msg_id: &str) -> (bool, Touched, Option<Snapshot>) {
+        let mut touched = Touched::default();
+        let Some(mark) = self.held.get_mut(block_id).filter(|_| !msg_id.is_empty()) else { return (false, touched, None) };
+        let before = mark.earlier.len();
+        mark.earlier.retain(|h| h.msg_id != msg_id || !h.roots.is_empty());
+        let named = mark.msg_id == msg_id && mark.roots.is_empty();
+        if !named && mark.earlier.len() == before {
+            return (false, touched, None);
+        }
+        let lifted = named && !mark.name_next();
+        // With no message of its own left, the agent is no root any more.
+        let ended_as_root = lifted || !mark.is_root();
+        if named && !lifted {
+            touched.renamed.push(block_id.to_string());
+        }
+        if lifted {
+            self.held.remove(block_id);
+        }
+        if ended_as_root {
+            self.end_root(block_id, &mut touched);
+        }
+        (lifted, touched, self.snapshot())
     }
 
     /// Read the marks kept in `file`, and keep writing them there.
@@ -146,21 +379,36 @@ pub fn open(file: PathBuf) {
 
 /// Mark the agent in `block_id`: a message AgentMux could not prove was delivered to it.
 pub fn mark(block_id: &str, from: &str, trust: &str, msg_id: &str, at_ms: u64) {
-    set(block_id, Mark { from: from.to_string(), trust: trust.to_string(), msg_id: msg_id.to_string(), at_ms, root: String::new() });
+    set(block_id, Mark { from: from.to_string(), trust: trust.to_string(), msg_id: msg_id.to_string(), at_ms, roots: Vec::new(), earlier: Vec::new() });
 }
 
-/// Mark the agent in `block_id` with the mark of `root`, which a message of work from a marked agent carried to it. An agent that is
-/// already marked keeps the mark it has.
-pub fn mark_carried(block_id: &str, from: &str, trust: &str, msg_id: &str, at_ms: u64, root: &str) {
-    if root.is_empty() || root == block_id || mark_of(block_id).is_some() {
+/// Mark the agent in `block_id` with the marks of `roots`, which a message of work from a marked agent carried to it. An agent
+/// that is already marked keeps the mark it has, which this message now holds too.
+pub fn mark_carried(block_id: &str, from: &str, trust: &str, msg_id: &str, at_ms: u64, roots: &[String]) {
+    let mut roots: Vec<String> = roots.iter().filter(|r| !r.is_empty() && *r != block_id).cloned().collect();
+    roots.sort_unstable();
+    roots.dedup();
+    if roots.is_empty() {
         return;
     }
-    set(block_id, Mark { from: from.to_string(), trust: trust.to_string(), msg_id: msg_id.to_string(), at_ms, root: root.to_string() });
+    if mark_of(block_id).is_some() {
+        let holder = Holder { from: from.to_string(), trust: trust.to_string(), msg_id: msg_id.to_string(), roots };
+        if let Some(snapshot) = with_marks(|marks| marks.hold(block_id, holder, at_ms)) {
+            snapshot.write();
+        }
+        return;
+    }
+    set(block_id, Mark { from: from.to_string(), trust: trust.to_string(), msg_id: msg_id.to_string(), at_ms, roots, earlier: Vec::new() });
 }
 
-/// The block whose clearing lifts the mark of `block_id`: the agent itself, or the one its mark was carried from.
-pub fn root_of(block_id: &str) -> Option<String> {
-    mark_of(block_id).map(|m| if m.root.is_empty() { block_id.to_string() } else { m.root })
+/// The blocks whose marks a message of work from the agent in `block_id` carries on: none when it is not marked.
+pub fn roots_of(block_id: &str) -> Vec<String> {
+    mark_of(block_id).map(|m| m.roots_passed_on(block_id)).unwrap_or_default()
+}
+
+/// Whether a message of its own holds the mark of the agent in `block_id`, so that it still stands as a root.
+pub fn stands_as_root(block_id: &str) -> bool {
+    mark_of(block_id).is_some_and(|m| m.is_root())
 }
 
 fn set(block_id: &str, mark: Mark) {
@@ -178,23 +426,80 @@ pub fn mark_of(block_id: &str) -> Option<Mark> {
     with_marks(|marks| marks.held.get(block_id).cloned())
 }
 
+/// The panels and Allows of the marks that ended go, and the panels of those that name another message are told again.
+fn tell(touched: &Touched) {
+    for block in &touched.ended {
+        super::turn_gate_panel::forget(block);
+        super::turn_gate_send::forget(block);
+    }
+    for block in &touched.renamed {
+        super::turn_gate_panel::announce(block);
+    }
+}
+
 /// Lift the mark on the agent in `block_id`. Whether it had one.
 pub fn clear(block_id: &str) -> bool {
-    let carried = with_marks(|marks| marks.carried_from(block_id));
-    let (was, snapshot) = with_marks(|marks| marks.clear(block_id));
+    let (was, touched, snapshot) = with_marks(|marks| marks.clear(block_id));
     if let Some(snapshot) = snapshot {
         snapshot.write();
+    }
+    // The person's release (their typing, or the panel's Clear) is the answer to every message that waited in these panes.
+    for block in std::iter::once(block_id).chain(touched.ended.iter().map(String::as_str)) {
+        super::leader_waiting::person_released(block);
     }
     if was {
         // Its panel and the Allows it was given go with the mark.
         super::turn_gate_panel::forget(block_id);
         super::turn_gate_send::forget(block_id);
-        for block in carried {
-            super::turn_gate_panel::forget(&block);
-            super::turn_gate_send::forget(&block);
-        }
+        tell(&touched);
     }
     was
+}
+
+/// A leader confirmed the single message `msg_id` delivered to the agent in `block_id`. The mark is lifted only when no other
+/// message holds it, and with it what was carried from that agent and from nothing else. Whether it was lifted.
+pub fn confirm_message(block_id: &str, msg_id: &str) -> bool {
+    let (lifted, touched, snapshot) = with_marks(|marks| marks.confirm(block_id, msg_id));
+    let changed = snapshot.is_some();
+    if let Some(snapshot) = snapshot {
+        snapshot.write();
+    }
+    if lifted {
+        super::turn_gate_panel::forget(block_id);
+        super::turn_gate_send::forget(block_id);
+    } else if changed {
+        super::turn_gate_panel::announce(block_id);
+    }
+    tell(&touched);
+    lifted
+}
+
+/// End the marks that end without the person, each with its panel and Allows: under `shadow`, those no message holds once
+/// the day of their own messages is over at `now_ms`; in every mode, those of blocks for which `gone` says the block no
+/// longer exists. Not the person's answer: a message that waits on them still does. How many ended.
+pub fn expire_marks(mode: GateMode, now_ms: u64, gone: impl Fn(&str) -> bool) -> usize {
+    // `gone` reads the store and the registrations, whose locks are held while a mark is set: asked with the marks let go.
+    let marked: Vec<String> = with_marks(|marks| marks.held.keys().cloned().collect());
+    let missing: Vec<String> = marked.into_iter().filter(|block| gone(block)).collect();
+    let (dropped, snapshot) = with_marks(|marks| marks.drop_blocks(&missing, now_ms));
+    if let Some(snapshot) = snapshot {
+        snapshot.write();
+    }
+    super::turn_gate_send::roots_gone(&dropped);
+    let mut touched = Touched { ended: dropped, renamed: Vec::new() };
+    if mode == GateMode::Shadow {
+        let (aged, snapshot) = with_marks(|marks| marks.expire(now_ms));
+        if let Some(snapshot) = snapshot {
+            snapshot.write();
+        }
+        touched.ended.extend(aged.ended);
+        touched.renamed.extend(aged.renamed);
+    }
+    tell(&touched);
+    for block in &touched.ended {
+        tracing::info!(block_id = %block, "[gate] mark ended without the person");
+    }
+    touched.ended.len()
 }
 
 /// An input reached the agent in `block_id`: the person's own, typed in the agent's pane or sent to every pane from the Swarm, lifts
