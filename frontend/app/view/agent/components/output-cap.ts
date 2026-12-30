@@ -265,14 +265,22 @@ function openLines<T extends { kind: string; content: string }>() {
     return {
         /** `shown` went into the list; `raw` is the last chunk of the stream that it stands for. */
         note(shown: T, raw: T): void {
-            if (endsLine(raw.content)) open.delete(shown.kind);
-            else open.set(shown.kind, [...((!marked(raw) && open.get(shown.kind)) || []), shown]);
+            if (endsLine(raw.content)) {
+                open.delete(shown.kind);
+                return;
+            }
+            const line = marked(raw) ? undefined : open.get(shown.kind);
+            // Appended in place: copying the line so far would be quadratic for long output with no newline.
+            if (line) line.push(shown);
+            else open.set(shown.kind, [shown]);
         },
         /** `next` begins anew in `list`: if it redraws a line of its stream still open there, take that line out. */
         replacedBy(next: T, list: T[]): void {
             if (!marked(next)) return;
-            for (const gone of open.get(next.kind) ?? []) {
-                const at = list.lastIndexOf(gone);
+            const line = open.get(next.kind) ?? [];
+            // Newest first: each chunk is then found near the end of the list.
+            for (let i = line.length - 1; i >= 0; i--) {
+                const at = list.lastIndexOf(line[i]);
                 if (at !== -1) list.splice(at, 1);
             }
             open.delete(next.kind);
