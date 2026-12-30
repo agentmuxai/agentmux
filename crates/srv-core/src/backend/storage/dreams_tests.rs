@@ -549,3 +549,17 @@ fn the_observer_is_told_of_a_recorded_dream_and_of_a_move_that_happened() {
     assert!(!s.dream_move("d1", state::RUNNING, state::APPLIED, "", "", NOW + 3).unwrap());
     assert_eq!(seen(), 2, "no change, no event");
 }
+
+#[test]
+fn a_pass_whose_check_failed_is_not_the_last_one_that_read_the_memory() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    for (id, why, at) in [("judged", "no operation passed the checks", NOW), ("timeout", "check failed: timeout", NOW + 10)] {
+        s.dream_insert(&dream(id, "agent-a", at)).unwrap();
+        for (from, to, detail) in [(state::QUEUED, state::RUNNING, ""), (state::RUNNING, state::CHECKING, ""), (state::CHECKING, state::REFUSED, why)] {
+            assert!(s.dream_move(id, from, to, detail, "auto", at).unwrap());
+        }
+    }
+    let last = s.dream_last_read(memory_kind::PERSONAL, "agent-a", &[state::REFUSED, state::READY]).unwrap().unwrap();
+    assert_eq!(last.id, "judged");
+}
