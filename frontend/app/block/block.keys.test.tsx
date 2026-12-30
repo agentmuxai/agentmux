@@ -38,7 +38,8 @@ vi.mock("./blockframe", () => ({
 vi.mock("@/app/view/agent/hooks/useSubagentBackfillGate", () => ({ useSubagentBackfillGate: () => () => true }));
 vi.mock("@/app/view/agent/pane-requests/PaneRequestDock", () => ({ PaneRequestModals: () => null }));
 vi.mock("@/element/ModalLayer", () => ({ ModalLayer: (p: { children: any }) => <div>{p.children}</div> }));
-vi.mock("@/layout/index", () => ({ useDebouncedNodeInnerRect: () => () => undefined }));
+// getLayoutModelForStaticTab: a focus check on a later animation frame asks which pane is selected.
+vi.mock("@/layout/index", () => ({ useDebouncedNodeInnerRect: () => () => undefined, getLayoutModelForStaticTab: () => undefined }));
 vi.mock("@/app/platform/ipc", () => ({ invokeCommand: () => Promise.resolve() }));
 
 registerPaneTab({
