@@ -19,15 +19,14 @@ use crate::state::AppState;
 
 /// For `do_close` on a browser pane's own browser (not one of its popups):
 /// true when its page closed it and the close is held back (the caller
-/// returns true to CEF); false to let the close go on as before.
-#[cfg(target_os = "windows")]
+/// returns true to CEF); false to let the close go on as before. The same on
+/// every platform: a pane whose page went by CEF's own close stayed open and
+/// blank, and a new address did nothing in it.
 pub(crate) fn held_back(state: &AppState, browser: &mut Browser) -> bool {
+    // Live panes only, so a close this app started passes through.
     let Some(block_id) = state.block_id_for_browser(browser) else {
         return false;
     };
-    if crate::pane_backend::pane_is_views(state, &block_id) {
-        return false;
-    }
     // Routed to the pane's own window (a torn-off pane has its own JS
     // context), like `browser-pane-clicked`.
     match state.browser_pane_window_label(&block_id) {
@@ -45,11 +44,4 @@ pub(crate) fn held_back(state: &AppState, browser: &mut Browser) -> bool {
         }
     }
     true
-}
-
-/// macOS and Linux panes are CEF Views, whose default close differs and is
-/// untested here: unchanged.
-#[cfg(not(target_os = "windows"))]
-pub(crate) fn held_back(_state: &AppState, _browser: &mut Browser) -> bool {
-    false
 }
