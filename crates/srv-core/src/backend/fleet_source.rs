@@ -96,7 +96,7 @@ pub struct FleetSource {
     /// `(agent name, block id)` of every reachable agent.
     agents: AgentList,
     kind_of_block: KindOfBlock,
-    /// The block's state now (`agent_state::current_state`); read on every
+    /// The block's state now (`agent_state::shown_state`); read on every
     /// look, unlike the kind.
     state_of_block: StateOfBlock,
     /// The block's summary line now (`agent_line`), `None` while sharing is
@@ -134,7 +134,7 @@ impl FleetSource {
                     .collect()
             }),
             Box::new(move |block_id| crate::backend::operator_config_seed::agent_kind_of_block(&mstore, block_id)),
-            Box::new(move |block_id| crate::backend::agent_state::current_state(&state_store, block_id)),
+            Box::new(move |block_id| crate::backend::agent_state::shown_state(&state_store, block_id)),
             Box::new(move |block_id| {
                 crate::backend::agent_line::sharing_on(&config.get_full_config().settings)
                     .then(|| crate::backend::agent_line::agent_line_of_block(&line_store, block_id))
