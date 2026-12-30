@@ -46,6 +46,11 @@ impl WaitingPrompt {
         waiting
     }
 
+    /// Drop what another person under one of `person_ids` sent; its disk copy goes too. How many were dropped.
+    pub(super) fn drop_from(waiting: &mut Option<Self>, person_ids: &[String]) -> usize {
+        Self::take(waiting, |p| p.record.as_ref().filter(|r| r.from_other_person_in(person_ids)).map(|r| r.origin.copy.discarded())).len()
+    }
+
     /// They are written to the agent's process.
     pub(super) fn written(&self) {
         self.parts.iter().filter_map(|p| p.record.as_ref()).for_each(|r| r.origin.copy.written());

@@ -671,6 +671,17 @@ async fn process_end(mut child: tokio::process::Child, kill_rx: tokio::sync::one
 }
 
 impl MspController {
+    /// Drop what another person under one of `person_ids` sent that waits for a session, or that a stop kept.
+    pub fn drop_queued_from(&self, person_ids: &[String]) -> usize {
+        let mut inner = self.inner.lock().unwrap();
+        let held = WaitingPrompt::drop_from(&mut inner.session.held, person_ids);
+        let pending = WaitingPrompt::drop_from(&mut inner.session.pending, person_ids);
+        if pending > 0 && !inner.session.turn_active() {
+            self.set_turn(&inner, false);
+        }
+        held + pending
+    }
+
     /// Send `message` as a prompt, or keep it for the session that is opening.
     fn submit(&self, message: String, record: Option<&RecordOrigin>) -> Result<(), String> {
         use crate::backend::transcript::origin_ledger;

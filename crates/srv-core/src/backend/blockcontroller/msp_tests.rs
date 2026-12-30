@@ -1265,3 +1265,26 @@ async fn a_note_in_one_of_two_waiting_messages_counts_as_delivered_when_muse_has
     }
     assert!(seen.load(Ordering::SeqCst), "written");
 }
+
+/// What a stop keeps is still dropped when its sender's person is removed, so the next process is not given it.
+#[test]
+fn a_removed_persons_message_kept_by_a_stop_is_not_given_to_the_next_process() {
+    use crate::backend::message_origin::{MessageOrigin, OriginPerson, OriginRelation, RecordOrigin};
+    use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd};
+    let (copy, ticket) = QueuedCopy::new();
+    let mut origin = MessageOrigin::from_sender("their-agent");
+    origin.person = Some(OriginPerson { id: "loc:pat".into(), name: "Pat".into(), relation: OriginRelation::Other });
+    origin.copy = copy;
+    let c = controller();
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.session.begin("C:/a".into(), Map::new(), None);
+        inner.session.prompt("theirs", Some(&RecordOrigin::new(origin))).unwrap();
+        inner.session.process_ended(true);
+    }
+    assert_eq!(c.drop_queued_from(&["loc:pat".to_string()]), 1);
+    assert_eq!(ticket.end(), Some(QueuedEnd::Discarded));
+    let mut inner = c.inner.lock().unwrap();
+    inner.session.begin("C:/a".into(), Map::new(), None);
+    assert!(!inner.session.turn_active(), "nothing left for the next process");
+}
