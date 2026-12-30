@@ -43,6 +43,14 @@ pub fn note_home(home_override: Option<&std::ffi::OsStr>) {
     *HOME.lock().unwrap_or_else(|e| e.into_inner()) = home_override.filter(|v| !v.is_empty()).map(PathBuf::from);
 }
 
+/// The `--public-origin` this server was started with, for the plan.
+static PUBLIC_ORIGIN: Mutex<Option<String>> = Mutex::new(None);
+
+/// Keep the public address the server serves under, so that an upgrade starts the new version with it.
+pub fn note_public_origin(origin: Option<&str>) {
+    *PUBLIC_ORIGIN.lock().unwrap_or_else(|e| e.into_inner()) = origin.map(str::to_string);
+}
+
 /// A helper that has not finished this long after its plan was written is taken to have died: its own waits add up to well
 /// under this (spec §6.2: 120 s for the server to leave, 300 s for the new version, 120 s for the old one again).
 const ABANDONED_AFTER_SECS: u64 = 20 * 60;
@@ -79,6 +87,9 @@ pub(crate) fn plan_for(kind: &InstallKind, from: &str, to: &str, web_port: u16, 
         channel: channel.to_string(),
         home,
         web_port,
+        // Filled by `plan_here`: only the running server knows them.
+        secret_store: None,
+        public_origin: None,
         server_pid: pid,
         at_unix: now,
         rollback: false,
@@ -90,7 +101,9 @@ pub(crate) fn plan_here(kind: &InstallKind, from: &str, to: &str) -> Result<Plan
     let web_port = CONTEXT.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|c| c.web_port).ok_or("this server isn't serving yet")?;
     let channel = std::env::var("AGENTMUX_CHANNEL").unwrap_or_default();
     let home = HOME.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let plan = plan_for(kind, from, to, web_port, &channel, home, std::process::id(), agentmux_common::time::now_secs_u64())?;
+    let mut plan = plan_for(kind, from, to, web_port, &channel, home, std::process::id(), agentmux_common::time::now_secs_u64())?;
+    plan.secret_store = Some(crate::identity::secret_store::backend_name().to_string());
+    plan.public_origin = PUBLIC_ORIGIN.lock().unwrap_or_else(|e| e.into_inner()).clone();
     // Right before the stop: an AgentMux of another version may have started while the agents' turns were waited for.
     match crate::registry::shared_guard::beside_refusal(to) {
         Some(why) => Err(why),
