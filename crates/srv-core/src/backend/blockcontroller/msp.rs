@@ -705,6 +705,9 @@ impl MspController {
                     return Err(format!("Muse Code stdin send failed: {e}"));
                 }
                 drop(inner);
+                if let Some(record) = record {
+                    record.origin.copy.written();
+                }
                 crate::backend::reactive::held_notes::written_in(&self.block_id, &message);
             }
             PromptOutcome::Queued { reopen } => {

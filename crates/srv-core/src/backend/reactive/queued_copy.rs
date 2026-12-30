@@ -4,7 +4,8 @@
 //! A message that so far waits only in memory, and how it left there. A controller that queues one says so
 //! ([`QueuedCopy::queued`]) and says when it has written it ([`QueuedCopy::written`]); whoever keeps the disk copy
 //! holds the [`CopyTicket`]. The marker travels inside the message's `MessageOrigin`, so a queue that drops the message
-//! (a stop, a shutdown, any path) ends it as [`QueuedEnd::Lost`] without saying anything.
+//! (a stop, a shutdown, any path) ends it as [`QueuedEnd::Lost`] without saying anything, or as [`QueuedEnd::TryFailed`]
+//! once a turn has begun with it.
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -17,6 +18,8 @@ pub enum QueuedEnd {
     Written,
     /// Dropped unwritten.
     Lost,
+    /// A turn began with it and ended without writing it.
+    TryFailed,
     /// Removed on purpose, and nobody is owed a word: its copy goes too.
     Discarded,
     /// Given up: its copy goes, and whoever sent it is told why.
@@ -40,6 +43,7 @@ pub type CopyKeeper = Arc<dyn Fn(&InjectionRequest, &str, &str, CopyTicket) + Se
 #[derive(Debug, Default)]
 struct State {
     queued: bool,
+    turn_began: bool,
     end: Option<QueuedEnd>,
 }
 
@@ -82,7 +86,8 @@ struct Marker(Arc<Mutex<State>>);
 
 impl Drop for Marker {
     fn drop(&mut self) {
-        finish(&self.0, QueuedEnd::Lost);
+        let how = if lock(&self.0).turn_began { QueuedEnd::TryFailed } else { QueuedEnd::Lost };
+        finish(&self.0, how);
     }
 }
 
@@ -107,6 +112,14 @@ impl QueuedCopy {
     pub fn queued(&self) {
         if let Some(marker) = &self.0 {
             lock(&marker.0).queued = true;
+        }
+    }
+
+    /// A turn has begun with it and will say when it writes it: dropped unwritten from now on, that was a failed try.
+    pub fn turn_began(&self) {
+        if let Some(marker) = &self.0 {
+            let mut state = lock(&marker.0);
+            (state.queued, state.turn_began) = (true, true);
         }
     }
 
@@ -141,6 +154,11 @@ mod tests {
         assert_eq!(ticket.end(), None, "a clone still has it");
         drop(other);
         assert_eq!(ticket.end(), Some(QueuedEnd::Lost));
+
+        let (copy, ticket) = QueuedCopy::new();
+        copy.turn_began();
+        drop(copy);
+        assert_eq!(ticket.end(), Some(QueuedEnd::TryFailed));
 
         let (copy, ticket) = QueuedCopy::new();
         copy.written();

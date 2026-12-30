@@ -395,7 +395,7 @@ impl AppServerController {
         // Kept alongside `message` (which `start_turn` consumes) so a
         // `TurnAlreadyActive` rejection can be requeued instead of lost.
         let requeue_message = message.clone();
-        message.record.iter().for_each(|r| r.origin.copy.queued());
+        message.record.iter().for_each(|r| r.origin.copy.turn_began());
         tokio::spawn(async move {
             let started = session.start_turn(message.text, message.images, OPERATION_TIMEOUT).await;
             if started.is_ok() {
@@ -405,6 +405,10 @@ impl AppServerController {
                 }
             }
             if let Err(error) = started {
+                // No answer in time: it may have been taken, so it is not sent again.
+                if matches!(error, CodexAppServerProtocolError::Transport(AppServerError::Timeout(_))) {
+                    requeue_message.record.iter().for_each(|r| r.origin.copy.written());
+                }
                 // `TurnAlreadyActive` means a DIFFERENT turn is still running —
                 // this attempt (queued via `send_message`, which already returned
                 // `Ok` to its caller) was rejected, but the original turn and the

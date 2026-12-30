@@ -3,7 +3,8 @@
 
 //! The disk copy of a message that so far waits only in its agent's queue (`reactive::queued_copy`): a row of the hold,
 //! claimed while the queue has it. Written: the row goes and its sender is told it arrived. Dropped unwritten: the claim
-//! is given up and the replay delivers it. AgentMux stopped: the claim runs out and the replay delivers it.
+//! is given up and the replay delivers it. Dropped by a turn that began with it: a failed try, counted, and the next one
+//! waits for the claim to run out. AgentMux stopped: the claim runs out and the replay delivers it.
 //!
 //! Only a message the hold can give back as it came is kept (`may_keep`).
 
@@ -114,6 +115,15 @@ pub(super) async fn settle(state: &AppState) {
                 other => other.map(|_| ()),
             },
             QueuedEnd::Lost => state.mstore.jekt_held_release_claim(&id),
+            // The claim is not given up: a turn that fails each time must not be started again at once.
+            QueuedEnd::TryFailed => match state.mstore.jekt_held_unread_get(&uid, &id) {
+                Ok(Some(row)) => {
+                    let why = "the turn ended before the message reached the agent".to_string();
+                    super::jekt_held::gave_up_after_a_try(state, &row, why).await;
+                    Ok(())
+                }
+                other => other.map(|_| ()),
+            },
             QueuedEnd::Discarded => state.mstore.jekt_held_delete(&id),
             // Whoever gave it up writes the notes; the receipt goes from the row, which only the copy has.
             QueuedEnd::Undelivered(why) => {
@@ -126,5 +136,33 @@ pub(super) async fn settle(state: &AppState) {
         if let Err(e) = done {
             tracing::warn!(target_uid = %uid, error = %e, "could not finish a queued message's copy");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::reactive::queued_copy::QueuedCopy;
+
+    #[tokio::test]
+    async fn a_turn_that_ends_without_writing_a_message_is_a_counted_try_and_not_started_again_at_once() {
+        let state = crate::server::tests::test_state();
+        let request = InjectionRequest {
+            target_agent: "busy".into(),
+            message: "hello".into(),
+            source_agent: Some("tester".into()),
+            delivery_tier: Some("host".into()),
+            request_id: Some("req-turn-failed".into()),
+            audit_source_uid: "uid-tester".into(),
+            ..Default::default()
+        };
+        let (copy, ticket) = QueuedCopy::new();
+        copy.turn_began();
+        keep(&state, &request, "req-turn-failed", "uid-busy", ticket);
+        drop(copy);
+        settle(&state).await;
+        let row = state.mstore.jekt_held_unread_get("uid-busy", "req-turn-failed").unwrap().expect("kept");
+        assert_eq!(row.attempts, 1);
+        assert!(!state.mstore.jekt_held_claim_for_replay("req-turn-failed", agentmux_common::time::now_ms()).unwrap(), "not at once");
     }
 }

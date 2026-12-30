@@ -1180,6 +1180,30 @@ fn a_waiting_message_says_written_only_when_its_turn_is_sent() {
     assert_eq!(ticket.end(), Some(QueuedEnd::Written));
 }
 
+/// A message that had a copy kept, sent straight to a session that is open and idle, says it is written.
+#[tokio::test]
+async fn a_message_sent_straight_to_an_open_session_says_written() {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd};
+    let (copy, ticket) = QueuedCopy::new();
+    let mut origin = MessageOrigin::system();
+    origin.copy = copy;
+    let c = controller();
+    let (tx, _rx) = tokio::sync::mpsc::channel::<String>(8);
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        let init = inner.session.begin("C:/a".into(), Map::new(), None);
+        let fx = inner.session.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
+        write_to_host("msp-test-block", &mut inner, &fx);
+        let start = id_of(&fx.send[1]);
+        let fx = inner.session.on_message(&json!({"jsonrpc": "2.0", "id": start, "result": {"session": {"sessionId": "s1"}}}));
+        write_to_host("msp-test-block", &mut inner, &fx);
+    }
+    c.send_message_from("now".into(), Vec::new(), false, Some(&RecordOrigin::new(origin))).unwrap();
+    assert_eq!(ticket.end(), Some(QueuedEnd::Written));
+}
+
 /// Two messages that waited for the session, of which one carries a note: they go as one turn with no single source, and
 /// the note has gone all the same.
 #[tokio::test]

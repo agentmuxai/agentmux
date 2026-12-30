@@ -582,6 +582,15 @@ pub(super) async fn replay_in_order(state: &AppState, row: HeldJekt) -> ReplayOu
 
 /// A refusal the next pass may not get: counted, and after [`MAX_ATTEMPTS`] of them the row is dropped.
 async fn count_failed_try(state: &AppState, row: &HeldJekt, error: String) -> ReplayOutcome {
+    if gave_up_after_a_try(state, row, error).await {
+        return ReplayOutcome::Dropped;
+    }
+    release_claim(state, &row.request_id).await;
+    ReplayOutcome::Failed
+}
+
+/// Counts a failed try of `row`. `true`: it was the last one, and the row is dropped. The row's claim is left as it is.
+pub(super) async fn gave_up_after_a_try(state: &AppState, row: &HeldJekt, error: String) -> bool {
     let (mstore, id) = (state.mstore.clone(), row.request_id.clone());
     let attempts = tokio::task::spawn_blocking({
         let mstore = mstore.clone();
@@ -599,10 +608,9 @@ async fn count_failed_try(state: &AppState, row: &HeldJekt, error: String) -> Re
         super::undelivered::receipt(row, Undelivered::Failed);
         super::undelivered::row_note(state, row, Undelivered::Failed);
         tell_how_it_ended(state, &row, HeldEnd::GivenUp { tries: attempts, last_error: error }).await;
-        return ReplayOutcome::Dropped;
+        return true;
     }
-    release_claim(state, &row.request_id).await;
-    ReplayOutcome::Failed
+    false
 }
 
 /// Tells whoever watches the row's target how it ended: that it was given up or refused; that it arrived (read in the inbox
