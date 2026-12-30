@@ -11,7 +11,6 @@ import { appUpdate, releaseNotesUrl, storeProgress, storeProgressLine, storeClos
 import { openLink } from "@/store/global";
 import type { MaintenanceState } from "./maintenance-state";
 import { restartingLine, updateWait } from "./update-wait";
-import { unlockMuxBusKeyring } from "@/app/view/accounts/muxbus-keyring-unlock";
 import { serverCapIs } from "@/app/store/server-caps";
 import { t } from "@/app/i18n/i18n";
 import { hostLacks } from "@/util/host-caps";
@@ -97,7 +96,7 @@ const waiting = (m: MaintenanceState): RowSpec[] => {
         tone: asks ? "warn" : "dim",
         text: asks && wait ? [...wait.lines, t("restartPopover.thenNote", { interrupts: wait.interrupts })].join(" ") : d.waiting_for > 0 ? t("maintenanceRows.waitingFor", { count: d.waiting_for }) : t("maintenanceRows.restartingSoon"),
         actions: [
-            ...(wait?.keyring ? [{ label: t("muxbusDelivery.unlock"), onClick: () => void unlockMuxBusKeyring(), primary: true }] : []),
+            ...(wait?.keyring ? [{ label: t("muxbusDelivery.unlock"), onClick: () => void m.unlockKeyring(), primary: true }] : []),
             { label: asks ? t("restartPopover.restartAnyway") : t("restartPopover.restartNow"), onClick: () => m.runUpgrade(true) },
             { label: t("restartPopover.cancel"), onClick: () => void m.cancelRestart() },
         ],
