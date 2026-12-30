@@ -22,8 +22,12 @@ use super::local_proof::{self, Admitted, Channels};
 use super::local_session::{CodeState, Collected, ConfirmHow, RouteClass, SessionId, SessionStore, LOGGED_FAILURES};
 use super::*;
 
-/// The cookie's name is this, then the instance id.
+/// The cookie's name is this, then the port srv listens on: two servers on one address keep their own, and an update
+/// keeps the name, as it keeps the address.
 const COOKIE_PREFIX: &str = "amx-s-";
+/// Releases up to 0.60.103 named the cookie for the version (`amx-s-v0-60-103`), so a browser signed in before an update
+/// to this one holds its session under such a name.
+const VERSION_NAMED_PREFIX: &str = "amx-s-v";
 /// The per-tab token on a fetch.
 pub(crate) const TOKEN_HEADER: &str = "x-am-session";
 /// The protocol srv selects on `/ws`; the other protocol the page offers is the token.
@@ -52,11 +56,10 @@ struct Shape {
 }
 
 impl Shape {
-    fn new(port: u16, instance_id: &str, declared: Option<&str>) -> Shape {
-        let id: String = instance_id.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    fn new(port: u16, declared: Option<&str>) -> Shape {
         let mut origins = vec![format!("http://127.0.0.1:{port}")];
         origins.extend(declared.map(str::to_string).filter(|o| *o != origins[0]));
-        Shape { cookie_name: format!("{COOKIE_PREFIX}{id}"), origins }
+        Shape { cookie_name: format!("{COOKIE_PREFIX}{port}"), origins }
     }
 
     fn host_ok(&self, host: &str) -> bool {
@@ -96,9 +99,9 @@ fn channels() -> &'static Channels {
 }
 
 /// Turn the sign-in on, once the web listener has its port. Only for a headless srv that serves a UI.
-pub(crate) fn enable(port: u16, instance_id: &str) {
+pub(crate) fn enable(port: u16) {
     if crate::headless::local_sign_in() {
-        let _ = SHAPE.set(Shape::new(port, instance_id, crate::headless::public_origin()));
+        let _ = SHAPE.set(Shape::new(port, crate::headless::public_origin()));
         crate::headless::publish_port(port);
         if let Some((path, binding)) = crate::headless::session_file() {
             store().keep_in(path, binding, Instant::now(), agentmux_common::time::now_secs_u64());
@@ -570,8 +573,35 @@ pub(crate) fn require_person(session: Option<&SessionId>) -> Result<(), Response
     }
 }
 
+/// The request's cookies, name and value.
+fn cookies(headers: &HeaderMap) -> impl Iterator<Item = (&str, &str)> {
+    hval(headers, "cookie").into_iter().flat_map(|h| h.split(';')).filter_map(|c| c.trim().split_once('='))
+}
+
 fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
-    hval(headers, "cookie")?.split(';').filter_map(|c| c.trim().split_once('=')).find(|(n, _)| *n == name).map(|(_, v)| v)
+    cookies(headers).find(|(n, _)| *n == name).map(|(_, v)| v)
+}
+
+/// The values that may be this browser's session: the cookie under this server's name, then any named for a version. The
+/// name only keeps servers apart; a session is found by the value's digest and needs its token.
+fn session_cookies<'a>(headers: &'a HeaderMap, name: &'a str) -> impl Iterator<Item = &'a str> {
+    let version_named = cookies(headers).filter(|(n, _)| n.starts_with(VERSION_NAMED_PREFIX)).map(|(_, v)| v);
+    cookie_value(headers, name).into_iter().chain(version_named)
+}
+
+/// What to tell a browser that `session` admitted by a version-named cookie: keep the same value under this server's name,
+/// and drop the old one, so the old name is taken once. Only the name that holds this session is dropped: any other is
+/// another server's on this address, or nobody's. Nothing while this server's own name holds a live session.
+pub(crate) fn renamed_cookie(headers: &HeaderMap, session: SessionId) -> Option<[HeaderValue; 2]> {
+    let shape = SHAPE.get()?;
+    let own = cookie_value(headers, &shape.cookie_name);
+    if own.is_some_and(|c| store().is_live(SessionId::of_cookie(c), Instant::now())) {
+        return None;
+    }
+    let (old, value) = cookies(headers).find(|(n, v)| n.starts_with(VERSION_NAMED_PREFIX) && SessionId::of_cookie(v) == session)?;
+    let kept = format!("{}={value}; HttpOnly; SameSite=Strict; Path=/", shape.cookie_name);
+    let dropped = format!("{old}=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/");
+    Some([HeaderValue::from_str(&kept).ok()?, HeaderValue::from_str(&dropped).ok()?])
 }
 
 /// The routes a browser opens as a WebSocket, which can carry no header: the token travels as a protocol.
@@ -600,9 +630,9 @@ pub(crate) fn admit_session(req: &Request<Body>) -> Option<SessionId> {
     if class != RouteClass::Both && hval(headers, "sec-fetch-site") != Some("same-origin") {
         return None;
     }
-    let cookie = cookie_value(headers, &shape.cookie_name)?;
     let token = session_token(headers, req.uri().path());
-    store().admit(Some(cookie), token, class, Instant::now()).then(|| SessionId::of_cookie(cookie))
+    let cookie = session_cookies(headers, &shape.cookie_name).find(|&c| store().admit(Some(c), token, class, Instant::now()))?;
+    Some(SessionId::of_cookie(cookie))
 }
 
 /// Completes when the browser session behind a WebSocket ends; never for a connection that came
