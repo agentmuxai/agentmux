@@ -466,27 +466,28 @@ async fn a_browser_signs_itself_out_and_no_other_browser_with_it() {
     assert_eq!(call(&router, signout(&[("sec-fetch-site", "same-origin")], &cookie_a, &token_a)).await.0, 403);
 }
 
-/// An update keeps the sessions on the server's side; the browser must still be found holding the name an earlier version
-/// gave its cookie, once: it is handed the same value under this server's name. A cookie that is not this server's session
-/// (another instance's on the same computer) is neither accepted nor dropped.
+/// Every server on a computer used to call its cookie `amx-s-default`. A browser signed in under that name is still found,
+/// once: it is handed the same value under this server's name. A cookie there that is not this server's session (another
+/// server's) is neither accepted nor dropped.
 #[tokio::test]
-async fn a_browser_signed_in_before_an_update_is_still_signed_in_after_it() {
+async fn a_browser_signed_in_under_the_former_cookie_name_stays_signed_in() {
     let _only = ONE_AT_A_TIME.lock().await;
     ensure_shape();
     let router = build_router(test_state());
     let (cookie, token) = signed_in_browser(&router).await;
     let value = cookie.split_once('=').expect("a name and a value").1;
     let probe = |cookie: &str| from_browser(Method::GET, "/agentmux/work/boards", cookie, &token, &[]);
-    let held = format!("amx-s-v0-60-102=another-instances; amx-s-v0-60-103={value}");
-    let (status, hs, _) = call(&router, probe(&held)).await;
+    let (status, hs, _) = call(&router, probe(&format!("amx-s-default={value}"))).await;
     assert_ne!(status, 401);
     let set: Vec<&str> = hs.get_all(header::SET_COOKIE).iter().filter_map(|v| v.to_str().ok()).collect();
     assert_eq!(set.len(), 2, "{set:?}");
     assert!(set[0].starts_with(&format!("{cookie};")), "{set:?}");
-    assert!(set[1].starts_with("amx-s-v0-60-103=;") && set[1].contains("Max-Age=0"), "{set:?}");
-    assert!(call(&router, probe(&cookie)).await.1.get(header::SET_COOKIE).is_none(), "nothing more to replace");
+    assert!(set[1].starts_with("amx-s-default=;") && set[1].contains("Max-Age=0"), "{set:?}");
+    let (status, hs, _) = call(&router, probe(&format!("amx-s-default=another-servers; {cookie}"))).await;
+    assert_ne!(status, 401);
+    assert!(hs.get(header::SET_COOKIE).is_none(), "another server's cookie is left alone");
     assert_eq!(call(&router, probe(&format!("other={value}"))).await.0, 401, "under no other name");
-    assert_eq!(call(&router, probe("amx-s-v0-60-103=ended")).await.0, 401, "not by its name");
+    assert_eq!(call(&router, probe("amx-s-default=another-servers")).await.0, 401, "not by its name");
 }
 
 /// `sessions` answers a number, counts only browsers that are fully signed in, and goes down as they sign out.

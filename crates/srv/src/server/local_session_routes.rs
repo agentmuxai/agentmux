@@ -22,12 +22,12 @@ use super::local_proof::{self, Admitted, Channels};
 use super::local_session::{CodeState, Collected, ConfirmHow, RouteClass, SessionId, SessionStore, LOGGED_FAILURES};
 use super::*;
 
-/// The cookie's name is this, then the port srv listens on: two servers on one address keep their own, and an update
-/// keeps the name, as it keeps the address.
+/// The cookie's name is this, then the port srv listens on. A browser keeps one cookie of a name for an address, whatever
+/// the port, so two servers on one computer need two names; an update keeps the port, and so the name.
 const COOKIE_PREFIX: &str = "amx-s-";
-/// Releases up to 0.60.103 named the cookie for the version (`amx-s-v0-60-103`), so a browser signed in before an update
-/// to this one holds its session under such a name.
-const VERSION_NAMED_PREFIX: &str = "amx-s-v";
+/// The name up to 0.60.103: it came from `--instance`, which `agentmux run` does not pass, so every server had this one.
+/// A browser signed in before this change holds its session under it.
+const FORMER_COOKIE_NAME: &str = "amx-s-default";
 /// The per-tab token on a fetch.
 pub(crate) const TOKEN_HEADER: &str = "x-am-session";
 /// The protocol srv selects on `/ws`; the other protocol the page offers is the token.
@@ -573,34 +573,28 @@ pub(crate) fn require_person(session: Option<&SessionId>) -> Result<(), Response
     }
 }
 
-/// The request's cookies, name and value.
-fn cookies(headers: &HeaderMap) -> impl Iterator<Item = (&str, &str)> {
-    hval(headers, "cookie").into_iter().flat_map(|h| h.split(';')).filter_map(|c| c.trim().split_once('='))
-}
-
 fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
-    cookies(headers).find(|(n, _)| *n == name).map(|(_, v)| v)
+    hval(headers, "cookie")?.split(';').filter_map(|c| c.trim().split_once('=')).find(|(n, _)| *n == name).map(|(_, v)| v)
 }
 
-/// The values that may be this browser's session: the cookie under this server's name, then any named for a version. The
-/// name only keeps servers apart; a session is found by the value's digest and needs its token.
-fn session_cookies<'a>(headers: &'a HeaderMap, name: &'a str) -> impl Iterator<Item = &'a str> {
-    let version_named = cookies(headers).filter(|(n, _)| n.starts_with(VERSION_NAMED_PREFIX)).map(|(_, v)| v);
-    cookie_value(headers, name).into_iter().chain(version_named)
+/// The values that may be this browser's session: the cookie under this server's name, then the former one. The name only
+/// keeps servers apart; a session is found by the value's digest and needs its token.
+fn session_cookies<'a>(headers: &'a HeaderMap, name: &str) -> impl Iterator<Item = &'a str> {
+    cookie_value(headers, name).into_iter().chain(cookie_value(headers, FORMER_COOKIE_NAME))
 }
 
-/// What to tell a browser that `session` admitted by a version-named cookie: keep the same value under this server's name,
-/// and drop the old one, so the old name is taken once. Only the name that holds this session is dropped: any other is
-/// another server's on this address, or nobody's. Nothing while this server's own name holds a live session.
+/// What to tell a browser that `session` admitted by the former name: keep the same value under this server's name, and
+/// drop the old cookie, so it is taken once. It is dropped only when it holds this session: otherwise it is another
+/// server's on this address, or nobody's. Nothing while this server's own name holds a live session.
 pub(crate) fn renamed_cookie(headers: &HeaderMap, session: SessionId) -> Option<[HeaderValue; 2]> {
     let shape = SHAPE.get()?;
     let own = cookie_value(headers, &shape.cookie_name);
     if own.is_some_and(|c| store().is_live(SessionId::of_cookie(c), Instant::now())) {
         return None;
     }
-    let (old, value) = cookies(headers).find(|(n, v)| n.starts_with(VERSION_NAMED_PREFIX) && SessionId::of_cookie(v) == session)?;
+    let value = cookie_value(headers, FORMER_COOKIE_NAME).filter(|v| SessionId::of_cookie(v) == session)?;
     let kept = format!("{}={value}; HttpOnly; SameSite=Strict; Path=/", shape.cookie_name);
-    let dropped = format!("{old}=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/");
+    let dropped = format!("{FORMER_COOKIE_NAME}=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/");
     Some([HeaderValue::from_str(&kept).ok()?, HeaderValue::from_str(&dropped).ok()?])
 }
 
