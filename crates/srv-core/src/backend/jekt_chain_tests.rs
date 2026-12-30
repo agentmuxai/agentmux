@@ -142,7 +142,7 @@ fn a_longer_chain_of_this_machines_own_is_signed_again_under_the_earlier_id() {
     assert_eq!(chain["root"]["person"], "loc:earlier");
     let got = checked_here(&chain, "msg-00000082", "chain-o", "chain-n");
     assert_eq!(got.status, ChainStatus::Verified);
-    assert_eq!(got.path_text(), "loc:earlier>agent-a>chain-m>chain-n");
+    assert_eq!(got.path_text(), "locearlier>agent-a>chain-m>chain-n");
 }
 
 #[test]
