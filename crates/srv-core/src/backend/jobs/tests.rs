@@ -572,6 +572,14 @@ async fn a_run_with_a_held_message_blocks_later_slots_until_the_message_ends() {
     rig.sched.deliver_pending().await;
     assert_ne!(rig.store.job_run_get(&manual).unwrap().unwrap().state, state::PENDING);
     assert_eq!(rig.fire_count("j-held"), 1);
+
+    // Paused while its message is held: taken back, neither sent nor missed.
+    let third = rig.sched.fire(&job, Slot::Scheduled(slot + HOUR)).await.run_id.unwrap();
+    rig.store.cron_set_enabled("j-held", false).unwrap();
+    assert_eq!(rig.sched.held_send(&third), crate::backend::cron::HeldSend::Dropped);
+    let run = rig.store.job_run_get(&third).unwrap().unwrap();
+    assert_eq!((run.reason.as_str(), run.ended_at_ms.is_some()), (reason::PAUSED, true));
+    assert_eq!(rig.store.cron_get("j-held").unwrap().unwrap().missed_count, 1, "only the dropped one before");
 }
 
 /// A `drone` job's pending fire goes back through the job's action, never the row's own target and prompt, and one

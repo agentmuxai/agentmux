@@ -45,6 +45,7 @@ use crate::backend::jobs::admission::Admission;
 use crate::backend::jobs::{self, RunLedger};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::cron::{CronJob, FireProof, WRITER_OPERATOR};
+use crate::backend::storage::job_runs;
 use crate::backend::mps::Broker;
 use crate::backend::reactive::types::{InjectionRequest, SchedulerFire, SCHEDULER_SENDER};
 
@@ -89,6 +90,16 @@ pub(crate) enum MissReason {
     TargetStopped,
     /// The job names no target at all ([`CronScheduler::deliver`]).
     TargetMissing,
+}
+
+/// What the hold does with a message now ([`CronScheduler::held_send`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeldSend {
+    Go,
+    /// Pause all is on.
+    Wait,
+    /// Its job was paused or deleted: it has been taken back.
+    Dropped,
 }
 
 /// What one fire's delivery decided, computed once in [`CronScheduler::fire`].
@@ -794,9 +805,13 @@ impl CronScheduler {
         let mut delivered = 0;
         for run in waiting {
             // Its message is in the hold, which delivers it: nothing to send or expire here, only its end to record.
-            if run.reason == crate::backend::storage::job_runs::reason::HELD {
-                if let Some(landed) = runs.held_ended(&run) {
-                    self.end_held(&runs, &run.id, landed.then_some(""));
+            if run.reason == job_runs::reason::HELD {
+                match runs.held_ended(&run) {
+                    Some(landed) => self.end_held(&runs, &run.id, landed.then_some("")),
+                    // Still held: taken back if its job is no longer wanted.
+                    None => {
+                        self.held_send(&run.id);
+                    }
                 }
                 continue;
             }
@@ -870,6 +885,43 @@ impl CronScheduler {
             }
         }
         delivered
+    }
+
+    /// Whether the held message with id `run_id` may be sent now. One that is a run's whose job was paused or deleted
+    /// is taken back here, so asking is enough to drop it. Any message that is not a job run's goes.
+    pub fn held_send(&self, run_id: &str) -> HeldSend {
+        let (Some(runs), Some(jobs_store)) = (self.runs(), &self.jobs_store) else { return HeldSend::Go };
+        let Ok(run) = runs.store().job_run_get(run_id) else { return HeldSend::Wait };
+        let Some(run) = run else { return HeldSend::Go };
+        let waits = run.state == job_runs::state::PENDING && run.reason == job_runs::reason::HELD && run.ended_at_ms.is_none();
+        // A pause ended it while it was held, or while it was being held.
+        let called_off = run.state == job_runs::state::PENDING && run.reason == job_runs::reason::PAUSED && run.ended_at_ms.is_some();
+        if !waits && !called_off {
+            return HeldSend::Go;
+        }
+        let off = called_off
+            || match jobs_store.cron_get(&run.job_id) {
+                Ok(None) => true,
+                // Run now is sent whatever the schedule says, and a one-time job is off once it has fired: its pause
+                // ends the run itself.
+                Ok(Some(job)) => {
+                    run.trigger != jobs::TRIGGER_MANUAL
+                        && job.trigger_kind != crate::backend::jobs::definition::trigger_kind::ONCE
+                        && !job.enabled
+                        && !self.within_age_bound(&job, agentmux_common::time::now_ms())
+                }
+                Err(_) => return HeldSend::Wait,
+            };
+        if off {
+            runs.held_withdraw(run_id);
+            self.publish_changed();
+            return HeldSend::Dropped;
+        }
+        if runs.paused_all().is_some() {
+            HeldSend::Wait
+        } else {
+            HeldSend::Go
+        }
     }
 
     /// The held message of run `run_id` reached its agent on `block_id`. Nothing for a run that waits for no such

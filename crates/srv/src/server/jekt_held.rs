@@ -462,6 +462,9 @@ pub(super) async fn replay_in_order(state: &AppState, row: HeldJekt) -> ReplayOu
             return ReplayOutcome::Deferred;
         }
     }
+    if let Some(outcome) = kept_back(state, &row).await {
+        return outcome;
+    }
     // The transcript-request fields are restored as accepted, never
     // recomputed: the replay addresses the target by UID, and the slug-keyed
     // recompute would lose a forced escalation.
@@ -508,6 +511,19 @@ pub(super) async fn replay_in_order(state: &AppState, row: HeldJekt) -> ReplayOu
         return ReplayOutcome::Dropped;
     }
     count_failed_try(state, &row, error).await
+}
+
+/// How this pass ends for a claimed row that isn't to go now: a job's message, while Pause all is on or once its job
+/// was paused or deleted. `None` delivers.
+async fn kept_back(state: &AppState, row: &HeldJekt) -> Option<ReplayOutcome> {
+    match super::job_actions::held_send(state, row) {
+        crate::backend::cron::HeldSend::Go => None,
+        crate::backend::cron::HeldSend::Wait => {
+            release_claim(state, &row.request_id).await;
+            Some(ReplayOutcome::Deferred)
+        }
+        crate::backend::cron::HeldSend::Dropped => Some(ReplayOutcome::Taken),
+    }
 }
 
 /// A refusal the next pass may not get: counted, and after [`MAX_ATTEMPTS`] of them the row is dropped.

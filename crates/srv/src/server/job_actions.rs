@@ -137,6 +137,14 @@ pub(crate) async fn run_action(state: &AppState, job: CronJob, run_id: &str) -> 
     }
 }
 
+/// Whether the held message `row` may be sent now: a job's is taken back once its job is paused or deleted.
+pub(crate) fn held_send(state: &AppState, row: &crate::backend::storage::jekt_held::HeldJekt) -> crate::backend::cron::HeldSend {
+    if row.source_agent != crate::backend::reactive::types::DRONE_SENDER {
+        return crate::backend::cron::HeldSend::Go;
+    }
+    state.cron_scheduler.held_send(&row.request_id)
+}
+
 /// A held message was delivered: the job run that waited for it, when one did, is running now.
 pub(crate) fn held_landed(state: &AppState, row: &crate::backend::storage::jekt_held::HeldJekt) {
     if row.source_agent != crate::backend::reactive::types::DRONE_SENDER {

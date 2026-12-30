@@ -13,6 +13,9 @@ use std::sync::Mutex;
 use agentmux_common::time::{now_ms, now_secs};
 
 use super::RunLedger;
+
+/// Set in a run's links when its message went from the hold: its Drone run only held it, and says nothing of how it went.
+pub const SENT_FROM_HOLD: &str = "sent_from_hold";
 use crate::backend::storage::jekt_seen::HeldFate;
 use crate::backend::storage::job_runs::{reason, state, JobRun};
 
@@ -43,6 +46,17 @@ impl RunLedger {
         }
     }
 
+    /// Take back the held message of run `run_id`: the run ends `paused`, neither sent nor missed.
+    pub(crate) fn held_withdraw(&self, run_id: &str) {
+        if let Some(Err(e)) = self.mstore.as_ref().map(|m| m.jekt_held_delete_unread(run_id)) {
+            tracing::warn!(run_id, error = %e, "jobs: couldn't withdraw a held message");
+        }
+        if let Err(e) = self.store.job_run_end_one_pending(run_id, reason::PAUSED, now_ms()) {
+            tracing::warn!(run_id, error = %e, "jobs: couldn't end a withdrawn run");
+        }
+        self.run_changed(run_id);
+    }
+
     /// End run `run_id`'s wait: its message reached the agent on the block named (empty when that isn't known), and the
     /// run is running from now; or `None`, the message was dropped. Answers the run as it waited, to the one caller
     /// that ended it.
@@ -50,7 +64,12 @@ impl RunLedger {
         let _one_at_a_time = ENDING.lock().unwrap_or_else(|e| e.into_inner());
         let run = self.held_run(run_id)?;
         match landed_on {
-            Some(block_id) => self.mark_running(&run.id, &run.target_agent_uid, block_id, now_ms() - TURN_MAY_PRECEDE_MS),
+            Some(block_id) => {
+                if let Err(e) = self.store.job_run_add_links(&run.id, &serde_json::json!({ SENT_FROM_HOLD: true })) {
+                    tracing::warn!(run_id = %run.id, error = %e, "jobs: couldn't mark a run as sent from the hold");
+                }
+                self.mark_running(&run.id, &run.target_agent_uid, block_id, now_ms() - TURN_MAY_PRECEDE_MS);
+            }
             None => {
                 if let Err(e) = self.store.job_run_set_undelivered(&run.id, state::MISSED, reason::EXPIRED, now_ms()) {
                     tracing::warn!(run_id = %run.id, error = %e, "jobs: couldn't record a held message that was dropped");

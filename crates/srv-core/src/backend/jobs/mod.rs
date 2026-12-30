@@ -26,7 +26,7 @@ pub mod expect;
 pub mod file_watch;
 pub mod follower;
 pub mod from_template;
-mod held;
+pub mod held;
 pub mod incidents;
 pub mod paused;
 pub mod peer_presence;
