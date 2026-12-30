@@ -63,6 +63,8 @@ interface BookmarkList {
     bookmarksLoading: Accessor<boolean>;
     /** Why the last load or save failed; null once a later one worked. */
     bookmarksError: Accessor<string | null>;
+    /** Why the list could not be read the last time it was asked for; null once it could. */
+    listUnreadable: Accessor<string | null>;
     loadBookmarks: () => Promise<void>;
     /** The saved bookmark for the page being shown, if any. */
     currentBookmark: Accessor<BrowserBookmark | undefined>;
@@ -85,6 +87,9 @@ export function useBookmarkList(model: BrowserViewModel): BookmarkList {
     const [bookmarks, setBookmarks] = createSignal<BrowserBookmark[]>([]);
     const [bookmarksLoading, setBookmarksLoading] = createSignal(false);
     const [bookmarksError, setBookmarksError] = createSignal<string | null>(null);
+    // Cleared by an answer with the list in it, not when a load starts: a menu opened again would
+    // show "No bookmarks yet" until the new load failed.
+    const [listUnreadable, setListUnreadable] = createSignal<string | null>(null);
     // True once loadBookmarks() has resolved successfully at least once in
     // this pane's lifetime. Gates the "Loading…" placeholder to the very
     // first fetch only — see loadBookmarks' comment below for why later
@@ -118,7 +123,9 @@ export function useBookmarkList(model: BrowserViewModel): BookmarkList {
                 setBookmarks(next);
             }
             setHasLoadedBookmarksOnce(true);
+            setListUnreadable(null);
         } catch (e) {
+            setListUnreadable(plainError(e, "load your bookmarks"));
             setBookmarksError(plainError(e, "load your bookmarks", (error) => t("browserBookmarks.loadFailed", { error })));
         } finally {
             setBookmarksLoading(false);
@@ -145,12 +152,13 @@ export function useBookmarkList(model: BrowserViewModel): BookmarkList {
                   });
             setBookmarks(saved.bookmarks);
             setBookmarksError(null);
+            setListUnreadable(null);
         } catch (e) {
             setBookmarksError(plainError(e, "save your bookmarks", (error) => t("browserBookmarks.saveFailed", { error })));
         }
     };
 
-    return { bookmarks, bookmarksLoading, bookmarksError, loadBookmarks, currentBookmark, toggleCurrentBookmark };
+    return { bookmarks, bookmarksLoading, bookmarksError, listUnreadable, loadBookmarks, currentBookmark, toggleCurrentBookmark };
 }
 
 interface StartPage {
@@ -232,20 +240,20 @@ export function useBookmarkMenuItems(
             });
         }
         const saved = list.bookmarks();
-        if (saved.length > 0) {
-            if (items.length > 0) items.push({ label: "", divider: true });
-            for (const b of saved) {
-                items.push({
-                    label: b.title || b.url,
-                    icon: <BookmarkFavicon faviconUrl={b.favicon_url ?? ""} />,
-                    onSelect: () => navigateTo(b.url),
-                });
-            }
-        } else if (items.length > 0) {
-            items.push({ label: "", divider: true });
+        const unreadable = list.listUnreadable();
+        if (items.length > 0) items.push({ label: "", divider: true });
+        // Above the list as it was last read, if it ever was.
+        if (unreadable) {
+            items.push({ label: t("browserBookmarks.unreadable"), description: unreadable, icon: "triangle-exclamation" });
+        } else if (saved.length === 0) {
             items.push({ label: t("browserBookmarks.none"), icon: "bookmark" });
-        } else {
-            items.push({ label: t("browserBookmarks.none"), icon: "bookmark" });
+        }
+        for (const b of saved) {
+            items.push({
+                label: b.title || b.url,
+                icon: <BookmarkFavicon faviconUrl={b.favicon_url ?? ""} />,
+                onSelect: () => navigateTo(b.url),
+            });
         }
         return items;
     });

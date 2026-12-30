@@ -14,6 +14,7 @@ pub mod dream_check;
 pub mod dream_groups;
 pub mod dream_harness;
 pub mod dream_index;
+pub mod dream_index_repair;
 pub mod dream_invariants;
 pub mod dream_metrics;
 pub mod dream_model;

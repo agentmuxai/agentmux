@@ -20,7 +20,7 @@ const scheduled = workflows.filter((w) => /^[ \t]+schedule:[ \t]*$/m.test(w.text
 
 describe("scheduled workflows have an owner", () => {
     it("finds the scheduled workflows it is meant to check", () => {
-        expect(scheduled.map((w) => w.file)).toEqual(expect.arrayContaining(["release-retry.yml", "release-watch.yml", "ci-nightly-build.yml", "cli-hook-contract.yml", "typing-stress.yml"]));
+        expect(scheduled.map((w) => w.file)).toEqual(expect.arrayContaining(["release-retry.yml", "release-watch.yml", "ci-nightly-build.yml", "cli-hook-contract.yml"]));
     });
 
     it("every scheduled workflow carries `# owner: <seat> (<leader>'s seat)`, and the leader is the seat's", () => {

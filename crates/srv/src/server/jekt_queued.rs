@@ -3,14 +3,17 @@
 
 //! The disk copy of a message that so far waits only in its agent's queue (`reactive::queued_copy`): a row of the hold,
 //! claimed while the queue has it. Written: the row goes and its sender is told it arrived. Dropped unwritten: the claim
-//! is given up and the replay delivers it. AgentMux stopped: the claim runs out and the replay delivers it.
+//! is given up and the replay delivers it. Dropped by a turn that began with it: a failed try, counted, and the agent's
+//! held messages wait before the replay tries again (`reactive::start_wait`). AgentMux stopped: the claim runs out and the replay delivers it. A turn a person
+//! stopped: the row goes and both sides are told. Past its time while it waits: the claim is given up and the hold's own
+//! sweep drops the row; a row a queue holds is not swept (`Store::jekt_held_delete_expired_owed`).
 //!
 //! Only a message the hold can give back as it came is kept (`may_keep`).
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use super::AppState;
-use crate::backend::reactive::queued_copy::{CopyTicket, QueuedEnd};
+use crate::backend::reactive::queued_copy::{CopyTicket, QueuedEnd, Undelivered};
 use crate::backend::reactive::types::InjectionRequest;
 use crate::backend::storage::store::Store;
 
@@ -49,7 +52,7 @@ fn may_keep(state: &AppState, req: &InjectionRequest) -> bool {
 }
 
 /// Runs inside the delivery, so the row is there before the sender is answered.
-fn keep(state: &AppState, req: &InjectionRequest, id: &str, uid: &str, ticket: CopyTicket) {
+pub(super) fn keep(state: &AppState, req: &InjectionRequest, id: &str, uid: &str, ticket: CopyTicket) {
     if ticket.end() == Some(QueuedEnd::Written) {
         return;
     }
@@ -66,6 +69,9 @@ fn keep(state: &AppState, req: &InjectionRequest, id: &str, uid: &str, ticket: C
     }
     match kept {
         Ok(true) => {
+            if let Ok(Some(row)) = state.mstore.jekt_held_unread_get(uid, id) {
+                ticket.set_deadline(row.deadline_ms());
+            }
             let mut waiting = waiting();
             waiting.retain(|w| !(Arc::ptr_eq(&w.mstore, &state.mstore) && w.id == id));
             waiting.push(Waiting { mstore: state.mstore.clone(), id: id.to_string(), uid: uid.to_string(), ticket });
@@ -90,6 +96,7 @@ pub(super) async fn settle(state: &AppState) {
             if !Arc::ptr_eq(&w.mstore, &state.mstore) {
                 return true;
             }
+            w.ticket.expire(now);
             match w.ticket.end() {
                 Some(how) => {
                     ended.push((w.id.clone(), w.uid.clone(), how, w.ticket.ended_at_ms()));
@@ -116,11 +123,26 @@ pub(super) async fn settle(state: &AppState) {
                 other => other.map(|_| ()),
             },
             QueuedEnd::Lost => state.mstore.jekt_held_release_claim(&id),
+            // The agent waits from here on, so a turn that fails each time is not started again at once.
+            QueuedEnd::TryFailed => match state.mstore.jekt_held_unread_get(&uid, &id) {
+                Ok(Some(row)) => {
+                    let why = "the turn ended before the message reached the agent".to_string();
+                    match super::jekt_held::gave_up_after_a_try(state, &row, why).await {
+                        true => Ok(()),
+                        false => state.mstore.jekt_held_release_claim(&id),
+                    }
+                }
+                other => other.map(|_| ()),
+            },
             QueuedEnd::Discarded => state.mstore.jekt_held_delete(&id),
             // Whoever gave it up writes the notes; the receipt goes from the row, which only the copy has.
             QueuedEnd::Undelivered(why) => {
                 if let Ok(Some(row)) = state.mstore.jekt_held_unread_get(&uid, &id) {
                     super::undelivered::receipt(&row, why);
+                    // A stop is said by whoever keeps the copy: the controller only ended it.
+                    if why == Undelivered::Stopped {
+                        super::undelivered::row_note(state, &row, why);
+                    }
                 }
                 state.mstore.jekt_held_delete(&id)
             }
@@ -128,5 +150,60 @@ pub(super) async fn settle(state: &AppState) {
         if let Err(e) = done {
             tracing::warn!(target_uid = %uid, error = %e, "could not finish a queued message's copy");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::reactive::queued_copy::QueuedCopy;
+
+    #[tokio::test]
+    async fn a_turn_that_ends_without_writing_a_message_is_a_counted_try_and_its_agent_waits() {
+        let state = crate::server::tests::test_state();
+        let request = InjectionRequest {
+            target_agent: "busy".into(),
+            message: "hello".into(),
+            source_agent: Some("tester".into()),
+            delivery_tier: Some("host".into()),
+            request_id: Some("req-turn-failed".into()),
+            audit_source_uid: "uid-tester".into(),
+            ..Default::default()
+        };
+        let (copy, ticket) = QueuedCopy::new();
+        copy.turn_began();
+        keep(&state, &request, "req-turn-failed", "uid-turn-failed", ticket);
+        drop(copy);
+        settle(&state).await;
+        let row = state.mstore.jekt_held_unread_get("uid-turn-failed", "req-turn-failed").unwrap().expect("kept");
+        assert_eq!(row.attempts, 1);
+        assert!(super::super::jekt_held::waits_after_a_failed_try(&state, "uid-turn-failed"), "not at once");
+        assert!(state.mstore.jekt_held_claim_for_replay("req-turn-failed", agentmux_common::time::now_ms()).unwrap(), "free for when the agent runs");
+    }
+
+    #[tokio::test]
+    async fn a_message_past_its_time_in_a_queue_is_neither_run_nor_swept_until_the_queue_gives_it_up() {
+        let state = crate::server::tests::test_state();
+        let request = InjectionRequest {
+            target_agent: "busy".into(),
+            message: "hello".into(),
+            source_agent: Some("tester".into()),
+            delivery_tier: Some("host".into()),
+            request_id: Some("req-expired".into()),
+            audit_source_uid: "uid-tester".into(),
+            expires_at_ms: Some(agentmux_common::time::now_ms() - 1),
+            ..Default::default()
+        };
+        let (copy, ticket) = QueuedCopy::new();
+        copy.queued();
+        keep(&state, &request, "req-expired", "uid-busy", ticket);
+        assert!(copy.is_over(), "no turn starts with it");
+        let now = agentmux_common::time::now_ms();
+        let row = || state.mstore.jekt_held_unread_get("uid-busy", "req-expired").unwrap();
+        state.mstore.jekt_held_delete_expired(now).unwrap();
+        assert!(row().is_some(), "a queue holds it: its sender is not told yet");
+        settle(&state).await;
+        state.mstore.jekt_held_delete_expired(now).unwrap();
+        assert!(row().is_none(), "given up, and dropped");
     }
 }

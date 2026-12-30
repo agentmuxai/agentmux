@@ -441,10 +441,10 @@ fn interrupt_needs_a_running_turn() {
 #[test]
 fn a_process_that_ends_mid_turn_reports_it_once() {
     let mut s = opened(None);
-    assert!(!s.process_ended());
+    assert!(!s.process_ended(false));
     let mut s = opened(None);
     send(&mut s, "a");
-    assert!(s.process_ended());
+    assert!(s.process_ended(false));
     assert!(!s.turn_active());
     assert_eq!(s.session_id(), None);
 }
@@ -1155,6 +1155,81 @@ async fn a_note_counts_as_delivered_only_once_muse_has_the_words() {
     }
 }
 
+/// A message waiting for the session says it is written only when its turn's line goes to the host.
+#[test]
+fn a_waiting_message_says_written_only_when_its_turn_is_sent() {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd};
+    let (copy, ticket) = QueuedCopy::new();
+    let mut origin = MessageOrigin::system();
+    origin.copy = copy;
+    let c = controller();
+    let (tx, _rx) = tokio::sync::mpsc::channel::<String>(8);
+    let mut inner = c.inner.lock().unwrap();
+    inner.stdin_tx = Some(tx);
+    let init = inner.session.begin("C:/a".into(), Map::new(), None);
+    inner.session.prompt("held", Some(&RecordOrigin::new(origin))).unwrap();
+    inner.session.prompt("live", None).unwrap();
+    assert!(ticket.is_queued());
+    let fx = inner.session.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
+    write_to_host("msp-test-block", &mut inner, &fx);
+    assert_eq!(ticket.end(), None, "the session is not open yet");
+    let start = id_of(&fx.send[1]);
+    let fx = inner.session.on_message(&json!({"jsonrpc": "2.0", "id": start, "result": {"session": {"sessionId": "s1"}}}));
+    write_to_host("msp-test-block", &mut inner, &fx);
+    assert_eq!(ticket.end(), Some(QueuedEnd::Written));
+}
+
+/// A stop keeps a waiting message that has a disk copy for the next process; a process that dies by itself counts a try.
+#[test]
+fn a_waiting_message_with_a_disk_copy_is_kept_by_a_stop_and_a_crash_counts_a_try() {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd};
+    for stopped in [true, false] {
+        let (copy, ticket) = QueuedCopy::new();
+        let mut origin = MessageOrigin::system();
+        origin.copy = copy;
+        let mut s = MspSession::new();
+        s.begin("C:/a".into(), Map::new(), None);
+        s.prompt("from an agent", Some(&RecordOrigin::new(origin))).unwrap();
+        s.prompt("typed", None).unwrap();
+        s.process_ended(stopped);
+        assert!(!s.turn_active(), "nothing waits on a process that is gone");
+        assert_eq!(ticket.end(), (!stopped).then_some(QueuedEnd::TryFailed));
+        let init = s.begin("C:/a".into(), Map::new(), None);
+        assert_eq!(s.turn_active(), stopped, "the next process takes what the stop kept");
+        let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
+        let start = id_of(&fx.send[1]);
+        let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": start, "result": {"session": {"sessionId": "s1"}}}));
+        let sent = fx.send.iter().any(|line| line.contains("from an agent") && !line.contains("typed"));
+        assert_eq!(sent, stopped);
+    }
+}
+
+/// A message that had a copy kept, sent straight to a session that is open and idle, says it is written.
+#[tokio::test]
+async fn a_message_sent_straight_to_an_open_session_says_written() {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd};
+    let (copy, ticket) = QueuedCopy::new();
+    let mut origin = MessageOrigin::system();
+    origin.copy = copy;
+    let c = controller();
+    let (tx, _rx) = tokio::sync::mpsc::channel::<String>(8);
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        let init = inner.session.begin("C:/a".into(), Map::new(), None);
+        let fx = inner.session.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
+        write_to_host("msp-test-block", &mut inner, &fx);
+        let start = id_of(&fx.send[1]);
+        let fx = inner.session.on_message(&json!({"jsonrpc": "2.0", "id": start, "result": {"session": {"sessionId": "s1"}}}));
+        write_to_host("msp-test-block", &mut inner, &fx);
+    }
+    c.send_message("now".into(), None, Some(&RecordOrigin::new(origin))).unwrap();
+    assert_eq!(ticket.end(), Some(QueuedEnd::Written));
+}
+
 /// Two messages that waited for the session, of which one carries a note: they go as one turn with no single source, and
 /// the note has gone all the same.
 #[tokio::test]
@@ -1189,4 +1264,68 @@ async fn a_note_in_one_of_two_waiting_messages_counts_as_delivered_when_muse_has
         write_to_host(block, &mut inner, &fx);
     }
     assert!(seen.load(Ordering::SeqCst), "written");
+}
+
+/// What a stop keeps is still dropped when its sender's person is removed, so the next process is not given it.
+#[test]
+fn a_removed_persons_message_kept_by_a_stop_is_not_given_to_the_next_process() {
+    use crate::backend::message_origin::{MessageOrigin, OriginPerson, OriginRelation, RecordOrigin};
+    use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd};
+    let (copy, ticket) = QueuedCopy::new();
+    let mut origin = MessageOrigin::from_sender("their-agent");
+    origin.person = Some(OriginPerson { id: "loc:pat".into(), name: "Pat".into(), relation: OriginRelation::Other });
+    origin.copy = copy;
+    let c = controller();
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.session.begin("C:/a".into(), Map::new(), None);
+        inner.session.prompt("theirs", Some(&RecordOrigin::new(origin))).unwrap();
+        inner.session.process_ended(true);
+    }
+    assert_eq!(c.drop_queued_from(&["loc:pat".to_string()]), 1);
+    assert_eq!(ticket.end(), Some(QueuedEnd::Discarded));
+    let mut inner = c.inner.lock().unwrap();
+    inner.session.begin("C:/a".into(), Map::new(), None);
+    assert!(!inner.session.turn_active(), "nothing left for the next process");
+}
+
+#[test]
+fn a_session_that_opens_with_everything_waiting_over_is_not_working() {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    use crate::backend::reactive::queued_copy::QueuedCopy;
+    let (copy, ticket) = QueuedCopy::new();
+    let mut origin = MessageOrigin::system();
+    origin.copy = copy;
+    let mut s = MspSession::new();
+    let init = s.begin("C:/a".into(), Map::new(), None);
+    s.prompt("from an agent", Some(&RecordOrigin::new(origin))).unwrap();
+    ticket.stop();
+    let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
+    let start = id_of(&fx.send[1]);
+    let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": start, "result": {"session": {"sessionId": "s1"}}}));
+    assert_eq!(methods(&fx), ["model/list"]);
+    assert_eq!(fx.turn_active, Some(false), "the waiting message had set the turn running");
+}
+
+/// A stop as the session opens closes stdin before the waiting message can be written: it waits with the rest, and the
+/// stopped process leaves it for the next one instead of counting a try.
+#[test]
+fn a_message_taken_for_a_session_that_is_stopped_waits_again() {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    use crate::backend::reactive::queued_copy::QueuedCopy;
+    let (copy, ticket) = QueuedCopy::new();
+    let mut origin = MessageOrigin::system();
+    origin.copy = copy;
+    let c = controller();
+    let mut inner = c.inner.lock().unwrap();
+    let init = inner.session.begin("C:/a".into(), Map::new(), None);
+    inner.session.prompt("from an agent", Some(&RecordOrigin::new(origin))).unwrap();
+    let fx = inner.session.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
+    let start = id_of(&fx.send[1]);
+    let fx = inner.session.on_message(&json!({"jsonrpc": "2.0", "id": start, "result": {"session": {"sessionId": "s1"}}}));
+    write_to_host("msp-test-block", &mut inner, &fx);
+    drop(fx);
+    inner.session.process_ended(true);
+    assert_eq!(ticket.end(), None);
+    assert!(inner.session.held.is_some(), "kept for the next process");
 }

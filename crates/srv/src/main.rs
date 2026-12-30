@@ -227,7 +227,7 @@ async fn app_main() {
     bootstrap::spawn_state_services(&state);
     bootstrap::publish_instance_record(&state);
     // A headless srv that serves its own UI signs a browser in on its web port.
-    server::local_session_routes::enable(net.web_addr.port(), &config.instance_id);
+    server::local_session_routes::enable(net.web_addr.port());
     let routers = build_routers(state.clone());
     backend::container::listener::set_router(routers.container);
     let router = routers.full;

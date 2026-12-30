@@ -173,6 +173,16 @@ describe("signed in", () => {
         expect(signOut()).toBeTruthy();
     });
 
+    // The "about to end" notice opens this card while the sign-in is still good.
+    it.each([
+        ["offers", 1, 1],
+        ["does not offer", 30, 0],
+    ])("%s to sign in again with %i days left", async (_, days, offered) => {
+        rpc.MuxBusStatusCommand.mockResolvedValue({ ...SIGNED_IN, signInEndsAt: Math.floor(Date.now() / 1000) + days * 24 * 3600 });
+        await openTile();
+        await waitFor(() => expect(screen.queryAllByRole("button", { name: "Sign in again" })).toHaveLength(offered));
+    });
+
     it("says when messages are reconnecting", async () => {
         rpc.MuxBusStatusCommand.mockResolvedValue({ ...SIGNED_IN, delivery: { state: "reconnecting", since_ms: 3 } });
         await openTile();
@@ -445,6 +455,17 @@ describe("links and the filter", () => {
         followLink();
         await screen.findByRole("group", { name: "Connect AgentMux" });
         expect(rpc.MuxBusLoginCommand).not.toHaveBeenCalled();
+    });
+
+    // The notice opens Connectors itself, so the card can be shown before the sign-in's status is read.
+    it("keeps the card open when the status is read after the link", async () => {
+        let read = (_: unknown) => {};
+        const status = new Promise((resolve) => (read = resolve));
+        rpc.MuxBusStatusCommand.mockReturnValue(status);
+        followLink();
+        await new Promise((r) => setTimeout(r, 100));
+        read({ ...SIGNED_IN, signInEndsAt: Math.floor(Date.now() / 1000) + 24 * 3600 });
+        await screen.findByRole("button", { name: "Sign in again" });
     });
 
     it.each(["AgentMux", "Cloud", "messages", "GitHub", "assistants", EMAIL])("is found by %s", async (word) => {

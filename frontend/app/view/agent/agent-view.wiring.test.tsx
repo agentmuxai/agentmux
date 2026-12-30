@@ -137,6 +137,7 @@ vi.mock("./hooks/useShellLogBridge", () => ({
 vi.mock("./hooks/useSnapshotPersistence", () => ({ useSnapshotPersistence: h.hook("useSnapshotPersistence") }));
 vi.mock("./hooks/useTurnEndSweep", () => ({ useTurnEndSweep: h.hook("useTurnEndSweep") }));
 vi.mock("./hooks/useTurnLedger", () => ({ useTurnLedger: h.hook("useTurnLedger") }));
+vi.mock("./hooks/useRunningTurnReport", () => ({ useRunningTurnReport: h.hook("useRunningTurnReport") }));
 vi.mock("./hooks/useTurnReconciliation", () => ({ useFocusRepoll: h.hook("useFocusRepoll"), useHeldMessageDelivery: h.hook("useHeldMessageDelivery") }));
 vi.mock("./hooks/useWorkingIndicator", () => ({ useWorkingIndicator: h.hook("useWorkingIndicator", () => h.fns.working) }));
 vi.mock("./useAgentStream", () => ({ useAgentStream: h.hook("useAgentStream", () => h.fns.bgTasks) }));

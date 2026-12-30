@@ -249,6 +249,8 @@ pub fn note_delivered(block_id: &str, key: &str, text: &str) {
 /// `prompt` was written to the agent in `block_id`: what waits for the notes in it runs. For a controller that queues messages as
 /// text, without the keys of the notes they carry.
 pub fn written_in(block_id: &str, prompt: &str) {
+    // Words reached the agent: what waited after a failed try goes.
+    super::start_wait::end(block_id);
     let written: Vec<(String, String)> = {
         let waiting = WHEN_DELIVERED.lock().unwrap_or_else(|e| e.into_inner());
         let here = waiting.iter().filter(|((block, _), (text, _))| block == block_id && prompt.contains(text.as_str()));

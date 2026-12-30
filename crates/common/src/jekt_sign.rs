@@ -497,6 +497,13 @@ fn base32_lower_nopad(bytes: &[u8]) -> String {
     out
 }
 
+/// The instance id of the key a key id names. A Jekt quote names its signer by the whole hash (unpadded base64url); an instance
+/// id is the first 128 bits of the same hash. `None` for anything that is not a key id.
+pub fn wan_instance_id_of_key_id(key_id: &str) -> Option<String> {
+    let digest = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(key_id).ok()?;
+    (digest.len() == 32).then(|| base32_lower_nopad(&digest[..16]))
+}
+
 /// An instance's id: the first 128 bits of `SHA-256(instance public key)`,
 /// lowercase unpadded base32 — 26 chars of `[a-z2-7]` (§2.2).
 ///

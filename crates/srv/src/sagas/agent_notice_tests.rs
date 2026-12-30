@@ -88,6 +88,25 @@ async fn stop_it_refuses_once_and_a_second_stop_is_too_late() {
     assert_eq!(decide(&state, &card.id, "now").unwrap(), "too_late", "it ended");
 }
 
+/// What the computer sleeping, or srv being suspended, looks like to a countdown's task: it runs long after its time,
+/// and before whatever the person pressed meanwhile is read.
+async fn stand_still() {
+    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    std::thread::sleep(std::time::Duration::from_millis(2_500));
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+}
+
+#[tokio::test]
+async fn stop_it_pressed_while_srv_stood_still_wins() {
+    let state = with_window().await;
+    let n = notice(Kind::Spawn);
+    let task = spawn_announce(&state, n.clone(), Duration::from_millis(100));
+    let card = card_for(&n.block_id).await;
+    stand_still().await;
+    assert_eq!(decide(&state, &card.id, "veto").unwrap(), "stopped", "nobody had had the chance to stop it");
+    assert_eq!(task.await.unwrap(), Outcome::Stopped);
+}
+
 #[tokio::test]
 async fn start_now_skips_the_wait() {
     let state = with_window().await;

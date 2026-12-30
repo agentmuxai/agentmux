@@ -782,6 +782,8 @@ impl Store {
             )?;
             (rows, moved.unwrap_or(false))
         };
+        // Changed settings may be what let it run: what waits after a failed try is tried again.
+        crate::backend::reactive::start_wait::end_for_agent(&agent.id);
         // Reflect the persisted timestamp back to the caller's struct so an
         // RPC response carries the fresh value, not the pre-update one.
         agent.updated_at = now;

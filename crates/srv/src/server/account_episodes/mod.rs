@@ -715,6 +715,7 @@ pub(crate) fn clear_pane_failure_and_mark(
         return false;
     }
 
+    crate::backend::reactive::start_wait::end(block_id);
     crate::backend::reactive::held_jekt_wake().notify_one();
     crate::backend::blockcontroller::core::broadcast_block_update(store, event_bus, block_id);
     true
@@ -740,6 +741,7 @@ pub fn after_sign_in(account_id: &str) {
     let account_id = account_id.to_string();
     let run = move || {
         resume::start(clear_signed_out_panes(&rt.state.mstore, &rt.state.identity_store, &rt.state.event_bus, &account_id), agentmux_common::time::now_ms());
+        crate::server::restart_resume::sign_in_returned(&rt.state);
     };
     match tokio::runtime::Handle::try_current() {
         Ok(handle) => drop(handle.spawn_blocking(run)),
@@ -754,6 +756,7 @@ pub fn lift_refused_sign_in(account_id: &str) {
     let account_id = account_id.to_string();
     let run = move || {
         clear_signed_out_panes(&rt.state.mstore, &rt.state.identity_store, &rt.state.event_bus, &account_id);
+        crate::server::restart_resume::sign_in_returned(&rt.state);
     };
     match tokio::runtime::Handle::try_current() {
         Ok(handle) => drop(handle.spawn_blocking(run)),
@@ -878,6 +881,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
                 return Err("identity.account.signed_in: account_id is required".to_string());
             }
             // The agents of the account's provider that have no account are linked to it first, so the clearing reaches them (#50889).
+            let server = s.clone();
             let cleared = tokio::task::spawn_blocking(move || {
                 link_unlinked::link(&s, &req.account_id);
                 forget_address(&s, &req.account_id);
@@ -887,6 +891,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
             .map_err(|e| e.to_string())?;
             let count = cleared.len();
             resume::start(cleared, agentmux_common::time::now_ms());
+            crate::server::restart_resume::sign_in_returned(&server);
             Ok(IdentityAccountSignedInResult { cleared: u32::try_from(count).unwrap_or(u32::MAX) })
         }
     });
@@ -953,3 +958,6 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "start_after_sign_in_tests.rs"]
+mod start_after_sign_in_tests;
