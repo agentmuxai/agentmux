@@ -70,7 +70,7 @@ pub(super) fn holding(holder: &str) -> Option<Entry> {
 
 /// A test's connection, beside what other tests listed.
 #[cfg(test)]
-pub(super) fn remember_also(entry: &Entry) {
+pub(crate) fn remember_also(entry: &Entry) {
     if let Ok(mut known) = KNOWN.lock() {
         known.push(entry.clone());
     }

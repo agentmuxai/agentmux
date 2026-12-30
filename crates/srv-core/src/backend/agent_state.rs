@@ -85,6 +85,7 @@ fn launch_mark_holds(block: &Block, status: &blockcontroller::BlockControllerRun
 /// A turn on `block_id` succeeded, so its launch is past any sign-in: drop a mark left behind. Writes only when there is one.
 /// BLOCKING.
 pub fn clear_launch_mark(block_id: &str, mstore: &Option<std::sync::Arc<Store>>, event_bus: &Option<std::sync::Arc<crate::backend::eventbus::EventBus>>) {
+    crate::backend::reactive::start_wait::end(block_id);
     let Some(store) = mstore else { return };
     if !store.get::<Block>(block_id).ok().flatten().is_some_and(|b| launch_blocked_on_sign_in(&b)) {
         return;

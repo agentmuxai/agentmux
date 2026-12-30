@@ -102,6 +102,8 @@ pub fn install_shutdown_handlers(watch_stdin: bool) -> tokio_util::sync::Cancell
 pub fn register_shutdown(token: &tokio_util::sync::CancellationToken, web_port: u16) {
     crate::server::local_session_routes::set_shutdown(token.clone());
     crate::backend::update::handover::set_context(web_port, token.clone());
+    // An upgrade starts the new version with the public address this one serves under.
+    crate::backend::update::handover::note_public_origin(crate::headless::public_origin());
 }
 
 /// Periodic WAL checkpoint — prevents unbounded WAL file growth during

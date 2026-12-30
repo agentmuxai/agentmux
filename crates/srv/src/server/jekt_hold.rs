@@ -685,8 +685,16 @@ pub(super) fn held_row(req: &InjectionRequest, request_id: String, now: i64) -> 
         attempts: 0,
         last_error: String::new(),
         hold_reason: String::new(),
-        wan_json: noting_no_reply(wan_json_of(req), req),
+        wan_json: noting_proof(noting_no_reply(wan_json_of(req), req), req),
     }
+}
+
+/// `wan_json` with who the sender was proven to be (`jekt_sender`), which the replay gives the message back.
+fn noting_proof(wan_json: String, req: &InjectionRequest) -> String {
+    let Some(proof) = req.sender_proof.as_deref() else { return wan_json };
+    let mut kept = serde_json::from_str(&wan_json).ok().filter(serde_json::Value::is_object).unwrap_or_else(|| json!({}));
+    kept["proof"] = json!(proof);
+    kept.to_string()
 }
 
 /// `wan_json` with the fact that no reply was wanted, so the replay asks the same of the message at any age, after a

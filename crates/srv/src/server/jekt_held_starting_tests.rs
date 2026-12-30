@@ -407,6 +407,7 @@ async fn a_held_message_the_agent_keeps_refusing_is_dropped_after_twenty_tries()
     held(&t, "req-refused");
     // The handler's rate limit lets ten through a second; a try it holds back is not counted.
     for _ in 0..100 {
+        crate::backend::reactive::start_wait::end_for_agent(&t.uid); // the wait after the last try is over
         replay_pass(&t.state).await;
         if on_disk(&t, "req-refused") == 0 {
             break;
@@ -448,6 +449,7 @@ async fn the_sender_and_the_agent_hear_that_a_held_message_was_given_up() {
     held(&t, "req-given-up");
     // The handler's rate limit lets ten through a second; a try it holds back is not counted.
     for _ in 0..100 {
+        crate::backend::reactive::start_wait::end_for_agent(&t.uid); // the wait after the last try is over
         replay_pass(&t.state).await;
         if on_disk(&t, "req-given-up") == 0 {
             break;
@@ -538,4 +540,79 @@ async fn held_messages_going_ahead_do_not_get_the_new_one_refused() {
 
     assert_eq!(v["success"], true, "{v}");
     assert_eq!(t.deliveries.lock().unwrap().len(), 11);
+}
+
+/// After a failed try the sweep leaves the agent alone; a new message keeps its place behind what waits and has the row
+/// tried once, in order.
+#[tokio::test]
+async fn after_a_failed_try_a_new_message_waits_its_turn_and_has_the_row_tried() {
+    let t = starting_agent();
+    t.controller.store(true, Ordering::SeqCst);
+    testing::controller_arrived(&t.block_id);
+    let sent = agentmux_common::time::now_ms() - 1_000;
+    let mut row = crate::server::jekt_hold::held_row(&request(&t.slug, "req-first"), "req-first".to_string(), sent);
+    row.target_uid = t.uid.clone();
+    t.state.mstore.jekt_held_insert(&row).unwrap();
+    crate::backend::reactive::start_wait::begin(&t.uid, &t.block_id);
+    let outcomes = replay_pass(&t.state).await;
+    assert!(outcomes.iter().all(|(id, _)| id != "req-first"), "{outcomes:?}");
+    assert_eq!(t.asked.load(Ordering::SeqCst), 0, "the sweep tried nothing");
+
+    let v = crate::server::reactive::deliver(&t.state, crate::server::ReactiveAuthVia::FullAuthKey, "", request(&t.slug, "req-second")).await;
+    assert_eq!((v["held"].as_bool(), v["held_reason"].as_str()), (Some(true), Some("not_running")), "{v}");
+    assert_eq!(t.asked.load(Ordering::SeqCst), 0, "it did not go ahead of the first");
+
+    replay_pass(&t.state).await;
+    let deliveries = t.deliveries.lock().unwrap();
+    assert_eq!(deliveries.len(), 2, "{deliveries:?}");
+    assert!(deliveries[0].contains("MSGID=req-first") && deliveries[1].contains("MSGID=req-second"), "{deliveries:?}");
+}
+
+/// Two messages whose turns fail are one try each, and then the agent waits: neither starts the other again.
+#[tokio::test]
+async fn two_waiting_messages_whose_turns_fail_do_not_start_each_other_again() {
+    use crate::backend::reactive::queued_copy::QueuedCopy;
+    let t = starting_agent();
+    t.controller.store(true, Ordering::SeqCst);
+    testing::controller_arrived(&t.block_id);
+    for id in ["req-fails-a", "req-fails-b"] {
+        let (copy, ticket) = QueuedCopy::new();
+        copy.turn_began();
+        crate::server::jekt_queued::keep(&t.state, &request(&t.slug, id), id, &t.uid, ticket);
+        drop(copy);
+    }
+    let outcomes = replay_pass(&t.state).await;
+    assert!(outcomes.is_empty(), "{outcomes:?}");
+    assert_eq!((attempts(&t, "req-fails-a"), attempts(&t, "req-fails-b")), (Some(1), Some(1)));
+    assert!(replay_pass(&t.state).await.is_empty());
+    assert_eq!(t.asked.load(Ordering::SeqCst), 0, "nothing was started again");
+}
+
+/// An urgent resend during the wait takes the place of the held copy of its words: one row, not two, and the copy's receipt is
+/// still made when the resend lands.
+#[tokio::test]
+async fn an_urgent_resend_during_the_wait_replaces_the_held_copy_of_its_words() {
+    use crate::backend::jekt_receipts::{take_waiting, tell_when_resent};
+    let t = starting_agent();
+    t.controller.store(true, Ordering::SeqCst);
+    testing::controller_arrived(&t.block_id);
+    let sent = agentmux_common::time::now_ms() - 1_000;
+    let mut row = crate::server::jekt_hold::held_row(&request(&t.slug, "req-idle-copy"), "req-idle-copy".to_string(), sent);
+    row.target_uid = t.uid.clone();
+    row.hold_reason = crate::backend::cold_hold::REASON_IDLE.to_string();
+    row.wan_json = serde_json::json!({"owed": {"msg": "m-first", "env": "hash", "from": "loap", "to": "sender"}}).to_string();
+    t.state.mstore.jekt_held_insert(&row).unwrap();
+    crate::backend::reactive::start_wait::begin(&t.uid, &t.block_id);
+
+    let resend = request(&t.slug, "req-urgent-again");
+    let v = crate::server::reactive::deliver(&t.state, crate::server::ReactiveAuthVia::FullAuthKey, "", resend).await;
+    assert_eq!((v["held"].as_bool(), v["held_reason"].as_str()), (Some(true), Some("not_running")), "{v}");
+    assert_eq!((on_disk(&t, "req-idle-copy"), on_disk(&t, "req-urgent-again")), (0, 1));
+    let owed = take_waiting("req-urgent-again");
+    assert_eq!(owed.len(), 1, "the copy's receipt waits for the resend");
+    tell_when_resent("req-urgent-again", owed);
+
+    replay_pass(&t.state).await;
+    assert_eq!(t.deliveries.lock().unwrap().len(), 1, "the words go once");
+    assert_eq!(take_waiting("req-urgent-again"), vec![], "told when the resend landed");
 }

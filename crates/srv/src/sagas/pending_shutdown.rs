@@ -14,6 +14,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 
+use crate::backend::countdown;
 use crate::server::AppState;
 
 mod batch;
@@ -116,9 +117,10 @@ impl Action {
     }
 }
 
-/// How long a caller should wait, at least, for a request with this deadline.
+/// How long a caller should wait, at least, for a request with this deadline: silence decides a margin after the
+/// 0:00 the person sees.
 pub fn wait_at_least_ms(deadline_ms: i64) -> u64 {
-    (deadline_ms - now_ms()).max(0) as u64
+    (deadline_ms + countdown::MARGIN.as_millis() as i64 - now_ms()).max(0) as u64
 }
 
 struct Entry {
@@ -406,16 +408,28 @@ pub(crate) fn request_within(
     view
 }
 
+/// srv stood still through the end of the window: a new one starts, and the banner and the toast show it, so Keep
+/// running can still be pressed.
+fn extend(state: &AppState, request_id: &str, deadline_ms: i64) {
+    let mut map = entries();
+    let Some(e) = map.get_mut(request_id).filter(|e| e.view.status == "pending") else { return };
+    e.view.deadline_ms = deadline_ms;
+    // Published and raised under the lock, so a Keep running answered meanwhile takes the banner and the toast down
+    // after this, never before. Neither waits for the lock: the toast's own look at it is on another thread.
+    for b in &e.covers {
+        publish_pending(state, b, &e.view);
+    }
+    raise_toast(state, &e.view);
+}
+
 /// Wait out the window (or the user's Keep running / Close now), then run what was asked and settle.
 fn spawn_window(state: &AppState, v: PendingView, window: std::time::Duration) {
     let kept = entries().get(&v.request_id).map(|e| e.kept.clone());
     let state = state.clone();
     tokio::spawn(async move {
         if let Some(kept) = kept {
-            tokio::select! {
-                _ = tokio::time::sleep(window) => {}
-                _ = kept.notified() => {}
-            }
+            let until = v.deadline_ms.max(0) as u64;
+            countdown::wait_out(until, countdown::margin_for(window), kept.notified(), |to| extend(&state, &v.request_id, to as i64)).await;
         }
         let Some(action) = begin(&v.request_id) else {
             return; // kept by the user
@@ -544,7 +558,13 @@ fn raise_toast(state: &AppState, view: &PendingView) {
         labels: None,
     };
     // `emit_shutdown` reads the block (blocking): off the async workers.
-    tokio::task::spawn_blocking(move || router.emit_shutdown(&block, Some(body), info));
+    tokio::task::spawn_blocking(move || {
+        router.emit_shutdown(&block, Some(body), info);
+        // An answer given while this was on its way retracted a toast that was not there yet.
+        if active_for(&block).is_none() {
+            router.resolve_nonblocking(&block, crate::backend::notify::policy::Family::Shutdown);
+        }
+    });
 }
 
 /// The OS notification's body for a pending shutdown. App-controlled text and
@@ -1182,5 +1202,24 @@ mod tests {
         // A pane with no agent in it has no conversation to keep: no My Agents claim.
         assert_eq!(toast_body(&PendingView { effect: "close_pane", ..stop.clone() }), "Settings asked to close it.");
         assert!(toast_body(&PendingView { effect: "close_tab", ..stop }).contains("My Agents"));
+    }
+
+    /// What the computer sleeping, or srv being suspended, looks like to a countdown's task: it runs long after its time,
+    /// and before whatever the person pressed meanwhile is read.
+    async fn stand_still() {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        std::thread::sleep(std::time::Duration::from_millis(2_500));
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+
+    #[tokio::test]
+    async fn keep_running_pressed_while_srv_stood_still_wins() {
+        let state = test_state();
+        let v = request_within(&state, "blk-stall", "asker", "FleetBulkStop", "", Action::Stop { signal: None, stop_background: None }, std::time::Duration::from_millis(100));
+        stand_still().await;
+        let waiting = status(&v.request_id).unwrap();
+        assert_eq!(waiting.status, "pending", "nobody has had the chance to keep it");
+        assert!(waiting.deadline_ms >= now_ms() + 10_000, "a new countdown, which the banner shows");
+        assert_eq!(keep(&state, "blk-stall", &v.request_id), "kept_by_user");
     }
 }

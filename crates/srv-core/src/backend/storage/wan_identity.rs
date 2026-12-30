@@ -47,6 +47,7 @@ use super::signing_key_seal::{self, WAN_TABLES};
 use crate::backend::vault::seal;
 
 pub mod computers;
+mod delivered;
 mod heard;
 pub mod pairings;
 pub mod pins;
@@ -65,7 +66,9 @@ pub mod revocations;
 /// v8: `lan_computer_grants`, `lan_computer_devices` and `lan_offer_counters` (what each of my computers may do here,
 /// `computers.rs`).
 /// v9: `person_heard` — what the person typed to each agent, sealed, so it can still be quoted after a restart (`heard.rs`).
-const SCHEMA_VERSION: i64 = 9;
+/// v10: `agent_delivered` — the messages delivered to each agent, sealed, so it can still act on one after a restart
+/// (`delivered.rs`).
+const SCHEMA_VERSION: i64 = 10;
 
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS wan_meta (
@@ -257,6 +260,15 @@ const SCHEMA: &str = "
         sealed BLOB    NOT NULL
     );
     CREATE INDEX IF NOT EXISTS person_heard_by_time ON person_heard (agent, at);
+    -- v10: the messages delivered to each agent (delivered.rs). `sealed` holds who sent it, how far it was proven and
+    -- what it carried.
+    CREATE TABLE IF NOT EXISTS agent_delivered (
+        agent  TEXT    NOT NULL,
+        msg    TEXT    NOT NULL,
+        at     INTEGER NOT NULL,
+        sealed BLOB    NOT NULL,
+        PRIMARY KEY (agent, msg)
+    );
 ";
 
 /// This install's instance identity. The private key never leaves this
@@ -909,8 +921,9 @@ impl WanIdentityStore {
             let name = name.to_lowercase();
             Self::retire_agent_key_locked(&tx, &name, now)?;
             removed += tx.execute("DELETE FROM wan_agent_keys WHERE agent_id = ?1", params![name])?;
-            // Nor what the person typed to the dead agent.
+            // Nor what the person typed to the dead agent, nor what was delivered to it.
             tx.execute("DELETE FROM person_heard WHERE agent = ?1", params![name])?;
+            tx.execute("DELETE FROM agent_delivered WHERE agent = ?1", params![name])?;
         }
         tx.commit()?;
         Ok(removed)

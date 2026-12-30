@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { findBrowser, measureInBrowser, NO_BROWSER_HINT, type BrowserLookup } from "./layout-browser";
+import { answered } from "./layout-browser-cdp";
 import {
     browserSignals,
     browserSpawnOptions,
@@ -379,4 +380,15 @@ describe.skipIf(!BROWSER)("measuring a page in a browser", () => {
         },
         20_000
     );
+});
+
+describe("the limits on a test that starts a browser", () => {
+    it("is given longer than the helpers wait for the browser, without asking", ({ task }) => {
+        expect(task.timeout).toBeGreaterThan(60_000);
+    });
+
+    it("fails with the command's name when the browser never answers it", async () => {
+        const silent = answered(() => new Promise(() => {}), 20);
+        await expect(silent("Runtime.evaluate")).rejects.toThrow("did not answer Runtime.evaluate within 20 ms");
+    });
 });

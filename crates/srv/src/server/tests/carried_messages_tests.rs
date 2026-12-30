@@ -215,6 +215,45 @@ async fn a_message_that_expires_after_a_failed_try_is_followed_up() {
     assert!(!waiting_others::agents().contains(&uid));
 }
 
+/// Carried past its deadline, a message the hold keeps a copy of is given to nobody, and only the hold says that it expired:
+/// its sender hears it once.
+#[tokio::test]
+async fn a_carried_message_past_its_deadline_is_left_to_the_hold() {
+    use crate::backend::reactive::queued_copy::QueuedCopy;
+    use crate::backend::reactive::types::InjectionRequest;
+    use crate::backend::worker_failure_note::{note_queued_for_test, take_failed_note};
+    let (state, uid) = (test_state(), format!("uid-{}", uuid::Uuid::new_v4()));
+    let id = format!("msg-{uid}");
+    let now = agentmux_common::time::now_ms();
+    let request = InjectionRequest {
+        target_agent: "busy".into(),
+        message: "late".into(),
+        source_agent: Some("tester".into()),
+        delivery_tier: Some("host".into()),
+        request_id: Some(id.clone()),
+        audit_source_uid: "uid-tester".into(),
+        expires_at_ms: Some(now - 1),
+        ..Default::default()
+    };
+    let (copy, ticket) = QueuedCopy::new();
+    copy.queued();
+    crate::server::jekt_queued::keep(&state, &request, &id, &uid, ticket);
+    let mut late = other("late");
+    late.origin.msg_id = Some(id.clone());
+    late.origin.copy = copy;
+    waiting_others::carry(&uid, vec![late], now);
+    note_queued_for_test(&id);
+
+    deliver(&state, &uid, "no-pane").await;
+    assert_eq!(waiting_others::next_for(&uid), None, "not given");
+    assert!(take_failed_note(&id).is_some(), "the carried list told nobody");
+    assert!(state.mstore.jekt_held_unread_get(&uid, &id).unwrap().is_some(), "the hold still has it");
+
+    crate::server::jekt_queued::settle(&state).await;
+    crate::server::jekt_held::drop_expired(&state, agentmux_common::time::now_ms()).await;
+    assert!(state.mstore.jekt_held_unread_get(&uid, &id).unwrap().is_none(), "told and dropped by the hold");
+}
+
 /// A container is readied for one pane's turn, which can take minutes, and a message comes for the agent in a second pane: that
 /// one is refused and says where the agent is. A second message in the first pane is not.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -271,21 +310,37 @@ async fn a_move_waits_for_a_turn_that_is_being_prepared_in_the_other_pane() {
     end(&[&first, &second]);
 }
 
-/// Given to a controller that never reports a write, a message is done with: its copy on disk is not delivered again.
+/// Given to an agent whose session is not open, a message waits in its queue: its copy on disk stays until it is written.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_message_given_to_a_pane_that_reports_no_write_is_done_with() {
-    use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd};
-    let state = test_state();
-    let Some(agent) = Agent::new("acp") else { return };
-    let pane = agent.pane(&state, None);
-    assert_eq!(show(&state, &pane), "running");
-    assert_eq!(agent.starts(1).await, 1);
+async fn a_message_given_to_a_queue_keeps_its_copy_until_written() {
+    use crate::backend::reactive::queued_copy::QueuedCopy;
+    for kind in ["acp", "msp", "app-server"] {
+        let state = test_state();
+        let Some(agent) = Agent::new(kind) else { return };
+        let pane = agent.pane(&state, None);
+        assert_eq!(show(&state, &pane), "running", "{kind}");
+        assert_eq!(agent.starts(1).await, 1, "{kind}");
+        let (copy, ticket) = QueuedCopy::new();
+        let mut message = other("first");
+        message.origin.copy = copy;
+        waiting_others::carry(&agent.uid, vec![message], agentmux_common::time::now_ms());
+        deliver(&state, &agent.uid, &pane).await;
+        assert_eq!(next(&agent), None, "{kind}: given");
+        assert!(ticket.is_queued(), "{kind}");
+        assert_eq!(ticket.end(), None, "{kind}: not written, so its copy stays");
+        end(&[&pane]);
+    }
+}
+
+/// A message sent to a pane its agent is leaving waits in memory too.
+#[test]
+fn a_message_for_a_pane_being_left_keeps_its_copy() {
+    use crate::backend::reactive::queued_copy::QueuedCopy;
+    let _leaving = crate::server::leaving_pane::Leaving::start("copy-leaving-agent", "copy-leaving-block", "copy-leaving-to");
     let (copy, ticket) = QueuedCopy::new();
-    let mut message = other("first");
-    message.origin.copy = copy;
-    waiting_others::carry(&agent.uid, vec![message], agentmux_common::time::now_ms());
-    deliver(&state, &agent.uid, &pane).await;
-    assert_eq!(next(&agent), None, "given");
-    assert_eq!(ticket.end(), Some(QueuedEnd::Written));
-    end(&[&pane]);
+    let mut origin = MessageOrigin::from_sender("an-agent");
+    origin.copy = copy;
+    assert!(crate::server::leaving_pane::keep("copy-leaving-block", "hi", &origin, &[], None, false));
+    assert!(ticket.is_queued());
+    assert_eq!(ticket.end(), None, "not written, so its copy stays");
 }

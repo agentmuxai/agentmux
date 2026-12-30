@@ -114,10 +114,12 @@ pub fn next_for(agent: &str) -> Option<WaitingOther> {
     carried().get(agent)?.messages.front().map(|c| c.message.clone())
 }
 
-/// The messages carried for `agent` whose time has passed: they are carried no more, and nothing gives them to it.
+/// The messages carried for `agent` whose time has passed: they are carried no more, and nothing gives them to it. One whose
+/// copy on disk is over already (`QueuedCopy::is_over`) is dropped too and not returned: the hold says how it ended.
 pub fn take_expired(agent: &str, now_ms: i64) -> Vec<WaitingOther> {
     let mut all = carried();
     let Some(queue) = all.get_mut(agent) else { return Vec::new() };
+    queue.messages.retain(|c| !c.message.origin.copy.is_over());
     let is_over = |c: &Carried| now_ms - c.since_ms >= KEEP_MS || c.message.expires_at_ms.is_some_and(|at| at <= now_ms);
     let (over, left): (VecDeque<_>, VecDeque<_>) = std::mem::take(&mut queue.messages).into_iter().partition(is_over);
     queue.messages = left;

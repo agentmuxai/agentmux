@@ -192,7 +192,7 @@
 260 crates/srv-core/src/muxbus/cloud_subscriber.rs::run_loop
 113 crates/srv-core/src/muxbus/cloud_subscriber.rs::sync_agent_reactive
 103 crates/srv-core/src/muxbus/cloud_subscriber.rs::sync_agents_batched
-175 crates/srv-core/src/muxbus/pkce.rs::run_pkce_login_inner
+122 crates/srv-core/src/muxbus/pkce.rs::run_pkce_login_inner
 202 crates/srv-core/src/persist.rs::bootstrap_state_from_mstore
 160 crates/srv-core/src/persist_subscriber.rs::apply_event_to_mstore
 177 crates/srv-core/src/reducer.rs::run
@@ -202,7 +202,7 @@
 102 crates/srv/src/bootstrap/stores.rs::prepare_in_process
 101 crates/srv/src/sagas/delete_block.rs::run_inner
 102 crates/srv/src/sagas/redock_floating_pane.rs::run
-103 crates/srv/src/server/agent_takeover.rs::handle_agent_release
+101 crates/srv/src/server/agent_takeover.rs::handle_agent_release
 195 frontend/app-init.ts::initAppInner
 163 frontend/app-init.ts::initHostNewWindow
 199 frontend/app-init.ts::initMux

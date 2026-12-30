@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use super::{app_server_controller, persistent, subprocess, waiting_others, Controller, CONTROLLER_REGISTRY};
+use super::{app_server_controller, msp, persistent, subprocess, waiting_others, Controller, CONTROLLER_REGISTRY};
 
 /// Drop what another person under one of `person_ids` sent that no agent here has been given yet, from each controller
 /// that keeps the sender with what waits, and from what goes with an agent to another pane. ACP does not keep such a message
@@ -21,6 +21,8 @@ pub fn drop_queued_from(person_ids: &[String]) -> usize {
             } else if let Some(c) = any.downcast_ref::<subprocess::SubprocessController>() {
                 c.drop_queued_from(person_ids)
             } else if let Some(c) = any.downcast_ref::<app_server_controller::AppServerController>() {
+                c.drop_queued_from(person_ids)
+            } else if let Some(c) = any.downcast_ref::<msp::MspController>() {
                 c.drop_queued_from(person_ids)
             } else {
                 0

@@ -222,6 +222,8 @@ mod tests {
             channel: "headless".into(),
             home: None,
             web_port: 7380,
+            secret_store: None,
+            public_origin: None,
             server_pid: 1,
             at_unix: NOW,
             rollback: false,

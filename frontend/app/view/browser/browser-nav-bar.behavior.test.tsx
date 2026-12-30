@@ -768,6 +768,25 @@ describe("the Bookmarks menu", () => {
         await expect(out()).toMatchFileSnapshot(snap("bookmarks-load-fails"));
     });
 
+    it("a list that can't be read says so and why, never that there are no bookmarks", async () => {
+        const rig = mount("");
+        h.listFails = true;
+        await openBookmarks(rig);
+        log(`never read rows=${JSON.stringify(menuLabels())}`); log(`why=${document.querySelector('[role="menu"] .ui-menu-item__description')?.textContent}`);
+        fireEvent.keyDown(document.body, { key: "Escape" });
+        await flush();
+        h.listFails = false;
+        h.bookmarks = [{ id: "b1", title: "Docs", url: "https://docs.example/", favicon_url: "" }];
+        await openBookmarks(rig);
+        log(`read rows=${JSON.stringify(menuLabels())}`);
+        fireEvent.keyDown(document.body, { key: "Escape" });
+        await flush();
+        h.listFails = true;
+        await openBookmarks(rig);
+        log(`unread again rows=${JSON.stringify(menuLabels())}`);
+        await expect(out()).toMatchFileSnapshot(snap("bookmarks-unreadable"));
+    });
+
     it("a favicon that fails to load falls back to the globe", async () => {
         h.bookmarks = [{ id: "b1", title: "Docs", url: "https://docs.example/", favicon_url: "https://docs.example/f.ico" }];
         const rig = mount();
