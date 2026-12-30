@@ -39,7 +39,8 @@ The flow, using only the calls above:
 4. **Broken:** it marks Tried failed and asks on the try task: what it did, what happened, the pictures, the pull
    request, and the choice: **undo, fix forward, or keep**. The try then waits under "Needs a person".
 5. On **undo** it files the revert as a task for a builder, which goes through review and checks like any change.
-6. Whatever the answer, it then marks Tried passed with the choice as the note, and completes the try.
+6. Whatever the answer, it then marks Tried passed with the choice as the note, completes the try, and marks Tried
+   passed on the try itself, so nothing of its own is left waiting.
 
 A change that merges while an undo question is open and touches the same thing is named in that question (added to
 it if it was already asked), so an undo doesn't take the later change with it by surprise.
