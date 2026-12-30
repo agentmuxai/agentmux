@@ -207,7 +207,7 @@
 163 frontend/app-init.ts::initHostNewWindow
 199 frontend/app-init.ts::initMux
 346 frontend/app/block/block.tsx::Block
-134 frontend/app/block/block.tsx::BlockFull
+127 frontend/app/block/block.tsx::BlockFull
 259 frontend/app/block/blockframe.tsx::BlockFrame_Header
 114 frontend/app/block/blockutil.tsx::ConnectionButton
 109 frontend/app/block/lazy-pane-tab.tsx::createStandIn

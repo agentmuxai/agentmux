@@ -34,7 +34,7 @@ describe("swarmPaneTab", () => {
     it("is native, full-bleed, and takes part in pane zoom", () => {
         expect(swarmPaneTab.view).toBe("swarm");
         expect(swarmPaneTab.create).toBeTypeOf("function");
-        expect(swarmPaneTab.capabilities).toEqual({ paneZoom: {}, noPadding: true });
+        expect(swarmPaneTab.capabilities).toEqual({ holdsDrafts: true, paneZoom: {}, noPadding: true });
     });
 
     it("declares the Supervisor and Broadcast sections, opening on the Supervisor", () => {

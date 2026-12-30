@@ -9,6 +9,7 @@ import { createSignal, onCleanup, type JSX } from "solid-js";
 import { Button, Select, Switch, TextArea, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { registerRecycleBlocker } from "@/app/store/recycle-blockers";
+import { holdUnsaved } from "@/app/view/editor/unsaved-holders";
 
 import { agentsByRecentUse } from "./kanban-agent-order";
 import { agentLabel, parseAfter } from "./kanban-columns";
@@ -51,7 +52,7 @@ export function KanbanNewTask(props: { model: KanbanModel; agents: KanbanAgent[]
     };
 
     return (
-        <form class="kanban-new" onSubmit={(e) => void submit(e)}>
+        <form ref={holdUnsaved(() => ((title() + payload() + after() + doneWhen()).trim() ? t("unsaved.task") : null))} class="kanban-new" onSubmit={(e) => void submit(e)}>
             <TextInput
                 density="compact"
                 placeholder={t("kanbanBoard.newTask.titlePlaceholder")}

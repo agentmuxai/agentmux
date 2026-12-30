@@ -53,6 +53,9 @@ export interface PaneTabCapabilities {
     /** Per TAB, never per pane: a `keepAlive` tab stays mounted while inactive,
      *  a `remount` tab (the default) is unmounted. */
     lifecycle?: "remount" | "keepAlive";
+    /** Its view can hold typed text kept nowhere else (view/editor/unsaved-holders): a pane showing one is mounted the
+     *  way that keeps more than one tab from the start, so that a first other tab does not build the view again. */
+    holdsDrafts?: boolean;
     /** Its content is a native surface composited above the DOM (the browser's
      *  page): it must collapse whenever the tab isn't visible. */
     nativeSurface?: boolean;

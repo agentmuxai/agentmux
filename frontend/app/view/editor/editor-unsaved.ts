@@ -8,10 +8,10 @@
  * A pane not shown since a reload has no Editor yet, only its kept text (editor-unsaved-text.ts): showing it builds one.
  */
 
-import { createSignal, type Accessor } from "solid-js";
+import { createEffect, createMemo, createRoot, createSignal, type Accessor } from "solid-js";
 import { registerEditorPane, snapshot } from "@/app/store/editor-pane-state-store";
 import { makeORef, reloadMuxObject } from "@/app/store/mos";
-import { blocksWithUnsavedText, dropUnsavedText } from "./editor-unsaved-text";
+import { blocksWithUnsavedText, dropUnsavedText, markDiscarded } from "./editor-unsaved-text";
 
 /** One Editor's question before a close that would lose its unsaved text. */
 export class UnsavedQuestion {
@@ -80,6 +80,9 @@ export function registerUnsavedEditor(blockId: string, editor: UnsavedEditor): (
     };
 }
 
+/** Whether an Editor of this pane is there to be asked. */
+export const hasUnsavedEditor = (blockId: string): boolean => editors.has(blockId);
+
 /** Register an Editor pane's slot in the tab store, and what a close that would lose its unsaved text asks. */
 export function registerPaneSlot(blockId: string, question: UnsavedQuestion): () => void {
     registerEditorPane(blockId);
@@ -124,6 +127,7 @@ export async function paneIsGone(blockId: string): Promise<boolean> {
  * when the close may go ahead: nothing unsaved, or "discard" everywhere.
  */
 export async function confirmClosingUnsaved(blockIds: readonly string[], reveal: (blockId: string) => Promise<unknown>): Promise<boolean> {
+    const answered: string[] = [];
     for (const blockId of unsavedBlocks(blockIds)) {
         await reveal(blockId);
         const editor = editors.get(blockId) ?? (await editorShown(blockId));
@@ -136,6 +140,85 @@ export async function confirmClosingUnsaved(blockIds: readonly string[], reveal:
             continue;
         }
         if (!(await editor.question.ask(editor.names()))) return false;
+        answered.push(blockId);
     }
+    // Only now: one pane's "Keep editing" keeps every pane as it was.
+    answered.forEach(markDiscarded);
     return true;
+}
+
+/** Typed text of a pane that is not an Editor file (a memory entry, a drone, a task half written): asked about the same. */
+interface Held {
+    names: Set<() => string | null>;
+    question: UnsavedQuestion;
+    unregister: () => void;
+}
+
+const holders = new Map<string, Held>();
+const [asked, setAsked] = createSignal<ReadonlyMap<string, UnsavedQuestion>>(new Map());
+const heldListeners = new Set<() => void>();
+const heldChanged = () => heldListeners.forEach((listener) => listener());
+
+/** The question of the pane `blockId`, when something of that kind is typed in it (unsaved-holders.tsx shows it). */
+export const heldQuestion = (blockId: string): UnsavedQuestion | undefined => asked().get(blockId);
+
+const namesOf = (held: Held): string[] => [...held.names].flatMap((name) => name() ?? []);
+
+/**
+ * Whether the pane `blockId` holds such text now: it is kept only in the view, so the view is not taken down for another
+ * tab of its pane, or for a Minimize that would move it. Reactive. An Editor's text moves with it and is not counted.
+ */
+export function holdsTypedText(blockId: string): boolean {
+    asked();
+    const held = holders.get(blockId);
+    return !!held && namesOf(held).length > 0;
+}
+
+/** How many such texts there are now, over all panes. */
+export const unsavedHeldCount = (): number => [...holders.values()].reduce((sum, held) => sum + namesOf(held).length, 0);
+
+/** Called when one comes or goes. Returns the stop. */
+export function onUnsavedHeldChanged(listener: () => void): () => void {
+    heldListeners.add(listener);
+    return () => void heldListeners.delete(listener);
+}
+
+/**
+ * The pane `blockId` holds typed text while `name` says what it is, so it asks before it goes. `name` reads signals.
+ * Returns the unregister.
+ */
+export function registerUnsavedHolder(blockId: string, name: () => string | null): () => void {
+    let held = holders.get(blockId);
+    if (!held) {
+        const question = new UnsavedQuestion();
+        const names = new Set<() => string | null>();
+        const made: Held = { names, question, unregister: () => {} };
+        made.unregister = registerUnsavedEditor(blockId, { names: () => namesOf(made), question });
+        holders.set(blockId, (held = made));
+        setAsked((prev) => new Map(prev).set(blockId, question));
+    }
+    const mine = held;
+    mine.names.add(name);
+    const stop = createRoot((dispose) => {
+        const has = createMemo(() => name() !== null);
+        createEffect(() => {
+            has();
+            heldChanged();
+        });
+        return dispose;
+    });
+    return () => {
+        stop();
+        mine.names.delete(name);
+        if (mine.names.size === 0 && holders.get(blockId) === mine) {
+            mine.unregister();
+            holders.delete(blockId);
+            setAsked((prev) => {
+                const next = new Map(prev);
+                next.delete(blockId);
+                return next;
+            });
+        }
+        heldChanged();
+    };
 }

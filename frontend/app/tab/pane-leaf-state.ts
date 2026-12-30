@@ -10,7 +10,8 @@
  */
 
 import { resolveEffectiveViewType } from "@/app/block/block";
-import { getPaneTab, isKeepAliveView } from "@/app/store/pane-tab-registry";
+import { getPaneTab, isKeepAliveView, paneTabCapability } from "@/app/store/pane-tab-registry";
+import { holdsTypedText } from "@/app/view/editor/editor-unsaved";
 import { setBlockMagnifyHidden } from "@/app/block/pane-magnify-hidden";
 import { setBlockMinimized } from "@/app/block/pane-minimized";
 import { agentMountForgotten, agentMountSettled, expectAgentMount } from "@/app/tab/agent-mount-watch";
@@ -149,7 +150,8 @@ export function usePaneKinds(activeBlockId: () => string, severalTabs: Accessor<
     // window tab did not land).
     let latchedKeepAlive = false;
     const keepAlive = createMemo(() => {
-        if (!latchedKeepAlive && (isKeepAliveView(effectiveViewType()) || severalTabs())) {
+        const view = effectiveViewType();
+        if (!latchedKeepAlive && (isKeepAliveView(view) || paneTabCapability(view, "holdsDrafts") || severalTabs())) {
             latchedKeepAlive = true;
         }
         return latchedKeepAlive;
@@ -414,7 +416,8 @@ export function useStackMembers(
     const mountedBlockIds = createMemo<string[]>(() => {
         const active = activeBlockId();
         const dragged = draggedTab();
-        return stackBlockIds().filter((id) => id === active || id === dragged || isKeepAliveView(viewTypeOf(id)));
+        // And one with typed text stays until that is gone: the text is nowhere else.
+        return stackBlockIds().filter((id) => id === active || id === dragged || isKeepAliveView(viewTypeOf(id)) || holdsTypedText(id));
     });
     // A native surface (a browser's page) is drawn above the DOM by the host: moving its element moves nothing.
     const lands = (id: string) => getPaneTab(viewTypeOf(id))?.capabilities?.nativeSurface !== true;
