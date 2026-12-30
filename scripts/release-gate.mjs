@@ -253,7 +253,8 @@ export function readNightlyJobs(repo, shas, read = readActions) {
     for (const sha of shas) {
         const runs = read(`repos/${repo}/actions/workflows/${NIGHTLY_WORKFLOW}/runs?head_sha=${sha}&per_page=30`).workflow_runs;
         for (const run of runs.filter((r) => r.head_sha === sha)) {
-            for (const j of read(`repos/${repo}/actions/runs/${run.id}/jobs?per_page=100`).jobs) {
+            // Every attempt: a re-run that is still going, or was cancelled, must not hide the result of the one before it.
+            for (const j of read(`repos/${repo}/actions/runs/${run.id}/jobs?filter=all&per_page=100`).jobs) {
                 if (j.name === NIGHTLY_JOB) jobs.push({ status: j.status, conclusion: j.conclusion, completedAt: j.completed_at, url: j.html_url });
             }
         }
