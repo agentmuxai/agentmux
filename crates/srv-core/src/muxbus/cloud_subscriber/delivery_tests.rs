@@ -614,6 +614,19 @@ async fn a_message_that_can_wait_no_longer_is_delivered_unproven_as_a_possible_s
     assert_eq!(steps::opened_request(&inj, "agenty", "agenty", &checked, &mstore).unwrap().message, "hello");
 }
 
+/// Unproven, a receipt counts for nothing: it goes back to the relay when another message would be delivered.
+#[tokio::test]
+async fn a_receipt_that_cannot_be_checked_goes_back_however_long_it_lasts() {
+    use crate::muxbus::wan_verify::{WanVerdict, SEEN_UNREADABLE};
+    let (base, asked) = relay(vec![released()]).await;
+    let mstore = Store::open_in_memory().unwrap();
+    let receipt = format!("{}{{}}", crate::backend::jekt_receipts::PREFIX);
+    let inj = pulled(serde_json::json!({ "message": receipt, "expires_at": STAMP }));
+    let mut checked = steps::Checked::with_verdict(WanVerdict::unchecked(SEEN_UNREADABLE, "disk I/O error"));
+    assert!(given_back_undecided(&base, &reqwest::Client::new(), "agent-token", "agenty", &inj, STAMP, &mut checked, &mstore).await);
+    assert_eq!(lines(&asked), ["POST /reactive/release"]);
+}
+
 #[tokio::test]
 async fn a_manifest_the_cloud_limits_refuse_is_delivered_and_the_claim_kept() {
     let agent = agent_name();

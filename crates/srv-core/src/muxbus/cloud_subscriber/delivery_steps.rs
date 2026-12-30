@@ -42,11 +42,14 @@ pub(super) enum ClaimStep {
 
 impl Checked {
     /// Whether `inj`, claimed at `claimed_at`, goes back to the relay because a record it is checked against can't be read. One that has
-    /// waited as long as it may is marked as a possible second copy instead (`undecided`).
+    /// waited as long as it may is marked as a possible second copy instead (`undecided`). A receipt always goes back: nobody reads one,
+    /// and one that is not proven counts for nothing.
     pub(super) fn waits(&mut self, inj: &PendingInj, claimed_at: &str) -> bool {
         let decided = undecided::decide(inj, claimed_at, &self.wan_verdict);
-        self.may_be_a_copy = decided == undecided::Decided::Unchecked;
-        decided == undecided::Decided::Waits
+        let unchecked = decided == undecided::Decided::Unchecked;
+        let receipt = inj.message.starts_with(crate::backend::jekt_receipts::PREFIX);
+        self.may_be_a_copy = unchecked && !receipt;
+        decided == undecided::Decided::Waits || (unchecked && receipt)
     }
 
     #[cfg(test)]

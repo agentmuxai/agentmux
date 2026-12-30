@@ -227,6 +227,9 @@ pub struct ClickTarget {
     pub window_ids: Vec<String>,
 }
 
+/// What the notice that messages wait is about, in place of a pane.
+const MESSAGES_WAITING_KEY: &str = "messages-waiting";
+
 /// Walk block → tab → workspace → windows. `None` when the block or its tab
 /// is gone. BLOCKING (store reads).
 pub fn resolve_click_target(store: &Store, block_id: &str) -> Option<ClickTarget> {
@@ -1018,16 +1021,21 @@ impl Router {
     }
 
     /// Messages from other computers wait, because the record of delivered messages can't be read
-    /// (`server::reactive::record_watch`). Fixed text; about no agent.
+    /// (`server::reactive::record_watch`). Fixed text; about no agent. Taken down with [`Self::messages_wait_no_longer`].
     pub fn messages_waiting(&self, body: String) {
         self.step(Input::Emit(Request {
             kind: NotifyKind::MessagesWaiting,
-            block_id: "messages-waiting".to_string(),
+            block_id: MESSAGES_WAITING_KEY.to_string(),
             agent_name: String::new(),
             body: Some(body),
             summary: None,
             shutdown: None,
         }));
+    }
+
+    /// The record can be read again: the notice of [`Self::messages_waiting`] goes away.
+    pub fn messages_wait_no_longer(&self) {
+        self.resolve(MESSAGES_WAITING_KEY, Family::MessagesWaiting);
     }
 
     /// This channel's MuxBus sign-in stopped working

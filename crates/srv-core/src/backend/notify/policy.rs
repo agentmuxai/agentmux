@@ -328,6 +328,8 @@ pub enum Family {
     Account,
     /// A failing job recovered (`jobs::incidents`).
     Job,
+    /// The record of delivered messages can be read again (`server::reactive::record_watch`).
+    MessagesWaiting,
 }
 
 impl Family {
@@ -341,6 +343,7 @@ impl Family {
             Family::Cloud => kind == NotifyKind::CloudSignedOut,
             Family::Account => kind == NotifyKind::AccountUnavailable,
             Family::Job => matches!(kind, NotifyKind::JobFailed | NotifyKind::DroneNote),
+            Family::MessagesWaiting => kind == NotifyKind::MessagesWaiting,
         }
     }
 }

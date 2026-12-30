@@ -50,7 +50,9 @@ fn start(on: &'static AtomicBool, store: Arc<Store>) {
     let watching = Watch(on);
     tokio::spawn(async move {
         let _watching = watching;
-        watch(|| readable(&store), tell_person).await;
+        if watch(|| readable(&store), tell_person).await {
+            take_notice_down();
+        }
     });
 }
 
@@ -61,13 +63,13 @@ fn readable(store: &Store) -> bool {
 }
 
 /// Reads until it is `readable`, and calls `tell` once when that has not happened for [`TELL_AFTER`]. A `tell` that could not be heard
-/// (`false`) is tried again.
-async fn watch(mut readable: impl FnMut() -> bool, mut tell: impl FnMut() -> bool) {
+/// (`false`) is tried again. Whether the person was told.
+async fn watch(mut readable: impl FnMut() -> bool, mut tell: impl FnMut() -> bool) -> bool {
     let (since, mut told) = (tokio::time::Instant::now(), false);
     loop {
         tokio::time::sleep(LOOK_EVERY).await;
         if readable() {
-            return;
+            return told;
         }
         if !told && since.elapsed() >= TELL_AFTER {
             told = tell();
@@ -86,16 +88,23 @@ fn tell_person() -> bool {
     true
 }
 
+/// The record can be read again: what the person was told is no longer so.
+fn take_notice_down() {
+    if let Some(router) = BROKER.get().and_then(crate::backend::notify::router::get) {
+        router.messages_wait_no_longer();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::cell::RefCell;
 
-    /// Watches a record that can be read again at `back`, and gives how often the person was told and when it ended, in seconds.
+    /// Watches a record that can be read again at `back`, and gives when the person was told and when it ended, in seconds.
     async fn watched(back: u64, heard_from: u64) -> (Vec<u64>, u64) {
         let start = tokio::time::Instant::now();
         let told = RefCell::new(Vec::new());
-        watch(
+        let notice_is_up = watch(
             || start.elapsed().as_secs() >= back,
             || {
                 let at = start.elapsed().as_secs();
@@ -106,6 +115,7 @@ mod tests {
             },
         )
         .await;
+        assert_eq!(notice_is_up, !told.borrow().is_empty(), "a notice that was given is taken down, and no other");
         (told.into_inner(), start.elapsed().as_secs())
     }
 

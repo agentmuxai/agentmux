@@ -330,6 +330,15 @@ fn notices_sent_once_show_at_once_and_say_so_in_the_title() {
     shown_at_once_and_never_folded(NotifyKind::MessagesWaiting, "Messages from other computers are waiting");
 }
 
+#[test]
+fn the_notice_that_messages_wait_goes_away_when_they_no_longer_do() {
+    let s = Settings::default();
+    let mut p = PolicyState::new();
+    p.step(Input::Emit(Request { kind: NotifyKind::MessagesWaiting, block_id: "messages-waiting".into(), agent_name: String::new(), body: Some("x".into()), summary: None, shutdown: None }), 0, &s);
+    assert_eq!(shows(&p.step(Input::Tick, 0, &s)).len(), 1);
+    assert_eq!(retracts(&p.step(Input::Resolve { block_id: "messages-waiting".into(), family: Family::MessagesWaiting }, 1, &s)), 1);
+}
+
 fn shown_at_once_and_never_folded(k: NotifyKind, title: &str) {
     assert_eq!(k.setting_suffix(), None, "only the master switch, pause and quiet hours hold it back");
     assert_eq!(title_for(k, ""), title);
