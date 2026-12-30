@@ -7,9 +7,9 @@
 //! agent of the next step's seat, by the same choices, limits and message as `Factory assign_next`. When it can't
 //! start, the row says why. A claim by anyone ends the wait, so a task is started once. The start's own claim keeps
 //! the row until the message has arrived: if AgentMux ends in between, the message is sent again, with the same claim,
-//! once the agent is open. Several AgentMux programs can share a board: a start is finished only by the one that made it.
+//! once the agent is open. Several AgentMux programs can share a board: a start in flight is its maker's while that
+//! runs, and one other takes it over once it has ended.
 
-use std::path::Path;
 use std::time::Duration;
 
 use agentmux_common::time::now_ms;
@@ -33,7 +33,8 @@ const RETRY_MS: i64 = 5 * 60_000;
 /// How long after this AgentMux began looking, or after the start, an agent that was told nothing may still open. The
 /// same grace `work_tasks` gives claims over a start.
 const RESUME_GRACE_MS: i64 = 10 * 60_000;
-/// How long a mark with no claim may be one that is being made right now.
+/// A mark not stamped for this long was left by a program that ended: a running one stamps its own every tick, since a
+/// delivery has no fixed upper time.
 const MARK_STALE_MS: i64 = 60_000;
 /// How long a reason stands against an AgentMux that has no one in the seat.
 const WHY_FRESH_MS: i64 = 60_000;
@@ -42,20 +43,27 @@ const BY: &str = "agentmux";
 
 /// The AgentMux that is looking.
 struct Watcher {
-    /// Which program this is, the same after a restart or an upgrade.
-    program: String,
+    /// This run of the program: made at its start, so no other has it.
+    id: String,
     /// When it began looking.
     since: i64,
 }
 
-/// The channel's data folder: what is above the version's own folders.
-fn program_of(data: &Path) -> String {
-    data.components().take_while(|c| c.as_os_str() != "versions").collect::<std::path::PathBuf>().to_string_lossy().into_owned()
-}
-
 /// Run the check for as long as the app does.
 pub(crate) fn start(state: AppState) {
-    let me = std::sync::Arc::new(Watcher { program: program_of(&crate::backend::base::get_mux_data_dir()), since: now_ms() });
+    let me = std::sync::Arc::new(Watcher { id: uuid::Uuid::new_v4().to_string(), since: now_ms() });
+    // On its own, so a slow delivery never lets this program's marks go quiet.
+    let (store, id) = (state.work_store.clone(), me.id.clone());
+    tokio::spawn(async move {
+        let mut every = tokio::time::interval(TICK);
+        loop {
+            every.tick().await;
+            let (store, id) = (store.clone(), id.clone());
+            if let Ok(Err(e)) = tokio::task::spawn_blocking(move || store.autostart_beat(&id, now_ms())).await {
+                tracing::warn!(error = %e, "factory: starts in flight were not marked as still held");
+            }
+        }
+    });
     tokio::spawn(async move {
         let mut every = tokio::time::interval(TICK);
         every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -91,7 +99,7 @@ async fn pass(state: &AppState, me: &std::sync::Arc<Watcher>) {
     for (waiting, started) in looked.starts {
         let kept = match deliver(state, ("", BY), started).await {
             Ok(_) => state.work_store.autostart_drop(&waiting.work_id),
-            Err(why) => state.work_store.autostart_retry(&waiting.work_id, &sentence(&why), &me.program, now_ms()),
+            Err(why) => state.work_store.autostart_retry(&waiting.work_id, &sentence(&why), &me.id, now_ms()),
         };
         if let Err(e) = kept {
             tracing::warn!(error = %e, "factory: what became of a start was not written");
@@ -106,7 +114,7 @@ fn look(store: &Store, me: &Watcher, pending: Vec<Pending>, mut agents: Vec<Seat
     let mut ready: Vec<(Pending, BoardTask, Board)> = Vec::new();
     // A read that failed says nothing: only a board that is really gone may drop its tasks' rows.
     let Ok(boards) = store.work_boards_list(true, now) else { return out };
-    let say = |work_id: &str, why: &str, here: bool| store.autostart_why(work_id, why, &me.program, here, now - WHY_FRESH_MS, now).unwrap_or(false);
+    let say = |work_id: &str, why: &str, here: bool| store.autostart_why(work_id, why, &me.id, here, now - WHY_FRESH_MS, now).unwrap_or(false);
     for waiting in pending {
         let Ok(task) = store.work_board_get(&waiting.work_id) else { continue };
         if !waiting.sending.is_empty() {
@@ -160,21 +168,22 @@ fn look(store: &Store, me: &Watcher, pending: Vec<Pending>, mut agents: Vec<Seat
     out
 }
 
-/// A start whose message is not known to have arrived. Only the AgentMux that made it finishes it: another may have it
-/// in flight right now.
+/// A start whose message is not known to have arrived. While the program that made it runs, its mark stays fresh and no
+/// other touches it. A mark gone quiet is anyone's to take over, in one write, so only one does.
 fn finish(store: &Store, me: &Watcher, waiting: Pending, task: Option<&BoardTask>, agents: &[SeatCandidate], now: i64, out: &mut Look) {
-    let mine = waiting.owner == me.program;
+    let quiet = now - waiting.tried_at >= MARK_STALE_MS;
     match task.map(|t| (t.item.state.as_str(), t.item.attempts, again(&waiting.sending, t))) {
         Some((_, _, Some((started, uid, agent)))) => {
             // Its agent may not be open yet just after a start: wait for it, but not for ever.
             let here = agents.iter().any(|a| if uid.is_empty() { a.id == agent } else { a.uid == uid });
-            if mine && (here || now - waiting.tried_at.max(me.since) >= RESUME_GRACE_MS) {
+            let take_over = || store.autostart_take_over(&waiting.work_id, &waiting.sending, &waiting.owner, waiting.tried_at, &me.id, now);
+            if quiet && (here || now - waiting.tried_at.max(me.since) >= RESUME_GRACE_MS) && take_over().unwrap_or(false) {
                 out.starts.push((waiting, started));
             }
         }
         // The claim is gone without a message: once no one can be making it, it waits like any other.
         Some((work_state::OPEN | work_state::HELD, attempts, None)) => {
-            if mine || now - waiting.tried_at >= MARK_STALE_MS {
+            if quiet || waiting.owner == me.id {
                 let _ = store.autostart_release(&waiting.work_id, &waiting.sending, attempts);
             }
         }
@@ -221,7 +230,7 @@ fn begin(store: &Store, me: &Watcher, task: &BoardTask, board: &Board, agents: &
     let answer = json!({ "started": true, "task": task.card.task_ref, "agent": agent.id, "from": from, "to": next.to, "by": BY });
     let id = agent.id.clone();
     let mark = in_flight(task, &next, agent);
-    if !store.autostart_take(&task.item.id, &me.program, &mark, now).map_err(|e| e.to_string())? {
+    if !store.autostart_take(&task.item.id, &me.id, &mark, now).map_err(|e| e.to_string())? {
         return Ok(None);
     }
     let started = start_on(store, task, &next, agent, ("factory_assign", &id), ("", BY), answer, now).inspect_err(|_| {

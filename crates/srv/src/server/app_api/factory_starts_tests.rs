@@ -1,8 +1,6 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-use std::path::Path;
-
 use serde_json::json;
 
 use super::*;
@@ -65,7 +63,7 @@ fn builder() -> SeatCandidate {
 }
 
 fn program(name: &str, since: i64) -> Watcher {
-    Watcher { program: name.into(), since }
+    Watcher { id: name.into(), since }
 }
 
 fn look_as(s: &Store, me: &Watcher, agents: Vec<SeatCandidate>, now: i64) -> Look {
@@ -120,14 +118,16 @@ fn a_start_whose_message_never_arrived_is_sent_again_with_the_same_claim() {
     file(&s, "cut-off", 0);
     assert_eq!(ids(&run(&s, vec![builder()])), ["cut-off"]);
 
-    // AgentMux ended before the message went: the agent holds the task and was never told.
-    assert_eq!(ids(&run(&s, vec![builder()])), ["cut-off"]);
+    // AgentMux ended before the message went: the agent holds the task and was never told. The next run sends it.
+    let after = NOW + MARK_STALE_MS;
+    let again = program("desktop-again", after);
+    let looked = look_as(&s, &again, vec![builder()], after);
+    assert_eq!(ids(&looked), ["cut-off"]);
     let task = s.work_board_get("cut-off").unwrap().unwrap();
     assert_eq!((task.item.claimed_by.as_str(), task.item.attempts), ("pip", 1));
 
-    let looked = run(&s, vec![builder()]);
     delivered(&s, &looked);
-    assert!(run(&s, vec![builder()]).starts.is_empty());
+    assert!(look_as(&s, &again, vec![builder()], after + 10_000).starts.is_empty());
 }
 
 #[test]
@@ -161,11 +161,14 @@ fn after_a_long_shutdown_the_claim_waits_for_its_agent_to_open() {
 
     // An hour later AgentMux starts again, and no agent is open yet.
     let back = NOW + 60 * 60_000;
-    let desktop = program("desktop", back);
+    let desktop = program("desktop-again", back);
     assert!(look_as(&s, &desktop, Vec::new(), back).starts.is_empty());
     assert_eq!(ids(&look_as(&s, &desktop, vec![builder()], back + 30_000)), ["cut-off"]);
-    // An agent that never opens does not hold the task for ever.
-    assert_eq!(ids(&look_as(&s, &desktop, Vec::new(), back + RESUME_GRACE_MS)), ["cut-off"]);
+    // An agent that never opens does not hold the task for ever: that run ends too, and the next one gives up on it.
+    let third = back + 60 * 60_000;
+    let last = program("desktop-third", third);
+    assert!(look_as(&s, &last, Vec::new(), third).starts.is_empty());
+    assert_eq!(ids(&look_as(&s, &last, Vec::new(), third + RESUME_GRACE_MS)), ["cut-off"]);
 }
 
 #[test]
@@ -180,7 +183,9 @@ fn another_agentmux_on_the_board_leaves_a_start_in_flight_and_the_reason_alone()
     let other = program("headless", NOW);
     assert!(look_as(&s, &other, Vec::new(), NOW + 10_000).starts.is_empty());
     assert_eq!(why(), "Every builder agent is busy");
-    // Nothing from the desktop for long: its reason no longer stands, and its start is still not the other's to send.
+    // The desktop says nothing more of the second task: its reason no longer stands. It still runs, so its start on the
+    // first is not the other's.
+    s.autostart_beat("desktop", NOW + RESUME_GRACE_MS).unwrap();
     assert!(look_as(&s, &other, Vec::new(), NOW + RESUME_GRACE_MS).starts.is_empty());
     assert_eq!(why(), "No open agent holds the builder seat");
 }
@@ -197,10 +202,23 @@ fn a_start_another_program_takes_after_the_rows_were_read_keeps_its_row() {
 }
 
 #[test]
-fn a_program_is_the_same_one_after_an_upgrade() {
-    let of = |version: &str| program_of(Path::new(&format!("/home/a/.agentmux/channels/stable/versions/{version}/data")));
-    assert_eq!(of("0.60.1"), of("0.60.2"));
-    assert_ne!(of("0.60.1"), program_of(Path::new("/home/a/.agentmux/channels/beta/versions/0.60.1/data")));
+fn a_start_in_flight_is_its_makers_while_it_runs_and_one_others_when_it_ends() {
+    let (s, _dir) = factory();
+    file(&s, "cut-off", 0);
+    assert_eq!(ids(&look_as(&s, &program("first", NOW), vec![builder()], NOW)), ["cut-off"]);
+
+    // Still running, however slow the delivery: a second run leaves it alone, though the agent is open there too.
+    let later = NOW + 5 * 60_000;
+    s.autostart_beat("first", later).unwrap();
+    let second = program("second", NOW);
+    assert!(look_as(&s, &second, vec![builder()], later + 10_000).starts.is_empty());
+
+    // It ends, and two others read the row at the same moment: one of them sends.
+    let gone = later + MARK_STALE_MS;
+    let read = s.autostart_pending().unwrap();
+    let sent = look(&s, &second, read.clone(), vec![builder()], None, gone);
+    let also = look(&s, &program("third", NOW), read, vec![builder()], None, gone);
+    assert_eq!((ids(&sent), ids(&also)), (vec!["cut-off"], Vec::<&str>::new()));
 }
 
 #[test]

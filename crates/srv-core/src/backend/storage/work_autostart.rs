@@ -9,8 +9,9 @@
 //! restart in between doesn't leave the agent untold.
 //! `why` says in words why it has not started.
 //!
-//! Every AgentMux on the computer reads these rows, each with only its own agents: `owner` names the one a start in
-//! flight belongs to, and `why_by` the one whose reason stands.
+//! Every AgentMux on the computer reads these rows, each with only its own agents: `owner` names the run a start in
+//! flight belongs to, and `why_by` the one whose reason stands. A run is one program from its start to its end, so two
+//! versions of a channel are two. While it lives it re-stamps `tried_at` on its marks: one gone quiet was left behind.
 
 use std::collections::HashMap;
 
@@ -26,11 +27,11 @@ pub struct Pending {
     pub work_id: String,
     pub board: String,
     pub why: String,
-    /// When a start was last tried; 0 when never.
+    /// When a start was last tried, or its mark last stamped by its owner; 0 when never.
     pub tried_at: i64,
     /// The start whose message is not known to have arrived, as `factory_operate.rs` wrote it; empty otherwise.
     pub sending: String,
-    /// The AgentMux that made that start.
+    /// The run of AgentMux whose start that is.
     pub owner: String,
     /// The task's `attempts` when it began to wait.
     pub attempts: i64,
@@ -93,6 +94,24 @@ impl Store {
         Ok(conn.execute(
             "UPDATE db_work_autostart SET sending = ?2, owner = ?3, tried_at = ?4, why = '' WHERE work_id = ?1 AND sending = ''",
             params![work_id, sending, owner, now],
+        )? > 0)
+    }
+
+    /// `owner` is still running: stamp its marks, so no other takes its starts over.
+    pub fn autostart_beat(&self, owner: &str, now: i64) -> Result<(), StoreError> {
+        let conn = self.conn().lock().unwrap();
+        conn.execute("UPDATE db_work_autostart SET tried_at = ?2 WHERE owner = ?1 AND sending <> ''", params![owner, now])?;
+        Ok(())
+    }
+
+    /// Make the start `sending` `owner`'s, if it is still `from`'s and stamped `stamp` as it was read. False when its
+    /// owner has stamped it since, or another has taken it.
+    pub fn autostart_take_over(&self, work_id: &str, sending: &str, from: &str, stamp: i64, owner: &str, now: i64) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        Ok(conn.execute(
+            "UPDATE db_work_autostart SET owner = ?5, tried_at = ?6
+              WHERE work_id = ?1 AND sending = ?2 AND owner = ?3 AND tried_at = ?4",
+            params![work_id, sending, from, stamp, owner, now],
         )? > 0)
     }
 

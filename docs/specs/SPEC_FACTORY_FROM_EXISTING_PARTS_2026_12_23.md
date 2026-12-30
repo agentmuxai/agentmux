@@ -98,5 +98,14 @@ A task filed on, or moved to, a factory's board is given to one of the factory's
 - **Who.** An agent holding the seat of the step the task goes to, chosen as `Factory assign_next` chooses: idle, holding nothing, able to see the board, the task's aim and group respected. When the factory lists agents in that seat, only those. A closed agent is not opened.
 - **Limits** are the board's: a held stage, an enforced limit, a gate, an account out of quota or signed out, and quota mode: while it is tight, only what a claim with no id would take. The task's row says in words why it has not started.
 - **Not yet:** a task on hold, after another task, or with a later start time.
-- **Delivery** is the same message a start by `assign_next` sends. If it does not arrive the claim is taken back and tried again five minutes later. If AgentMux ends between the claim and the message, it sends the message once the agent is open again, under the same claim; with no agent ten minutes after the restart, the claim is taken back. Ending in the instant after it arrived sends it a second time.
-- **Several AgentMux programs** on one computer share a board. Only the one that made a start finishes it, and one with no agent in the seat leaves another's reason in place.
+- **Delivery** is the same message a start by `assign_next` sends. If it does not arrive the claim is taken back and tried again five minutes later.
+- **Several AgentMux programs** on one computer share a board, two versions of one channel included. Each run of a program has its own name, and one with no agent in the seat leaves another's reason in place.
+- **Who finishes a start.** The run that makes it marks its row, and re-stamps the mark every 10 seconds while it lives: a delivery has no fixed upper time, so only silence says a program ended. A mark quiet for a minute is taken over by one other run, in one write that checks the old name and stamp.
+
+| Step of a start | If the program ends after it | While it runs, however slow |
+|---|---|---|
+| 1. Mark the row | After a minute another clears the mark; the task waits again. | Others leave the row alone. |
+| 2. Claim the task | After a minute, a run where the agent is open takes the mark over and sends the message. A run that sees the agent nowhere takes the claim back ten minutes after the later of the mark and its own start. | Others leave the row alone. |
+| 3. Deliver the message | As after step 2: if it had arrived, the agent gets it a second time. | Others leave the row alone. |
+| 4a. It arrived: remove the row | Nothing is left to do. | |
+| 4b. It did not: give the claim back, then clear the mark | Between the two: after a minute another clears the mark; the task waits again. | Others leave the row alone. |

@@ -21,7 +21,7 @@
 //! Each is one
 //! conditional UPDATE, like the queue's, so it can't race another.
 
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{TransactionBehavior, params, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
 use super::store::Store;
@@ -303,22 +303,24 @@ impl Store {
     /// Create the card of a task just enqueued, or fill the empty one a claim
     /// or a list made for it meanwhile (`work_card_ensure`). Returns its number.
     pub fn work_card_create(&self, work_id: &str, card: &NewCard, now_ms: i64) -> Result<i64, StoreError> {
-        let conn = self.conn().lock().unwrap();
+        let mut conn = self.conn().lock().unwrap();
         number_unboarded(&conn)?;
-        let want = if card.board.is_empty() { default_board_id(&conn)? } else { card.board.clone() };
+        // One transaction: another AgentMux must never see the task waiting to be started without its card.
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let want = if card.board.is_empty() { default_board_id(&tx)? } else { card.board.clone() };
         // A card a claim or list made first (on the default board) keeps its number only if it is
         // on the board asked for; else it takes the next number there.
-        let existing: Option<(String, i64)> = conn
+        let existing: Option<(String, i64)> = tx
             .query_row("SELECT board_id, board_num FROM db_work_cards WHERE work_id = ?1", params![work_id], |r| {
                 Ok((r.get(0)?, r.get(1)?))
             })
             .optional()?;
         let board_num = match existing {
             Some((board, n)) if board == want => n,
-            _ => alloc_num(&conn, &want)?,
+            _ => alloc_num(&tx, &want)?,
         };
-        super::work_autostart::add(&conn, work_id, &want)?;
-        conn.execute(
+        super::work_autostart::add(&tx, work_id, &want)?;
+        tx.execute(
             "INSERT INTO db_work_cards
                 (work_id, repo, branch, review_required, requested_by, requested_by_kind,
                  request_text, filed_by, updated_at, board_id, board_num)
@@ -342,6 +344,7 @@ impl Store {
                 board_num
             ],
         )?;
+        tx.commit()?;
         Ok(board_num)
     }
 
