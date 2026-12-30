@@ -1398,6 +1398,23 @@ jobs:
             exit 1
           fi
 
+      # The server tests run in one process only in the nightly (ci-nightly-build.yml), so publishing asks for that job's
+      # result on this commit or the one under it: check 7 of main's copy of the gate. After a nightly run on the tag,
+      # "Re-run failed jobs" asks again.
+      - name: The one-process tests passed on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+          SUITE_RESULT: ${{ needs.suite.result }}
+        run: |
+          set -euo pipefail
+          gate="$RUNNER_TEMP/release-gate.mjs"
+          gh api -H "Accept: application/vnd.github.raw+json" "repos/${REPO}/contents/scripts/release-gate.mjs?ref=main" > "$gate"
+          node "$gate" --ref-type "$REF_TYPE" --ref-name "$REF_NAME" --sha "$SHA" --repo "$REPO" --suite-result "$SUITE_RESULT" --require-nightly
+
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
