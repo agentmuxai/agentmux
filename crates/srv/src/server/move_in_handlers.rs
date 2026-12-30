@@ -697,7 +697,8 @@ fn dream_detail(state: &AppState, dream: &Dream) -> (Vec<Value>, Value) {
         })
         .collect();
     let checks = state.id_store.dream_checks(&dream.id).unwrap_or_default();
-    let count = |wanted: &str| checks.iter().filter(|check| check.outcome == wanted).count();
+    // A line srv wrote itself was checked by nobody.
+    let count = |wanted: &str| checks.iter().filter(|check| check.outcome == wanted && !check.srv_wrote()).count();
     (ops, json!({ "approved": count(verdict::APPROVED), "refused": count(verdict::REFUSED), "unchecked": count(verdict::UNCHECKED) }))
 }
 
