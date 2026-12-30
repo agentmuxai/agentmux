@@ -527,6 +527,7 @@ fn describe_status(st: &Value) -> String {
                 "waiting" => {
                     let held = |why: &str| d["waiting_on"].as_array().is_some_and(|on| on.iter().any(|w| s(w, "why") == why));
                     out.push_str(match (held("unsaved_files"), held("terminal_work")) {
+                        _ if held("keyring_locked") => " A restart into it is waiting for the person: the keyring is locked, and they unlock it or say to restart anyway.",
                         (true, true) => " A restart into it is waiting for the person to save or discard unsaved changes; a command also still runs in a terminal.",
                         (true, false) => " A restart into it is waiting for the person to save or discard unsaved changes.",
                         (false, true) => " A restart into it is waiting for the person's answer: a command still runs in a terminal.",
@@ -660,6 +661,7 @@ mod tests {
             (&["unsaved_files"], &["waiting for the person to save or discard unsaved changes"]),
             (&["terminal_work"], &["waiting for the person's answer: a command still runs in a terminal"]),
             (&["unsaved_files", "terminal_work"], &["save or discard unsaved changes", "a command also still runs in a terminal"]),
+            (&["keyring_locked"], &["the keyring is locked"]),
         ] {
             let mut waiting = st.clone();
             waiting["download"]["state"] = json!("waiting");

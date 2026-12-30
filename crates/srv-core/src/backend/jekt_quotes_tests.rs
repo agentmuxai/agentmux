@@ -138,3 +138,22 @@ fn an_agent_can_quote_under_either_name_it_goes_by_and_one_message_noted_twice_i
         assert_eq!(find(name, &(NOW - 20).to_string(), NOW).unwrap().text.as_deref(), Some("ship it"), "{name}");
     }
 }
+
+#[test]
+fn what_a_person_typed_can_still_be_quoted_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wan.db");
+    let key = seal::test_key();
+    let id = (NOW - 60).to_string();
+    let before = WanIdentityStore::open(&path).unwrap();
+    record_in(Some((&before, &key)), "quote-r1", "person-1", "yes, deploy it", NOW - 60);
+    drop(before);
+    // A new process: nothing in memory, the store opened again.
+    record_lock().remove("quote-r1");
+    let after = WanIdentityStore::open(&path).unwrap();
+    let heard = find_in(Some((&after, &key)), "Quote-R1", &id, NOW).unwrap();
+    assert_eq!(heard.text.as_deref(), Some("yes, deploy it"));
+    // A row counts only as it was written: under another agent's name it does not open.
+    after.conn_for_test().execute("UPDATE person_heard SET agent = 'quote-r2'", []).unwrap();
+    assert!(find_in(Some((&after, &key)), "quote-r2", &id, NOW).unwrap_err().contains("no message your person typed"));
+}

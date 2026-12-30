@@ -698,6 +698,8 @@ pub struct TurnActivityTracker {
     /// (`watchdog.rs`). Atomics, so a reader task can stamp every line
     /// without the lock.
     spawned_ms: AtomicU64,
+    /// How many processes the agent has been given, not counting one spawned for a single turn.
+    spawns: AtomicU64,
     output_ms: AtomicU64,
     /// When the harness last answered a prompt with something (ms; 0 = not yet): a reply, a thought, a tool call or the
     /// prompt's own result. Not the commands or options it announces. `first_answer_watch` reads it.
@@ -750,6 +752,7 @@ impl TurnActivityTracker {
             publish_order: Mutex::new(()),
             clock,
             spawned_ms: AtomicU64::new(0),
+            spawns: AtomicU64::new(0),
             output_ms: AtomicU64::new(0),
             answer_ms: AtomicU64::new(0),
             reply_ms: AtomicU64::new(0),
@@ -1206,6 +1209,7 @@ impl TurnActivityTracker {
     /// spend comes back with it, so the first total it reports holds that history.
     pub fn note_spawned_resuming(&self, resumed: bool) {
         self.spawned_ms.store((self.clock)(), Ordering::Relaxed);
+        self.spawns.fetch_add(1, Ordering::Relaxed);
         // A new process counts its session's cost from zero, whatever the last one reached.
         let mut inner = self.inner.lock().unwrap();
         inner.session_total = PaneTotal::starting(resumed);
@@ -1257,6 +1261,11 @@ impl TurnActivityTracker {
     /// When the agent's process was last spawned (unix ms), if it has been.
     pub fn spawned_at_ms(&self) -> Option<i64> {
         stamp_ms(self.spawned_ms.load(Ordering::Relaxed))
+    }
+
+    /// How many processes the agent has been given, not counting one spawned for a single turn.
+    pub fn spawns(&self) -> u64 {
+        self.spawns.load(Ordering::Relaxed)
     }
 
     /// When the agent last wrote output (unix ms), if it has.

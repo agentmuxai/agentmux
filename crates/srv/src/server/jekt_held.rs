@@ -273,6 +273,8 @@ fn tell_expired(owed: Vec<crate::backend::jekt_receipts::Owed>) {
 pub(super) async fn drop_expired(state: &AppState, now: i64) -> Vec<String> {
     // What waits for another person's agent is told to its sender, which the sweep below does not do.
     super::reactive::peer_hold::drop_spent_for_people(state, now).await;
+    // And one whose relay copy got there is not an expiry.
+    super::reactive::peer_hold::settle_spent_that_arrived(state, now).await;
     let mstore = state.mstore.clone();
     let (targets, expired, expiring) = tokio::task::spawn_blocking(move || {
         let mut expired = Vec::new();
@@ -335,6 +337,8 @@ async fn replay_pass_while(state: &AppState, files_pending: bool) -> Vec<(String
     crate::backend::message_digest::note_waiting(state.mstore.jekt_held_any_digest().unwrap_or(true));
     let mut outcomes = Vec::new();
     let mut spent = 0;
+    // While Pause all is on a job's message stays where it is, and holds up nothing sent after it.
+    let jobs_paused = state.cron_scheduler.runs().is_some_and(|runs| runs.paused_all().is_some());
     for uid in targets {
         if spent >= REPLAY_PER_PASS {
             break;
@@ -359,6 +363,7 @@ async fn replay_pass_while(state: &AppState, files_pending: bool) -> Vec<(String
             // All that is ready is looked at, not one pass's share: what may start the agent counts from behind more
             // statuses than a pass takes.
             mstore.jekt_held_ready_for(&uid, crate::backend::storage::jekt_held::HELD_PER_TARGET as usize, &gate).map(|mut rows| {
+                rows.retain(|row| !(jobs_paused && super::job_actions::is_a_jobs(row)));
                 // Nothing that may go now is a reason to start an agent with no process: it waits, its 24 hours included.
                 if block_id.is_some_and(|block| super::jekt_start::all_wait_for_a_start(&mstore, &block, &uid, &rows)) {
                     rows.clear();
@@ -516,18 +521,7 @@ pub(super) async fn replay_in_order(state: &AppState, row: HeldJekt) -> ReplayOu
         );
         return ReplayOutcome::Expired;
     }
-    // The batch was fetched a moment ago; the inbox may have marked this row read since, or another
-    // pass may have claimed it. Claim it before touching the conversation, so a message is never both
-    // delivered here and handed to the inbox (a read row is never replayed either way).
-    let claimed = {
-        let mstore = state.mstore.clone();
-        let id = row.request_id.clone();
-        let now = agentmux_common::time::now_ms();
-        tokio::task::spawn_blocking(move || mstore.jekt_held_claim_for_replay(&id, now)).await.ok().and_then(Result::ok).unwrap_or(false)
-    };
-    if !claimed {
-        return ReplayOutcome::Taken;
-    }
+    let Some(row) = claim_for_delivery(state, row).await else { return ReplayOutcome::Taken };
     match removed_as_delivered(state, &row).await {
         Ok(true) => return ReplayOutcome::Taken,
         Ok(false) => {}
@@ -536,6 +530,9 @@ pub(super) async fn replay_in_order(state: &AppState, row: HeldJekt) -> ReplayOu
             release_claim(state, &row.request_id).await;
             return ReplayOutcome::Deferred;
         }
+    }
+    if let Some(outcome) = kept_back(state, &row).await {
+        return outcome;
     }
     // The transcript-request fields are restored as accepted, never
     // recomputed: the replay addresses the target by UID, and the slug-keyed
@@ -585,6 +582,30 @@ pub(super) async fn replay_in_order(state: &AppState, row: HeldJekt) -> ReplayOu
         return ReplayOutcome::Dropped;
     }
     count_failed_try(state, &row, error).await
+}
+
+/// `row`, claimed for a delivery that starts now; `None` when it was taken. The batch was fetched a moment ago; the inbox may
+/// have marked the row read since, or another pass may have claimed it. It is claimed before the conversation is touched,
+/// so a message is never both delivered here and handed to the inbox (a read row is never replayed either way). The row
+/// carries the claim's time: a job's run runs from there.
+async fn claim_for_delivery(state: &AppState, row: HeldJekt) -> Option<HeldJekt> {
+    let now = agentmux_common::time::now_ms();
+    let (mstore, id) = (state.mstore.clone(), row.request_id.clone());
+    let claimed = tokio::task::spawn_blocking(move || mstore.jekt_held_claim_for_replay(&id, now)).await.ok().and_then(Result::ok).unwrap_or(false);
+    claimed.then_some(HeldJekt { claimed_at_ms: now, ..row })
+}
+
+/// How this pass ends for a claimed row that isn't to go now: a job's message, while Pause all is on or once its job
+/// was paused or deleted. `None` delivers.
+async fn kept_back(state: &AppState, row: &HeldJekt) -> Option<ReplayOutcome> {
+    match super::job_actions::held_send(state, row) {
+        crate::backend::cron::HeldSend::Go => None,
+        crate::backend::cron::HeldSend::Wait => {
+            release_claim(state, &row.request_id).await;
+            Some(ReplayOutcome::Deferred)
+        }
+        crate::backend::cron::HeldSend::Dropped => Some(ReplayOutcome::Taken),
+    }
 }
 
 /// A refusal the next pass may not get: counted, and after [`MAX_ATTEMPTS`] of them the row is dropped.
@@ -651,8 +672,7 @@ pub(super) async fn tell_end(state: &AppState, request_id: &str, target_uid: &st
     let _ = tokio::task::spawn_blocking(move || crate::backend::worker_notes::tell_held_end(&mstore, &config, &uid, end)).await;
 }
 
-/// The name delivered held rows are recorded under, apart from every sender's: no agent name starts with `!`.
-const DELIVERED_HELD: &str = "!digest";
+use crate::backend::storage::jekt_seen::DELIVERED_HELD;
 
 /// AgentMux may have stopped between a delivery and the removal of its row: a row recorded as delivered is removed, not
 /// delivered again. `true` when it was one, `Err` when the record can't be read.
@@ -680,6 +700,7 @@ pub(super) async fn finish_queued(state: &AppState, row: &HeldJekt) {
 /// A held row was delivered: remove it and tell whoever is owed a receipt.
 async fn finish_delivered(state: &AppState, row: &HeldJekt) {
     record_delivered(state, row);
+    super::job_actions::held_landed(state, row);
     crate::backend::reactive::start_wait::end_for_agent(&row.target_uid);
     remove_row(state, &row.request_id).await;
     crate::backend::agent_resolve::record_uid_fallback("jekt.held_delivered");

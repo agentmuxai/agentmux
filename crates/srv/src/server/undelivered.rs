@@ -42,9 +42,9 @@ pub(super) fn say(state: &AppState, from: &str, tell_sender: bool, to_uid: &str,
         Undelivered::Failed => "every try to deliver it failed",
         Undelivered::Stopped => "the turn was stopped",
     };
-    // A name that nothing running here has is told nothing.
+    // The agent hears it at its next turn, after a start if it is stopped.
     let note = format!("One or more messages from {} were not delivered to you: {because}.", quote_in_system_note(from));
-    let _ = state.reactive_handler.hold_system_note(to_uid, &format!("undelivered-from:{from}:{why:?}"), &note);
+    state.reactive_handler.hold_system_note_for_agent(to_uid, &format!("undelivered-from:{from}:{why:?}"), &note);
     if tell_sender {
         let defs = state.mstore.agent_def_list().unwrap_or_default();
         let to = defs.into_iter().find(|def| def.id == to_uid).map_or_else(|| "another agent".to_string(), |def| def.slug);

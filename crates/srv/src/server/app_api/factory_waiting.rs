@@ -23,6 +23,7 @@ use std::time::Duration;
 use agentmux_common::time::now_ms;
 
 use super::factory_gates::{gate_label, rules_of, tell_one, AgentNotes, NoteSink, Telling, DEFAULT_WAITING_MINUTES};
+use super::factory_gates::still_at;
 use super::factory_operate::waits_at;
 use super::AppState;
 use crate::backend::kanban::FINISHED_WINDOW_MS;
@@ -149,7 +150,7 @@ fn check_board(store: &Store, sink: &dyn NoteSink, board: &Board, watches: &[Fac
         // The waiting tasks of this gate, each with how long it has waited.
         let mut waiting: Vec<(i64, &BoardTask)> = Vec::new();
         let answered = |t: &BoardTask| rule.from_start && marks.iter().any(|m| m.gate == rule.id && m.work_id == t.item.id && m.state == "failed");
-        for task in tasks.iter().filter(|t| t.item.state != work_state::CANCELLED && factory_stage_of(t) == rule.after && waits_at(t, rule, &marks) && !answered(t)) {
+        for task in tasks.iter().filter(|t| t.item.state != work_state::CANCELLED && still_at(factory_stage_of(t), rule) && waits_at(t, rule, &marks) && !answered(t)) {
             let key = (board.id.clone(), rule.id.clone(), task.item.id.clone());
             let since = *waits.since.entry(key.clone()).or_insert_with(|| last_change(task).min(now));
             seen.insert(key);

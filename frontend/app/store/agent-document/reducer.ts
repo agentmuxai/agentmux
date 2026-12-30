@@ -380,6 +380,46 @@ function onSessionEnd(
     };
 }
 
+/** Sets each call that was read without a result to what srv's report of the turn says of it: running, or cut off. */
+function followTurn(state: AgentDocumentState): ReducerResult {
+    const { turnSince } = state;
+    const pass: ScrubPass = { nodes: state.nodes, at: 0, next: null, markdownCanceled: 0, toolsCanceled: 0, resolvedToolNodes: [] };
+    const resumed: ResolvedToolNode[] = [];
+    for (const id of state.readWithoutResult) {
+        const i = state.nodeIndexById.get(id);
+        const n = i == null ? undefined : state.nodes[i];
+        // One with a note was closed by the person.
+        if (i == null || n?.type !== "tool" || n.result != null || n.statusNote != null) continue;
+        const runs = turnSince != null && n.timestamp != null && n.timestamp >= turnSince;
+        if (runs && n.status === "canceled") {
+            replaceScrubbed(pass, i, { ...n, status: "running", log: { chunks: n.log?.chunks ?? [], open: true } });
+            resumed.push({ id, status: "running", toolName: n.toolName ?? n.tool });
+        } else if (!runs && n.status === "running") {
+            cancelRunningTool(pass, i, n);
+        }
+    }
+    if (!pass.next) return { state, events: [] };
+    const events: ReducerResult["events"] = [];
+    if (resumed.length > 0) events.push({ type: "calls-resumed", toolNodes: resumed });
+    if (pass.toolsCanceled > 0) {
+        events.push({ type: "orphans-scrubbed", markdownCanceled: 0, toolsCanceled: pass.toolsCanceled, resolvedToolNodes: pass.resolvedToolNodes });
+    }
+    return { state: { ...state, nodes: pass.next }, events };
+}
+
+function onTurnReported(state: AgentDocumentState, command: Cmd<"TurnReported">): ReducerResult {
+    return command.since === state.turnSince ? { state, events: [] } : followTurn({ ...state, turnSince: command.since });
+}
+
+/** What reading a part of the conversation gave, with the calls it closed that still run set running again. */
+function withRunningCalls(read: ReducerResult): ReducerResult {
+    const closed = read.events.flatMap((e) => (e.type === "orphans-scrubbed" ? e.resolvedToolNodes : [])).filter((n) => n.status === "canceled");
+    if (closed.length === 0) return read;
+    const readWithoutResult = new Set([...read.state.readWithoutResult, ...closed.map((n) => n.id)]);
+    const { state, events } = followTurn({ ...read.state, readWithoutResult });
+    return { state, events: [...read.events, ...events] };
+}
+
 function onHistoryLoaded(
     before: AgentDocumentState,
     command: Cmd<"HistoryLoaded">,
@@ -1064,9 +1104,10 @@ type Handlers = {
 const HANDLERS: Handlers = {
     SessionStart: onSessionStart,
     SessionEnd: onSessionEnd,
-    HistoryLoaded: onHistoryLoaded,
+    HistoryLoaded: (state, command, nowMs) => withRunningCalls(onHistoryLoaded(state, command, nowMs)),
     ToolCallsFound: (state, command) => ({ state: nameFoundCalls(state, command.calls), events: [] }),
-    HistoryRestored: onHistoryRestored,
+    HistoryRestored: (state, command, nowMs) => withRunningCalls(onHistoryRestored(state, command, nowMs)),
+    TurnReported: onTurnReported,
     StreamFlush: onStreamFlush,
     ToolChunkAppend: onToolChunkAppend,
     StreamTruncate: onStreamTruncate,

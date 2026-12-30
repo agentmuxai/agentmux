@@ -46,6 +46,7 @@ pub mod credential;
 pub mod image;
 mod image_tools;
 mod agent_caps;
+mod kept;
 mod podman_caps;
 pub mod gateway_fwd;
 pub mod key_route;
@@ -296,6 +297,9 @@ pub enum ContainerError {
     /// The agent's API-key account can't be used from this container (plain reason, with what to do instead).
     #[error("{0}")]
     KeyRoute(String),
+    /// The container mounts a login the agent no longer has, and could not be set aside (`kept`): it must not run.
+    #[error("the old container mounts a login the agent no longer has and could not be set aside")]
+    OldLoginMounted,
 }
 
 impl ContainerError {
@@ -324,6 +328,9 @@ impl ContainerError {
                 missing.join(" or ")
             ),
             Self::KeyRoute(reason) => reason.clone(),
+            Self::OldLoginMounted => "This agent's account was removed or changed, and its old container, which still has the old sign-in, \
+                 could not be set aside, so the agent was not started. Nothing was removed. It is tried again at the next message."
+                .to_string(),
             Self::VolumeRefused { path } => format!(
                 "This agent's workspace or volumes list {path}, which a container may not mount (a container runtime's socket or pipe or a folder holding one, a folder the CLI keeps its sessions in, or the AgentMux folders or a folder that holds them, such as a home folder): remove it from the agent's volumes, or give the agent a folder of its own as its workspace. An agent that needs to run containers has to run on this machine, not in a container."
             ),
@@ -504,15 +511,21 @@ impl ContainerManager {
         // that has ever run. Recreate on drift; the per-agent named volume
         // carries session/project state across the swap.
         let existing = match existing {
-            Some(status) => match self.container_drift(container_name, image, spec).await {
+            Some(status) => match self.container_drift(container_name, image, spec, status == "running").await {
                 Some(reason) => {
                     tracing::info!(container = container_name, reason, "container spec drift detected — recreating");
                     // The image first: if it can't be had (no network), the agent keeps the container it has.
                     self.pull_with_fallback(image, observe).await?;
-                    observe(StartEvent::Rebuilding);
-                    let _ = self.stop(container_name, 10).await;
-                    self.remove(container_name, true).await?;
-                    None
+                    match self.keep_aside(container_name).await {
+                        Some(_) => {
+                            observe(StartEvent::Rebuilding);
+                            None
+                        }
+                        // Nothing is removed. A login that was unbound must not run again, so then the start is refused; else
+                        // it is started as it is, and replaced at a later start.
+                        None if self.holds_an_unbound_login(container_name, spec).await => return Err(ContainerError::OldLoginMounted),
+                        None => self.find_container(container_name).await?,
+                    }
                 }
                 None => Some(status),
             },
@@ -1082,7 +1095,7 @@ impl ContainerManager {
     /// recreate kills a live agent and loses its container-local state,
     /// which is worse than one more restart on stale state we couldn't
     /// even confirm).
-    async fn container_drift(&self, container_name: &str, image: &str, spec: &ContainerMountSpec) -> Option<&'static str> {
+    async fn container_drift(&self, container_name: &str, image: &str, spec: &ContainerMountSpec, running: bool) -> Option<&'static str> {
         let Ok(details) = self.inner.docker.inspect_container(container_name, None).await else {
             return None;
         };
@@ -1097,6 +1110,10 @@ impl ContainerManager {
         }
         if !self.lacks_net_raw(&details).await {
             return Some("NET_RAW not dropped");
+        }
+        // Only a container that is stopped: one that is running keeps its work, and is replaced when it is started again.
+        if !running && !agent_caps::keeps_no_new_privileges(&details) {
+            return Some("no-new-privileges not set");
         }
         None
     }
@@ -1281,7 +1298,7 @@ impl ContainerManager {
             // `docker exec`, not as the PID-1 process.
             tty: Some(false),
             open_stdin: Some(true),
-            labels: status_source::agent_labels(container_name),
+            labels: agent_caps::agent_container_labels(container_name),
             host_config: Some(agent_caps::agent_host_config(all_mounts)),
             ..Default::default()
         };

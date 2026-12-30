@@ -273,7 +273,7 @@ pub async fn ensure_bound(docker: &bollard::Docker) -> Option<String> {
         }
         let router = ROUTER.get()?.clone();
         crate::backend::lan::reachable::opening("the container listener");
-        let listener = match tokio::net::TcpListener::bind((gateway, 0)).await {
+        let listener = match crate::backend::sockets::bind_tcp((gateway, 0)) {
             Ok(l) => l,
             Err(e) => {
                 // Docker Desktop and rootless Docker keep the gateway out of this host's

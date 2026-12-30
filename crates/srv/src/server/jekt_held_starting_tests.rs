@@ -485,6 +485,41 @@ async fn what_an_earlier_run_had_claimed_still_goes_ahead_of_a_new_message() {
     assert_eq!(order, ["older", "newer"], "{v}");
 }
 
+/// A message held for longer than it is kept, whose 24 hours ran out since the last sweep.
+fn hold_past_its_time(t: &Starting, id: &str) {
+    let sent = agentmux_common::time::now_ms() - agentmux_common::jekt_windows::HELD_TTL_MS - 1000;
+    let mut row = crate::server::jekt_hold::held_row(&request(&t.slug, id), id.to_string(), sent);
+    row.target_uid = t.uid.clone();
+    row.message = "the older words".to_string();
+    t.state.mstore.jekt_held_insert(&row).unwrap();
+}
+
+#[tokio::test]
+async fn a_message_past_its_time_does_not_go_ahead_of_a_new_one() {
+    let t = starting_agent();
+    testing::controller_arrived(&t.block_id);
+    t.controller.store(true, Ordering::SeqCst);
+    hold_past_its_time(&t, "req-stale");
+
+    let newer = InjectionRequest { message: "the newer words".to_string(), ..request(&t.slug, "req-newer") };
+    let v = crate::server::reactive::deliver(&t.state, crate::server::ReactiveAuthVia::FullAuthKey, "", newer).await;
+
+    let delivered = t.deliveries.lock().unwrap().join("\n");
+    assert_eq!((delivered.contains("the newer words"), delivered.contains("the older words")), (true, false), "{v}");
+}
+
+#[tokio::test]
+async fn a_stopped_agent_hears_what_expired_once_it_is_back() {
+    let t = starting_agent();
+    hold_past_its_time(&t, "req-expired-while-stopped");
+    t.state.reactive_handler.unregister_block(&t.block_id);
+
+    drop_expired(&t.state, agentmux_common::time::now_ms()).await;
+    t.state.reactive_handler.register_agent_full(&t.slug, &t.block_id, None, 1, None, Some(&t.uid), "test").unwrap();
+
+    assert!(t.state.reactive_handler.holds_system_note(&t.slug, "undelivered-from:sender:Expired"));
+}
+
 async fn send(t: &Starting, id: &str) -> serde_json::Value {
     let message = InjectionRequest { message: format!("words of {id}"), ..request(&t.slug, id) };
     crate::server::reactive::deliver(&t.state, crate::server::ReactiveAuthVia::FullAuthKey, "", message).await

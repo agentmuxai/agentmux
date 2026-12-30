@@ -193,7 +193,7 @@ mod tests {
 
     /// The real wrapper as the prefix and a stub server behind it: the handshake goes through, and a
     /// server that cannot start is an error. Skipped when `agentmux-bashwrap` is not built next to srv, except where
-    /// `CI_BUILT_BASHWRAP` says it was built for this test (scripts/ci-nextest-run.sh).
+    /// `CI_BUILT_BASHWRAP` says it was built for this test (ci-pr.yml's test runners).
     #[tokio::test]
     async fn a_server_behind_the_real_prefix_answers_and_one_that_cannot_start_does_not() {
         let exe = if cfg!(windows) { "agentmux-bashwrap.exe" } else { "agentmux-bashwrap" };

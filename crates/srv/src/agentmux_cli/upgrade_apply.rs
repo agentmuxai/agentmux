@@ -338,6 +338,19 @@ pub fn apply(plan: &Plan, host: &dyn Host, waits: &Waits, log: &mut dyn FnMut(&s
 
 // --- The real machine ---------------------------------------------------------------------------------------------
 
+/// How a server that was started by hand is started again: its port, and what it ran with that `run` would otherwise take
+/// from the saved settings or their defaults. Without its secret store it can't open the keys it sealed.
+fn run_args(plan: &Plan) -> Vec<String> {
+    let mut args = vec!["run".to_string(), "--port".to_string(), plan.web_port.to_string()];
+    if let Some(store) = &plan.secret_store {
+        args.extend(["--secret-store".to_string(), store.clone()]);
+    }
+    if let Some(origin) = &plan.public_origin {
+        args.extend(["--public-origin".to_string(), origin.clone()]);
+    }
+    args
+}
+
 /// The real [`Host`]: the process table, the service manager and the server's own `/health`.
 pub struct RealHost<'a> {
     pub paths: &'a agentmux_common::DataPaths,
@@ -376,7 +389,7 @@ impl Host for RealHost<'_> {
                 if let Some(home) = &plan.home {
                     cmd.arg("--home").arg(home);
                 }
-                cmd.args(["run", "--port", &plan.web_port.to_string()]).no_window();
+                cmd.args(run_args(plan)).no_window();
                 cmd.stdin(std::process::Stdio::null()).stdout(out).stderr(err);
                 super::process::detach(&mut cmd);
                 super::process::keep_std_handles_private();
@@ -686,6 +699,8 @@ mod tests {
             channel: "headless".into(),
             home: None,
             web_port: 7380,
+            secret_store: None,
+            public_origin: None,
             server_pid: 4242,
             at_unix: 1_000,
             rollback: false,
@@ -729,6 +744,14 @@ mod tests {
         // A folder given where the plan has none.
         p.home = None;
         assert!(check_instance(&p, "headless", Some(&other)).is_err());
+    }
+
+    #[test]
+    fn a_server_started_by_hand_comes_back_with_its_secret_store_and_public_address() {
+        let mut started = plan(Path::new("/x"), "0.60.54", "0.60.55");
+        started.secret_store = Some("keychain".to_string());
+        started.public_origin = Some("http://127.0.0.1:8080".to_string());
+        assert_eq!(run_args(&started), ["run", "--port", "7380", "--secret-store", "keychain", "--public-origin", "http://127.0.0.1:8080"]);
     }
 
     #[test]

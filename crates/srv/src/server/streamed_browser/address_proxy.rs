@@ -199,7 +199,7 @@ pub async fn start() -> io::Result<u16> {
     STARTED
         .get_or_try_init(|| async {
             let want = std::env::var(PORT_ENV).ok().and_then(|v| v.parse::<u16>().ok()).unwrap_or(0);
-            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, want)).await?;
+            let listener = crate::backend::sockets::bind_tcp((Ipv4Addr::LOCALHOST, want))?;
             let port = listener.local_addr()?.port();
             let _ = PROXY_PORT.set(port);
             address_policy::note_ports_from_env();

@@ -101,12 +101,21 @@ pub(crate) async fn handle_message_cancel(State(state): State<AppState>, caller:
 pub(crate) fn answer_for(store: &crate::backend::storage::store::Store, sender: &str, msgid: &str) -> Result<Value, Refusal> {
     let told = answer(sender, msgid)?;
     let open = told["state"] == "unknown";
-    if !open && told["state"] != "sent" {
+    // Also what the watch on a relay copy says once its window passed: a copy held here says more.
+    let gave_up = told["state"] == "gave up";
+    if !open && !gave_up && told["state"] != "sent" {
         return Ok(told);
     }
     let msgid = msgid.trim();
-    match store.jekt_peer_message(sender, msgid) {
-        Ok(Some((to, state, at))) if open || state != "held" => Ok(json!({ "msgid": msgid, "to": to, "state": state, "at": at.map(|ms| ms / 1000) })),
+    // A held row goes by the message's own id, which the relay watch's answer names when asked by the relay's.
+    let named = told["origin_msgid"].as_str();
+    let mut found = store.jekt_peer_message(sender, named.unwrap_or(msgid));
+    // A second relay copy goes under "<id>-again" and its row is under <id>. A sender's own id may end so too.
+    if let (Ok(None), Some(first)) = (&found, named.and_then(|id| id.strip_suffix("-again"))) {
+        found = store.jekt_peer_message(sender, first);
+    }
+    match found {
+        Ok(Some((to, state, at))) if open || gave_up || state != "held" => Ok(json!({ "msgid": msgid, "to": to, "state": state, "at": at.map(|ms| ms / 1000) })),
         _ => Ok(told),
     }
 }
