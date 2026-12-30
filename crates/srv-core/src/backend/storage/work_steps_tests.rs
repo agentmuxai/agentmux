@@ -107,7 +107,8 @@ fn a_task_from_before_the_table_is_rebuilt_from_its_history() {
     event(&s, "t", 3000, "asked", "blocked", "Pip");
     event(&s, "t", 4000, "answered", "claimed", "operator");
 
-    s.work_steps_record(&["t".to_string()], 9000).unwrap();
+    // Long after it was filed.
+    s.work_steps_record(&["t".to_string()], 9_000_000).unwrap();
 
     assert_eq!(
         rows(&s, "t"),
@@ -120,6 +121,30 @@ fn a_task_from_before_the_table_is_rebuilt_from_its_history() {
     );
     let saved = s.work_steps_of(&["t".to_string()]).unwrap();
     assert!(saved["t"].iter().all(|r| r.rebuilt), "{saved:?}");
+}
+
+#[test]
+fn a_step_entered_and_left_between_two_looks_is_saved_from_the_history() {
+    let (s, _d) = store();
+    file(&s, "t", "", 1000);
+    let ids = vec!["t".to_string()];
+    s.work_steps_record(&ids, 1500).unwrap();
+
+    claim(&s, 2000);
+    event(&s, "t", 2000, "claimed", "claimed", "Pip");
+    s.work_ask("t", "Pip", "uid-pip", 1, 3000).unwrap();
+    event(&s, "t", 3000, "asked", "blocked", "Pip");
+    s.work_steps_record(&ids, 3500).unwrap();
+
+    assert_eq!(
+        rows(&s, "t"),
+        [
+            row(1000, "backlog", false, false, ""),
+            row(2000, "progress", false, false, "Pip"),
+            row(3000, "needs", true, false, "Pip"),
+        ]
+    );
+    assert!(s.work_steps_of(&ids).unwrap()["t"].iter().all(|r| !r.rebuilt));
 }
 
 #[test]

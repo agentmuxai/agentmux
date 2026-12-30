@@ -47,6 +47,12 @@
     line-height: 1;
 }
 
+// Waiting is the warning colour wherever a step is drawn: a board's colour for it can be close to a working step's.
+.task-track__bar.task-track__bar--waiting,
+.task-swatch.task-track__bar--waiting {
+    --kanban-stage: var(--warning-color);
+}
+
 // Stripes as well as the colour, so waiting reads without it.
 .task-track__bar--waiting {
     background-color: transparent;
