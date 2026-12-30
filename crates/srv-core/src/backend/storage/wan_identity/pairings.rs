@@ -328,10 +328,12 @@ impl WanIdentityStore {
         Ok(conn.query_row("SELECT value FROM wan_meta WHERE key = ?1", params![BEFORE_KEY], |r| r.get(0)).optional()?)
     }
 
-    /// Remember `person_id` as that id, unless one is remembered already: the first is this machine's own.
+    /// Remember `person_id` as that id, or keep the one remembered when it is larger: a computer only ever takes a smaller id than its
+    /// own, so the largest it has been known by is its own.
     pub fn lan_person_before_keep(&self, person_id: &str) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        conn.execute("INSERT OR IGNORE INTO wan_meta (key, value) VALUES (?1, ?2)", params![BEFORE_KEY, person_id])?;
+        let keep = "INSERT INTO wan_meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = max(value, excluded.value)";
+        conn.execute(keep, params![BEFORE_KEY, person_id])?;
         Ok(())
     }
 

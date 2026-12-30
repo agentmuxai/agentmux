@@ -116,20 +116,28 @@ fn id_of_their_computer(state: &AppState, wan: &WanIdentityStore, me: &Me, peer:
 /// When the last computer of this person's own is unpaired, this one goes back to the id it had before it took a shared one. A computer
 /// paired as another person's goes on being told the id it knows (`known_as`).
 fn back_to_own_id(wan: &WanIdentityStore, ended: &Pairing) {
-    if ended.relation != Relation::Own || wan.lan_pairings_list().map_or(true, |all| all.iter().any(|p| p.relation == Relation::Own)) {
+    if ended.relation != Relation::Own {
         return;
     }
     let Ok(Some((current, name))) = wan.lan_person_get() else { return };
+    let held = wan.lan_person_held().unwrap_or_default();
+    // Paired before this was remembered: that computer's record says what this one was then. Kept now, as the pairing is going and
+    // another may be the last to end.
+    if let Some(then) = crate::backend::lan_seal::known_to_peer_as(ended).filter(|then| then.starts_with("loc:") && *then > current && held.contains(then)) {
+        if let Err(e) = wan.lan_person_before_keep(&then) {
+            tracing::warn!(error = %e, "lan pairing: this computer's earlier person ID could not be kept");
+        }
+    }
+    if wan.lan_pairings_list().map_or(true, |all| all.iter().any(|p| p.relation == Relation::Own)) {
+        return;
+    }
     let before = match wan.lan_person_before() {
-        Ok(Some(before)) => Some(before),
-        // Paired before this was remembered: what that computer's record calls this one is what it was then.
-        Ok(None) => crate::backend::lan_seal::known_to_peer_as(ended).filter(|_| current == ended.person_id),
+        Ok(before) => before,
         Err(e) => {
             tracing::warn!(error = %e, "lan pairing: this computer's earlier person ID could not be read");
             return;
         }
     };
-    let held = wan.lan_person_held().unwrap_or_default();
     if let Some(before) = before.filter(|b| b.starts_with("loc:") && *b != current && held.contains(b)) {
         // The one left behind was the other computer's.
         if let Err(e) = wan.lan_person_taken_note(&current).and_then(|()| wan.lan_person_set(&before, &name)) {

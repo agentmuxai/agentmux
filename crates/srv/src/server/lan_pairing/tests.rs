@@ -1040,3 +1040,18 @@ async fn a_new_id_says_nothing_about_a_pairing_that_already_finished() {
     assert!(!told.is_empty(), "the hello is told of");
     assert!(!format!("{told:?}").contains(super::person::NEW_ID), "{told:?}");
 }
+
+#[tokio::test]
+async fn pairings_from_before_give_the_id_back_whichever_is_unpaired_last() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let mine = super::me(&state).await.unwrap().person_id;
+    let (first, _) = make_pairing(&state, Relation::Own, 179, SMALL).await;
+    wan.lan_person_before_clear().unwrap();
+    // Paired while already under the shared id: its record says nothing of the earlier one.
+    let (second, _) = make_pairing(&state, Relation::Own, 180, SMALL).await;
+    ops::end(&state, &first, "me").unwrap();
+    assert_eq!(stored(&wan), SMALL);
+    ops::end(&state, &second, "me").unwrap();
+    assert_eq!(stored(&wan), mine);
+}
