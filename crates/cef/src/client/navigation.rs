@@ -429,14 +429,14 @@ fn takes_pane_path(kind: Option<&crate::state::BrowserKind>, client_is_browser_p
 }
 
 /// Does a browser that took the pane path still need the top-level reveal?
-/// On Linux, a cold floater (`open_floating_pane_window` when the pane pool
-/// was empty) is created hidden like any new window, and only the reveal path
-/// shows it: returning after the pane work left it unmapped forever. Pool
-/// floaters are shown by their promotion; Windows reveals floaters itself
+/// On Linux and macOS, a cold floater (`open_floating_pane_window` when the
+/// pane pool was empty) is created hidden like any new window, and only the
+/// reveal path shows it: returning after the pane work left it unshown forever.
+/// Pool floaters are shown by their promotion; Windows reveals floaters itself
 /// (`floating_pane::reveal`).
 fn reveals_after_pane_path(kind: Option<&crate::state::BrowserKind>) -> bool {
     use crate::state::BrowserKind;
-    cfg!(target_os = "linux") && matches!(kind, Some(BrowserKind::Floater { is_pool: false }))
+    !cfg!(target_os = "windows") && matches!(kind, Some(BrowserKind::Floater { is_pool: false }))
 }
 
 /// Native-layer visibility for a label's bound HWND. `None` when no HWND is
@@ -525,12 +525,10 @@ fn native_window_visible(_state: &std::sync::Arc<crate::state::AppState>, _label
 /// — matches the pre-existing "can't gate safely on an unknown label"
 /// fallback (immediate show, every platform).
 ///
-/// `state`/`label` are only read inside the `#[cfg(any(target_os = "linux",
-/// target_os = "windows"))]` branch below — unused on macOS, hence the
-/// `allow`. See `docs/reports/REPORT_SPLASH_TO_FIRST_PAINT_BLANK_WINDOW_GAP_2026_09_03.md`
-/// §6 for why macOS is deliberately not included here: it needs its own
-/// live-verified pass, not a blind extension of the Linux/Windows cfg gate.
-#[cfg_attr(target_os = "macos", allow(unused_variables))]
+/// macOS takes no paint gate and shows here. See
+/// `docs/reports/REPORT_SPLASH_TO_FIRST_PAINT_BLANK_WINDOW_GAP_2026_09_03.md`
+/// §6 for why: it needs its own live-verified pass, not a blind extension of
+/// the Linux/Windows cfg gate.
 fn reveal_top_level_window(
     state: &std::sync::Arc<crate::state::AppState>,
     label: Option<&str>,
@@ -583,11 +581,17 @@ fn reveal_top_level_window(
     // `signal_windows_splash_dismiss`'s doc comment).
     #[cfg(target_os = "windows")]
     signal_windows_splash_dismiss();
-    window.show();
-    if let Some(b) = browser {
-        if let Some(host) = b.host() {
-            host.set_focus(1);
+    // An agent's cold floating pane is ordered in without the key on macOS, and asking for its page's focus would
+    // make its window key after all.
+    let unasked = match label {
+        Some(label) => crate::ui_tasks::floater_focus::show_window(label, window),
+        None => {
+            window.show();
+            false
         }
+    };
+    if let Some(host) = browser.and_then(|b| b.host()).filter(|_| !unasked) {
+        host.set_focus(1);
     }
 }
 
@@ -1348,7 +1352,7 @@ mod pane_path_tests {
     fn only_a_cold_floater_reveals_after_the_pane_path() {
         use super::reveals_after_pane_path;
         let cold = BrowserKind::Floater { is_pool: false };
-        assert_eq!(reveals_after_pane_path(Some(&cold)), cfg!(target_os = "linux"));
+        assert_eq!(reveals_after_pane_path(Some(&cold)), !cfg!(target_os = "windows"));
         assert!(!reveals_after_pane_path(Some(&BrowserKind::Floater { is_pool: true })));
         assert!(!reveals_after_pane_path(Some(&BrowserKind::Pane { block_id: "b".into() })));
         assert!(!reveals_after_pane_path(None));
