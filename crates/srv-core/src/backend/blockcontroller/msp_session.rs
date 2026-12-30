@@ -195,10 +195,16 @@ impl MspSession {
         !self.turn_requests.is_empty() || !self.open_turns.is_empty() || self.pending.is_some()
     }
 
-    /// The waiting messages that still count: what is over (stopped, expired, given up) is left out.
-    fn take_runnable(&mut self) -> Option<WaitingPrompt> {
+    /// The waiting messages that still count: what is over (stopped, expired, given up) is left out. When that was all of
+    /// them, `fx` says that no turn runs.
+    fn take_runnable(&mut self, fx: &mut Effects) -> Option<WaitingPrompt> {
+        let waited = self.pending.is_some();
         WaitingPrompt::drop_over(&mut self.pending);
-        self.pending.take()
+        let runnable = self.pending.take();
+        if waited && runnable.is_none() && !self.turn_active() {
+            fx.turn_active = Some(false);
+        }
+        runnable
     }
 
     /// `waited` was taken for a session that is gone before it could be written: it waits again, ahead of the rest.
@@ -400,7 +406,7 @@ impl MspSession {
                     fx.session = Some(sid.to_string());
                     fx.new_session = !was_resume;
                     self.move_to_chosen_model(sid, was_resume, fx); // before a waiting message's turn
-                    if let Some(waiting) = self.take_runnable() {
+                    if let Some(waiting) = self.take_runnable(fx) {
                         let (text, source) = (waiting.to_string(), waiting.source().cloned());
                         let sid = sid.to_string();
                         let (request, line) = self.turn_start(&sid, &text);

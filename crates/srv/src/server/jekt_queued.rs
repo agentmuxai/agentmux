@@ -52,7 +52,7 @@ fn may_keep(state: &AppState, req: &InjectionRequest) -> bool {
 }
 
 /// Runs inside the delivery, so the row is there before the sender is answered.
-fn keep(state: &AppState, req: &InjectionRequest, id: &str, uid: &str, ticket: CopyTicket) {
+pub(super) fn keep(state: &AppState, req: &InjectionRequest, id: &str, uid: &str, ticket: CopyTicket) {
     if ticket.end() == Some(QueuedEnd::Written) {
         return;
     }

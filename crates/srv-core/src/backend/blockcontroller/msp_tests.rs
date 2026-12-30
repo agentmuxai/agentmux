@@ -1289,6 +1289,24 @@ fn a_removed_persons_message_kept_by_a_stop_is_not_given_to_the_next_process() {
     assert!(!inner.session.turn_active(), "nothing left for the next process");
 }
 
+#[test]
+fn a_session_that_opens_with_everything_waiting_over_is_not_working() {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    use crate::backend::reactive::queued_copy::QueuedCopy;
+    let (copy, ticket) = QueuedCopy::new();
+    let mut origin = MessageOrigin::system();
+    origin.copy = copy;
+    let mut s = MspSession::new();
+    let init = s.begin("C:/a".into(), Map::new(), None);
+    s.prompt("from an agent", Some(&RecordOrigin::new(origin))).unwrap();
+    ticket.stop();
+    let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
+    let start = id_of(&fx.send[1]);
+    let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": start, "result": {"session": {"sessionId": "s1"}}}));
+    assert_eq!(methods(&fx), ["model/list"]);
+    assert_eq!(fx.turn_active, Some(false), "the waiting message had set the turn running");
+}
+
 /// A stop as the session opens closes stdin before the waiting message can be written: it waits with the rest, and the
 /// stopped process leaves it for the next one instead of counting a try.
 #[test]
