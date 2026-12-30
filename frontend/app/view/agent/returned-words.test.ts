@@ -74,7 +74,7 @@ function openBox(): HTMLTextAreaElement {
         attachmentDraft: getAttachmentDraft(HERE),
         props: {},
         sentHistory: [],
-        hist: { pos: 0 },
+        hist: { pos: 0, draft: "" },
         setIsBangCmd: () => {},
         autocompletePrefix: () => null,
         setAutocompletePrefix: () => {},

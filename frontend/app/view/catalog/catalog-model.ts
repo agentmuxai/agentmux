@@ -170,16 +170,27 @@ export abstract class CatalogModel<Item extends { id: string; bound_count: numbe
     /** The row the edit started on, as the form shows it: a save over a different one is refused once. */
     private opened: string | null = null;
 
+    /** Open the form on `draft`, which is what `unsaved` compares with. */
+    protected openDraft(draft: Draft): void {
+        this.opened = JSON.stringify(draft);
+        this.setDraft(draft);
+    }
+
+    /** The form holds something it did not open with. Reactive. */
+    unsaved(): boolean {
+        const draft = this.draftAtom();
+        return !!draft && JSON.stringify(draft) !== this.opened;
+    }
+
     startNew(): void {
         this.setError(null);
-        this.setDraft(this.adapter.emptyDraft());
+        this.openDraft(this.adapter.emptyDraft());
         this.setSelectedId(null);
     }
 
     startEdit(row: Row): void {
         this.setError(null);
-        this.setDraft(this.adapter.draftFrom(row));
-        this.opened = JSON.stringify(this.adapter.draftFrom(row));
+        this.openDraft(this.adapter.draftFrom(row));
         this.setSelectedId(row.id);
     }
 

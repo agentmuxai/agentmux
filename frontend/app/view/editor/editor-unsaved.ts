@@ -144,12 +144,15 @@ export async function confirmClosingUnsaved(blockIds: readonly string[], reveal:
     }
     // Only now: one pane's "Keep editing" keeps every pane as it was.
     answered.forEach(markDiscarded);
+    answered.forEach(discardHeld);
     return true;
 }
 
 /** Typed text of a pane that is not an Editor file (a memory entry, a drone, a task half written): asked about the same. */
 interface Held {
     names: Set<() => string | null>;
+    /** For text kept outside its view, which taking the view down does not drop: what "Discard and continue" runs. */
+    discards: Map<() => string | null, () => void>;
     question: UnsavedQuestion;
     unregister: () => void;
 }
@@ -163,6 +166,18 @@ const heldChanged = () => heldListeners.forEach((listener) => listener());
 export const heldQuestion = (blockId: string): UnsavedQuestion | undefined => asked().get(blockId);
 
 const namesOf = (held: Held): string[] => [...held.names].flatMap((name) => name() ?? []);
+
+/** Whether taking the view of pane `blockId` down, as a tab's move does, would drop text typed in it. */
+export function losesWithView(blockId: string): boolean {
+    const held = holders.get(blockId);
+    return !!held && [...held.names].some((name) => !held.discards.has(name) && name() !== null);
+}
+
+/** The person said discard: what no view takes with it is dropped here. */
+function discardHeld(blockId: string): void {
+    const held = holders.get(blockId);
+    held?.discards.forEach((discard, name) => name() !== null && discard());
+}
 
 /**
  * Whether the pane `blockId` holds such text now: it is kept only in the view, so the view is not taken down for another
@@ -187,18 +202,19 @@ export function onUnsavedHeldChanged(listener: () => void): () => void {
  * The pane `blockId` holds typed text while `name` says what it is, so it asks before it goes. `name` reads signals.
  * Returns the unregister.
  */
-export function registerUnsavedHolder(blockId: string, name: () => string | null): () => void {
+export function registerUnsavedHolder(blockId: string, name: () => string | null, discard?: () => void): () => void {
     let held = holders.get(blockId);
     if (!held) {
         const question = new UnsavedQuestion();
         const names = new Set<() => string | null>();
-        const made: Held = { names, question, unregister: () => {} };
+        const made: Held = { names, discards: new Map(), question, unregister: () => {} };
         made.unregister = registerUnsavedEditor(blockId, { names: () => namesOf(made), question });
         holders.set(blockId, (held = made));
         setAsked((prev) => new Map(prev).set(blockId, question));
     }
     const mine = held;
     mine.names.add(name);
+    if (discard) mine.discards.set(name, discard);
     const stop = createRoot((dispose) => {
         const has = createMemo(() => name() !== null);
         createEffect(() => {
@@ -210,6 +226,7 @@ export function registerUnsavedHolder(blockId: string, name: () => string | null
     return () => {
         stop();
         mine.names.delete(name);
+        mine.discards.delete(name);
         if (mine.names.size === 0 && holders.get(blockId) === mine) {
             mine.unregister();
             holders.delete(blockId);
