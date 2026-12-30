@@ -1148,7 +1148,13 @@ unsafe extern "system" fn win_event_callback(
             // QUIT_INITIATED guard makes it idempotent.
             maybe_quit_on_last_user_window();
         }
-        EVENT_SYSTEM_FOREGROUND => foreground_changed(hwnd),
+        EVENT_SYSTEM_FOREGROUND => {
+            let class = read_class_name(hwnd);
+            if !classify::is_app_class(&class) {
+                return;
+            }
+            launcher_ipc::report_hwnd_foreground_changed(raw_hwnd);
+        }
         EVENT_SYSTEM_MINIMIZESTART => {
             let class = read_class_name(hwnd);
             if !classify::is_app_class(&class) {
@@ -1278,15 +1284,6 @@ unsafe extern "system" fn win_event_callback(
             }
         }
         _ => {}
-    }
-}
-
-/// A window of this process became the foreground window: its input owner is told, then the launcher. The owner
-/// comes first: a floating pane's window has a class of its own, which the launcher's mirror leaves out.
-unsafe fn foreground_changed(hwnd: HWND) {
-    crate::input_owner::windows::window_in_front(hwnd);
-    if classify::is_app_class(&read_class_name(hwnd)) {
-        launcher_ipc::report_hwnd_foreground_changed(hwnd as u64);
     }
 }
 

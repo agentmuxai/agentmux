@@ -7,9 +7,11 @@
 //! the app's keyboard focus on Windows.
 //! docs/specs/SPEC_BROWSER_PANE_INPUT_OWNER_2026_10_15.md §3.2.
 
-use std::sync::{Arc, OnceLock};
+use std::collections::HashSet;
+use std::sync::{Arc, LazyLock, OnceLock};
 
 use cef::*;
+use parking_lot::Mutex;
 
 use crate::state::{AppState, BrowserPaneLifecycle};
 
@@ -93,33 +95,56 @@ wrap_task! {
     }
 }
 
-/// `hwnd` may be in front without its machine knowing: Windows reports it came to the foreground
-/// (`EVENT_SYSTEM_FOREGROUND`), it was shown, or a key reached it (`watch`). A window activated in the background
-/// gets no second `WM_ACTIVATE` or `WM_ACTIVATEAPP` when it comes forward, and one activated while still hidden is
-/// ignored then. Posted: the callers are inside a message or event handler.
-pub fn window_in_front(hwnd: *mut std::ffi::c_void) {
+/// Top-level windows being looked at until they are in front (`wait_for_front`), so each has one task going.
+static AWAITING_FRONT: LazyLock<Mutex<HashSet<isize>>> = LazyLock::new(Default::default);
+
+/// How long between looks at a window that is not in front yet.
+const FRONT_LOOK_MS: i64 = 100;
+
+/// `hwnd` is in front, or may get there, with nothing to say so: a window activated in the background gets no second
+/// `WM_ACTIVATE` or `WM_ACTIVATEAPP` when it comes forward, and one activated while still hidden is ignored then. So
+/// the window is looked at now and every `FRONT_LOOK_MS` after, until it is in front, when its machine is told, or
+/// its machine is active, or it is gone. Posted: the callers are inside a message or event handler.
+pub fn wait_for_front(hwnd: *mut std::ffi::c_void) {
     let Some(state) = STATE.get() else { return };
-    let mut task = InFrontTask::new(state.clone(), hwnd as isize);
-    post_task(ThreadId::UI, Some(&mut task));
+    if AWAITING_FRONT.lock().insert(hwnd as isize) {
+        let mut task = FrontTask::new(state.clone(), hwnd as isize);
+        post_task(ThreadId::UI, Some(&mut task));
+    }
 }
 
 wrap_task! {
-    struct InFrontTask {
+    struct FrontTask {
         state: Arc<AppState>,
         hwnd: isize,
     }
     impl Task {
         fn execute(&self) {
-            let hwnd = self.hwnd as *mut std::ffi::c_void;
-            let Some(window) = self.state.label_for_hwnd(hwnd as _) else { return };
-            if crate::pane_backend::window_is_views(&self.state, &window) {
-                return;
-            }
-            if is_foreground(self.hwnd) && unsafe { crate::client::wndproc::seen_by_the_user(hwnd) } {
-                dispatch(&self.state, &window, Event::InFront);
+            if look_for_front(&self.state, self.hwnd) {
+                let mut again = FrontTask::new(self.state.clone(), self.hwnd);
+                post_delayed_task(ThreadId::UI, Some(&mut again), FRONT_LOOK_MS);
+            } else {
+                AWAITING_FRONT.lock().remove(&self.hwnd);
             }
         }
     }
+}
+
+/// One look: tells the machine of `hwnd` if it is in front. Returns whether to look again.
+fn look_for_front(state: &Arc<AppState>, hwnd: isize) -> bool {
+    let raw = hwnd as *mut std::ffi::c_void;
+    if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(raw as _) } == 0 {
+        return false;
+    }
+    let Some(window) = state.label_for_hwnd(raw as _) else { return false };
+    if crate::pane_backend::window_is_views(state, &window) || registry::is_active(&window) {
+        return false;
+    }
+    if is_foreground(hwnd) && unsafe { crate::client::wndproc::seen_by_the_user(raw) } {
+        dispatch(state, &window, Event::InFront);
+        return false;
+    }
+    true
 }
 
 /// A click in pane `block`'s page (`WM_LBUTTONDOWN` in its windows).
@@ -248,12 +273,16 @@ wrap_task! {
     }
     impl Task {
         fn execute(&self) {
-            if !activate_if_foreground(&self.state, &self.window, self.hwnd) && self.report_background {
+            if activate_if_foreground(&self.state, &self.window, self.hwnd) {
+                return;
+            }
+            if self.report_background {
                 tracing::info!(
                     "[input] win={} activated in the background; waiting for it to come to the foreground",
                     self.window,
                 );
             }
+            wait_for_front(self.hwnd as *mut std::ffi::c_void);
         }
     }
 }
@@ -265,7 +294,7 @@ pub fn window_shown(hwnd: *mut std::ffi::c_void) {
     if let Some(window) = window.filter(|w| !crate::pane_backend::window_is_views(state, w)) {
         dispatch(state, &window, Event::WindowShown);
     }
-    window_in_front(hwnd);
+    wait_for_front(hwnd);
 }
 
 // ── Effects ──────────────────────────────────────────────────────────────
