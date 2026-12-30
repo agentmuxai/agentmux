@@ -6752,6 +6752,7 @@
     "drone.runs.finished": "Finished",
     "drone.runs.stillRunning": "Still running",
     "drone.runs.notSentYet": "Not sent yet: the agent isn't running.",
+    "drone.runs.waitingHeld": "Not delivered yet: it is held for the agent, and sent when the agent can take it.",
     "drone.runs.heldForAgent": "Not delivered when this run ended. It is held for the agent for up to 24 hours.",
     "drone.runs.stepHeld": "held",
     "drone.runs.sentFromHold": "Held for the agent, then delivered.",

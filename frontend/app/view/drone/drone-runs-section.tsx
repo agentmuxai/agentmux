@@ -249,7 +249,7 @@ function RunStep(props: { blockId: string; step: DroneBlockState; row: RunRow })
     };
     const text = () => {
         if (sentLater()) return t("drone.runs.sentFromHold");
-        if (unsent()) return t("drone.runs.notSentYet");
+        if (unsent()) return t(props.row.reason === "held" ? "drone.runs.waitingHeld" : "drone.runs.notSentYet");
         if (held()) return t("drone.runs.heldForAgent");
         return props.step.error || stepText(props.step.output);
     };
