@@ -85,7 +85,7 @@ const FIXTURES: Record<string, { m: Fix; texts: string[]; buttons: string[] }> =
     failed: { m: { updaterStatus: () => "error", download: dl({ state: "failed", error: LONG }) }, texts: [`Download failed: ${LONG}`], buttons: ["Try again", "Release page"] },
     stopping: {
         m: { updaterStatus: () => "ready", download: dl({ state: "waiting", stopping: ["a build in agent x", "a test run in agent y"] }) },
-        texts: ["The restart also stops what agents left running:", "a build in agent x", "a test run in agent y"],
+        texts: ["The restart also stops what still runs:", "a build in agent x", "a test run in agent y"],
         buttons: [],
     },
     "upgrade-notice": {
@@ -177,6 +177,15 @@ describe("every state of the Maintenance section", () => {
         expect(rows.map((r) => r.text)).toEqual([text]);
         expect(rows[0].actions).toEqual([]);
         expect(text).not.toMatch(/dialog/i);
+    });
+
+    it("a restart held for a command in a terminal asks: Restart anyway or Cancel", () => {
+        const waiting = ALL_ROWS.find((d) => d.id === "waiting")!;
+        const rows = waiting.rows(state({ updaterStatus: () => "ready", download: dl({ state: "waiting", waiting_for: 1, waiting_on: [{ agent: "", why: "terminal_work" }] }) }));
+        expect(rows.map((r) => r.text)).toEqual([
+            "Waiting for a command in a terminal to end. The restart starts by itself then. Restart anyway stops what runs in your terminals.",
+        ]);
+        expect(rows[0].actions.map((a) => a.label)).toEqual(["Restart anyway", "Cancel"]);
     });
 
     it("a row with no buttons has no empty button area", () => {

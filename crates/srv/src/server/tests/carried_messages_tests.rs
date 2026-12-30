@@ -176,10 +176,13 @@ async fn what_others_send_during_a_move_goes_with_the_agent() {
         moving.await.unwrap().unwrap();
         // The first starts a process of its own where each turn is one, and the others wait there for theirs.
         let wanted = if kind == "subprocess" { vec!["during one", "during two", "during three"] } else { vec!["before", "during one", "during two", "during three"] };
+        let arrived = || blockcontroller::get_controller(&here).map(|c| c.take_waiting_others()).unwrap_or_default().into_iter().map(|m| m.text);
         let mut there = Vec::new();
         for _ in 0..200 {
-            there.extend(blockcontroller::get_controller(&here).map(|c| c.take_waiting_others()).unwrap_or_default().into_iter().map(|m| m.text));
-            if there.len() >= wanted.len() {
+            // A message is in the pane before it is off the list, so the list is read first: once it is empty, all that was given is there.
+            let all_given = next(&agent).is_none();
+            there.extend(arrived());
+            if all_given && there.len() >= wanted.len() {
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(25)).await;
@@ -190,6 +193,7 @@ async fn what_others_send_during_a_move_goes_with_the_agent() {
         assert_eq!(there, wanted, "{kind}");
         assert_eq!(next(&agent), None, "{kind}: each once");
         assert_eq!(agent.starts(2).await, 2, "{kind}: once in each pane");
+        assert_eq!(arrived().collect::<Vec<_>>(), Vec::<String>::new(), "{kind}: nothing comes after that");
         assert_ne!(status(&holder), "running", "{kind}");
         end(&[&here, &holder]);
     }
@@ -265,4 +269,23 @@ async fn a_move_waits_for_a_turn_that_is_being_prepared_in_the_other_pane() {
     message(&state, &second).await.unwrap();
     assert_eq!((agent.starts(2).await, status(&second).as_str()), (2, "running"));
     end(&[&first, &second]);
+}
+
+/// Given to a controller that never reports a write, a message is done with: its copy on disk is not delivered again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_given_to_a_pane_that_reports_no_write_is_done_with() {
+    use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd};
+    let state = test_state();
+    let Some(agent) = Agent::new("acp") else { return };
+    let pane = agent.pane(&state, None);
+    assert_eq!(show(&state, &pane), "running");
+    assert_eq!(agent.starts(1).await, 1);
+    let (copy, ticket) = QueuedCopy::new();
+    let mut message = other("first");
+    message.origin.copy = copy;
+    waiting_others::carry(&agent.uid, vec![message], agentmux_common::time::now_ms());
+    deliver(&state, &agent.uid, &pane).await;
+    assert_eq!(next(&agent), None, "given");
+    assert_eq!(ticket.end(), Some(QueuedEnd::Written));
+    end(&[&pane]);
 }

@@ -263,8 +263,10 @@ async fn a_page_that_left_while_the_person_was_asked_arms_nothing() {
     let login = login(&s, &[]);
     let (host, agent) = (s.host.clone(), s.auth.agent_id.clone());
     let ask = tokio::spawn(async move {
+        let until = tokio::time::Instant::now() + Duration::from_secs(10);
         while uses::uses().list().iter().all(|u| u.agent != agent) {
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            assert!(tokio::time::Instant::now() < until, "the passkey step was never asked about");
+            tokio::time::sleep(Duration::from_millis(25)).await;
         }
         *host.page.lock().unwrap() = "https://elsewhere.example.net".to_string();
         answer_when_asked(agent, Decision::Once).await

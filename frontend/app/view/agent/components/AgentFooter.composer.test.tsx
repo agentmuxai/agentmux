@@ -198,7 +198,7 @@ describe("while a send is held", () => {
         const { ta } = setup({}, { onSendMessage, sendHeld });
         ta.value = "Summarize the release notes.";
         fireEvent.keyDown(ta, { key: "Enter" });
-        expect(sendHeld).toHaveBeenCalledWith("Summarize the release notes.");
+        expect(sendHeld).toHaveBeenCalledWith("Summarize the release notes.", []);
         expect(onSendMessage).not.toHaveBeenCalled();
         expect(ta.value).toBe("Summarize the release notes.");
     });

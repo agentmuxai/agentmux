@@ -472,6 +472,15 @@ pub fn tear_off_pool_promote(
 /// Open a new window at a specific screen position (tear-off).
 /// Creates a new CEF browser window positioned so the cursor lands in the title bar.
 pub fn open_window_at_position(state: &Arc<AppState>, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    open_window_placed(state, args, None)
+}
+
+/// [`open_window_at_position`], and on Windows the window is then put at `pixels` (`window::placement`).
+pub(crate) fn open_window_placed(
+    state: &Arc<AppState>,
+    args: &serde_json::Value,
+    pixels: Option<(i32, i32, i32, i32)>,
+) -> Result<serde_json::Value, String> {
     // Refuse while a pane is mid-close (H.7) or the instance is quitting.
     state.check_top_level_creation_allowed("open_window_at_position")?;
 
@@ -481,6 +490,8 @@ pub fn open_window_at_position(state: &Arc<AppState>, args: &serde_json::Value) 
 
     let window_id = uuid::Uuid::new_v4();
     let label = format!("window-{}", window_id.simple());
+    // Built while a login start holds "main" (a session restore bringing a window back): held with it.
+    state.start_hidden.hold_also(&label);
 
     // Source-window-matching tear-off size. Frontend captures
     // window.outerWidth/Height of the dragged-from window and passes
@@ -518,29 +529,7 @@ pub fn open_window_at_position(state: &Arc<AppState>, args: &serde_json::Value) 
         "[dnd:cef] open_window_at_position"
     );
 
-    // Build URL with IPC credentials and tear-off params
-    let ipc_port = *state.ipc_port.lock();
-    let url = match super::window::resolve_frontend_base_url(ipc_port) {
-        Ok(base_url) => {
-            let separator = if base_url.contains('?') { "&" } else { "?" };
-            let mut u = format!(
-                "{}{}ipc_port={}&windowLabel={}",
-                base_url, separator, ipc_port, label
-            );
-            if !workspace_id.is_empty() {
-                u.push_str(&format!("&workspaceId={}", workspace_id));
-            }
-            u
-        }
-        Err(e) => {
-            tracing::error!(
-                error = %e,
-                label = %label,
-                "[dnd:cef] frontend assets unavailable — opening static error page on tear-off",
-            );
-            super::window::assets_missing_data_url(&e)
-        }
-    };
+    let url = tear_off_url(state, &label, &workspace_id);
 
     // Phase B.5 (window_meta step d) — push the pre-create
     // handoff (label + kind + parent). Tear-offs are FullInstance
@@ -562,6 +551,12 @@ pub fn open_window_at_position(state: &Arc<AppState>, args: &serde_json::Value) 
     // true = frameless: tear-off windows use the same custom title bar as main.
     // A restored window (`open_restored_window`) is not opened on a display that is gone.
     let keep = args.get("keepOnADisplay").and_then(|v| v.as_bool()).unwrap_or(false);
+    #[cfg(target_os = "windows")]
+    if let Some(pixels) = pixels {
+        super::window::placement::place_when_created(&label, pixels);
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = pixels;
     crate::ui_tasks::post_create_window_with(state, &url, &label, (pos_x, pos_y, win_w, win_h), true, keep);
 
     // Phase B.7.3.3 — the launcher's typed events
@@ -570,6 +565,33 @@ pub fn open_window_at_position(state: &Arc<AppState>, args: &serde_json::Value) 
     // bridge to drive the InstancePanel atoms. No sync emit here.
 
     Ok(serde_json::json!(label))
+}
+
+/// The page of a torn-off window: the frontend with its IPC port, label and workspace, or the error page when the
+/// frontend's files are missing.
+fn tear_off_url(state: &Arc<AppState>, label: &str, workspace_id: &str) -> String {
+    let ipc_port = *state.ipc_port.lock();
+    match super::window::resolve_frontend_base_url(ipc_port) {
+        Ok(base_url) => {
+            let separator = if base_url.contains('?') { "&" } else { "?" };
+            let mut u = format!(
+                "{}{}ipc_port={}&windowLabel={}",
+                base_url, separator, ipc_port, label
+            );
+            if !workspace_id.is_empty() {
+                u.push_str(&format!("&workspaceId={}", workspace_id));
+            }
+            u
+        }
+        Err(e) => {
+            tracing::error!(
+                error = %e,
+                label = %label,
+                "[dnd:cef] frontend assets unavailable — opening static error page on tear-off",
+            );
+            super::window::assets_missing_data_url(&e)
+        }
+    }
 }
 
 /// Signal that a JS-level drag is starting or ending (Linux GTK guard).

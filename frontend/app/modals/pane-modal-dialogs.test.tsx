@@ -55,7 +55,7 @@ const dialogs: { name: string; open: (blockId: string, onGone: () => void, answe
         name: "Shut down agent",
         title: "Shut down Korp?",
         open: (blockId, onGone, answer) =>
-            openPaneModal(blockId, ShutdownConfirm, { title: "Shut down Korp?", description: "x", onConfirm: answer }, { source: "shutdown", waits: false, operatorOnly: false, onGone }),
+            openPaneModal(blockId, ShutdownConfirm, { title: "Shut down Korp?", description: "x", asksAboutPrograms: true, onConfirm: answer }, { source: "shutdown", waits: false, operatorOnly: false, onGone }),
     },
     {
         name: "Replace this pane",

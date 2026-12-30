@@ -266,6 +266,13 @@ struct HeldHttp {
     answer: tokio::sync::Notify,
 }
 
+impl HeldHttp {
+    /// Until the refresh has asked the provider. One that never does fails the test, which would wait for ever.
+    async fn until_asked(&self) {
+        tokio::time::timeout(std::time::Duration::from_secs(10), self.asked.notified()).await.expect("the refresh never asked the provider");
+    }
+}
+
 impl OAuthHttp for HeldHttp {
     async fn post_form(&self, _url: &str, _params: &[(&str, String)]) -> Result<oauth_tokens::HttpReply, String> {
         self.asked.notify_one();
@@ -296,7 +303,7 @@ async fn a_reconnect_during_a_refresh_keeps_the_new_grant() {
     let (refreshed, reconnected) = tokio::join!(
         oauth_tokens::access_token_for(&http, &secrets, &store, &store, &acct, None),
         async {
-            http.asked.notified().await;
+            http.until_asked().await;
             // The reconnect runs first and has to wait; then the provider answers the refresh.
             tokio::join!(finish(&c, &secrets, &response), async { http.answer.notify_one() }).0
         }
@@ -317,7 +324,7 @@ async fn a_refresh_drops_its_answer_when_the_stored_grant_changed_meanwhile() {
     let (refreshed, ()) = tokio::join!(
         oauth_tokens::access_token_for(&http, &secrets, &store, &store, &acct, None),
         async {
-            http.asked.notified().await;
+            http.until_asked().await;
             let other = r#"{"access_token":"at-other","refresh_token":"rt-other","expires_at":9999999999}"#;
             secrets.map.lock().unwrap().insert(acct.id.clone(), other.to_string());
             http.answer.notify_one();

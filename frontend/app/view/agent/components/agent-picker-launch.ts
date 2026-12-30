@@ -5,6 +5,7 @@
 // pane, forking one, opening a history tab, and launching the agent a template's form created. Split out of
 // AgentPicker.tsx (#13044 S6).
 
+import { refusalWords } from "@/app/notification/action-failed";
 import { noteOpenedByPerson } from "@/app/store/agent-open-note";
 import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
 import type { AgentDefinition } from "@/app/store/rpc-api";
@@ -20,7 +21,7 @@ import { realAccountIdOrEmpty } from "../identity-carry-over";
 import { openOrFocusHistoryTab } from "../open-history-tab";
 import { beginAgentOpen, finishAgentOpen } from "../open-trace";
 import { getProvider } from "../providers";
-import { copyForkHistory, forkCarriesHistory } from "../quick-fork";
+import { copyForkHistory, forkCarriesHistory, noteForkPane } from "../quick-fork";
 import type { CreatedAgent } from "./AgentCreateForm";
 import type { SwitchToExistingResult } from "./MyAgentsList";
 import { switchToExistingAgent } from "./agent-switch";
@@ -92,6 +93,16 @@ async function forkFromRow(def: AgentDefinition, row: RecentSessionRow, branchLa
 }
 
 /**
+ * Copies the row's history into its fork, when it has one, and writes on the pane why not. That is done before the
+ * launch, which may be held for the person (`shared-folder-ask.ts`): the note shows once the pane holds the fork.
+ */
+async function copyRowHistory(blockId: string, forkedDef: AgentDefinition, row: RecentSessionRow): Promise<void> {
+    if (!row.session_id) return;
+    const providerId = getProvider(await resolveEffectiveLaunchProvider(forkedDef))?.id ?? "";
+    await noteForkPane(blockId, forkedDef.id, await copyForkHistory(forkedDef.id, row.definition_id, row.session_id, providerId));
+}
+
+/**
  * What a launch leaves in the picker: why it aborted (identity M4b-3: its row could not be recorded), and a launch held
  * for the person, a host agent that opens in a folder a container agent can write (`shared-folder-ask.ts`).
  */
@@ -127,7 +138,7 @@ function createLaunchNotices(model: AgentViewModel, setLaunching: (id: string | 
             await model.launchAgentDefinition(agent, overrides, targetBlockId, targetTabId);
             take();
         } catch (e) {
-            setLaunchError(e instanceof Error ? e.message : String(e));
+            setLaunchError(refusalWords(e instanceof Error ? e.message : String(e)));
         } finally {
             setLaunching(null);
         }
@@ -263,10 +274,7 @@ export function createPickerLaunch(
             refreshOpenDefinitions();
             // A fork is an exact copy: its pane opens with the parent's
             // history, when it continues the parent's conversation.
-            if (row.session_id) {
-                const providerId = getProvider(await resolveEffectiveLaunchProvider(forkedDef))?.id ?? "";
-                await copyForkHistory(forkedDef.id, row.definition_id, row.session_id, providerId);
-            }
+            await copyRowHistory(props.model.blockId, forkedDef, row);
             await props.model.launchAgentDefinition(forkedDef, {
                 instanceName: branchLabel,
                 agentType: (forkedDef.agent_type as "host" | "container") || "host",

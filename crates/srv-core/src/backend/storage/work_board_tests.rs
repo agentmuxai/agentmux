@@ -90,10 +90,11 @@ fn a_delta_leaves_an_unchanged_claimed_task_out_and_the_count_uses_the_same_wind
     }
     let (delta, _stamp, capped) = s.work_board_list_since_in(None, 0, 1000, 1, 1500).unwrap();
     assert!(delta.is_empty(), "a claimed row whose row did not change is not resent: {:?}", delta.iter().map(|t| &t.item.id).collect::<Vec<_>>());
-    assert_eq!(capped, 1, "the count is capped by the same limit as the list, from the same snapshot");
+    assert_eq!(capped, 2, "the limit is on finished tasks, as the list's is: both unfinished ones count");
     let (delta, _stamp, total) = s.work_board_list_since_in(None, 0, 1000, 10, 1500).unwrap();
     assert!(delta.is_empty(), "still no changed rows at a wider limit");
     assert_eq!(total, 2, "the live window's count includes the unchanged claimed task");
+    assert_eq!(s.work_board_need_rows(0, 1, 1500).unwrap().len(), 2, "no unfinished task drops out of the Needs-you read");
     let rows = s.work_board_need_rows(0, 10, 1500).unwrap();
     assert_eq!(rows.len(), 2);
     let claimed = rows.iter().find(|r| r.state == work_state::CLAIMED).expect("claimed row");
@@ -387,6 +388,36 @@ fn the_board_shows_unfinished_tasks_and_recently_finished_ones() {
     s.work_queue_enqueue(&item("open", 500)).unwrap();
     let ids: Vec<String> = s.work_board_list(5000, 100, 10_000).unwrap().into_iter().map(|t| t.item.id).collect();
     assert_eq!(ids, ["new", "open"]);
+}
+
+#[test]
+fn the_list_limit_is_on_finished_tasks_and_no_unfinished_one_drops_off() {
+    let (s, _d) = store();
+    s.work_queue_enqueue(&item("waiting", 100)).unwrap();
+    for i in 0..3 {
+        let id = format!("done{i}");
+        s.work_queue_enqueue(&item(&id, 1000)).unwrap();
+        s.work_queue_cancel(&id, "", 9000 + i).unwrap();
+    }
+    let ids: Vec<String> = s.work_board_list(5000, 2, 10_000).unwrap().into_iter().map(|t| t.item.id).collect();
+    assert_eq!(ids, ["done2", "done1", "waiting"]);
+    assert_eq!(s.work_board_count_in(None, 5000, 2).unwrap(), 3);
+    let mut need: Vec<String> = s.work_board_need_rows(5000, 2, 10_000).unwrap().into_iter().map(|r| r.id).collect();
+    need.sort();
+    assert_eq!(need, ["done1", "done2", "waiting"]);
+}
+
+#[test]
+fn a_change_to_an_unfinished_card_is_in_the_delta_however_many_changed() {
+    let (s, _d) = store();
+    for (id, at) in [("old", 100i64), ("new", 2000)] {
+        s.work_queue_enqueue(&item(id, at)).unwrap();
+        s.work_card_create(id, &NewCard { filed_by: "tester".into(), ..Default::default() }, at).unwrap();
+    }
+    s.conn().lock().unwrap().execute("UPDATE db_work_cards SET updated_at = 3000 WHERE work_id = 'old'", []).unwrap();
+    let (delta, _, _) = s.work_board_list_since_in(None, 0, 1500, 1, 4000).unwrap();
+    let ids: Vec<&str> = delta.iter().map(|t| t.item.id.as_str()).collect();
+    assert_eq!(ids, ["new", "old"], "the card-only change to the older task is not cut by the limit");
 }
 
 #[test]
@@ -985,9 +1016,82 @@ fn a_task_whose_pull_request_closed_unmerged_or_merged_is_not_sent_to_review_by_
         conn.execute("UPDATE db_work_card_prs SET state = 'merged', merged_at = 1900 WHERE work_id = 'merged-pr'", []).unwrap();
     }
     s.work_queue_reap(1_000_000).unwrap();
-    for id in ["closed-pr", "merged-pr"] {
-        assert_eq!(s.work_queue_get(id).unwrap().unwrap().state, work_state::OPEN, "{id}");
-    }
+    assert_eq!(s.work_queue_get("closed-pr").unwrap().unwrap().state, work_state::OPEN);
+    assert_eq!(s.work_queue_get("merged-pr").unwrap().unwrap().state, work_state::HELD);
+}
+
+#[test]
+fn a_task_whose_pull_request_merged_is_not_handed_out_again_when_its_holder_stops() {
+    let (s, _d) = store();
+    claimed_with_pr(&s, "m", "https://github.com/o/r/pull/9");
+    let c = claim(&s, "ada", "uid-a").unwrap();
+    assert!(c.attempts < c.max_attempts, "claims are left");
+    s.work_pr_merged("m", 2000, 2000).unwrap();
+    assert!(s.work_queue_stopped("m", "ada", "uid-a", c.attempts, "agent quit", 6000).unwrap());
+    assert_eq!(s.work_queue_get("m").unwrap().unwrap().state, work_state::HELD);
+    assert!(claim(&s, "other", "uid-o").is_none());
+}
+
+#[test]
+fn a_merge_the_task_was_sent_back_after_does_not_hold_it() {
+    let (s, _d) = store();
+    claimed_with_pr(&s, "m", "https://github.com/o/r/pull/9");
+    assert!(claim(&s, "ada", "uid-a").is_some());
+    s.work_pr_merged("m", 2000, 2000).unwrap();
+    s.conn().lock().unwrap().execute("UPDATE db_work_card_prs SET state = 'merged', merged_at = 2000 WHERE work_id = 'm'", []).unwrap();
+    event(&s, "m", 2500, "operator", "sent_back");
+    s.work_queue_reap(1_000_000).unwrap();
+    assert_eq!(s.work_queue_get("m").unwrap().unwrap().state, work_state::OPEN, "what is left was already said");
+}
+
+/// A task with claims left, held because its pull request merged while "ada" had it.
+fn held_for_a_merge(s: &Store) {
+    claimed_with_pr(s, "m", "https://github.com/o/r/pull/9");
+    let c = claim(s, "ada", "uid-a").unwrap();
+    s.work_pr_merged("m", 2000, 2000).unwrap();
+    s.conn().lock().unwrap().execute("UPDATE db_work_card_prs SET state = 'merged', merged_at = 2000 WHERE work_id = 'm'", []).unwrap();
+    assert!(s.work_queue_stopped("m", "ada", "uid-a", c.attempts, "agent quit", 2500).unwrap());
+    assert_eq!(s.work_queue_get("m").unwrap().unwrap().state, work_state::HELD);
+}
+
+/// Its holder stops again: what is the task's state then?
+fn after_the_holder_stops(s: &Store, agent: &str, uid: &str, attempt: i64) -> String {
+    assert!(s.work_queue_stopped("m", agent, uid, attempt, "agent quit", 8000).unwrap());
+    s.work_queue_get("m").unwrap().unwrap().state
+}
+
+#[test]
+fn a_hold_somebody_lifted_after_the_merge_does_not_come_back_for_that_merge() {
+    let (s, _d) = store();
+    held_for_a_merge(&s);
+    s.work_unhold("m", 3000).unwrap().unwrap();
+    event(&s, "m", 3000, "operator", "unheld");
+    let c = claim(&s, "bo", "uid-b").unwrap();
+    assert!(c.attempts < c.max_attempts, "claims are left");
+    assert_eq!(after_the_holder_stops(&s, "bo", "uid-b", c.attempts), work_state::OPEN);
+}
+
+#[test]
+fn a_held_task_somebody_started_is_not_held_again_for_the_same_merge() {
+    let (s, _d) = store();
+    held_for_a_merge(&s);
+    let c = s.work_start_for("m", "bo", "uid-b", 3000, 60_000).unwrap().unwrap();
+    let started = WorkEvent { work_id: "m".into(), at: 3000, kind: "started".into(), from_state: work_state::HELD.into(), ..Default::default() };
+    s.work_event_add(&started).unwrap();
+    assert!(c.attempts < c.max_attempts, "claims are left");
+    assert_eq!(after_the_holder_stops(&s, "bo", "uid-b", c.attempts), work_state::OPEN);
+}
+
+#[test]
+fn a_held_task_claimed_by_name_is_still_held_for_its_merge() {
+    let (s, _d) = store();
+    held_for_a_merge(&s);
+    s.work_unhold("m", 3000).unwrap().unwrap();
+    let c = claim(&s, "ada", "uid-a").unwrap();
+    let by_name = WorkEvent { work_id: "m".into(), at: 3000, kind: "unheld".into(), body: "claimed by name".into(), ..Default::default() };
+    s.work_event_add(&by_name).unwrap();
+    assert!(c.attempts < c.max_attempts, "claims are left");
+    assert_eq!(after_the_holder_stops(&s, "ada", "uid-a", c.attempts), work_state::HELD);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

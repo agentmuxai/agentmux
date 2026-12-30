@@ -1251,6 +1251,7 @@ mod tests {
     /// once it is unlocked.
     #[test]
     fn a_locked_keyring_at_start_keeps_the_store_and_the_same_instance_is_back_once_unlocked() {
+        if crate::test_support::ran_in_own_process() { return; } // it forgets the Vault key, which every test here shares
         crate::identity::secret_store::stand_in::keep_to_the_keychain();
         use crate::backend::vault::seal;
         use crate::identity::linux_keyring::fake;

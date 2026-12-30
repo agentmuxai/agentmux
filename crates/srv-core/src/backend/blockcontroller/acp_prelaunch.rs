@@ -135,14 +135,19 @@ pub(super) fn check_runtime(provider: &str, env: &HashMap<String, String>) -> Re
 /// is trusted in `$GROK_HOME/trusted_folders.toml`, the file `grok --trust`
 /// writes. Only that folder: `GROK_FOLDER_TRUST=0` would also load any repo's
 /// own MCP servers and hooks. An entry already there, trusted or not, is left
-/// as the user decided.
+/// as the user decided. A file that can't be read is left alone, with the reason:
+/// every agent on this sign-in shares it.
 fn trust_grok_folder(grok_home: &Path, cwd: &str) -> std::io::Result<()> {
     let folder = if cfg!(windows) { cwd.replace('/', "\\") } else { cwd.to_string() };
     let file = grok_home.join("trusted_folders.toml");
-    let existing = std::fs::read_to_string(&file).unwrap_or_default();
+    let existing = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(std::io::Error::new(e.kind(), format!("can't read {}: {e}", file.display()))),
+    };
     let Some(text) = trusted_folders_text(&existing, &folder) else { return Ok(()) };
     std::fs::create_dir_all(grok_home)?;
-    std::fs::write(&file, text)
+    crate::registry::atomic::rewrite_atomic(&file, text.as_bytes())
 }
 
 /// `trusted_folders.toml` (`existing`) with `folder` trusted, or nothing when it has to be left as it is: an entry for the
@@ -734,6 +739,38 @@ mod tests {
         std::fs::write(&file, &before).unwrap();
         trust_grok_folder(home.path(), folder).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+    }
+
+    /// Every agent on one Grok sign-in shares this file, and Grok writes the person's own decisions in it.
+    #[test]
+    fn grok_decisions_that_can_not_be_read_are_not_replaced() {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("trusted_folders.toml");
+        // A read that fails, whatever the reason: here a byte that is not UTF-8 in a comment.
+        let before = b"# caf\xe9\n[folders.'/work/private']\ntrusted = false\ndecided_at = 1\n".to_vec();
+        std::fs::write(&file, &before).unwrap();
+        let _ = trust_grok_folder(home.path(), "/agents/a");
+        let after = std::fs::read(&file).unwrap();
+        assert!(after.starts_with(&before), "now: {}", String::from_utf8_lossy(&after));
+    }
+
+    /// The disk is full (here: a limit on how large this program may make a file) while the agent's folder is added.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn grok_decisions_stay_whole_when_the_disk_is_full() {
+        if crate::test_support::ran_in_own_process() {
+            return;
+        }
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("trusted_folders.toml");
+        let before: String = (0..100).map(|n| format!("[folders.'/work/{n:03}']\ntrusted = false\ndecided_at = 1\n")).collect();
+        std::fs::write(&file, &before).unwrap();
+
+        crate::test_support::no_file_larger_than(2048);
+        assert!(trust_grok_folder(home.path(), "/agents/a").is_err());
+
+        let after = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(after.matches("trusted = false").count(), 100, "decisions left in trusted_folders.toml");
     }
 
     #[test]

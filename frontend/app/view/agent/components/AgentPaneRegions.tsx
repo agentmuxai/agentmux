@@ -5,6 +5,7 @@
 
 import { Show, type Accessor, type ComponentProps, type JSX } from "solid-js";
 import { t } from "@/app/i18n/i18n";
+import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import type { AgentViewModel } from "../agent-model";
 import type { createAgentViewControls } from "../agent-view-controls";
 import type { JumpPhase } from "../hooks/walk-back";
@@ -118,9 +119,12 @@ export function AgentComposerRegion(props: {
     /** The API key that stops the agent: the composer then keeps what is typed and sends nothing but commands. */
     rejectedKey?: () => { name: string; service: string } | null;
 }): JSX.Element {
-    const sendHeld = (message: string) => {
+    // What would go to an agent that can't take it stays in the box. What the pane runs itself (`/login`) goes through.
+    const sendHeld = (message: string, attachments: AttachmentRef[]) => {
+        if (props.commands.runsInPane(message, attachments)) return undefined;
         const key = props.rejectedKey?.();
-        return key && !/^[!/]/.test(message.trim()) ? t("composerActions.keyRejected", { provider: key.service }) : undefined;
+        if (key) return t("composerActions.keyRejected", { provider: key.service });
+        return props.commands.signedOut() ? t("composerActions.signedOut") : undefined;
     };
     return (
         <div class="agent-composer-region" data-toast-avoid>

@@ -5,6 +5,10 @@
 // CI lists them, each as the command CI runs. `scripts/preflight.test.mjs` reads the `docs` job of
 // .github/workflows/ci-pr.yml and fails when a script it runs is in neither GATES nor NOT_RUN, so a gate added to CI
 // cannot be forgotten here.
+//
+// A gate with `job: "frontend"` is one CI's `frontend` job runs from this list (`preflight.mjs --job frontend`), so
+// there is one list and nothing to keep in step: add such a check here, not as a step in the workflow. `fix` is what
+// puts a failure right; it is printed under the failure.
 
 /** A gate that runs at once, alongside the others. `cmd` is the argv, run from the repository root. */
 export const GATES = [
@@ -59,6 +63,68 @@ export const GATES = [
     { id: "hash-from-stdin", name: "hash files from stdin", cmd: ["bash", "scripts/check-hash-from-stdin.sh"] },
     { id: "input-handler-layout-reads", name: "input handlers read no layout", cmd: ["bash", "tools/lint/check-input-handler-layout-reads.sh"] },
     { id: "muxbus-credential-store", name: "muxbus credential store", cmd: ["bash", "scripts/check-muxbus-credential-store.sh"] },
+    // From here, the `frontend` job's own: what a shard checks before it runs a test.
+    {
+        // The commands that wait for the window's proof, from srv's own decision of who may call what.
+        id: "operator-commands",
+        name: "window-only command list is current",
+        cmd: ["node", "scripts/gen-operator-commands.mjs", "--check"],
+        job: "frontend",
+        fix: "node scripts/gen-operator-commands.mjs",
+    },
+    {
+        // The deep-link registry's TypeScript, Rust and docs/deep-links.md.
+        id: "deeplinks",
+        name: "deep-link tables are current",
+        cmd: ["node", "scripts/gen-deeplinks.mjs", "--check"],
+        job: "frontend",
+        fix: "node scripts/gen-deeplinks.mjs",
+    },
+    {
+        // What the bindings gate (rust job) cannot see: a generated file that is current and still describes a
+        // wire format nobody speaks. It reads only the frontend, so it runs for a PR that skips the Rust legs.
+        id: "rpc-codegen-hygiene",
+        name: "RPC codegen hygiene",
+        cmd: ["node", "scripts/check-rpc-codegen-hygiene.mjs"],
+        job: "frontend",
+        fix: "change what the check names; see the header of scripts/check-rpc-codegen-hygiene.mjs",
+    },
+    {
+        id: "settings-template",
+        name: "settings template is current",
+        cmd: ["node", "scripts/gen-settings-template.mjs", "--check"],
+        job: "frontend",
+        fix: "node scripts/gen-settings-template.mjs",
+    },
+    {
+        // The schema and the code that reads settings list the same keys; the baseline of known gaps only shrinks.
+        id: "settings-keys",
+        name: "settings schema and code agree",
+        cmd: ["node", "scripts/check-settings-keys.mjs"],
+        job: "frontend",
+        fix: "add the key to the schema or to the code that reads it; node scripts/check-settings-keys.mjs --print",
+    },
+    {
+        // knip.json's ignores: @emnapi/* are pinned on purpose (#2448, npm ci on Linux); "react" is a dead
+        // `/// <reference types>` in frontend/types/jsx.d.ts; `task` is the go-task binary. A script run by hand, or
+        // a macOS or Linux variant the platformResolve plugin picks, is an `entry`; a generated or URL-loaded file
+        // is in `ignoreFiles`.
+        id: "unused-files",
+        name: "npm dependencies match, no unused files",
+        cmd: ["node", "scripts/check-unused-files.mjs"],
+        job: "frontend",
+        fix: "delete the file or dependency, add the missing dependency, or name the file in knip.json",
+    },
+    {
+        // A narrow config on purpose (the general one has many older violations): a raw Tailwind palette colour
+        // ignores the app's [data-theme] and breaks on one theme polarity.
+        // docs/specs/SPEC_COLOR_THEME_TOKEN_HARDENING_2026_09_21.md
+        id: "theme-colors",
+        name: "no hardcoded Tailwind palette colours",
+        cmd: ["node", "node_modules/eslint/bin/eslint.js", "--config", "eslint.theme-colors.config.js", "frontend/app"],
+        job: "frontend",
+        fix: "use a theme token in place of the palette colour",
+    },
 ];
 
 /**
@@ -77,12 +143,16 @@ export const HEAVY_GATES = [
         id: "rpc-stubs",
         name: "RPC stubs are current",
         cmd: ["node", "scripts/gen-rpc-stubs.mjs", "--check"],
+        job: "frontend",
+        fix: "node scripts/gen-rpc-stubs.mjs",
         paths: ["frontend/", "crates/", "scripts/gen-rpc-stubs.mjs"],
     },
     {
         id: "mux-events",
         name: "mux events are current",
         cmd: ["node", "scripts/gen-mux-events.mjs", "--check"],
+        job: "frontend",
+        fix: "node scripts/gen-mux-events.mjs",
         paths: ["frontend/", "crates/", "scripts/gen-mux-events.mjs"],
     },
 ];
@@ -115,7 +185,6 @@ export const NOT_RUN = Object.fromEntries(
         "scripts/ci-install-go-task.test.sh",
         "scripts/build-slot/build-slot.test.sh",
         "scripts/ci-nextest-run.test.sh",
-        "scripts/ci-srv-single-process.test.sh",
         "scripts/check-taskfile-target-dir.test.sh",
         "scripts/check-taskfile-dev-cargo-env.test.sh",
         "scripts/resolve-cef-runtime.test.sh",

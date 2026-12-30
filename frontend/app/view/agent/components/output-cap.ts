@@ -244,6 +244,22 @@ function looksLikeRedraw(prev: string, next: string): boolean {
     return levenshteinRatio(stripPrev, stripNext) >= REDRAW_SIMILARITY_THRESHOLD;
 }
 
+/** Has this chunk ended its line? Such a line is output in its own right and
+ *  nothing redraws it: a redraw (spinner frame, progress text) arrives with its
+ *  line still open. Without this, neighbouring log lines that differ in a few
+ *  characters were merged, and only the last was shown. */
+const endsLine = (content: string): boolean => content.includes("\n");
+
+/** A chunk the command wrapper marks as redrawing the open line (a lone `\r` in front): it replaces that line of
+ *  the same stream, whatever either says. No guessing, unlike `looksLikeRedraw`. */
+const redraws = (prev: { kind: string }, next: { kind: string; content: string } | undefined): boolean =>
+    next !== undefined && next.kind === prev.kind && /^\r[^\r\n]/.test(next.content);
+
+/** What a run shows of its newest frame. A frame the wrapper marked keeps the spaces in front of it: they are the
+ *  command's own (a right-aligned percentage), and the line must not shift while it is redrawn. */
+const frameText = (content: string): string =>
+    content.startsWith("\r") ? capChars(content.slice(1)).trimEnd() : capChars(content).trim();
+
 /** Does `anchorTrimmed` (a chunk with no accepted run yet) start a run, given
  *  the very next chunk's trimmed content? Note the asymmetry with
  *  `continuesRun` below: this checks SPINNER_CHARS against the ANCHOR itself
@@ -293,18 +309,18 @@ export function collapseSpinnerChunks<T extends { kind: string; content: string 
         let lastTrimmed = capChars(chunk.content).trim();
         let last = chunk;
         const nextTrimmed = i + 1 < chunks.length ? capChars(chunks[i + 1].content).trim() : null;
-        if (startsRun(lastTrimmed, nextTrimmed)) {
-            while (i + 1 < chunks.length) {
+        if (!endsLine(chunk.content) && (redraws(chunk, chunks[i + 1]) || startsRun(lastTrimmed, nextTrimmed))) {
+            while (i + 1 < chunks.length && !endsLine(last.content)) {
                 const candidate = capChars(chunks[i + 1].content).trim();
-                if (!continuesRun(lastTrimmed, candidate)) break;
+                if (!redraws(last, chunks[i + 1]) && !continuesRun(lastTrimmed, candidate)) break;
                 i++;
                 last = chunks[i];
                 lastTrimmed = candidate;
             }
             if (i === chunks.length - 1) {
-                spinnerSlot = { content: lastTrimmed, kind: last.kind };
+                spinnerSlot = { content: frameText(last.content), kind: last.kind };
             } else {
-                display.push({ ...last, content: lastTrimmed });
+                display.push({ ...last, content: frameText(last.content) });
                 spinnerSlot = null;
             }
         } else {
@@ -373,15 +389,16 @@ export function createSpinnerCollapser<T extends { kind: string; content: string
             // docs) — mixing them up absorbs an unrelated chunk into a run
             // just because it's a bare spinner glyph, regardless of whether
             // the run's own last frame looked anything like it.
-            const matches = pending.length === 1
+            const open = pending[pending.length - 1];
+            const matches = !endsLine(open.content) && (redraws(open, next) || (pending.length === 1
                 ? startsRun(pendingLastTrimmed, nextTrimmed)
-                : continuesRun(pendingLastTrimmed, nextTrimmed);
+                : continuesRun(pendingLastTrimmed, nextTrimmed)));
             if (matches) {
                 pending.push(next);
                 pendingLastTrimmed = nextTrimmed;
             } else {
                 const last = pending[pending.length - 1];
-                finalized.push(pending.length > 1 ? ({ ...last, content: pendingLastTrimmed } as T) : last);
+                finalized.push(pending.length > 1 ? ({ ...last, content: frameText(last.content) } as T) : last);
                 pending = [next];
                 pendingLastTrimmed = nextTrimmed;
             }
@@ -390,9 +407,10 @@ export function createSpinnerCollapser<T extends { kind: string; content: string
         const display = finalized.slice();
         let spinnerSlot: { content: string; kind: string } | null = null;
         if (pending.length > 1) {
-            spinnerSlot = { content: pendingLastTrimmed, kind: pending[pending.length - 1].kind };
+            const last = pending[pending.length - 1];
+            spinnerSlot = { content: frameText(last.content), kind: last.kind };
         } else if (pending.length === 1) {
-            if (SPINNER_CHARS.has(pendingLastTrimmed)) {
+            if (SPINNER_CHARS.has(pendingLastTrimmed) && !endsLine(pending[0].content)) {
                 spinnerSlot = { content: pendingLastTrimmed, kind: pending[0].kind };
             } else {
                 // Not (yet) confirmed as a run — collapseSpinnerChunks would

@@ -210,6 +210,10 @@ pub struct MessageOrigin {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub chat: Option<String>,
+    /// Set for a delivery whose disk copy is kept while it is queued.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub copy: crate::backend::reactive::queued_copy::QueuedCopy,
 }
 
 impl MessageOrigin {
@@ -229,6 +233,7 @@ impl MessageOrigin {
             delivered_ms: None,
             held_for_s: None,
             chat: None,
+            copy: Default::default(),
         }
     }
 
@@ -261,6 +266,11 @@ impl MessageOrigin {
     /// The Swarm Supervisor's continuation.
     pub fn supervisor() -> Self {
         Self::of(TriggerKind::Supervisor)
+    }
+
+    /// A message an agent sent, known to be one by how it was proven: an agent whatever it is named.
+    pub fn from_agent(from: &str) -> Self {
+        MessageOrigin { from: Some(from.to_string()), ..Self::of(TriggerKind::Agent) }
     }
 
     /// A message `from` sent, with the kind its name implies: `cron` and
@@ -544,6 +554,14 @@ mod tests {
             assert_eq!(o.turn_origin(), TurnOrigin::Automated, "{o:?}");
         }
         assert_eq!(MessageOrigin::from_composer(TurnOrigin::Automated).turn_origin(), TurnOrigin::Automated);
+    }
+
+    #[test]
+    fn a_proven_agent_is_an_agent_whatever_it_is_named() {
+        for name in ["cron", "loop", "github-consumer"] {
+            let origin = MessageOrigin::from_agent(name);
+            assert_eq!((origin.kind, origin.from.as_deref()), (TriggerKind::Agent, Some(name)));
+        }
     }
 
     #[test]

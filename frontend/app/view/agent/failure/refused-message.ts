@@ -8,6 +8,7 @@
  * not know stays behind the row's Details.
  */
 
+import { CONNECTION_LOST } from "@/app/store/connection-lost";
 import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import { t } from "@/app/i18n/i18n";
 import { placeText } from "@/app/deeplinks/place-markup";
@@ -58,7 +59,7 @@ const PLAIN = [
 ];
 
 /** What a send ends with that had no answer: its time ran out (rpc-util-base.ts), or the connection closed. */
-export const NO_ANSWER = "EC-LOST";
+export const NO_ANSWER = CONNECTION_LOST;
 
 /** What srv refused, told apart by its text; the billing texts are `ReserveError` and `spend.rs`'s own. */
 const KNOWN: [RegExp, (m: RegExpMatchArray) => Explained][] = [
@@ -75,7 +76,7 @@ const KNOWN: [RegExp, (m: RegExpMatchArray) => Explained][] = [
     [/no controller for block|block \S+ not found|agentinput: load block/, () => ({ reason: t("failureRow.refused.notRunning") })],
     [/session is not open yet/, () => ({ reason: t("failureRow.refused.starting") })],
     [/a turn is running/, () => ({ reason: t("failureRow.refused.busy") })],
-    [/EC-(TIME|LOST)/, () => ({ reason: t("failureRow.refused.noAnswer"), unsure: true })],
+    [new RegExp(`EC-TIME|${CONNECTION_LOST}`), () => ({ reason: t("failureRow.refused.noAnswer"), unsure: true })],
 ];
 
 function explain(error: string): Explained {

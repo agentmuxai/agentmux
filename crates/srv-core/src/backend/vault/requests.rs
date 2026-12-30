@@ -38,6 +38,9 @@ pub struct VaultRequest {
     pub id: String,
     /// The agent that asked, as its verified identity names it.
     pub agent: String,
+    /// The asking agent's permanent id, empty when it has none. A window finds an agent's own row by this, never
+    /// by a name, which two agents can share.
+    pub agent_uid: String,
     pub kind: String,
     pub label: String,
     /// The agent's reason, shown to the person.
@@ -370,6 +373,7 @@ fn request_of(row: &VaultRequestRow) -> VaultRequest {
     VaultRequest {
         id: row.id.clone(),
         agent: row.agent.clone(),
+        agent_uid: row.uid.clone(),
         kind: row.kind.clone(),
         label: row.label.clone(),
         why: row.why.clone(),
@@ -741,6 +745,7 @@ mod tests {
             vault: String::new(),
             id: id.into(),
             agent: "Agent1".into(),
+            agent_uid: String::new(),
             kind: "api-key".into(),
             label: "Stripe".into(),
             why: "tests".into(),

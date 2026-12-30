@@ -10,10 +10,11 @@ import { join } from "node:path";
 import * as sass from "sass";
 import { describe, expect, it } from "vitest";
 import { resolveTheme } from "@/app/element/ui/theme-test-utils";
-import { findBrowser } from "@/app/view/agent/components/layout-browser";
+import { findBrowser, NO_BROWSER_HINT } from "@/app/view/agent/components/layout-browser";
 import { driveInBrowser, type DrivenPage } from "@/app/view/agent/components/layout-drive";
 
 const BROWSER = findBrowser();
+if (!BROWSER) console.info(NO_BROWSER_HINT);
 const CSS = [
     sass.compile(join(__dirname, "StatusBar.scss"), { loadPaths: [join(__dirname, "..")] }).css,
     sass.compile(join(__dirname, "../element/ui/ui.scss"), { loadPaths: [join(__dirname, "..")] }).css,

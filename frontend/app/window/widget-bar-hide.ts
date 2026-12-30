@@ -10,10 +10,9 @@
 
 import { clearNotificationAction, setNotificationAction } from "@/app/notification/usenotification";
 import { t } from "@/app/i18n/i18n";
-import { RpcApi } from "@/app/store/rpc-api";
-import { TabRpcClient } from "@/app/store/rpc-util";
 import { pushNotification } from "@/store/global";
 import { placeMessage } from "@/app/deeplinks/place-markup";
+import { saveSettings } from "@/app/store/save-settings";
 import { fireAndForget } from "@/util/util";
 import { setWidgetBarState } from "./action-widgets-config";
 
@@ -31,7 +30,7 @@ export function hideFromWidgetBar(key: string, settings: Record<string, any>, wm
         const undoKey = `widgetBarUndoHide:${++undoSeq}`;
         setNotificationAction(undoKey, () => {
             clearNotificationAction(undoKey);
-            fireAndForget(() => RpcApi.SetConfigCommand(TabRpcClient, before as unknown as SettingsType));
+            fireAndForget(() => saveSettings(before));
         });
         pushNotification({
             icon: "fa-eye-slash",

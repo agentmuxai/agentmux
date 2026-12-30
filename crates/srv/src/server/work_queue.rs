@@ -700,7 +700,7 @@ pub(super) async fn handle_work_claim(
 
 /// Recover the leases that ran out, so the next agent that asks for work gets them; a claim is the
 /// only moment a stale one matters, which is why no background reaper exists.
-fn reap_before_claim(state: &AppState, now: i64) {
+pub(crate) fn reap_before_claim(state: &AppState, now: i64) {
     // A holder srv knows is alive keeps its lease whether or not it calls heartbeat (Kanban §6.8);
     // what still expires is recorded as such.
     super::work_tasks::extend_live_leases(state, now);
@@ -750,7 +750,7 @@ async fn claim_named(
         Ok(Some((item, from))) => {
             let num = state.work_store.work_card_ensure(&item.id, now).ok();
             if from == crate::backend::storage::work_queue::work_state::HELD {
-                super::work_tasks::record(state, &item.id, &item.claimed_by, "agent", "unheld", "held", "open", "claimed by name");
+                super::work_tasks::record(state, &item.id, &item.claimed_by, "agent", "unheld", "held", "open", crate::backend::storage::work_queue::CLAIMED_BY_NAME);
             }
             let claim_from = if from == crate::backend::storage::work_queue::work_state::HELD {
                 crate::backend::storage::work_queue::work_state::OPEN

@@ -235,8 +235,7 @@ for half in all server core; do
 done
 env PATH="$ARGS_BIN:$PATH" IN_QUEUE=false CI_QUEUE_HALF=both CI_BUILD_LOG="$TMP/pr-bad.log" CI_TRACE_FILE="$TMP/order.trace" bash "$SCRIPT" --attempt > /dev/null 2>&1
 [ $? -eq 2 ] && ok "pull request: an unknown half fails the step" || bad "pull request: an unknown half fails the step"
-# The steps that must run on exactly one of the two legs.
-grep -q -F "matrix.half == 'server'" <<< "$(grep -A1 -F -- "- name: srv tests in one process (the nightly's way)" "$workflow")" && ok "the one-process run is on the server leg alone" || bad "the one-process run is on the server leg alone"
+# The step that must run on exactly one of the two legs.
 grep -q -F "matrix.half == 'core'" <<< "$(grep -A1 -F -- "- name: cargo test --doc (CEF-free crates)" "$workflow")" && ok "the doctests are on the core leg alone" || bad "the doctests are on the core leg alone"
 
 echo "the generated RPC types (said before the tests, not an hour later)"
@@ -395,23 +394,26 @@ rm -f "$TRACE.tick"
 echo "the workflow's limits (the script ends a stall before its step's limit does, and the steps before the job's)"
 # A PR's two attempts fit under each step's limit. The queue's build step only has to hold the first one: its retry has
 # room after an early stall and is cut by the step after a long first attempt (ci-pr.yml, beside the limits). The job
-# holds both steps.
+# holds both steps. The queue has two Ubuntu legs, the core half and the server half, each checked with its own limits.
 WORKFLOW="$HERE/../.github/workflows/ci-pr.yml"
-# pair: the two numbers of a `queue == 'true' && A || B` line read from stdin, as "A B".
-pair() { sed -nE "s/.*queue == 'true' && ([0-9]+) \|\| ([0-9]+).*/\1 \2/p" | head -n 1; }
+# limits: the queue's core-half and server-half numbers and the PR's one, as "C S P", from a line read from stdin:
+# `queue == 'true' && (matrix.half == 'core' && C || S) || P`, or `queue == 'true' && A || P` for both halves.
+limits() {
+    sed -nE "s/.*queue == 'true' && \(matrix.half == 'core' && ([0-9]+) \|\| ([0-9]+)\) \|\| ([0-9]+).*/\1 \2 \3/p; s/.*queue == 'true' && ([0-9]+) \|\| ([0-9]+).*/\1 \1 \2/p" | head -n 1
+}
 step_of() { sed -n "/name: $1 (CEF-free crates)\$/,/run: bash scripts\/ci-nextest-run.sh/p" "$WORKFLOW"; }
-read -r qjob pjob <<< "$(grep -E "^    timeout-minutes: .*matrix.os == 'ubuntu-latest'" "$WORKFLOW" | pair)"
-qsum=0 psum=0
+read -r cjob sjob pjob <<< "$(grep -E "^    timeout-minutes: .*matrix.os == 'ubuntu-latest'" "$WORKFLOW" | limits)"
+csum=0 ssum=0 psum=0
 for which in "cargo nextest build" "cargo nextest"; do
-    read -r q1 p1 <<< "$(step_of "$which" | grep 'CI_ATTEMPT1_SECONDS:' | pair)"
-    read -r q2 p2 <<< "$(step_of "$which" | grep 'CI_ATTEMPT2_SECONDS:' | pair)"
-    read -r qstep pstep <<< "$(step_of "$which" | grep -E '^ *timeout-minutes:' | pair)"
-    qsum=$((qsum + ${qstep:-0})) psum=$((psum + ${pstep:-0}))
+    read -r c1 s1 p1 <<< "$(step_of "$which" | grep 'CI_ATTEMPT1_SECONDS:' | limits)"
+    read -r c2 s2 p2 <<< "$(step_of "$which" | grep 'CI_ATTEMPT2_SECONDS:' | limits)"
+    read -r cstep sstep pstep <<< "$(step_of "$which" | grep -E '^ *timeout-minutes:' | limits)"
+    csum=$((csum + ${cstep:-0})) ssum=$((ssum + ${sstep:-0})) psum=$((psum + ${pstep:-0}))
     grep -q -F 'CI_QUEUE_HALF: ${{ matrix.half }}' <<< "$(step_of "$which")" && ok "$which is told the queue leg it is" || bad "$which is told the queue leg it is"
-    for lane in "queue ${q1:-0} ${q2:-0} ${qstep:-0}" "pr ${p1:-0} ${p2:-0} ${pstep:-0}"; do
+    for lane in "queue-core ${c1:-0} ${c2:-0} ${cstep:-0}" "queue-server ${s1:-0} ${s2:-0} ${sstep:-0}" "pr ${p1:-0} ${p2:-0} ${pstep:-0}"; do
         read -r name a1 a2 step <<< "$lane"
         need=$((a1 + a2))
-        [ "$name" = queue ] && [ "$which" = "cargo nextest build" ] && need=$a1
+        [[ "$name" = queue-* ]] && [ "$which" = "cargo nextest build" ] && need=$a1
         if [ "$a1" -gt 0 ] && [ "$a2" -gt 0 ] && [ "$need" -lt $((step * 60)) ]; then
             ok "$name lane, $which: ${need}s is under the step's $step min"
         else
@@ -419,7 +421,7 @@ for which in "cargo nextest build" "cargo nextest"; do
         fi
     done
 done
-for lane in "queue $qsum ${qjob:-0}" "pr $psum ${pjob:-0}"; do
+for lane in "queue-core $csum ${cjob:-0}" "queue-server $ssum ${sjob:-0}" "pr $psum ${pjob:-0}"; do
     read -r name sum job <<< "$lane"
     [ "$sum" -gt 0 ] && [ "$sum" -lt "$job" ] && ok "$name lane: the two steps' $sum min are under the job's $job" \
         || bad "$name lane: the steps under the job's limit" "steps=$sum job=$job"

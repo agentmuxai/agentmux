@@ -382,7 +382,7 @@ pub struct VoiceCheckPathResult {
     pub exists: bool,
 }
 
-/// `bookmarks.list` / `bookmarks.set` response — both answer with the full
+/// `bookmarks.list` / `.add` / `.remove` response — each answers with the full
 /// list, so they share one type. Was an anonymous `json!({"bookmarks": ..})`
 /// before this existed to name it for the RPC bindings generator.
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
@@ -391,11 +391,20 @@ pub struct BookmarksResult {
     pub bookmarks: Vec<crate::backend::bookmarks_store::BrowserBookmark>,
 }
 
-/// `bookmarks.set` request — wholesale replace of the saved list.
+/// `bookmarks.add` request — save this page, unless its URL is saved already.
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
-pub struct CommandBookmarksSetData {
-    pub bookmarks: Vec<crate::backend::bookmarks_store::BrowserBookmark>,
+pub struct CommandBookmarksAddData {
+    pub url: String,
+    pub title: String,
+    pub favicon_url: String,
+}
+
+/// `bookmarks.remove` request — take the bookmark for this URL off the list.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandBookmarksRemoveData {
+    pub url: String,
 }
 
 /// `bookmarks.list` request — no arguments, but deliberately a struct rather

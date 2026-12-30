@@ -154,14 +154,6 @@ mod tests {
     }
 
     #[test]
-    fn a_container_agent_is_not_tested() {
-        let env = HashMap::from([("CLAUDE_CODE_SHELL_PREFIX".to_string(), "/w".to_string()), ("AGENTMUX_AGENT_ID".to_string(), "a-container-agent".to_string())]);
-        let meta: crate::backend::obj::MetaMapType = HashMap::from([("agentMode".to_string(), json!("container")), ("cmd:cwd".to_string(), json!("/work"))]);
-        launch(&env, "b", &meta);
-        assert!(!tested().lock().unwrap().iter().any(|k| k.starts_with("a-container-agent@")), "no test was started for it");
-    }
-
-    #[test]
     fn only_the_bundled_wrapper_is_tested_not_an_agents_own_prefix() {
         let wrapper = Path::new("/t/agentmux-bashwrap");
         assert!(is_bundled("/t/agentmux-bashwrap", Some(wrapper)));
@@ -238,12 +230,21 @@ rl.on("line", (l) => { let m; try { m = JSON.parse(l); } catch { return; }
 
     /// The launch self-test reads a host agent's config. For a container agent it does not run at all, in a
     /// marked folder as in any other.
-    #[test]
-    fn a_container_agents_launch_is_not_tested_on_the_host() {
-        let meta: crate::backend::obj::MetaMapType = [("agentMode", json!("container")), ("cmd:cwd", json!("/work/a"))].into_iter().map(|(k, v)| (k.to_string(), v)).collect();
-        let prefix = crate::backend::tool_store::bashwrap_path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "/t/agentmux-bashwrap".to_string());
-        let env = HashMap::from([(PREFIX_ENV.to_string(), prefix), ("AGENTMUX_AGENT_ID".to_string(), "selftest-container-agent".to_string())]);
-        launch(&env, "block-selftest-container", &meta);
-        assert!(!tested().lock().unwrap().iter().any(|key| key.starts_with("selftest-container-agent@")), "it returned before anything was read");
+    #[tokio::test]
+    async fn a_container_agents_launch_is_not_tested_on_the_host() {
+        if crate::test_support::ran_in_own_process() {
+            return;
+        }
+        // A wrapper of AgentMux's own, in this program's home: with none, or with no runtime, nothing is tested for a host agent either.
+        let dir = crate::backend::tool_store::user_tools_dir().unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("agentmux-bashwrap{}", std::env::consts::EXE_SUFFIX)), "").unwrap();
+        let prefix = crate::backend::tool_store::bashwrap_path().unwrap().to_string_lossy().into_owned();
+        for (mode, tests) in [("host", true), ("container", false)] {
+            let agent = format!("selftest-{mode}-agent");
+            let meta: crate::backend::obj::MetaMapType = [("agentMode", json!(mode)), ("cmd:cwd", json!("/work/a"))].into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+            launch(&HashMap::from([(PREFIX_ENV.to_string(), prefix.clone()), ("AGENTMUX_AGENT_ID".to_string(), agent.clone())]), "block-selftest", &meta);
+            assert_eq!(tested().lock().unwrap().iter().any(|key| key.starts_with(&format!("{agent}@"))), tests, "{mode}");
+        }
     }
 }

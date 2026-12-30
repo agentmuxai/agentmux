@@ -96,8 +96,12 @@ fn play(store: &Arc<Store>, tier: &str, window: i64, start: i64, order: &[Event]
                 };
                 *verdict(&mut copy) = Some(fresh);
                 let claim = seen.reserve(&mut copy, now);
-                let dropped = claim.as_ref().is_some_and(|c| c.redelivery);
+                // Dropped as a copy, or left to be looked at again: either way it is not delivered now.
+                let dropped = claim.as_ref().is_some_and(|c| c.redelivery || c.wait.is_some());
                 let proven = *verdict(&mut copy) == Some(true) && !dropped;
+                if tier == "lan" && fresh && (taken_as_proven || under_way.iter().any(|(_, proven)| *proven)) {
+                    assert!(dropped, "{tier}: a proven message was let in a second time at step {at} of {order:?}");
+                }
                 if proven {
                     assert!(fresh, "{tier}: a signature that is not fresh proved its sender at step {at} of {order:?}");
                     assert!(
@@ -148,6 +152,66 @@ fn a_signature_proves_its_sender_for_one_delivery_in_every_order() {
     for (tier, window) in [("host", JEKT_SIG_MAX_AGE_SECS), ("channel", CHANNEL_SIG_MAX_AGE_SECS), ("lan", LAN_SIG_MAX_AGE_SECS)] {
         for order in &orders {
             play(&store, tier, window, start, order);
+            start += 10 * DELIVERED_MEMORY_SECS;
+        }
+    }
+}
+
+/// Plays one order for a message with no proof, over `tier`. It is let in when no copy of it is here, and only then: a copy is
+/// delivered once, and one is always delivered while none has been.
+fn play_unproven(store: &Arc<Store>, tier: &str, start: i64, order: &[Event]) {
+    let mut seen = started(store);
+    let (mut now, mut under_way, mut taken) = (start, Vec::<Claim>::new(), false);
+    for (at, event) in order.iter().enumerate() {
+        match event {
+            Event::Arrives => {
+                let mut copy = InjectionRequest {
+                    source_agent: Some("robin@someone".into()),
+                    target_agent: "agenty".into(),
+                    request_id: Some("m-1".into()),
+                    message: "hello".into(),
+                    delivery_tier: Some(tier.into()),
+                    ..Default::default()
+                };
+                let claim = seen.reserve(&mut copy, now).unwrap();
+                let here = (taken, !under_way.is_empty());
+                let said = (claim.redelivery, claim.wait == Some(Wait::Copy));
+                assert_eq!(said, (here.0, here.1 && !here.0), "{tier}: (dropped, waits) at step {at} of {order:?}");
+                if said == (false, false) {
+                    assert!(claim.first, "{tier}: not let in at step {at} of {order:?}");
+                    under_way.push(claim);
+                }
+            }
+            Event::OldestTaken | Event::NewestTaken => {
+                if let Some(claim) = under_way.pop() {
+                    seen.taken_at(&claim, now);
+                    taken = true;
+                }
+            }
+            Event::OldestDropped | Event::NewestDropped => {
+                if let Some(claim) = under_way.pop() {
+                    seen.release(&claim);
+                }
+            }
+            Event::Minute => now += 60,
+            Event::WholeWindow => now += 2 * LAN_SIG_MAX_AGE_SECS,
+            Event::Restart => {
+                under_way.clear();
+                seen = started(store);
+            }
+        }
+        assert!(under_way.len() <= 1, "{tier}: two copies on their way at step {at} of {order:?}");
+    }
+}
+
+#[test]
+fn a_message_nobody_can_prove_is_delivered_once_in_every_order() {
+    let orders = every_order();
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let mut start = 1_000_000_000;
+    for tier in ["lan", "wan"] {
+        for order in &orders {
+            play_unproven(&store, tier, start, order);
             start += 10 * DELIVERED_MEMORY_SECS;
         }
     }

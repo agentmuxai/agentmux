@@ -31,6 +31,7 @@ import { openViewForPerson } from "@/app/deeplinks/open-view";
 import { copyErrorReport } from "@/app/errors/CopyErrorButton";
 import { formatErrorReport } from "@/app/errors/error-report";
 import { t } from "@/app/i18n/i18n";
+import { refusalWords } from "@/app/notification/action-failed";
 import { useTick } from "@/app/hook/useTick";
 import type { AgentPaneModel } from "@/app/store/agent-pane-registration";
 import type { Account } from "@/app/view/identity/identity-model";
@@ -388,7 +389,7 @@ interface UnavailableActs {
 
 /** srv's refusal reason, in the words the panel can show. */
 function reasonOf(e: unknown): string {
-    return e instanceof Error ? e.message : String(e);
+    return refusalWords(e instanceof Error ? e.message : String(e));
 }
 
 function writeDismissal(opts: UseAgentUnavailableOptions, d: UnavailableDescriptor): void {
@@ -409,7 +410,7 @@ async function startAgent(
     try {
         await RpcApi.AgentStartCommand(TabRpcClient, { agent_id: opts.agentId, block_id: opts.blockId });
     } catch (e) {
-        setRefused(e instanceof Error ? e.message : String(e));
+        setRefused(reasonOf(e));
     } finally {
         setBusy(false);
     }

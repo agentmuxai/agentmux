@@ -82,7 +82,9 @@ fn an_api_key_nobody_answers_goes_ahead_once_after_30_seconds() {
     assert_eq!((r.goes_ahead, r.deadline_ms, r.expires_ms), (true, 31_000, 121_000));
     u.decide_unanswered("k", 30_999);
     assert_eq!(ended(&mut rx), None, "not before the deadline");
-    u.decide_unanswered("k", 31_000);
+    u.decide_unanswered("k", 32_999);
+    assert_eq!(ended(&mut rx), None, "nor in the margin after it");
+    u.decide_unanswered("k", 33_000);
     assert_eq!(ended(&mut rx), Some(Ended::WentAhead), "once, never Always");
     assert!(u.get("k").is_none());
 }
@@ -134,9 +136,68 @@ fn a_hold_moves_the_deadline_but_never_past_the_requests_own_wait() {
     assert_eq!(u.get("k").unwrap().deadline_ms, 40_000, "never past the outer wait");
     u.decide_unanswered("k", 34_000);
     assert_eq!(ended(&mut rx), None);
-    u.decide_unanswered("k", 40_000);
+    u.decide_unanswered("k", 42_000);
     assert_eq!(ended(&mut rx), Some(Ended::WentAhead));
     assert!(!u.hold("k"), "nothing waits now");
+}
+
+#[test]
+fn a_deny_pressed_as_the_countdown_ends_still_arrives() {
+    let u = uses();
+    let (mut rx, _) = u.enqueue(key("k", "Agent1"), WAIT, 0);
+    u.decide_unanswered("k", 30_000);
+    assert!(u.answer("k", UseAnswer::of(Decision::Deny)), "still waiting at 0:00");
+    assert_eq!(ended(&mut rx), Some(Ended::Denied));
+}
+
+#[test]
+fn a_timer_a_little_late_still_lets_silence_decide() {
+    let u = uses();
+    let (mut rx, _) = u.enqueue(key("k", "Agent1"), WAIT, 0);
+    u.decide_unanswered("k", 33_000);
+    assert_eq!(ended(&mut rx), Some(Ended::WentAhead));
+}
+
+#[test]
+fn a_deny_waiting_while_srv_stood_still_wins() {
+    let u = uses();
+    let (mut rx, _) = u.enqueue(key("k", "Agent1"), WAIT, 0);
+    // The timer runs before the waiting answer is read.
+    u.decide_unanswered("k", 63_000);
+    assert!(u.answer("k", UseAnswer::of(Decision::Deny)), "not decided before it was read");
+    assert_eq!(ended(&mut rx), Some(Ended::Denied));
+}
+
+#[test]
+fn after_srv_stood_still_silence_waits_for_a_new_countdown() {
+    let u = uses();
+    let (mut rx, _) = u.enqueue(key("k", "Agent1"), WAIT, 0);
+    u.decide_unanswered("k", 63_000);
+    assert_eq!(ended(&mut rx), None, "nobody had a chance to say no");
+    assert_eq!(u.get("k").map(|r| r.deadline_ms), Some(78_000), "15 s more, which the window shows");
+    u.decide_unanswered("k", 78_000);
+    assert_eq!(ended(&mut rx), None);
+    u.decide_unanswered("k", 80_000);
+    assert_eq!(ended(&mut rx), Some(Ended::WentAhead));
+}
+
+#[test]
+fn srv_standing_still_past_the_requests_own_wait_is_a_no() {
+    let u = uses();
+    let (mut rx, _) = u.enqueue(key("k", "Agent1"), WAIT, 0);
+    u.decide_unanswered("k", 130_000);
+    assert_eq!(ended(&mut rx), Some(Ended::Expired));
+}
+
+#[test]
+fn with_no_room_left_for_a_new_countdown_silence_becomes_a_no() {
+    let u = uses();
+    let (mut rx, _) = u.enqueue(key("k", "Agent1"), Duration::from_secs(40), 0);
+    u.decide_unanswered("k", 35_000);
+    assert_eq!(ended(&mut rx), None);
+    assert_eq!(u.get("k").map(|r| (r.goes_ahead, r.deadline_ms)), Some((false, 40_000)), "it now needs a yes");
+    u.decide_unanswered("k", 40_000);
+    assert_eq!(ended(&mut rx), Some(Ended::Expired));
 }
 
 #[test]

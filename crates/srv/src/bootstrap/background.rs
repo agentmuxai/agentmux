@@ -544,9 +544,13 @@ fn start_cloud_services(
     if crate::muxbus::person_account_relay_allowed() {
         crate::muxbus::wan_publish::spawn(mstore.clone(), id_store.clone());
     }
+    // What a restart into a new version would lose, before one can start.
+    crate::backend::update::unsaved_files::init(mstore.clone(), crate::server::operator_proof::window_open_now);
     // Whether a newer release exists: checked and staged in the background, and when asked
     // (SPEC_BACKGROUND_UPDATES_ONE_CLICK_RESTART).
     crate::backend::update::init(event_bus.clone(), config_watcher.clone());
+    // Provider CLI versions published between releases. Does nothing while this build trusts no key for them.
+    crate::backend::toolchain::spawn(config_watcher.clone());
     // Whether this start is an upgrade, for the note resumed agents get.
     crate::backend::upgrade_notice::init(mstore.clone());
     // The sensitive requests the last run left open are settled here: a few are asked again, the rest end and who has to know

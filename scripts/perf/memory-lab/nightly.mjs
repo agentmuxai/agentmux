@@ -20,7 +20,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { pinnedClaudeVersion } from "../../ui-screenshots/install-fake-claude.mjs";
+import { claudePinOfSource } from "../../ui-screenshots/install-fake-claude.mjs";
 import { mergesOf, missingRunIds, notComparedMarkdown, pickBuilds, planMarkdown, rejectedRun } from "./lib/nightlyplan.mjs";
 import { appendHistory, driftOnset, historyLine, isStandardWorkload, parseHistory, trendMarkdown } from "./lib/perfhistory.mjs";
 import { flaggedMeasures, PERF_LABEL, reportIssue, reportRunFailure } from "./lib/perfissue.mjs";
@@ -36,17 +36,16 @@ function flag(argv, name) {
     return i >= 0 ? argv[i + 1] : null;
 }
 
-const CLAUDE_PROVIDER = "crates/srv-core/src/backend/providers/claude.rs";
-
 /**
  * The Claude Code version the srv of a build pins, read from the build's own source: the lab's stand-in Claude must be
  * installed where that srv looks for it, and a build made before a pin was moved looks at the old one. Null when the file
  * cannot be read or has no pin, and the lab then uses this checkout's pin.
  */
 function claudePinAt(repo, sha) {
+    const read = (path) =>
+        execFileSync(process.env.GH_BIN || "gh", ["api", "--method", "GET", `repos/${repo}/contents/${path}`, "-F", `ref=${sha}`, "-H", "Accept: application/vnd.github.raw"], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024, shell: Boolean(process.env.GH_BIN) });
     try {
-        const source = execFileSync(process.env.GH_BIN || "gh", ["api", "--method", "GET", `repos/${repo}/contents/${CLAUDE_PROVIDER}`, "-F", `ref=${sha}`, "-H", "Accept: application/vnd.github.raw"], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024, shell: Boolean(process.env.GH_BIN) });
-        return pinnedClaudeVersion(source);
+        return claudePinOfSource(read);
     } catch (e) {
         console.error(`Couldn't read Claude's pin at ${sha.slice(0, 9)} (${String(e.message ?? e).split("\n")[0]}): the lab will use this checkout's pin for that side`);
         return null;
