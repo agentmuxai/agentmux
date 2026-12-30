@@ -179,13 +179,26 @@ fn files_are_written_again_after_any_change_but_the_first_look() {
 
 #[test]
 fn someone_new_answering_to_an_agent_is_one_line() {
-    let (key, note) = note_for("rules\n\nNo one answers to you.", "rules\n\n**Ren** answers to you.");
+    let (key, note) = note_for("rules\n\nNo one answers to you.", "rules\n\n**Ren** answers to you.", &[]);
     assert_eq!((key, note.as_str()), (SEAT_KEY, "[AgentMux] Your seat changed. **Ren** answers to you."));
 }
 
 #[test]
 fn the_rules_going_away_is_said() {
-    let (key, note) = note_for("rules\n\nline", "");
+    let (key, note) = note_for("rules\n\nline", "", &[]);
     assert_eq!(key, RULES_KEY);
     assert!(note.contains("no longer apply"), "{note}");
+}
+
+#[test]
+fn a_job_taken_away_is_named_until_the_agent_has_heard() {
+    let job = crate::backend::factory::jobs::paragraph("reviewer", "software", "You review.");
+    let had = format!("rules\n\n{job}\n\nline");
+    let ended = ended_jobs(Vec::new(), &had, "rules\n\nline");
+    let (_, note) = note_for(&had, "rules\n\nline", &ended);
+    assert!(note.contains("no longer have the job you were given as **reviewer** in the factory of board software"), "{note}");
+    // A second change before that note is delivered replaces it, and still says so.
+    assert_eq!(ended_jobs(ended.clone(), "rules\n\nline", "rules\n\nanother line"), ended);
+    // Given back meanwhile: not gone.
+    assert!(ended_jobs(ended, "rules\n\nline", &had).is_empty());
 }

@@ -24,6 +24,9 @@ use crate::server::AppState;
 const RULES_KEY: &str = "factory-rules-changed";
 const SEAT_KEY: &str = "factory-seat-changed";
 
+/// The jobs taken from each pane's agent that its latest note names, by block id.
+static ENDED: LazyLock<Mutex<HashMap<String, Vec<String>>>> = LazyLock::new(Default::default);
+
 /// Who has been reminded about writing to whom: once is enough.
 static REMINDED: LazyLock<Mutex<HashSet<(String, String)>>> = LazyLock::new(Default::default);
 
@@ -127,7 +130,12 @@ fn process_of(block_id: &str) -> Option<i64> {
 fn tell(state: &AppState, block_id: &str, process: Option<i64>, into_turn: bool) {
     let Some(owed) = compare(state, block_id, process, true) else { return };
     let waiting = [RULES_KEY, SEAT_KEY].iter().any(|key| held_notes::holds(block_id, key));
-    let (key, note) = note_for(if waiting { "" } else { &owed.before }, &owed.now);
+    let named = ENDED.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
+    let ended = ended_jobs(named.filter(|_| waiting).unwrap_or_default(), &owed.before, &owed.now);
+    let (key, note) = note_for(if waiting { "" } else { &owed.before }, &owed.now, &ended);
+    if !ended.is_empty() {
+        ENDED.lock().unwrap_or_else(|e| e.into_inner()).insert(block_id.to_string(), ended);
+    }
     if waiting {
         for key in [RULES_KEY, SEAT_KEY] {
             held_notes::forget_key(block_id, key);
@@ -189,7 +197,31 @@ impl Watch {
     }
 }
 
-fn note_for(before: &str, after: &str) -> (&'static str, String) {
+/// The jobs the agent was given instructions for in `before` and has none for in `now`. `waiting` are those a note it
+/// has not had yet names: the note that replaces it names them still.
+fn ended_jobs(waiting: Vec<String>, before: &str, now: &str) -> Vec<String> {
+    use crate::backend::factory::jobs::titles_in;
+    let kept: Vec<&str> = titles_in(now).collect();
+    let mut ended = waiting;
+    ended.extend(titles_in(before).map(str::to_string));
+    ended.sort();
+    ended.dedup();
+    ended.retain(|job| !kept.contains(&job.as_str()));
+    ended
+}
+
+/// The note for a change from `before` to `after`. Rules that only leave a job out don't say it is over, and an agent
+/// that has answered with it may go on doing so: each job in `ended` is named.
+fn note_for(before: &str, after: &str, ended: &[String]) -> (&'static str, String) {
+    let (key, mut note) = changed(before, after);
+    for job in ended {
+        note.push_str(&format!("\n\nYou no longer have the job you were given as {job}: don't give it as yours."));
+    }
+    (key, note)
+}
+
+/// [`note_for`] without the jobs that ended.
+fn changed(before: &str, after: &str) -> (&'static str, String) {
     if after.is_empty() {
         return (RULES_KEY, "[AgentMux] No agent here has a seat now, so the factory rules you were given no longer apply.".to_string());
     }
