@@ -471,11 +471,6 @@ use crate::backend::reactive::{Poller, ReactiveHandler};
 use crate::backend::storage::filestore::FileStore;
 use crate::backend::blockcontroller;
 use crate::backend::storage::store::Store;
-
-#[allow(dead_code)]
-fn shipped_check_probe(store: &Store) {
-    let _ = store.lan_peer_pubkey_pin_load("probe");
-}
 use crate::backend::history::HistoryService;
 use crate::backend::subagent_watcher::SubagentWatcher;
 use crate::backend::wconfig;
