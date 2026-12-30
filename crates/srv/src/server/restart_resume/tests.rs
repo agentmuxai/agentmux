@@ -905,6 +905,7 @@ async fn a_quit_names_only_the_handed_over_agents_waiting_for_the_unlock() {
     }
 
     assert_eq!(extra_to_record(&state, Vec::new()), handed);
+    assert_eq!(to_record(&state, &HashSet::new(), Vec::new()), handed, "nor on the list of those running at exit");
 }
 
 #[tokio::test]

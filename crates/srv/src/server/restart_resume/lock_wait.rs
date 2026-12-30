@@ -54,13 +54,14 @@ pub(in crate::server) fn note_if_locked(left: Waiting) {
     }
 }
 
-/// The waiting agents that have no pane, for the list an exit leaves to the next start.
+/// The waiting agents that have no pane, for the list an exit leaves to the next start. Not the auto start ones noted by
+/// [`super::start_extra`]: on that list they would be resumed although auto start had been turned off.
 pub(super) fn parked_uids() -> Vec<String> {
     waiting()
         .iter()
         .filter_map(|w| match w {
-            Waiting::Parked { uid, .. } | Waiting::Extra { uid, .. } => Some(uid.clone()),
-            Waiting::InTab { .. } => None,
+            Waiting::Parked { uid, .. } | Waiting::Extra { uid, handed_over: true } => Some(uid.clone()),
+            Waiting::Extra { handed_over: false, .. } | Waiting::InTab { .. } => None,
         })
         .collect()
 }
