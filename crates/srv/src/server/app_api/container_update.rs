@@ -124,9 +124,9 @@ fn take_update_gate(container_name: &str) -> Option<tokio::sync::OwnedRwLockWrit
 
 /// Moves an idle agent's container to this AgentMux's agent image: when it runs an older one, the agent follows
 /// the default image (no pin, no image of its own), the current image is already on this machine, and no turn is
-/// using the container. The container is removed (workspace, memory and the CLI volume stay; tools installed inside it are
-/// installed again) and the pane is told; the start that follows creates it from the current image. Returns whether
-/// it did. Anything else leaves the "outdated" row and its button as they are.
+/// using the container. The old container is kept, stopped, under another name (`ContainerManager::keep_aside`), the pane is
+/// told, and the start that follows creates a new one from the current image (workspace, memory and the CLI volume stay). Returns
+/// whether it did. Anything else leaves the "outdated" row and its button as they are.
 ///
 /// Run where nothing is mid-turn (the pre-start): a turn holds the update gate shared for its whole length, so
 /// called from inside a turn this finds the gate taken and does nothing.

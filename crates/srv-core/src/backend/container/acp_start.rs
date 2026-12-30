@@ -311,6 +311,7 @@ impl ContainerManager {
                 self.keep_aside(name).await;
                 self.ensure_running_observed(name, image, volumes, &[], &req.mount_spec, &observe).await?;
             }
+            self.hold_kept_note(name, &req.block_id);
             self.check_image_tools(name, image).await
         }
         .await;

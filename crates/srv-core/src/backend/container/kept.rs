@@ -5,6 +5,7 @@
 //! outside the mounts is still there. One is kept per agent, until the next replacement or the agent's deletion.
 
 use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
 
 use bollard::container::{ListContainersOptions, RenameContainerOptions};
 
@@ -12,14 +13,24 @@ use super::mount_source::fold_mount_source;
 use super::mounts::RETIRED_CREDENTIALS_TARGET;
 use super::own_login::CONTAINER_LOGIN_DIR;
 use super::{ContainerManager, ContainerMountSpec};
-use crate::backend::container_status::NAME_PREFIX;
 
-/// A kept container's name begins so: not with [`NAME_PREFIX`], so no list or event of agent containers takes it for one.
+/// A kept container's name begins so: not with `container_status::NAME_PREFIX`, so no list or event of agent containers takes it for one.
 fn kept_prefix(container_name: &str) -> String {
     format!("kept-{container_name}.")
 }
 
+/// Notes of kept containers not yet given to a pane, by container name. A replacement can happen at a pre-start, before the
+/// agent is registered for messages, so the note waits here for a start in a pane.
+static UNTOLD: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
+
 impl ContainerManager {
+    /// Holds for the next turn in the pane `block_id` the note that a container of `container_name` was kept, if one waits.
+    pub fn hold_kept_note(&self, container_name: &str, block_id: &str) {
+        if let Some(note) = UNTOLD.lock().unwrap_or_else(|e| e.into_inner()).remove(container_name) {
+            crate::backend::reactive::held_notes::hold(block_id, "container-kept", &note);
+        }
+    }
+
     /// Stops `container_name`, takes it off its name and keeps it, then removes the one kept before. Answers the kept name.
     /// `None`: it could not be kept, nothing was removed, and it is still there under its name.
     pub async fn keep_aside(&self, container_name: &str) -> Option<String> {
@@ -36,7 +47,7 @@ impl ContainerManager {
         tracing::info!(container = container_name, kept = %kept, "kept the old container, stopped");
         self.forget_cli_ready(container_name).await;
         self.remove_kept(container_name, Some(&kept)).await;
-        tell_agent(container_name, &kept);
+        UNTOLD.lock().unwrap_or_else(|e| e.into_inner()).insert(container_name.to_string(), note_of(&kept));
         Some(kept)
     }
 
@@ -67,17 +78,13 @@ impl ContainerManager {
     }
 }
 
-/// One note on the agent's next turn: what is where.
-fn tell_agent(container_name: &str, kept: &str) {
-    let Some(agent) = container_name.strip_prefix(NAME_PREFIX) else { return };
-    let note = format!(
-        "The container you run in was replaced. Your workspace, sessions and caches are there. Other files from before are in the \
-         stopped container {kept}, kept until the next replacement. `docker cp {kept}:<path> <destination>` (or `podman cp`), run \
-         where your container runs, copies one out; ask your person if you can't run it there."
-    );
-    if let Err(e) = crate::backend::reactive::get_global_handler().hold_system_note_until_sent(agent, "container-kept", &note, || {}) {
-        tracing::info!(container = container_name, error = %e, "the agent was not told of the kept container");
-    }
+/// What the agent is told: what is where.
+fn note_of(kept: &str) -> String {
+    format!(
+        "[AgentMux] The container you run in was replaced. Your workspace, sessions and caches are there. Other files from before \
+         are in the stopped container {kept}, kept until the next replacement. `docker cp {kept}:<path> <destination>` (or \
+         `podman cp`), run where your container runs, copies one out; ask your person if you can't run it there."
+    )
 }
 
 #[cfg(test)]
@@ -158,6 +165,10 @@ mod tests {
             assert!(asked.iter().any(|r| r.contains(asks)), "{rename}: {asked:?}");
             assert_eq!(asked.iter().any(|r| r.contains(start_it)), starts, "{rename} {inspect}: {asked:?}");
             assert!(!asked.iter().any(|r| r.starts_with("DELETE ") && r.contains("/containers/")), "{rename}: {asked:?}");
+            // The note of a kept one waits for a pane, whoever is registered then.
+            let pane = format!("pane-kept-{rename}-{starts}");
+            manager.hold_kept_note("agentmux-a1", &pane);
+            assert_eq!(crate::backend::reactive::held_notes::holds(&pane, "container-kept"), rename == 204, "{rename}");
         }
     }
 }
