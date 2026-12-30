@@ -17,9 +17,6 @@ use crate::backend::storage::store::Store;
 /// The checker model the five-proposal lab measured: it counts as having passed until a result says otherwise.
 const MEASURED_CHECKER: &str = super::dream_run::BEDROCK_CHECKER;
 
-/// How the second check words a refusal for an unreadable or unreachable checker (`dream_runner`).
-const CHECK_FAILED: &str = "check failed";
-
 /// The key a model's trust is kept under: (`harness` or `route`, the harness or route, the model).
 pub(crate) type Key = (&'static str, String, String);
 
@@ -76,10 +73,21 @@ pub(crate) fn checker_lab(store: &Store, route: &str, model: &str) -> bool {
 /// refused because the check could not be read say nothing about the proposer.
 fn ruled_on(c: &OpCheck) -> bool {
     match c.outcome.as_str() {
-        verdict::APPROVED => true,
-        verdict::REFUSED => c.by == verdict::BY_RULE || (c.by == verdict::BY_CHECKER && !c.why.starts_with(CHECK_FAILED)),
+        verdict::APPROVED => !c.srv_wrote(),
+        // A rule's refusal of a line srv wrote itself carries no checker's model, and is not the proposer's doing.
+        verdict::REFUSED => (c.by == verdict::BY_RULE && !c.checker_model.is_empty()) || (c.by == verdict::BY_CHECKER && !c.why.starts_with(verdict::CHECK_FAILED)),
         _ => false,
     }
+}
+
+/// Whether srv wrote everything asked about itself (the pass's operations, or the one of `op_id`): undoing that says nothing
+/// of the proposer.
+pub(crate) fn only_srv_wrote(store: &Store, dream_id: &str, op_id: Option<&str>) -> bool {
+    let checks = store.dream_checks(dream_id).unwrap_or_default();
+    let ops = store.dream_ops(dream_id).unwrap_or_default();
+    // Every operation asked about carries srv's own approval: one with no row (no second check ran) is the model's.
+    let mut asked = ops.iter().filter(|o| op_id.is_none_or(|id| o.id == id)).peekable();
+    asked.peek().is_some() && asked.all(|o| checks.iter().any(|c| c.op_id == o.id && c.srv_wrote()))
 }
 
 /// What the checks of a finished pass say of the model that proposed it: `None` when the checker ruled on no operation (an outage or
@@ -118,6 +126,9 @@ pub(crate) fn record_pass(state: &super::AppState, ctx: &Ctx, now_ms: i64) {
 /// A person reverted a pass (or one operation of it): the proposer model that answered it is demoted, so it asks for review again
 /// until it earns autonomy back. A pass with no answering proposer on record (nothing to blame) changes nothing.
 pub(crate) fn record_revert(state: &super::AppState, dream_id: &str, now_ms: i64) {
+    if only_srv_wrote(&state.id_store, dream_id, None) {
+        return;
+    }
     let runs = match state.id_store.dream_runs_of(dream_id) {
         Ok(runs) => runs,
         Err(e) => {

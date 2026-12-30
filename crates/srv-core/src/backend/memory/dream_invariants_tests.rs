@@ -185,3 +185,61 @@ fn a_merge_of_notes_into_an_index_file_is_still_measured() {
     let merge = op_of("d1-op0", op::MERGE, "MEMORY.md", &[&note], Some(&current), "short\n");
     assert!(shrinks(&merge));
 }
+
+#[test]
+fn merging_copies_of_a_note_may_write_one_of_them() {
+    let text = "Run cargo tests one at a time.\n\nNever run two builds.\n";
+    let (note, copy, third) = (file("tests.md", text), file("tests__conflict_1.md", text), file("tests__conflict_2.md", text.trim_end()));
+    let files = vec![note.clone(), copy.clone(), third.clone()];
+    let into_one = op_of("d1-op0", op::MERGE, "tests.md", &[&copy, &third], Some(&note), text);
+    let (kept, refused) = enforce(&files, &[], vec![into_one]).unwrap();
+    assert_eq!((kept.len(), refused.len()), (1, 0), "{refused:?}");
+    // The same under a new name, where no file is written over: the first copy is what counts.
+    let renamed = op_of("d1-op0", op::MERGE, "cargo.md", &[&note, &copy], None, text);
+    assert!(!shrinks(&renamed));
+}
+
+#[test]
+fn a_merge_that_loses_what_only_one_source_says_is_still_refused() {
+    let shared = "Run cargo tests one at a time.\n";
+    let own = "The nightly build runs at four and nobody may push while it does.\n".repeat(2);
+    let (note, copy) = (file("tests.md", shared), file("tests__conflict_1.md", &format!("{shared}{own}")));
+    let merge = op_of("d1-op0", op::MERGE, "tests.md", &[&copy], Some(&note), shared);
+    assert!(shrinks(&merge), "the copy's own lines count, each time it says them");
+}
+
+#[test]
+fn a_note_says_it_is_done_only_in_words_about_itself() {
+    assert_eq!(says_done("# Plan\nShipped. This note can be deleted.\n"), ["Shipped. This note can be deleted."]);
+    assert_eq!(says_done("---\nstatus: done\n---\nShipped.\n"), ["status: done"]);
+    for told in ["Delete this note.", "Shipped. Please delete this note.", "- **Delete this note**", "It is safe to delete this note."] {
+        assert_eq!(says_done(told), [told]);
+    }
+    for only_sounds_done in [
+        "The migration is done. Always run the gates.\n",
+        "Old build outputs can be deleted.\n",
+        "This note can be deleted once the release is out.\n",
+        "Never delete this file.\n",
+        "Done means: the checks are green.\n",
+        "- Windows installer, status: done\n",
+        "Status: done except the Linux build.\n",
+        "The old feature branch is done and can be deleted.\n",
+        "To reset the cache, delete this file and restart.\n",
+        "Don\u{2019}t delete this note.\n",
+        "Should I delete this note?\n",
+        "No one may delete this note.\n",
+        "Only the person may delete this note.\n",
+        "Ask your lead, then you may delete this note.\n",
+        "It is unsafe to delete this note.\n",
+        "Only the person decides that this note can be deleted.\n",
+    ] {
+        assert!(says_done(only_sounds_done).is_empty(), "{only_sounds_done}");
+    }
+}
+
+#[test]
+fn an_index_is_held_to_its_size_whatever_a_line_of_it_says() {
+    let index = file("MEMORY.md", &format!("- [Old](old.md) — this note can be deleted\n{}", "A rule of the house that no note holds.\n".repeat(6)));
+    let cut = op_of("d1-op0", op::REWRITE, "MEMORY.md", &[], Some(&index), "- [Old](old.md)\n");
+    assert!(shrinks(&cut));
+}

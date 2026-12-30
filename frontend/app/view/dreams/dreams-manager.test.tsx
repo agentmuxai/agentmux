@@ -292,6 +292,18 @@ describe("Memory → Dreams", () => {
         expect(called.sort()).toEqual(["DreamAllPlanCommand", "DreamGetCommand", "DreamsListCommand", "ListAgentDefinitionsCommand"]);
     });
 
+    it("says once that every change of an applied dream was dropped, also when it is open", async () => {
+        const dropped = dream({ state: "applied", caps_hit: JSON.stringify(["every proposed change was dropped"]) });
+        rpc.DreamsListCommand.mockResolvedValue({ dreams: [dropped] });
+        rpc.DreamGetCommand.mockResolvedValue({ dream: dropped, ops: [] });
+        const { container } = render(() => <DreamsManager />);
+        fireEvent.click(await screen.findByRole("button", { name: /Wren/ }));
+        await waitFor(() => expect(rpc.DreamGetCommand).toHaveBeenCalled());
+        await waitFor(() => expect(container.querySelector(".dreams-detail")).toBeTruthy());
+        expect(screen.getAllByText(/Every change it proposed was dropped/)).toHaveLength(1);
+        expect(container.querySelector(".dreams-detail-none")).toBeNull();
+    });
+
     it("loads the next page from the last dream's time and id", async () => {
         const full = Array.from({ length: 50 }, (_, i) => dream({ id: `d${i}`, created_at_ms: 1000 - i }));
         rpc.DreamsListCommand

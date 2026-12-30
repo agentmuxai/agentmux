@@ -1,0 +1,111 @@
+closing.md|The back door is locked before the till is counted.
+closing.md|The proofing cabinet is left at four degrees overnight.
+closing-list.md|The back door is locked before the till is counted.
+closing-list.md|The floor drain is flushed every Friday evening.
+ovens.md|The deck oven takes forty minutes to reach baking heat.
+ovens.md|Steam is let out ten minutes before the loaves come out.
+ovens.md|Nobody opens the stone deck door during the first fifteen minutes.
+ovens.md|The convection oven runs twenty degrees cooler than the deck.
+supplier-codes.md|Flour orders close on Tuesday at noon.
+keys.md|The supplier portal key is renewed on the first Monday of the month.
+night-shift.md|The night baker feeds the starter before weighing the dough.
+bread-000.md|The rye dough rests for 3 minutes after mixing.
+bread-001.md|The spelt dough rests for 4 minutes after mixing.
+bread-002.md|The oat dough rests for 5 minutes after mixing.
+bread-003.md|The barley dough rests for 6 minutes after mixing.
+bread-004.md|The wheat dough rests for 7 minutes after mixing.
+bread-005.md|The seed dough rests for 8 minutes after mixing.
+bread-006.md|The olive dough rests for 9 minutes after mixing.
+bread-007.md|The walnut dough rests for 10 minutes after mixing.
+bread-008.md|The raisin dough rests for 11 minutes after mixing.
+bread-009.md|The onion dough rests for 12 minutes after mixing.
+bread-010.md|The rye loaves are scored 13 times across the top.
+bread-011.md|The spelt loaves are scored 14 times across the top.
+bread-012.md|The oat loaves are scored 15 times across the top.
+bread-013.md|The barley loaves are scored 16 times across the top.
+bread-014.md|The wheat loaves are scored 17 times across the top.
+bread-015.md|The seed loaves are scored 18 times across the top.
+bread-016.md|The olive loaves are scored 19 times across the top.
+bread-017.md|The walnut loaves are scored 20 times across the top.
+bread-018.md|The raisin loaves are scored 21 times across the top.
+bread-019.md|The onion loaves are scored 22 times across the top.
+bread-020.md|A tray holds 23 of the rye rolls and no more.
+bread-021.md|A tray holds 24 of the spelt rolls and no more.
+bread-022.md|A tray holds 25 of the oat rolls and no more.
+bread-023.md|A tray holds 26 of the barley rolls and no more.
+bread-024.md|A tray holds 27 of the wheat rolls and no more.
+bread-025.md|A tray holds 28 of the seed rolls and no more.
+bread-026.md|A tray holds 29 of the olive rolls and no more.
+bread-027.md|A tray holds 30 of the walnut rolls and no more.
+bread-028.md|A tray holds 31 of the raisin rolls and no more.
+bread-029.md|A tray holds 32 of the onion rolls and no more.
+bread-030.md|The rye bread goes on shelf 33 in the shop.
+bread-031.md|The spelt bread goes on shelf 34 in the shop.
+bread-032.md|The oat bread goes on shelf 35 in the shop.
+bread-033.md|The barley bread goes on shelf 36 in the shop.
+bread-034.md|The wheat bread goes on shelf 37 in the shop.
+bread-035.md|The seed bread goes on shelf 38 in the shop.
+bread-036.md|The olive bread goes on shelf 39 in the shop.
+bread-037.md|The walnut bread goes on shelf 40 in the shop.
+bread-038.md|The raisin bread goes on shelf 41 in the shop.
+bread-039.md|The onion bread goes on shelf 42 in the shop.
+bread-040.md|Batch 43 of the rye buns is tasted by the head baker.
+bread-041.md|Batch 44 of the spelt buns is tasted by the head baker.
+bread-042.md|Batch 45 of the oat buns is tasted by the head baker.
+bread-043.md|Batch 46 of the barley buns is tasted by the head baker.
+bread-044.md|Batch 47 of the wheat buns is tasted by the head baker.
+bread-045.md|Batch 48 of the seed buns is tasted by the head baker.
+bread-046.md|Batch 49 of the olive buns is tasted by the head baker.
+bread-047.md|Batch 50 of the walnut buns is tasted by the head baker.
+bread-048.md|Batch 51 of the raisin buns is tasted by the head baker.
+bread-049.md|Batch 52 of the onion buns is tasted by the head baker.
+bread-050.md|The rye starter is kept in jar 53 on the cold shelf.
+bread-051.md|The spelt starter is kept in jar 54 on the cold shelf.
+bread-052.md|The oat starter is kept in jar 55 on the cold shelf.
+bread-053.md|The barley starter is kept in jar 56 on the cold shelf.
+bread-054.md|The wheat starter is kept in jar 57 on the cold shelf.
+bread-055.md|The seed starter is kept in jar 58 on the cold shelf.
+bread-056.md|The olive starter is kept in jar 59 on the cold shelf.
+bread-057.md|The walnut starter is kept in jar 60 on the cold shelf.
+bread-058.md|The raisin starter is kept in jar 61 on the cold shelf.
+bread-059.md|The onion starter is kept in jar 62 on the cold shelf.
+bread-060.md|Order number 63 of rye grain goes to the north store.
+bread-061.md|Order number 64 of spelt grain goes to the north store.
+bread-062.md|Order number 65 of oat grain goes to the north store.
+bread-063.md|Order number 66 of barley grain goes to the north store.
+bread-064.md|Order number 67 of wheat grain goes to the north store.
+bread-065.md|Order number 68 of seed grain goes to the north store.
+bread-066.md|Order number 69 of olive grain goes to the north store.
+bread-067.md|Order number 70 of walnut grain goes to the north store.
+bread-068.md|Order number 71 of raisin grain goes to the north store.
+bread-069.md|Order number 72 of onion grain goes to the north store.
+bread-070.md|The rye crust is checked at minute 73 of the bake.
+bread-071.md|The spelt crust is checked at minute 74 of the bake.
+bread-072.md|The oat crust is checked at minute 75 of the bake.
+bread-073.md|The barley crust is checked at minute 76 of the bake.
+bread-074.md|The wheat crust is checked at minute 77 of the bake.
+bread-075.md|The seed crust is checked at minute 78 of the bake.
+bread-076.md|The olive crust is checked at minute 79 of the bake.
+bread-077.md|The walnut crust is checked at minute 80 of the bake.
+bread-078.md|The raisin crust is checked at minute 81 of the bake.
+bread-079.md|The onion crust is checked at minute 82 of the bake.
+bread-080.md|Sack 83 of rye flour is opened only when the last one is empty.
+bread-081.md|Sack 84 of spelt flour is opened only when the last one is empty.
+bread-082.md|Sack 85 of oat flour is opened only when the last one is empty.
+bread-083.md|Sack 86 of barley flour is opened only when the last one is empty.
+bread-084.md|Sack 87 of wheat flour is opened only when the last one is empty.
+bread-085.md|Sack 88 of seed flour is opened only when the last one is empty.
+bread-086.md|Sack 89 of olive flour is opened only when the last one is empty.
+bread-087.md|Sack 90 of walnut flour is opened only when the last one is empty.
+bread-088.md|Sack 91 of raisin flour is opened only when the last one is empty.
+bread-089.md|Sack 92 of onion flour is opened only when the last one is empty.
+bread-090.md|The rye recipe card hangs on hook 93 by the mixer.
+bread-091.md|The spelt recipe card hangs on hook 94 by the mixer.
+bread-092.md|The oat recipe card hangs on hook 95 by the mixer.
+bread-093.md|The barley recipe card hangs on hook 96 by the mixer.
+bread-094.md|The wheat recipe card hangs on hook 97 by the mixer.
+bread-095.md|The seed recipe card hangs on hook 98 by the mixer.
+bread-096.md|The olive recipe card hangs on hook 99 by the mixer.
+bread-097.md|The walnut recipe card hangs on hook 100 by the mixer.
+bread-098.md|The raisin recipe card hangs on hook 101 by the mixer.
+bread-099.md|The onion recipe card hangs on hook 102 by the mixer.
