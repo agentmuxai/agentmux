@@ -95,16 +95,24 @@ const SAYS_DONE: [&str; 6] = [
     " safe to remove this note",
 ];
 
-/// A line that denies the end, puts it off, limits who decides it or asks about it says no such thing.
+/// A passage that denies the end, puts it off, limits who decides it or asks about it says no such thing.
 const NOT_YET: [&str; 17] = [
     " not ", "cannot", "n't", "never", "no need", "once ", "when ", "after ", "before ", " if ", "until ", "unless ", "?",
     "nobody", "no one", " only ", "whether",
 ];
 
-/// Whether a line (lowercased, padded) tells its reader to delete the note: "delete this note" opening the line or a
-/// sentence, not inside one that says who may do it or how.
+/// Where `low` says `phrase` as whole words: "this note" is not said by "this notebook", "this note-taking app" or "this
+/// note's last line".
+fn says<'a>(low: &'a str, phrase: &'a str) -> impl Iterator<Item = usize> + 'a {
+    low.match_indices(phrase)
+        .filter(|(at, found)| !low[at + found.len()..].starts_with(|c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '\'')))
+        .map(|(at, _)| at)
+}
+
+/// Whether a passage (lowercased, padded) tells its reader to delete the note: "delete this note" opening the passage or
+/// a sentence, not inside one that says who may do it or how.
 fn tells_to_delete(low: &str) -> bool {
-    low.match_indices("delete this note").any(|(at, _)| {
+    says(low, "delete this note").any(|at| {
         let lead = low[..at].trim_end();
         let lead = ["please", "you can"].iter().find_map(|w| lead.strip_suffix(w)).unwrap_or(lead).trim_end();
         lead.trim_start_matches([' ', '-', '*', '>', '#']).is_empty() || lead.ends_with(['.', '!'])
@@ -120,13 +128,47 @@ fn done_in_frontmatter(text: &str) -> Option<&str> {
     lines.take_while(|line| *line != "---").find(|line| line.eq_ignore_ascii_case("status: done"))
 }
 
-/// The lines in which a note says of itself that it is finished with.
-pub fn says_done(text: &str) -> Vec<&str> {
-    let said = text.lines().map(str::trim).filter(|line| {
-        let low = format!(" {} ", line.to_lowercase().replace("**", "").replace('\u{2019}', "'"));
-        (SAYS_DONE.iter().any(|p| low.contains(p)) || tells_to_delete(&low)) && !NOT_YET.iter().any(|w| low.contains(w))
+/// Whether a line opens a list item: `- `, `* `, `+ ` or a number with `.` or `)`.
+fn opens_item(line: &str) -> bool {
+    let number = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    ["- ", "* ", "+ "].iter().any(|m| line.starts_with(m)) || (number.len() < line.len() && (number.starts_with(". ") || number.starts_with(") ")))
+}
+
+/// The note's text as the passages a reader takes whole: a paragraph, list item or quote wrapped over several lines is one.
+/// A heading, a table row and a line of the frontmatter stand alone.
+fn passages(text: &str) -> Vec<String> {
+    let mut lines = text.lines().map(str::trim).peekable();
+    let mut out: Vec<String> = Vec::new();
+    if lines.next_if_eq(&"---").is_some() {
+        out.extend(lines.by_ref().take_while(|line| *line != "---").map(str::to_string));
+    }
+    let mut open = false;
+    for line in lines {
+        let line = line.trim_start_matches(['>', ' ']);
+        if line.is_empty() || line.starts_with("```") || line == "---" {
+            open = false;
+            continue;
+        }
+        let alone = line.starts_with('#') || line.starts_with('|');
+        match out.last_mut() {
+            Some(passage) if open && !alone && !opens_item(line) => {
+                passage.push(' ');
+                passage.push_str(line);
+            }
+            _ => out.push(line.to_string()),
+        }
+        open = !alone;
+    }
+    out
+}
+
+/// The passages in which a note says of itself that it is finished with.
+pub fn says_done(text: &str) -> Vec<String> {
+    let said = passages(text).into_iter().filter(|passage| {
+        let low = format!(" {} ", passage.to_lowercase().replace("**", "").replace('\u{2019}', "'"));
+        (SAYS_DONE.iter().any(|p| says(&low, p).next().is_some()) || tells_to_delete(&low)) && !NOT_YET.iter().any(|w| low.contains(w))
     });
-    done_in_frontmatter(text).into_iter().chain(said).collect()
+    done_in_frontmatter(text).map(str::to_string).into_iter().chain(said).collect()
 }
 
 /// Whether a rewrite or merge writes under `MIN_KEPT_PERCENT` of the bytes it replaces. A line of a merged file that an earlier
