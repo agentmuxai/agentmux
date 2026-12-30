@@ -140,7 +140,7 @@ fn wan_request(inj: &PendingInj, target: &str) -> InjectionRequest {
         jekt_tier: declared_tier(inj.jekt_tier.as_deref()),
         // The sender's deadline, when the relay passed it on: what the hold
         // and the deferred queue then respect (issue #3894).
-        expires_at_ms: inj.expires_at.as_deref().and_then(delivery_status::notes::parse_created_at),
+        expires_at_ms: steps::passed_on_deadline(inj),
         delivery_tier: Some("wan".to_string()),
         forward_hops: 0,
         reagent_key_id: inj.reagent_key_id.clone(),
@@ -274,7 +274,7 @@ async fn ended_past_deadline(
     req: &InjectionRequest,
     mstore: &Store,
 ) -> bool {
-    if !steps::past_deadline(steps::senders_deadline(inj, req), delivered_at, answered.elapsed()) {
+    if !steps::past_deadline(req.expires_at_ms, delivered_at, answered.elapsed()) {
         return false;
     }
     tracing::info!(injection_id = %inj.id, agent_id = %agent_id, "cloud_subscriber: the sender's deadline has passed; not delivered");
@@ -379,7 +379,11 @@ async fn prepare(
             // claimed and undelivered: releasing it would re-offer it on every pull until its
             // window ends, to the same refusal. No refusal receipt can be made for it here: the
             // envelope never opened, so there is no opened `due` (msg, hash, digest) to sign over.
-            if transient_refusal(code) {
+            // One that only came too late is genuine: its sender is told so, or the relay ends it.
+            let expired = why == jekt_core::Refusal::Expired;
+            if let Some(owed) = expired.then(|| steps::owed_when_expired(inj, agent_id, &checked)).flatten() {
+                owed.send(crate::backend::jekt_receipts::State::Expired);
+            } else if expired || transient_refusal(code) {
                 release(base, http, agent_token, agent_id, &inj.id, delivered_at, mstore).await;
             }
             return None;

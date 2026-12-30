@@ -83,6 +83,8 @@ fn the_senders_deadline_from_the_relay_rides_into_the_request() {
         let req = wan_request(&pulled(serde_json::json!({ "expires_at": raw })), "agent2");
         assert_eq!(req.expires_at_ms, None, "{raw}");
     }
+    let at_the_limit = pulled(serde_json::json!({ "created_at": "2026-10-08T14:00:00Z", "expires_at": "2026-10-08T14:30:00Z" }));
+    assert_eq!(wan_request(&at_the_limit, "agent2").expires_at_ms, None, "the relay's own limit: no sender gave it");
 }
 
 #[test]
