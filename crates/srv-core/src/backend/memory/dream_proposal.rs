@@ -399,6 +399,12 @@ fn check_one(w: &Wanted, ctx: &Context, touched: &[String]) -> Result<DreamOp, S
     if let Some(t) = names.iter().find(|n| touched.contains(n)) {
         return Err(format!("{t} is already touched by another operation"));
     }
+    // Nobody can judge a removal that stands on a note the pass was not shown, so it never reaches a checker.
+    if w.op == op::REMOVE {
+        if let Some(q) = w.evidence.iter().find(|q| ctx.omitted.contains(&q.source)) {
+            return Err(format!("{} is said to keep its facts but was not read", clip(&q.source, 80)));
+        }
+    }
     let base = existing(ctx, &w.file);
     let writes = w.op != op::REMOVE;
     match (w.op.as_str(), base) {

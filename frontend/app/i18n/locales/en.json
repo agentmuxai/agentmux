@@ -9118,6 +9118,7 @@
     "memory.dreams.sizeChange": "{{chars}} characters",
     "memory.dreams.mergedFrom": "Merged from {{files}}",
     "memory.dreams.noProposals": "This dream proposed no changes.",
+    "memory.dreams.allDropped": "Every change it proposed was dropped by a rule, so nothing changed.",
     "memory.dreams.files.one": "{{count}} file",
     "memory.dreams.files.other": "{{count}} files",
     "memory.dreams.memory.global": "Global Memory",
