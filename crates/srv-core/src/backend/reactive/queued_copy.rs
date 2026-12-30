@@ -41,6 +41,7 @@ pub type CopyKeeper = Arc<dyn Fn(&InjectionRequest, &str, &str, CopyTicket) + Se
 struct State {
     queued: bool,
     end: Option<QueuedEnd>,
+    ended_at_ms: i64,
 }
 
 fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
@@ -55,6 +56,7 @@ fn finish(state: &Mutex<State>, how: QueuedEnd) {
             return;
         }
         state.end = Some(how);
+        state.ended_at_ms = agentmux_common::time::now_ms();
         state.queued
     };
     if wake {
@@ -74,6 +76,11 @@ impl CopyTicket {
 
     pub fn end(&self) -> Option<QueuedEnd> {
         lock(&self.0).end
+    }
+
+    /// When it left the queue, `0` while it has not.
+    pub fn ended_at_ms(&self) -> i64 {
+        lock(&self.0).ended_at_ms
     }
 }
 

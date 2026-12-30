@@ -92,7 +92,7 @@ pub(super) async fn settle(state: &AppState) {
             }
             match w.ticket.end() {
                 Some(how) => {
-                    ended.push((w.id.clone(), w.uid.clone(), how));
+                    ended.push((w.id.clone(), w.uid.clone(), how, w.ticket.ended_at_ms()));
                     false
                 }
                 None => {
@@ -104,10 +104,12 @@ pub(super) async fn settle(state: &AppState) {
             }
         });
     }
-    for (id, uid, how) in ended {
+    for (id, uid, how, ended_at_ms) in ended {
         let done = match how {
             QueuedEnd::Written => match state.mstore.jekt_held_unread_get(&uid, &id) {
-                Ok(Some(row)) => {
+                Ok(Some(mut row)) => {
+                    // The claim was renewed while the queue had it: a run that waits for it is timed from the write.
+                    row.claimed_at_ms = ended_at_ms;
                     super::jekt_held::finish_queued(state, &row).await;
                     Ok(())
                 }
