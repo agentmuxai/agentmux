@@ -42,10 +42,12 @@ export function within(segments: readonly TaskSegment[], from: number, to: numbe
     return segments.filter((s) => s.to > from && s.from < to).map((s) => ({ ...s, from: Math.max(s.from, from), to: Math.min(s.to, to) }));
 }
 
-/** When the task ended, or null while it hasn't. */
+/** When the task ended, or null while it hasn't: the first of the rows that close it, since a finished task that is
+ *  released later gets a second one. */
 export function endedAt(steps: readonly KanbanTaskStep[]): number | null {
-    const last = steps.at(-1);
-    return last?.ended ? last.at : null;
+    let at: number | null = null;
+    for (let i = steps.length - 1; i >= 0 && steps[i].ended; i--) at = steps[i].at;
+    return at;
 }
 
 /** The sources a bar shows in the step's own colour, the ones where work happens first. Waiting is striped, and Merged

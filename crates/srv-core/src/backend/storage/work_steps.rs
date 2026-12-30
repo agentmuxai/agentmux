@@ -201,26 +201,52 @@ fn row_to_step(r: &rusqlite::Row) -> rusqlite::Result<WorkStep> {
     })
 }
 
-/// Write the row `t` is due, or its whole rebuilt list when it has none. Returns how many rows went in.
+/// A task first seen this soon after it was filed has its whole history, so none of it counts as rebuilt.
+const WHOLE_HISTORY_MS: i64 = 10 * 60_000;
+
+/// Whether the task's history names a move after `since`.
+fn moved_since(conn: &Connection, work_id: &str, since: i64) -> Result<bool, StoreError> {
+    Ok(conn
+        .prepare_cached("SELECT EXISTS (SELECT 1 FROM db_work_events WHERE work_id = ?1 AND at > ?2 AND to_state <> '')")?
+        .query_row(params![work_id, since], |r| r.get(0))?)
+}
+
+/// Write the rows `t` is due, or its whole rebuilt list when it has none. Returns how many rows went in.
 fn record_one(conn: &Connection, t: &BoardTask, now_ms: i64) -> Result<usize, StoreError> {
     let sql = format!("SELECT {STEP_COLS} FROM db_work_steps WHERE work_id = ?1 ORDER BY at DESC, rowid DESC LIMIT 1");
     let last = conn
         .prepare_cached(&sql)?
         .query_row(params![t.item.id], row_to_step)
         .optional()?;
-    let Some(last) = last else {
+    let Some(mut last) = last else {
+        let new = now_ms - t.item.created_at < WHOLE_HISTORY_MS;
         let mut n = 0;
-        for step in rebuilt(conn, t, now_ms)? {
+        for mut step in rebuilt(conn, t, now_ms)? {
+            step.rebuilt &= !new;
             n += insert(conn, &t.item.id, &step)?;
         }
         return Ok(n);
     };
     let now = standing(t);
-    if last.same_place(&now) {
-        return Ok(0);
+    let mut n = 0;
+    // A step entered and left since the last look shows only in the history.
+    if moved_since(conn, &t.item.id, last.at)? {
+        for mut step in rebuilt(conn, t, now_ms)?.into_iter().filter(|s| s.at > last.at) {
+            step.rebuilt = false;
+            if step.who.is_empty() && step.step == now.step {
+                step.who = now.who.clone();
+            }
+            if !last.same_place(&step) {
+                n += insert(conn, &t.item.id, &step)?;
+                last = step;
+            }
+        }
     }
-    let at = changed_at(t, &now, last.at, now_ms);
-    insert(conn, &t.item.id, &WorkStep { at, ..now })
+    if !last.same_place(&now) {
+        let at = changed_at(t, &now, last.at, now_ms);
+        n += insert(conn, &t.item.id, &WorkStep { at, ..now })?;
+    }
+    Ok(n)
 }
 
 fn marks(n: usize) -> String {

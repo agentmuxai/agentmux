@@ -41,6 +41,8 @@ describe("a task's parts", () => {
         expect(shape(done, 90).at(-1)).toEqual(["progress", 45, 50, false]);
         expect(endedAt(done)).toBe(50 * MIN);
         expect(endedAt(worked)).toBeNull();
+        // Released a day later: it still ended when it was finished.
+        expect(endedAt([...done, step(1500, "released", { ended: true })])).toBe(50 * MIN);
     });
 
     test("parts that touch and say the same are one", () => {
