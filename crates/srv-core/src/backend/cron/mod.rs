@@ -807,7 +807,7 @@ impl CronScheduler {
             // Its message is in the hold, which delivers it: nothing to send or expire here, only its end to record.
             if run.reason == job_runs::reason::HELD {
                 match runs.held_ended(&run) {
-                    Some(landed) => self.end_held(&runs, &run.id, landed.then_some("")),
+                    Some(landed) => self.end_held(&runs, &run.id, landed.then_some(""), 0),
                     // Still held: taken back if its job is no longer wanted.
                     None => {
                         self.held_send(&run.id);
@@ -925,18 +925,18 @@ impl CronScheduler {
         }
     }
 
-    /// The held message of run `run_id` reached its agent on `block_id`. Nothing for a run that waits for no such
-    /// message.
-    pub fn held_landed(&self, run_id: &str, block_id: &str) {
+    /// The held message of run `run_id` reached its agent on `block_id`, in a delivery begun at `delivery_started_ms`
+    /// (0 when not known). Nothing for a run that waits for no such message.
+    pub fn held_landed(&self, run_id: &str, block_id: &str, delivery_started_ms: i64) {
         if let Some(runs) = self.runs() {
-            self.end_held(runs, run_id, Some(block_id));
+            self.end_held(runs, run_id, Some(block_id), delivery_started_ms);
         }
     }
 
     /// End a held run's wait: landed on the block named, or dropped. A Run now and a retry are none of the schedule's
     /// fires or misses, held or not.
-    fn end_held(&self, runs: &RunLedger, run_id: &str, landed_on: Option<&str>) {
-        let Some(run) = runs.end_held(run_id, landed_on) else { return };
+    fn end_held(&self, runs: &RunLedger, run_id: &str, landed_on: Option<&str>, delivery_started_ms: i64) {
+        let Some(run) = runs.end_held(run_id, landed_on, delivery_started_ms) else { return };
         if run.trigger != jobs::TRIGGER_MANUAL && run.trigger != jobs::TRIGGER_RETRY {
             if landed_on.is_some() {
                 self.record_result(&run.job_id, &FireOutcome::Delivered { block_id: None });

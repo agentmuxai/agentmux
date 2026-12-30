@@ -21,7 +21,7 @@ pub const SENT_FROM_HOLD: &str = "sent_from_hold";
 use crate::backend::storage::jekt_seen::HeldFate;
 use crate::backend::storage::job_runs::{reason, state, JobRun};
 
-/// How long before a landing is heard of its turn may have opened: delivery starts the turn.
+/// How long before a landing is heard of its turn may have opened, when the delivery's start isn't known.
 const TURN_MAY_PRECEDE_MS: i64 = 2_000;
 
 /// Runs start and end their wait one at a time: a job keeps one waiting copy, and each wait is ended once.
@@ -86,9 +86,10 @@ impl RunLedger {
     }
 
     /// End run `run_id`'s wait: its message reached the agent on the block named (empty when that isn't known), and the
-    /// run is running from now; or `None`, the message was dropped. Answers the run as it waited, to the one caller
-    /// that ended it.
-    pub fn end_held(&self, run_id: &str, landed_on: Option<&str>) -> Option<JobRun> {
+    /// run is running from `delivery_started_ms` (0 when not known), so a turn that ended before the delivery isn't
+    /// taken for its own; or `None`, the message was dropped. Answers the run as it waited, to the one caller that
+    /// ended it.
+    pub fn end_held(&self, run_id: &str, landed_on: Option<&str>, delivery_started_ms: i64) -> Option<JobRun> {
         let _one_at_a_time = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         let run = self.held_run(run_id)?;
         match landed_on {
@@ -96,7 +97,8 @@ impl RunLedger {
                 if let Err(e) = self.store.job_run_add_links(&run.id, &serde_json::json!({ SENT_FROM_HOLD: true })) {
                     tracing::warn!(run_id = %run.id, error = %e, "jobs: couldn't mark a run as sent from the hold");
                 }
-                self.mark_running(&run.id, &run.target_agent_uid, block_id, now_ms() - TURN_MAY_PRECEDE_MS);
+                let from = if delivery_started_ms > 0 { delivery_started_ms } else { now_ms() - TURN_MAY_PRECEDE_MS };
+                self.mark_running(&run.id, &run.target_agent_uid, block_id, from);
             }
             None => {
                 if let Err(e) = self.store.job_run_set_undelivered(&run.id, state::MISSED, reason::EXPIRED, now_ms()) {

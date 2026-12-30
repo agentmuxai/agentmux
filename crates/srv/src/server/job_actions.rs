@@ -172,7 +172,7 @@ pub(crate) fn held_landed(state: &AppState, row: &crate::backend::storage::jekt_
         return;
     }
     let block = state.reactive_handler.block_for_uid(&row.target_uid).unwrap_or_default();
-    state.cron_scheduler.held_landed(&row.request_id, &block);
+    state.cron_scheduler.held_landed(&row.request_id, &block, row.claimed_at_ms);
 }
 
 /// What a job hands the drone it runs, read as `{{trigger.*}}`: how the run
