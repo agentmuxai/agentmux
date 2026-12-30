@@ -129,7 +129,7 @@ pub fn calls_a_tool(v: &Value) -> bool {
 /// `Some(true)`: the CLI says it has begun compacting its context; `Some(false)`: that it has finished, or does
 /// something else now.
 pub fn compaction(v: &Value) -> Option<bool> {
-    if !is(v, "system") {
+    if v.get("type").and_then(Value::as_str) != Some("system") {
         return None;
     }
     match v.get("subtype").and_then(Value::as_str) {
