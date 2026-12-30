@@ -180,11 +180,12 @@ fn step_name<'a>(set: &'a stages::StageSet, id: &'a str) -> &'a str {
 /// Which steps and checks a patch changed, for its History line; any other part of the plan by its name.
 fn change_words(patch: &Value, set: &stages::StageSet, rules: &[(String, StageRules, StageRules)], old: &Plan, new: &Plan) -> String {
     let mut parts: Vec<String> = rules.iter().map(|(id, was, is)| rules_words(step_name(set, id), was, is)).collect();
-    let mut ids: Vec<&str> = old.gates.iter().chain(&new.gates).map(|g| g.id.as_str()).collect();
+    let mut ids: Vec<&str> = old.gates.iter().chain(&new.gates).map(|g| g.id.trim()).collect();
     ids.sort_unstable();
     ids.dedup();
     for id in ids {
-        let of = |plan: &Plan| plan.gates.iter().find(|g| g.id == id).cloned();
+        // Both sides with their defaults filled in: a patch may leave them out.
+        let of = |plan: &Plan| plan.gates.iter().find(|g| g.id.trim() == id).map(Plan::gate_filled);
         let (was, is) = (of(old), of(new));
         if was == is {
             continue;
@@ -202,10 +203,10 @@ fn change_words(patch: &Value, set: &stages::StageSet, rules: &[(String, StageRu
 }
 
 /// A factory's History line for a seat or limit changed outside its plan (`Factory wip`), which undo puts back. Nothing
-/// is written for a board with no factory, or when nothing changed.
-pub(super) fn record_rules(store: &Store, board: &Board, stage: &str, by: &str, was: &StageRules, wrote: &StageRules, now: i64) -> Result<(), StoreError> {
+/// is written for a board with no factory, or when nothing changed. True when a line was written.
+pub(super) fn record_rules(store: &Store, board: &Board, stage: &str, by: &str, was: &StageRules, wrote: &StageRules, now: i64) -> Result<bool, StoreError> {
     if was == wrote || store.factory_record_get(&board.id)?.is_none() {
-        return Ok(());
+        return Ok(false);
     }
     let words = rules_words(step_name(&set_of(board), stage), was, wrote);
     store.factory_change_add(&FactoryChange {
@@ -219,7 +220,8 @@ pub(super) fn record_rules(store: &Store, board: &Board, stage: &str, by: &str, 
         patch: json!({ "limits": { stage: rules_json(wrote) } }),
         previous: json!({ "stage_rules": [{ "id": stage, "was": rules_json(was), "wrote": rules_json(wrote) }] }),
         undone_by: None,
-    })
+    })?;
+    Ok(true)
 }
 
 fn rules_of_json(v: &Value) -> StageRules {

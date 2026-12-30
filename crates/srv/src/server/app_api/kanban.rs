@@ -624,9 +624,14 @@ async fn task(state: &AppState, data: &Value) -> Result<Value, String> {
     super::kanban_tokens::mark_not_measured(&state.work_store, &state.mstore, &state.id_store, std::slice::from_mut(&mut t));
     let events = state.work_store.work_events(&t.item.id, 200).map_err(|e| e.to_string())?;
     let accepts = state.work_store.work_recent_accepts(now_ms() - crate::backend::kanban_delegate::REOPEN_WINDOW_MS).unwrap_or_default();
-    let names = names_of(&state.mstore, [t.item.target_agent_uid.as_str(), t.item.claimed_by_uid.as_str()].into_iter());
+    // The open agents too, as the list does: a step can name one that no longer holds the task.
+    let regs = state.reactive_handler.list_agents();
+    let names = names_of(
+        &state.mstore,
+        regs.iter().filter_map(|r| r.uid.as_deref()).chain([t.item.target_agent_uid.as_str(), t.item.claimed_by_uid.as_str()]),
+    );
     let mut out = json!({ "task": task_json(&t, None, None, &accepts, &names), "events": events, "media": media_json(&t.item.id, &state.work_store) });
-    let who = step_names(std::slice::from_ref(&t), &[], &names);
+    let who = step_names(std::slice::from_ref(&t), &regs, &names);
     add_steps(&state.work_store, std::slice::from_ref(&t), std::slice::from_mut(&mut out["task"]), &who, now_ms());
     let gate_marks = super::factory_gates::marks_of_task(&state.work_store, &t, now_ms());
     if !gate_marks.is_empty() {

@@ -637,7 +637,7 @@ fn write_limit(store: &Store, board: &Board, stage: &str, by: &str, body: &Value
     Ok((limit, enforce))
 }
 
-fn wip(store: &Store, who: (&str, &str), body: &Value, now: i64) -> Result<Value, String> {
+fn wip(store: &Store, who: (&str, &str), body: &Value, now: i64) -> Result<Started, String> {
     let (board, stage) = board_stage(store, who, body, now)?;
     let seat = seat_text(body)?;
     // A call that only names a seat must not clear the limit. A call with no seat still writes the limit, including clearing it.
@@ -650,9 +650,10 @@ fn wip(store: &Store, who: (&str, &str), body: &Value, now: i64) -> Result<Value
     }
     record_board(store, &board.id, who.1, "factory_wip", &stage, now)?;
     // The limit is already written: a History line that can't be is logged, not reported as a refusal.
-    if let Err(e) = super::factory_edit::record_rules(store, &board, &stage, who.1, &was, &rules()?, now) {
+    let recorded = super::factory_edit::record_rules(store, &board, &stage, who.1, &was, &rules()?, now).unwrap_or_else(|e| {
         tracing::warn!(error = %e, board = %board.slug, "factory wip: History line not written");
-    }
+        false
+    });
     let mut answer = json!({"ok": true, "stage": stage, "by": who.1});
     if let Some((limit, enforce)) = written {
         answer["limit"] = json!(limit);
@@ -666,7 +667,8 @@ fn wip(store: &Store, who: (&str, &str), body: &Value, now: i64) -> Result<Value
     if let Some(name) = seat {
         answer["seat"] = json!(name);
     }
-    Ok(answer)
+    // A new History line has to reach an open factory page.
+    Ok(Started { changed: recorded, ..quiet(answer) })
 }
 
 fn hold_stage(store: &Store, who: (&str, &str), body: &Value, now: i64) -> Result<Value, String> {
@@ -860,7 +862,7 @@ fn run(store: &Store, action: &str, who: (&str, &str), body: &Value, cands: &[Se
     let _one_at_a_time = MOVES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     match action {
         "advance" => advance(store, &graph, who, body, groups, cands, now),
-        "wip" => wip(store, who, body, now).map(quiet),
+        "wip" => wip(store, who, body, now),
         "hold_stage" => hold_stage(store, who, body, now).map(quiet),
         "release_stage" => release_stage(store, who, body, now).map(quiet),
         _ => assign_next(store, &graph, who, body, cands, now),

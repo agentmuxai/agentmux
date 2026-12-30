@@ -265,6 +265,20 @@ async fn an_export_with_a_limit_no_plan_allows_still_makes_a_factory() {
 }
 
 #[tokio::test]
+async fn history_does_not_list_a_check_that_stayed_the_same() {
+    let state = test_state();
+    let tess = Actor::agent("tess");
+    let (slug, _) = make(&state, &tess, "software", "Checks");
+    let id = board(&state, &slug).id;
+    // Label, who and the rest left out, as a hand-written patch does.
+    let gates = json!([{ "id": "sign-off", "after": "review" }]);
+    change(&state, &tess, patch(&slug, json!({ "gates": gates }))).unwrap_or_else(|e| panic!("{}", e.text()));
+    let out = change(&state, &tess, patch(&slug, json!({ "name": "Renamed", "gates": gates }))).unwrap_or_else(|e| panic!("{}", e.text()));
+    let line = state.work_store.factory_change_get(&id, out["change_set"].as_str().unwrap()).unwrap().unwrap();
+    assert!(!line.summary.contains("check"), "{}", line.summary);
+}
+
+#[tokio::test]
 async fn an_exported_plan_makes_the_same_factory_again() {
     let state = test_state();
     let tess = Actor::agent("tess");

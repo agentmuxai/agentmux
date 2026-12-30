@@ -190,6 +190,20 @@ fn a_spec_in_review_waits_for_its_approval_and_an_advance_to_done_is_recorded_as
     assert_eq!((accepted.actor_kind.as_str(), accepted.body.as_str()), ("delegate", "its own work"));
 }
 
+/// `wip`'s answer alone, which is what most tests read.
+fn wip(s: &Store, who: (&str, &str), body: &Value, now: i64) -> Result<Value, String> {
+    super::wip(s, who, body, now).map(|started| started.answer)
+}
+
+#[test]
+fn a_wip_change_that_adds_a_history_line_tells_the_open_page() {
+    let (s, _d) = store();
+    plan_of(&s, json!([{ "id": "progress" }]));
+    let set = || run(&s, "wip", me(), &json!({ "stage": "progress", "limit": 2 }), &[], &[], NOW).unwrap().changed;
+    assert!(set(), "a History line was written");
+    assert!(!set(), "nothing changed, so nothing to read again");
+}
+
 #[test]
 fn an_enforced_limit_refuses_and_an_advisory_one_does_not() {
     let (s, _d) = store();
