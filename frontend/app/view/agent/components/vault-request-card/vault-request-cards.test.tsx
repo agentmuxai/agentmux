@@ -325,6 +325,25 @@ describe("an agent's Vault requests as cards in its pane", () => {
         expect(document.querySelector(".prompt-frame__label")?.textContent).toBe("Save?");
     });
 
+    it.each([
+        ["has no answer", () => new Promise<never>(() => {}), "No answer to “Don't save” yet. Press it again."],
+        ["fails", async () => Promise.reject(new Error("the server closed the connection")), "“Don't save” didn't go through. Press it again. (the server closed the connection)"],
+    ])("names Don't save, the button there is, when that press %s", async (_what, answer, line) => {
+        uses = [use({ agent_typed: true, account: true, change: true, command: "", field: "", offer_always: false, goes_ahead: false, origin: "https://shop.example" })];
+        await refreshVault();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        const button = await screen.findByRole("button", { name: "Don't save" });
+        vault.mockImplementationOnce(answer);
+        vi.useFakeTimers();
+        try {
+            fireEvent.click(button);
+            await vi.advanceTimersByTimeAsync(5_000);
+            expect(screen.getByRole("alert").textContent).toBe(line);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("says what not saving costs once, above the question", async () => {
         uses = [use({ agent_typed: true, account: true, change: true, command: "", field: "", offer_always: false, origin: "https://shop.example" })];
         await refreshVault();

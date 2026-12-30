@@ -194,6 +194,31 @@ describe("quickForkAgent", () => {
             expect(await quickForkAgent(model)).toBe(true);
             expect(launchAgentDefinition).toHaveBeenCalledTimes(1);
         });
+
+        /** What was written into the fork's pane about its history. */
+        const said = () => setMetaCommand.mock.calls.map((call) => call[1].meta["quickfork:historyNotCopied"]).filter(Boolean);
+
+        it.each([
+            ["a locked keyring", "KEYRING_LOCKED: The keyring is locked. Unlock it first, then fork.", "The keyring is locked. Unlock it first, then fork."],
+            ["any other failure", "copyforkhistory: copy transcript: disk is full", "copy transcript: disk is full"],
+        ])("says in the fork's pane why its history wasn't copied: %s", async (_, error, reason) => {
+            copyForkHistoryCommand.mockRejectedValue(new Error(error));
+            expect(await quickForkAgent(model)).toBe(true);
+            expect(said()).toEqual([{ agentId: "forked-def", reason }]);
+        });
+
+        it.each(["not_the_last_session", "no_parent_history"])("says so when srv found no record of the conversation (%s)", async (reason) => {
+            copyForkHistoryCommand.mockResolvedValue({ copied: false, reason, bytes: 0 });
+            await quickForkAgent(model);
+            expect(said()).toEqual([{ agentId: "forked-def", reason: "no saved record of that conversation was found." }]);
+        });
+
+        it("says nothing when the fork has its history", async () => {
+            await quickForkAgent(model);
+            copyForkHistoryCommand.mockResolvedValue({ copied: false, reason: "fork_has_history", bytes: 0 });
+            await quickForkAgent(model);
+            expect(said()).toEqual([]);
+        });
     });
 
     describe("a locked keyring that would leave the history behind", () => {

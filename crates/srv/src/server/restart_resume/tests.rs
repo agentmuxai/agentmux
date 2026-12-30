@@ -704,6 +704,9 @@ async fn a_running_agent_recorded_as_stopped_by_an_earlier_run_is_named_woken_no
     assert_eq!(names, vec!["woken".to_string()], "a stop decided in this run is an agent quitting, not one woken");
 }
 
+// Each test with a locked keyring runs in a program of its own: the lock is this thread's, but the Vault key and the list of what
+// waits for an unlock are the process's, and any test beside it that reads the key brings it back.
+
 /// The pane's environment as a run that had the Vault key left it: sealed.
 fn sealed_pane(state: &AppState, block_id: &str) {
     crate::backend::vault::seal::store_test_key();
@@ -726,12 +729,6 @@ fn unlock_the_keyring() {
     assert!(crate::backend::vault::seal::stored_key().unwrap().is_some(), "the key is read once the keyring is open");
 }
 
-/// The list of what waits for an unlock is the process's, so the tests that fill it run one at a time.
-async fn alone_with_the_list() -> tokio::sync::MutexGuard<'static, ()> {
-    static ALONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    ALONE.lock().await
-}
-
 fn controller_at(block_id: &str) -> *const () {
     std::sync::Arc::as_ptr(&blockcontroller::get_controller(block_id).expect("it has a controller")) as *const ()
 }
@@ -739,7 +736,7 @@ fn controller_at(block_id: &str) -> *const () {
 // The stand-in lock is the test thread's own, so these run on one thread.
 #[tokio::test]
 async fn a_parked_agent_the_locked_keyring_kept_stopped_is_started_once_it_is_open() {
-    let _alone = alone_with_the_list().await;
+    if crate::test_support::ran_in_own_process() { return; }
     let state = test_state();
     let (_ws, tabs) = seed_workspace(&state, 1).await;
     set_always_available(&state, true);
@@ -763,7 +760,7 @@ async fn a_parked_agent_the_locked_keyring_kept_stopped_is_started_once_it_is_op
 
 #[tokio::test]
 async fn an_agent_in_a_tab_no_window_shows_is_started_too_when_the_keyring_is_open() {
-    let _alone = alone_with_the_list().await;
+    if crate::test_support::ran_in_own_process() { return; }
     let state = test_state();
     let (_ws, tabs) = seed_workspace(&state, 1).await;
     let block = seed_agent_block(&state, &tabs[0], "ag-locked-tab").await;
@@ -779,7 +776,7 @@ async fn an_agent_in_a_tab_no_window_shows_is_started_too_when_the_keyring_is_op
 
 #[tokio::test]
 async fn the_unlock_starts_no_agent_that_was_stopped_while_the_keyring_was_locked() {
-    let _alone = alone_with_the_list().await;
+    if crate::test_support::ran_in_own_process() { return; }
     let state = test_state();
     let (_ws, tabs) = seed_workspace(&state, 1).await;
     set_always_available(&state, true);
@@ -803,7 +800,7 @@ async fn the_unlock_starts_no_agent_that_was_stopped_while_the_keyring_was_locke
 /// A value that stays sealed with the keyring open (the Vault key was lost) is not the lock's doing.
 #[tokio::test]
 async fn an_agent_refused_with_the_keyring_open_does_not_wait_for_an_unlock() {
-    let _alone = alone_with_the_list().await;
+    if crate::test_support::ran_in_own_process() { return; }
     let state = test_state();
     let (_ws, tabs) = seed_workspace(&state, 1).await;
     set_always_available(&state, true);
@@ -818,7 +815,7 @@ async fn an_agent_refused_with_the_keyring_open_does_not_wait_for_an_unlock() {
 
 #[tokio::test]
 async fn the_status_saying_the_keyring_is_open_again_starts_the_waiting_agent() {
-    let _alone = alone_with_the_list().await;
+    if crate::test_support::ran_in_own_process() { return; }
     let state = test_state();
     let (_ws, tabs) = seed_workspace(&state, 1).await;
     set_always_available(&state, true);
@@ -842,7 +839,7 @@ async fn the_status_saying_the_keyring_is_open_again_starts_the_waiting_agent() 
 
 #[tokio::test]
 async fn two_unlocks_start_the_waiting_agents_in_turn_and_an_exit_between_two_keeps_the_rest() {
-    let _alone = alone_with_the_list().await;
+    if crate::test_support::ran_in_own_process() { return; }
     let state = test_state();
     let (_ws, tabs) = seed_workspace(&state, 1).await;
     set_always_available(&state, true);
@@ -869,7 +866,7 @@ async fn two_unlocks_start_the_waiting_agents_in_turn_and_an_exit_between_two_ke
 
 #[tokio::test]
 async fn an_agent_two_start_up_paths_came_to_waits_once() {
-    let _alone = alone_with_the_list().await;
+    if crate::test_support::ran_in_own_process() { return; }
     let state = test_state();
     crate::backend::vault::seal::store_test_key();
     start_with_the_keyring_locked();
@@ -884,7 +881,7 @@ async fn an_agent_two_start_up_paths_came_to_waits_once() {
 
 #[tokio::test]
 async fn an_agent_stopped_before_the_restart_stays_stopped_after_the_unlock() {
-    let _alone = alone_with_the_list().await;
+    if crate::test_support::ran_in_own_process() { return; }
     let state = test_state();
     let (_ws, tabs) = seed_workspace(&state, 1).await;
     set_always_available(&state, true);
@@ -908,7 +905,7 @@ async fn an_agent_stopped_before_the_restart_stays_stopped_after_the_unlock() {
 
 #[tokio::test]
 async fn an_agent_something_else_started_before_the_unlock_reached_it_is_left_as_it_is() {
-    let _alone = alone_with_the_list().await;
+    if crate::test_support::ran_in_own_process() { return; }
     let state = test_state();
     let (_ws, tabs) = seed_workspace(&state, 1).await;
     set_always_available(&state, true);

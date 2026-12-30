@@ -86,6 +86,19 @@ async fn run_as(id: &str, graph: DroneGraph, trigger: Value, lookup: Option<Arc<
     answer.await.expect("the run's thread ended without an answer")
 }
 
+/// Until the run has called its drone. Limited: a sender the test itself keeps would leave it waiting for ever for a call that never comes.
+async fn until_called(rx: &mut mpsc::UnboundedReceiver<RunEvent>) {
+    let called = async {
+        while let Some(ev) = rx.recv().await {
+            if matches!(ev, RunEvent::ChildStarted { .. }) {
+                return;
+            }
+        }
+        panic!("the run ended without calling its drone");
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), called).await.expect("the run never called its drone");
+}
+
 async fn run_here(id: &str, graph: DroneGraph, trigger: Value, lookup: Option<Arc<dyn DroneLookup>>) -> Ran {
     let (tx, mut rx) = mpsc::unbounded_channel();
     let states = Arc::new(tokio::sync::Mutex::new(HashMap::new()));
@@ -189,11 +202,7 @@ async fn stopping_the_run_stops_the_drone_it_called() {
     let states = Arc::new(tokio::sync::Mutex::new(HashMap::new()));
     let limits = Limits { cancel: cancel.clone(), lookup: saved(vec![("waits", waits)]), ..Limits::default() };
     let task = tokio::spawn(async move { execute("run-1", (&graph, Value::Null, limits, "main"), &tx, &states).await });
-    while let Some(ev) = rx.recv().await {
-        if matches!(ev, RunEvent::ChildStarted { .. }) {
-            break;
-        }
-    }
+    until_called(&mut rx).await;
     assert!(cancel.cancel("asked to stop"));
     match task.await.unwrap() {
         Err(RunEnd::Cancelled(why)) => assert_eq!(why, "asked to stop"),
@@ -248,11 +257,7 @@ async fn a_run_that_is_stopped_while_it_calls_waits_for_the_callee_to_end_before
         let ended = execute("run-1", (&graph, Value::Null, limits, "main"), &tx, &states).await;
         (ended.is_err(), tx)
     });
-    while let Some(ev) = rx.recv().await {
-        if matches!(ev, RunEvent::ChildStarted { .. }) {
-            break;
-        }
-    }
+    until_called(&mut rx).await;
     cancel.cancel("asked to stop");
     let (cancelled, tx) = task.await.unwrap();
     assert!(cancelled);

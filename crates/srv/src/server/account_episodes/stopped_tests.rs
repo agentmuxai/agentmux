@@ -44,6 +44,7 @@ async fn a_failover_relinks_a_stopped_agent_and_leaves_it_stopped() {
 /// The same for the move off a login that expired.
 #[tokio::test]
 async fn an_expired_login_relinks_a_stopped_agent_and_leaves_it_stopped() {
+    let _serial = serial();
     let state = test_state();
     accounts_and_agent(&state, "needs_reauth");
     let tab = new_tab(&state).await;
@@ -60,6 +61,7 @@ async fn an_expired_login_relinks_a_stopped_agent_and_leaves_it_stopped() {
 /// Of an agent's two panes only the stopped one is left alone: the one that runs restarts on the new account.
 #[tokio::test]
 async fn an_automatic_move_restarts_the_panes_that_run_and_not_the_stopped_ones() {
+    let _serial = serial();
     let state = test_state();
     accounts_and_agent(&state, "needs_reauth");
     let tab = new_tab(&state).await;

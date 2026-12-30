@@ -2269,7 +2269,9 @@ async fn a_routed_models_turn_costs_what_the_gateway_was_charged() {
         fake.script(vec![Turn::says(&[init, &result], 0)]);
         ctrl.spawn_container_turn(fake.manager(), name.clone(), cli(), config("go")).expect("the turn is accepted");
         // The turn's process has started; its requests reach the gateway before it says what it cost.
+        let until = tokio::time::Instant::now() + Duration::from_secs(10);
         while !ctrl.health_monitor.is_active_turn() {
+            assert!(tokio::time::Instant::now() < until, "the turn was never seen to run");
             tokio::task::yield_now().await;
         }
         spend::record(&agent, &agent, "openrouter", model, &Default::default(), Some(charge), agentmux_common::time::now_ms());
