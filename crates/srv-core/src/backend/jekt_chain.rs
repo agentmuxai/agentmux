@@ -63,8 +63,8 @@ pub fn for_send_as(source: &str, terms: &Terms<'_>, msg: &str, to: &str, now: i6
     let seed: [u8; 32] = instance_seed.and_then(|s| s.try_into().ok()).ok_or_else(|| "this machine has no instance key to sign a link with".to_string())?;
     let key = SigningKey::from_bytes(&seed);
     let renamed = known_as.and_then(|person| match (&delivered.chain, &delivered.quote) {
-        (Some(chain), _) => chain_named(chain, person, &key, now),
-        (None, Some(quote)) => quote_named(quote, person, &key, now),
+        (Some(chain), _) => chain_named(chain, person, &key),
+        (None, Some(quote)) => quote_named(quote, person, &key),
         _ => None,
     });
     // The chain the message carried goes on; failing that, the plain quote becomes the root.
@@ -81,10 +81,11 @@ pub fn for_send_as(source: &str, terms: &Terms<'_>, msg: &str, to: &str, now: i6
 }
 
 /// `quote` naming its person as `person`, when `key` signed it: signing it again as it stands then gives the same signature.
-fn quote_named(quote: &Value, person: &str, key: &SigningKey, now: i64) -> Option<Value> {
+/// However old the words are: the age limit is on quoting them, which was done already, and the time it is read by is not signed.
+fn quote_named(quote: &Value, person: &str, key: &SigningKey) -> Option<Value> {
     let had: Quote = serde_json::from_value(quote.clone()).ok()?;
     let nonce = keys::b64url_decode(&had.nonce)?;
-    let signed_as = |person: &str| quote::sign(&QuoteSource { person, agent: &had.agent, at: had.at, text: &had.text, nonce: &nonce, msg: &had.msg, to: &had.to, now }, key).ok();
+    let signed_as = |person: &str| quote::sign(&QuoteSource { person, agent: &had.agent, at: had.at, text: &had.text, nonce: &nonce, msg: &had.msg, to: &had.to, now: had.at }, key).ok();
     if signed_as(&had.person)?.sig != had.sig {
         return None;
     }
@@ -93,9 +94,9 @@ fn quote_named(quote: &Value, person: &str, key: &SigningKey, now: i64) -> Optio
 
 /// [`quote_named`] for the root of `chain`, when `key` signed every link too and each follows the one before it: the links are
 /// made again after the new root. `None` leaves the chain as it is, so nothing another machine signed is ever signed here.
-fn chain_named(chain: &Value, person: &str, key: &SigningKey, now: i64) -> Option<Value> {
+fn chain_named(chain: &Value, person: &str, key: &SigningKey) -> Option<Value> {
     let had = chain.get("root")?;
-    let root = quote_named(had, person, key, now)?;
+    let root = quote_named(had, person, key)?;
     let mut before = chain::element_hash(had)?;
     let mut made: Option<Value> = None;
     for element in chain.get("links")?.as_array()? {

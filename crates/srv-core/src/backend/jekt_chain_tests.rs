@@ -107,8 +107,13 @@ fn no_message_means_no_chain_and_no_key_means_no_link() {
 
 /// What the person typed here, as this machine quoted it for a message between two of its own agents.
 fn own_quote(msg: &str, to: &str) -> Value {
+    own_quote_of("loc:current", NOW - 600, msg, to)
+}
+
+/// [`own_quote`] under `person`, typed and quoted at `at`.
+fn own_quote_of(person: &str, at: i64, msg: &str, to: &str) -> Value {
     let key = SigningKey::from_bytes(&SEED);
-    let source = QuoteSource { person: "loc:current", agent: "agent-a", at: NOW - 600, text: "looks good, ship it", nonce: &[9u8; NONCE_BYTES], msg, to, now: NOW };
+    let source = QuoteSource { person, agent: "agent-a", at, text: "looks good, ship it", nonce: &[9u8; NONCE_BYTES], msg, to, now: at };
     serde_json::to_value(quote::sign(&source, &key).unwrap()).unwrap()
 }
 
@@ -143,6 +148,16 @@ fn a_longer_chain_of_this_machines_own_is_signed_again_under_the_earlier_id() {
     let got = checked_here(&chain, "msg-00000082", "chain-o", "chain-n");
     assert_eq!(got.status, ChainStatus::Verified);
     assert_eq!(got.path_text(), "locearlier>agent-a>chain-m>chain-n");
+}
+
+#[test]
+fn words_typed_more_than_a_week_ago_are_signed_again_too() {
+    let typed = NOW - quote::MAX_QUOTE_AGE_SECS - 86_400;
+    let had = own_quote_of("loc:current", typed, "msg-00000095", "chain-r");
+    note(&["chain-r"], delivered("msg-00000095", Some(had), Some("person-attested-stale")));
+    let t = terms(Some("msg-00000095"), None, None);
+    let chain = for_send_as("chain-r", &t, "msg-00000096", "chain-s", NOW, Some(&SEED), Some("loc:earlier")).unwrap().unwrap();
+    assert_eq!(chain["root"], own_quote_of("loc:earlier", typed, "msg-00000095", "chain-r"));
 }
 
 #[test]
