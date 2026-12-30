@@ -309,8 +309,10 @@ enum Sent {
     Delivered,
     /// Its time ran out before it could be sent: the row goes.
     Expired,
-    /// Not now: the row stays for the next pass.
+    /// Not now: the row stays for the next pass, and so does what is behind it.
     Later,
+    /// The receiver has the relay copy and has not said it gave it to its agent: the row stays and is asked about on the next pass.
+    Taken,
     /// The peer has the agent and refused it: counted, and dropped after [`MAX_REFUSALS`].
     Refused,
 }
@@ -381,7 +383,12 @@ async fn send_row(state: &AppState, row: &HeldJekt, lan: &Option<(String, String
         return Sent::Expired;
     }
     match lan {
-        Some((url, auth_key)) => send_over_lan(state, row, url, auth_key).await,
+        // A copy may have gone to the relay when this one was held: sending this one after that one arrived gives it twice.
+        Some((url, auth_key)) => match first_copy(row, &row.request_id).await {
+            UsedKey::Gone => Sent::Delivered,
+            UsedKey::Taken => Sent::Taken,
+            UsedKey::Later | UsedKey::SendAnew => send_over_lan(state, row, url, auth_key).await,
+        },
         None => send_over_relay(state, row).await,
     }
 }
@@ -474,7 +481,7 @@ async fn settle(state: &AppState, row: &HeldJekt, sent: Sent) {
                     end("refused");
                 }
             }
-            Sent::Later => {}
+            Sent::Later | Sent::Taken => {}
         }
     })
     .await;

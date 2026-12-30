@@ -440,15 +440,25 @@ async fn a_send_that_cannot_reach_a_machine_that_just_answered_its_poll_is_held(
 
 /// A peer that is up, has every agent asked about, and takes what it is sent.
 async fn peer_that_takes_it() -> String {
+    peer_counting_sends().await.0
+}
+
+/// [`peer_that_takes_it`], counting the messages it is sent.
+async fn peer_counting_sends() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    let sends = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = sends.clone();
     let app = axum::Router::new()
         .route("/agentmux/reactive/agent", axum::routing::get(|| async { axum::Json(serde_json::json!({})) }))
-        .route("/agentmux/reactive/inject", axum::routing::post(|| async { axum::Json(serde_json::json!({ "success": true })) }));
+        .route("/agentmux/reactive/inject", axum::routing::post(move || {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async { axum::Json(serde_json::json!({ "success": true })) }
+        }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap().to_string();
     tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;
     });
-    addr
+    (addr, sends)
 }
 
 /// Let this test machine send to a peer that announces no install id, as its stub peers don't: a forward is otherwise
@@ -482,6 +492,28 @@ async fn a_message_to_an_agent_its_machine_does_not_list_yet_is_kept_until_it_do
     state.lan_discovery.evict_agent("Pnotyetlisted");
     replay_pass(&state).await;
     assert!(state.mstore.jekt_held_for_target("peer:pnotyetlisted", 10).unwrap().is_empty(), "sent once listed");
+}
+
+#[tokio::test]
+async fn a_held_message_whose_relay_copy_arrived_is_not_sent_over_the_lan_as_well() {
+    use crate::backend::jekt_receipts;
+    let state = test_state();
+    let _wan = may_send_to_test_peers(&state);
+    listed("Prelayfirst", "atback");
+    state.lan_discovery.seed_peers_for_test(vec![polled_just_now("atback", &nothing_there())]);
+    let (req, _) = request("Prelayfirst", "req-relay-first");
+    let answer = crate::server::reactive::deliver(&state, ReactiveAuthVia::FullAuthKey, "", req).await;
+    let msg = answer["request_id"].as_str().unwrap().to_string();
+    let now = agentmux_common::time::now_secs();
+    jekt_receipts::record(&msg, "hash-1", "tester", "prelayfirst", None, now);
+    assert!(jekt_receipts::delivered_here(&msg, now), "the relay copy's receipt");
+
+    let (addr, sends) = peer_counting_sends().await;
+    state.lan_discovery.seed_peers_for_test(vec![polled_just_now("atback", &addr)]);
+    state.lan_discovery.evict_agent("Prelayfirst");
+    replay_pass(&state).await;
+    assert_eq!(sends.load(std::sync::atomic::Ordering::SeqCst), 0, "the agent has it already");
+    assert!(state.mstore.jekt_held_for_target("peer:prelayfirst", 10).unwrap().is_empty(), "and the held copy is done");
 }
 
 #[tokio::test]
