@@ -26,7 +26,7 @@ function pass(text, after) {
   out({ type: "assistant", message: { content: [{ type: "text", text: "on it: " + text }] }, session_id: "stub-session" });
   setTimeout(() => {
     out({ type: "result", subtype: "success", is_error: text.includes("FAIL") || text.includes("SIGNIN"), num_turns: 2, duration_api_ms: 900,
-          ...(text.includes("SIGNIN") ? { api_error_status: 401, result: "Not logged in" } : {}),
+          ...(text.includes("SIGNIN") ? { api_error_status: 401, result: "Not logged in · Please run /login" } : {}),
           total_cost_usd: 0.01, usage: { input_tokens: 10, output_tokens: 100 }, session_id: "stub-session" });
     running = false;
     // Input that arrived mid-pass: answered in a pass of its own, at once.
