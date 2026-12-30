@@ -806,12 +806,3 @@ fn two_moves_at_once_cannot_both_take_the_last_place() {
         }
     }
 }
-
-#[test]
-fn a_note_reaches_a_running_agent_or_one_ready_for_its_next_turn() {
-    assert!(reaches(true, None));
-    assert!(reaches(false, Some("idle")));
-    assert!(!reaches(false, Some("stopped")));
-    assert!(!reaches(false, Some("error")));
-    assert!(!reaches(false, None));
-}

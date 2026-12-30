@@ -632,7 +632,8 @@ impl super::store::Store {
         // A locked keyring is not a lost key: every later read asks again, so nothing is recorded against them.
         if key.is_none() && sealed > 0 && !crate::identity::linux_keyring::is_locked() {
             note_unavailable(&format!(
-                "this machine's signing keys are sealed, and the Vault key that opens them can't be read here: {RESTORE}"
+                "this machine's signing keys are sealed, and the Vault key that opens them can't be read here: {RESTORE}{}",
+                crate::backend::vault::key_holder::where_it_is()
             ));
         }
         let mut sealed_now = 0usize;

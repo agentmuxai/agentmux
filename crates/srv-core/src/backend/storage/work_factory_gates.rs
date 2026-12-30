@@ -85,6 +85,8 @@ pub struct GateRule {
     pub window_secs: i64,
     /// The agents (ids or slugs) that may mark a gate an agent attests; empty: any agent that can see the board.
     pub by: Vec<String>,
+    /// Counted before anyone has marked it, although it waits on marks.
+    pub from_start: bool,
 }
 
 /// One mark: what was recorded about one gate of one task.

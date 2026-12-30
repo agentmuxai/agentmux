@@ -54,6 +54,10 @@ function controller(loginState: string): MuxBusController {
         isConfigured: () => true,
         identityProviders: () => ["Google"],
         signInUrl: () => null,
+        codeWanted: () => false,
+        submitCode: async () => true,
+        canUseCodeInstead: () => false,
+        useCodeInstead: async () => {},
     };
 }
 

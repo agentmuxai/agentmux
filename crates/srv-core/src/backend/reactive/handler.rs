@@ -412,9 +412,7 @@ impl Handler {
         }
 
         // 4. Replace the display binding; set or keep the stable one.
-        let stable_final: Option<String> = stable
-            .map(str::to_string)
-            .or_else(|| prev.as_ref().and_then(|p| p.stable.clone()));
+        let stable_final: Option<String> = stable.map(str::to_string).or_else(|| prev.as_ref().and_then(|p| p.stable.clone()));
         if let Some(prev) = &prev {
             for key in prev.keys() {
                 self.unbind_name(&key, block_id);
@@ -434,6 +432,7 @@ impl Handler {
         if let Some(u) = &effective_uid {
             self.uid_to_block.insert(u.clone(), block_id.to_string());
             self.block_to_uid.insert(block_id.to_string(), u.clone());
+            super::held_notes::adopt_waiting(u, block_id);
         }
 
         let now = now_unix_millis();
@@ -774,6 +773,15 @@ impl Handler {
     /// path, audited as `held_delivered` (or `held_retry` on failure).
     pub fn inject_held(&mut self, req: InjectionRequest) -> InjectionResponse {
         self.inject_message_inner(req, Some("held_delivered"), Some("held_retry"))
+    }
+
+    /// [`Self::inject_held`] for a row that goes ahead of a message being sent now: neither limited nor counted, so that
+    /// one has what it would have had. Such rows were taken in earlier, and each send brings only a few.
+    pub fn inject_held_ahead(&mut self, req: InjectionRequest) -> InjectionResponse {
+        let kept = std::mem::replace(&mut self.rate_limiter, RateLimiter::new(RATE_LIMIT_MAX));
+        let response = self.inject_held(req);
+        self.rate_limiter = kept;
+        response
     }
 
     /// Get agent registration by block ID.
@@ -1416,6 +1424,13 @@ impl ReactiveHandler {
     /// See [`Handler::inject_held`].
     pub fn inject_held(&self, req: InjectionRequest) -> InjectionResponse {
         let resp = self.inner.lock().inject_held(req);
+        self.after_delivery(&resp);
+        resp
+    }
+
+    /// See [`Handler::inject_held_ahead`].
+    pub fn inject_held_ahead(&self, req: InjectionRequest) -> InjectionResponse {
+        let resp = self.inner.lock().inject_held_ahead(req);
         self.after_delivery(&resp);
         resp
     }

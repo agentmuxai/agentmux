@@ -165,6 +165,8 @@ pub(super) fn prepare_launcher_paths(
     if let Err(e) = crate::data_dir::ensure_dirs(&paths) {
         crate::install_gate::end_the_start(1, &format!("AgentMux could not create its data folders: {e}"));
     }
+    #[cfg(target_os = "linux")]
+    crate::incidents::take_left(&paths.common.instance_dir, &paths.data_dir);
     paths
 }
 

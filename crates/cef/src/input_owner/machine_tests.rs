@@ -289,6 +289,22 @@ fn a_pane_hidden_then_shown_while_the_window_is_away_does_not_take_the_keys_on_r
 }
 
 #[test]
+fn a_window_that_came_forward_unannounced_takes_the_keyboard_back_from_a_loading_page() {
+    // Activated in the background (so no `Activated`), a page takes the keyboard while it loads, and the window
+    // then comes to the front with no second activation message.
+    let mut w = WindowInput::default();
+    w.step(Event::PaneLive("a".into()), 0);
+    w.step(Event::FocusGained(at("a")), 10);
+    assert_eq!((w.active, &w.have), (false, &Have::Owned(at("a"))));
+    let fx = w.step(Event::InFront, 5000);
+    assert!(w.active);
+    assert_eq!(focus_effects(&fx), vec![&Effect::FocusApp]);
+    // Told again (a show and a key can both lead here), it asks for nothing.
+    check(&mut w, Surface::App, 5050);
+    assert!(w.step(Event::InFront, 5100).is_empty());
+}
+
+#[test]
 fn hiding_a_pane_in_an_inactive_window_forgets_the_request() {
     let mut w = window();
     w.step(Event::Select(pane("a")), 100);
@@ -391,6 +407,7 @@ fn any_event() -> impl Strategy<Value = Event> {
         any_surface().prop_map(Event::FocusGained),
         Just(Event::Activated),
         Just(Event::Deactivated),
+        Just(Event::InFront),
         Just(Event::WindowShown),
         any_pane().prop_map(Event::PaneLive),
         any_pane().prop_map(Event::PaneShown),

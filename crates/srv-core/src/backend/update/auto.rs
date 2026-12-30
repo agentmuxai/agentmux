@@ -149,6 +149,11 @@ fn maybe_apply(status: &AppUpdateStatus) {
         }
         return;
     }
+    // Left staged as it is: a later pass applies it once the keyring is unlocked.
+    if crate::identity::linux_keyring::is_locked() {
+        tracing::debug!(version = %download.version, "update: Headless auto-apply waits: the keyring is locked");
+        return;
+    }
     if let Err(error) = super::restart::start(false, Vec::new()) {
         check::clear_ready_at(&download.version);
         tracing::info!(%error, version = %download.version, "update: Headless auto-apply not started");

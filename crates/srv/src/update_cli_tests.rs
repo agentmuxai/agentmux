@@ -26,7 +26,7 @@ fn plan(current: &str, state: &str) -> UpdatePlan {
 
 fn at(current: &str, state: &str, waiting_for: u32, error: Option<&str>) -> UpdatePlan {
     let mut p = plan(current, "available");
-    p.download = Some(PlanDownload { version: "0.60.55".into(), state: state.into(), waiting_for, unsaved_files: None, terminal_command: false, error: error.map(str::to_string) });
+    p.download = Some(PlanDownload { version: "0.60.55".into(), state: state.into(), waiting_for, unsaved_files: None, terminal_command: false, keyring_locked: false, error: error.map(str::to_string) });
     p
 }
 

@@ -72,6 +72,9 @@ export function unanswered(why: string, host: string): { line: string; hint: str
         const port = /\bhttps?:\/\/(?:\[[^\]]*\]|[^/\s:()]+):(\d{1,5})/.exec(why)?.[1];
         return { line: t("lanPairing.notBack", { host }), hint: port ? t("lanPairing.allowHerePort", { port }) : t("lanPairing.allowHereApp") };
     }
+    // The server's own sentences (`person::NEW_ID`, `person::SHARED_ID`).
+    if (why === "this computer has a new person ID") return { line: t("lanPairing.newIdSet"), hint: "" };
+    if (why.startsWith("Both computers use the same person ID.")) return { line: t("lanPairing.sharedId"), hint: "" };
     if (why === "no answer within two minutes") return { line: t("lanPairing.noAnswer", { host }), hint: t("lanPairing.noAnswerHint") };
     if (why.includes("the code ran out")) return { line: t("lanPairing.codeRanOut", { host }), hint: "" };
     return null;

@@ -8,8 +8,9 @@
 //! all of those from its own record of the delivery, so an agent cannot act on a message it was not delivered, claim a better
 //! trust value than the machine gave it, or point a link at another message.
 //!
-//! The record holds nothing the marker did not already show the agent, plus a digest of the words. It is in memory, like the
-//! record of what a person typed (`jekt_quotes`): a restart drops it, and an agent then cannot act on an older message.
+//! The record holds nothing the marker did not already show the agent, plus a digest of the words. It is in memory and also,
+//! sealed with the Vault key, in the channel's identity store (`wan.db`), so an agent can still act on a message after a
+//! restart or an upgrade. Without the Vault key it is in memory only.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -17,6 +18,8 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use serde_json::Value;
 
 use crate::backend::reactive::types::InjectionRequest;
+use crate::backend::storage::wan_identity::{self, WanIdentityStore};
+use crate::backend::vault::seal;
 
 /// Messages kept per agent: the newest.
 pub const PER_AGENT: usize = 64;
@@ -24,7 +27,7 @@ pub const PER_AGENT: usize = 64;
 pub const MAX_AGE_SECS: i64 = jekt_core::quote::MAX_QUOTE_AGE_SECS;
 
 /// A message delivered to an agent.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Delivered {
     /// The id its marker showed (`MSGID=`).
     pub msg: String,
@@ -60,25 +63,63 @@ fn key_of(agent: &str) -> String {
     agent.trim().to_ascii_lowercase()
 }
 
+/// The channel's store and the Vault key, as far as this process holds them.
+fn with_disk<T>(f: impl FnOnce(Option<&WanIdentityStore>, Option<&seal::Key>) -> T) -> T {
+    let (store, key) = (wan_identity::global(), seal::cached());
+    f(store.as_deref(), key.as_ref())
+}
+
+/// The message kept on disk for `agent` under `msg`, when it can be read.
+fn kept_on_disk(store: Option<&WanIdentityStore>, key: Option<&seal::Key>, agent: &str, msg: &str) -> Option<Delivered> {
+    let (store, key) = store.zip(key)?;
+    store.delivered_get(key, agent, msg).unwrap_or_else(|e| {
+        tracing::warn!(agent = %agent, "a delivered message could not be read from disk: {e}");
+        None
+    })
+}
+
+/// Whether two records under one id are of different messages.
+fn differs(a: &Delivered, b: &Delivered) -> bool {
+    a.from != b.from || a.digest != b.digest
+}
+
 /// Note a message just delivered to `agents` (the names the recipient goes by: a send names it by either). A message that names
 /// no sender is not noted: there would be no one for a link to say it acted on a message from.
 pub fn note(agents: &[&str], delivered: Delivered) {
+    with_disk(|store, key| note_in(store, key, agents, delivered));
+}
+
+fn note_in(store: Option<&WanIdentityStore>, key: Option<&seal::Key>, agents: &[&str], delivered: Delivered) {
     if delivered.from.is_empty() || delivered.msg.is_empty() {
         return;
     }
+    // Held over the write to disk, so two messages under one id are written in the order they were compared.
     let mut all = record_lock();
     for agent in agents.iter().filter(|a| !a.trim().is_empty()) {
-        let kept = all.entry(key_of(agent)).or_default();
+        let name = key_of(agent);
         // A message delivered twice (a held one that comes back) is one message. A different message under the same id (the id was
         // chosen by its sender) makes the id name neither: it is kept as a conflict, never resolved to the later one.
         let mut entry = delivered.clone();
-        if let Some(earlier) = kept.iter().find(|d| d.msg == delivered.msg) {
-            entry.conflict = earlier.conflict || earlier.from != delivered.from || earlier.digest != delivered.digest;
+        let on_disk = kept_on_disk(store, key, &name, &entry.msg);
+        let kept = all.entry(name.clone()).or_default();
+        for earlier in kept.iter().filter(|d| d.msg == delivered.msg).chain(on_disk.iter()) {
+            entry.conflict |= earlier.conflict || differs(earlier, &delivered);
         }
         kept.retain(|d| d.msg != delivered.msg);
-        kept.push_back(entry);
+        kept.push_back(entry.clone());
         while kept.len() > PER_AGENT {
             kept.pop_front();
+        }
+        let Some(store) = store else { continue };
+        let written = key.map(|key| store.delivered_keep(key, &name, &entry, MAX_AGE_SECS, PER_AGENT));
+        if let Some(Err(e)) = &written {
+            tracing::warn!(agent = %agent, "a delivered message was not kept on disk, so a restart will drop it: {e}");
+        }
+        // What an earlier write left under this id no longer says all there is to say about it.
+        if !matches!(written, Some(Ok(()))) {
+            if let Err(e) = store.delivered_drop(&name, &entry.msg) {
+                tracing::warn!(agent = %agent, "an older record of a delivered message could not be removed from disk: {e}");
+            }
         }
     }
 }
@@ -99,20 +140,27 @@ pub fn note_delivery(req: &InjectionRequest, block_id: &str, msgid: &str, trust:
 
 /// The message `act_on` names, delivered to `agent`, or the sentence to tell the agent why a message cannot be acted on.
 pub fn find(agent: &str, act_on: &str, now: i64) -> Result<Delivered, String> {
-    let act_on = act_on.trim();
-    let all = record_lock();
-    let found = all.get(&key_of(agent)).and_then(|kept| kept.iter().rev().find(|d| d.msg == act_on));
-    match found {
-        None => Err("this machine did not deliver a message with that id to you (`act_on` is the MSGID of a message you were shown; after a restart older ones are no longer known)".to_string()),
-        Some(d) if d.conflict => Err("more than one message was delivered to you with that id, so it does not name one of them".to_string()),
-        Some(d) if now - d.at > MAX_AGE_SECS => Err("that message is older than seven days and can no longer be acted on".to_string()),
-        Some(d) => Ok(d.clone()),
-    }
+    with_disk(|store, key| find_in(store, key, agent, act_on, now))
 }
 
-/// Forget everything noted for `agent`.
-pub fn forget(agent: &str) {
-    record_lock().remove(&key_of(agent));
+fn find_in(store: Option<&WanIdentityStore>, key: Option<&seal::Key>, agent: &str, act_on: &str, now: i64) -> Result<Delivered, String> {
+    let act_on = act_on.trim();
+    let name = key_of(agent);
+    let here = record_lock().get(&name).and_then(|kept| kept.iter().rev().find(|d| d.msg == act_on).cloned());
+    // With what an earlier run delivered: this run's record is the later one, and a different message there is a conflict.
+    let found = match (here, kept_on_disk(store, key, &name, act_on)) {
+        (Some(mut here), Some(earlier)) => {
+            here.conflict |= earlier.conflict || differs(&here, &earlier);
+            Some(here)
+        }
+        (here, earlier) => here.or(earlier),
+    };
+    match found {
+        None => Err("this machine did not deliver a message with that id to you (`act_on` is the MSGID of a message you were shown)".to_string()),
+        Some(d) if d.conflict => Err("more than one message was delivered to you with that id, so it does not name one of them".to_string()),
+        Some(d) if now - d.at > MAX_AGE_SECS => Err("that message is older than seven days and can no longer be acted on".to_string()),
+        Some(d) => Ok(d),
+    }
 }
 
 #[cfg(test)]

@@ -4,8 +4,8 @@
 /**
  * What a restart into a staged release says while it waits: who it waits for,
  * in words a person can act on, and what "Restart anyway" would cut short.
- * srv waits for agents in the middle of a turn, for Editor files with unsaved changes and, for a person's press, for
- * a command still running in a terminal
+ * srv waits for agents in the middle of a turn, for Editor files with unsaved changes, for a locked keyring (Linux) and,
+ * for a person's press, for a command still running in a terminal
  * (`crates/srv-core/src/backend/update/restart.rs`), and says so for each one.
  */
 
@@ -35,6 +35,8 @@ interface UpdateWait {
     unsaved?: true;
     /** Set when a command still runs in a terminal: going ahead now stops it. */
     terminal?: true;
+    /** Set when the keyring is locked: going ahead now brings AgentMux back unable to open what is in it. */
+    keyring?: true;
 }
 
 /** "Vmer", "Vmer and Deke", "Vmer, Deke and Posa". */
@@ -98,7 +100,19 @@ function waitFor(on: readonly WaitingOn[], count: number): Wait | null {
             lines: [files, ...(others?.lines ?? [])],
             losses: [loss, ...(others?.losses ?? [])],
             unsaved: true,
-            // A command waits beside the files: what it stops is still to be named.
+            // A command or the keyring waits beside the files: what going ahead costs is still to be named.
+            ...(others?.terminal ? { terminal: true as const } : {}),
+            ...(others?.keyring ? { keyring: true as const } : {}),
+        };
+    }
+    const keyring = on.find((w) => w.why === "keyring_locked");
+    if (keyring) {
+        const others = waitFor(on.filter((w) => w !== keyring), 0);
+        const loss = { alone: t("restartPopover.leavesKeyring"), phrase: t("restartPopover.loss.keyring") };
+        return {
+            lines: [t("restartPopover.keyringWait"), ...(others?.lines ?? [])],
+            losses: [loss, ...(others?.losses ?? [])],
+            keyring: true,
             ...(others?.terminal ? { terminal: true as const } : {}),
         };
     }

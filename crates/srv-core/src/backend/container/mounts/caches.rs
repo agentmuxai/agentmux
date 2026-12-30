@@ -121,6 +121,8 @@ impl ContainerManager {
         let volumes = self.cache_volumes(container_name).await?;
         let _ = self.stop(container_name, 10).await;
         let _ = self.remove(container_name, true).await;
+        // A kept container holds on to the cache volumes, which then can't be removed.
+        self.remove_kept(container_name, None).await;
         let mut removed = Vec::new();
         for v in volumes {
             match self.docker().remove_volume(&v.name, Some(RemoveVolumeOptions { force: true })).await {
@@ -138,6 +140,7 @@ impl ContainerManager {
     pub async fn remove_agent_storage(&self, container_name: &str) {
         let _ = self.stop(container_name, 10).await;
         let _ = self.remove(container_name, true).await;
+        self.remove_kept(container_name, None).await;
         let mut names = vec![format!("agentmux-cli-{container_name}"), format!("agentmux-claude-{container_name}")];
         let filter = HashMap::from([("label".to_string(), vec![format!("{VOLUME_AGENT_LABEL}={container_name}")])]);
         match self.docker().list_volumes(Some(ListVolumesOptions { filters: filter })).await {

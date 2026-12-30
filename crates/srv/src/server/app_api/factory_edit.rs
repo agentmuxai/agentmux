@@ -213,6 +213,7 @@ pub(crate) fn change(state: &AppState, actor: &Actor, req: ChangeRequest) -> Res
     if !why.is_empty() {
         return Err(refused_plan("patch", why));
     }
+    factory_staff::may_retell(state, actor, &rec.record, &new_plan.record_json_over(&rec.record))?;
 
     let now = now_ms();
     let new_set = new_plan.stage_set();
@@ -432,6 +433,8 @@ fn reverse_one(state: &AppState, actor: &Actor, board: &Board, rec: &FactoryReco
             let touched = |key: &str| c.previous.get(key).and_then(Value::as_bool).unwrap_or(true);
             // Checked before anything is written.
             let rules = rules_to_put_back(store, &board.id, c)?;
+            let now_record = store.factory_record_get(&board.id).map_err(|e| Refused::new(e.to_string()))?.unwrap_or_else(|| rec.clone());
+            factory_staff::may_retell(state, actor, &now_record.record, &prev_record)?;
             if touched("stages_changed") {
                 // A stage-changing change goes back only over the set it wrote: columns edited through the
                 // board since then are the person's, and overwriting them would silently lose that work.

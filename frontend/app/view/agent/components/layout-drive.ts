@@ -13,7 +13,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { evaluate, waitForDrawnPage, type Send } from "./layout-browser-cdp";
+import { answered, evaluate, waitForDrawnPage, type Send } from "./layout-browser-cdp";
 import { browserSpawnOptions, stopBrowserTree, trackBrowserProcess } from "./layout-browser-process";
 
 export interface DrivenPage {
@@ -55,7 +55,7 @@ export async function driveInBrowser<T>(
         const port = await debuggingPort(child);
         const ws = await openPageSocket(port);
         try {
-            const send = sendOver(ws);
+            const send = answered(sendOver(ws));
             await readyForInput(send);
             return await run(pageOver(send));
         } finally {

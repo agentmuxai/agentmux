@@ -33,6 +33,9 @@ pub(super) async fn nothing_in_batch(base: &str, agent_id: &str, shared: &str, h
 #[path = "delivery_waiting.rs"]
 mod waiting;
 
+#[path = "delivery_undecided.rs"]
+mod undecided;
+
 /// One agent's answer to a pending pull, single or batched.
 #[derive(Deserialize)]
 pub(super) struct PendingResp {
@@ -325,8 +328,8 @@ async fn prepare(
     set_aside: &mut Vec<delivery_status::notes::ExpiredItem>,
 ) -> Option<(steps::Checked, InjectionRequest)> {
     steps::log_claim(inj, agent_id, delivered_at, steps::ClaimStep::Claimed);
-    let checked = steps::verify(inj, agent_id, token, http, mstore).await;
-    if given_back_undecided(base, http, agent_token, agent_id, inj, delivered_at, &checked, mstore).await {
+    let mut checked = steps::verify(inj, agent_id, token, http, mstore).await;
+    if given_back_undecided(base, http, agent_token, agent_id, inj, delivered_at, &mut checked, mstore).await {
         return None;
     }
     if steps::is_repeat(inj, agent_id, &checked) || steps::set_aside_if_overtaken(inj, &checked, target, set_aside) {
@@ -357,10 +360,10 @@ async fn prepare(
 }
 
 /// A claimed message of which nothing can be said now (a record it is checked against can't be read) goes back to the relay, which
-/// offers it again on a later pull. Whether it was one.
+/// offers it again on a later pull, until it has waited as long as it may (`undecided`). Whether it was one.
 #[allow(clippy::too_many_arguments)]
-async fn given_back_undecided(base: &str, http: &reqwest::Client, agent_token: &str, agent_id: &str, inj: &PendingInj, delivered_at: &str, checked: &steps::Checked, mstore: &Store) -> bool {
-    if !checked.must_wait() {
+async fn given_back_undecided(base: &str, http: &reqwest::Client, agent_token: &str, agent_id: &str, inj: &PendingInj, delivered_at: &str, checked: &mut steps::Checked, mstore: &Store) -> bool {
+    if !checked.waits(inj, delivered_at) {
         return false;
     }
     steps::log_claim(inj, agent_id, delivered_at, steps::ClaimStep::GivenBack);
