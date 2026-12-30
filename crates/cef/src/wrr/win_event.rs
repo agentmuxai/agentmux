@@ -1148,14 +1148,7 @@ unsafe extern "system" fn win_event_callback(
             // QUIT_INITIATED guard makes it idempotent.
             maybe_quit_on_last_user_window();
         }
-        EVENT_SYSTEM_FOREGROUND => {
-            let class = read_class_name(hwnd);
-            if !classify::is_app_class(&class) {
-                return;
-            }
-            launcher_ipc::report_hwnd_foreground_changed(raw_hwnd);
-            crate::input_owner::windows::window_in_front(hwnd);
-        }
+        EVENT_SYSTEM_FOREGROUND => foreground_changed(hwnd),
         EVENT_SYSTEM_MINIMIZESTART => {
             let class = read_class_name(hwnd);
             if !classify::is_app_class(&class) {
@@ -1286,6 +1279,15 @@ unsafe extern "system" fn win_event_callback(
         }
         _ => {}
     }
+}
+
+/// A window of ours became the foreground window: the launcher is told, and its input owner.
+unsafe fn foreground_changed(hwnd: HWND) {
+    if !classify::is_app_class(&read_class_name(hwnd)) {
+        return;
+    }
+    launcher_ipc::report_hwnd_foreground_changed(hwnd as u64);
+    crate::input_owner::windows::window_in_front(hwnd);
 }
 
 /// Read the Win32 class name into an owned `String`.
