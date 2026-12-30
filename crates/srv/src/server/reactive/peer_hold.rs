@@ -172,7 +172,12 @@ async fn hold_for_peer(state: &AppState, req: &InjectionRequest, resp: &Injectio
     }
     // A copy goes to the cloud at once, where the agent may be reachable, and one is kept here for the LAN whatever the relay says of
     // it: what the relay took is not known to have arrived (a copy that came by both ways says on the late one it was sent earlier).
-    let (relayed, cloud_note) = relay_copy(state, req, caller_uid).await;
+    // The relay copy and the held one go under one id, also for a sender that gave none, so the receiver takes them as one message.
+    let mut keyed = req.clone();
+    if keyed.request_id.as_deref().is_none_or(str::is_empty) {
+        keyed.request_id = Some(resp.request_id.clone());
+    }
+    let (relayed, cloud_note) = relay_copy(state, &keyed, caller_uid).await;
     // The person's words ride only a delivery, not a held row: a sensitive action is never held and sent later as plain words. A copy the
     // relay took is still the answer; with none, a machine that is down is told it was not sent, and the rest is left to the caller's
     // own answer: a silent peer may have taken the message, and one that does not list the agent leaves the relay's own words to say.
