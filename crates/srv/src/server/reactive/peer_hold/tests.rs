@@ -519,6 +519,26 @@ async fn a_held_message_whose_relay_copy_arrived_is_not_sent_over_the_lan_as_wel
     assert!(state.mstore.jekt_held_for_target("peer:prelayfirst", 10).unwrap().is_empty(), "and the held copy is done");
 }
 
+/// The sender is told a copy is held: the relay copy's window passing must not then tell it to send the message again.
+#[tokio::test]
+async fn a_held_message_is_not_to_be_sent_again_when_its_relay_copy_runs_out() {
+    use crate::muxbus::relay_watch;
+    let state = test_state();
+    let _wan = may_send_to_test_peers(&state);
+    listed("Pheldwatch", "awayhost");
+    state.lan_discovery.seed_peers_for_test(vec![polled_just_now("awayhost", &nothing_there())]);
+    // What the relay's taking the copy sent at once leaves behind.
+    relay_watch::seed_for_test("tester", "pheldwatch", "inj-held-watch", Some("req-held-watch"));
+    let (req, _) = request("Pheldwatch", "req-held-watch");
+    let answer = crate::server::reactive::deliver(&state, ReactiveAuthVia::FullAuthKey, "", req).await;
+    assert_eq!(answer["held"], serde_json::json!(true), "{answer}");
+    assert!(!relay_watch::owes_note_for_test("inj-held-watch"), "no note telling its sender to send it again");
+
+    relay_watch::end_for_test("inj-held-watch");
+    let told = crate::server::app_api::message_receipt::answer_for(&state.mstore, "tester", "inj-held-watch").ok().unwrap();
+    assert_eq!(told["state"], "held", "{told}");
+}
+
 #[test]
 fn the_lan_copy_takes_the_id_of_a_second_relay_copy_still_waiting() {
     let (req, _) = request("Plansecond", "req-lan-second");
