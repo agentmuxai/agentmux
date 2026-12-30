@@ -6,7 +6,8 @@
 //! when it runs (`dream_schedule`).
 //!
 //! T2 and T3 speak only for an agent that has had a pass, so that turning Dreams on queues no burst of them, and count only
-//! what was written since that pass, so a pass that was held or failed is not queued again over the same memory.
+//! what was written since that pass, so a pass that was held or failed is not queued again over the same memory. T2 also
+//! counts a note taken away that the newest pass read, when that pass read the memory to the end.
 //!
 //! No trigger queues a pass over a memory nothing has changed since its last pass: there is nothing for the pass to read,
 //! and a queued dream that cannot run would also stand in the way of the agent's next one. "Changed" means a version written
