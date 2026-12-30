@@ -353,7 +353,7 @@ fn a_message_that_went_by_the_relay_and_is_also_held_says_so() {
     use serde_json::json;
     let t = send_message_outcome("Posa", &json!({ "success": true, "request_id": "inj-1", "held_copy_host": "Atrium" })).unwrap();
     assert!(t.starts_with("QUEUED for Posa via the cloud relay"), "{t}");
-    assert!(t.contains("A copy is also held on this AgentMux for up to 24 hours and sent when Atrium answers again"), "{t}");
+    assert!(t.contains("A copy is also held on this AgentMux for up to 24 hours and sent over the LAN when Atrium can be reached"), "{t}");
     let plain = send_message_outcome("Posa", &json!({ "success": true, "request_id": "inj-1" })).unwrap();
     assert!(!plain.contains("also held"), "{plain}");
 }
