@@ -6,9 +6,9 @@
 
 import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
 
+import { openDestination } from "@/app/deeplinks/open";
 import { Button, Field, Pill, SegmentedControl, Select, type PillTone } from "@/app/element/ui";
 import { t as tr } from "@/app/i18n/i18n";
-import { openLink } from "@/app/store/misc-utils";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { ArtPicture, OutcomeGlyph } from "@/app/view/art/ArtGlyph";
@@ -58,8 +58,9 @@ function askedBy(item: WorkItem): string {
     return item.by === "automatic" ? tr("factory.work.automatic") : filer;
 }
 
-function when(at: number | null, now: number): string {
-    return at === null ? tr("factory.work.notStarted") : tr("factory.work.ago", { time: duration(now - at) });
+function when(item: WorkItem, now: number): string {
+    if (item.startedAt !== null) return tr("factory.work.ago", { time: duration(now - item.startedAt) });
+    return item.result === "queued" ? tr("factory.work.notStarted") : tr("factory.work.noTime");
 }
 
 function took(item: WorkItem, now: number): string {
@@ -78,7 +79,7 @@ function ResultPill(props: { item: WorkItem }): JSX.Element {
 function WorkRow(props: { item: WorkItem; now: number; selected: boolean; select: () => void }): JSX.Element {
     return (
         <Button density="compact" pressed={props.selected} class={`drone-runs-row${props.selected ? " drone-runs-row--selected" : ""}`} onClick={() => props.select()}>
-            <span class="drone-runs-cell drone-runs-when">{when(props.item.startedAt, props.now)}</span>
+            <span class="drone-runs-cell drone-runs-when">{when(props.item, props.now)}</span>
             <span class="drone-runs-cell drone-runs-drone">{props.item.board.name}</span>
             <span class="drone-runs-cell">{props.item.task.title}</span>
             <span class="drone-runs-cell">{stepOf(props.item)}</span>
@@ -139,7 +140,7 @@ function WorkDetail(props: {
                 <strong>
                     {props.item.task.title} · {resultWords(props.item.result)}
                 </strong>
-                <Button density="compact" onClick={() => openLink(`agentmux://kanban/board/${props.item.board.slug}/task/${card().num}`)}>
+                <Button density="compact" onClick={() => openDestination(`agentmux://kanban/board/${props.item.board.slug}/task/${card().num}`, { source: { kind: "person", via: "click" } })}>
                     {tr("factory.work.openTask")}
                 </Button>
                 <Button density="compact" onClick={() => props.onOpen()}>
@@ -154,7 +155,7 @@ function WorkDetail(props: {
                 {field(tr("factory.work.step"), stepOf(props.item))}
                 {field(tr("factory.work.with"), props.item.who)}
                 {field(tr("factory.work.askedBy"), askedBy(props.item))}
-                {field(tr("factory.work.started"), when(props.item.startedAt, props.now))}
+                {field(tr("factory.work.started"), when(props.item, props.now))}
                 {field(tr("factory.work.took"), took(props.item, props.now))}
             </div>
             <Gates marks={detail()?.gate_marks ?? []} />
@@ -218,14 +219,14 @@ function WorkFilters(props: { boards: KanbanBoardInfo[]; factory: Choice; by: Ch
     );
 }
 
-export function FactoryWork(props: { boards: KanbanBoardInfo[]; zoom: number | string | undefined; onOpen: (slug: string) => void }): JSX.Element {
+export function FactoryWork(props: { boards: KanbanBoardInfo[]; active: boolean; zoom: number | string | undefined; onOpen: (slug: string) => void }): JSX.Element {
     const [factory, setFactory] = createSignal("");
     const [by, setBy] = createSignal("all");
     const [result, setResult] = createSignal("all");
     const [range, setRange] = createSignal("7d");
     const [selected, setSelected] = createSignal<string | null>(null);
     const [view, setView] = createSignal("list");
-    const work = useFactoryWorkItems(() => props.boards, range);
+    const work = useFactoryWorkItems(() => props.boards, range, () => props.active);
     const shown = createMemo(() =>
         (work.items() ?? []).filter(
             (r) => (factory() === "" || r.board.slug === factory()) && (by() === "all" || r.by === by()) && (result() === "all" || r.result === result())

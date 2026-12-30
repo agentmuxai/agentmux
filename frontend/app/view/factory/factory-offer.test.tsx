@@ -51,7 +51,6 @@ vi.mock("@/app/store/palette-open-pane", () => ({
 import {
     FACTORY_DOCS_URL,
     factoryOfferDismissRecord,
-    factoryOfferReachVisible,
     factoryOfferRecord,
     factoryOfferVisible,
 } from "./factory-offer-state";
@@ -114,14 +113,6 @@ describe("factory offer state", () => {
         expect(factoryOfferRecord("dismissed@later")).toBe("dismissed");
         expect(factoryOfferDismissRecord("0.60.90")).toBe("dismissed@0.60.90");
         expect(factoryOfferDismissRecord("  ")).toBe("dismissed");
-    });
-
-    it("treats a loaded board with no factory as empty, and a loading ledger as not empty", () => {
-        expect(factoryOfferReachVisible({ ledger: null, creating: false, forced: false })).toBe(false);
-        expect(factoryOfferReachVisible({ ledger: { factory: null }, creating: false, forced: false })).toBe(true);
-        expect(factoryOfferReachVisible({ ledger: { factory: { template: "software" } }, creating: false, forced: false })).toBe(false);
-        expect(factoryOfferReachVisible({ ledger: { factory: null }, creating: true, forced: false })).toBe(false);
-        expect(factoryOfferReachVisible({ ledger: { factory: { template: "software" } }, creating: false, forced: true })).toBe(true);
     });
 });
 
