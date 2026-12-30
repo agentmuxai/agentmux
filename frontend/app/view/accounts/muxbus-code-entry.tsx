@@ -27,7 +27,7 @@ export function MuxBusCodeEntry(props: { muxbus: MuxBusController }): JSX.Elemen
         <>
             <Show when={props.muxbus.codeWanted()}>
                 <form class="muxbus-code-entry" onSubmit={(e) => void send(e)}>
-                    <Field label={t("signin.code.label")} class="muxbus-code-field">
+                    <Field label={t("signin.code.label")} layout="compact" class="muxbus-code-field">
                         <TextInput autocomplete="off" spellcheck={false} value={code()} onInput={(e) => setCode(e.currentTarget.value)} />
                     </Field>
                     <Button type="submit" tone="accent" disabled={!code().trim()}>

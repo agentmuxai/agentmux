@@ -294,6 +294,22 @@ describe("useMuxBusStatus on a Linux desktop", () => {
         expect(muxbus.error()).toBeNull();
     });
 
+    it("takes its address away when a sign-in started somewhere else replaces it", async () => {
+        host.openExternalChecked.mockResolvedValue(undefined);
+        rpc.MuxBusLoginBeginCommand.mockResolvedValue({ url: "https://auth.example.test/a" });
+        rpc.MuxBusStatusCommand.mockResolvedValue({ ...SIGNED_OUT, loginState: "waiting" });
+        const here = await linuxController();
+        const there = (await import("./AgentMuxConnectPanel")).useMuxBusStatus();
+        const first = here.connect();
+        await vi.waitFor(() => expect(here.signInUrl()).toBe("https://auth.example.test/a"));
+        rpc.MuxBusLoginBeginCommand.mockResolvedValue({ url: "https://auth.example.test/b" });
+        const second = there.connect();
+        await vi.waitFor(() => expect(there.signInUrl()).toBe("https://auth.example.test/b"));
+        rpc.MuxBusStatusCommand.mockResolvedValue({ ...SIGNED_OUT, loginState: "idle" });
+        await Promise.all([first, second]);
+        expect(here.signInUrl()).toBeNull();
+    }, 10_000);
+
     it("says why no browser opened and keeps the address, until the sign-in ends", async () => {
         host.openExternalChecked.mockRejectedValue(new Error("Could not open the link in a browser: xdg-open: exited with exit status: 3"));
         rpc.MuxBusLoginBeginCommand.mockResolvedValue({ url: "https://auth.example.test/a" });
@@ -412,6 +428,25 @@ describe("signInToAgentMuxCloud through the address", () => {
         expect(toast()).toBeUndefined();
         expect(notifications()).toEqual([]);
     }, 15_000);
+});
+
+describe("signInToAgentMuxCloud on a Headless server page", () => {
+    afterEach(() => {
+        vi.doUnmock("@/app/store/section-panes");
+        vi.clearAllMocks();
+        delete (window as unknown as { api?: unknown }).api;
+    });
+
+    it("opens Connectors, which has a field for the code, and starts no sign-in of its own", async () => {
+        (window as unknown as { api?: unknown }).api = { signOutThisBrowser: async () => {} };
+        const openConnectors = vi.fn(async () => {});
+        vi.doMock("@/app/store/section-panes", () => ({ openConnectors }));
+        vi.resetModules();
+        const { signInToAgentMuxCloud } = await import("./AgentMuxConnectPanel");
+        await signInToAgentMuxCloud();
+        expect(openConnectors).toHaveBeenCalledWith("accounts");
+        expect(rpc.MuxBusLoginBeginCommand).not.toHaveBeenCalled();
+    });
 });
 
 describe("signInToAgentMuxCloud clicked again", () => {

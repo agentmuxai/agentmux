@@ -3,7 +3,7 @@
 
 //! MuxBus cloud connectivity RPC handlers.
 //!
-//! Six commands:
+//! Eight commands:
 //!   * `muxbus.login`        — PKCE browser flow (blocks until complete or timeout)
 //!   * `muxbus.login.cancel` — abort an in-flight `muxbus.login` (e.g. user closed the browser)
 //!   * `muxbus.login.begin`  — start a sign-in and answer with its page's address
@@ -528,13 +528,37 @@ pub(crate) async fn muxbus_login(state: &AppState, req: MuxBusLoginReq) -> Resul
         Ok(resolved) => resolved,
         Err(e) => return Ok(login_failed(e)),
     };
-    match crate::muxbus::pkce::run_pkce_login(&cognito_domain, &client_id, identity_provider, &state.http_client).await {
-        Ok(result) => finish_login(state, result).await,
-        Err(e) => {
-            tracing::warn!(error = %e, "muxbus.login: PKCE flow failed");
-            Ok(login_failed(e))
+    said_to_status(async {
+        match crate::muxbus::pkce::run_pkce_login(&cognito_domain, &client_id, identity_provider, &state.http_client).await {
+            Ok(result) => finish_login(state, result).await,
+            Err(e) => {
+                tracing::warn!(error = %e, "muxbus.login: PKCE flow failed");
+                Ok(login_failed(e))
+            }
         }
-    }
+    })
+    .await
+}
+
+/// Tell `muxbus.status` how a `muxbus.login` stands, as for a page-started sign-in: it may replace one recorded as waiting,
+/// whose page would otherwise read "waiting" for good.
+async fn said_to_status<F>(sign_in: F) -> Result<MuxBusLoginResp, String>
+where
+    F: std::future::Future<Output = Result<MuxBusLoginResp, String>>,
+{
+    use crate::muxbus::pkce::{begin_login_progress, end_login_progress, LoginProgress};
+    let generation = begin_login_progress();
+    let done = sign_in.await;
+    let progress = match &done {
+        Ok(resp) if resp.success => LoginProgress::Idle,
+        Ok(resp) => match resp.error.as_deref() {
+            Some("sign-in cancelled") => LoginProgress::Idle,
+            why => LoginProgress::Failed(why.unwrap_or_default().to_string()),
+        },
+        Err(e) => LoginProgress::Failed(e.clone()),
+    };
+    end_login_progress(generation, progress);
+    done
 }
 
 /// What the sign-in `muxbus.login.begin` started comes to once it ends.
@@ -1029,11 +1053,23 @@ mod req_shape_tests {
     #[test]
     fn the_status_says_how_a_page_started_sign_in_stands() {
         use crate::muxbus::pkce::{set_login_progress, LoginProgress};
+        let _turn = super::SIGN_IN_SAVE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         set_login_progress(LoginProgress::Waiting);
         assert_eq!(login_progress_fields(), ("waiting".to_string(), None));
         set_login_progress(LoginProgress::Failed("Cognito returned error: access_denied".into()));
         assert_eq!(login_progress_fields(), ("failed".to_string(), Some("Cognito returned error: access_denied".to_string())));
         set_login_progress(LoginProgress::Idle);
+        assert_eq!(login_progress_fields(), ("idle".to_string(), None));
+    }
+
+    // A page's sign-in is waiting and a `muxbus.login` replaces it: the page must not read "waiting" once that has ended.
+    #[tokio::test]
+    async fn a_login_that_replaces_a_waiting_sign_in_says_how_it_ended() {
+        use crate::muxbus::pkce::begin_login_progress;
+        let _turn = super::SIGN_IN_SAVE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        begin_login_progress();
+        let done = said_to_status(async { Ok(MuxBusLoginResp { success: true, email: "a@b.c".to_string(), error: None }) }).await;
+        assert!(done.unwrap().success);
         assert_eq!(login_progress_fields(), ("idle".to_string(), None));
     }
 

@@ -306,6 +306,7 @@ function createSignIn(surface: SignInSurface): Pick<MuxBusController, "connect" 
             return;
         }
         surface.setError(null);
+        surface.setSignInUrl(null);
         surface.setLoading(true);
         surface.setSigningIn(true);
         // A browser signed in to a Headless server may be on another computer, so it is given a code to carry back.
@@ -326,9 +327,9 @@ function createSignIn(surface: SignInSurface): Pick<MuxBusController, "connect" 
                     fail,
                     reason: fail,
                     address: (url) => {
-                        if (!newest()) return;
-                        surface.setSignInUrl(url);
-                        setCodeWanted(url !== null && pasteCode);
+                        // An attempt takes its own surface's address away even when one from another surface replaced it.
+                        if (url === null ? lastAttemptHere === attempt : newest()) surface.setSignInUrl(url);
+                        if (newest()) setCodeWanted(url !== null && pasteCode);
                     },
                 });
             }
@@ -560,7 +561,7 @@ const COPY_ADDRESS = "cloud-sign-in:copy";
 let offeredAddress: string | null = null;
 
 /**
- * A sign-in that runs through the page's address (a Linux desktop, a browser on a Headless server) has no panel here to
+ * A sign-in that runs through the page's address (a Linux desktop) has no panel here to
  * show it: a toast does, with why the page did not open. The address is in its buttons only, not in the history.
  */
 function showTheAddress(url: string, why: string | null): void {
@@ -593,6 +594,12 @@ let waitingSignIn: Promise<void> | null = null;
  * notifications. A click while one waits (its browser tab was closed, say) ends that one quietly and starts again.
  */
 export async function signInToAgentMuxCloud(): Promise<void> {
+    // A browser signed in to a Headless server pastes a code back, so the sign-in runs where there is a field for it.
+    if (signsInThroughThePage()) {
+        const { openConnectors } = await import("@/app/store/section-panes");
+        await openConnectors("accounts");
+        return;
+    }
     const click = ++latestClick;
     while (waitingSignIn) {
         await cancelMuxBusLogin();
