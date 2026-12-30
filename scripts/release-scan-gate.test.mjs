@@ -30,7 +30,6 @@ function github({ scans = [TAGGED, BASE], findings = { 1: [7], 2: [7] }, states 
         if (/code-scanning\/alerts\?/.test(path)) return open.join("\n");
         if (/\/releases\?/.test(path)) return JSON.stringify([{ tag_name: "v1.0.1", draft: true }, { tag_name: "v0.9.0" }, { tag_name: "v1.0.0" }]);
         if (/\/commits\/v1\.0\.0$/.test(path)) return JSON.stringify({ sha: LAST });
-        if (/\/compare\//.test(path)) return JSON.stringify({ status: "behind" });
         throw new Error(`unexpected request ${path}`);
     };
 }
@@ -73,10 +72,11 @@ describe("the release scan gate", () => {
         expect(await release(github({ findings: { 1: [7], 2: [7, null] } }))).toBe(1);
     });
 
-    it("compares with an older scan of main when the last release commit has none", async () => {
-        const scans = [TAGGED, scan(1, OLDER, "refs/heads/main")];
-        expect(await release(github({ scans }))).toBe(0);
-        expect(await release(github({ scans, findings: { 1: [], 2: [7] } }))).toBe(1);
+    it("compares only with the last release commit's own scan, not an older one", async () => {
+        const older = scan(1, OLDER, "refs/heads/main");
+        expect(await release(github({ scans: [TAGGED, older] }))).toBe(1);
+        expect(errors[0]).toContain("there is no Rust scan of the last release v1.0.0");
+        expect(await release(github({ scans: [TAGGED, older, scan(1, LAST, "refs/tags/v1.0.0")] }))).toBe(0);
     });
 
     it("refuses when there is nothing to compare with, or GitHub cannot be read", async () => {

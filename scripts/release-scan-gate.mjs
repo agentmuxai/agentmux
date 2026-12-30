@@ -56,28 +56,9 @@ function* rustAnalyses(gh, repo, ref) {
 }
 
 /** The newest scan of exactly this commit, from the release's own upload under `tag` or from main. */
-export function findScan(gh, repo, sha, tag) {
+export function findScan(gh, repo, sha, tag, clean = false) {
     for (const ref of [`refs/tags/${tag}`, "refs/heads/main"]) {
-        for (const a of rustAnalyses(gh, repo, ref)) if (a.commit_sha === sha) return a;
-    }
-    return null;
-}
-
-/**
- * The scan to compare with: the last release commit's own, or, when that commit has none (a waiting scan of main is
- * replaced by a newer push), the newest clean scan of main at a commit before it. An older one only refuses more.
- */
-export function baselineScan(gh, repo, sha, tag) {
-    for (const a of rustAnalyses(gh, repo, `refs/tags/${tag}`)) if (a.commit_sha === sha && !a.error) return a;
-    const older = [];
-    for (const a of rustAnalyses(gh, repo, "refs/heads/main")) {
-        if (a.error) continue;
-        if (a.commit_sha === sha) return a;
-        older.push(a);
-    }
-    for (const a of older.slice(0, 100)) {
-        const { status } = json(gh, `repos/${repo}/compare/${sha}...${a.commit_sha}`);
-        if (status === "behind" || status === "identical") return a;
+        for (const a of rustAnalyses(gh, repo, ref)) if (a.commit_sha === sha && !(clean && a.error)) return a;
     }
     return null;
 }
@@ -110,8 +91,10 @@ export async function releaseReasons(gh, { repo, sha, tag, attempts = 6, wait = 
     const last = previousTag(json(gh, `repos/${repo}/releases?per_page=100`), tag);
     if (!last) return [`there is no release before ${tag} to compare the scan with`];
     const lastSha = json(gh, `repos/${repo}/commits/${last}`).sha;
-    const base = baselineScan(gh, repo, lastSha, last);
-    if (!base) return [`there is no Rust scan at or before the last release ${last} to compare with`];
+    // Only the last release commit's own scan: an older one can hold an alert that was fixed before that release, and
+    // would let it back in.
+    const base = findScan(gh, repo, lastSha, last, true);
+    if (!base) return [`there is no Rust scan of the last release ${last} (${lastSha}) to compare with: run codeql.yml on that tag`];
 
     const now = alertNumbers(gh, repo, head.id);
     const before = alertNumbers(gh, repo, base.id);
