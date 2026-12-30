@@ -8,7 +8,10 @@ use std::collections::HashMap;
 
 use bollard::container::{ListContainersOptions, RenameContainerOptions};
 
-use super::ContainerManager;
+use super::mount_source::fold_mount_source;
+use super::mounts::RETIRED_CREDENTIALS_TARGET;
+use super::own_login::CONTAINER_LOGIN_DIR;
+use super::{ContainerManager, ContainerMountSpec};
 use crate::backend::container_status::NAME_PREFIX;
 
 /// A kept container's name begins so: not with [`NAME_PREFIX`], so no list or event of agent containers takes it for one.
@@ -35,6 +38,17 @@ impl ContainerManager {
         self.remove_kept(container_name, Some(&kept)).await;
         tell_agent(container_name, &kept);
         Some(kept)
+    }
+
+    /// Whether `container_name` mounts an account's login that `spec` no longer asks for: the account was unbound or changed.
+    /// An inspect that fails proves nothing, so it counts as one.
+    pub(super) async fn holds_an_unbound_login(&self, container_name: &str, spec: &ContainerMountSpec) -> bool {
+        let Ok(details) = self.inner.docker.inspect_container(container_name, None).await else { return true };
+        let wanted = Self::desired_owned_mounts(container_name, spec);
+        details.mounts.unwrap_or_default().into_iter().any(|m| {
+            let Some(target) = m.destination.filter(|d| d == CONTAINER_LOGIN_DIR || d == RETIRED_CREDENTIALS_TARGET) else { return false };
+            wanted.get(&target).map(|s| fold_mount_source(s)) != m.name.or(m.source).map(|s| fold_mount_source(&s))
+        })
     }
 
     /// Removes the kept containers of `container_name`, all but `except`.
@@ -72,10 +86,11 @@ mod tests {
 
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    use super::super::{ContainerManager, ContainerMountSpec};
+    use super::super::{ContainerError, ContainerManager, ContainerMountSpec};
 
-    /// A runtime with one stopped agent container that has drifted, which answers a rename with `rename`. Records what it is asked.
-    async fn runtime(rename: u16) -> (ContainerManager, Arc<Mutex<Vec<String>>>) {
+    /// A runtime with one stopped agent container that has drifted: it answers a rename with `rename` and its inspect with
+    /// `inspect`. Records what it is asked.
+    async fn runtime(rename: u16, inspect: &'static str) -> (ContainerManager, Arc<Mutex<Vec<String>>>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap().to_string();
         let asked = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -102,7 +117,9 @@ mod tests {
                         let request = head.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
                         let (status, body) = if request.contains("/containers/json") {
                             (200, r#"[{"Names":["/agentmux-a1"],"State":"exited"}]"#)
-                        } else if request.contains("/containers/agentmux-a1/json") || request.contains("/images/") {
+                        } else if request.contains("/containers/agentmux-a1/json") {
+                            (200, inspect)
+                        } else if request.contains("/images/") {
                             (200, "{}")
                         } else if request.contains("/rename") {
                             (rename, "")
@@ -124,17 +141,22 @@ mod tests {
         (ContainerManager::with_docker(docker, None), asked)
     }
 
-    /// The start of a drifted container keeps it. When it can't be kept it is started as it is. It is removed in neither case.
+    /// The start of a drifted container keeps it. When it can't be kept it is started as it is, unless it mounts a login the
+    /// agent no longer has: then it is not started. It is removed in no case.
     #[tokio::test]
     async fn a_replacement_the_agent_did_not_ask_for_never_removes_the_old_container() {
-        for (rename, then) in [(204, "/containers/agentmux-a1/rename?name=kept-agentmux-a1."), (409, "/containers/agentmux-a1/start")] {
-            let (manager, asked) = runtime(rename).await;
+        const OLD_LOGIN: &str = r#"{"Mounts":[{"Type":"bind","Source":"/logins/a","Destination":"/home/agent/.claude-login"}]}"#;
+        let (rename_it, start_it) = ("/containers/agentmux-a1/rename?name=kept-agentmux-a1.", "/containers/agentmux-a1/start");
+        for (rename, inspect, asks, starts) in [(204, "{}", rename_it, false), (409, "{}", start_it, true), (409, OLD_LOGIN, rename_it, false)] {
+            let (manager, asked) = runtime(rename, inspect).await;
             // With the rename through, making the new one fails here: only what became of the old one is looked at.
             let spec = ContainerMountSpec::default();
             let limit = std::time::Duration::from_secs(30);
-            let _ = tokio::time::timeout(limit, manager.ensure_running_observed("agentmux-a1", "img:1", &[], &[], &spec, &|_| {})).await.expect("the start ends");
+            let outcome = tokio::time::timeout(limit, manager.ensure_running_observed("agentmux-a1", "img:1", &[], &[], &spec, &|_| {})).await.expect("the start ends");
+            assert_eq!(matches!(outcome, Err(ContainerError::OldLoginMounted)), inspect == OLD_LOGIN, "{rename}: {outcome:?}");
             let asked = asked.lock().unwrap();
-            assert!(asked.iter().any(|r| r.contains(then)), "{rename}: {asked:?}");
+            assert!(asked.iter().any(|r| r.contains(asks)), "{rename}: {asked:?}");
+            assert_eq!(asked.iter().any(|r| r.contains(start_it)), starts, "{rename} {inspect}: {asked:?}");
             assert!(!asked.iter().any(|r| r.starts_with("DELETE ") && r.contains("/containers/")), "{rename}: {asked:?}");
         }
     }

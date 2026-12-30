@@ -377,6 +377,7 @@
     "containerCaches.clear": "Clear build cache",
     "containerCaches.remove": "Remove {{size}} and the container",
     "containerCaches.cancel": "Cancel",
+    "containerCaches.keptToo": "The old container AgentMux kept after a replacement, if there is one, is removed too. Copy out any file you want from it first.",
     "containerCaches.cleared": "Cleared: {{size}} freed. The container starts again at the agent's next message.",
     "agentEnv.intro": "The extra environment variables {{name}} starts with.",
     "agentEnv.label": "Environment",

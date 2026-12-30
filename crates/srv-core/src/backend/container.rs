@@ -297,6 +297,9 @@ pub enum ContainerError {
     /// The agent's API-key account can't be used from this container (plain reason, with what to do instead).
     #[error("{0}")]
     KeyRoute(String),
+    /// The container mounts a login the agent no longer has, and could not be set aside (`kept`): it must not run.
+    #[error("the old container mounts a login the agent no longer has and could not be set aside")]
+    OldLoginMounted,
 }
 
 impl ContainerError {
@@ -325,6 +328,9 @@ impl ContainerError {
                 missing.join(" or ")
             ),
             Self::KeyRoute(reason) => reason.clone(),
+            Self::OldLoginMounted => "This agent's account was removed or changed, and its old container, which still has the old sign-in, \
+                 could not be set aside, so the agent was not started. Nothing was removed. It is tried again at the next message."
+                .to_string(),
             Self::VolumeRefused { path } => format!(
                 "This agent's workspace or volumes list {path}, which a container may not mount (a container runtime's socket or pipe or a folder holding one, a folder the CLI keeps its sessions in, or the AgentMux folders or a folder that holds them, such as a home folder): remove it from the agent's volumes, or give the agent a folder of its own as its workspace. An agent that needs to run containers has to run on this machine, not in a container."
             ),
@@ -513,7 +519,9 @@ impl ContainerManager {
                     observe(StartEvent::Rebuilding);
                     match self.keep_aside(container_name).await {
                         Some(_) => None,
-                        // Nothing is removed: it is started as it is, and replaced at a later start.
+                        // Nothing is removed. A login that was unbound must not run again, so then the start is refused; else
+                        // it is started as it is, and replaced at a later start.
+                        None if self.holds_an_unbound_login(container_name, spec).await => return Err(ContainerError::OldLoginMounted),
                         None => self.find_container(container_name).await?,
                     }
                 }
