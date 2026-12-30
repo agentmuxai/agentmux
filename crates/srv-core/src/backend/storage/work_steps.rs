@@ -26,6 +26,8 @@ use super::StoreError;
 
 /// Tasks read and written per transaction, so a long sweep doesn't hold the store.
 const PER_TRANSACTION: usize = 200;
+/// The columns `row_to_step` reads. Named, so a later column can be added under an older build.
+const STEP_COLS: &str = "at, step, waiting, ended, who, rebuilt";
 
 /// One part of a task's time: where it was from `at` until the next row's `at`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -201,8 +203,9 @@ fn row_to_step(r: &rusqlite::Row) -> rusqlite::Result<WorkStep> {
 
 /// Write the row `t` is due, or its whole rebuilt list when it has none. Returns how many rows went in.
 fn record_one(conn: &Connection, t: &BoardTask, now_ms: i64) -> Result<usize, StoreError> {
+    let sql = format!("SELECT {STEP_COLS} FROM db_work_steps WHERE work_id = ?1 ORDER BY at DESC, rowid DESC LIMIT 1");
     let last = conn
-        .prepare_cached("SELECT * FROM db_work_steps WHERE work_id = ?1 ORDER BY at DESC, rowid DESC LIMIT 1")?
+        .prepare_cached(&sql)?
         .query_row(params![t.item.id], row_to_step)
         .optional()?;
     let Some(last) = last else {
@@ -284,7 +287,8 @@ impl Store {
         let conn = self.conn().lock().unwrap();
         let mut out: HashMap<String, Vec<WorkStep>> = HashMap::new();
         for chunk in ids.chunks(500) {
-            let sql = format!("SELECT * FROM db_work_steps WHERE work_id IN ({}) ORDER BY at, rowid", marks(chunk.len()));
+            let ids = marks(chunk.len());
+            let sql = format!("SELECT work_id, {STEP_COLS} FROM db_work_steps WHERE work_id IN ({ids}) ORDER BY at, rowid");
             let mut stmt = conn.prepare(&sql)?;
             let rows = stmt.query_map(params_from_iter(chunk), |r| Ok((r.get::<_, String>("work_id")?, row_to_step(r)?)))?;
             for row in rows {
