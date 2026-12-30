@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use super::park_agents_tests::{in_tab, seed_agent_block, seed_block, seed_workspace, set_always_available};
 use super::self_quit::{preview, run_shutdown, QuitOrigin, QuitSummary};
-use crate::backend::blockcontroller::{self, BlockControllerRuntimeStatus, BlockInputUnion};
+use crate::backend::blockcontroller::{self, health::TurnActivityTracker, BlockControllerRuntimeStatus, BlockInputUnion};
 use crate::backend::obj::{Block, MetaMapType};
 use crate::backend::process_tracker::{TrackedProcess, TrackerHandle, TrackingConfidence};
 use crate::server::agent_resources::{kill_tree_if_same_process, start_times};
@@ -25,6 +25,7 @@ use crate::server::AppState;
 /// An agent's CLI in a pane. A stop ends it with what it waits for, as `agentmux-bashwrap` does with a real one's.
 struct Cli {
     block_id: String,
+    turns: Arc<TurnActivityTracker>,
     child: Mutex<Child>,
 }
 
@@ -41,13 +42,18 @@ impl blockcontroller::Controller for Cli {
         Ok(())
     }
     fn get_runtime_status(&self) -> BlockControllerRuntimeStatus {
-        BlockControllerRuntimeStatus { blockid: self.block_id.clone(), ..Default::default() }
+        let spawn_ts_ms = self.turns.spawned_at_ms();
+        let shellprocstatus = if spawn_ts_ms.is_some() { blockcontroller::STATUS_RUNNING } else { "" }.to_string();
+        BlockControllerRuntimeStatus { blockid: self.block_id.clone(), shellprocstatus, spawn_ts_ms, ..Default::default() }
     }
     fn send_input(&self, _: BlockInputUnion, _: Option<u64>) -> Result<(), String> {
         Ok(())
     }
     fn controller_type(&self) -> &str {
         "shut-down-test"
+    }
+    fn turn_tracker(&self) -> Option<Arc<TurnActivityTracker>> {
+        Some(self.turns.clone())
     }
     fn block_id(&self) -> &str {
         &self.block_id
@@ -106,7 +112,8 @@ impl Agent {
         if leaves_a_program && cfg!(unix) {
             child.stdin.take().unwrap().write_all(b"go\n").unwrap();
         }
-        blockcontroller::register_controller(block_id, Arc::new(Cli { block_id: block_id.into(), child: Mutex::new(child) }));
+        let turns = Arc::new(TurnActivityTracker::new(block_id.into()));
+        blockcontroller::register_controller(block_id, Arc::new(Cli { block_id: block_id.into(), turns, child: Mutex::new(child) }));
         let mut agent = Agent { state: state.clone(), block_id: block_id.into(), program: None, waits_for: Vec::new() };
         if leaves_a_program {
             let until = Instant::now() + Duration::from_secs(15);
@@ -222,6 +229,37 @@ async fn an_agent_that_left_nothing_running_is_shut_down_as_before() {
         assert!(agent.shut_down(Some(false)).await.kept_programs.is_empty());
         assert!(block_of(&state, &block).is_none());
     }
+}
+
+/// The CLI tells an agent it resumes that its background command has stopped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_started_again_is_told_once_what_still_runs() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let next_message = |block: &str| {
+        crate::server::startup_refresh::before_message(&state, block);
+        let (message, notes) = crate::backend::reactive::held_notes::attach(block, "hello");
+        notes.delivered();
+        message
+    };
+    let block = seed_agent_block(&state, &tabs[0], "ag-again").await;
+    let agent = Agent::start(&state, &block, true).await;
+    let now = agentmux_common::time::now_ms();
+    state.mstore.background_task_observe("task-again", &block, "a dev server", now, now).unwrap();
+    crate::backend::background_task_pid::file_pid(&state.mstore, None, &block, "task-again", agent.program.unwrap() as i64, now);
+    // A message started the process before the shutdown; the one after it runs before its first message.
+    next_message(&block);
+    agent.shut_down(Some(false)).await;
+    let _again = Agent::start(&state, &block, false).await;
+    blockcontroller::get_controller(&block).unwrap().turn_tracker().unwrap().note_spawned();
+
+    let first = next_message(&block);
+    assert!(first.starts_with("hello\n\n[AgentMux] Still running") && first.contains("\"a dev server\""), "{first}");
+    assert_eq!(next_message(&block), "hello", "once is enough");
+
+    let idle = seed_agent_block(&state, &tabs[0], "ag-nothing").await;
+    let _nothing = Agent::start(&state, &idle, false).await;
+    assert_eq!(next_message(&idle), "hello", "nothing runs");
 }
 
 /// Without an answer nothing is kept: the question named no program, or it was never asked.
