@@ -33,9 +33,17 @@ impl WaitingPrompt {
         (!parts.is_empty()).then_some(Self { joined, parts })
     }
 
-    /// A queue holds these now, and will say when it writes them (`reactive::queued_copy`).
+    /// A queue holds these now, for a process already started, and will say when it writes them
+    /// (`reactive::queued_copy`). Dropped unwritten, that was a failed try: a process that keeps dying is not started
+    /// again at once.
     pub(super) fn queued(&self) {
-        self.parts.iter().filter_map(|p| p.record.as_ref()).for_each(|r| r.origin.copy.queued());
+        self.parts.iter().filter_map(|p| p.record.as_ref()).for_each(|r| r.origin.copy.turn_began());
+    }
+
+    /// The messages of `waiting` that have a disk copy (another sender's): what a stop keeps.
+    pub(super) fn with_disk_copy(mut waiting: Option<Self>) -> Option<Self> {
+        Self::take(&mut waiting, |p| (!p.record.as_ref().is_some_and(|r| r.origin.copy.is_kept())).then_some(()));
+        waiting
     }
 
     /// They are written to the agent's process.

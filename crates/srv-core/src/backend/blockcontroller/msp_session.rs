@@ -97,6 +97,8 @@ pub(super) struct MspSession {
     failed: bool,
     /// Messages sent before the session opened.
     pub(super) pending: Option<WaitingPrompt>,
+    /// Messages with a disk copy that a stop kept: the next process takes them.
+    pub(super) held: Option<WaitingPrompt>,
     /// `turn/start`s sent and not answered yet.
     turn_requests: HashSet<u64>,
     /// Turns the host started (or queued) that haven't completed.
@@ -138,6 +140,7 @@ impl MspSession {
             session_id: None,
             failed: false,
             pending: None,
+            held: None,
             turn_requests: HashSet::new(),
             open_turns: HashSet::new(),
             ended_turns: HashSet::new(),
@@ -162,9 +165,12 @@ impl MspSession {
     /// servers, resuming `resume` when given. A message still waiting for a
     /// session waits for the new one. Returns the `initialize` request.
     pub(super) fn begin(&mut self, cwd: String, mcp_servers: Map<String, Value>, resume: Option<String>) -> String {
-        let pending = self.pending.take();
+        let (pending, held) = (self.pending.take(), self.held.take());
         *self = Self { next_id: self.next_id, ..Self::new() };
-        self.pending = pending;
+        self.pending = match pending {
+            Some(later) => Some(later.behind(held)),
+            None => held,
+        };
         self.cwd = cwd;
         self.mcp_servers = mcp_servers;
         self.resume = resume;
@@ -190,10 +196,14 @@ impl MspSession {
     }
 
     /// Work the process was doing when it exited: a turn, or a message
-    /// waiting for a session. Forgets it; the caller tells the pane.
-    pub(super) fn process_ended(&mut self) -> bool {
+    /// waiting for a session. Forgets it; the caller tells the pane. A `stopped`
+    /// process leaves the waiting messages that have a disk copy for the next one.
+    pub(super) fn process_ended(&mut self, stopped: bool) -> bool {
         let had_work = self.turn_active();
-        self.pending = None;
+        let pending = self.pending.take();
+        if stopped {
+            self.held = WaitingPrompt::with_disk_copy(pending);
+        }
         self.turn_requests.clear();
         self.open_turns.clear();
         self.ended_turns.clear();

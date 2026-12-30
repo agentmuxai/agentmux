@@ -640,7 +640,7 @@ impl MspController {
             }
             Self::set_status(&mut inner, STATUS_DONE);
             crate::backend::context_reading::cancel_acp_compaction(&outlet.block_id);
-            let had_work = inner.session.process_ended();
+            let had_work = inner.session.process_ended(exited.is_none());
             let tail: Vec<String> = inner.stderr_tail.iter().cloned().collect();
             outlet.turn_lost(&inner, exited.is_some() && had_work);
             drop(inner);
@@ -886,7 +886,11 @@ impl Controller for MspController {
 
     fn take_waiting_others(&self) -> Vec<super::waiting_others::WaitingOther> {
         // Its record is Muse's own echo of it, which has not come.
-        WaitingPrompt::take_others(&mut self.inner.lock().unwrap().session.pending, false)
+        let mut inner = self.inner.lock().unwrap();
+        let session = &mut inner.session;
+        let mut others = WaitingPrompt::take_others(&mut session.held, false);
+        others.extend(WaitingPrompt::take_others(&mut session.pending, false));
+        others
     }
 
     fn turn_tracker(&self) -> Option<Arc<TurnActivityTracker>> {

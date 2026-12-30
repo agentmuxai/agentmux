@@ -441,10 +441,10 @@ fn interrupt_needs_a_running_turn() {
 #[test]
 fn a_process_that_ends_mid_turn_reports_it_once() {
     let mut s = opened(None);
-    assert!(!s.process_ended());
+    assert!(!s.process_ended(false));
     let mut s = opened(None);
     send(&mut s, "a");
-    assert!(s.process_ended());
+    assert!(s.process_ended(false));
     assert!(!s.turn_active());
     assert_eq!(s.session_id(), None);
 }
@@ -1178,6 +1178,32 @@ fn a_waiting_message_says_written_only_when_its_turn_is_sent() {
     let fx = inner.session.on_message(&json!({"jsonrpc": "2.0", "id": start, "result": {"session": {"sessionId": "s1"}}}));
     write_to_host("msp-test-block", &mut inner, &fx);
     assert_eq!(ticket.end(), Some(QueuedEnd::Written));
+}
+
+/// A stop keeps a waiting message that has a disk copy for the next process; a process that dies by itself counts a try.
+#[test]
+fn a_waiting_message_with_a_disk_copy_is_kept_by_a_stop_and_a_crash_counts_a_try() {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd};
+    for stopped in [true, false] {
+        let (copy, ticket) = QueuedCopy::new();
+        let mut origin = MessageOrigin::system();
+        origin.copy = copy;
+        let mut s = MspSession::new();
+        s.begin("C:/a".into(), Map::new(), None);
+        s.prompt("from an agent", Some(&RecordOrigin::new(origin))).unwrap();
+        s.prompt("typed", None).unwrap();
+        s.process_ended(stopped);
+        assert!(!s.turn_active(), "nothing waits on a process that is gone");
+        assert_eq!(ticket.end(), (!stopped).then_some(QueuedEnd::TryFailed));
+        let init = s.begin("C:/a".into(), Map::new(), None);
+        assert_eq!(s.turn_active(), stopped, "the next process takes what the stop kept");
+        let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
+        let start = id_of(&fx.send[1]);
+        let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": start, "result": {"session": {"sessionId": "s1"}}}));
+        let sent = fx.send.iter().any(|line| line.contains("from an agent") && !line.contains("typed"));
+        assert_eq!(sent, stopped);
+    }
 }
 
 /// A message that had a copy kept, sent straight to a session that is open and idle, says it is written.

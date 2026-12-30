@@ -91,7 +91,8 @@ impl Drop for Marker {
     }
 }
 
-/// Travels with the message. The last clone dropped unwritten is [`QueuedEnd::Lost`]. Empty for any other message.
+/// Travels with the message. The last clone dropped unwritten is [`QueuedEnd::Lost`], or [`QueuedEnd::TryFailed`] after
+/// [`QueuedCopy::turn_began`]. Empty for any other message.
 #[derive(Clone, Debug, Default)]
 pub struct QueuedCopy(Option<Arc<Marker>>);
 
@@ -120,7 +121,8 @@ impl QueuedCopy {
         }
     }
 
-    /// A turn has begun with it and will say when it writes it: dropped unwritten from now on, that was a failed try.
+    /// A turn, or a process it waits on, has begun with it and will say when it writes it: dropped unwritten from now on,
+    /// that was a failed try.
     pub fn turn_began(&self) {
         if let Some(marker) = &self.0 {
             let mut state = lock(&marker.0);
