@@ -397,4 +397,15 @@ mod tests {
         assert_eq!(earlier.author("Pat").unwrap().key(), "person:loc_then");
         assert_eq!(earlier.to_local("loc:then", "Pat").unwrap().key(), "person:loc_then");
     }
+
+    /// A computer that keeps a group with two that once shared an id keeps them apart, and names each to the other by the id it keeps
+    /// it under.
+    #[test]
+    fn a_third_computer_names_each_of_two_that_shared_an_id_by_the_one_it_keeps() {
+        let toward_b = Ids { me: "loc:c".into(), peer: "loc:kept-for-b".into(), peer_says: "loc:shared".into(), peer_is_me: false, held: vec![] };
+        let a = crate::backend::chat::ChatPrincipal { kind: crate::backend::chat::ChatPrincipalKind::Person, id: "loc_shared".into(), name: "A".into() };
+        assert_eq!(toward_b.to_wire(&a).as_deref(), Some("loc:kept-for-b"));
+        let at_b = Ids { me: "loc:b".into(), peer: "loc:c".into(), peer_says: "loc:c".into(), peer_is_me: false, held: vec!["loc:shared".into()] };
+        assert_eq!(at_b.to_local("loc:kept-for-b", "A").unwrap().key(), "person:loc_kept-for-b");
+    }
 }
