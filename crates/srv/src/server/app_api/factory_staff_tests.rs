@@ -128,6 +128,17 @@ async fn only_who_may_set_a_seated_agents_seat_may_change_what_it_is_told() {
     assert!(retold(&me, &"a".repeat(4_001)).is_err(), "a seat's instructions are kept short");
     retold(&me, "Build the docs.").unwrap_or_else(|e| panic!("{}", e.text()));
     assert!(told(&state, &built).contains("Build the docs."));
+
+    // A seat given by hand is only listed. Undoing that takes the job away, so it takes the same right.
+    let held = agent(&state, "Tell-held");
+    let by_hand = crate::registry::AgentSeat { role: "worker".into(), qualifier: Some("reviewer".into()), ..Default::default() };
+    state.mstore.agent_seat_set(&held.id, Some(&by_hand)).unwrap();
+    let listed = staff(&state, (&me.id, &me.slug), req(&slug, "reviewer", &held.slug)).await.unwrap_or_else(|e| panic!("{}", e.text()));
+    let refused = undo_of(&state, &other, &slug, &listed).unwrap_err();
+    assert!(refused.text().contains("FORBIDDEN"), "{}", refused.text());
+    assert!(told(&state, &held).contains("You review each pull request"));
+    undo_of(&state, &me, &slug, &listed).unwrap_or_else(|e| panic!("{}", e.text()));
+    assert!(!told(&state, &held).contains("You review each pull request"));
 }
 
 #[tokio::test]

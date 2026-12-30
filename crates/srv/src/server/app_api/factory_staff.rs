@@ -302,6 +302,10 @@ pub(super) fn restore(state: &AppState, actor: &Actor, board: &Board, c: &Factor
     let (seat, field) = (c.patch["seat"].as_str().unwrap_or_default(), c.patch["field"].as_str().unwrap_or("qualifier"));
     // A seat the factory only listed (`kept`) was never written, so there is none to put back.
     let wrote = c.patch["kept"] != true;
+    if !wrote {
+        // Listing it took the right to set its seat. Unlisting takes the job out of its rules, so it does too.
+        may_write(state, actor, id).map_err(|why| Refused::new(format!("FORBIDDEN: {why}")))?;
+    }
     if let Some(current) = state.mstore.agent_seat_get(id).filter(|s| wrote && holds(s, field, seat)) {
         may_write(state, actor, id).map_err(|why| Refused::new(format!("FORBIDDEN: {why}")))?;
         let seat_of = |key: &str| c.previous.get(key).filter(|v| !v.is_null()).and_then(|v| serde_json::from_value::<AgentSeat>(v.clone()).ok());
