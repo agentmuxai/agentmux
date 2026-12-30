@@ -741,7 +741,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         id: upload_nextest_linux_archive
-        if: matrix.os == 'ubuntu-latest' && needs.changes.outputs.queue != 'true'
+        if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' && needs.changes.outputs.queue != 'true' }}
         continue-on-error: true
         with:
           name: nextest-linux-archive-${{ matrix.half }}
@@ -750,12 +750,12 @@ jobs:
           retention-days: 1
           compression-level: 0
       - name: Wait before retrying uploading nextest-linux-archive
-        if: steps.upload_nextest_linux_archive.outcome == 'failure'
+        if: ${{ !cancelled() && steps.upload_nextest_linux_archive.outcome == 'failure' }}
         shell: bash
         run: sleep 10
       - name: Retry uploading nextest-linux-archive
         uses: actions/upload-artifact@v4
-        if: steps.upload_nextest_linux_archive.outcome == 'failure'
+        if: ${{ !cancelled() && steps.upload_nextest_linux_archive.outcome == 'failure' }}
         with:
           overwrite: true
           name: nextest-linux-archive-${{ matrix.half }}
@@ -813,25 +813,30 @@ jobs:
       - name: Install cargo-nextest
         uses: taiki-e/install-action@nextest
       - uses: actions/download-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: nextest-linux-archive-server
           path: ${{ runner.temp }}/nextest-server
       - uses: actions/download-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: nextest-linux-archive-integration
           path: ${{ runner.temp }}/nextest-integration
       - uses: actions/download-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: nextest-linux-archive-core
           path: ${{ runner.temp }}/nextest-core
       # A debug build of some dependencies reads their files from the cargo registry source folder it was compiled
       # from, and nothing is compiled here.
       - name: Fetch the crate sources the tests read at run time
+        if: ${{ !cancelled() }}
         run: cargo fetch --locked --target x86_64-unknown-linux-gnu
       # Unpacked into the checkout: the integration tests spawn the crates' binaries by the absolute path the building
       # runner compiled into them, and this runner's checkout has the same path. They go first, so the programs are there
       # for the programs' own tests too, as they were when one build made both.
       - name: cargo nextest (integration tests, one quarter)
+        if: ${{ !cancelled() }}
         timeout-minutes: 15
         run: cargo nextest run --profile ci --archive-file "$RUNNER_TEMP/nextest-integration/nextest-linux.tar.zst" --extract-to "$GITHUB_WORKSPACE" --workspace-remap "$GITHUB_WORKSPACE" --partition count:${{ matrix.shard }}/4
       - name: cargo nextest (the programs' tests, one quarter)

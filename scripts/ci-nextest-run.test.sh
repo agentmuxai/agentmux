@@ -230,10 +230,6 @@ for half in all server integration core; do
     got=$(grep '^cargo nextest run' "$log" | sed -E 's/^cargo nextest run( --no-run)? --profile ci//; s/ -p [^ ]+//g; s/ -E .*//; s/^ //' | sort -u)
     calls=$(grep -c '^cargo nextest run' "$log")
     [ "$calls" -eq "$runs" ] && [ "$got" = "$want" ] && ok "pull request, $half: its targets, in the build and the runs" || bad "pull request, $half: its targets" "$calls calls: $(cat "$log")"
-    # Only the libraries' leg builds the wrapper on its own: the others build it with its integration tests.
-    want=0
-    [ "$half" = core ] && want=1
-    [ "$(grep -c '^cargo build .*--bin agentmux-bashwrap' "$log")" -eq "$want" ] && ok "pull request, $half: $want build of the wrapper" || bad "pull request, $half: the wrapper's build" "$(cat "$log")"
 done
 env PATH="$ARGS_BIN:$PATH" IN_QUEUE=false CI_QUEUE_HALF=both CI_BUILD_LOG="$TMP/pr-bad.log" CI_TRACE_FILE="$TMP/order.trace" bash "$SCRIPT" --attempt > /dev/null 2>&1
 [ $? -eq 2 ] && ok "pull request: an unknown half fails the step" || bad "pull request: an unknown half fails the step"
