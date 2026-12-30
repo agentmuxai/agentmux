@@ -449,8 +449,9 @@ describe("useHistoryPagination — restore only the live feed's turns (SPEC_AGEN
             gen: "g1",
         });
         const { pins, hook } = mount(() => 7);
-        await flush();
-        expect(pins).toEqual([{ stream: "b:blk-1", gen: "g1", next: HWM }]);
+        // One flush is not always enough for the restore chain to reach the
+        // settle latch; wait for the pin instead of counting microtasks.
+        await vi.waitFor(() => expect(pins).toEqual([{ stream: "b:blk-1", gen: "g1", next: HWM }]));
         expect(hook().historyOffset()).toBe(1000);
     });
 

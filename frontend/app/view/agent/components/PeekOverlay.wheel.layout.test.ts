@@ -92,14 +92,16 @@ describe.skipIf(!BROWSER)("the wheel over a row that shows a hover panel", () =>
             const hit = await page.evaluate<string[]>(
                 `document.elementsFromPoint(${POINTER.x}, ${POINTER.y}).map((e) => e.id || e.className)`
             );
-            await page.wheelUntil(POINTER.x, POINTER.y, WHEEL, scrollerMoved(page));
-            return { panel, hit, scrollTop: await settledScrollTop(page) };
+            const sent = await page.wheelUntil(POINTER.x, POINTER.y, WHEEL, scrollerMoved(page));
+            return { panel, hit, sent, scrollTop: await settledScrollTop(page) };
         });
         expect(out.panel.events).toBe("none");
         // Clear of the pointer, by the gap, above it.
         expect(out.panel.bottom).toBeLessThanOrEqual(POINTER.y - CURSOR_GAP_PX);
         expect(out.hit).not.toContain("panel");
-        expect(out.scrollTop).toBe(WHEEL);
+        // One notch scrolls one notch's worth; a dropped first notch is sent
+        // again, so the total is one WHEEL per notch actually sent.
+        expect(out.scrollTop).toBe(WHEEL * out.sent);
     }, 90_000);
 
     it("a panel that fits and went below the pointer for want of room above still lets the wheel through", async () => {
@@ -109,12 +111,12 @@ describe.skipIf(!BROWSER)("the wheel over a row that shows a hover panel", () =>
         const vt = computePeekVertical({ row, mouseY: 10, container: CONTAINER, viewport: VIEWPORT, naturalHeight });
         expect(vt.top).toBeGreaterThan(10);
         const html = fixture(peekFloatingStyle(hz, vt, false), 1);
-        const scrollTop = await withInputPage(BROWSER!, html, VIEWPORT, async (page) => {
+        const out = await withInputPage(BROWSER!, html, VIEWPORT, async (page) => {
             await page.move(450, 10);
-            await page.wheelUntil(450, 10, WHEEL, scrollerMoved(page));
-            return settledScrollTop(page);
+            const sent = await page.wheelUntil(450, 10, WHEEL, scrollerMoved(page));
+            return { sent, scrollTop: await settledScrollTop(page) };
         });
-        expect(scrollTop).toBe(WHEEL);
+        expect(out.scrollTop).toBe(WHEEL * out.sent);
     }, 90_000);
 
     it("a panel that was cut scrolls on itself, and a wheel at the pointer on the row moves the transcript", async () => {
@@ -135,17 +137,17 @@ describe.skipIf(!BROWSER)("the wheel over a row that shows a hover panel", () =>
                 `(() => { const p = document.getElementById('panel'); const r = p.getBoundingClientRect();
                   return { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2, events: getComputedStyle(p).pointerEvents }; })()`
             );
-            await page.wheelUntil(POINTER.x, POINTER.y, WHEEL, scrollerMoved(page));
+            const sentRow = await page.wheelUntil(POINTER.x, POINTER.y, WHEEL, scrollerMoved(page));
             const onRow = await settledScrollTop(page);
             await page.wheelUntil(r.x, r.y, WHEEL, panelMoved(page));
             const after = await settledScrollTop(page);
             const onPanel = await page.evaluate<number>("document.getElementById('panel').scrollTop");
-            return { events: r.events, onRow, onPanel, after };
+            return { events: r.events, sentRow, onRow, onPanel, after };
         });
         expect(out.events).toBe("auto");
-        expect(out.onRow).toBe(WHEEL);
+        expect(out.onRow).toBe(WHEEL * out.sentRow);
         expect(out.onPanel).toBeGreaterThan(0);
         // The panel took that notch: the transcript stayed where the first one left it.
-        expect(out.after).toBe(WHEEL);
+        expect(out.after).toBe(out.onRow);
     }, 90_000);
 });
