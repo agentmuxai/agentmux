@@ -473,7 +473,8 @@ async fn what_an_earlier_run_had_claimed_still_goes_ahead_of_a_new_message() {
     let claim = format!("UPDATE db_jekt_held SET claimed_at_ms = {}, claimed_by = 'queued'", now - 60_000);
     t.state.mstore.conn().lock().unwrap().execute_batch(&claim).unwrap();
 
-    install(&t.state);
+    // What `install` does first. The rest of it is for a whole process, which other tests may share.
+    free_earlier_claims(&t.state);
     let newer = InjectionRequest { message: "the newer words".to_string(), ..request(&t.slug, "req-newer") };
     let v = crate::server::reactive::deliver(&t.state, crate::server::ReactiveAuthVia::FullAuthKey, "", newer).await;
 

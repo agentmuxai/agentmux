@@ -202,10 +202,8 @@ pub(crate) fn install(state: &AppState) {
     super::carried_messages::install(state);
     // A message an agent's queue holds has its copy here while it waits.
     super::jekt_queued::install(state);
-    // Before any pass or send: what the run before this one had claimed goes now, not when the claim runs out.
-    if let Err(e) = state.mstore.jekt_held_release_earlier_run() {
-        tracing::warn!(error = %e, "durable jekt: could not free the claims of the run before");
-    }
+    // Before any pass or send.
+    free_earlier_claims(state);
     let peers = state.clone();
     tokio::spawn(async move {
         loop {
@@ -225,6 +223,13 @@ pub(crate) fn install(state: &AppState) {
             }
         }
     });
+}
+
+/// What the run before this one had claimed goes now, not when the claim runs out. For a start of AgentMux only.
+pub(crate) fn free_earlier_claims(state: &AppState) {
+    if let Err(e) = state.mstore.jekt_held_release_earlier_run() {
+        tracing::warn!(error = %e, "durable jekt: could not free the claims of the run before");
+    }
 }
 
 /// What was noted of failed tries before this start, read back from the held rows.
