@@ -134,7 +134,8 @@ pub fn decide(job: &CronJob, occ: &Occupancy, waiting: bool) -> Decision {
 /// `failed`, one that hit its own timeout, and one that finished are never
 /// retried; they alert.
 pub fn infra_retryable(run: &JobRun) -> bool {
-    if run.outcome == "failed" {
+    // A refused turn may have done work before the limit came: never the whole run again, however the why is worded.
+    if run.outcome == "failed" || run.summary.starts_with(NOT_FINISHED) {
         return false;
     }
     match run.infra.as_str() {
@@ -147,6 +148,9 @@ pub fn infra_retryable(run: &JobRun) -> bool {
         _ => false,
     }
 }
+
+/// How the summary begins of a run whose turn the harness refused.
+pub const NOT_FINISHED: &str = "not finished: ";
 
 /// Attempt `attempt`'s retry delay in ms (attempt 1 failed: wait 1 minute).
 pub fn retry_delay_ms(attempt: i64) -> i64 {

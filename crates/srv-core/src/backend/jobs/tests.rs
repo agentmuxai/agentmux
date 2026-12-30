@@ -21,6 +21,22 @@ fn turn(turn_id: i64, started: i64, ended: Option<i64>, end: Option<&str>, cost:
         cost_usd: cost,
         output_tokens: 120,
         steps: 3,
+        refused: None,
+    }
+}
+
+/// A turn the harness refused ends the run as failed, with why.
+#[test]
+fn a_refused_turn_does_not_end_its_run_as_done() {
+    let mut refused = turn(1_001, 1_001, Some(9_000), Some("completed"), 0.0);
+    refused.refused = Some("Not signed in".into());
+    let end = on_turn(&mut armed(1_000), &refused);
+    let Some(Effect::Finish { infra: status, summary, .. }) = end.last() else { panic!("{end:?}") };
+    assert_eq!((*status, summary.as_str()), (infra::ERROR, "not finished: Not signed in"));
+    // Never the whole run again: not for the sign-in, the account or the limit, nor for a why that reads as transient.
+    for why in ["Not signed in", "Not authenticated", "Account refused", "Usage limit reached", "Overloaded"] {
+        let run = JobRun { infra: (*status).to_string(), summary: format!("{}{why}", policy::NOT_FINISHED), ..Default::default() };
+        assert!(!policy::infra_retryable(&run), "{why}");
     }
 }
 
@@ -41,7 +57,7 @@ fn a_turn_the_fire_started_is_bound_whole_and_ends_with_its_cost() {
         vec![Effect::Finish {
             infra: infra::OK,
             cost: Some(RunCost { cost_usd: 0.3, cost_known: true, output_tokens: 120, steps: 3 }),
-            summary: ""
+            summary: String::new()
         }]
     );
 }
