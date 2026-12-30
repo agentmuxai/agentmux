@@ -410,20 +410,15 @@ pub(crate) fn request_within(
 /// srv stood still through the end of the window: a new one starts, and the banner and the toast show it, so Keep
 /// running can still be pressed.
 fn extend(state: &AppState, request_id: &str, deadline_ms: i64) {
-    let view = {
-        let mut map = entries();
-        let Some(e) = map.get_mut(request_id).filter(|e| e.view.status == "pending") else { return };
-        e.view.deadline_ms = deadline_ms;
-        // Published under the lock, so a Keep running answered meanwhile clears the banner after this, never before.
-        for b in &e.covers {
-            publish_pending(state, b, &e.view);
-        }
-        e.view.clone()
-    };
-    match view.blocks {
-        Some(_) => batch::raise_toast(state, &view),
-        None => raise_toast(state, &view),
+    let mut map = entries();
+    let Some(e) = map.get_mut(request_id).filter(|e| e.view.status == "pending") else { return };
+    e.view.deadline_ms = deadline_ms;
+    // Published and raised under the lock, so a Keep running answered meanwhile takes the banner and the toast down
+    // after this, never before. Neither waits for the lock: the toast's own look at it is on another thread.
+    for b in &e.covers {
+        publish_pending(state, b, &e.view);
     }
+    raise_toast(state, &e.view);
 }
 
 /// Wait out the window (or the user's Keep running / Close now), then run what was asked and settle.
@@ -562,7 +557,13 @@ fn raise_toast(state: &AppState, view: &PendingView) {
         labels: None,
     };
     // `emit_shutdown` reads the block (blocking): off the async workers.
-    tokio::task::spawn_blocking(move || router.emit_shutdown(&block, Some(body), info));
+    tokio::task::spawn_blocking(move || {
+        router.emit_shutdown(&block, Some(body), info);
+        // An answer given while this was on its way retracted a toast that was not there yet.
+        if active_for(&block).is_none() {
+            router.resolve_nonblocking(&block, crate::backend::notify::policy::Family::Shutdown);
+        }
+    });
 }
 
 /// The OS notification's body for a pending shutdown. App-controlled text and

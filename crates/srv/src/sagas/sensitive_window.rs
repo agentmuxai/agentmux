@@ -326,9 +326,11 @@ fn extend(state: &AppState, request_id: &str, deadline_ms: i64) {
         let mut map = entries();
         let Some(e) = map.get_mut(request_id).filter(|e| e.view.status == "pending") else { return };
         e.view.deadline_ms = deadline_ms;
+        // Published under the lock, so a veto answered meanwhile is published after this, never before.
+        state.broker.publish_event::<crate::backend::mps_events::SensitivePending>(&e.view, vec![], REPLAY_EVENTS);
         e.view.clone()
     };
-    state.broker.publish_event::<crate::backend::mps_events::SensitivePending>(&view, vec![], REPLAY_EVENTS);
+    // It takes the lock itself, and takes the toast down again if the countdown settled while it was raised.
     raise_toast(state, &view);
 }
 
