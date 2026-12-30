@@ -480,6 +480,7 @@ impl RunLedger {
     /// Somebody paused `job`. A one-time job that has fired is switched off already, so the sweeps can't tell its pause
     /// from that: the pause itself ends the run waiting for its agent and one waiting for its place. A Run now stays.
     pub fn end_waiting_on_pause(&self, job: &CronJob) {
+        self.end_refused_on_pause(&job.id);
         if job.trigger_kind != "once" {
             return;
         }

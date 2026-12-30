@@ -954,18 +954,32 @@ impl Store {
     }
 
     /// A running run goes back to waiting after a refused turn: `pending`, reason `refused`, `wait` in its links. What
-    /// another channel noted to follow the refused try (`jobs::remote`) goes, so the next try is followed anew.
+    /// of its first try is kept and what goes is listed in `jobs/refused.rs`. Never one called off by a pause.
     pub fn job_run_wait_after_refusal(&self, id: &str, wait: &serde_json::Value) -> Result<bool, StoreError> {
         let conn = self.conn().lock().unwrap();
         let n = conn.execute(
             "UPDATE db_job_runs SET state = ?2, reason = ?3, summary = '',
                     links = json_set(json_remove(CASE WHEN json_valid(links) THEN links ELSE '{}' END,
-                        '$.followed_by_channel', '$.followed_by_pid', '$.followed_at_ms', '$.stop_requested', '$.stop_error'),
+                        '$.followed_by_channel', '$.followed_by_pid', '$.followed_at_ms', '$.stop_requested', '$.stop_error',
+                        '$.sent_from_hold'),
                         '$.refused_wait', json(?4))
-              WHERE id = ?1 AND state = 'running' AND ended_at_ms IS NULL",
+              WHERE id = ?1 AND state = 'running' AND ended_at_ms IS NULL
+                AND NOT (json_valid(links) AND json_extract(links, '$.called_off') IS 1)",
             params![id, state::PENDING, reason::REFUSED, wait.to_string()],
         )?;
         Ok(n > 0)
+    }
+
+    /// End, as missed, every run of `job_id` waiting after a refusal, but a Run now. Returns their ids.
+    pub fn job_runs_end_refused_on_pause(&self, job_id: &str, summary: &str, now_ms: i64) -> Result<Vec<String>, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let mut stmt = conn.prepare(
+            "UPDATE db_job_runs SET state = ?2, summary = ?3, ended_at_ms = ?4
+              WHERE job_id = ?1 AND state = 'pending' AND reason = ?5 AND trigger_kind <> 'manual' AND ended_at_ms IS NULL
+              RETURNING id",
+        )?;
+        let rows = stmt.query_map(params![job_id, state::MISSED, summary, now_ms, reason::REFUSED], |r| r.get(0))?;
+        Ok(rows.collect::<Result<Vec<String>, _>>()?)
     }
 
     /// End a run waiting after a refusal, as missed.

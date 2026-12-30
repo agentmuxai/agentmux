@@ -38,11 +38,15 @@ impl CronScheduler {
             runs.end_refused(&run.id, "not sent again: the schedule was deleted");
             return false;
         };
-        // A Run now, a one-time fire and the last of a limited number are replaced by no later one: they wait a day.
-        // The last is off because it has fired that often, not because someone paused it.
-        let spent = job.max_fires.is_some_and(|max| job.fire_count >= max);
-        let alone = run.trigger == jobs::TRIGGER_MANUAL || job.trigger_kind == jobs::definition::trigger_kind::ONCE || spent;
         let once = job.trigger_kind == jobs::definition::trigger_kind::ONCE;
+        let next = run.scheduled_for_ms.and_then(|slot| jobs::next_slot_after(job, slot));
+        // Whether a later fire will take this one's place: none after the last of a limited number, or when the age
+        // limit comes first.
+        let spent = job.max_fires.is_some_and(|max| job.fire_count >= max);
+        let followed = !spent && next.is_some_and(|at| !is_expired_by_age(job.created_at, job.max_age_secs, at / 1000));
+        // A run nothing replaces waits a day. Its schedule may be off for having no more to fire; a person's pause ends
+        // it at the pause (`jobs::refused`).
+        let alone = run.trigger == jobs::TRIGGER_MANUAL || once || !followed;
         let over = if once && is_expired_by_age(job.created_at, job.max_age_secs, now / 1000) {
             Some(not_finished(run))
         } else if !alone && !job.enabled && !self.within_age_bound(job, now) {
@@ -54,7 +58,7 @@ impl CronScheduler {
                 // From the first fire: each try starts the run anew.
                 now - run.links["waited_since_ms"].as_i64().unwrap_or(run.started_at_ms) > ONCE_LATE_LIMIT_MS
             } else {
-                run.scheduled_for_ms.and_then(|slot| jobs::next_slot_after(job, slot)).is_none_or(|next| next <= now)
+                next.is_some_and(|at| at <= now)
             };
             past.then(|| not_finished(run))
         };

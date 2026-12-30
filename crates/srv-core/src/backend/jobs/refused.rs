@@ -8,6 +8,23 @@
 //!
 //! A try that ends held (`held.rs`) is the hold's from then: a held run is never fired from here, and it lands only once
 //! the agent has acted on the message, so a turn refused before that leaves the message with the hold alone.
+//!
+//! What the first try wrote, and what becomes of it when the run waits again:
+//!
+//! | Written | When the run waits |
+//! |---|---|
+//! | `state`, `reason`, `summary`, `ended_at_ms` | `pending`, `refused`, empty, none |
+//! | `started_at_ms` | set anew by the next try; the first is kept in `links.waited_since_ms`, which a day counts from |
+//! | `block_id`, `target_agent_uid`, `account_id`, `provider` | kept until the next try writes its own |
+//! | `turn_id`, `cost_partial` | kept until the next try's turn is bound |
+//! | cost, tokens, steps, `infra`, `outcome` | not written yet: they come with a finish, or a report, which is work |
+//! | `links.send_again`, `links.waited_since_ms` | kept |
+//! | `links.transcript`, `links.trigger`, `links.drone_run_id` and the other Drone links | kept until the next try writes its own |
+//! | `links.followed_by_channel`, `followed_by_pid`, `followed_at_ms`, `stop_requested`, `stop_error` | cleared, so the next try is followed anew |
+//! | `links.sent_from_hold` | cleared, so the next try's Drone run counts |
+//! | `links.called_off` | a run with it never waits: a pause called it off |
+//! | job `fire_count`, `last_fired` | kept: the fire was counted once, and the next try is not counted |
+//! | job `enabled` | kept. Off after the last fire, or past the age limit, does not stop the run; a person's pause ends it |
 
 use agentmux_common::time::now_ms;
 
@@ -66,6 +83,15 @@ impl RunLedger {
         }
         self.changed(&run.job_id);
         true
+    }
+
+    /// A pause ends the job's waiting runs at once, whichever instance recorded them: the last run of a schedule waits
+    /// although the schedule is off, so being off can't be what tells. A Run now is sent whatever the schedule says.
+    pub(super) fn end_refused_on_pause(&self, job_id: &str) {
+        match self.store.job_runs_end_refused_on_pause(job_id, "not sent again: the schedule is paused", now_ms()) {
+            Ok(ended) => ended.iter().for_each(|id| self.run_changed(id)),
+            Err(e) => tracing::warn!(job_id, error = %e, "jobs: couldn't end a paused job's refused run"),
+        }
     }
 
     /// The next try of a run that waited is a full wait away.

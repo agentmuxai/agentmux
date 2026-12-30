@@ -132,6 +132,36 @@ async fn the_last_allowed_run_is_still_sent_again() {
     due(&rig, &id);
     rig.answer(DELIVERED);
     assert_eq!(rig.sched.deliver_pending().await, 1, "{:?}", run_of(&rig, &id));
+    assert_eq!(rig.sched.deliver_pending().await, 0, "once");
+    assert_eq!(run_of(&rig, &id).state, state::RUNNING);
+}
+
+/// When the age limit comes before the next slot nothing replaces the run, though the schedule is off by then.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_the_age_limit_leaves_alone_is_still_sent_again() {
+    let rig = rig();
+    *rig.present.lock().unwrap() = true;
+    let mut job = make(&rig, "j-old", |_| {});
+    let id = refused(&rig, &job, Some(0)).await;
+    due(&rig, &id);
+    job.max_age_secs = Some(1);
+    rig.store.cron_update_definition(&job).unwrap();
+    // As its own loop turns it off.
+    rig.store.cron_set_enabled("j-old", false).unwrap();
+    rig.answer(DELIVERED);
+    assert_eq!(rig.sched.deliver_pending().await, 1, "{:?}", run_of(&rig, &id));
+}
+
+/// A person's pause ends the run at once, the last of its schedule too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pause_ends_the_last_allowed_run() {
+    let rig = rig();
+    let job = make(&rig, "j-last-paused", |j| j.max_fires = Some(1));
+    let id = refused(&rig, &job, Some(0)).await;
+    rig.ledger.end_waiting_on_pause(&job);
+    let run = run_of(&rig, &id);
+    assert!(run.ended_at_ms.is_some());
+    assert_eq!(run.summary, "not sent again: the schedule is paused");
 }
 
 /// What another channel noted to follow the refused try does not stay for the next.
