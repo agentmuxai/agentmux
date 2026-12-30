@@ -21,7 +21,7 @@ import { WindowCloseConfirm } from "./window-close-confirm";
 import { confirmClosingUnsaved, unsavedBlocks } from "@/app/view/editor/editor-unsaved";
 import { revealForQuestion } from "@/app/view/editor/editor-unsaved-reveal";
 import { forgetUnsavedTextForClose } from "@/app/view/editor/editor-unsaved-text";
-import { confirmFloatingUnsaved } from "./floating-unsaved";
+import { confirmFloatingUnsaved, forgetFloatingUnsaved } from "./floating-unsaved";
 
 /** The setting: warn before closing a window while an agent in it is
  *  mid-turn. Unset is on. */
@@ -183,15 +183,26 @@ export async function requestCloseWindow(): Promise<void> {
     // Unsaved Editor text is asked about first, in the Editor that holds it.
     if (!(await confirmClosingUnsaved(unsavedBlocks(), revealForQuestion))) return;
     // The floating panes go when the last window's close quits AgentMux: each with unsaved text is asked too.
-    const quits = openWindowEntriesAtom().length <= 1 && !runsWithNoWindow();
+    const wouldQuit = () => openWindowEntriesAtom().length <= 1 && !runsWithNoWindow();
+    const quits = wouldQuit();
     if (quits && !(await confirmFloatingUnsaved(unsavedIn))) return;
     const windowId = atoms.muxWindow()?.oid;
     const agents = windowId ? await agentsUnlessAsking(windowId) : [];
     if (!agents) return;
+    const close = async (): Promise<void> => {
+        // Asked above and still the last window: the floating panes forget what was discarded before they are taken down.
+        const storeAgain = quits && wouldQuit() ? await forgetFloatingUnsaved(unsavedIn) : undefined;
+        try {
+            await getApi().closeWindow();
+        } catch (e) {
+            await storeAgain?.();
+            throw e;
+        }
+    };
     const settings = settingsAtom() as Record<string, unknown>;
     const staysRunning = runsWithNoWindow();
     if (closeKeepsAgentsRunning(settings, openWindowEntriesAtom().length, staysRunning) || !warnsBeforeClosing(agents, settings)) {
-        await leave(() => getApi().closeWindow());
+        await leave(close);
         return;
     }
     openModal(WindowCloseConfirm, {
@@ -200,7 +211,7 @@ export async function requestCloseWindow(): Promise<void> {
             if (dontAskAgain) {
                 RpcApi.SetConfigCommand(TabRpcClient, DONT_ASK_AGAIN as any).catch(console.error);
             }
-            leave(() => getApi().closeWindow()).catch(console.error);
+            leave(close).catch(console.error);
         },
     });
 }
