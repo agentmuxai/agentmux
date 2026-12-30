@@ -1094,7 +1094,7 @@ impl QueueDrain {
         // on the host, silently losing the queued message.
         let next_config = {
             let mut inner = inner_arc.lock().unwrap();
-            super::pop_runnable(&mut inner.pending_messages)
+            super::super::pop_runnable(&mut inner.pending_messages)
         };
         if let Some(ctrl) = self_ref_done.upgrade() {
             ctrl.start_queued(
