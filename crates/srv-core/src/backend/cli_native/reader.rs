@@ -74,6 +74,8 @@ pub struct CliNativeReader {
     /// Messages handed to the model whose turn has not ended, by frame uuid.
     inbound: BoundedMap<Event>,
     seen: VecDeque<String>,
+    /// The CLI is compacting its context: what it writes of the model then is not the model acting on a message.
+    compacting: bool,
 }
 
 /// A map that forgets its oldest entry past [`REMEMBERED`].
@@ -113,7 +115,7 @@ impl CliNativeReader {
 
     /// `sent`: the user turns srv writes to this CLI.
     pub fn new(block_id: &str, sent: SentPrompts) -> Self {
-        Self { block_id: block_id.to_string(), sent, sends: BoundedMap::new(), inbound: BoundedMap::new(), seen: VecDeque::new() }
+        Self { block_id: block_id.to_string(), sent, sends: BoundedMap::new(), inbound: BoundedMap::new(), seen: VecDeque::new(), compacting: false }
     }
 
     /// Reads one stdout frame.
@@ -157,7 +159,8 @@ impl CliNativeReader {
         if frame::calls_a_tool(v) {
             self.sent.acted();
         }
-        if frame::model_output(v) {
+        self.compacting = frame::compaction(v).unwrap_or(self.compacting);
+        if !self.compacting && frame::model_output(v) {
             self.sent.worked(frame::calls_a_tool(v));
         }
         for call in frame::send_calls(v) {

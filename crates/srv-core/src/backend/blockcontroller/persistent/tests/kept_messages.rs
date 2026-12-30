@@ -41,6 +41,7 @@ rl.on("line", (line) => {
   fs.appendFileSync(log, text + "\n");
   if (starting) return;
   uuids.push(m.uuid); life(m.uuid, "queued");
+  if (text === "cut") return life(m.uuid, "started");
   if (text === "refuse" || text === "answer") {
     life(m.uuid, "started");
     if (text === "answer") return out({ type: "assistant", message: { content: [{ type: "text", text: "ok" }] } });
@@ -668,4 +669,23 @@ async fn a_disk_copy_ends_with_an_answer_and_goes_back_when_the_turn_is_refused(
         until("the copy to end", || ticket.end().is_some()).await;
         assert_eq!(ticket.end(), Some(end), "{text}");
     }
+}
+
+/// Taken up with nothing done yet, the message keeps its disk copy; the pane's process ended then, it is given again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_disk_copy_stays_until_the_model_acts_and_goes_back_when_the_process_ends_first() {
+    use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd};
+    let p = Pane::new();
+    p.given(&["work"]).await;
+    let (copy, ticket) = QueuedCopy::new();
+    let mut origin = MessageOrigin::from_sender("an-agent");
+    origin.copy = copy;
+    p.c.send_user_message_with_images_from("cut".to_string(), None, Vec::new(), RecordOrigin::new(origin), None, Vec::new()).unwrap();
+    until("the CLI to read it", || p.heard().iter().any(|l| l == "cut")).await;
+    // What the CLI says of it follows; nothing outside shows that it was read.
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(ticket.end(), None, "written and taken up is not yet delivered");
+    p.c.stop_process(false).unwrap();
+    until("the copy to end", || ticket.end().is_some()).await;
+    assert_eq!(ticket.end(), Some(QueuedEnd::Again { counted: true }));
 }

@@ -89,15 +89,13 @@ pub(super) fn is_waiting(mstore: &Store, id: &str) -> bool {
     waiting().iter().any(|w| std::ptr::eq(Arc::as_ptr(&w.mstore), mstore) && w.id == id)
 }
 
-/// A failed try of the row `id`. Its claim is left to run out.
+/// A failed try of the row `id`: its agent's held messages wait, and the last try drops it.
 async fn counted_try(state: &AppState, uid: &str, id: &str, why: &str) -> Result<(), StoreError> {
-    match state.mstore.jekt_held_unread_get(uid, id)? {
-        Some(row) => {
-            super::jekt_held::gave_up_after_a_try(state, &row, why.to_string()).await;
-            Ok(())
-        }
-        None => Ok(()),
+    let Some(row) = state.mstore.jekt_held_unread_get(uid, id)? else { return Ok(()) };
+    if super::jekt_held::gave_up_after_a_try(state, &row, why.to_string()).await {
+        return Ok(());
     }
+    state.mstore.jekt_held_release_claim(id)
 }
 
 /// Finish the copies of the messages that have left their queues, and keep the claim on the rest.

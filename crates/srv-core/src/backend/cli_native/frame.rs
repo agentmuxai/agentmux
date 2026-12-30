@@ -126,6 +126,19 @@ pub fn calls_a_tool(v: &Value) -> bool {
     is(v, "assistant") && v.get("parent_tool_use_id").is_none_or(Value::is_null) && blocks.is_some_and(|b| b.iter().any(|b| is(b, "tool_use")))
 }
 
+/// `Some(true)`: the CLI says it has begun compacting its context; `Some(false)`: that it has finished, or does
+/// something else now.
+pub fn compaction(v: &Value) -> Option<bool> {
+    if !is(v, "system") {
+        return None;
+    }
+    match v.get("subtype").and_then(Value::as_str) {
+        Some("status") => Some(v.get("status").and_then(Value::as_str) == Some("compacting")),
+        Some("compact_boundary") => Some(false),
+        _ => None,
+    }
+}
+
 /// Whether this is something the model said or did in the conversation itself: a block it begins to stream, or one it has
 /// finished. Not a subagent's, and not the frame the CLI makes up for a failure.
 pub fn model_output(v: &Value) -> bool {
@@ -222,6 +235,15 @@ mod tests {
         assert_eq!((p.pid, p.proc_start.as_deref()), (Some(4120954), Some("215691469")));
         assert_eq!((p.claimed_name.as_deref(), p.from_mode.as_deref()), (Some("send-36"), Some("bypass")));
         assert_eq!(p.body, "XS-TEST2 mid-turn hello.");
+    }
+
+    #[test]
+    fn compacting_is_from_the_status_frame_to_the_boundary() {
+        let system = |subtype: &str, status: Value| json!({"type": "system", "subtype": subtype, "status": status});
+        assert_eq!(compaction(&system("status", json!("compacting"))), Some(true));
+        assert_eq!(compaction(&system("status", Value::Null)), Some(false));
+        assert_eq!(compaction(&system("compact_boundary", Value::Null)), Some(false));
+        assert_eq!(compaction(&system("init", Value::Null)), None);
     }
 
     #[test]
