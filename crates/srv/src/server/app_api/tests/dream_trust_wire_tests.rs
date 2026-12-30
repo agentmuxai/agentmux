@@ -147,7 +147,7 @@ async fn a_persons_revert_demotes_the_proposer_that_answered_the_pass_and_nobody
     record(store, "d1", 1, &runner(role::CHECKER, "c1", "openai.gpt-oss-120b-1:0"), 5, 6, &answer());
     assert_eq!(trust_of(store, &key("route", "bedrock", BEDROCK_PROPOSER)).state, State::Trusted);
     // The model's operation was refused and only srv's line applied: nothing of the model's is taken back.
-    store.dream_ops_insert("d1", &[op("refused", 0), op("line", 1)]).unwrap();
+    store.dream_ops_insert("d1", &[op("refused", 0), op("line", 1), op("model", 2)]).unwrap();
     store.dream_checks_insert("d1", &[OpCheck::refused("refused", verdict::BY_CHECKER, "no", "[]", "m"), OpCheck::approved("line", "[]", "")]).unwrap();
     assert!(store.dream_op_set_applied("line", "v1").unwrap());
     record_revert(&state, "d1", NOW);
@@ -156,7 +156,7 @@ async fn a_persons_revert_demotes_the_proposer_that_answered_the_pass_and_nobody
     record(store, "d0", 1, &runner(role::PROPOSER, "p3", "anthropic.claude-haiku-5-5"), 3, 4, &answer());
     record_revert(&state, "d0", NOW);
     assert_eq!(trust_of(store, &key("route", "bedrock", BEDROCK_PROPOSER)).state, State::Trusted, "a pass with no operation changed nothing");
-    applied(store, "d1", "model");
+    assert!(store.dream_op_set_applied("model", "v1").unwrap());
     record_revert(&state, "d1", NOW);
     let after = trust_of(store, &key("route", "bedrock", BEDROCK_PROPOSER));
     assert_eq!(after.state, State::Demoted, "the model that answered is demoted, wherever it was spelled with spaces");

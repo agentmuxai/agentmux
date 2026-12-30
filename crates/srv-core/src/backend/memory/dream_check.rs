@@ -209,8 +209,8 @@ pub fn build(dream_id: &str, ops: &[DreamOp], files: &[MemoryFile], omitted: &[S
 
 /// The prompt for the checker: the operations in the order given, each as its own block, numbered from 1.
 ///
-/// The prompt that asks about `ops`, some of a pass's operations. `all` is every one of them: the line srv added for a note
-/// whose operation is not asked about is still srv's.
+/// `ops` are the operations asked about and `all` is every one of the pass's: the line srv added for a note whose operation
+/// is not asked about is still srv's.
 pub fn build_beside(dream_id: &str, ops: &[DreamOp], all: &[DreamOp], files: &[MemoryFile], omitted: &[String]) -> Prompt {
     let befores: Vec<Vec<(String, String)>> = ops.iter().map(before_of).collect();
     // The files the pass leaves, not the ones it found: an index is judged with the notes the same pass adds and takes away.
