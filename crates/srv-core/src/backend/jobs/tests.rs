@@ -610,6 +610,30 @@ async fn a_run_with_a_held_message_blocks_later_slots_until_the_message_ends() {
     assert_eq!(got, one_waits);
 }
 
+/// A one-time job given another time takes back what it held for the old one, so the new one is sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_one_time_message_gives_way_to_the_new_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap());
+    let rig = rig_with(dir, store, Some(Arc::new(Store::open_in_memory().unwrap())));
+    let now = agentmux_common::time::now_ms();
+    let slot = now - now % HOUR;
+    let mut job = test_job("j-once-held", "", "AgentY", "uid-y", "uid-creator");
+    job.trigger_kind = crate::backend::jobs::definition::trigger_kind::ONCE.to_string();
+    job.once_at_ms = Some(slot - HOUR);
+    job.action_kind = "drone".to_string();
+    rig.store.cron_create(&job).unwrap();
+    rig.sched.install_actions(Arc::new(|_, _| Box::pin(async { crate::backend::cron::ActionOutcome::MessageHeld })));
+
+    let old = rig.sched.fire(&job, Slot::Scheduled(slot - HOUR)).await.run_id.unwrap();
+    job.once_at_ms = Some(slot);
+    let new = rig.sched.fire(&job, Slot::Scheduled(slot)).await.run_id.expect("the new time sends");
+    let old = rig.store.job_run_get(&old).unwrap().unwrap();
+    assert_eq!((old.reason.as_str(), old.ended_at_ms.is_some()), (reason::EXPIRED, true));
+    let new = rig.store.job_run_get(&new).unwrap().unwrap();
+    assert_eq!((new.state.as_str(), new.reason.as_str(), new.ended_at_ms), (state::PENDING, reason::HELD, None));
+}
+
 /// A `drone` job's pending fire goes back through the job's action, never the row's own target and prompt, and one
 /// that still reaches no one waits again.
 #[tokio::test(flavor = "multi_thread")]

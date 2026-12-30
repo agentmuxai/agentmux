@@ -899,21 +899,22 @@ impl CronScheduler {
         if !waits && !called_off {
             return HeldSend::Go;
         }
-        let off = called_off
-            || match jobs_store.cron_get(&run.job_id) {
-                Ok(None) => true,
-                // Run now is sent whatever the schedule says, and a one-time job is off once it has fired: its pause
-                // ends the run itself.
-                Ok(Some(job)) => {
-                    run.trigger != jobs::TRIGGER_MANUAL
-                        && job.trigger_kind != crate::backend::jobs::definition::trigger_kind::ONCE
-                        && !job.enabled
-                        && !self.within_age_bound(&job, agentmux_common::time::now_ms())
-                }
-                Err(_) => return HeldSend::Wait,
-            };
-        if off {
-            runs.held_withdraw(run_id);
+        let taken_back = match jobs_store.cron_get(&run.job_id) {
+            _ if called_off => Some(job_runs::reason::PAUSED),
+            Ok(None) => Some(job_runs::reason::PAUSED),
+            // A one-time job given another time: this message was for the old one.
+            Ok(Some(job)) if jobs::policy::once_retimed(&job, run.scheduled_for_ms) => Some(job_runs::reason::EXPIRED),
+            // Run now is sent whatever the schedule says, and a one-time job is off once it has fired: its pause
+            // ends the run itself.
+            Ok(Some(job)) => (run.trigger != jobs::TRIGGER_MANUAL
+                && job.trigger_kind != crate::backend::jobs::definition::trigger_kind::ONCE
+                && !job.enabled
+                && !self.within_age_bound(&job, agentmux_common::time::now_ms()))
+            .then_some(job_runs::reason::PAUSED),
+            Err(_) => return HeldSend::Wait,
+        };
+        if let Some(why) = taken_back {
+            runs.held_withdraw(run_id, why);
             self.publish_changed();
             return HeldSend::Dropped;
         }

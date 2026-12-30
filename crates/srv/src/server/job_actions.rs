@@ -137,10 +137,11 @@ pub(crate) async fn run_action(state: &AppState, job: CronJob, run_id: &str) -> 
     }
 }
 
-/// Whether the held message `row` is a job run's.
+/// Whether the held message `row` is the one a job run waits for: it goes under the run's own id. A Message step of
+/// a larger job's Drone names the run too, but has its own id, and no run waits for it.
 pub(crate) fn is_a_jobs(row: &crate::backend::storage::jekt_held::HeldJekt) -> bool {
     row.source_agent == crate::backend::reactive::types::DRONE_SENDER
-        && serde_json::from_str::<serde_json::Value>(&row.wan_json).is_ok_and(|kept| kept["drone"]["job_run_id"].as_str().is_some_and(|id| !id.is_empty()))
+        && serde_json::from_str::<serde_json::Value>(&row.wan_json).is_ok_and(|kept| kept["drone"]["job_run_id"] == row.request_id.as_str())
 }
 
 /// Whether the held message `row` may be sent now: a job's is taken back once its job is paused or deleted.
@@ -370,6 +371,8 @@ fn registered_on_this_computer(state: &AppState, agent: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::reactive::types::{DroneRun, InjectionRequest};
+    use crate::server::jekt_hold::held_row;
 
     #[tokio::test]
     async fn a_message_drones_agent_is_away_until_it_registers() {
@@ -396,6 +399,17 @@ mod tests {
         assert!(!holds_while_away(run, start + AWAY_TRY_EVERY_MS), "tried, though no agent here has the name");
         assert!(holds_while_away(run, start + AWAY_TRY_EVERY_MS + 1), "then held until the next one");
         assert!(!holds_while_away(run, start + 2 * AWAY_TRY_EVERY_MS));
+    }
+
+    #[test]
+    fn only_the_message_under_the_runs_own_id_waits_with_its_run() {
+        let req = InjectionRequest {
+            source_agent: Some(crate::backend::reactive::types::DRONE_SENDER.into()),
+            drone_run: Some(Box::new(DroneRun { drone_id: "d1".into(), job_run_id: "run-1".into(), ..Default::default() })),
+            ..Default::default()
+        };
+        assert!(is_a_jobs(&held_row(&req, "run-1".into(), 0)));
+        assert!(!is_a_jobs(&held_row(&req, "a-larger-drones-step".into(), 0)), "Pause all doesn't keep it back");
     }
 
     #[test]

@@ -13,6 +13,7 @@ use std::sync::Mutex;
 use agentmux_common::time::{now_ms, now_secs};
 
 use super::RunLedger;
+use crate::backend::storage::cron::CronJob;
 use crate::backend::storage::StoreError;
 
 /// Set in a run's links when its message went from the hold: its Drone run only held it, and says nothing of how it went.
@@ -63,12 +64,22 @@ impl RunLedger {
         }
     }
 
-    /// Take back the held message of run `run_id`: the run ends `paused`, neither sent nor missed.
-    pub(crate) fn held_withdraw(&self, run_id: &str) {
+    /// Take back what `job` holds for a time it no longer has: a one-time job given another time would find its old
+    /// message waiting, and send nothing at the new one.
+    pub(super) fn withdraw_retimed(&self, job: &CronJob) {
+        for run in self.waiting_here() {
+            if run.job_id == job.id && run.reason == reason::HELD && super::policy::once_retimed(job, run.scheduled_for_ms) {
+                self.held_withdraw(&run.id, reason::EXPIRED);
+            }
+        }
+    }
+
+    /// Take back the held message of run `run_id`: the run ends with `why`, neither sent nor counted as missed.
+    pub(crate) fn held_withdraw(&self, run_id: &str, why: &str) {
         if let Some(Err(e)) = self.mstore.as_ref().map(|m| m.jekt_held_delete_unread(run_id)) {
             tracing::warn!(run_id, error = %e, "jobs: couldn't withdraw a held message");
         }
-        if let Err(e) = self.store.job_run_end_one_pending(run_id, reason::PAUSED, now_ms()) {
+        if let Err(e) = self.store.job_run_end_one_pending(run_id, why, now_ms()) {
             tracing::warn!(run_id, error = %e, "jobs: couldn't end a withdrawn run");
         }
         self.run_changed(run_id);
