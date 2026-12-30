@@ -429,7 +429,7 @@ fn sent_text(to: &str, result: &Value, id: &str) -> Result<String> {
     // `block_id` to the receiving block on local/host delivery
     // (backend/reactive/handler.rs), while the cloud-relay path leaves it
     // `None` because no receiver has seen the message yet
-    // (server/reactive.rs, `try_cloud_relay` — "Queued is not delivered").
+    // (server/reactive.rs, `cloud_relay_verdict` — "Queued is not delivered").
     if result.get("block_id").and_then(|v| v.as_str()).is_some() {
         // srv queues a message while the target's process is starting
         // up, restarting or stopping (SPEC_JEKT_IMMEDIATE_DELIVERY_2026_09_28.md
@@ -586,18 +586,19 @@ fn held_text(to: &str, result: &Value, id: &str) -> Result<String> {
     }
     if result.get("held_reason").and_then(|v| v.as_str()) == Some("peer_offline") {
         let host = result.get("held_host").and_then(|v| v.as_str()).map_or_else(|| "its machine".to_string(), str::to_string);
+        let cloud = result.get("cloud_note").and_then(|v| v.as_str()).map_or_else(String::new, |why| format!(" No copy went through the cloud: {why}"));
         if result.get("peer_answers").and_then(|v| v.as_bool()) == Some(true) {
             return Ok(format!(
                 "HELD for {to} (peer_offline) — not delivered yet. {to} was last on {host}, which answers on the LAN but does not \
                  list {to} yet (a computer just back, or an agent removed there); this AgentMux instance (channel) keeps the \
-                 message and delivers it when {host} lists {to}, for up to 24 hours. Do not resend it.{id}"
+                 message and delivers it when {host} lists {to}, for up to 24 hours. Do not resend it.{cloud}{id}"
             ));
         }
         return Ok(format!(
             "HELD for {to} (peer_offline) — not delivered yet. {to} runs on {host}, which is not \
              answering on the LAN; this AgentMux instance (channel) keeps the message and \
              delivers it when {host} is seen again, for up to 24 hours (the cloud relay would drop \
-             it after 30 minutes). Do not resend it.{id}"
+             it after 30 minutes). Do not resend it.{cloud}{id}"
         ));
     }
     if let Some(why) = result.get("start_blocked").and_then(|v| v.as_str()) {

@@ -148,9 +148,14 @@ fn with_held_copy(mut queued: serde_json::Value, host: &str) -> serde_json::Valu
 
 /// A copy to the cloud relay at once, for a peer that did not take the message while this install is signed in to the relay: the relay
 /// does not always know where the agent runs (its lease may be missing though the machine is up on the cloud), and a hold alone left
-/// such an agent dark for hours. `None` when the relay did not take it (not signed in, a limit, or it said no).
-async fn relay_copy(state: &AppState, req: &InjectionRequest, caller_uid: &str) -> Option<serde_json::Value> {
-    try_cloud_relay(state, req, caller_uid).await
+/// such an agent dark for hours. The first is the relay's answer when it took it; the second, when it would not and says why (a limit,
+/// or the message could not be sealed), is that reason for the sender. Neither when it was not tried or gave none.
+async fn relay_copy(state: &AppState, req: &InjectionRequest, caller_uid: &str) -> (Option<serde_json::Value>, Option<String>) {
+    match super::cloud_relay_verdict(state, req, caller_uid).await {
+        super::CloudVerdict::Accepted(body) => (Some(body), None),
+        super::CloudVerdict::Limited(plain) | super::CloudVerdict::Refused(plain) => (None, Some(plain)),
+        super::CloudVerdict::Skipped | super::CloudVerdict::KeyUsed => (None, None),
+    }
 }
 
 /// The hold itself, for [`hold_for_down_peer`] and [`hold_for_silent_peer`]. A silent peer may have taken the message, so its sender
@@ -167,12 +172,12 @@ async fn hold_for_peer(state: &AppState, req: &InjectionRequest, resp: &Injectio
     }
     // A copy goes to the cloud at once, where the agent may be reachable, and one is kept here for the LAN whatever the relay says of
     // it: what the relay took is not known to have arrived (a copy that came by both ways says on the late one it was sent earlier).
-    let relayed = relay_copy(state, req, caller_uid).await;
+    let (relayed, cloud_note) = relay_copy(state, req, caller_uid).await;
     // The person's words ride only a delivery, not a held row: a sensitive action is never held and sent later as plain words. A copy the
-    // relay took is still the answer; with none, the sender is told it was not sent, except after a silent peer, which may have taken
-    // the message: that is left to the caller's own answer.
+    // relay took is still the answer; with none, a machine that is down is told it was not sent, and the rest is left to the caller's
+    // own answer: a silent peer may have taken the message, and one that does not list the agent leaves the relay's own words to say.
     if let Some(refused) = crate::server::jekt_terms::refuse_hold_of_action(req) {
-        return relayed.or((peer != Peer::Silent).then_some(refused));
+        return relayed.or((peer == Peer::Down).then_some(refused));
     }
     let mut held = crate::server::jekt_hold::held_row(req, resp.request_id.clone(), agentmux_common::time::now_ms());
     held.target_uid = peer_key(name);
@@ -190,6 +195,7 @@ async fn hold_for_peer(state: &AppState, req: &InjectionRequest, resp: &Injectio
             if let Some(queued) = relayed {
                 return Some(with_held_copy(queued, &host));
             }
+            let not_sent = cloud_note.as_deref().map(|why| format!(". No copy went through the cloud: {why}")).unwrap_or_default();
             Some(serde_json::json!({
                 "success": false,
                 "held": true,
@@ -197,9 +203,10 @@ async fn hold_for_peer(state: &AppState, req: &InjectionRequest, resp: &Injectio
                 "retry_when": "peer_online",
                 "held_host": host,
                 "peer_answers": !listed,
+                "cloud_note": cloud_note,
                 "request_id": resp.request_id,
                 "error": format!(
-                    "agent {target} is on {host}, which {trouble} — held on this AgentMux instance for up to 24 h, delivered when {until}"
+                    "agent {target} is on {host}, which {trouble} — held on this AgentMux instance for up to 24 h, delivered when {until}{not_sent}"
                 ),
             }))
         }
@@ -303,7 +310,7 @@ fn sent_again_answer(req: &InjectionRequest, resp: &InjectionResponse, host: &st
 /// What one held message came to on a replay pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Sent {
-    /// Handed on (kept by the peer, or queued at the relay): the row goes.
+    /// Handed on (the peer keeps it, or the receiver has the relay copy): the row goes.
     Gone,
     /// The agent's computer, or the relay for it, says it arrived: the row goes.
     Delivered,
@@ -311,8 +318,9 @@ enum Sent {
     Expired,
     /// Not now: the row stays for the next pass, and so does what is behind it.
     Later,
-    /// The receiver has the relay copy and has not said it gave it to its agent: the row stays and is asked about on the next pass.
-    Taken,
+    /// The relay or the receiver has a copy and nothing says the agent does: the row stays and is asked about on the next pass, and
+    /// the ones behind it go on.
+    Kept,
     /// The peer has the agent and refused it: counted, and dropped after [`MAX_REFUSALS`].
     Refused,
 }
@@ -384,31 +392,61 @@ async fn send_row(state: &AppState, row: &HeldJekt, lan: &Option<(String, String
     }
     match lan {
         // A copy may have gone to the relay when this one was held: sending this one after that one arrived gives it twice.
-        Some((url, auth_key)) => match first_copy(row, &row.request_id).await {
+        Some((url, auth_key)) => match relay_copies(row).await {
             UsedKey::Gone => Sent::Delivered,
-            UsedKey::Taken => Sent::Taken,
+            UsedKey::Taken => Sent::Kept,
             UsedKey::Later | UsedKey::SendAnew => send_over_lan(state, row, url, auth_key).await,
         },
         None => send_over_relay(state, row).await,
     }
 }
 
+/// The id the second relay copy of a held message goes under, once the window of the first ran out.
+fn second_id(row: &HeldJekt) -> String {
+    format!("{}-again", row.request_id)
+}
+
+/// What became of the relay copies of `row`: of the one under its own id, else of the second.
+async fn relay_copies(row: &HeldJekt) -> UsedKey {
+    match first_copy(row, &row.request_id).await {
+        UsedKey::SendAnew => first_copy(row, &second_id(row)).await,
+        used => used,
+    }
+}
+
 async fn send_over_relay(state: &AppState, row: &HeldJekt) -> Sent {
+    match relay_copies(row).await {
+        UsedKey::Gone => return Sent::Delivered,
+        // The receiver has it and may still refuse it or let it expire.
+        UsedKey::Taken => return Sent::Gone,
+        UsedKey::Later => return Sent::Later,
+        UsedKey::SendAnew => {}
+    }
+    // Two relay copies are the most one message gets: after the second it waits for the LAN.
+    if crate::muxbus::relay_watch::receipt_of(&row.source_agent, &second_id(row)).is_some() {
+        return Sent::Kept;
+    }
+    over_relay(row, move |req| async move { super::cloud_relay_verdict(state, &req, &row.audit_source_uid).await }).await
+}
+
+/// `row` put on the relay by `post`. A copy the relay takes says nothing of the agent, so the row is never dropped for it.
+async fn over_relay<F>(row: &HeldJekt, post: impl Fn(InjectionRequest) -> F) -> Sent
+where
+    F: std::future::Future<Output = super::CloudVerdict>,
+{
     let mut req = request_for(row);
     req.message = late_message(row, agentmux_common::time::now_ms());
-    match super::cloud_relay_verdict(state, &req, &row.audit_source_uid).await {
-        super::CloudVerdict::Accepted(_) => Sent::Gone,
+    match post(req.clone()).await {
+        super::CloudVerdict::Accepted(_) => Sent::Kept,
         // The relay holds the copy sent at once under this message's id: what became of that one decides.
-        super::CloudVerdict::KeyUsed => match first_copy(row, req.request_id.as_deref().unwrap_or_default()).await {
+        super::CloudVerdict::KeyUsed => match first_copy(row, &row.request_id).await {
             UsedKey::Gone => Sent::Delivered,
-            // The receiver has it and may still refuse it or let it expire.
             UsedKey::Taken => Sent::Gone,
             UsedKey::Later => Sent::Later,
             UsedKey::SendAnew => {
-                req.request_id = Some(format!("{}-again", row.request_id));
-                match super::cloud_relay_verdict(state, &req, &row.audit_source_uid).await {
-                    // Already held under the new id too: an earlier pass got it there.
-                    super::CloudVerdict::Accepted(_) | super::CloudVerdict::KeyUsed => Sent::Gone,
+                req.request_id = Some(second_id(row));
+                match post(req).await {
+                    super::CloudVerdict::Accepted(_) | super::CloudVerdict::KeyUsed => Sent::Kept,
                     _ => Sent::Later,
                 }
             }
@@ -481,7 +519,7 @@ async fn settle(state: &AppState, row: &HeldJekt, sent: Sent) {
                     end("refused");
                 }
             }
-            Sent::Later | Sent::Taken => {}
+            Sent::Later | Sent::Kept => {}
         }
     })
     .await;

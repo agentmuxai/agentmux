@@ -517,6 +517,24 @@ async fn a_held_message_whose_relay_copy_arrived_is_not_sent_over_the_lan_as_wel
 }
 
 #[tokio::test]
+async fn a_held_message_the_relay_takes_later_is_still_held() {
+    use crate::server::reactive::CloudVerdict;
+    let (req, _) = request("Prelaylater", "req-relay-later");
+    let row = crate::server::jekt_hold::held_row(&req, "req-relay-later".into(), agentmux_common::time::now_ms());
+    let taken = over_relay(&row, |_| async { CloudVerdict::Accepted(serde_json::json!({})) }).await;
+    assert_eq!(taken, Sent::Kept, "the relay having a copy says nothing of the agent");
+    // Its first copy ran out unpicked, and the relay takes the second.
+    let again = over_relay(&row, |req: InjectionRequest| async move {
+        match req.request_id.as_deref() {
+            Some("req-relay-later-again") => CloudVerdict::Accepted(serde_json::json!({})),
+            _ => CloudVerdict::KeyUsed,
+        }
+    })
+    .await;
+    assert_eq!(again, Sent::Kept);
+}
+
+#[tokio::test]
 async fn the_sender_of_a_held_message_is_told_once_it_is_back_that_it_arrived() {
     let state = test_state();
     let _wan = may_send_to_test_peers(&state);
