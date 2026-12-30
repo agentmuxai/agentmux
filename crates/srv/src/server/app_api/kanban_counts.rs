@@ -231,7 +231,7 @@ pub(crate) fn graph_of(store: &crate::backend::storage::store::Store, board: &Bo
 /// The holder state `agent_json` would carry for `item`: its registration's live state, or gone.
 pub(crate) fn holder_state(regs: &[crate::backend::reactive::types::AgentRegistration], mstore: &crate::backend::storage::store::Store, item: &WorkItem) -> Option<&'static str> {
     let reg = holder_of(regs, item)?;
-    Some(agent_state::current_state(mstore, &reg.block_id).map_or("gone", |s| s.as_str()))
+    Some(agent_state::shown_state(mstore, &reg.block_id).map_or("gone", |s| s.as_str()))
 }
 
 /// What the stage counts and the Factory's `line` and `bottlenecks` all read: the tasks of one board (or of

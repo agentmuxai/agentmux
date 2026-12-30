@@ -313,10 +313,12 @@ async fn end_run(
 /// Record the agent as wanted stopped and stop its CLI; a stop that fails leaves it wanted as it was. In one go, and not
 /// earlier in the teardown: a turn that the old CLI still begins would count as begun after the stop.
 fn stop_cli(state: &AppState, block_id: &str, graceful: bool, by_agentmux: Option<&str>) -> Result<(), String> {
-    use crate::server::app_api::agent_attach::{begin_stop, undo_stop};
+    use crate::server::app_api::agent_attach::{begin_stop, tell_the_board, undo_stop};
     let before = begin_stop(state, block_id, by_agentmux);
     let how = if by_agentmux.is_none() { stop_asked_now } else { stop_now };
-    how(block_id, graceful).inspect_err(|_| undo_stop(state, block_id, before))
+    how(block_id, graceful).inspect_err(|_| undo_stop(state, block_id, before))?;
+    tell_the_board(state);
+    Ok(())
 }
 
 fn stop_keeps_background(state: &AppState) -> bool {
