@@ -516,9 +516,11 @@ impl ContainerManager {
                     tracing::info!(container = container_name, reason, "container spec drift detected — recreating");
                     // The image first: if it can't be had (no network), the agent keeps the container it has.
                     self.pull_with_fallback(image, observe).await?;
-                    observe(StartEvent::Rebuilding);
                     match self.keep_aside(container_name).await {
-                        Some(_) => None,
+                        Some(_) => {
+                            observe(StartEvent::Rebuilding);
+                            None
+                        }
                         // Nothing is removed. A login that was unbound must not run again, so then the start is refused; else
                         // it is started as it is, and replaced at a later start.
                         None if self.holds_an_unbound_login(container_name, spec).await => return Err(ContainerError::OldLoginMounted),
