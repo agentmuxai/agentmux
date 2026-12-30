@@ -109,6 +109,12 @@ pub fn section_of(file: &str) -> Option<&str> {
     Some(&rules[..line + rules[line..].find('\n').unwrap_or(rules.len() - line)])
 }
 
+/// The role the seat line of a rules block gives, as it words it (`a **worker**`, `the **foreman**`).
+pub fn role_in(rules: &str) -> Option<&str> {
+    let line = rules.rsplit("\n\n").next()?.strip_prefix("You are **")?;
+    line.split_once(". You answer to ")?.0.split_once("**, ").map(|(_, role)| role)
+}
+
 /// [`block_for`] over definitions that carry their effective seats, once the rules have started.
 fn block_from(defs: &[AgentDefinition], agent_id: &str, with_area: bool) -> String {
     let (Some(rules), Some(def)) = (rules(), defs.iter().find(|d| d.id == agent_id)) else { return String::new() };
