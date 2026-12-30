@@ -152,8 +152,8 @@ env PATH="$STUB_BIN:$PATH" IN_QUEUE=true CI_BUILD_LOG="$log" CI_TRACE_FILE="$TMP
 if grep -q 'CARGO_BUILD_JOBS=1$' <<< "$(grep -E -- '--profile queue' "$log")"; then ok "the queue lane's last build runs with one job"; else bad "the queue lane's last build runs with one job" "$(cat "$log")"; fi
 if grep -q 'CARGO_BUILD_JOBS=2$' <<< "$(grep -E -- '--no-run .*--bin agentmux-srv:' "$log")"; then ok "the server layer's build before it keeps the attempt's jobs"; else bad "the server layer's build before it keeps the attempt's jobs" "$(cat "$log")"; fi
 rm -f "$log"
-env PATH="$STUB_BIN:$PATH" IN_QUEUE="" CI_BUILD_LOG="$log" CI_TRACE_FILE="$TMP/final.trace" bash "$SCRIPT" --attempt 1 > /dev/null 2>&1
-if ! grep -q 'CARGO_BUILD_JOBS=2' "$log" && grep -q 'CARGO_BUILD_JOBS=1' "$log"; then ok "the retry builds everything with one job"; else bad "the retry builds everything with one job" "$(cat "$log")"; fi
+env PATH="$STUB_BIN:$PATH" IN_QUEUE="" CI_FINAL_JOBS=4 CI_BUILD_LOG="$log" CI_TRACE_FILE="$TMP/final.trace" bash "$SCRIPT" --attempt 1 > /dev/null 2>&1
+if ! grep -q 'CARGO_BUILD_JOBS=[24]' "$log" && grep -q 'CARGO_BUILD_JOBS=1' "$log"; then ok "the retry builds everything with one job"; else bad "the retry builds everything with one job" "$(cat "$log")"; fi
 
 echo "the build order"
 # cargo builds a dependency with the features of every package named in a call. A build that names fewer packages than
@@ -212,14 +212,16 @@ if grep -q '^cargo check --tests' "$TMP/half-server.log"; then ok "the server le
 env PATH="$ARGS_BIN:$PATH" IN_QUEUE=true CI_QUEUE_HALF=both CI_BUILD_LOG="$TMP/half-bad.log" CI_TRACE_FILE="$TMP/order.trace" bash "$SCRIPT" --attempt > /dev/null 2>&1
 [ $? -eq 2 ] && ok "an unknown half fails the step" || bad "an unknown half fails the step"
 workflow="$HERE/../.github/workflows/ci-pr.yml"
-if grep -q -F 'CI_QUEUE_HALF: ${{ matrix.half }}' "$workflow" && grep -q -F 'half: [server, core]' "$workflow"; then ok "the workflow runs both halves"; else bad "the workflow runs both halves"; fi
+if grep -q -F 'CI_QUEUE_HALF: ${{ matrix.half }}' "$workflow" && grep -q -F '["server", "integration", "core"]' "$workflow"; then ok "the workflow runs every leg"; else bad "the workflow runs every leg"; fi
 
-echo "a pull request's two legs"
+echo "a pull request's three legs"
 # With no half named: cargo's default targets. A half names its own, in every call, and the two share none.
-for half in all server core; do
+for half in all server integration core; do
+    runs=3
     case "$half" in
         all) want="" ;;
-        server) want="--bins --test * --examples" ;;
+        server) want="--bins --examples" ;;
+        integration) want="--test *"; runs=2 ;;
         core) want="--lib" ;;
     esac
     log="$TMP/pr-$half.log"
@@ -227,7 +229,7 @@ for half in all server core; do
     env PATH="$ARGS_BIN:$PATH" IN_QUEUE=false CI_QUEUE_HALF=$half CI_BINDINGS_CHECK=/dev/null CI_BUILD_LOG="$log" CI_TRACE_FILE="$TMP/order.trace" bash "$SCRIPT" --attempt > /dev/null 2>&1
     got=$(grep '^cargo nextest run' "$log" | sed -E 's/^cargo nextest run( --no-run)? --profile ci//; s/ -p [^ ]+//g; s/ -E .*//; s/^ //' | sort -u)
     calls=$(grep -c '^cargo nextest run' "$log")
-    [ "$calls" -eq 3 ] && [ "$got" = "$want" ] && ok "pull request, $half: its targets, in the build and both runs" || bad "pull request, $half: its targets" "$calls calls: $(cat "$log")"
+    [ "$calls" -eq "$runs" ] && [ "$got" = "$want" ] && ok "pull request, $half: its targets, in the build and the runs" || bad "pull request, $half: its targets" "$calls calls: $(cat "$log")"
     # Only the libraries' leg builds the wrapper on its own: the others build it with its integration tests.
     want=0
     [ "$half" = core ] && want=1
@@ -246,7 +248,7 @@ rm -f "$log"
 env PATH="$ARGS_BIN:$PATH" IN_QUEUE=false CI_QUEUE_HALF=server CI_PHASE=archive CI_ARCHIVE_FILE="$TMP/a.tar.zst" CI_BINDINGS_CHECK=/dev/null CI_BUILD_LOG="$log" CI_TRACE_FILE="$TMP/order.trace" bash "$SCRIPT" --attempt > /dev/null 2>&1
 order=$(grep '^cargo ' "$log" | sed -E 's/ -p [^ ]+//g' | tr '\n' '|')
 case "$order" in
-    "cargo nextest run --profile ci --bins --test * --examples -E test(export_bindings)|cargo nextest archive --bins --test * --examples --archive-file $TMP/a.tar.zst|") ok "the archive phase makes the types and packs the tests, without building or running them again" ;;
+    "cargo nextest run --profile ci --bins --examples -E test(export_bindings)|cargo nextest archive --bins --examples --archive-file $TMP/a.tar.zst|") ok "the archive phase makes the types and packs the tests, without building or running them again" ;;
     *) bad "the archive phase makes the types and packs the tests" "$order" ;;
 esac
 

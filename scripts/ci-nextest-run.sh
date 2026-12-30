@@ -306,9 +306,11 @@ attempt() {
     local phase="${CI_PHASE:-}"
     local half="${CI_QUEUE_HALF:-all}"
     case "$half" in
-        all | server | core) ;;
-        *) echo "ci-nextest-run: CI_QUEUE_HALF is all, server or core, not '$half'" >&2; return 2 ;;
+        all | server | integration | core) ;;
+        *) echo "ci-nextest-run: CI_QUEUE_HALF is all, server, integration or core, not '$half'" >&2; return 2 ;;
     esac
+    # A retry asks for one job (see main): that holds for the last build too, however many the first attempt had.
+    [ "$CARGO_JOBS" = 1 ] && FINAL_JOBS=1
     if [ "${IN_QUEUE:-}" = true ]; then
         # The merge queue skips the first call below. It built the core's test harness on its own (`--lib`), and the run's
         # call built it again: a queue run on 2026-11-24 (job 138636759675) spent 13.2 of its 14.4 minutes compiling, and
@@ -328,6 +330,7 @@ attempt() {
             all) targets="--lib --bin agentmux-srv --bin agentmux-mcp --test spawn_no_window_inventory" ;;
             server) targets="--bin agentmux-srv --bin agentmux-mcp --test spawn_no_window_inventory" ;;
             core) targets="--lib" ;;
+            integration) echo "ci-nextest-run: the merge queue has no integration leg" >&2; return 2 ;;
         esac
         if [ "$half" != core ] && [ "$phase" != test ]; then
             # shellcheck disable=SC2086 # pkgs is a list of arguments
@@ -360,12 +363,15 @@ attempt() {
     # queue, which names fewer targets, builds them once). With one job there is one rustc at a time, the peak the last
     # build already had (about 12 GB), so the staged builds protected nothing the one job does not. The dependencies
     # come from the cache; a PR that changes the lock file compiles them here with one job.
-    # A PR and a push to main run this as two legs too (CI_QUEUE_HALF, as above). With no half named, cargo's default
-    # targets: one run does both (release-core.yml). `server` is every other target that holds tests, so that with `core`
-    # (the libraries') nothing is left out.
+    # A PR and a push to main run this as three legs (CI_QUEUE_HALF, as above). With no half named, cargo's default
+    # targets: one run does all of it (release-core.yml). `core` is the libraries' tests, `server` the programs' (and the
+    # examples), `integration` the integration tests with the programs they start, so that together nothing is left out.
+    # The server crate's two big compiles, its test harness and its program, are in different legs, so they never share
+    # a runner (measured 2026-12-29: about 6 minutes against 14 in one leg).
     local targets=()
     case "$half" in
-        server) targets=(--bins --test '*' --examples) ;;
+        server) targets=(--bins --examples) ;;
+        integration) targets=(--test '*') ;;
         core) targets=(--lib) ;;
     esac
     if [ "$phase" != test ] && [ "$phase" != archive ]; then
@@ -384,9 +390,12 @@ attempt() {
     # The generated RPC types first. ts-rs writes them from its export_bindings tests, which take seconds once the build
     # is there; a stale one used to be said only by the job's "RPC bindings are current" step, after the whole run, about
     # an hour after the job began (2026-12-25, twice). That step stays and decides the same way.
-    # shellcheck disable=SC2086
-    cargo nextest run --profile ci $pkgs "${targets[@]}" -E 'test(export_bindings)' 2>&1 | tee -a "$BUILD_LOG" || return $?
-    bash "${CI_BINDINGS_CHECK:-$(dirname "$SELF")/check-rpc-bindings.sh}" --check-only 2>&1 | tee -a "$BUILD_LOG" || return $?
+    # The integration tests hold none of the export tests, and nextest fails a run that finds none.
+    if [ "$half" != integration ]; then
+        # shellcheck disable=SC2086
+        cargo nextest run --profile ci $pkgs "${targets[@]}" -E 'test(export_bindings)' 2>&1 | tee -a "$BUILD_LOG" || return $?
+        bash "${CI_BINDINGS_CHECK:-$(dirname "$SELF")/check-rpc-bindings.sh}" --check-only 2>&1 | tee -a "$BUILD_LOG" || return $?
+    fi
     if [ "$phase" = archive ]; then
         # shellcheck disable=SC2086
         cargo nextest archive $pkgs "${targets[@]}" --archive-file "${CI_ARCHIVE_FILE:?}" 2>&1 | tee -a "$BUILD_LOG"

@@ -322,7 +322,7 @@ jobs:
           fi
 
   rust:
-    name: check --tests + test (${{ matrix.os }}${{ matrix.half == 'core' && ', server core' || '' }})
+    name: check --tests + test (${{ matrix.os }}${{ matrix.half == 'core' && ', server core' || matrix.half == 'integration' && ', integration' || '' }})
     needs: changes
     # `!= 'false'` rather than `== 'true'`, and `!cancelled()` rather than the
     # default implicit success(), are both load-bearing. If the `changes` job
@@ -341,9 +341,12 @@ jobs:
         # the server core's among them; `server` builds the other targets, the server layer's harness among them (and in
         # the queue checks the other crates). Together they run what one leg would (scripts/ci-nextest-run.sh,
         # CI_QUEUE_HALF). Windows only compile-checks, so it has the one leg.
-        half: [server, core]
+        # Since 2026-12-29, outside the queue, `server` is split again: `integration` builds the integration tests and the
+        # programs they start, so the server crate's two big compiles run side by side on two runners.
+        half: ${{ fromJSON(needs.changes.outputs.queue == 'true' && '["server", "core"]' || '["server", "integration", "core"]') }}
         exclude:
           - { os: windows-latest, half: core }
+          - { os: windows-latest, half: integration }
     runs-on: ${{ matrix.os }}
     # Test binaries with line tables only, not full debug info: backtraces
     # keep file and line, and the biggest part of codegen and link time for 18
@@ -572,8 +575,8 @@ jobs:
           # copy of what main saves a few minutes after the merge, and the repository's Actions cache is capped at
           # 10 GB, where every copy evicts the least recently used entry, and the nightly's, read once a day, is that.
           # Every job below that also runs on a push to main does the same; the `cef-crate` job is the one that does not.
-          # The two Ubuntu legs have the same cache key, so one of them saves.
-          save-if: ${{ github.event_name == 'push' && matrix.half != 'core' }}
+          # The Ubuntu legs have the same cache key, so one of them saves.
+          save-if: ${{ github.event_name == 'push' && matrix.half == 'server' }}
 
       # CEF-free crates only — see the workflow header comment for why
       # agentmux-cef is excluded here (it has its own path-conditional
@@ -638,6 +641,9 @@ jobs:
           IN_QUEUE: ${{ needs.changes.outputs.queue }}
           CI_PHASE: build
           CI_QUEUE_HALF: ${{ matrix.half }}
+          # The server core is one crate's compile, so more jobs shorten it (measured 2026-12-29: 10 minutes against 13,
+          # the same memory peak). The other legs, and the queue, keep one job for the last build.
+          CI_FINAL_JOBS: ${{ matrix.half == 'core' && needs.changes.outputs.queue != 'true' && 4 || 1 }}
           # The compile's memory ceiling, under the script's 14 GB: at 14 GB the build reached the ceiling and left the
           # runner about 1.6 GB of its 15.6 (2026-12-28). What it wants past this is swapped inside its own cgroup.
           CI_MEM_MAX: 12G
@@ -674,7 +680,7 @@ jobs:
           IN_QUEUE: ${{ needs.changes.outputs.queue }}
           # Outside the merge queue the server half's tests run on the `rust-linux-tests` runners, so here they are only
           # packed for them.
-          CI_PHASE: ${{ matrix.half == 'server' && needs.changes.outputs.queue != 'true' && 'archive' || 'test' }}
+          CI_PHASE: ${{ matrix.half != 'core' && needs.changes.outputs.queue != 'true' && 'archive' || 'test' }}
           CI_ARCHIVE_FILE: ${{ runner.temp }}/nextest-linux.tar.zst
           CI_QUEUE_HALF: ${{ matrix.half }}
           CI_ATTEMPT1_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 120 || 1200 }}
@@ -735,7 +741,7 @@ jobs:
       # core's and common's on `core`, the server layer's on `server`).
       # See scripts/check-rpc-bindings.sh.
       - name: RPC bindings are current
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-latest' && matrix.half != 'integration'
         run: bash scripts/check-rpc-bindings.sh --check-only
 
       # ts-rs ignores a serde attribute item it can't parse, so the generated
@@ -745,15 +751,15 @@ jobs:
       # printed (the derive warns on every compile of these crates), so nothing
       # compiles twice. See scripts/check-tsrs-serde-warnings.mjs and #4802.
       - name: ts-rs parses every serde attribute
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-latest' && matrix.half != 'integration'
         run: node scripts/check-tsrs-serde-warnings.mjs --log "$RUNNER_TEMP/nextest-build.log"
 
       - uses: actions/upload-artifact@v4
         id: upload_nextest_linux_archive
-        if: matrix.os == 'ubuntu-latest' && matrix.half == 'server' && needs.changes.outputs.queue != 'true'
+        if: matrix.os == 'ubuntu-latest' && matrix.half != 'core' && needs.changes.outputs.queue != 'true'
         continue-on-error: true
         with:
-          name: nextest-linux-archive
+          name: nextest-linux-archive-${{ matrix.half }}
           path: ${{ runner.temp }}/nextest-linux.tar.zst
           # Only this run's test runners read it.
           retention-days: 1
@@ -767,21 +773,21 @@ jobs:
         if: steps.upload_nextest_linux_archive.outcome == 'failure'
         with:
           overwrite: true
-          name: nextest-linux-archive
+          name: nextest-linux-archive-${{ matrix.half }}
           path: ${{ runner.temp }}/nextest-linux.tar.zst
           # Only this run's test runners read it.
           retention-days: 1
           compression-level: 0
 
-  # The server half's tests (every program's unit tests and the integration tests), built once by the `rust` job's
-  # server leg and run here in three parts. nextest numbers the tests in one fixed order, so the three are disjoint and
+  # The server half's tests (every program's unit tests and the integration tests), each built once by its leg of the
+  # `rust` job and run here in three parts. nextest numbers the tests in one fixed order, so the three are disjoint and
   # together are all of them. Required, like the leg that builds them.
   rust-linux-tests:
     name: nextest (ubuntu-latest, server ${{ matrix.shard }}/3)
     needs: [changes, rust]
     if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' && needs.changes.outputs.queue != 'true' && needs.rust.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -820,17 +826,26 @@ jobs:
         uses: taiki-e/install-action@nextest
       - uses: actions/download-artifact@v4
         with:
-          name: nextest-linux-archive
-          path: ${{ runner.temp }}/nextest-archive
+          name: nextest-linux-archive-server
+          path: ${{ runner.temp }}/nextest-server
+      - uses: actions/download-artifact@v4
+        with:
+          name: nextest-linux-archive-integration
+          path: ${{ runner.temp }}/nextest-integration
       # A debug build of some dependencies reads their files from the cargo registry source folder it was compiled
       # from, and nothing is compiled here.
       - name: Fetch the crate sources the tests read at run time
         run: cargo fetch --locked --target x86_64-unknown-linux-gnu
       # Unpacked into the checkout: the integration tests spawn the crates' binaries by the absolute path the building
-      # runner compiled into them, and this runner's checkout has the same path.
-      - name: cargo nextest (server half, one third)
+      # runner compiled into them, and this runner's checkout has the same path. They go first, so the programs are there
+      # for the programs' own tests too, as they were when one build made both.
+      - name: cargo nextest (integration tests, one third)
+        timeout-minutes: 15
+        run: cargo nextest run --profile ci --archive-file "$RUNNER_TEMP/nextest-integration/nextest-linux.tar.zst" --extract-to "$GITHUB_WORKSPACE" --workspace-remap "$GITHUB_WORKSPACE" --partition count:${{ matrix.shard }}/3
+      - name: cargo nextest (the programs' tests, one third)
+        if: ${{ !cancelled() }}
         timeout-minutes: 20
-        run: cargo nextest run --profile ci --archive-file "$RUNNER_TEMP/nextest-archive/nextest-linux.tar.zst" --extract-to "$GITHUB_WORKSPACE" --workspace-remap "$GITHUB_WORKSPACE" --partition count:${{ matrix.shard }}/3
+        run: cargo nextest run --profile ci --archive-file "$RUNNER_TEMP/nextest-server/nextest-linux.tar.zst" --extract-to "$GITHUB_WORKSPACE" --extract-overwrite --workspace-remap "$GITHUB_WORKSPACE" --partition count:${{ matrix.shard }}/3
 
   # nextest does not run doctests. These four are the CEF-free crates with a library target (the nightly runs the same
   # four). Their own job, beside the test builds instead of after one of them.
