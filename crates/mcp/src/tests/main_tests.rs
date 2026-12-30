@@ -354,8 +354,9 @@ fn a_message_that_went_by_the_relay_and_is_also_held_says_so() {
     let t = send_message_outcome("Posa", &json!({ "success": true, "request_id": "inj-1", "held_copy_host": "Atrium" })).unwrap();
     assert!(t.starts_with("QUEUED for Posa via the cloud relay"), "{t}");
     assert!(t.contains("A copy is also held on this AgentMux for up to 24 hours and sent over the LAN when Atrium can be reached"), "{t}");
+    assert!(!t.contains("time to send it again") && t.contains("Do not send it again"), "{t}");
     let plain = send_message_outcome("Posa", &json!({ "success": true, "request_id": "inj-1" })).unwrap();
-    assert!(!plain.contains("also held"), "{plain}");
+    assert!(!plain.contains("also held") && plain.contains("time to send it again"), "{plain}");
 }
 
 /// The order srv's answer fields are read in, which decides the reply when several are set,

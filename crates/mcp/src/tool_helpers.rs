@@ -469,6 +469,15 @@ fn sent_text(to: &str, result: &Value, id: &str) -> Result<String> {
         }
         None => String::new(),
     };
+    // When to send again. Never while a copy is held here: how that one ends is told, and a second send is a second message.
+    let again = if result.get("held_copy_host").and_then(|v| v.as_str()).is_some() {
+        "Do not send it again: you are told how the held copy ends.".to_string()
+    } else {
+        format!(
+            "If {to} has not written to you by then, you get a note that it was never confirmed, and that is the time to \
+             send it again."
+        )
+    };
     // A copy also kept on this AgentMux for a LAN peer that did not take it: said, so the sender knows both paths are open.
     let kept = match result.get("held_copy_host").and_then(|v| v.as_str()) {
         Some(host) => format!(
@@ -489,9 +498,8 @@ fn sent_text(to: &str, result: &Value, id: &str) -> Result<String> {
          it; their AgentMux picks it up when it next syncs, and the relay drops it after {window} \
          if nothing does (which is what happens if that instance stays offline). When their AgentMux \
          has it, it answers with a receipt: Message receipt with this message's id says if it \
-         arrived, so look there before sending it again. If {to} has not written \
-         to you by then, you get a note that it was never confirmed, and that is the time to \
-         send it again. You get this same result for an agent name that \
+         arrived, so look there before sending it again. {again} \
+         You get this same result for an agent name that \
          does not exist anywhere, so check the spelling against Agents list if you \
          expected local delivery.{kept}{meant}{nowhere_near}{not_yours}{id}"
     ))

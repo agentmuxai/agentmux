@@ -196,6 +196,7 @@ async fn hold_for_peer(state: &AppState, req: &InjectionRequest, resp: &Injectio
     let (trouble, until) = if listed { ("is not answering", "it is seen again") } else { ("does not list it yet", "it does") };
     match outcome {
         Ok(HoldOutcome::Held | HoldOutcome::AlreadyHeld) => {
+            crate::muxbus::relay_watch::held_here(&resp.request_id);
             tracing::info!(target = %target, host = %host, relayed = relayed.is_some(), listed, "peer jekt: the agent could not be reached on its machine, holding the message");
             if let Some(queued) = relayed {
                 return Some(with_held_copy(queued, &host));
@@ -441,7 +442,10 @@ async fn send_over_relay(state: &AppState, row: &HeldJekt) -> Sent {
     if crate::muxbus::relay_watch::receipt_of(&row.source_agent, &second_id(row)).is_some() {
         return Sent::Kept;
     }
-    over_relay(row, move |req| async move { super::cloud_relay_verdict(state, &req, &row.audit_source_uid).await }).await
+    let sent = over_relay(row, move |req| async move { super::cloud_relay_verdict(state, &req, &row.audit_source_uid).await }).await;
+    // The copy just posted is watched too, and this row still answers for it.
+    crate::muxbus::relay_watch::held_here(&row.request_id);
+    sent
 }
 
 /// `row` put on the relay by `post`. A copy the relay takes says nothing of the agent, so the row is never dropped for it.
