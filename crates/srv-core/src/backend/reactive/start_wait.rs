@@ -19,8 +19,6 @@ struct Wait {
     block_id: String,
     until: Instant,
     began_ms: i64,
-    /// When a new message last had the row tried.
-    send_tried: Option<Instant>,
 }
 
 /// By the agent's UID.
@@ -29,12 +27,17 @@ fn waits() -> MutexGuard<'static, HashMap<String, Wait>> {
     WAITS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// When a new message last had each agent's row tried. Apart from the waits, which a try ends and begins again: however
+/// those come and go, messages have a row tried at most once in each [`WAIT`].
+fn send_tries() -> MutexGuard<'static, HashMap<String, Instant>> {
+    static TRIES: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+    TRIES.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// A try to deliver to `agent`, on `block_id`, failed.
 pub fn begin(agent: &str, block_id: &str) {
-    let mut waits = waits();
-    let send_tried = waits.get(agent).and_then(|wait| wait.send_tried);
-    let wait = Wait { block_id: block_id.to_string(), until: Instant::now() + WAIT, began_ms: agentmux_common::time::now_ms(), send_tried };
-    waits.insert(agent.to_string(), wait);
+    let wait = Wait { block_id: block_id.to_string(), until: Instant::now() + WAIT, began_ms: agentmux_common::time::now_ms() };
+    waits().insert(agent.to_string(), wait);
 }
 
 /// Whether the sweep leaves `agent` alone now. `activity` is its session's (`cold_hold::session_activity`): a turn in
@@ -55,10 +58,11 @@ pub fn let_a_send_try(agent: &str) -> bool {
     {
         let mut waits = waits();
         let Some(wait) = waits.get_mut(agent) else { return false };
-        if wait.send_tried.is_some_and(|at| at.elapsed() < WAIT) {
+        let mut tries = send_tries();
+        if tries.get(agent).is_some_and(|at| at.elapsed() < WAIT) {
             return false;
         }
-        wait.send_tried = Some(Instant::now());
+        tries.insert(agent.to_string(), Instant::now());
         wait.until = Instant::now();
     }
     super::held_jekt_wake().notify_one();
@@ -104,6 +108,7 @@ mod tests {
         end(block);
         assert!(!waiting(agent, block, None));
         begin(agent, block);
+        assert!(!let_a_send_try(agent), "nor after a start that ended the wait and then failed");
         assert!(!waiting(agent, block, Some((true, None))), "a turn is running");
         begin(agent, block);
         assert!(!waiting(agent, "block-start-wait-moved", None), "it moved to another pane");
