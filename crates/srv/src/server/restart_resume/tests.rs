@@ -448,12 +448,12 @@ fn an_exit_that_overlaps_the_resume_keeps_its_own_list() {
     // arrives and must not delete the next start's list.
     let recorded = Mutex::new(false);
     write_running(dir.path(), &["a".to_string()]);
-    save_exit_snapshot(&recorded, dir.path(), &["a".to_string(), "b".to_string()]);
+    save_exit_snapshot(&recorded, dir.path(), &["a".to_string(), "b".to_string()], &[]);
     spend_start_snapshot(&recorded, dir.path());
     assert_eq!(read_running(dir.path()), vec!["a".to_string(), "b".to_string()]);
     // An exit with nothing running still removes the file, and still counts as the exit's write.
     let recorded = Mutex::new(false);
-    save_exit_snapshot(&recorded, dir.path(), &[]);
+    save_exit_snapshot(&recorded, dir.path(), &[], &[]);
     assert!(read_running(dir.path()).is_empty());
     assert!(*recorded.lock().unwrap());
 }
@@ -862,6 +862,32 @@ async fn two_unlocks_start_the_waiting_agents_in_turn_and_an_exit_between_two_ke
     assert!(lock_wait::parked_uids().is_empty());
     blockcontroller::delete_controller(&first);
     blockcontroller::delete_controller(&second);
+}
+
+/// A handed-over agent has no block here, so no list of blocks brings it back: a quit before the unlock has to leave it
+/// for the next start's own starts, which the handover does not name again.
+#[tokio::test]
+async fn a_handed_over_agent_waiting_for_the_unlock_is_wanted_again_after_a_quit() {
+    if crate::test_support::ran_in_own_process() { return; }
+    let state = test_state();
+    let (_ws, _tabs) = seed_workspace(&state, 1).await;
+    definition_only(&state, "ag-handed", 0, "claude");
+    crate::backend::vault::seal::store_test_key();
+    start_with_the_keyring_locked();
+    lock_wait::note_if_locked(lock_wait::Waiting::Extra { uid: "ag-handed".into() });
+
+    let dir = tempfile::tempdir().unwrap();
+    save_exit_snapshot(&Mutex::new(false), dir.path(), &to_record(&state, &HashSet::new(), Vec::new()), &extra_to_record(&state, Vec::new()));
+
+    let both = vec!["ag-handed".to_string(), "ag-new".to_string()];
+    let next = extra_at_start(Some(dir.path()), Vec::new());
+    assert_eq!(extra_wanted(&state, &next), vec!["ag-handed".to_string()]);
+    assert_eq!(extra_at_start(Some(dir.path()), vec!["ag-new".to_string()]), both, "beside what this start's handover names");
+    // A quit before the next start has come to them carries them on.
+    assert_eq!(extra_to_record(&state, vec!["ag-new".to_string()]), both);
+    // The resume has run: the list is spent.
+    spend_start_snapshot(&Mutex::new(false), dir.path());
+    assert!(extra_at_start(Some(dir.path()), Vec::new()).is_empty());
 }
 
 #[tokio::test]
