@@ -178,6 +178,10 @@ pub struct InjectionRequest {
     /// it never travels (the receiving end renders its own).
     #[serde(skip)]
     pub marker_target: Option<String>,
+    /// A held message that is given once more (`HeldJekt::is_again`): the body says so above the words, which keep the
+    /// whole of their length limit. Server-set only, as `marker_target`.
+    #[serde(skip)]
+    pub given_again: bool,
     pub message: String,
     /// What a checked Jekt v2 envelope proved (kind, reply, priority, expiry): the marker says `V=2` and shows it. Set only by
     /// srv, once it has opened an envelope carried in `message`. `skip` keeps it out of both directions, so no request body
@@ -532,7 +536,7 @@ pub struct InjectionRequest {
     /// (`wan_sig_stale`, `wan_sig_replay`, `wan_key_unavailable`,
     /// `wan_cert_invalid`, `wan_key_revoked`, …) — audit only, never rendered. One exception: with
     /// `wan_instance_pin_mismatch` the delivered message opens with `wan_detail`
-    /// (`sanitize::with_wan_pin_note`).
+    /// (`sanitize::with_body_notes`).
     #[serde(skip_deserializing, default, skip_serializing_if = "Option::is_none")]
     pub wan_reason: Option<String>,
     /// The cause behind `wan_reason`, when there is one to read (e.g.

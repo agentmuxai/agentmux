@@ -219,7 +219,7 @@ mod tests {
         assert_eq!(row.attempts, 0, "a refusal is not a failed try");
         assert!(super::super::jekt_held::waits_after_a_failed_try(&state, "uid-again"), "not at once");
         let given = crate::backend::reactive::held_request::request_from_held(&row);
-        assert!(given.message.starts_with("(Sent again:") && given.message.ends_with("hello"), "{}", given.message);
+        assert!(given.given_again && given.message == "hello", "{}", given.message);
         assert!(state.mstore.jekt_held_claim_for_replay("req-again", agentmux_common::time::now_ms()).unwrap());
     }
 
