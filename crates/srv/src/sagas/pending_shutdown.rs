@@ -623,9 +623,17 @@ pub fn audit_note(state: &AppState, v: &PendingView, by: &str, via: &str) -> Str
     }
 }
 
+/// A cleared request is no longer true: a window that connects or reconnects is not sent its `-pending` again. The
+/// two events are replayed in the order the window subscribed to them, so a `-cleared` sent first would leave the banner.
+fn forget_pending(state: &AppState, block_id: &str) {
+    let scope = format!("block:{block_id}");
+    state.broker.forget_event_history(crate::backend::shutdown_events::EVENT_SHUTDOWN_PENDING, &scope);
+}
+
 fn cleared(state: &AppState, v: &PendingView, outcome: &str) {
     let data = PendingClearedEvent { block_id: v.block_id.clone(), request_id: v.request_id.clone(), outcome: outcome.to_string() };
     for b in covers_of(&v.request_id) {
+        forget_pending(state, &b);
         state.broker.publish_event::<crate::backend::mps_events::AgentShutdownPendingCleared>(&data, vec![format!("block:{b}")], 1);
     }
     if let Some(router) = notify_router(state) {
@@ -899,6 +907,8 @@ mod tests {
         let v = request(&state, "blk-p2", "Korp", "QuitSelf", "done", Action::SelfQuit { detail: String::new() });
         assert_eq!(keep(&state, "blk-p2", &v.request_id), "kept_by_user");
         assert_eq!(status(&v.request_id).unwrap().status, "kept_by_user");
+        let replayable = state.broker.read_event_history(EVENT_SHUTDOWN_PENDING, "block:blk-p2", 8);
+        assert!(replayable.is_empty(), "a kept request is not sent to a window that reconnects");
         assert_eq!(active_for("blk-p2"), None);
         assert_eq!(keep(&state, "blk-p2", &v.request_id), "too_late");
         assert_eq!(keep(&state, "some-other-block", &v.request_id), "too_late", "only the block it was for");
