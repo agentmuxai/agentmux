@@ -139,6 +139,10 @@ async fn only_who_may_set_a_seated_agents_seat_may_change_what_it_is_told() {
     assert!(told(&state, &held).contains("You review each pull request"));
     undo_of(&state, &me, &slug, &listed).unwrap_or_else(|e| panic!("{}", e.text()));
     assert!(!told(&state, &held).contains("You review each pull request"));
+
+    // A deleted agent stays listed but is told nothing, so it holds nobody back.
+    state.mstore.agent_def_delete(&built.id).unwrap();
+    retold(&other, "Build it all.").unwrap_or_else(|e| panic!("{}", e.text()));
 }
 
 #[tokio::test]

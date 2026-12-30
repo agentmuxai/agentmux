@@ -275,13 +275,20 @@ fn may_write(state: &AppState, actor: &Actor, id: &str) -> Result<(), String> {
     may_change_seat(&state.mstore, &defs, SeatCaller::Agent(&actor.uid), id, role.as_deref())
 }
 
+/// Whether the agent `id` was deleted. The factory still lists it, but it is told nothing, so no right over its seat is
+/// asked for. A failed read is not "deleted".
+fn is_gone(state: &AppState, id: &str) -> Result<bool, Refused> {
+    let def = state.mstore.agent_def_get_strict(id).map_err(|e| Refused::new(e.to_string()))?;
+    Ok(def.is_none())
+}
+
 /// A seat's instructions go into the rules of every agent the factory lists in that seat, so changing them takes the
 /// right to set each such agent's seat, as seating it did. `before` and `after` are the record's document.
 pub(super) fn may_retell(state: &AppState, actor: &Actor, before: &Value, after: &Value) -> Result<(), Refused> {
     let listed = [before, after].into_iter().flat_map(|doc| doc["seats_set"].as_array().into_iter().flatten());
     for e in listed {
         let (id, seat) = (e["agent"].as_str().unwrap_or_default(), e["seat"].as_str().unwrap_or_default());
-        if instructions_of(before, seat) != instructions_of(after, seat) {
+        if instructions_of(before, seat) != instructions_of(after, seat) && !is_gone(state, id)? {
             let slug = e["slug"].as_str().unwrap_or(id);
             may_write(state, actor, id).map_err(|why| Refused::new(format!("FORBIDDEN: this changes what {slug} is told as {seat}: {why}")))?;
         }
@@ -302,7 +309,7 @@ pub(super) fn restore(state: &AppState, actor: &Actor, board: &Board, c: &Factor
     let (seat, field) = (c.patch["seat"].as_str().unwrap_or_default(), c.patch["field"].as_str().unwrap_or("qualifier"));
     // A seat the factory only listed (`kept`) was never written, so there is none to put back.
     let wrote = c.patch["kept"] != true;
-    if !wrote {
+    if !wrote && !is_gone(state, id)? {
         // Listing it took the right to set its seat. Unlisting takes the job out of its rules, so it does too.
         may_write(state, actor, id).map_err(|why| Refused::new(format!("FORBIDDEN: {why}")))?;
     }
