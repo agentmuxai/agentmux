@@ -183,7 +183,7 @@
 206 crates/srv-core/src/backend/vault/import/onepux.rs::item_into
 121 crates/srv-core/src/backend/widget/packages.rs::describe
 153 crates/srv-core/src/broker/state.rs::update
-134 crates/srv-core/src/identity/oauth_client.rs::start_code_flow
+133 crates/srv-core/src/identity/oauth_client.rs::start_code_flow
 122 crates/srv-core/src/identity/resolver/oauth_probe.rs::probe_oauth_status
 148 crates/srv-core/src/migrations/m0022_identity_store_links_backfill.rs::M0022IdentityStoreLinksBackfill::up
 105 crates/srv-core/src/migrations/m0025_agents_launch_state_backfill.rs::backfill_launch_state
