@@ -2,15 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The tasks on the map's nodes (docs/specs/SPEC_ATLAS_AGENT_MAP_2026_11_13.md §6.3): which tasks each of this instance's
- * agents lists, how tall that makes its node, and whether the map is zoomed far enough in to list them at all.
- * Pure: `atlas-work-store.ts` brings the Kanban's tasks.
+ * The tasks on the map's nodes (docs/specs/SPEC_ATLAS_AGENT_MAP_2026_11_13.md §6.3): which tasks each agent lists, how tall
+ * that makes its node, and whether the map is zoomed far enough in to list them at all.
+ * Pure: `atlas-work-store.ts` brings the Kanban's tasks, `atlas-peer-tasks.ts` those of the other computers.
  */
 
 import type { KanbanTask } from "../kanban/kanban-types";
 import type { AtlasAgent } from "./atlas-graph";
 import { nodeHeight, type NodeHeights } from "./atlas-layout";
-import { nodeTasks, tasksOf, type NodeTasks } from "./atlas-work";
+import { peerTasksOf, type PeerTasks } from "./atlas-peer-tasks";
+import { MAX_NODE_TASKS, nodeTasks, tasksOf, type NodeTasks } from "./atlas-work";
 
 /**
  * The scale from which a node lists its tasks line by line: its 10 px lines are then 8 px, the smallest where a task's
@@ -18,12 +19,18 @@ import { nodeTasks, tasksOf, type NodeTasks } from "./atlas-work";
  */
 export const TASK_LINES_MIN_K = 0.8;
 
-/** What each of `agents` that has tasks lists, by node key. An agent of another instance has none here: its board is its machine's. */
-export function nodeTasksOf(agents: readonly AtlasAgent[], tasks: readonly KanbanTask[]): Map<string, NodeTasks> {
+/**
+ * What each of `agents` that has tasks lists, by node key: this instance's from its board (`tasks`), those on the person's
+ * other computers from what their computer answered (`peers`), and nothing for an agent whose computer has not.
+ */
+export function nodeTasksOf(agents: readonly AtlasAgent[], tasks: readonly KanbanTask[], peers: PeerTasks): Map<string, NodeTasks> {
     const out = new Map<string, NodeTasks>();
-    if (tasks.length === 0) return out;
     for (const agent of agents) {
-        if (agent.remote) continue;
+        if (agent.remote) {
+            const theirs = peerTasksOf(agent, peers);
+            if (theirs) out.set(agent.key, { shown: theirs.tasks.slice(0, MAX_NODE_TASKS), more: Math.max(0, theirs.total - MAX_NODE_TASKS), total: theirs.total });
+            continue;
+        }
         const mine = tasksOf(agent, tasks);
         if (mine.length > 0) out.set(agent.key, nodeTasks(mine));
     }
