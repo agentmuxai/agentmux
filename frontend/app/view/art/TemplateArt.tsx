@@ -17,6 +17,7 @@ import serverSvg from "./hwn/server.svg?raw";
 /** Template id to piece. `blank` is drawn as an empty tile. */
 const TEMPLATE_ART: Record<string, string> = {
     software: robotArmSvg,
+    "software-tried": robotArmSvg,
     research: scanSvg,
     docs: laptopSvg,
     support: bugSvg,

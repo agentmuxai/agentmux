@@ -10,7 +10,8 @@
 //!
 //! A task waits at a gate when it is at the gate's `after` stage and the gate does not pass it. As on the board's counts,
 //! a gate that needs marks is counted only once an agent has marked one on the board: before that it is a rule only, and
-//! every task at its stage would count.
+//! every task at its stage would count. A gate its factory counts from the start is the exception, and its note names
+//! every task that waits, since finished work is in no other list an agent can read.
 //!
 //! How long: from when this process first saw the task waiting there, and never from later than its last change before
 //! then, so a restart does not start every wait over. Nothing is stored, so a restart names the failed tasks again.
@@ -36,6 +37,8 @@ const EVENT: &str = "gate_waiting_over";
 const FAILED: &str = "task_failed";
 /// The most failed tasks one note names.
 const NAMED: usize = 10;
+/// The most waiting tasks a note names, for a gate counted from the start.
+const MAX_NAMED_WAITING: usize = 20;
 const TICK: Duration = Duration::from_secs(60);
 /// The most tasks of one board looked at in a pass.
 const BOARD_LIMIT: usize = 500;
@@ -140,7 +143,7 @@ fn check_board(store: &Store, sink: &dyn NoteSink, board: &Board, watches: &[Fac
     ) else {
         return;
     };
-    let tracked = |rule: &GateRule| !rule.needs_marks || rule.who == GateWho::Computed || marks.iter().any(|m| m.gate == rule.id);
+    let tracked = |rule: &GateRule| !rule.needs_marks || rule.who == GateWho::Computed || rule.from_start || marks.iter().any(|m| m.gate == rule.id);
     for rule in rules_of(&graph).iter().filter(|r| tracked(r)) {
         // The waiting tasks of this gate, each with how long it has waited.
         let mut waiting: Vec<(i64, &BoardTask)> = Vec::new();
@@ -168,9 +171,16 @@ fn last_change(t: &BoardTask) -> i64 {
 fn tell(store: &Store, sink: &dyn NoteSink, board: &Board, label: &str, rule: &GateRule, watch: &FactoryWatch, waiting: &[(i64, &BoardTask)], now: i64) {
     let minutes = watch.minutes.unwrap_or(DEFAULT_WAITING_MINUTES);
     let over = waiting.iter().filter(|(waited, _)| *waited > minutes * 60_000).count();
+    let names = if rule.from_start {
+        let late = waiting.iter().filter(|(waited, _)| *waited > minutes * 60_000).take(MAX_NAMED_WAITING);
+        let refs: Vec<String> = late.map(|(_, t)| quote_in_system_note(&t.card.task_ref)).collect();
+        format!(" Waiting: {}.", refs.join(", "))
+    } else {
+        String::new()
+    };
     let text = match waiting.first() {
         Some((longest, task)) if over > 0 => format!(
-            "[AgentMux] {over} task(s) have waited over {minutes} minutes at Factory gate \"{}\" (board {}); the longest is {}, {} minutes.",
+            "[AgentMux] {over} task(s) have waited over {minutes} minutes at Factory gate \"{}\" (board {}); the longest is {}, {} minutes.{names}",
             quote_in_system_note(label),
             quote_in_system_note(&board.slug),
             quote_in_system_note(&task.card.task_ref),
