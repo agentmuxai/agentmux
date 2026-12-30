@@ -128,6 +128,9 @@ pub mod reason {
     /// The run's message is held for its agent, which can't take it now; the run stays `pending` until it lands or is
     /// dropped (`jobs::held`).
     pub const HELD: &str = "held";
+    /// The message went to the computer its agent is on, which holds it; how it ends there isn't heard here. The run
+    /// ends as a `pending` one does, with this reason: no failure, and no recovery of a failing job.
+    pub const PASSED_ON: &str = "passed_on";
     /// A newer pending fire replaced this one.
     pub const SUPERSEDED: &str = "superseded";
     /// The job's next fire time passed before its agent came back.
