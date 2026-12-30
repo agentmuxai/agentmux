@@ -58,6 +58,13 @@ pub struct Plan {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<PathBuf>,
     pub web_port: u16,
+    /// The secret store the server runs on (`file` or `keychain`), for a server started by hand: its `--secret-store` is
+    /// in no saved setting, so the new version is started with it. A service reads its saved settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret_store: Option<String>,
+    /// The `--public-origin` the server runs with, for the same reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_origin: Option<String>,
     /// The server that is about to stop.
     pub server_pid: u32,
     pub at_unix: u64,
@@ -182,6 +189,8 @@ mod tests {
             channel: "headless".into(),
             home: Some(PathBuf::from("/data/am")),
             web_port: 7380,
+            secret_store: None,
+            public_origin: None,
             server_pid: 4242,
             at_unix: 1_000,
             rollback: false,

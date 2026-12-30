@@ -76,6 +76,24 @@ fn record(dir: &Path, holder: Holder, ours: bool) -> Result<(), String> {
     super::key_backup::write_private(&dir.join(FILE), &bytes)
 }
 
+/// The end of a message that says the Vault key is missing: empty, unless the record names the other kind of store than
+/// this process uses, and then where the key is and how a Headless server is started on it.
+pub(crate) fn where_it_is() -> String {
+    beside().and_then(|dir| elsewhere(&dir, &secret_store::place_of(seal::KEY_ID))).unwrap_or_default()
+}
+
+fn elsewhere(dir: &Path, here: &str) -> Option<String> {
+    let store = |place: &str| if place.starts_with("the system keychain") { "keychain" } else { "file" };
+    let had = read(dir).ok()??;
+    let flag = store(&had.held_in);
+    (flag != store(here)).then(|| {
+        format!(
+            ". It is kept in {}: stop AgentMux Headless and start it with `agentmux start --secret-store {flag}` (`agentmux setup --secret-store {flag}` keeps that choice)",
+            had.held_in
+        )
+    })
+}
+
 /// Why a reset from the secret store `here` is refused: the record names another one, or can't be read.
 pub(super) fn refusal(dir: &Path, here: &str) -> Option<String> {
     match read(dir) {
