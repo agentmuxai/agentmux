@@ -12,7 +12,7 @@ use crate::backend::user_sync::members::Entry;
 fn an_answer_that_stops_short_of_what_is_held_here_is_not_taken() {
     let (a, b) = (machine(1), machine(2));
     let collection = shared_work_on_a(&a);
-    a.pass(NOW);
+    a.pass(*NOW);
     let on_b = b_joins(&a, &b, "maple-laptop").vault_id;
     assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
     let subject = b.step(false, |ctx| me(ctx, "b-host")).unwrap();
@@ -20,9 +20,9 @@ fn an_answer_that_stops_short_of_what_is_held_here_is_not_taken() {
     // What a machine that never hears of the removal would answer with.
     let Joined::Added { entries, keys, sigs } = a.step(true, |ctx| ops::join(ctx, &b.id, &join)).unwrap() else { panic!("a member already") };
 
-    sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &b.id, NOW + 5).unwrap();
+    sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &b.id, *NOW + 5).unwrap();
     tell_removed(&mut Mine(&a), &mut Link { asker: a.id.clone(), host: &b }, &collection);
-    sharing_rejoin::ask(&b.store, &identity(&b), &on_b, NOW + 6).unwrap();
+    sharing_rejoin::ask(&b.store, &identity(&b), &on_b, *NOW + 6).unwrap();
 
     assert!(b.step(false, |ctx| sharing_rejoin::rejoined(ctx, &a.id, &collection, entries, keys, sigs)).is_err());
     let after = vaults::list_for(&b.store, Some(&b.id)).unwrap().into_iter().find(|v| v.id == on_b).unwrap().sharing.unwrap();
@@ -49,12 +49,12 @@ fn a_join_that_fails_after_its_keys_keeps_none() {
 /// the ask with.
 fn allowed_again(a: &Machine, b: &Machine) -> (String, String, Vec<Entry>, Vec<(u32, String)>, Vec<String>) {
     let collection = shared_work_on_a(a);
-    a.pass(NOW);
+    a.pass(*NOW);
     let on_b = b_joins(a, b, "maple-laptop").vault_id;
     assert!(matches!(round(b, a, &collection).ended, Ended::Synced));
-    sharing_remove::remove_machine(&a.store, &identity(a), &seal::test_key(), WORK, &b.id, NOW + 5).unwrap();
+    sharing_remove::remove_machine(&a.store, &identity(a), &seal::test_key(), WORK, &b.id, *NOW + 5).unwrap();
     tell_removed(&mut Mine(a), &mut Link { asker: a.id.clone(), host: b }, &collection);
-    sharing_rejoin::ask(&b.store, &identity(b), &on_b, NOW + 6).unwrap();
+    sharing_rejoin::ask(&b.store, &identity(b), &on_b, *NOW + 6).unwrap();
     let subject = b.step(false, |ctx| me(ctx, "b-host")).unwrap();
     let join = JoinReq { collection: collection.clone(), subject };
     assert_eq!(a.step(true, |ctx| ops::join(ctx, &b.id, &join)).unwrap(), Joined::Pending);
