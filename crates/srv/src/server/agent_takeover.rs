@@ -234,6 +234,13 @@ pub(super) async fn handle_agent_release(
             let error = format!("The user of the AgentMux instance running {who} chose to keep it running there.");
             return (StatusCode::CONFLICT, Json(json!({ "error": error }))).into_response();
         }
+        // Still counting down (srv starts a countdown again after standing still): the person can still keep it
+        // running, so nothing of it is let go of yet.
+        if settled.contains(&"pending") {
+            let who = if req.agent.trim().is_empty() { "this agent" } else { req.agent.trim() };
+            let error = format!("The AgentMux instance running {who} has not stopped it yet: its countdown is still running there. Try again once it has ended.");
+            return (StatusCode::CONFLICT, Json(json!({ "error": error }))).into_response();
+        }
     }
     // The relay may still see this srv as the holder — even with no pane
     // running it: a subscription that outlived its panes (chamber,

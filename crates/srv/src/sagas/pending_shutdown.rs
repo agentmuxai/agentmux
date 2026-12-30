@@ -117,9 +117,10 @@ impl Action {
     }
 }
 
-/// How long a caller should wait, at least, for a request with this deadline.
+/// How long a caller should wait, at least, for a request with this deadline: silence decides a margin after the
+/// 0:00 the person sees.
 pub fn wait_at_least_ms(deadline_ms: i64) -> u64 {
-    (deadline_ms - now_ms()).max(0) as u64
+    (deadline_ms + countdown::MARGIN.as_millis() as i64 - now_ms()).max(0) as u64
 }
 
 struct Entry {
