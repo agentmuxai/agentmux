@@ -101,6 +101,10 @@ start_sshd() {
     me="$(id -un)"; sshd="$(PATH="$PATH:/usr/sbin:/sbin" command -v sshd)" || { echo "sshd is needed (openssh-server)"; return 1; }
     mkdir -m 700 "$d" && ssh-keygen -q -t ed25519 -N '' -f "$d/host" && ssh-keygen -q -t ed25519 -N '' -f "$d/id" || return 1
     start_namespace || return 1
+    # The server counts every port root listens on as ssh's when a part of the ssh server's configuration can't be read, and a
+    # hosted runner keeps one file of it to root: any root service this computer happens to be connected to then refuses the
+    # update. Only on a machine that is thrown away after the job.
+    [ "${RUNNER_ENVIRONMENT:-}" != github-hosted ] || sudo chmod a+r /etc/ssh/sshd_config.d/*.conf 2>/dev/null || true
     echo "[$NEAR]:$SSH_PORT $(cut -d' ' -f1,2 "$d/host.pub")" >"$d/known_hosts"
     printf '%s\n' "Port $SSH_PORT" "ListenAddress $NEAR" "HostKey $d/host" "PidFile $d/pid" "AllowUsers $me" "AuthorizedKeysFile $d/id.pub" \
         "AuthenticationMethods publickey" "UsePAM yes" "StrictModes no" >"$d/config"
@@ -144,7 +148,20 @@ upd() {
     local limit="$1"; shift
     local run=(env "HOME=$HOME" "$B/current/bin/agentmux" "${H[@]}" update --yes --now "$@")
     [ "$PLATFORM" != macos-arm64 ] || { in_terminal "$limit" "${run[@]}"; return; }
-    from_outside "$limit" "${LOGIN[@]}" -tt "$(printf '%q ' "${run[@]}")" </dev/null | tr -d '\r'
+    from_outside "$limit" "${LOGIN[@]}" -tt "$(printf '%q ' "${run[@]}")" </dev/null | tr -d '\r' | tee "$T/upd.out"
+    local code=$?
+    ! grep -q "connection from this computer to itself" "$T/upd.out" || why_refused
+    return "$code"
+}
+# What the server reads to decide that (crates/srv-core/src/backend/ssh_from_here.rs), as it stands right after such a refusal. It
+# goes to its own file, printed at the end: the cases search a run's output for their own words.
+why_refused() {
+    {
+        echo "--- ssh configuration"; ls -l /etc/ssh/sshd_config /etc/ssh/sshd_config.d/
+        echo "--- listening"; sudo ss -Htlnpe
+        echo "--- connections"; sudo ss -Htnp state established
+        echo "--- unix sockets naming ssh"; grep -i ssh /proc/net/unix
+    } >"$T/refused-why.log" 2>&1
 }
 # The same command as a job of the system's service manager, as a timer starts one: nothing shows whose it is.
 upd_as_a_job() {
@@ -398,5 +415,6 @@ case "$MODE" in
     *) echo "usage: run.sh real <from> <to> | run.sh built <folder> | run.sh rehearsal <from> <to> <from package> <release folder>" >&2; exit 2 ;;
 esac
 
+[ ! -s "$T/refused-why.log" ] || { echo "--- what the server reads, after a run it refused"; cat "$T/refused-why.log"; }
 echo
 if [ "$FAILED" -eq 0 ]; then echo "all cases passed"; else echo "$FAILED case(s) FAILED"; exit 1; fi
