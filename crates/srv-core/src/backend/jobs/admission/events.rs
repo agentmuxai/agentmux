@@ -114,6 +114,10 @@ impl RunLedger {
             }
             return skipped;
         }
+        // One message waits in the hold at most, as for a schedule.
+        if self.store.job_run_held_waiting(&job.id).unwrap_or(false) {
+            return self.skip_event(job, id, source, reason::OVERLAP);
+        }
         let delay_ms = event_delay_ms(job);
         if delay_ms > 0 {
             return self.hold_for_delay(job, id, source, input, now, delay_ms);

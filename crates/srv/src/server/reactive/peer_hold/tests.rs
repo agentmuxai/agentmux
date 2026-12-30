@@ -349,6 +349,9 @@ fn a_copy_the_relay_already_holds_ends_the_row_or_sends_it_anew_and_never_waits_
     assert_eq!(after_used_key(None, Some("sent"), Some(true)), UsedKey::Gone);
     // The receiver only has it, whatever the relay says.
     assert_eq!(after_used_key(Some(State::Accepted), Some("sent"), Some(true)), UsedKey::Taken);
+    // The receiver would not have it, or let it expire: picked up is not delivered.
+    assert_eq!(after_used_key(Some(State::Refused), Some("sent"), Some(true)), UsedKey::SendAnew);
+    assert_eq!(after_used_key(Some(State::Expired), Some("sent"), Some(true)), UsedKey::SendAnew);
     // Its window still runs: it may be picked up yet.
     assert_eq!(after_used_key(None, Some("sent"), Some(false)), UsedKey::Later);
     // Its window ran out unpicked: the held one goes under a new id.
@@ -438,28 +441,27 @@ async fn a_send_that_cannot_reach_a_machine_that_just_answered_its_poll_is_held(
     assert_eq!(state.mstore.jekt_held_for_target("peer:pfirstminute", 10).unwrap().len(), 1);
 }
 
-#[tokio::test]
-async fn a_machine_that_is_up_and_no_longer_has_the_agent_holds_nothing() {
-    let state = test_state();
-    listed("Pgoneagent", "stillon");
-    state.lan_discovery.seed_peers_for_test(vec![polled_just_now("stillon", &peer_without_the_agent().await)]);
-    let (req, _) = request("Pgoneagent", "req-gone-agent");
-    let answer = crate::server::reactive::deliver(&state, ReactiveAuthVia::FullAuthKey, "", req).await;
-    assert_ne!(answer["held"], serde_json::json!(true), "{answer}");
-    assert!(state.mstore.jekt_held_for_target("peer:pgoneagent", 10).unwrap().is_empty());
-}
-
 /// A peer that is up, has every agent asked about, and takes what it is sent.
 async fn peer_that_takes_it() -> String {
+    peer_counting_sends().await.0
+}
+
+/// [`peer_that_takes_it`], counting the messages it is sent.
+async fn peer_counting_sends() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    let sends = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = sends.clone();
     let app = axum::Router::new()
         .route("/agentmux/reactive/agent", axum::routing::get(|| async { axum::Json(serde_json::json!({})) }))
-        .route("/agentmux/reactive/inject", axum::routing::post(|| async { axum::Json(serde_json::json!({ "success": true })) }));
+        .route("/agentmux/reactive/inject", axum::routing::post(move || {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async { axum::Json(serde_json::json!({ "success": true })) }
+        }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap().to_string();
     tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;
     });
-    addr
+    (addr, sends)
 }
 
 /// Let this test machine send to a peer that announces no install id, as its stub peers don't: a forward is otherwise
@@ -473,6 +475,75 @@ fn may_send_to_test_peers(state: &AppState) -> tempfile::TempDir {
     let older = agentmux_common::jekt_sign::wan_instance_id(&public);
     wan.agent_instance_pin_get_or_set("nova", "stable", &older, "otherhost", agentmux_common::time::now_secs()).unwrap();
     dir
+}
+
+/// A computer that is just back answers before its agents are listed, and the relay may already say it has one: the message is
+/// still kept here, and delivered over the LAN once the agent is listed.
+#[tokio::test]
+async fn a_message_to_an_agent_its_machine_does_not_list_yet_is_kept_until_it_does() {
+    let state = test_state();
+    let _wan = may_send_to_test_peers(&state);
+    listed("Pnotyetlisted", "justback");
+    crate::muxbus::wan_lease::note_not_holder("pnotyetlisted", &serde_json::json!({}));
+    state.lan_discovery.seed_peers_for_test(vec![polled_just_now("justback", &peer_without_the_agent().await)]);
+    let (req, _) = request("Pnotyetlisted", "req-not-yet");
+    let answer = crate::server::reactive::deliver(&state, ReactiveAuthVia::FullAuthKey, "", req).await;
+    assert_eq!((answer["held"].clone(), answer["peer_answers"].clone()), (serde_json::json!(true), serde_json::json!(true)), "{answer}");
+    assert_eq!(state.mstore.jekt_held_for_target("peer:pnotyetlisted", 10).unwrap().len(), 1);
+
+    state.lan_discovery.seed_peers_for_test(vec![polled_just_now("justback", &peer_that_takes_it().await)]);
+    state.lan_discovery.evict_agent("Pnotyetlisted");
+    replay_pass(&state).await;
+    assert!(state.mstore.jekt_held_for_target("peer:pnotyetlisted", 10).unwrap().is_empty(), "sent once listed");
+}
+
+#[tokio::test]
+async fn a_held_message_whose_relay_copy_arrived_is_not_sent_over_the_lan_as_well() {
+    use crate::backend::jekt_receipts;
+    let state = test_state();
+    let _wan = may_send_to_test_peers(&state);
+    listed("Prelayfirst", "atback");
+    state.lan_discovery.seed_peers_for_test(vec![polled_just_now("atback", &nothing_there())]);
+    let (req, _) = request("Prelayfirst", "req-relay-first");
+    let answer = crate::server::reactive::deliver(&state, ReactiveAuthVia::FullAuthKey, "", req).await;
+    let msg = answer["request_id"].as_str().unwrap().to_string();
+    let now = agentmux_common::time::now_secs();
+    jekt_receipts::record(&msg, "hash-1", "tester", "prelayfirst", None, now);
+    assert!(jekt_receipts::delivered_here(&msg, now), "the relay copy's receipt");
+
+    let (addr, sends) = peer_counting_sends().await;
+    state.lan_discovery.seed_peers_for_test(vec![polled_just_now("atback", &addr)]);
+    state.lan_discovery.evict_agent("Prelayfirst");
+    replay_pass(&state).await;
+    assert_eq!(sends.load(std::sync::atomic::Ordering::SeqCst), 0, "the agent has it already");
+    assert!(state.mstore.jekt_held_for_target("peer:prelayfirst", 10).unwrap().is_empty(), "and the held copy is done");
+}
+
+#[test]
+fn the_lan_copy_takes_the_id_of_a_second_relay_copy_still_waiting() {
+    let (req, _) = request("Plansecond", "req-lan-second");
+    let row = crate::server::jekt_hold::held_row(&req, "req-lan-second".into(), agentmux_common::time::now_ms());
+    assert_eq!(lan_id(&row), "req-lan-second");
+    crate::muxbus::relay_watch::seed_for_test("tester", "plansecond", "inj-lan-second", Some("req-lan-second-again"));
+    assert_eq!(lan_id(&row), "req-lan-second-again", "the receiver takes the two as one");
+}
+
+#[tokio::test]
+async fn a_held_message_the_relay_takes_later_is_still_held() {
+    use crate::server::reactive::CloudVerdict;
+    let (req, _) = request("Prelaylater", "req-relay-later");
+    let row = crate::server::jekt_hold::held_row(&req, "req-relay-later".into(), agentmux_common::time::now_ms());
+    let taken = over_relay(&row, |_| async { CloudVerdict::Accepted(serde_json::json!({})) }).await;
+    assert_eq!(taken, Sent::Kept, "the relay having a copy says nothing of the agent");
+    // Its first copy ran out unpicked, and the relay takes the second.
+    let again = over_relay(&row, |req: InjectionRequest| async move {
+        match req.request_id.as_deref() {
+            Some("req-relay-later-again") => CloudVerdict::Accepted(serde_json::json!({})),
+            _ => CloudVerdict::KeyUsed,
+        }
+    })
+    .await;
+    assert_eq!(again, Sent::Kept);
 }
 
 #[tokio::test]

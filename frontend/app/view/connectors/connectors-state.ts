@@ -14,9 +14,11 @@ import type { Way } from "@/app/view/accounts/GoogleConnectChoice";
 import { requestReconnect } from "@/app/view/accounts/oauth-account-state";
 import { useAgentDefinitions } from "@/app/view/agent/components/AgentPicker";
 import { IdentityViewModel } from "@/app/view/identity/identity-model";
+import { accountSignInOffered } from "@/app/store/server-caps";
 import { muxbusDelivery, muxbusOnlyLocked } from "@/store/muxbus-delivery";
-import { connectorEntries, connectorMatches, type ConnectorEntry } from "./connector-entries";
+import { connectorEntries, connectorMatches, type CloudSession, type ConnectorEntry } from "./connector-entries";
 import { connectWay, type GoogleRow } from "./google-tile";
+import type { OpenRow } from "./tile-parts";
 
 /** How long a card that has just connected shows "Connected" before it settles into its state. */
 export const CONNECTED_FLASH_MS = 2800;
@@ -40,15 +42,17 @@ export interface ConnectorsState {
     /** The open connected card's Connect section, to add another account, is showing (§4.10). */
     adding: Accessor<boolean>;
     setAdding: (open: boolean) => void;
-    /** The rows open inside the open tile (Google's services). */
-    openRows: Accessor<ReadonlySet<GoogleRow>>;
+    /** What is open inside the open tile. Held here: a change of the grid's columns rebuilds the tile's panel. */
+    openRows: Accessor<ReadonlySet<OpenRow>>;
     openRow: (row: GoogleRow) => void;
-    toggleRow: (row: GoogleRow) => void;
+    toggleRow: (row: OpenRow) => void;
     /** The latest link to a row: what a tile with nothing connected, which has no rows, opens its Connect at. */
     link: Accessor<{ way: Way } | null>;
     linkRow: (row: GoogleRow) => void;
     close: () => void;
     toggle: (e: ConnectorEntry) => void;
+    /** Opens the card `key`, clearing a filter that would hide it. One already open stays open. */
+    show: (key: string) => void;
     /** Connect: opens the card's Connect section, or closes it when it is already showing. */
     connect: (e: ConnectorEntry) => void;
     reconnect: (e: ConnectorEntry) => void;
@@ -118,10 +122,32 @@ function useConnectFlash(entries: Accessor<ConnectorEntry[]>, openKey: Accessor<
 /** AgentMux Cloud as the cards are told of it. With a locked keyring the status can't read the sign-in and says
  *  "not connected"; delivery status knows better. */
 function cloudAccount(muxbus: MuxBusController) {
-    return () =>
-        muxbusOnlyLocked(muxbusDelivery())
-            ? { connected: false, valid: false, keyringLocked: true, email: muxbusDelivery()?.account_email ?? undefined }
-            : muxbus.status();
+    return (): CloudSession | null => {
+        // A workspace's server has its account from AgentMux Cloud: no person signs in or out here.
+        if (!accountSignInOffered()) return { connected: true, valid: true, workspace: true, email: muxbus.status()?.email };
+        if (muxbusOnlyLocked(muxbusDelivery())) {
+            return { connected: false, valid: false, keyringLocked: true, email: muxbusDelivery()?.account_email ?? undefined };
+        }
+        const status = muxbus.status();
+        // Delivery can learn that the sign-in was refused before the status does: the tile says it everywhere at once.
+        return status && muxbusDelivery()?.state === "needs_sign_in" ? { ...status, needsReauth: true } : status;
+    };
+}
+
+/** What of the open tile is open. */
+function useOpenRows() {
+    const [openRows, setOpenRows] = createSignal<ReadonlySet<OpenRow>>(new Set());
+    return {
+        openRows,
+        openRow: (row: GoogleRow) => setOpenRows((s) => new Set(s).add(row)),
+        toggleRow: (row: OpenRow) =>
+            setOpenRows((s) => {
+                const n = new Set(s);
+                if (!n.delete(row)) n.add(row);
+                return n;
+            }),
+        closeRows: () => setOpenRows(new Set<OpenRow>()),
+    };
 }
 
 export function useConnectorsState(): ConnectorsState {
@@ -137,8 +163,7 @@ export function useConnectorsState(): ConnectorsState {
     const [filter, setFilter] = createSignal("");
     const [openKey, setOpenKey] = createSignal<string | null>(null);
     const [adding, setAdding] = createSignal(false);
-    const [openRows, setOpenRows] = createSignal<ReadonlySet<GoogleRow>>(new Set());
-    const openRow = (row: GoogleRow) => setOpenRows((s) => new Set(s).add(row));
+    const { openRows, openRow, toggleRow, closeRows } = useOpenRows();
     const [link, setLink] = createSignal<{ way: Way } | null>(null);
 
     const cloud = cloudAccount(muxbus);
@@ -151,7 +176,7 @@ export function useConnectorsState(): ConnectorsState {
         flashes.parked(untrack(openKey));
         setOpenKey(null);
         setAdding(false);
-        setOpenRows(new Set<GoogleRow>());
+        closeRows();
         setLink(null);
         model.setSelectedAccount(null);
     };
@@ -159,7 +184,7 @@ export function useConnectorsState(): ConnectorsState {
     const open = (e: ConnectorEntry, withAdd = false) => {
         if (!e.connected || withAdd) flashes.waiting(e);
         model.setSelectedAccount(null);
-        setOpenRows(new Set<GoogleRow>());
+        closeRows();
         setLink(null);
         setAdding(withAdd);
         setOpenKey(e.key);
@@ -192,14 +217,14 @@ export function useConnectorsState(): ConnectorsState {
             openRow(row);
             setLink({ way: connectWay(row) });
         },
-        toggleRow: (row) =>
-            setOpenRows((s) => {
-                const n = new Set(s);
-                if (!n.delete(row)) n.add(row);
-                return n;
-            }),
+        toggleRow,
         close,
         toggle: (e) => (openKey() === e.key ? close() : open(e)),
+        show: (key) => {
+            setFilter("");
+            const e = entries().find((x) => x.key === key);
+            if (e && openKey() !== key) open(e);
+        },
         // A card that is not connected opens its Connect section as its details; a connected one, under its accounts.
         connect: (e) => {
             if (!e.connected) return openKey() === e.key ? close() : open(e);
@@ -208,8 +233,12 @@ export function useConnectorsState(): ConnectorsState {
         },
         // Reconnect runs in the account's details, which show the browser prompt.
         reconnect: (e) => {
+            // AgentMux has one sign-in and no account to pick: Reconnect starts it.
+            // Not while one is waiting: a second would end the first, and take its Cancel with it.
+            if (e.key === "agentmux" && !muxbus.loading()) void muxbus.connect();
             if (e.reconnect) requestReconnect(e.reconnect.id);
-            open(e);
+            // An AgentMux tile already open stays as it is: opening it again would fold its rows.
+            if (e.key !== "agentmux" || openKey() !== e.key) open(e);
             if (e.reconnect) model.setSelectedAccount(e.reconnect);
         },
         openCustom: () => {

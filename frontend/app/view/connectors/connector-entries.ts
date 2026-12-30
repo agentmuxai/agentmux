@@ -9,7 +9,7 @@ import type { StatusTone } from "@/app/element/ui";
 import { matchesEveryWord } from "@/app/util/fuzzysearch";
 import { accountSearchText, accountStatus, cardStatus, sortAccounts } from "@/app/view/accounts/account-card";
 import { SERVICE_CATALOG, type ServiceTile } from "@/app/view/accounts/accounts-catalog";
-import { isMuxBusSessionOk, muxbusNeedsSignInAgain } from "@/app/view/accounts/muxbus-session";
+import { muxbusNeedsSignInAgain } from "@/app/view/accounts/muxbus-session";
 import { googleAddress } from "@/app/view/accounts/google-services";
 import { canReconnect } from "@/app/view/accounts/oauth-account-state";
 import { brandForProvider } from "@/app/view/accounts/provider-brand";
@@ -24,6 +24,8 @@ export interface CloudSession {
     email?: string;
     /** A locked keyring keeps the sign-in from being read: it is there, and `connected` can't say so. */
     keyringLocked?: boolean;
+    /** This server is a workspace's: its account comes from AgentMux Cloud, and nobody signs in or out here. */
+    workspace?: boolean;
 }
 
 /**
@@ -47,7 +49,7 @@ export interface ConnectorEntry {
     name: string;
     /** What it is for, one line. */
     line: string;
-    /** This connector's stored accounts, in the list's order. Empty for AgentMux Cloud, which is no stored account. */
+    /** This connector's stored accounts, in the list's order. Empty for AgentMux, whose sign-in is no stored account. */
     accounts: Account[];
     connected: boolean;
     /** The state's tone; `idle` before anything is connected. */
@@ -61,13 +63,13 @@ export interface ConnectorEntry {
     reconnect?: Account;
     /** No way to connect from here: the agent signs in inside its own pane (xAI, Moonshot). */
     textOnly: boolean;
-    /** Another account can be connected, so its Connect stays once it is connected (§4.10). Not AgentMux Cloud: one sign-in. */
+    /** Another account can be connected, so its Connect stays once it is connected (§4.10). Not AgentMux: one sign-in. */
     canAdd: boolean;
     /** More words the filter finds the card by: what a vendor's tile holds. */
     keywords?: string;
 }
 
-/** AgentMux Cloud's card is named for the service, not the catalog's short name. */
+/** AgentMux's tile is named for the vendor, like any other (SPEC_CONNECTORS_AGENTMUX_TILE_2026_12_28.md §1). */
 function connectorName(tile: ServiceTile): string {
     return tile.id === "agentmux" ? t("connectors.name.agentmux") : tile.displayName;
 }
@@ -97,6 +99,12 @@ function connectorLine(id: string): string {
             return "";
     }
 }
+
+/** What a vendor's tile holds, for the filter. */
+const KEYWORDS: Record<string, string | undefined> = {
+    agentmux: "Cloud messages GitHub assistants",
+    google: "Gmail Calendar Drive Gemini Vertex Antigravity",
+};
 
 const WORST: Record<StatusTone, number> = { ok: 0, idle: 1, busy: 2, warn: 3, error: 4 };
 
@@ -149,12 +157,18 @@ function accountsState(
     return { tone, state, parts: { lead: state } };
 }
 
-function cloudState(s: CloudSession): { tone: StatusTone; state: string; signIn: boolean } {
-    if (isMuxBusSessionOk(s)) {
-        const who = s.email ? t("connectors.state.withWho", { state: t("connectors.state.connected"), who: s.email }) : t("connectors.state.connected");
-        return { tone: "ok", state: who, signIn: false };
+/** A state word with the address it is about, when one is known: in parts too, so the card shortens the address and
+ *  keeps the whole of it in a tooltip, as on an account's tile. */
+const withWho = (word: string, who: string | undefined): { state: string; parts?: StateParts } =>
+    who ? { state: t("connectors.state.withWho", { state: word, who }), parts: { lead: word, who } } : { state: word };
+
+function cloudState(s: CloudSession): { tone: StatusTone; state: string; parts?: StateParts; signIn: boolean } {
+    if (s.workspace) return { tone: "ok", state: t("connectors.state.fromWorkspace"), signIn: false };
+    // An expired token that renews itself is still a sign-in: only one that can't work anymore asks for a new one.
+    if (muxbusNeedsSignInAgain(s)) {
+        return { tone: "warn", ...withWho(t("connectors.state.needsSignIn"), s.email), signIn: true };
     }
-    return { tone: "warn", state: t("connectors.state.needsSignIn"), signIn: muxbusNeedsSignInAgain(s) || !s.valid };
+    return { tone: "ok", ...withWho(t("connectors.state.connected"), s.email), signIn: false };
 }
 
 /**
@@ -176,7 +190,7 @@ function googleState(accounts: readonly Account[], s: ReturnType<typeof accounts
 }
 
 /**
- * Every connector as a card entry: Connected first (AgentMux Cloud, then the catalog's order), then Available in the
+ * Every connector as a card entry: Connected first (AgentMux, then the catalog's order), then Available in the
  * catalog's order with the text-only agents last (§3, D6). Not by use, so cards don't reshuffle.
  */
 export function connectorEntries(accounts: readonly Account[], cloud: CloudSession | null | undefined): ConnectorEntry[] {
@@ -192,17 +206,17 @@ export function connectorEntries(accounts: readonly Account[], cloud: CloudSessi
             tile,
             textOnly,
             canAdd: tile.id !== "agentmux" && !textOnly,
-            keywords: tile.id === "google" ? "Gmail Calendar Drive Gemini Vertex Antigravity" : undefined,
+            keywords: KEYWORDS[tile.id],
         };
         if (tile.id === "agentmux" && cloud?.keyringLocked) {
             // The card stays where it was, with the unlock on it.
-            const word = t("connectors.state.keyringLocked");
-            const state = cloud.email ? t("connectors.state.withWho", { state: word, who: cloud.email }) : word;
-            return { ...base, connected: true, tone: "warn", state, control: "unlock" };
+            const said = withWho(t("connectors.state.keyringLocked"), cloud.email);
+            return { ...base, connected: true, tone: "warn", ...said, control: "unlock" };
         }
         if (tile.id === "agentmux" && cloud?.connected) {
             const c = cloudState(cloud);
-            return { ...base, connected: true, tone: c.tone, state: c.state, control: c.signIn ? "reconnect" : "open" };
+            const control = c.signIn ? "reconnect" : "open";
+            return { ...base, connected: true, tone: c.tone, state: c.state, parts: c.parts, control };
         }
         if (mine.length > 0) {
             const plain = accountsState(mine, tile.id === "google" ? googleAddress : undefined);

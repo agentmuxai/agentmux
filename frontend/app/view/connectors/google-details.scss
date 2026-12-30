@@ -1,88 +1,8 @@
-// The open Google tile: one short line per service and per account.
-
-.google-row-line,
-.google-account-line {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 4px 0;
-    border-bottom: 1px solid var(--border-color);
-}
-
-// A row's words read as the pane's text, not as a button's.
-.ui-button.google-row-head {
-    min-height: 0;
-    padding: 2px 0;
-    font-size: inherit;
-    font-weight: inherit;
-    line-height: inherit;
-    flex: 1 1 24ch;
-    min-width: 0;
-    display: flex;
-    align-items: center;
-    column-gap: 8px;
-    text-align: left;
-}
-
-.ui-button .google-chevron {
-    flex: none;
-    width: 10px;
-    font-size: var(--glyph-mark);
-    opacity: 0.6;
-}
-
-.google-row-icon {
-    flex: none;
-    width: 16px;
-    display: flex;
-    justify-content: center;
-}
-
-.ui-button .google-row-icon i {
-    font-size: inherit;
-}
-
-// Name and state on one line; in a narrow pane the state goes under the name.
-.google-row-text {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    column-gap: 8px;
-}
-
-.google-row-name {
-    flex: none;
-    width: 76px;
-    font-weight: 600;
-}
-
-.google-row-state {
-    flex: 1 1 200px;
-    min-width: 0;
-    overflow-wrap: anywhere;
-    font-size: var(--text-xs);
-    color: var(--secondary-text-color);
-}
-
-// In a very thin pane the button goes under the row's words, so an address is not broken to make room for it.
-.google-row-line {
-    flex-wrap: wrap;
-}
-
-.google-row-line .google-row-action {
-    flex: none;
-    margin-left: auto;
-}
-
-.google-row-body {
-    padding: 4px 0 8px 26px;
-}
+// The open Google tile: what is its own, over tile-parts.scss.
 
 // A service's Connect inside its row reads at the row's size, its paragraphs apart.
-.google-row-body .accounts-add-status,
-.google-row-body .accounts-gmail-early {
+.tile-row-body .accounts-add-status,
+.tile-row-body .accounts-gmail-early {
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
@@ -94,19 +14,19 @@
 }
 
 // A long label wraps in a very thin pane rather than pushing the pane sideways.
-.google-row-body .identity-key-actions .ui-button {
+.tile-row-body .identity-key-actions .ui-button {
     min-width: 0;
     max-width: 100%;
     white-space: normal;
 }
 
 // Apart from what the sign-ins below it say.
-.google-row-body .accounts-add-status {
+.tile-row-body .accounts-add-status {
     margin-bottom: var(--space-2);
 }
 
 // An address longer than the row is shortened, not broken (the tooltip has all of it). The room left is a comma's.
-.google-row-who {
+.tile-row-who {
     display: inline-block;
     max-width: calc(100% - 1ch);
     overflow: hidden;
@@ -115,72 +35,11 @@
     vertical-align: bottom;
 }
 
-.google-row-account {
+.tile-row-account {
     min-width: 0;
     margin-top: 6px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     font-weight: 600;
-}
-
-.google-account-line {
-    flex-wrap: wrap;
-}
-
-// The mark stays beside the address when a long one wraps.
-.google-account-who {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-}
-
-.google-account-name {
-    min-width: 0;
-    overflow-wrap: anywhere;
-    font-weight: 600;
-}
-
-// The status dot follows the address's last letter. It is one unbreakable piece with the last few letters, so a wrap
-// takes them to the next line together and never the dot alone.
-.google-account-end {
-    white-space: nowrap;
-
-    .ui-status-dot {
-        margin-left: 8px;
-    }
-}
-
-.google-account-state {
-    color: var(--secondary-text-color);
-}
-
-.google-account-note {
-    color: var(--warning-text-color);
-}
-
-.google-account.is-attention > .google-account-line {
-    border-bottom-color: var(--error-color);
-}
-
-.ui-button.ui-button--link.google-account-details-toggle {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    font-size: var(--text-xs);
-    font-weight: normal;
-    color: var(--secondary-text-color);
-    text-decoration: none;
-}
-
-// A sign-in that needs attention but has nothing to offer here (an agent's own CLI login) draws no empty box.
-.google-account-details:empty {
-    display: none;
-}
-
-.google-account-actions {
-    margin-left: auto;
-    display: flex;
-    gap: 6px;
 }

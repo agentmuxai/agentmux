@@ -60,12 +60,15 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
     Ok(out)
 }
 
+/// How a job's Message step says its message is kept for later, for the job's run to read (`server::job_actions`).
+pub(crate) const HELD_MARK: &str = "wasn't delivered: held (";
+
 /// A one-step Message job's run ends well only when its message reached the agent: the job's ledger takes a block that
 /// ended well as delivered. One that is held, or that only the cloud relay has, fails the run and says which.
 fn delivered_for_job(out: Value, to: &str) -> Result<Value, String> {
     if out["held"].as_bool() == Some(true) {
         let why = out["held_reason"].as_str().unwrap_or("not_running");
-        return Err(format!("message to {to} wasn't delivered: held ({why})"));
+        return Err(format!("message to {to} {HELD_MARK}{why})"));
     }
     if out["queued"].as_bool() == Some(true) {
         return Err(format!(
