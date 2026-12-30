@@ -237,7 +237,18 @@ env PATH="$ARGS_BIN:$PATH" IN_QUEUE=false CI_QUEUE_HALF=both CI_BUILD_LOG="$TMP/
 [ $? -eq 2 ] && ok "pull request: an unknown half fails the step" || bad "pull request: an unknown half fails the step"
 # The steps that must run on exactly one of the two legs.
 grep -q -F "matrix.half == 'server'" <<< "$(grep -A1 -F -- "- name: srv tests in one process (the nightly's way)" "$workflow")" && ok "the one-process run is on the server leg alone" || bad "the one-process run is on the server leg alone"
-grep -q -F "matrix.half == 'core'" <<< "$(grep -A1 -F -- "- name: cargo test --doc (CEF-free crates)" "$workflow")" && ok "the doctests are on the core leg alone" || bad "the doctests are on the core leg alone"
+# The tests and doctests that run in jobs of their own still stop a merge when they fail.
+needs=$(grep -E '^    needs: \[changes, docs, docs-index' "$workflow")
+grep -q "rust-linux-tests" <<< "$needs" && grep -q "rust-doctests" <<< "$needs" && ok "the test and doctest jobs are required" || bad "the test and doctest jobs are required" "$needs"
+
+log="$TMP/archive.log"
+rm -f "$log"
+env PATH="$ARGS_BIN:$PATH" IN_QUEUE=false CI_QUEUE_HALF=server CI_PHASE=archive CI_ARCHIVE_FILE="$TMP/a.tar.zst" CI_BINDINGS_CHECK=/dev/null CI_BUILD_LOG="$log" CI_TRACE_FILE="$TMP/order.trace" bash "$SCRIPT" --attempt > /dev/null 2>&1
+order=$(grep '^cargo ' "$log" | sed -E 's/ -p [^ ]+//g' | tr '\n' '|')
+case "$order" in
+    "cargo nextest run --profile ci --bins --test * --examples -E test(export_bindings)|cargo nextest archive --bins --test * --examples --archive-file $TMP/a.tar.zst|") ok "the archive phase makes the types and packs the tests, without building or running them again" ;;
+    *) bad "the archive phase makes the types and packs the tests" "$order" ;;
+esac
 
 echo "the generated RPC types (said before the tests, not an hour later)"
 order=$(grep -E '^(cargo nextest run|bindings-check)' "$TMP/order-pr.log" | sed -E 's/ -p [^ ]+//g' | tr '\n' '|')
@@ -308,7 +319,7 @@ phased test "$TMP/two" 'echo tested >> "$CI_BUILD_LOG"'
 grep -q "sample from the build" "$TMP/two/trace" && grep -q "phase. test" "$TMP/two/trace" && ok "and its trace, marked" || bad "and its trace, marked" "$(cat "$TMP/two/trace")"
 phased tests "$TMP/two" 'true'
 status=$?
-grep -q "CI_PHASE is build, test or unset" <<< "$out" && ok "an unknown phase is refused" || bad "an unknown phase is refused" "$status: $out"
+grep -q "CI_PHASE is build, test, archive or unset" <<< "$out" && ok "an unknown phase is refused" || bad "an unknown phase is refused" "$status: $out"
 
 echo "the memory ceiling"
 # A stub sudo: it records its arguments, runs what follows "--" (the build) for systemd-run, and only records for
