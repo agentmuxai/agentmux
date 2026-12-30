@@ -13,7 +13,7 @@ use std::sync::Mutex;
 use serde_json::{json, Value};
 
 use super::*;
-use crate::server::app_api::dream_exec::{dream_apply_impl, Ran};
+use crate::server::app_api::dream_exec::{dream_apply_impl, dream_revert_impl, Ran};
 use crate::server::app_api::dream_undo::dream_undo_op_impl;
 use crate::server::app_api::memory_write_impl;
 
@@ -71,6 +71,16 @@ fn notes(token: &str) -> BTreeMap<String, String> {
     notes
 }
 
+/// Put `written` on disk as the agent's memory; returns the memory folder.
+fn seed(state: &AppState, root: &Path, written: &BTreeMap<String, String>) -> PathBuf {
+    memory_write_impl(state, AGENT, "MEMORY.md", &written["MEMORY.md"], None).unwrap();
+    let memory = snapshot(root).into_keys().find(|p| p.ends_with("MEMORY.md")).unwrap().parent().unwrap().to_path_buf();
+    for (name, text) in written {
+        std::fs::write(memory.join(name), text).unwrap();
+    }
+    memory
+}
+
 /// Every file under `root`, with its bytes.
 fn snapshot(root: &Path) -> Files {
     let mut out = Files::new();
@@ -121,11 +131,7 @@ async fn a_dream_with_stand_in_models_loses_no_fact_and_is_undone_to_the_byte() 
     add_agent(&state, tmp.path());
     let token = format!("ghp_{}", "a1B2".repeat(9));
     let written = notes(&token);
-    memory_write_impl(&state, AGENT, "MEMORY.md", &written["MEMORY.md"], None).unwrap();
-    let memory = snapshot(tmp.path()).into_keys().find(|p| p.ends_with("MEMORY.md")).unwrap().parent().unwrap().to_path_buf();
-    for (name, text) in &written {
-        std::fs::write(memory.join(name), text).unwrap();
-    }
+    let memory = seed(&state, tmp.path(), &written);
     let before = snapshot(tmp.path());
     let facts_before = held(&memory);
     assert!(written.len() > 100, "{} files", written.len());
@@ -217,4 +223,73 @@ async fn a_dream_with_stand_in_models_loses_no_fact_and_is_undone_to_the_byte() 
     println!("index line srv added: {}", added.trim());
     println!("undo: move-ovens.md, closing.md and closing-list.md identical; MEMORY.md identical after its own undo; every file identical");
     println!("files outside the memory folder: {} before, unchanged", outside(&before, &memory).len());
+}
+
+/// A model answer given by hand: the prompt is written to `<dir>/<step>-prompt.txt`, and the answer is read from
+/// `<dir>/<step>-answer.txt` once it is there (write it beside and rename it in, so it is read whole).
+async fn answered_by_hand(dir: PathBuf, step: &'static str, prompt: String) -> Result<ModelAnswer, CallFailed> {
+    std::fs::write(dir.join(format!("{step}-prompt.txt")), prompt).unwrap();
+    let file = dir.join(format!("{step}-answer.txt"));
+    println!("waiting for {}", file.display());
+    while !file.exists() {
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+    Ok(answer(std::fs::read_to_string(file).unwrap()))
+}
+
+/// The same memory with real models, where no signed-in instance is there to try it on. By hand only:
+/// `DREAM_TRY_DIR=<empty folder> cargo test -p agentmux-srv a_dream_tried_by_hand -- --ignored --nocapture`, then answer
+/// `propose-prompt.txt` and `check-prompt.txt` with a model.
+#[tokio::test]
+#[ignore = "by hand: it waits for model answers"]
+async fn a_dream_tried_by_hand_loses_no_fact_and_is_undone_to_the_byte() {
+    let dir = PathBuf::from(std::env::var("DREAM_TRY_DIR").expect("DREAM_TRY_DIR names a folder for prompts and answers"));
+    std::fs::create_dir_all(&dir).unwrap();
+    for step in ["propose", "check"] {
+        let _ = std::fs::remove_file(dir.join(format!("{step}-answer.txt")));
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let state = crate::server::tests::test_state();
+    add_agent(&state, tmp.path());
+    let token = format!("ghp_{}", "a1B2".repeat(9));
+    let memory = seed(&state, tmp.path(), &notes(&token));
+    let before = snapshot(tmp.path());
+    let facts_before = held(&memory);
+
+    let now = agentmux_common::time::now_ms();
+    let id = queue_dream(&state, AGENT, trigger::PERSON, now).unwrap();
+    let settings = Settings { enabled: true, mode: Some(Mode::Review), ..Settings::default() };
+    let second = Second {
+        proposer_family: "anthropic".into(),
+        checker_family: "openai".into(),
+        model: BEDROCK_CHECKER.into(),
+        autonomous: false,
+        call: |_: String, prompt: String| {
+            assert!(!prompt.contains(&token), "the secret is in no prompt");
+            answered_by_hand(dir.clone(), "check", prompt)
+        },
+    };
+    let proposer = |_: Call, prompt: String| {
+        assert!(!prompt.contains(&token), "the secret is in no prompt");
+        answered_by_hand(dir.clone(), "propose", prompt)
+    };
+    run_next_with(&state, &settings, now, own(&state), proposer, Some(second)).await.unwrap();
+
+    let dream = state.id_store.dream_get(&id).unwrap().unwrap();
+    println!("pass: {} | {} | {} | {}", dream.state, dream.hold_reason, dream.error, dream.caps_hit);
+    let checks = state.id_store.dream_checks(&id).unwrap();
+    for o in state.id_store.dream_ops(&id).unwrap() {
+        let check = checks.iter().find(|c| c.op_id == o.id);
+        let (outcome, why) = check.map_or(("unchecked".to_string(), String::new()), |c| (c.outcome.clone(), c.why.clone()));
+        println!("== {} {}: {outcome} {why}\n{}", o.op, o.filename, o.new_text);
+    }
+    assert_eq!(dream.state, dstate::READY, "a change waits for the person");
+    assert_eq!(snapshot(tmp.path()), before, "review mode writes nothing");
+    assert!(matches!(dream_apply_impl(&state, &id, trigger::PERSON, now + 1).unwrap(), Ran::Done { .. }));
+    let lost: Vec<&str> = facts_before.difference(&held(&memory)).copied().collect();
+    println!("facts not on a line of their own after the apply: {} of {}: {lost:?}", lost.len(), facts_before.len());
+    assert!(matches!(dream_revert_impl(&state, &id, trigger::PERSON, now + 2).unwrap(), Ran::Done { .. }));
+    assert_eq!(snapshot(tmp.path()), before, "every file as it was");
+    println!("undo: every file identical");
+    assert!(lost.is_empty(), "facts lost: {lost:?}");
 }
