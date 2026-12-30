@@ -859,3 +859,24 @@ async fn a_held_message_whose_relay_copy_arrived_does_not_expire() {
     let ended = state.mstore.jekt_peer_message("tester", "req-got-there").unwrap().map(|m| m.1);
     assert_eq!(ended.as_deref(), Some("delivered"));
 }
+
+#[tokio::test]
+async fn a_relay_that_does_not_answer_about_one_message_does_not_hold_up_the_sweep() {
+    let state = test_state();
+    listed("Pnoanswer", "farbox");
+    listed("Panswered", "farbox");
+    for (to, id) in [("Pnoanswer", "req-no-answer"), ("Panswered", "req-answered")] {
+        let (req, resp) = request(to, id);
+        hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp, "").await.unwrap();
+    }
+    let later = agentmux_common::time::now_ms() + 3 * 24 * 60 * 60 * 1000;
+    let sweep = settle_spent_asking(&state, later, std::time::Duration::from_millis(500), |row| async move {
+        if row.request_id == "req-no-answer" {
+            std::future::pending::<()>().await;
+        }
+        UsedKey::Gone
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(30), sweep).await.expect("the sweep goes on without the answer");
+    assert!(state.mstore.jekt_held_for_target("peer:panswered", 10).unwrap().is_empty());
+    assert_eq!(state.mstore.jekt_held_for_target("peer:pnoanswer", 10).unwrap().len(), 1);
+}

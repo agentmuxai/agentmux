@@ -435,9 +435,21 @@ async fn send_row(state: &AppState, row: &HeldJekt, lan: &Option<(String, String
     }
 }
 
+/// Longest the sweep waits for the relay to say what arrived: delivery of held messages to local agents waits behind it.
+const SPENT_CHECK_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// A held message of a peer's agent whose time ran out, and whose relay copy arrived, ends `delivered`: run before the sweep,
 /// which would tell its sender `expired`.
 pub(crate) async fn settle_spent_that_arrived(state: &AppState, now_ms: i64) {
+    settle_spent_asking(state, now_ms, SPENT_CHECK_LIMIT, |row| async move { relay_copies(&row).await }).await
+}
+
+/// [`settle_spent_that_arrived`] with the question put by `ask`. All are asked at once, so one with no answer holds back
+/// none of the others; what has no answer within `limit` is left to the sweep.
+async fn settle_spent_asking<F>(state: &AppState, now_ms: i64, limit: std::time::Duration, ask: impl Fn(HeldJekt) -> F)
+where
+    F: std::future::Future<Output = UsedKey> + Send + 'static,
+{
     let mstore = state.mstore.clone();
     let rows = tokio::task::spawn_blocking(move || {
         mstore
@@ -451,9 +463,18 @@ pub(crate) async fn settle_spent_that_arrived(state: &AppState, now_ms: i64) {
     })
     .await
     .unwrap_or_default();
-    for row in &rows {
-        if relay_copies(row).await == UsedKey::Gone {
-            settle(state, row, Sent::Delivered).await;
+    let mut asked = tokio::task::JoinSet::new();
+    for row in rows {
+        let answer = ask(row.clone());
+        asked.spawn(async move { (row, answer.await) });
+    }
+    let until = tokio::time::Instant::now() + limit;
+    loop {
+        match tokio::time::timeout_at(until, asked.join_next()).await {
+            Ok(Some(Ok((row, UsedKey::Gone)))) => settle(state, &row, Sent::Delivered).await,
+            Ok(Some(_)) => {}
+            Ok(None) => return,
+            Err(_) => return tracing::warn!("peer jekt: no answer in time on whether messages whose hold ran out had arrived"),
         }
     }
 }
