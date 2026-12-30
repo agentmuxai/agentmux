@@ -196,11 +196,13 @@ export interface StreamFlushQueue {
 /**
  * A row AgentMux writes of its own accord, which no turn answers: a start-up notice, an inline error, the line for how a
  * session was resumed, the card for memory it delivered, and the sender's copy of a message this agent sent (srv's
- * `jekt_echo.rs`; a held message's copy is written when it is delivered, turn or no turn).
+ * `jekt_echo.rs`; a held message's copy is written when it is delivered, turn or no turn). The compaction summary and a
+ * command's output are context cards too, but the CLI writes them, so they count as before.
  */
 function writtenByAgentMux(node: DocumentNode): boolean {
     if (node.type === "jekt_message") return node.direction === "outgoing";
-    return node.type === "cli_notice" || node.type === "agent_error" || node.type === "session_outcome" || node.type === "context_delivery";
+    if (node.type === "context_delivery") return node.reason !== "command" && !node.items.some((i) => i.kind === "compaction_summary");
+    return node.type === "cli_notice" || node.type === "agent_error" || node.type === "session_outcome";
 }
 
 /**

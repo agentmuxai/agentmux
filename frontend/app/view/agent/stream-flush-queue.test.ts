@@ -148,7 +148,10 @@ describe("StreamFlushQueue.flushNow", () => {
         for (const phase of ["Idle", "Disconnected", "Done"]) {
             expect(startsWork({ type: "jekt_message", direction: "outgoing" }, phase), `sent copy, ${phase}`).toBe(false);
             expect(startsWork({ type: "session_outcome", outcome: "fresh" }, phase), `resume line, ${phase}`).toBe(false);
-            expect(startsWork({ type: "context_delivery" }, phase), `memory card, ${phase}`).toBe(false);
+            const card = (reason: string, kind: string) => ({ type: "context_delivery", reason, items: [{ kind }] });
+            expect(startsWork(card("compaction", "personal_memory"), phase), `memory card, ${phase}`).toBe(false);
+            expect(startsWork(card("compaction", "compaction_summary"), phase), `CLI summary, ${phase}`).toBe(true);
+            expect(startsWork(card("command", "command_output"), phase), `CLI command output, ${phase}`).toBe(true);
             expect(startsWork({ type: "jekt_message", direction: "incoming" }, phase), `jekt received, ${phase}`).toBe(true);
         }
     });
