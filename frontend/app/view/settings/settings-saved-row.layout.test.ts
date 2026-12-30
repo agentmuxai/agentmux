@@ -38,5 +38,5 @@ describe.skipIf(!BROWSER)("settings Saved note", () => {
         const r = await measureInBrowser<Record<string, number>>(BROWSER!, html, { width: 500, height: 200 });
         expect(r.showing).toBe(r.rest);
         expect(r.tall).toBeGreaterThan(r.rest);
-    }, 30_000);
+    });
 });
