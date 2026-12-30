@@ -503,7 +503,7 @@ async fn hold_with_reason(
     replay: &mut replay::Reservation,
 ) -> Option<serde_json::Value> {
     use crate::backend::storage::jekt_held::HoldOutcome;
-    if !hold_applies(state, auth_via, req, resp) && !peer_waits(reason, req, resp) {
+    if !holds_here(state, auth_via, req, resp, reason) && !peer_waits(reason, req, resp) {
         return None;
     }
     let mut held = held_row(req, resp.request_id.clone(), agentmux_common::time::now_ms());
@@ -761,11 +761,15 @@ pub(super) fn hold_applies(
     req: &InjectionRequest,
     resp: &crate::backend::reactive::types::InjectionResponse,
 ) -> bool {
+    may_hold(auth_via, req, resp) && !is_one_step_message(state, req)
+}
+
+/// [`hold_applies`], whatever kind of job sent it.
+fn may_hold(auth_via: super::ReactiveAuthVia, req: &InjectionRequest, resp: &crate::backend::reactive::types::InjectionResponse) -> bool {
     auth_via == super::ReactiveAuthVia::FullAuthKey
         && !carries_service(req)
         && req.delivery_tier.as_deref() == Some("host")
         && req.source_agent.as_deref() != Some("cron")
-        && !is_one_step_message(state, req)
         && !resp.request_id.is_empty()
 }
 
@@ -871,9 +875,22 @@ pub(crate) fn agent_unavailable(
     holding_unavailable(mstore, &reg.block_id).is_some()
 }
 
-/// Whether `req` is a one-step Message job's prompt: like the old cron message action, it is never held, so a
-/// stopped target answers "agent not found" (a missed fire) instead of keeping a copy per schedule slot. A one-step
-/// Message drone a person or agent fired (no job run) still holds as before.
+/// [`hold_applies`] for a message this instance keeps for its own agent, for `reason`. A scheduled prompt is kept too
+/// when its agent can't take it now (starting, signed out, out of quota, its API offline): its job keeps one copy at most.
+/// One for an agent that is not running is still a missed run.
+fn holds_here(
+    state: &AppState,
+    auth_via: super::ReactiveAuthVia,
+    req: &InjectionRequest,
+    resp: &crate::backend::reactive::types::InjectionResponse,
+    reason: HoldReason,
+) -> bool {
+    may_hold(auth_via, req, resp) && (reason != HoldReason::NotRunning || !is_one_step_message(state, req))
+}
+
+/// Whether `req` is a one-step Message job's prompt: like the old cron message action, it is not held for a target that
+/// is not running, which answers "agent not found" (a missed fire) instead of keeping a copy per schedule slot, and it is
+/// never held for another computer. A one-step Message drone a person or agent fired (no job run) holds as any message.
 pub(super) fn is_one_step_message(state: &AppState, req: &InjectionRequest) -> bool {
     req.source_agent.as_deref() == Some("drone")
         && req.drone_run.as_ref().is_some_and(|run| {
@@ -1143,7 +1160,7 @@ mod tests {
             })),
             ..Default::default()
         };
-        assert!(is_one_step_message(&state, &req("job-run-1")), "a scheduled prompt job's run is not held");
+        assert!(is_one_step_message(&state, &req("job-run-1")), "a scheduled prompt job's run is its own kind");
         assert!(!is_one_step_message(&state, &req("")), "a person or agent firing the same drone still holds");
     }
 

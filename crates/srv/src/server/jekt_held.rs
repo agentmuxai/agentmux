@@ -561,8 +561,7 @@ pub(super) async fn tell_end(state: &AppState, request_id: &str, target_uid: &st
     let _ = tokio::task::spawn_blocking(move || crate::backend::worker_notes::tell_held_end(&mstore, &config, &uid, end)).await;
 }
 
-/// The name delivered held rows are recorded under, apart from every sender's: no agent name starts with `!`.
-const DELIVERED_HELD: &str = "!digest";
+use crate::backend::storage::jekt_seen::DELIVERED_HELD;
 
 /// AgentMux may have stopped between a delivery and the removal of its row: a row recorded as delivered is removed, not
 /// delivered again. `true` when it was one, `Err` when the record can't be read.
@@ -590,6 +589,7 @@ pub(super) async fn finish_queued(state: &AppState, row: &HeldJekt) {
 /// A held row was delivered: remove it and tell whoever is owed a receipt.
 async fn finish_delivered(state: &AppState, row: &HeldJekt) {
     record_delivered(state, row);
+    super::job_actions::held_landed(state, row);
     remove_row(state, &row.request_id).await;
     crate::backend::agent_resolve::record_uid_fallback("jekt.held_delivered");
     if let Some(owed) = row.owed() {

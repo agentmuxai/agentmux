@@ -45,6 +45,7 @@ use crate::backend::jobs::admission::Admission;
 use crate::backend::jobs::{self, RunLedger};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::cron::{CronJob, FireProof, WRITER_OPERATOR};
+use crate::backend::storage::job_runs::JobRun;
 use crate::backend::mps::Broker;
 use crate::backend::reactive::types::{InjectionRequest, SchedulerFire, SCHEDULER_SENDER};
 
@@ -96,6 +97,8 @@ pub(crate) enum MissReason {
 pub enum FireOutcome {
     Delivered { block_id: Option<String> },
     Missed { reason: MissReason },
+    /// The message is kept for its agent and goes when the agent can take it (`jobs::held`).
+    Held,
     Failed { error: String },
 }
 
@@ -111,6 +114,7 @@ impl FireOutcome {
             FireOutcome::Delivered { .. } => None,
             FireOutcome::Missed { reason: MissReason::TargetStopped } => Some("target_stopped".into()),
             FireOutcome::Missed { reason: MissReason::TargetMissing } => Some("target_missing".into()),
+            FireOutcome::Held => Some("held".into()),
             FireOutcome::Failed { error } => Some(format!("failed: {error}")),
         }
     }
@@ -739,6 +743,10 @@ impl CronScheduler {
     /// a miss (`missed_count`, `last_missed_at`, `last_miss_reason`), which
     /// Swarm's Cron bucket and `Schedule list` show.
     fn record_result(&self, id: &str, outcome: &FireOutcome) {
+        // Counted when the message lands or is dropped.
+        if *outcome == FireOutcome::Held {
+            return;
+        }
         if let Some(store) = &self.jobs_store {
             let now = Utc::now().timestamp();
             let recorded = match outcome.miss_reason() {
@@ -786,6 +794,13 @@ impl CronScheduler {
         };
         let mut delivered = 0;
         for run in waiting {
+            // Its message is in the hold, which delivers it: nothing to send or expire here, only its end to record.
+            if run.reason == crate::backend::storage::job_runs::reason::HELD {
+                if let Some(landed) = runs.held_ended(&run) {
+                    self.end_held(&runs, &run, landed.then_some(""));
+                }
+                continue;
+            }
             let job = self.jobs_store.as_ref().and_then(|s| s.cron_get(&run.job_id).ok().flatten());
             let expired = match (&job, run.scheduled_for_ms) {
                 // No later slot ends a one-time job's fire, and being switched off once fired isn't a pause: a day does,
@@ -856,6 +871,31 @@ impl CronScheduler {
             }
         }
         delivered
+    }
+
+    /// The held message of run `run_id` reached its agent on `block_id`. Nothing for a run that waits for no such
+    /// message.
+    pub fn held_landed(&self, run_id: &str, block_id: &str) {
+        let Some(runs) = self.runs() else { return };
+        if let Some(run) = runs.held_run(run_id) {
+            self.end_held(runs, &run, Some(block_id));
+        }
+    }
+
+    /// Record how a held run ended: landed on the block named, or dropped.
+    fn end_held(&self, runs: &RunLedger, run: &JobRun, landed_on: Option<&str>) {
+        match landed_on {
+            Some(block_id) => {
+                runs.held_landed(run, block_id);
+                self.record_result(&run.job_id, &FireOutcome::Delivered { block_id: None });
+                self.stop_at_max_fires(&run.job_id);
+            }
+            None => {
+                runs.held_dropped(run);
+                self.record_result(&run.job_id, &FireOutcome::Missed { reason: MissReason::TargetStopped });
+            }
+        }
+        self.publish_changed();
     }
 
     /// The pre-M4c-3 fire: POST to the local inject route with the instance

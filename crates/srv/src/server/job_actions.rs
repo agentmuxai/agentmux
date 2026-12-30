@@ -128,12 +128,22 @@ pub(crate) async fn run_action(state: &AppState, job: CronJob, run_id: &str) -> 
                     ActionOutcome::MessageDelivered { block_id }
                 }
                 Err(e) if e.contains("agent not found") => ActionOutcome::TargetStopped,
+                Err(e) if e.contains(crate::drone::executor::blocks::message::HELD_MARK) => ActionOutcome::MessageHeld,
                 Err(e) => ActionOutcome::Failed(e),
             }
         }
         Ok(other) => ActionOutcome::Failed(format!("action kind {} has nothing to run here", other.kind())),
         Err(e) => ActionOutcome::Failed(format!("the job's action doesn't read: {e}")),
     }
+}
+
+/// A held message was delivered: the job run that waited for it, when one did, is running now.
+pub(crate) fn held_landed(state: &AppState, row: &crate::backend::storage::jekt_held::HeldJekt) {
+    if row.source_agent != crate::backend::reactive::types::DRONE_SENDER {
+        return;
+    }
+    let block = state.reactive_handler.block_for_uid(&row.target_uid).unwrap_or_default();
+    state.cron_scheduler.held_landed(&row.request_id, &block);
 }
 
 /// What a job hands the drone it runs, read as `{{trigger.*}}`: how the run

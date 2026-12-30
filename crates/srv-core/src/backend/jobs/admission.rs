@@ -221,7 +221,9 @@ impl RunLedger {
     /// `skipped (overlap)` row; Run now is refused.
     pub fn admit_cron(&self, job: &CronJob, trigger: &str, scheduled_for_ms: Option<i64>, triggered_by: &str) -> Admission {
         let _one_at_a_time = self.agent_capacity.lock_admission();
-        let decision = self.decide(job, false);
+        // A job has one message waiting in the hold at most: a slot that comes due meanwhile sends nothing.
+        let copy_waits = scheduled_for_ms.is_some() && self.store.job_run_held_waiting(&job.id).unwrap_or(false);
+        let decision = if copy_waits { Decision::SkipOverlap } else { self.decide(job, false) };
         if decision == Decision::SkipOverlap {
             return match scheduled_for_ms {
                 Some(slot) => {

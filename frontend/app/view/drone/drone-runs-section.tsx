@@ -203,9 +203,10 @@ function waitsForAnswer(row: RunRow): boolean {
     return row.ended_at_ms == null && !!(row.links as { needs_answer?: unknown } | undefined)?.needs_answer;
 }
 
-/** Its message isn't sent yet: the agent isn't running, and the run tries again (srv keeps it `pending`). */
+/** Its message isn't sent yet (srv keeps the run `pending`): the agent isn't running and the run tries again, or the
+ *  message is held for the agent. */
 function waitsForAgent(row: RunRow): boolean {
-    return row.result === "pending" && row.ended_at_ms == null && row.reason === "target_stopped";
+    return row.result === "pending" && row.ended_at_ms == null && (row.reason === "target_stopped" || row.reason === "held");
 }
 
 /** A Message step that ended with its message kept for later (srv: executor/blocks/message.rs): nothing was delivered. */
