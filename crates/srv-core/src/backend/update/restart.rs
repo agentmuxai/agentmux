@@ -436,14 +436,14 @@ fn begin(by_person: bool, now: bool, askers: Vec<String>) -> Result<AppUpdateSta
             return Err(why);
         }
     }
-    *current += 1;
-    let run_id = *current;
     let skip = skipped(by_person, now, &d.waiting_on);
     let keyring = locked && !skip.keyring;
-    // Nobody is at a panel to be asked, or to unlock.
+    // Nobody is at a panel to be asked, or to unlock. Before the run is counted: a refusal leaves a wait under way alone.
     if keyring && !by_person {
         return Err(KEYRING_LOCKED.into());
     }
+    *current += 1;
+    let run_id = *current;
     let (busy, unsaved) = held_by(skip);
     // With nothing to wait for (or "Now") this says `restarting` at once: the launcher is asked a moment later.
     // What the restart stops follows from `run`, off the async threads.
@@ -868,8 +868,12 @@ mod tests {
             assert!(said.waiting_on.iter().any(|w| w.why == KEYRING_WHY), "{:?}", said.waiting_on);
             cancel().unwrap();
         }
-        // "Restart anyway", once the lock was shown to them, goes on.
+        // A request refused while the person's press waits leaves that wait running.
         start_pressed(false).unwrap();
+        let under_way = *run_lock();
+        assert_eq!(start(false, Vec::new()).unwrap_err(), KEYRING_LOCKED);
+        assert_eq!((*run_lock(), state().as_str()), (under_way, "waiting"));
+        // "Restart anyway", once the lock was shown to them, goes on.
         assert_eq!(start_pressed(true).unwrap().download.unwrap().state, "restarting");
         fake::set_locked(false);
     }
