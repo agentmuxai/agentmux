@@ -154,6 +154,9 @@ When an agent loses a job's instructions or its role while its conversation goes
 that job, or is no longer that. Rules that only leave them out don't: an agent that has already answered with one may go
 on giving it. A renamed board is the same board: its slug changes in the rules, and no job is said to have ended.
 
+Retiring a factory, or archiving its board, ends its jobs for every agent seated there, also for one whose seat is left
+as it is because the caller may not set it. Both take only sight of the board: a factory that is over has no jobs.
+
 ### Only what is true where the agent runs
 
 The text in section 3 holds nothing about an operating system, and should stay so. Where a line is needed for one system
