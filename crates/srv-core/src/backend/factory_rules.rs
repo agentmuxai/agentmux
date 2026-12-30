@@ -47,7 +47,10 @@ fn rules() -> Option<&'static Rules> {
 /// for an agent that is not to be told what other people wrote about its work (a limited recipient): neither its area
 /// nor those jobs.
 pub fn block_for(mstore: &Store, agent_id: &str, with_area: bool) -> String {
-    blocks_for(mstore, &[(agent_id, with_area)]).and_then(|blocks| blocks.into_values().next()).unwrap_or_default()
+    let asked = [(agent_id, with_area)];
+    // Factories that can't be read leave the rest of the rules: an agent starting now is still given those.
+    let blocks = blocks_for(mstore, &asked).or_else(|| blocks_with(mstore, None, &asked));
+    blocks.and_then(|blocks| blocks.into_values().next()).unwrap_or_default()
 }
 
 /// [`block_for`] for several agents from one reading of the definitions, by agent id. `None` when they can't be read,
@@ -62,16 +65,16 @@ pub fn blocks_with(mstore: &Store, work: Option<&Store>, agents: &[(&str, bool)]
     let (defs, started) = defs_with_seats(mstore)?;
     let block = |id: &str, with_area: bool| {
         if !started {
-            return String::new();
+            return Some(String::new());
         }
         let block = block_from(&defs, id, with_area);
         let seat = defs.iter().find(|d| d.id == id).and_then(|d| d.seat.as_ref());
         match (work, seat) {
-            (Some(work), Some(seat)) if with_area => with_jobs(block, &crate::backend::factory::jobs::jobs_of(work, id, seat)),
-            _ => block,
+            (Some(work), Some(seat)) if with_area => Some(with_jobs(block, &crate::backend::factory::jobs::jobs_of(work, id, seat)?)),
+            _ => Some(block),
         }
     };
-    Some(agents.iter().map(|&(id, with_area)| (id.to_string(), block(id, with_area))).collect())
+    agents.iter().map(|&(id, with_area)| Some((id.to_string(), block(id, with_area)?))).collect()
 }
 
 /// `block` with `jobs` before its last paragraph, the line that names the seat, which stays last.

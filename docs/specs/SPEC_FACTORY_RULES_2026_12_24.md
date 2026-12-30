@@ -146,7 +146,9 @@ in the factory's record, and the text is read from that record each time: a chan
 the agent's seat no longer says the factory seat, the staffing is undone or the factory is retired. An agent that already
 held the seat is listed too when it is staffed, which takes the right to set its seat. A seat given by hand names no
 factory, so it brings no instructions until the agent is staffed. A limited recipient is not given them, as it is not
-given its area: both are text other people wrote.
+given its area: both are text other people wrote. A seat's instructions are at most 4,000 characters. Since they go into
+the rules of the agent in the seat, changing them (or undoing a change to them) takes the right to set that agent's seat,
+as seating it did; seeing the board is not enough. The rules name the factory by its board's slug, not its name.
 
 ### Only what is true where the agent runs
 

@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 
 use agentmux_common::time::now_ms;
 
-use crate::backend::factory::jobs::seat_says as holds;
+use crate::backend::factory::jobs::{instructions_of, seat_says as holds};
 use crate::backend::rpc_types::SeatInput;
 use crate::backend::storage::work_boards::Board;
 use crate::backend::storage::work_factory::{FactoryChange, FactoryRecord};
@@ -273,6 +273,20 @@ fn may_write(state: &AppState, actor: &Actor, id: &str) -> Result<(), String> {
     let defs = state.mstore.agent_def_list().map_err(|e| e.to_string())?;
     let role = state.mstore.agent_seat_get(id).map(|s| s.role);
     may_change_seat(&state.mstore, &defs, SeatCaller::Agent(&actor.uid), id, role.as_deref())
+}
+
+/// A seat's instructions go into the rules of every agent the factory lists in that seat, so changing them takes the
+/// right to set each such agent's seat, as seating it did. `before` and `after` are the record's document.
+pub(super) fn may_retell(state: &AppState, actor: &Actor, before: &Value, after: &Value) -> Result<(), Refused> {
+    let listed = [before, after].into_iter().flat_map(|doc| doc["seats_set"].as_array().into_iter().flatten());
+    for e in listed {
+        let (id, seat) = (e["agent"].as_str().unwrap_or_default(), e["seat"].as_str().unwrap_or_default());
+        if instructions_of(before, seat) != instructions_of(after, seat) {
+            let slug = e["slug"].as_str().unwrap_or(id);
+            may_write(state, actor, id).map_err(|why| Refused::new(format!("FORBIDDEN: this changes what {slug} is told as {seat}: {why}")))?;
+        }
+    }
+    Ok(())
 }
 
 /// Tell the views that show seats (the agent lists, and the panes through `refresh_pane_seats`, which the async caller awaits).

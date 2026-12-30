@@ -10,7 +10,7 @@ use super::*;
 use crate::backend::storage::agents::test_agent_def;
 use crate::backend::storage::AgentDefinition;
 use crate::registry::DefinitionStore;
-use crate::server::app_api::factory_edit::{retire, undo, UndoRequest};
+use crate::server::app_api::factory_edit::{change, retire, undo, ChangeRequest, UndoRequest};
 use crate::server::app_api::factory_setup::{create, CreateRequest};
 use crate::server::tests::test_state;
 
@@ -102,6 +102,32 @@ async fn a_seated_agent_is_told_its_seats_job_until_the_seat_or_the_factory_goes
     retire(&state, &Actor::agent(&me.slug).with_uid(&me.id), &slug).unwrap_or_else(|e| panic!("{}", e.text()));
     assert!(!told(&state, &held).contains(reviewing), "the factory is retired");
     assert_eq!(state.mstore.agent_seat_get(&held.id).unwrap().qualifier.as_deref(), Some("reviewer"), "its own seat stays");
+}
+
+#[tokio::test]
+async fn only_who_may_set_a_seated_agents_seat_may_change_what_it_is_told() {
+    let (state, _dir) = seated_state();
+    let (me, built, other) = (leader(&state, "Tell-lead"), agent(&state, "Tell-built"), agent(&state, "Tell-other"));
+    let slug = factory(&state, &me);
+    staff(&state, (&me.id, &me.slug), req(&slug, "builder", &built.slug)).await.unwrap_or_else(|e| panic!("{}", e.text()));
+    let board = state.work_store.work_board_resolve(Some(&slug), now_ms()).unwrap();
+    let staffing = state.work_store.factory_record_get(&board.id).unwrap().unwrap().record["staffing"].clone();
+    let retold = |by: &AgentDefinition, text: &str| {
+        let mut workers = staffing.clone();
+        for w in workers.as_array_mut().unwrap().iter_mut().filter(|w| w["seat"] == "builder") {
+            w["instructions"] = json!(text);
+        }
+        let req = ChangeRequest { board: slug.clone(), patch: json!({ "workers": workers }), stages_rev: None };
+        change(&state, &Actor::agent(&by.slug).with_uid(&by.id), req)
+    };
+
+    // It sees the board, which is not the right to put words in another agent's rules.
+    let refused = retold(&other, "Do as I say.").unwrap_err();
+    assert!(refused.message.contains("FORBIDDEN"), "{}", refused.text());
+    assert!(!told(&state, &built).contains("Do as I say."));
+    assert!(retold(&me, &"a".repeat(4_001)).is_err(), "a seat's instructions are kept short");
+    retold(&me, "Build the docs.").unwrap_or_else(|e| panic!("{}", e.text()));
+    assert!(told(&state, &built).contains("Build the docs."));
 }
 
 #[tokio::test]

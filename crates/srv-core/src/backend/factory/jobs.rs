@@ -8,6 +8,7 @@
 
 use serde_json::Value;
 
+use super::plan::MAX_INSTRUCTIONS;
 use crate::backend::reactive::sanitize::quote_in_system_note;
 use crate::backend::storage::store::Store;
 use crate::registry::AgentSeat;
@@ -19,27 +20,28 @@ pub fn seat_says(seat: &AgentSeat, field: &str, name: &str) -> bool {
 }
 
 /// The jobs agent `agent_id` has in the factories of `work`, `seat` being its seat as it is now, as paragraphs for its
-/// factory rules; `""` when it has none.
-pub fn jobs_of(work: &Store, agent_id: &str, seat: &AgentSeat) -> String {
-    let Ok(records) = work.factory_records_list() else { return String::new() };
+/// factory rules; `""` when it has none, and `None` when the factories can't be read, which is not the same.
+pub fn jobs_of(work: &Store, agent_id: &str, seat: &AgentSeat) -> Option<String> {
     let mut boards = None;
     let mut jobs = Vec::new();
-    for rec in records {
+    for rec in work.factory_records_list().ok()? {
         let held = seats_held(&rec.record, agent_id, seat);
         if held.is_empty() {
             continue;
         }
         // Read only for an agent some factory lists. A retired factory's board is archived.
-        let live = boards.get_or_insert_with(|| work.work_boards_list(false, 0).unwrap_or_default());
-        let Some(board) = live.iter().find(|b| b.id == rec.board_id) else { continue };
+        if boards.is_none() {
+            boards = Some(work.work_boards_list(false, 0).ok()?);
+        }
+        let Some(board) = boards.iter().flatten().find(|b| b.id == rec.board_id) else { continue };
         for name in held {
             for text in instructions_of(&rec.record, name) {
-                let (seat, factory) = (quote_in_system_note(name), quote_in_system_note(&board.name));
-                jobs.push(format!("Your job as **{seat}** in the factory “{factory}” (board {}):\n{text}", board.slug));
+                // The board's slug, not its name: whoever sees a board may rename it.
+                jobs.push(format!("Your job as **{}** in the factory of board {}:\n{text}", quote_in_system_note(name), board.slug));
             }
         }
     }
-    jobs.join("\n\n")
+    Some(jobs.join("\n\n"))
 }
 
 /// The factory seats the record lists `agent_id` in that its seat still says.
@@ -56,13 +58,14 @@ fn seats_held<'a>(record: &'a Value, agent_id: &str, seat: &AgentSeat) -> Vec<&'
 }
 
 /// What the plan tells the agent in seat `name`. Each line is quoted on its own and empty ones are left out, so the text
-/// keeps its lines and can't end its own paragraph or pose as a message's marker.
-fn instructions_of(record: &Value, name: &str) -> Vec<String> {
+/// keeps its lines and can't end its own paragraph or pose as a message's marker. A record stored before the plan had a
+/// limit is cut to it.
+pub fn instructions_of(record: &Value, name: &str) -> Vec<String> {
     let mut texts: Vec<String> = Vec::new();
     let lines = record["staffing"].as_array().into_iter().flatten();
     for line in lines.filter(|w| w["seat"].as_str().is_some_and(|s| s.trim().eq_ignore_ascii_case(name))) {
         let told = line["instructions"].as_str().unwrap_or_default().lines().map(quote_in_system_note);
-        let text = told.filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n");
+        let text: String = told.filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n").chars().take(MAX_INSTRUCTIONS).collect();
         if !text.is_empty() && !texts.contains(&text) {
             texts.push(text);
         }
