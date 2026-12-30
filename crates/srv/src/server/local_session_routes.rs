@@ -801,6 +801,8 @@ const ENTER_JS: &str = r#"(() => {
       const { token } = await w.json();
       if (!current()) return;
       sessionStorage.setItem("amx-session", token);
+      // So that the app can say a sign-in reached its age limit, once it has.
+      sessionStorage.setItem("amx-session-since", String(Date.now()));
       location.replace("/");
       return;
     }
