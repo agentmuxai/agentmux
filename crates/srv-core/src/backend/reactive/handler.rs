@@ -412,9 +412,7 @@ impl Handler {
         }
 
         // 4. Replace the display binding; set or keep the stable one.
-        let stable_final: Option<String> = stable
-            .map(str::to_string)
-            .or_else(|| prev.as_ref().and_then(|p| p.stable.clone()));
+        let stable_final: Option<String> = stable.map(str::to_string).or_else(|| prev.as_ref().and_then(|p| p.stable.clone()));
         if let Some(prev) = &prev {
             for key in prev.keys() {
                 self.unbind_name(&key, block_id);
