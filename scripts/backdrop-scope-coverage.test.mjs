@@ -28,6 +28,10 @@ const KEEPS = {
     "--remote-banner-fg": "the words on the Remote band's red, paired with it in every theme",
     "--window-close-hover-bg": "the Windows close-button red, fixed by the platform",
     "--window-close-press-bg": "the Windows close-button red, fixed by the platform",
+    "--conn-icon-color-1": "a workflow step's colour in the task timeline: it says which step, against a legend, so it is one colour in every backdrop",
+    "--conn-icon-color-4": "a workflow step's colour in the task timeline: it says which step, against a legend, so it is one colour in every backdrop",
+    "--conn-icon-color-6": "a workflow step's colour in the task timeline: it says which step, against a legend, so it is one colour in every backdrop",
+    "--conn-icon-color-7": "a workflow step's colour in the task timeline: it says which step, against a legend, so it is one colour in every backdrop",
     "--find-current-bg": "the amber of the find's current match, one colour in every backdrop so it is never taken for the accent (view/agent/search/search-dim-contrast.test.ts holds its contrast)",
     "--find-current-text": "the dark words on the find's current match, paired with its amber in every theme",
 };

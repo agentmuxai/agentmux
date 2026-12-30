@@ -53,6 +53,14 @@ static DESIRED_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 pub(crate) fn set_desired(state: &AppState, block_id: &str, desired: &str) {
     record_desired(&state.mstore, block_id, desired, None);
     crate::backend::blockcontroller::core::broadcast_block_update(&state.mstore, &state.event_bus, block_id);
+    if desired == DESIRED_STOPPED {
+        tell_the_board(state);
+    }
+}
+
+/// An open Kanban names each holder's state, and a stop changes no task: it is told to read again.
+pub(crate) fn tell_the_board(state: &AppState) {
+    crate::server::work_queue::publish_changed(state);
 }
 
 /// Record a `stopped` that AgentMux decided by itself, with `why`, in one write. Nobody chose it, so a
@@ -63,6 +71,7 @@ pub(crate) fn set_stopped_by_agentmux(state: &AppState, block_id: &str, why: &st
     // Its process has just unregistered it, which dropped its relay names; they are subscribed again (`jekt_start`).
     crate::muxbus::cloud_subscriber::live_names::registration_changed();
     crate::backend::blockcontroller::core::broadcast_block_update(&state.mstore, &state.event_bus, block_id);
+    tell_the_board(state);
 }
 
 /// Whether the block records a stop AgentMux decided by itself.

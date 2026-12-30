@@ -1,0 +1,117 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// A task's bar over time (task-timeline.tsx). Each part takes `--kanban-stage` from `data-stage-colour`.
+
+// Colours past the board's eight: the connection colours every theme has.
+[data-stage-colour="extra-1"] {
+    --kanban-stage: var(--conn-icon-color-6);
+}
+
+[data-stage-colour="extra-2"] {
+    --kanban-stage: var(--conn-icon-color-4);
+}
+
+[data-stage-colour="extra-3"] {
+    --kanban-stage: var(--conn-icon-color-1);
+}
+
+[data-stage-colour="extra-4"] {
+    --kanban-stage: var(--conn-icon-color-7);
+}
+
+.task-track {
+    position: relative;
+    display: block;
+    min-width: 0;
+    height: 18px;
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--main-text-color) 6%, transparent);
+}
+
+.task-track__bar {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    box-sizing: border-box;
+    min-width: 3px;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    // The gap between parts is the surface showing through.
+    border-right: 2px solid var(--main-bg-color);
+    border-radius: var(--radius-sm);
+    background-color: color-mix(in srgb, var(--kanban-stage) 70%, transparent);
+    font-size: var(--text-xs);
+    line-height: 1;
+}
+
+// Waiting is the warning colour wherever a step is drawn: a board's colour for it can be close to a working step's.
+.task-track__bar.task-track__bar--waiting,
+.task-swatch.task-track__bar--waiting {
+    --kanban-stage: var(--warning-color);
+}
+
+// Stripes as well as the colour, so waiting reads without it.
+.task-track__bar--waiting {
+    background-color: transparent;
+    background-image: repeating-linear-gradient(
+        135deg,
+        color-mix(in srgb, var(--kanban-stage) 70%, transparent) 0 4px,
+        color-mix(in srgb, var(--kanban-stage) 20%, transparent) 4px 8px
+    );
+}
+
+.task-track__now {
+    position: absolute;
+    top: -3px;
+    bottom: -3px;
+    width: 1px;
+    background: var(--main-text-color);
+}
+
+.task-swatch {
+    display: inline-block;
+    flex: 0 0 auto;
+    width: 10px;
+    height: 10px;
+    border-radius: var(--radius-sm);
+    background-color: color-mix(in srgb, var(--kanban-stage) 70%, transparent);
+
+    &.task-track__bar--waiting {
+        background-color: transparent;
+    }
+}
+
+.task-time {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.task-time__parts {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+
+    li {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+    }
+}
+
+.task-time__muted,
+.task-time__note {
+    color: var(--secondary-text-color);
+}
+
+.task-time__note {
+    margin: 0;
+    font-size: var(--text-sm);
+}

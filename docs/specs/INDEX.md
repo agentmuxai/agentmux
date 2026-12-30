@@ -303,6 +303,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 | [`SPEC_FACTORY_RULES_2026_12_24`](SPEC_FACTORY_RULES_2026_12_24.md) | SPEC: Factory rules: every agent knows its role and how work runs, without being reminded | living | 2026-12-24 |  |
 | [`SPEC_RELEASE_FOLLOWERS_2026_12_24`](SPEC_RELEASE_FOLLOWERS_2026_12_24.md) | Spec: what follows a release by itself | active | 2026-12-24 |  |
 | [`SPEC_SWARM_SUPERVISOR_INITIATIVES_2026_12_24`](SPEC_SWARM_SUPERVISOR_INITIATIVES_2026_12_24.md) | Spec: Supervisor initiatives | active | 2026-12-24 |  |
+| [`SPEC_FACTORY_FROM_EXISTING_PARTS_2026_12_23`](SPEC_FACTORY_FROM_EXISTING_PARTS_2026_12_23.md) | Spec: a Factory built from the Kanban and the Drone, that works like the Drone | active | 2026-12-23 |  |
 | [`SPEC_PACK_FILE_2026_12_23`](SPEC_PACK_FILE_2026_12_23.md) | The pack file: read, check, sign and install | active | 2026-12-23 |  |
 | [`SPEC_KANBAN_DONE_MEANS_2026_12_22`](SPEC_KANBAN_DONE_MEANS_2026_12_22.md) | Spec: a Kanban task says what "done" means | living | 2026-12-22 |  |
 | [`SPEC_SWARM_SUPERVISOR_REFINED_2026_12_22`](SPEC_SWARM_SUPERVISOR_REFINED_2026_12_22.md) | Spec: the Supervisor, refined from what it has actually done | active | 2026-12-22 |  |

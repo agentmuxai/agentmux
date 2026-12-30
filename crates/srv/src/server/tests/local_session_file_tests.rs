@@ -274,19 +274,24 @@ fn a_session_past_its_idle_limit_or_its_absolute_limit_is_not_taken_back() {
     let inside = restarted(&path, KeyBinding::Generated, wall() + SESSION_IDLE_LIFE.as_secs() - 5);
     assert!(admitted(&inside, &grant, Instant::now()));
 
-    // Absolute: the file is made with a session confirmed a week ago and used a minute ago.
+    // Absolute: the file is made with a session confirmed just past the maximum age and used a minute ago.
     let b = KeyBinding::Generated;
     let now = wall();
-    let g = Grant { cookie: "cookie-of-a-week-ago".into(), token: "token-of-a-week-ago".into() };
+    let g = Grant { cookie: "cookie-of-an-old-sign-in".into(), token: "token-of-an-old-sign-in".into() };
     let record = Record {
         cookie: Sha256::digest(g.cookie.as_bytes()).into(),
         token: Sha256::digest(g.token.as_bytes()).into(),
         born_secs: now - SESSION_MAX_LIFE.as_secs() - 10,
         last_seen_secs: now - 60,
     };
+    save(&path, &b, now, &[record.clone()]).unwrap();
+    let old = restarted(&path, b.clone(), now);
+    assert!(!admitted(&old, &g, Instant::now()), "however much it was used, a session ends 30 days after it was confirmed");
+
+    // Confirmed 29 days ago and used a minute ago: taken back.
+    let record = Record { born_secs: now - 29 * 24 * 60 * 60, ..record };
     save(&path, &b, now, &[record]).unwrap();
-    let old = restarted(&path, b, now);
-    assert!(!admitted(&old, &g, Instant::now()), "however much it was used, a session ends a week after it was confirmed");
+    assert!(admitted(&restarted(&path, b, now), &g, Instant::now()));
 }
 
 #[test]

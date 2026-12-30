@@ -130,6 +130,11 @@
     min-width: 0;
 }
 
+// A filter's name sits next to its box, not across the cell from it.
+.drone-runs-filters .ui-field-compact-row > .ui-field-heading {
+    flex: 0 1 auto;
+}
+
 // A native select sizes to its widest option; inside a filter cell it takes the cell's width instead.
 .drone-runs-filters select,
 .drone-runs-filters .ui-select {

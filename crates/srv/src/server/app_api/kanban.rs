@@ -470,6 +470,9 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
     // With `counts_only`: the counted tasks too, for the status bar's open tasks panel.
     let needs_tasks = data.get("needs_tasks").and_then(Value::as_bool).unwrap_or(false);
     let index_only = data.get("index_only").and_then(Value::as_bool).unwrap_or(false);
+    // Each row with the steps it went through, for a timeline, and then finished tasks back to `finished_since`.
+    let with_steps = data.get("steps").and_then(Value::as_bool).unwrap_or(false);
+    let finished_since = data.get("finished_since").and_then(Value::as_i64).filter(|_| with_steps);
     // The board is in the work store; an agent's accounts (below) are in the identity store.
     let (work, identity) = (state.work_store.clone(), state.identity_store.clone());
     let (mstore, id_store) = (state.mstore.clone(), state.id_store.clone());
@@ -480,7 +483,7 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
         if boards_only {
             return Ok(boards_only_answer(&work, &boards, default_board));
         }
-        let states: Vec<Option<AgentState>> = regs.iter().map(|r| agent_state::current_state(&mstore, &r.block_id)).collect();
+        let states: Vec<Option<AgentState>> = regs.iter().map(|r| agent_state::shown_state(&mstore, &r.block_id)).collect();
         if counts_only {
             let limit = LIST_LIMIT * boards.len().clamp(1, 8);
             let cutoff = now - FINISHED_WINDOW_MS;
@@ -497,7 +500,7 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
         // The limit is for one board; every board's answer is as long as the boards need, so a busy board
         // does not push another's open tasks out of the counts.
         let limit = if scope.is_some() { LIST_LIMIT } else { LIST_LIMIT * boards.len().clamp(1, 8) };
-        let cutoff = now - FINISHED_WINDOW_MS;
+        let cutoff = finished_since.unwrap_or(now - FINISHED_WINDOW_MS);
         let scope_id = scope.as_ref().map(|b| b.id.as_str());
         let (mut tasks, stamp, partial, page, finished_more, task_total) = list_tasks(
             &work,
@@ -529,7 +532,10 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
                 .chain(tasks.iter().flat_map(|t| [t.item.target_agent_uid.as_str(), t.item.claimed_by_uid.as_str()])),
         );
         let colors: Vec<Option<String>> = regs.iter().map(|r| r.uid.as_deref().and_then(|u| color_of(&mstore, u))).collect();
-        let tasks_json = list_tasks_json(&tasks, index_only, &regs, &states, &colors, &unavailable, &names, &accepts);
+        let mut tasks_json = list_tasks_json(&tasks, index_only, &regs, &states, &colors, &unavailable, &names, &accepts);
+        if with_steps {
+            add_steps(&work, &tasks, &mut tasks_json, now);
+        }
         let agents = list_agents_json(&regs, &states, &colors, &unavailable, &names);
         let agent_colors = list_agent_colors(&mstore, &tasks, &regs);
         Ok(super::kanban_audit::logged(json!({
@@ -543,6 +549,19 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// The steps each task went through (`work_steps.rs`), written first so they reach now. `tasks` and `rows` are in the
+/// same order.
+fn add_steps(work: &Store, tasks: &[BoardTask], rows: &mut [Value], now: i64) {
+    let ids: Vec<String> = tasks.iter().map(|t| t.item.id.clone()).collect();
+    if let Err(e) = work.work_steps_record(&ids, now) {
+        tracing::debug!(error = %e, "kanban: steps not written");
+    }
+    let mut steps = work.work_steps_of(&ids).unwrap_or_default();
+    for (t, row) in tasks.iter().zip(rows) {
+        row["steps"] = json!(steps.remove(&t.item.id).unwrap_or_default());
+    }
 }
 
 /// Where a task's pictures are stored, for the card's thumbnails and the Editor.
@@ -590,6 +609,7 @@ async fn task(state: &AppState, data: &Value) -> Result<Value, String> {
     let accepts = state.work_store.work_recent_accepts(now_ms() - crate::backend::kanban_delegate::REOPEN_WINDOW_MS).unwrap_or_default();
     let names = names_of(&state.mstore, [t.item.target_agent_uid.as_str(), t.item.claimed_by_uid.as_str()].into_iter());
     let mut out = json!({ "task": task_json(&t, None, None, &accepts, &names), "events": events, "media": media_json(&t.item.id, &state.work_store) });
+    add_steps(&state.work_store, std::slice::from_ref(&t), std::slice::from_mut(&mut out["task"]), now_ms());
     let gate_marks = super::factory_gates::marks_of_task(&state.work_store, &t, now_ms());
     if !gate_marks.is_empty() {
         out["gate_marks"] = Value::Array(gate_marks);

@@ -26,6 +26,7 @@ import { DrawerMedia } from "./kanban-media";
 import { DrawerPrs } from "./kanban-prs";
 import { stagesOfBoard, type KanbanStage } from "./kanban-stages";
 import { DrawerTokens } from "./kanban-tokens";
+import { TaskTime } from "./task-timeline";
 import { Linkified } from "@/app/links/linkified";
 import { holdPlace, markPlace } from "@/app/deeplinks/place-mark";
 import { agentStateWords, AgentChip } from "./kanban-card";
@@ -807,6 +808,14 @@ export function KanbanDrawer(props: DrawerProps): JSX.Element {
             <DrawerResult m={m} />
             <DrawerGateMarks marks={m.detail()?.gate_marks ?? []} now={props.now} />
             <DrawerActions m={m} />
+            <Show when={m.detail()?.task.steps}>
+                {(steps) => (
+                    <section class="kanban-drawer__section">
+                        <h4>{tr("kanban.time.title")}</h4>
+                        <TaskTime steps={steps()} stages={m.stages()} now={props.now} />
+                    </section>
+                )}
+            </Show>
             <DrawerHistory m={m} />
         </SidePanel>
     );
