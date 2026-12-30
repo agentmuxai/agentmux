@@ -6736,6 +6736,7 @@
     "drone.runs.links": "Links",
     "drone.runs.transcript": "Agent transcript",
     "drone.runs.kanbanTask": "Kanban task {{num}}",
+    "drone.runs.kanbanTaskElsewhere": "Kanban task",
     "drone.runs.account": "Account",
     "drone.runs.runningNow": "Running",
     "drone.runs.idle": "Idle",

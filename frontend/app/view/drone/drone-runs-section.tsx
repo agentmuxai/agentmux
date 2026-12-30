@@ -187,9 +187,10 @@ function reportedLinks(row: RunRow): { label: string; url: string }[] {
         .filter((l) => l.url.startsWith("https://"));
 }
 
-function kanbanTaskOf(row: RunRow): { id: string; num: number } | null {
+/** The run's Kanban task. A task on another board carries no number here (`num` null). */
+function kanbanTaskOf(row: RunRow): { id: string; num: number | null } | null {
     const task = (row.links as { kanban_task?: { id?: unknown; num?: unknown } } | undefined)?.kanban_task;
-    return typeof task?.num === "number" && typeof task.id === "string" ? { id: task.id, num: task.num } : null;
+    return typeof task?.id === "string" ? { id: task.id, num: typeof task.num === "number" ? task.num : null } : null;
 }
 
 function transcriptBlock(row: RunRow): string | null {
@@ -314,7 +315,7 @@ function RunDetail(props: { runs: DroneRunsModel; openDrone: (row: RunRow) => Pr
                                 icon="table-columns"
                                 onClick={() => openDestination({ view: "kanban" }, { source: { kind: "person", via: "click" } })}
                             >
-                                {t("drone.runs.kanbanTask", { num: task().num })}
+                                {task().num === null ? t("drone.runs.kanbanTaskElsewhere") : t("drone.runs.kanbanTask", { num: task().num })}
                             </Button>
                         )}
                     </Show>

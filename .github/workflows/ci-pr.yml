@@ -127,6 +127,11 @@ concurrency:
 permissions:
   contents: read
 
+# The tests that open a socket other computers can reach run only when asked (srv-core's test_support::real_network): on a
+# person's Windows each one makes the firewall ask. Nobody sits at these machines, so they run all of them.
+env:
+  AGENTMUX_TEST_NETWORK: "1"
+
 jobs:
   # Decide which of the jobs below this PR's changed files actually require.
   # Spec: docs/specs/SPEC_CI_PATH_CONDITIONAL_CHECKS_2026_09_21.md.
@@ -1403,6 +1408,10 @@ jobs:
       # read it run much later, so a missing row is named here, with the row to add.
       - name: Every start of a program is on the list
         run: node scripts/check-spawn-inventory.mjs
+      # scripts/reachable-sockets.json: a test that opens a socket other computers can reach makes Windows ask the person at
+      # the screen about every new build of the tests.
+      - name: Every socket other computers can reach is on the list
+        run: node scripts/check-reachable-sockets.mjs
       - name: No new hand-rolled epoch time (use agentmux_common::time)
         run: node scripts/check-time-helpers.mjs
       - name: No new untyped RPC handlers (use register_typed)

@@ -272,6 +272,7 @@ pub async fn ensure_bound(docker: &bollard::Docker) -> Option<String> {
             return url();
         }
         let router = ROUTER.get()?.clone();
+        crate::backend::lan::reachable::opening("the container listener");
         let listener = match tokio::net::TcpListener::bind((gateway, 0)).await {
             Ok(l) => l,
             Err(e) => {

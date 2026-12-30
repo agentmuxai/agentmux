@@ -355,7 +355,7 @@ fn query_peers_concurrently<'a>(
 }
 
 pub struct LanDiscovery {
-    daemon: ServiceDaemon,
+    daemon: Option<ServiceDaemon>, // None only in tests, which need the rest of it and no sockets
     instances: Arc<RwLock<HashMap<String, LanInstance>>>,
     instance_id: String,
     event_bus: Arc<EventBus>,
@@ -575,7 +575,7 @@ impl LanDiscovery {
         let instances = Arc::new(RwLock::new(HashMap::new()));
 
         let discovery = Arc::new(Self {
-            daemon,
+            daemon: Some(daemon),
             instances: instances.clone(),
             instance_id: instance_id.clone(),
             event_bus: event_bus.clone(),
@@ -921,21 +921,21 @@ impl LanDiscovery {
     /// requires no special socket option on the receiving end) and replies
     /// with a plain unicast send back to the probe's source address.
     async fn udp_responder_loop(self: Arc<Self>, cancel_rx: oneshot::Receiver<()>) {
-        self.udp_responder_loop_on(UDP_DISCOVERY_PORT, UDP_RESPONDER_RETRY, cancel_rx)
-            .await;
+        self.udp_responder_loop_on((Ipv4Addr::UNSPECIFIED, UDP_DISCOVERY_PORT), UDP_RESPONDER_RETRY, cancel_rx).await;
     }
 
-    /// [`Self::udp_responder_loop`] on a given port and retry interval, so a
-    /// test can drive the takeover without the production port.
+    /// [`Self::udp_responder_loop`] on a given address, port and retry interval, so a
+    /// test can drive the takeover without the production port, on this computer only.
     async fn udp_responder_loop_on(
         self: Arc<Self>,
-        port: u16,
+        (ip, port): (Ipv4Addr, u16),
         retry_every: std::time::Duration,
         mut cancel_rx: oneshot::Receiver<()>,
     ) {
         let mut retrying = false;
+        super::reachable::opening_at(ip.into(), "the UDP discovery responder");
         let socket = loop {
-            match UdpSocket::bind(("0.0.0.0", port)).await {
+            match UdpSocket::bind((ip, port)).await {
                 Ok(s) => break s,
                 Err(e) => {
                     // Logged once, not per attempt: a second channel on this
@@ -2372,7 +2372,7 @@ mod handle_event_tests {
     pub(super) fn test_discovery(self_host_seed: &str, self_port: u16) -> LanDiscovery {
         let self_info = test_service_info(self_host_seed, self_port, &[]);
         LanDiscovery {
-            daemon: mdns_sd::ServiceDaemon::new().expect("daemon construction (no register/browse)"),
+            daemon: None,
             instances: Arc::new(RwLock::new(HashMap::new())),
             instance_id: self_host_seed.to_string(),
             event_bus: Arc::new(crate::backend::eventbus::EventBus::new()),

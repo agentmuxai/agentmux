@@ -495,12 +495,11 @@ mod tests {
         assert_eq!(response["siblings"], json!([]));
     }
 
-    // -- On a `LanDiscovery` (idle mDNS daemon, none of `start()`'s tasks) --
+    // -- On a `LanDiscovery` (no mDNS daemon, none of `start()`'s tasks) --
 
     fn discovery(dir: Option<PathBuf>) -> Arc<LanDiscovery> {
         Arc::new(LanDiscovery {
-            daemon: mdns_sd::ServiceDaemon::new()
-                .expect("daemon construction (no register/browse)"),
+            daemon: None,
             instances: Arc::new(RwLock::new(HashMap::new())),
             instance_id: "v0.59.7".to_string(),
             event_bus: Arc::new(crate::backend::eventbus::EventBus::new()),
@@ -655,12 +654,12 @@ mod tests {
 
     #[tokio::test]
     async fn the_responder_takes_over_the_port_once_its_holder_lets_go() {
-        let holder = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+        let holder = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         let port = holder.local_addr().unwrap().port();
         let d = discovery(None);
         let (cancel_tx, cancel_rx) = oneshot::channel();
         let task = tokio::spawn(d.clone().udp_responder_loop_on(
-            port,
+            (Ipv4Addr::LOCALHOST, port),
             std::time::Duration::from_millis(50),
             cancel_rx,
         ));
@@ -695,11 +694,11 @@ mod tests {
 
     #[tokio::test]
     async fn the_responder_stops_while_still_waiting_for_the_port() {
-        let holder = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+        let holder = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         let port = holder.local_addr().unwrap().port();
         let (cancel_tx, cancel_rx) = oneshot::channel();
         let task = tokio::spawn(discovery(None).udp_responder_loop_on(
-            port,
+            (Ipv4Addr::LOCALHOST, port),
             std::time::Duration::from_secs(3600),
             cancel_rx,
         ));
