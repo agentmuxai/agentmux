@@ -35,17 +35,7 @@ import { registerShellDrawer, shellScreen } from "../flows/shell-sign-in";
 import { readText as clipboardReadText, writeText as clipboardWriteText } from "@/util/clipboard";
 import { handleShellDrawerKeydown } from "./shell-drawer-keys";
 import { buildShellDrawerClipboardItems, type ShellDrawerMenuDeps } from "./shell-drawer-menu";
-import {
-    createEffect,
-    createMemo,
-    createSignal,
-    onCleanup,
-    onMount,
-    Show,
-    type Accessor,
-    type JSX,
-    type Setter,
-} from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, onMount, Show, untrack, type Accessor, type JSX, type Setter } from "solid-js";
 import { readZoom } from "@/app/store/zoom-factor";
 import { usePaneZoomWheel } from "@/app/store/zoom";
 import { Tag } from "@/app/element/ui";
@@ -419,12 +409,13 @@ function watchShellExit(s: ShellState): void {
         };
         const unsub = onMuxEvent(WpsEvent.ControllerStatus, onStatus, MOS.makeORef("block", id));
         // The saved status is replayed only on a connection's first subscribe to a shell. A drawer closed and opened
-        // again hears no "running", and would take the next exit for an old one: ask for it.
-        BlockService.GetControllerStatus(id)
+        // again hears no "running", and would take the next exit for an old one: ask for it. Untracked: the call reads
+        // the active tab, and a tab switch must not start this watch over.
+        untrack(() => BlockService.GetControllerStatus(id))
             .then((status) => {
                 if (status && !heard && !over) handle(status);
             })
-            .catch(() => {}); // no controller yet: a new shell's events say what it does
+            .catch(() => {}); // a failed request: live events still apply
         onCleanup(() => {
             over = true;
             unsub();
