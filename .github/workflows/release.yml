@@ -36,6 +36,7 @@ jobs:
     name: Release
     # The core's jobs get at most what is granted here: contents for the builds
     # and the publish, id-token for the signing job, packages for the container image,
+    # security-events for the Rust scan of the tagged commit,
     # issues for a later job that files one (none does yet: a called workflow can't ask for more
     # than this block grants, and a tag keeps the copy of this file it was made with).
     permissions:
@@ -43,5 +44,6 @@ jobs:
       id-token: write
       packages: write
       issues: write
+      security-events: write
     uses: agentmuxai/agentmux/.github/workflows/release-core.yml@main
     secrets: inherit

@@ -74,6 +74,8 @@ Work through this before you name a cause, rerun anything or tell anyone it is "
 5. **Name the owner and the earliest safe retry of each fix.** An infrastructure failure: whoever owns that service; retry the failed jobs now. A code fault: the author of the change (`git log` of the file), and the retry is a **new** release PR after the fix is on main, as a patch, because the tag's commit is fixed. A tagged version that never published is simply skipped; do not publish it by hand.
 6. **Mark each statement in your report "verified from the run" or "reported"** (someone else's word, a message, an earlier summary). Send the list to the platform lead once, in one message.
 
+**If `Rust security scan of the tagged commit` failed with "a finding new since vX.Y.Z"**, nothing was signed or published, and a rerun alone gives the same answer. Open the alert link (it needs write access) and hand it to the platform lead: it is fixed on main and released as the next patch, or it is dismissed in code scanning with its reason (the operator's call), after which "Re-run failed jobs" passes. "There is no Rust scan of the last release" means that commit was never scanned: `gh-agent workflow run codeql.yml --ref vX.Y.Z` (the last release's tag), then "Re-run failed jobs" once it finishes. Any other "there is no Rust scan" or "code scanning could not be read" is a failed or unlisted scan: rerun the failed jobs once. Never dismiss an alert to get a release out.
+
 ## Rules
 
 - **Check who else is releasing first** (recent `chore: release` commits on main, `Presence who`), so two release PRs don't collide.
