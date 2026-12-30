@@ -270,13 +270,16 @@ async fn new_id(state: &AppState, me: &Me) -> Response {
     }
     let _ = wan.lan_person_before_clear();
     // A pairing under way began under the old id: it starts again.
-    let open: Vec<(String, String)> = {
+    let listed: Vec<(String, String)> = {
         let mut r = registry();
         r.sweep(now());
-        r.list(now()).into_iter().filter(|s| s.failed.is_none()).map(|s| (s.sid.clone(), s.install_id.clone())).collect()
+        r.list(now()).into_iter().map(|s| (s.sid.clone(), s.install_id.clone())).collect()
     };
-    for (sid, install_id) in open {
-        registry().cancel(&sid, NEW_ID, now());
+    for (sid, install_id) in listed {
+        // Only one still under way: a pairing that finished or failed stays listed for a while.
+        if !registry().cancel(&sid, NEW_ID, now()) {
+            continue;
+        }
         abort(state, &install_id, &sid, "cancelled by the other person").await;
         publish(state, &install_id, "", "failed", NEW_ID);
     }

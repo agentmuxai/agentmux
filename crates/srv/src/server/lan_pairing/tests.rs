@@ -1023,3 +1023,20 @@ async fn only_an_id_taken_from_another_computer_is_noted_as_that_ones() {
     assert_eq!(super::person::act(&state, act("new_id")).await.status(), StatusCode::OK);
     assert_eq!(wan.lan_person_taken().unwrap(), vec![SMALL.to_string()]);
 }
+
+#[tokio::test]
+async fn a_new_id_says_nothing_about_a_pairing_that_already_finished() {
+    use crate::backend::mps_events::{Event as _, LanPairing};
+    let _turn = TURN.lock().await;
+    *registry() = Default::default();
+    let (state, _d, _wan, me) = machine();
+    let app = crate::server::build_router(state.clone());
+    let (seed, _key, id) = remote(178);
+    let (status, answer) = post(&app, &state, "/agentmux/lan/pair/hello", "192.0.2.178", &hello(&seed, &id, &me, &sid(178), "loc:pat")).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    registry().done(&sid(178), now());
+    assert_eq!(super::person::act(&state, act("new_id")).await.status(), StatusCode::OK);
+    let told = state.broker.read_event_history(LanPairing::NAME, "", 1);
+    assert!(!told.is_empty(), "the hello is told of");
+    assert!(!format!("{told:?}").contains(super::person::NEW_ID), "{told:?}");
+}
