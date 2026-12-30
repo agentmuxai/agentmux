@@ -1372,6 +1372,24 @@ jobs:
     env:
       VERSION: ${{ needs.gate.outputs.version }}
     steps:
+      # The server tests run in one process only in the nightly (ci-nightly-build.yml), so publishing asks for that job's
+      # result on this commit or the one under it: check 7 of main's copy of the gate. Ahead of the hold below, so a
+      # red one is seen before anyone spends time trying a held release. After a nightly run on the tag, "Re-run
+      # failed jobs" asks again.
+      - name: The one-process tests passed on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+          SUITE_RESULT: ${{ needs.suite.result }}
+        run: |
+          set -euo pipefail
+          gate="$RUNNER_TEMP/release-gate.mjs"
+          gh api -H "Accept: application/vnd.github.raw+json" "repos/${REPO}/contents/scripts/release-gate.mjs?ref=main" > "$gate"
+          node "$gate" --ref-type "$REF_TYPE" --ref-name "$REF_NAME" --sha "$SHA" --repo "$REPO" --suite-result "$SUITE_RESULT" --require-nightly
+
       # A release can be held between signing and publishing, so the signed files can be tried on real machines first. While the
       # branch release-hold/<tag> exists, this job stops here, before anything is published, and the jobs after it are skipped.
       # Delete the branch and use "Re-run failed jobs": that publishes the files of this run. The branch is read when the step
