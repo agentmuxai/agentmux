@@ -553,6 +553,47 @@ function FactorySections(props: { section: FactorySection; onSelect: (next: Fact
     );
 }
 
+/** Whether the pane shows the cards or one factory, and the moves between them. */
+function useFactoryCards(deps: {
+    ctx: PaneTabHostContext;
+    saved: unknown;
+    factories: Factories;
+    boards: () => Parameters<typeof infoOf>[0];
+    changed: () => number;
+    switchBoard: (next: string) => void;
+    onFactoryCreated: (boardSlug: string, summary: string) => void;
+    say: (text: string) => void;
+}) {
+    const { ctx, saved, factories, boards, changed, switchBoard, onFactoryCreated, say } = deps;
+    const slug = factories.slug;
+    // The pane opens on the cards, and on one factory when it was opened for it.
+    const [home, setHome] = createSignal(typeof saved !== "string");
+    createEffect(() => {
+        if (typeof ctx.meta()?.["factory:board"] === "string") setHome(false);
+    });
+    const open = (next: string) => {
+        markFactoryUsed(next);
+        // Switching to the board already shown would drop its ledger with nothing to read it again.
+        if (next !== slug()) switchBoard(next);
+        else void ctx.setMeta({ "factory:board": next });
+        setHome(false);
+    };
+    const back = () => {
+        setHome(true);
+        void ctx.setMeta({ "factory:board": null });
+    };
+    const made = (next: string, summary: string) => {
+        markFactoryUsed(next);
+        onFactoryCreated(next, summary);
+        say(t("factory.page.created"));
+        setHome(false);
+    };
+    // Only the factory asked for is shown: one that is gone leaves the cards, not some other factory.
+    const shownBoard = () => (factories.wanted() === slug() ? infoOf(boards(), slug()) : null);
+    useCardsReread(changed, () => home() || !shownBoard(), factories.refresh);
+    return { home, shownBoard, open, back, made };
+}
+
 export function create(ctx: PaneTabHostContext): PaneTabInstance {
     const saved = ctx.meta()?.["factory:board"];
     const factories = useFactories(typeof saved === "string" ? saved : null, () => ctx.visibility() === "active");
@@ -599,31 +640,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
         setLedgerTick,
     });
 
-    // The pane opens on the cards, and on one factory when it was opened for it.
-    const [home, setHome] = createSignal(typeof saved !== "string");
-    createEffect(() => {
-        if (typeof ctx.meta()?.["factory:board"] === "string") setHome(false);
-    });
-    const open = (next: string) => {
-        markFactoryUsed(next);
-        // Switching to the board already shown would drop its ledger with nothing to read it again.
-        if (next !== slug()) switchBoard(next);
-        else void ctx.setMeta({ "factory:board": next });
-        setHome(false);
-    };
-    const back = () => {
-        setHome(true);
-        void ctx.setMeta({ "factory:board": null });
-    };
-    const made = (next: string, summary: string) => {
-        markFactoryUsed(next);
-        onFactoryCreated(next, summary);
-        say(t("factory.page.created"));
-        setHome(false);
-    };
-    // Only the factory asked for is shown: one that is gone leaves the cards, not some other factory.
-    const shownBoard = () => (factories.wanted() === slug() ? infoOf(boards(), slug()) : null);
-    useCardsReread(changed, () => home() || !shownBoard(), factories.refresh);
+    const { home, shownBoard, open, back, made } = useFactoryCards({ ctx, saved, factories, boards, changed, switchBoard, onFactoryCreated, say });
     const { section, select } = useFactorySection(ctx);
     const openFromWork = (next: string) => {
         select("factories");

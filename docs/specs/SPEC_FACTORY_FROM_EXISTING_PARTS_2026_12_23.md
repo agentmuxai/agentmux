@@ -1,6 +1,6 @@
 # Spec: a Factory built from the Kanban and the Drone, that works like the Drone
 
-**Status:** approved 2026-12-30. §1 to §4 are built with this spec; §5 is decided and not built.
+**Status:** active. Approved 2026-12-30; the pane already offers factories only, links to each board and asks before it runs (PR #11507 and earlier). §1 to §4 ship with this spec; §5 is decided and not built.
 Companion specs: `SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md` (pane and graph) and
 `SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md` (templates, ledger, gates as data). Where they disagree with this
 one about how a person uses the pane, this one wins.

@@ -32,6 +32,26 @@ interface Row {
     segments: TaskSegment[];
 }
 
+/** The colour of each step shown, and the stripes of waiting. */
+function TimelineKey(props: { stages: KanbanStage[]; colourOf: (stage: KanbanStage) => StepColour }) {
+    return (
+    <div class="factory-timeline__key">
+        <For each={props.stages}>
+            {(stage) => (
+                <span class="factory-timeline__mark">
+                    <StepSwatch colour={props.colourOf(stage)} />
+                    {stage.name}
+                </span>
+            )}
+        </For>
+        <span class="factory-timeline__mark">
+            <StepSwatch colour="attention" waiting />
+            {tr("kanban.time.waiting")}
+        </span>
+    </div>
+    );
+}
+
 export function FactoryTimeline(props: {
     items: WorkItem[];
     now: number;
@@ -69,20 +89,7 @@ export function FactoryTimeline(props: {
 
     return (
         <div class="factory-timeline">
-            <div class="factory-timeline__key">
-                <For each={used()}>
-                    {(stage) => (
-                        <span class="factory-timeline__mark">
-                            <StepSwatch colour={props.colourOf(stage)} />
-                            {stage.name}
-                        </span>
-                    )}
-                </For>
-                <span class="factory-timeline__mark">
-                    <StepSwatch colour="attention" waiting />
-                    {tr("kanban.time.waiting")}
-                </span>
-            </div>
+            <TimelineKey stages={used()} colourOf={props.colourOf} />
             <Show when={rows().length > 0} fallback={<p class="drone-runs-note">{tr("factory.work.noTimeline")}</p>}>
                 <div class="factory-timeline__axis" aria-hidden="true">
                     <span />

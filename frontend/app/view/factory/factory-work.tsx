@@ -139,7 +139,7 @@ function WorkDetail(props: {
                 <strong>
                     {props.item.task.title} · {resultWords(props.item.result)}
                 </strong>
-                <Button density="compact" onClick={() => void openLink(`agentmux://kanban/board/${props.item.board.slug}/task/${card().num}`)}>
+                <Button density="compact" onClick={() => openLink(`agentmux://kanban/board/${props.item.board.slug}/task/${card().num}`)}>
                     {tr("factory.work.openTask")}
                 </Button>
                 <Button density="compact" onClick={() => props.onOpen()}>
@@ -163,6 +163,58 @@ function WorkDetail(props: {
                 <TaskTime steps={props.item.task.steps ?? []} stages={stagesOfBoard(props.item.board)} now={props.now} colourOf={props.colourOf} />
             </div>
         </section>
+    );
+}
+
+type Choice = [() => string, (value: string) => void];
+
+function WorkFilters(props: { boards: KanbanBoardInfo[]; factory: Choice; by: Choice; result: Choice; range: Choice; view: Choice }) {
+    const rangeWords: Record<string, () => string> = {
+        "24h": () => tr("factory.work.range24h"),
+        "7d": () => tr("factory.work.range7d"),
+        "30d": () => tr("factory.work.range30d"),
+        all: () => tr("factory.work.all"),
+    };
+    return (
+    <div class="drone-runs-filters">
+        <Field label={tr("factory.work.factory")} layout="compact">
+            <Select
+                value={props.factory[0]()}
+                options={[{ value: "", label: tr("factory.work.allFactories") }, ...props.boards.map((b) => ({ value: b.slug, label: b.name }))]}
+                onChange={props.factory[1]}
+            />
+        </Field>
+        <Field label={tr("factory.work.askedBy")} layout="compact">
+            <SegmentedControl
+                value={props.by[0]()}
+                options={[
+                    { value: "all", label: tr("factory.work.all") },
+                    { value: "manual", label: tr("factory.work.you") },
+                    { value: "agent", label: tr("factory.work.agents") },
+                    { value: "automatic", label: tr("factory.work.automatic") },
+                ]}
+                onChange={props.by[1]}
+            />
+        </Field>
+        <Field label={tr("factory.work.result")} layout="compact">
+            <Select
+                value={props.result[0]()}
+                options={[{ value: "all", label: tr("factory.work.all") }, ...RESULTS.map((value) => ({ value, label: resultWords(value) }))]}
+                onChange={props.result[1]}
+            />
+        </Field>
+        <Field label={tr("factory.work.range")} layout="compact">
+            <Select value={props.range[0]()} options={RANGES.map((r) => ({ value: r.id, label: rangeWords[r.id]() }))} onChange={props.range[1]} />
+        </Field>
+        <SegmentedControl
+            value={props.view[0]()}
+            options={[
+                { value: "list", label: tr("factory.work.list") },
+                { value: "timeline", label: tr("factory.work.timeline") },
+            ]}
+            onChange={props.view[1]}
+        />
+    </div>
     );
 }
 
@@ -192,55 +244,18 @@ export function FactoryWork(props: { boards: KanbanBoardInfo[]; zoom: number | s
     const colours = createMemo(() => stepColours(props.boards.map(stagesOfBoard), reached()));
     const colourOf = (stage: KanbanStage) => colours().get(stage.name) ?? stage.colour;
     const rangeMs = () => RANGES.find((r) => r.id === range())?.ms ?? 0;
-    const rangeWords: Record<string, () => string> = {
-        "24h": () => tr("factory.work.range24h"),
-        "7d": () => tr("factory.work.range7d"),
-        "30d": () => tr("factory.work.range30d"),
-        all: () => tr("factory.work.all"),
-    };
 
     return (
         <div class="drone-runs-container factory-work">
             <div class="drone-runs" style={{ zoom: props.zoom }}>
-                <div class="drone-runs-filters">
-                    <Field label={tr("factory.work.factory")} layout="compact">
-                        <Select
-                            value={factory()}
-                            options={[{ value: "", label: tr("factory.work.allFactories") }, ...props.boards.map((b) => ({ value: b.slug, label: b.name }))]}
-                            onChange={setFactory}
-                        />
-                    </Field>
-                    <Field label={tr("factory.work.askedBy")} layout="compact">
-                        <SegmentedControl
-                            value={by()}
-                            options={[
-                                { value: "all", label: tr("factory.work.all") },
-                                { value: "manual", label: tr("factory.work.you") },
-                                { value: "agent", label: tr("factory.work.agents") },
-                                { value: "automatic", label: tr("factory.work.automatic") },
-                            ]}
-                            onChange={setBy}
-                        />
-                    </Field>
-                    <Field label={tr("factory.work.result")} layout="compact">
-                        <Select
-                            value={result()}
-                            options={[{ value: "all", label: tr("factory.work.all") }, ...RESULTS.map((value) => ({ value, label: resultWords(value) }))]}
-                            onChange={setResult}
-                        />
-                    </Field>
-                    <Field label={tr("factory.work.range")} layout="compact">
-                        <Select value={range()} options={RANGES.map((r) => ({ value: r.id, label: rangeWords[r.id]() }))} onChange={setRange} />
-                    </Field>
-                    <SegmentedControl
-                        value={view()}
-                        options={[
-                            { value: "list", label: tr("factory.work.list") },
-                            { value: "timeline", label: tr("factory.work.timeline") },
-                        ]}
-                        onChange={setView}
-                    />
-                </div>
+                <WorkFilters
+                    boards={props.boards}
+                    factory={[factory, setFactory]}
+                    by={[by, setBy]}
+                    result={[result, setResult]}
+                    range={[range, setRange]}
+                    view={[view, setView]}
+                />
                 <Show when={work.error()}>
                     <p class="drone-runs-note" role="alert">
                         {tr("factory.work.readFailed", { why: work.error() })}

@@ -101,7 +101,7 @@ function AddForm(props: { board: KanbanBoardInfo; onDone: () => void }) {
             </Show>
             <p class="factory-editor__hint">{t("factory.when.nothingYet")}</p>
             <div class="factory-when__actions">
-                <Button tone="accent" busy={busy()} onClick={() => void save()}>
+                <Button tone="accent" busy={busy()} onClick={() => save()}>
                     {t("factory.when.save")}
                 </Button>
                 <Button tone="quiet" onClick={() => props.onDone()}>
