@@ -53,6 +53,21 @@ fn an_end_is_not_undone_and_the_copy_after_expires_is_refused_as_expired() {
 }
 
 #[test]
+fn a_copy_that_comes_late_by_the_other_way_is_told_what_became_of_the_first() {
+    let store = Store::open_in_memory().unwrap();
+    // Another envelope around the same message: its own `expires`, so its own digest.
+    let relayed = Owed { digest: "digest-relay".into(), expires: Some(9_002), ..owed("env-relay") };
+    note_in(&store, &owed("env-lan"), State::Delivered, None, 1_000);
+    assert_eq!(came_late_in(&store, &relayed, 9_003).unwrap(), (State::Delivered, None));
+    assert_eq!(store.jekt_dedup_get("agenty", "beeb", "msg-dedup-001", 9_003).unwrap().unwrap().state, State::Delivered, "and it stays delivered");
+    let only = Owed { msg: "msg-dedup-002".into(), ..relayed };
+    assert_eq!(came_late_in(&store, &only, 9_003).unwrap(), (State::Expired, None), "nothing else came of this one");
+    let unreadable = Store::open_in_memory().unwrap();
+    unreadable.conn().lock().unwrap().execute_batch("CREATE TABLE db_jekt_dedup (other TEXT)").unwrap();
+    assert!(came_late_in(&unreadable, &only, 9_003).is_err(), "not known: nothing is said");
+}
+
+#[test]
 fn a_row_from_before_the_digest_was_kept_makes_no_record() {
     let store = Store::open_in_memory().unwrap();
     let mut old = owed("env-1");

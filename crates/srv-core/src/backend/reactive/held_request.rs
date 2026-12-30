@@ -32,6 +32,8 @@ pub fn request_from_held(row: &HeldJekt) -> InjectionRequest {
         let wan: serde_json::Value = serde_json::from_str(&row.wan_json).unwrap_or_default();
         req.restore_wan(wan["verified"] == true, serde_json::from_value(wan["instance"].clone()).ok());
     }
+    // Who it was proven to come from rides the row, so that acting on it can still look the sender up.
+    req.sender_proof = serde_json::from_str::<serde_json::Value>(&row.wan_json).ok().and_then(|kept| serde_json::from_value(kept["proof"].clone()).ok()).map(Box::new);
     // A message from a Chat conversation is never replayed as proven, whatever the row says: it comes back as an ordinary
     // jekt from a sender that only names itself (the chat fact is not stored, and nothing else proves the sender).
     req.sig_verified = if row.source_agent == crate::backend::reactive::types::CHAT_SENDER { None } else { row.sig_verified };

@@ -143,6 +143,21 @@ fn on_this_computer(state: &AppState, block_id: &str, members: &[TrackedProcess]
     })
 }
 
+/// The programs of the agent in `block_id` that are seen to run now, by name; none for an agent in a container. BLOCKING.
+pub fn seen_running(state: &AppState, block_id: &str) -> Vec<String> {
+    if state.mstore.get::<Block>(block_id).ok().flatten().as_ref().and_then(container_of).is_some() {
+        return Vec::new();
+    }
+    if state.process_tracker.confidence_of(block_id) != TrackingConfidence::None {
+        return on_this_computer(state, block_id, &state.process_tracker.list_block_now(block_id)).names();
+    }
+    // Nothing can be looked at but the process ids the calls have reported.
+    let (mut tasks, shells) = lists(state, block_id);
+    let live = live_background_pids(&tasks);
+    tasks.retain(|t| t.pid.and_then(|p| u32::try_from(p).ok()).is_some_and(|p| live.contains(&p)));
+    tasks.into_iter().map(|t| t.label).chain(shells).collect()
+}
+
 /// What goes on when the agent in `block_id` is stopped and its programs are kept, looked up now.
 pub async fn of(state: &AppState, block_id: &str) -> LeftRunning {
     let (st, id) = (state.clone(), block_id.to_string());

@@ -846,15 +846,18 @@ fn seated(state: &AppState, undo: &Undo) -> Result<AgentRegistration, String> {
         if undo.uid.is_empty() { r.agent_id == undo.agent } else { r.uid.as_deref() == Some(undo.uid.as_str()) }
     });
     let Some(reg) = reg else { return Err(format!("{} is not here", undo.agent)) };
-    // An agent with no process between turns is reached when it reads as idle, by the rule `assign_next` picks by.
-    let ready = readiness(&state.mstore, &reg.block_id, &crate::connectivity::status(), now_ms());
-    if reaches(super::kanban::alive(&reg), Some(&ready)) { Ok(reg) } else { Err(format!("{} isn't running", reg.agent_id)) }
+    if reachable(state, &reg) { Ok(reg) } else { Err(format!("{} isn't running", reg.agent_id)) }
 }
 
-/// Whether a note reaches the agent: its process runs, or it is one that starts a process for each turn and is
-/// ready for the next one (which reads as idle).
-fn reaches(running: bool, state: Option<&str>) -> bool {
-    running || state == Some("idle")
+/// Whether a message given to the agent now reaches it: its process runs, or it starts a process for each turn,
+/// is ready for the next one (which reads as idle, by the rule `assign_next` picks by) and nobody stopped it.
+pub(super) fn reachable(state: &AppState, reg: &AgentRegistration) -> bool {
+    if super::kanban::alive(reg) {
+        return true;
+    }
+    let block = state.mstore.get::<crate::backend::obj::Block>(&reg.block_id).ok().flatten();
+    !block.is_some_and(|b| super::agent_attach::stopped_on_purpose(&b))
+        && readiness(&state.mstore, &reg.block_id, &crate::connectivity::status(), now_ms()) == "idle"
 }
 
 async fn note_text(state: &AppState, actor: &super::kanban::Actor, undo: &Undo) -> Result<String, String> {

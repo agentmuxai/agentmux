@@ -393,6 +393,25 @@ impl Store {
         Ok((dropped, owed, unread))
     }
 
+    /// The unread messages for agents here that are past a time limit at `now_ms`, for telling who sent them. Which of them
+    /// the expiry drops, it says itself.
+    pub fn jekt_held_expiring(&self, now_ms: i64) -> Result<Vec<HeldJekt>, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT * FROM db_jekt_held
+              WHERE read_at_ms = 0 AND target_uid NOT LIKE 'peer:%' AND (expires_at_ms <= ?1 OR sender_expires_at_ms <= ?1)",
+        )?;
+        let rows = stmt.query_map(params![now_ms], row_to_held)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Free what the replay or an agent's queue had claimed. For a start of AgentMux only: one server uses a store, so
+    /// whoever held these claims has ended.
+    pub fn jekt_held_release_earlier_run(&self) -> Result<usize, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        Ok(conn.execute("UPDATE db_jekt_held SET claimed_at_ms = 0, claimed_by = '' WHERE claimed_by IN ('replay', 'queued')", [])?)
+    }
+
     /// How many of `target_uid`'s unread messages wait in a digest, and when the oldest of them was sent.
     pub fn jekt_held_digest_waiting(&self, target_uid: &str) -> Result<Option<(i64, i64)>, StoreError> {
         let conn = self.conn().lock().unwrap();
@@ -485,6 +504,9 @@ impl Store {
     ///
     /// Never a row `Message inbox` marked read (it is kept for its expiry, not replayed), and never one
     /// a replay pass has claimed (it is being delivered now).
+    ///
+    /// Nor one past its keeping time, which the next sweep drops: the hour, quota and digest holds keep theirs a whole
+    /// TTL longer (`jekt_held_delete_expired_owed`).
     pub fn jekt_held_ready_for(&self, target_uid: &str, limit: usize, gate: &ReplayGate) -> Result<Vec<HeldJekt>, StoreError> {
         use crate::backend::cold_hold::{REASON_IDLE, REASON_QUOTA};
         use crate::backend::message_digest::REASON_DIGEST;
@@ -495,6 +517,8 @@ impl Store {
               WHERE target_uid = ?1
                 AND read_at_ms = 0
                 AND (claimed_at_ms = 0 OR claimed_at_ms < ?9)
+                AND expires_at_ms + ?12 > ?4
+                AND (hold_reason IN (?5, ?6, ?10) OR expires_at_ms > ?4)
                 AND (hold_reason NOT IN (?5, ?6, ?10)
                      OR (hold_reason = ?5 AND (?3 OR expires_at_ms <= ?4))
                      OR (hold_reason = ?6 AND (?7 OR sent_at_ms <= ?8 OR expires_at_ms <= ?4))
@@ -506,7 +530,7 @@ impl Store {
               ORDER BY sent_at_ms ASC, request_id ASC LIMIT ?2",
         )?;
         let rows = stmt.query_map(
-            params![target_uid, limit as i64, gate.warm, gate.now_ms, REASON_IDLE, REASON_QUOTA, gate.quota_open, gate.active_at_ms, stale_claim, REASON_DIGEST, gate.digest_open],
+            params![target_uid, limit as i64, gate.warm, gate.now_ms, REASON_IDLE, REASON_QUOTA, gate.quota_open, gate.active_at_ms, stale_claim, REASON_DIGEST, gate.digest_open, HELD_TTL_MS],
             row_to_held,
         )?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)

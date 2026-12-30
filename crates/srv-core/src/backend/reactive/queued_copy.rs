@@ -17,8 +17,21 @@ pub enum QueuedEnd {
     Written,
     /// Dropped unwritten.
     Lost,
-    /// Removed on purpose: its copy goes too.
+    /// Removed on purpose, and nobody is owed a word: its copy goes too.
     Discarded,
+    /// Given up: its copy goes, and whoever sent it is told why.
+    Undelivered(Undelivered),
+}
+
+/// Why a message was given up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Undelivered {
+    /// The agent is set up in a way that can't run it, so no try would get through.
+    Refused,
+    /// Its time to be delivered passed.
+    Expired,
+    /// Every try failed.
+    Failed,
 }
 
 /// Keeps the disk copy of a queued message: the request, its id, the target's UID and the ticket.
@@ -100,6 +113,12 @@ impl QueuedCopy {
     pub fn written(&self) {
         if let Some(marker) = &self.0 {
             finish(&marker.0, QueuedEnd::Written);
+        }
+    }
+
+    pub fn undelivered(&self, why: Undelivered) {
+        if let Some(marker) = &self.0 {
+            finish(&marker.0, QueuedEnd::Undelivered(why));
         }
     }
 

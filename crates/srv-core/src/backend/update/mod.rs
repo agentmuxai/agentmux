@@ -14,6 +14,7 @@ pub mod offline;
 pub mod plan;
 pub mod prune;
 pub mod release_urls;
+pub mod replaced;
 pub mod restart;
 pub mod restart_acp;
 pub mod rollback;

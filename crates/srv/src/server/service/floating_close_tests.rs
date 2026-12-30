@@ -339,6 +339,30 @@ async fn a_floating_pane_open_at_quit_is_still_floating_after_the_restart() {
     }
 }
 
+/// After a crash a floating pane comes back as an ordinary window on the same contents, and the old floating row is
+/// closed once that window is up. The pane floats no more. A floating window that replaces one still does.
+#[tokio::test]
+async fn a_floating_pane_back_as_an_ordinary_window_after_a_crash_no_longer_counts() {
+    for (label, still_counts) in [("window-back", false), ("floating-back", true)] {
+        let state = test_state();
+        window(&state, "real").await;
+        let pane = floating(&state, "floated").await;
+        let block = super::window_close::store_block_ids(&state.mstore, &pane.workspaceid).remove(0);
+        let agent = format!("uid-{}", uuid::Uuid::new_v4());
+        crate::server::pane_openers::record_floating(&block, &agent, false, None);
+        let request = call("CreateWindow", vec![Value::Null, json!(pane.workspaceid), json!(label)]);
+        let ret = handle_create_window(&state, &request).await;
+        let back: Window = serde_json::from_value(ret.data.unwrap()).unwrap();
+        assert_eq!(back.workspaceid, pane.workspaceid, "precondition: the same contents ({label})");
+
+        close(&state, &pane.oid).await;
+
+        let counted = crate::server::pane_openers::floaters_of(&agent).contains(&block);
+        assert_eq!(counted, still_counts, "{label}");
+        crate::server::pane_openers::forget(&block);
+    }
+}
+
 /// A workspace switch closes the other windows its own way (`detach_window`), a floating pane's among them.
 #[tokio::test]
 async fn a_floating_pane_closed_by_a_workspace_switch_no_longer_counts() {

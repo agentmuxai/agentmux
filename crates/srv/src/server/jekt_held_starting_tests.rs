@@ -415,3 +415,127 @@ async fn a_held_message_the_agent_keeps_refusing_is_dropped_after_twenty_tries()
     }
     assert_eq!((tries.load(Ordering::SeqCst), on_disk(&t, "req-refused")), (20, 0), "(tries, copies left)");
 }
+
+/// A new message does not pass one that was held for the same agent and can go now.
+#[tokio::test]
+async fn a_new_message_goes_after_one_held_for_its_agent_earlier() {
+    let t = starting_agent();
+    testing::controller_arrived(&t.block_id);
+    t.controller.store(true, Ordering::SeqCst);
+    let mut row = crate::server::jekt_hold::held_row(&request(&t.slug, "req-older"), "req-older".to_string(), agentmux_common::time::now_ms() - 1_000);
+    row.target_uid = t.uid.clone();
+    row.message = "the older words".to_string();
+    t.state.mstore.jekt_held_insert(&row).unwrap();
+
+    let newer = InjectionRequest { message: "the newer words".to_string(), ..request(&t.slug, "req-newer") };
+    let v = crate::server::reactive::deliver(&t.state, crate::server::ReactiveAuthVia::FullAuthKey, "", newer).await;
+
+    let order: Vec<&str> =
+        t.deliveries.lock().unwrap().iter().filter_map(|m| ["older", "newer"].into_iter().find(|w| m.contains(&format!("the {w} words")))).collect();
+    assert_eq!(order, ["older", "newer"], "{v}");
+    assert_eq!(on_disk(&t, "req-older"), 0);
+}
+
+/// A held message that is given up is not lost without a word: its sender hears it, and so does the agent it was for.
+#[tokio::test]
+async fn the_sender_and_the_agent_hear_that_a_held_message_was_given_up() {
+    let t = starting_agent();
+    testing::controller_arrived(&t.block_id);
+    let mut pane = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+    t.state.mstore.insert(&mut pane).unwrap();
+    t.state.reactive_handler.register_agent_full("sender", &pane.oid, None, 0, None, Some("uid-sender"), "test").unwrap();
+    t.state.reactive_handler.set_message_sender(Arc::new(move |_, _, _, _, _| Err("made-up refusal".to_string())));
+    held(&t, "req-given-up");
+    // The handler's rate limit lets ten through a second; a try it holds back is not counted.
+    for _ in 0..100 {
+        replay_pass(&t.state).await;
+        if on_disk(&t, "req-given-up") == 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    }
+    let heard = |who: &str, key: String| t.state.reactive_handler.holds_system_note(who, &key);
+    let both = (heard("sender", format!("undelivered-to:{}:Failed", t.uid)), heard(&t.slug, "undelivered-from:sender:Failed".to_string()));
+    assert_eq!(both, (true, true), "(the sender, the agent it was for)");
+}
+
+/// What an earlier run of AgentMux had claimed when it ended is nobody's any more: it goes at once, and ahead of what is new.
+#[tokio::test]
+async fn what_an_earlier_run_had_claimed_still_goes_ahead_of_a_new_message() {
+    let t = starting_agent();
+    testing::controller_arrived(&t.block_id);
+    t.controller.store(true, Ordering::SeqCst);
+    let now = agentmux_common::time::now_ms();
+    let mut row = crate::server::jekt_hold::held_row(&request(&t.slug, "req-older"), "req-older".to_string(), now - 120_000);
+    row.target_uid = t.uid.clone();
+    row.message = "the older words".to_string();
+    t.state.mstore.jekt_held_insert(&row).unwrap();
+    let claim = format!("UPDATE db_jekt_held SET claimed_at_ms = {}, claimed_by = 'queued'", now - 60_000);
+    t.state.mstore.conn().lock().unwrap().execute_batch(&claim).unwrap();
+
+    // What `install` does first. The rest of it is for a whole process, which other tests may share.
+    free_earlier_claims(&t.state);
+    let newer = InjectionRequest { message: "the newer words".to_string(), ..request(&t.slug, "req-newer") };
+    let v = crate::server::reactive::deliver(&t.state, crate::server::ReactiveAuthVia::FullAuthKey, "", newer).await;
+
+    let order: Vec<&str> =
+        t.deliveries.lock().unwrap().iter().filter_map(|m| ["older", "newer"].into_iter().find(|w| m.contains(&format!("the {w} words")))).collect();
+    assert_eq!(order, ["older", "newer"], "{v}");
+}
+
+/// A message held for longer than it is kept, whose 24 hours ran out since the last sweep.
+fn hold_past_its_time(t: &Starting, id: &str) {
+    let sent = agentmux_common::time::now_ms() - agentmux_common::jekt_windows::HELD_TTL_MS - 1000;
+    let mut row = crate::server::jekt_hold::held_row(&request(&t.slug, id), id.to_string(), sent);
+    row.target_uid = t.uid.clone();
+    row.message = "the older words".to_string();
+    t.state.mstore.jekt_held_insert(&row).unwrap();
+}
+
+#[tokio::test]
+async fn a_message_past_its_time_does_not_go_ahead_of_a_new_one() {
+    let t = starting_agent();
+    testing::controller_arrived(&t.block_id);
+    t.controller.store(true, Ordering::SeqCst);
+    hold_past_its_time(&t, "req-stale");
+
+    let newer = InjectionRequest { message: "the newer words".to_string(), ..request(&t.slug, "req-newer") };
+    let v = crate::server::reactive::deliver(&t.state, crate::server::ReactiveAuthVia::FullAuthKey, "", newer).await;
+
+    let delivered = t.deliveries.lock().unwrap().join("\n");
+    assert_eq!((delivered.contains("the newer words"), delivered.contains("the older words")), (true, false), "{v}");
+}
+
+#[tokio::test]
+async fn a_stopped_agent_hears_what_expired_once_it_is_back() {
+    let t = starting_agent();
+    hold_past_its_time(&t, "req-expired-while-stopped");
+    t.state.reactive_handler.unregister_block(&t.block_id);
+
+    drop_expired(&t.state, agentmux_common::time::now_ms()).await;
+    t.state.reactive_handler.register_agent_full(&t.slug, &t.block_id, None, 1, None, Some(&t.uid), "test").unwrap();
+
+    assert!(t.state.reactive_handler.holds_system_note(&t.slug, "undelivered-from:sender:Expired"));
+}
+
+async fn send(t: &Starting, id: &str) -> serde_json::Value {
+    let message = InjectionRequest { message: format!("words of {id}"), ..request(&t.slug, id) };
+    crate::server::reactive::deliver(&t.state, crate::server::ReactiveAuthVia::FullAuthKey, "", message).await
+}
+
+/// What goes ahead of a new message does not use up what the new one needs to be delivered.
+#[tokio::test]
+async fn held_messages_going_ahead_do_not_get_the_new_one_refused() {
+    let t = starting_agent();
+    testing::controller_arrived(&t.block_id);
+    t.controller.store(true, Ordering::SeqCst);
+    // Two of the ten the handler lets through a second are used already.
+    send(&t, "req-a").await;
+    send(&t, "req-b").await;
+    (0..8).for_each(|n| held(&t, &format!("req-held-{n}")));
+
+    let v = send(&t, "req-newer").await;
+
+    assert_eq!(v["success"], true, "{v}");
+    assert_eq!(t.deliveries.lock().unwrap().len(), 11);
+}

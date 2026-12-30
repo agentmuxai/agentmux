@@ -10,7 +10,8 @@
 //!   for a merge into it and for the removal of an index file alike. (The first real test: a model removed an older index
 //!   of 55 notes, 54 of which the current index did not name, without merging it.)
 //! - **A rewrite does not shrink silently.** A rewrite or merge whose text is under 60% of what it replaces is refused.
-//!   (The same test: a rewritten index came back with 22 current entries gone.)
+//!   (The same test: a rewritten index came back with 22 current entries gone.) What a merge replaces is measured with a line
+//!   that several of its sources say counted once, so copies of a note can become one.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -83,9 +84,102 @@ pub fn lost_entries(files: &[MemoryFile], omitted: &[String], ops: &[DreamOp]) -
     lost
 }
 
-/// Whether a rewrite or merge writes under `MIN_KEPT_PERCENT` of the bytes it replaces.
+/// What a note says when it is itself finished with. Each phrase names the note, so that a line about something else being
+/// done, or about another file, is no such statement.
+const SAYS_DONE: [&str; 6] = [
+    "this note can be deleted",
+    "this note can be removed",
+    "this memory can be deleted",
+    "this memory can be removed",
+    " safe to delete this note",
+    " safe to remove this note",
+];
+
+/// A passage that denies the end, puts it off, limits who decides it or asks about it says no such thing.
+const NOT_YET: [&str; 17] = [
+    " not ", "cannot", "n't", "never", "no need", "once ", "when ", "after ", "before ", " if ", "until ", "unless ", "?",
+    "nobody", "no one", " only ", "whether",
+];
+
+/// Where `low` says `phrase` as whole words: "this note" is not said by "this notebook", "this note-taking app" or "this
+/// note's last line".
+fn says<'a>(low: &'a str, phrase: &'a str) -> impl Iterator<Item = usize> + 'a {
+    low.match_indices(phrase)
+        .filter(|(at, found)| !low[at + found.len()..].starts_with(|c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '\'')))
+        .map(|(at, _)| at)
+}
+
+/// Whether a passage (lowercased, padded) tells its reader to delete the note: "delete this note" opening the passage or
+/// a sentence, not inside one that says who may do it or how.
+fn tells_to_delete(low: &str) -> bool {
+    says(low, "delete this note").any(|at| {
+        let lead = low[..at].trim_end();
+        let lead = ["please", "you can"].iter().find_map(|w| lead.strip_suffix(w)).unwrap_or(lead).trim_end();
+        lead.trim_start_matches([' ', '-', '*', '>', '#']).is_empty() || lead.ends_with(['.', '!'])
+    })
+}
+
+/// The `status: done` line of the note's frontmatter. The same words further down are about an item, not the note.
+fn done_in_frontmatter(text: &str) -> Option<&str> {
+    let mut lines = text.lines().map(str::trim);
+    if lines.next() != Some("---") {
+        return None;
+    }
+    lines.take_while(|line| *line != "---").find(|line| line.eq_ignore_ascii_case("status: done"))
+}
+
+/// Whether a line opens a list item: `- `, `* `, `+ ` or a number with `.` or `)`.
+fn opens_item(line: &str) -> bool {
+    let number = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    ["- ", "* ", "+ "].iter().any(|m| line.starts_with(m)) || (number.len() < line.len() && (number.starts_with(". ") || number.starts_with(") ")))
+}
+
+/// The note's text as the passages a reader takes whole: a paragraph, list item or quote wrapped over several lines is one.
+/// A heading, a table row and a line of the frontmatter stand alone.
+fn passages(text: &str) -> Vec<String> {
+    let mut lines = text.lines().map(str::trim).peekable();
+    let mut out: Vec<String> = Vec::new();
+    if lines.next_if_eq(&"---").is_some() {
+        out.extend(lines.by_ref().take_while(|line| *line != "---").map(str::to_string));
+    }
+    let mut open = false;
+    for line in lines {
+        let line = line.trim_start_matches(['>', ' ']);
+        if line.is_empty() || line.starts_with("```") || line == "---" {
+            open = false;
+            continue;
+        }
+        let alone = line.starts_with('#') || line.starts_with('|');
+        match out.last_mut() {
+            Some(passage) if open && !alone && !opens_item(line) => {
+                passage.push(' ');
+                passage.push_str(line);
+            }
+            _ => out.push(line.to_string()),
+        }
+        open = !alone;
+    }
+    out
+}
+
+/// The passages in which a note says of itself that it is finished with.
+pub fn says_done(text: &str) -> Vec<String> {
+    let said = passages(text).into_iter().filter(|passage| {
+        let low = format!(" {} ", passage.to_lowercase().replace("**", "").replace('\u{2019}', "'"));
+        (SAYS_DONE.iter().any(|p| says(&low, p).next().is_some()) || tells_to_delete(&low)) && !NOT_YET.iter().any(|w| low.contains(w))
+    });
+    done_in_frontmatter(text).map(str::to_string).into_iter().chain(said).collect()
+}
+
+/// Whether a rewrite or merge writes under `MIN_KEPT_PERCENT` of the bytes it replaces. A line of a merged file that an earlier
+/// source already has is not counted again.
 pub fn shrinks(o: &DreamOp) -> bool {
     if o.op != op::REWRITE && o.op != op::MERGE {
+        return false;
+    }
+    // A note that says it is finished with may be cut down: the checker, or the person, judges what stays. An index is no
+    // note: a line in it that sounds done speaks of the note it points to.
+    if o.op == op::REWRITE && !is_index(&o.filename) && !says_done(&o.base_text).is_empty() {
         return false;
     }
     // A merge of index files is srv's own union by link target: it keeps every entry by construction and is shorter than
@@ -93,12 +187,13 @@ pub fn shrinks(o: &DreamOp) -> bool {
     if o.op == op::MERGE && is_index(&o.filename) && merged_from(o).iter().all(|m| is_index(m)) {
         return false;
     }
-    let merged: usize = serde_json::from_str::<Vec<serde_json::Value>>(&o.merged_bases)
-        .unwrap_or_default()
-        .iter()
-        .map(|b| b["text"].as_str().map_or(0, str::len))
-        .sum();
-    let replaced = o.base_text.len() + merged;
+    let merged: Vec<serde_json::Value> = serde_json::from_str(&o.merged_bases).unwrap_or_default();
+    let mut seen: HashSet<&str> = o.base_text.lines().map(str::trim).collect();
+    let mut replaced = o.base_text.len();
+    for text in merged.iter().filter_map(|b| b["text"].as_str()) {
+        replaced += text.split_inclusive('\n').filter(|l| !seen.contains(l.trim())).map(str::len).sum::<usize>();
+        seen.extend(text.lines().map(str::trim));
+    }
     replaced > 0 && o.new_text.len() * 100 < replaced * MIN_KEPT_PERCENT
 }
 

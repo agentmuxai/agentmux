@@ -13,6 +13,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { vi } from "vitest";
 // Work in every test environment: vitest aliases this to ws's Node build (vitest.config.ts), because its browser build
 // cannot reach a browser's loopback port, and Node's own WebSocket (undici) mis-dispatches events under vitest's jsdom.
 import WebSocket from "ws";
@@ -22,6 +23,29 @@ import { browserSpawnOptions, trackBrowserProcess } from "./layout-browser-proce
 export type Send = (method: string, params?: object) => Promise<unknown>;
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// Every test that starts a browser loads this module, through whichever helper it uses, so the limit is set here for
+// all of them: on a busy CI runner a browser can take longer than vitest's 5 s to start and draw. It is longer than
+// ANSWER_MS, so a browser that hangs still fails with the helpers' words. A limit a test gives itself still wins.
+const BROWSER_TEST_MS = 90_000;
+vi.setConfig({ testTimeout: BROWSER_TEST_MS, hookTimeout: BROWSER_TEST_MS });
+
+const ANSWER_MS = 60_000;
+
+/** `send`, but a command the browser never answers rejects and names it. */
+export function answered(send: Send, ms: number = ANSWER_MS): Send {
+    return async (method, params) => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const silent = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error(`the browser did not answer ${method} within ${ms} ms`)), ms);
+        });
+        try {
+            return await Promise.race([send(method, params), silent]);
+        } finally {
+            clearTimeout(timer);
+        }
+    };
+}
 
 /** A browser that is starting: its process, the DevTools port once known, and what it has said on stderr. */
 interface BrowserHandle {
@@ -145,7 +169,7 @@ export async function connectPage(port: number, timeoutMs = 5000): Promise<PageC
             });
             socket.send(JSON.stringify({ id, method, params }));
         });
-    return { send, close: () => socket.close() };
+    return { send: answered(send), close: () => socket.close() };
 }
 
 /** Evaluate `expression` in the page and return its JSON value (a promise is awaited); a page exception is an error. */

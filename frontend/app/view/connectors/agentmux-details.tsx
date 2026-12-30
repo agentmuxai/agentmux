@@ -16,6 +16,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { MuxBusSignIn, type MuxBusController } from "@/app/view/accounts/AgentMuxConnectPanel";
 import { MuxBusKeyringUnlock } from "@/app/view/accounts/muxbus-keyring-unlock";
+import { muxbusSignInEndingSoon } from "@/app/view/accounts/muxbus-session";
 import { MuxBusSignOutButton } from "@/app/view/accounts/muxbus-sign-out";
 import { isBrokeredGithub } from "@/app/view/accounts/oauth-account-state";
 import type { Account } from "@/app/view/identity/identity-model";
@@ -246,6 +247,8 @@ export function AgentMuxDetails(props: AgentMuxDetailsProps): JSX.Element {
         if (props.entry().control === "unlock" || muxbusOnlyLocked(muxbusDelivery())) return "locked";
         return props.entry().control === "reconnect" ? "lapsed" : "ok";
     };
+    // The notice that the sign-in is about to end opens this card, so it is offered again while it is still good.
+    const offersSignIn = () => phase() === "lapsed" || (phase() === "ok" && muxbusSignInEndingSoon(props.muxbus.status(), Date.now()));
     return (
         <div class="agentmux-details">
             <Show when={props.muxbus.error()}>
@@ -262,7 +265,7 @@ export function AgentMuxDetails(props: AgentMuxDetailsProps): JSX.Element {
                 onToggle={() => props.toggleRow("account")}
             />
             {/* The ways in, and the wait with its Cancel: a row's Sign in starts the same one. */}
-            <Show when={phase() === "lapsed"}>
+            <Show when={offersSignIn()}>
                 <div class="agentmux-block">
                     <MuxBusSignIn muxbus={props.muxbus} label={t("signin.signInAgain")} />
                 </div>

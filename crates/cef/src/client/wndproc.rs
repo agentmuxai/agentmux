@@ -129,7 +129,7 @@ unsafe fn user_can_see(hwnd: *mut std::ffi::c_void) -> bool {
 }
 
 #[cfg(target_os = "windows")]
-unsafe fn is_own_window(hwnd: *mut std::ffi::c_void) -> bool {
+pub(crate) unsafe fn is_own_window(hwnd: *mut std::ffi::c_void) -> bool {
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
     let mut pid = 0u32;
@@ -191,6 +191,12 @@ unsafe fn activation_call(
         remembered,
     );
     (call, seen)
+}
+
+/// Whether the user can see `hwnd` as theirs without having just clicked it (`counts_as_seen`).
+#[cfg(target_os = "windows")]
+pub(crate) unsafe fn seen_by_the_user(hwnd: *mut std::ffi::c_void) -> bool {
+    counts_as_seen(user_can_see(hwnd), is_unasked(hwnd), false)
 }
 
 /// Top-level windows minimized now, so a later restore can be told from a resize.

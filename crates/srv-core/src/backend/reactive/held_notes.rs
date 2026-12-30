@@ -37,6 +37,20 @@ const OUT_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
 /// Between a message and the notes that go with it.
 pub(crate) const SEPARATOR: &str = "\n\n";
 
+/// Notes for agents that are not running, by agent id, until one registers again. Bounded as the panes' notes are.
+static WAITING: LazyLock<Mutex<HeldNotes>> = LazyLock::new(Default::default);
+
+fn waiting() -> MutexGuard<'static, HeldNotes> {
+    WAITING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The notes that waited for the agent `uid`, now registered at `block_id`.
+pub(super) fn adopt_waiting(uid: &str, block_id: &str) {
+    let Some(pane) = waiting().panes.remove(uid) else { return };
+    let mut held = held();
+    pane.notes.iter().for_each(|(key, text)| held.hold(block_id, key, text));
+}
+
 /// Held notes, per pane (block id): `(key, text)`, oldest first.
 #[derive(Debug, Default)]
 pub struct HeldNotes {
@@ -507,6 +521,20 @@ impl ReactiveHandler {
         held().hold(&block_id, key, text);
         handler.audit_note(target_agent, &block_id, text, "system_note_held");
         Ok(())
+    }
+
+    /// [`Self::hold_system_note`] for the agent whose id is `uid`, running or not: for one that is not, the note waits
+    /// until it registers.
+    pub fn hold_system_note_for_agent(&self, uid: &str, key: &str, text: &str) {
+        // Under the handler's lock, so a registration can't come between the look and the hold.
+        let mut handler = self.inner.lock();
+        match handler.note_target(uid) {
+            Ok(block_id) => {
+                held().hold(&block_id, key, text);
+                handler.audit_note(uid, &block_id, text, "system_note_held");
+            }
+            Err(_) => waiting().hold(uid, key, text),
+        }
     }
 
     /// [`Self::hold_system_note`], and run `then` once the note has gone to the agent: a note that only waits can be lost

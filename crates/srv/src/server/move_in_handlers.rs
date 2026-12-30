@@ -697,7 +697,8 @@ fn dream_detail(state: &AppState, dream: &Dream) -> (Vec<Value>, Value) {
         })
         .collect();
     let checks = state.id_store.dream_checks(&dream.id).unwrap_or_default();
-    let count = |wanted: &str| checks.iter().filter(|check| check.outcome == wanted).count();
+    // A line srv wrote itself was checked by nobody.
+    let count = |wanted: &str| checks.iter().filter(|check| check.outcome == wanted && !check.srv_wrote()).count();
     (ops, json!({ "approved": count(verdict::APPROVED), "refused": count(verdict::REFUSED), "unchecked": count(verdict::UNCHECKED) }))
 }
 
@@ -947,7 +948,7 @@ fn latest_applied_pass(state: &AppState, plan_id: &str, job: &dream::Job) -> Opt
             return None;
         }
         for pass in &page {
-            if dstate::is_applied(&pass.state) && dream_belongs(pass, plan_id, &job.proposed_id) {
+            if dstate::is_applied(&pass.state) && !nothing_left(pass) && dream_belongs(pass, plan_id, &job.proposed_id) {
                 return Some(pass.clone());
             }
         }
@@ -958,6 +959,11 @@ fn latest_applied_pass(state: &AppState, plan_id: &str, job: &dream::Job) -> Opt
         }
     }
     None
+}
+
+/// A pass whose every change a rule dropped ends applied, but nothing it read reached memory: the next one does not go on from it.
+fn nothing_left(pass: &Dream) -> bool {
+    serde_json::from_str::<Vec<String>>(&pass.caps_hit).is_ok_and(|notes| notes.iter().any(|n| n == crate::backend::memory::dream_runner::NOTHING_LEFT))
 }
 
 fn dream_belongs(dream: &Dream, plan_id: &str, proposed_id: &str) -> bool {
@@ -1476,3 +1482,7 @@ mod tests {
         assert_eq!(resolve_cursor(None, false), NextCursor::Fresh);
     }
 }
+
+#[cfg(test)]
+#[path = "move_in_handlers_cursor_tests.rs"]
+mod cursor_tests;

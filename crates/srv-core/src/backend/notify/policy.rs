@@ -62,6 +62,10 @@ pub enum NotifyKind {
     /// (`server::reactive::cloud_month`). About no agent; its key is the month's (`cloud-messages:<yyyy-mm>`), once each.
     /// Follows the master switch, quiet hours and pause only: it has no per-kind setting.
     CloudMessagesSpent,
+    /// AgentMux can't read its record of delivered messages, so messages from other computers wait
+    /// (`server::reactive::record_watch`). About no agent; one while it lasts.
+    /// Follows the master switch, quiet hours and pause only: it has no per-kind setting.
+    MessagesWaiting,
 }
 
 impl NotifyKind {
@@ -77,7 +81,7 @@ impl NotifyKind {
             NotifyKind::AccountUnavailable => Some("accountunavailable"),
             NotifyKind::JobFailed => Some("jobfailed"),
             NotifyKind::VaultExpiring => Some("vaultexpiring"),
-            NotifyKind::DroneNote | NotifyKind::CloudMessagesSpent => None,
+            NotifyKind::DroneNote | NotifyKind::CloudMessagesSpent | NotifyKind::MessagesWaiting => None,
             // Follows the master switch only: a shutdown the user can still
             // stop must not be silenceable per kind.
             NotifyKind::ShutdownPending => None,
@@ -96,7 +100,7 @@ impl NotifyKind {
             NotifyKind::MessageNeedsReview => 2_000,
             // The window is short: tell the user at once.
             // The episode's scan already waited for the failure to settle.
-            NotifyKind::ShutdownPending | NotifyKind::CloudSignedOut | NotifyKind::AccountUnavailable | NotifyKind::JobFailed | NotifyKind::VaultExpiring | NotifyKind::DroneNote | NotifyKind::CloudMessagesSpent => 0,
+            NotifyKind::ShutdownPending | NotifyKind::CloudSignedOut | NotifyKind::AccountUnavailable | NotifyKind::JobFailed | NotifyKind::VaultExpiring | NotifyKind::DroneNote | NotifyKind::CloudMessagesSpent | NotifyKind::MessagesWaiting => 0,
             NotifyKind::Summary | NotifyKind::Test => 0,
         }
     }
@@ -111,6 +115,7 @@ impl NotifyKind {
             | NotifyKind::AccountUnavailable
             | NotifyKind::JobFailed
             | NotifyKind::CloudMessagesSpent
+            | NotifyKind::MessagesWaiting
             // Recorded as sent when it is emitted, so it must not be gated out.
             | NotifyKind::VaultExpiring => Priority::Attention,
             _ => Priority::Normal,
@@ -131,7 +136,7 @@ impl NotifyKind {
             NotifyKind::Test => "test".to_string(),
             NotifyKind::CloudSignedOut => "cloud".to_string(),
             // One per account, or per job: the key already names it.
-            NotifyKind::AccountUnavailable | NotifyKind::JobFailed | NotifyKind::VaultExpiring | NotifyKind::DroneNote | NotifyKind::CloudMessagesSpent => block_id.to_string(),
+            NotifyKind::AccountUnavailable | NotifyKind::JobFailed | NotifyKind::VaultExpiring | NotifyKind::DroneNote | NotifyKind::CloudMessagesSpent | NotifyKind::MessagesWaiting => block_id.to_string(),
         }
     }
 
@@ -148,6 +153,7 @@ impl NotifyKind {
                 | NotifyKind::VaultExpiring
                 | NotifyKind::DroneNote
                 | NotifyKind::CloudMessagesSpent
+                | NotifyKind::MessagesWaiting
         )
     }
 
@@ -322,6 +328,8 @@ pub enum Family {
     Account,
     /// A failing job recovered (`jobs::incidents`).
     Job,
+    /// The record of delivered messages can be read again (`server::reactive::record_watch`).
+    MessagesWaiting,
 }
 
 impl Family {
@@ -335,6 +343,7 @@ impl Family {
             Family::Cloud => kind == NotifyKind::CloudSignedOut,
             Family::Account => kind == NotifyKind::AccountUnavailable,
             Family::Job => matches!(kind, NotifyKind::JobFailed | NotifyKind::DroneNote),
+            Family::MessagesWaiting => kind == NotifyKind::MessagesWaiting,
         }
     }
 }
@@ -473,6 +482,7 @@ pub fn title_for(kind: NotifyKind, agent_name: &str) -> String {
         NotifyKind::VaultExpiring => format!("Expiring in the Vault: {agent_name}"),
         NotifyKind::DroneNote => agent_name.to_string(),
         NotifyKind::CloudMessagesSpent => "This month's free cloud messages are used up".to_string(),
+        NotifyKind::MessagesWaiting => "Messages from other computers are waiting".to_string(),
     }
 }
 
@@ -803,11 +813,11 @@ impl PolicyState {
     }
 
     fn rate_limited(&self, n: &Notification, now_ms: i64, replaces_shown: bool) -> bool {
-        // A Vault reminder and the used-up cloud messages notice are recorded as sent when emitted, and folding one into
-        // the summary would lose it; each source sends few.
+        // A Vault reminder, the used-up cloud messages notice and the waiting messages notice are recorded as sent when emitted, and
+        // folding one into the summary would lose it; each source sends few.
         if matches!(
             n.kind,
-            NotifyKind::Test | NotifyKind::Summary | NotifyKind::ShutdownPending | NotifyKind::VaultExpiring | NotifyKind::CloudMessagesSpent
+            NotifyKind::Test | NotifyKind::Summary | NotifyKind::ShutdownPending | NotifyKind::VaultExpiring | NotifyKind::CloudMessagesSpent | NotifyKind::MessagesWaiting
         ) {
             return false;
         }

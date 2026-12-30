@@ -5,6 +5,7 @@
 // host updater says when there is none, the Store's part, the update buttons and Check for update. The
 // pieces are made in the order the section always made them.
 
+import { unlockMuxBusKeyring } from "@/app/view/accounts/muxbus-keyring-unlock";
 import { createSignal, onMount } from "solid-js";
 
 import {
@@ -145,6 +146,7 @@ export function createMaintenance() {
         upgradeAndRestart(now).catch((e) => setStartError(String(e?.message ?? e)));
     };
     const cancelRestart = () => cancelUpgrade().catch((e) => setStartError(String(e?.message ?? e)));
+    const unlockKeyring = () => unlockMuxBusKeyring().catch((e) => setStartError(String(e?.message ?? e)));
 
     const handleInstallUpdate = () => {
         const r = release();
@@ -174,7 +176,7 @@ export function createMaintenance() {
 
     return {
         ...view, ...check, ...store, startError,
-        reveal, runUpgrade, cancelRestart, handleInstallUpdate,
+        reveal, runUpgrade, cancelRestart, unlockKeyring, handleInstallUpdate,
     };
 }
 

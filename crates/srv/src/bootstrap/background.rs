@@ -41,7 +41,7 @@ pub fn spawn_background_subsystems(
     let event_bus = Arc::new(EventBus::new());
     let broker = Arc::new(Broker::new());
     backend::transcript::append::install_resync_broker(broker.clone());
-    backend::panic_watch::start_reporter(broker.clone());
+    start_watches(&broker);
 
     // Bridge MPS events to WebSocket clients via EventBus
     let bridge = backend::eventbus::EventBusBridge::new(event_bus.clone());
@@ -80,7 +80,7 @@ pub fn spawn_background_subsystems(
     spawn_sampling_loops(mstore, filestore, work_store, &event_bus, &broker, &config_watcher);
 
     let (reactive_handler, poller) = set_up_reactive_handler(mstore);
-    crate::server::reactive::replay::attach_store(Arc::clone(mstore));
+    crate::server::reactive::replay::attach_store(Arc::clone(mstore), &broker);
     crate::backend::jekt_dedup::attach_store(Arc::clone(mstore));
     crate::backend::jekt_outbox::attach_store(Arc::clone(mstore));
     crate::muxbus::relay_watch::set_delivery_check(crate::server::jekt_receipt_out::delivered_at_relay);
@@ -147,6 +147,12 @@ fn install_build_slot() {
     });
     // A holder that has used no CPU for 10 minutes is shown as idle and its agent told once.
     backend::build_slot_idle::install();
+}
+
+/// The watches that tell the person of trouble nobody asked about: a panic, or a system update under the running app.
+fn start_watches(broker: &Arc<Broker>) {
+    backend::panic_watch::start_reporter(broker.clone());
+    backend::update::replaced::watch(broker.clone());
 }
 
 /// Deploys the shell integration scripts at startup, whichever pane is opened first.

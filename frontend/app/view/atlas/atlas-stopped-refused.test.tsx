@@ -52,7 +52,7 @@ function show() {
         flows: () => [],
         cloudUnavailable: () => false,
     } as unknown as AtlasData;
-    const ctx = { meta: () => ({}), setMeta: vi.fn(async () => {}) } as unknown as PaneTabHostContext;
+    const ctx = { meta: () => ({}), setMeta: vi.fn(async () => {}), visibility: () => "active" } as unknown as PaneTabHostContext;
     return render(() => <AtlasView data={data} ctx={ctx} />);
 }
 

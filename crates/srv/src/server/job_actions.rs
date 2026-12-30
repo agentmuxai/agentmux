@@ -128,12 +128,48 @@ pub(crate) async fn run_action(state: &AppState, job: CronJob, run_id: &str) -> 
                     ActionOutcome::MessageDelivered { block_id }
                 }
                 Err(e) if e.contains("agent not found") => ActionOutcome::TargetStopped,
+                Err(e) if e.contains(crate::drone::executor::blocks::message::HELD_MARK) => held_outcome(&state.mstore, run_id),
                 Err(e) => ActionOutcome::Failed(e),
             }
         }
         Ok(other) => ActionOutcome::Failed(format!("action kind {} has nothing to run here", other.kind())),
         Err(e) => ActionOutcome::Failed(format!("the job's action doesn't read: {e}")),
     }
+}
+
+/// What the run of a one-step Message job whose message came back held is recorded as. It waits only while this computer
+/// holds the message: one that another computer holds is never heard of here, so a run waiting for it would be counted
+/// as missed.
+fn held_outcome(mstore: &Store, run_id: &str) -> ActionOutcome {
+    use crate::backend::storage::jekt_seen::HeldFate;
+    match mstore.jekt_held_fate(run_id, agentmux_common::time::now_secs()) {
+        Ok(HeldFate::Gone) => ActionOutcome::MessagePassedOn,
+        _ => ActionOutcome::MessageHeld,
+    }
+}
+
+/// Whether the held message `row` is the one a job run waits for: it goes under the run's own id. A Message step of
+/// a larger job's Drone names the run too, but has its own id, and no run waits for it.
+pub(crate) fn is_a_jobs(row: &crate::backend::storage::jekt_held::HeldJekt) -> bool {
+    row.source_agent == crate::backend::reactive::types::DRONE_SENDER
+        && serde_json::from_str::<serde_json::Value>(&row.wan_json).is_ok_and(|kept| kept["drone"]["job_run_id"] == row.request_id.as_str())
+}
+
+/// Whether the held message `row` may be sent now: a job's is taken back once its job is paused or deleted.
+pub(crate) fn held_send(state: &AppState, row: &crate::backend::storage::jekt_held::HeldJekt) -> crate::backend::cron::HeldSend {
+    if row.source_agent != crate::backend::reactive::types::DRONE_SENDER {
+        return crate::backend::cron::HeldSend::Go;
+    }
+    state.cron_scheduler.held_send(&row.request_id)
+}
+
+/// A held message was delivered: the job run that waited for it, when one did, is running now.
+pub(crate) fn held_landed(state: &AppState, row: &crate::backend::storage::jekt_held::HeldJekt) {
+    if row.source_agent != crate::backend::reactive::types::DRONE_SENDER {
+        return;
+    }
+    let block = state.reactive_handler.block_for_uid(&row.target_uid).unwrap_or_default();
+    state.cron_scheduler.held_landed(&row.request_id, &block, row.claimed_at_ms);
 }
 
 /// What a job hands the drone it runs, read as `{{trigger.*}}`: how the run
@@ -346,6 +382,8 @@ fn registered_on_this_computer(state: &AppState, agent: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::reactive::types::{DroneRun, InjectionRequest};
+    use crate::server::jekt_hold::held_row;
 
     #[tokio::test]
     async fn a_message_drones_agent_is_away_until_it_registers() {
@@ -364,6 +402,19 @@ mod tests {
         assert!(!message_target_away(&state, &id));
     }
 
+    #[tokio::test]
+    async fn a_run_waits_for_a_held_message_only_while_this_computer_holds_it() {
+        let state = crate::server::tests::test_state();
+        let elsewhere = held_outcome(&state.mstore, "run-held-elsewhere");
+        assert_eq!(elsewhere, ActionOutcome::MessagePassedOn, "the run can't wait for it here");
+
+        let req = InjectionRequest { target_agent: "kept".into(), message: "hi".into(), ..Default::default() };
+        let mut row = held_row(&req, "run-held-here".into(), now_ms());
+        row.target_uid = "uid-kept".into();
+        state.mstore.jekt_held_insert(&row).unwrap();
+        assert_eq!(held_outcome(&state.mstore, "run-held-here"), ActionOutcome::MessageHeld);
+    }
+
     #[test]
     fn a_fire_whose_agent_is_away_is_still_tried_now_and_then() {
         let (run, start) = ("run-away-52006", 1_700_000_000_000);
@@ -372,6 +423,17 @@ mod tests {
         assert!(!holds_while_away(run, start + AWAY_TRY_EVERY_MS), "tried, though no agent here has the name");
         assert!(holds_while_away(run, start + AWAY_TRY_EVERY_MS + 1), "then held until the next one");
         assert!(!holds_while_away(run, start + 2 * AWAY_TRY_EVERY_MS));
+    }
+
+    #[test]
+    fn only_the_message_under_the_runs_own_id_waits_with_its_run() {
+        let req = InjectionRequest {
+            source_agent: Some(crate::backend::reactive::types::DRONE_SENDER.into()),
+            drone_run: Some(Box::new(DroneRun { drone_id: "d1".into(), job_run_id: "run-1".into(), ..Default::default() })),
+            ..Default::default()
+        };
+        assert!(is_a_jobs(&held_row(&req, "run-1".into(), 0)));
+        assert!(!is_a_jobs(&held_row(&req, "a-larger-drones-step".into(), 0)), "Pause all doesn't keep it back");
     }
 
     #[test]

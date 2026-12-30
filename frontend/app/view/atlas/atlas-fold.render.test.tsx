@@ -64,7 +64,7 @@ function open(at: typeof LARGE, machines = [machine("desk"), machine("lab")]) {
         flows: () => [],
         cloudUnavailable: () => false,
     } as unknown as AtlasData;
-    const ctx = { meta, setMeta: async (p: Record<string, unknown>) => void setMeta((m) => ({ ...m, ...p })) } as unknown as PaneTabHostContext;
+    const ctx = { meta, setMeta: async (p: Record<string, unknown>) => void setMeta((m) => ({ ...m, ...p })), visibility: () => "active" } as unknown as PaneTabHostContext;
     const utils = render(() => <AtlasView data={data} ctx={ctx} />);
     const shown = (el: Element | null) => !!el && !el.closest("[hidden]");
     const field = () => utils.getByTestId("swarm-filter-input") as HTMLInputElement;
