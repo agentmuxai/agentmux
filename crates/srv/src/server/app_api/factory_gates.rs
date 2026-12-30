@@ -93,6 +93,13 @@ pub(crate) fn head_key_since(t: &BoardTask, since: Option<i64>) -> String {
     heads.into_iter().collect::<Vec<_>>().join(",")
 }
 
+/// Whether a task in `stage` (`factory_stage_of`'s, or the counts' column) still stands at `rule`'s gate. A gate counted
+/// from the start after `merged` asks for each change to be tried, so a release doesn't end the wait.
+pub(super) fn still_at(stage: &str, rule: &GateRule) -> bool {
+    let released = stage == "released" || stage == crate::backend::storage::work_spend::AFTER_RELEASE;
+    stage == rule.after || (released && rule.from_start && rule.after == "merged")
+}
+
 // ---- what the counts take from the marks ----
 
 /// The counts of the gates that need marks, for `kanban.stage-counts`: a gate with no mark on the board stays "rule only"
@@ -110,7 +117,7 @@ pub(crate) fn marked_gate_entries(rules: &[GateRule], marks: &[GateMark], placed
         for &(task, source) in placed {
             let mark = of_gate.get(task.item.id.as_str()).copied();
             let effect = mark.map(|m| effective(m, rule, &head_key_since(task, Some(m.at))));
-            if source == rule.after {
+            if still_at(source, rule) {
                 match effect {
                     Some(Effect::Passed) => {}
                     Some(Effect::Failed) => failing += 1,

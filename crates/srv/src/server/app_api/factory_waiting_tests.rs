@@ -133,6 +133,9 @@ fn a_gate_counted_from_the_start_names_the_first_task_that_waits_at_it() {
     add_done(&s, "t2");
     let marked = |_: &Board| -> Value { graph.clone() };
     gate_mark(&s, &marked, ("uid-a", "agent-a"), &json!({ "task": "t2", "gate": "tried", "state": "failed" }), NOW).unwrap();
+    // One released before anyone tried it is still to be tried.
+    add_done(&s, "t3");
+    assert!(s.work_pr_merged("t3", NOW, NOW).unwrap() && s.work_pr_released("t3", "v1", NOW, NOW).unwrap());
     watching(&s, "tester", 5);
     let (sink, mut waits) = (Recorder::default(), Waits::default());
 
@@ -140,7 +143,12 @@ fn a_gate_counted_from_the_start_names_the_first_task_that_waits_at_it() {
 
     // Nothing has passed the gate on this board, and the look check beside it stays a rule only.
     let sent = sink.take();
-    assert!(sent.len() == 1 && sent[0].contains("\"Tried\"") && sent[0].contains("Waiting: #1."), "{sent:?}");
+    assert!(sent.len() == 1 && sent[0].contains("\"Tried\"") && sent[0].contains("2 task(s)"), "{sent:?}");
+    assert!(sent[0].contains("#1") && sent[0].contains("#3") && !sent[0].contains("#2"), "{sent:?}");
+    // The board's count of the gate holds it too.
+    let released = s.work_board_get("t3").unwrap().unwrap();
+    let counts = super::super::factory_gates::marked_gate_entries(&super::super::factory_gates::rules_of(&graph), &[], &[(&released, "released")], NOW);
+    assert_eq!(counts[0]["waiting"], 1, "{counts:?}");
 }
 
 /// Release `id` until its attempts are spent, as a holder that is stopped again and again does.
