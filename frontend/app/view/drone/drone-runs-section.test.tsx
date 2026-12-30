@@ -110,6 +110,11 @@ describe("a run's details", () => {
         expect(text).not.toContain("null");
     });
 
+    it("offer the Kanban task a task job filed, which its run carries as a bare number", () => {
+        const text = detailOf({ links: { kanban_task: 17, work_id: "w1" } });
+        expect(text).toMatch(/Kanban task.*17/);
+    });
+
     it("count a run that waited from when it first started", () => {
         const text = detailOf({ result: "done", started_at_ms: 51_000, ended_at_ms: 52_000, links: { waited_since_ms: 1_000 } });
         expect(text).toContain("51s");

@@ -187,10 +187,15 @@ function reportedLinks(row: RunRow): { label: string; url: string }[] {
         .filter((l) => l.url.startsWith("https://"));
 }
 
-/** The run's Kanban task. A task on another board carries no number here (`num` null). */
-function kanbanTaskOf(row: RunRow): { id: string; num: number | null } | null {
-    const task = (row.links as { kanban_task?: { id?: unknown; num?: unknown } } | undefined)?.kanban_task;
-    return typeof task?.id === "string" ? { id: task.id, num: typeof task.num === "number" ? task.num : null } : null;
+/**
+ * The run's Kanban task: a `task` job's run carries its bare number, an incident's run `{ id, num }`, with no number
+ * for a task on another board (`num` null).
+ */
+function kanbanTaskOf(row: RunRow): { num: number | null } | null {
+    const task = (row.links as { kanban_task?: unknown } | undefined)?.kanban_task;
+    if (typeof task === "number") return { num: task };
+    const { id, num } = (task ?? {}) as { id?: unknown; num?: unknown };
+    return typeof id === "string" ? { num: typeof num === "number" ? num : null } : null;
 }
 
 function transcriptBlock(row: RunRow): string | null {
