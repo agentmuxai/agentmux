@@ -580,6 +580,7 @@ pub(super) fn request(inj: &PendingInj, target: &str, checked: &Checked, mstore:
         wan_instance: checked.wan_verdict.instance.clone(),
         wan_reason: checked.wan_verdict.reason.map(str::to_string),
         wan_detail: checked.wan_verdict.detail.clone(),
+        sender_proof: checked.wan_verdict.instance.as_ref().filter(|_| checked.wan_verdict.verified == Some(true)).and_then(|i| crate::backend::jekt_sender::wan_proof(checked.wan_store.as_deref(), &i.id, &checked.wan_row)).map(Box::new),
         ..wan_request(inj, target)
     };
     apply_opened(&mut req, opened);

@@ -138,6 +138,7 @@ pub(crate) mod jekt_exchange;
 pub(crate) mod jekt_install_card;
 pub(crate) mod jekt_receipt_out;
 pub(crate) mod jekt_terms;
+pub(crate) mod jekt_standing;
 pub(crate) mod muxbus_hooks;
 pub(crate) mod jekt_cloud;
 pub(crate) mod jekt_body;

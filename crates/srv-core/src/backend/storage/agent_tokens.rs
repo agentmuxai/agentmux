@@ -841,8 +841,8 @@ mod tests {
         let key = crate::backend::vault::seal::test_key();
         let heard = Heard { person: "person-1".to_string(), text: Some("yes".to_string()), at: 1_796_000_000 };
         wan.person_heard_keep(&key, "uid-gone", &heard, 600, 8).unwrap();
-        let delivered = Delivered { msg: "msg-00000001".to_string(), from: "alice".to_string(), digest: String::new(), trust: "lan-verified".to_string(), quote: None, quote_status: None, chain: None, chain_status: None, conflict: false, at: heard.at };
-        wan.delivered_keep(&key, "uid-gone", &delivered, 600, 8).unwrap();
+        let mut delivered = Delivered { msg: "msg-00000001".to_string(), from: "alice".to_string(), digest: String::new(), trust: "lan-verified".to_string(), quote: None, quote_status: None, chain: None, chain_status: None, conflict: false, at: heard.at, proof: None };
+        wan.delivered_keep(&key, "uid-gone", &mut delivered, 600, 8).unwrap();
         assert!(store.agent_def_delete("uid-gone").unwrap());
         assert!(wan.person_heard_at(&key, "uid-gone", heard.at).unwrap().is_empty(), "typed to it");
         assert!(wan.delivered_get(&key, "uid-gone", "msg-00000001").unwrap().is_none(), "delivered to it");

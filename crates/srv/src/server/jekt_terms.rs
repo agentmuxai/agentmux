@@ -9,7 +9,7 @@ use crate::backend::reactive::types::InjectionRequest;
 use crate::backend::reactive::ReactiveHandler;
 
 /// Whether `req` is a message an agent here is sending, first hop (the one place the rules are enforced).
-fn made_here(auth_via: super::auth::ReactiveAuthVia, req: &InjectionRequest) -> bool {
+pub(super) fn made_here(auth_via: super::auth::ReactiveAuthVia, req: &InjectionRequest) -> bool {
     auth_via == super::auth::ReactiveAuthVia::FullAuthKey && req.forward_hops == 0 && req.delivery_tier.as_deref() == Some("host")
 }
 
@@ -87,7 +87,7 @@ pub(super) fn settle_terms(auth_via: super::auth::ReactiveAuthVia, req: &mut Inj
 
 /// The answer to send back for a message that is not sent: nothing reaches the receiver, and a quote or a sensitive action is never
 /// sent as plain words.
-fn refused_answer(req: &InjectionRequest, why: &str) -> serde_json::Value {
+pub(super) fn refused_answer(req: &InjectionRequest, why: &str) -> serde_json::Value {
     serde_json::json!({
         "success": false,
         "refused": true,
