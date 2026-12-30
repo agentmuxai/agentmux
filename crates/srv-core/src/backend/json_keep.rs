@@ -43,6 +43,15 @@ pub fn read_entries<T: DeserializeOwned>(path: &Path) -> BTreeMap<String, T> {
     raw.into_iter().filter_map(|(k, v)| serde_json::from_value::<T>(v).ok().map(|t| (k, t))).collect()
 }
 
+/// Why the file at `path`, an object of records, can't be read now; `None` when it can, and when there is none.
+pub fn unread_reason(path: &Path) -> Option<String> {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice::<serde_json::Map<String, Value>>(&bytes).err().map(|e| e.to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => Some(e.to_string()),
+    }
+}
+
 /// Whether the file holds a record under `key`, readable by this build or not.
 pub fn has_record(path: &Path, key: &str) -> bool {
     read_raw_object(path).is_some_and(|map| map.contains_key(key))

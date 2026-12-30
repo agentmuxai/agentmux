@@ -347,7 +347,7 @@ fn only_a_client_attached_to_the_tmux_a_process_runs_in_is_asked_about() {
 /// The clients found for what runs in `tmux`.
 fn clients_on(tmux: &Tmux) -> Vec<u32> {
     let chain = crate::server::confirm_peer::with_ancestors(tmux.pane());
-    clients_of(tmux_server(&chain).expect("its server"), &chain).iter().map(|chain| chain[0]).collect()
+    clients_of(tmux_server(&chain, &Here::of_this_server()).expect("its server"), &chain).iter().map(|chain| chain[0]).collect()
 }
 
 /// `tmux` typed in a terminal starts the server and is its first client.
@@ -374,4 +374,38 @@ fn what_runs_below_this_server_is_not_asked_about_by_the_tmux_the_server_is_in()
     };
     assert_eq!(tmux_server_of(&below(SRV), &here()), None, "this server");
     assert_eq!(tmux_server_of(&below(901), &here()), None, "another");
+}
+
+/// The shell of `docker run -it` is no proof to a server.
+#[test]
+fn the_shell_a_container_was_started_with_shows_nothing_to_a_server() {
+    let beside = Here { sessions: false, srv_cgroup: "/".into(), ..here() };
+    for as_root in [true, false] {
+        let who = |seen: Seen| Seen { root: as_root, ..on_tty(seen) };
+        let shell = [who(p(6, "agentmux", "/")), who(Seen { ppid: 0, ..p(1, "bash", "/") })];
+        assert_eq!(shows_person(&shell, &beside), None);
+        let below_init = [who(p(8, "agentmux", "/")), who(p(7, "bash", "/")), who(Seen { ppid: 0, ..p(1, "docker-init", "/") })];
+        assert_eq!(shows_person(&below_init, &beside), None);
+    }
+}
+
+/// A command that asks about itself while no server runs is not the server the rule sets apart.
+#[test]
+fn with_no_server_the_asking_process_is_not_taken_for_one() {
+    let none = Here::with_no_server();
+    assert_eq!((none.srv, none.srv_cgroup.as_str()), (0, ""));
+    let me = std::process::id();
+    let chain = ends(vec![on_tty(p(me, "agentmux-srv", "app.slice/x.scope")), terminal(p(12, "konsole", "app.slice/x.scope"))]);
+    assert_eq!(shows_person(&chain, &Here { sessions: true, ..none.clone() }), Some(Proof::Terminal));
+    assert_eq!(shows_person(&chain, &Here { srv: me, sessions: true, ..none }), None, "a server's own process");
+}
+
+/// While no server runs, no server's control group is the asking command's own.
+#[test]
+fn with_no_server_a_servers_group_is_nobodys_own() {
+    let group = at("app.slice/agentmux-srv-900.scope/agent");
+    let left = ends(vec![on_tty(p(10, "agentmux-srv", &group)), terminal(p(12, "konsole", &group))]);
+    let none = Here { sessions: true, ..Here::with_no_server() };
+    assert_eq!(shows_person(&left, &none), None);
+    assert!(shows_person(&left, &Here { srv_cgroup: group, ..none }).is_some(), "a server's own group");
 }

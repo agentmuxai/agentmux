@@ -300,7 +300,9 @@ async fn when_the_person_stops_it_nothing_is_created() {
 async fn with_no_window_to_stop_it_the_start_is_not_held_up() {
     let state = test_state();
     let (def, _, _) = seed_leader(&state, "claude", "host", json!({})).await;
-    let (_, body) = spawn(&state, request(sign_auth(&state, &def.slug), "implement the spec")).await;
+    // A start that is held up goes ahead as well, once its countdown of 30 seconds is over.
+    let start = spawn(&state, request(sign_auth(&state, &def.slug), "implement the spec"));
+    let (_, body) = tokio::time::timeout(std::time::Duration::from_secs(15), start).await.expect("the start waited for somebody to stop it");
     assert!(!body["error"].as_str().unwrap_or_default().starts_with("NOT_ALLOWED"), "{body}");
 }
 
@@ -334,7 +336,7 @@ async fn a_leader_that_is_stopped_while_the_card_counts_starts_nothing() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
-    super::super::agent_attach::set_desired(&state.mstore, &block_id, super::super::agent_attach::DESIRED_STOPPED);
+    super::super::agent_attach::set_desired(&state, &block_id, super::super::agent_attach::DESIRED_STOPPED);
     let (status, body) = task.await.unwrap();
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(body["error"].as_str().unwrap().starts_with("NOT_AN_AGENT_PANE"), "{body}");

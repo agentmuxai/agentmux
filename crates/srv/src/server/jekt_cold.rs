@@ -186,6 +186,8 @@ pub(super) async fn hold_if_cold(
         return None;
     };
     replay.delivered();
+    // This hold can outlast the time its sender goes on sending: without `accepted`, a late copy's answer reads there as a delivery.
+    super::jekt_hold::tell_sender_accepted(req, held.kept);
     if let Some(by) = held.digest_by_ms {
         return Some(jekt_digest::answer(&req.target_agent, &held.row.request_id, by));
     }
@@ -193,9 +195,10 @@ pub(super) async fn hold_if_cold(
     Some(held_answer(&req.target_agent, &held.row.request_id, reason))
 }
 
-/// A message kept: its row, and for a digest when it goes at the latest.
+/// A message kept: its row, whether this call kept it (not an earlier one), and for a digest when it goes at the latest.
 struct Held {
     row: crate::backend::storage::jekt_held::HeldJekt,
+    kept: bool,
     digest_by_ms: Option<i64>,
 }
 
@@ -362,9 +365,9 @@ async fn hold_decision_for(
             row = jekt_digest::keep_for_digest(row, &request, now);
         }
         match mstore.jekt_held_insert(&row) {
-            Ok(HoldOutcome::Held) | Ok(HoldOutcome::AlreadyHeld) => {
+            Ok(outcome @ (HoldOutcome::Held | HoldOutcome::AlreadyHeld)) => {
                 let digest_by_ms = (reason == REASON_DIGEST).then(|| jekt_digest::stored(&mstore, &row.target_uid, now));
-                Ok(Held { row, digest_by_ms })
+                Ok(Held { row, kept: outcome == HoldOutcome::Held, digest_by_ms })
             }
             // Full, or a store fault: deliver it rather than lose or refuse it.
             Ok(HoldOutcome::Full) | Err(_) => Err("the held-message store is full or failed, so it is delivered rather than lost".to_string()),

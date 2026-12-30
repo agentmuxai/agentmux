@@ -20,6 +20,7 @@ vi.mock("@/app/util/reveal-block", () => ({ revealBlock: () => {} }));
 
 import type { SwarmViewModel } from "./swarm-model";
 import { remoteRows, remoteSections, type SwarmOtherInstances } from "./swarm-remote";
+import { RemoteOpenName } from "./swarm-remote-open-ui";
 import { RemoteAgentRows } from "./swarm-view";
 
 afterEach(cleanup);
@@ -77,6 +78,8 @@ const rows = (container: HTMLElement) => [...container.querySelectorAll(".swarm-
 const text = (el: Element, sel: string) => el.querySelector(sel)?.textContent ?? null;
 const box = (row: Element) => row.querySelector<HTMLInputElement>("input.swarm-agent-select-checkbox")!;
 
+const rows0 = () => remoteRows(remoteSections(data))[0];
+
 describe("RemoteAgentRows", () => {
     it("lists every remote agent as a row: this machine's channels, then the LAN, by machine, by name", () => {
         const { container } = setup();
@@ -108,9 +111,59 @@ describe("RemoteAgentRows", () => {
         expect(opens).toEqual(["Manoz", "Opaz", "Zed"]);
     });
 
+    it("opens from the keyboard as a button does: Enter and Space, once per press, and not while busy", async () => {
+        const activate = vi.fn(async () => {});
+        const [busy, setBusy] = createSignal(false);
+        const open = { openable: () => true, busy, activate } as unknown as Parameters<typeof RemoteOpenName>[0]["open"];
+        const row = rows0();
+        const { getByRole } = render(() => <RemoteOpenName row={row} open={open}>Manoz</RemoteOpenName>);
+        const name = getByRole("button");
+        expect(name.tabIndex).toBe(0);
+        fireEvent.keyDown(name, { key: "Enter" });
+        await Promise.resolve();
+        fireEvent.keyDown(name, { key: " " });
+        await Promise.resolve();
+        fireEvent.keyDown(name, { key: "Enter", repeat: true });
+        fireEvent.keyDown(name, { key: "a" });
+        fireEvent.click(name);
+        expect(activate).toHaveBeenCalledTimes(3);
+        setBusy(true);
+        expect(name.getAttribute("aria-disabled")).toBe("true");
+        fireEvent.keyDown(name, { key: "Enter" });
+        fireEvent.click(name);
+        expect(activate).toHaveBeenCalledTimes(3);
+    });
+
+    it("shows a slow open as a button does: a spinner, then a word for a screen reader, and no second open meanwhile", async () => {
+        vi.useFakeTimers();
+        try {
+            let finish = () => {};
+            const activate = vi.fn(() => new Promise<void>((done) => (finish = done)));
+            const open = { openable: () => true, busy: () => false, activate } as unknown as Parameters<typeof RemoteOpenName>[0]["open"];
+            const row = rows0();
+            const { getByRole, queryByRole, container } = render(() => <RemoteOpenName row={row} open={open}>Manoz</RemoteOpenName>);
+            const name = getByRole("button");
+            fireEvent.click(name);
+            expect(container.querySelector(".ui-button-spinner")).toBeNull();
+            await vi.advanceTimersByTimeAsync(200);
+            expect(container.querySelector(".ui-button-spinner")).not.toBeNull();
+            expect(name.getAttribute("aria-busy")).toBe("true");
+            fireEvent.keyDown(name, { key: "Enter" });
+            expect(activate).toHaveBeenCalledTimes(1);
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(queryByRole("status")).not.toBeNull();
+            finish();
+            await vi.advanceTimersByTimeAsync(0);
+            expect(container.querySelector(".ui-button-spinner")).toBeNull();
+            expect(name.getAttribute("aria-busy")).toBeNull();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("tags each row with how its machine was found and its platform", () => {
         const { container } = setup();
-        expect(rows(container).map((r) => { const tags = r.querySelectorAll(".swarm-remote-where .ui-tag"); return [tags[0]?.textContent ?? null, tags[1]?.textContent ?? null]; })).toEqual([
+        expect(rows(container).map((r) => { const tags = r.querySelectorAll(".swarm-row-marks > .ui-tag"); return [tags[0]?.textContent ?? null, tags[1]?.textContent ?? null]; })).toEqual([
             ["this machine", "Windows"],
             ["this machine", "Windows"],
             ["this machine", "Windows"],
@@ -140,7 +193,7 @@ describe("RemoteAgentRows", () => {
             ["question", "Waiting for an answer"], // Korp
             ["working", "Working"], // Loap
             null, // stale: whatever it last said may be long out of date
-            ["idle", "Stopped"], // Manoz: the chip says idle, the tooltip says which
+            ["stopped", "Stopped"], // Manoz
             null, // Opaz gave no state
             null, // Zed
         ]);

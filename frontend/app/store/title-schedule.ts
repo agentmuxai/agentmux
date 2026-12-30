@@ -42,6 +42,15 @@ export function resetHumanTurns(blockId: string): void {
     localTurns.delete(blockId);
 }
 
+/** Rewind a block's count to `to` (or delete if null/undefined): a turn failed to start. */
+export function rewindHumanTurns(blockId: string, to: unknown): void {
+    if (typeof to === "number" && Number.isInteger(to) && to > 0) {
+        localTurns.set(blockId, to);
+    } else {
+        localTurns.delete(blockId);
+    }
+}
+
 /** A title older than this many human messages is judged afresh (see `titleRequest`). */
 export const TITLE_AGED_AFTER_TURNS = 9;
 /** ...or older than this much time. */

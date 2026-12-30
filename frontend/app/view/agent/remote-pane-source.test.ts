@@ -16,6 +16,7 @@ function fakeSrv(opts: { gen?: string; from?: number; lines?: string[]; connecti
     const onHost: string[] = []; // the host's lines before the ring's first, read back by `older`
     let hear: ((c: RemotePaneChange) => void) | null = null;
     const calls: string[] = [];
+    const names = new Map<string, string>(); // what each block keeps of the other computer's name
     const held = (offset: number, limit: number): RemotePaneLines => {
         const start = Math.max(offset, ring.from);
         const lines = ring.lines.slice(start - ring.from, start - ring.from + limit);
@@ -48,6 +49,8 @@ function fakeSrv(opts: { gen?: string; from?: number; lines?: string[]; connecti
             return held(ring.from, 0);
         },
         computers: async () => ({ computers: [{ id: "c1", hostname: "Atrium", address: "192.0.2.2:1", paired_ms: 1 }] }),
+        rememberedName: (blockId) => names.get(blockId) ?? "",
+        rememberName: async (blockId, name) => void names.set(blockId, name),
         send: async () => ({ status: "delivered" }),
         adoptProvider: async (blockId, provider) => {
             calls.push(`adopt ${blockId} ${provider}`);
@@ -264,7 +267,8 @@ describe("remote pane source (SPEC_REMOTE_PANES phase 2)", () => {
         const srv = fakeSrv({ lines: ["a"], connection: "reconnecting" });
         const source = createRemotePaneSource("block-1", TARGET, srv.rpc);
         expect(source.connection().state).toBe("connecting");
-        expect(source.hostname()).toBe("c1");
+        // Before srv says whose it is, and with nothing kept: words, not the id.
+        expect(source.hostname()).toBe("another computer");
         await source.open();
         await flush();
         expect(source.connection().state).toBe("reconnecting");
@@ -330,5 +334,18 @@ describe("remote pane source (SPEC_REMOTE_PANES phase 2)", () => {
         source.dispose();
         expect(srv.listening()).toBe(false);
         expect(srv.calls.filter((c) => c.startsWith("close"))).toEqual(["close block-1"]);
+    });
+});
+
+describe("the other computer's name", () => {
+    it("is still said once this computer no longer keeps it, and an id never is", async () => {
+        const srv = fakeSrv({ lines: ["a"] });
+        const known = createRemotePaneSource("block-1", TARGET, srv.rpc);
+        await vi.waitFor(() => expect(known.hostname()).toBe("Atrium"));
+        known.dispose();
+
+        const gone = { ...srv.rpc, computers: async () => ({ computers: [] }) };
+        expect(createRemotePaneSource("block-1", TARGET, gone).hostname()).toBe("Atrium");
+        expect(createRemotePaneSource("block-2", TARGET, gone).hostname()).toBe("another computer");
     });
 });

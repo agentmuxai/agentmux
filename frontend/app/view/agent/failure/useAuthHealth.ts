@@ -15,6 +15,7 @@ import { createEffect, onCleanup, untrack, type Accessor } from "solid-js";
 import type { Account } from "@/app/view/identity/identity-model";
 import { getBlockMetaKeyAtom } from "@/app/store/global";
 import { isContainerAgentMode } from "@/util/runtime-kind";
+import { isKeyAccount } from "./key-accounts";
 import { retryRecheckAfterBind } from "./recheck-after-bind";
 import { decideSyntheticRow } from "./synthetic-row";
 import { clearFailure, raiseFailure } from "./failure-writer";
@@ -86,7 +87,7 @@ export interface AuthHealthDeps {
     container: () => boolean;
 }
 
-type LinkedAccount = Accessor<Pick<Account, "id" | "status" | "updated_at"> | undefined>;
+type LinkedAccount = Accessor<Pick<Account, "id" | "status" | "updated_at" | "provider" | "kind"> | undefined>;
 
 /**
  * Calls `redone` when the linked account is signed in again. A sign-in redone in Connectors changes the account but
@@ -98,7 +99,9 @@ function useSignInRedone(account: LinkedAccount, redone: () => void): void {
         const now = account();
         if (!now) return;
         const stamp = `${now.status} ${now.updated_at}`;
-        const signedInAgain = seen?.id === now.id && seen.stamp !== stamp && now.status === "valid";
+        // A key saved without a check is "unknown": it is tried.
+        const usable = now.status === "valid" || (now.status === "unknown" && isKeyAccount(now));
+        const signedInAgain = seen?.id === now.id && seen.stamp !== stamp && usable;
         seen = { id: now.id, stamp };
         if (signedInAgain) untrack(redone);
     });
@@ -166,7 +169,7 @@ export function useAuthHealth(opts: {
             recheck: opts.status.recheckAuthAfterBind,
             stillBlocked: () => opts.status.canRetry() || deps.failureCode() === "auth",
             sleep: deps.sleep,
-            onHealthy: declareAuthHealthy,
+            onHealthy: () => declareAuthHealthy(),
         });
 
     const blocked = () => opts.status.canRetry() || deps.failureCode() === "auth";
@@ -193,9 +196,10 @@ export function useAuthHealth(opts: {
     });
 
     useSignInRedone(opts.account.currentAccount, () => {
-        // A container agent signs in inside its container, which an account here says nothing about, and a
+        // A container agent signs in inside its container, which only a key is given to from here, and a
         // sign-in made from this pane reports for itself.
-        if (blocked() && !opts.status.loginWaiting() && !deps.container()) void recheckAuthAfterBindWithRetry();
+        const inContainerOnly = deps.container() && !isKeyAccount(opts.account.currentAccount());
+        if (blocked() && !opts.status.loginWaiting() && !inContainerOnly) void recheckAuthAfterBindWithRetry();
     });
 
     return { declareAuthHealthy };

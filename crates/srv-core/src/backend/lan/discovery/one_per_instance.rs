@@ -72,6 +72,19 @@ impl LanDiscoveryController {
         }
         self.slot.read().as_ref().map(|d| d.get_all_instances()).unwrap_or_default()
     }
+
+    /// Read the current peer list, each instance once. Returns empty when the daemon is not
+    /// running (discovery disabled or start failed).
+    pub fn get_instances(&self) -> Vec<LanInstance> {
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            let seeded = self.peers_for_test.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if !seeded.is_empty() {
+                return one_per_instance(seeded);
+            }
+        }
+        self.slot.read().as_ref().map(|d| d.get_instances()).unwrap_or_default()
+    }
 }
 
 /// How good an address is to reach a peer on: a routable IPv4 address first, then a routable IPv6
@@ -130,7 +143,7 @@ fn same_instance(a: &LanInstance, b: &LanInstance) -> bool {
 /// stays in the table until its record expires, next to the new release's, under another port and key: they are one
 /// instance, and the newer release is the one that is running. An entry that does not advertise an `install_id` (a peer
 /// from before it was advertised) says nothing about which install it is, so it is never merged this way.
-fn same_install(a: &LanInstance, b: &LanInstance) -> bool {
+pub(super) fn same_install(a: &LanInstance, b: &LanInstance) -> bool {
     !a.install_id.is_empty()
         && a.install_id == b.install_id
         && a.hostname.trim().eq_ignore_ascii_case(b.hostname.trim())
@@ -143,13 +156,15 @@ fn version_numbers(version: &str) -> Vec<u64> {
 }
 
 /// Which of two entries of one install is the newer release: the later version, then, for two ports of one version,
-/// the one first heard from later. `Equal` when neither is, or when both are one release at two addresses.
+/// the one heard from later, and of two heard from as late, the one first heard from later. (Not the first of these
+/// alone: a peer can go back to a port it used before, whose entry is still here with its old first hearing.)
+/// `Equal` when neither is, or when both are one release at two addresses.
 fn newer_release(a: &LanInstance, b: &LanInstance) -> std::cmp::Ordering {
     let by_version = version_numbers(&a.version).cmp(&version_numbers(&b.version));
     if by_version.is_ne() || a.port == b.port {
         return by_version;
     }
-    a.first_seen.cmp(&b.first_seen)
+    (a.last_seen, a.first_seen).cmp(&(b.last_seen, b.first_seen))
 }
 
 fn same_endpoint(a: &LanInstance, b: &LanInstance) -> bool {
@@ -276,10 +291,10 @@ mod tests {
         }
     }
 
-    /// A `LanDiscovery` with an idle mDNS daemon and no tasks, holding the given peers.
+    /// A `LanDiscovery` with no mDNS daemon and no tasks, holding the given peers.
     fn discovery_with(peers: Vec<(&str, LanInstance)>) -> LanDiscovery {
         let discovery = LanDiscovery {
-            daemon: mdns_sd::ServiceDaemon::new().expect("daemon construction (no register/browse)"),
+            daemon: None,
             instances: std::sync::Arc::new(parking_lot::RwLock::new(std::collections::HashMap::new())),
             instance_id: "self-id".to_string(),
             event_bus: std::sync::Arc::new(crate::backend::eventbus::EventBus::new()),
@@ -435,6 +450,24 @@ mod tests {
         a.install_id.clear();
         b.install_id.clear();
         assert_eq!(one_per_instance(vec![a, b]).len(), 2, "no install id says nothing about who it is");
+    }
+
+    #[test]
+    fn a_peer_back_on_a_port_it_used_before_is_listed_there() {
+        let entry = |port, first_seen, last_seen| {
+            let mut p = peer(V4, last_seen, last_seen);
+            p.install_id = "inst-1".into();
+            p.port = port;
+            p.first_seen = first_seen;
+            p
+        };
+        // It was on 29700, then on 29701 for a while, and is on 29700 again: that entry was heard from last.
+        let (back, between) = (entry(29700, 100, 1_000), entry(29701, 500, 900));
+        for order in [vec![back.clone(), between.clone()], vec![between, back]] {
+            let listed = one_per_instance(order);
+            assert_eq!(listed.len(), 1, "{listed:?}");
+            assert_eq!(listed[0].port, 29700);
+        }
     }
 
     #[test]

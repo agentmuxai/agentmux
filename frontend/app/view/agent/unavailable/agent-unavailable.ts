@@ -20,7 +20,8 @@
 import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import type { AgentRuntimeState } from "@/types/rpc/AgentRuntimeState";
 import { t } from "@/app/i18n/i18n";
-import { ROUTE_CREDITS_TITLE, formatResetTime, isUnusableRoute } from "@/app/store/agent-unavailable";
+import { keyServiceLabel } from "../flows/login-key-label";
+import { NO_ACCOUNT_LINKED_TITLE, NOT_SIGNED_IN_TITLE, ROUTE_CREDITS_TITLE, formatResetTime, isUnusableRoute, keyWasRefused } from "@/app/store/agent-unavailable";
 import { inLabel, type FailureVerdict } from "../failure/failure-verdict";
 import type { HeldInput } from "../offline/offline-input";
 import { refusesNothing } from "../spend-stopped";
@@ -37,6 +38,7 @@ export const PANEL_DEBOUNCE_MS = 1500;
 /** Every state the panel can be in. `none` is the absence of one. */
 export type UnavailableKind =
     | "none"
+    | "keyring_locked"
     | "cant_start"
     | "stopped"
     | "no_account"
@@ -54,8 +56,10 @@ export type UnavailableKind =
 
 /** The action the person can take from the panel. The hook binds each id to its real command. */
 export type UnavailableActionId =
+    | "unlock_keyring"
     | "start"
     | "try_again"
+    | "try_key"
     | "sign_in"
     | "sign_in_again"
     | "sign_in_terminal"
@@ -84,6 +88,8 @@ export type UnavailableTone = "error" | "warning" | "accent" | "neutral";
 /** The facts, as the pane holds them (see `useAgentUnavailable` for where each comes from). */
 export interface UnavailableFacts {
     now: number;
+    /** The pane waits for the system keyring to be unlocked before it starts its agent (`keyring-wait.ts`). */
+    keyringLocked?: boolean;
     /** The provider's display name ("Claude", "Codex", …). */
     provider: string;
     /** The pane's failure record, if any. */
@@ -107,7 +113,7 @@ export interface UnavailableFacts {
         resetsAt?: number;
     } | null;
     /** The identity account linked for this agent's provider, if any. */
-    account: { linked: boolean; label?: string; status?: string } | null;
+    account: { linked: boolean; label?: string; status?: string; keyService?: string } | null;
     /** The pane's launch says the provider is not signed in (`loginStatus() === "unauthenticated"`). */
     signedOut: boolean;
     /** Other signed-in accounts this agent could switch to. */
@@ -118,8 +124,8 @@ export interface UnavailableFacts {
     canAddAccount: boolean;
     /** An agent or route daily spend cap is reached. */
     spend: { at: number; scope: "agent" | "route"; spent: number; cap: number; route?: string; routeId?: string } | null;
-    /** The model API: down, degraded, or the CLI is retrying. */
-    api: { offline: boolean; degraded: boolean; retrying: boolean };
+    /** The model API: down, degraded, or the CLI/srv is retrying (optionally because the provider answered busy). */
+    api: { offline: boolean; degraded: boolean; retrying: boolean; retryBusy?: boolean; retryInMs?: number };
     /** The identity accounts this agent was running on that were deleted or unlinked, by provider. */
     accountRemoved: string[];
     /** AgentMux moved the agent to another account after a failover. */
@@ -142,6 +148,10 @@ export interface UnavailableFacts {
     containerOrHeadless: boolean;
     /** An Antigravity agent signed in with a Google Workspace (or other managed-domain) account: its default plan is a starter quota. */
     workspaceAccount?: boolean;
+    /** A turn of this agent is currently running (`workingFromPhase(turnPhase)`). */
+    turnRunning?: boolean;
+    /** Whether the held queue will go out on its own once the running turn ends. */
+    heldAutoReleases?: boolean;
 }
 
 /** What the panel needs to take a Google Cloud project: the form under the sentence and what it does (Antigravity's business route). */
@@ -172,7 +182,8 @@ export interface UnavailableDescriptor {
     /** The failure's own detail, shown in Details. */
     rawDetail?: string;
     stderrTail?: string;
-    primary: UnavailableActionId;
+    /** The one primary action, when the state has one (omitted for held_waiting while a turn runs). */
+    primary?: UnavailableActionId;
     secondaries: UnavailableActionId[];
     /** Why `cant_start` cannot start yet. */
     blockedReason?: string;
@@ -194,6 +205,8 @@ export interface UnavailableAction {
     title?: string;
     disabled?: boolean;
     close?: boolean;
+    /** Why only the person may press it: an agent's UI tool is refused. */
+    operatorOnly?: string;
     onClick: (e?: MouseEvent) => void;
 }
 
@@ -202,7 +215,7 @@ export interface AgentUnavailableView {
     descriptor: UnavailableDescriptor;
     /** The primary first, then the secondaries in display order. */
     actions: UnavailableAction[];
-    primary: UnavailableAction;
+    primary?: UnavailableAction;
     /** The pane's held messages: the panel's waiting chip and list. */
     held: HeldInput[];
     /** Messages waiting for this agent, for the chip. */
@@ -214,15 +227,18 @@ export interface AgentUnavailableView {
     startBusy: boolean;
     /** Present when the state can take a Google Cloud project (a Workspace account on Antigravity). */
     cloudProject?: CloudProjectForm;
-    onSendNow: () => void;
+    /** Omitted on held_waiting while a turn is running, so Send now cannot interrupt an active turn; still present on other panels (such as retry/offline). */
+    onSendNow?: () => void;
     onCancelHeld: (id: string) => void;
     onDismiss: () => void;
 }
 
 /** i18n key per action, for the hook to resolve with `t()`. */
 export const ACTION_LABEL_KEY: Record<UnavailableActionId, string> = {
+    unlock_keyring: "muxbusDelivery.unlock",
     start: "unavailable.action.start",
     try_again: "unavailable.action.tryAgain",
+    try_key: "unavailable.action.tryAgain",
     sign_in: "unavailable.action.signIn",
     sign_in_again: "unavailable.action.signInAgain",
     sign_in_terminal: "unavailable.action.signInWithTerminal",
@@ -294,9 +310,31 @@ export function codeLineOf(
 
 const ACCOUNT_SIGN_IN_NEEDED = new Set(["needs_reauth", "expired", "invalid"]);
 
-/** The "not signed in" record from before any turn: the sign-in check said so, no provider refused anything. */
+/** A "not signed in" record: from before any turn, or for want of a sign-in to use. No provider refused anything. */
+function nothingRefused(failure: { turnAttempted?: boolean; title?: string }): boolean {
+    return failure.turnAttempted === false || failure.title === NOT_SIGNED_IN_TITLE || failure.title === NO_ACCOUNT_LINKED_TITLE;
+}
+
 function notStarted(f: UnavailableFacts): boolean {
-    return f.verdict === "active" && f.failure?.code === "auth" && f.failure.turnAttempted === false;
+    return f.verdict === "active" && f.failure?.code === "auth" && nothingRefused(f.failure);
+}
+
+/** The account is an API key the provider refused: marked so, or refused on a turn. A key is replaced, never signed in again. */
+function keyRejected(kind: UnavailableKind, f: UnavailableFacts): boolean {
+    if (!f.account?.keyService || (kind !== "sign_in_expired" && kind !== "signed_out")) return false;
+    return keyWasRefused(f.account.status, f.verdict === "active" ? f.failure : null);
+}
+
+/** Only a turn was refused: the account still reads good, so the key may work again without being pasted anew. */
+const refusedOnATurnOnly = (f: UnavailableFacts): boolean => f.account?.status !== "invalid" && f.account?.status !== "expired";
+
+/** Who issued the key, as a person says it ("Anthropic"), never the harness that runs on it. */
+const keyIssuer = (f: UnavailableFacts): string => keyServiceLabel(f.account?.keyService ?? "");
+
+/** The key that stops this pane, or null: what the composer chip and the composer go by, the same rule as the panel. */
+export function rejectedKeyOf(f: UnavailableFacts): { name: string; service: string } | null {
+    const kind = resolveUnavailable(f)?.kind ?? "none";
+    return keyRejected(kind, f) ? { name: f.account?.label ?? "", service: keyIssuer(f) } : null;
 }
 
 function containerSuffix(f: UnavailableFacts): string | undefined {
@@ -318,10 +356,11 @@ function sentenceFor(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts
             };
         case "sign_in_expired":
             return {
-                sentence: t("unavailable.sentence.signInExpired", { provider }),
+                sentence: keyRejected(kind, f) ? t("unavailable.sentence.keyRejected", { provider: keyIssuer(f) }) : t("unavailable.sentence.signInExpired", { provider }),
                 suffix: containerSuffix(f),
             };
         case "signed_out":
+            if (keyRejected(kind, f)) return { sentence: t("unavailable.sentence.keyRejected", { provider: keyIssuer(f) }), suffix: containerSuffix(f) };
             return {
                 sentence: t(notStarted(f) ? "unavailable.sentence.notSignedIn" : "unavailable.sentence.signedOut", { provider }),
                 suffix: containerSuffix(f),
@@ -364,6 +403,16 @@ function sentenceFor(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts
             return { sentence: t(key, { spent: money(spend.spent), cap: money(spend.cap) }) };
         }
         case "api_offline":
+            if (isBusyRetry(f)) {
+                const wait = typeof f.api.retryInMs === "number" && Number.isFinite(f.api.retryInMs) && f.api.retryInMs > 0
+                    ? retryWaitLabel(f.api.retryInMs)
+                    : null;
+                return {
+                    sentence: wait
+                        ? t("unavailable.sentence.apiBusy", { in: wait })
+                        : t("unavailable.sentence.apiBusySoon"),
+                };
+            }
             return {
                 sentence: f.api.degraded && !f.api.offline
                     ? t("unavailable.sentence.apiDegraded", { provider })
@@ -376,7 +425,20 @@ function sentenceFor(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts
                 sentence: t("unavailable.sentence.moved", { account: f.moved?.to ?? "", previous: f.moved?.from ?? "" }),
             };
         case "held_waiting":
+            if (f.turnRunning) {
+                const count = f.heldHere ?? f.waiting;
+                if (f.heldAutoReleases === false) {
+                    return {
+                        sentence: t(count === 1 ? "unavailable.sentence.heldWaitingManualOne" : "unavailable.sentence.heldWaitingManualMany"),
+                    };
+                }
+                return {
+                    sentence: t(count === 1 ? "unavailable.sentence.heldWaitingTurnOne" : "unavailable.sentence.heldWaitingTurnMany"),
+                };
+            }
             return { sentence: t("unavailable.sentence.heldWaiting") };
+        case "keyring_locked":
+            return { sentence: t("unavailable.sentence.keyringLocked") };
     }
 }
 
@@ -426,6 +488,23 @@ function describeAccount(kind: "no_account" | "sign_in_expired" | "signed_out", 
             dismissible: true,
             dismissKey: `no_account:${failure?.at ?? ""}`,
             ...(failure?.stderrTail ? { stderrTail: failure.stderrTail } : {}),
+        };
+    }
+    // A key is not signed in again: it is replaced, in Connectors.
+    if (keyRejected(kind, f)) {
+        // The composer holds messages while the key is rejected, and Try again is on this card: it can't be dismissed.
+        const turnOnly = refusedOnATurnOnly(f);
+        return {
+            tone: "warning",
+            sigil: "🔑",
+            title: t("unavailable.title.keyRejected"),
+            primary: "open_accounts",
+            secondaries: [...useAccount, ...((turnOnly ? ["try_key", "details"] : ["details", "dismiss"]) as UnavailableActionId[])],
+            detail: t(turnOnly ? "unavailable.detail.keyRefused" : "unavailable.detail.keyRejected", { provider: keyIssuer(f) }),
+            codeLine: codeLineOf(failure),
+            dismissible: !turnOnly,
+            dismissKey: `key_rejected:${failure?.at ?? ""}`,
+            ...(failure?.detail ? { rawDetail: failure.detail } : {}),
         };
     }
     const signedOut = kind === "signed_out";
@@ -577,19 +656,36 @@ function describeSpend(f: UnavailableFacts): DescribedState {
     };
 }
 
+function isBusyRetry(f: UnavailableFacts): boolean {
+    return f.api.retrying && !f.api.offline && !!f.api.retryBusy;
+}
+
+/** "a few seconds", "about 30 s", "about 2 min": how long until AgentMux sends a busy turn again. */
+function retryWaitLabel(ms: number): string {
+    const secs = Math.max(1, Math.round(ms / 1000));
+    if (secs < 10) return t("unavailable.retryWait.fewSeconds");
+    if (secs < 60) {
+        const rounded = Math.round(secs / 5) * 5;
+        return rounded >= 60 ? t("unavailable.retryWait.minutes", { count: 1 }) : t("unavailable.retryWait.seconds", { count: rounded });
+    }
+    const mins = Math.max(1, Math.round(secs / 60));
+    return t("unavailable.retryWait.minutes", { count: mins });
+}
+
 /** The model API down, degraded, or being retried. */
 function describeApi(f: UnavailableFacts): DescribedState {
     const failure = f.failure;
+    const busy = isBusyRetry(f);
     return {
         tone: "warning",
         sigil: "☁",
-        title: t("unavailable.title.apiOffline", { provider: f.provider }),
+        title: t(busy ? "unavailable.title.apiBusy" : "unavailable.title.apiOffline", { provider: f.provider }),
         // Retry now is the state's one action (spec §7, row 10); what it does depends on the source: a
         // failed turn is sent again, a connectivity-only outage lifts the hold.
         primary: f.api.retrying ? "stop_retrying" : "retry_now",
         secondaries: ["copy_details", "details", "dismiss"],
         dismissible: true,
-        dismissKey: `api_offline:${f.api.offline ? "offline" : f.api.degraded ? "degraded" : "retrying"}:${failure?.at ?? ""}`,
+        dismissKey: `api_offline:${f.api.offline ? "offline" : f.api.degraded ? "degraded" : busy ? "busy" : "retrying"}:${failure?.at ?? ""}`,
         ...(failure?.detail ? { rawDetail: failure.detail } : {}),
         ...(failure?.stderrTail ? { stderrTail: failure.stderrTail } : {}),
     };
@@ -630,6 +726,16 @@ function describeMoved(f: UnavailableFacts): DescribedState {
  * the only place they can be seen, sent now or cancelled, so it stays for them alone.
  */
 function describeHeld(f: UnavailableFacts): DescribedState {
+    if (f.turnRunning) {
+        return {
+            tone: "neutral",
+            sigil: "✉",
+            title: t("unavailable.title.heldWaiting"),
+            secondaries: [],
+            dismissible: false,
+            dismissKey: "held_waiting:turn",
+        };
+    }
     return {
         tone: "neutral",
         sigil: "✉",
@@ -638,6 +744,19 @@ function describeHeld(f: UnavailableFacts): DescribedState {
         secondaries: ["details"],
         dismissible: false,
         dismissKey: "held_waiting",
+    };
+}
+
+/** The keyring that holds the key of the pane's environment is locked. */
+function describeKeyring(): DescribedState {
+    return {
+        tone: "warning",
+        sigil: "▲",
+        title: t("unavailable.title.keyringLocked"),
+        primary: "unlock_keyring",
+        secondaries: [],
+        dismissible: false,
+        dismissKey: "keyring_locked",
     };
 }
 
@@ -650,7 +769,9 @@ function describe(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts): 
         ...(suffix ? { sentenceSuffix: suffix } : {}),
     };
     const state =
-        kind === "cant_start" || kind === "stopped"
+        kind === "keyring_locked"
+            ? describeKeyring()
+            : kind === "cant_start" || kind === "stopped"
             ? describeLifecycle(kind, f)
             : kind === "no_account" || kind === "sign_in_expired" || kind === "signed_out"
               ? describeAccount(kind, f)
@@ -681,20 +802,24 @@ export function resolveUnavailable(f: UnavailableFacts): UnavailableDescriptor |
     // The sign-in card and the disconnect banner own these moments: the panel would repeat them.
     if (f.signInFlowRunning || f.disconnected) return null;
 
+    // Nothing else can be checked, or started, until the pane's environment opens.
+    if (f.keyringLocked) return describe("keyring_locked", f);
+
     const failure = f.failure && f.verdict === "active" ? f.failure : null;
     const runtime = f.runtime;
 
     // 1. A message waits and srv says a start would be refused now.
     if (runtime?.blocked && f.waiting > 0) return describe("cant_start", f);
-    // 2. The person stopped it.
-    if (runtime?.desired === "stopped") return describe("stopped", f);
+    // 2. The person stopped it. Not when the agent is open in another pane, which the failure row says: this panel would hide
+    // that row, its Go there and Move here, and a message it says was not sent.
+    if (runtime?.desired === "stopped" && failure?.code !== "open_in_other_pane") return describe("stopped", f);
 
-    // 3–5. The account: no account, expired, or refused. The pre-launch "not signed in" record (no turn was
-    // attempted) is "no account yet" only when none is linked; a real turn's 401 is a refused sign-in.
+    // 3–5. The account: no account, expired, or refused. A "not signed in" record (no turn was attempted, or srv found
+    // no sign-in to use) is "no account yet" only when none is linked; a real turn's 401 is a refused sign-in.
     if (failure?.code === "auth") {
         const accountStatus = f.account?.status;
         if (accountStatus && ACCOUNT_SIGN_IN_NEEDED.has(accountStatus)) return describe("sign_in_expired", f);
-        if (failure.turnAttempted === false && !f.account?.linked) return describe("no_account", f);
+        if (nothingRefused(failure) && !f.account?.linked) return describe("no_account", f);
         return describe("signed_out", f);
     }
     if (runtime?.state === "signed_out") {
@@ -764,7 +889,7 @@ export function panelTier(visualWidth: number): PanelTier {
 
 /** The actions that stay on screen for a tier, and the rest that go behind "More". */
 interface SplitActions {
-    primary: UnavailableActionId;
+    primary?: UnavailableActionId;
     inline: UnavailableActionId[];
     more: UnavailableActionId[];
 }

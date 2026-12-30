@@ -1085,6 +1085,19 @@ mod bundle_provisioning_store_separation_tests {
         assert_eq!(store.resolve_effective_provider_id(&agent), "claude");
     }
 
+    #[test]
+    fn resolve_effective_provider_id_takes_nothing_from_a_deleted_bundle() {
+        let store = Store::open_in_memory().unwrap();
+        let mut agent = base_agent("a1", "Agent One", "", "");
+        bundle_with_provider(&store, "b1", "codex");
+        let shared = crate::backend::storage::store::Bundle { is_global: true, ..store.bundle_get("b1").unwrap().unwrap() };
+        store.bundle_upsert_with_version(&shared, "armory-ui", "", "human", "{}").unwrap();
+        agent.memory_id = "b1".to_string();
+        assert_eq!(store.resolve_effective_provider_id(&agent), "codex");
+        assert!(store.bundle_delete("b1").unwrap());
+        assert_eq!(store.resolve_effective_provider_id(&agent), "");
+    }
+
     // The fallback reads the bundle through the store it's called on: a
     // caller that passes mstore instead of id_store gets nothing, not a
     // silently wrong answer.

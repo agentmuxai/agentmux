@@ -473,6 +473,12 @@ impl Store {
         reg.retired_mark_of(id).map_err(|e| StoreError::Other(format!("the kept definition record of deleted agent {id} could not be read: {e}")))
     }
 
+    /// The hand-over marks on the kept records of deleted agents filed under `slug`. None with no shared store.
+    pub fn agent_retired_marks_of_slug(&self, slug: &str) -> Result<Vec<crate::registry::Handover>, StoreError> {
+        let Some(reg) = self.shared_def_registry() else { return Ok(Vec::new()) };
+        reg.retired_marks_of_slug(slug).map_err(|e| StoreError::Other(format!("the kept definition records of deleted agents could not be read: {e}")))
+    }
+
     /// Bring deleted agent `id`'s kept shared record back as the active one, so the agent is listed again and survives a restart
     /// (a write skips an id whose record is kept in `retired/`). No shared store or no kept record is not an error.
     pub fn agent_retired_restore(&self, id: &str) -> Result<(), StoreError> {

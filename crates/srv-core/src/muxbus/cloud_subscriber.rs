@@ -50,7 +50,7 @@ pub mod sign_in;
 pub mod supervisor;
 use delivery::{claim_and_deliver, PendingResp};
 use session::{SessionLimits, Watchdog};
-use sign_in::{token_for_loop, usable_or_refreshable, wait_for_sign_in};
+use sign_in::{classify_refresh_token_error, token_for_loop, usable_or_refreshable, wait_for_sign_in};
 
 // The relay's WebSocket endpoint has its own domain, and the handshake is at
 // the domain root: no path suffix. The relay side is designed in the private
@@ -441,7 +441,7 @@ async fn run_loop(
             }
             Ok(Ok(None)) => (false, None),
             Ok(Err(e)) => {
-                tracing::warn!(error = %e, "cloud_subscriber: muxbus_load failed — assuming credentials exist and retrying with backoff");
+                tracing::debug!(error = %e, "cloud_subscriber: muxbus_load failed — assuming credentials exist and retrying with backoff");
                 delivery_status::saw_session(None);
                 load_problem = Some(e.to_string());
                 (true, None)
@@ -491,7 +491,7 @@ async fn run_loop(
                 // Credentials present but refresh failed transiently — back off and retry.
                 // Loop inside the select! so AddAgent/RemoveAgent messages drain without
                 // cancelling the sleep; only ReloadToken (or sleep expiry) breaks out.
-                tracing::warn!("cloud_subscriber: token refresh failed, retrying in {}s", delay_secs);
+                sign_in::say_retry(load_problem.is_some(), delay_secs);
                 // The store's own words (a locked keyring says so) beat a generic sentence.
                 let why = load_problem.take().unwrap_or_else(|| "couldn't refresh the sign-in".to_string());
                 delivery_status::set_link(delivery_status::Link::Unreachable(why));
@@ -862,38 +862,24 @@ fn is_credential_rejected(status: reqwest::StatusCode) -> bool {
     status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN
 }
 
-/// What to do when the SHARED account-level token itself (not a per-agent
-/// credential — that case is already handled by the invalidate-and-retry
-/// branch above) is rejected. 401 and 403 are NOT interchangeable here even
-/// though both satisfy `is_credential_rejected`:
+/// What to do when the SHARED account-level token itself (not a per-agent credential, which is invalidated and
+/// retried above) is rejected. Either way this agent's messages aren't arriving, so MuxBus is not connected.
 ///
-/// - 401 (expired) → `ReconnectSharedTokenExpired`. Reconnecting is
-///   productive: the outer loop's `load_valid_token` calls
-///   `RefreshScheduler::ensure_fresh` first, which can mint a genuinely new,
-///   accepted access token from the refresh_token before retrying.
-/// - 403 (the agent-binding check rejected this account for `agent_id`) →
-///   `AgentSyncOutcome::Ok` (skip this agent this cycle, log a warning).
-///   `MuxBusCredentials::is_valid()` is purely expiry-based, so the still
-///   time-valid access token survives `load_valid_token` unchanged after a
-///   reconnect — and even a genuine refresh would mint a new token for the
-///   same binding, so nothing about tearing down and reconnecting the WS
-///   session can fix a binding mismatch. Treating it like a 401 anyway
-///   (the original extension of this function) churned the whole shared
-///   session through repeated reconnects with the identical rejected token,
-///   starving `InjectAvailable` delivery for every OTHER registered agent
-///   too — reagentx P1 on PR #2573. Matches this project's pre-403-handling
-///   behavior for exactly this case (log-only, no reconnect); only the
-///   per-agent-credential branch above actually gained 403 recovery.
+/// - 401 (expired) → `ReconnectSharedTokenExpired`: the outer loop's `load_valid_token` refreshes before it
+///   reconnects. If it can't (a locked keyring), the status stays off "connected" until a pull answers.
+/// - 403 (the agent-binding check rejected this account for `agent_id`) → `Ok`: skip this agent this cycle.
+///   A refreshed token has the same binding, and reconnecting over it churned the shared session and starved
+///   every other agent's delivery (PR #2573).
 fn shared_token_rejection_outcome(status: reqwest::StatusCode, agent_id: &str) -> AgentSyncOutcome {
     if status == reqwest::StatusCode::FORBIDDEN {
         tracing::warn!(
             agent_id = %agent_id,
             "cloud_subscriber: shared token rejected (binding mismatch) for this agent — skipping this cycle, not reconnecting"
         );
-        // Not reconnecting, but this agent's messages aren't arriving either.
         delivery_status::pull_failed(agent_id, "the relay refused this agent's messages (403)");
         return AgentSyncOutcome::Ok;
     }
+    delivery_status::pull_failed(agent_id, "the relay refused the sign-in (401)");
     AgentSyncOutcome::ReconnectSharedTokenExpired
 }
 
@@ -1092,7 +1078,7 @@ async fn sync_agents_batched(
                 }
                 Err(e) => tracing::warn!(error = %e, "cloud_subscriber: parse batch pull failed"),
             },
-            Ok(r) => tracing::warn!(status = %r.status(), "cloud_subscriber: batch pull non-2xx; pulling those agents one by one"),
+            Ok(r) => answers.extend(super::relay::batch_refusal_answers(r.status(), chunk)),
             Err(e) => tracing::warn!(error = %e, "cloud_subscriber: batch pull failed; pulling those agents one by one"),
         }
     }
@@ -1118,8 +1104,8 @@ async fn sync_agents_batched(
                 }
                 None => match serde_json::from_value::<PendingResp>(entry) {
                     Ok(body) if body.injections.is_empty() => {
-                        delivery_status::fetched(agent_id, 0, &body.expired);
-                        AgentSyncOutcome::Ok
+                        // It does not reach claim_and_deliver, which sends the releases kept for the agent.
+                        delivery::nothing_in_batch(base, agent_id, shared, http, mstore, &body).await
                     }
                     Ok(body) => {
                         // Claimed with the agent's own credential when it has
@@ -1258,30 +1244,6 @@ pub async fn load_valid_token(
     match creds {
         Some(c) if c.is_valid() => Some(c.access_token),
         _ => None,
-    }
-}
-
-/// Classify a `pkce::refresh_token` failure for the broker's
-/// `RefreshErrorKind` — `NoRefreshToken`/`Rejected` in the 4xx range mean
-/// the credential itself is the problem (only a fresh `muxbus.login` fixes
-/// it) *except* 408/429, which mean the request itself was throttled or
-/// timed out, not that the refresh_token was rejected — treating those as
-/// permanent would strand the credential in `NeedsReauth` past a temporary
-/// rate limit (#2275). No response at all is `Unreachable` (never counts
-/// toward needs-reauth); 5xx and parse failures are retried on the next tick.
-fn classify_refresh_token_error(e: crate::muxbus::pkce::RefreshTokenError) -> RefreshErrorKind {
-    use crate::muxbus::pkce::RefreshTokenError;
-    match &e {
-        RefreshTokenError::NoRefreshToken => RefreshErrorKind::PermanentAuthFailure(e.to_string()),
-        RefreshTokenError::Rejected { status, .. }
-            if (400..500).contains(status) && !matches!(status, 408 | 429) =>
-        {
-            RefreshErrorKind::PermanentAuthFailure(e.to_string())
-        }
-        RefreshTokenError::Network(_) => RefreshErrorKind::Unreachable(e.to_string()),
-        RefreshTokenError::Rejected { .. } | RefreshTokenError::ParseFailed(_) => {
-            RefreshErrorKind::Transient(e.to_string())
-        }
     }
 }
 
@@ -1604,7 +1566,7 @@ mod tests {
         assert!(matches!(
             classify_refresh_token_error(RefreshTokenError::Rejected {
                 status: 400,
-                body: "invalid_grant".into(),
+                body: r#"{"error":"invalid_grant"}"#.into(),
             }),
             RefreshErrorKind::PermanentAuthFailure(_)
         ));

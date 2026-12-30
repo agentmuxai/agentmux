@@ -66,7 +66,7 @@ One short note, delivered the way the quiet watch's note is, which starts a turn
 - **The person is "the operator"** in what an agent reads ("set by the operator"). The app says "set by you" to them.
 - **A look speaks to one, the agent or the person.** Where a turn's verdict would ask the person about an agent that asked them nothing (it says it is done and shows nothing), a reminder takes the stop's place: the reminder goes, the pane says so, and nobody is alerted. This is in Steady only, and only where the judge marks the verdict as that case; an unmarked verdict, and every stop in Drive, reaches the person. Where the agent did ask (a question or a request, a next step that is the person's, an ask still open, a blocker), the person is asked and the reminder waits for the next look. The turn a reminder started is judged as any other: if it ends needing the person, they are alerted.
 - **Nothing typed reads as who set it:** who set it comes first, and the name, the aim and the judge's sentence follow without quotes or brackets, the typed words inside AgentMux's own quotes. The same holds for the lines after a compaction.
-- **A reminder's turn that was cut off** (a usage limit, a lost sign-in, an API error, a process that exited, or a Stop by the person) counts neither as work nor as none. The initiative is looked at again after the usual gap.
+- **A reminder's turn that was cut off** (a usage limit, a lost sign-in, an API error, a process that exited, a restart of AgentMux, or a Stop by the person) counts neither as work nor as none. The initiative is looked at again after the usual gap.
 - **It is not repeated while nothing changed:** no second reminder for an initiative until the agent has run a turn and a new look finds it slipped again. At most one reminder per initiative in four hours.
 - **Two reminders in a row that led to no work** (D1's count) pause reminders for that initiative and tell the lead once, or show it on the chip when there is no lead (D11).
 - Releases, deletions, money, secrets and prompts waiting for a person stay as they are.
@@ -114,7 +114,8 @@ The decision log (D1) gets rows for each look (on course, slipped, cannot tell) 
 - "On course" backs off; a turn resets it.
 - A slipped finding sends one note; the same finding with no turn in between sends none.
 - A lower rank cannot change a higher rank's initiative; a person's Off silences every reminder.
-- A restart keeps the record and the last-look time and causes no immediate look.
+- A restart keeps the record and the last-look time and causes no immediate look. A reminder whose turn it cut off does not keep later looks away.
+- A finding holds only for the words it was made about: a change of the name, the aim or the signs while the judge reads drops it.
 
 ## Decisions
 

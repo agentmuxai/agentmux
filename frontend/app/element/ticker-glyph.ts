@@ -3,15 +3,21 @@
 
 /**
  * Drive a monospace glyph from the shared ticker (shared-ticker.ts): follow the tick when motion is
- * allowed, stop under reduced motion, and redraw at once when the motion policy or the glyph's source changes.
+ * allowed, stop under reduced motion or while `paused`, and redraw at once when the motion policy, `paused` or the
+ * glyph's source changes.
  */
 
 import { createEffect, on, onCleanup, untrack } from "solid-js";
 import { shouldReduceMotion } from "@/app/motion/motion";
 import { currentTick, subscribeFrames } from "./shared-ticker";
 
-export function useTickerGlyph(el: () => HTMLSpanElement | undefined, glyph: (tick: number) => string, redrawOn?: () => unknown): void {
-    const reducedMotion = () => shouldReduceMotion("status");
+export function useTickerGlyph(
+    el: () => HTMLSpanElement | undefined,
+    glyph: (tick: number) => string,
+    redrawOn?: () => unknown,
+    paused?: () => boolean,
+): void {
+    const stopped = () => shouldReduceMotion("status") || !!paused?.();
     let stop: (() => void) | undefined;
     const follow = (on: boolean) => {
         stop?.();
@@ -23,12 +29,12 @@ export function useTickerGlyph(el: () => HTMLSpanElement | undefined, glyph: (ti
             : undefined;
     };
     // Following starts here, not in an effect: an effect queued in a flush that throws never runs.
-    follow(!untrack(reducedMotion));
+    follow(!untrack(stopped));
     createEffect(
         on(
-            reducedMotion,
-            (reduced) => {
-                follow(!reduced);
+            stopped,
+            (now) => {
+                follow(!now);
                 const target = el();
                 if (target) target.textContent = glyph(currentTick());
             },

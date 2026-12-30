@@ -28,7 +28,7 @@ pub use panel::open_panel;
 // (browser_pane / client / backend call sites are all `#[cfg(windows)]`).
 #[cfg(target_os = "windows")]
 pub(crate) use lifecycle::{
-    capture_hwnd_for_label, find_own_top_level_window, resolve_window_hwnd,
+    capture_hwnd_for_label, find_own_top_level_window, resolve_own_window_hwnd,
     resolve_window_hwnd_strict,
 };
 // Shared close-routing predicate — also consumed by the OS-close
@@ -78,6 +78,8 @@ pub(crate) mod window_count_log;
 
 // The last session's other windows, reopened where they were after a restore.
 mod restored;
+#[cfg(any(target_os = "windows", test))]
+pub(crate) mod placement;
 pub use restored::open_restored_window;
 #[cfg(target_os = "macos")]
 pub(crate) use restored::keep_on_a_display;

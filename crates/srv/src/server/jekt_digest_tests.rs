@@ -106,7 +106,7 @@ fn a_row_kept_for_a_digest_carries_the_expiry_and_the_kind_of_its_envelope() {
     let row = keep_for_digest(crate::server::jekt_hold::held_row(&req, "r1".into(), NOW), &req, NOW);
     assert!(row.is_digest());
     assert_eq!(row.sender_expires_at_ms, Some(NOW + 3_600_000));
-    assert_eq!(row.wan_json, "", "made here: no envelope, so no kind to keep");
+    assert_eq!(row.wan_json, r#"{"no_reply":true}"#, "made here: no envelope, so no kind to keep, only that no reply was wanted");
     req.v2 = Some(crate::backend::jekt_v2::Delivery { kind: "result", reply: "none", priority: "normal", expires: None, due: None, quote: None, service: None, order: None, chain: None });
     let row = keep_for_digest(crate::server::jekt_hold::held_row(&req, "r2".into(), NOW), &req, NOW);
     let back = crate::backend::reactive::held_request::request_from_held(&row);
@@ -168,8 +168,41 @@ async fn a_delivered_digest_row_left_by_a_stop_is_not_delivered_again() {
     assert!(state.mstore.jekt_held_for_target("uid-twice", 10).unwrap().is_empty(), "the row is gone");
 }
 
-/// A persistent agent that was registered and never started (the state after a restart) has nothing a waiting message
-/// would reach: the message goes at once and starts it.
+/// Whether the row was delivered can't be read: it is kept for a later pass, uncounted, and is not delivered on a guess.
+#[tokio::test]
+async fn a_digest_row_waits_while_the_record_of_deliveries_cannot_be_read() {
+    let mut state = crate::server::tests::test_state();
+    // Its agent runs and would be given the row.
+    state.reactive_handler = Box::leak(Box::new(crate::backend::reactive::handler::ReactiveHandler::new()));
+    let given = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = given.clone();
+    state.reactive_handler.set_message_sender(std::sync::Arc::new(move |_, _, _, _, _| {
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(crate::backend::reactive::types::SenderDelivery::Delivered)
+    }));
+    state.reactive_handler.register_agent_full("unread", "block-unread", None, 0, None, Some("uid-unread"), "test").unwrap();
+    let now = agentmux_common::time::now_ms();
+    let mut row = crate::server::jekt_hold::held_row(&status("done"), "req-unread".into(), now);
+    row.target_uid = "uid-unread".into();
+    let row = keep_for_digest(row, &status("done"), now);
+    state.mstore.jekt_held_insert(&row).unwrap();
+    state.mstore.vault_run_sql_for_tests("CREATE TABLE db_jekt_seen (unrelated TEXT);");
+
+    assert_eq!(replay_one(&state, row.clone()).await, ReplayOutcome::Deferred);
+    let kept = state.mstore.jekt_held_for_target("uid-unread", 10).unwrap();
+    assert_eq!((kept.len(), kept[0].attempts), (1, 0), "kept, and not counted as a failed try");
+    let times_given = || given.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(times_given(), 0);
+
+    // Readable again, and it was delivered: removed.
+    state.mstore.vault_run_sql_for_tests("DROP TABLE db_jekt_seen;");
+    let seconds = agentmux_common::time::now_secs();
+    state.mstore.jekt_seen_record("!digest", "uid-unread", "req-unread", seconds + 3600, seconds).unwrap();
+    assert_eq!(replay_one(&state, row).await, ReplayOutcome::Taken);
+    assert_eq!(times_given(), 0);
+}
+
+/// A persistent agent that was registered and never started (the state after a restart) has no process.
 #[test]
 fn a_persistent_agent_that_never_started_has_no_process() {
     use crate::backend::blockcontroller::{self, persistent::PersistentSubprocessController};

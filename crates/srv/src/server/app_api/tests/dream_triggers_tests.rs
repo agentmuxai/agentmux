@@ -385,3 +385,97 @@ async fn a_passs_own_write_to_an_entry_is_no_change_but_a_later_write_by_anyone_
     put_global(&state, "names-1", "Names", NOW);
     assert!(queue_nightly_global(&state, NOW, night()), "a write by someone else is a change");
 }
+
+/// Write `count` different texts over an agent's one note: a version each.
+fn rewrite_note(state: &AppState, agent: &str, count: usize) {
+    for i in 0..count {
+        memory_write_impl(state, agent, "tests.md", &format!("Run cargo tests one at a time. ({i})"), None).unwrap();
+    }
+}
+
+fn queued_triggers(state: &AppState, agent: &str) -> Vec<String> {
+    let dreams = state.id_store.dream_list(Some(memory_kind::PERSONAL), Some(agent), None, 50).unwrap();
+    dreams.into_iter().filter(|d| d.state == dstate::QUEUED).map(|d| d.trigger_kind).collect()
+}
+
+#[tokio::test]
+async fn an_agent_no_pass_has_read_gets_none_for_being_idle_or_built_up() {
+    let state = crate::server::tests::test_state();
+    let _t = agent_with_memory(&state, "a-new");
+    rewrite_note(&state, "a-new", 6);
+    assert_eq!(queue_by_activity_at(&state, NOW, |_| Some(0)), 0, "its first pass is the night's or a compaction's");
+}
+
+#[tokio::test]
+async fn five_versions_since_the_last_pass_queue_one_and_not_again_over_the_same_memory() {
+    let state = crate::server::tests::test_state();
+    let _t = agent_with_memory(&state, "a-busy");
+    passed(&state, "p-busy", "a-busy", trigger::NIGHTLY, 1, 2);
+    rewrite_note(&state, "a-busy", 3);
+    assert_eq!(queue_by_activity_at(&state, NOW, |_| None), 0, "four versions are not enough");
+
+    rewrite_note(&state, "a-busy", 4);
+    // The clock the versions are stamped with, so that the pass is queued after every one of them.
+    let now = agentmux_common::time::now_ms();
+    assert_eq!(queue_by_activity_at(&state, now, |_| None), 1);
+    assert_eq!(queued_triggers(&state, "a-busy"), [trigger::BUILT_UP]);
+
+    let dreams = state.id_store.dream_list(Some(memory_kind::PERSONAL), Some("a-busy"), None, 50).unwrap();
+    let queued = dreams.iter().find(|d| d.state == dstate::QUEUED).expect("the pass just queued");
+    assert!(state.id_store.dream_move(&queued.id, dstate::QUEUED, dstate::HELD, "held by the test", "", now).unwrap());
+    assert_eq!(queue_by_activity_at(&state, now + 1, |_| Some(0)), 0, "nothing was written since that pass was queued");
+}
+
+#[tokio::test]
+async fn a_changed_memory_queues_a_pass_once_its_agent_has_been_idle_for_half_an_hour() {
+    let state = crate::server::tests::test_state();
+    let _t = agent_with_memory(&state, "a-rest");
+    passed(&state, "p-rest", "a-rest", trigger::NIGHTLY, 1, 2);
+    let idle = crate::backend::memory::dream_schedule::IDLE_AFTER_MS;
+    // Queued a minute before the note was written, so the note still counts as new and only the queued pass stops a second.
+    let at = agentmux_common::time::now_ms() - 60_000;
+    assert_eq!(queue_by_activity_at(&state, at, |_| Some(at - idle + 1)), 0);
+    assert_eq!(queue_by_activity_at(&state, at, |_| Some(at - idle)), 1);
+    assert_eq!(queued_triggers(&state, "a-rest"), [trigger::IDLE]);
+    assert_eq!(queue_by_activity_at(&state, at + 1, |_| Some(0)), 0, "one is queued already");
+}
+
+#[tokio::test]
+async fn a_note_taken_away_queues_one_idle_pass_and_not_another_when_that_one_is_held() {
+    let state = crate::server::tests::test_state();
+    let _t = agent_with_memory(&state, "a-less");
+    passed(&state, "p-less", "a-less", trigger::NIGHTLY, 1, i64::MAX / 2);
+    read_notes(&state, "p-less", &["tests.md"]);
+    let dir = SelfOwner::Uid("a-less").dir_for_write(&state.mstore).unwrap();
+    std::fs::remove_file(dir.join("tests.md")).unwrap();
+
+    // The clock the versions are stamped with, so that the pass is queued after the note was written.
+    let now = agentmux_common::time::now_ms();
+    assert_eq!(queue_by_activity_at(&state, now, |_| Some(0)), 1);
+    assert_eq!(queued_triggers(&state, "a-less"), [trigger::IDLE]);
+    let dreams = state.id_store.dream_list(Some(memory_kind::PERSONAL), Some("a-less"), None, 50).unwrap();
+    let queued = dreams.iter().find(|d| d.state == dstate::QUEUED).expect("the pass just queued");
+    assert!(state.id_store.dream_move(&queued.id, dstate::QUEUED, dstate::HELD, "held by the test", "", now).unwrap());
+    assert_eq!(queue_by_activity_at(&state, now + 1, |_| Some(0)), 0);
+}
+
+#[tokio::test]
+async fn an_agents_last_turn_is_read_from_the_conversation_of_its_pane() {
+    let state = crate::server::tests::test_state();
+    let _t = agent_with_memory(&state, "a-pane");
+    assert_eq!(last_turn_ms(&state, "a-pane"), None, "no pane here");
+
+    let mut meta = crate::backend::obj::MetaMapType::new();
+    meta.insert("agentId".to_string(), serde_json::json!("a-pane"));
+    meta.insert(crate::persist_subscriber::parked::PARKED_META_KEY.to_string(), serde_json::json!(true));
+    let mut block = crate::backend::obj::Block { oid: "b-a-pane".to_string(), meta, ..Default::default() };
+    state.mstore.insert(&mut block).unwrap();
+    assert_eq!(last_turn_ms(&state, "a-pane"), None, "a pane whose agent has written nothing");
+
+    let before = agentmux_common::time::now_ms();
+    let file = crate::backend::agent_session::OUTPUT_FILE;
+    state.filestore.make_file(&block.oid, file, Default::default(), Default::default()).unwrap();
+    state.filestore.write_file(&block.oid, file, b"{}\n").unwrap();
+    let at = last_turn_ms(&state, "a-pane").expect("its turn");
+    assert!(at >= before - 1_000 && at <= agentmux_common::time::now_ms() + 1_000, "{at}");
+}

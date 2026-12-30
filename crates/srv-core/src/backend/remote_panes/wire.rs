@@ -34,6 +34,7 @@ pub fn connection(c: &Connection) -> RemotePaneConnection {
         Connection::Connecting => state("connecting"),
         Connection::Live => state("live"),
         Connection::Reconnecting { why } => RemotePaneConnection { why: Some(why.clone()), ..state("reconnecting") },
+        Connection::OnHold { message } => RemotePaneConnection { message: Some(message.clone()), ..state("reconnecting") },
         Connection::Ended { reason, message } => RemotePaneConnection { reason: Some(reason.clone()), message: Some(message.clone()), ..state("ended") },
     }
 }

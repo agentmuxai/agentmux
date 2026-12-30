@@ -83,9 +83,17 @@ export type StreamEvent =
     | AgentMessageEvent
     | UserMessageEvent
     | SessionEndEvent
+    | AttemptEndEvent
     | ErrorResultEvent
     | PermissionRequestEvent
     | ProviderWaitingEvent;
+
+/** Closes open text/thinking runs after a failed attempt that srv retries or supersedes, without ending the pane's turn. */
+interface AttemptEndEvent {
+    type: "attempt_end";
+    /** True during a busy-retry wait (no prompt in flight): settle the pane back to Idle after flushing the error text. */
+    settleIdle?: boolean;
+}
 
 /** Provider is rate-limited and retrying. Updates lastEventMs; shows "Rate limited…" in working row. */
 interface ProviderWaitingEvent {
@@ -106,13 +114,25 @@ export interface TextEvent {
     content: string;
     /** `content` is a whole block, to take the place of these words of it at the open row's end. */
     replaces?: string;
+    /** `content` was written before these words, which the open row ends with: it takes their place. */
+    before?: string;
+    /** With `before`: its fragments drew it already, so it is drawn only over a part of it the open row holds. */
+    drawnAlready?: boolean;
+    /** The words a `before` event moved out of the way, in a row of their own again. */
+    after?: boolean;
+    /** A row of its own that nothing is appended to: a line the CLI made, after a reply broke off. */
+    ownRow?: boolean;
 }
 
 export interface ThinkingEvent {
     type: "thinking";
     content: string;
-    /** As `TextEvent.replaces`. */
+    /** As `TextEvent.replaces`, and so the four below. */
     replaces?: string;
+    before?: string;
+    drawnAlready?: boolean;
+    after?: boolean;
+    ownRow?: boolean;
 }
 
 export interface ToolCallEvent {
@@ -260,4 +280,6 @@ export interface UserMessageEvent {
 interface SessionEndEvent {
     type: "session_end";
     stats: SessionStats;
+    /** True when the turn ended in an error rather than completing normally. */
+    failed?: boolean;
 }

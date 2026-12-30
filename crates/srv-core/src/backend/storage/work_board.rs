@@ -203,6 +203,11 @@ pub struct CardUpdate {
     /// Where `pr_url` came from, for the card's list of pull requests (`work_card_prs.rs`): the holder when
     /// `None`.
     pub pr_source: Option<super::work_card_prs::PrSource>,
+    /// Who linked `pr_url`: their id. `None` leaves the row's id alone. An empty string is stored as a value
+    /// no agent has, so the row cannot pass for one from before the column.
+    pub pr_by: Option<String>,
+    /// An annotate records `pr_by` only when the row has none yet. A holder's own link and a hand-in replace it.
+    pub pr_by_keep: bool,
     /// The path of the document the task wrote (`db_work_docs`).
     pub doc: Option<String>,
 }
@@ -432,8 +437,12 @@ impl Store {
                     )
                 )
                 AND (?3 = '' OR c.board_id = ?3)
-              ORDER BY q.updated_at DESC
-              LIMIT ?2",
+                AND (q.state NOT IN ('{done}', '{cancelled}', '{failed}') OR q.id IN (
+                    SELECT f.id FROM db_work_queue f JOIN db_work_cards fc ON fc.work_id = f.id
+                     WHERE f.state IN ('{done}', '{cancelled}', '{failed}') AND f.updated_at >= ?1
+                       AND (?3 = '' OR fc.board_id = ?3)
+                     ORDER BY f.updated_at DESC LIMIT ?2))
+              ORDER BY q.updated_at DESC",
             q = q_cols(),
             done = work_state::DONE,
             cancelled = work_state::CANCELLED,
@@ -534,7 +543,6 @@ impl Store {
         super::work_spend::attach_tokens(&conn, &mut out)?;
         Ok((out, more))
     }
-
 
     /// Whether any finished task last changed before `before_ms` (for the "show older" control).
     pub fn work_board_has_finished_before(&self, board_id: Option<&str>, before_ms: i64) -> Result<bool, StoreError> {
@@ -749,7 +757,7 @@ impl Store {
                 tx.query_row("SELECT repo FROM db_work_cards WHERE work_id = ?1", params![work_id], |r| r.get(0)).optional()?;
             if let Some((repo, number)) = super::work_card_prs::parse_pr_ref(pr, repo.as_deref().unwrap_or("")) {
                 let source = u.pr_source.unwrap_or(super::work_card_prs::PrSource::Holder);
-                super::work_card_prs::link_in(&tx, work_id, &repo, number, source, now_ms)?;
+                super::work_card_prs::link_in(&tx, work_id, &repo, number, source, u.pr_by.as_deref(), u.pr_by_keep, now_ms)?;
             }
         }
         tx.commit()?;

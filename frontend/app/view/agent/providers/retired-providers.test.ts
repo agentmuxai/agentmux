@@ -14,7 +14,8 @@ import { getCliCatalogEntry } from "@/app/view/agent/defaults/cli-catalog";
 import { getProviderAccess, PROVIDER_ACCESS } from "@/app/view/agent/defaults/provider-access";
 import { PROVIDERS } from "./catalog";
 import { getProvider } from "./index";
-import { retiredProviderFormat, retiredProviderReason, supersededProvider, withoutErrorCode } from "./retired-providers";
+import { retiredProviderFormat, retiredProviderReason, supersededProvider } from "./retired-providers";
+import { withoutErrorCode } from "@/app/util/error-code";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../../../../..");
 // The earlier Antigravity integration. Antigravity CLI (`agy`) is offered and is not here.

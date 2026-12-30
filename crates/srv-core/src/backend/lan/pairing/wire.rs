@@ -25,6 +25,7 @@ pub const ABORT: &str = "abort";
 pub const SEAL: &str = "seal";
 pub const UNPAIR: &str = "unpair";
 pub const SHARE: &str = "share";
+pub const STATUS: &str = "status";
 
 /// A signed message.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

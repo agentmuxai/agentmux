@@ -27,19 +27,25 @@ use crate::backend::eventbus::EventBus;
 pub mod agent_lookup;
 pub mod agent_names;
 pub mod events;
+mod exit;
 pub mod facts;
 mod key_lookup;
 pub mod lan_instances;
 pub mod one_per_instance;
+mod self_check;
 mod probe_version;
 pub mod reach;
 mod recent_peers;
+mod restarted;
 pub mod udp_peers;
 pub mod uid_refetch;
+#[cfg(test)]
+mod restart_tests;
 
 pub use events::{LanDiscoverability, LanDiscoveryError, LanInstanceList, BLOCKED_BY_MACOS_LOCAL_NETWORK};
 pub use agent_names::{agent_names_body, parse_agent_names_body, PeerAgents};
 pub use one_per_instance::{one_per_instance, peer_base_url};
+use self_check::is_self_resolution;
 pub(crate) use udp_peers::DESKTOP_DISCOVERY_PORT;
 
 const SERVICE_TYPE: &str = "_agentmux._tcp.local.";
@@ -348,31 +354,8 @@ fn query_peers_concurrently<'a>(
     futures
 }
 
-/// Pure predicate behind `LanDiscovery::resolves_to_this_instance`, split out
-/// so it can be tested without standing up an mDNS `ServiceDaemon`.
-///
-/// `any` rather than `all` on the address match: a resolution for our own
-/// service can legitimately carry an address that interface enumeration missed
-/// (they race), and requiring every address to be ours would let that one
-/// stray entry resurrect the phantom. `any` cannot produce a false positive —
-/// combined with the port equality, a genuine remote peer would have to be
-/// listening on our port *at one of our own interface addresses*, which it
-/// cannot be. Another AgentMux instance on this same host does share our
-/// addresses, but never our port.
-fn is_self_resolution(
-    resolved_port: u16,
-    resolved_addrs: &[IpAddr],
-    own_port: u16,
-    own_addrs: &std::collections::HashSet<IpAddr>,
-) -> bool {
-    if resolved_port != own_port || own_addrs.is_empty() {
-        return false;
-    }
-    resolved_addrs.iter().any(|a| own_addrs.contains(a))
-}
-
 pub struct LanDiscovery {
-    daemon: ServiceDaemon,
+    daemon: Option<ServiceDaemon>, // None only in tests, which need the rest of it and no sockets
     instances: Arc<RwLock<HashMap<String, LanInstance>>>,
     instance_id: String,
     event_bus: Arc<EventBus>,
@@ -592,7 +575,7 @@ impl LanDiscovery {
         let instances = Arc::new(RwLock::new(HashMap::new()));
 
         let discovery = Arc::new(Self {
-            daemon,
+            daemon: Some(daemon),
             instances: instances.clone(),
             instance_id: instance_id.clone(),
             event_bus: event_bus.clone(),
@@ -687,6 +670,7 @@ impl LanDiscovery {
     async fn agent_names_refresh_loop(self: Arc<Self>, mut cancel: oneshot::Receiver<()>) {
         let http = crate::http_client::local_client_with(|b| b.timeout(std::time::Duration::from_secs(LAN_PEER_QUERY_TIMEOUT_SECS)));
 
+        let mut polled = tokio::time::Instant::now();
         loop {
             // Cancellation is checked at the sleep, not just between
             // iterations: this task holds its own `Arc<LanDiscovery>`, so
@@ -697,90 +681,86 @@ impl LanDiscovery {
                 _ = tokio::time::sleep(std::time::Duration::from_secs(
                     LAN_AGENT_NAMES_REFRESH_SECS,
                 )) => {}
+                _ = self.probe_state.answers.due(polled) => {}
                 _ = &mut cancel => {
                     tracing::debug!("LAN agent-name refresh loop cancelled");
                     return;
                 }
             }
 
-            // Snapshot (key, url, lan_key) so the lock is not held across any
-            // await — the map is read by every inject/discovery call.
-            let targets: Vec<(String, String, String)> = {
-                let instances = self.instances.read();
-                instances
-                    .iter()
-                    .map(|(key, inst)| {
-                        (
-                            key.clone(),
-                            peer_base_url(&inst.address, inst.port),
-                            inst.auth_key.clone(),
-                        )
-                    })
-                    .collect()
-            };
-
-            // Fan out concurrently, same pattern as `query_peers_concurrently`
-            // — sequential awaits here would let N stale/unreachable peers
-            // each burn their full LAN_PEER_QUERY_TIMEOUT_SECS in turn
-            // (Codex P2 on PR #3102), stretching the nominal 30s refresh
-            // interval by however many peers are currently slow to answer.
-            let outcomes: Vec<(String, Option<PeerAgents>)> = {
-                use futures_util::StreamExt as _;
-                let http_ref = &http;
-                let mut inflight = futures_util::stream::FuturesUnordered::new();
-                for (key, base_url, lan_key) in &targets {
-                    inflight.push(async move {
-                        (
-                            key.clone(),
-                            Self::fetch_peer_agent_names(http_ref, base_url, lan_key).await,
-                        )
-                    });
-                }
-                let mut out = Vec::with_capacity(targets.len());
-                while let Some(item) = inflight.next().await {
-                    out.push(item);
-                }
-                out
-            };
-
-            // Only broadcast `laninstances` when something actually changed
-            // (Codex P2 on PR #3102) — otherwise the display-oriented point
-            // of this loop is defeated: without this, a refresh that DOES
-            // find new names still leaves connected clients showing the
-            // stale `agents: []` from first mDNS resolution until some
-            // unrelated, unsynchronized mDNS event happens to fire.
-            let mut changed = false;
-            {
-                let mut instances = self.instances.write();
-                for (key, peer) in outcomes {
-                    if let Some(entry) = instances.get_mut(&key) {
-                        let now = agentmux_common::time::now_secs_u64();
-                        changed |= agent_names::apply_agent_names_poll(entry, peer, now);
-                    }
-                }
-            }
-            // Garbage-collect entries `get_instances()` would hide as stale,
-            // after the polls above: a successful poll advances `last_seen`,
-            // and mdns-sd emits no event for an unchanged re-announce, so
-            // sweeping first would prune peers that still answer. A failed
-            // poll leaves `last_seen` alone, so a departed peer is swept
-            // this cycle (#3245).
-            {
-                let now = agentmux_common::time::now_secs_u64();
-                let mut instances = self.instances.write();
-                let before = instances.len();
-                recent_peers::sweep(&mut instances, now);
-                one_per_instance::drop_superseded(&mut instances);
-                changed |= instances.len() != before;
-            }
-            if changed {
-                self.broadcast_instances();
-            }
+            polled = tokio::time::Instant::now();
+            self.poll_peers_once(&http).await;
         }
     }
 
-    /// One peer's contribution to `agent_names_refresh_loop`. Returns `None`
-    /// on any failure (unreachable, non-2xx, oversized, or malformed body) —
+    /// One round of `agent_names_refresh_loop`: ask every entry, record what each said, drop what has gone.
+    async fn poll_peers_once(&self, http: &reqwest::Client) {
+        // Snapshot (table key, address/port/lan_key) so the lock is not held across
+        // any await — the map is read by every inject/discovery call.
+        let targets = self.poll_targets();
+
+        // Fan out concurrently, same pattern as `query_peers_concurrently`
+        // — sequential awaits here would let N stale/unreachable peers
+        // each burn their full LAN_PEER_QUERY_TIMEOUT_SECS in turn
+        // (Codex P2 on PR #3102), stretching the nominal 30s refresh
+        // interval by however many peers are currently slow to answer.
+        let outcomes: Vec<(String, restarted::Endpoint, Result<PeerAgents, restarted::Silent>)> = {
+            use futures_util::StreamExt as _;
+            let http_ref = http;
+            let mut inflight = futures_util::stream::FuturesUnordered::new();
+            for (key, at) in &targets {
+                inflight.push(async move {
+                    let answer = Self::fetch_peer_agent_names(http_ref, &peer_base_url(&at.0, at.1), &at.2).await;
+                    (key.clone(), at.clone(), answer)
+                });
+            }
+            let mut out = Vec::with_capacity(targets.len());
+            while let Some(item) = inflight.next().await {
+                out.push(item);
+            }
+            out
+        };
+
+        // Only broadcast `laninstances` when something actually changed
+        // (Codex P2 on PR #3102) — otherwise the display-oriented point
+        // of this loop is defeated: without this, a refresh that DOES
+        // find new names still leaves connected clients showing the
+        // stale `agents: []` from first mDNS resolution until some
+        // unrelated, unsynchronized mDNS event happens to fire.
+        let mut changed = false;
+        {
+            let mut instances = self.instances.write();
+            let mut said = Vec::with_capacity(outcomes.len());
+            for (key, at, peer) in outcomes {
+                said.push((at, peer.as_ref().err().copied()));
+                if let Some(entry) = instances.get_mut(&key) {
+                    let now = agentmux_common::time::now_secs_u64();
+                    changed |= restarted::apply_poll(entry, peer, now);
+                }
+            }
+            changed |= self.probe_state.answers.round(&said, &mut instances);
+        }
+        // Garbage-collect entries `get_instances()` would hide as stale,
+        // after the polls above: a successful poll advances `last_seen`,
+        // and mdns-sd emits no event for an unchanged re-announce, so
+        // sweeping first would prune peers that still answer. A failed
+        // poll leaves `last_seen` alone, so a departed peer is swept
+        // this cycle (#3245).
+        {
+            let now = agentmux_common::time::now_secs_u64();
+            let mut instances = self.instances.write();
+            let before = instances.len();
+            recent_peers::sweep(&mut instances, now);
+            one_per_instance::drop_superseded(&mut instances);
+            changed |= instances.len() != before;
+        }
+        if changed {
+            self.broadcast_instances();
+        }
+    }
+
+    /// One peer's contribution to `agent_names_refresh_loop`. An `Err` on any
+    /// failure (unreachable, non-2xx, oversized, or malformed body) —
     /// this list is display-only, so a bad peer response should leave the
     /// last-known list in place rather than blank it (see the loop's own
     /// "non-destructive" framing).
@@ -788,28 +768,29 @@ impl LanDiscovery {
         http: &reqwest::Client,
         base_url: &str,
         lan_key: &str,
-    ) -> Option<PeerAgents> {
-        if super::envelope_send::may_send(base_url, super::gate::Surface::Lookup).await.is_err() { return None; } // not trusted: listed, and nothing asked of it
+    ) -> Result<PeerAgents, restarted::Silent> {
+        use restarted::Silent;
+        if super::envelope_send::may_send(base_url, super::gate::Surface::Lookup).await.is_err() { return Err(Silent::NotAsked); } // not trusted: listed, and nothing asked of it
         let url = format!("{base_url}/agentmux/reactive/agent-names");
         let resp = match super::envelope_send::attach(http.get(&url).header(agentmux_common::AUTH_KEY_HEADER, lan_key), base_url).send().await {
             Ok(r) => r,
             Err(e) => {
                 tracing::debug!(peer = %base_url, error = %e, "LAN agent-name refresh: unreachable");
-                return None;
+                return Err(Silent::Gone);
             }
         };
         if !resp.status().is_success() {
             // A peer running a build without this route answers 404 —
             // expected during a rolling upgrade, not an error.
             tracing::debug!(peer = %base_url, status = %resp.status(), "LAN agent-name refresh: non-2xx");
-            return None;
+            return Err(if resp.status() == reqwest::StatusCode::UNAUTHORIZED { Silent::Gone } else { Silent::Other });
         }
 
         let body = match Self::read_body_capped(resp, LAN_AGENT_NAMES_MAX_RESPONSE_BYTES).await {
             Ok(b) => b,
             Err(e) => {
                 tracing::warn!(peer = %base_url, error = %e, "LAN agent-name refresh: response too large, discarded");
-                return None;
+                return Err(Silent::Other);
             }
         };
 
@@ -817,11 +798,11 @@ impl LanDiscovery {
             Ok(v) => v,
             Err(e) => {
                 tracing::debug!(peer = %base_url, error = %e, "LAN agent-name refresh: bad JSON");
-                return None;
+                return Err(Silent::Other);
             }
         };
 
-        Some(parse_agent_names_body(&value))
+        Ok(parse_agent_names_body(&value))
     }
 
     /// Reads an HTTP response body up to `max_bytes`, erroring out as soon as
@@ -940,21 +921,21 @@ impl LanDiscovery {
     /// requires no special socket option on the receiving end) and replies
     /// with a plain unicast send back to the probe's source address.
     async fn udp_responder_loop(self: Arc<Self>, cancel_rx: oneshot::Receiver<()>) {
-        self.udp_responder_loop_on(UDP_DISCOVERY_PORT, UDP_RESPONDER_RETRY, cancel_rx)
-            .await;
+        self.udp_responder_loop_on((Ipv4Addr::UNSPECIFIED, UDP_DISCOVERY_PORT), UDP_RESPONDER_RETRY, cancel_rx).await;
     }
 
-    /// [`Self::udp_responder_loop`] on a given port and retry interval, so a
-    /// test can drive the takeover without the production port.
+    /// [`Self::udp_responder_loop`] on a given address, port and retry interval, so a
+    /// test can drive the takeover without the production port, on this computer only.
     async fn udp_responder_loop_on(
         self: Arc<Self>,
-        port: u16,
+        (ip, port): (Ipv4Addr, u16),
         retry_every: std::time::Duration,
         mut cancel_rx: oneshot::Receiver<()>,
     ) {
         let mut retrying = false;
+        super::reachable::opening_at(ip.into(), "the UDP discovery responder");
         let socket = loop {
-            match UdpSocket::bind(("0.0.0.0", port)).await {
+            match UdpSocket::bind((ip, port)).await {
                 Ok(s) => break s,
                 Err(e) => {
                     // Logged once, not per attempt: a second channel on this
@@ -1057,8 +1038,8 @@ impl LanDiscovery {
     ///
     /// Both conditions are required. The port alone is far too weak (two hosts
     /// can land on the same ephemeral port), and an address alone is too weak
-    /// while several AgentMux instances share a machine — but no remote peer
-    /// can be listening on OUR port at an address that is OURS.
+    /// while several AgentMux instances share a machine, or computers share an
+    /// address. And a service under another computer's name is never us (`self_check`).
     fn resolves_to_this_instance(&self, info: &ServiceInfo) -> bool {
         // Port first, and BEFORE touching the address set. A resolution on a
         // different port cannot be us, and that is the overwhelmingly common
@@ -1066,7 +1047,7 @@ impl LanDiscovery {
         // lookup. Passing the set as an argument would defeat this — arguments
         // are evaluated eagerly, so the cheap check inside `is_self_resolution`
         // would come too late [reagent #3025 P2].
-        if info.get_port() != self.port {
+        if info.get_port() != self.port || self_check::names_another_computer(info.get_fullname(), &self.service_fullname) {
             return false;
         }
         let addrs: Vec<IpAddr> = info.get_addresses().iter().copied().collect();
@@ -1205,7 +1186,7 @@ impl LanDiscovery {
                     other_ttl_secs,
                 });
                 entry.last_seen = now;
-                entry.address = one_per_instance::keep_better_address(&entry.address, address.clone());
+                entry.address = reach::next_address(&fullname_for_log, &entry.address, address.clone());
                 entry.port = info.get_port();
                 // A record TTL, not TXT content — always present on a real
                 // resolution (unlike hostname/version/auth_key below), so it's
@@ -1238,9 +1219,7 @@ impl LanDiscovery {
                 if !os.is_empty() {
                     entry.os = os;
                 }
-                // The UDP route may have found this peer first; one entry per
-                // peer, the mDNS one (udp_peers::merge_udp_peer is the converse).
-                udp_peers::drop_udp_duplicates(&mut instances);
+                self.after_announcement(&mut instances, &fullname_for_log);
                 drop(instances);
 
                 tracing::info!(
@@ -1304,7 +1283,7 @@ impl LanDiscovery {
 
     /// Get current list of discovered LAN peers (excludes self), each instance once (`one_per_instance`).
     pub fn get_instances(&self) -> Vec<LanInstance> {
-        one_per_instance(self.get_all_instances())
+        one_per_instance(self.listed_instances())
     }
 
     /// Get peer count (excludes self).
@@ -1349,13 +1328,7 @@ impl LanDiscovery {
             let _ = tx.send(());
         }
         self.withdraw_instance_record();
-        if let Err(e) = self.daemon.unregister(&self.service_fullname) {
-            // Likely already unregistered; do not warn loudly.
-            tracing::debug!("mDNS unregister returned: {e}");
-        }
-        if let Err(e) = self.daemon.shutdown() {
-            tracing::debug!("mDNS daemon shutdown returned: {e}");
-        }
+        self.stop_daemon();
     }
 }
 
@@ -1424,6 +1397,8 @@ pub struct LanDiscoveryController {
     /// The last diagnosis found macOS's Local Network switch to be what stops the announce. Set when the watchdog rebuilds on that
     /// finding, cleared when the host is announced again or LAN goes off; published with the health.
     blocked_by_os: std::sync::atomic::AtomicBool,
+    /// Set by `close_for_exit`: no daemon starts after it.
+    closed: std::sync::atomic::AtomicBool,
     instance_id: String,
     hostname: String,
     version: String,
@@ -1572,6 +1547,7 @@ impl LanDiscoveryController {
             slot: Arc::new(RwLock::new(None)),
             desired: std::sync::atomic::AtomicBool::new(false),
             blocked_by_os: std::sync::atomic::AtomicBool::new(false),
+            closed: Default::default(),
             instance_id,
             hostname,
             version,
@@ -1696,6 +1672,7 @@ impl LanDiscoveryController {
     /// daemon construction + service register/unregister are local socket ops).
     pub fn apply(&self, enabled: bool) {
         let mut slot = self.slot.write();
+        let enabled = enabled && !self.closed.load(std::sync::atomic::Ordering::SeqCst);
         self.desired.store(enabled, std::sync::atomic::Ordering::SeqCst);
         let is_running = slot.is_some();
         match (enabled, is_running) {
@@ -1741,15 +1718,6 @@ impl LanDiscoveryController {
         // A started daemon registers on the real multicast group: a test that asked for LAN was listed as a fake peer by the AgentMux installed on the same machine.
         if cfg!(any(test, feature = "test-support")) { return Err("no mDNS daemon in a test build".to_string()); }
         LanDiscovery::start(self.instance_id.clone(), self.hostname.clone(), self.version.clone(), self.port, self.auth_key.clone(), self.event_bus.clone())
-    }
-
-    /// Remove this instance's `lan_instances` record on clean process exit,
-    /// when `LanDiscovery`'s own `Drop` may never run (its tasks hold `Arc`s).
-    /// Leaves mDNS and the sockets alone; the process is going away.
-    pub fn withdraw_instance_record(&self) {
-        if let Some(d) = self.slot.read().as_ref() {
-            d.withdraw_instance_record();
-        }
     }
 
     /// Should a daemon be running right now, per the last `apply`?
@@ -1916,16 +1884,6 @@ impl LanDiscoveryController {
             blocked_by: blocked.then(|| BLOCKED_BY_MACOS_LOCAL_NETWORK.to_string()),
         };
         self.event_bus.broadcast_event(&EventBus::typed_ws_event::<crate::backend::mps_events::LanInstancesHealth>(&health, String::new()));
-    }
-
-    /// Read the current peer list. Returns empty when the daemon is not
-    /// running (discovery disabled or start failed).
-    pub fn get_instances(&self) -> Vec<LanInstance> {
-        self.slot
-            .read()
-            .as_ref()
-            .map(|d| d.get_instances())
-            .unwrap_or_default()
     }
 }
 
@@ -2411,10 +2369,10 @@ mod handle_event_tests {
     /// fixture set `port: 0` while minting self-events on a different port —
     /// harmless when a bare fullname match was enough to skip, but it did not
     /// represent a real self-resolution.
-    fn test_discovery(self_host_seed: &str, self_port: u16) -> LanDiscovery {
+    pub(super) fn test_discovery(self_host_seed: &str, self_port: u16) -> LanDiscovery {
         let self_info = test_service_info(self_host_seed, self_port, &[]);
         LanDiscovery {
-            daemon: mdns_sd::ServiceDaemon::new().expect("daemon construction (no register/browse)"),
+            daemon: None,
             instances: Arc::new(RwLock::new(HashMap::new())),
             instance_id: self_host_seed.to_string(),
             event_bus: Arc::new(crate::backend::eventbus::EventBus::new()),
@@ -2487,6 +2445,18 @@ mod handle_event_tests {
             1,
             "a remote peer must be discovered even when its fullname collides with ours"
         );
+    }
+
+    #[test]
+    fn a_peer_on_our_port_at_an_address_we_also_have_is_discovered() {
+        // Computers can have an address in common, and announce it with their
+        // others: the name it registered under says it is another one.
+        let discovery = test_discovery("this-mac", 29703);
+        let peer = test_service_info_at("other-mac", 29703, &own_addr(), &[("instance_id", "peer"), ("hostname", "other-mac")]);
+
+        discovery.handle_event(ServiceEvent::ServiceResolved(peer));
+
+        assert_eq!(discovery.get_instances().len(), 1, "another computer on the same port is not this one");
     }
 
     #[test]
@@ -2854,89 +2824,6 @@ mod lookup_rate_limiter_tests;
 #[path = "discovery_peer_fanout_tests.rs"]
 mod peer_fanout_tests;
 
-/// `is_self_resolution` — the guard that stops this instance inserting itself
-/// as a LAN peer.
-///
-/// The scenario these encode was measured on 2026-09-06, not imagined: four
-/// `LAN peer discovered` events, all `peer_id=""`, all on this instance's own
-/// port 55019, at 198.51.100.210 / 203.0.113.1 / fe80::5c1e:c2bb:b5bc:9655 —
-/// every one an address of this host. The pre-existing fullname-based self-skip
-/// did not catch them.
-#[cfg(test)]
-mod self_resolution_tests {
-    use super::is_self_resolution;
-    use std::collections::HashSet;
-    use std::net::IpAddr;
-
-    fn own() -> HashSet<IpAddr> {
-        ["198.51.100.210", "203.0.113.1", "fe80::5c1e:c2bb:b5bc:9655", "127.0.0.1"]
-            .iter()
-            .map(|s| s.parse().unwrap())
-            .collect()
-    }
-
-    fn ip(s: &str) -> IpAddr {
-        s.parse().unwrap()
-    }
-
-    /// The exact observed case, one per address the log showed.
-    #[test]
-    fn our_own_addresses_on_our_own_port_are_self() {
-        for addr in ["198.51.100.210", "203.0.113.1", "fe80::5c1e:c2bb:b5bc:9655"] {
-            assert!(
-                is_self_resolution(55019, &[ip(addr)], 55019, &own()),
-                "{addr}:55019 is this host on this instance's port — must be skipped"
-            );
-        }
-    }
-
-    /// A real peer: different machine, so its addresses are not ours. Sharing
-    /// our ephemeral port by coincidence must NOT be enough to discard it —
-    /// that would silently drop a genuine peer, which is far worse than the
-    /// phantom this guard exists to remove.
-    #[test]
-    fn a_remote_peer_on_a_coincidentally_equal_port_is_not_self() {
-        assert!(!is_self_resolution(55019, &[ip("198.51.100.77")], 55019, &own()));
-    }
-
-    /// Another AgentMux instance on THIS host does share our addresses — it is
-    /// the port that distinguishes it. Two instances never hold the same port.
-    #[test]
-    fn a_sibling_instance_on_this_host_is_not_self() {
-        assert!(
-            !is_self_resolution(51095, &[ip("198.51.100.210")], 55019, &own()),
-            "same host, different port — a real sibling instance, not us"
-        );
-    }
-
-    /// `any`, not `all`: interface enumeration and mDNS resolution race, so a
-    /// resolution of our own service can carry one address we didn't enumerate.
-    /// Requiring every address to match would let that stray entry resurrect
-    /// the phantom.
-    #[test]
-    fn one_matching_address_is_enough_even_beside_an_unknown_one() {
-        assert!(is_self_resolution(
-            55019,
-            &[ip("192.0.2.99"), ip("203.0.113.1")],
-            55019,
-            &own()
-        ));
-    }
-
-    /// Enumeration failing means "we cannot prove any address is ours". Degrade
-    /// to the old behaviour (a phantom peer) rather than to something worse —
-    /// an empty set must never make everything look like self.
-    #[test]
-    fn an_empty_own_set_never_claims_self() {
-        assert!(!is_self_resolution(55019, &[ip("198.51.100.210")], 55019, &HashSet::new()));
-    }
-
-    #[test]
-    fn a_resolution_with_no_addresses_is_not_self() {
-        assert!(!is_self_resolution(55019, &[], 55019, &own()));
-    }
-}
-
 /// `agent_names_refresh_loop`'s peer-response handling — real HTTP round
 /// trips against a raw fake server, same style as
 /// `server::tests::spawn_fake_browser_api`, because the behavior under test
@@ -2987,7 +2874,7 @@ mod agent_names_refresh_tests {
 
         let names = LanDiscovery::fetch_peer_agent_names(&http, &base_url, "irrelevant").await;
         assert!(
-            names.is_none(),
+            names.is_err(),
             "an oversized response must be discarded entirely, not truncated into a result"
         );
     }

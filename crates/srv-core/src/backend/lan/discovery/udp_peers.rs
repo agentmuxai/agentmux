@@ -76,6 +76,8 @@ pub(super) struct ProbeState {
     /// once; an entry leaves the set when it is heard from again.
     pub(super) stale_logged: Mutex<std::collections::HashSet<String>>,
     replies: Mutex<ProbeReplies>,
+    /// What the polls have said of each entry (`restarted`).
+    pub(super) answers: super::restarted::Answers,
 }
 
 #[derive(Default)]
@@ -537,6 +539,7 @@ impl LanDiscovery {
     /// failed bind (most likely another local instance holds the port) is
     /// logged at debug and ends the task; mDNS is unaffected.
     pub(super) async fn udp_peer_loop(self: Arc<Self>, cancel: oneshot::Receiver<()>) {
+        crate::backend::lan::reachable::opening("the UDP peer discovery");
         let socket = match UdpSocket::bind(("0.0.0.0", DESKTOP_DISCOVERY_PORT)).await {
             Ok(s) => s,
             Err(e) => {
@@ -670,6 +673,7 @@ impl LanDiscovery {
                     port = peer.port,
                     "LAN peer discovered (UDP broadcast)"
                 );
+                self.probe_state.answers.wake_if_twice(&self.instances.read());
                 self.broadcast_instances();
             }
             Merge::Refreshed => {}
@@ -1045,11 +1049,11 @@ mod tests {
         );
     }
 
-    /// A `LanDiscovery` with a real (idle) mDNS daemon but none of `start()`'s
+    /// A `LanDiscovery` with no mDNS daemon and none of `start()`'s
     /// registration or tasks, as `handle_event_tests` builds one.
     fn instance(id: &str, host: &str, port: u16, key: &str) -> Arc<LanDiscovery> {
         Arc::new(LanDiscovery {
-            daemon: ServiceDaemon::new().expect("daemon construction (no register/browse)"),
+            daemon: None,
             instances: Arc::new(RwLock::new(HashMap::new())),
             instance_id: id.to_string(),
             event_bus: Arc::new(crate::backend::eventbus::EventBus::new()),

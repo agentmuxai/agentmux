@@ -116,7 +116,7 @@ pub(super) fn relink(state: &AppState, agent_id: &str, to: &IdentityAccount, pro
     if let Some(watcher) = crate::backend::subagent_watcher::global() {
         watcher.recheck_all_watched_agents();
     }
-    Ok(super::rebind_clearing(&state.mstore, &state.event_bus, before, to, true).1)
+    Ok(super::rebind_clearing(&state.mstore, &state.identity_store, &state.event_bus, before, to, true).1)
 }
 
 /// Restart `block`'s process on the new link, keeping its conversation
@@ -148,7 +148,7 @@ pub(super) fn restart(state: &AppState, block: &Block) -> Result<(), String> {
     // It runs now, so it is wanted running: a restart resume brings back only an agent recorded so, and
     // a move starts an agent that was stopped (idle, or by hand) as readily as it restarts a running one.
     if started.is_ok() {
-        crate::server::app_api::agent_attach::set_desired(&state.mstore, &block.oid, crate::server::app_api::agent_attach::DESIRED_RUNNING);
+        crate::server::app_api::agent_attach::set_desired(state, &block.oid, crate::server::app_api::agent_attach::DESIRED_RUNNING);
     }
     started
 }

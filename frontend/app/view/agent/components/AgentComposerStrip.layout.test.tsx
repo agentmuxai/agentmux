@@ -18,7 +18,9 @@ import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+
 import { AgentComposerStrip } from "./AgentComposerStrip";
+import { ACCOUNT_FULL_BUDGET, middleTruncate } from "./composer-forms";
 import { createShownLines, SETTLE_MS } from "./composer-lines-view";
 
 vi.mock("../runtime-apply", () => ({ applyRuntimeChange: vi.fn().mockResolvedValue(undefined) }));
@@ -448,6 +450,9 @@ function real(container: HTMLElement, selector: string): HTMLElement {
 describe("AgentComposerStrip — compact forms", () => {
     const withProbes = () => Object.assign(probeWidths, PROBES);
     const authed = { authEmail: "alice@example.com" };
+    // The account's letter frees more than any other short form does, so it is the first to give way at every width.
+    // (With `PROBES` as they are Shell frees more, and a narrower strip then keeps the address whole.)
+    const withAccountFirst = () => Object.assign(probeWidths, { ...PROBES, "auth:compact": 20 });
 
     it("keeps every slot in its full form while they fit one row", () => {
         withProbes();
@@ -459,8 +464,21 @@ describe("AgentComposerStrip — compact forms", () => {
         expect(real(container, ".agent-composer-strip-log-btn").textContent).toBe("Shell");
     });
 
-    it("shrinks the account first, then the context reading, then Shell, and stays on one row", () => {
+    it("never cuts an address that a narrower strip shows whole", () => {
         withProbes();
+        const { container } = renderStrip(authed);
+        const whole = () => real(container, ".agent-composer-strip-auth").textContent === authed.authEmail;
+        let cut = false;
+        for (let width = 540; width >= 320; width -= 2) {
+            resizeTo(container, width);
+            expect(whole() && cut, `whole again at ${width} px`).toBe(false);
+            cut ||= !whole();
+        }
+        expect(cut).toBe(true);
+    });
+
+    it("shrinks the account first, then the context reading, then Shell, and stays on one row", () => {
+        withAccountFirst();
         const { container } = renderStrip(authed);
         const shell = () => real(container, ".agent-composer-strip-log-btn");
         const compactBtn = () => real(container, ".agent-composer-strip-compact-btn");
@@ -520,7 +538,7 @@ describe("AgentComposerStrip — compact forms", () => {
     });
 
     it("marks a signed-out account with ! when it is tight, the full label in its accessible name", () => {
-        withProbes();
+        withAccountFirst();
         const { container } = renderStrip({ authStatus: "unauthenticated" });
         resizeTo(container, 400);
         const auth = real(container, ".agent-composer-strip-auth");
@@ -571,8 +589,39 @@ describe("AgentComposerStrip — compact forms", () => {
         expect(probes.getAttribute("aria-hidden")).toBe("true");
         expect(probes.hasAttribute("inert")).toBe(true);
         expect(probes.closest(".agent-composer-strip-rows")).toBeNull();
-        // Three slots and the tag in two forms each, and the account's five middle forms (composer-forms.ts ACCOUNT_BUDGETS).
+        // Three slots and the tag in two forms each, and the account's five middle forms (composer-forms.ts
+        // ACCOUNT_BUDGETS).
         expect(probes.querySelectorAll("[data-probe]").length).toBe(8 + 5);
+    });
+
+    it("measures the account's eight wider forms only while the chip cuts its address", () => {
+        withProbes();
+        const [email, setEmail] = createSignal("a@up.example");
+        const { container } = render(() => <AgentComposerStrip {...baseProps} authEmail={email()} />);
+        resizeTo(container, 400);
+        const count = () => container.querySelectorAll(".agent-composer-strip-probes [data-probe]").length;
+        expect(count()).toBe(8 + 5);
+        setEmail("sa-with-a-long-name@project-one.iam.example.com");
+        expect(count()).toBe(8 + 5 + 8);
+        setEmail("a@up.example");
+        expect(count()).toBe(8 + 5);
+    });
+
+    it("shows an address whole when the strip has room to spare, and never takes another slot's word for it", () => {
+        // Whole, the address is 100 px wider than its 22-character form.
+        Object.assign(probeWidths, PROBES, { "auth:b254": PROBES["auth:full"] + 100 });
+        const email = "sa-with-a-long-name@project-one.iam.example.com";
+        const { container } = renderStrip({ authEmail: email });
+        const chip = () => real(container, ".agent-composer-strip-auth").textContent;
+        const words = () => [".agent-composer-strip-compact-btn", ".agent-composer-strip-log-btn"].map((s) => real(container, s).textContent);
+        resizeTo(container, 1000);
+        expect(chip()).toBe(email);
+        resizeTo(container, 614); // 120 + 200 + 160 + 110 + 3 x 8
+        expect(chip()).toBe(email);
+        resizeTo(container, 613);
+        expect(chip()).toBe(middleTruncate(email, ACCOUNT_FULL_BUDGET));
+        expect(words()).toEqual(["Compact", "Shell"]);
+        expect(layout(container)).toEqual(ONE_ROW);
     });
 });
 
@@ -801,6 +850,14 @@ describe("AgentComposerStrip — the arrow and the NATIVE / CONTAINER tag (#5234
     ])("a pane whose agentMode is %s says %s", (agentMode, word) => {
         const { container } = renderStrip({ agentMode: agentMode as string | undefined });
         expect(tag(container).textContent).toBe(word);
+    });
+
+    // Next goes away under the pointer, and the tag takes its place: a quick second press lands on it.
+    it("a press on the tag leaves the focus where it was", () => {
+        const { container } = measuredPane();
+        const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+        tag(container).dispatchEvent(down);
+        expect(down.defaultPrevented).toBe(true);
     });
 
     it("has the arrow and the whole word at 1000 px", () => {

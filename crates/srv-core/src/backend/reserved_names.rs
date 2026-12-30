@@ -73,9 +73,18 @@ fn letters(name: &str) -> String {
         .collect()
 }
 
+/// The reserved word `name` reads as when an agent is to have it, or `None`: a reserved word ([`word_in`]), or the name a computer signs
+/// its own messages with, as an agent called so would sign with the computer's key.
+pub fn check(name: &str) -> Option<&'static str> {
+    if crate::backend::lan::swarm_broadcast::is_sender_id(name) {
+        return Some("swarm");
+    }
+    word_in(name)
+}
+
 /// The reserved word `name` reads as, or `None`: the whole name, or that word with a counting number after
 /// it (`admin2`, `user-3`).
-pub fn check(name: &str) -> Option<&'static str> {
+pub fn word_in(name: &str) -> Option<&'static str> {
     // The name as typed, and without a counting number or separators after it.
     let counted = name.trim().trim_end_matches(|c: char| c.is_ascii_digit() || !c.is_alphanumeric());
     [letters(name), letters(counted)]
@@ -141,6 +150,13 @@ mod tests {
     fn look_alike_characters_and_separators_do_not_get_a_name_past() {
         for name in ["operator-3", "admin2", "user_10", "Op3rator", "0perator", "оperator", "ｏｐｅｒａｔｏｒ", "O.P.E.R.A.T.O.R", "oper\u{200B}ator", "sys_tem", "@dmin", "us3r", "hum@n", "agent-mux", "ΑgentMux"] {
             assert!(check(name).is_some(), "{name:?} slipped through");
+        }
+    }
+
+    #[test]
+    fn the_name_a_computer_signs_with_is_no_agents() {
+        for name in ["swarm-desk-0a1b2c3d", "Swarm Desk 0A1B2C3D"] {
+            assert_eq!(check(name), Some("swarm"), "{name}");
         }
     }
 

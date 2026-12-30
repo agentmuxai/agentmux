@@ -31,7 +31,7 @@ pub struct Handler {
     /// (a respawn). Empty for blocks the server has no row for (quick-launch
     /// panes, PTY shells), which are then reachable by name only.
     uid_to_block: HashMap<String, String>,
-    block_to_uid: HashMap<String, String>,
+    pub(super) block_to_uid: HashMap<String, String>,
     /// A stored agent's UID → the reserved names it had when srv started, which it keeps (`reserved_names::kept_names`).
     pub(super) reserved_kept: HashMap<String, Vec<String>>,
     /// Lowercased name → every block bound to it. A name may hold several
@@ -49,6 +49,7 @@ pub struct Handler {
     /// When set, it is tried before the PTY keystroke path so messages reach (and
     /// steer) agents that have no terminal. See `set_message_sender`.
     pub(super) message_sender: Option<MessageSender>,
+    pub(super) copy_keeper: Option<super::queued_copy::CopyKeeper>,
     /// Queries a resolved delivery target's own live identity before
     /// delivering, as a check independent of this handler's own
     /// `uid_to_block` / `name_to_blocks` registry. See
@@ -177,6 +178,7 @@ impl Handler {
             agent_info: HashMap::new(),
             input_sender: None,
             message_sender: None,
+            copy_keeper: None,
             agent_identity_confirmer: None,
             stable_agent_identity_confirmer: None,
             display_identity_confirmer: None,
@@ -933,38 +935,13 @@ impl Handler {
         response
     }
 
-    /// Deliver one of srv's own `[AgentMux]` system notes to `target_agent`
-    /// now, which starts a turn if none is running; an informational note
-    /// waits for the next one instead (`held_notes`). Not a jekt: no marker
-    /// block, tier or trust label, because nothing but srv wrote the text,
-    /// and no jekt or forwarded text can carry the marker
-    /// (`sanitize::neutralize_markers`).
-    /// Routed like a jekt: the controller's structured channel, else
-    /// keystrokes. Audited as `system_note` from `agentmux`.
-    pub fn deliver_system_note(&mut self, target_agent: &str, text: &str) -> Result<(), String> {
-        let block_id = self.note_target(target_agent)?;
-        let result = self.send_to_block(&block_id, text);
-        let request_id = uuid::Uuid::new_v4().to_string();
-        self.log_audit(
-            Some("agentmux"),
-            target_agent,
-            &block_id,
-            text,
-            result.is_ok(),
-            result.as_ref().err().map(String::as_str),
-            &request_id,
-            Some("system_note"),
-            None,
-        );
-        result
-    }
-
     /// `text` to `block_id` the way a jekt goes: structured when the
-    /// controller takes it, else typed and submitted.
-    fn send_to_block(&self, block_id: &str, text: &str) -> Result<(), String> {
+    /// controller takes it, else typed and submitted. `false` when the controller holds it for later.
+    pub(super) fn send_to_block(&self, block_id: &str, text: &str) -> Result<bool, String> {
         if let Some(deliver) = &self.message_sender {
             match deliver(block_id, text, &[], &crate::backend::message_origin::MessageOrigin::system(), None)? {
-                SenderDelivery::Delivered | SenderDelivery::Deferred => return Ok(()),
+                SenderDelivery::Delivered => return Ok(true),
+                SenderDelivery::Deferred => return Ok(false),
                 SenderDelivery::Pty => {}
             }
         }
@@ -980,7 +957,7 @@ impl Handler {
                 }
             });
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Get audit log entries, most recent first.
@@ -1102,6 +1079,11 @@ impl ReactiveHandler {
 
     pub fn set_message_sender(&self, sender: MessageSender) {
         self.inner.lock().set_message_sender(sender);
+    }
+
+    /// Who keeps the disk copy of a queued message.
+    pub fn set_copy_keeper(&self, keeper: super::queued_copy::CopyKeeper) {
+        self.inner.lock().copy_keeper = Some(keeper);
     }
 
     pub fn set_agent_identity_confirmer(&self, confirmer: AgentIdentityConfirmer) {

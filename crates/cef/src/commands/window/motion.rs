@@ -17,15 +17,14 @@ use crate::state::AppState;
 // handlers call these only inside `#[cfg(windows)]` blocks, so the import
 // is gated to match (avoids an unused-import error on other targets).
 #[cfg(target_os = "windows")]
-use super::lifecycle::{find_main_window, find_own_top_level_window, resolve_window_hwnd};
+use super::lifecycle::{find_main_window, resolve_own_window_hwnd};
 
 /// Get the current window position on screen.
 ///
 /// Accepts `{ "label": string }` to disambiguate when the process has
-/// multiple top-level windows (e.g. main + floating panes). Without a
-/// label we fall back to `find_own_top_level_window`, which returns
-/// the topmost-Z top-level of the process — wrong when the caller is
-/// the main window but a floater (owned, drawn above) exists.
+/// multiple top-level windows (e.g. main + floating panes). A label
+/// without a window of its own (none given, or its window is gone)
+/// answers zeros, never the place of another window.
 pub fn get_window_position(state: &Arc<AppState>, args: &serde_json::Value) -> Result<serde_json::Value, String> {
     let label = args.get("label").and_then(|v| v.as_str()).unwrap_or("");
 
@@ -33,8 +32,7 @@ pub fn get_window_position(state: &Arc<AppState>, args: &serde_json::Value) -> R
     unsafe {
         use windows_sys::Win32::UI::WindowsAndMessaging::*;
         use windows_sys::Win32::Foundation::RECT;
-        let hwnd = resolve_window_hwnd(state, label);
-        if !hwnd.is_null() {
+        if let Some(hwnd) = resolve_own_window_hwnd(state, label) {
             let mut rect: RECT = std::mem::zeroed();
             GetWindowRect(hwnd, &mut rect);
             return Ok(serde_json::json!({ "x": rect.left, "y": rect.top }));
@@ -72,8 +70,7 @@ pub fn move_window_by(state: &Arc<AppState>, args: &serde_json::Value) -> Result
     unsafe {
         use windows_sys::Win32::UI::WindowsAndMessaging::*;
         use windows_sys::Win32::Foundation::RECT;
-        let hwnd = find_own_top_level_window();
-        if !hwnd.is_null() {
+        if let Some(hwnd) = resolve_own_window_hwnd(state, label) {
             let mut rect: RECT = std::mem::zeroed();
             GetWindowRect(hwnd, &mut rect);
             let width = rect.right - rect.left;
@@ -109,8 +106,7 @@ pub fn set_window_position(state: &Arc<AppState>, args: &serde_json::Value) -> R
     unsafe {
         use windows_sys::Win32::UI::WindowsAndMessaging::*;
         use windows_sys::Win32::Foundation::RECT;
-        let hwnd = resolve_window_hwnd(state, label);
-        if !hwnd.is_null() {
+        if let Some(hwnd) = resolve_own_window_hwnd(state, label) {
             let mut rect: RECT = std::mem::zeroed();
             GetWindowRect(hwnd, &mut rect);
             let width = rect.right - rect.left;
@@ -168,8 +164,7 @@ pub fn get_window_rect(state: &Arc<AppState>, args: &serde_json::Value) -> Resul
     unsafe {
         use windows_sys::Win32::Foundation::RECT;
         use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect;
-        let hwnd = resolve_window_hwnd(state, label);
-        if !hwnd.is_null() {
+        if let Some(hwnd) = resolve_own_window_hwnd(state, label) {
             let mut rect: RECT = std::mem::zeroed();
             GetWindowRect(hwnd, &mut rect);
             return Ok(serde_json::json!({
@@ -206,8 +201,7 @@ pub fn set_window_rect(state: &Arc<AppState>, args: &serde_json::Value) -> Resul
     if width > 0 && height > 0 {
         unsafe {
             use windows_sys::Win32::UI::WindowsAndMessaging::SetWindowPos;
-            let hwnd = resolve_window_hwnd(state, label);
-            if !hwnd.is_null() {
+            if let Some(hwnd) = resolve_own_window_hwnd(state, label) {
                 SetWindowPos(
                     hwnd,
                     std::ptr::null_mut(),
@@ -230,7 +224,7 @@ pub fn set_window_rect(state: &Arc<AppState>, args: &serde_json::Value) -> Resul
 }
 
 /// Initiate window drag (for frameless windows).
-/// Windows: resolves the top-level HWND label-aware (`resolve_window_hwnd`, so a
+/// Windows: resolves the top-level HWND label-aware (`resolve_own_window_hwnd`, so a
 /// floating pane drags itself) and posts a host-side manual move loop on the CEF
 /// UI thread (`post_win32_begin_move` → `ui_tasks::Win32BeginMoveTask`). The raw
 /// WM_NCLBUTTONDOWN/HTCAPTION OS move loop does NOT work for a CEF window
@@ -252,15 +246,7 @@ pub fn start_window_drag(state: &Arc<AppState>, args: &serde_json::Value) -> Res
         // SetCapture + GetMessage + SetWindowPos loop (`ui_tasks::Win32BeginMoveTask`),
         // NOT WM_NCLBUTTONDOWN — Chromium's frame swallows that NC message, so
         // the OS modal move loop never engages for a CEF window.
-        let hwnd = unsafe {
-            let h = resolve_window_hwnd(state, label);
-            if h.is_null() {
-                find_own_top_level_window()
-            } else {
-                h
-            }
-        };
-        if !hwnd.is_null() {
+        if let Some(hwnd) = unsafe { resolve_own_window_hwnd(state, label) } {
             crate::ui_tasks::post_win32_begin_move(hwnd as usize as u64, state.clone(), Some(label.to_string()));
         } else {
             tracing::warn!("[start_window_drag] no HWND resolved for label={}", label);
@@ -335,16 +321,12 @@ pub fn resolve_window_at_cursor(
         };
 
         // The dragged floater follows the cursor, so it is always topmost
-        // there: exclude it by HWND. Before its bind lands (a brief race with
-        // CreateFloatingWindowTask) fall back to the label-aware lookup
-        // start_window_drag uses.
+        // there: exclude it by HWND. Once it is gone nothing is excluded:
+        // another window left out here could not take the drop.
         let exclude_hwnd: Option<isize> = if exclude_label.is_empty() {
             None
         } else {
-            state.window_hwnd(exclude_label).or_else(|| {
-                let h = resolve_window_hwnd(state, exclude_label);
-                if h.is_null() { None } else { Some(h as isize) }
-            })
+            resolve_own_window_hwnd(state, exclude_label).map(|h| h as isize)
         };
 
         // The on-screen main frame, independent of the HWND registry (it

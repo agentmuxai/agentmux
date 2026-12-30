@@ -45,6 +45,8 @@ import { FLOATER_RESIZE_CURSORS, floaterEdgeDirectionOver, isFloaterBandControl,
 import { ErrorBoundary } from "@/app/element/errorboundary";
 import { CenteredDiv } from "@/app/element/quickelems";
 import { ModalsRenderer } from "@/app/modals/modalsrenderer";
+import { PaneMediaCaptureIndicator } from "@/app/window/pane-media-capture-indicator";
+import { PaneMediaPermissionPrompt } from "@/app/window/pane-media-permission-prompt";
 import { TabContent } from "@/app/tab/tabcontent";
 import { atoms, getApi } from "@/store/global";
 import * as MOS from "@/store/mos";
@@ -1359,6 +1361,8 @@ function FloatingPaneWorkspaceElem(): JSX.Element {
 
     return (
         <div class="floating-pane-workspace flex flex-col w-full flex-grow overflow-hidden">
+            {/* The host asks in the window that has the pane: this one for the pane it holds. */}
+            <PaneMediaPermissionPrompt />
             {/* The torn-off block lives in the new workspace's active
                 tab. Render that tab's TabContent only — no per-tab loop
                 (there's exactly one tab) and no tab bar / widgets bar /
@@ -1382,6 +1386,7 @@ function FloatingPaneWorkspaceElem(): JSX.Element {
                     <ModalsRenderer />
                 </ErrorBoundary>
             </div>
+            <PaneMediaCaptureIndicator />
         </div>
     );
 }

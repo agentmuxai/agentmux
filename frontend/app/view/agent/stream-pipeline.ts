@@ -386,17 +386,28 @@ function handleSessionEnd(p: StreamPipeline, event: Extract<StreamEvent, { type:
     pushReleasedJekts(st, deps.queue);
     deps.queue.flushNow();
     flushStreamedChars(p);
-    deps.finalizeTurn(event.stats ?? null);
+    deps.finalizeTurn(event.stats ?? null, event.failed);
     // AFTER finalizeTurn: turnPhase is now genuinely Done for the turn that just ended (real or
     // hidden), the safe point to fire a reinjection deferred because THIS turn was still in flight
     // when compact_boundary landed. A no-op if nothing is deferred.
     deps.memory.maybeFireDeferred();
 }
 
+function handleAttemptEnd(p: StreamPipeline, event: Extract<StreamEvent, { type: "attempt_end" }>): void {
+    const { st, deps } = p;
+    st.parser.endTurn();
+    pushReleasedJekts(st, deps.queue);
+    deps.queue.flushNow();
+    if (event.settleIdle) {
+        deps.model.dispatchPane({ type: "ReconcileTurnActive", active: false, at: Date.now() });
+    }
+}
+
 /** Track the running tool for the status line, route a tool chunk to its own reducer command, or turn the event into a queued node. */
 function handleStreamEvent(p: StreamPipeline, event: StreamEvent, rawEvent: any): void {
     const { st, deps } = p;
     if (event.type === "session_end") return handleSessionEnd(p, event);
+    if (event.type === "attempt_end") return handleAttemptEnd(p, event);
     // Provider is rate-limited and retrying. Keep lastEventMs live (suppresses a false "stream-stuck"
     // watchdog) and surface "Rate limited…" in the working row instead of a thinking phrase.
     if (event.type === "provider_waiting") {
@@ -439,7 +450,7 @@ function handleStreamEvent(p: StreamPipeline, event: StreamEvent, rawEvent: any)
         deps.queue.scheduleFlush();
         return;
     }
-    const node = st.parser.parseLine(JSON.stringify(event));
+    const node = st.parser.parseStreamEvent(event);
     pushReleasedJekts(st, deps.queue); // before `node`: they arrived before the event that released them
     if (!node) return;
     // Stamp a receive time on nodes that don't carry their own (markdown, tool, section).

@@ -3,7 +3,12 @@
 /**
  * How full the agent's context is. In memory: absent until the agent's next frame after srv starts.
  */
-export type ContextFacts = { tokens?: number, window?: number, percent?: number, auto_compact_at?: number, compacting: boolean, compactions: number, observed_ms?: number, 
+export type ContextFacts = { tokens?: number, window?: number, percent?: number, auto_compact_at?: number, 
+/**
+ * For an agent AgentMux compacts itself (an ACP harness): the point set for it, in tokens (0: the harness's own),
+ * and who named it, `agent`, `harness` or `default`.
+ */
+compact_at?: number, compact_at_from?: string, compacting: boolean, compactions: number, observed_ms?: number, 
 /**
  * In a turn with no new reading for a while.
  */

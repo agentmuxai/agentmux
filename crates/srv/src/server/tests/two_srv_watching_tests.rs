@@ -58,7 +58,9 @@ async fn the_host_lists_who_watches_and_who_drove_and_stopping_holds_until_allow
     assert_eq!(listed[0].last_sent_ms, None, "watching, not driving");
     assert_eq!(listed[0].block_id.as_deref(), Some(agent.block_id.as_str()), "the agent's pane, for its strip");
 
-    // What the input route records once a send is delivered (a seeded agent has no process to deliver to).
+    // What the input route records once a send is delivered (a seeded agent has no process to deliver to). It takes a
+    // send only from a device with Can send, and only such a device is shown as driving.
+    host.state.mstore.viewer_device_set_can_send(&device.device_id, true).unwrap();
     host.state.viewer.note_sent(&device.device_id, &agent.name, 42);
     assert_eq!(watching_impl(&host.state).unwrap().watching[0].last_sent_ms, Some(42), "it drove the agent");
 

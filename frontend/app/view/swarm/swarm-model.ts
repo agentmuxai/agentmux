@@ -16,6 +16,7 @@ import {
 } from "./swarm-fleet-targets";
 import { hasRenderableBlock, holdsNoAgent } from "./swarm-row-filter";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { derivedRunningStatus } from "./swarm-display-status";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { MOS } from "@/app/store/global";
@@ -31,12 +32,14 @@ import { createSignal, untrack, type Accessor, type Setter } from "solid-js";
 import { sameList, traced } from "@/app/util/select-trace";
 import { countdownCandidates, filterRetired, pruneRetiredEntries, withRetiredEntry } from "./swarm-retire";
 import { loadRetiredRowKeysFromStorage, saveRetiredRowKeysToStorage } from "./swarm-retired-rows";
+import type { AgentLeftRunning } from "@/types/rpc/AgentLeftRunning";
 import { groupBackgroundTasks, type AgentBackgroundTasks } from "./swarm-background";
-import { toolDetail } from "@/app/agent-model/tool-descriptors";
+export { subagentToolDetail } from "./subagent-tool-detail";
 import { onSubagentNamed, withSubagentName } from "./subagent-naming";
 import { withAgentProgress, withAgentStatus } from "./swarm-updates";
 import { askOnce, dropReloads, reloadSoon } from "./swarm-reload";
 import { refetchAbsentWindowBlocks } from "./swarm-block-heal";
+import { openAgentBlockIds } from "./swarm-open-panes";
 
 // ── Types ────────────────────────────────────────────────────────────────
 
@@ -131,19 +134,6 @@ type SubagentEventType =
     | { type: "result"; content: string };
 
 /**
- * A subagent tool call's detail line: the agent pane's own header detail
- * (`toolDetail`), so both show the same thing for the same call. A tool with
- * no detail shows its input as compact JSON instead, since this feed has
- * nothing else to show for it.
- */
-export function subagentToolDetail(name: string, input: unknown): string {
-    if (input == null) return "";
-    const params = typeof input === "object" && !Array.isArray(input) ? (input as Record<string, any>) : undefined;
-    const detail = toolDetail(name, params);
-    return typeof detail === "string" && detail ? detail : JSON.stringify(input);
-}
-
-/**
  * One row for a Workflow-kind `AgentDispatch` (SPEC §7): never one row per member, however many
  * (one run spawned 1,030+; docs/retro/retro-subagent-backfill-storm-oom-2026-07-17.md). It does NOT
  * carry the member list: a dispatch this large can't hold its members' event histories in the tree
@@ -229,6 +219,8 @@ export interface AgentTreeNode {
      *  swarm-background.ts). Unfiltered by time: the view applies the
      *  finished-row retention on its own clock. */
     backgroundTasks: AgentBackgroundTasks;
+    /** What else runs of an agent that is stopped or has no pane; absent for any other. */
+    leftRunning?: AgentLeftRunning;
 }
 
 /** One checklist entry, as published by the backend progress watcher. */
@@ -652,27 +644,6 @@ export function createDispatchDetail(dispatchId: string, backfillAgentId?: strin
     };
 }
 
-// ── Status derivation ────────────────────────────────────────────────────
-
-/**
- * `turn_active` is turn-precise (from the health monitor on the NDJSON stream) but only meaningful
- * for persistent/ACP agent controllers. `is_agent_pane` is the discriminator, because the Rust
- * struct omits `false` fields (`skip_serializing_if = "is_false"`), so `turn_active: false` and
- * "never populated" look the same on the wire. For `is_agent_pane` panes trust `turn_active` alone:
- * `shellprocstatus` stays `"running"` for a persistent agent's whole process lifetime, idle
- * included, so OR-ing it in would show an idle agent as working. Other panes (shell/PTY, no turn
- * concept) fall back to `shellprocstatus`. See
- * docs/specs/REPORT_AGENT_PANE_STATE_RECONCILIATION_2026_07_07.md Finding 1.
- */
-function derivedRunningStatus(
-    isAgentPane: boolean | undefined,
-    turnActive: boolean | undefined,
-    shellprocstatus: string | undefined,
-): "running" | "idle" {
-    if (isAgentPane) return turnActive ? "running" : "idle";
-    return shellprocstatus === "running" ? "running" : "idle";
-}
-
 // ── ViewModel ────────────────────────────────────────────────────────────
 
 /** Swarm's state behind its native pane tab (`swarmPaneTab`, swarm.tsx). */
@@ -732,6 +703,10 @@ export class SwarmViewModel {
     private _trackedBlockIds = createSignal<string[]>([]);
     trackedBlockIdsAtom: Accessor<string[]> = this._trackedBlockIds[0];
     private setTrackedBlockIds: Setter<string[]> = traced("tracked-ids", this._trackedBlockIds);
+    // Read with the tracked ids: the same events change it.
+    private _leftRunning = createSignal<AgentLeftRunning[]>([], { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+    leftRunningAtom: Accessor<AgentLeftRunning[]> = this._leftRunning[0];
+    private setLeftRunning: Setter<AgentLeftRunning[]> = traced("left-running", this._leftRunning);
 
     // Fleet control (SPEC_MULTI_AGENT_FLEET_CONTROL_2026_08_20.md) — which
     // top-level agent blockIds are currently checked for a bulk action.
@@ -880,11 +855,11 @@ export class SwarmViewModel {
         // in MOS updates reactively and the view's memo already reacts.
     }
 
-    // An event sent while the socket was down is gone: read the lists and each block's state again.
+    // Events sent while the socket was down are gone: read all again, without loadAll's "Loading" in place of the list.
     private reloadAfterReconnect(): void {
         this.unsubs.push(
             onReconnectRefresh(() => {
-                void this.loadAll();
+                void this.reloadAll();
                 this.subscribeToBlockStatuses([...this.lastSubscribedBlockIds], new Set());
             })
         );
@@ -994,6 +969,7 @@ export class SwarmViewModel {
             onMuxEvent(WpsEvent.AgentReactiveRegistered, reload),
             onMuxEvent(WpsEvent.AgentReactiveUnregistered, reload),
             onMuxEvent(WpsEvent.ProcessBrokerTrackedBlocksChanged, reload),
+            onMuxEvent(WpsEvent.ContainerStatusChanged, reload), // a stopped agent's container is listed while it runs
         ]) {
             if (unsub) this.unsubs.push(unsub);
         }
@@ -1003,8 +979,8 @@ export class SwarmViewModel {
     private startTrackedBlocksPoll(): void {
         // Bounded self-healing safety net: re-poll whether or not any of the five event triggers
         // above fired, so a gap in event wiring not yet discovered can't leave this list stale
-        // forever. Cheap: the RPC is a HashMap clone + Vec filter server-side, not a per-block
-        // probe.
+        // forever. Cheap: srv copies its list of panes, and looks up what the agents that are stopped or
+        // have no pane left running, without reading all processes again for each of them.
         this.trackedBlocksPollTimer = setInterval(() => {
             void this.loadTrackedBlocks();
             void this.loadOtherInstances();
@@ -1014,31 +990,37 @@ export class SwarmViewModel {
     loadAll = async (): Promise<void> => {
         this.setLoading(true);
         try {
-            const [, subagentsOk, dispatchesOk] = await Promise.all([
-                this.loadTrackedBlocks(),
-                this.loadSubagents(),
-                this.loadDispatches(),
-                this.loadShells(),
-                this.loadCrons(),
-                this.loadBackgroundTasks(),
-                this.loadOtherInstances(),
-            ]);
-            // A transient ListActive/ListDispatches failure is swallowed by its loader (silent
-            // catch below) and leaves the atom stale or empty; pruning against that would treat
-            // "not loaded yet" as "gone" and permanently delete persisted retire entries (#2677).
-            // Prune only once BOTH sources reflect real backend state.
-            if (subagentsOk && dispatchesOk) {
-                this.pruneRetiredRowKeys();
-            }
-            this.reconcileCountdowns();
+            await this.reloadAll();
         } finally {
             this.setLoading(false);
         }
     };
 
+    /** Every list read again, with what is on screen left there meanwhile. */
+    private async reloadAll(): Promise<void> {
+        const [, subagentsOk, dispatchesOk] = await Promise.all([
+            this.loadTrackedBlocks(),
+            this.loadSubagents(),
+            this.loadDispatches(),
+            this.loadShells(),
+            this.loadCrons(),
+            this.loadBackgroundTasks(),
+            this.loadOtherInstances(),
+        ]);
+        // A transient ListActive/ListDispatches failure is swallowed by its loader (silent
+        // catch below) and leaves the atom stale or empty; pruning against that would treat
+        // "not loaded yet" as "gone" and permanently delete persisted retire entries (#2677).
+        // Prune only once BOTH sources reflect real backend state.
+        if (subagentsOk && dispatchesOk) {
+            this.pruneRetiredRowKeys();
+        }
+        this.reconcileCountdowns();
+    }
+
     loadTrackedBlocks = async (): Promise<void> => {
         try {
-            const { block_ids } = await askOnce("tracked-blocks", () => RpcApi.AgentTrackedBlocksCommand(TabRpcClient, {}));
+            const { block_ids, left_running } = await askOnce("tracked-blocks", () => RpcApi.AgentTrackedBlocksCommand(TabRpcClient, {}));
+            this.setLeftRunning(left_running ?? []);
             const ids = refetchAbsentWindowBlocks(block_ids ?? []); // also reads again a block this window holds as missing
             if (!sameList(untrack(this.trackedBlockIdsAtom), ids)) this.setTrackedBlockIds(ids);
             // subscribeToBlockStatuses rebuilds every per-block status subscription (each unsub/sub
@@ -1586,13 +1568,15 @@ export class SwarmViewModel {
         const shells = this.shellsAtom();
         const crons = this.cronsAtom();
         const backgroundTasks = this.backgroundTasksAtom();
+        const leftRunning = this.leftRunningAtom();
         const statuses = this.agentStatusesAtom();
         const progressByBlock = this.progressAtom();
 
         // Include parent block IDs from subagents as fallback for agent panes
-        // that registered subagents before their own registration propagated.
+        // that registered subagents before their own registration propagated,
+        // and open agent panes that lack controllers (e.g. launch stopped at sign-in).
         const parentIds = subagents.map((s) => s.parent_block_id).filter(Boolean);
-        const allBlockIds = [...new Set([...blockIds, ...parentIds])];
+        const allBlockIds = [...new Set([...blockIds, ...parentIds, ...openAgentBlockIds()])];
 
         // Collected from the WorkflowDispatch rows actually produced below, not derived from the
         // raw dispatch list, so stabilizeGroupIdentity's cache retains keys only for dispatches
@@ -1609,11 +1593,8 @@ export class SwarmViewModel {
             // other fetch error leaves it `null`).
             const isLoading = MOS.getMuxObjectLoadingAtom(`block:${blockId}`)() !== false;
             if (!hasRenderableBlock(block, isLoading) || holdsNoAgent(block?.meta)) return [];
-            const agentName =
-                (block?.meta?.["agentName"] as string | undefined)?.trim() ||
-                "Agent";
-            const agentProvider =
-                (block?.meta?.["agentProvider"] as string | undefined)?.trim() || null;
+            const agentName = (block?.meta?.["agentName"] as string | undefined)?.trim() || "Agent";
+            const agentProvider = (block?.meta?.["agentProvider"] as string | undefined)?.trim() || null;
             // The same function the pane tab tooltip uses, so the two cannot disagree.
             const activitySummary = readSwarmSummary(block?.meta);
             const contextTokens = swarmContextTokens(block?.meta);
@@ -1671,6 +1652,7 @@ export class SwarmViewModel {
                 // so nothing else clears it on stop).
                 currentTool: agentStatus === "running" ? (progress?.currentTool ?? null) : null,
                 backgroundTasks: backgroundRows,
+                leftRunning: leftRunning.find((left) => left.block_id === blockId),
             };
         });
 

@@ -21,7 +21,8 @@ const REMEMBERED: usize = 256;
 pub enum Disposition {
     Keep,
     /// The CLI replayed it only because of `--replay-user-messages`: a turn srv wrote
-    /// (recorded by srv and the pane already) or a peer message handled here.
+    /// (recorded by srv and the pane already) or a peer message handled here. Or it says
+    /// the CLI's state, which only srv asked for.
     Drop,
 }
 
@@ -100,6 +101,11 @@ impl<T> BoundedMap<T> {
 }
 
 impl CliNativeReader {
+    /// Any line of the CLI's output.
+    pub fn wrote(&self) {
+        self.sent.wrote();
+    }
+
     /// `sent`: the user turns srv writes to this CLI.
     pub fn new(block_id: &str, sent: SentPrompts) -> Self {
         Self { block_id: block_id.to_string(), sent, sends: BoundedMap::new(), inbound: BoundedMap::new(), seen: VecDeque::new() }
@@ -122,11 +128,28 @@ impl CliNativeReader {
             self.held(hold, env);
             return Disposition::Keep;
         }
-        if let Some((uuid, Lifecycle::Completed)) = frame::lifecycle(v) {
-            if let Some(read) = self.inbound.remove(uuid) {
-                env.record(Event { state: "done", ..read });
+        if let Some((uuid, state)) = frame::lifecycle(v) {
+            match state {
+                Lifecycle::Read => self.sent.read(uuid),
+                Lifecycle::Started => self.sent.started(uuid),
+                _ => self.sent.done_with(uuid),
+            }
+            if state == Lifecycle::Completed {
+                if let Some(read) = self.inbound.remove(uuid) {
+                    env.record(Event { state: "done", ..read });
+                }
             }
             return Disposition::Keep;
+        }
+        if let Some(idle) = frame::session_state(v) {
+            if idle {
+                self.sent.idle();
+            }
+            // Asked for by srv, for itself.
+            return Disposition::Drop;
+        }
+        if frame::calls_a_tool(v) {
+            self.sent.acted();
         }
         for call in frame::send_calls(v) {
             self.sends.insert(call.tool_use_id.clone(), call);
@@ -281,6 +304,21 @@ mod tests {
         assert_eq!((ev[0].source.as_str(), ev[0].identity, ev[0].target.as_str()), ("alpha", "agent", "me"));
         assert_eq!((ev[0].seen_by, ev[0].sender_pid, ev[0].text.as_str()), ("receiver", Some(101), "please look at #5561"));
         assert_eq!(ev[1].msg_id, "m1");
+    }
+
+    #[test]
+    fn the_clis_state_is_for_srv_only_and_ends_what_it_had_read() {
+        let sent = SentPrompts::default();
+        let record = crate::backend::message_origin::RecordOrigin::new(crate::backend::message_origin::MessageOrigin::user());
+        let [read, written] = ["read", "written"].map(|text| sent.keep(&json!({"type":"user","uuid":text,"message":{"role":"user","content":text}}).to_string(), &record, None, 0));
+        assert!(read.contains("read") && written.contains("written"));
+        let (env, mut r) = (Fake::new(), CliNativeReader::new("block-me", sent.clone()));
+        r.observe(&json!({"type":"command_lifecycle","command_uuid":"before","state":"started"}), &env);
+        r.observe(&json!({"type":"command_lifecycle","command_uuid":"read","state":"queued"}), &env);
+        let left = |sent: &SentPrompts| { let mut all = Vec::new(); sent.clone().take_unread(&mut all, |u| (!u.line.is_empty()).then(|| u.line.contains("read"))); all };
+        assert_eq!(r.observe(&json!({"type":"system","subtype":"session_state_changed","state":"idle"}), &env), Disposition::Drop);
+        assert_eq!(left(&sent), [false], "only the one it had not read yet");
+        assert_eq!(r.observe(&json!({"type":"system","subtype":"status","status":"requesting"}), &env), Disposition::Keep);
     }
 
     #[test]

@@ -866,52 +866,14 @@ impl Store {
         //     `muxbus_clear`'s writes, which already take the same lock.
         let _migration_guard = lock_keychain(&self.muxbus_save_lock, LOCAL_LOCK_WAIT)?;
         let _xproc = lock_namespace(&keychain_namespace())?;
-        self.muxbus_read_locked(allow_migration)
+        self.muxbus_read_stored(allow_migration, true)
     }
 
     /// The stored sign-in as a load reads it, for a caller that already holds the save lock and the channel's
-    /// cross-process lock. `None` with no row.
+    /// cross-process lock. `None` with no row. Always tries: the check before a refreshed sign-in is saved may not be
+    /// answered with an earlier failure.
     pub(super) fn muxbus_read_locked(&self, allow_migration: bool) -> Result<Option<MuxBusCredentials>, StoreError> {
-        let row_id = current_row_id();
-        let row = {
-            let conn = self.conn.lock().unwrap();
-            let mut stmt = conn.prepare(
-                "SELECT cognito_domain, client_id, access_token, refresh_token, id_token,
-                        expires_at, user_email, user_sub
-                 FROM db_muxbus_credentials WHERE id = ?1",
-            )?;
-            match stmt.query_row(params![row_id], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?, // legacy plaintext access_token (pre-keychain rows)
-                    row.get::<_, String>(3)?, // legacy plaintext refresh_token
-                    row.get::<_, String>(4)?, // legacy plaintext id_token
-                    row.get::<_, i64>(5)?,
-                    row.get::<_, String>(6)?,
-                    row.get::<_, String>(7)?,
-                ))
-            }) {
-                Ok(r) => r,
-                Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
-                Err(e) => return Err(e.into()),
-            }
-        };
-        let (cognito_domain, client_id, legacy_access, legacy_refresh, legacy_id, expires_at, user_email, user_sub) = row;
-
-        let tokens = self.muxbus_load_tokens(allow_migration, &legacy_access, &legacy_refresh, &legacy_id, &user_sub)?;
-        crate::backend::transcript::withhold_sources::cloud_sign_in(&tokens.access_token, &tokens.refresh_token, &tokens.id_token, expires_at);
-
-        Ok(Some(MuxBusCredentials {
-            cognito_domain,
-            client_id,
-            access_token: tokens.access_token,
-            refresh_token: tokens.refresh_token,
-            id_token: tokens.id_token,
-            expires_at,
-            user_email,
-            user_sub,
-        }))
+        self.muxbus_read_stored(allow_migration, false)
     }
 
     /// One process at a time refreshes this channel's sign-in; the others
@@ -1016,6 +978,7 @@ impl Store {
             self.muxbus_delete_scoped(crate::muxbus::gateway::sign_in_scope().as_deref(), &ns)?;
             return Ok(false);
         }
+        self.sign_in_reads.readable();
         Ok(true)
     }
 
@@ -1034,6 +997,7 @@ impl Store {
         // Counted before the locks are asked for: a save that holds them now sees it too.
         self.muxbus_sign_outs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.muxbus_clear_scoped(crate::muxbus::gateway::sign_in_scope().as_deref())
+            .inspect(|_| self.sign_in_reads.readable())
     }
 }
 

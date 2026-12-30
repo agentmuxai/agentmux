@@ -13,6 +13,9 @@ import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const hub = vi.hoisted(() => ({
+    endLiveFollow: vi.fn(),
+    endedByEscape: vi.fn(async () => false),
+    nativeWayland: vi.fn(() => false),
     monitors: [] as any[],
     models: new Map<string, { activeDrag: any }>(),
 }));
@@ -32,13 +35,29 @@ vi.mock("@/layout/lib/crossTabDrag", () => ({ clearCrossTabDrop: () => {} }));
 vi.mock("@/layout/lib/layoutIntents", () => ({ layoutDragEnded: () => {} }));
 vi.mock("@/app/drag/CrossWindowDragMonitor", () => ({ setCurrentDragPayload: () => {} }));
 vi.mock("../store/services", () => ({ WorkspaceService: { ReorderTab: () => Promise.resolve() } }));
+vi.mock("@/util/host-caps", () => ({ hostHas: () => true }));
+vi.mock("@/app/drag/live-follow", async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    endLiveFollow: hub.endLiveFollow,
+}));
+vi.mock("@/app/drag/native-cancel", () => ({ endedByEscape: hub.endedByEscape }));
+vi.mock("@/app/host/window-system", async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    isNativeWayland: hub.nativeWayland,
+}));
 vi.mock("@/util/platformutil", async (importOriginal) => ({
     ...(await importOriginal<Record<string, unknown>>()),
     isWindows: () => true,
 }));
 
+import {
+    getCurrentDragPayload,
+    isTabHeldInWindow,
+    setCurrentDragPayload,
+    takeTabBarTearOff,
+} from "@/app/drag/drag-payload";
 import { beginDrag, endDrag, markReleased, session } from "@/app/drag/drag-session";
-import { tileItemType } from "@/app/drag/drag-types";
+import { tabItemType, tileItemType } from "@/app/drag/drag-types";
 import { dragActivatedTabIds, startWindowTabDrag } from "./tabbar-dnd";
 import { useTabDragAndDrop } from "./tab-reorder";
 
@@ -52,12 +71,12 @@ function fakeModel(id: string) {
 /** The tab strip's rect: x 0-500, y 0-30. */
 const STRIP_RECT = { left: 0, right: 500, top: 0, bottom: 30, x: 0, y: 0, width: 500, height: 30 };
 
-function mount() {
+function mount(stripRect: Record<string, number> = STRIP_RECT) {
     const tabIds = ["tab-1", "tab-2"];
     const models = tabIds.map(fakeModel);
     render(() => {
         let strip!: HTMLDivElement;
-        queueMicrotask(() => (strip.getBoundingClientRect = () => STRIP_RECT as DOMRect));
+        queueMicrotask(() => (strip.getBoundingClientRect = () => stripRect as unknown as DOMRect));
         useTabDragAndDrop(
             { tabBarScrollRef: () => strip },
             () => ({ oid: "ws-1" }) as any,
@@ -187,5 +206,94 @@ describe("Escape during a window-tab drag", () => {
         startWindowTabDrag("tab-1", "ws-1", true);
         escape();
         expect(session()?.escaped).toBeFalsy();
+    });
+});
+
+/** The drag's own `dragend`, as the tab bar notes it: its drop effect says a cancel may have happened. */
+function dragEndWithEffect(dropEffect: string) {
+    const e = new Event("dragend");
+    Object.defineProperty(e, "dataTransfer", { value: { dropEffect } });
+    window.dispatchEvent(e);
+}
+
+describe("a window tab released below the strip", () => {
+    it("drops the picture when the drag turns out to have been cancelled", async () => {
+        hub.endLiveFollow.mockClear();
+        hub.endedByEscape.mockResolvedValueOnce(true);
+        mount();
+        await Promise.resolve();
+        const monitor = hub.monitors.find((m) => m.canMonitor?.({ source: { data: { type: tabItemType } } }));
+        startWindowTabDrag("tab-1", "ws-1", true);
+        dragEndWithEffect("none");
+        await monitor.onDrop({
+            source: { data: { type: tabItemType, tabId: "tab-1" } },
+            location: { current: { input: { clientX: 200, clientY: 200 }, dropTargets: [] } },
+        });
+        expect(hub.endLiveFollow).toHaveBeenCalledTimes(1);
+    });
+
+    it("takes the release, so the drag monitor keeps the picture for the new window", async () => {
+        mount();
+        await Promise.resolve();
+        const monitor = hub.monitors.find((m) => m.canMonitor?.({ source: { data: { type: tabItemType } } }));
+        startWindowTabDrag("tab-1", "ws-1", true);
+        await monitor.onDrop({
+            source: { data: { type: tabItemType, tabId: "tab-1" } },
+            location: { current: { input: { clientX: 200, clientY: 200 }, dropTargets: [] } },
+        });
+        expect(takeTabBarTearOff()).toBe(true);
+    });
+});
+
+describe("a window tab released just off the strip", () => {
+    /** Releases tab-1 at `at` (by default above the strip but inside the margin), after `ending` has run, and says whether it is held. */
+    async function releaseJustOff(ending: () => void, at = { clientX: 200, clientY: -10 }, stripRect?: Record<string, number>) {
+        mount(stripRect);
+        await Promise.resolve();
+        const monitor = hub.monitors.find((m) => m.canMonitor?.({ source: { data: { type: tabItemType } } }));
+        window.dispatchEvent(new Event("dragstart"));
+        startWindowTabDrag("tab-1", "ws-1", true);
+        setCurrentDragPayload({ kind: "tab", tabId: "tab-1", workspaceId: "ws-1" });
+        ending();
+        await monitor.onDrop({
+            source: { data: { type: tabItemType, tabId: "tab-1" } },
+            location: { current: { input: at, dropTargets: [] } },
+        });
+        const payload = getCurrentDragPayload();
+        setCurrentDragPayload(null);
+        return payload != null && isTabHeldInWindow(payload);
+    }
+
+    /** The `drop` of a release over a page that cancelled `dragover`: the monitor hears it before any `dragend`. */
+    const dropEvent = () => window.dispatchEvent(new Event("drop"));
+
+    it("is held in the window", async () => {
+        expect(await releaseJustOff(() => dragEndWithEffect("move"))).toBe(true);
+    });
+
+    it("is held when the release came as a drop", async () => {
+        expect(await releaseJustOff(dropEvent)).toBe(true);
+    });
+
+    // With no `drop` and no `dragend`, the position is the last one seen over the window, not where the button came up.
+    it("is left to the drag monitor when the release reported neither", async () => {
+        expect(await releaseJustOff(() => {})).toBe(false);
+    });
+
+    // Native Wayland gives no position outside the window: the `dragend` carries the last one seen inside it.
+    describe("on native Wayland", () => {
+        const strip = { left: 32, right: 510, top: 6, bottom: 33, x: 32, y: 6, width: 478, height: 27 };
+        const lastSeen = { clientX: 203, clientY: 4 };
+
+        beforeEach(() => hub.nativeWayland.mockReturnValue(true));
+        afterEach(() => hub.nativeWayland.mockReturnValue(false));
+
+        it("a release outside the window is left to the drag monitor", async () => {
+            expect(await releaseJustOff(() => dragEndWithEffect("none"), lastSeen, strip)).toBe(false);
+        });
+
+        it("a release inside the window, which comes as a drop, is held", async () => {
+            expect(await releaseJustOff(dropEvent, lastSeen, strip)).toBe(true);
+        });
     });
 });

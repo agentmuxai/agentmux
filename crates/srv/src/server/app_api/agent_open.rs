@@ -188,31 +188,52 @@ mod resolve_cli_args_tests {
 }
 
 /// The agent `agent.open` opens: a user agent (`is_seeded == 0`), named by
-/// definition id or by display name (ASCII case-insensitive) — its id first,
-/// then its name. Only when no user agent answers is a template consulted,
-/// and then only to refuse it with `TEMPLATE_NOT_OPENABLE`: opening one would
-/// launch a session that is no agent's (spec §6.5.8, template sessions); an
-/// agent is created from a template in the picker. A template's id is its
-/// lowercase name (`claude`), which a user agent created from it shares
-/// case-insensitively, so templates must never be matched first.
+/// definition id, by display name or by slug (both in any letter case), in that
+/// order. A slug is what messages, tasks and links call an agent; no index keeps
+/// it unique, so one that two agents share is refused, never guessed. Only when
+/// no user agent answers is a template consulted, and then only to refuse it
+/// with `TEMPLATE_NOT_OPENABLE`: opening one would launch a session that is no
+/// agent's (spec §6.5.8, template sessions); an agent is created from a template
+/// in the picker. A template's id is its lowercase name (`claude`), which a user
+/// agent created from it shares case-insensitively, so templates must never be
+/// matched first.
+///
+/// What follows the code in a refusal is shown to the person: plain words.
 pub(super) fn select_openable_agent<'a>(
     agents: &'a [AgentDefinition],
     wanted: &str,
 ) -> Result<&'a AgentDefinition, String> {
-    let names = |a: &&AgentDefinition| a.id == wanted || a.name.eq_ignore_ascii_case(wanted);
+    let wanted = wanted.trim();
+    let named = |a: &&AgentDefinition| a.name.eq_ignore_ascii_case(wanted);
     let users = || agents.iter().filter(|a| a.is_seeded == 0);
-    let found = users()
-        .find(|a| a.id == wanted)
-        .or_else(|| users().find(|a| a.name.eq_ignore_ascii_case(wanted)))
-        .or_else(|| agents.iter().find(names))
-        .ok_or_else(|| format!("AGENT_NOT_FOUND: no agent definition with id '{wanted}'"))?;
-    if found.is_seeded != 0 {
-        return Err(format!(
-            "TEMPLATE_NOT_OPENABLE: '{}' is a template; agent.open opens an agent from My Agents — create an agent from this template in the agent picker first",
-            found.name
-        ));
+    if let Some(found) = users().find(|a| a.id == wanted).or_else(|| users().find(named)) {
+        return Ok(found);
     }
-    Ok(found)
+    let with_slug: Vec<_> = users().filter(|a| !wanted.is_empty() && a.slug.eq_ignore_ascii_case(wanted)).collect();
+    match with_slug.as_slice() {
+        [] => {}
+        [one] => return Ok(one),
+        several => {
+            let names: Vec<&str> = several.iter().map(|a| a.name.as_str()).collect();
+            return Err(format!("AGENT_AMBIGUOUS: {} share the id “{wanted}”. Open the one you mean by its name", and_list(&names)));
+        }
+    }
+    match agents.iter().find(|a| a.is_seeded != 0 && (a.id == wanted || named(a))) {
+        Some(template) => Err(format!(
+            "TEMPLATE_NOT_OPENABLE: {} is a template, not an agent. Create an agent from it in the agent picker first",
+            template.name
+        )),
+        None => Err(format!("AGENT_NOT_FOUND: There is no agent called “{wanted}” on this computer")),
+    }
+}
+
+/// `a`, `a and b`, `a, b and c`.
+pub(super) fn and_list(items: &[&str]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.to_string(),
+        [init @ .., last] => format!("{} and {last}", init.join(", ")),
+    }
 }
 
 /// Identity M4b-4 (spec §6.5.8): a user agent's local row, backfilled from
@@ -373,7 +394,7 @@ pub(super) async fn open_agent_inner(
 
     tracing::info!(agent_id = %cmd.agent_id, "agent.open");
 
-    // 1. Load the agent definition (by id or name)
+    // 1. Load the agent definition (by id, name or slug)
     let agent = steps::pick_openable_agent(state, &cmd.agent_id)?;
 
     // Serialize the rest of this handler per agent definition —
@@ -517,7 +538,7 @@ pub(crate) async fn create_held_agent_pane(state: &AppState, agent_id: &str, tab
     let block_id = steps::create_agent_block(state, tab_id, meta_val, false).await?;
     steps::start_then_show(state, tab_id, &block_id, true, &cmd, || {
         steps::write_files_and_record_launch(state, &agent, &routing_id, &work_dir, &block_id)?;
-        super::agent_attach::set_desired(&state.mstore, &block_id, super::agent_attach::DESIRED_STOPPED);
+        super::agent_attach::set_desired(state, &block_id, super::agent_attach::DESIRED_STOPPED);
         Ok(())
     })
     .await?;
@@ -1151,6 +1172,51 @@ mod record_agent_open_launch_tests {
         }
         let err = pick("nobody").unwrap_err();
         assert!(err.starts_with("AGENT_NOT_FOUND"), "{err}");
+    }
+
+    fn def_with_slug(id: &str, name: &str, slug: &str) -> AgentDefinition {
+        let mut d = def(id, name, 0);
+        d.slug = slug.to_string();
+        d
+    }
+
+    /// The slug is what messages, tasks and links call an agent by.
+    #[test]
+    fn agent_open_finds_an_agent_by_its_slug_after_its_uid_and_its_name() {
+        let agents = vec![
+            def_with_slug("uid-1", "Name #2", "name-2"),
+            def_with_slug("uid-2", "Ada", "dora"),
+            def_with_slug("uid-3", "Dora", "dora-old"),
+            def("codex", "Codex", 1),
+        ];
+        let pick = |wanted| select_openable_agent(&agents, wanted).map(|a| a.id.as_str());
+
+        for wanted in ["name-2", "Name-2", " name-2 ", "name #2", "uid-1"] {
+            assert_eq!(pick(wanted), Ok("uid-1"), "{wanted}");
+        }
+        assert_eq!(pick("dora"), Ok("uid-3"), "a name wins over another agent's slug");
+        assert!(pick("codex").unwrap_err().starts_with("TEMPLATE_NOT_OPENABLE"));
+        assert!(pick("").unwrap_err().starts_with("AGENT_NOT_FOUND"));
+    }
+
+    #[test]
+    fn agent_open_refuses_a_slug_two_agents_share_and_names_them() {
+        let agents = vec![def_with_slug("uid-1", "Ada", "helper"), def_with_slug("uid-2", "Bo", "helper")];
+        let err = select_openable_agent(&agents, "Helper").unwrap_err();
+        assert!(err.starts_with("AGENT_AMBIGUOUS: "), "{err}");
+        assert!(err.contains("Ada") && err.contains("Bo"), "{err}");
+        assert_eq!(select_openable_agent(&agents, "bo").map(|a| a.id.as_str()), Ok("uid-2"), "the name still tells them apart");
+    }
+
+    /// The person reads what follows the code (a link that opens nothing says why).
+    #[test]
+    fn agent_open_refuses_in_plain_words() {
+        let agents = vec![def("codex", "Codex", 1), def_with_slug("uid-1", "Ada", "helper"), def_with_slug("uid-2", "Bo", "helper")];
+        for wanted in ["codex", "nobody", "helper"] {
+            let err = select_openable_agent(&agents, wanted).unwrap_err();
+            let (_, words) = err.split_once(": ").unwrap();
+            assert!(!words.contains("definition") && !words.contains("agent.open") && !words.contains('_'), "{words}");
+        }
     }
 }
 

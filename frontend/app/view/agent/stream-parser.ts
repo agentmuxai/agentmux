@@ -412,7 +412,12 @@ export class ClaudeCodeStreamParser {
      * content grows with each call).
      */
     parseStreamEvent(event: StreamEvent): DocumentNode | null {
-        return this.markedNode(event);
+        try {
+            return this.markedNode(event);
+        } catch (err) {
+            console.error("Failed to parse stream event:", event.type, err);
+            return null;
+        }
     }
 
     /**
@@ -600,10 +605,8 @@ export class ClaudeCodeStreamParser {
             // but history replay re-parses every persisted line through here —
             // returning null silently avoids a warn-spam flood (one per turn).
             case "session_end":
-                // The turn ended, so its last block did: release held jekts
-                // for whoever drains next (Codex P2 on #3977 — parseEvent /
-                // parseLine callers see session_end here, not in their own
-                // code), and close the open runs (`endTurn`).
+            case "attempt_end":
+                // Release held jekts and close open runs (#3977).
                 this.endTurn();
                 return null;
             case "provider_waiting":
@@ -615,12 +618,50 @@ export class ClaudeCodeStreamParser {
         }
     }
 
+    /** Whether the last `before` event took words out of the open row, so its `after` event has a row to start. */
+    private madeWay = false;
+
+    private takeMadeWay(): boolean {
+        const made = this.madeWay;
+        this.madeWay = false;
+        return made;
+    }
+
+    /**
+     * A row apart from the open one. With `before`: words written before those the open row ends with take their place
+     * there, and the newer words start a row of their own with the `after` event. Without an open row that ends with
+     * them, or for a line the CLI made (`ownRow`), a row of its own that nothing is appended to.
+     */
+    private apartRow(event: TextEvent | ThinkingEvent): DocumentNode | null {
+        const thinking = event.type === "thinking";
+        const open = thinking ? this.currentThinkingNode : this.currentTextNode;
+        const newer = event.before;
+        if (newer !== undefined && open?.content.endsWith(newer)) {
+            const lead = open.content.slice(0, open.content.length - newer.length);
+            const ownPart = lead !== "" && event.content.includes(lead);
+            // Drawn already, further up: the row is touched only where its lead is part of these words.
+            if (event.drawnAlready && !ownPart) return null;
+            // A lead that the older words start with is their own fragments: `content` has them whole.
+            const content = event.drawnAlready || event.content.startsWith(lead) ? event.content : lead + event.content;
+            if (thinking) this.currentThinkingNode = null;
+            else this.currentTextNode = null;
+            this.madeWay = true;
+            return { ...open, content };
+        }
+        if (event.drawnAlready) return null;
+        if (event.ownRow) this.endTurn();
+        const row = { type: "markdown" as const, id: this.nextIdOf("node"), content: event.content };
+        return thinking ? { ...row, metadata: { thinking: true } } : row;
+    }
+
     /**
      * Convert text event to markdown node.
      * Consecutive text deltas accumulate into the same mutable node (same id,
      * content appended). Switches away from thinking accumulation.
      */
     private textToNode(event: TextEvent): DocumentNode | null {
+        if (event.before !== undefined || event.ownRow) return this.apartRow(event);
+        if (event.after && !this.takeMadeWay()) return null;
         if (event.replaces !== undefined) {
             const row = rowMadeWhole(this.currentTextNode, event.replaces, event.content);
             if (row) this.currentTextNode = row;
@@ -644,6 +685,8 @@ export class ClaudeCodeStreamParser {
      * Switches away from text accumulation.
      */
     private thinkingToNode(event: ThinkingEvent): DocumentNode | null {
+        if (event.before !== undefined || event.ownRow) return this.apartRow(event);
+        if (event.after && !this.takeMadeWay()) return null;
         if (event.replaces !== undefined) {
             const row = rowMadeWhole(this.currentThinkingNode, event.replaces, event.content);
             if (row) this.currentThinkingNode = row;

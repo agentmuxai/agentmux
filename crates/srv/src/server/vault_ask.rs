@@ -19,6 +19,7 @@ use super::AppState;
 /// How long past its own wait a caller waits, so srv's decision on silence
 /// always reaches it first.
 const GRACE: Duration = Duration::from_secs(5);
+const _: () = assert!(GRACE.as_millis() > uses::MARGIN.as_millis() + uses::LATE.as_millis());
 
 /// The Activity action of a use that nobody answered and that went ahead.
 const ASKED: &str = "asked to use it";
@@ -46,6 +47,8 @@ pub(super) async fn ask(state: &AppState, attention_block: &str, mut request: Us
     // the card the moment it opens (the toast's "Go to agent"); `block_id` is empty then, as the lists that ask in every
     // window read it.
     request.pane = request.block_id.clone();
+    // By the asking agent's own pane, which was verified: a name can be two agents'.
+    request.agent_uid = state.reactive_handler.get_agent_by_block(&request.block_id).and_then(|a| a.uid).unwrap_or_default();
     request.block_id = shown_pane(state, &request.block_id);
     // A value an agent had the Vault read, and the person has not seen, is never used on silence.
     agent_set::apply(&state.identity_store, &mut request);
@@ -69,7 +72,8 @@ pub(super) async fn ask(state: &AppState, attention_block: &str, mut request: Us
     let headline = notice(headline, uses::goes_ahead(&request));
     let about = if request.agent_typed { "changed-password" } else { "" };
     let standing = request.standing.clone();
-    let answer = uses::uses().ask(request, wait);
+    let windows = state.broker.clone();
+    let answer = uses::uses().ask_watched(request, wait, move || super::vault_handlers::publish_event(&windows));
     let mut waiting = Waiting::new(id, state.clone());
     super::vault_handlers::publish(state);
     let _asking = crate::backend::user_attention::Asking::start_about(&state.broker, &state.mstore, &attention_block, "vault", about, &headline);
@@ -465,5 +469,27 @@ mod tests {
         assert!(!state.identity_store.vault_grant_check("login", &other).unwrap(), "an entry edited since the question");
         let after = history();
         assert_eq!(after.matches("let an agent fill it without asking").count(), 1, "an edited entry writes no success line: {after}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_use_carries_the_uid_of_the_asking_panes_agent() {
+        let (id, block, uid) = (format!("uid-card-{}", uuid::Uuid::new_v4().simple()), uuid::Uuid::new_v4().to_string(), uuid::Uuid::new_v4().to_string());
+        let agent = format!("parked-{}", uuid::Uuid::new_v4().simple());
+        let state = super::super::tests::test_state();
+        state.reactive_handler.register_agent_full(&agent, &block, None, 0, None, Some(&uid), "test.vault").unwrap();
+        let request = uses::UseRequest { id: id.clone(), agent: agent.clone(), block_id: block, kind: "card".into(), entry_id: "entry-uid".into(), entry_label: "Card".into(), no_silence: true, ..Default::default() };
+        let state2 = state.clone();
+        let asked = tokio::spawn(async move { super::ask(&state2, "", request, Duration::from_secs(30), "use a card").await });
+        let listed = |id: &str| uses::uses().list().into_iter().find(|u| u.id == id);
+        for _ in 0..30 {
+            if listed(&id).is_some() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        let waiting = listed(&id).expect("the request is listed");
+        assert_eq!((waiting.agent_uid.as_str(), waiting.block_id.as_str()), (uid.as_str(), ""), "no window shows the pane: the agent's row asks, and finds it by this");
+        assert!(uses::uses().answer(&id, UseAnswer::of(Decision::Deny)));
+        asked.await.unwrap();
     }
 }

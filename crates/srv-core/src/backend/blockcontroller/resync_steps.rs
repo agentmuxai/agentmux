@@ -38,7 +38,7 @@ impl Force {
 /// instead of fifteen parameters.
 pub(super) struct ResyncCtx<'a> {
     pub block: &'a Block,
-    /// Somebody stopped this agent: register its controller, start nothing.
+    /// Somebody stopped this agent, or it is open in another pane: register its controller, start nothing.
     pub leave_stopped: bool,
     pub tab_id: &'a str,
     pub rt_opts: Option<serde_json::Value>,
@@ -87,6 +87,22 @@ pub(super) fn effective_controller_type(block: &Block, controller_type: String) 
 }
 
 impl ResyncCtx<'_> {
+    /// Keep, start or replace the controller the block has, or create one.
+    pub(super) fn run(self, controller_type: &str, asked: Force) -> Result<(), String> {
+        let block_id = self.block.oid.clone();
+        let (mstore, event_bus, broker) = (self.mstore.clone(), self.event_bus.clone(), self.broker.clone());
+        let existing = get_controller(&block_id).and_then(|ctrl| self.resync_existing(&ctrl, controller_type));
+        let result = existing.unwrap_or_else(|| self.create_and_start(controller_type));
+        match result {
+            // The agent runs in another pane: this one says so and offers to move it. Only whoever asked for a start gets it as an error.
+            Err(refusal) if persistent::is_held_elsewhere_error(&refusal) => {
+                one_live_pane::tell(&block_id, &refusal, &mstore, &event_bus, broker.as_deref());
+                if asked == Force::IfEnded { Err(refusal) } else { Ok(()) }
+            }
+            result => result,
+        }
+    }
+
     /// Decide what to do with the controller the block already has. `Some(result)` ends the
     /// resync with that result; `None` means the old controller was stopped and removed, so a
     /// new one is to be created.
@@ -182,7 +198,7 @@ impl ResyncCtx<'_> {
         if self.leave_stopped {
             return Ok(());
         }
-        refresh_agent_skill_files(&self.block.meta, &self.mstore, &self.identity_store);
+        refresh_agent_skill_files(&self.block.meta, &self.mstore, &self.id_store, &self.identity_store);
         ctrl.start(self.block.meta.clone(), self.rt_opts.clone(), self.force)
     }
 
@@ -194,7 +210,7 @@ impl ResyncCtx<'_> {
         if let Some(why) = start_refusal(controller_type, &self.block.meta) {
             return Err(why);
         }
-        refresh_agent_skill_files(&self.block.meta, &self.mstore, &self.identity_store);
+        refresh_agent_skill_files(&self.block.meta, &self.mstore, &self.id_store, &self.identity_store);
         // A durable controller that just set `plain` asked for a plain shell next time; take it
         // once so the restart cannot route back to the same failing probe.
         let plain_next = durable_mode::take_plain_next(&self.block.oid);
@@ -436,7 +452,7 @@ impl ResyncCtx<'_> {
     }
 }
 
-/// Whether this resync leaves the agent stopped: somebody stopped it, and nobody asks for a start. `IfEnded` asks for one
+/// Whether this resync leaves the agent stopped: somebody stopped it or it is open in another pane, and nobody asks for a start. `IfEnded` asks for one
 /// also where there is no ended process to replace, as for an agent with no controller yet after a restart. Only for a
 /// controller that runs an agent's CLI, not a terminal's shell or command.
 pub(super) fn leaves_stopped(block: &Block, controller_type: &str, asked: Force) -> bool {
@@ -444,9 +460,13 @@ pub(super) fn leaves_stopped(block: &Block, controller_type: &str, asked: Force)
         controller_type,
         BLOCK_CONTROLLER_SUBPROCESS | BLOCK_CONTROLLER_PERSISTENT | BLOCK_CONTROLLER_ACP | BLOCK_CONTROLLER_MSP | BLOCK_CONTROLLER_APP_SERVER
     );
-    let leaves = asked == Force::Never && runs_an_agent && core::stopped_on_purpose(&block.meta);
+    if asked != Force::Never || !runs_an_agent {
+        return false;
+    }
+    let elsewhere = core::closed_for_another_pane(&block.meta);
+    let leaves = elsewhere || core::stopped_on_purpose(&block.meta);
     if leaves {
-        tracing::info!(block_id = %block.oid, "resync_controller: the agent is recorded as stopped; its controller is registered and not started");
+        tracing::info!(block_id = %block.oid, elsewhere, "resync_controller: the agent is recorded as stopped, or open in another pane; its controller is registered and not started");
     }
     leaves
 }
@@ -464,13 +484,17 @@ fn start_new<C: LeftStopped>(ctrl: &C, leave_stopped: bool, block: &Block, rt_op
         ctrl.left_stopped();
         Ok(())
     } else {
-        ctrl.start(block.meta.clone(), rt_opts, force)
+        ctrl.start(block.meta.clone(), rt_opts, force).inspect_err(|e| {
+            if persistent::is_held_elsewhere_error(e) {
+                ctrl.left_stopped();
+            }
+        })
     }
 }
 
 /// The refusal to start a pane's agent here while its shared record says it was handed to another computer: the controllers
 /// below have no lease path of their own, and a resync reaches them without a turn.
-fn handed_over_start_refusal(mstore: &Option<Arc<Store>>, meta: &crate::backend::obj::MetaMapType) -> Option<String> {
+pub(super) fn handed_over_start_refusal(mstore: &Option<Arc<Store>>, meta: &crate::backend::obj::MetaMapType) -> Option<String> {
     let uid = crate::backend::obj::meta_get_string(meta, "agentId", "");
     let name = crate::backend::obj::meta_get_string(meta, "agentName", "");
     crate::backend::agent_admission::handed_over_check(mstore.as_ref()?, &uid, &name)

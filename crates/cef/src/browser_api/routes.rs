@@ -13,7 +13,7 @@ use serde_json::json;
 
 use super::cdp::CdpSession;
 use super::types::{
-    AckData, ApiResponse, DispatchKeyData, ClickElementReq, DispatchKeyReq, Element, EvalData, EvalReq,
+    AckData, ApiResponse, DispatchKeyData, ClickElementReq, DispatchKeyReq, Element,
     FocusElementReq, FocusInfoData, FocusInfoReq, HistoryReq, NavigateReq, QueryData, QueryReq,
     ScreenshotData, ScreenshotReq,
 };
@@ -163,88 +163,6 @@ pub async fn focus_info(
         }
     };
     ok_body(ApiResponse::ok(FocusInfoData { focused }))
-}
-
-/// `POST /agentmux/browser/eval` — run arbitrary JS in the pane's
-/// renderer, return the serialized value.
-///
-/// Thin wrapper over CDP `Runtime.evaluate`. The script runs in the
-/// pane's JS world (not an isolated context); treat it as arbitrary
-/// code execution in whatever origin the pane currently loads.
-pub async fn eval(
-    State(state): State<Arc<AppState>>,
-    Json(req): Json<EvalReq>,
-) -> (StatusCode, Json<ApiResponse<EvalData>>) {
-    let mut cdp = match open_dedicated_pane(&state, &req.block_id, "eval").await {
-        Ok(cdp) => cdp,
-        Err(e) => return ok_body(ApiResponse::err(e)),
-    };
-    // Once a Vault value was typed into the page, no script runs in it, whatever the page did to the field's mark
-    // since: the value could be read back from wherever the page put it (spec G4).
-    if super::typed_value::typed_into_now(&state, &mut cdp, &req.block_id).await {
-        return ok_body(ApiResponse::err(
-            "eval is refused on this tab: a Vault value was typed into this page, and a script could read it back from wherever the page shows it; use snapshot or find to read the page, or navigate the tab away (eval is allowed again then)".to_string(),
-        ));
-    }
-    // A script could read a Vault value filled into the page, or a secret the
-    // page shows once, which every other read hides (spec §10.1, §15.1).
-    let scan = super::page_state::secret_boxes(&mut cdp, None).await;
-    if scan.vault_values > 0 || !scan.complete || !scan.read_all {
-        let why = if scan.vault_values > 0 {
-            "eval is refused on this tab while it holds a Vault value or shows a secret once: use snapshot or find to read it, or Browser capture to save the secret; it is allowed again once the tab navigates away"
-        } else {
-            "eval is refused on this tab: AgentMux couldn't check all of the page for Vault values or secrets it shows once (too many elements, or a frame it can't read); use snapshot or find instead"
-        };
-        return ok_body(ApiResponse::err(why.to_string()));
-    }
-
-    let eval_result = match cdp
-        .call(
-            "Runtime.evaluate",
-            json!({
-                "expression": req.script,
-                "returnByValue": true,
-                "awaitPromise": req.await_promise,
-            }),
-        )
-        .await
-    {
-        Ok(v) => v,
-        Err(e) => {
-            return ok_body(ApiResponse::err(format!("CDP eval: {e}")));
-        }
-    };
-
-    // CDP shape: { result: { type, value } } on success,
-    //            { exceptionDetails: { ... } } on throw.
-    if let Some(exc) = eval_result.get("exceptionDetails") {
-        let msg = exc
-            .get("exception")
-            .and_then(|e| e.get("description"))
-            .and_then(|d| d.as_str())
-            .or_else(|| exc.get("text").and_then(|t| t.as_str()))
-            .unwrap_or("unknown exception")
-            .to_string();
-        return ok_body(ApiResponse::ok(EvalData {
-            result: serde_json::Value::Null,
-            type_: "undefined".to_string(),
-            exception: Some(msg),
-        }));
-    }
-
-    let result = eval_result.get("result").cloned().unwrap_or_default();
-    let type_ = result
-        .get("type")
-        .and_then(|t| t.as_str())
-        .unwrap_or("undefined")
-        .to_string();
-    let value = result.get("value").cloned().unwrap_or(serde_json::Value::Null);
-
-    ok_body(ApiResponse::ok(EvalData {
-        result: value,
-        type_,
-        exception: None,
-    }))
 }
 
 /// A window's whole viewport as a base64 JPEG, unclipped, for the frontend's
@@ -938,6 +856,11 @@ pub async fn reload(
         Ok(cdp) => cdp,
         Err(e) => return ok_body(ApiResponse::err(e)),
     };
+
+    if state.browser_panes.load_failed_address(&req.block_id, &state) {
+        state.browser_api.target_cache.forget(&req.block_id);
+        return ok_body(ApiResponse::ok(AckData::new()));
+    }
 
     let reply = cdp
         .call("Page.reload", json!({ "ignoreCache": req.ignore_cache }))

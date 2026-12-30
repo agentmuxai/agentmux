@@ -70,6 +70,54 @@ describe("createNodeSettler", () => {
         expect(s.active()).toBe(false);
     });
 
+    it("says once that it has landed, and never when it was called off, taken over, or ran out of time", () => {
+        let landed = 0;
+        const start = (ready = true) => {
+            landed = 0;
+            const p = page(() => 1000, () => ready);
+            const s = createNodeSettler({ ...p.h, landed: () => landed++ });
+            s.start();
+            p.step();
+            return { p, s };
+        };
+        const held = start();
+        expect(landed).toBe(0);
+        held.p.run();
+        expect([landed, held.s.active()]).toEqual([1, false]);
+
+        const off = start();
+        off.s.cancel();
+        off.p.run();
+        expect(landed).toBe(0);
+        const taken = start();
+        taken.p.host.user = true;
+        taken.p.run();
+        expect(landed).toBe(0);
+        start(false).p.run(2000);
+        expect(landed).toBe(0);
+    });
+
+    it("re-aims in the frame that measured, not one later, unless the person has taken over", () => {
+        let aim = 1000;
+        const p = page(() => aim);
+        const s = createNodeSettler(p.h);
+        s.measured(); // no jump: nothing to do
+        s.start();
+        p.step();
+        aim = 1400;
+        s.measured();
+        expect(p.writes).toEqual([1000, 1400]);
+        expect(p.run()).toBe(SETTLE_NODE_QUIET_FRAMES); // the quiet frames count from there
+        expect(p.writes).toEqual([1000, 1400]);
+
+        s.start();
+        p.host.user = true;
+        aim = 1500;
+        s.measured();
+        expect(s.active()).toBe(false);
+        expect(p.writes).toEqual([1000, 1400, 1400]);
+    });
+
     it("re-aims when a measurement moves the target, and counts the quiet frames again", () => {
         // Estimated at 1000; measured rows push it to 1400 on frame 2 and to 1460 on frame 4.
         const p = page((f) => (f < 2 ? 1000 : f < 4 ? 1400 : 1460));

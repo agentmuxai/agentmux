@@ -193,7 +193,11 @@ impl TaskFilter {
 
 pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, String> {
     match plan(node, scope)? {
-        Query::MuxBus => Ok(muxbus_answer(&crate::muxbus::delivery_status::status())),
+        Query::MuxBus => {
+            use crate::muxbus::delivery_status::{status, with_sign_in};
+            let unreadable = crate::drone::host::state().ok().and_then(|state| state.id_store.muxbus_unreadable());
+            Ok(muxbus_answer(&with_sign_in(status(), unreadable)))
+        }
         Query::Agents => {
             let state = crate::drone::host::state()?.clone();
             let now = agentmux_common::time::now_ms_u64();
@@ -379,7 +383,7 @@ pub(crate) fn muxbus_answer(s: &MuxBusDeliveryStatus) -> Value {
     let mut out = json!({
         "state": serde_json::to_value(s.state).unwrap_or(Value::Null),
         "connected": s.state == MuxBusDeliveryState::Connected,
-        "signed_in": matches!(s.state, MuxBusDeliveryState::Connected | MuxBusDeliveryState::Reconnecting),
+        "signed_in": matches!(s.state, MuxBusDeliveryState::Connected | MuxBusDeliveryState::Reconnecting | MuxBusDeliveryState::KeyringLocked),
         "since_ms": s.since_ms,
     });
     if let Some(ms) = s.last_ok_ms {
@@ -1177,7 +1181,7 @@ mod tests {
 
     #[test]
     fn muxbus_says_connected_and_signed_in_in_words_a_condition_can_test() {
-        let status = |state| MuxBusDeliveryStatus { state, since_ms: 5, last_ok_ms: None, last_error: Some("relay down".to_string()), account_email: None, sign_in_unreachable: false };
+        let status = |state| MuxBusDeliveryStatus { state, since_ms: 5, last_ok_ms: None, last_error: Some("relay down".to_string()), account_email: None, sign_in_unreachable: false, keyring_locked: false, sign_in_unreadable_since_ms: None };
         let up = muxbus_answer(&status(MuxBusDeliveryState::Connected));
         assert_eq!((up["connected"].clone(), up["signed_in"].clone()), (json!(true), json!(true)));
         let down = muxbus_answer(&status(MuxBusDeliveryState::Reconnecting));

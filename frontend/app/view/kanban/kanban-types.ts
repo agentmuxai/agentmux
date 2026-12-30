@@ -80,6 +80,8 @@ export interface KanbanCardPr {
     updated_at: number;
     /** Where the link came from: `holder`, `hand_in`, `event`, `read` or `person`. */
     source: string;
+    /** The id of the agent who linked it, while holding the task or handing it in. Absent when that was not recorded. */
+    linked_by?: string;
     /** Taken off the card by the holder or a person (srv keeps it so no event puts it back). */
     unlinked?: boolean;
     /** Whether srv follows it (false: a private repository with no GitHub connection). */
@@ -396,6 +398,8 @@ export interface KanbanNeedsCounts {
 /** Answer of `kanban.list` with `counts_only: true`. */
 export interface KanbanCountsAnswer {
     counts?: KanbanNeedsCounts;
+    /** The counted tasks, when asked for with `needs_tasks`; absent from an older srv. */
+    tasks?: KanbanTask[];
     now?: number;
 }
 

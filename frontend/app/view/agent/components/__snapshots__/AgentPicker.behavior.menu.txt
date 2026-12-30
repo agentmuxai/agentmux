@@ -45,7 +45,7 @@ setTemplateMenu {"x":10,"y":20,"selected":"","agent":{"id":"c1","name":"","slug"
             "."
           <ul>
             <li>
-              "Each card is a"
+              "Each tile below is a"
               <strong>
                 "harness"
               ": the machine that does the work (Claude Code, Codex and others)."
@@ -91,6 +91,10 @@ setTemplateMenu {"x":10,"y":20,"selected":"","agent":{"id":"c1","name":"","slug"
               <strong>
                 "steward"
               "looks after one computer: its disk space, its updates and its agents."
+          <p>
+            <strong>
+              "Ask your foreman first"
+            ", before you do anything by hand. Nearly everything can be done by asking: setting up drones, setting up the org chart, working on the Kanban, assigning tasks, creating new agents, even building out the whole organization."
           <p>
             "You can still talk to any agent directly."
         <div data-testid="agent-templates-managed-note">
@@ -199,7 +203,7 @@ setTemplateMenu {"x":1,"y":2,"selected":"","agent":{"id":"c1","name":"","slug":"
             "."
           <ul>
             <li>
-              "Each card is a"
+              "Each tile below is a"
               <strong>
                 "harness"
               ": the machine that does the work (Claude Code, Codex and others)."
@@ -245,6 +249,10 @@ setTemplateMenu {"x":1,"y":2,"selected":"","agent":{"id":"c1","name":"","slug":"
               <strong>
                 "steward"
               "looks after one computer: its disk space, its updates and its agents."
+          <p>
+            <strong>
+              "Ask your foreman first"
+            ", before you do anything by hand. Nearly everything can be done by asking: setting up drones, setting up the org chart, working on the Kanban, assigning tasks, creating new agents, even building out the whole organization."
           <p>
             "You can still talk to any agent directly."
         <div data-testid="agent-templates-managed-note">
@@ -352,7 +360,7 @@ setTemplateMenu null
             "."
           <ul>
             <li>
-              "Each card is a"
+              "Each tile below is a"
               <strong>
                 "harness"
               ": the machine that does the work (Claude Code, Codex and others)."
@@ -398,6 +406,10 @@ setTemplateMenu null
               <strong>
                 "steward"
               "looks after one computer: its disk space, its updates and its agents."
+          <p>
+            <strong>
+              "Ask your foreman first"
+            ", before you do anything by hand. Nearly everything can be done by asking: setting up drones, setting up the org chart, working on the Kanban, assigning tasks, creating new agents, even building out the whole organization."
           <p>
             "You can still talk to any agent directly."
         <div data-testid="agent-templates-managed-note">

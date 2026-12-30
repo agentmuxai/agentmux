@@ -41,7 +41,10 @@ export function parseHistoryAt(value: unknown): HistoryAt | null {
     };
 }
 
+let lastN = 0;
+
 /** The request to store for a position the Audit holds. The byte, when there is one, locates exactly; the time otherwise. */
 export function makeHistoryAt(at: Omit<HistoryAt, "n">): HistoryAt {
-    return { ...at, n: Date.now() };
+    lastN = Math.max(Date.now(), lastN + 1);
+    return { ...at, n: lastN };
 }

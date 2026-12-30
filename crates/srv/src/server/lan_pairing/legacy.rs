@@ -74,7 +74,14 @@ pub(crate) async fn confirm(state: &AppState, me: &Me, install_id: &str, relatio
     }
     let now = now();
     let host = host_of(state, &wan, install_id);
-    let (person_id, person_name) = if relation == Relation::Own { (me.person_id.clone(), me.name.clone()) } else { (hand_person_id(install_id), host.clone()) };
+    let (person_id, person_name) = if relation == Relation::Own {
+        (me.person_id.clone(), me.name.clone())
+    } else {
+        match super::ops::id_before(&wan, me, install_id) {
+            Ok(before) => (before.unwrap_or_else(|| hand_person_id(install_id)), host.clone()),
+            Err(why) => return no(StatusCode::INTERNAL_SERVER_ERROR, &why),
+        }
+    };
     let pairing = Pairing {
         install_id: install_id.to_string(),
         public_key: String::new(),
@@ -110,6 +117,7 @@ pub(crate) fn forget(state: &AppState, install_id: &str) -> Response {
     if !classify::pinned_installs(state, &wan).iter().any(|p| p == install_id) {
         return no(StatusCode::NOT_FOUND, "no pin of this machine is bound to that one");
     }
+    crate::server::lan_computers::end_list(state, install_id, "operator", "forgotten here");
     if let Err(e) = wan.lan_pairing_end(install_id, now(), "me") {
         return no(StatusCode::INTERNAL_SERVER_ERROR, &format!("the choice could not be kept: {e}"));
     }

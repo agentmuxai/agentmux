@@ -22,26 +22,51 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const PROVIDERS_RS = join(here, "..", "..", "crates", "srv-core", "src", "backend", "providers", "claude.rs");
+const BASELINE_PATH = "crates/srv-core/src/backend/toolchain/baseline.json";
+const PROVIDER_TABLE_PATH = "crates/srv-core/src/backend/providers/claude.rs";
+const BASELINE = join(here, "..", "..", BASELINE_PATH);
 export const COMPLETE_MARKER = ".agentmux-install-complete";
 const PACKAGE_DIR = "agentmux-fake-claude";
 
-/** Claude's pinned version, read from srv's provider table (the `pinned_version`
- *  after `npm_package: "@anthropic-ai/claude-code"`). */
-export function pinnedClaudeVersion(source = readFileSync(PROVIDERS_RS, "utf8")) {
+/** Claude's pinned version, read from the file every pin is written in. */
+export function pinnedClaudeVersion(source = readFileSync(BASELINE, "utf8")) {
+    const version = JSON.parse(source).providers?.claude?.version;
+    if (!version) throw new Error(`couldn't find Claude's version in ${BASELINE_PATH}`);
+    return version;
+}
+
+/** Claude's pin in any revision's source, given `read(path)`: the baseline, or, in a revision from before it, the
+ *  `pinned_version` after `npm_package: "@anthropic-ai/claude-code"` in srv's provider table. */
+export function claudePinOfSource(read) {
+    let baseline = null;
+    try {
+        baseline = read(BASELINE_PATH);
+    } catch {
+        // An older revision: it has no baseline.
+    }
+    if (baseline != null) return pinnedClaudeVersion(baseline);
+    const source = read(PROVIDER_TABLE_PATH);
     const at = source.indexOf('npm_package: "@anthropic-ai/claude-code"');
     const m = at >= 0 ? /pinned_version:\s*"([^"]+)"/.exec(source.slice(at)) : null;
-    if (!m) throw new Error("couldn't find Claude's pinned_version in providers/claude.rs");
+    if (!m) throw new Error(`couldn't find Claude's pinned_version in ${PROVIDER_TABLE_PATH}`);
     return m[1];
 }
 
 const CLAUDE_PACKAGE = Buffer.from("@anthropic-ai/claude-code");
 const SKIP_DIRS = new Set(["cef-cache", "node_modules", "logs", "Cache", "Code Cache", "GPUCache"]);
 
-/** The Claude pin stored next to its package name in an srv build. A release
- *  keeps those two strings adjacent; a few non-digits between them are skipped. */
+const PIN_MARK = Buffer.from("agentmux-claude-pin=");
+
+/** The Claude pin in an srv build: what follows the mark, or, in a build from before the mark, what is stored next to
+ *  the package name (a release kept the two adjacent; a few non-digits between them are skipped). */
 export function claudePinInImage(image) {
     const bytes = Buffer.isBuffer(image) ? image : Buffer.from(image);
+    const mark = bytes.indexOf(PIN_MARK);
+    if (mark >= 0) {
+        const after = bytes.subarray(mark + PIN_MARK.length, mark + PIN_MARK.length + 48).toString("latin1");
+        const marked = /^(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.]+)?);/.exec(after);
+        if (marked) return marked[1];
+    }
     const at = bytes.indexOf(CLAUDE_PACKAGE);
     if (at < 0) return null;
     const tail = bytes.subarray(at + CLAUDE_PACKAGE.length, at + CLAUDE_PACKAGE.length + 48).toString("latin1");

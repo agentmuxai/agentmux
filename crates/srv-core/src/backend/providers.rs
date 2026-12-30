@@ -277,7 +277,7 @@ impl ProviderConfig {
     /// `@mariozechner/...` name stops at 0.73.1).
     pub fn companion_npm_packages(&self) -> &'static [(&'static str, &'static str)] {
         match self.id {
-            "pi" => &[("@earendil-works/pi-coding-agent", "1.10.0")],
+            "pi" => &[("@earendil-works/pi-coding-agent", pins::PI_EARENDIL_WORKS_PI_CODING_AGENT)],
             _ => &[],
         }
     }
@@ -309,6 +309,7 @@ impl ProviderConfig {
 //
 // One file per provider under providers/, so adding a provider adds a file.
 
+mod pins;
 pub mod claude;
 pub mod codex;
 pub mod gemini;
@@ -847,6 +848,11 @@ pub fn install_config(config: std::sync::Arc<crate::backend::wconfig::ConfigStat
 pub fn live_setting_str(key: &str) -> Option<String> {
     let value = CONFIG.get()?.get_settings().extra.get(key)?.as_str()?.trim().to_string();
     (!value.is_empty()).then_some(value)
+}
+
+/// A numeric setting now.
+pub fn live_setting_u64(key: &str) -> Option<u64> {
+    CONFIG.get()?.extra_u64(key)
 }
 
 /// `cli:usepath`: the ids of the providers whose CLI is the person's own copy on

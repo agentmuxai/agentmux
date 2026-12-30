@@ -739,6 +739,20 @@ struct FlowCtx {
     session_id: Option<String>,
 }
 
+/// The display name after signing in again. GitHub: who the grant says is connected, and never the previous user's
+/// name when it can't say. Others: a name the person gave the account stays; one that is empty, or is only the address
+/// it signed in with, follows the address.
+fn display_name_after_reconnect(acct: &IdentityAccount, github: bool, label: Option<&str>, email: Option<&str>) -> String {
+    if github {
+        return label.or(email).unwrap_or_default().to_string();
+    }
+    let was = acct.context.get("email").and_then(|v| v.as_str());
+    match email {
+        Some(email) if acct.display_name.is_empty() || Some(acct.display_name.as_str()) == was => email.to_string(),
+        _ => acct.display_name.clone(),
+    }
+}
+
 /// The last step of a flow: read the token response (granted scopes, the ID
 /// token), write the tokens to the keychain and the account row, and answer
 /// the frontend's poll. A new account's keychain entry is removed again if its
@@ -808,8 +822,7 @@ async fn finish<S: TokenSecrets>(ctx: &FlowCtx, secrets: &S, json: &serde_json::
             updated_at: now_ms,
         },
         FlowTarget::Existing(acct) => IdentityAccount {
-            // A GitHub grant that couldn't say who it is doesn't keep the previous user's name.
-            display_name: label.clone().or_else(|| email.clone()).unwrap_or_else(|| if github { String::new() } else { acct.display_name.clone() }),
+            display_name: display_name_after_reconnect(acct, github, label.as_deref(), email.as_deref()),
             context,
             status: "valid".to_string(),
             updated_at: now_ms,
@@ -829,6 +842,15 @@ async fn finish<S: TokenSecrets>(ctx: &FlowCtx, secrets: &S, json: &serde_json::
         }
         return Err(format!("persist failed: {e}"));
     }
+    // Signed in again, and the provider did not say as whom: an address typed for the sign-in before may be someone
+    // else's. The save above keeps it, the keychain entry being the same one.
+    if existing.is_some() && email.is_none() {
+        if let Err(e) = ctx.mstore.identity_set_typed_address_with_mirror(&ctx.identity_store, &account_id, None) {
+            tracing::warn!(target: "identity", account_id = %account_id, error = %e, "reconnect: typed address not removed");
+        }
+    }
+    // A Gmail connection for an address that had Gmail on another sign-in takes over its agents' access.
+    super::gmail_early::take_over_after_connect(&[&ctx.mstore, &ctx.identity_store], &ctx.identity_store, &account, now_ms);
     // Windows show the account at once, whoever started the connect (the panel, an agent).
     crate::identity::accounts_changed::announce();
     Ok(OAuthStatus::Success { account_id, granted_scopes: granted, missing_scopes: missing, email })
@@ -904,6 +926,7 @@ pub fn start(
     if let FlowTarget::Existing(acct) = &opts.target {
         check_reauth_target(acct, provider)?;
     }
+    super::oauth_reach::check(&cfg, opts.byo.is_some() || opts.saved.is_some())?;
     let client = resolve_client(&cfg, opts.byo.as_ref(), opts.saved.as_ref())?;
     let requested = requested_scopes(&cfg, &opts.extra_scopes)?;
     // Gmail, whose scope Google hasn't approved for AgentMux, runs on a client of its own.
@@ -950,6 +973,7 @@ pub fn start_picker(
         return Err("turn Drive on for this account first: it hasn't granted the Drive permission".to_string());
     }
     let cfg = config_for("google").ok_or("unknown OAuth provider: google")?;
+    super::oauth_reach::check(&cfg, false)?;
     let ctx = FlowCtx {
         cfg,
         client,

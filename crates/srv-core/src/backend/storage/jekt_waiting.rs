@@ -12,6 +12,7 @@ use rusqlite::{params, Row};
 
 use super::error::StoreError;
 use super::store::Store;
+use crate::backend::reactive::types::FailedChecks;
 
 const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS db_jekt_waiting (
         target     TEXT NOT NULL,
@@ -30,23 +31,28 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS db_jekt_waiting (
         digest     TEXT NOT NULL DEFAULT '',
         seen_at    INTEGER NOT NULL DEFAULT 0,
         first_state TEXT NOT NULL DEFAULT '',
+        told_at_ms INTEGER NOT NULL DEFAULT 0,
+        failed_checks TEXT NOT NULL DEFAULT '',
         PRIMARY KEY (target, msg_id)
     );";
 
 /// The table, created if there is none, and brought up to date if an older build made it: a column added later is added here (the
-/// table ships on installs from before `origin`, `digest`, `seen_at` and `first_state`).
+/// table ships on installs from before `origin`, `digest`, `seen_at`, `first_state`, `told_at_ms` and `failed_checks`). A row from before
+/// `failed_checks`, or one an older build makes, has none: which checks failed is then not known.
 fn ready(conn: &rusqlite::Connection) -> Result<(), StoreError> {
     conn.execute_batch(SCHEMA)?;
     let has = |column: &str| -> Result<bool, StoreError> {
         Ok(conn.query_row("SELECT COUNT(*) FROM pragma_table_info('db_jekt_waiting') WHERE name = ?1", params![column], |r| r.get::<_, i64>(0))? > 0)
     };
-    for column in ["origin", "digest"] {
+    for column in ["origin", "digest", "failed_checks"] {
         if !has(column)? {
             conn.execute_batch(&format!("ALTER TABLE db_jekt_waiting ADD COLUMN {column} TEXT NOT NULL DEFAULT ''"))?;
         }
     }
-    if !has("seen_at")? {
-        conn.execute_batch("ALTER TABLE db_jekt_waiting ADD COLUMN seen_at INTEGER NOT NULL DEFAULT 0")?;
+    for column in ["seen_at", "told_at_ms"] {
+        if !has(column)? {
+            conn.execute_batch(&format!("ALTER TABLE db_jekt_waiting ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0"))?;
+        }
     }
     if !has("first_state")? {
         conn.execute_batch("ALTER TABLE db_jekt_waiting ADD COLUMN first_state TEXT NOT NULL DEFAULT ''")?;
@@ -119,6 +125,17 @@ pub struct WaitingRow {
     /// The digest of the words delivered (`jekt_drone_sent::words_digest`), made once, at delivery: what a record of what a drone run
     /// sent is compared with.
     pub digest: String,
+    /// When its lead was told of it (unix ms); 0 while nobody was.
+    pub told_at_ms: i64,
+    /// The checks of it that failed when it was delivered; `None` when the row does not say (made before they were kept, or unreadable).
+    pub failed: Option<FailedChecks>,
+}
+
+impl WaitingRow {
+    /// The agent that was asked to decide it when it arrived. Its agent's seat may name another lead by now.
+    pub fn asked(&self) -> &str {
+        &self.lead
+    }
 }
 
 /// A message that has just been delivered and waits on the person.
@@ -134,6 +151,7 @@ pub struct NewWaiting<'a> {
     pub asks_credential: bool,
     pub origin: &'a str,
     pub digest: &'a str,
+    pub failed: FailedChecks,
 }
 
 fn read(r: &Row<'_>) -> rusqlite::Result<WaitingRow> {
@@ -152,10 +170,12 @@ fn read(r: &Row<'_>) -> rusqlite::Result<WaitingRow> {
         asks_credential: r.get::<_, i64>(11)? != 0,
         origin: r.get(12)?,
         digest: r.get(13)?,
+        told_at_ms: r.get(14)?,
+        failed: r.get::<_, String>(15).ok().as_deref().and_then(FailedChecks::from_stored),
     })
 }
 
-const COLUMNS: &str = "target, msg_id, sender, trust, lead, state, arrived_at, decided_by, decided_at, block_id, action, asks_credential, origin, digest";
+const COLUMNS: &str = "target, msg_id, sender, trust, lead, state, arrived_at, decided_by, decided_at, block_id, action, asks_credential, origin, digest, told_at_ms, failed_checks";
 
 impl Store {
     /// Record that `msg_id` waits on `target` for `lead`. A message already recorded keeps its row and state: a second delivery of
@@ -165,8 +185,8 @@ impl Store {
         let conn = self.conn.lock().unwrap();
         ready(&conn)?;
         let inserted = conn.execute(
-            "INSERT OR IGNORE INTO db_jekt_waiting (target, msg_id, sender, trust, lead, state, arrived_at, block_id, action, asks_credential, origin, digest)
-             VALUES (?1, ?2, ?3, ?4, ?5, 'waiting', ?6, ?7, ?8, ?9, ?10, ?11)",
+            "INSERT OR IGNORE INTO db_jekt_waiting (target, msg_id, sender, trust, lead, state, arrived_at, block_id, action, asks_credential, origin, digest, failed_checks)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'waiting', ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 new.target.to_lowercase(),
                 new.msg_id,
@@ -178,11 +198,28 @@ impl Store {
                 new.action,
                 i64::from(new.asks_credential),
                 new.origin,
-                new.digest
+                new.digest,
+                new.failed.stored()
             ],
         )? == 1;
         conn.execute("DELETE FROM db_jekt_waiting WHERE state != 'waiting' AND decided_at <= ?1", params![now - KEEP_DECIDED_SECS])?;
         Ok(inserted)
+    }
+
+    /// A second delivery of the message `msg_id` came with failed checks its row does not have: `failed` is all of them now.
+    pub fn jekt_waiting_failed(&self, target: &str, msg_id: &str, failed: FailedChecks) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap();
+        ready(&conn)?;
+        conn.execute("UPDATE db_jekt_waiting SET failed_checks = ?3 WHERE target = ?1 AND msg_id = ?2", params![target.to_lowercase(), msg_id, failed.stored()])?;
+        Ok(())
+    }
+
+    /// The lead of the message `msg_id` was told of it, and not before `told_at_ms` (unix ms).
+    pub fn jekt_waiting_told(&self, target: &str, msg_id: &str, told_at_ms: i64) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap();
+        ready(&conn)?;
+        conn.execute("UPDATE db_jekt_waiting SET told_at_ms = ?3 WHERE target = ?1 AND msg_id = ?2", params![target.to_lowercase(), msg_id, told_at_ms])?;
+        Ok(())
     }
 
     /// The row for a message waiting on `target`, whatever its state.
@@ -343,7 +380,7 @@ mod tests {
     }
 
     fn new<'a>(target: &'a str, msg: &'a str, sender: &'a str, lead: &'a str) -> NewWaiting<'a> {
-        NewWaiting { target, msg_id: msg, sender, trust: "self-declared", lead, block_id: "block-1", action: "", asks_credential: false, origin: "", digest: "" }
+        NewWaiting { target, msg_id: msg, sender, trust: "self-declared", lead, block_id: "block-1", action: "", asks_credential: false, origin: "", digest: "", failed: FailedChecks::default() }
     }
 
     fn add(s: &Store, msg: &str, now: i64) {
@@ -368,6 +405,20 @@ mod tests {
         s.jekt_waiting_add(&with, 1_000).unwrap();
         let row = s.jekt_waiting_get("beeb", "m-1").unwrap().unwrap();
         assert_eq!((row.block_id.as_str(), row.action.as_str(), row.asks_credential), ("block-9", "deploy", true));
+    }
+
+    #[test]
+    fn the_checks_that_failed_are_kept_with_the_row_and_a_row_that_does_not_say_is_not_known() {
+        let s = store();
+        let failed = FailedChecks { host: true, wan: true, ..Default::default() };
+        s.jekt_waiting_add(&NewWaiting { failed, ..new("beeb", "m-1", "drone", "agenty") }, 1_000).unwrap();
+        add(&s, "m-2", 1_000);
+        let kept = |msg: &str| s.jekt_waiting_get("beeb", msg).unwrap().unwrap().failed;
+        assert_eq!((kept("m-1"), kept("m-2")), (Some(failed), Some(FailedChecks::default())));
+        for text in ["''", "'a-check-added-later'", "'none,host'", "x'00ff'"] {
+            s.conn.lock().unwrap().execute_batch(&format!("UPDATE db_jekt_waiting SET failed_checks = {text};")).unwrap();
+            assert_eq!((kept("m-1"), kept("m-2")), (None, None), "{text}");
+        }
     }
 
     #[test]
@@ -413,6 +464,7 @@ mod tests {
             .unwrap();
         let old = s.jekt_waiting_get("beeb", "old").unwrap().unwrap();
         assert_eq!((old.origin.as_str(), old.digest.as_str(), old.arrived_at), ("", "", 5), "the row from before the columns is still there");
+        assert_eq!(old.failed, None, "it does not say which checks failed, which is not that none did");
         let with = NewWaiting { origin: "atrium~1", digest: "d", ..new("beeb", "m-1", "drone", "agenty") };
         assert!(s.jekt_waiting_add(&with, 1_000).unwrap());
         let row = s.jekt_waiting_get("beeb", "m-1").unwrap().unwrap();

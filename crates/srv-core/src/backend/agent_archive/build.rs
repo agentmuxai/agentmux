@@ -114,10 +114,17 @@ pub(crate) fn build_in_pieces<W: Write + Seek>(
     if inputs.mstore.agent_cli_source_get(&def.id) == AgentCliSource::System {
         portable.cli_source = Some(CLI_SOURCE_SYSTEM.to_string());
     }
+    let look = |content_type: &str| inputs.mstore.agent_content_get(&def.id, content_type).ok().flatten().map(|c| c.content.trim().to_string()).filter(|c| !c.is_empty());
+    portable.color = look("ui:color");
+    portable.backdrop = look(crate::backend::agent_backdrop::CONTENT_TYPE);
     // Text a person wrote into the definition is cleaned like memory and history: a held value or a key-shaped word in the
     // description does not leave in the file.
     portable.description = clean(&portable.description, opts);
     portable.branch_label = clean(&portable.branch_label, opts);
+    // An agent made from a template has the template as its parent. That is no fork or worker: nothing is left behind.
+    if inputs.mstore.agent_def_get(&portable.parent_id).ok().flatten().is_some_and(|parent| parent.is_seeded == 1) {
+        portable.parent_id.clear();
+    }
     add_instructions(&mut portable, def, inputs, opts, &mut warnings);
     w.add_bytes("agent.json", &portable.to_json()?)?;
     add_initiatives(&mut w, def, inputs, opts)?;

@@ -1,6 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { typingOutsidePaneOf } from "@/util/focusutil";
 import clsx from "clsx";
 import { createEffect, createMemo, createSignal, For, type JSX, on, onCleanup, onMount, Show, untrack } from "solid-js";
 
@@ -34,7 +35,8 @@ interface CardGridProps<T> {
     detailId?: string;
     /** Names the details panel as a region ("GitHub details"); without it the panel has no role. */
     detailLabel?: (item: T) => string;
-    /** Move focus to the details panel when a card opens, so Tab continues in them (the panel follows the card's row). */
+    /** Move focus to the details panel when a card opens, so Tab continues in them (the panel follows the card's row).
+     *  Not while the caret is in another pane's text field. */
     focusDetails?: boolean;
     class?: string;
     ariaLabel?: string;
@@ -79,8 +81,9 @@ function useColumnCount(grid: () => HTMLElement | undefined, min: () => number, 
 
 /**
  * Brings the open card's details into view without moving the card above them out of it (detail-reveal.ts), and moves focus
- * into them when asked to. It runs again when a resize changes the column count, which moves the panel to the end of the
- * card's new row. Answers the ref for the details' element.
+ * into them when asked to. It runs when the open key changes, and only then: a list read again brings new items and the
+ * same key, which must not take the keyboard or scroll. A resize that changes the column count moves the panel to the end
+ * of the card's new row, which scrolls but moves no focus. Answers the ref for the details' element.
  */
 function useDetailReveal<T>(props: CardGridProps<T>, columns: () => number, cellOf: (key: string) => HTMLElement | undefined) {
     let detailRef: HTMLElement | undefined;
@@ -88,11 +91,14 @@ function useDetailReveal<T>(props: CardGridProps<T>, columns: () => number, cell
         if (key == null) return;
         requestAnimationFrame(() => {
             const card = cellOf(key);
-            if (detailRef && card) revealDetail(detailRef, card);
-            if (focus && props.focusDetails) detailRef?.focus({ preventScroll: true });
+            if (!detailRef || !card) return;
+            revealDetail(detailRef, card);
+            if (focus && props.focusDetails && !typingOutsidePaneOf(detailRef)) detailRef.focus({ preventScroll: true });
         });
     };
-    createEffect(on(() => props.selectedKey, (key) => reveal(key, true), { defer: true }));
+    // A memo: the getter behind `selectedKey` may read the list, and an effect on it alone would run on every new list.
+    const openKey = createMemo(() => props.selectedKey);
+    createEffect(on(openKey, (key) => reveal(key, true), { defer: true }));
     createEffect(on(columns, () => reveal(props.selectedKey, false), { defer: true }));
     return (el: HTMLElement) => (detailRef = el);
 }
@@ -114,9 +120,10 @@ function useQuestion<T>(
         const i = key == null ? -1 : keys().indexOf(key);
         return i < 0 || !props.renderAsk ? -1 : rowEnd(i, columns(), props.items.length);
     };
+    const askedKey = createMemo(() => props.askKey);
     createEffect(
         on(
-            () => props.askKey,
+            askedKey,
             (key, was) => {
                 if (key != null) {
                     requestAnimationFrame(() => {

@@ -75,6 +75,7 @@ fn the_handshake_initializes_then_starts_a_session_with_the_mcp_servers() {
     assert!(!fx.hide, "the handshake's answers stay in the transcript");
     let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": start["id"], "result": {"session": {"sessionId": "s1"}}}));
     assert_eq!(fx.session.as_deref(), Some("s1"));
+    assert!(fx.new_session, "a started session is a new conversation");
     assert_eq!(s.session_id(), Some("s1"));
 }
 
@@ -652,6 +653,7 @@ fn a_compaction_that_finds_the_session_unloaded_reopens_it_once() {
     assert_eq!(s.reopen(), None, "it is being opened: not asked again");
     let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&line), "result": {"session": {"sessionId": "s1"}}}));
     assert_eq!(fx.session.as_deref(), Some("s1"));
+    assert!(!fx.new_session, "a resumed one is not");
     assert!(s.compact().is_ok(), "the retry finds it open");
 }
 
@@ -927,6 +929,34 @@ fn a_session_started_on_the_model_asked_for_is_not_set_again() {
     assert_eq!(methods(&fx), ["model/list"]);
 }
 
+/// The person's command never waits unmarked where another agent's message is joined to it.
+#[test]
+fn a_persons_command_waiting_with_another_agents_message_keeps_its_mark() {
+    use crate::backend::blockcontroller::{deliver_agent_message_from, delete_controller, register_controller};
+    use crate::backend::message_origin::MessageOrigin;
+    let block = format!("msp-cmd-{}", uuid::Uuid::new_v4());
+    let c = Arc::new(MspController::new(block.clone(), None, None, None, None));
+    let (tx, _rx) = mpsc::channel::<String>(8);
+    let init = {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        inner.session.begin("C:/agents/m".into(), agentmux_mcp(), None)
+    };
+    register_controller(&block, c.clone());
+    deliver_agent_message_from(&block, "/review", None, MessageOrigin::user(), &[], None).unwrap();
+    deliver_agent_message_from(&block, "[JEKT:FROM=agent1 TO=me]\nhello", None, MessageOrigin::from_sender("agent1"), &[], None).unwrap();
+    let turn = {
+        let mut inner = c.inner.lock().unwrap();
+        let fx = inner.session.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
+        let start = id_of(&fx.send[1]);
+        let fx = inner.session.on_message(&json!({"jsonrpc": "2.0", "id": start, "result": {"session": {"sessionId": "s1"}, "viewCursor": ""}}));
+        fx.send.iter().map(|l| parse(l)).find(|m| m["method"] == "turn/start").expect("what waited is sent")
+    };
+    let text = turn["params"]["input"][0]["text"].as_str().unwrap().to_string();
+    assert!(text.starts_with("[USER:FROM=user TS=") && text.contains("/review") && text.ends_with("hello"), "{text}");
+    let _ = delete_controller(&block);
+}
+
 #[test]
 fn a_failed_turn_is_marked_before_its_end_is_published() {
     let controller = MspController::new("msp-failed".to_string(), None, None, None, None);
@@ -1086,4 +1116,77 @@ fn messages_that_waited_together_have_a_source_only_when_it_is_the_same_one() {
         let noted = fx.expect.as_ref().map(|w| (w.text.clone(), w.source.clone()));
         assert_eq!(noted, kept.then(|| ("one\n\ntwo".to_string(), person.clone())));
     }
+}
+
+/// What waits for a note runs when Muse is written the words: at once with a session open, else when it opens.
+#[tokio::test]
+async fn a_note_counts_as_delivered_only_once_muse_has_the_words() {
+    use crate::backend::message_origin::MessageOrigin;
+    use crate::backend::reactive::held_notes;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    for waits in [false, true] {
+        let block = if waits { "blk-msp-note-waits" } else { "blk-msp-note-now" };
+        let c = MspController::new(block.into(), Some(Arc::new(mps::Broker::new())), None, None, None);
+        let (tx, _stdin) = mpsc::channel(8);
+        let mut session = if waits { MspSession::new() } else { opened(None) };
+        let init = waits.then(|| session.begin("C:/a".into(), Map::new(), None));
+        {
+            let mut inner = c.inner.lock().unwrap();
+            inner.stdin_tx = Some(tx);
+            inner.session = session;
+        }
+        held_notes::hold(block, "note", "[AgentMux] a bulletin");
+        let seen = Arc::new(AtomicBool::new(false));
+        let flag = seen.clone();
+        held_notes::when_delivered(block, "note", "[AgentMux] a bulletin", move || flag.store(true, Ordering::SeqCst));
+        let (message, attached) = held_notes::attach(block, "news");
+        let record = RecordOrigin { origin: MessageOrigin::user(), notes: attached.note_texts(), resend: false, unshown: false };
+        c.send_message(message, None, Some(&record)).unwrap();
+        attached.queued();
+        if let Some(init) = init {
+            assert!(!seen.load(Ordering::SeqCst), "nothing has been written yet");
+            let mut inner = c.inner.lock().unwrap();
+            let fx = inner.session.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
+            let start = id_of(&fx.send[1]);
+            let fx = inner.session.on_message(&json!({"jsonrpc": "2.0", "id": start, "result": {"session": {"sessionId": "s1"}}}));
+            write_to_host(block, &mut inner, &fx);
+        }
+        assert!(seen.load(Ordering::SeqCst), "waits={waits}: written");
+    }
+}
+
+/// Two messages that waited for the session, of which one carries a note: they go as one turn with no single source, and
+/// the note has gone all the same.
+#[tokio::test]
+async fn a_note_in_one_of_two_waiting_messages_counts_as_delivered_when_muse_has_them() {
+    use crate::backend::message_origin::MessageOrigin;
+    use crate::backend::reactive::held_notes;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let block = "blk-msp-note-two";
+    let c = MspController::new(block.into(), Some(Arc::new(mps::Broker::new())), None, None, None);
+    let (tx, _stdin) = mpsc::channel(8);
+    let mut session = MspSession::new();
+    let init = session.begin("C:/a".into(), Map::new(), None);
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        inner.session = session;
+    }
+    held_notes::hold(block, "note", "[AgentMux] a bulletin");
+    let seen = Arc::new(AtomicBool::new(false));
+    let flag = seen.clone();
+    held_notes::when_delivered(block, "note", "[AgentMux] a bulletin", move || flag.store(true, Ordering::SeqCst));
+    let (message, attached) = held_notes::attach(block, "first");
+    let record = RecordOrigin { origin: MessageOrigin::user(), notes: attached.note_texts(), resend: false, unshown: false };
+    c.send_message(message, None, Some(&record)).unwrap();
+    attached.queued();
+    c.send_message("second".into(), None, Some(&RecordOrigin::new(MessageOrigin::user()))).unwrap();
+    {
+        let mut inner = c.inner.lock().unwrap();
+        let fx = inner.session.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
+        let start = id_of(&fx.send[1]);
+        let fx = inner.session.on_message(&json!({"jsonrpc": "2.0", "id": start, "result": {"session": {"sessionId": "s1"}}}));
+        write_to_host(block, &mut inner, &fx);
+    }
+    assert!(seen.load(Ordering::SeqCst), "written");
 }

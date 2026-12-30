@@ -46,6 +46,8 @@ mod popup;
 mod pane_geometry;
 #[cfg(target_os = "windows")]
 mod snap_preview;
+#[cfg(any(target_os = "macos", test))]
+pub(crate) mod first_press;
 #[cfg(target_os = "macos")]
 pub mod pane_hole_mask;
 #[cfg(target_os = "macos")]
@@ -104,6 +106,7 @@ pub fn post_close_window(state: &Arc<AppState>, label: &str) {
     close_after_panes::close_when_panes_are_gone(state, label);
     #[cfg(target_os = "windows")]
     {
+        state.browser_panes.close_with_window(state, label);
         let mut task = CloseWindowTask::new(state.clone(), label.to_string());
         post_task(ThreadId::UI, Some(&mut task));
     }

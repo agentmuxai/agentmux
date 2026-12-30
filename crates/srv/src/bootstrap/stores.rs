@@ -163,6 +163,8 @@ pub fn open_stores_and_migrate(config: &config::Config, version: &str, build_tim
     tracing::info!(withheld_keys, "withhold: the stored agent keys are registered");
     let (work_store, cron_store, jobs_are_the_hosts) = open_work_store(&identity_store, shared_store.clone(), &db_dir);
     backend::work_store_handle::attach(work_store.clone());
+    // Uses of learned skills are counted beside the skills themselves.
+    backend::learned_skills::usage::attach_stores(&mstore, &identity_store, &id_store);
     // Which folders a container agent can write is read from the panes here: named before anything asks.
     backend::fs_ops::container_folders::install(&mstore);
     // #3603: memory resolution finds the account an agent is linked to (the
@@ -195,6 +197,7 @@ pub fn open_stores_and_migrate(config: &config::Config, version: &str, build_tim
             tracing::info!(sealed, "forks: the mark of each now says which runtime its copied history came from");
         }
     }
+    redo_after_unlock(&mstore, &identity_store, &global_transcript_store);
     let (saga_log, saga_id_seed) = open_saga_log(&db_dir);
     ensure_initial_data(&mstore);
     recover_and_seed(&mstore, &id_store, &identity_store, &global_memory_recorder);
@@ -217,7 +220,21 @@ pub fn open_stores_and_migrate(config: &config::Config, version: &str, build_tim
     }
 }
 
-/// After seeding, before anything can sign in: a shared database that is there and did not open.
+/// What a locked keyring made this start leave undone is done once an unlock has brought the Vault key: the sealing
+/// passes, the token index, the keys withheld from transcripts and the forks' marks.
+fn redo_after_unlock(mstore: &Arc<Store>, identity_store: &Arc<Store>, transcripts: &Option<Arc<FileStore>>) {
+    let (mstore, identity_store, transcripts) = (mstore.clone(), identity_store.clone(), transcripts.clone());
+    crate::muxbus::delivery_status::on_vault_key_back(move || {
+        seal_and_attach_token_index(&mstore, &identity_store);
+        mstore.withhold_stored_keys();
+        if let Some(transcripts) = &transcripts {
+            backend::agent_session::fork_history::seal_existing_forks(transcripts, &mstore);
+        }
+    });
+}
+
+/// After seeding, before anything can sign in: a shared database that is there and did not open, or a shared folder this srv
+/// has given up, whose databases have no path here.
 fn guard_missing_shared_stores(mstore: &Arc<Store>, shared_store: &Option<Arc<Store>>, identity_store: &Arc<Store>) {
     guard_stand_in(
         mstore,
@@ -486,6 +503,26 @@ mod tests {
         std::fs::create_dir_all(root.path().join("shared")).unwrap();
         let (work, _, hosts) = open_host_work_stores(&own, Some(own_jobs));
         assert!(hosts && !Arc::ptr_eq(&work, &own), "the machine's queue");
+    }
+
+    /// A second AgentMux of another version runs without the shared folder until it is restarted alone. A sign-in saved in its
+    /// channel's own store is not in the database the next start opens, so it is refused with the reason, not taken.
+    #[test]
+    fn an_account_is_not_taken_by_a_srv_that_gave_the_shared_folder_up() {
+        let _guard = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let root = tempfile::tempdir().unwrap();
+        let _env = EnvRestore::set(&[("AGENTMUX_HOME_OVERRIDE", Some(root.path()))]);
+        let refusal = |deferred: bool| {
+            let channel = Arc::new(Store::open_in_memory().unwrap());
+            registry::shared_guard::FORCE_DEFERRED.with(|f| f.set(deferred));
+            // What a start has when neither shared database was opened.
+            guard_missing_shared_stores(&channel, &None, &channel);
+            registry::shared_guard::FORCE_DEFERRED.with(|f| f.set(false));
+            let saved = channel.agent_credential_save("agent", "client", "secret", "https://example.com/token");
+            saved.expect_err("the sign-in would be gone at the next start").to_string()
+        };
+        assert!(refusal(false).contains("could not open your accounts database"), "databases that did not open");
+        assert!(refusal(true).contains("another version is using your accounts"), "a folder given up");
     }
 
     /// `migrate` works on the folder whose `db/` the daemon opens, so the

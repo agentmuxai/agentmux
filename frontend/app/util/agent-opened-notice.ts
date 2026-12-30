@@ -38,7 +38,10 @@ async function nameFor(d: PaneAgentOpenedEvent, deps: AgentOpenedDeps): Promise<
 
 /** Handle one event. Returns whether this window put the notice up. */
 export async function handleAgentOpened(d: PaneAgentOpenedEvent | undefined, deps: AgentOpenedDeps): Promise<boolean> {
-    if (!d?.block_id || !deps.focused() || (await deps.isShowing(d.block_id))) return false;
+    // Focus is asked once the pane has had time to draw: a new floating pane can hold it for a moment before it is
+    // handed back (Linux). Each window waits the same time and asks for itself: a switch between windows has to fall
+    // between their timers, a few ms apart, for two of them or none to say it.
+    if (!d?.block_id || (await deps.isShowing(d.block_id)) || !deps.focused()) return false;
     const id = `agent-opened:${d.block_id}`;
     deps.onAction(`${id}:show`, () => deps.show(d.block_id, d.tab_id));
     deps.push({
@@ -49,6 +52,8 @@ export async function handleAgentOpened(d: PaneAgentOpenedEvent | undefined, dep
         timestamp: new Date().toISOString(),
         type: "info",
         expiration: Date.now() + NOTICE_MS,
+        // A toast with a button otherwise stays until it is acted on. Show is also kept in the notification list.
+        expiresWithActions: true,
         durableAction: { kind: "open-pane", blockId: d.block_id },
         actions: [{ label: t("browserPopups.show"), actionKey: `${id}:show` }],
     });

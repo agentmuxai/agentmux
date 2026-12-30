@@ -16,6 +16,7 @@ use std::collections::HashSet;
 use serde_json::{Map, Value};
 
 use super::msp_protocol as proto;
+use super::waiting_prompt::WaitingPrompt;
 use crate::backend::message_origin::RecordOrigin;
 
 /// What one line from the host asks of the controller.
@@ -32,6 +33,8 @@ pub(super) struct Effects {
     pub append: Vec<String>,
     /// A session the controller now drives, to persist as `agent:sessionid`.
     pub session: Option<String>,
+    /// That session is a new conversation, not one taken back.
+    pub new_session: bool,
     /// The turn started (`true`) or every turn ended (`false`).
     pub turn_active: Option<bool>,
     /// Every turn ended, the last one completed and not failed or cancelled.
@@ -51,6 +54,8 @@ pub(super) struct Effects {
     pub quota_refused: Option<(String, Option<u64>)>,
     /// A `turn/start` among `send` carries waiting words of one known source.
     pub expect: Option<Expect>,
+    /// The words that had waited, whoever they are from, and the place in `send` of the `turn/start` that carries them.
+    pub waited: Option<(usize, String)>,
     /// The host answered a `turn/start`: the request's id, and whether it refused it.
     pub turn_answered: Option<(u64, bool)>,
 }
@@ -90,8 +95,8 @@ pub(super) struct MspSession {
     session_id: Option<String>,
     /// The session couldn't open: nothing runs until the agent restarts.
     failed: bool,
-    /// Messages sent before the session opened, joined, and where they came from when all came from one place.
-    pending: Option<(String, Option<RecordOrigin>)>,
+    /// Messages sent before the session opened.
+    pub(super) pending: Option<WaitingPrompt>,
     /// `turn/start`s sent and not answered yet.
     turn_requests: HashSet<u64>,
     /// Turns the host started (or queued) that haven't completed.
@@ -224,11 +229,7 @@ impl MspSession {
         if self.failed {
             return Err("Muse Code couldn't open a session (see the error above). Fix that, then restart the agent.".to_string());
         }
-        self.pending = Some(match self.pending.take() {
-            // Joined into one prompt: it is from one source only when every part is.
-            Some((earlier, source)) => (format!("{earlier}\n\n{text}"), source.filter(|s| Some(s) == from)),
-            None => (text.to_string(), from.cloned()),
-        });
+        self.pending = Some(WaitingPrompt::new(text.to_string(), from.cloned()).behind(self.pending.take()));
         Ok(PromptOutcome::Queued { reopen: self.reopen() })
     }
 
@@ -371,10 +372,13 @@ impl MspSession {
                     self.session_id = Some(sid.to_string());
                     self.resume = None;
                     fx.session = Some(sid.to_string());
+                    fx.new_session = !was_resume;
                     self.move_to_chosen_model(sid, was_resume, fx); // before a waiting message's turn
-                    if let Some((text, source)) = self.pending.take() {
+                    if let Some(waiting) = self.pending.take() {
+                        let (text, source) = (waiting.to_string(), waiting.source().cloned());
                         let sid = sid.to_string();
                         let (request, line) = self.turn_start(&sid, &text);
+                        fx.waited = Some((fx.send.len(), text.clone()));
                         fx.expect = source.map(|source| Expect { text, source, request, line: fx.send.len() });
                         fx.send.push(line);
                         fx.turn_active = Some(true);

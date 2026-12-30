@@ -443,7 +443,7 @@ export class HistoryParser {
                     // seed is `lastContext` above.
                     continue;
                 }
-                const node = parser.parseLine(JSON.stringify(event));
+                const node = parser.parseStreamEvent(event);
                 putReleased(); // before `node`, as live
                 if (!node) continue;
                 const existing = indexById.get(node.id);

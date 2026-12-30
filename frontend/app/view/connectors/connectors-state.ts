@@ -10,10 +10,13 @@ import { createEffect, createMemo, createSignal, onCleanup, onMount, untrack, ty
 import type { BlockNodeModel } from "@/app/block/blocktypes";
 import { useAccountUseCounts } from "@/app/view/accounts/account-card";
 import { useMuxBusStatus, type MuxBusController } from "@/app/view/accounts/AgentMuxConnectPanel";
+import type { Way } from "@/app/view/accounts/GoogleConnectChoice";
 import { requestReconnect } from "@/app/view/accounts/oauth-account-state";
 import { useAgentDefinitions } from "@/app/view/agent/components/AgentPicker";
 import { IdentityViewModel } from "@/app/view/identity/identity-model";
+import { muxbusDelivery, muxbusOnlyLocked } from "@/store/muxbus-delivery";
 import { connectorEntries, connectorMatches, type ConnectorEntry } from "./connector-entries";
+import { connectWay, type GoogleRow } from "./google-tile";
 
 /** How long a card that has just connected shows "Connected" before it settles into its state. */
 export const CONNECTED_FLASH_MS = 2800;
@@ -37,6 +40,13 @@ export interface ConnectorsState {
     /** The open connected card's Connect section, to add another account, is showing (§4.10). */
     adding: Accessor<boolean>;
     setAdding: (open: boolean) => void;
+    /** The rows open inside the open tile (Google's services). */
+    openRows: Accessor<ReadonlySet<GoogleRow>>;
+    openRow: (row: GoogleRow) => void;
+    toggleRow: (row: GoogleRow) => void;
+    /** The latest link to a row: what a tile with nothing connected, which has no rows, opens its Connect at. */
+    link: Accessor<{ way: Way } | null>;
+    linkRow: (row: GoogleRow) => void;
     close: () => void;
     toggle: (e: ConnectorEntry) => void;
     /** Connect: opens the card's Connect section, or closes it when it is already showing. */
@@ -45,8 +55,6 @@ export interface ConnectorsState {
     openCustom: () => void;
     /** The live entry for a connector key, for details that stay open while its accounts change. */
     entryOf: (key: string) => ConnectorEntry | undefined;
-    /** `key` when it is open among `items`, else null: what a group's grid passes as its selected key. */
-    openIn: (items: Accessor<ConnectorEntry[]>) => string | null;
 }
 
 /**
@@ -107,6 +115,15 @@ function useConnectFlash(entries: Accessor<ConnectorEntry[]>, openKey: Accessor<
     };
 }
 
+/** AgentMux Cloud as the cards are told of it. With a locked keyring the status can't read the sign-in and says
+ *  "not connected"; delivery status knows better. */
+function cloudAccount(muxbus: MuxBusController) {
+    return () =>
+        muxbusOnlyLocked(muxbusDelivery())
+            ? { connected: false, valid: false, keyringLocked: true, email: muxbusDelivery()?.account_email ?? undefined }
+            : muxbus.status();
+}
+
 export function useConnectorsState(): ConnectorsState {
     // Block-free: account CRUD goes through the module-level RPC and cache, so the blockId and nodeModel are inert.
     const model = new IdentityViewModel("connectors:accounts", {} as BlockNodeModel);
@@ -120,8 +137,12 @@ export function useConnectorsState(): ConnectorsState {
     const [filter, setFilter] = createSignal("");
     const [openKey, setOpenKey] = createSignal<string | null>(null);
     const [adding, setAdding] = createSignal(false);
+    const [openRows, setOpenRows] = createSignal<ReadonlySet<GoogleRow>>(new Set());
+    const openRow = (row: GoogleRow) => setOpenRows((s) => new Set(s).add(row));
+    const [link, setLink] = createSignal<{ way: Way } | null>(null);
 
-    const entries = createMemo(() => connectorEntries(model.accountsAtom(), muxbus.status()));
+    const cloud = cloudAccount(muxbus);
+    const entries = createMemo(() => connectorEntries(model.accountsAtom(), cloud()));
     const shown = createMemo(() => entries().filter((e) => connectorMatches(e, filter(), muxbus.status()?.email)));
     const connected = () => shown().filter((e) => e.connected);
     const available = () => shown().filter((e) => !e.connected);
@@ -130,16 +151,21 @@ export function useConnectorsState(): ConnectorsState {
         flashes.parked(untrack(openKey));
         setOpenKey(null);
         setAdding(false);
+        setOpenRows(new Set<GoogleRow>());
+        setLink(null);
         model.setSelectedAccount(null);
     };
     const flashes = useConnectFlash(entries, openKey, () => close());
     const open = (e: ConnectorEntry, withAdd = false) => {
         if (!e.connected || withAdd) flashes.waiting(e);
         model.setSelectedAccount(null);
+        setOpenRows(new Set<GoogleRow>());
+        setLink(null);
         setAdding(withAdd);
         setOpenKey(e.key);
-        // One account: its details show at once, not behind a second click, unless Connect opened the card.
-        if (e.connected && e.accounts.length === 1 && !withAdd) model.setSelectedAccount(e.accounts[0]);
+        // One account: its details show at once, not behind a second click, unless Connect opened the card. Not
+        // Google's: its account lines keep Details closed.
+        if (e.connected && e.accounts.length === 1 && !withAdd && e.key !== "google") model.setSelectedAccount(e.accounts[0]);
     };
     const setAddingOpen = (v: boolean) => {
         if (!v) flashes.parked(untrack(openKey));
@@ -159,6 +185,19 @@ export function useConnectorsState(): ConnectorsState {
         flash: flashes.flash,
         adding,
         setAdding: setAddingOpen,
+        openRows,
+        openRow,
+        link,
+        linkRow: (row) => {
+            openRow(row);
+            setLink({ way: connectWay(row) });
+        },
+        toggleRow: (row) =>
+            setOpenRows((s) => {
+                const n = new Set(s);
+                if (!n.delete(row)) n.add(row);
+                return n;
+            }),
         close,
         toggle: (e) => (openKey() === e.key ? close() : open(e)),
         // A card that is not connected opens its Connect section as its details; a connected one, under its accounts.
@@ -179,6 +218,5 @@ export function useConnectorsState(): ConnectorsState {
             if (custom) open(custom, custom.connected);
         },
         entryOf: (key) => entries().find((e) => e.key === key),
-        openIn: (items) => items().find((e) => e.key === openKey())?.key ?? null,
     };
 }

@@ -10,6 +10,7 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use serde_json::json;
 use tower::ServiceExt;
 
 use super::person::Action;
@@ -329,6 +330,95 @@ async fn a_machine_that_is_already_paired_is_told_to_unpair_first() {
     let (status, answer) = post(&app, &state, "/agentmux/lan/pair/hello", "192.0.2.24", &hello(&seed, &id, &me, &sid(5), "loc:pat")).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(answer["error"].as_str().unwrap().contains("unpair"));
+}
+
+// ── A pairing that is never answered ───────────────────────────────────────────────────────────
+
+/// A machine to ask that takes the hello and answers `unreached` when asked how it went. Announced on `state`'s network as `id`.
+async fn asked_machine(state: &AppState, id: &str, unreached: serde_json::Value) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let status = move || {
+        let unreached = unreached.clone();
+        async move { axum::Json(json!({ "ok": true, "data": { "unreached": unreached } })) }
+    };
+    let router = axum::Router::new()
+        .route("/agentmux/lan/pair/hello", axum::routing::post(|| async { axum::Json(json!({ "ok": true, "data": {} })) }))
+        .route("/agentmux/lan/pair/status", axum::routing::post(status));
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let found = serde_json::from_value(json!({
+        "instance_id": "v0", "hostname": "study-pc", "version": "0.61.0", "address": "127.0.0.1", "port": port,
+        "auth_key": "k", "agents": [], "first_seen": 0, "last_seen": 0, "other_ttl_secs": 4500, "install_id": id
+    }))
+    .unwrap();
+    state.lan_discovery.seed_peers_for_test(vec![found]);
+}
+
+/// Press Pair on `id`; the new session's id.
+async fn press_pair(state: &AppState, id: &str) -> String {
+    let asked = super::person::act(state, Action { action: "ask".into(), install_id: id.into(), ..Default::default() }).await;
+    assert_eq!(asked.status(), StatusCode::OK);
+    body_of(asked).await["sid"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn the_asking_machine_stops_waiting_as_soon_as_the_other_says_it_could_not_connect_back() {
+    let _turn = TURN.lock().await;
+    *registry() = Default::default();
+    let (state, _d, _wan, _me) = machine();
+    let (_seed, _key, id) = remote(31);
+    let why = "couldn't reach that machine: error sending request for url (http://192.0.2.7:29701/agentmux/lan/pair/accept)";
+    asked_machine(&state, &id, json!(why)).await;
+    let sid = press_pair(&state, &id).await;
+    let me = super::me(&state).await.unwrap();
+    assert!(!super::look(&state, &me, &sid, &id, now()).await, "nothing left to wait for");
+    let view = registry().get(&sid).unwrap();
+    assert_eq!((view.phase, view.failed), (Phase::Failed, Some(format!("couldn't connect back: {why}"))));
+}
+
+#[tokio::test]
+async fn a_pairing_nobody_answers_ends_by_itself_after_two_minutes() {
+    let _turn = TURN.lock().await;
+    *registry() = Default::default();
+    let (state, _d, _wan, _me) = machine();
+    let (_seed, _key, id) = remote(32);
+    asked_machine(&state, &id, serde_json::Value::Null).await;
+    let sid = press_pair(&state, &id).await;
+    let me = super::me(&state).await.unwrap();
+    assert!(super::look(&state, &me, &sid, &id, now()).await, "still waiting");
+    assert!(!super::look(&state, &me, &sid, &id, now() + 121).await);
+    let view = registry().get(&sid).unwrap();
+    assert_eq!((view.phase, view.failed.as_deref()), (Phase::Failed, Some("no answer within two minutes")));
+}
+
+#[tokio::test]
+async fn the_status_question_is_told_only_that_this_machine_could_not_connect_back() {
+    let _turn = TURN.lock().await;
+    *registry() = Default::default();
+    let (state, _d, _wan, me) = machine();
+    let app = crate::server::build_router(state.clone());
+    let (seed, _key, id) = remote(33);
+    let (other_seed, _other_key, other) = remote(34);
+    let ask = |seed: [u8; 32], from: String, session: String| {
+        let head = wire::Head { sid: session, from, to: me.clone(), ts: now() };
+        wire::sign(&seed, wire::STATUS, &head, &NoticeData::default())
+    };
+    let heard = |body: Signed| {
+        let (app, state) = (app.clone(), state.clone());
+        async move {
+            let (status, answer) = post(&app, &state, "/agentmux/lan/pair/status", "192.0.2.33", &body).await;
+            assert_eq!(status, StatusCode::OK, "{answer}");
+            answer["data"]["unreached"].clone()
+        }
+    };
+    for (n, why, told) in [(9, "you cancelled the pairing", false), (10, "couldn't reach that machine: timed out", true)] {
+        let (status, _) = post(&app, &state, "/agentmux/lan/pair/hello", "192.0.2.33", &hello(&seed, &id, &me, &sid(n), "loc:pat")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(heard(ask(seed, id.clone(), sid(n))).await.is_null(), "nothing while it waits");
+        assert!(registry().cancel(&sid(n), why, now()));
+        assert_eq!(heard(ask(seed, id.clone(), sid(n))).await, if told { json!(why) } else { serde_json::Value::Null });
+    }
+    assert!(heard(ask(other_seed, other.clone(), sid(10))).await.is_null(), "only the machine that asked is told");
 }
 
 // ── The person's own steps ─────────────────────────────────────────────────────────────────────
@@ -658,4 +748,107 @@ async fn no_owed_notice_is_signed_for_a_machine_that_is_paired_again_or_being_pa
     // Paired again after the watcher read what is owed: the notice it was about to send is not signed.
     make_pairing(&state, Relation::Other, 99, "loc:pat").await;
     assert!(ops::owed_notice(&state, &me_state, &id).is_none());
+}
+
+/// The id the computer `install` is kept under.
+fn kept(wan: &WanIdentityStore, install: &str) -> String {
+    wan.lan_pairing_get(install).unwrap().unwrap().person_id
+}
+
+#[tokio::test]
+async fn another_persons_computer_is_not_given_an_id_i_had_earlier() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let earlier = super::me(&state).await.unwrap().person_id;
+    wan.lan_person_set("loc:11111111111111111111111111111111", "Me").unwrap();
+    let (theirs, _) = make_pairing(&state, Relation::Other, 130, &earlier).await;
+    assert_ne!(kept(&wan, &theirs), earlier);
+}
+
+#[tokio::test]
+async fn a_removed_persons_id_goes_back_only_to_the_install_that_had_it() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let (first, _) = make_pairing(&state, Relation::Other, 131, "loc:pat").await;
+    ops::end(&state, &first, "me").unwrap();
+    // Another install does not take over what was theirs.
+    let (second, _) = make_pairing(&state, Relation::Other, 132, "loc:pat").await;
+    assert_ne!(kept(&wan, &second), "loc:pat");
+    // The same install is who it was, so a block on it still holds.
+    let (again, _) = make_pairing(&state, Relation::Other, 131, "loc:patagain").await;
+    assert_eq!((again.as_str(), kept(&wan, &again).as_str()), (first.as_str(), "loc:pat"));
+}
+
+#[tokio::test]
+async fn an_id_chat_still_knows_is_not_given_to_a_new_computer() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    state.mstore.chat_block(&crate::backend::chat::rules::local_person(), "person:loc_gone", 1).unwrap();
+    let (theirs, _) = make_pairing(&state, Relation::Other, 133, "loc:gone").await;
+    assert_ne!(kept(&wan, &theirs), "loc:gone");
+
+    // Someone who left a group and is there only by a reaction.
+    use crate::backend::chat::{local_person, ChatConversationKind, ChatPrincipal, ChatPrincipalKind};
+    use crate::backend::storage::chat::{NewConversation, NewMessage};
+    let person = |id: &str| ChatPrincipal { kind: ChatPrincipalKind::Person, id: id.into(), name: "Lee".into() };
+    let new = NewConversation { kind: ChatConversationKind::Group, name: None, topic: None, members: vec![person("loc_left"), person("loc_stays")] };
+    let group = state.mstore.chat_conversation_create(&new, &local_person(), 1).unwrap().id;
+    let (said, _) = state.mstore.chat_post(&group, &local_person(), &NewMessage { body: "hello".into(), ..Default::default() }, 2).unwrap();
+    state.mstore.chat_react(&said.id, &person("loc_left"), "+", true, 3).unwrap();
+    state.mstore.chat_remove_member(&group, &person("loc_left"), "person:loc_left").unwrap();
+    let (theirs, _) = make_pairing(&state, Relation::Other, 137, "loc:left").await;
+    assert_ne!(kept(&wan, &theirs), "loc:left");
+}
+
+#[tokio::test]
+async fn someone_listed_in_a_group_another_computer_keeps_is_the_same_person_when_first_paired() {
+    use crate::backend::chat::{local_person, ChatAttachmentRef, ChatConversationKind, ChatPrincipal, ChatPrincipalKind, ChatRole};
+    use crate::backend::storage::chat::NewMessage;
+    use crate::backend::storage::chat_lan::Mirror;
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let dee = ChatPrincipal { kind: ChatPrincipalKind::Person, id: "loc_dee".into(), name: "Dee".into() };
+    let bob = ChatPrincipal { kind: ChatPrincipalKind::Person, id: "loc_bob".into(), name: "Bob".into() };
+    let members = vec![(bob.clone(), ChatRole::Member), (dee.clone(), ChatRole::Member), (local_person(), ChatRole::Member)];
+    let group = Mirror { id: "01-BOBS".into(), kind: ChatConversationKind::Group, name: String::new(), topic: String::new(), created: 5, members };
+    state.mstore.chat_mirror_conversation(&group, "install-bob", &local_person(), 5).unwrap();
+    let file = "ab".repeat(32);
+    let attachments = vec![ChatAttachmentRef { hash: file.clone(), name: "notes.txt".into() }];
+    state.mstore.chat_post("01-BOBS", &local_person(), &NewMessage { attachments, sending: true, ..Default::default() }, 6).unwrap();
+    let (theirs, _) = make_pairing(&state, Relation::Other, 138, "loc:dee").await;
+    assert_eq!(kept(&wan, &theirs), "loc:dee");
+    // What I sent into Bob's group goes to the computer that keeps it, not to another member's.
+    assert!(!state.mstore.chat_file_visible(&file, &dee, &theirs).unwrap());
+    assert!(state.mstore.chat_file_visible(&file, &bob, "install-bob").unwrap());
+}
+
+#[tokio::test]
+async fn a_computer_paired_again_over_its_record_is_not_given_an_id_i_have_had() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let (theirs, _) = make_pairing(&state, Relation::Other, 134, "loc:pat").await;
+    // The id it is kept under has since been one of mine.
+    wan.lan_person_set("loc:pat", "Me").unwrap();
+    wan.lan_person_set("loc:22222222222222222222222222222222", "Me").unwrap();
+    make_pairing(&state, Relation::Other, 134, "loc:pat").await;
+    assert_ne!(kept(&wan, &theirs), "loc:pat");
+}
+
+#[tokio::test]
+async fn theirs_then_mine_then_theirs_again_goes_back_only_to_an_id_that_is_not_mine() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    // What their computer was kept under, the id it has as my own computer, and whether it gets the first one back.
+    for (n, first, as_mine, back) in [
+        (135, "loc:pat", "loc:ffffffffffffffffffffffffffffffff", true),
+        (136, "loc:00000000000000000000000000000001", "loc:00000000000000000000000000000001", false),
+    ] {
+        let (id, _) = make_pairing(&state, Relation::Other, n, first).await;
+        ops::end(&state, &id, "me").unwrap();
+        make_pairing(&state, Relation::Own, n, as_mine).await;
+        ops::end(&state, &id, "me").unwrap();
+        make_pairing(&state, Relation::Other, n, "loc:patnew").await;
+        assert_eq!(kept(&wan, &id) == first, back, "{}", kept(&wan, &id));
+        ops::end(&state, &id, "me").unwrap();
+    }
 }

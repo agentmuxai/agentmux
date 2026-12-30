@@ -73,6 +73,9 @@ pub struct Due {
     pub env: String,
     /// What was said (`jekt_core::reliable::message_digest`): a copy of the message, sent again, has the same one.
     pub digest: String,
+    /// The name the envelope is addressed to, as its sender wrote it: the receipt goes out under it, whatever the pane is
+    /// called now, since the sender drops a receipt from any other name.
+    pub to: String,
 }
 
 /// What a v2 message proved, as the marker shows it.
@@ -301,6 +304,34 @@ pub fn pinned_by(wire_text: &str) -> Option<Again> {
     Some(Again { attempt: 2, expires: env.get("expires").and_then(|v| v.as_i64()), reply_by: env.get("reply_by").and_then(|v| v.as_i64()), quote: env.get("quote").cloned(), seq: env.get("seq").and_then(|v| v.as_u64()), chain: env.get("chain").cloned(), action: env.get("action").and_then(|v| v.as_str()).map(str::to_string) })
 }
 
+/// How far from the outbox's day still counts as that day: an id is made a moment before the envelope.
+const OUTBOX_DAY_SLACK_SECS: i64 = 60;
+
+/// The deadline (seconds) the sender of the checked envelope in `wire_text` asked for. `None` when it asked for none: a sending machine puts
+/// the outbox's day (`jekt_outbox::LIFETIME_SECS`) on every such message, and that says how long it is sent again, not when it
+/// stops being worth reading.
+///
+/// The day counts from when the message was first made, so neither its time on the way nor a clock that differs matters. A message
+/// sent again has a new `created` and its first `expires`; then the id, which starts with the time it was made, says when that was. It can be
+/// hours before the first envelope (a message kept for a peer that was off), so there a day or more may be the outbox's day, and is
+/// taken for it, as is an id that says no time: a message read late is better than one lost.
+pub fn asked_deadline(wire_text: &str) -> Option<i64> {
+    let wire: serde_json::Value = serde_json::from_str(wire_text.strip_prefix(PREFIX)?).ok()?;
+    let env = wire.get("envelope")?;
+    let (expires, created) = (env.get("expires")?.as_i64()?, env.get("created")?.as_i64()?);
+    let sent_again = env.get("attempt").and_then(|a| a.as_u64()).is_some_and(|n| n > 1);
+    let first_made = if sent_again { time_in_id(env.get("id")?.as_str()?).filter(|t| *t <= created)? } else { created };
+    let outbox_day = i64::try_from(super::jekt_outbox::LIFETIME_SECS).unwrap_or(i64::MAX);
+    let over_a_day = expires.saturating_sub(first_made).saturating_sub(outbox_day);
+    (over_a_day < -OUTBOX_DAY_SLACK_SECS || (!sent_again && over_a_day > OUTBOX_DAY_SLACK_SECS)).then_some(expires)
+}
+
+/// The time (seconds) a message id starts with, when it does (`<ms>-<pid>-<n>`).
+fn time_in_id(id: &str) -> Option<i64> {
+    let ms = id.split_once('-')?.0;
+    (ms.len() == 13).then(|| ms.parse::<i64>().ok()).flatten().map(|ms| ms / 1000)
+}
+
 /// [`wrap`] for a message sent again: the same envelope with a new `created`, `attempt` set and a new signature (Jekt 2.1, section 3).
 /// `None` as [`wrap`] is.
 pub fn wrap_again(out: &Outgoing<'_>, seed: &[u8], again: &Again) -> Option<String> {
@@ -493,7 +524,7 @@ fn open_carried(message: &str, expect: &Expect<'_>, registry: &dyn super::jekt_s
         },
         (true, None) => return Inbound::Refused(Refusal::UnsupportedBody),
     };
-    let due = (env.receipt == Some(true)).then(|| due_of(&env.id, &wire["envelope"])).flatten();
+    let due = (env.receipt == Some(true)).then(|| due_of(&env.id, &env.to.agent, &wire["envelope"])).flatten();
     let quote = env.quote.as_ref().map(|q| Box::new(check_quote_of(q, &env, expect)));
     // A message that asks for a sensitive action without a verified chain is refused here (Jekt 2.2, section 6.3).
     let chain = match super::jekt_chain_open::check(&env, quote.as_deref(), expect) {
@@ -526,10 +557,10 @@ fn open_unkeyed(wire: &serde_json::Value, expect: &Expect<'_>) -> Inbound {
 }
 
 /// The receipt owed for the envelope `value`, whose id is `id`: the hash of its signed bytes and the digest of what it says.
-fn due_of(id: &str, value: &serde_json::Value) -> Option<Box<Due>> {
+fn due_of(id: &str, to: &str, value: &serde_json::Value) -> Option<Box<Due>> {
     let env = envelope::envelope_hash(value).ok()?;
     let digest = jekt_core::reliable::message_digest(value).ok()?;
-    Some(Box::new(Due { msg: id.to_string(), env, digest }))
+    Some(Box::new(Due { msg: id.to_string(), env, digest, to: to.to_string() }))
 }
 
 /// An envelope that names a service (draft part 4, section 4): the key is the one the registry holds for that name and `from.key`,
@@ -625,6 +656,32 @@ mod tests {
         let Inbound::V2 { delivery: c, .. } = open_at(&other, NOW + 45) else { panic!("opens") };
         assert_ne!(c.due.unwrap().digest, b.digest);
         assert!(pinned_by("not an envelope").is_none());
+    }
+
+    #[test]
+    fn only_a_deadline_the_sender_asked_for_is_one() {
+        let day = super::super::jekt_outbox::LIFETIME_SECS;
+        let first = |msgid: &'static str, expires_in| wrap(&Outgoing { msgid, terms: Terms { expires_in, ..Terms::default() }, ..out("hello") }, &seed()).unwrap();
+        let again = |msgid: &'static str, expires_in, after: i64| {
+            let pinned = pinned_by(&first(msgid, expires_in)).unwrap();
+            wrap_again(&Outgoing { msgid, created: NOW + after, ..out("hello") }, &seed(), &pinned).unwrap()
+        };
+        let id = "1796000000000-42-0";
+        assert_eq!(asked_deadline(&first(id, None)), None);
+        assert_eq!(asked_deadline(&first(id, Some(day))), None, "the outbox's day");
+        assert_eq!(asked_deadline(&first(id, Some(36 * 3_600))), Some(NOW + 36 * 3_600));
+        assert_eq!(asked_deadline(&first(id, Some(600))), Some(NOW + 600));
+        assert_eq!(asked_deadline(&first(id, Some(day - 3_600))), Some(NOW + day as i64 - 3_600));
+        // Sent again hours later, each is what it was.
+        for after in [40, 3 * 3_600, 20 * 3_600] {
+            assert_eq!(asked_deadline(&again(id, Some(day), after)), None, "{after}");
+            assert_eq!(asked_deadline(&again(id, Some(day - 3_600), after)), Some(NOW + day as i64 - 3_600), "{after}");
+        }
+        // An id made a moment before the envelope, one made hours before (held for a peer that was off), and one that says no time.
+        assert_eq!(asked_deadline(&again("1795999998000-42-0", Some(day), 3_600)), None);
+        assert_eq!(asked_deadline(&again("1795980000000-42-0", Some(day), 3_600)), None);
+        assert_eq!(asked_deadline(&again("req-lan-v2", Some(600), 40)), None);
+        assert_eq!(asked_deadline("not an envelope"), None);
     }
 
     #[test]

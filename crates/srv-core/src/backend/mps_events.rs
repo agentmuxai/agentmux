@@ -98,6 +98,8 @@ events! {
     AgentMessageAccepted: super::mps::EVENT_AGENT_MESSAGE_ACCEPTED => crate::backend::blockcontroller::MessageAcceptedEvent,
     /// A message reached srv while the agent's process was still alive, so it waits for it to end.
     AgentMessageQueued: super::mps::EVENT_AGENT_MESSAGE_QUEUED => crate::backend::blockcontroller::MessageQueuedEvent,
+    /// Messages the person typed in a pane its agent has left are in the agent's message box (`sagas::return_typed`).
+    AgentWordsReturned: super::mps::EVENT_AGENT_WORDS_RETURNED => WordsReturnedEvent,
     /// A message between two agents was handled by this srv (`message_flow`): ids and times, never its text.
     MessageFlow: super::mps::EVENT_MESSAGE_FLOW => crate::backend::message_flow::MessageFlowEvent,
     /// One of this machine's agent containers changed (`container_status`): names and states, nothing from inside it.
@@ -876,6 +878,10 @@ pub struct IncidentEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub evidence: Option<String>,
+    /// When it was closed, for one that srv closed itself: the window takes its notice away.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub acknowledged_at_ms: Option<u64>,
 }
 
 impl From<&agentmux_common::incidents::Incident> for IncidentEvent {
@@ -889,6 +895,7 @@ impl From<&agentmux_common::incidents::Incident> for IncidentEvent {
             did: i.did.clone(),
             lost: i.lost.clone(),
             evidence: i.evidence.clone(),
+            acknowledged_at_ms: i.acknowledged_at_ms,
         }
     }
 }
@@ -910,6 +917,35 @@ pub struct ResumeRetryEvent {
     #[serde(rename = "startedAt", skip_serializing_if = "Option::is_none")]
     #[ts(rename = "startedAt", optional)]
     pub started_at: Option<String>,
+}
+
+/// A message the person typed that nothing had run, as they typed it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct ReturnedMessage {
+    pub text: String,
+    pub files: Vec<crate::backend::rpc_types::AttachmentRef>,
+    /// The pane held it for an outage, and holds it no more. Not set: it waited in the agent's queue.
+    pub held: bool,
+}
+
+/// The `agent-words-returned` event's payload (`mps_events::AgentWordsReturned`).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct WordsReturnedEvent {
+    /// The pane the messages waited in.
+    pub from_block: String,
+    /// The pane that has the agent now; the same one when the agent left this AgentMux.
+    pub to_block: String,
+    pub agent_id: String,
+    /// In the order typed.
+    pub messages: Vec<ReturnedMessage>,
+    /// All of them are in the agent's stored draft too, which a message box reads when it opens.
+    pub in_draft: bool,
+    /// When the last of them was put there, in Unix ms: a message box that read a draft stored before this has not all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub draft_saved_at: Option<i64>,
 }
 
 /// `schema()` and `per_id_schema()` as the JSON the event-schema export writes: one row per event,

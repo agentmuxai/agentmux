@@ -413,8 +413,20 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
             "A tester tries the work before it ships.",
             "A steward looks after one computer: its disk space, its updates and its agents.",
         ]);
+        expect(roles.textContent).toContain(
+            "Ask your foreman first, before you do anything by hand. Nearly everything can be done by asking: setting up drones, setting up the org chart, working on the Kanban, assigning tasks, creating new agents, even building out the whole organization.",
+        );
         expect(roles.textContent).toContain("You can still talk to any agent directly.");
-        expect([...roles.querySelectorAll("strong")].map((el) => el.textContent)).toEqual(["operator", "foreman", "leader", "worker", "specialist", "tester", "steward"]);
+        expect([...roles.querySelectorAll("strong")].map((el) => el.textContent)).toEqual([
+            "operator",
+            "foreman",
+            "leader",
+            "worker",
+            "specialist",
+            "tester",
+            "steward",
+            "Ask your foreman first",
+        ]);
     });
 
     it("says AgentMux keeps its own copy of every harness, with no exceptions to link", async () => {
@@ -722,12 +734,57 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
         await waitFor(() => expect(model.launchAgentDefinition).toHaveBeenCalledTimes(1));
         expect(RpcApi.ForkAgentDefinitionCommand).toHaveBeenCalledWith(
             {},
-            { source_id: "user-maks", branch_label: "X #2" }
+            // Said before the fork is made, so srv can make nothing when the history could not follow.
+            { source_id: "user-maks", branch_label: "X #2", carries_history: true }
         );
         const [launchedDef, overrides] = model.launchAgentDefinition.mock.calls[0];
         expect(launchedDef.id).toBe("forked-def");
         expect(overrides.continueSessionId).toBe("sid-parent-123");
         expect(overrides.forkSession).toBe(true);
+    });
+
+    it("handleFork says in the pane why the history wasn't copied", async () => {
+        const forkedDef = baseDef({ id: "forked-def", slug: "x-2", name: "X #2", parent_id: "user-maks" });
+        vi.mocked(RpcApi.ForkAgentDefinitionCommand).mockResolvedValue(forkedDef);
+        vi.mocked(RpcApi.CopyForkHistoryCommand).mockRejectedValueOnce(new Error("KEYRING_LOCKED: The keyring is locked. Unlock it first, then fork."));
+
+        const model = makeMockModel();
+        model.launchAgentDefinition.mockResolvedValue(true);
+        render(() => <AgentPicker model={model as any} />);
+        fireEvent.click(await screen.findByTestId("fork-trigger"));
+
+        await waitFor(() =>
+            expect(RpcApi.SetMetaCommand).toHaveBeenCalledWith(expect.anything(), {
+                oref: `block:${model.blockId}`,
+                meta: { "quickfork:historyNotCopied": { agentId: "forked-def", reason: "The keyring is locked. Unlock it first, then fork." } },
+            })
+        );
+    });
+
+    it("a fork held for a shared folder still says in the pane why the history wasn't copied, after Go ahead", async () => {
+        const forkedDef = baseDef({ id: "forked-def", slug: "x-2", name: "X #2", parent_id: "user-maks" });
+        vi.mocked(RpcApi.ForkAgentDefinitionCommand).mockResolvedValue(forkedDef);
+        vi.mocked(RpcApi.CopyForkHistoryCommand).mockRejectedValueOnce(new Error("KEYRING_LOCKED: The keyring is locked. Unlock it first, then fork."));
+
+        const model = makeMockModel() as ReturnType<typeof makeMockModel> & { sharedFolder?: unknown };
+        model.launchAgentDefinition.mockImplementationOnce(async (agent: AgentDefinition, overrides: unknown) => {
+            model.sharedFolder = {
+                hostName: agent.name,
+                overlaps: [{ host_id: agent.id, host_name: agent.name, container_id: "c1", container_name: "Aria", folder: "/w" }],
+                launch: { agent, overrides },
+            };
+            return false;
+        });
+        model.launchAgentDefinition.mockResolvedValue(true);
+        render(() => <AgentPicker model={model as any} />);
+        fireEvent.click(await screen.findByTestId("fork-trigger"));
+        fireEvent.click(await screen.findByRole("button", { name: /go ahead/i }));
+
+        await waitFor(() => expect(model.launchAgentDefinition).toHaveBeenCalledTimes(2));
+        expect(RpcApi.SetMetaCommand).toHaveBeenCalledWith(expect.anything(), {
+            oref: `block:${model.blockId}`,
+            meta: { "quickfork:historyNotCopied": { agentId: "forked-def", reason: "The keyring is locked. Unlock it first, then fork." } },
+        });
     });
 
     // reagent's review of PR #2725 — a row whose agent hasn't emitted a
@@ -749,6 +806,7 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
         const [, overrides] = model.launchAgentDefinition.mock.calls[0];
         expect(overrides.continueSessionId).toBeUndefined();
         expect(overrides.forkSession).toBeUndefined();
+        expect(vi.mocked(RpcApi.ForkAgentDefinitionCommand).mock.calls[0][1]).not.toHaveProperty("carries_history");
     });
 
     // Resuming a stopped agent from My Agents is the person opening it: the agent opens with its update.

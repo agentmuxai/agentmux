@@ -170,9 +170,9 @@ export const cefBrowserPanes: BrowserPaneHostApi = {
     respondMediaPermission: async (requestId, allow) => {
         await invokeCommand("pane_media_permission_respond", { requestId, allow });
     },
-    revokeMedia: async (blockId) => {
-        await invokeCommand("pane_media_revoke", { blockId });
-    },
+    mediaQuestions: () => invokeCommand<PaneMediaQuestion[]>("pane_media_questions", { window_label: ownWindowLabel() }),
+    mediaCaptures: () => invokeCommand<PaneMediaCapture[]>("pane_media_captures", { window_label: ownWindowLabel() }),
+    revokeMedia: (blockId) => invokeCommand<{ live: boolean; capturing: boolean }>("pane_media_revoke", { blockId }),
 };
 
 /** `AppApi.reclaimWindowFocus` on CEF. */
@@ -253,6 +253,9 @@ export const cefWindows: WindowHostApi = {
     },
     setModalOpen: async (windowLabel, open) => {
         await invokeCommand("set_modal_open", { label: windowLabel, open });
+    },
+    setTabAreas: async (windowLabel, areas) => {
+        await invokeCommand("set_tab_areas", { label: windowLabel, ...areas });
     },
     getFloatingRedockTarget: (windowLabel) =>
         invokeCommand<{ block_id?: string; dir?: number }>("get_floating_redock_target", { window_label: windowLabel }),

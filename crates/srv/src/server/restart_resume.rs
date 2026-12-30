@@ -33,6 +33,7 @@ use super::app_api::agent_attach::{desired_of, stopped_this_run, DESIRED_RUNNING
 use super::AppState;
 
 mod handover;
+pub(super) mod lock_wait;
 
 /// How long after startup the resume runs: long enough for srv to be up and the first windows to ask
 /// for their panes. It does not wait for the windows to finish: a window that shows an agent first is
@@ -50,9 +51,15 @@ const SLOW_START: Duration = Duration::from_secs(60);
 /// ([`record_running_at_exit`]).
 const RUNNING_FILE: &str = "agentmux-running-at-exit.json";
 
+/// Beside it, the agents no block of this channel brings back ([`start_extra`]'s) that the last exit left unstarted:
+/// those waiting for the keyring's unlock, and those that start had not come to.
+const EXTRA_FILE: &str = "agentmux-extra-at-exit.json";
+
 /// The agents the last exit left running that this start has not resumed yet: a second exit before
 /// the resume ran carries them into its own list.
 static PENDING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// [`PENDING`], for [`EXTRA_FILE`].
+static PENDING_EXTRA: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// An agent that start-up would have started, had its account not been out of quota.
 #[derive(Clone, Debug)]
@@ -88,9 +95,10 @@ pub(crate) async fn record_running_at_exit(state: &AppState, ids: &[String]) {
     let st = state.clone();
     let ids: HashSet<String> = ids.iter().cloned().collect();
     let pending = PENDING.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let running = tokio::task::spawn_blocking(move || to_record(&st, &ids, pending)).await.unwrap_or_default();
+    let pending_extra = PENDING_EXTRA.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let (running, extra) = tokio::task::spawn_blocking(move || (to_record(&st, &ids, pending), extra_to_record(&st, pending_extra))).await.unwrap_or_default();
     if let Some(paths) = agentmux_common::DataPaths::from_env() {
-        save_exit_snapshot(&EXIT_SNAPSHOT, &paths.instance_dir, &running);
+        save_exit_snapshot(&EXIT_SNAPSHOT, &paths.instance_dir, &running, &extra);
         // And every agent that is up, with or without a pane, for a server of another channel with no windows to take over (the desktop quits, Headless starts).
         let up: Vec<String> = super::agent_lifecycle::live_agents(state).into_iter().map(|l| l.uid).collect();
         handover::record_exit(&paths.state_dir, &crate::backend::reactive::registry::local_channel_id(), agentmux_common::server_kind::server_kind().name(), agentmux_common::time::now_ms_u64(), &up);
@@ -127,14 +135,14 @@ async fn say_who_was_woken_not_wanted(state: &AppState) {
 
 /// The list [`record_running_at_exit`] saves: the parked agents of `ids` that are up, the `pending` ones, the host
 /// agents left stopped for the person's go-ahead that nobody has answered, and those still waiting for the end of their
-/// account's limit. BLOCKING (store reads).
+/// account's limit or of the keyring's lock. BLOCKING (store reads).
 fn to_record(state: &AppState, ids: &HashSet<String>, pending: Vec<String>) -> Vec<String> {
     let Ok(blocks) = super::app_api::agent_block::blocks_in_tabs_or_parked(&state.mstore) else {
         return Vec::new();
     };
     let waiting = waiting_for_the_person();
     let limited: Vec<String> = left_for_limit().values().filter(|left| left.parked).map(|left| left.uid.clone()).collect();
-    let pending = without_stopped(state, pending.into_iter().chain(waiting).chain(limited).collect());
+    let pending = without_stopped(state, pending.into_iter().chain(waiting).chain(limited).chain(lock_wait::parked_uids()).collect());
     let uids: Vec<String> = blocks
         .into_iter()
         .filter(|(block, tab)| tab.is_none() && ids.contains(&block.oid))
@@ -191,7 +199,12 @@ fn with_pending(mut running: Vec<String>, pending: &[String]) -> Vec<String> {
 }
 
 fn write_running(dir: &Path, uids: &[String]) {
-    let path = dir.join(RUNNING_FILE);
+    write_list(dir, RUNNING_FILE, uids);
+}
+
+/// The list in the file `name`; none removes it.
+fn write_list(dir: &Path, name: &str, uids: &[String]) {
+    let path = dir.join(name);
     if uids.is_empty() {
         let _ = std::fs::remove_file(&path);
         return;
@@ -202,30 +215,47 @@ fn write_running(dir: &Path, uids: &[String]) {
         .and_then(|bytes| std::fs::write(&tmp, bytes).map_err(|e| e.to_string()))
         .and_then(|()| std::fs::rename(&tmp, &path).map_err(|e| e.to_string()));
     if let Err(e) = written {
-        tracing::warn!(path = %path.display(), error = %e, "restart resume: could not save the agents running at exit");
+        tracing::warn!(path = %path.display(), error = %e, "restart resume: could not save the agents an exit leaves to the next start");
     }
 }
 
 /// The agents the last exit left running. The file stays until the resume has run ([`clear_running`]),
 /// so a crash during the wait does not lose them.
 fn read_running(dir: &Path) -> Vec<String> {
-    std::fs::read(dir.join(RUNNING_FILE)).ok().and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok()).unwrap_or_default()
+    read_list(dir, RUNNING_FILE)
 }
 
-/// The resume has run: the list is spent.
+fn read_list(dir: &Path, name: &str) -> Vec<String> {
+    std::fs::read(dir.join(name)).ok().and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok()).unwrap_or_default()
+}
+
+/// The resume has run: the lists are spent.
 fn clear_running(dir: &Path) {
     let _ = std::fs::remove_file(dir.join(RUNNING_FILE));
+    let _ = std::fs::remove_file(dir.join(EXTRA_FILE));
+}
+
+/// [`EXTRA_FILE`]'s list at an exit: the `pending` agents and those waiting for the unlock. BLOCKING (store reads).
+fn extra_to_record(state: &AppState, pending: Vec<String>) -> Vec<String> {
+    without_stopped(state, with_pending(pending, &lock_wait::extra_uids()))
+}
+
+/// The agents this start's [`start_extra`] is given: the ones `handed_over` to it now, and the ones the last exit left
+/// ([`EXTRA_FILE`]), which no handover names again.
+fn extra_at_start(dir: Option<&Path>, handed_over: Vec<String>) -> Vec<String> {
+    with_pending(dir.map(|d| read_list(d, EXTRA_FILE)).unwrap_or_default(), &handed_over)
 }
 
 /// Whether this run's exit has already written its own list. Held while the file is written or
 /// removed, so the resume's cleanup and an exit's write never interleave.
 static EXIT_SNAPSHOT: Mutex<bool> = Mutex::new(false);
 
-/// An exit's list: written, and from now on the resume's cleanup leaves the file alone (an exit that
-/// overlaps the delayed resume would otherwise lose the list it just saved).
-fn save_exit_snapshot(recorded: &Mutex<bool>, dir: &Path, uids: &[String]) {
+/// An exit's lists: written, and from now on the resume's cleanup leaves the file alone (an exit that
+/// overlaps the delayed resume would otherwise lose what it just saved).
+fn save_exit_snapshot(recorded: &Mutex<bool>, dir: &Path, uids: &[String], extra: &[String]) {
     let mut recorded = recorded.lock().unwrap_or_else(|e| e.into_inner());
     write_running(dir, uids);
+    write_list(dir, EXTRA_FILE, extra);
     *recorded = true;
 }
 
@@ -246,6 +276,7 @@ pub(crate) fn install(state: &AppState) {
         let state = for_limits.clone();
         Box::pin(async move { start_after_limit(&state, &block_id).await })
     }));
+    lock_wait::install(&state);
     // Read now, and kept until the resume has run: an exit before then carries these agents into its own list.
     let dir = agentmux_common::DataPaths::from_env().map(|p| p.instance_dir);
     let running_at_exit = dir.as_deref().map(read_running).unwrap_or_default();
@@ -260,16 +291,20 @@ pub(crate) fn install(state: &AppState) {
     } else {
         Vec::new()
     };
+    let handed_over = extra_at_start(dir.as_deref(), handed_over);
+    *PENDING_EXTRA.lock().unwrap_or_else(|e| e.into_inner()) = handed_over.clone();
     tokio::spawn(async move {
         tokio::time::sleep(DELAY).await;
         let n = run_once_with(&state, &running_at_exit).await;
         let extra = start_extra(&state, &handed_over).await;
         PENDING.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        // The ones the lock held back are in its list by now.
+        PENDING_EXTRA.lock().unwrap_or_else(|e| e.into_inner()).clear();
         if let Some(dir) = &dir {
             spend_start_snapshot(&EXIT_SNAPSHOT, dir);
         }
         // Always one line: a start that logs nothing cannot be told from a resume that never ran.
-        tracing::info!(resumed = n, on_exit_list = running_at_exit.len(), handed_over = handed_over.len(), started_by_handover_or_auto_start = extra, "restart resume: started the parked agents that were running");
+        tracing::info!(resumed = n, on_exit_list = running_at_exit.len(), handed_over_or_left_unstarted = handed_over.len(), started_by_handover_or_auto_start = extra, "restart resume: started the parked agents that were running");
     });
 }
 
@@ -472,7 +507,7 @@ fn extra_still_wanted(state: &AppState, uid: &str) -> bool {
 }
 
 /// Starts, with no pane, the agents that no block of this channel brings back: the `handed_over` ones (running when the desktop of
-/// another channel quit) and the `auto_start` ones, each once, after the parked agents that were running here. An agent that
+/// another channel quit, or left unstarted by the last exit: [`extra_at_start`]) and the `auto_start` ones, each once, after the parked agents that were running here. An agent that
 /// already runs, one stopped in this run and one another AgentMux on this computer holds (the start's own lease check refuses it)
 /// are left. A stop recorded in an earlier run does not hold an `auto_start` agent back: the person asked for it to start with
 /// AgentMux. With the setting that keeps agents without a pane off (`agents:always_available`) nothing is started, as for the parked
@@ -507,7 +542,10 @@ async fn start_extra(state: &AppState, handed_over: &[String]) -> usize {
             Err(e) if e.contains(crate::backend::folder_overlap::OPEN_REFUSAL_CODE) => {
                 tracing::warn!(agent = %uid, "restart resume: left stopped, it waits for the person's go-ahead for a shared folder");
             }
-            Err(e) => tracing::warn!(agent = %uid, "restart resume: could not start it (handed over or auto start): {e}"),
+            Err(e) => {
+                tracing::warn!(agent = %uid, "restart resume: could not start it (handed over or auto start): {e}");
+                lock_wait::note_if_locked(lock_wait::Waiting::Extra { uid: uid.clone() });
+            }
         }
         if i < last {
             tokio::time::sleep(GAP).await;
@@ -519,13 +557,31 @@ async fn start_extra(state: &AppState, handed_over: &[String]) -> usize {
 /// The person went ahead with every pair that held parked agent `uid` (its block `block_id`) stopped at restart: it
 /// comes back as restart resume would have started it, unless something started or stopped it since.
 pub(crate) async fn resume_after_go_ahead(state: &AppState, uid: &str, block_id: &str) {
-    let c = Candidate { uid: uid.to_string(), block_id: block_id.to_string(), last_active_ms: 0, was_running: true };
+    resume_one(state, uid, block_id, true, "the person's go-ahead").await;
+}
+
+/// Starts the parked agent `uid` once what held it back is over (`after`), if it is still one to start.
+async fn resume_one(state: &AppState, uid: &str, block_id: &str, was_running: bool, after: &str) {
+    let c = Candidate { uid: uid.to_string(), block_id: block_id.to_string(), last_active_ms: 0, was_running };
     if !still_wanted(state, &c) {
         return;
     }
     match super::app_api::agent_attach::start_agent_without_eviction(state, uid).await {
-        Ok(_) => tracing::info!(agent = %uid, "restart resume: started after the person's go-ahead"),
-        Err(e) => tracing::warn!(agent = %uid, "restart resume: could not start it after the person's go-ahead: {e}"),
+        Ok(_) => tracing::info!(agent = %uid, "restart resume: started after {after}"),
+        Err(e) => {
+            tracing::warn!(agent = %uid, "restart resume: could not start it after {after}: {e}");
+            lock_wait::note_if_locked(lock_wait::Waiting::Parked { uid: uid.to_string(), block_id: block_id.to_string(), was_running });
+        }
+    }
+}
+
+/// [`start_extra`]'s one agent, when the keyring's lock held it back.
+async fn start_extra_one(state: &AppState, uid: &str) {
+    if !crate::sagas::park_agents::enabled(state) || !extra_still_wanted(state, uid) {
+        return;
+    }
+    if let Err(e) = super::app_api::agent_attach::start_agent_without_eviction(state, uid).await {
+        tracing::warn!(agent = %uid, "restart resume: could not start it after the keyring was unlocked: {e}");
     }
 }
 
@@ -534,6 +590,11 @@ pub(crate) async fn resume_after_go_ahead(state: &AppState, uid: &str, block_id:
 pub(crate) async fn start_after_limit(state: &AppState, block_id: &str) {
     let Some(left) = left_for_limit().remove(block_id) else { return };
     let uid = left.uid.clone();
+    let after_lock = if left.parked {
+        lock_wait::Waiting::Parked { uid: uid.clone(), block_id: block_id.to_string(), was_running: left.was_running }
+    } else {
+        lock_wait::Waiting::InTab { block_id: block_id.to_string() }
+    };
     let (st, block) = (state.clone(), block_id.to_string());
     if !tokio::task::spawn_blocking(move || still_left_for_limit(&st, &block, left)).await.unwrap_or(false) {
         return;
@@ -545,7 +606,10 @@ pub(crate) async fn start_after_limit(state: &AppState, block_id: &str) {
             tracing::warn!(agent = %uid, "restart resume: left stopped, it waits for the person's go-ahead for a shared folder");
             super::app_api::folder_overlap::ask_for_resumed(state, &uid, block_id);
         }
-        Err(e) => tracing::warn!(agent = %uid, "restart resume: could not start it after its account's limit: {e}"),
+        Err(e) => {
+            tracing::warn!(agent = %uid, "restart resume: could not start it after its account's limit: {e}");
+            lock_wait::note_if_locked(after_lock);
+        }
     }
 }
 
@@ -603,7 +667,10 @@ pub(crate) async fn run_once_with(state: &AppState, running_at_exit: &HashSet<St
                 tracing::warn!(agent = %c.uid, "restart resume: left stopped, it waits for the person's go-ahead for a shared folder");
                 super::app_api::folder_overlap::ask_for_resumed(state, &c.uid, &c.block_id);
             }
-            Err(e) => tracing::warn!(agent = %c.uid, "restart resume: could not start it: {e}"),
+            Err(e) => {
+                tracing::warn!(agent = %c.uid, "restart resume: could not start it: {e}");
+                lock_wait::note_if_locked(lock_wait::Waiting::Parked { uid: c.uid.clone(), block_id: c.block_id.clone(), was_running: c.was_running });
+            }
         }
         if i < last {
             tokio::time::sleep(GAP).await;

@@ -21,13 +21,14 @@
 //!    the job stays open for whatever the block starts next. `Drop` closes
 //!    it, which `KILL_ON_JOB_CLOSE` turns into the same kill.
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::mem::{size_of, zeroed};
 use std::os::windows::ffi::OsStringExt;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{CloseHandle, BOOL, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicAccountingInformation, JobObjectBasicProcessIdList,
     JobObjectExtendedLimitInformation, QueryInformationJobObject,
@@ -40,8 +41,9 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, TerminateProcess, BELOW_NORMAL_PRIORITY_CLASS, PROCESS_QUERY_LIMITED_INFORMATION,
     PROCESS_SET_QUOTA, PROCESS_TERMINATE,
 };
+use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetClassNameW, GetWindowThreadProcessId, IsWindowVisible};
 
-use super::{TrackedProcess, TrackerHandle, TrackingConfidence};
+use super::{keep, TrackedProcess, TrackerHandle, TrackingConfidence};
 
 pub struct JobObjectTracker {
     block_id: String,
@@ -258,6 +260,50 @@ impl TrackerHandle for JobObjectTracker {
         }
     }
 
+    fn leave_programs_with_windows(&self, remembered: &super::ancestry::Ancestry) -> Vec<u32> {
+        let mut ended = 0;
+        let mut kept = HashSet::new();
+        // What is being ended may have started something meanwhile: look again until nothing is left to end.
+        for _ in 0..4 {
+            let members = self.list_members();
+            let windows = pids_showing_a_window();
+            let looks = |p: &TrackedProcess| keep::Looks {
+                gui: std::fs::File::open(&p.command).ok().and_then(|mut f| keep::is_gui_executable(&mut f)),
+                window: windows.contains(&p.pid),
+            };
+            kept = keep::programs_with_windows(&members, looks, remembered);
+            let end: Vec<u32> = members.iter().map(|p| p.pid).filter(|pid| !kept.contains(pid)).collect();
+            if end.is_empty() {
+                break;
+            }
+            ended += end.into_iter().filter(|pid| self.kill_pid(*pid)).count();
+        }
+        if kept.is_empty() {
+            return Vec::new(); // Nothing to leave: the drop ends whatever is still there, as for any pane.
+        }
+        // No limit is left on what stays: not kill-on-close, nor the pane's memory or priority limit.
+        let inner = self.inner.lock().unwrap();
+        if inner.closed {
+            return Vec::new();
+        }
+        // SAFETY: a zeroed limit struct is one with no limit set.
+        let ok = unsafe {
+            let none: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = zeroed();
+            SetInformationJobObject(
+                inner.job,
+                JobObjectExtendedLimitInformation,
+                &none as *const _ as *const _,
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+        };
+        if ok == 0 {
+            tracing::warn!(block_id = %self.block_id, err = %std::io::Error::last_os_error(), "[process-tracker] could not leave programs running");
+            return Vec::new();
+        }
+        tracing::info!(block_id = %self.block_id, left = kept.len(), ended, "[process-tracker] left programs with windows running");
+        kept.into_iter().collect()
+    }
+
     fn set_below_normal_priority(&self, on: bool) -> Result<(), String> {
         // Read-modify-write the job's extended limits so KILL_ON_JOB_CLOSE
         // (set at creation) is preserved.
@@ -353,6 +399,29 @@ impl TrackerHandle for JobObjectTracker {
     fn confidence(&self) -> TrackingConfidence {
         TrackingConfidence::High
     }
+}
+
+/// The processes that show a window of their own. A console's window and a pseudo console's (which Windows says the
+/// pane's own shell owns) are left out: they say nothing of the program in them.
+fn pids_showing_a_window() -> HashSet<u32> {
+    unsafe extern "system" fn each(window: HWND, found: LPARAM) -> BOOL {
+        if IsWindowVisible(window) != 0 {
+            let mut class = [0u16; 32];
+            let len = GetClassNameW(window, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
+            let class = String::from_utf16_lossy(&class[..len]);
+            if class != "ConsoleWindowClass" && class != "PseudoConsoleWindow" {
+                let mut pid = 0;
+                GetWindowThreadProcessId(window, &mut pid);
+                // SAFETY: `found` is the set passed to `EnumWindows` below, which calls back on this thread.
+                (*(found as *mut HashSet<u32>)).insert(pid);
+            }
+        }
+        1
+    }
+    let mut found: HashSet<u32> = HashSet::new();
+    // SAFETY: the callback is given a pointer to `found`, which outlives the call.
+    unsafe { EnumWindows(Some(each), &mut found as *mut _ as LPARAM) };
+    found
 }
 
 /// The job's current extended limits.
@@ -605,5 +674,71 @@ mod memory_limit_tests {
         let (peak, limit) = reached.expect("a process using more than the limit reaches it");
         assert_eq!(limit, 64 * 1024);
         assert!(peak >= limit, "peak {peak}");
+    }
+}
+
+#[cfg(test)]
+mod leave_tests {
+    use crate::backend::process_tracker::registry::AgentProcessRegistry;
+    use std::os::windows::process::CommandExt as _;
+    use std::time::{Duration, Instant};
+
+    /// A terminal's shell that starts a program built for windows and a console program, then is closed: `persons` says
+    /// whether the person opened the terminal. Whether each program still runs afterwards.
+    fn close_a_terminal(block: &str, persons: bool) -> (bool, bool) {
+        let dir = tempfile::TempDir::new().unwrap();
+        // `wscript` is built for windows and, running this, shows none: no desktop is needed.
+        let script = dir.path().join("stay.vbs");
+        std::fs::write(&script, "WScript.Sleep 60000").unwrap();
+        let registry = AgentProcessRegistry::new(None);
+        // The first ping gives the time to put the shell in the job before it starts anything.
+        let line = format!(
+            "/C ping -n 2 127.0.0.1 >nul & start \"\" wscript.exe //B \"{}\" & ping -n 60 127.0.0.61 >nul",
+            script.display()
+        );
+        let mut shell = std::process::Command::new("cmd").raw_arg(line).spawn().expect("spawn cmd");
+        registry.assign_kind(block, shell.id(), false).expect("assign the shell");
+        if persons {
+            registry.mark_persons_terminal(block);
+        }
+        let tracker = registry.ensure_tracker(block);
+        let find = |name: &str| tracker.list_members().into_iter().find(|p| p.command.to_ascii_lowercase().ends_with(name));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let (window, console) = loop {
+            // The second ping is the one that goes on: the first has gone once wscript runs.
+            if let (Some(w), Some(c)) = (find("wscript.exe"), find("ping.exe")) {
+                break (w.pid, c.pid);
+            }
+            assert!(Instant::now() < deadline, "the shell's programs did not start");
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        let window = agentmux_procstats::key_of(window).expect("wscript runs");
+        let console = agentmux_procstats::key_of(console).expect("ping runs");
+        drop(tracker);
+        registry.remove(block);
+        std::thread::sleep(Duration::from_millis(500));
+        let left = (agentmux_procstats::is_running(window), agentmux_procstats::is_running(console));
+        if left.0 {
+            // SAFETY: the pid was just seen running; the handle is closed here.
+            unsafe {
+                let h = super::OpenProcess(super::PROCESS_TERMINATE, 0, window.pid);
+                if !h.is_null() {
+                    super::TerminateProcess(h, 0);
+                    super::CloseHandle(h);
+                }
+            }
+        }
+        let _ = shell.wait();
+        left
+    }
+
+    #[test]
+    fn closing_the_persons_terminal_leaves_a_program_with_windows_and_ends_a_console_one() {
+        assert_eq!(close_a_terminal("persons-terminal", true), (true, false));
+    }
+
+    #[test]
+    fn closing_any_other_terminal_ends_both() {
+        assert_eq!(close_a_terminal("another-terminal", false), (false, false));
     }
 }

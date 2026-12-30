@@ -211,8 +211,10 @@ mod tests {
         assert!(web.ip().is_loopback() && ws.ip().is_loopback());
         assert_ne!(web.port(), ws.port());
         assert_ne!(web.port(), taken_port);
-        // The lone free port was released again, not left half-bound.
-        assert!(std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, only_one_free)).is_ok());
+        // The lone free port was released again, not left half-bound. The OS may have picked that very port for one of the two.
+        if ![web.port(), ws.port()].contains(&only_one_free) {
+            assert!(std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, only_one_free)).is_ok());
+        }
         drop(taken);
     }
 

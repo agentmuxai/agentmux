@@ -25,7 +25,7 @@ const mkView = (overrides: Partial<FailureViewState> = {}): FailureViewState => 
 const mkActions = (): FailureActions & { _calls: Record<keyof FailureActions, number> } => {
     const _calls = {
         retry: 0, loginAgain: 0, loginViaTerminal: 0, openAccounts: 0, bindAccount: 0, newSession: 0, toggleDetails: 0,
-        copyError: 0, dismiss: 0, takeOver: 0, goThere: 0, moveHere: 0,
+        copyError: 0, dismiss: 0, takeOver: 0, goThere: 0, moveHere: 0, openSettings: 0,
     };
     return {
         _calls,
@@ -33,6 +33,7 @@ const mkActions = (): FailureActions & { _calls: Record<keyof FailureActions, nu
         loginAgain: vi.fn(() => void _calls.loginAgain++),
         loginViaTerminal: vi.fn(() => void _calls.loginViaTerminal++),
         openAccounts: vi.fn(() => void _calls.openAccounts++),
+        openSettings: vi.fn(() => void _calls.openSettings++),
         bindAccount: vi.fn(() => void _calls.bindAccount++),
         newSession: vi.fn(() => void _calls.newSession++),
         toggleDetails: vi.fn(() => void _calls.toggleDetails++),
@@ -330,6 +331,13 @@ describe("auth row: pre-launch vs post-turn (PLAN_LOGIN_CTA_SURFACE_CONSOLIDATIO
 
     it('labels it "Log in" for a turn refused because the agent has no sign-in at all (Hermes with no provider), though a turn ran', () => {
         const row = failureToRow(mkFailure({ code: "auth", title: NOT_SIGNED_IN_TITLE, retryable: false }), mkView({ turnAttempted: true }), mkActions());
+        expect(action(row, "Log in")).toBeDefined();
+        expect(action(row, "Login Again")).toBeUndefined();
+        expect(row.accent).toBe("active");
+    });
+
+    it('labels it "Log in" for an agent that never had an account linked', () => {
+        const row = failureToRow(mkFailure({ code: "auth", title: "No account linked", retryable: false }), mkView({ turnAttempted: true }), mkActions());
         expect(action(row, "Log in")).toBeDefined();
         expect(action(row, "Login Again")).toBeUndefined();
         expect(row.accent).toBe("active");

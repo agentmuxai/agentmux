@@ -445,6 +445,16 @@ pub struct CommandAgentInputData {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub joins_turn: Option<u64>,
+    /// The person typed this while the agent worked, and the pane's window held it until now. If the agent has left the pane
+    /// meanwhile, it goes after the agent instead of starting it here again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub held: Option<bool>,
+    /// The message the pane held for an outage that this is, by its id in the pane's held list. When the agent leaves the pane, that
+    /// list goes with it: by this srv knows that the two are one message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub held_id: Option<String>,
     /// The pane sends this message again (its Retry, or a usage limit's resend): the transcript holds it already, so srv records no second copy.
     #[serde(default, skip_serializing_if = "Option::is_none")] #[ts(optional)] pub resend: Option<bool>,
     /// Not a message: begin a new container agent's start (image, container, CLI) in the background so its

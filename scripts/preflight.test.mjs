@@ -35,10 +35,27 @@ describe("preflight gates", () => {
 
     it("lists no script that CI does not run, and no gate twice", () => {
         const ci = new Set(docsJobScripts());
-        const own = GATES.map((g) => g.cmd[1]);
+        const own = GATES.filter((g) => !g.job).map((g) => g.cmd[1]);
         expect(own.filter((s) => !ci.has(s))).toEqual([]);
         const ids = [...GATES, ...HEAVY_GATES].map((g) => g.id);
         expect(new Set(ids).size).toBe(ids.length);
+    });
+
+    it("has every check the frontend job makes before its tests, so preflight makes it too", () => {
+        const lines = readFileSync(join(repo, ".github/workflows/ci-pr.yml"), "utf8").split(/\r?\n/);
+        const start = lines.findIndex((l) => /^ {2}frontend:\s*$/.test(l));
+        const tests = lines.findIndex((l, i) => i > start && /^ {6}- name: vitest run\s*$/.test(l));
+        expect(start).toBeGreaterThan(-1);
+        expect(tests).toBeGreaterThan(start);
+        const ran = lines.slice(start, tests).flatMap((l) => l.match(/^\s*(?:- )?run:\s*(.+?)\s*$/)?.[1] ?? []);
+        // Getting the job ready, the type check (its own test below) and the list itself.
+        const own = [/^sleep \d+$/, /^npm ci$/, /^npx tsc /, /^node scripts\/preflight\.mjs --job frontend$/];
+        expect(ran.filter((c) => !own.some((o) => o.test(c))), 'add each to GATES with job: "frontend", not as a step').toEqual([]);
+        expect(ran).toContain("node scripts/preflight.mjs --job frontend");
+    });
+
+    it("names what fixes each check of a CI job", () => {
+        for (const g of [...GATES, ...HEAVY_GATES].filter((x) => x.job)) expect(g.fix, g.id).toBeTruthy();
     });
 
     it("names scripts that exist", () => {

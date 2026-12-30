@@ -31,6 +31,8 @@ function deps() {
     const opened: Array<[string, string, { agentName: string; provider?: string }]> = [];
     const d: RemoteOpenDeps = {
         pair: vi.fn(async () => ATRIUM),
+        ask: vi.fn(async () => ({ outcome: "not_ticked", computer: "", port: 0 })),
+        kept: vi.fn(async () => true),
         open: async (computer, agent, opts) => {
             opened.push([computer, agent, opts]);
         },
@@ -65,13 +67,74 @@ describe("a remote row in the Swarm", () => {
     it("opens a pane for the agent on the computer its host is paired as", async () => {
         const { d, opened } = deps();
         expect(await openRemoteRow(row({ paired: "c-atrium" }), d)).toEqual({ kind: "opened" });
-        expect(opened).toEqual([["c-atrium", "Posa", { agentName: "Posa", provider: "claude" }]]);
+        // The row's name for the computer goes with the pane: its heading has it even if the pairing is gone by the time it opens.
+        expect(opened).toEqual([["c-atrium", "Posa", { agentName: "Posa", provider: "claude", computerName: "atrium" }]]);
+    });
+
+    it("asks again, and opens with the new pairing, when the one the row carries is no longer kept", async () => {
+        const stale = row({ paired: "c-old" });
+        stale.section.myComputer = "i-atrium";
+        const { d, opened } = deps();
+        d.kept = vi.fn(async () => false);
+        d.ask = vi.fn(async () => ({ outcome: "connected", computer: "c-new", port: 0 }));
+        expect(await openRemoteRow(stale, d)).toEqual({ kind: "opened" });
+        expect(d.kept).toHaveBeenCalledWith("c-old");
+        expect(d.ask).toHaveBeenCalledWith("i-atrium");
+        expect(opened.map((o) => o.slice(0, 2))).toEqual([["c-new", "Posa"]]);
+    });
+
+    it("opens nothing on a pairing that is no longer kept when the ask brings none", async () => {
+        const stale = row({ paired: "c-old" });
+        stale.section.myComputer = "i-atrium";
+        const { d, opened } = deps();
+        d.kept = vi.fn(async () => false);
+        expect(await openRemoteRow(stale, d)).toEqual({ kind: "not_ticked" });
+        expect(opened).toEqual([]);
+    });
+
+    it("asks for the pairing link when a pairing by link is no longer kept", async () => {
+        const { d, opened } = deps();
+        d.kept = vi.fn(async () => false);
+        expect(await openRemoteRow(row({ paired: "c-old" }), d)).toEqual({ kind: "unpaired" });
+        expect(opened).toEqual([]);
     });
 
     it("asks for the pairing link when its host is not paired, and opens nothing", async () => {
         const { d, opened } = deps();
         expect(await openRemoteRow(row(), d)).toEqual({ kind: "unpaired" });
         expect(opened).toEqual([]);
+    });
+
+    it("asks my own computer it holds no pairing for, and opens the pane when that brings one", async () => {
+        const mine = row();
+        mine.section.myComputer = "i-atrium";
+        const { d, opened } = deps();
+        d.ask = vi.fn(async () => ({ outcome: "connected", computer: "c-new", port: 0 }));
+        expect(await openRemoteRow(mine, d)).toEqual({ kind: "opened" });
+        expect(d.ask).toHaveBeenCalledWith("i-atrium");
+        expect(opened.map((o) => o.slice(0, 2))).toEqual([["c-new", "Posa"]]);
+    });
+
+    it("says what stands in the way of my own computer, and asks for no link", async () => {
+        const mine = row();
+        mine.section.myComputer = "i-atrium";
+        const { d, opened } = deps();
+        const answers = (outcome: string, port = 0) => {
+            d.ask = vi.fn(async () => ({ outcome, computer: "", port }));
+            return openRemoteRow(mine, d);
+        };
+        expect(await answers("not_ticked")).toEqual({ kind: "not_ticked" });
+        expect(await answers("blocked")).toEqual({ kind: "blocked" });
+        expect(await answers("unreached", 29706)).toEqual({ kind: "unreached", port: 29706 });
+        expect(opened).toEqual([]);
+    });
+
+    it("asks for the pairing link for my own computer whose AgentMux is too old to be asked", async () => {
+        const mine = row();
+        mine.section.myComputer = "i-atrium";
+        const { d } = deps();
+        d.ask = vi.fn(async () => ({ outcome: "too_old", computer: "", port: 0 }));
+        expect(await openRemoteRow(mine, d)).toEqual({ kind: "unpaired" });
     });
 
     it("pairs with the link that was pasted, then opens the pane on the computer it paired with", async () => {
@@ -89,6 +152,12 @@ describe("the block a remote pane opens with", () => {
         expect(meta).toMatchObject({ view: "agent", agentId: "remote:c-atrium:Posa", "remote:computer": "c-atrium", "remote:agent": "Posa", agentName: "Posa", agentProvider: "claude" });
         expect(typeof meta.agentOutputFormat).toBe("string");
         expect(Object.keys(meta).filter((k) => /driv|write|input/i.test(k))).toEqual([]);
+    });
+
+    it("keeps the computer's name when it is given one, for its heading", () => {
+        const meta = remotePaneBlockDef({ computer: "c", agent: "a" }, { computerName: "atrium" }).meta as Record<string, unknown>;
+        expect(meta["remote:computer_name"]).toBe("atrium");
+        expect(Object.keys(remotePaneBlockDef({ computer: "c", agent: "a" }).meta as object)).not.toContain("remote:computer_name");
     });
 
     it("leaves the output format to the pane's default when the provider is not known", () => {

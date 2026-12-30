@@ -44,12 +44,14 @@ vi.mock("@/store/config-signals", async (original) => ({
 }));
 
 import { useAgentCommands } from "./useAgentCommands";
+import { CONNECTION_LOST } from "@/app/store/connection-lost";
+import { followSend } from "../offline/held-sends";
 import { settleHeldForClose } from "./held-on-leaving";
 import { restoreDraftOnMount } from "../components/composer-actions";
 import { raiseFailure } from "../failure/failure-writer";
 import { getComposerDraft, resetReloadPersistenceForTests, setComposerDraft } from "../reload-persistence";
 import { registerPane, unregisterPane, type AgentPaneModel } from "@/app/store/agent-pane-registration";
-import { snapshot as paneSnapshot, __resetAllSlots as resetPaneStateSlots } from "@/app/store/agent-pane-state-store";
+import { addEventListener, snapshot as paneSnapshot, __resetAllSlots as resetPaneStateSlots } from "@/app/store/agent-pane-state-store";
 import { __resetAllSlots as resetDocSlots } from "@/app/store/agent-document-store";
 
 const BLOCK_ID = "block-leaving";
@@ -170,6 +172,42 @@ describe("a pane that goes away while its agent keeps running", () => {
     });
 });
 
+describe("a pane that goes away while the connection to srv closes under what it sends", () => {
+    const lose = () => hub.agentInput.mockReset().mockRejectedValue(new Error(CONNECTION_LOST));
+    const eventsOf = async (run: () => Promise<void>) => {
+        const events: Array<{ type: string; id?: string }> = [];
+        const stop = addEventListener((_block, e) => events.push(e as { type: string; id?: string }));
+        await run();
+        stop();
+        return (id: string) => events.filter((e) => e.id === id).map((e) => e.type);
+    };
+    const ids = () => (paneSnapshot(BLOCK_ID)?.pending ?? []).map((m) => m.id);
+
+    it("is unknown and not refused for the one that was cut off, so nothing sends it again by itself", async () => {
+        const { gone } = await holding("first", "second");
+        const [first, second] = ids();
+        lose();
+        const of = await eventsOf(async () => {
+            gone();
+            await settled();
+        });
+        expect(sent()).toEqual(["first"]);
+        expect(of(first)).toContain("pending-expired");
+        expect(of(first)).not.toContain("pending-rejected");
+        expect(of(second)).toContain("pending-rejected");
+        expect(boxOf("agent-one")).toBe("first\n\nsecond");
+    });
+
+    it("leaves the words with whoever follows the send", async () => {
+        const { gone } = await holding("typed offline");
+        followSend(ids()[0]);
+        lose();
+        gone();
+        await settled();
+        expect(boxOf("agent-one")).toBe("");
+    });
+});
+
 describe("a pane rebuilt on the same block, with text half typed in its box", () => {
     it("shows the returned message after that text, which its box reads before the agent's", async () => {
         hub.agentInput.mockRejectedValue(new Error("no controller for block"));
@@ -203,7 +241,12 @@ async function composerOpensOn(agentId: string, attached: { id: string; name: st
     const textarea = document.body.appendChild(document.createElement("textarea"));
     textarea.value = "typed since";
     const tray = { refs: () => attached, restoreRefs: vi.fn(async (_refs: unknown[]) => {}) };
-    restoreDraftOnMount({ textarea: () => textarea, historyAgent: agentId, attachmentDraft: tray } as any);
+    restoreDraftOnMount({
+        textarea: () => textarea,
+        historyAgent: agentId,
+        attachmentDraft: tray,
+        hist: { pos: 0, draft: "" },
+    } as any);
     await settled();
     textarea.remove();
     return tray.restoreRefs;
@@ -236,7 +279,12 @@ describe("the files of a message that goes to the agent's message box", () => {
         const textarea = document.createElement("textarea"); // never in the page
         textarea.value = "typed since";
         const tray = { refs: () => [], restoreRefs: vi.fn() };
-        restoreDraftOnMount({ textarea: () => textarea, historyAgent: "agent-one", attachmentDraft: tray } as any);
+        restoreDraftOnMount({
+            textarea: () => textarea,
+            historyAgent: "agent-one",
+            attachmentDraft: tray,
+            hist: { pos: 0, draft: "" },
+        } as any);
         await settled();
 
         expect(tray.restoreRefs).not.toHaveBeenCalled();

@@ -235,6 +235,19 @@ impl HostState {
             .collect()
     }
 
+    /// The blocks of the browser panes that go with window `window_label` when it closes: the live ones whose entry
+    /// records that window. A pane that moved (a tab or pane torn off, a redock) records the window it is in now, so
+    /// closing the one it came from leaves it alone.
+    // Asked by the Windows close only: elsewhere a closed window is gone, and its panes with it.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub fn panes_closing_with(&self, window_label: &str) -> Vec<String> {
+        self.browser_panes
+            .iter()
+            .filter(|(_, e)| matches!(e.lifecycle, crate::state::BrowserPaneLifecycle::Live) && e.window_label == window_label)
+            .map(|(block_id, _)| block_id.clone())
+            .collect()
+    }
+
     /// The window the live pane `label` was created in. A pane that becomes live is cut from the overlays its window
     /// last published (`browser_panes::apply_published_overlays`), which needs the window it belongs to.
     pub fn window_label_of_pane(&self, label: &str) -> Option<String> {
@@ -496,6 +509,10 @@ pub enum HostCommand {
     /// Returns the popped label via `DispatchOutput::evicted_pane_pool_label`.
     #[cfg(any(target_os = "windows", test))]
     PopFrontPanePoolWindowForEviction,
+    /// A spare window's page died, in either pool (`client::crash_recovery`). It leaves the queue and is pool
+    /// inventory still; with `reload` its page is loading again. `DispatchOutput::was_spare_pool` answers whether
+    /// `label` was a spare at all.
+    SparePoolPageDied { label: String, reload: bool },
 
     // ── H.5 — quit lifecycle ────────────────────────────────────────────
 
@@ -686,6 +703,7 @@ impl std::fmt::Debug for HostCommand {
             HostCommand::PopAndPromoteFrontPanePoolWindow => f.write_str("PopAndPromoteFrontPanePoolWindow"),
             #[cfg(any(target_os = "windows", test))]
             HostCommand::PopFrontPanePoolWindowForEviction => f.write_str("PopFrontPanePoolWindowForEviction"),
+            HostCommand::SparePoolPageDied { label, reload } => write!(f, "SparePoolPageDied({label:?}, reload: {reload})"),
             HostCommand::BeginDrain { reason } => f
                 .debug_struct("BeginDrain")
                 .field("reason", reason)
@@ -984,6 +1002,8 @@ pub struct DispatchOutput {
     /// confused with each other, same reasoning as the pane-pool field.
     #[cfg(any(target_os = "windows", test))]
     pub evicted_pool_label: Option<String>,
+    /// Set by `SparePoolPageDied` when the label was a spare window of either pool.
+    pub was_spare_pool: bool,
     // Pane pool fields (parallel to tab pool above)
     pub pane_pool_spawn_proceeding: bool,
     pub pane_pool_size_after: Option<usize>,
@@ -1222,6 +1242,7 @@ pub fn update(state: &mut HostState, cmd: HostCommand) -> DispatchOutput {
         HostCommand::PopAndPromoteFrontPanePoolWindow => pane_pool::handle_pop_and_promote_front_pane_pool_window(state),
         #[cfg(any(target_os = "windows", test))]
         HostCommand::PopFrontPanePoolWindowForEviction => pane_pool::handle_pop_front_pane_pool_for_eviction(state),
+        HostCommand::SparePoolPageDied { label, reload } => pool::handle_spare_pool_page_died(state, label, reload),
         // H.5 quit
         HostCommand::BeginDrain { reason } => quit::handle_begin_drain(state, reason),
         // Pure poke — no state change; the quit-relevant recomputation below
