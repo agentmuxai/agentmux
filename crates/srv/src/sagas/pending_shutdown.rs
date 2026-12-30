@@ -414,11 +414,12 @@ fn extend(state: &AppState, request_id: &str, deadline_ms: i64) {
         let mut map = entries();
         let Some(e) = map.get_mut(request_id).filter(|e| e.view.status == "pending") else { return };
         e.view.deadline_ms = deadline_ms;
+        // Published under the lock, so a Keep running answered meanwhile clears the banner after this, never before.
+        for b in &e.covers {
+            publish_pending(state, b, &e.view);
+        }
         e.view.clone()
     };
-    for b in covers_of(request_id) {
-        publish_pending(state, &b, &view);
-    }
     match view.blocks {
         Some(_) => batch::raise_toast(state, &view),
         None => raise_toast(state, &view),
