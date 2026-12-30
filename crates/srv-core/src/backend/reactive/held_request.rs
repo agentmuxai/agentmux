@@ -22,9 +22,9 @@ pub fn request_from_held(row: &HeldJekt) -> InjectionRequest {
         marker_target: (!row.target_agent.is_empty() && row.target_agent != row.target_uid)
             .then(|| crate::backend::reactive::sanitize::route_name(&row.target_agent))
             .flatten(),
-        message: match row.hold_reason.as_str() {
-            crate::backend::storage::jekt_held::REASON_AGAIN => format!("{SENT_AGAIN}\n{}", row.message),
-            _ => row.message.clone(),
+        message: match row.is_again() {
+            true => format!("{SENT_AGAIN}\n{}", row.message),
+            false => row.message.clone(),
         },
         source_agent: non_empty(&row.source_agent),
         request_id: Some(row.request_id.clone()),

@@ -21,9 +21,11 @@ pub enum QueuedEnd {
     Lost,
     /// A turn began with it and ended without writing it.
     TryFailed,
-    /// Its turn was refused, or its process ended, before doing anything: it is given again, saying it is the same
-    /// message. `counted`: that was a failed try.
+    /// Its process ended before doing anything with it: it is given again, saying it is the same message. `counted`:
+    /// that was a failed try.
     Again { counted: bool },
+    /// Its turn was refused before doing anything: no failed try, and it is given again once its agent has waited.
+    Refused,
     /// Removed on purpose, and nobody is owed a word: its copy goes too.
     Discarded,
     /// Given up: its copy goes, and whoever sent it is told why.
@@ -195,6 +197,12 @@ impl QueuedCopy {
     pub fn taken_back(&self) {
         if let Some(marker) = &self.0 {
             lock(&marker.0).handed_over = false;
+        }
+    }
+
+    pub fn refused(&self) {
+        if let Some(marker) = &self.0 {
+            finish(&marker.0, QueuedEnd::Refused);
         }
     }
 

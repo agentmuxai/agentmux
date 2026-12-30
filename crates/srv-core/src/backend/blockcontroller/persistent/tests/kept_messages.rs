@@ -661,7 +661,7 @@ fn a_stop_while_a_retry_is_starting_keeps_what_the_retry_is_to_send() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_disk_copy_ends_with_an_answer_and_goes_back_when_the_turn_is_refused() {
     use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd};
-    for (text, end) in [("answer", QueuedEnd::Written), ("refuse", QueuedEnd::Again { counted: false })] {
+    for (text, end) in [("answer", QueuedEnd::Written), ("refuse", QueuedEnd::Refused)] {
         let p = Pane::new();
         p.given(&["work"]).await;
         let (copy, ticket) = QueuedCopy::new();

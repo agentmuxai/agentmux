@@ -4,8 +4,9 @@
 //! The disk copy of a message that so far waits only in its agent's queue (`reactive::queued_copy`): a row of the hold,
 //! claimed while the queue has it. Written: the row goes and its sender is told it arrived. Dropped unwritten: the claim
 //! is given up and the replay delivers it. Dropped by a turn that began with it: a failed try, counted, and the agent's
-//! held messages wait before the replay tries again (`reactive::start_wait`). A turn refused before doing anything, or a
-//! process gone mid-turn: given again, saying it is the same message (the second as a counted try). AgentMux stopped:
+//! held messages wait before the replay tries again (`reactive::start_wait`). A turn refused before doing anything: given
+//! again, saying it is the same message, after the same wait and with no try counted. A process gone before acting on it:
+//! given again so too, as a counted try if it ended by itself. AgentMux stopped:
 //! the claim runs out and the replay delivers it. A turn a person
 //! stopped: the row goes and both sides are told. Past its time while it waits: the claim is given up and the hold's own
 //! sweep drops the row; a row a queue holds is not swept (`Store::jekt_held_delete_expired_owed`).
@@ -140,6 +141,12 @@ pub(super) async fn settle(state: &AppState) {
                 Ok(()) => state.mstore.jekt_held_release_claim(&id),
                 failed => failed,
             },
+            // What refused it may refuse it again at once (a limit with no known reset): the agent waits.
+            QueuedEnd::Refused => {
+                let block_id = state.reactive_handler.block_for_uid(&uid).unwrap_or_default();
+                crate::backend::reactive::start_wait::begin(&uid, &block_id);
+                state.mstore.jekt_held_mark_again(&id).and_then(|()| state.mstore.jekt_held_release_claim(&id))
+            }
             QueuedEnd::Discarded => state.mstore.jekt_held_delete(&id),
             // Whoever gave it up writes the notes; the receipt goes from the row, which only the copy has.
             QueuedEnd::Undelivered(why) => {
@@ -188,7 +195,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_refused_message_is_free_at_once_and_says_it_is_the_same_one() {
+    async fn a_refused_message_keeps_its_agent_waiting_and_says_it_is_the_same_one() {
         let state = crate::server::tests::test_state();
         let request = InjectionRequest {
             target_agent: "busy".into(),
@@ -202,10 +209,11 @@ mod tests {
         let (copy, ticket) = QueuedCopy::new();
         copy.queued();
         keep(&state, &request, "req-again", "uid-again", ticket);
-        copy.again(false);
+        copy.refused();
         settle(&state).await;
         let row = state.mstore.jekt_held_unread_get("uid-again", "req-again").unwrap().expect("kept");
         assert_eq!(row.attempts, 0, "a refusal is not a failed try");
+        assert!(super::super::jekt_held::waits_after_a_failed_try(&state, "uid-again"), "not at once");
         let given = crate::backend::reactive::held_request::request_from_held(&row);
         assert!(given.message.starts_with("(Sent again:") && given.message.ends_with("hello"), "{}", given.message);
         assert!(state.mstore.jekt_held_claim_for_replay("req-again", agentmux_common::time::now_ms()).unwrap());

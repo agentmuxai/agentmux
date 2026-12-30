@@ -210,7 +210,7 @@ impl SentPrompts {
 
     /// The turn ended. `refused`: before doing anything, for the sign-in, the account or the API being unreachable.
     pub fn turn_ended(&self, refused: bool) {
-        self.sent().end_taken(|copy| if refused { copy.again(false) } else { copy.written() });
+        self.sent().end_taken(|copy| if refused { copy.refused() } else { copy.written() });
     }
 
     /// The person pressed Stop: what was taken up is in the conversation, and is not given again.
@@ -461,7 +461,7 @@ mod tests {
         assert_eq!(after(true, &|_| {}), None, "taken up, nothing done yet");
         assert_eq!(after(true, &|s| s.worked()), Some(QueuedEnd::Written));
         assert_eq!(after(true, &|s| s.turn_ended(false)), Some(QueuedEnd::Written));
-        assert_eq!(after(true, &|s| s.turn_ended(true)), Some(QueuedEnd::Again { counted: false }));
+        assert_eq!(after(true, &|s| s.turn_ended(true)), Some(QueuedEnd::Refused));
         assert_eq!(after(true, &|s| s.process_gone()), Some(QueuedEnd::Again { counted: true }));
         assert_eq!(after(true, &|s| s.stopped()), Some(QueuedEnd::Written));
         let asked = |s: &SentPrompts| {
