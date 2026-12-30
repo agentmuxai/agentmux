@@ -434,6 +434,7 @@ impl Handler {
         if let Some(u) = &effective_uid {
             self.uid_to_block.insert(u.clone(), block_id.to_string());
             self.block_to_uid.insert(block_id.to_string(), u.clone());
+            super::held_notes::adopt_waiting(u, block_id);
         }
 
         let now = now_unix_millis();
