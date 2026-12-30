@@ -25,6 +25,7 @@ import { AgentCardHead, AgentCardLines } from "./swarm-agent-card";
 import { RowHead } from "./swarm-row-head";
 import { InitiativesPanel } from "./swarm-initiatives";
 import { modelFactsForRow, restingState, signedOutBySrv } from "./swarm-model-facts";
+import { withRejectedKey } from "./swarm-rejected-key";
 import { useAgentRowActivation, useSummaryFlash } from "./swarm-agent-row-hooks";
 import { otherLines } from "./swarm-background";
 import { BackgroundTaskBucket, SubagentBackgroundTasks, visibleBackgroundTasks } from "./swarm-background-tasks";
@@ -368,12 +369,13 @@ function createRowState(node: Accessor<AgentTreeNode>, model: SwarmViewModel) {
     const sources = createRowSources(node);
     const { blockMeta, longRunningRows, ownBackgroundRows, supervisorDecisions, rowNow } = sources;
     // A question, or a Supervisor pause that needs you, ranks ahead of it (store/agent-status.ts).
-    const unavailable = createMemo(() => {
+    const seen = createMemo(() => {
         if (isAwaitingUser(blockMeta(), node().agentStatus)) return null;
         const stored = unavailableOfMeta(blockMeta(), node().agentStatus === "running", rowNow());
         if (stored) return stored;
         return turnRuns(node(), displayStatus()) ? null : signedOutBySrv(node().blockId);
     });
+    const unavailable = withRejectedKey(seen, blockMeta);
     const totalRows = createMemo(() =>
         agentChildRowCount(
             node(),

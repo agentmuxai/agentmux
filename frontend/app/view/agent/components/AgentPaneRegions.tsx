@@ -116,10 +116,16 @@ export function AgentComposerRegion(props: {
     isComposerEmptyRef: (fn: () => boolean) => void;
     /** A pane over another computer's agent: it has its own composer (RemoteComposer.tsx). */
     remote?: RemotePaneSource;
+    /** The API key that stops the agent: the composer then keeps what is typed and sends nothing but commands. */
+    rejectedKey?: () => { name: string; service: string } | null;
 }): JSX.Element {
-    // What would go to a signed-out agent stays in the box. What the pane runs itself (`/login`) goes through.
-    const sendHeld = (message: string, attachments: AttachmentRef[]) =>
-        !props.commands.runsInPane(message, attachments) && props.commands.signedOut() ? t("composerActions.signedOut") : undefined;
+    // What would go to an agent that can't take it stays in the box. What the pane runs itself (`/login`) goes through.
+    const sendHeld = (message: string, attachments: AttachmentRef[]) => {
+        if (props.commands.runsInPane(message, attachments)) return undefined;
+        const key = props.rejectedKey?.();
+        if (key) return t("composerActions.keyRejected", { provider: key.service });
+        return props.commands.signedOut() ? t("composerActions.signedOut") : undefined;
+    };
     return (
         <div class="agent-composer-region" data-toast-avoid>
             <Show when={props.commands.helpVisible()}>

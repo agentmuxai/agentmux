@@ -65,6 +65,17 @@ pub(super) fn parked_uids() -> Vec<String> {
         .collect()
 }
 
+/// Of those, the ones no block brings back: an exit has to name them for the next start's own starts.
+pub(super) fn extra_uids() -> Vec<String> {
+    waiting()
+        .iter()
+        .filter_map(|w| match w {
+            Waiting::Extra { uid } => Some(uid.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
 /// From now on an unlock that brings the Vault key starts what is waiting.
 pub(super) fn install(state: &AppState) {
     let state = state.clone();

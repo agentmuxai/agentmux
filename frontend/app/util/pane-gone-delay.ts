@@ -18,3 +18,15 @@ export function whenPaneGone(stillThere: () => boolean | undefined, gone: () => 
         else if (there === undefined && looks > 1) whenPaneGone(stillThere, gone, looks - 1);
     }, PANE_GONE_AFTER_MS);
 }
+
+const leftListeners = new Set<(blockId: string) => void>();
+
+/** Hear of a pane this window moved away itself: what was kept for it can go without waiting. */
+export function onPaneLeft(listener: (blockId: string) => void): void {
+    leftListeners.add(listener);
+}
+
+/** The panes `blockIds` have left this window, and their views are gone. */
+export function paneLeft(blockIds: readonly string[]): void {
+    for (const blockId of blockIds) leftListeners.forEach((listener) => listener(blockId));
+}

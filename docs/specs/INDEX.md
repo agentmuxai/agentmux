@@ -230,6 +230,7 @@ partial list.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
+| [`SPEC_CONNECTORS_AGENTMUX_TILE_2026_12_28`](SPEC_CONNECTORS_AGENTMUX_TILE_2026_12_28.md) | Connectors: one AgentMux tile | implemented | 2026-12-28 |  |
 | [`SPEC_CONNECTORS_ONE_TILE_PER_VENDOR_2026_12_27`](SPEC_CONNECTORS_ONE_TILE_PER_VENDOR_2026_12_27.md) | Connectors: one tile per vendor | active | 2026-12-27 |  |
 
 ### floating panes / drag-and-dock

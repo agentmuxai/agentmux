@@ -17,6 +17,7 @@ import { createSignal, onCleanup, Show, type JSX } from "solid-js";
 import { showTextInputContextMenu } from "@/app/store/contextmenu";
 import { t } from "@/app/i18n/i18n";
 import { PlaceText } from "@/app/element/PlaceLink";
+import { holdUnsaved } from "@/app/view/editor/unsaved-holders";
 import { BundleSkillModel } from "./bundle-skill-model";
 import "./BundlePrimitiveSection.scss";
 import { Button, Card, CardGrid, TextArea, TextInput } from "@/app/element/ui";
@@ -137,7 +138,11 @@ function AddPrivateSkill(props: { model: BundleSkillModel }): JSX.Element {
             <p class="bundle-primitive-section-caveat">
                 {t("bundleSkills.caveat")}
             </p>
-            <form class="bundle-primitive-section-add" onSubmit={handleAdd}>
+            <form
+                ref={holdUnsaved(() => ((newName() + newContent()).trim() ? t("unsaved.skill") : null))}
+                class="bundle-primitive-section-add"
+                onSubmit={handleAdd}
+            >
                 <TextInput variant="plain"
                     class="bundle-primitive-section-add-input"
                     placeholder={t("bundleSkills.namePlaceholder")}

@@ -31,7 +31,6 @@ import { muxbusNeedsSignInAgain } from "./muxbus-session";
 import { OTHER_GATEWAY_STATE } from "./muxbus-gateway";
 import { CloseButton } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
-import { Rich } from "@/app/i18n/rich";
 import type { MuxBusDisconnectResp } from "@/types/rpc/MuxBusDisconnectResp";
 import type { MuxBusGatewayStatus } from "@/types/rpc/MuxBusGatewayStatus";
 import { muxbusDelivery, muxbusOnlyLocked } from "@/store/muxbus-delivery";
@@ -65,6 +64,8 @@ interface MuxBusStatus {
     valid: boolean;
     /** Only a new sign-in helps — see `muxbusNeedsSignInAgain`. */
     needsReauth: boolean;
+    /** When this sign-in ends and only a new one carries on (unix seconds). */
+    signInEndsAt?: number;
     /** Whether cloud messages reach the agents (`@/store/muxbus-delivery`). */
     delivery?: MuxBusDeliveryStatus;
     /** Which AgentMux Cloud gateway srv uses and what is pending (`cloud:gateway`). */
@@ -396,8 +397,8 @@ function AgentMuxConnectPanel(props: {
     );
 }
 
-/** The sign-in itself, without a dialog around it: Connectors shows it in the section that opens
- *  under the AgentMux card or tile. */
+/** The sign-in itself, without a dialog around it: Connectors shows it in the section that opens under the AgentMux
+ *  tile before anyone is signed in. Signed in, the tile has its own rows (connectors/agentmux-details.tsx). */
 export function AgentMuxConnectBody(props: { muxbus: MuxBusController }): JSX.Element {
     const { muxbus } = props;
     // A locked keyring keeps the stored sign-in from being read, so the status says "not connected" though it is there:
@@ -419,83 +420,57 @@ export function AgentMuxConnectBody(props: { muxbus: MuxBusController }): JSX.El
                     </div>
                 }
             >
-                <Show
-                    when={muxbus.status()?.connected}
-                    fallback={
-                        <Show when={!onlyLocked()}>
-                            <div class="oauth-byo-note">{t("signin.panel.note")}</div>
-                            <Show when={muxbus.status()?.loginState === OTHER_GATEWAY_STATE}>
-                                <div class="oauth-byo-note">{muxbus.status()?.loginError}</div>
-                                <div class="identity-key-actions">
-                                    <MuxBusSignOutButton
-                                        muxbus={muxbus}
-                                        class="identity-btn identity-btn-secondary"
-                                        label={t("signin.panel.disconnect")}
-                                    />
-                                </div>
-                            </Show>
-                            <Show when={muxbus.status()?.loginState !== OTHER_GATEWAY_STATE}>
-                                <MuxBusSignInChoices
-                                    identityProviders={muxbus.identityProviders()}
-                                    loading={muxbus.loading()}
-                                    label={t("signin.connectWithAgentMux")}
-                                    cancelLabel={t("signin.connectingCancel")}
-                                    onSignIn={(provider) => void muxbus.connect(provider)}
-                                    onCancel={() => void muxbus.cancel()}
-                                />
-                                <Show when={muxbus.signInUrl()}>
-                                    {(url) => (
-                                        <div class="oauth-byo-note">
-                                            <a href={url()} target="_blank" rel="noopener noreferrer">
-                                                {t("signin.openPage")}
-                                            </a>
-                                            <CopyButton
-                                                title={t("signin.copyLink")}
-                                                onClick={async () => {
-                                                    await getApi().writeClipboardText(url());
-                                                }}
-                                            />
-                                        </div>
-                                    )}
-                                </Show>
-                            </Show>
-                        </Show>
-                    }
-                >
-                    <div class="oauth-byo-note">
-                        <Show
-                            when={muxbusNeedsSignInAgain(muxbus.status())}
-                            fallback={
-                                <>
-                                    <Rich k="signin.panel.connectedAs" params={{ who: muxbus.status()!.email || "AgentMux Cloud" }} />
-                                    <Show when={!muxbus.status()!.valid}>{t("signin.panel.tokenExpired")}</Show>
-                                </>
-                            }
-                        >
-                            <Rich k="signin.panel.signInNoLongerWorks" params={{ who: muxbus.status()!.email || "AgentMux Cloud" }} />
-                        </Show>
-                    </div>
-                    <Show when={muxbusNeedsSignInAgain(muxbus.status())}>
-                        <MuxBusSignInChoices
-                            identityProviders={muxbus.identityProviders()}
-                            loading={muxbus.loading()}
-                            label={t("signin.signInAgain")}
-                            cancelLabel={t("signin.connectingCancel")}
-                            onSignIn={(provider) => void muxbus.connect(provider)}
-                            onCancel={() => void muxbus.cancel()}
-                        />
+                <Show when={!muxbus.status()?.connected && !onlyLocked()}>
+                    <div class="oauth-byo-note">{t("signin.panel.note")}</div>
+                    <Show when={muxbus.status()?.loginState === OTHER_GATEWAY_STATE}>
+                        <div class="oauth-byo-note">{muxbus.status()?.loginError}</div>
+                        <div class="identity-key-actions">
+                            <MuxBusSignOutButton
+                                muxbus={muxbus}
+                                class="identity-btn identity-btn-secondary"
+                                label={t("signin.panel.disconnect")}
+                            />
+                        </div>
                     </Show>
-                    <div class="identity-key-actions">
-                        <MuxBusSignOutButton
-                            muxbus={muxbus}
-                            class="identity-btn identity-btn-secondary"
-                            label={t("signin.panel.disconnect")}
-                        />
-                    </div>
+                    <Show when={muxbus.status()?.loginState !== OTHER_GATEWAY_STATE}>
+                        <MuxBusSignIn muxbus={muxbus} label={t("signin.connectWithAgentMux")} />
+                    </Show>
                 </Show>
             </Show>
             </Show>
         </div>
+    );
+}
+
+/** The ways to sign in, the wait with its Cancel, and the page's address when the sign-in runs through one. */
+export function MuxBusSignIn(props: { muxbus: MuxBusController; label: string }): JSX.Element {
+    const muxbus = props.muxbus;
+    return (
+        <>
+            <MuxBusSignInChoices
+                identityProviders={muxbus.identityProviders()}
+                loading={muxbus.loading()}
+                label={props.label}
+                cancelLabel={t("signin.connectingCancel")}
+                onSignIn={(provider) => void muxbus.connect(provider)}
+                onCancel={() => void muxbus.cancel()}
+            />
+            <Show when={muxbus.signInUrl()}>
+                {(url) => (
+                    <div class="oauth-byo-note">
+                        <a href={url()} target="_blank" rel="noopener noreferrer">
+                            {t("signin.openPage")}
+                        </a>
+                        <CopyButton
+                            title={t("signin.copyLink")}
+                            onClick={async () => {
+                                await getApi().writeClipboardText(url());
+                            }}
+                        />
+                    </div>
+                )}
+            </Show>
+        </>
     );
 }
 
