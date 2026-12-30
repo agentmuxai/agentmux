@@ -623,9 +623,19 @@ pub fn audit_note(state: &AppState, v: &PendingView, by: &str, via: &str) -> Str
     }
 }
 
+/// A cleared request is no longer true: a window that connects or reconnects is not sent its `-pending` again. The
+/// two events are replayed in the order the window subscribed to them, so a `-cleared` sent first would leave the banner.
+/// Only this request's: a newer one for the pane may have saved its own already.
+fn forget_pending(state: &AppState, block_id: &str, request_id: &str) {
+    let event = crate::backend::shutdown_events::EVENT_SHUTDOWN_PENDING;
+    let scope = format!("block:{block_id}");
+    state.broker.forget_events_where(event, &scope, |e| e.data.as_ref().is_some_and(|d| d["request_id"] == request_id));
+}
+
 fn cleared(state: &AppState, v: &PendingView, outcome: &str) {
     let data = PendingClearedEvent { block_id: v.block_id.clone(), request_id: v.request_id.clone(), outcome: outcome.to_string() };
     for b in covers_of(&v.request_id) {
+        forget_pending(state, &b, &v.request_id);
         state.broker.publish_event::<crate::backend::mps_events::AgentShutdownPendingCleared>(&data, vec![format!("block:{b}")], 1);
     }
     if let Some(router) = notify_router(state) {
@@ -899,9 +909,23 @@ mod tests {
         let v = request(&state, "blk-p2", "Korp", "QuitSelf", "done", Action::SelfQuit { detail: String::new() });
         assert_eq!(keep(&state, "blk-p2", &v.request_id), "kept_by_user");
         assert_eq!(status(&v.request_id).unwrap().status, "kept_by_user");
+        let replayable = state.broker.read_event_history(EVENT_SHUTDOWN_PENDING, "block:blk-p2", 8);
+        assert!(replayable.is_empty(), "a kept request is not sent to a window that reconnects");
         assert_eq!(active_for("blk-p2"), None);
         assert_eq!(keep(&state, "blk-p2", &v.request_id), "too_late");
         assert_eq!(keep(&state, "some-other-block", &v.request_id), "too_late", "only the block it was for");
+    }
+
+    #[tokio::test]
+    async fn clearing_a_request_leaves_a_newer_saved_banner() {
+        let state = test_state();
+        let old = request(&state, "blk-p2b", "Korp", "QuitSelf", "", Action::SelfQuit { detail: String::new() });
+        // A newer request's banner, saved before the old one's `-cleared` goes out.
+        publish_pending(&state, "blk-p2b", &PendingView { request_id: "newer".into(), ..old.clone() });
+        keep(&state, "blk-p2b", &old.request_id);
+        let saved = state.broker.read_event_history(EVENT_SHUTDOWN_PENDING, "block:blk-p2b", 8);
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].data.as_ref().unwrap()["request_id"], "newer");
     }
 
     #[tokio::test]
