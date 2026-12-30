@@ -25,7 +25,9 @@ use std::time::{Duration, Instant};
 
 use super::background_task_container_sweep::{sweep as container_sweep, ContainerProbe};
 use super::background_task_feed::publish_background_task_updated;
+use super::background_work::{has_wrapper, tree_members};
 use super::mps::Broker;
+use super::process_tracker::{registry, TrackedProcess, TrackingConfidence};
 use super::reactive::registry::pid_alive_since;
 use super::storage::background_tasks::{BackgroundTask, BackgroundTaskStatus};
 use super::storage::store::Store;
@@ -155,6 +157,30 @@ fn sweep_stopped(store: &Store, block_id: &str, stopped_at_ms: i64, all_ended: b
         }
         std::thread::sleep(LOOK_EVERY);
     }
+}
+
+/// The CLI in `block_id` was started again and has lost sight of the call `id`: ends its row if the call is over, and leaves
+/// it when it still runs. Returns whether it ended. BLOCKING.
+pub(crate) fn ended_out_of_sight(store: &Store, block_id: &str, id: &str, now_ms: i64) -> bool {
+    lost_sight(store, block_id, id, now_ms, &pid_alive_since, || {
+        let tracked = registry::global().filter(|r| r.confidence_of(block_id) != TrackingConfidence::None)?;
+        Some(tracked.list_block(block_id))
+    })
+}
+
+/// [`ended_out_of_sight`], with what the agent has started as `members`, `None` when that can't be looked up. A call
+/// without a pid runs while there is a command of the agent's that is no other call's.
+fn lost_sight(store: &Store, block_id: &str, id: &str, now_ms: i64, alive: &impl Fn(u32, u64) -> bool, members: impl FnOnce() -> Option<Vec<TrackedProcess>>) -> bool {
+    let mut rows = store.background_task_list_for_block(block_id).unwrap_or_default();
+    rows.retain(|t| t.status == BackgroundTaskStatus::Running);
+    let Some(task) = rows.iter().find(|t| t.id == id) else { return false };
+    let over = if task.pid.is_some() {
+        ended_at(task, now_ms, alive).is_some()
+    } else {
+        let of_another = |p: &TrackedProcess| rows.iter().any(|t| t.pid == Some(i64::from(p.pid)));
+        members().is_some_and(|all| !tree_members(&all).iter().any(|tree| has_wrapper(tree) && !tree.iter().any(|p| of_another(p))))
+    };
+    over && end(store, task, now_ms)
 }
 
 /// How long a container's report of a call's process id and description is kept: far longer than a task that
@@ -315,6 +341,30 @@ mod tests {
         assert!(sweep_stopped(&s, "b1", NOW, true, LOOK_EVERY * 4, &alive));
         assert_eq!(status(&s, "going").0, BackgroundTaskStatus::Stopped);
         assert_eq!(status(&s, "staying"), (BackgroundTaskStatus::Running, None));
+    }
+
+    fn process(pid: u32, parent: u32, exe: &str) -> TrackedProcess {
+        TrackedProcess { pid, command: String::new(), rss_bytes: 0, started_at_ms: 0, parent_pid: Some(parent), exe: exe.into() }
+    }
+
+    /// A call that was moved to the background has no pid: it runs while a command of the agent's runs that is no other call's.
+    #[test]
+    fn a_call_without_a_pid_that_the_cli_lost_sight_of_ends_only_when_no_command_is_left_for_it() {
+        let declared = [process(10, 1, "agentmux-bashwrap"), process(11, 10, "bash")];
+        let moved = [process(20, 1, "agentmux-bashwrap"), process(21, 20, "bash")];
+        let left_behind = [process(30, 1, "node")];
+        let ends = |members: Option<Vec<TrackedProcess>>| {
+            let s = store();
+            row(&s, "declared", "b1", NOW - 5000, NOW - 1000, Some(10));
+            row(&s, "moved", "b1", NOW - 5000, NOW - 1000, None);
+            let ended = lost_sight(&s, "b1", "moved", NOW, &|_, _| true, || members);
+            assert_eq!(ended, status(&s, "moved").0 == BackgroundTaskStatus::Stopped);
+            ended
+        };
+        assert!(!ends(Some([&declared[..], &moved[..]].concat())));
+        assert!(ends(Some([&declared[..], &left_behind[..]].concat())), "the declared call's command is not the moved one's");
+        assert!(ends(Some(Vec::new())));
+        assert!(!ends(None), "nothing can be looked at");
     }
 
     #[test]

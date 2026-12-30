@@ -432,6 +432,11 @@ fn on_page_click(browser_id: i32) {
     if !cfg!(target_os = "linux") {
         return;
     }
+    // The page reports an agent's click as it does the person's, both being trusted presses. Taking it for the
+    // person's would select this pane and send what they are typing elsewhere into the web page.
+    if !super::agent_input::quiet(browser_id) {
+        return;
+    }
     let Some(pane) = PANES.lock().get(&browser_id).cloned() else { return };
     crate::input_owner::views::pane_clicked_in_page(&pane.state, &pane.block_id);
 }
@@ -554,6 +559,26 @@ mod tests {
             987_654,
             br#"{"method":"Runtime.bindingCalled","params":{"name":"agentmuxSideButton","payload":"{\"button\":\"back\"}"}}"#,
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_agents_click_in_a_page_is_not_taken_for_the_persons() {
+        use crate::browser_api::last_input::idle_secs;
+        let state = Arc::new(AppState::default());
+        let pane = |id: i32, block: &str| {
+            let pane = Pane { state: state.clone(), label: format!("label-{id}"), block_id: block.into(), inner: Default::default() };
+            PANES.lock().insert(id, Arc::new(pane));
+        };
+        pane(987_700, "clicked-by-an-agent");
+        pane(987_701, "clicked-by-the-person");
+
+        let _agent = crate::browser_pane::agent_input::begin(987_700);
+        on_page_click(987_700);
+        assert_eq!(idle_secs("clicked-by-an-agent"), None);
+
+        on_page_click(987_701);
+        assert_eq!(idle_secs("clicked-by-the-person"), Some(0));
     }
 
     #[test]

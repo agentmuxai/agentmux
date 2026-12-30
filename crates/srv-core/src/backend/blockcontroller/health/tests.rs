@@ -1073,11 +1073,12 @@ fn a_queued_message_written_before_the_owed_pass_taints_it() {
 }
 
 /// Two messages written during one pass, which the CLI then answers one at a
-/// time, each get a busy pass; long after, an init explains nothing.
+/// time, each get a busy pass of the same turn; long after, an init explains nothing.
 #[test]
 fn two_messages_answered_one_at_a_time_after_a_pass_are_both_counted_busy() {
     let (t, clock, _) = ledger_tracker();
     t.mark_turn_active_from(Some(user("one")));
+    let turn = t.ledger().unwrap().turn_id;
     t.mark_turn_active_from(Some(user("two")));
     t.mark_turn_active_from(Some(user("three")));
     for owed in ["two", "three"] {
@@ -1085,6 +1086,8 @@ fn two_messages_answered_one_at_a_time_after_a_pass_are_both_counted_busy() {
         advance(&clock, 10);
         assert!(t.mark_turn_active_from_cli(), "{owed}");
     }
+    let l = t.ledger().unwrap();
+    assert_eq!((l.turn_id, l.passes), (turn, 3), "the last pass rejoins a turn that had closed");
     t.set_active_turn(false);
     advance(&clock, TURN_SETTLE_MS + 1);
     assert!(!t.mark_turn_active_from_cli());

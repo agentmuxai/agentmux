@@ -21,7 +21,7 @@ import { realAccountIdOrEmpty } from "../identity-carry-over";
 import { openOrFocusHistoryTab } from "../open-history-tab";
 import { beginAgentOpen, finishAgentOpen } from "../open-trace";
 import { getProvider } from "../providers";
-import { copyForkHistory, forkCarriesHistory } from "../quick-fork";
+import { copyForkHistory, forkCarriesHistory, noteForkPane } from "../quick-fork";
 import type { CreatedAgent } from "./AgentCreateForm";
 import type { SwitchToExistingResult } from "./MyAgentsList";
 import { switchToExistingAgent } from "./agent-switch";
@@ -90,6 +90,16 @@ async function forkFromRow(def: AgentDefinition, row: RecentSessionRow, branchLa
         branch_label: branchLabel,
         ...(forkCarriesHistory(row.session_id ?? "", providerId) ? { carries_history: true } : {}),
     });
+}
+
+/**
+ * Copies the row's history into its fork, when it has one, and writes on the pane why not. That is done before the
+ * launch, which may be held for the person (`shared-folder-ask.ts`): the note shows once the pane holds the fork.
+ */
+async function copyRowHistory(blockId: string, forkedDef: AgentDefinition, row: RecentSessionRow): Promise<void> {
+    if (!row.session_id) return;
+    const providerId = getProvider(await resolveEffectiveLaunchProvider(forkedDef))?.id ?? "";
+    await noteForkPane(blockId, forkedDef.id, await copyForkHistory(forkedDef.id, row.definition_id, row.session_id, providerId));
 }
 
 /**
@@ -264,10 +274,7 @@ export function createPickerLaunch(
             refreshOpenDefinitions();
             // A fork is an exact copy: its pane opens with the parent's
             // history, when it continues the parent's conversation.
-            if (row.session_id) {
-                const providerId = getProvider(await resolveEffectiveLaunchProvider(forkedDef))?.id ?? "";
-                await copyForkHistory(forkedDef.id, row.definition_id, row.session_id, providerId);
-            }
+            await copyRowHistory(props.model.blockId, forkedDef, row);
             await props.model.launchAgentDefinition(forkedDef, {
                 instanceName: branchLabel,
                 agentType: (forkedDef.agent_type as "host" | "container") || "host",

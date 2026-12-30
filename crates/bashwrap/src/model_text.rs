@@ -109,6 +109,16 @@ async fn buffer_lines(
     // The last line found no room: until one goes in, no other waits for it.
     let mut stalled = false;
     while let Some(event) = rx.recv().await {
+        // A preview is for the pane alone: its line comes again, finished, and that one is the agent's. It never waits.
+        if event.preview {
+            if !pane.closed.load(SeqCst) {
+                pane.waiting.fetch_add(1, SeqCst);
+                if forward.try_send(event).is_err() {
+                    pane.waiting.fetch_sub(1, SeqCst);
+                }
+            }
+            continue;
+        }
         {
             let mut buf = buffered.lock().await;
             if event.kind == ToolChunkKind::Stderr {
@@ -149,7 +159,7 @@ mod tests {
     use super::*;
 
     fn line(n: u32) -> LineEvent {
-        LineEvent { kind: ToolChunkKind::Stdout, bytes: format!("line {n}\n").into_bytes() }
+        LineEvent { kind: ToolChunkKind::Stdout, bytes: format!("line {n}\n").into_bytes(), preview: false }
     }
 
     /// Runs `count` lines through, with a publisher that takes `per_line` for each (`None`: it takes none), then ends
@@ -242,6 +252,27 @@ mod tests {
         assert!(taken.contains(&line(201).bytes) && taken.contains(&line(400).bytes));
         let text = String::from_utf8_lossy(&buffered.lock().await).into_owned();
         assert!(text.contains("line 150\n") && says_not_all_shown(&text));
+    }
+
+    #[tokio::test]
+    async fn a_preview_reaches_the_pane_and_not_the_models_text() {
+        let (tx, rx) = mpsc::channel::<LineEvent>(8);
+        let buffered = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let (mut to_publish, stage) = keep_text(rx, buffered.clone());
+        let pane = stage.pane.clone();
+        let publisher = stage.publishing(tokio::spawn(async move {
+            let mut previews = 0;
+            while let Some(event) = to_publish.recv().await {
+                previews += usize::from(event.preview);
+                pane.published();
+            }
+            assert_eq!(previews, 1);
+        }));
+        tx.send(LineEvent { kind: ToolChunkKind::Stdout, bytes: b"\r 45%".to_vec(), preview: true }).await.unwrap();
+        tx.send(line(1)).await.unwrap();
+        drop(tx);
+        publisher.finish("t", &buffered, Duration::from_secs(8)).await;
+        assert_eq!(buffered.lock().await.as_slice(), b"line 1\n");
     }
 
     #[tokio::test]

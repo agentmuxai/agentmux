@@ -17,23 +17,24 @@ first time it starts ([`crates/srv-core/src/backend/container/cli.rs`](../crates
 matters for containers is the same one host installs use. See
 [`docs/specs/SPEC_CONTAINER_AGENTS_WORK_FOR_EVERYONE_2026_10_07.md`](specs/SPEC_CONTAINER_AGENTS_WORK_FOR_EVERYONE_2026_10_07.md).
 
-## Version pins (two matching-string locations, plus one curated label)
+## Version pins (one file, plus one curated label)
 
-| File | Location | Purpose |
-|------|----------|---------|
-| [`crates/srv-core/src/backend/providers/claude.rs`](../crates/srv-core/src/backend/providers/claude.rs) | `pinned_version: "2.1.354"` (CLAUDE static) | Version the backend installs for host agents, and into a container agent's container on first start |
-| [`frontend/app/view/agent/providers/catalog.ts`](../frontend/app/view/agent/providers/catalog.ts) (re-exported via `./index`) | `pinnedVersion: "2.1.354"` (PROVIDERS.claude) | Version surfaced in the UI |
-| [`frontend/app/view/agent/providers/catalog.ts`](../frontend/app/view/agent/providers/catalog.ts) (same object) | `models: [{ value: "opus", label: "Opus 5.5", ... }]` | The curated UI label for the `opus` family alias: **not itself version-locked to the CLI pin**, but should be re-checked on every pin bump per the field's own doc comment ("kept in sync on a pin bump"): whichever concrete snapshot Anthropic's API currently resolves `--model opus` to. |
+The version is written once, in
+[`crates/srv-core/src/backend/toolchain/baseline.json`](../crates/srv-core/src/backend/toolchain/baseline.json)
+(`providers.claude.version`). `scripts/gen-toolchain-baseline.mjs` generates the Rust constant
+(`crates/srv-core/src/backend/providers/pins.rs`, used for host installs and for a container agent's first start) and the
+TypeScript one (`frontend/app/view/agent/providers/pins.generated.ts`, shown in the UI) from it. Neither is edited by hand.
 
-[`frontend/app/view/agent/providers/pin-consistency.test.ts`](../frontend/app/view/agent/providers/pin-consistency.test.ts) enforces agreement
-across the two version-string locations. It also checks that the image build
-([`docker/Dockerfile.agent-agentmux`](../docker/Dockerfile.agent-agentmux) and [`.github/workflows/container-image.yml`](../.github/workflows/container-image.yml)) does
-not bundle Claude Code or grow a pin of its own again. It does **not**, and
-structurally cannot, check the model `label` row: that is a semantic claim about
-upstream state, not a version string; see
-`SPEC_DEPENDENCY_UPGRADE_PROCESS_2026_08_27.md` section 3.3 for the open question of
-making that check less manual. Both pins must still be updated together, and the test
-only catches a *mismatch*, not a location someone forgot to touch at all.
+The model labels in [`frontend/app/view/agent/providers/catalog.ts`](../frontend/app/view/agent/providers/catalog.ts)
+(`PROVIDERS.claude.models`) are **not** generated or version-locked to the pin, but are re-checked on every bump: a label
+says what the pinned CLI resolves an alias such as `opus` to.
+
+`scripts/gen-toolchain-baseline.test.mjs` fails when the generated files are out of date.
+[`pin-consistency.test.ts`](../frontend/app/view/agent/providers/pin-consistency.test.ts) checks that the two sides agree
+and that the image build ([`docker/Dockerfile.agent-agentmux`](../docker/Dockerfile.agent-agentmux) and
+[`.github/workflows/container-image.yml`](../.github/workflows/container-image.yml)) does not bundle Claude Code or grow
+a pin of its own again. Neither test can check a model label: that is a claim about what the provider serves. See
+`SPEC_DEPENDENCY_UPGRADE_PROCESS_2026_08_27.md` section 3.3.
 
 An existing container keeps the version it installed until its marker changes: a bump
 changes the install marker, so the next start of each container installs the new
@@ -43,13 +44,12 @@ retired `agent-claude` image) keeps that one.
 ## How to bump
 
 1. Check the latest release: `npm view @anthropic-ai/claude-code version`
-2. In [`crates/srv-core/src/backend/providers/claude.rs`](../crates/srv-core/src/backend/providers/claude.rs): update the CLAUDE static's `pinned_version`
-3. In [`frontend/app/view/agent/providers/catalog.ts`](../frontend/app/view/agent/providers/catalog.ts): update `PROVIDERS.claude.pinnedVersion`
-4. Also in `catalog.ts`: re-check each model alias's curated `label`/`description` still
+2. In [`baseline.json`](../crates/srv-core/src/backend/toolchain/baseline.json): update `providers.claude.version`
+3. Run `node scripts/gen-toolchain-baseline.mjs`
+4. In `catalog.ts`: re-check each model alias's curated `label`/`description` still
    matches what the pinned CLI currently resolves that alias to (e.g. `opus` -> "Opus 5")
    — a label can go stale even when the alias `value` itself never changes.
-5. Run `pin-consistency.test.ts` to confirm the two version pins agree (it does not
-   check the label from step 4; that one's on you).
+5. Run `scripts/gen-toolchain-baseline.test.mjs` and `pin-consistency.test.ts`
 6. Open a PR and merge it. No image needs publishing: container agents install the new
    pin on their next start.
 

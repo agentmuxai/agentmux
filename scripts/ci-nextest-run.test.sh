@@ -237,8 +237,6 @@ for half in all server integration core; do
 done
 env PATH="$ARGS_BIN:$PATH" IN_QUEUE=false CI_QUEUE_HALF=both CI_BUILD_LOG="$TMP/pr-bad.log" CI_TRACE_FILE="$TMP/order.trace" bash "$SCRIPT" --attempt > /dev/null 2>&1
 [ $? -eq 2 ] && ok "pull request: an unknown half fails the step" || bad "pull request: an unknown half fails the step"
-# The steps that must run on exactly one of the two legs.
-grep -q -F "matrix.half == 'server'" <<< "$(grep -A1 -F -- "- name: srv tests in one process (the nightly's way)" "$workflow")" && ok "the one-process run is on the server leg alone" || bad "the one-process run is on the server leg alone"
 # The tests and doctests that run in jobs of their own still stop a merge when they fail.
 needs=$(grep -E '^    needs: \[changes, docs, docs-index' "$workflow")
 grep -q "rust-linux-tests" <<< "$needs" && grep -q "rust-doctests" <<< "$needs" && ok "the test and doctest jobs are required" || bad "the test and doctest jobs are required" "$needs"

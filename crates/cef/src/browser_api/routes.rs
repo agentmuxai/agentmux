@@ -857,6 +857,11 @@ pub async fn reload(
         Err(e) => return ok_body(ApiResponse::err(e)),
     };
 
+    if state.browser_panes.load_failed_address(&req.block_id, &state) {
+        state.browser_api.target_cache.forget(&req.block_id);
+        return ok_body(ApiResponse::ok(AckData::new()));
+    }
+
     let reply = cdp
         .call("Page.reload", json!({ "ignoreCache": req.ignore_cache }))
         .await;

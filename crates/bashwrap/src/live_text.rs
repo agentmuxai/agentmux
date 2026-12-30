@@ -29,7 +29,7 @@ mod tests {
     fn gets_windows_line_ends_as_newlines() {
         for (read, live) in [(&b"total 8\r\n"[..], (false, "total 8\n")), (&b"\r 45%\r\n"[..], (true, " 45%\n"))] {
             let mut pending = read.to_vec();
-            crate::bash_wrap::collapse_cr(&mut pending);
+            crate::held_lines::collapse_cr(&mut pending);
             assert_eq!(live_text(&pending), (live.0, live.1.to_string()));
         }
     }

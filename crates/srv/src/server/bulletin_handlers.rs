@@ -96,7 +96,7 @@ pub(super) fn push_to_running(
             let _ = store.bulletins_mark_seen(&reader, std::slice::from_ref(&id));
         });
         if crate::backend::blockcontroller::system_note_into_turn_or_hold(&r.block_id, &key, &text) {
-            crate::backend::reactive::held_notes::note_delivered(&r.block_id, &key);
+            crate::backend::reactive::held_notes::note_delivered(&r.block_id, &key, &text);
         }
         if !reached.contains(&name) {
             reached.push(name);
