@@ -37,10 +37,10 @@ const LEASE_MS: i64 = 120_000;
 /// Decisions read every task of the board: a capped listing would hide old waiting tasks and undercount a stage.
 const EVERY_TASK: usize = i64::MAX as usize;
 /// A move counts a stage and then writes, so moves run one at a time or two could both take the last place.
-static MOVES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(super) static MOVES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// An agent `assign_next` may start. `qualifier` and `area` are its seat; either can match the stage.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct SeatCandidate {
     pub id: String,
     pub uid: String,
@@ -58,7 +58,7 @@ struct GateBlock {
     who: &'static str,
 }
 
-enum Choose {
+pub(super) enum Choose {
     Aimed,
     Why(&'static str),
 }
@@ -66,7 +66,7 @@ enum Choose {
 /// What one operate action answered. `undo` is set only when a task was claimed for an agent that still has to be
 /// told. `changed` says the board has to be redrawn, and `unlocked` names a finished task whose followers are told.
 #[derive(Debug)]
-struct Started {
+pub(super) struct Started {
     answer: Value,
     undo: Option<Undo>,
     changed: bool,
@@ -74,7 +74,7 @@ struct Started {
 }
 
 /// The claim a start made, so a note that does not arrive can be taken back.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct Undo {
     id: String,
     agent: String,
@@ -195,14 +195,14 @@ fn triage_stage(set: &StageSet) -> Option<&str> {
 }
 
 /// Where a move takes the task, and the kind it has to have there (`None` keeps it).
-struct Route {
-    to: &'static str,
+pub(super) struct Route {
+    pub(super) to: &'static str,
     kind: Option<&'static str>,
 }
 
 /// [`landing`], except on a factory with a triage stage, where a card goes from the backlog into triage and from
 /// triage to the build, whatever kind it was filed with.
-fn route(task: &BoardTask, board: &Board, factory: bool) -> Route {
+pub(super) fn route(task: &BoardTask, board: &Board, factory: bool) -> Route {
     if factory && triage_stage(&stage_set(board)).is_some() {
         let state = task.item.state.as_str();
         match factory_stage_of(task) {
@@ -223,7 +223,7 @@ fn holds_seat(seat: &str, who: (&str, &str), cands: &[SeatCandidate]) -> bool {
 }
 
 /// A waiting task stays waiting while earlier work is unfinished, or its start time has not come.
-fn refuse_ready(task: &BoardTask, now: i64) -> Result<(), String> {
+pub(super) fn refuse_ready(task: &BoardTask, now: i64) -> Result<(), String> {
     if let Some(after) = task.card.after.iter().find(|a| a.state != work_state::DONE && a.state != work_state::CANCELLED) {
         return Err(format!("REFUSED: it starts after {} \"{}\", which is {}", after.label(), after.title, after.state));
     }
@@ -247,7 +247,7 @@ fn stage_set(board: &Board) -> StageSet {
 
 /// The stage id a source sits in: the stage that takes it, as the claim statements resolve it. A stage may be
 /// named like a source it does not take.
-fn stage_id(board: &Board, source: &str) -> String {
+pub(super) fn stage_id(board: &Board, source: &str) -> String {
     stage_set(board).stages.into_iter().find(|s| s.takes.iter().any(|t| t == source)).map(|s| s.id).unwrap_or_else(|| source.to_string())
 }
 
@@ -342,13 +342,13 @@ fn count_in(store: &Store, board: &Board, stage: &str, now: i64) -> Result<i64, 
     Ok(tasks.iter().filter(|t| stage_id(board, factory_stage_of(t)) == stage).count() as i64)
 }
 
-fn refuse_gate(store: &Store, task: &BoardTask, graph: &Value) -> Result<(), String> {
+pub(super) fn refuse_gate(store: &Store, task: &BoardTask, graph: &Value) -> Result<(), String> {
     let marks = store.factory_gate_marks(Some(task.card.board_id.as_str()), None).map_err(store_err)?;
     let Some(block) = blocking(task, &super::factory_gates::rules_of(graph), &marks) else { return Ok(()) };
     Err(format!("REFUSED: gate {} is {}; {} can pass it", block.id, block.how, block.who))
 }
 
-fn refuse_held(store: &Store, board: &Board, source: &str) -> Result<(), String> {
+pub(super) fn refuse_held(store: &Store, board: &Board, source: &str) -> Result<(), String> {
     let stage = stage_id(board, source);
     let Some(op) = store.factory_stage_get(&board.id, &stage).map_err(store_err)? else { return Ok(()) };
     if op.held_reason.is_empty() {
@@ -358,7 +358,7 @@ fn refuse_held(store: &Store, board: &Board, source: &str) -> Result<(), String>
     }
 }
 
-fn refuse_limit(store: &Store, board: &Board, source: &str, now: i64) -> Result<(), String> {
+pub(super) fn refuse_limit(store: &Store, board: &Board, source: &str, now: i64) -> Result<(), String> {
     let stage = stage_id(board, source);
     let Some(op) = store.factory_stage_get(&board.id, &stage).map_err(store_err)? else { return Ok(()) };
     let Some(limit) = op.wip.filter(|_| op.enforce) else { return Ok(()) };
@@ -496,7 +496,7 @@ fn perform(store: &Store, task: &BoardTask, route: &Route, who: (&str, &str), gr
 
 /// Claim the waiting task for `agent` and write `line` on its history. The note to the agent is [`deliver`]'s.
 #[allow(clippy::too_many_arguments)]
-fn start_on(store: &Store, task: &BoardTask, route: &Route, agent: &SeatCandidate, line: (&str, &str), who: (&str, &str), mut answer: Value, now: i64) -> Result<Started, String> {
+pub(super) fn start_on(store: &Store, task: &BoardTask, route: &Route, agent: &SeatCandidate, line: (&str, &str), who: (&str, &str), mut answer: Value, now: i64) -> Result<Started, String> {
     let was = task.item.state.clone();
     let row = store
         .work_start_for_kind(&task.item.id, &agent.id, &agent.uid, route.kind, now, LEASE_MS)
@@ -507,18 +507,38 @@ fn start_on(store: &Store, task: &BoardTask, route: &Route, agent: &SeatCandidat
         record_task(store, &task.item.id, who.1, kind, &was, &row.state, &body, now)?;
     }
     answer["holder"] = json!(agent.id);
-    let undo = Undo {
+    let undo = undo_of(task, route, agent, row.attempts);
+    Ok(Started { answer, undo: Some(undo), changed: true, unlocked: None })
+}
+
+fn undo_of(task: &BoardTask, route: &Route, agent: &SeatCandidate, attempt: i64) -> Undo {
+    Undo {
         id: task.item.id.clone(),
         agent: agent.id.clone(),
         uid: agent.uid.clone(),
-        attempt: row.attempts,
-        was,
+        attempt,
+        was: task.item.state.clone(),
         was_agent: task.item.target_agent.clone(),
         was_uid: task.item.target_agent_uid.clone(),
         was_group: task.item.target_group.clone(),
         was_kind: route.kind.map(|_| task.item.kind.clone()),
-    };
-    Ok(Started { answer, undo: Some(undo), changed: true, unlocked: None })
+    }
+}
+
+/// The start about to be made of `task` on `agent`, as text to keep until its message has arrived.
+pub(super) fn in_flight(task: &BoardTask, route: &Route, agent: &SeatCandidate) -> String {
+    serde_json::to_string(&undo_of(task, route, agent, task.item.attempts + 1)).unwrap_or_default()
+}
+
+/// The start `kept` describes and its agent (uid, or id when it has none), to send the message again. `None` when the
+/// task is no longer held that way.
+pub(super) fn again(kept: &str, task: &BoardTask) -> Option<(Started, String, String)> {
+    let undo: Undo = serde_json::from_str(kept).ok()?;
+    let held = task.item.state == work_state::CLAIMED && task.item.claimed_by == undo.agent && task.item.attempts == undo.attempt;
+    held.then(|| {
+        let (uid, agent) = (undo.uid.clone(), undo.agent.clone());
+        (Started { answer: json!({ "ok": true }), undo: Some(undo), changed: true, unlocked: None }, uid, agent)
+    })
 }
 
 /// The history line a hold is read from, beside the factory line. A start names its agent as `on {agent}`.
@@ -721,7 +741,7 @@ fn choose_aimed<'a>(
     Err(Choose::Why("all busy"))
 }
 
-fn choose<'a>(task: &BoardTask, board: &Board, seat: &str, cands: &'a [SeatCandidate]) -> Result<&'a SeatCandidate, Choose> {
+pub(super) fn choose<'a>(task: &BoardTask, board: &Board, seat: &str, cands: &'a [SeatCandidate]) -> Result<&'a SeatCandidate, Choose> {
     let group = task.item.target_group.trim();
     let uid = task.item.target_agent_uid.trim();
     if !uid.is_empty() {
@@ -802,7 +822,7 @@ fn readiness(mstore: &Store, block_id: &str, net: &crate::connectivity::Connecti
     word.to_string()
 }
 
-fn gather(state: &AppState) -> Vec<SeatCandidate> {
+pub(super) fn gather(state: &AppState) -> Vec<SeatCandidate> {
     let Some(dir) = crate::registry::resolve_shared_definitions_dir() else { return Vec::new() };
     let Ok(defs) = crate::registry::DefinitionStore::open(dir) else { return Vec::new() };
     let net = crate::connectivity::status();
@@ -897,7 +917,7 @@ fn undo_start(store: &Store, undo: &Undo, actor: &str, now: i64) {
     }
 }
 
-async fn deliver(state: &AppState, who: (&str, &str), started: Started) -> Result<Value, String> {
+pub(super) async fn deliver(state: &AppState, who: (&str, &str), started: Started) -> Result<Value, String> {
     if let Some(finished) = started.unlocked.as_deref() {
         crate::backend::kanban::notify_unlocked(&state.work_store, &state.mstore, finished);
     }

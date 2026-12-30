@@ -559,8 +559,12 @@ fn add_steps(work: &Store, tasks: &[BoardTask], rows: &mut [Value], now: i64) {
         tracing::debug!(error = %e, "kanban: steps not written");
     }
     let mut steps = work.work_steps_of(&ids).unwrap_or_default();
+    let mut why = work.autostart_whys().unwrap_or_default();
     for (t, row) in tasks.iter().zip(rows) {
         row["steps"] = json!(steps.remove(&t.item.id).unwrap_or_default());
+        if let Some(why) = why.remove(&t.item.id) {
+            row["start_why"] = json!(why);
+        }
     }
 }
 

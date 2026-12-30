@@ -870,6 +870,7 @@ impl Store {
             moved_item.target_agent_uid.clear();
         }
         insert_item(&tx, &moved_item)?;
+        super::work_autostart::add(&tx, &new_id, &target.id)?;
         let num = alloc_num(&tx, &target.id)?;
         tx.execute(
             "INSERT INTO db_work_cards
