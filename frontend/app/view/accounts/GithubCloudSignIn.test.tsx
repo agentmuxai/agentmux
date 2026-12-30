@@ -16,6 +16,7 @@ vi.mock("./AgentMuxConnectPanel", () => ({
         connect,
         codeWanted: () => false,
         canUseCodeInstead: () => false,
+        signInUrl: () => null,
         cancel: vi.fn(async () => {}),
         refresh,
         loading: () => false,

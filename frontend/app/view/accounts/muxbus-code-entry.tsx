@@ -7,15 +7,21 @@
  * this offers the code instead. Every surface that starts a sign-in puts it under its choices.
  */
 
+import { CopyButton } from "@/app/element/copybutton";
 import { Button, Field, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
-import { createSignal, Show, type JSX } from "solid-js";
+import { getApi } from "@/util/app-api";
+import { createEffect, createSignal, Show, type JSX } from "solid-js";
 
 import type { MuxBusController } from "./AgentMuxConnectPanel";
 import "./muxbus-code-entry.scss";
 
 export function MuxBusCodeEntry(props: { muxbus: MuxBusController }): JSX.Element {
     const [code, setCode] = createSignal("");
+    // A code belongs to one sign-in: it does not come back with the next.
+    createEffect(() => {
+        if (!props.muxbus.codeWanted()) setCode("");
+    });
 
     const send = async (event: Event) => {
         event.preventDefault();
@@ -41,5 +47,26 @@ export function MuxBusCodeEntry(props: { muxbus: MuxBusController }): JSX.Elemen
                 </Button>
             </Show>
         </>
+    );
+}
+
+/** While a sign-in waits, its page's address: to open again or on another computer, or to copy when no browser opened. */
+export function MuxBusSignInAddress(props: { muxbus: MuxBusController; class: string }): JSX.Element {
+    return (
+        <Show when={props.muxbus.signInUrl()}>
+            {(url) => (
+                <div class={props.class}>
+                    <a href={url()} target="_blank" rel="noopener noreferrer">
+                        {t("signin.openPage")}
+                    </a>
+                    <CopyButton
+                        title={t("signin.copyLink")}
+                        onClick={async () => {
+                            await getApi().writeClipboardText(url());
+                        }}
+                    />
+                </div>
+            )}
+        </Show>
     );
 }

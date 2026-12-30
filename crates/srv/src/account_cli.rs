@@ -265,7 +265,7 @@ async fn after_sign_out<T: Terminal>(terminal: &mut T, page: Option<String>, not
 
 impl AccountServer for crate::update_cli::Remote {
     async fn ask(&self, action: &str, value: Option<&str>) -> Result<AccountAnswer, String> {
-        // Starting a sign-in can take the server up to 30 s to get the address (the cloud's settings, the relay), then a little more.
+        // Starting a sign-in can take the server up to 30 s to get the address (the cloud's settings), then a little more.
         // Signing out revokes the sign-in at the sign-in service (two, on a channel that belonged to another gateway).
         let patience = Duration::from_secs(if matches!(action, "begin" | "disconnect") { 45 } else { 10 });
         let body = match action {

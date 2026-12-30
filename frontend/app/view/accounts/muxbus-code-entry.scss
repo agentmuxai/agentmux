@@ -8,18 +8,32 @@
     flex-wrap: wrap;
     align-items: flex-end;
     gap: var(--space-2);
-    max-width: 360px;
+    max-width: 420px;
 }
 
-.muxbus-code-field {
-    flex: 1 1 200px;
+// Three classes: a Settings row aligns a field's control to the right and pads a compact field, which here would set the
+// box off from the button above it and the button beside it off its line.
+.muxbus-code-entry .ui-field.muxbus-code-field {
+    // Room for the ghost text; a narrower form puts the button under the box.
+    flex: 1 1 18em;
+    min-width: 0;
+    padding: 0;
+
+    .ui-field-control {
+        flex: 1 1 auto;
+        align-items: stretch;
+    }
 
     input {
         font-family: var(--font-mono);
     }
 }
 
-.muxbus-code-instead {
+// A sentence, not a button's label: it wraps in a narrow popover or pane.
+.ui-button.muxbus-code-instead {
     align-self: flex-start;
+    max-width: 100%;
+    height: auto;
+    white-space: normal;
     text-align: left;
 }

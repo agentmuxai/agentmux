@@ -39,8 +39,7 @@ import { MuxBusSignInChoices, type MuxBusIdentityProvider } from "./muxbus-sign-
 import { MuxBusSignOutButton } from "./muxbus-sign-out";
 import { MuxBusKeyringUnlock } from "./muxbus-keyring-unlock";
 import { signInThroughThePage, signsInThroughTheAddress, signsInThroughThePage } from "./muxbus-page-sign-in";
-import { MuxBusCodeEntry } from "./muxbus-code-entry";
-import { CopyButton } from "@/app/element/copybutton";
+import { MuxBusCodeEntry, MuxBusSignInAddress } from "./muxbus-code-entry";
 import { getApi } from "@/util/app-api";
 import { accountSignInOffered } from "@/app/store/server-caps";
 
@@ -532,21 +531,7 @@ export function MuxBusSignIn(props: { muxbus: MuxBusController; label: string })
                 onCancel={() => void muxbus.cancel()}
             />
             <MuxBusCodeEntry muxbus={muxbus} />
-            <Show when={muxbus.signInUrl()}>
-                {(url) => (
-                    <div class="oauth-byo-note">
-                        <a href={url()} target="_blank" rel="noopener noreferrer">
-                            {t("signin.openPage")}
-                        </a>
-                        <CopyButton
-                            title={t("signin.copyLink")}
-                            onClick={async () => {
-                                await getApi().writeClipboardText(url());
-                            }}
-                        />
-                    </div>
-                )}
-            </Show>
+            <MuxBusSignInAddress muxbus={muxbus} class="oauth-byo-note" />
         </>
     );
 }

@@ -22,6 +22,7 @@ vi.mock("@/app/view/accounts/AgentMuxConnectPanel", () => ({
     useMuxBusStatus: () => ({
         codeWanted: () => false,
         canUseCodeInstead: () => false,
+        signInUrl: () => null,
         connect,
         disconnect,
         cancel,
