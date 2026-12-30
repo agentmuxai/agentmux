@@ -195,15 +195,15 @@ fn a_file_is_not_served_to_another_person_on_the_strength_of_their_own_word() {
     // Bob's own message names it.
     let with_bob = dm_with(&s, &bob, 200);
     s.chat_post(&with_bob, &bob, &with_file(&hash), 210).unwrap();
-    assert!(!s.chat_file_visible(&hash, &bob).unwrap());
+    assert!(!s.chat_file_visible(&hash, &bob, "install-bob").unwrap());
     // In a conversation Bob's machine keeps, it says who wrote what: only what was written here counts.
     let group = mirror("G1", ChatConversationKind::Group, "", &[(&bob, ChatRole::Member), (&me(), ChatRole::Member), (&cy, ChatRole::Member)]);
     s.chat_mirror_conversation(&group, "install-bob", &me(), 300).unwrap();
     s.chat_post("G1", &cy, &with_file(&hash), 310).unwrap();
-    assert!(!s.chat_file_visible(&hash, &bob).unwrap());
+    assert!(!s.chat_file_visible(&hash, &bob, "install-bob").unwrap());
     // What I send there, its keeper fetches.
     s.chat_post("G1", &me(), &NewMessage { sending: true, ..with_file(&hash) }, 320).unwrap();
-    assert!(s.chat_file_visible(&hash, &bob).unwrap());
+    assert!(s.chat_file_visible(&hash, &bob, "install-bob").unwrap());
 }
 
 #[test]
@@ -220,16 +220,16 @@ fn a_file_is_read_only_by_someone_in_a_conversation_it_was_sent_to_and_from_when
         ..Default::default()
     };
     let (message, _) = s.chat_post(&group, &me(), &sent, 200).unwrap();
-    assert!(s.chat_file_visible(&hash, &bob).unwrap(), "a member reads it");
-    assert!(s.chat_file_visible(&hash, &me()).unwrap());
-    assert!(!s.chat_file_visible(&hash, &eve).unwrap(), "someone who is not in it does not");
-    assert!(!s.chat_file_visible(&"cd".repeat(32), &bob).unwrap(), "nor a file that was never sent here");
+    assert!(s.chat_file_visible(&hash, &bob, "install-bob").unwrap(), "a member reads it");
+    assert!(s.chat_file_visible(&hash, &me(), "install-bob").unwrap());
+    assert!(!s.chat_file_visible(&hash, &eve, "install-bob").unwrap(), "someone who is not in it does not");
+    assert!(!s.chat_file_visible(&"cd".repeat(32), &bob, "install-bob").unwrap(), "nor a file that was never sent here");
     // Someone added later reads nothing sent before they came.
     s.chat_add_member(&group, &me(), &eve, 300).unwrap();
-    assert!(!s.chat_file_visible(&hash, &eve).unwrap());
+    assert!(!s.chat_file_visible(&hash, &eve, "install-bob").unwrap());
     // Deleted, the file is no one's to read through the chat.
     s.chat_delete(&message.id, &me(), 400).unwrap();
-    assert!(!s.chat_file_visible(&hash, &bob).unwrap());
+    assert!(!s.chat_file_visible(&hash, &bob, "install-bob").unwrap());
 }
 
 #[test]

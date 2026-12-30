@@ -243,8 +243,7 @@ pub(super) async fn claim_and_deliver(
         if inject_or_release(base, http, &agent_token, agent_id, inj, &delivered_at, handler, req, mstore).await {
             delivered_count += 1;
             steps::record_delivered(&checked, &pr_flow);
-            steps::send_delivered(owed);
-            crate::backend::jekt_receipts::resend_landed(mstore, resent.as_deref());
+            steps::landed(hooks, mstore, owed, resent.as_deref());
         }
     }
 
@@ -317,7 +316,7 @@ fn transient_refusal(code: &str) -> bool {
 
 /// A claimed message checked and made into the request it is delivered as. `None` when it is not delivered: a second
 /// copy of a signed notice, a review or CI notice already overtaken (added to `set_aside`), a Jekt v2 envelope that
-/// failed a check, or files that could not be fetched (its claim is given back).
+/// failed a check, one that can't be checked now, or files that could not be fetched (the claim of these two is given back).
 #[allow(clippy::too_many_arguments)]
 async fn prepare(
     base: &str,
@@ -333,6 +332,9 @@ async fn prepare(
 ) -> Option<(steps::Checked, InjectionRequest)> {
     steps::log_claim(inj, agent_id, delivered_at, steps::ClaimStep::Claimed);
     let checked = steps::verify(inj, agent_id, token, http, mstore).await;
+    if given_back_undecided(base, http, agent_token, agent_id, inj, delivered_at, &checked, mstore).await {
+        return None;
+    }
     if steps::is_repeat(inj, agent_id, &checked) || steps::set_aside_if_overtaken(inj, &checked, target, set_aside) {
         return None;
     }
@@ -358,6 +360,18 @@ async fn prepare(
     };
     steps::attach_files(base, http, agent_token, agent_id, inj, &mut req, delivered_at, mstore).await.ok()?;
     Some((checked, req))
+}
+
+/// A claimed message of which nothing can be said now (a record it is checked against can't be read) goes back to the relay, which
+/// offers it again on a later pull. Whether it was one.
+#[allow(clippy::too_many_arguments)]
+async fn given_back_undecided(base: &str, http: &reqwest::Client, agent_token: &str, agent_id: &str, inj: &PendingInj, delivered_at: &str, checked: &steps::Checked, mstore: &Store) -> bool {
+    if !checked.must_wait() {
+        return false;
+    }
+    steps::log_claim(inj, agent_id, delivered_at, steps::ClaimStep::GivenBack);
+    release(base, http, agent_token, agent_id, &inj.id, delivered_at, mstore).await;
+    true
 }
 
 /// A pull that brought nothing: noted as fetched with nothing, and the agent told once if it can work again.

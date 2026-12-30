@@ -252,15 +252,30 @@ fn shared_reads() -> &'static SharedReads {
     READS.get_or_init(SharedReads::new)
 }
 
+/// The keyring daemon the installed store's session is with. `None` makes the next call make a store.
+#[cfg(target_os = "linux")]
+static STORE_OWNER: Mutex<Option<String>> = Mutex::new(None);
+
+/// Let the installed store go: its session may be what failed. It is dropped once nothing uses it.
+fn forget_store() {
+    #[cfg(target_os = "linux")]
+    {
+        // Not waited for: a store being made now replaces the one that failed anyway.
+        if let Ok(mut kept) = STORE_OWNER.try_lock() {
+            *kept = None;
+        }
+    }
+}
+
 /// Install the OS credential store `keyring-core` hands entries to: the
 /// Keychain on macOS, the Credential Manager on Windows, the Secret Service on
 /// Linux. Until it has worked, every call tries again: the Secret Service
 /// connects when the store is made, and a session bus or keyring daemon that
 /// wasn't up yet shouldn't leave this process without credentials until restart.
-/// On Linux every call makes a new store, as keyring 2 connected on every call:
-/// the store keeps one Secret Service session and doesn't reconnect, so one
-/// kept for the life of the process would fail for good after the keyring
-/// daemon restarts.
+/// On Linux the store keeps one Secret Service session and doesn't reconnect,
+/// so it is kept only while the same keyring daemon holds the service: another
+/// is made after the daemon restarts, and after a call that failed in a way a
+/// fresh connection may not.
 /// The stores name an entry the way keyring 2 did (service and user; on Windows
 /// the target `user.service`), so what it stored is found.
 fn credential_store() -> Result<(), String> {
@@ -278,12 +293,26 @@ fn credential_store() -> Result<(), String> {
     let store = windows_native_keyring_store::Store::new();
     #[cfg(target_os = "linux")]
     answers::check()?;
+    // Held while a store is made, so that callers at once make one session.
+    #[cfg(target_os = "linux")]
+    let mut kept = lock(&STORE_OWNER);
+    #[cfg(target_os = "linux")]
+    {
+        if kept.is_some() && *kept == super::secret_bus::owner() {
+            return Ok(());
+        }
+    }
     #[cfg(target_os = "linux")]
     let store = zbus_secret_service_keyring_store::Store::new();
     #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
     {
         keyring_core::set_default_store(store.map_err(|e| format!("keychain unavailable: {e}"))?);
         INSTALLED.store(true, Ordering::Release);
+        // Asked after the store is made: making it may have started the daemon.
+        #[cfg(target_os = "linux")]
+        {
+            *kept = super::secret_bus::owner();
+        }
         Ok(())
     }
     #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
@@ -339,7 +368,12 @@ fn keychain_error(op: &str, e: &keyring_core::Error) -> String {
         // Linux's Secret Service answers `IsLocked` (rather than showing a
         // prompt) when the keyring is locked: name the person's fix.
         _ if is_locked_keyring(&e.to_string()) => format!("keychain {op} failed: the keyring is locked — unlock your keyring with Unlock in the Vault ({e})"),
-        _ => format!("keychain {op} failed: {e}"),
+        _ => {
+            if matches!(e, keyring_core::Error::PlatformFailure(_) | keyring_core::Error::NoStorageAccess(_)) {
+                forget_store();
+            }
+            format!("keychain {op} failed: {e}")
+        }
     }
 }
 
@@ -672,7 +706,11 @@ fn read_optional(account_id: &str) -> Result<Option<Zeroizing<String>>, String> 
     let id = account_id.to_string();
     match shared_reads().read(account_id, TIMEOUT, move || get_optional_now(&id)) {
         Ok(result) => result,
-        Err(outcome) => Err(run_outcome_message("read", outcome)),
+        Err(outcome) => {
+            // A read that never came back may hold the store's one session: the next gets its own.
+            forget_store();
+            Err(run_outcome_message("read", outcome))
+        }
     }
 }
 
@@ -997,6 +1035,8 @@ pub(crate) mod stand_in;
 pub(crate) use other_channel::read_in_channel;
 mod writes;
 
+#[cfg(all(test, target_os = "linux"))]
+mod bus_tests;
 #[cfg(test)]
 mod lock_tests;
 #[cfg(test)]

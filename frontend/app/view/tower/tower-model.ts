@@ -18,6 +18,7 @@ import {
 } from "@/app/store/rpc-api";
 import type { RemoteRecord } from "@/app/store/rpc-api/remotes";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { saveSettings } from "@/app/store/save-settings";
 import { towerTitle } from "./tower-title";
 import { paneZoom } from "@/app/store/pane-zoom-local";
 import { settingsAtom } from "@/store/global";
@@ -389,9 +390,10 @@ export class TowerViewModel {
     }
 
     setSharing(on: boolean): void {
-        void RpcApi.SetConfigCommand(TabRpcClient, {
+        // A refusal is shown by saveSettings; nothing here waits on the write.
+        void saveSettings({
             "tower:sharewithpaired": on ? true : null,
-        } as unknown as SettingsType);
+        }).catch(() => {});
     }
 
     /** Show only one kind of process, or (`""`) every kind again. */

@@ -160,7 +160,7 @@ use failover::IdentityAccountSetFailoverReq;
 use moves::IdentityAccountMoveAgentsReq;
 pub(crate) use accounts::IdentityAccountsResult;
 pub(crate) use conversations::seed as conversation_to_resume;
-pub(crate) use key_account::is_bad_key;
+pub(crate) use key_account::{is_bad_key, key_passed};
 pub(crate) use switch_error::{SwitchError, SwitchRefusal};
 pub(crate) use switch::{is_all_limited, AccountSwitchAllResult, AccountSwitchWhen, AgentAccountSwitchReq, AgentAccountSwitchResult};
 
@@ -602,16 +602,16 @@ fn availability(state: &AppState) -> IdentityAccountAvailabilityResult {
 /// stored failure of each of `before` ([`failed_panes`]) that account didn't
 /// cause, then wake held messages and the episodes. Returns how many
 /// were cleared.
-pub fn after_rebind(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, before: Vec<FailedPane>, account_id: &str) -> usize {
-    after_rebind_telling(mstore, event_bus, before, account_id, false)
+pub fn after_rebind(mstore: &Arc<Store>, identity: &Store, event_bus: &Arc<EventBus>, before: Vec<FailedPane>, account_id: &str) -> usize {
+    after_rebind_telling(mstore, identity, event_bus, before, account_id, false)
 }
 
 /// [`after_rebind`], and with `tell` set the agents whose last turn failed on the old login are told they are
 /// signed in ([`resume::start`]). Set it only when the new login is known to work: a move to an account the
 /// choice found valid, or a key that just passed its check. Not for an unlink (no account at all) or a key
 /// nobody has checked, whose next turn could fail again.
-pub fn after_rebind_telling(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, before: Vec<FailedPane>, account_id: &str, tell: bool) -> usize {
-    let (cleared, signed_out) = rebind_clearing(mstore, event_bus, before, account_id, tell);
+pub fn after_rebind_telling(mstore: &Arc<Store>, identity: &Store, event_bus: &Arc<EventBus>, before: Vec<FailedPane>, account_id: &str, tell: bool) -> usize {
+    let (cleared, signed_out) = rebind_clearing(mstore, identity, event_bus, before, account_id, tell);
     resume::start(signed_out, agentmux_common::time::now_ms());
     cleared
 }
@@ -620,13 +620,16 @@ pub fn after_rebind_telling(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, befo
 /// `tell` set) whose last turn failed on the login, for the caller to pass to [`resume::start`] once the pane is
 /// running on the new account. A move restarts its panes after the relink, so telling at the relink would reach
 /// the old process, still on the expired login.
-pub(super) fn rebind_clearing(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, before: Vec<FailedPane>, account_id: &str, tell: bool) -> (usize, Vec<Failed>) {
+pub(super) fn rebind_clearing(mstore: &Arc<Store>, identity: &Store, event_bus: &Arc<EventBus>, before: Vec<FailedPane>, account_id: &str, tell: bool) -> (usize, Vec<Failed>) {
     let mut cleared = 0;
     let mut signed_out = Vec::new();
-    let clear_mark = !account_id.is_empty();
+    let linked = !account_id.is_empty();
+    let key = given_to_containers(identity, account_id);
     for FailedPane { block_id, accounts, own_link } in before {
         // Only a failure [`failed_panes`] picks by itself goes: a pane picked for its mark keeps any other one.
-        let failure = mstore.get::<Block>(&block_id).ok().flatten().filter(stored_failure_is_the_accounts);
+        let block = mstore.get::<Block>(&block_id).ok().flatten();
+        let clear_mark = linked && (key || block.as_ref().is_none_or(|b| crate::backend::container::container_of_meta(&b.meta).is_none()));
+        let failure = block.filter(stored_failure_is_the_accounts);
         let failure = failure.and_then(|b| failure_of_block(&b).map(|f| (agent_state::counts_against_account(&b, &f), f)));
         // A failure of a run on this account stays: linking it again proves nothing. A send refused for want of
         // any account, and a launch that stopped at sign-in, ran on none, whatever the pane last ran on.
@@ -779,9 +782,15 @@ fn uses_for_pane(mstore: &Store, identity: &Store, block: &Block, account_id: &s
     links.unwrap_or_default().iter().any(|l| l.account_id == account_id && key_account::is_link_of(&provider, &l.provider))
 }
 
+/// Whether `account_id` is an API key: of what is linked to a container agent, only that is given to it.
+fn given_to_containers(identity: &Store, account_id: &str) -> bool {
+    identity.identity_get(account_id).ok().flatten().is_some_and(|a| a.kind == "api_key")
+}
+
 /// [`clear_signed_out`], returning the panes it cleared with when their turn failed, for
 /// [`resume::start`], which tells those agents. BLOCKING.
 fn clear_signed_out_panes(mstore: &Arc<Store>, identity: &Store, event_bus: &Arc<EventBus>, account_id: &str) -> Vec<Failed> {
+    let key = given_to_containers(identity, account_id);
     let mut cleared = Vec::new();
     let mut cleared_panes = 0;
     for block in tab_blocks(mstore) {
@@ -790,7 +799,7 @@ fn clear_signed_out_panes(mstore: &Arc<Store>, identity: &Store, event_bus: &Arc
             .filter(|_| run_accounts_of_block(identity, &block).iter().any(|a| a == account_id));
         // A container agent signs in on its own, so a host account's sign-in says nothing of its mark either.
         let marked = agent_state::launch_blocked_on_sign_in(&block)
-            && crate::backend::container::container_of_meta(&block.meta).is_none()
+            && (key || crate::backend::container::container_of_meta(&block.meta).is_none())
             && uses_for_pane(mstore, identity, &block, account_id);
         if auth_failure.is_none() && !marked {
             continue;

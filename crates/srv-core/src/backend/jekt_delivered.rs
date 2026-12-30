@@ -8,8 +8,8 @@
 //! all of those from its own record of the delivery, so an agent cannot act on a message it was not delivered, claim a better
 //! trust value than the machine gave it, or point a link at another message.
 //!
-//! The record holds nothing the marker did not already show the agent, plus a digest of the words. It is in memory, like the
-//! record of what a person typed (`jekt_quotes`): a restart drops it, and an agent then cannot act on an older message.
+//! The record holds nothing the marker did not already show the agent, plus a digest of the words. It is in memory only: a
+//! restart drops it, and an agent then cannot act on an older message.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, MutexGuard, OnceLock};

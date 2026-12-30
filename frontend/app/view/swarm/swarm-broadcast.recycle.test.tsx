@@ -9,6 +9,7 @@ import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { recycleBlockers } from "@/app/store/recycle-blockers";
+import { holdsTypedText } from "@/app/view/editor/editor-unsaved";
 import { BroadcastDock, endBroadcastDraft } from "./swarm-broadcast";
 import type { AgentTreeNode, SwarmViewModel } from "./swarm-model";
 
@@ -36,5 +37,17 @@ describe("a typed broadcast and the idle recycle", () => {
         expect(recycleBlockers()).toContain(TYPED);
         endBroadcastDraft(model);
         expect(recycleBlockers()).not.toContain(TYPED);
+    });
+});
+
+describe("a typed broadcast and its pane", () => {
+    it("is the pane's unsaved text also with the box out of sight, until the pane closes", () => {
+        const model = { ...modelStub(), blockId: "atlas-pane" } as SwarmViewModel;
+        const view = render(() => <BroadcastDock model={model} agents={agents} />);
+        fireEvent.input(box(view.container), { target: { value: "stand by" } });
+        view.unmount();
+        expect(holdsTypedText("atlas-pane")).toBe(true);
+        endBroadcastDraft(model);
+        expect(holdsTypedText("atlas-pane")).toBe(false);
     });
 });

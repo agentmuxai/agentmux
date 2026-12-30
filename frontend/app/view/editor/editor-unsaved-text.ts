@@ -7,9 +7,13 @@
  * browser profile's folder and may leave it there after the window is closed. The text may hold a secret, so it is dropped
  * as soon as its tab is saved, discarded or closed. It is stored on a pause in the typing and, whatever is pending, on
  * `pagehide`, which a reload fires.
+ *
+ * A pane that only moves within its window (a minimize beside another pane, a drag of its tab) is torn down and built
+ * again: the stored text is how the new Editor gets it, so it goes only once the pane proves to be gone.
  */
 
 import { isHostApp } from "@/app/init/host-detect";
+import { PANE_GONE_AFTER_MS, whenPaneGone } from "@/app/util/pane-gone-delay";
 import type { TabEncoding } from "./editor-encoding";
 
 const PREFIX = "agentmux:editor-unsaved:";
@@ -87,11 +91,15 @@ export class UnsavedTextKeeper {
     private readonly stored: Map<string, UnsavedText>;
     private timer: ReturnType<typeof setTimeout> | undefined;
     private lastChange = 0;
+    /** When a close was last answered with discard, until something changes again. */
+    private discardedAt: number | undefined;
 
     constructor(
         private readonly blockId: string,
         private readonly unsaved: () => UnsavedText[]
     ) {
+        // The Editor before this one may not be gone yet (a maximized pane): its last typing is stored first.
+        keepers.get(blockId)?.flush();
         this.stored = new Map(unsavedTextOf(blockId).map((kept) => [kept.path, kept]));
         keepers.set(blockId, this);
     }
@@ -103,6 +111,7 @@ export class UnsavedTextKeeper {
 
     /** The text or the tabs changed: stored once the typing pauses. A key costs a clock read, not a timer. */
     changed(): void {
+        this.discardedAt = undefined;
         this.lastChange = performance.now();
         this.timer ??= setTimeout(this.onPause, WRITE_DELAY_MS);
     }
@@ -134,6 +143,11 @@ export class UnsavedTextKeeper {
         return all;
     }
 
+    /** A close was answered with discard: the text stays stored only if the close then does not happen. */
+    discarded(): void {
+        this.discardedAt = performance.now();
+    }
+
     /** Nothing of this pane counts as stored any more. */
     forget(): void {
         clearTimeout(this.timer);
@@ -141,13 +155,27 @@ export class UnsavedTextKeeper {
         this.stored.clear();
     }
 
-    /** The pane is gone, and its text with it. */
-    dispose(): void {
-        clearTimeout(this.timer);
+    /**
+     * The Editor is going. What it holds unsaved is stored for the one its pane may be built with next; once no pane of
+     * the window has this block, it was closed or went to another window, and the text goes with it. An Editor that goes
+     * because its close was answered with discard takes the text at once.
+     */
+    dispose(stillInWindow: () => boolean | undefined): void {
+        const discarded = this.discardedAt !== undefined && performance.now() - this.discardedAt < PANE_GONE_AFTER_MS;
+        if (!discarded) this.flush();
         if (keepers.get(this.blockId) !== this) return;
         keepers.delete(this.blockId);
-        dropUnsavedText(this.blockId);
+        if (discarded) return dropUnsavedText(this.blockId);
+        whenPaneGone(
+            () => keepers.has(this.blockId) || stillInWindow(),
+            () => dropUnsavedText(this.blockId)
+        );
     }
+}
+
+/** The close of the pane `blockId` was answered with discard. */
+export function markDiscarded(blockId: string): void {
+    keepers.get(blockId)?.discarded();
 }
 
 /** Store everything now. False when a text could not be stored. */

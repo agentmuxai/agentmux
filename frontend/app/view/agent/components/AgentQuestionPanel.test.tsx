@@ -34,6 +34,7 @@ import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetQuestionTimersForTests } from "@/app/store/question-timer";
+import { unsavedBlocks } from "@/app/view/editor/editor-unsaved";
 import { AgentQuestionPanel, recommendedOptions } from "./AgentQuestionPanel";
 import type { ToolNode } from "../../../agent-model/types";
 
@@ -764,5 +765,23 @@ describe("AgentQuestionPanel prompt class", () => {
         expect(panel.dataset.promptClass).toBe("question");
         expect(panel.firstElementChild?.classList.contains("prompt-frame__head")).toBe(true);
         expect(panel.querySelector(".agent-question-panel-icon")).toBeNull();
+    });
+});
+
+describe("AgentQuestionPanel — an answer half typed", () => {
+    it("is unsaved text of its pane, until it is cleared", async () => {
+        render(() => (
+            <div data-blockid="pane-q">
+                <AgentQuestionPanel blockId="pane-q" pending={() => [singleSelectQuestion()]} onAnswer={vi.fn()} onCancel={vi.fn()} />
+            </div>
+        ));
+        await Promise.resolve();
+        fireEvent.click(screen.getByRole("radio", { name: /Red/ }));
+        expect(unsavedBlocks()).toEqual([]);
+        const other = document.querySelector("input.agent-question-panel-other-input") as HTMLInputElement;
+        fireEvent.input(other, { target: { value: "a green like the old logo" } });
+        expect(unsavedBlocks()).toEqual(["pane-q"]);
+        fireEvent.input(other, { target: { value: "" } });
+        expect(unsavedBlocks()).toEqual([]);
     });
 });

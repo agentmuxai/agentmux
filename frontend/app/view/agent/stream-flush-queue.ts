@@ -194,17 +194,28 @@ export interface StreamFlushQueue {
 }
 
 /**
- * A flush of start-up rows (a container coming up, a CLI install) or inline error rows (such as a
- * refused start written to the log after `TurnStartFailed` settled the pane) for a pane with no
- * turn waiting on them. Neither is proof that the model is working, so they must not promote an
- * idle or settled pane back to `Streaming` ("Working…"). With a turn submitted or streaming they
- * still count, so a long image pull is not taken for a hung turn.
+ * A row AgentMux writes of its own accord, which no turn answers: a start-up notice, an inline error, the line for how a
+ * session was resumed, the card for memory it delivered, and the sender's copy of a message this agent sent (srv's
+ * `jekt_echo.rs`; a held message's copy is written when it is delivered, turn or no turn). The compaction summary and a
+ * command's output are context cards too, but the CLI writes them, so they count as before.
+ */
+function writtenByAgentMux(node: DocumentNode): boolean {
+    if (node.type === "jekt_message") return node.direction === "outgoing";
+    if (node.type === "context_delivery") return node.reason !== "command" && !node.items.some((i) => i.kind === "compaction_summary");
+    return node.type === "cli_notice" || node.type === "agent_error" || node.type === "session_outcome";
+}
+
+/**
+ * A flush of nothing but AgentMux's own rows for a pane with no turn waiting on them. None is proof that the model is
+ * working, so they must not promote an idle or settled pane back to `Streaming` ("Working…"): no turn would end it, and a
+ * typed message would wait for it. With a turn submitted or streaming they still count, so a long image pull is not taken
+ * for a hung turn.
  */
 function idleNoticeOnly(model: AgentPaneModel, added: DocumentNode[], updated: DocumentNode[], other: number): boolean {
     const phase = model.state?.turnPhase?.kind;
     if (phase == null || phase === "Submitting" || phase === "Streaming" || phase === "Interrupting") return false;
     const nodes = [...added, ...updated];
-    return other === 0 && nodes.length > 0 && nodes.every((n) => n.type === "cli_notice" || n.type === "agent_error");
+    return other === 0 && nodes.length > 0 && nodes.every(writtenByAgentMux);
 }
 
 /**
@@ -230,6 +241,17 @@ function outputCounts(model: AgentPaneModel): boolean {
 function isTurnRelevant(model: AgentPaneModel, added: DocumentNode[], updated: DocumentNode[], chunks: number, shellsOpened: number): boolean {
     const others = (outputCounts(model) ? chunks : 0) + shellsOpened;
     return (added.length > 0 || updated.length > 0 || others > 0) && !idleNoticeOnly(model, added, updated, others);
+}
+
+/** Each command's lines, in the order they came: the first, and `more` when there are others. */
+function byCommand(lines: Array<readonly [string, ToolLogChunk]>): Map<string, { chunk: ToolLogChunk; more?: ToolLogChunk[] }> {
+    const commands = new Map<string, { chunk: ToolLogChunk; more?: ToolLogChunk[] }>();
+    for (const [id, chunk] of lines) {
+        const command = commands.get(id);
+        if (command) (command.more ??= []).push(chunk);
+        else commands.set(id, { chunk });
+    }
+    return commands;
 }
 
 /** One flush's writes, in the documented order. */
@@ -278,16 +300,17 @@ function writeBatch(
             updatedNodes: batchUpdates,
         });
         // Tool-chunk appends after StreamFlush has committed the ToolNode.
-        for (const { toolId, chunk } of batchChunks) {
-            model.dispatchDoc({ type: "ToolChunkAppend", toolId, chunk });
+        // One append for each command, with all its lines: each append copies the row list.
+        for (const [toolId, lines] of byCommand(batchChunks.map((c) => [c.toolId, c.chunk]))) {
+            model.dispatchDoc({ type: "ToolChunkAppend", toolId, ...lines });
         }
         // Shell: create nodes first, then chunks, then exits —
         // same ordering guarantee as the tool_chunk/StreamFlush pair.
         for (const { node } of batchShellCreates) {
             model.dispatchDoc({ type: "ShellNodeCreate", node });
         }
-        for (const { shellId, chunk } of batchShellChunks) {
-            model.dispatchDoc({ type: "ShellChunkAppend", shellId, chunk });
+        for (const [shellId, lines] of byCommand(batchShellChunks.map((c) => [c.shellId, c.chunk]))) {
+            model.dispatchDoc({ type: "ShellChunkAppend", shellId, ...lines });
         }
         for (const { shellId, status, exitCode, exitedAt } of batchShellExits) {
             model.dispatchDoc({ type: "ShellStatusUpdate", shellId, status, exitCode, exitedAt });

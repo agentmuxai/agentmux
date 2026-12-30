@@ -30,13 +30,17 @@ export const AgentFooter = (props: AgentFooterProps): JSX.Element => {
             </Show>
             <div class="agent-input-container">
                 <FooterOverlays s={s} />
-                <FooterTextarea s={s} />
-                {/* Pinned to the composer's right edge instead of the pane's header (moved off
-                    blockframe.tsx, SPEC_AGENT_WORKING_INDICATOR_SHIMMER_AND_MIC_RELOCATION_2026_07_08.md).
-                    Uses the same viewModel.voiceHandle() the header button used to, so voice wiring is unchanged. */}
-                <Show when={props.viewModel?.voiceHandle}>
-                    <FooterMic viewModel={props.viewModel!} />
-                </Show>
+                {/* The box and its mic alone: the mic is centred on this row, so what stands above the box (a send
+                    hint, the attachment tray) does not move it onto the box's edge. */}
+                <div class="agent-input-row">
+                    <FooterTextarea s={s} />
+                    {/* Pinned to the composer's right edge instead of the pane's header (moved off
+                        blockframe.tsx, SPEC_AGENT_WORKING_INDICATOR_SHIMMER_AND_MIC_RELOCATION_2026_07_08.md).
+                        Uses the same viewModel.voiceHandle() the header button used to, so voice wiring is unchanged. */}
+                    <Show when={props.viewModel?.voiceHandle}>
+                        <FooterMic viewModel={props.viewModel!} />
+                    </Show>
+                </div>
             </div>
         </div>
     );

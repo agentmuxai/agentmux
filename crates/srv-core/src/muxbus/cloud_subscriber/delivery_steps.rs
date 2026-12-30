@@ -38,6 +38,18 @@ pub(super) enum ClaimStep {
     GivenBack,
 }
 
+impl Checked {
+    /// Nothing can be said of the message now, because a record it is checked against can't be read.
+    pub(super) fn must_wait(&self) -> bool {
+        self.wan_verdict.must_wait()
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_verdict(wan_verdict: crate::muxbus::wan_verify::WanVerdict) -> Self {
+        Self { reagent_verified: None, reagent_expired: false, reagent_delivery: None, repeat_of: None, wan_row: Default::default(), wan_store: None, wan_verdict }
+    }
+}
+
 impl ClaimStep {
     fn word(self) -> &'static str {
         match self {
@@ -472,6 +484,17 @@ pub(super) fn owed_receipt(req: &InjectionRequest) -> Option<Owed> {
 pub(super) fn send_delivered(owed: Option<Owed>) {
     if let Some(o) = owed {
         o.send(crate::backend::jekt_receipts::State::Delivered);
+    }
+}
+
+/// A relayed message went to its agent: its sender is told it arrived, as are the copies a resend replaced. One that only
+/// waits in the agent's queue is told when it is written; until then its sender hears `accepted`.
+pub(super) fn landed(hooks: &dyn crate::muxbus::server_hooks::ServerHooks, mstore: &Store, owed: Option<Owed>, id: Option<&str>) {
+    if id.is_some_and(|id| hooks.waits_in_a_queue(mstore, id)) {
+        send_accepted(owed);
+    } else {
+        send_delivered(owed);
+        crate::backend::jekt_receipts::resend_landed(mstore, id);
     }
 }
 

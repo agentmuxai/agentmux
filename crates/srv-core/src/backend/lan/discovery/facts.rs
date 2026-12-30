@@ -121,7 +121,7 @@ mod tests {
         use std::collections::HashMap;
         use std::sync::Arc;
         LanDiscovery {
-            daemon: mdns_sd::ServiceDaemon::new().expect("daemon construction (no register/browse)"),
+            daemon: None,
             instances: Arc::new(RwLock::new(HashMap::new())),
             instance_id: "test".to_string(),
             event_bus: Arc::new(crate::backend::eventbus::EventBus::new()),

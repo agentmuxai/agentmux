@@ -277,7 +277,7 @@ impl ProviderConfig {
     /// `@mariozechner/...` name stops at 0.73.1).
     pub fn companion_npm_packages(&self) -> &'static [(&'static str, &'static str)] {
         match self.id {
-            "pi" => &[("@earendil-works/pi-coding-agent", "1.10.0")],
+            "pi" => &[("@earendil-works/pi-coding-agent", pins::PI_EARENDIL_WORKS_PI_CODING_AGENT)],
             _ => &[],
         }
     }
@@ -309,6 +309,7 @@ impl ProviderConfig {
 //
 // One file per provider under providers/, so adding a provider adds a file.
 
+mod pins;
 pub mod claude;
 pub mod codex;
 pub mod gemini;

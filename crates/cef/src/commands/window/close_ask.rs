@@ -13,6 +13,8 @@
 //! Nothing closes a window on a timer: a page that is only slow would lose what it holds unsaved. A
 //! page that is hung or not listening is closed by asking again: after a close [`FORCE_AFTER`] or
 //! more past a request it never answered, the host makes the close itself, the `close_window` way.
+//! A page the host knows is gone ([`page_gone`]: its renderer died and a crash page shows) is not
+//! asked at all, so the crash page's own Quit and Close work the first time.
 //!
 //! A floating pane's window is asked too, for what it holds unsaved.
 //!
@@ -24,7 +26,7 @@
 //! macOS is left as it was: its windows have no OS close of their own (the buttons are the page's),
 //! and what reaches the host there is the app quitting, which is not a window's question.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
@@ -80,6 +82,8 @@ struct Asks {
     /// Label to the newest request not yet answered, and when the first of those was made.
     waiting: HashMap<String, (u64, Instant)>,
     last_seq: u64,
+    /// Labels whose app page is gone and has not registered again.
+    gone: HashSet<String>,
 }
 
 impl Asks {
@@ -93,9 +97,14 @@ impl Asks {
         self.approved.get(label).is_some_and(|at| now.duration_since(*at) < APPROVAL)
     }
 
-    /// A new request for `label`. None when the page has left one unanswered for [`FORCE_AFTER`] and the person has
-    /// asked again: that close is to be made, and is decided (CEF asks `can_close` more than once for one close).
+    /// A new request for `label`. None when the page is gone, or has left one unanswered for [`FORCE_AFTER`] and the
+    /// person has asked again: that close is to be made, and is decided (CEF asks `can_close` more than once for one
+    /// close).
     fn ask(&mut self, label: &str, now: Instant) -> Option<u64> {
+        if self.gone.contains(label) {
+            self.approve(label, now);
+            return None;
+        }
         let earlier = self.waiting.get(label).map(|(_, since)| *since);
         let since = earlier.filter(|since| now.duration_since(*since) < UNANSWERED_FOR).unwrap_or(now);
         if now.duration_since(since) >= FORCE_AFTER {
@@ -119,6 +128,7 @@ impl Asks {
     fn forget(&mut self, label: &str) {
         self.approved.remove(label);
         self.waiting.remove(label);
+        self.gone.remove(label);
     }
 }
 
@@ -127,6 +137,11 @@ static ASKS: LazyLock<Mutex<Asks>> = LazyLock::new(|| Mutex::new(Asks::default()
 /// The host decided to close `label`: its close is not asked about.
 pub(crate) fn approve(label: &str) {
     ASKS.lock().approve(label, Instant::now());
+}
+
+/// The renderer of `label`'s window died: until its app page registers again there is nothing to ask.
+pub(crate) fn page_gone(label: &str) {
+    ASKS.lock().gone.insert(label.to_string());
 }
 
 /// The window is gone: its label starts again.
@@ -141,6 +156,8 @@ pub(crate) fn forget(label: &str) {
 /// while it loads, and again after a reload) changes nothing.
 pub(crate) fn page_registered(state: &AppState, label: &str, window_id: &str) {
     tracing::info!(label = %label, window_id = %window_id, "[window] registered backend window ID");
+    // Back, whether or not it is the same window as before (a reload keeps its id).
+    ASKS.lock().gone.remove(label);
     if is_new_window(state.backend_window_id(label).as_deref(), window_id) {
         forget(label);
     }
@@ -166,7 +183,7 @@ pub(crate) fn os_close(state: &Arc<AppState>, made_with: &str) -> OsClose {
     }
     let asked = ASKS.lock().ask(label, Instant::now());
     let Some(seq) = asked else {
-        tracing::warn!("[close-ask] the page of {label} has not answered and the close was asked for again: closing it");
+        tracing::warn!("[close-ask] the page of {label} is gone or did not answer: closing it");
         // Held back and posted: a close let through `can_close` from here would never be reported to the launcher.
         let mut task = ForcedCloseTask::new(state.clone(), label.to_string());
         post_task(ThreadId::UI, Some(&mut task));
@@ -293,6 +310,20 @@ mod tests {
         assert!(asks.is_approved("main", t0 + FORCE_AFTER));
         // So the close the host then makes is not asked about, and is not handed on a second time.
         assert_eq!(decide("main", true, false, asks.is_approved("main", t0 + FORCE_AFTER)), OsClose::Proceed);
+    }
+
+    /// A crash page has no listener, so a close it was asked about would never be answered.
+    #[test]
+    fn a_window_whose_page_is_gone_is_closed_at_the_first_request() {
+        let mut asks = Asks::default();
+        let t0 = Instant::now();
+        asks.gone.insert("main".to_string());
+        assert_eq!(asks.ask("main", t0), None);
+        assert!(asks.is_approved("main", t0));
+        // Another window, and this label's next one, are asked as usual.
+        assert!(asks.ask("window-a", t0).is_some());
+        asks.forget("main");
+        assert!(asks.ask("main", t0).is_some());
     }
 
     #[test]

@@ -47,6 +47,7 @@ use super::signing_key_seal::{self, WAN_TABLES};
 use crate::backend::vault::seal;
 
 pub mod computers;
+mod heard;
 pub mod pairings;
 pub mod pins;
 pub mod revocations;
@@ -63,7 +64,8 @@ pub mod revocations;
 /// (`signing_key_seal.rs`, AAD `wan-instance:1` / `wan-agent:<agent_id>`), and the marker table of the pass.
 /// v8: `lan_computer_grants`, `lan_computer_devices` and `lan_offer_counters` (what each of my computers may do here,
 /// `computers.rs`).
-const SCHEMA_VERSION: i64 = 8;
+/// v9: `person_heard` — what the person typed to each agent, sealed, so it can still be quoted after a restart (`heard.rs`).
+const SCHEMA_VERSION: i64 = 9;
 
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS wan_meta (
@@ -248,6 +250,13 @@ const SCHEMA: &str = "
         id           INTEGER PRIMARY KEY CHECK (id = 1),
         compacted_at INTEGER NOT NULL DEFAULT 0
     );
+    -- v9: what the person typed to each agent (heard.rs). `sealed` holds the person and the words.
+    CREATE TABLE IF NOT EXISTS person_heard (
+        agent  TEXT    NOT NULL,
+        at     INTEGER NOT NULL,
+        sealed BLOB    NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS person_heard_by_time ON person_heard (agent, at);
 ";
 
 /// This install's instance identity. The private key never leaves this
@@ -900,6 +909,8 @@ impl WanIdentityStore {
             let name = name.to_lowercase();
             Self::retire_agent_key_locked(&tx, &name, now)?;
             removed += tx.execute("DELETE FROM wan_agent_keys WHERE agent_id = ?1", params![name])?;
+            // Nor what the person typed to the dead agent.
+            tx.execute("DELETE FROM person_heard WHERE agent = ?1", params![name])?;
         }
         tx.commit()?;
         Ok(removed)
@@ -1251,6 +1262,7 @@ mod tests {
     /// once it is unlocked.
     #[test]
     fn a_locked_keyring_at_start_keeps_the_store_and_the_same_instance_is_back_once_unlocked() {
+        if crate::test_support::ran_in_own_process() { return; } // it forgets the Vault key, which every test here shares
         crate::identity::secret_store::stand_in::keep_to_the_keychain();
         use crate::backend::vault::seal;
         use crate::identity::linux_keyring::fake;

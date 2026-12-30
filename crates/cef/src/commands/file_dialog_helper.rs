@@ -155,6 +155,10 @@ fn run_and_exit() -> ! {
     let Ok(rt) = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build() else {
         std::process::exit(EXIT_FAILED);
     };
+    #[cfg(target_os = "linux")]
+    if let Some(owner) = spec.owner.and_then(|xid| u32::try_from(xid).ok()).filter(|xid| *xid != 0) {
+        super::file_dialog_owner::keep_in_front_of(owner);
+    }
     let outcome = rt.block_on(async move { tokio::task::spawn_blocking(move || run_here(&spec)).await });
     match outcome {
         Ok(Outcome::Chosen(path)) => {

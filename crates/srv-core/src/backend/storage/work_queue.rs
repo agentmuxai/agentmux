@@ -37,9 +37,12 @@ use super::store::Store;
 use super::work_queue_holder::{holder_or_expired_update, holder_update};
 use super::StoreError;
 
-/// The note on a task whose last lease expired after a pull request of it merged: held, not failed.
+/// The note on a task whose lease expired after a pull request of it merged: held, not failed or handed out again.
 pub const LEASE_EXPIRED_MERGED: &str =
-    "lease expired after every claim was used, but a pull request of this task merged: check what is left, then complete it or take it back";
+    "lease expired and a pull request of this task has merged: check what is left, then complete it or lift the hold";
+
+/// The note in a task's history when a claim by its name lifted the hold, which nobody else decided.
+pub const CLAIMED_BY_NAME: &str = "claimed by name";
 
 /// The same, for a task with a linked pull request or its holder's progress and no merge recorded.
 pub const LEASE_EXPIRED_STARTED: &str =
@@ -587,7 +590,8 @@ impl Store {
         Ok(matched)
     }
 
-    /// Reclaim every item whose lease expired: to Review with its holder while a pull request of it is open, else back to
+    /// Reclaim every item whose lease expired: to Review with its holder while a pull request of it is open; to `held`
+    /// when a pull request of it merged and nobody has answered that merge, whatever claims are left; else back to
     /// `open`, or once `attempts >= max_attempts` to `held` when it has a pull request or its holder's progress (a person
     /// decides what is left, and the card says why), else to `failed`.
     ///

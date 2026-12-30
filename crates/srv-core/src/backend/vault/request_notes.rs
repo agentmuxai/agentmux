@@ -183,6 +183,7 @@ mod tests {
         let req = VaultRequest {
             id: "q1".into(),
             agent: "Agent1".into(),
+            agent_uid: String::new(),
             kind: "api-key".into(),
             label: label.into(),
             why: "PRIVATE reason".into(),

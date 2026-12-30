@@ -1042,7 +1042,7 @@ async fn serve_file(state: &AppState, peer: &Pairing, ids: &Ids, sha256: &str, o
     if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
         return WireAnswer::no("not a file");
     }
-    match state.mstore.chat_file_visible(sha256, &author) {
+    match state.mstore.chat_file_visible(sha256, &author, &peer.install_id) {
         Ok(true) => {}
         Ok(false) => return WireAnswer::no("that file is not one you may read here"),
         Err(e) => return WireAnswer::later(e.to_string()),

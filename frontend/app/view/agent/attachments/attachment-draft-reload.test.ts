@@ -2,6 +2,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { CONNECTION_LOST } from "@/app/store/connection-lost";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AttachmentInfo } from "@/types/rpc/AttachmentInfo";
 
@@ -197,7 +198,7 @@ describe("files on their way back to the tray", () => {
     });
 
     it("are looked up again when the connection takes the question", async () => {
-        hub.info.mockReset().mockRejectedValueOnce(new Error("EC-LOST: the connection closed")).mockResolvedValue({ items: [info("a1")] });
+        hub.info.mockReset().mockRejectedValueOnce(new Error(CONNECTION_LOST)).mockResolvedValue({ items: [info("a1")] });
         const { AttachmentDraft } = await freshModule();
         const draft = new AttachmentDraft("b3");
         await draft.restoreRefs([one]);

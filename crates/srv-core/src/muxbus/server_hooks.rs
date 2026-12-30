@@ -40,6 +40,11 @@ pub trait ServerHooks: Send + Sync {
     /// A routine message to a session gone cold waits for its next activity. `true` when it is kept.
     fn hold_relayed<'a>(&'a self, req: &'a InjectionRequest) -> BoxFuture<'a, bool>;
 
+    /// The message `id` went to its agent only as far as the queue, and its copy on disk waits for the write.
+    fn waits_in_a_queue(&self, _mstore: &Store, _id: &str) -> bool {
+        false
+    }
+
     /// A message's inline files are charged until it is delivered; give the charge back when it was not.
     fn settle_files(&self, req: &InjectionRequest, delivered: bool);
 
@@ -164,6 +169,10 @@ pub(crate) static TEST_LIMITED: std::sync::Mutex<Vec<String>> = std::sync::Mutex
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) static TEST_WAITING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
+/// The message ids a test says wait in a queue.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) static TEST_QUEUED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
 /// What a delivery test gets when nothing registered: no hold, no files, no transcript request, and no agent
 /// out of quota unless the test says so ([`TEST_LIMITED`]).
 #[cfg(any(test, feature = "test-support"))]
@@ -171,6 +180,9 @@ struct PlainSteps;
 
 #[cfg(any(test, feature = "test-support"))]
 impl ServerHooks for PlainSteps {
+    fn waits_in_a_queue(&self, _: &Store, id: &str) -> bool {
+        TEST_QUEUED.lock().unwrap().iter().any(|queued| queued == id)
+    }
     fn hold_wan_for_unavailable(&self, _: &Store, _: &ReactiveHandler, _: &InjectionRequest) -> bool {
         false
     }

@@ -291,10 +291,10 @@ mod tests {
         }
     }
 
-    /// A `LanDiscovery` with an idle mDNS daemon and no tasks, holding the given peers.
+    /// A `LanDiscovery` with no mDNS daemon and no tasks, holding the given peers.
     fn discovery_with(peers: Vec<(&str, LanInstance)>) -> LanDiscovery {
         let discovery = LanDiscovery {
-            daemon: mdns_sd::ServiceDaemon::new().expect("daemon construction (no register/browse)"),
+            daemon: None,
             instances: std::sync::Arc::new(parking_lot::RwLock::new(std::collections::HashMap::new())),
             instance_id: "self-id".to_string(),
             event_bus: std::sync::Arc::new(crate::backend::eventbus::EventBus::new()),

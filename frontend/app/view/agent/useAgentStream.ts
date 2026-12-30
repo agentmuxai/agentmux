@@ -182,9 +182,24 @@ function transcriptReset(pipeline: StreamPipeline, remote: RemotePaneSource | un
     };
 }
 
-/** The pane's live transcript events: a remote pane's feed, or the block's output file. */
+/**
+ * The pane's live transcript events: a remote pane's feed, or the block's output file. A block's file is followed for
+ * as long as it is held, so what was taken here is given back with the subscription.
+ */
 function transcriptSubject(blockId: string, remote: RemotePaneSource | undefined): RemotePaneSource["subject"] {
-    return remote ? remote.subject : getFileSubject(blockId, OutputFileName);
+    if (remote) return remote.subject;
+    const held = getFileSubject(blockId, OutputFileName);
+    return {
+        subscribe(deliver) {
+            const subscription = held.subscribe(deliver);
+            return {
+                unsubscribe: () => {
+                    subscription.unsubscribe();
+                    held.release?.();
+                },
+            };
+        },
+    };
 }
 
 /**

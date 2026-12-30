@@ -9,7 +9,7 @@
 //! intermediates are alive, and what a stopped harness left behind is found by walking those notes together with the
 //! members now listed.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::TrackedProcess;
 
@@ -39,14 +39,29 @@ impl Ancestry {
                 }
             }
         }
-        self.seen.retain(|_, (_, at)| now_ms.saturating_sub(*at) <= KEEP_MS);
+        // A note a listed member's chain still goes through is kept however old: it is the only link to whoever started it.
+        let needed = self.on_a_chain_of(members);
+        self.seen.retain(|pid, (_, at)| needed.contains(pid) || now_ms.saturating_sub(*at) <= KEEP_MS);
         if self.seen.len() > MOST_NOTES {
-            let mut by_age: Vec<(u32, u64)> = self.seen.iter().map(|(pid, (_, at))| (*pid, *at)).collect();
-            by_age.sort_unstable_by_key(|(_, at)| *at);
-            for (pid, _) in by_age.into_iter().take(self.seen.len() - MOST_NOTES) {
+            // Those a chain goes through are the last to go, then the newest.
+            let mut by_age: Vec<(bool, u64, u32)> = self.seen.iter().map(|(pid, (_, at))| (needed.contains(pid), *at, *pid)).collect();
+            by_age.sort_unstable();
+            for (_, _, pid) in by_age.into_iter().take(self.seen.len() - MOST_NOTES) {
                 self.seen.remove(&pid);
             }
         }
+    }
+
+    /// Every pid above a listed member, by the notes.
+    fn on_a_chain_of(&self, members: &[TrackedProcess]) -> HashSet<u32> {
+        let mut above = HashSet::new();
+        for m in members {
+            let mut at = m.parent_pid;
+            while let Some(pid) = at.filter(|pid| above.insert(*pid)) {
+                at = self.seen.get(&pid).map(|(parent, _)| *parent);
+            }
+        }
+        above
     }
 
     /// The members of `members` that descend from `root_pid` (which need not be listed: it has usually exited), by the notes
@@ -153,5 +168,15 @@ mod tests {
         let many: Vec<TrackedProcess> = (0..(MOST_NOTES as u32 + 100)).map(|p| member(p + 1000, 1)).collect();
         tree.note(&many, 5_000);
         assert_eq!(tree.seen.len(), MOST_NOTES);
+    }
+
+    #[test]
+    fn a_note_a_listed_process_still_hangs_from_outlives_the_others() {
+        let mut tree = Ancestry::default();
+        tree.note(&[member(11, 10), member(12, 11), member(13, 10)], 1_000);
+        // 11 and 13 have exited, and 12 runs on for longer than a note is otherwise kept.
+        tree.note(&[member(12, 11)], 1_000 + KEEP_MS + 1);
+        assert_eq!(tree.descendants(10, &[member(12, 11)]), [12]);
+        assert!(!tree.seen.contains_key(&13), "nothing hangs from 13");
     }
 }

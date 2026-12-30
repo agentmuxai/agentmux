@@ -11,7 +11,7 @@
 import { makeORef } from "@/app/store/mos";
 import { ObjectService } from "@/app/store/services";
 import { onEditorSlotsChanged, snapshot, unsavedFileCount } from "@/app/store/editor-pane-state-store";
-import { paneIsGone, unsavedBlocks } from "./editor-unsaved";
+import { onUnsavedHeldChanged, paneIsGone, unsavedBlocks, unsavedHeldCount } from "./editor-unsaved";
 import { blocksWithUnsavedText, dropUnsavedText, keptWithoutEditor } from "./editor-unsaved-text";
 
 export const UNSAVED_FILES_META = "window:unsavedfiles";
@@ -34,7 +34,7 @@ export function publishUnsavedFiles(windowId: string): () => void {
         const kept = keptWithoutEditor(hasEditor);
         clearTimeout(recheck);
         if (kept > 0) recheck = setTimeout(publish, RECHECK_MS);
-        const count = unsavedFileCount() + kept;
+        const count = unsavedFileCount() + kept + unsavedHeldCount();
         const panes = unsavedBlocks().sort();
         const said = JSON.stringify([count, panes]);
         if (said === written) return;
@@ -52,10 +52,12 @@ export function publishUnsavedFiles(windowId: string): () => void {
     const publish = (): void => {
         queue = queue.then(write);
     };
-    const stop = onEditorSlotsChanged(publish);
+    const stopSlots = onEditorSlotsChanged(publish);
+    const stopHeld = onUnsavedHeldChanged(publish);
     publish();
     return () => {
-        stop();
+        stopSlots();
+        stopHeld();
         clearTimeout(retry);
         clearTimeout(recheck);
     };

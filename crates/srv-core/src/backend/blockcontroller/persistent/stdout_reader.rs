@@ -278,6 +278,7 @@ impl StdoutReader {
         if line.trim().is_empty() {
             return;
         }
+        self.cli_native.wrote();
         // A turn the CLI found cut off with a tool call pending (we
         // interrupted it at a restart or an upgrade) is told plainly, not
         // as the CLI's raw diagnostic; the diagnostic stays in the log.
