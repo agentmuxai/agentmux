@@ -20,6 +20,9 @@ const [identityProviders, setIdentityProviders] = createSignal<string[]>([]);
 vi.mock("@/app/store/server-caps", async (original) => ({ ...(await original<Record<string, unknown>>()), accountSignInOffered }));
 vi.mock("@/app/view/accounts/AgentMuxConnectPanel", () => ({
     useMuxBusStatus: () => ({
+        codeWanted: () => false,
+        canUseCodeInstead: () => false,
+        signInUrl: () => null,
         connect,
         disconnect,
         cancel,
