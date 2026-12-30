@@ -168,7 +168,13 @@ async function leave(close: () => Promise<unknown>): Promise<void> {
  *  `label`. Nothing quits and the agents in it are not this close's question. */
 export async function requestCloseFloatingWindow(label: string): Promise<void> {
     if (!(await confirmClosingUnsaved(unsavedBlocks(), revealForQuestion))) return;
-    await getApi().closeWindowByLabel(label);
+    const stays = forgetUnsavedTextForClose();
+    try {
+        await getApi().closeWindowByLabel(label);
+    } catch (e) {
+        stays();
+        throw e;
+    }
 }
 
 /** Close this window, as the close button, ☰ → Exit and the palette do.
