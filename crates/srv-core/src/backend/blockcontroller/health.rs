@@ -588,7 +588,10 @@ impl TurnActivityTrackerInner {
                     joins_turn == Some(ledger.turn_id) && (settling || recently_ended)
                 }
                 PassStart::Queued if hinted == Some(ledger.turn_id) => settling || recently_ended,
-                PassStart::Input { .. } | PassStart::Queued | PassStart::CliWake => settling,
+                PassStart::Input { .. } | PassStart::Queued => settling,
+                // A pass still owed for an earlier write is the same turn's, though the turn was not held open
+                // for it. A finished task's wake and a cancelled turn are not.
+                PassStart::CliWake => settling || (self.owed && trigger.is_none() && matches!(ledger.end, Some(TurnEnd::Completed))),
             };
             if joins {
                 ledger.passes += 1;
