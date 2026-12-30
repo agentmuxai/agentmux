@@ -9,9 +9,10 @@
 //! the launcher's own pipe to the host (`Command::QuitApp`), so the token only
 //! opens and raises windows.
 //!
-//! A host from another version may not know `QuitApp` (it would drop it
+//! A host from before 0.60.1 does not know `QuitApp` (it would drop it
 //! without a word), so for one the launcher falls back to the HTTP command
-//! that host still takes.
+//! that host still takes. A later host refuses that command when a launcher
+//! started it, whatever the two versions are, so it gets `QuitApp`.
 //!
 //! **Quit always quits.** The request is not left to a host that may be gone
 //! or stuck. It waits a few seconds for a host that is still starting, sends
@@ -33,6 +34,7 @@ use agentmux_common::ipc::{ClientKind, Command};
 use tokio::sync::{Mutex, Notify};
 
 use crate::host_pipe::HostPipe;
+use crate::old_versions::{parse_version, Version};
 use crate::state::{ProcessState, State};
 
 struct Installed {
@@ -62,6 +64,8 @@ const SETTLE: Duration = Duration::from_secs(5);
 /// session first, which takes a few seconds; a host that is still there after this is stuck.
 const EXIT_WAIT: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(500);
+/// The first version whose host takes `QuitApp` from the pipe.
+const FIRST_WITH_PIPE_QUIT: Version = (0, 60, 1);
 
 /// Called by the supervisor once it has the host pipe and the launcher state,
 /// from inside its runtime.
@@ -184,17 +188,17 @@ fn vanished(quit_requested: bool, windows_listed: bool) -> bool {
 enum Host {
     /// Not registered, or registered and gone.
     Missing,
-    /// This version: send `QuitApp` down the pipe.
-    Same,
-    /// Another version: use the HTTP command it knows.
-    Other,
+    /// It takes `QuitApp`: send that down the pipe.
+    Pipe,
+    /// Too old for `QuitApp`, or a version that cannot be read: use the HTTP command.
+    Http,
 }
 
 fn host_of(host_version: Option<&str>, own_version: &str) -> Host {
     match host_version {
         None => Host::Missing,
-        Some(v) if v == own_version => Host::Same,
-        Some(_) => Host::Other,
+        Some(v) if v == own_version || parse_version(v).is_some_and(|v| v >= FIRST_WITH_PIPE_QUIT) => Host::Pipe,
+        Some(_) => Host::Http,
     }
 }
 
@@ -306,7 +310,7 @@ pub fn quit_host(data_dir: &std::path::Path, dir_hash: &str) {
         host_of(version.as_deref(), own)
     };
     let send = |via: Host| match via {
-        Host::Other => {
+        Host::Http => {
             let (dir, hash) = (data_dir.to_path_buf(), dir_hash.to_string());
             // Retries for as long as the host's port is not reachable: not waited on here, so the
             // time limit above still holds.
@@ -363,10 +367,13 @@ mod tests {
 
     #[test]
     fn the_host_is_told_apart_by_version() {
-        assert_eq!(host_of(None, "1.2.3"), Host::Missing);
-        assert_eq!(host_of(Some("1.2.3"), "1.2.3"), Host::Same);
-        assert_eq!(host_of(Some("1.2.2"), "1.2.3"), Host::Other);
-        assert_eq!(host_of(Some(""), "1.2.3"), Host::Other);
+        assert_eq!(host_of(None, "0.60.5"), Host::Missing);
+        assert_eq!(host_of(Some("0.60.5"), "0.60.5"), Host::Pipe);
+        // After a package update this launcher can start a newer host, which refuses the HTTP command.
+        assert_eq!(host_of(Some("0.60.6"), "0.60.5"), Host::Pipe);
+        assert_eq!(host_of(Some("0.60.1"), "0.60.5"), Host::Pipe);
+        assert_eq!(host_of(Some("0.60.0"), "0.60.5"), Host::Http);
+        assert_eq!(host_of(Some(""), "0.60.5"), Host::Http);
     }
 
     #[test]
@@ -377,22 +384,22 @@ mod tests {
     }
 
     #[test]
-    fn a_host_of_this_version_gets_the_pipe_command_and_another_the_http_one() {
-        assert_eq!(next(Host::Same, Duration::ZERO, None, false), Next::Send(Host::Same));
-        assert_eq!(next(Host::Other, Duration::ZERO, None, false), Next::Send(Host::Other));
+    fn the_request_goes_the_way_the_host_takes_it() {
+        assert_eq!(next(Host::Pipe, Duration::ZERO, None, false), Next::Send(Host::Pipe));
+        assert_eq!(next(Host::Http, Duration::ZERO, None, false), Next::Send(Host::Http));
     }
 
     #[test]
     fn a_refusing_pipe_is_retried_for_a_few_seconds_then_the_launcher_stops_the_app() {
-        assert_eq!(next(Host::Same, Duration::from_secs(1), None, true), Next::Send(Host::Same));
-        assert!(matches!(next(Host::Same, SETTLE, None, true), Next::Force(_)));
+        assert_eq!(next(Host::Pipe, Duration::from_secs(1), None, true), Next::Send(Host::Pipe));
+        assert!(matches!(next(Host::Pipe, SETTLE, None, true), Next::Force(_)));
     }
 
     #[test]
     fn a_host_asked_to_quit_has_a_while_to_exit() {
         let at = Duration::from_secs(2);
-        assert_eq!(next(Host::Same, at + EXIT_WAIT - POLL, Some(at), false), Next::Wait);
-        assert!(matches!(next(Host::Same, at + EXIT_WAIT, Some(at), false), Next::Force(_)));
+        assert_eq!(next(Host::Pipe, at + EXIT_WAIT - POLL, Some(at), false), Next::Wait);
+        assert!(matches!(next(Host::Pipe, at + EXIT_WAIT, Some(at), false), Next::Force(_)));
     }
 
     /// Runs `drive` on a clock that only counts, with `host_at` the time the host registers.
@@ -401,7 +408,7 @@ mod tests {
         let sends = RefCell::new(Vec::new());
         let result = drive(
             || match host_at {
-                Some(t) if clock.get() >= t => Host::Same,
+                Some(t) if clock.get() >= t => Host::Pipe,
                 _ => Host::Missing,
             },
             |via| {
@@ -428,7 +435,7 @@ mod tests {
     fn a_hung_host_that_takes_the_request_and_never_exits_is_stopped_by_the_launcher() {
         let (result, took, sends) = run(Some(Duration::ZERO), true);
         assert!(result.is_err());
-        assert_eq!(sends, vec![Host::Same], "asked once");
+        assert_eq!(sends, vec![Host::Pipe], "asked once");
         assert!(took >= EXIT_WAIT && took <= EXIT_WAIT + 2 * POLL, "took {took:?}");
     }
 
@@ -451,7 +458,7 @@ mod tests {
     fn a_host_that_registers_late_is_still_asked() {
         let (result, _, sends) = run(Some(Duration::from_secs(3)), true);
         assert!(result.is_err(), "this fake host never exits");
-        assert_eq!(sends, vec![Host::Same]);
+        assert_eq!(sends, vec![Host::Pipe]);
     }
 
     #[tokio::test]
