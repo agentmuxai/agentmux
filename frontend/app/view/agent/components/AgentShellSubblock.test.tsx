@@ -901,6 +901,30 @@ describe("AgentShellSubblock — shell exit collapses the drawer (SPEC_AGENT_PAN
 
         expect(RpcApi.DeleteSubBlockCommand).not.toHaveBeenCalled();
     });
+
+    /** A reopened drawer asks for the status. That answer is there to watch a live shell: an old exit in it must not
+     *  delete the block, and the output with it. */
+    it("does not delete when only the asked-for status says the shell exited", async () => {
+        const { RpcApi } = await import("@/app/store/rpc-api");
+        (RpcApi.ControllerResyncCommand as any).mockRejectedValueOnce(new Error("already exited"));
+
+        const subBlockId = "exited-while-drawer-was-closed";
+        queueSeedMeta(`block:${subBlockId}`, {});
+        askedStatus.set(subBlockId, { shellprocstatus: "done", shellprocexitcode: 0 });
+
+        render(() => (
+            <AgentShellSubblock
+                parentBlockId="parent-1"
+                cwd="/tmp"
+                existingSubBlockId={subBlockId}
+                onSubBlockCreated={() => {}}
+            />
+        ));
+        resolveSeedFetch(`block:${subBlockId}`);
+        await waitFor(() => expect(RpcApi.CreateSubBlockCommand).toHaveBeenCalled());
+
+        expect(RpcApi.DeleteSubBlockCommand).not.toHaveBeenCalled();
+    });
 });
 
 describe("AgentShellSubblock — re-attaches when the parent repoints term:shellsubblockid", () => {

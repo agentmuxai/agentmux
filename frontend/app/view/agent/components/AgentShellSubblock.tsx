@@ -409,11 +409,12 @@ function watchShellExit(s: ShellState): void {
         };
         const unsub = onMuxEvent(WpsEvent.ControllerStatus, onStatus, MOS.makeORef("block", id));
         // The saved status is replayed only on a connection's first subscribe to a shell. A drawer closed and opened
-        // again hears no "running", and would take the next exit for an old one: ask for it. Untracked: the call reads
-        // the active tab, and a tab switch must not start this watch over.
+        // again hears no "running", and would take the next exit for an old one: ask for it. Only "running" is taken
+        // from the answer: an exit recorded from it lets a failed reattach delete the block and its output.
+        // Untracked: the call reads the active tab, and a tab switch must not start this watch over.
         untrack(() => BlockService.GetControllerStatus(id))
             .then((status) => {
-                if (status && !heard && !over) handle(status);
+                if (status?.shellprocstatus === "running" && !heard && !over) handle(status);
             })
             .catch(() => {}); // a failed request: live events still apply
         onCleanup(() => {
