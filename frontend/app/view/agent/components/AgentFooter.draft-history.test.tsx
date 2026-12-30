@@ -52,7 +52,7 @@ function typed() {
     fireEvent.keyDown(ta, { key: "Enter" });
     type(ta, DRAFT);
     ta.setSelectionRange(0, 0);
-    return { ta, sent, blockId, mount };
+    return { ta, sent, blockId, agentId, mount };
 }
 
 function type(ta: HTMLTextAreaElement, text: string) {
@@ -113,6 +113,42 @@ describe("looking back with a message half written", () => {
         expect(getStashedDraft(blockId)).toBe("");
         type(ta, "an older message, edited");
         expect(getStashedDraft(blockId)).toBe(DRAFT);
+    });
+
+    it.each([
+        ["an older message, edited", `${DRAFT}\n\nan older message, edited`],
+        ["", DRAFT],
+    ])("goes with the pane to another window, which has only the agent's draft (%j in the box)", async (edit, there) => {
+        const { ta, agentId } = typed();
+        // The box has read the stored draft, as it has long before anyone can recall and edit: it writes from then on.
+        await new Promise((done) => setTimeout(done));
+        up(ta);
+        type(ta, edit);
+        cleanup();
+        // Another window has nothing of its own for the pane: another block id stands for that here.
+        const vm = {
+            blockId: `${agentId}-moved`,
+            blockAtom: () => ({ meta: { agentId } }) as any,
+            voiceTargetRef: { current: null },
+            focusTargetRef: { current: null },
+        } as unknown as AgentViewModel;
+        render(() => <AgentFooter agentName="Test" viewModel={vm} onSendMessage={() => {}} />);
+        const moved = screen.getByPlaceholderText(/Send message to/) as HTMLTextAreaElement;
+        await vi.waitFor(() => expect(moved.value).toBe(there));
+    });
+
+    it("keeps what was added to the stored draft since the edit, and shows it when the pane is shown again", async () => {
+        const { ta, agentId, mount } = typed();
+        up(ta);
+        type(ta, "an older message, edited");
+        await vi.waitFor(() => expect(hub.drafts.get(agentId)).toBe("an older message, edited"));
+        // As a Shut down does with what was still queued.
+        hub.drafts.set(agentId, "an older message, edited\n\nstill queued");
+        cleanup();
+        const kept = `${DRAFT}\n\nan older message, edited\n\nstill queued`;
+        await vi.waitFor(() => expect(hub.drafts.get(agentId)).toBe(kept));
+        const back = mount();
+        await vi.waitFor(() => expect(back.value).toBe("an older message, edited\n\nstill queued"));
     });
 
     it("comes back after an edited sent message is sent, also after the pane was shown again", () => {

@@ -6,7 +6,8 @@
 //! when it runs (`dream_schedule`).
 //!
 //! T2 and T3 speak only for an agent that has had a pass, so that turning Dreams on queues no burst of them, and count only
-//! what was written since that pass, so a pass that was held or failed is not queued again over the same memory.
+//! what was written since that pass, so a pass that was held or failed is not queued again over the same memory. T2 also
+//! counts a note taken away that the newest pass read, when that pass read the memory to the end.
 //!
 //! No trigger queues a pass over a memory nothing has changed since its last pass: there is nothing for the pass to read,
 //! and a queued dream that cannot run would also stand in the way of the agent's next one. "Changed" means a version written
@@ -229,7 +230,10 @@ fn activity_trigger(
     let since = last.started_at_ms.unwrap_or(last.created_at_ms);
     let changes = state.id_store.agent_native_memory_changes_since(&owner_id, since).map_err(|e| e.to_string())?;
     if changes.is_empty() {
-        return Ok(None);
+        // A note taken away leaves no version. Only a pass that read the memory says which notes were there, and asking it
+        // only while it is the newest keeps a held or failed pass from being queued again for the same note.
+        let gone = read_the_memory(last) && note_taken_away(state, agent_id, last, since)?;
+        return Ok((gone && idle_due(last_turn(agent_id), now_ms)).then_some(trigger::IDLE));
     }
     if built_up(changes.len(), changes.iter().map(|(old, new)| changed_bytes(old, new)).sum()) {
         return Ok(Some(trigger::BUILT_UP));

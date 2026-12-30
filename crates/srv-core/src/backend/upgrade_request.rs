@@ -158,6 +158,10 @@ pub fn installable(status: &AppUpdateStatus, wanted: Option<&str>) -> Result<Str
             url: status.url.clone(),
         });
     }
+    // Every request comes through here. The person's own press of the button does not: that one waits and asks them.
+    if crate::identity::linux_keyring::is_locked() {
+        return Err(Outcome::Unavailable { message: crate::backend::update::restart::KEYRING_LOCKED.into(), url: None });
+    }
     Ok(latest)
 }
 
@@ -213,6 +217,10 @@ pub(crate) fn tell(block_id: &str, text: &str) {
 /// upgrade; if the update check has found a newer release since, it installs
 /// nothing and the agent is told to ask again.
 pub fn answer(broker: &Arc<Broker>, mstore: &Arc<Store>, id: &str, version: &str, accept: bool) -> Result<(), String> {
+    // The person's click: a locked keyring is said to them, and the request is left to be answered after the unlock.
+    if accept && crate::identity::linux_keyring::is_locked() {
+        return Err(crate::backend::update::restart::KEYRING_LOCKED.into());
+    }
     let latest = check::current_status().latest.unwrap_or_default();
     let (answered, stale): (Vec<UpgradeRequest>, bool) = {
         let mut p = pending();
@@ -411,6 +419,12 @@ mod tests {
         });
         let Err(Outcome::Unavailable { message, .. }) = installable(&busy, None) else { panic!("expected unavailable") };
         assert!(message.contains("already restarting into 0.59.26"), "{message}");
+        // A locked keyring (Linux): a request is refused, saying what to do first.
+        crate::identity::linux_keyring::fake::set_locked(true);
+        let refused = installable(&status("available", true), None);
+        crate::identity::linux_keyring::fake::set_locked(false);
+        let Err(Outcome::Unavailable { message, .. }) = refused else { panic!("expected unavailable") };
+        assert!(message.contains("unlock the keyring first"), "{message}");
         // Older than the release upgrades from: the floor version first.
         let mut old = status("available", false);
         old.install_first = Some("0.58.0".into());
@@ -438,6 +452,19 @@ mod tests {
                 "{latest} vs {current}, asked by name"
             );
         }
+    }
+
+    #[test]
+    fn upgrade_now_with_a_locked_keyring_says_so_and_keeps_the_request() {
+        let request = UpgradeRequest { id: "locked-1".into(), agent: "a".into(), reason: "r".into(), version: "0.59.27".into(), asked_ms: 1, block_id: "b".into() };
+        pending().push(request);
+        crate::identity::linux_keyring::fake::set_locked(true);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let said = answer(&Arc::new(Broker::new()), &store, "locked-1", "0.59.27", true);
+        crate::identity::linux_keyring::fake::set_locked(false);
+        assert_eq!(said.unwrap_err(), crate::backend::update::restart::KEYRING_LOCKED);
+        assert!(list().iter().any(|r| r.id == "locked-1"), "still waiting for an answer");
+        pending().retain(|r| r.id != "locked-1");
     }
 
     #[test]

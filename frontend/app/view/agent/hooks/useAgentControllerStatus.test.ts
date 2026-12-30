@@ -59,7 +59,7 @@ vi.mock("@/app/store/services", () => ({
     BlockService: { GetControllerStatus: vi.fn().mockResolvedValue(undefined) },
 }));
 vi.mock("@/app/store/mos", () => ({ makeORef: () => ({}) }));
-vi.mock("../flows/launch-flow", () => ({ runLaunchFlow: vi.fn(), prestartContainerAgent: vi.fn() }));
+vi.mock("../flows/launch-flow", () => ({ runLaunchFlow: vi.fn(), prestartContainerAgent: vi.fn(), boundAccountDir: vi.fn() }));
 vi.mock("../flows/run-provider-login", () => ({
     persistAndLinkAccount: vi.fn(),
     runProviderLogin: (...args: unknown[]) => hub.runProviderLogin(...args),
@@ -1213,6 +1213,63 @@ describe("useAgentControllerStatus — a sign-in that is still starting when it 
             await flow;
             expect(hub.runProviderLogin).not.toHaveBeenCalled();
             expect(status.canRetry()).toBe(true);
+            dispose();
+        });
+    });
+});
+
+describe("useAgentControllerStatus — a launch stopped on a rejected key", () => {
+    /** The pane as a rejected key leaves it, and what it takes to watch it launch again. */
+    async function stoppedOnKey(onReady = vi.fn()) {
+        const { runLaunchFlow } = await import("../flows/launch-flow");
+        vi.mocked(runLaunchFlow).mockReset();
+        vi.mocked(runLaunchFlow).mockImplementationOnce(async (o: any) => {
+            o.onStoppedOnKey();
+            return "auth_failed";
+        });
+        vi.mocked(runLaunchFlow).mockResolvedValue("success");
+        const status = useAgentControllerStatus({ blockId: "block-1", provider: () => claude, log: () => {}, onReady });
+        await status.startLaunchFlow();
+        return { status, launches: () => vi.mocked(runLaunchFlow).mock.calls.length, onReady };
+    }
+    const boundKey = async (keyValid: boolean) => {
+        const { boundAccountDir } = await import("../flows/launch-flow");
+        vi.mocked(boundAccountDir).mockResolvedValue({ key: true, keyValid });
+        hub.agentDefinitionId = "def-1";
+    };
+
+    it("launches once the key is good again, and only once", async () => {
+        await boundKey(true);
+        await createRoot(async (dispose) => {
+            const { status, launches, onReady } = await stoppedOnKey();
+            expect(launches()).toBe(1);
+            expect(await status.recheckAuthAfterBind()).toBe(true);
+            await vi.waitFor(() => expect(onReady).toHaveBeenCalledTimes(1));
+            expect(await status.recheckAuthAfterBind()).toBe(true);
+            expect(launches()).toBe(2);
+            dispose();
+        });
+    });
+
+    it("stays stopped while the key is still rejected", async () => {
+        await boundKey(false);
+        await createRoot(async (dispose) => {
+            const { status, launches } = await stoppedOnKey();
+            expect(await status.recheckAuthAfterBind()).toBe(false);
+            expect(launches()).toBe(1);
+            dispose();
+        });
+    });
+
+    it("leaves a container agent's starter prompt to that launch when another account is picked", async () => {
+        hub.agentDefinitionId = "def-1";
+        hub.agentMode = "container";
+        await createRoot(async (dispose) => {
+            const { status, onReady } = await stoppedOnKey();
+            await status.bindExistingAccount({ id: "acct-2", name: "other" } as any);
+            expect(onReady).not.toHaveBeenCalled();
+            expect(await status.recheckAuthAfterBind()).toBe(true);
+            await vi.waitFor(() => expect(onReady).toHaveBeenCalledTimes(1));
             dispose();
         });
     });

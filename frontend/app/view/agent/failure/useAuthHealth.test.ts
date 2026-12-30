@@ -220,7 +220,7 @@ describe("useAuthHealth", () => {
     });
 
     // A sign-in redone in Connectors changes the linked account and no link, so no identity event comes.
-    type Linked = { id: string; status: string; updated_at: string };
+    type Linked = { id: string; status: string; updated_at: string; provider?: string; kind?: string };
     const linkedAt = (status: string, updated_at: string, id = "a1"): Linked => ({ id, status, updated_at });
     async function accountRedone(over: { from?: Linked; to: Linked; failure?: PaneFailure | null; signingIn?: boolean; container?: boolean }) {
         const recheck = vi.fn(async () => true);
@@ -257,6 +257,15 @@ describe("useAuthHealth", () => {
         ["another account was linked (the identity event's job)", { to: linkedAt("valid", "2", "a2") }],
     ])("does not recheck on an account change when %s", async (_name, over) => {
         expect((await accountRedone(over)).recheck).not.toHaveBeenCalled();
+    });
+
+    const key = (status: string, updated_at: string): Linked => ({ ...linkedAt(status, updated_at), provider: "anthropic", kind: "api_key" });
+
+    it.each([
+        ["a host agent's key is replaced without a check", { from: key("invalid", "1"), to: key("unknown", "2") }],
+        ["a container agent's key is made good", { from: key("invalid", "1"), to: key("valid", "2"), container: true }],
+    ])("rechecks when %s", async (_name, over) => {
+        expect((await accountRedone(over)).recheck).toHaveBeenCalled();
     });
 
     it("unsubscribes when disposed", () => {

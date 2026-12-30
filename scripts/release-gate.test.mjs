@@ -362,6 +362,18 @@ function runOf(job, stepName) {
     return undefined;
 }
 
+describe("check 7: the nightly's one-process tests", () => {
+    const job = (conclusion, hour) => ({ status: conclusion ? "completed" : "in_progress", conclusion, completedAt: hour && `2026-01-01T0${hour}:00:00Z` });
+
+    it("stops a release on a red or missing result, and the publish job asks", () => {
+        const passes = (nightlyJobs) => evaluateGate(good({ requireNightly: true, nightlyJobs })).ok;
+        expect(passes([job("failure", 1), job("success", 2)])).toBe(true);
+        expect(passes([job("success", 1), job("failure", 2)])).toBe(false);
+        for (const jobs of [undefined, [], [job(null)], [job("cancelled", 1)]]) expect(passes(jobs), JSON.stringify(jobs)).toBe(false);
+        expect(jobsOf(workflow("release-core.yml")).publish).toMatch(/node "\$gate" .*--require-nightly/);
+    });
+});
+
 describe("release-core.yml: the suite", () => {
     const core = jobsOf(workflow("release-core.yml"));
     const reachable = (id, seen = new Set()) => {

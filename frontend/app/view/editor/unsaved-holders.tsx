@@ -13,13 +13,16 @@ import { t } from "@/app/i18n/i18n";
 import { heldQuestion, registerUnsavedHolder } from "./editor-unsaved";
 import "./editor-view.scss";
 
-/** A ref: the pane around the element holds unsaved text while `name` says what it is. */
-export function holdUnsaved(name: () => string | null): (el: Element) => void {
+/**
+ * A ref: the pane around the element holds unsaved text while `name` says what it is. `discard`: for text that stays
+ * when the element goes.
+ */
+export function holdUnsaved(name: () => string | null, discard?: () => void): (el: Element) => void {
     return (el) => {
         let stop: (() => void) | undefined;
         onMount(() => {
             const blockId = el.closest("[data-blockid]")?.getAttribute("data-blockid");
-            if (blockId) stop = registerUnsavedHolder(blockId, name);
+            if (blockId) stop = registerUnsavedHolder(blockId, name, discard);
         });
         onCleanup(() => stop?.());
     };

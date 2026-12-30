@@ -13,6 +13,7 @@ import { showTextInputContextMenu } from "@/app/store/contextmenu";
 import { getMcpCapability, watchMcpCapability, type McpCapabilityStatus } from "@/app/store/mcp-capabilities";
 import type { McpServerCatalogItem } from "@/types/rpc/McpServerCatalogItem";
 import { tip } from "@/app/element/tip";
+import { holdUnsaved } from "@/app/view/editor/unsaved-holders";
 import { focusOnOpen } from "@/util/focusutil";
 import { McpUsesList } from "./mcp-in-use";
 import { reachLabel, type BoundAgent, type McpCatalogModel, type McpDraft } from "./mcp-model";
@@ -225,6 +226,7 @@ export function McpServerForm(props: { model: McpCatalogModel; draft: McpDraft }
     const preset = () => MCP_PRELOAD_CATALOG.find((e) => e.id === draft().presetId);
     return (
         <form
+            ref={holdUnsaved(() => (model.unsaved() ? t("unsaved.mcp") : null))}
             class="mcp-detail mcp-server-form"
             aria-label={draft().id ? t("mcp.form.editAria", { name: draft().name }) : t("mcp.form.newAria")}
             onSubmit={(e) => {

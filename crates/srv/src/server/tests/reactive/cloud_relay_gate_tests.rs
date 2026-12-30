@@ -18,9 +18,9 @@ fn req(source: Option<&str>, delivery_tier: Option<&str>) -> InjectionRequest {
 }
 
 /// Whether tier 4 went on to look for a sign-in, the first thing it does with a message it may relay. With none, as here, every
-/// message ends in `None`, so the answer alone doesn't say that a guard stopped it.
+/// message is skipped, so the answer alone doesn't say that a guard stopped it.
 fn looks_for_a_sign_in(source: Option<&str>, delivery_tier: Option<&str>) -> bool {
-    let relayed = async { assert!(try_cloud_relay(&test_state(), &req(source, delivery_tier), "").await.is_none()) };
+    let relayed = async { assert!(matches!(cloud_relay_verdict(&test_state(), &req(source, delivery_tier), "").await, CloudVerdict::Skipped)) };
     crate::test_support::captured_log(|| tokio::runtime::Runtime::new().unwrap().block_on(relayed)).contains("not logged in to muxbus")
 }
 
@@ -46,7 +46,7 @@ fn a_caller_with_no_source_agent_has_no_tier_4() {
 }
 
 /// Host- and LAN-tier messages are eligible; with no muxbus credential
-/// present this still ends in `None`, but via token resolution rather than
+/// present this is still skipped, but via token resolution rather than
 /// an early guard — i.e. these are not accidentally excluded.
 #[test]
 fn host_and_lan_messages_are_eligible_but_need_a_credential() {

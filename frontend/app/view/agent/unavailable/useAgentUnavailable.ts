@@ -25,6 +25,7 @@ import { workingFromPhase } from "@/app/store/agent-pane-state/types";
 import { onMuxEvent } from "@/app/store/mps";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { clearFailure } from "../failure/failure-writer";
 import { openConnectors } from "@/app/store/section-panes";
 import { openViewForPerson } from "@/app/deeplinks/open-view";
 import { copyErrorReport } from "@/app/errors/CopyErrorButton";
@@ -59,6 +60,7 @@ import {
     isAbsorbedFailure,
     isBlockingKind,
     isDismissed,
+    rejectedKeyOf,
     resolveUnavailable,
     STARTER_QUOTA_TITLE,
     type AgentUnavailableView,
@@ -134,6 +136,25 @@ export interface UseAgentUnavailableResult {
     rawKind: () => UnavailableKind;
     /** True while the panel owns the failure record (auth / usage_limit / route_refused). */
     absorbedRow: () => boolean;
+    /** The rejected API key that stops this pane, dismissed panel or not. */
+    rejectedKey: () => { name: string; service: string } | null;
+    /** The agent's account is an API key: nothing about it is signed in again. */
+    usesKey: () => boolean;
+}
+
+/**
+ * The key may work again (the provider had a fault, or it was switched back on there): the refusal is taken off the pane,
+ * stored and shown, so the next message goes. If the provider still refuses it, the panel comes back.
+ */
+async function tryKeyAgain(opts: UseAgentUnavailableOptions): Promise<void> {
+    opts.log("auth", "Try again: the refused key's failure is cleared, the next message goes");
+    try {
+        await setBlockMeta(opts.blockId, { "agent:last_failure": null });
+    } catch (e: unknown) {
+        opts.log("auth", `the refusal could not be cleared: ${e instanceof Error ? e.message : String(e)}`);
+        return;
+    }
+    clearFailure(opts.paneModel, { reason: "retried", onlyCode: "auth" });
 }
 
 /** Whether the in-app sign-in can add an account for this agent's provider. */
@@ -220,10 +241,10 @@ function readFacts(args: {
                   resetsAt: runtime.resets_at,
               }
             : { desired: opts.block()?.meta?.[DESIRED_META_KEY] as string | undefined },
-        account: account ? { linked: true, label: account.display_name ?? account.name, status: account.status } : { linked: false },
+        account: account ? { linked: true, label: account.display_name || account.name, status: account.status, keyService: account.kind === "api_key" ? account.provider : undefined } : { linked: false },
         signedOut: opts.signedOut(),
-        candidates: opts.account.switchCandidates().map((a) => ({ id: a.id, label: a.display_name ?? a.name })),
-        bindCandidates: opts.account.bindCandidates().map((a) => ({ id: a.id, label: a.display_name ?? a.name })),
+        candidates: opts.account.switchCandidates().map((a) => ({ id: a.id, label: a.display_name || a.name })),
+        bindCandidates: opts.account.bindCandidates().map((a) => ({ id: a.id, label: a.display_name || a.name })),
         canAddAccount: canSignInAnotherFor(opts),
         spend: spend ? { at: spend.at, scope: spend.scope, spent: spend.spent, cap: spend.cap, route: spend.place || spend.route, routeId: spend.route } : null,
         api: {
@@ -465,7 +486,7 @@ function attemptedTurn(opts: UseAgentUnavailableOptions): boolean {
 
 /** "Switch to …": the candidate the descriptor names moves the agent over. */
 function switchToCandidate(opts: UseAgentUnavailableOptions, d: UnavailableDescriptor): void {
-    const target = opts.account.switchCandidates().find((a) => a.id === d.switchToId || (a.display_name ?? a.name) === d.switchTo);
+    const target = opts.account.switchCandidates().find((a) => a.id === d.switchToId || (a.display_name || a.name) === d.switchTo);
     if (target) opts.account.switchToAccount(target);
 }
 
@@ -502,6 +523,9 @@ function actOn(
         case "start":
         case "try_again":
             acts.startAgent();
+            return;
+        case "try_key":
+            void tryKeyAgain(opts);
             return;
         case "sign_in":
         case "sign_in_again":
@@ -735,5 +759,7 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
         return buildView(opts, d, { startBusy, expanded, copyState, refused, cloud, turnRunning: !!facts().turnRunning }, acts);
     });
 
-    return { view, rawKind, absorbedRow };
+    const rejectedKey = createMemo(() => rejectedKeyOf(facts()), null, { equals: (a, b) => a?.name === b?.name && a?.service === b?.service });
+    const usesKey = createMemo(() => !!facts().account?.keyService);
+    return { view, rawKind, absorbedRow, rejectedKey, usesKey };
 }
