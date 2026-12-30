@@ -681,6 +681,15 @@ pub enum MemoryDirProvenance {
     /// `identity_id` behind it once read another agent's files — so it is
     /// read-only and never swept for drift.
     Unverified,
+    /// A container agent with no recorded host working directory: its
+    /// own folder, named by its slug (its id when it has no slug). A
+    /// container records no host working directory by design — its
+    /// workspace is `/workspace` inside the container, shared by every
+    /// container agent — so neither the host spawn record nor the
+    /// name-derived default can name its folder. The slug is stable and
+    /// unique to this agent, so this folder is verified, not a guess
+    /// (wish#126).
+    Container,
 }
 
 pub struct ResolvedMemoryDir {
@@ -723,11 +732,37 @@ pub fn resolve_memory_dir_by_id(
     resolve_memory_dir_with(mstore, agent, gfs)
 }
 
+/// The memory folder of a container agent that records no host working
+/// directory, named by the agent itself: `~/.agentmux/agents/<slug>`
+/// (its id when it has no slug), laid out as Claude lays it out under the
+/// agent's Claude config dir. `None` only when the agent names neither —
+/// there is then no folder that is provably its own.
+pub fn container_memory_dir(
+    mstore: &crate::backend::storage::store::Store,
+    agent: &crate::backend::storage::AgentDefinition,
+) -> Option<std::path::PathBuf> {
+    let own = if !agent.slug.is_empty() { agent.slug.as_str() } else { agent.id.as_str() };
+    if own.is_empty() {
+        return None;
+    }
+    let work_dir = crate::backend::base::expand_home_dir_safe(&format!("~/.agentmux/agents/{own}"));
+    let config_dir = agent_claude_config_dir(mstore, &agent.id);
+    Some(memory_dir_for_cwd(&config_dir, &work_dir.to_string_lossy()))
+}
+
 pub fn resolve_memory_dir_with(
     mstore: &crate::backend::storage::store::Store,
     agent: &crate::backend::storage::AgentDefinition,
     segments_fs: Option<&crate::backend::storage::filestore::FileStore>,
 ) -> Option<ResolvedMemoryDir> {
+    // A container agent with no recorded host working directory: its own
+    // folder by id wins over any spawn record, whose cwd (`/workspace`
+    // inside the container) every container agent shares (wish#126).
+    if agent.working_directory.is_empty() && agent.runtime().is_container() {
+        if let Some(path) = container_memory_dir(mstore, agent) {
+            return Some(ResolvedMemoryDir { path, provenance: MemoryDirProvenance::Container });
+        }
+    }
     if let Some(path) = memory_dir_from_latest_segment(segments_fs, &agent.id) {
         return Some(ResolvedMemoryDir { path, provenance: MemoryDirProvenance::Spawn });
     }
@@ -791,6 +826,11 @@ pub fn legacy_memory_dir_by_id(
             memory_dir_for_cwd(&config_dir, &agent.working_directory),
             MemoryDirProvenance::WorkingDirectory,
         ));
+    }
+    if agent.runtime().is_container() {
+        if let Some(dir) = container_memory_dir(mstore, agent) {
+            return Some((dir, MemoryDirProvenance::Container));
+        }
     }
     memory_dir_for_blank_working_dir(mstore, &agent.id, &agent.name, &agent.slug)
         .map(|dir| (dir, MemoryDirProvenance::Unverified))

@@ -143,6 +143,16 @@ fn build_channel_state(
 /// handlers publish `agent:memory:changed:*` events through — the
 /// existing function's default broker has no observable client wired in,
 /// so tests asserting on those publishes need this variant instead.
+fn build_channel_state_as(
+    agent_id: &str,
+    working_directory: &str,
+    claude_config_dir: &std::path::Path,
+    id_store: Arc<Store>,
+    agent_type: &str,
+) -> (Arc<WshRpcEngine>, tokio::sync::mpsc::UnboundedReceiver<RpcMessage>) {
+    build_channel_state_with_broker_as(agent_id, working_directory, claude_config_dir, id_store, Arc::new(crate::backend::mps::Broker::new()), agent_type)
+}
+
 fn build_channel_state_with_broker(
     agent_id: &str,
     working_directory: &str,
@@ -150,8 +160,20 @@ fn build_channel_state_with_broker(
     id_store: Arc<Store>,
     broker: Arc<crate::backend::mps::Broker>,
 ) -> (Arc<WshRpcEngine>, tokio::sync::mpsc::UnboundedReceiver<RpcMessage>) {
+    build_channel_state_with_broker_as(agent_id, working_directory, claude_config_dir, id_store, broker, "host")
+}
+
+fn build_channel_state_with_broker_as(
+    agent_id: &str,
+    working_directory: &str,
+    claude_config_dir: &std::path::Path,
+    id_store: Arc<Store>,
+    broker: Arc<crate::backend::mps::Broker>,
+    agent_type: &str,
+) -> (Arc<WshRpcEngine>, tokio::sync::mpsc::UnboundedReceiver<RpcMessage>) {
     let mstore = Arc::new(Store::open_in_memory().unwrap());
     let mut def = agent_def(agent_id, working_directory);
+    def.agent_type = agent_type.to_string();
     mstore.agent_def_insert(&mut def).unwrap();
     mstore
         .agent_content_set(&crate::backend::storage::AgentContent {
@@ -768,6 +790,48 @@ async fn write_file_refuses_an_unverified_blank_working_directory() {
     );
     let guessed = memory_dir_for_cwd(&config.path().display().to_string(), &default_dir.to_string_lossy());
     assert!(!guessed.join("MEMORY.md").exists(), "nothing is written to the guessed directory");
+}
+
+/// Wish#126: a spawned container agent records no host working directory
+/// by design (its workspace is `/workspace` inside its container, shared
+/// by every container agent), so the blank-working-dir guess above left
+/// its Personal Memory write refused forever. Its write must resolve its
+/// own memory folder by id and land there, distinct from another
+/// container agent's folder, and read back through list.
+#[tokio::test]
+async fn write_file_succeeds_for_a_container_agent_with_no_working_directory() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tempfile::NamedTempFile::new().unwrap();
+    let shared_id_store = Arc::new(Store::open_shared(tmp.path()).unwrap());
+    let config = tempfile::tempdir().unwrap();
+    let (engine, mut rx) = build_channel_state_as("agent-container-blankwd", "", config.path(), shared_id_store, "container");
+
+    call_rpc::<Option<serde_json::Value>>(
+        &engine,
+        &mut rx,
+        COMMAND_NATIVE_MEMORY_WRITE_FILE,
+        serde_json::json!({ "agent_id": "agent-container-blankwd", "filename": "MEMORY.md", "content": "container memory" }),
+    )
+    .await;
+
+    let listed: NativeMemoryListResult = call_rpc(
+        &engine,
+        &mut rx,
+        COMMAND_NATIVE_MEMORY_LIST,
+        serde_json::json!({ "agent_id": "agent-container-blankwd" }),
+    )
+    .await;
+    assert_eq!(listed.files.len(), 1, "the container agent's write must be listed back: {listed:?}");
+    assert_eq!(listed.files[0].filename, "MEMORY.md");
+
+    let read: NativeMemoryReadFileResult = call_rpc(
+        &engine,
+        &mut rx,
+        COMMAND_NATIVE_MEMORY_READ_FILE,
+        serde_json::json!({ "agent_id": "agent-container-blankwd", "filename": "MEMORY.md" }),
+    )
+    .await;
+    assert_eq!(read.content, "container memory");
 }
 
 /// list's OLD behavior for a blank working_directory was to silently
@@ -1533,6 +1597,24 @@ fn a_blank_working_directory_with_a_spawn_of_another_harness_is_verified() {
     crate::backend::continuity_segments::record_start(&fs, segment_start("agent-seg-agy", Some("/cfg"), "/work/claude", 500)).unwrap();
     let claude_wins = resolve_memory_dir_with(&mstore, &def, Some(&fs)).unwrap();
     assert_eq!(claude_wins.path, memory_dir_for_cwd("/cfg", "/work/claude"));
+}
+
+#[test]
+fn container_agents_with_no_working_directory_each_resolve_their_own_verified_folder() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mstore = Store::open_in_memory().unwrap();
+    let mut a = agent_def("agent-container-a", "");
+    a.agent_type = "container".to_string();
+    mstore.agent_def_insert(&mut a).unwrap();
+    let mut b = agent_def("agent-container-b", "");
+    b.agent_type = "container".to_string();
+    mstore.agent_def_insert(&mut b).unwrap();
+
+    let ra = resolve_memory_dir_with(&mstore, &a, None).unwrap();
+    let rb = resolve_memory_dir_with(&mstore, &b, None).unwrap();
+    assert_eq!(ra.provenance, MemoryDirProvenance::Container);
+    assert_ne!(ra.path, rb.path, "each container agent gets its own folder: {} vs {}", ra.path.display(), rb.path.display());
+    assert!(memory_dir_for_write_by_id(&mstore, &a).is_ok(), "a container write must resolve without a working directory");
 }
 
 #[test]
