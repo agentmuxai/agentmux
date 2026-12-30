@@ -74,8 +74,27 @@ fn a_message_that_names_no_sender_is_not_noted() {
 }
 
 #[test]
-fn forgetting_an_agent_drops_its_messages() {
-    note(&["delivered-a6"], delivered("msg-00000007", NOW));
-    forget("delivered-a6");
-    assert!(find("delivered-a6", "msg-00000007", NOW).is_err());
+fn a_delivered_message_can_still_be_acted_on_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wan.db");
+    let key = seal::test_key();
+    let (name, id) = ("delivered-r1", "msg-00000009");
+    let before = WanIdentityStore::open(&path).unwrap();
+    note_in(Some(&before), Some(&key), &[name], delivered(id, NOW - 60));
+    drop(before);
+    // A new process: nothing in memory, the store opened again.
+    record_lock().remove(name);
+    let after = WanIdentityStore::open(&path).unwrap();
+    let found = find_in(Some(&after), Some(&key), "Delivered-R1", id, NOW).unwrap();
+    // Proven exactly as far as when it arrived.
+    assert_eq!(found, delivered(id, NOW - 60));
+    // Another message under the same id, delivered by the new process, makes the id name neither, and stays so.
+    let mut other = delivered(id, NOW - 30);
+    other.from = "mallory".to_string();
+    note_in(Some(&after), Some(&key), &[name], other);
+    record_lock().remove(name);
+    assert!(find_in(Some(&after), Some(&key), name, id, NOW).unwrap_err().contains("more than one"));
+    // A row counts only as it was written: under another agent's name it does not open.
+    after.conn_for_test().execute("UPDATE agent_delivered SET agent = 'delivered-r2'", []).unwrap();
+    assert!(find_in(Some(&after), Some(&key), "delivered-r2", id, NOW).unwrap_err().contains("did not deliver"));
 }
