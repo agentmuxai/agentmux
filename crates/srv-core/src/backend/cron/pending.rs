@@ -40,13 +40,17 @@ impl CronScheduler {
         };
         // A Run now and a one-time fire are replaced by no later one: they wait a day.
         let alone = run.trigger == jobs::TRIGGER_MANUAL || job.trigger_kind == jobs::definition::trigger_kind::ONCE;
-        let over = if !alone && !job.enabled && !self.within_age_bound(job, now) {
+        let once = job.trigger_kind == jobs::definition::trigger_kind::ONCE;
+        let over = if once && is_expired_by_age(job.created_at, job.max_age_secs, now / 1000) {
+            Some(not_finished(run))
+        } else if !alone && !job.enabled && !self.within_age_bound(job, now) {
             Some("not sent again: the schedule is off".to_string())
         } else if jobs::policy::once_retimed(job, run.scheduled_for_ms) {
             Some("not sent again: the schedule was given another time".to_string())
         } else {
             let past = if alone {
-                now - run.started_at_ms > ONCE_LATE_LIMIT_MS
+                // From the first fire: each try starts the run anew.
+                now - run.links["waited_since_ms"].as_i64().unwrap_or(run.started_at_ms) > ONCE_LATE_LIMIT_MS
             } else {
                 run.scheduled_for_ms.and_then(|slot| jobs::next_slot_after(job, slot)).is_none_or(|next| next <= now)
             };

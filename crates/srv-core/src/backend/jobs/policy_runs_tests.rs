@@ -101,6 +101,61 @@ async fn a_run_refused_before_any_work_waits_and_is_sent_again() {
     assert_eq!(rig.fire_count("j-wait"), 1);
 }
 
+/// A try that started the drone and reached nobody leaves the run waiting as refused: a Run now is not ended at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_try_that_reaches_nobody_leaves_a_refused_run_waiting() {
+    let rig = rig();
+    *rig.present.lock().unwrap() = true;
+    let job = make(&rig, "j-nobody", |_| {});
+    let id = refused(&rig, &job, None).await;
+    let waiting = run_of(&rig, &id);
+    // The try marks the run running as its drone starts, then fails.
+    rig.store.job_run_mark_running(&id, "", "", "", "", *SLOT0).unwrap();
+    let failed = crate::backend::cron::FireOutcome::Failed { error: "agent unavailable: signed out".to_string() };
+    rig.ledger.record_pending_delivery(&waiting, &failed, 0);
+
+    assert_eq!(rig.sched.deliver_pending().await, 0);
+    let run = run_of(&rig, &id);
+    assert_eq!((run.state.as_str(), run.reason.as_str(), run.ended_at_ms), (state::PENDING, reason::REFUSED, None));
+}
+
+/// A Run now refused at every try ends a day after its first fire, not after its latest.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_day_runs_from_the_first_fire() {
+    let rig = rig();
+    *rig.present.lock().unwrap() = true;
+    let job = make(&rig, "j-day", |_| {});
+    let id = refused(&rig, &job, None).await;
+    rig.store.job_run_mark_running(&id, "", "", "", "", agentmux_common::time::now_ms()).unwrap();
+    assert!(rig.ledger.turn_refused(&id, "Not signed in", true));
+    assert!(run_of(&rig, &id).links["waited_since_ms"].is_i64(), "the first fire's time is kept");
+
+    let long_ago = agentmux_common::time::now_ms() - 25 * 3_600_000;
+    rig.store.job_run_add_links(&id, &serde_json::json!({ "waited_since_ms": long_ago })).unwrap();
+    assert_eq!(rig.sched.deliver_pending().await, 0);
+    let run = run_of(&rig, &id);
+    assert!(run.ended_at_ms.is_some());
+    assert_eq!(run.summary, "not finished: Not signed in");
+}
+
+/// A one-time job past its age is over, refused or not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_one_time_job_past_its_age_sends_nothing_again() {
+    let rig = rig();
+    *rig.present.lock().unwrap() = true;
+    let mut job = make(&rig, "j-aged", |j| {
+        j.trigger_kind = "once".to_string();
+        j.once_at_ms = Some(*SLOT0);
+    });
+    let id = refused(&rig, &job, Some(0)).await;
+    due(&rig, &id);
+    job.max_age_secs = Some(1);
+    rig.store.cron_update_definition(&job).unwrap();
+
+    assert_eq!(rig.sched.deliver_pending().await, 0);
+    assert!(run_of(&rig, &id).ended_at_ms.is_some());
+}
+
 /// One run of a job waits, the newest; a Run now is not replaced.
 #[tokio::test(flavor = "multi_thread")]
 async fn only_the_newest_refused_run_waits() {

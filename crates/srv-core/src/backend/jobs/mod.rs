@@ -454,8 +454,10 @@ impl RunLedger {
     /// Put a retried pending fire that reached no one back to waiting: a `drone` retry marks its row running when the
     /// drone run attaches.
     fn wait_again(&self, run_id: &str, now: i64) -> Result<(), crate::backend::storage::StoreError> {
-        if self.store.job_run_get(run_id)?.is_some_and(|r| r.state != state::PENDING) {
-            self.store.job_run_set_undelivered(run_id, state::PENDING, reason::TARGET_STOPPED, now)?;
+        if let Some(run) = self.store.job_run_get(run_id)?.filter(|r| r.state != state::PENDING) {
+            // One waiting after a refused turn stays that: its own rules say when it is over (`refused.rs`).
+            let why = if refused::was_refused(&run) { reason::REFUSED } else { reason::TARGET_STOPPED };
+            self.store.job_run_set_undelivered(run_id, state::PENDING, why, now)?;
         }
         Ok(())
     }

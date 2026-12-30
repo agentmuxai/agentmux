@@ -937,10 +937,10 @@ impl CronScheduler {
     fn end_held(&self, runs: &RunLedger, run_id: &str, landed_on: Option<&str>, delivery_started_ms: i64) {
         let Some(run) = runs.end_held(run_id, landed_on, delivery_started_ms) else { return };
         if run.trigger != jobs::TRIGGER_MANUAL && run.trigger != jobs::TRIGGER_RETRY {
-            if landed_on.is_some() {
+            if landed_on.is_some() && !jobs::refused::was_refused(&run) {
                 self.record_result(&run.job_id, &FireOutcome::Delivered { block_id: None });
                 self.stop_at_max_fires(&run.job_id);
-            } else if let Some(store) = &self.jobs_store {
+            } else if let (None, Some(store)) = (landed_on, &self.jobs_store) {
                 // The agent may well have been running: what ran out is the hold.
                 if let Err(e) = store.cron_record_miss(&run.job_id, Utc::now().timestamp(), job_runs::reason::EXPIRED) {
                     tracing::warn!(id = %run.job_id, error = %e, "cron: failed to record a dropped message as missed");

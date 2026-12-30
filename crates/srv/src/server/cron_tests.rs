@@ -1060,6 +1060,44 @@ async fn a_spawn_action_runs_only_for_the_operators_job_with_a_running_leader() 
     assert!(why.contains("leader isn't running"), "{why}");
 }
 
+/// A refused run whose next try reaches nobody still waits as refused, so a drone that changed owner since sends nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_run_that_reached_nobody_still_checks_the_drones_owner() {
+    use crate::backend::cron::{ActionOutcome, FireOutcome};
+    use crate::drone::access::DroneAccessStore;
+    let (state, _, _) = state();
+    let drone: crate::drone::types::DroneDefinition = serde_json::from_value(json!({
+        "id": "", "name": "Note", "created_at": 0, "updated_at": 0,
+        "graph": { "nodes": [
+            { "id": "act", "position": { "x": 0, "y": 0 }, "data": { "kind": "message", "to": "nobody-here", "body": "hi" } },
+            { "id": "response", "position": { "x": 0, "y": 0 }, "data": { "kind": "response" } }
+        ], "edges": [] }
+    }))
+    .unwrap();
+    let drone = crate::server::drone_handlers::upsert_drone(&state, drone).unwrap();
+    let mut job = crate::backend::cron::test_job("j-refused", "Note", "", "", "uid-jobs-owner");
+    job.action_kind = "drone".into();
+    job.action = json!({ "kind": "drone", "drone_id": drone.id });
+    let ledger = state.cron_scheduler.runs().unwrap().clone();
+    let crate::backend::jobs::Begin::Run(run_id) = ledger.begin_cron(&job, "manual", None, "operator") else { panic!("no ledger row") };
+    let store = &state.identity_store;
+
+    // The first fire notes the drone's owner; its turn is then refused.
+    crate::server::job_actions::run_action(&state, job.clone(), &run_id).await;
+    store.job_run_mark_running(&run_id, "", "b-target", "", "", 1).unwrap();
+    assert!(ledger.turn_refused(&run_id, "Not signed in", true));
+    // The next try starts the drone, which marks the run running, and reaches nobody.
+    let waiting = store.job_run_get(&run_id).unwrap().unwrap();
+    store.job_run_mark_running(&run_id, "", "", "", "", 2).unwrap();
+    ledger.record_pending_delivery(&waiting, &FireOutcome::Failed { error: "agent unavailable: signed out".into() }, 0);
+    let run = store.job_run_get(&run_id).unwrap().unwrap();
+    assert_eq!((run.state.as_str(), run.reason.as_str(), run.ended_at_ms), ("pending", "refused", None));
+
+    state.id_store.access_set_owner(&drone.id, "someone-else", 1).unwrap();
+    let outcome = crate::server::job_actions::run_action(&state, job, &run_id).await;
+    assert_eq!(outcome, ActionOutcome::Failed("not sent again: the drone changed owner".to_string()));
+}
+
 /// A drone action runs the job's drone with the job as its trigger, ends the
 /// job's row when the drone ends, and runs for an agent's own non-spending
 /// drone too; a drone that spends stays refused until the notice and limits land.

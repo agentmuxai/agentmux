@@ -5,6 +5,9 @@
 //! noted at its fire as one message ([`SEND_AGAIN`]) waits, `pending`, and is fired again through the schedule's own
 //! path: nothing of the message is saved. Otherwise it ends "not finished" with why. One run of a job waits at most, the
 //! newest; a Run now is never replaced by another.
+//!
+//! A try that ends held (`held.rs`) is the hold's from then: a held run is never fired from here, and it lands only once
+//! the agent has acted on the message, so a turn refused before that leaves the message with the hold alone.
 
 use agentmux_common::time::now_ms;
 
@@ -18,6 +21,11 @@ pub const SEND_AGAIN: &str = "send_again";
 pub const REFUSED_WAIT: &str = "refused_wait";
 /// How long a refused run waits before each try.
 const WAIT_MS: i64 = 5 * 60 * 1000;
+
+/// Whether `run` has waited after a refused turn: it was counted as a fire when it first went.
+pub fn was_refused(run: &JobRun) -> bool {
+    run.links.get(REFUSED_WAIT).is_some()
+}
 
 /// What a run that waited says when it ends unsent.
 pub fn not_finished(run: &JobRun) -> String {
