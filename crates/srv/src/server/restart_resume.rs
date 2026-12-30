@@ -51,8 +51,8 @@ const SLOW_START: Duration = Duration::from_secs(60);
 /// ([`record_running_at_exit`]).
 const RUNNING_FILE: &str = "agentmux-running-at-exit.json";
 
-/// Beside it, the agents no block of this channel brings back ([`start_extra`]'s) that the last exit left unstarted:
-/// those waiting for the keyring's unlock, and those that start had not come to.
+/// Beside it, the handed-over agents ([`start_extra`]'s) that the last exit left unstarted: those waiting for the
+/// keyring's unlock, and those that start had not come to.
 const EXTRA_FILE: &str = "agentmux-extra-at-exit.json";
 
 /// The agents the last exit left running that this start has not resumed yet: a second exit before
@@ -235,9 +235,9 @@ fn clear_running(dir: &Path) {
     let _ = std::fs::remove_file(dir.join(EXTRA_FILE));
 }
 
-/// [`EXTRA_FILE`]'s list at an exit: the `pending` agents and those waiting for the unlock. BLOCKING (store reads).
+/// [`EXTRA_FILE`]'s list at an exit: the `pending` agents and the handed-over ones waiting for the unlock. BLOCKING (store reads).
 fn extra_to_record(state: &AppState, pending: Vec<String>) -> Vec<String> {
-    without_stopped(state, with_pending(pending, &lock_wait::extra_uids()))
+    without_stopped(state, with_pending(pending, &lock_wait::handed_over_uids()))
 }
 
 /// The agents this start's [`start_extra`] is given: the ones `handed_over` to it now, and the ones the last exit left
@@ -506,6 +506,11 @@ fn extra_still_wanted(state: &AppState, uid: &str) -> bool {
     !stopped_in_this_run(state, uid) && !super::agent_lifecycle::live_agents(state).into_iter().any(|l| l.uid == uid)
 }
 
+/// How [`start_extra`]'s agent `uid` waits for the unlock: which of its two lists it came from decides whether a quit names it.
+fn waiting_extra(uid: &str, handed_over: &[String]) -> lock_wait::Waiting {
+    lock_wait::Waiting::Extra { uid: uid.to_string(), handed_over: handed_over.iter().any(|h| h == uid) }
+}
+
 /// Starts, with no pane, the agents that no block of this channel brings back: the `handed_over` ones (running when the desktop of
 /// another channel quit, or left unstarted by the last exit: [`extra_at_start`]) and the `auto_start` ones, each once, after the parked agents that were running here. An agent that
 /// already runs, one stopped in this run and one another AgentMux on this computer holds (the start's own lease check refuses it)
@@ -544,7 +549,7 @@ async fn start_extra(state: &AppState, handed_over: &[String]) -> usize {
             }
             Err(e) => {
                 tracing::warn!(agent = %uid, "restart resume: could not start it (handed over or auto start): {e}");
-                lock_wait::note_if_locked(lock_wait::Waiting::Extra { uid: uid.clone() });
+                lock_wait::note_if_locked(waiting_extra(uid, handed_over));
             }
         }
         if i < last {

@@ -874,7 +874,7 @@ async fn a_handed_over_agent_waiting_for_the_unlock_is_wanted_again_after_a_quit
     definition_only(&state, "ag-handed", 0, "claude");
     crate::backend::vault::seal::store_test_key();
     start_with_the_keyring_locked();
-    lock_wait::note_if_locked(lock_wait::Waiting::Extra { uid: "ag-handed".into() });
+    lock_wait::note_if_locked(lock_wait::Waiting::Extra { uid: "ag-handed".into(), handed_over: true });
 
     let dir = tempfile::tempdir().unwrap();
     save_exit_snapshot(&Mutex::new(false), dir.path(), &to_record(&state, &HashSet::new(), Vec::new()), &extra_to_record(&state, Vec::new()));
@@ -890,6 +890,23 @@ async fn a_handed_over_agent_waiting_for_the_unlock_is_wanted_again_after_a_quit
     assert!(extra_at_start(Some(dir.path()), Vec::new()).is_empty());
 }
 
+/// Auto start agents are read from their definitions at every start. One named by a quit would start although the person
+/// had turned that off since.
+#[tokio::test]
+async fn a_quit_names_only_the_handed_over_agents_waiting_for_the_unlock() {
+    if crate::test_support::ran_in_own_process() { return; }
+    let state = test_state();
+    crate::backend::vault::seal::store_test_key();
+    start_with_the_keyring_locked();
+
+    let handed = vec!["ag-handed".to_string()];
+    for uid in ["ag-auto", "ag-handed"] {
+        lock_wait::note_if_locked(waiting_extra(uid, &handed));
+    }
+
+    assert_eq!(extra_to_record(&state, Vec::new()), handed);
+}
+
 #[tokio::test]
 async fn an_agent_two_start_up_paths_came_to_waits_once() {
     if crate::test_support::ran_in_own_process() { return; }
@@ -898,7 +915,7 @@ async fn an_agent_two_start_up_paths_came_to_waits_once() {
     start_with_the_keyring_locked();
 
     lock_wait::note_if_locked(lock_wait::Waiting::Parked { uid: "ag-both".into(), block_id: "no-such-block".into(), was_running: true });
-    lock_wait::note_if_locked(lock_wait::Waiting::Extra { uid: "ag-both".into() });
+    lock_wait::note_if_locked(lock_wait::Waiting::Extra { uid: "ag-both".into(), handed_over: false });
 
     assert_eq!(lock_wait::parked_uids(), vec!["ag-both".to_string()]);
     unlock_the_keyring();
