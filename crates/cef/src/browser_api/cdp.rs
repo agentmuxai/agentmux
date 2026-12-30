@@ -610,6 +610,9 @@ impl CdpSession {
         }
         // An agent clicking or typing: the saved sign-ins' list stays shut while it does (§P2.4 item 1).
         let _agent_input = crate::browser_pane::agent_input::is_input(method).then(|| crate::browser_pane::agent_input::begin(browser_id));
+        if method == "Page.navigate" {
+            crate::browser_pane::agent_input::navigated(browser_id);
+        }
         let (id, rx) = PENDING.lock().register(browser_id, method);
         let _forget = ForgetOnDrop(id);
         let mut message = json!({ "id": id, "method": method, "params": params });

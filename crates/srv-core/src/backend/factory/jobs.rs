@@ -22,9 +22,21 @@ pub fn seat_says(seat: &AgentSeat, field: &str, name: &str) -> bool {
 /// How a job's paragraph in the rules starts.
 const JOB: &str = "Your job as ";
 
+/// Between a job's seat and its board in that heading.
+const OF_BOARD: &str = " in the factory of board ";
+
 /// The paragraph that gives the seat `name` of board `board` its instructions `text`.
 pub fn paragraph(name: &str, board: &str, text: &str) -> String {
-    format!("{JOB}**{}** in the factory of board {board}:\n{text}", quote_in_system_note(name))
+    format!("{JOB}**{}**{OF_BOARD}{board}:\n{text}", quote_in_system_note(name))
+}
+
+/// The heading `title` as it reads now that its board has another slug; `None` when no board was renamed from it. A
+/// changed slug is kept as an alias of its board, so a renamed board's job is not taken for one that is gone.
+pub fn retitled(work: &Store, title: &str, now_ms: i64) -> Option<String> {
+    let (seat, was) = title.rsplit_once(OF_BOARD)?;
+    let boards = work.work_boards_list(true, now_ms).ok()?;
+    let board = boards.iter().find(|b| b.aliases.iter().any(|a| a.slug == was && a.until > now_ms))?;
+    Some(format!("{seat}{OF_BOARD}{}", board.slug))
 }
 
 /// The jobs a rules block gives instructions for, as their headings name them.

@@ -41,6 +41,7 @@ vi.mock("@/app/element/ui/open-menu-at", async (original) => ({ ...(await origin
 vi.mock("@/app/store/contextmenu", () => ({ showTextInputContextMenu: vi.fn() }));
 
 import { MENU_ICON } from "@/app/util/menu-icons";
+import { recycleBlockers } from "@/app/store/recycle-blockers";
 import { unsavedBlocks } from "@/app/view/editor/editor-unsaved";
 import { McpManager } from "./mcp-manager";
 import { MCP_PRELOAD_CATALOG } from "./mcp-preload-catalog";
@@ -360,5 +361,21 @@ describe("an MCP server form left unsaved", () => {
         expect(unsavedBlocks()).toEqual(["pane-mcp"]);
         fireEvent.input(name, { target: { value: "git" } });
         expect(unsavedBlocks()).toEqual([]);
+    });
+
+    it("holds back the reload a window does by itself when nobody uses it", async () => {
+        render(() => (
+            <div data-blockid="pane-mcp">
+                <McpManager />
+            </div>
+        ));
+        fireEvent.contextMenu(await screen.findByRole("button", { name: "git" }));
+        (menu.show.mock.calls.at(-1)![0] as ContextMenuItem[])[0].click?.();
+        const name = (await screen.findByRole("form", { name: "Edit git" })).querySelector("input")!;
+        expect(recycleBlockers()).toEqual([]);
+        fireEvent.input(name, { target: { value: "git 2" } });
+        expect(recycleBlockers()).toEqual(["there are unsaved changes in this MCP server"]);
+        fireEvent.input(name, { target: { value: "git" } });
+        expect(recycleBlockers()).toEqual([]);
     });
 });

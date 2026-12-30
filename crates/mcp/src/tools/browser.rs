@@ -226,7 +226,7 @@ pub(super) async fn run_act(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> 
     if let Some(waiting) = super::browser_waiting::waiting_text(&body) {
         return Ok(waiting);
     }
-    Ok(act_result_text(name, &r, &body))
+    Ok(act_result_text(name, &r, &body) + &download_text(&body))
 }
 
 async fn run_set_files(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
@@ -920,6 +920,11 @@ fn act_result_text(name: &str, r: &str, body: &serde_json::Value) -> String {
     // A click that asked for no approval says so in its answer.
     let asked = if name.ends_with("click") { " No approval was asked: it submits no form and its name says nothing that commits." } else { "" };
     format!("{name} {r}: done.{asked} The element now: {after}{}", page_now_text(body))
+}
+
+/// What became of a download the click started, when the host saw one.
+fn download_text(body: &serde_json::Value) -> String {
+    body.pointer("/data/download").and_then(|v| v.as_str()).map(|d| format!("\n{d}")).unwrap_or_default()
 }
 
 /// Where the page is after an action: its address and title, and that the

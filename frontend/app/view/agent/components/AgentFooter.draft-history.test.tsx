@@ -137,13 +137,40 @@ describe("looking back with a message half written", () => {
         await vi.waitFor(() => expect(moved.value).toBe(there));
     });
 
+    it.each([
+        ["an older message, edited", `${DRAFT}\n\nan older message, edited`],
+        ["", DRAFT],
+    ])("is in the agent's draft when the window closes (%j in the box)", async (edit, kept) => {
+        const { ta, agentId } = typed();
+        await new Promise((done) => setTimeout(done));
+        up(ta);
+        type(ta, edit);
+        // A quit, an upgrade or a closed window: the page goes, and what it kept for itself with it. Nothing unmounts.
+        window.dispatchEvent(new Event("pagehide"));
+        expect(hub.drafts.get(agentId)).toBe(kept);
+    });
+
+    it.each([
+        ["sent itself", DRAFT, "Enter", ""],
+        ["put back by a send", "an older message, edited", "Enter", DRAFT],
+        ["put back by Escape", "an older message, edited", "Escape", DRAFT],
+    ])("is not in the agent's draft twice, or still, once it was %s", async (_how, edit, key, kept) => {
+        const { ta, agentId } = typed();
+        await new Promise((done) => setTimeout(done));
+        up(ta);
+        type(ta, edit);
+        fireEvent.keyDown(ta, { key });
+        window.dispatchEvent(new Event("pagehide"));
+        expect(hub.drafts.get(agentId)).toBe(kept);
+    });
+
     it("keeps what was added to the stored draft since the edit, and shows it when the pane is shown again", async () => {
         const { ta, agentId, mount } = typed();
         up(ta);
         type(ta, "an older message, edited");
-        await vi.waitFor(() => expect(hub.drafts.get(agentId)).toBe("an older message, edited"));
+        await vi.waitFor(() => expect(hub.drafts.get(agentId)).toMatch(/an older message, edited$/));
         // As a Shut down does with what was still queued.
-        hub.drafts.set(agentId, "an older message, edited\n\nstill queued");
+        hub.drafts.set(agentId, `${hub.drafts.get(agentId)}\n\nstill queued`);
         cleanup();
         const kept = `${DRAFT}\n\nan older message, edited\n\nstill queued`;
         await vi.waitFor(() => expect(hub.drafts.get(agentId)).toBe(kept));

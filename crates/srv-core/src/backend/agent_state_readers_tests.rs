@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 
 /// The direct readers of an agent's state (`backend/agent_state.rs`).
-const READERS: [&str; 3] = ["current_state", "current_state_at", "unavailable_of_block"];
+const READERS: [&str; 4] = ["current_state", "current_state_at", "shown_state", "unavailable_of_block"];
 
 /// The files that call a reader, and why each may. A reason that says "feeds" is the reader the
 /// module is built on; "display" shows a state and decides nothing; "busy" asks whether a turn is in
