@@ -88,7 +88,7 @@ fn elsewhere(dir: &Path, here: &str) -> Option<String> {
     let flag = store(&had.held_in);
     (flag != store(here)).then(|| {
         format!(
-            ". It is kept in {}: stop AgentMux Headless and start it with `agentmux start --secret-store {flag}` (`agentmux setup --secret-store {flag}` keeps that choice)",
+            ". It is kept in {}: stop AgentMux Headless and start it with `agentmux start --secret-store {flag}`",
             had.held_in
         )
     })
