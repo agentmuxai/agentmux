@@ -2176,7 +2176,7 @@
         "browser:downloadagentsave": {
           "type": "boolean",
           "default": true,
-          "description": "Lets a download in an agent's own browser pane save into that agent's workspace without a dialog, in a downloads folder there. A pane in your Personal profile asks you, except for a download that follows the agent's own action there. A pane you have taken over still asks you. Turn it off to be asked for every download. Each download, saved or refused, is a row in the Audit view.",
+          "description": "Lets a download in an agent's own browser pane save into that agent's workspace without a dialog, in a downloads folder there. A pane in your Personal profile asks you, except for a download that follows the agent's own action there while you have not used the pane (on Linux it always asks). A pane you have taken over still asks you. Turn it off to be asked for every download. Each download, saved or refused, is a row in the Audit view.",
           "x-section": "Browser panes"
         },
         "term:storedoutputmb": {

@@ -62,6 +62,11 @@ impl Drop for Guard {
     }
 }
 
+/// An agent input call on `browser_id` is out now.
+pub(crate) fn sending(browser_id: i32) -> bool {
+    PANES.lock().get(&browser_id).is_some_and(|p| p.in_flight > 0)
+}
+
 /// No agent input is reaching `browser_id`, and none lately.
 pub(crate) fn quiet(browser_id: i32) -> bool {
     quiet_after(browser_id, GRACE)

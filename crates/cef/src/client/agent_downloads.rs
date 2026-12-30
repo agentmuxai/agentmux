@@ -12,8 +12,8 @@
 //! opened or made executable. The agent is told what was saved or why not (`jsdialog::notify`), and srv
 //! logs it as an action of the pane. A person's own pane keeps the dialog.
 //!
-//! A pane in the Personal profile is used by both: there only a download that follows the agent's own
-//! action is saved without asking ([`follows_agent`]).
+//! A pane in the Personal profile is used by both: there a download is saved without asking only when the
+//! agent acted lately and the person did not ([`follows_agent`]), and never on Linux.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -54,10 +54,11 @@ pub(crate) fn set_workdirs(any: HashMap<String, String>, after_agent: HashMap<St
 /// while to send a file.
 const AGENT_STARTED_WITHIN: Duration = Duration::from_secs(30);
 
-/// Whether a download that starts `now` follows the agent's own action: the agent acted lately, and the person
-/// has not used the page or its toolbar since.
+/// Whether a download that starts `now` is the agent's: the agent acted lately and the person did not. A
+/// download the person asks for can start after the agent's next action, so which of the two came last says nothing.
 fn follows_agent(agent: Option<Instant>, person: Option<Instant>, now: Instant) -> bool {
-    agent.is_some_and(|a| now.saturating_duration_since(a) <= AGENT_STARTED_WITHIN && person.is_none_or(|p| p < a))
+    let lately = |at: Instant| now.saturating_duration_since(at) <= AGENT_STARTED_WITHIN;
+    agent.is_some_and(lately) && !person.is_some_and(lately)
 }
 
 /// What became of the latest downloads in agents' panes, for the answer of the click that started them.
@@ -264,6 +265,10 @@ fn workdir_of(state: &Arc<crate::state::AppState>, browser: Option<&Browser>, pa
     if let Some(dir) = dirs.any.get(pane) {
         return Some(PathBuf::from(dir));
     }
+    // Linux does not see every click a person makes in a page, so a Personal pane there keeps the dialog.
+    if cfg!(target_os = "linux") {
+        return None;
+    }
     let dir = dirs.after_agent.get(pane)?;
     let agent = browser.and_then(|b| crate::browser_pane::agent_input::last_act(b.identifier()));
     let person = crate::browser_api::last_input::used_at(pane);
@@ -379,7 +384,8 @@ mod tests {
         let start = Instant::now();
         let at = |secs| start + Duration::from_secs(secs);
         assert!(follows_agent(Some(at(10)), None, at(11)), "the agent clicked");
-        assert!(follows_agent(Some(at(10)), Some(at(5)), at(11)), "the person was there before, the agent clicked since");
+        assert!(follows_agent(Some(at(100)), Some(at(5)), at(101)), "the person was there long before");
+        assert!(!follows_agent(Some(at(10)), Some(at(5)), at(11)), "the person's download may start after the agent's action");
         assert!(!follows_agent(Some(at(10)), Some(at(12)), at(13)), "the person's own click after the agent's");
         assert!(!follows_agent(None, Some(at(5)), at(6)), "no agent action at all");
         assert!(!follows_agent(Some(at(10)), None, at(10) + AGENT_STARTED_WITHIN + Duration::from_secs(1)), "long after");
