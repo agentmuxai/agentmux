@@ -16,15 +16,18 @@
 //! The one real call site is the next step, with the account decision (§2.4, D5).
 //!
 //! How a pass ends, so a dream never stays `running`:
-//! - `ready`: the answer was the schema; its operations (possibly none) are recorded;
+//! - `ready`: the answer was the schema; its operations are recorded and wait for a person;
+//! - `applied`: the answer held no operation the rules let through, so there is nothing for a person to decide;
 //! - `held`: nothing was sent because a rule said wait (there is nothing to read),
 //!   so the dream can be queued again;
 //! - `failed`: the prompt could not be built, the call failed, or the answer was not the schema. What the call cost is
 //!   recorded either way, because the spend happened.
 
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::dream_check::{self, Verdict};
+use super::dream_index_repair;
 use super::dream_invariants;
 use super::dream_prompt::{self, Built, Caps, Input, Refused};
 use super::dream_proposal::{self, Context, MemoryFile, Source};
@@ -98,6 +101,51 @@ pub struct Pass<'a> {
     pub routing: bool,
     /// The titles Global Memory has, and the ones already proposed and waiting: a proposal is not made twice.
     pub global_titles: &'a [String],
+    /// The shorter prompt for a runner that can't be shown all of the pass's own (a connected assistant), when there is one.
+    pub short: Option<&'a Short>,
+}
+
+/// A second prompt of the same pass, built to what a runner can be shown. The caller's model call decides which of the two it
+/// sends, and says so with `answered`: an answer is held against the notes its model read, never the ones it didn't.
+#[derive(Debug)]
+pub struct Short {
+    built: Built,
+    answered: AtomicBool,
+}
+
+impl Short {
+    /// The pass's prompt within `max_bytes`; `None` when none can be built.
+    pub fn of(pass: &Pass<'_>, max_bytes: usize) -> Option<Self> {
+        let built = dream_prompt::build(&input_of(pass), &pass.caps.within_bytes(max_bytes)).ok()?;
+        Some(Self { built, answered: AtomicBool::new(false) })
+    }
+
+    pub fn prompt(&self) -> &str {
+        &self.built.prompt
+    }
+
+    pub fn is_answered(&self) -> bool {
+        self.answered.load(Ordering::Relaxed)
+    }
+
+    /// The answer the call returns is to this prompt.
+    pub fn answered(&self) {
+        self.answered.store(true, Ordering::Relaxed);
+    }
+}
+
+fn input_of<'a>(pass: &Pass<'a>) -> Input<'a> {
+    Input {
+        dream_id: pass.dream_id,
+        memory_kind: pass.memory_kind,
+        files: pass.files,
+        sessions: pass.sessions,
+        protected: pass.protected,
+        lessons: pass.lessons,
+        offers: pass.offers,
+        targets: pass.targets,
+        routing: pass.routing,
+    }
 }
 
 /// Where the dream is when `run` returns.
@@ -114,7 +162,7 @@ pub enum End {
     Checked { approved: usize, refused: usize, dropped: usize },
     /// A check stopped the whole pass (the dream is `refused`): nothing is applied.
     Refused(String),
-    /// The proposal was empty and the pass was autonomous: nothing to change, recorded as applied.
+    /// The proposal was empty: nothing to change, recorded as applied whatever the pass's mode.
     Nothing { dropped: usize },
 }
 
@@ -251,18 +299,7 @@ where
     G: FnOnce(String) -> GFut,
     GFut: Future<Output = Result<ModelAnswer, CallFailed>>,
 {
-    let input = Input {
-        dream_id: pass.dream_id,
-        memory_kind: pass.memory_kind,
-        files: pass.files,
-        sessions: pass.sessions,
-        protected: pass.protected,
-        lessons: pass.lessons,
-        offers: pass.offers,
-        targets: pass.targets,
-        routing: pass.routing,
-    };
-    let built = match dream_prompt::build(&input, &pass.caps) {
+    let built = match dream_prompt::build(&input_of(pass), &pass.caps) {
         Ok(b) => b,
         Err(Refused::Nothing) => {
             finish(store, pass.dream_id, state::HELD, "nothing to read", clock.stamp())?;
@@ -294,11 +331,12 @@ where
             return Ok(End::Failed(why));
         }
     };
+    let built = pass.short.filter(|s| s.is_answered()).map_or(&built, |s| &s.built);
 
     let omitted: Vec<String> =
         pass.files.iter().filter(|f| !built.included.iter().any(|i| i.name == f.name)).map(|f| f.name.clone()).collect();
-    let judged = judge(pass, &built, &omitted, &answer.text);
-    record_result(store, pass.dream_id, &built, &judged.caps_hit, &answer)?;
+    let judged = judge(pass, built, &omitted, &answer.text);
+    record_result(store, pass.dream_id, built, &judged.caps_hit, &answer)?;
     if judged.checked.is_ok() {
         record_settled(store, pass.dream_id, &judged.settled, clock.start_ms)?;
         record_gives(store, pass, &judged.planned, clock.start_ms)?;
@@ -314,7 +352,12 @@ where
         }
         Ok(outcome) => match checker {
             None => {
+                if outcome.ops.is_empty() {
+                    start_checking(store, pass.dream_id, clock)?;
+                    return end_with_nothing(store, pass.dream_id, outcome.dropped.len(), clock);
+                }
                 store.dream_ops_insert(pass.dream_id, &outcome.ops).map_err(|e| e.to_string())?;
+                mark_srv_ops(store, pass.dream_id, &built.included, &outcome.ops)?;
                 finish(store, pass.dream_id, state::READY, "", clock.stamp())?;
                 Ok(End::Ready { ops: outcome.ops.len(), dropped: outcome.dropped.len() })
             }
@@ -326,12 +369,12 @@ where
                     return Ok(End::Held(why));
                 }
                 // And the check is not made when, at its worst, it would take the pass past the cap.
-                if check_would_pass_the_cap(pass, &built, &omitted, &outcome, c.price, answer.cost_usd) {
+                if check_would_pass_the_cap(pass, built, &omitted, &outcome, c.price, answer.cost_usd) {
                     let why = super::dream_schedule::hold::PASS_BUDGET.to_string();
                     finish(store, pass.dream_id, state::HELD, &why, clock.stamp())?;
                     return Ok(End::Held(why));
                 }
-                check_and_record(store, pass, &built, &omitted, outcome, c, clock).await
+                check_and_record(store, pass, built, &omitted, outcome, c, clock).await
             }
         },
     }
@@ -364,7 +407,9 @@ fn check_would_pass_the_cap(
     spent_usd: Option<f64>,
 ) -> bool {
     let (Some(price), Some(spent)) = (price, spent_usd) else { return false };
-    let (clean, _) = dream_check::split_flagged(outcome.ops.clone());
+    let (mut clean, _) = dream_check::split_flagged(outcome.ops.clone());
+    let notes = dream_index_repair::with_new(&built.included, &outcome.ops);
+    clean.retain(|o| !dream_index_repair::only_adds_srv_lines(o, &notes));
     if clean.is_empty() {
         return false;
     }
@@ -444,6 +489,11 @@ fn judge(pass: &Pass<'_>, built: &Built, omitted: &[String], answer_text: &str) 
         o.ops.extend(p.ops);
         pointed = p.linked;
         caps_hit.extend(p.dropped.into_iter().map(|(id, why)| format!("pointer for offer {id} not written: {why}")));
+    }
+    // The index's line for a note it does not name is srv's to write, not the model's (§3.1 rule 2). A lessons pass tidies
+    // nothing.
+    if let (Ok(o), false) = (&mut checked, pass.lessons) {
+        dream_index_repair::apply(o, &built.included, pass.protected, pass.max_file_bytes, pass.dream_id);
     }
     let mut proposed = Vec::new();
     if let (Ok(o), true) = (&checked, pass.lessons && pass.routing) {
@@ -535,6 +585,66 @@ fn move_from_checking(store: &Store, id: &str, to: &str, detail: &str, now_ms: i
     }
 }
 
+/// The proposal of a `running` dream is recorded: it is `checking` from here.
+fn start_checking(store: &Store, id: &str, clock: Clock) -> Result<(), String> {
+    if store.dream_move(id, state::RUNNING, state::CHECKING, "", "", clock.stamp()).map_err(|e| e.to_string())? {
+        Ok(())
+    } else {
+        Err(format!("dream {id} was not running when its proposal was recorded"))
+    }
+}
+
+/// What a pass's record says when it proposed changes and the rules dropped every one: it ends applied like a pass that
+/// proposed none, and the history has to tell the two apart.
+pub const NOTHING_LEFT: &str = "every proposed change was dropped";
+
+/// End a `checking` dream that has no operation. It is applied, never `ready`: a dream waiting for a person holds up the
+/// agent's next passes, and here there is nothing to decide.
+fn end_with_nothing(store: &Store, id: &str, dropped: usize, clock: Clock) -> Result<End, String> {
+    if dropped > 0 {
+        store.dream_note(id, NOTHING_LEFT).map_err(|e| e.to_string())?;
+    }
+    move_from_checking(store, id, state::APPLIED, "", clock.stamp())?;
+    Ok(End::Nothing { dropped })
+}
+
+/// With no second check there are no verdicts, so srv's own operations are marked as its own here: undoing one says
+/// nothing of the proposer.
+fn mark_srv_ops(store: &Store, id: &str, read: &[MemoryFile], ops: &[DreamOp]) -> Result<(), String> {
+    let notes = dream_index_repair::with_new(read, ops);
+    let own: Vec<OpCheck> = ops.iter().filter(|o| dream_index_repair::only_adds_srv_lines(o, &notes)).map(|o| OpCheck::approved(&o.id, "[]", "")).collect();
+    if own.is_empty() {
+        return Ok(());
+    }
+    store.dream_checks_insert(id, &own).map_err(|e| e.to_string())
+}
+
+/// Once the rest is ruled on: a line srv added to the index for a note whose operation was refused is taken out, wherever it
+/// stands, and srv's own operations are approved, or refused when nothing of them is left. Added to `checks`; returns the
+/// number approved.
+fn srv_checks(store: &Store, own: &[DreamOp], all: &[DreamOp], read: &[MemoryFile], checks: &mut Vec<OpCheck>) -> Result<usize, String> {
+    let applies: Vec<DreamOp> = all.iter().filter(|o| !checks.iter().any(|c| c.op_id == o.id && c.outcome == verdict::REFUSED)).cloned().collect();
+    let there = dream_invariants::after(read, &applies);
+    let notes = dream_index_repair::with_new(read, all);
+    let mut approved = 0;
+    for o in all.iter().filter(|o| o.filename == dream_prompt::INDEX_NAME) {
+        let text = dream_index_repair::without_absent(o, &notes, &there);
+        let srvs = own.iter().any(|x| x.id == o.id);
+        if srvs && text.trim_end() == o.base_text.trim_end() {
+            checks.push(OpCheck::refused(&o.id, verdict::BY_RULE, "it names a note the pass did not add", "[]", ""));
+            continue;
+        }
+        if text != o.new_text {
+            store.dream_op_set_new_text(&o.id, &text).map_err(|e| e.to_string())?;
+        }
+        if srvs {
+            approved += 1;
+            checks.push(OpCheck::approved(&o.id, "[]", ""));
+        }
+    }
+    Ok(approved)
+}
+
 /// The proposal is valid: record its operations, have them checked and record what each check said. The dream is `running`
 /// when this starts and never `running` when it returns.
 async fn check_and_record<G, GFut>(
@@ -556,16 +666,9 @@ where
     // Read once, before the checker's call takes `checker.call`: the proposer has answered, so the flag is final.
     let autonomous = checker.autonomous();
     store.dream_ops_insert(id, &all).map_err(|e| e.to_string())?;
-    if !store.dream_move(id, state::RUNNING, state::CHECKING, "", "", clock.stamp()).map_err(|e| e.to_string())? {
-        return Err(format!("dream {id} was not running when its proposal was recorded"));
-    }
+    start_checking(store, id, clock)?;
     if all.is_empty() {
-        if autonomous {
-            move_from_checking(store, id, state::APPLIED, "", clock.stamp())?;
-            return Ok(End::Nothing { dropped });
-        }
-        move_from_checking(store, id, state::READY, "", clock.stamp())?;
-        return Ok(End::Ready { ops: 0, dropped });
+        return end_with_nothing(store, id, dropped, clock);
     }
 
     let (clean, flagged) = dream_check::split_flagged(all.clone());
@@ -575,9 +678,13 @@ where
         .iter()
         .map(|r| if autonomous { OpCheck::refused(&r.op_id, verdict::BY_FLAG, &r.why, "[]", "") } else { OpCheck::unchecked(&r.op_id, &r.why) })
         .collect();
+    // Lines srv wrote itself are not a model's to be checked.
+    let notes = dream_index_repair::with_new(&built.included, &all);
+    let (own, clean): (Vec<_>, Vec<_>) = clean.into_iter().partition(|o| dream_index_repair::only_adds_srv_lines(o, &notes));
     let mut approved = 0;
     // `Some(why)`: the checker could not be read, so none of the clean operations was checked.
     let mut unreadable: Option<String> = None;
+    let mut read = false;
     if !clean.is_empty() {
         let prompt = dream_check::build(id, &clean, &built.included, omitted);
         match (checker.call)(prompt.text.clone()).await {
@@ -585,15 +692,16 @@ where
                 if let Some(spent) = &e.spent {
                     add_usage(store, id, spent)?;
                 }
-                unreadable = Some(format!("check failed: {}", e.reason));
+                unreadable = Some(format!("{}: {}", verdict::CHECK_FAILED, e.reason));
             }
             Ok(answer) => {
                 add_usage(store, id, &answer)?;
                 let decided = dream_check::parse(&answer.text, &prompt.expected).and_then(|verdicts| {
+                    read = true;
                     dream_check::decide(&built.included, omitted, clean.clone(), &verdicts).map(|d| (verdicts, d))
                 });
                 match decided {
-                    Err(why) => unreadable = Some(format!("check failed: {why}")),
+                    Err(why) => unreadable = Some(format!("{}: {why}", verdict::CHECK_FAILED)),
                     Ok((verdicts, (kept, refused))) => {
                         let problems_of = |op_id: &str| verdicts.iter().find(|v| v.op_id == op_id).map(problems_json).unwrap_or_else(|| "[]".into());
                         for o in &clean {
@@ -611,9 +719,11 @@ where
         }
     }
     if let Some(why) = &unreadable {
-        for o in &clean {
+        for o in clean.iter().chain(&own) {
             checks.push(if autonomous { OpCheck::refused(&o.id, verdict::BY_CHECKER, why, "[]", &checker.model) } else { OpCheck::unchecked(&o.id, why) });
         }
+    } else {
+        approved += srv_checks(store, &own, &all, &built.included, &mut checks)?;
     }
     // The record keeps the operations in the order they were proposed.
     checks.sort_by_key(|c| all.iter().position(|o| o.id == c.op_id).unwrap_or(usize::MAX));
@@ -625,7 +735,12 @@ where
         return Ok(End::Ready { ops: all.len(), dropped });
     }
     if approved == 0 {
-        let why = unreadable.unwrap_or_else(|| "no operation passed the checks".to_string());
+        // Only a pass nobody judged says "check failed" itself: it is one that did not read the memory (`Dream::check_failed`).
+        let why = match unreadable {
+            Some(why) if read => format!("no operation passed the checks ({why})"),
+            Some(why) => why,
+            None => "no operation passed the checks".to_string(),
+        };
         move_from_checking(store, id, state::REFUSED, &why, clock.stamp())?;
         return Ok(End::Refused(why));
     }

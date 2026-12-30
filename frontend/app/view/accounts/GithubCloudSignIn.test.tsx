@@ -14,6 +14,9 @@ vi.mock("@/app/store/server-caps", async (original) => ({ ...(await original<Rec
 vi.mock("./AgentMuxConnectPanel", () => ({
     useMuxBusStatus: () => ({
         connect,
+        codeWanted: () => false,
+        canUseCodeInstead: () => false,
+        signInUrl: () => null,
         cancel: vi.fn(async () => {}),
         refresh,
         loading: () => false,

@@ -8,6 +8,7 @@ pub mod chat;
 pub mod open_here_mark;
 pub mod agent_route;
 pub mod session_snapshot;
+pub mod sockets;
 pub mod agent_grants;
 pub mod json_keep;
 pub mod agent_line;

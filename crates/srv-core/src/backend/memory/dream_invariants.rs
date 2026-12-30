@@ -10,7 +10,8 @@
 //!   for a merge into it and for the removal of an index file alike. (The first real test: a model removed an older index
 //!   of 55 notes, 54 of which the current index did not name, without merging it.)
 //! - **A rewrite does not shrink silently.** A rewrite or merge whose text is under 60% of what it replaces is refused.
-//!   (The same test: a rewritten index came back with 22 current entries gone.)
+//!   (The same test: a rewritten index came back with 22 current entries gone.) What a merge replaces is measured with a line
+//!   that several of its sources say counted once, so copies of a note can become one.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -83,9 +84,60 @@ pub fn lost_entries(files: &[MemoryFile], omitted: &[String], ops: &[DreamOp]) -
     lost
 }
 
-/// Whether a rewrite or merge writes under `MIN_KEPT_PERCENT` of the bytes it replaces.
+/// What a note says when it is itself finished with. Each phrase names the note, so that a line about something else being
+/// done, or about another file, is no such statement.
+const SAYS_DONE: [&str; 6] = [
+    "this note can be deleted",
+    "this note can be removed",
+    "this memory can be deleted",
+    "this memory can be removed",
+    " safe to delete this note",
+    " safe to remove this note",
+];
+
+/// A line that denies the end, puts it off, limits who decides it or asks about it says no such thing.
+const NOT_YET: [&str; 17] = [
+    " not ", "cannot", "n't", "never", "no need", "once ", "when ", "after ", "before ", " if ", "until ", "unless ", "?",
+    "nobody", "no one", " only ", "whether",
+];
+
+/// Whether a line (lowercased, padded) tells its reader to delete the note: "delete this note" opening the line or a
+/// sentence, not inside one that says who may do it or how.
+fn tells_to_delete(low: &str) -> bool {
+    low.match_indices("delete this note").any(|(at, _)| {
+        let lead = low[..at].trim_end();
+        let lead = ["please", "you can"].iter().find_map(|w| lead.strip_suffix(w)).unwrap_or(lead).trim_end();
+        lead.trim_start_matches([' ', '-', '*', '>', '#']).is_empty() || lead.ends_with(['.', '!'])
+    })
+}
+
+/// The `status: done` line of the note's frontmatter. The same words further down are about an item, not the note.
+fn done_in_frontmatter(text: &str) -> Option<&str> {
+    let mut lines = text.lines().map(str::trim);
+    if lines.next() != Some("---") {
+        return None;
+    }
+    lines.take_while(|line| *line != "---").find(|line| line.eq_ignore_ascii_case("status: done"))
+}
+
+/// The lines in which a note says of itself that it is finished with.
+pub fn says_done(text: &str) -> Vec<&str> {
+    let said = text.lines().map(str::trim).filter(|line| {
+        let low = format!(" {} ", line.to_lowercase().replace("**", "").replace('\u{2019}', "'"));
+        (SAYS_DONE.iter().any(|p| low.contains(p)) || tells_to_delete(&low)) && !NOT_YET.iter().any(|w| low.contains(w))
+    });
+    done_in_frontmatter(text).into_iter().chain(said).collect()
+}
+
+/// Whether a rewrite or merge writes under `MIN_KEPT_PERCENT` of the bytes it replaces. A line of a merged file that an earlier
+/// source already has is not counted again.
 pub fn shrinks(o: &DreamOp) -> bool {
     if o.op != op::REWRITE && o.op != op::MERGE {
+        return false;
+    }
+    // A note that says it is finished with may be cut down: the checker, or the person, judges what stays. An index is no
+    // note: a line in it that sounds done speaks of the note it points to.
+    if o.op == op::REWRITE && !is_index(&o.filename) && !says_done(&o.base_text).is_empty() {
         return false;
     }
     // A merge of index files is srv's own union by link target: it keeps every entry by construction and is shorter than
@@ -93,12 +145,13 @@ pub fn shrinks(o: &DreamOp) -> bool {
     if o.op == op::MERGE && is_index(&o.filename) && merged_from(o).iter().all(|m| is_index(m)) {
         return false;
     }
-    let merged: usize = serde_json::from_str::<Vec<serde_json::Value>>(&o.merged_bases)
-        .unwrap_or_default()
-        .iter()
-        .map(|b| b["text"].as_str().map_or(0, str::len))
-        .sum();
-    let replaced = o.base_text.len() + merged;
+    let merged: Vec<serde_json::Value> = serde_json::from_str(&o.merged_bases).unwrap_or_default();
+    let mut seen: HashSet<&str> = o.base_text.lines().map(str::trim).collect();
+    let mut replaced = o.base_text.len();
+    for text in merged.iter().filter_map(|b| b["text"].as_str()) {
+        replaced += text.split_inclusive('\n').filter(|l| !seen.contains(l.trim())).map(str::len).sum::<usize>();
+        seen.extend(text.lines().map(str::trim));
+    }
     replaced > 0 && o.new_text.len() * 100 < replaced * MIN_KEPT_PERCENT
 }
 

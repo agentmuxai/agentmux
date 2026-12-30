@@ -1172,7 +1172,6 @@ async fn install_trip(ctx: &FlowCtx, sid: &str, stop: &mut StopSignal) -> TripEn
 
 fn start_code_flow(ctx: FlowCtx, broker: Option<BrokerLeg>, picker: bool) -> Result<(String, OAuthStatus), String> {
     use tokio::io::AsyncWriteExt;
-    use tokio::net::TcpListener;
 
     let pkce = pkce_pair();
     let state = random_state();
@@ -1184,7 +1183,7 @@ fn start_code_flow(ctx: FlowCtx, broker: Option<BrokerLeg>, picker: bool) -> Res
         if stop.is_stopped() || run_first_connect_trip(&ctx, &sid, &mut stop, broker.as_ref()).await { return; }
         // Transient loopback listener on an OS-assigned ephemeral port. Use the
         // 127.0.0.1 literal (not "localhost") per RFC 8252 §7.3.
-        let listener = match TcpListener::bind("127.0.0.1:0").await {
+        let listener = match crate::backend::sockets::bind_tcp("127.0.0.1:0") {
             Ok(l) => l,
             Err(e) => {
                 manager().set_status(&sid, OAuthStatus::Failed { error: format!("bind failed: {e}") });
@@ -1412,11 +1411,11 @@ async fn exchange(token_url: &str, params: &[(&str, String)]) -> Result<serde_js
 
 /// What the provider sent back to the loopback listener.
 #[derive(Debug, Default, PartialEq, Eq)]
-struct Callback {
-    code: Option<String>,
-    state: Option<String>,
+pub(crate) struct Callback {
+    pub(crate) code: Option<String>,
+    pub(crate) state: Option<String>,
     /// The OAuth `error` (RFC 6749 §4.1.2.1), kept to `[a-z_]`.
-    error: Option<String>,
+    pub(crate) error: Option<String>,
     /// Google's picker: the ids of the files the person picked, comma separated.
     picked_file_ids: Option<String>,
 }
@@ -1437,7 +1436,7 @@ fn picked_ids(raw: Option<&str>) -> Vec<String> {
 
 /// Extract `code`, `state` and `error` from a raw HTTP request line
 /// `GET /callback?code=...&state=... HTTP/1.1`.
-fn parse_callback(req: &str) -> Callback {
+pub(crate) fn parse_callback(req: &str) -> Callback {
     let first = req.lines().next().unwrap_or("");
     let path = first.split_whitespace().nth(1).unwrap_or("");
     let query = path.split('?').nth(1).unwrap_or("");

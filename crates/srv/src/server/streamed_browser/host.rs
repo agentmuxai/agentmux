@@ -151,7 +151,7 @@ async fn run(args: &[String]) -> Result<(), String> {
 
 async fn serve(listen: SocketAddr, host: Arc<Host>) -> Result<(), String> {
     super::address_policy::note_ports_from_env();
-    let listener = tokio::net::TcpListener::bind(listen).await.map_err(|e| format!("cannot listen on {listen}: {e}"))?;
+    let listener = crate::backend::sockets::bind_tcp(listen).map_err(|e| format!("cannot listen on {listen}: {e}"))?;
     if let Ok(addr) = listener.local_addr() {
         // A page in the browser may never connect to this server's own port.
         super::address_policy::note_own_port(addr.port());

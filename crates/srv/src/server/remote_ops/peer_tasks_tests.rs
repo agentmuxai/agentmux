@@ -217,6 +217,20 @@ fn an_answer_is_read_with_every_bound_put_on_it_again_and_anything_else_is_nothi
     assert_eq!(said_by(RemoteOpResult::refused("stale_request")), Said::Clock, "it answered: the two clocks differ");
 }
 
+#[test]
+fn a_computer_that_could_not_check_who_asks_is_asked_again_soon_and_its_last_answer_stays_while_current() {
+    for reason in ["unknown_sender", "unverified_sender"] {
+        let start = Instant::now();
+        let mut one = Known::default();
+        one.heard(Said::Tasks(some_tasks(1)), start, start);
+        let later = start + ASK_EVERY;
+        one.heard(said_by(RemoteOpResult::refused(reason)), later, later);
+        assert_eq!((one.current(later).is_some(), one.unread(later)), (true, None), "{reason}");
+        assert!(one.due(later + AFTER_SILENCE), "{reason}: it can pass in seconds");
+        assert_eq!(one.unread(start + FRESH_FOR + Duration::from_secs(1)), Some("refused"), "{reason}: one that goes on so did answer");
+    }
+}
+
 #[tokio::test]
 async fn a_computer_this_one_does_not_trust_is_never_asked() {
     let state = test_state();
