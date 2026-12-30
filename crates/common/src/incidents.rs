@@ -32,7 +32,7 @@ pub struct Incident {
     /// A closed set (spec §4.4): `renderer_crashed`, `renderer_oom`,
     /// `renderer_hung`, `quit_no_window`, `host_restarted`,
     /// `host_restarted_safe_mode`, `srv_restarted`, `memory_give_up`,
-    /// `host_give_up`.
+    /// `host_give_up`, `srv_give_up`, `restarted_after_system_update`.
     pub kind: String,
     /// What happened, in plain words.
     pub what: String,

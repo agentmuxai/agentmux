@@ -666,7 +666,7 @@ pub(crate) async fn run_unix(
                         if let Some(why) = srv_stopped_during_wait {
                             if let Err(e) = respawn_srv(launcher_exe_dir, &paths, &startup_sink, why, &mut srv).await {
                                 let code;
-                                (code, relaunch) = srv_not_respawned(&e, launcher_exe_dir, &socket_path, &mut gave_up);
+                                (code, relaunch) = srv_not_respawned(&e, launcher_exe_dir, &paths.common.instance_dir, &socket_path, &mut gave_up);
                                 break code;
                             }
                         }
@@ -773,7 +773,7 @@ pub(crate) async fn run_unix(
                 }
                 if let Err(e) = respawn_srv(launcher_exe_dir, &paths, &startup_sink, why, &mut srv).await {
                     let code;
-                    (code, relaunch) = srv_not_respawned(&e, launcher_exe_dir, &socket_path, &mut gave_up);
+                    (code, relaunch) = srv_not_respawned(&e, launcher_exe_dir, &paths.common.instance_dir, &socket_path, &mut gave_up);
                     break code;
                 }
                 // The running host holds connections to the dead srv. End it (SIGTERM so CEF flushes
@@ -889,10 +889,11 @@ fn offer_go_back(_version: &str, _launcher_exe_dir: &std::path::Path, _data_dir:
 fn srv_not_respawned(
     why: &srv_spawner::SrvSpawnError,
     exe_dir: &std::path::Path,
+    instance_dir: &std::path::Path,
     socket_path: &str,
     gave_up: &mut Option<&'static str>,
 ) -> (i32, Option<(crate::upgrade_restart::Staged, std::time::Instant)>) {
-    if let Some(installed) = installed_instead(exe_dir, socket_path) {
+    if let Some(installed) = installed_instead(exe_dir, instance_dir, socket_path) {
         return (0, Some((installed, std::time::Instant::now())));
     }
     log(&format!("FATAL: srv respawn failed: {why} — terminating launcher"));
@@ -902,20 +903,20 @@ fn srv_not_respawned(
 
 /// What to start when srv couldn't be started again because a system update replaced the package under the running app:
 /// the installed AgentMux. `None` for any other failure.
-fn installed_instead(exe_dir: &std::path::Path, socket_path: &str) -> Option<crate::upgrade_restart::Staged> {
+fn installed_instead(exe_dir: &std::path::Path, instance_dir: &std::path::Path, socket_path: &str) -> Option<crate::upgrade_restart::Staged> {
     #[cfg(target_os = "linux")]
     {
         use crate::upgrade_package::{replaced_by, INSTALL_BIN, START_COMMAND};
         let version = replaced_by(exe_dir, std::path::Path::new(INSTALL_BIN))?;
         log(&format!("a system update installed AgentMux {version} over this one: restarting into it"));
-        crate::incidents::record(&crate::incidents::restarted_after_system_update(&version));
+        crate::incidents::leave_for_next(instance_dir, &crate::incidents::restarted_after_system_update(&version));
         // The version that starts takes the single-instance socket.
         let _ = std::fs::remove_file(socket_path);
         Some(crate::upgrade_restart::Staged::Launcher(START_COMMAND.into()))
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (exe_dir, socket_path);
+        let _ = (exe_dir, instance_dir, socket_path);
         None
     }
 }
