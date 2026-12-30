@@ -220,7 +220,7 @@ function AgentViewOverlays({ v }: { v: AgentViewParts }): JSX.Element {
  *  working row is a sibling below the dock, not an overlay on this box
  *  (SPEC_AGENT_WORKING_ROW_ABOVE_COMPOSER_2026_09_01.md). */
 function AgentViewTranscript({ v }: { v: AgentViewParts }): JSX.Element {
-    const { model, agentId, found, feed, shown, input, late } = v;
+    const { model, agentId, found, feed, shown, input, late, failure } = v;
     const { history, liveFeed } = feed;
     const { status } = v.turn;
     // The list's "content grew while the reader is scrolled up" state, for the New activity pill.
@@ -233,7 +233,8 @@ function AgentViewTranscript({ v }: { v: AgentViewParts }): JSX.Element {
                 documentNodes={shown.shownDocument}
                 documentStateAtom={found.agentAtoms().documentStateAtom}
                 onOpenHistory={() => void openOrFocusHistoryTab({ currentBlockId: model.blockId, agentId })}
-                onAgentErrorLogin={() => {
+                // An API key has no login to run again: its row has no button.
+                onAgentErrorLogin={failure.unavailable.usesKey() ? undefined : () => {
                     // The button says "Login Again", so it forces a fresh OAuth for every provider, like the failure
                     // row's. Seeding from the personal credential here would reuse a possibly equally stale token
                     // (retro-agent-auth-relogin-noop-2026-07-01).

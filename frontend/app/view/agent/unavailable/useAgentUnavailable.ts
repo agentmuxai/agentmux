@@ -137,6 +137,8 @@ export interface UseAgentUnavailableResult {
     absorbedRow: () => boolean;
     /** The rejected API key that stops this pane, dismissed panel or not. */
     rejectedKey: () => { name: string; service: string } | null;
+    /** The agent's account is an API key: nothing about it is signed in again. */
+    usesKey: () => boolean;
 }
 
 /**
@@ -757,5 +759,6 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
     });
 
     const rejectedKey = createMemo(() => rejectedKeyOf(facts()), null, { equals: (a, b) => a?.name === b?.name && a?.service === b?.service });
-    return { view, rawKind, absorbedRow, rejectedKey };
+    const usesKey = createMemo(() => !!facts().account?.keyService);
+    return { view, rawKind, absorbedRow, rejectedKey, usesKey };
 }

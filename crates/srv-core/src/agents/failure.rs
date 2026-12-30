@@ -877,6 +877,10 @@ mod tests {
             let got = classify(Some(1), None, refused, None);
             assert_eq!((got.code, got.title.as_str()), (FailureClass::Auth, "Not authenticated"), "{refused}");
         }
+        // Claude Code's words for a key the provider refused behind a gateway: only the frame says it was sent.
+        let frame = serde_json::json!({ "type": "result", "is_error": true, "api_error_status": 401, "result": "Not logged in · Please run /login" });
+        let got = classify(Some(1), None, "", Some(&frame));
+        assert_eq!((got.code, got.title.as_str()), (FailureClass::Auth, "Not authenticated"));
         // Another tool's words about its own sign-in are not the agent's.
         let other_tool = classify(Some(1), None, "You are not logged into any GitHub hosts.", None);
         assert_ne!(other_tool.code, FailureClass::Auth);
