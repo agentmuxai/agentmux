@@ -43,6 +43,7 @@ fn may_keep(state: &AppState, req: &InjectionRequest) -> bool {
     proven
         && !super::jekt_hold::carries_service(req)
         && req.source_agent.as_deref() != Some("cron")
+        && !super::jekt_hold::is_one_step_message(state, req)
         && !(req.files.is_none() && req.files_delivery.is_some())
         && super::jekt_terms::refuse_hold_of_action(req).is_none()
 }

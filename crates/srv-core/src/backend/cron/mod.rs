@@ -45,7 +45,6 @@ use crate::backend::jobs::admission::Admission;
 use crate::backend::jobs::{self, RunLedger};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::cron::{CronJob, FireProof, WRITER_OPERATOR};
-use crate::backend::storage::job_runs::JobRun;
 use crate::backend::mps::Broker;
 use crate::backend::reactive::types::{InjectionRequest, SchedulerFire, SCHEDULER_SENDER};
 
@@ -797,7 +796,7 @@ impl CronScheduler {
             // Its message is in the hold, which delivers it: nothing to send or expire here, only its end to record.
             if run.reason == crate::backend::storage::job_runs::reason::HELD {
                 if let Some(landed) = runs.held_ended(&run) {
-                    self.end_held(&runs, &run, landed.then_some(""));
+                    self.end_held(&runs, &run.id, landed.then_some(""));
                 }
                 continue;
             }
@@ -876,22 +875,20 @@ impl CronScheduler {
     /// The held message of run `run_id` reached its agent on `block_id`. Nothing for a run that waits for no such
     /// message.
     pub fn held_landed(&self, run_id: &str, block_id: &str) {
-        let Some(runs) = self.runs() else { return };
-        if let Some(run) = runs.held_run(run_id) {
-            self.end_held(runs, &run, Some(block_id));
+        if let Some(runs) = self.runs() {
+            self.end_held(runs, run_id, Some(block_id));
         }
     }
 
-    /// Record how a held run ended: landed on the block named, or dropped.
-    fn end_held(&self, runs: &RunLedger, run: &JobRun, landed_on: Option<&str>) {
-        match landed_on {
-            Some(block_id) => {
-                runs.held_landed(run, block_id);
+    /// End a held run's wait: landed on the block named, or dropped. A Run now and a retry are none of the schedule's
+    /// fires or misses, held or not.
+    fn end_held(&self, runs: &RunLedger, run_id: &str, landed_on: Option<&str>) {
+        let Some(run) = runs.end_held(run_id, landed_on) else { return };
+        if run.trigger != jobs::TRIGGER_MANUAL && run.trigger != jobs::TRIGGER_RETRY {
+            if landed_on.is_some() {
                 self.record_result(&run.job_id, &FireOutcome::Delivered { block_id: None });
                 self.stop_at_max_fires(&run.job_id);
-            }
-            None => {
-                runs.held_dropped(run);
+            } else {
                 self.record_result(&run.job_id, &FireOutcome::Missed { reason: MissReason::TargetStopped });
             }
         }

@@ -8,6 +8,8 @@
 //!
 //! The end is read from the store, so a run is not left waiting when AgentMux ends between a delivery and this record.
 
+use std::sync::Mutex;
+
 use agentmux_common::time::{now_ms, now_secs};
 
 use super::RunLedger;
@@ -17,9 +19,12 @@ use crate::backend::storage::job_runs::{reason, state, JobRun};
 /// How long before a landing is heard of its turn may have opened: delivery starts the turn.
 const TURN_MAY_PRECEDE_MS: i64 = 2_000;
 
+/// One run's wait is ended once: the replay and the sweep can both learn of one message.
+static ENDING: Mutex<()> = Mutex::new(());
+
 impl RunLedger {
     /// Run `run_id`, when it waits for its held message.
-    pub fn held_run(&self, run_id: &str) -> Option<JobRun> {
+    fn held_run(&self, run_id: &str) -> Option<JobRun> {
         let run = self.store.job_run_get(run_id).ok().flatten()?;
         (run.state == state::PENDING && run.reason == reason::HELD && run.ended_at_ms.is_none()).then_some(run)
     }
@@ -38,17 +43,21 @@ impl RunLedger {
         }
     }
 
-    /// `run`'s message reached its agent, on `block_id` (empty when that isn't known): the run is running from now.
-    pub fn held_landed(&self, run: &JobRun, block_id: &str) {
-        self.mark_running(&run.id, &run.target_agent_uid, block_id, now_ms() - TURN_MAY_PRECEDE_MS);
-        self.changed(&run.job_id);
-    }
-
-    /// `run`'s message was dropped before it reached anyone.
-    pub fn held_dropped(&self, run: &JobRun) {
-        if let Err(e) = self.store.job_run_set_undelivered(&run.id, state::MISSED, reason::EXPIRED, now_ms()) {
-            tracing::warn!(run_id = %run.id, error = %e, "jobs: couldn't record a held message that was dropped");
+    /// End run `run_id`'s wait: its message reached the agent on the block named (empty when that isn't known), and the
+    /// run is running from now; or `None`, the message was dropped. Answers the run as it waited, to the one caller
+    /// that ended it.
+    pub fn end_held(&self, run_id: &str, landed_on: Option<&str>) -> Option<JobRun> {
+        let _one_at_a_time = ENDING.lock().unwrap_or_else(|e| e.into_inner());
+        let run = self.held_run(run_id)?;
+        match landed_on {
+            Some(block_id) => self.mark_running(&run.id, &run.target_agent_uid, block_id, now_ms() - TURN_MAY_PRECEDE_MS),
+            None => {
+                if let Err(e) = self.store.job_run_set_undelivered(&run.id, state::MISSED, reason::EXPIRED, now_ms()) {
+                    tracing::warn!(run_id = %run.id, error = %e, "jobs: couldn't record a held message that was dropped");
+                }
+            }
         }
         self.changed(&run.job_id);
+        Some(run)
     }
 }

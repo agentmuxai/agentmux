@@ -126,7 +126,7 @@ pub mod reason {
     pub const TARGET_MISSING: &str = "target_missing";
     pub const TARGET_STOPPED: &str = "target_stopped";
     /// The run's message is held for its agent, which can't take it now; the run stays `pending` until it lands or is
-    /// dropped (`cron::held`).
+    /// dropped (`jobs::held`).
     pub const HELD: &str = "held";
     /// A newer pending fire replaced this one.
     pub const SUPERSEDED: &str = "superseded";

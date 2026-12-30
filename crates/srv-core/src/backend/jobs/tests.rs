@@ -563,6 +563,15 @@ async fn a_run_with_a_held_message_blocks_later_slots_until_the_message_ends() {
     let run = rig.store.job_run_get(&second).unwrap().unwrap();
     assert!(run.state != state::PENDING && run.state != state::MISSED, "it landed: {}", run.state);
     assert_eq!(rig.fire_count("j-held"), 1, "counted when it lands, not when it was held");
+    rig.sched.held_landed(&second, "b1");
+    assert_eq!(rig.fire_count("j-held"), 1, "told twice of one message, counted once");
+
+    // Run now, held and then landed, is none of the schedule's fires.
+    let manual = rig.sched.run_now(&job, "operator").await.run_id.unwrap();
+    mstore.jekt_seen_record(delivered, "uid-y", &manual, secs + 3_600, secs).unwrap();
+    rig.sched.deliver_pending().await;
+    assert_ne!(rig.store.job_run_get(&manual).unwrap().unwrap().state, state::PENDING);
+    assert_eq!(rig.fire_count("j-held"), 1);
 }
 
 /// A `drone` job's pending fire goes back through the job's action, never the row's own target and prompt, and one
