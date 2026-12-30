@@ -67,7 +67,7 @@ ends. So each change of step, holder or "waits for a person" is saved as one row
 - returned by `kanban.task`, and by `kanban.list` when asked for `steps` (then also finished tasks back to `finished_since`).
 
 **Not recorded**, and the pane says so: an agent waiting inside its own pane (a permission prompt, a sign-in), which shows as
-work. A step entered and left between two looks of the loop is not seen. A rebuilt history cannot say when a task became
+work. A step entered and left between two looks of the loop is recovered from the task's history. A rebuilt history cannot say when a task became
 specified.
 
 ## 5. Decided, not built

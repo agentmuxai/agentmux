@@ -4,7 +4,7 @@
 // What a factory's page shows and changes of its plan: the seat and the limit of each step, and who lets work past each
 // check. Read with factory.export and saved with factory.change, as one change set the History tab can undo.
 
-import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -66,17 +66,28 @@ function gateWith(gate: PlanGate, next: GateValue): PlanGate {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-/** The patch that turns the plan into what the page shows, or null when nothing differs. */
+/** What the person changed and has not saved: only those fields, so a save never writes back the others. */
+export type StepEdits = Record<string, Partial<StepValue>>;
+export type GateEdits = Record<string, Partial<GateValue>>;
+
+/** `edits` of one step or check after `change`: a field set back to what the plan says is no longer a change. */
+export function edited<T extends object>(edits: Partial<T> | undefined, change: Partial<T>, saved: T): Partial<T> {
+    const next: Partial<T> = { ...edits, ...change };
+    for (const key of Object.keys(next) as (keyof T)[]) if (same(next[key], saved[key])) delete next[key];
+    return next;
+}
+
+/** The patch that applies the person's changes to the plan, or null when nothing differs. */
 export function planPatch(
     plan: FactoryPlan,
-    steps: Record<string, StepValue>,
-    gates: Record<string, GateValue>
+    steps: StepEdits,
+    gates: GateEdits
 ): Record<string, unknown> | null {
     const limits: Record<string, Record<string, unknown>> = {};
     for (const stage of plan.stages) {
-        const next = steps[stage.id];
-        if (!next) continue;
+        if (!steps[stage.id]) continue;
         const was = stepValue(stage);
+        const next = { ...was, ...steps[stage.id] };
         const changed: Record<string, unknown> = {};
         if (next.seat !== was.seat) changed.seat = next.seat || null;
         if (next.wip !== was.wip) changed.wip = next.wip;
@@ -84,8 +95,10 @@ export function planPatch(
     }
     let gatesChanged = false;
     const nextGates = plan.gates.map((gate) => {
-        const next = gates[gate.id];
-        if (!next || same(next, gateValue(gate))) return gate;
+        if (!gates[gate.id]) return gate;
+        const was = gateValue(gate);
+        const next = { ...was, ...gates[gate.id] };
+        if (same(next, was)) return gate;
         gatesChanged = true;
         return gateWith(gate, next);
     });
@@ -95,6 +108,9 @@ export function planPatch(
     return Object.keys(patch).length ? patch : null;
 }
 
+/** What each factory's page has not saved, by board, so looking elsewhere and coming back loses nothing. */
+const drafts = new Map<string, { steps: StepEdits; gates: GateEdits }>();
+
 /**
  * One factory's plan and the person's unsaved changes to it. `reread` is anything that changes when the factory may have
  * (its history); the plan is read again then, and what is unsaved stays.
@@ -102,8 +118,10 @@ export function planPatch(
 export function useFactoryPlan(slug: () => string, reread: () => unknown) {
     /** Undefined while it is read, null for a board that has no factory to change. */
     const [plan, setPlan] = createSignal<FactoryPlan | null>();
-    const [steps, setSteps] = createSignal<Record<string, StepValue>>({});
-    const [gates, setGates] = createSignal<Record<string, GateValue>>({});
+    const kept = drafts.get(untrack(slug));
+    const [steps, setSteps] = createSignal<StepEdits>(kept?.steps ?? {});
+    const [gates, setGates] = createSignal<GateEdits>(kept?.gates ?? {});
+    createEffect(() => drafts.set(untrack(slug), { steps: steps(), gates: gates() }));
     const [saving, setSaving] = createSignal(false);
     const [error, setError] = createSignal<string | null>(null);
     const [saved, setSaved] = createSignal(0);
@@ -136,8 +154,11 @@ export function useFactoryPlan(slug: () => string, reread: () => unknown) {
         if (!body || saving()) return;
         setSaving(true);
         setError(null);
+        const board = slug();
         try {
-            await RpcApi.FactoryChangeCommand(TabRpcClient, { board: slug(), patch: body });
+            await RpcApi.FactoryChangeCommand(TabRpcClient, { board, patch: body });
+            // The page may be gone by now: nothing of this save is still to be made.
+            drafts.delete(board);
             // Shown as saved at once: the plan in hand takes the changes, then it is read again.
             const own = plan()!;
             setPlan({
@@ -155,15 +176,24 @@ export function useFactoryPlan(slug: () => string, reread: () => unknown) {
         }
     };
 
+    const savedStep = (id: string) => stepValue(plan()?.stages.find((s) => s.id === id));
+    const savedGate = (id: string) => {
+        const own = plan()?.gates.find((g) => g.id === id);
+        return own ? gateValue(own) : null;
+    };
+
     return {
         plan,
-        step: (id: string) => steps()[id] ?? stepValue(plan()?.stages.find((s) => s.id === id)),
-        setStep: (id: string, next: StepValue) => setSteps((all) => ({ ...all, [id]: next })),
-        gate: (id: string) => {
-            const own = plan()?.gates.find((g) => g.id === id);
-            return gates()[id] ?? (own ? gateValue(own) : null);
+        step: (id: string): StepValue => ({ ...savedStep(id), ...steps()[id] }),
+        setStep: (id: string, change: Partial<StepValue>) => setSteps((all) => ({ ...all, [id]: edited(all[id], change, savedStep(id)) })),
+        gate: (id: string): GateValue | null => {
+            const own = savedGate(id);
+            return own ? { ...own, ...gates()[id] } : null;
         },
-        setGate: (id: string, next: GateValue) => setGates((all) => ({ ...all, [id]: next })),
+        setGate: (id: string, change: Partial<GateValue>) => {
+            const own = savedGate(id);
+            if (own) setGates((all) => ({ ...all, [id]: edited(all[id], change, own) }));
+        },
         dirty: () => patch() !== null,
         save,
         saving,

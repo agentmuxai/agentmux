@@ -307,6 +307,21 @@ describe("when the boards are read", () => {
         }
     });
 
+    it("is also with a factory open while the Work tab shows, which lists every factory", async () => {
+        const pane = mount("alpha");
+        try {
+            await vi.waitFor(() => expect(pane.shown()).toBe("Alpha"));
+            pane.tab("Work");
+            const before = world.lists;
+            vi.useFakeTimers();
+            moveQueue();
+            await vi.advanceTimersByTimeAsync(CARDS_REREAD_MS * 2);
+            expect(world.lists).toBeGreaterThan(before);
+        } finally {
+            pane.dispose();
+        }
+    });
+
     it("is once, after a wait, for many events on the cards, so a factory just made turns up", async () => {
         const pane = mount();
         try {
@@ -438,7 +453,7 @@ describe("the factory's Kanban board", () => {
             fireEvent.click([...pane.view.container.querySelectorAll("button")].find((b) => b.textContent === "Create this factory")!);
             clock.mockRestore();
             await vi.waitFor(() => expect(link(pane)?.textContent).toBe("Open Kanban board “Software factory”"));
-            expect(pane.q(".factory-created-note")?.textContent).toContain("Factory created.");
+            expect(pane.q(".factory-created-note")?.textContent).toContain("Made a board");
             fireEvent.click(link(pane)!);
             await vi.waitFor(() => expect(world.opened).toEqual(["made"]));
         } finally {

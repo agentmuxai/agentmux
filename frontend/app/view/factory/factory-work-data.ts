@@ -82,18 +82,31 @@ function order(a: WorkItem, b: WorkItem): number {
     return (bt ?? b.task.created_at) - (at ?? a.task.created_at);
 }
 
+/** The most finished tasks `kanban.list` answers with for one board (LIST_LIMIT). */
+export const FINISHED_LIMIT = 500;
+
+const FINISHED = ["done", "failed", "cancelled"];
+
+/** The boards whose answer is full of finished tasks, so older ones may be missing. */
+export function cutBoards(lists: readonly (readonly KanbanTask[])[], boards: readonly KanbanBoardInfo[]): string[] {
+    return boards.filter((_, i) => (lists[i] ?? []).filter((t) => FINISHED.includes(t.state)).length >= FINISHED_LIMIT).map((b) => b.name);
+}
+
 export interface FactoryWorkRead {
     /** Null until the first read ends. */
     items: Accessor<WorkItem[] | null>;
     /** Why the last read failed, or "". */
     error: Accessor<string>;
     now: Accessor<number>;
+    /** The names of the boards whose finished tasks are not all listed. */
+    cut: Accessor<string[]>;
 }
 
 export function useFactoryWorkItems(boards: Accessor<KanbanBoardInfo[]>, range: Accessor<string>, active: Accessor<boolean>): FactoryWorkRead {
     const [items, setItems] = createSignal<WorkItem[] | null>(null);
     const [error, setError] = createSignal("");
     const [now, setNow] = createSignal(Date.now());
+    const [cut, setCut] = createSignal<string[]>([]);
     let reads = 0;
     let waiting: ReturnType<typeof setTimeout> | undefined;
 
@@ -109,6 +122,7 @@ export function useFactoryWorkItems(boards: Accessor<KanbanBoardInfo[]>, range: 
             // A later read has started: its answer is the newer one.
             if (mine !== reads) return;
             setItems(lists.flatMap((list, i) => (list.tasks ?? []).map((t) => workItem(t, asked[i]))).sort(order));
+            setCut(cutBoards(lists.map((list) => list.tasks ?? []), asked));
             setNow(Date.now());
             setError("");
         } catch (err) {
@@ -139,5 +153,5 @@ export function useFactoryWorkItems(boards: Accessor<KanbanBoardInfo[]>, range: 
         clearInterval(tick);
     });
 
-    return { items, error, now };
+    return { items, error, now, cut };
 }

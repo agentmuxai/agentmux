@@ -345,9 +345,9 @@ function useFactoryCards(deps: {
     changed: () => number;
     switchBoard: (next: string) => void;
     onFactoryCreated: (boardSlug: string, summary: string) => void;
-    say: (text: string) => void;
+    dismissNote: () => void;
 }) {
-    const { ctx, saved, factories, boards, changed, switchBoard, onFactoryCreated, say } = deps;
+    const { ctx, saved, factories, boards, changed, switchBoard, onFactoryCreated } = deps;
     const slug = factories.slug;
     // The pane opens on the cards, and on one factory when it was opened for it.
     const [home, setHome] = createSignal(typeof saved !== "string");
@@ -367,18 +367,20 @@ function useFactoryCards(deps: {
         setHome(false);
     };
     const back = () => {
+        deps.dismissNote();
         setHome(true);
         void ctx.setMeta({ "factory:board": null });
     };
     const made = (next: string, summary: string) => {
         markFactoryUsed(next);
         onFactoryCreated(next, summary);
-        say(t("factory.page.created"));
         setHome(false);
     };
     // Only the factory asked for is shown: one that is gone leaves the cards, not some other factory.
     const shownBoard = () => (factories.wanted() === slug() ? infoOf(boards(), slug()) : null);
-    useCardsReread(changed, () => home() || !shownBoard(), factories.refresh);
+    // The Work tab lists every factory, so it needs one made elsewhere as much as the cards do.
+    const listsAll = () => home() || !shownBoard() || sectionOf(FACTORY_SECTIONS, "factory", ctx.meta()) === "work";
+    useCardsReread(changed, listsAll, factories.refresh);
     return { home, shownBoard, open, back, made, atTemplates, reachedTemplates: () => void setAtTemplates(false) };
 }
 
@@ -418,7 +420,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
         setLedgerTick,
     });
 
-    const { home, shownBoard, open, back, made, atTemplates, reachedTemplates } = useFactoryCards({ ctx, saved, factories, boards, changed, switchBoard, onFactoryCreated, say });
+    const { home, shownBoard, open, back, made, atTemplates, reachedTemplates } = useFactoryCards({ ctx, saved, factories, boards, changed, switchBoard, onFactoryCreated, dismissNote: () => void setCreatedNote(null) });
     const { section, select } = useFactorySection(ctx);
     const openFromWork = (next: string) => {
         select("factories");

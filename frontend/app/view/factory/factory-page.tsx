@@ -4,7 +4,7 @@
 // One factory, laid out as the Drone lays out a drone: a bar with Run and Save, then its steps (click a step or a
 // check to change it), when it runs and its history. Its work is in the pane's Work section (factory-work.tsx).
 
-import { createMemo, createSignal, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, onMount, Show, type JSX } from "solid-js";
 
 import { Button, CloseButton, Field, Select, Switch, Tabs } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
@@ -46,13 +46,14 @@ function StepFields(props: { id: string; board: KanbanBoardInfo; factory: Factor
         <>
             <Show when={props.factory.plan()}>
                 <Field label={t("factory.page.seat")} layout="compact">
-                    <Select value={value().seat} options={seats()} onChange={(seat) => props.factory.setStep(id(), { ...value(), seat })} />
+                    <Select disabled={props.factory.saving()} value={value().seat} options={seats()} onChange={(seat) => props.factory.setStep(id(), { seat })} />
                 </Field>
                 <Field label={t("factory.page.atOnce")} layout="compact">
                     <Select
+                        disabled={props.factory.saving()}
                         value={value().wip === null ? "" : String(value().wip)}
                         options={limits()}
-                        onChange={(wip) => props.factory.setStep(id(), { ...value(), wip: wip === "" ? null : Number(wip) })}
+                        onChange={(wip) => props.factory.setStep(id(), { wip: wip === "" ? null : Number(wip) })}
                     />
                 </Field>
             </Show>
@@ -81,15 +82,15 @@ function GateFields(props: { id: string; factory: FactoryPlanState; agents: { va
     return (
         <>
             <Field label={t("factory.page.who")} layout="compact">
-                <Select value={value().who} options={who()} onChange={(next) => props.factory.setGate(id(), { ...value(), who: next as GateWho })} />
+                <Select disabled={props.factory.saving()} value={value().who} options={who()} onChange={(next) => props.factory.setGate(id(), { who: next as GateWho })} />
             </Field>
             <Show when={value().who === "agent"}>
                 <Field label={t("factory.page.whichAgent")} layout="compact">
-                    <Select value={chosen()} options={which()} onChange={(next) => props.factory.setGate(id(), { ...value(), by: next ? next.split(",") : [] })} />
+                    <Select disabled={props.factory.saving()} value={chosen()} options={which()} onChange={(next) => props.factory.setGate(id(), { by: next ? next.split(",") : [] })} />
                 </Field>
             </Show>
             <Field label={t("factory.page.askAgain")} layout="compact">
-                <Switch checked={value().again} onChange={(again) => props.factory.setGate(id(), { ...value(), again })} ariaLabel={t("factory.page.askAgain")} />
+                <Switch disabled={props.factory.saving()} checked={value().again} onChange={(again) => props.factory.setGate(id(), { again })} ariaLabel={t("factory.page.askAgain")} />
             </Field>
         </>
     );
@@ -110,18 +111,25 @@ function Editor(props: {
         const g = gate();
         return stage()?.stage.name ?? (g ? factoryGateName(g) : props.picked.id);
     };
+    // In a narrow pane the editor is below the steps: bring it into view, or the click looks like it did nothing.
+    let panel: HTMLElement | undefined;
+    createEffect(() => {
+        void props.picked.id;
+        queueMicrotask(() => panel?.scrollIntoView?.({ block: "nearest" }));
+    });
     // reactive-coverage: one-shot the names offered in a picker, read each time the editor opens.
     const [agents, setAgents] = createSignal<{ value: string; label: string }[]>([]);
     onMount(() => {
         void Promise.resolve()
-            .then(() => RpcApi.ListAgentDefinitionsCommand(TabRpcClient))
+            // The person's own agents, not the templates new ones are made from.
+            .then(() => RpcApi.ListAgentDefinitionsCommand(TabRpcClient, { is_seeded: 0 }))
             .then((defs) => setAgents((defs ?? []).map((d) => ({ value: d.id, label: d.name }))))
             // No list: what the plan names is still shown.
             .catch(() => undefined);
     });
 
     return (
-        <aside class="factory-editor" aria-label={title()}>
+        <aside ref={panel} class="factory-editor" aria-label={title()}>
             <div class="factory-editor__head">
                 <h3>{title()}</h3>
                 <CloseButton label={t("factory.page.close")} onClick={props.onClose} />

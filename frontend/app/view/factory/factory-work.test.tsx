@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { KanbanBoardInfo, KanbanTask } from "../kanban/kanban-types";
 import { FactoryWork } from "./factory-work";
-import { workItem } from "./factory-work-data";
+import { cutBoards, FINISHED_LIMIT, workItem } from "./factory-work-data";
 
 const world = vi.hoisted(() => ({
     tasks: [] as unknown[],
@@ -100,5 +100,13 @@ describe("a task as work", () => {
         expect(workItem(task("asked", "blocked", [[2, "needs", { waiting: true }]]), board).result).toBe("needs_attention");
         const open = workItem(task("open", "open", [[2, "backlog"]]), board);
         expect([open.result, open.startedAt]).toEqual(["queued", null]);
+    });
+});
+
+describe("finished work that does not fit one read", () => {
+    it("names the board whose finished tasks are not all listed", () => {
+        const full = Array.from({ length: FINISHED_LIMIT }, () => ({ state: "done" }) as KanbanTask);
+        const bakery = { ...board, slug: "bakery", name: "Bakery" };
+        expect(cutBoards([full, full.slice(1)], [board, bakery])).toEqual(["Shop"]);
     });
 });

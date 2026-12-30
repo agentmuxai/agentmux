@@ -148,6 +148,23 @@ fn a_step_entered_and_left_between_two_looks_is_saved_from_the_history() {
 }
 
 #[test]
+fn a_task_taken_back_and_started_on_another_agent_is_replayed_as_that_agents() {
+    let (s, _d) = store();
+    file(&s, "t", "", 1000);
+    let ids = vec!["t".to_string()];
+    s.work_steps_record(&ids, 1500).unwrap();
+
+    event(&s, "t", 2000, "claimed", "claimed", "Pip");
+    event(&s, "t", 3000, "taken_back", "open", "operator");
+    let started = WorkEvent { work_id: "t".into(), at: 4000, actor: "operator".into(), actor_kind: "operator".into(), kind: "started".into(), to_state: "claimed".into(), body: "on Bo".into(), ..Default::default() };
+    s.work_event_add(&started).unwrap();
+    s.work_steps_record(&ids, 4500).unwrap();
+
+    let who: Vec<String> = s.work_steps_of(&ids).unwrap()["t"].iter().filter(|r| r.step == "progress").map(|r| r.who.clone()).collect();
+    assert_eq!(who, ["Pip", "Bo"]);
+}
+
+#[test]
 fn an_ended_task_with_no_history_left_keeps_only_its_end() {
     let (s, _d) = store();
     file(&s, "t", "", 1000);
