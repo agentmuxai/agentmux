@@ -49,7 +49,7 @@ const COMMAND = "agentmux open";
 const SIGNED_IN_AT = "amx-session-since";
 
 /** How long a sign-in lasts however much it is used (srv's `SESSION_MAX_LIFE`). */
-const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 function signedInAt(): number | undefined {
     try {
@@ -61,8 +61,10 @@ function signedInAt(): number | undefined {
 
 /** Why an ended sign-in ended, as far as the tab can tell. A restart of the server is no reason: it keeps them. */
 function endedText(since: number | undefined): string {
-    if (since !== undefined && Date.now() - since >= MAX_AGE_MS) return "This browser's sign-in has ended: a sign-in lasts 7 days.";
-    return "This browser's sign-in has ended. A sign-in ends after 7 days, after 12 hours without use, or when it is signed out.";
+    if (since !== undefined && Date.now() - since >= MAX_AGE_MS) {
+        return "This browser's sign-in has ended: it is over 30 days old. A sign-in also ends after 12 hours without use.";
+    }
+    return "This browser's sign-in has ended. A sign-in ends after 30 days, after 12 hours without use, or when it is signed out.";
 }
 
 /** The words of the card for each problem: what is so, then what to do. */

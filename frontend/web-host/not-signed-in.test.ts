@@ -55,13 +55,14 @@ describe("the card", () => {
         expect(notSignedInText("none").lead).toContain("hasn't been signed in");
     });
 
-    it("says a sign-in lasts 7 days once this tab's one is that old, and never blames a restart", () => {
+    it("says this tab's sign-in is over 30 days old only once it is, keeps the idle limit, never blames a restart", () => {
         const day = 24 * 60 * 60 * 1000;
-        sessionStorage.setItem("amx-session-since", String(Date.now() - 6 * day));
-        expect(notSignedInText("ended").lead).not.toContain("lasts 7 days");
+        sessionStorage.setItem("amx-session-since", String(Date.now() - 29 * day));
+        expect(notSignedInText("ended").lead).not.toContain("over 30 days old");
         expect(notSignedInText("ended").lead).not.toContain("restarted");
-        sessionStorage.setItem("amx-session-since", String(Date.now() - 7 * day));
-        expect(notSignedInText("ended").lead).toContain("lasts 7 days");
+        sessionStorage.setItem("amx-session-since", String(Date.now() - 30 * day));
+        expect(notSignedInText("ended").lead).toContain("over 30 days old");
+        expect(notSignedInText("ended").lead).toContain("12 hours without use");
         sessionStorage.removeItem("amx-session-since");
     });
 });
