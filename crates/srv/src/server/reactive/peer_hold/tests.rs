@@ -596,6 +596,99 @@ async fn a_message_passed_on_after_the_hold_ran_out_is_not_called_expired() {
     assert_eq!(state.mstore.jekt_peer_message("tester", "req-passed").unwrap().map(|m| m.1).as_deref(), Some("passed on"));
 }
 
+/// An ending recorded straight into the store: `from`'s message `id`, ended `delivered` at `at_ms`.
+fn ended_at(state: &AppState, from: &str, id: &str, at_ms: i64) {
+    let (mut req, resp) = request("Pflood", id);
+    req.source_agent = Some(from.into());
+    let mut row = crate::server::jekt_hold::held_row(&req, resp.request_id.clone(), at_ms);
+    row.target_uid = peer_key("pflood");
+    state.mstore.jekt_held_insert(&row).unwrap();
+    state.mstore.jekt_peer_end_record(id, "delivered", at_ms).unwrap();
+    state.mstore.jekt_held_delete(id).unwrap();
+}
+
+#[tokio::test]
+async fn senders_that_never_take_another_turn_do_not_hide_a_newer_ending() {
+    let state = test_state();
+    let start = agentmux_common::time::now_ms() - 60_000;
+    for i in 0..1000 {
+        ended_at(&state, "floodgone", &format!("req-flood-{i:04}"), start + i);
+    }
+    ended_at(&state, "floodlater", "req-flood-newer", start + 2000);
+    let handler = crate::backend::reactive::get_global_handler();
+    handler.register_agent("floodlater", "flood-later-block", None).unwrap();
+    replay_pass(&state).await;
+    let (text, _out) = crate::backend::reactive::held_notes::attach("flood-later-block", "x");
+    assert!(text.contains("req-flood-newer"), "{text}");
+}
+
+#[tokio::test]
+async fn a_message_the_outbox_delivers_is_told_to_the_sender_that_was_told_to_wait() {
+    use crate::backend::jekt_receipts;
+    let state = test_state();
+    let now = agentmux_common::time::now_secs();
+    let (arrives, fails) = ("req-outbox-arrives", "req-outbox-fails");
+    for msg in [arrives, fails] {
+        jekt_receipts::record(msg, "hash-1", "outboxsender", "poutbox", None, now);
+        jekt_receipts::put_in_outbox(msg, now + 300, true, 0);
+        let (mut req, resp) = request("Poutbox", msg);
+        req.source_agent = Some("outboxsender".into());
+        still_waiting(&state, &req, &resp, now + 300).await;
+    }
+    let handler = crate::backend::reactive::get_global_handler();
+    handler.register_agent("outboxsender", "outbox-sender-block", None).unwrap();
+    replay_pass(&state).await;
+    assert!(!handler.holds_system_note("outboxsender", ENDS_KEY), "both are still on their way");
+
+    assert!(jekt_receipts::delivered_here(arrives, now));
+    assert!(jekt_receipts::refused_here(fails, Some("not_permitted"), now));
+    replay_pass(&state).await;
+    let (text, out) = crate::backend::reactive::held_notes::attach("outbox-sender-block", "x");
+    assert!(text.contains("req-outbox-arrives to Poutbox was delivered"), "{text}");
+    assert!(!text.contains(fails), "the outbox's own note tells of a bad ending: {text}");
+    out.delivered();
+    replay_pass(&state).await;
+    assert!(!handler.holds_system_note("outboxsender", ENDS_KEY), "told once");
+}
+
+/// The sender of `req` is told that its message is still being sent.
+async fn still_waiting(state: &AppState, req: &InjectionRequest, resp: &InjectionResponse, expires: i64) {
+    let answer = being_sent_again(state, req, resp, "otherbox", expires).await.expect("held");
+    assert_eq!(answer["held"], true, "{answer}");
+}
+
+/// A peer that takes a message and answers that it sent it on to the cloud relay.
+async fn peer_that_passes_it_on() -> String {
+    let queued = crate::muxbus::relay_watch::queued_answer("req-queued-on".into(), Some(true), vec![], Some(1800), 7);
+    let app = axum::Router::new()
+        .route("/agentmux/reactive/agent", axum::routing::get(|| async { axum::Json(serde_json::json!({})) }))
+        .route("/agentmux/reactive/inject", axum::routing::post(move || { let queued = queued.clone(); async move { axum::Json(queued) } }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    addr
+}
+
+#[tokio::test]
+async fn a_held_message_the_peer_only_passed_on_is_not_told_as_delivered() {
+    let state = test_state();
+    let _wan = may_send_to_test_peers(&state);
+    listed("Ppassedon", "relayed");
+    state.lan_discovery.seed_peers_for_test(vec![polled_just_now("relayed", &nothing_there())]);
+    let (mut req, _) = request("Ppassedon", "req-passed-on");
+    req.source_agent = Some("passedsender".into());
+    let answer = crate::server::reactive::deliver(&state, ReactiveAuthVia::FullAuthKey, "", req).await;
+    assert_eq!(answer["held"], serde_json::json!(true), "{answer}");
+    let msg = answer["request_id"].as_str().unwrap().to_string();
+    state.lan_discovery.seed_peers_for_test(vec![polled_just_now("relayed", &peer_that_passes_it_on().await)]);
+    state.lan_discovery.evict_agent("Ppassedon");
+    replay_pass(&state).await;
+    assert!(state.mstore.jekt_held_for_target("peer:ppassedon", 10).unwrap().is_empty(), "the peer has it");
+    assert_eq!(state.mstore.jekt_peer_message("passedsender", &msg).unwrap().map(|m| m.1).as_deref(), Some("passed on"));
+}
+
 #[test]
 fn only_a_refusal_no_retry_changes_is_final() {
     use crate::backend::agent_availability::WaitReason;

@@ -284,6 +284,7 @@ pub mod sysinfo;
 mod sysinfo_data_volume;
 pub mod blockstats_detail;
 pub mod tower;
+pub mod toolchain;
 pub mod remote_panes;
 pub mod tool_calls;
 pub mod update;
