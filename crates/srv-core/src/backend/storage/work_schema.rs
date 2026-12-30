@@ -42,7 +42,7 @@ use super::StoreError;
 
 /// The shape this build writes, and the newest `db_kanban_schema.version` it opens. Add a
 /// [`Step`] for every change from now on; a released shape already written is never edited.
-pub const KANBAN_SCHEMA_VERSION: i64 = 20;
+pub const KANBAN_SCHEMA_VERSION: i64 = 21;
 
 /// What this build stamps a file with: the oldest shape a build must know to open it. An older
 /// AgentMux refuses a file stamped above its own newest shape, and with it the whole identity
@@ -521,6 +521,25 @@ const STEPS: &[Step] = &[
                  rebuilt INTEGER NOT NULL DEFAULT 0,
                  PRIMARY KEY (work_id, at, step)
              );",
+        )],
+    },
+    // Tasks added to a factory's board that wait to be started (`work_autostart.rs`). Any claim ends the wait, whoever
+    // makes it, so one task is started once.
+    Step {
+        version: 21,
+        release: "0.60.105",
+        actions: &[Action::Sql(
+            "CREATE TABLE IF NOT EXISTS db_work_autostart (
+                 work_id  TEXT PRIMARY KEY,
+                 board    TEXT NOT NULL,
+                 why      TEXT NOT NULL DEFAULT '',
+                 tried_at INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE TRIGGER IF NOT EXISTS db_work_autostart_claimed AFTER UPDATE OF state ON db_work_queue
+                 WHEN NEW.state = 'claimed'
+             BEGIN
+                 DELETE FROM db_work_autostart WHERE work_id = NEW.id;
+             END;",
         )],
     },
 ];

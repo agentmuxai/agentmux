@@ -168,6 +168,7 @@ pub mod work_factory_stages;
 pub mod work_media;
 pub mod work_card_prs;
 pub mod work_spend;
+pub mod work_autostart;
 pub mod work_steps;
 pub mod work_tokens;
 pub mod work_rollup;

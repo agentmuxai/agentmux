@@ -317,6 +317,7 @@ impl Store {
             Some((board, n)) if board == want => n,
             _ => alloc_num(&conn, &want)?,
         };
+        super::work_autostart::add(&conn, work_id, &want)?;
         conn.execute(
             "INSERT INTO db_work_cards
                 (work_id, repo, branch, review_required, requested_by, requested_by_kind,

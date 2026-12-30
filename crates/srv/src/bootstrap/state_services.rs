@@ -235,6 +235,7 @@ fn spawn_spend_services(state: &AppState) {
     crate::server::move_in_watch::start(state.clone());
     crate::server::assistant::start(state.clone());
     crate::server::app_api::factory_waiting::start(state.clone());
+    crate::server::app_api::factory_starts::start(state.clone());
 }
 
 /// Background-task rows end when their command exits, whose process is gone, or that nothing has reported on for a day
