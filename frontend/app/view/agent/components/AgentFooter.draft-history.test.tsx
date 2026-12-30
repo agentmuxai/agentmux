@@ -52,7 +52,7 @@ function typed() {
     fireEvent.keyDown(ta, { key: "Enter" });
     type(ta, DRAFT);
     ta.setSelectionRange(0, 0);
-    return { ta, sent, blockId, mount };
+    return { ta, sent, blockId, agentId, mount };
 }
 
 function type(ta: HTMLTextAreaElement, text: string) {
@@ -113,6 +113,26 @@ describe("looking back with a message half written", () => {
         expect(getStashedDraft(blockId)).toBe("");
         type(ta, "an older message, edited");
         expect(getStashedDraft(blockId)).toBe(DRAFT);
+    });
+
+    it.each([
+        ["an older message, edited", `${DRAFT}\n\nan older message, edited`],
+        ["", DRAFT],
+    ])("goes with the pane to another window, which has only the agent's draft (%j in the box)", async (edit, there) => {
+        const { ta, agentId } = typed();
+        up(ta);
+        type(ta, edit);
+        cleanup();
+        // Another window has nothing of its own for the pane: another block id stands for that here.
+        const vm = {
+            blockId: `${agentId}-moved`,
+            blockAtom: () => ({ meta: { agentId } }) as any,
+            voiceTargetRef: { current: null },
+            focusTargetRef: { current: null },
+        } as unknown as AgentViewModel;
+        render(() => <AgentFooter agentName="Test" viewModel={vm} onSendMessage={() => {}} />);
+        const moved = screen.getByPlaceholderText(/Send message to/) as HTMLTextAreaElement;
+        await vi.waitFor(() => expect(moved.value).toBe(there));
     });
 
     it("comes back after an edited sent message is sent, also after the pane was shown again", () => {

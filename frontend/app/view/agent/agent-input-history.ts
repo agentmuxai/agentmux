@@ -305,11 +305,16 @@ export async function flushAgentDraft(agentId: string): Promise<boolean> {
     return written && !tooLongDrafts.has(agentId);
 }
 
+/** Whether srv keeps a draft this long: it keeps none over 64 KB (a pasted file). */
+export function draftFits(text: string): boolean {
+    // srv counts bytes. A character here takes at most three of them, so a short text is not encoded at every key.
+    return text.length * 3 <= DRAFT_MAX_BYTES || new TextEncoder().encode(text).length <= DRAFT_MAX_BYTES;
+}
+
 /** Keep the agent's draft in srv, a moment after the last change; an empty one removes it. */
 export function saveAgentDraft(agentId: string, text: string): void {
-    // srv keeps none over 64 KB (a pasted file); say so once, not every half second.
-    // srv counts bytes. A character here takes at most three of them, so a short text is not encoded at every key.
-    const tooLong = text.length * 3 > DRAFT_MAX_BYTES && new TextEncoder().encode(text).length > DRAFT_MAX_BYTES;
+    const tooLong = !draftFits(text);
+    // Said once, not every half second.
     if (tooLong) tooLongDrafts.add(agentId);
     else tooLongDrafts.delete(agentId);
     draftPending.set(agentId, tooLong ? "" : text);

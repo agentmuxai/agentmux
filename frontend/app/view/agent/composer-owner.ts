@@ -9,9 +9,10 @@
 
 import { whenPaneGone } from "@/app/util/pane-gone-delay";
 import { paneStillInWindow } from "@/app/util/pane-in-window";
-import { flushAgentDraft } from "./agent-input-history";
+import { draftFits, flushAgentDraft, saveAgentDraft } from "./agent-input-history";
 import { getAttachmentDraft } from "./attachments/attachment-draft";
-import { readSession, setComposerDraft, setStashedDraft, writeSession } from "./reload-persistence";
+import { holdsWords, joinDraft } from "./composer-restore";
+import { getComposerDraft, getStashedDraft, readSession, setComposerDraft, setStashedDraft, writeSession } from "./reload-persistence";
 
 const OWNER_KEY = "agentmux:composer-owner:";
 /** The copy in memory, for a page whose storage is off; the stored one is for a reload. */
@@ -30,14 +31,31 @@ export function claimComposer(blockId: string, agentId: string): void {
 }
 
 /**
+ * While a recalled message is being edited, the agent's draft holds the edit, and what was being typed before is set
+ * aside in this window only. A pane that moves takes just the draft, so both go into it, what was typed first. False
+ * when the two are too long for one draft: the window's copies are then the only ones.
+ */
+function keepSetAside(blockId: string, agentId: string): boolean {
+    const aside = getStashedDraft(blockId);
+    if (!aside) return true;
+    const shown = getComposerDraft(blockId) ?? "";
+    if (holdsWords(shown, aside)) return true;
+    const both = shown.trim() ? joinDraft(aside, shown) : aside;
+    if (!draftFits(both)) return false;
+    saveAgentDraft(agentId, both);
+    return true;
+}
+
+/**
  * Call when the composer of `blockId` goes. The text is written to the agent's draft; if the pane then turns out to have
  * left this window (torn off, moved away), the window's own copy is forgotten. Kept, it would be shown when the pane comes
  * back, hiding what was written meanwhile and saving over it with the next key. It stays when srv did not take the text:
  * the window's copy is then the only one.
  */
 export function forgetDraftIfPaneLeaves(blockId: string, agentId: string): void {
+    const asideKept = keepSetAside(blockId, agentId);
     void flushAgentDraft(agentId).then((saved) => {
-        if (!saved) return;
+        if (!saved || !asideKept) return;
         whenPaneGone(
             () => paneStillInWindow(blockId),
             () => {

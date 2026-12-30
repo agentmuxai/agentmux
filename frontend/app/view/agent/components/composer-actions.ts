@@ -279,7 +279,8 @@ export function restoreDraftOnMount(c: ComposerCtx): void {
         // Beside text of this window's own, only what stands behind that text in the stored draft is new.
         const kept = own.trimEnd();
         const added = !kept ? stored.text : stored.text.startsWith(`${kept}\n\n`) ? stored.text.slice(kept.length + 2) : "";
-        if (!added || holdsWords(ta.value, added)) return;
+        // What this window has set aside is not new: it comes back by Esc or a send.
+        if (!added || added === c.hist.draft || holdsWords(ta.value, added)) return;
         if (!ta.value && !kept) restore(added);
         else {
             const { value, selectionStart, selectionEnd } = ta;
