@@ -79,6 +79,8 @@ function makeLayoutStateSignal(oid: string): SignalAtom<LayoutState> {
 
 vi.mock("@/app/store/global", () => {
     return {
+        // The question a move asks remembers the window tab it was asked from.
+        atoms: { activeTabId: () => "tab-test" },
         MOS: {
             makeORef: (_otype: string, oid: string) => oid,
             getMuxObjectAtom: (oid: string) => {

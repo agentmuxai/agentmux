@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A tab that goes to another pane is built again there, which loses what is only in its view. Whoever knows about
- * that registers the question here (editor-unsaved-reveal.ts).
+ * A tab that goes to another pane, or a pane that goes to another window tab, is built again there, which loses what is
+ * only in its view. Whoever knows about that registers the question here (editor-unsaved-reveal.ts).
  */
 
 /** Null: nothing of these would be lost, so they move at once. */
@@ -21,4 +21,9 @@ export function movingTabs<T>(blockIds: readonly string[], move: () => T): T | f
     if (!asked) return move();
     void asked.then((go) => go && move());
     return false;
+}
+
+/** The same question for a caller that waits for the answer: true when these may move. */
+export async function mayMoveTabs(blockIds: readonly string[]): Promise<boolean> {
+    return (await guard(blockIds)) ?? true;
 }

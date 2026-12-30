@@ -1,7 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { setPaneTabMoveGuard } from "@/app/element/pane-tab-move-guard";
 import { type MoveHereDeps, moveOpenPaneHere, waitForArrival } from "./move-singleton-here";
 
 /** Where the panes are: `lone` are the blocks alone in a leaf of this tab, `here` every block of this tab's layout. */
@@ -99,5 +100,22 @@ describe("waitForArrival", () => {
 
     it("gives up after the wait", async () => {
         expect(await waitForArrival(() => false, 30, 10)).toBe(false);
+    });
+});
+
+describe("moveOpenPaneHere with typed text that the move would lose", () => {
+    afterEach(() => setPaneTabMoveGuard(() => null));
+
+    it.each([
+        ["a stack of this tab", { lone: ["own-block"] }],
+        ["another window tab", { lone: ["own-block"], here: ["own-block"] }],
+    ])("leaves the pane in %s when the person keeps the text", async (_where, over) => {
+        setPaneTabMoveGuard(() => Promise.resolve(false));
+        const d = deps(over);
+        const { moved, closeOwn } = await run(d);
+        expect(d.calls).toEqual([]);
+        // Not false, on which the tile closes itself and opens the widget, taking the person elsewhere.
+        expect(moved).toBe("kept");
+        expect(closeOwn).not.toHaveBeenCalled();
     });
 });
