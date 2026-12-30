@@ -242,11 +242,16 @@ pub fn stop_now(block_id: &str, graceful: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// [`stop_now`] for a stop somebody asked for: the message of the turn in flight is not started again.
-pub fn stop_asked_now(block_id: &str, graceful: bool) -> Result<(), String> {
+/// Somebody is stopping the agent in `block_id`: the message of the turn in flight is not started again.
+pub fn end_turn_for_stop(block_id: &str) {
     if let Some(ctrl) = blockcontroller::get_controller(block_id) {
         ctrl.end_turn_for_stop();
     }
+}
+
+/// [`stop_now`] for a stop somebody asked for ([`end_turn_for_stop`]).
+pub fn stop_asked_now(block_id: &str, graceful: bool) -> Result<(), String> {
+    end_turn_for_stop(block_id);
     stop_now(block_id, graceful)
 }
 

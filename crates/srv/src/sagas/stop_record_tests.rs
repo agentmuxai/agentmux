@@ -19,7 +19,7 @@ use crate::server::AppState;
 type Meanwhile = Box<dyn Fn() -> Result<(), String> + Send + Sync>;
 
 /// The blocks whose turn a stop said to end.
-fn turns_ended() -> std::sync::MutexGuard<'static, std::collections::HashSet<String>> {
+pub(super) fn turns_ended() -> std::sync::MutexGuard<'static, std::collections::HashSet<String>> {
     static ENDED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
     ENDED.lock().unwrap()
 }
@@ -55,6 +55,11 @@ impl blockcontroller::Controller for Stopping {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+}
+
+/// A controller on `id` that records whether a stop said to end its turn ([`turns_ended`]).
+pub(super) fn watch_turn_end(id: &str) {
+    blockcontroller::register_controller(id, std::sync::Arc::new(Stopping { block_id: id.to_string(), meanwhile: Box::new(|| Ok(())) }));
 }
 
 fn new_block(state: &AppState) -> String {
