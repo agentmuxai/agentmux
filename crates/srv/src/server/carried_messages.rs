@@ -18,6 +18,7 @@ use crate::backend::obj::{meta_get_string, Block};
 use crate::backend::reactive::{held_notes, is_transient_delivery_error};
 use crate::backend::supervisor::send_gate::NO_LONGER_WANTED;
 use crate::backend::worker_failure_note::as_held_try;
+use crate::backend::reactive::queued_copy::Undelivered;
 use crate::backend::worker_notes::HeldEnd;
 use agentmux_common::time::now_ms;
 
@@ -128,11 +129,20 @@ fn id_of(uid: &str, message: &WaitingOther) -> String {
     message.origin.msg_id.clone().unwrap_or_else(|| format!("carried:{uid}"))
 }
 
+/// Tell the parties that `message`, carried for agent `uid`, was given up.
+fn say_undelivered(state: &AppState, uid: &str, message: &WaitingOther, why: Undelivered) {
+    let Some(from) = message.origin.from.as_deref() else { return };
+    // A name the sender only claimed starts with `?`.
+    let here = message.origin.delivery == Some(crate::backend::message_origin::OriginDelivery::Host) && !from.starts_with('?');
+    super::undelivered::say(state, from, here, uid, why);
+}
+
 /// Drop what is carried for agent `uid` and has run out of time, and tell whoever heard that a try had failed.
 async fn end_expired(state: &AppState, uid: &str) {
     for message in waiting_others::take_expired(uid, now_ms()) {
         let id = id_of(uid, &message);
         tracing::warn!(uid, id, "a message that went with the agent was not delivered in its time; dropped");
+        say_undelivered(state, uid, &message, Undelivered::Expired);
         jekt_held::tell_end(state, &id, uid, false, HeldEnd::Expired).await;
     }
 }
@@ -168,7 +178,13 @@ async fn give(state: &AppState, deps: &AgentTurnDeps, uid: &str, block_id: &str,
     }
     if jekt_held::no_try_changes(&error) || error == NO_LONGER_WANTED {
         tracing::warn!(uid, block_id, error, "a message that went with the agent is refused for good; dropped");
-        message.origin.copy.discarded();
+        match end_of_refusal(&error) {
+            Some(_) => {
+                message.origin.copy.undelivered(Undelivered::Refused);
+                say_undelivered(state, uid, message, Undelivered::Refused);
+            }
+            None => message.origin.copy.discarded(),
+        }
         waiting_others::given(uid, message);
         match end_of_refusal(&error) {
             Some(end) => jekt_held::tell_end(state, &id, uid, false, end).await,
@@ -181,6 +197,7 @@ async fn give(state: &AppState, deps: &AgentTurnDeps, uid: &str, block_id: &str,
     let given_up = waiting_others::failed(uid, message, refusal, now_ms());
     if given_up {
         tracing::warn!(uid, block_id, error, "a message that went with the agent is given up after repeated failures");
+        say_undelivered(state, uid, message, Undelivered::Failed);
         let tries = waiting_others::MAX_TRIES.into();
         jekt_held::tell_end(state, &id, uid, false, HeldEnd::GivenUp { tries, last_error: error }).await;
     } else {
