@@ -24,6 +24,7 @@ import { resolveTermScrollback } from "@/app/view/term/termscrollback";
 import { resolveTermScrollSensitivity } from "@/app/view/term/termscrollsensitivity";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { BlockService } from "@/app/store/services";
 import { onReconnectRefresh } from "@/app/store/domain-store";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
@@ -409,8 +410,25 @@ function watchShellExit(s: ShellState): void {
     createEffect(() => {
         const id = s.subBlockId();
         if (!id) return;
-        const unsub = onMuxEvent(WpsEvent.ControllerStatus, createExitHandler(s, id), MOS.makeORef("block", id));
-        onCleanup(() => unsub());
+        const handle = createExitHandler(s, id);
+        let heard = false; // an event has landed, so an answer asked for is older than it
+        let over = false;
+        const onStatus = (data: BlockControllerRuntimeStatus) => {
+            heard = true;
+            handle(data);
+        };
+        const unsub = onMuxEvent(WpsEvent.ControllerStatus, onStatus, MOS.makeORef("block", id));
+        // The saved status is replayed only on a connection's first subscribe to a shell. A drawer closed and opened
+        // again hears no "running", and would take the next exit for an old one: ask for it.
+        BlockService.GetControllerStatus(id)
+            .then((status) => {
+                if (status && !heard && !over) handle(status);
+            })
+            .catch(() => {}); // no controller yet: a new shell's events say what it does
+        onCleanup(() => {
+            over = true;
+            unsub();
+        });
     });
 }
 

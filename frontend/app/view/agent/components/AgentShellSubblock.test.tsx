@@ -141,6 +141,11 @@ function resolveDeferredResync(id: string) {
 }
 
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+// What the server says a shell is doing when asked, by sub-block id.
+const askedStatus = vi.hoisted(() => new Map<string, Record<string, unknown>>());
+vi.mock("@/app/store/services", () => ({
+    BlockService: { GetControllerStatus: vi.fn((id: string) => Promise.resolve(askedStatus.get(id) ?? null)) },
+}));
 vi.mock("@/util/clipboard", () => ({
     readText: vi.fn(() => Promise.resolve("pasted text")),
     writeText: vi.fn(() => Promise.resolve()),
@@ -281,6 +286,7 @@ beforeEach(() => {
     seedData.clear();
     mpsHandlers.clear();
     mpsPersisted.clear();
+    askedStatus.clear();
     resyncDeferreds.clear();
     resyncRejections.clear();
     termWrapInstances.length = 0;
@@ -698,6 +704,29 @@ describe("AgentShellSubblock — shell exit collapses the drawer (SPEC_AGENT_PAN
         emitControllerStatus("repeating-shell", { shellprocstatus: "done", shellprocexitcode: 0 });
         emitControllerStatus("repeating-shell", { shellprocstatus: "done", shellprocexitcode: 0 });
         emitControllerStatus("repeating-shell", { shellprocstatus: "done" });
+        expect(onShellExited).toHaveBeenCalledTimes(1);
+    });
+
+    /** The broker replays a saved status once per connection for a shell, so a drawer closed and opened again
+     *  hears no "running" before the person types `exit`. */
+    it("collapses on exit in a reopened drawer, which no status is replayed to", async () => {
+        askedStatus.set("reopened-shell", { shellprocstatus: "running" });
+        queueSeedMeta("block:reopened-shell", {});
+        const onShellExited = vi.fn();
+        render(() => (
+            <AgentShellSubblock
+                parentBlockId="parent-1"
+                cwd="/tmp"
+                existingSubBlockId="reopened-shell"
+                onSubBlockCreated={() => {}}
+                onShellExited={onShellExited}
+            />
+        ));
+        resolveSeedFetch("block:reopened-shell");
+        await waitFor(() => expect(termWrapInstances.length).toBe(1));
+
+        emitControllerStatus("reopened-shell", { shellprocstatus: "done", shellprocexitcode: 0 });
+
         expect(onShellExited).toHaveBeenCalledTimes(1);
     });
 
