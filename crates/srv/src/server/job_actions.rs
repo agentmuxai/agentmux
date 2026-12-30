@@ -405,8 +405,8 @@ mod tests {
         assert!(!message_target_away(&state, &id));
     }
 
-    #[test]
-    fn a_run_waits_for_a_held_message_only_while_this_computer_holds_it() {
+    #[tokio::test]
+    async fn a_run_waits_for_a_held_message_only_while_this_computer_holds_it() {
         let state = crate::server::tests::test_state();
         let elsewhere = held_outcome(&state.mstore, "run-held-elsewhere");
         assert_eq!(elsewhere, ActionOutcome::MessagePassedOn(HELD_ELSEWHERE.to_string()), "the run can't wait for it here");
