@@ -314,6 +314,8 @@ async fn replay_pass_while(state: &AppState, files_pending: bool) -> Vec<(String
     crate::backend::message_digest::note_waiting(state.mstore.jekt_held_any_digest().unwrap_or(true));
     let mut outcomes = Vec::new();
     let mut spent = 0;
+    // While Pause all is on a job's message stays where it is, and holds up nothing sent after it.
+    let jobs_paused = state.cron_scheduler.runs().is_some_and(|runs| runs.paused_all().is_some());
     for uid in targets {
         if spent >= REPLAY_PER_PASS {
             break;
@@ -337,6 +339,7 @@ async fn replay_pass_while(state: &AppState, files_pending: bool) -> Vec<(String
             // All that is ready is looked at, not one pass's share: what may start the agent counts from behind more
             // statuses than a pass takes.
             mstore.jekt_held_ready_for(&uid, crate::backend::storage::jekt_held::HELD_PER_TARGET as usize, &gate).map(|mut rows| {
+                rows.retain(|row| !(jobs_paused && super::job_actions::is_a_jobs(row)));
                 // Nothing that may go now is a reason to start an agent with no process: it waits, its 24 hours included.
                 if block_id.is_some_and(|block| super::jekt_start::all_wait_for_a_start(&mstore, &block, &uid, &rows)) {
                     rows.clear();

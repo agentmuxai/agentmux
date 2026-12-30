@@ -879,7 +879,7 @@ function formatLastFired(unixSec: number | null): string {
 }
 
 /** `last_miss_reason` (backend/cron/mod.rs `FireOutcome::miss_reason`) in a few words. */
-const MISS_REASON_KEYS: Record<string, string> = { target_stopped: "swarm.cron.notRunning", target_missing: "swarm.cron.noTarget" };
+const MISS_REASON_KEYS: Record<string, string> = { target_stopped: "swarm.cron.notRunning", target_missing: "swarm.cron.noTarget", expired: "jobsFormat.reason.expired" };
 
 function CronRow({ cron }: { cron: ActiveCron }): JSX.Element {
     // 60s tick — "last fired" doesn't need per-second granularity like a

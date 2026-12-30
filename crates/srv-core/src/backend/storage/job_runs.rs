@@ -697,12 +697,12 @@ impl Store {
 
     /// End a job's waiting pending fires (other than `except`) with `why`
     /// (`superseded`, `expired`, `paused`). Returns their ids. A run whose message is held is one of them only for a
-    /// pause, which takes the message back; otherwise that message still goes, and its run ends with it.
+    /// pause, which takes the message back (never a Run now's); otherwise that message still goes, and its run ends with it.
     pub fn job_runs_end_pending(&self, job_id: &str, except: &str, why: &str, now_ms: i64) -> Result<Vec<String>, StoreError> {
         let conn = self.conn().lock().unwrap();
         let mut stmt = conn.prepare(
             "UPDATE db_job_runs SET reason = ?3, ended_at_ms = ?4
-              WHERE job_id = ?1 AND id <> ?2 AND state = 'pending' AND (reason <> ?5 OR ?3 = ?6) AND ended_at_ms IS NULL
+              WHERE job_id = ?1 AND id <> ?2 AND state = 'pending' AND (reason <> ?5 OR (?3 = ?6 AND trigger_kind <> 'manual')) AND ended_at_ms IS NULL
               RETURNING id",
         )?;
         let rows = stmt.query_map(params![job_id, except, why, now_ms, reason::HELD, reason::PAUSED], |r| r.get(0))?;

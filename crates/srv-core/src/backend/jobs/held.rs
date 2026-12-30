@@ -3,7 +3,7 @@
 
 //! A run whose message is held for its agent, which can't take it now: its controller is not there yet, it is signed
 //! out or out of quota, or its model API is offline. The run stays `pending` with reason `held` under the message's id,
-//! which is its own. No later slot sends a copy while it waits (`admit_cron`), and it ends with the message: `running`
+//! which is its own. No later slot or event sends a copy while it waits (`admit_cron`, `admit_event`), and it ends with the message: `running`
 //! when the message lands, `missed` when the hold drops it.
 //!
 //! The end is read from the store, so a run is not left waiting when AgentMux ends between a delivery and this record.

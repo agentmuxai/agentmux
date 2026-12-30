@@ -486,8 +486,16 @@ impl RunLedger {
             tracing::warn!(job_id = %job.id, error = %e, "jobs: couldn't call off a paused job's run in delivery");
         }
         // Whichever instance recorded them: a job two of them share is paused for both.
-        if let Err(e) = self.store.job_runs_end_pending(&job.id, "", reason::PAUSED, now) {
-            tracing::warn!(job_id = %job.id, error = %e, "jobs: couldn't end a paused job's pending fire");
+        match self.store.job_runs_end_pending(&job.id, "", reason::PAUSED, now) {
+            // A run among them may have its message held: it goes with its run.
+            Ok(ended) => {
+                for id in ended {
+                    if let Some(Err(e)) = self.mstore.as_ref().map(|m| m.jekt_held_delete_unread(&id)) {
+                        tracing::warn!(run_id = %id, error = %e, "jobs: couldn't withdraw a paused job's message");
+                    }
+                }
+            }
+            Err(e) => tracing::warn!(job_id = %job.id, error = %e, "jobs: couldn't end a paused job's pending fire"),
         }
         let waiting = self.store.job_runs_waiting().unwrap_or_default();
         for run in waiting.iter().filter(|r| r.job_id == job.id && r.trigger != super::TRIGGER_MANUAL) {

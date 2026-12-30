@@ -137,6 +137,12 @@ pub(crate) async fn run_action(state: &AppState, job: CronJob, run_id: &str) -> 
     }
 }
 
+/// Whether the held message `row` is a job run's.
+pub(crate) fn is_a_jobs(row: &crate::backend::storage::jekt_held::HeldJekt) -> bool {
+    row.source_agent == crate::backend::reactive::types::DRONE_SENDER
+        && serde_json::from_str::<serde_json::Value>(&row.wan_json).is_ok_and(|kept| kept["drone"]["job_run_id"].as_str().is_some_and(|id| !id.is_empty()))
+}
+
 /// Whether the held message `row` may be sent now: a job's is taken back once its job is paused or deleted.
 pub(crate) fn held_send(state: &AppState, row: &crate::backend::storage::jekt_held::HeldJekt) -> crate::backend::cron::HeldSend {
     if row.source_agent != crate::backend::reactive::types::DRONE_SENDER {

@@ -940,8 +940,11 @@ impl CronScheduler {
             if landed_on.is_some() {
                 self.record_result(&run.job_id, &FireOutcome::Delivered { block_id: None });
                 self.stop_at_max_fires(&run.job_id);
-            } else {
-                self.record_result(&run.job_id, &FireOutcome::Missed { reason: MissReason::TargetStopped });
+            } else if let Some(store) = &self.jobs_store {
+                // The agent may well have been running: what ran out is the hold.
+                if let Err(e) = store.cron_record_miss(&run.job_id, Utc::now().timestamp(), job_runs::reason::EXPIRED) {
+                    tracing::warn!(id = %run.job_id, error = %e, "cron: failed to record a dropped message as missed");
+                }
             }
         }
         self.publish_changed();

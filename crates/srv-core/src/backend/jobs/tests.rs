@@ -579,7 +579,17 @@ async fn a_run_with_a_held_message_blocks_later_slots_until_the_message_ends() {
     assert_eq!(rig.sched.held_send(&third), crate::backend::cron::HeldSend::Dropped);
     let run = rig.store.job_run_get(&third).unwrap().unwrap();
     assert_eq!((run.reason.as_str(), run.ended_at_ms.is_some()), (reason::PAUSED, true));
-    assert_eq!(rig.store.cron_get("j-held").unwrap().unwrap().missed_count, 1, "only the dropped one before");
+    let counted = rig.store.cron_get("j-held").unwrap().unwrap();
+    assert_eq!((counted.missed_count, counted.last_miss_reason.as_str()), (1, reason::EXPIRED), "only the dropped one before");
+
+    // An event job keeps one waiting copy too.
+    let mut on_event = job.clone();
+    on_event.id = "j-held-event".to_string();
+    on_event.trigger_kind = crate::backend::jobs::definition::trigger_kind::EVENT.to_string();
+    rig.store.cron_create(&on_event).unwrap();
+    let event = |id: &str| crate::backend::cron::JobEvent { id: id.to_string(), source: "app".to_string(), input: serde_json::Value::Null };
+    assert!(rig.sched.fire_event(&on_event, event("e1")).await.run_id.is_some());
+    assert!(rig.sched.fire_event(&on_event, event("e2")).await.run_id.is_none(), "one copy waits");
 }
 
 /// A `drone` job's pending fire goes back through the job's action, never the row's own target and prompt, and one
