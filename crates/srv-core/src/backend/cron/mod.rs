@@ -109,6 +109,8 @@ pub enum FireOutcome {
     Missed { reason: MissReason },
     /// The message is kept for its agent and goes when the agent can take it (`jobs::held`).
     Held,
+    /// The computer the agent is on holds the message: it went from here, and how it ends there isn't heard here.
+    PassedOn { why: String },
     Failed { error: String },
 }
 
@@ -117,11 +119,16 @@ impl FireOutcome {
         matches!(self, FireOutcome::Delivered { .. })
     }
 
-    /// The job's `last_miss_reason` for an undelivered fire; `None` when
-    /// delivered.
+    /// The message went from here, delivered or passed on: it counts as a fire of the job.
+    pub(crate) fn sent(&self) -> bool {
+        matches!(self, FireOutcome::Delivered { .. } | FireOutcome::PassedOn { .. })
+    }
+
+    /// The job's `last_miss_reason` for a fire that reached no one; `None` when
+    /// the message went from here.
     pub(crate) fn miss_reason(&self) -> Option<String> {
         match self {
-            FireOutcome::Delivered { .. } => None,
+            FireOutcome::Delivered { .. } | FireOutcome::PassedOn { .. } => None,
             FireOutcome::Missed { reason: MissReason::TargetStopped } => Some("target_stopped".into()),
             FireOutcome::Missed { reason: MissReason::TargetMissing } => Some("target_missing".into()),
             FireOutcome::Held => Some("held".into()),
@@ -558,7 +565,7 @@ impl CronScheduler {
         match admitted {
             Admission::Run(run_id) => {
                 let fired = self.start_run(job, Some(run_id), true, None).await;
-                if matches!(fired.outcome, Some(FireOutcome::Delivered { .. })) {
+                if fired.outcome.as_ref().is_some_and(FireOutcome::sent) {
                     self.stop_at_max_fires(&job.id);
                 }
                 fired
@@ -877,7 +884,7 @@ impl CronScheduler {
             // Only a delivery is recorded here: the slot already counted as one
             // miss when it first went undelivered, and a pending fire that
             // misses again stays pending (it is retried, not a new miss).
-            if outcome.delivered() {
+            if outcome.sent() {
                 self.record_result(&job.id, &outcome);
                 self.stop_at_max_fires(&job.id);
                 delivered += 1;

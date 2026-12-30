@@ -31,6 +31,8 @@ pub enum ActionOutcome {
     TargetStopped,
     /// A one-step Message drone's prompt is held for its agent, which can't take it now.
     MessageHeld,
+    /// A one-step Message drone's prompt is held by the computer its agent is on. The text says so.
+    MessagePassedOn(String),
     /// The machine or the drone a `run_on` names is not there: the run is skipped, `target_missing`. The text says which.
     TargetMissing(String),
     Failed(String),
@@ -62,6 +64,7 @@ impl CronScheduler {
             ActionOutcome::Drone => return Redelivery::DroneStarted,
             ActionOutcome::TargetStopped => FireOutcome::Missed { reason: MissReason::TargetStopped },
             ActionOutcome::MessageHeld => FireOutcome::Held,
+            ActionOutcome::MessagePassedOn(why) => FireOutcome::PassedOn { why },
             ActionOutcome::TargetMissing(why) => {
                 tracing::info!(job = %job.name, why, "cron: the run's target is missing");
                 FireOutcome::Missed { reason: MissReason::TargetMissing }
@@ -135,6 +138,9 @@ impl CronScheduler {
                 ActionOutcome::MessageHeld => {
                     return self.finish_undelivered(job, run_id, FireOutcome::Held, scheduled, delivery_started);
                 }
+                ActionOutcome::MessagePassedOn(why) => {
+                    return self.finish_undelivered(job, run_id, FireOutcome::PassedOn { why }, scheduled, delivery_started);
+                }
                 ActionOutcome::TargetMissing(why) => {
                     tracing::info!(job = %job.name, why, "cron: the run's target is missing");
                     return self.finish_undelivered(job, run_id, FireOutcome::Missed { reason: MissReason::TargetMissing }, scheduled, delivery_started);
@@ -205,7 +211,7 @@ impl CronScheduler {
         for (run, job) in started {
             let scheduled = run.trigger != jobs::TRIGGER_MANUAL && run.trigger != jobs::TRIGGER_RETRY;
             let fired = self.start_run(&job, Some(run.id.clone()), scheduled, run.scheduled_for_ms).await;
-            if matches!(fired.outcome, Some(FireOutcome::Delivered { .. })) {
+            if fired.outcome.as_ref().is_some_and(FireOutcome::sent) {
                 self.stop_at_max_fires(&job.id);
             }
         }

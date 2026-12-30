@@ -854,6 +854,7 @@ pub(super) async fn run_job_now(state: &AppState, job: &CronJob, triggered_by: &
         Some(FireOutcome::Delivered { .. }) => ("delivered", None),
         Some(FireOutcome::Missed { .. }) => ("missed", Some(format!("agent {} is not running", job.target))),
         Some(FireOutcome::Held) => ("held", Some(format!("agent {} can't take it now; it is sent when it can", job.target))),
+        Some(FireOutcome::PassedOn { why }) => ("held", Some(why.clone())),
         Some(FireOutcome::Failed { error }) => ("failed", Some(error.clone())),
         None => ("failed", Some("no way to deliver".to_string())),
     };

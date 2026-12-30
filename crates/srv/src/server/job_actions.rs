@@ -142,11 +142,11 @@ const HELD_ELSEWHERE: &str = "the message wasn't delivered yet: the computer the
 
 /// What the run of a one-step Message job whose message came back held is recorded as. It waits only while this computer
 /// holds the message: one that another computer holds is never heard of here, so a run waiting for it would be counted
-/// as missed. It is not retried, which would send a second copy.
+/// as missed.
 fn held_outcome(mstore: &Store, run_id: &str) -> ActionOutcome {
     use crate::backend::storage::jekt_seen::HeldFate;
     match mstore.jekt_held_fate(run_id, agentmux_common::time::now_secs()) {
-        Ok(HeldFate::Gone) => ActionOutcome::Failed(HELD_ELSEWHERE.to_string()),
+        Ok(HeldFate::Gone) => ActionOutcome::MessagePassedOn(HELD_ELSEWHERE.to_string()),
         _ => ActionOutcome::MessageHeld,
     }
 }
@@ -408,11 +408,8 @@ mod tests {
     #[test]
     fn a_run_waits_for_a_held_message_only_while_this_computer_holds_it() {
         let state = crate::server::tests::test_state();
-        let ActionOutcome::Failed(summary) = held_outcome(&state.mstore, "run-held-elsewhere") else {
-            panic!("another computer holds it: the run can't wait for it here");
-        };
-        let failed = crate::backend::storage::job_runs::JobRun { infra: "error".into(), summary, ..Default::default() };
-        assert!(!jobs::policy::infra_retryable(&failed), "a retry would send a second copy");
+        let elsewhere = held_outcome(&state.mstore, "run-held-elsewhere");
+        assert_eq!(elsewhere, ActionOutcome::MessagePassedOn(HELD_ELSEWHERE.to_string()), "the run can't wait for it here");
 
         let req = InjectionRequest { target_agent: "kept".into(), message: "hi".into(), ..Default::default() };
         let mut row = held_row(&req, "run-held-here".into(), now_ms());

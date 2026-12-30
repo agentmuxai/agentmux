@@ -397,6 +397,8 @@ impl RunLedger {
             }
             // Not over: no retry, which would send a second copy.
             FireOutcome::Held => self.record_held(run_id, now),
+            // Nothing more is heard of it here, and no retry, which would send a second copy.
+            FireOutcome::PassedOn { why } => self.store.job_run_finish(run_id, infra::ERROR, None, why, now).map(drop),
             FireOutcome::Failed { error } => {
                 let finished = self.store.job_run_finish(run_id, infra::ERROR, None, error, now);
                 self.maybe_retry(run_id);
@@ -432,6 +434,7 @@ impl RunLedger {
             }
             FireOutcome::Missed { .. } => self.wait_again(&run.id, now),
             FireOutcome::Held => self.record_held(&run.id, now),
+            FireOutcome::PassedOn { why } => self.store.job_run_finish(&run.id, infra::ERROR, None, why, now).map(drop),
             FireOutcome::Failed { error } if retry_later(error) => self.wait_again(&run.id, now),
             FireOutcome::Failed { error } => self.store.job_run_finish(&run.id, infra::ERROR, None, error, now).map(drop),
         };

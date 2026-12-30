@@ -90,7 +90,7 @@ impl CronScheduler {
         };
         self.record_missed(job, skipped, why).await;
         // FIRE_ONCE_NOW, before the next sleep, so the catch-up counts toward max_fires only when it was delivered.
-        latest && self.fire_whole(job, Slot::CatchUp(missed.newest_ms)).await.outcome.is_some_and(|o| o.delivered())
+        latest && self.fire_whole(job, Slot::CatchUp(missed.newest_ms)).await.outcome.is_some_and(|o| o.sent())
     }
 
     async fn record_missed(&self, job: &CronJob, slots: Option<(i64, i64)>, why: &'static str) {
@@ -118,7 +118,7 @@ impl CronScheduler {
             }
             until(due + jitter, now_ms).await;
         }
-        (due, self.fire_whole(job, Slot::Scheduled(due)).await.outcome.is_some_and(|o| o.delivered()))
+        (due, self.fire_whole(job, Slot::Scheduled(due)).await.outcome.is_some_and(|o| o.sent()))
     }
 }
 
