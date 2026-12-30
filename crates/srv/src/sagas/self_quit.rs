@@ -317,6 +317,8 @@ async fn run_way(state: &AppState, block_id: &str, origin: QuitOrigin, detail: O
     use crate::server::app_api::agent_attach::{desired_of, set_desired, DESIRED_RUNNING, DESIRED_STOPPED};
     let desired_before = state.mstore.must_get::<crate::backend::obj::Block>(block_id).ok().and_then(|b| desired_of(&b));
     set_desired(state, block_id, DESIRED_STOPPED);
+    // Every Shut down is somebody's stop, also one that ends the CLI with its pane rather than by a stop.
+    crate::sagas::agent_teardown::end_turn_for_stop(block_id);
     // 2–4. One teardown with the quit policy: releases claims, stops its
     //      shells, puts what waited for it in its message box and shuts it
     //      down, then the block is closed.
@@ -532,6 +534,17 @@ mod tests {
         assert!(!s.blocks.contains_key(&a), "the parked agent is gone");
         assert!(s.blocks.contains_key(&b), "the other pane's block is untouched");
         assert_eq!(s.tabs[&tab_id].block_ids, vec![b.clone()]);
+    }
+
+    /// With no programs kept the CLI ends with its pane, not by a stop: the turn's message ends all the same.
+    #[tokio::test]
+    async fn a_shut_down_that_keeps_nothing_ends_the_turns_message() {
+        use crate::sagas::stop_record_tests::{turns_ended, watch_turn_end};
+        let state = test_state();
+        let (_, a, b) = seed_two_tab_pane(&state).await;
+        watch_turn_end(&a);
+        run(&state, &a, QuitOrigin::UserSlash).await.expect("quit");
+        assert!(turns_ended().contains(&a) && !turns_ended().contains(&b));
     }
 
     /// The same quit, reached by the menu: a block that isn't there is an error, not a silent success.

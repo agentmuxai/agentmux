@@ -118,6 +118,7 @@ async fn still_needs_login(state: &AppState, uid: &str) -> bool {
     .unwrap_or(false);
     if passed {
         needs_login().lock().unwrap().remove(uid);
+        crate::backend::reactive::start_wait::end_for_agent(uid);
         tracing::info!(target_uid = %uid, "durable jekt: the spawn gate passes, delivering held messages");
         return false;
     }
@@ -342,7 +343,7 @@ async fn replay_pass_while(state: &AppState, files_pending: bool) -> Vec<(String
         if spent >= REPLAY_PER_PASS {
             break;
         }
-        if !state.reactive_handler.has_uid_registration(&uid) {
+        if !state.reactive_handler.has_uid_registration(&uid) || waits_after_a_failed_try(state, &uid) {
             continue;
         }
         // What was held because the session was cold waits until it is warm (the agent wrote
@@ -404,6 +405,12 @@ async fn replay_pass_while(state: &AppState, files_pending: bool) -> Vec<(String
 }
 
 pub(crate) use crate::backend::reactive::held_request::request_from_held;
+
+/// Whether the sweep leaves `uid` alone after a try that failed (`reactive::start_wait`).
+pub(super) fn waits_after_a_failed_try(state: &AppState, uid: &str) -> bool {
+    let block_id = state.reactive_handler.block_for_uid(uid).unwrap_or_default();
+    crate::backend::reactive::start_wait::waiting(uid, &block_id)
+}
 
 /// Which of `uid`'s held rows may go now. What quota mode held goes once the mode is off, a turn is in flight (it joins
 /// it), or the agent has written output since it was sent; what waits in a digest, as `jekt_digest::open` says.
@@ -603,6 +610,15 @@ async fn kept_back(state: &AppState, row: &HeldJekt) -> Option<ReplayOutcome> {
 
 /// A refusal the next pass may not get: counted, and after [`MAX_ATTEMPTS`] of them the row is dropped.
 async fn count_failed_try(state: &AppState, row: &HeldJekt, error: String) -> ReplayOutcome {
+    if gave_up_after_a_try(state, row, error).await {
+        return ReplayOutcome::Dropped;
+    }
+    release_claim(state, &row.request_id).await;
+    ReplayOutcome::Failed
+}
+
+/// Counts a failed try of `row`. `true`: it was the last one, and the row is dropped. The row's claim is left as it is.
+pub(super) async fn gave_up_after_a_try(state: &AppState, row: &HeldJekt, error: String) -> bool {
     let (mstore, id) = (state.mstore.clone(), row.request_id.clone());
     let attempts = tokio::task::spawn_blocking({
         let mstore = mstore.clone();
@@ -613,6 +629,9 @@ async fn count_failed_try(state: &AppState, row: &HeldJekt, error: String) -> Re
     })
     .await
     .unwrap_or(0);
+    // One try at a time: the agent's held messages wait before the sweep tries again.
+    let block_id = state.reactive_handler.block_for_uid(&row.target_uid).unwrap_or_default();
+    crate::backend::reactive::start_wait::begin(&row.target_uid, &block_id);
     if attempts >= MAX_ATTEMPTS {
         let _ = tokio::task::spawn_blocking(move || mstore.jekt_held_delete(&id)).await;
         crate::backend::agent_resolve::record_uid_fallback("jekt.held_failed");
@@ -620,10 +639,9 @@ async fn count_failed_try(state: &AppState, row: &HeldJekt, error: String) -> Re
         super::undelivered::receipt(row, Undelivered::Failed);
         super::undelivered::row_note(state, row, Undelivered::Failed);
         tell_how_it_ended(state, &row, HeldEnd::GivenUp { tries: attempts, last_error: error }).await;
-        return ReplayOutcome::Dropped;
+        return true;
     }
-    release_claim(state, &row.request_id).await;
-    ReplayOutcome::Failed
+    false
 }
 
 /// Tells whoever watches the row's target how it ended: that it was given up or refused; that it arrived (read in the inbox
@@ -683,6 +701,7 @@ pub(super) async fn finish_queued(state: &AppState, row: &HeldJekt) {
 async fn finish_delivered(state: &AppState, row: &HeldJekt) {
     record_delivered(state, row);
     super::job_actions::held_landed(state, row);
+    crate::backend::reactive::start_wait::end_for_agent(&row.target_uid);
     remove_row(state, &row.request_id).await;
     crate::backend::agent_resolve::record_uid_fallback("jekt.held_delivered");
     if let Some(owed) = row.owed() {
