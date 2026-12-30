@@ -947,7 +947,7 @@ fn latest_applied_pass(state: &AppState, plan_id: &str, job: &dream::Job) -> Opt
             return None;
         }
         for pass in &page {
-            if dstate::is_applied(&pass.state) && dream_belongs(pass, plan_id, &job.proposed_id) {
+            if dstate::is_applied(&pass.state) && !nothing_left(pass) && dream_belongs(pass, plan_id, &job.proposed_id) {
                 return Some(pass.clone());
             }
         }
@@ -958,6 +958,11 @@ fn latest_applied_pass(state: &AppState, plan_id: &str, job: &dream::Job) -> Opt
         }
     }
     None
+}
+
+/// A pass whose every change a rule dropped ends applied, but nothing it read reached memory: the next one does not go on from it.
+fn nothing_left(pass: &Dream) -> bool {
+    serde_json::from_str::<Vec<String>>(&pass.caps_hit).is_ok_and(|notes| notes.iter().any(|n| n == crate::backend::memory::dream_runner::NOTHING_LEFT))
 }
 
 fn dream_belongs(dream: &Dream, plan_id: &str, proposed_id: &str) -> bool {
@@ -1462,6 +1467,29 @@ mod tests {
 
         assert_eq!(answer["inventory"], Value::Null);
         assert_eq!(answer["earlier"], json!([{ "planId": "p-earlier", "createdMs": 7, "agents": 1 }]));
+    }
+
+    #[tokio::test]
+    async fn a_pass_with_every_change_dropped_leaves_its_sessions_unread() {
+        use crate::backend::memory::dream_runner::NOTHING_LEFT;
+        use crate::backend::storage::dreams::{memory_kind, trigger};
+        let state = crate::server::tests::test_state();
+        let job: dream::Job = serde_json::from_value(json!({
+            "proposedId": "a-1", "domainId": "d-1", "agentName": "Builder", "agentId": "agent-a", "workspace": "", "private": false,
+            "sessions": [], "missingSessions": 0, "estimate": dream::Estimate::default(), "updatedMs": 0,
+        }))
+        .unwrap();
+        let scope = json!({ "planId": "p", "proposedId": "a-1", "domainId": "d-1", "agentId": "agent-a", "private": false, "sessions": [] });
+        for (id, at) in [("read", 1), ("dropped", 2)] {
+            let mut pass = Dream::queued(id, memory_kind::PERSONAL, "agent-a", trigger::NIGHTLY, at);
+            pass.scope = scope.to_string();
+            state.id_store.dream_insert(&pass).unwrap();
+            for (from, to) in [(dstate::QUEUED, dstate::RUNNING), (dstate::RUNNING, dstate::CHECKING), (dstate::CHECKING, dstate::APPLIED)] {
+                assert!(state.id_store.dream_move(id, from, to, "", "auto", at).unwrap());
+            }
+        }
+        state.id_store.dream_note("dropped", NOTHING_LEFT).unwrap();
+        assert_eq!(latest_applied_pass(&state, "p", &job).map(|d| d.id).as_deref(), Some("read"));
     }
 
     #[test]

@@ -495,6 +495,13 @@ fn judge(pass: &Pass<'_>, built: &Built, omitted: &[String], answer_text: &str) 
     if let (Ok(o), false) = (&mut checked, pass.lessons) {
         dream_index_repair::apply(o, &built.included, pass.protected, pass.max_file_bytes, pass.dream_id);
     }
+    // Only srv's own line is left: nothing the pass read reached memory, and its record says so, as with nothing left at all.
+    if let Ok(o) = &checked {
+        let notes = dream_index_repair::with_new(&built.included, &o.ops);
+        if !o.dropped.is_empty() && !o.ops.is_empty() && o.ops.iter().all(|x| dream_index_repair::only_adds_srv_lines(x, &notes)) {
+            caps_hit.push(NOTHING_LEFT.to_string());
+        }
+    }
     let mut proposed = Vec::new();
     if let (Ok(o), true) = (&checked, pass.lessons && pass.routing) {
         let (kept, dropped) = pollination_global::plan(&o.globals, &built.sources, pass.global_titles);
