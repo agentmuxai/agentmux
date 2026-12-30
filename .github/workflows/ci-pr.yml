@@ -159,8 +159,6 @@ jobs:
       cef: ${{ steps.classify.outputs.cef }}
       # Browser watch and eval against the real browser engine (the `browser-look` job): the CEF runtime or that code changed (R13).
       look: ${{ steps.classify.outputs.look }}
-      # The srv binary's tests in one process, on the Ubuntu leg (the classifier's R12): a srv crate or this step's files changed.
-      srv: ${{ steps.classify.outputs.srv }}
       # The known-vulnerability check (the `advisories` job): a lock file, a manifest or the check itself changed (R11).
       deps: ${{ steps.classify.outputs.deps }}
       version_only: ${{ steps.classify.outputs.version_only }}
@@ -239,7 +237,7 @@ jobs:
           # $3 is whether the known-vulnerability check runs: yes unless a caller says no (a push to main, where the
           # nightly owns it).
           run_everything() {
-            printf 'rust=true\nfrontend=true\nfrontend_build=true\ndocs_only=false\ndocs_index=true\nversion_only=false\ncef=%s\nlook=%s\ndeps=%s\nsrv=true\n' "${2:-true}" "${2:-true}" "${3:-true}" >> "$GITHUB_OUTPUT"
+            printf 'rust=true\nfrontend=true\nfrontend_build=true\ndocs_only=false\ndocs_index=true\nversion_only=false\ncef=%s\nlook=%s\ndeps=%s\n' "${2:-true}" "${2:-true}" "${3:-true}" >> "$GITHUB_OUTPUT"
             echo "::notice::running all checks — $1"
           }
 
@@ -284,7 +282,7 @@ jobs:
             else
               echo "::notice::merge queue: no usable file list for this entry, so the Rust, frontend and agentmux-cef Windows checks run (R2)"
             fi
-            printf 'rust=%s\nfrontend=%s\nfrontend_build=%s\ndocs_only=false\ndocs_index=true\nversion_only=false\ncef=%s\nlook=false\ndeps=false\nsrv=false\nqueue=true\n' "$QUEUE_RUST" "$QUEUE_FRONTEND" "$QUEUE_FRONTEND" "$QUEUE_CEF" >> "$GITHUB_OUTPUT"
+            printf 'rust=%s\nfrontend=%s\nfrontend_build=%s\ndocs_only=false\ndocs_index=true\nversion_only=false\ncef=%s\nlook=false\ndeps=false\nqueue=true\n' "$QUEUE_RUST" "$QUEUE_FRONTEND" "$QUEUE_FRONTEND" "$QUEUE_CEF" >> "$GITHUB_OUTPUT"
             printf 'rust_os=["ubuntu-latest"]\ndocs_index_os=["ubuntu-latest"]\n' >> "$GITHUB_OUTPUT"
             echo "::notice::merge queue: fast gates and the tests that read the tree (rust job: $QUEUE_RUST; frontend: $QUEUE_FRONTEND; agentmux-cef Windows check: $QUEUE_CEF)"
             exit 0
@@ -393,18 +391,17 @@ jobs:
     # under GitHub s 360-minute default — while leaving ~80% headroom over the
     # slowest observed healthy run rather than 5%.
     #
-    # The ubuntu leg of a PR gets 155, over everything that limits itself inside it: the nextest build step (two attempts
-    # of 40 and 30 minutes, its own limit 72), the nextest step (20 and 20, its limit 42), the single-process step after
-    # them, and the setup. The job's own limit used to
-    # come first and, on a runner that had stopped answering, was only enforced after the service's grace period
+    # The ubuntu leg of a PR gets 130, over everything that limits itself inside it: the nextest build step (two attempts
+    # of 40 and 30 minutes, its own limit 72), the nextest step (20 and 20, its limit 42), and the setup. The job's own
+    # limit used to come first and, on a runner that had stopped answering, was only enforced after the service's grace period
     # (2026-11-12: a 35-minute job was cancelled after 40).
     #
     # The 2026-11-30 re-measure (the leg's last 430 PR and queue runs, and a sample from 11-10 to 11-23): a healthy PR run
     # of the nextest step is about 33 minutes (about 20 compiling in three steps, about 13 running 19,990 tests), up
     # from about 12 on 11-10 (two compile steps, 14,873 tests, 4.5 minutes of tests). The first attempt's limit of 25
     # minutes was set for a run of 13 to 21 and had become shorter than a healthy run: 126 of 161 PR runs hit it, were
-    # ended with the tests a third done, and ran again (25 + 13 = 38 minutes of nextest), which with the single-process
-    # step left no margin under 50 (36 of the 110 runs of 11-28 and 16 of the 62 of 11-30 took more than 45 minutes, and
+    # ended with the tests a third done, and ran again (25 + 13 = 38 minutes of nextest), which, with the single-process
+    # step the job had then, left no margin under 50 (36 of the 110 runs of 11-28 and 16 of the 62 of 11-30 took more than 45 minutes, and
     # seven finished within seconds of the limit, which a slower runner turns into a cancelled required check). The
     # first attempt got 40.
     #
@@ -435,7 +432,7 @@ jobs:
     # its build step's 21 and its tests' 4, and a runner that is gone is given up about 11 minutes sooner.
     # Windows leg: 25, as the same job of a release has (release-core.yml). It had 15, twice its median of 7.6 minutes, but
     # one run in twenty takes over 12 and runs were ended by the limit, which fails a required check.
-    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && (needs.changes.outputs.queue == 'true' && (matrix.half == 'core' && 27 || 38) || 155) || 25 }}
+    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && (needs.changes.outputs.queue == 'true' && (matrix.half == 'core' && 27 || 38) || 130) || 25 }}
     steps:
       - uses: actions/checkout@v4
         id: checkout
@@ -679,22 +676,6 @@ jobs:
         timeout-minutes: ${{ needs.changes.outputs.queue == 'true' && 4 || 42 }}
         shell: bash
         run: bash scripts/ci-nextest-run.sh
-      # The srv binary's tests again, in ONE process on one thread: how the nightly's Linux leg runs them (`cargo test --workspace --
-      # --test-threads=1`), which the nextest step above (one process per test) never does. A test that shares a
-      # process-wide value with another passed every PR and failed four nights running (2026-11-21 to 11-24); here it
-      # fails on the PR that adds it. Builds nothing: it runs the binary the nextest step built (the script says how).
-      # Only for a PR that changes a srv crate or this step's files (the classifier's R12), never in the merge queue,
-      # and no other PR waits on it: when it is not needed the step shows as skipped and the next one says so.
-      # The limit is 25 minutes because the run is ~15 (2026-12-07: 906, 906 and 911 s on three runs, every test passing; the
-      # one-process time is the sum of ~6400 tests at ~0.14 s each, steady from the first decile to the last, not a
-      # slowdown with the process's age). With 15 the step passed or failed on the runner's speed.
-      - name: srv tests in one process (the nightly's way)
-        if: matrix.os == 'ubuntu-latest' && matrix.half == 'server' && needs.changes.outputs.srv != 'false' && needs.changes.outputs.queue != 'true'
-        timeout-minutes: 25
-        run: bash scripts/ci-srv-single-process.sh
-      - name: srv tests in one process skipped
-        if: matrix.os == 'ubuntu-latest' && matrix.half == 'server' && (needs.changes.outputs.srv == 'false' || needs.changes.outputs.queue == 'true')
-        run: echo "::notice::the srv single-process step did not run (no srv crate changed in this PR, or this is a merge queue entry); the nightly still runs it"
       # What a stalled or failed step leaves: the 5-second resource trace (the script's watchdog also prints why it
       # killed a process), and the kernel's out-of-memory lines.
       - name: Keep the resource trace of a failed test step
@@ -1800,10 +1781,6 @@ jobs:
       # The nextest step's stall handling: which attempt statuses are retried, and when memory counts as gone.
       - name: nextest step script self-test
         run: bash scripts/ci-nextest-run.test.sh
-
-      # The single-process srv step's script: the folder and flag it runs the binary with, and how it finds the binary.
-      - name: srv single-process step script self-test
-        run: bash scripts/ci-srv-single-process.test.sh
 
       - name: Input-handler layout-read gate
         run: bash tools/lint/check-input-handler-layout-reads.sh
