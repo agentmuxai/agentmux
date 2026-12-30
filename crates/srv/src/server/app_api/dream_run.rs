@@ -58,8 +58,9 @@ pub(crate) const BEDROCK_CHECKER: &str = "openai.gpt-oss-120b-1:0";
 pub(super) const MAX_OUTPUT_TOKENS: u32 = 12_000;
 /// How many of the newest dreams a round of the loop looks at: the queue and what is running.
 const RECENT_DREAMS: usize = 500;
-/// How often the loop looks for agents whose nightly sweep is due (the sweep is once per local day; this only bounds the looking).
-const NIGHTLY_SCAN_EVERY_MS: i64 = 10 * 60_000;
+/// How often the loop looks for passes the schedule should queue: the nightly sweep's (once per local day; this only bounds
+/// the looking), and those of an idle agent or of a memory that has built up.
+const SCHEDULE_SCAN_EVERY_MS: i64 = 10 * 60_000;
 
 /// Whether the agent's memory changed since its last pass. A memory that cannot be told (a store error) counts as changed,
 /// so a fault never keeps a pass from running; the error is logged.
@@ -68,6 +69,13 @@ fn memory_changed_or_assume(state: &AppState, agent_id: &str) -> bool {
         tracing::warn!(agent = %agent_id, "dream.run: could not tell whether the memory changed: {e}");
         true
     })
+}
+
+/// Whether the agent is in a turn now.
+fn agent_mid_turn(state: &AppState, agent_id: &str) -> bool {
+    crate::server::availability_view::block_of_uid(state.reactive_handler, agent_id)
+        .and_then(|block_id| crate::backend::blockcontroller::get_controller(&block_id))
+        .is_some_and(|c| c.get_runtime_status().turn_active)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -413,7 +421,8 @@ where
         .iter()
         .map(|(d, _, files)| Candidate {
             dream: d,
-            agent_mid_turn: false,
+            // Only an idle agent's pass waits for a turn to end.
+            agent_mid_turn: d.trigger_kind == trigger::IDLE && agent_mid_turn(state, &d.agent_id),
             memory_changed: memory_changed_or_assume(state, &d.agent_id),
             // A lessons pass has new text to read whatever the memory did: its sessions are the entries found since.
             new_session_text: d.trigger_kind == trigger::LESSONS,
@@ -1023,18 +1032,19 @@ fn read_live(now_ms: i64) -> Live {
     Live { person_active: person_active(super::person_activity::last_typed_ms(), now_ms), host_under_load: busy }
 }
 
-/// Queue the nightly sweeps that are due, at most once in `NIGHTLY_SCAN_EVERY_MS`. A scan that finds the queue full of the same
-/// agents again adds nothing: each agent has one sweep a local day and none while one of its dreams is open.
-fn scan_for_nightly(state: &AppState, now_ms: i64) {
+/// Queue the passes the schedule calls for, at most once in `SCHEDULE_SCAN_EVERY_MS`. A scan that finds the same agents again
+/// adds nothing: none gets a second dream while one is open.
+fn scan_for_due(state: &AppState, now_ms: i64) {
     static LAST_SCAN_MS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(i64::MIN);
     let last = LAST_SCAN_MS.load(std::sync::atomic::Ordering::Relaxed);
-    if last != i64::MIN && now_ms.saturating_sub(last) < NIGHTLY_SCAN_EVERY_MS {
+    if last != i64::MIN && now_ms.saturating_sub(last) < SCHEDULE_SCAN_EVERY_MS {
         return;
     }
     LAST_SCAN_MS.store(now_ms, std::sync::atomic::Ordering::Relaxed);
-    let queued = super::dream_triggers::queue_nightly(state, now_ms);
+    // The night's sweep first: at night a pass is recorded as the sweep's.
+    let queued = super::dream_triggers::queue_nightly(state, now_ms) + super::dream_triggers::queue_by_activity(state, now_ms);
     if queued > 0 {
-        tracing::info!(queued, "dream nightly: queued the sweeps that are due");
+        tracing::info!(queued, "dream schedule: queued the passes that are due");
     }
 }
 
@@ -1081,7 +1091,7 @@ pub(crate) async fn tick(state: &AppState) {
     if ended > 0 {
         tracing::warn!(ended, "dream pass: ended passes that ran past the limit");
     }
-    scan_for_nightly(state, now);
+    scan_for_due(state, now);
     // The round of passes runs on a task of its own: a pass that waits for an assistant to claim its task (hours, at most)
     // must not hold the sweep or the nightly scan, and the next round starts a pass again at once.
     // One round holds the loop's slot while it is busy (a round hands it on when its pass starts to wait for an assistant), so a

@@ -72,6 +72,7 @@ mod bash_path;
 mod bash_wrap;
 #[cfg(any(unix, test))]
 mod cli_watch;
+mod held_lines;
 mod gate;
 mod hold;
 mod cwd_state;
