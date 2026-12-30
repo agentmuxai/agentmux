@@ -215,7 +215,7 @@ workflow="$HERE/../.github/workflows/ci-pr.yml"
 if grep -q -F 'CI_QUEUE_HALF: ${{ matrix.half }}' "$workflow" && grep -q -F '["server", "integration", "core"]' "$workflow"; then ok "the workflow runs every leg"; else bad "the workflow runs every leg"; fi
 
 echo "a pull request's three legs"
-# With no half named: cargo's default targets. A half names its own, in every call, and the two share none.
+# With no half named: cargo's default targets. A half names its own, in every call, and the legs share none.
 for half in all server integration core; do
     runs=3
     case "$half" in

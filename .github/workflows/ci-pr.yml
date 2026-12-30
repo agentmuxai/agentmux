@@ -762,11 +762,12 @@ jobs:
 
   # The server half's tests (every program's unit tests and the integration tests), each built once by its leg of the
   # `rust` job and run here in three parts. nextest numbers the tests in one fixed order, so the three are disjoint and
-  # together are all of them. Required, like the leg that builds them.
+  # together are all of them. Required, like the leg that builds them. They also run when a leg of `rust` failed, so a failure
+  # there does not hide theirs until the next push; a leg that packed nothing leaves no archive, and its shards fail.
   rust-linux-tests:
     name: nextest (ubuntu-latest, server ${{ matrix.shard }}/3)
     needs: [changes, rust]
-    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' && needs.changes.outputs.queue != 'true' && needs.rust.result == 'success' }}
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' && needs.changes.outputs.queue != 'true' && (needs.rust.result == 'success' || needs.rust.result == 'failure') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
