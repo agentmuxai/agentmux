@@ -272,6 +272,15 @@ async fn behind_a_failed_try(state: &AppState, auth_via: super::ReactiveAuthVia,
         if ahead.is_empty() || !(waiting || ahead.iter().any(|row| row.attempts > 0)) {
             return None;
         }
+        // An urgent resend takes the place of the held copy of its words, as in `decide_why_for`. Only once `ahead` is read: a
+        // copy that was all that waited still keeps the resend waiting. A copy under this same id is the row itself.
+        if cold_hold::asks_to_wake(request.priority.as_deref()) && !ahead.iter().any(|row| row.request_id == request_id) {
+            let source = request.source_agent.clone().unwrap_or_default();
+            let message = crate::backend::reactive::sanitize::sanitize_message(&request.message);
+            if let Ok((_, owed)) = mstore.jekt_held_set_aside_idle_copies(&agent, &source, &message, &request_id, agentmux_common::time::now_ms()) {
+                crate::backend::jekt_receipts::tell_when_resent(&request_id, owed);
+            }
+        }
         let mut row = super::jekt_hold::held_row(&request, request_id, agentmux_common::time::now_ms());
         row.target_uid = agent;
         row.hold_reason = String::new();
