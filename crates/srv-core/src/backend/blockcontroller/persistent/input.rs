@@ -418,7 +418,7 @@ impl PersistentSubprocessController {
         let now_ms = agentmux_common::time::now_ms();
         let mut written = Vec::new();
         while let Some(head) = inner.deferred_deliveries.front().cloned() {
-            if head.expires_at_ms.is_some_and(|expires| expires <= now_ms) {
+            if head.expires_at_ms.is_some_and(|expires| expires <= now_ms) || head.record.origin.copy.is_over() {
                 inner.deferred_deliveries.pop_front();
                 // The message is gone, but the `[AgentMux]` notes it carried
                 // are held again for the next one, under their own keys (#3894).
