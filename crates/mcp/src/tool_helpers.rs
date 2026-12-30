@@ -469,10 +469,10 @@ fn sent_text(to: &str, result: &Value, id: &str) -> Result<String> {
         }
         None => String::new(),
     };
-    // A copy also kept on this AgentMux for a LAN peer that is not answering: said, so the sender knows both paths are open.
+    // A copy also kept on this AgentMux for a LAN peer that did not take it: said, so the sender knows both paths are open.
     let kept = match result.get("held_copy_host").and_then(|v| v.as_str()) {
         Some(host) => format!(
-            " A copy is also held on this AgentMux for up to 24 hours and sent when {host} answers again; if the relay copy arrived too, the late one says it was sent earlier."
+            " A copy is also held on this AgentMux for up to 24 hours and sent over the LAN when {host} can be reached and lists {to}; if the relay copy arrived too, the late one says it was sent earlier."
         ),
         None => String::new(),
     };
@@ -586,6 +586,13 @@ fn held_text(to: &str, result: &Value, id: &str) -> Result<String> {
     }
     if result.get("held_reason").and_then(|v| v.as_str()) == Some("peer_offline") {
         let host = result.get("held_host").and_then(|v| v.as_str()).map_or_else(|| "its machine".to_string(), str::to_string);
+        if result.get("peer_answers").and_then(|v| v.as_bool()) == Some(true) {
+            return Ok(format!(
+                "HELD for {to} (peer_offline) — not delivered yet. {to} was last on {host}, which answers on the LAN but does not \
+                 list {to} yet (a computer just back, or an agent removed there); this AgentMux instance (channel) keeps the \
+                 message and delivers it when {host} lists {to}, for up to 24 hours. Do not resend it.{id}"
+            ));
+        }
         return Ok(format!(
             "HELD for {to} (peer_offline) — not delivered yet. {to} runs on {host}, which is not \
              answering on the LAN; this AgentMux instance (channel) keeps the message and \

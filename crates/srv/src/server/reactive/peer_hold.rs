@@ -1,17 +1,18 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! A message to an agent of a LAN peer that is down is kept on the sender's instance for 24 hours and
-//! delivered when the peer answers again, as a message to a stopped local agent is. Before this it went
-//! to the cloud relay, which drops it after 30 minutes if no install of the account picks it up; a
-//! machine that was off for an hour lost it (task #2228).
+//! A message to an agent of a LAN peer that does not take it is kept on the sender's instance for 24 hours
+//! and delivered over the LAN when the peer lists the agent again, as a message to a stopped local agent is.
+//! Before this it went to the cloud relay, which drops it after 30 minutes if no install of the account
+//! picks it up; a machine that was off for an hour lost it (task #2228).
 //!
 //! The agent counts as a known peer's when a LAN peer listed it (`backend::lan::seen_agents`, kept
-//! across restarts) and that peer no longer answers: its last good poll is old, or it gives no response
-//! when asked about the agent now. A peer that does answer is left to the old path: it can start a
-//! stopped agent when the message reaches it, which a held copy here cannot.
-//! The relay keeps the message when it says another install of the account runs the agent, or cannot
-//! say (`absent_route_for`), as for a local agent that is absent.
+//! across restarts). It is kept whether that peer is down (its last good poll is old, or it gives no
+//! response when asked about the agent now) or answers without listing the agent, as a machine that is
+//! just back does before its agents have started. A peer that lists the agent, running or stopped, gets
+//! the message at once: it can start a stopped one, which a held copy here cannot.
+//! A copy also goes to the cloud relay at once, and the one held here stays until the message is known to
+//! have arrived or is handed on.
 //!
 //! The row lives in `db_jekt_held` under the target key `peer:<route name>`, which no agent UID can be,
 //! so the replay for local agents never sees it.
@@ -50,9 +51,9 @@ fn down_host(seen: Option<SeenAgent>, peers: &[LanInstance], now_secs: u64) -> O
     (!answering).then_some(seen.hostname)
 }
 
-/// Whether the relay should take the message for `name` instead: another install of the account runs
-/// it, or the relay cannot say (an older one). A relay that is not reachable, or a sender not signed in
-/// to it, has nothing to offer, so the message is kept here.
+/// Whether a held message for `name` goes to the relay while no peer lists the agent: another install of
+/// the account runs it, or the relay cannot say (an older one). A relay that is not reachable, or a sender
+/// not signed in to it, has nothing to offer, so the message waits here.
 async fn relay_has_it(state: &AppState, source: Option<&str>, name: &str) -> bool {
     use crate::muxbus::wan_lease;
     if wan_lease::held_elsewhere(name).is_some() {
@@ -82,9 +83,9 @@ pub(super) fn local_hold_may_follow(candidate_seen: bool, silent_peer: bool, req
     !candidate_seen && !(silent_peer && crate::server::jekt_terms::refuse_hold_of_action(req).is_some())
 }
 
-/// Hold `req` for an agent of a LAN peer that is down. `None` leaves it to the relay and the other
-/// holds: the hold does not apply to this sender, the agent is not a known peer's, its machine is
-/// answering, it is defined here, or the relay has it.
+/// Hold `req` for a known peer's agent that no peer took: its machine is down, or answers without listing it.
+/// `None` leaves it to the relay and the other holds: the hold does not apply to this sender, the agent is not
+/// a known peer's, or it is defined here.
 pub(super) async fn hold_for_down_peer(
     state: &AppState,
     auth_via: crate::server::ReactiveAuthVia,
@@ -98,13 +99,13 @@ pub(super) async fn hold_for_down_peer(
     let name = crate::backend::reactive::sanitize::route_name(&req.target_agent)?.to_lowercase();
     let seen = seen_agents::lookup(&name)?;
     let listed_on = seen.hostname.clone();
-    let host = match down_host(Some(seen), &state.lan_discovery.get_instances(), now_unix_secs().max(0) as u64) {
-        Some(host) => host,
+    let (host, peer) = match down_host(Some(seen), &state.lan_discovery.get_instances(), now_unix_secs().max(0) as u64) {
+        Some(host) => (host, Peer::Down),
         // A machine counts as answering until its last good poll is old, so one just switched off still does: ask it once more.
-        None if state.lan_discovery.host_gives_no_answer(&listed_on, &req.target_agent, &state.local_http_client).await => listed_on,
-        None => return None,
+        None if state.lan_discovery.host_gives_no_answer(&listed_on, &req.target_agent, &state.local_http_client).await => (listed_on, Peer::Down),
+        None => (listed_on, Peer::NotListed),
     };
-    hold_for_peer(state, req, resp, &name, host, caller_uid, true).await
+    hold_for_peer(state, req, resp, &name, host, caller_uid, peer).await
 }
 
 /// Hold `req` for an agent of a LAN peer that answers its polls but gave no answer to this message (its
@@ -122,7 +123,18 @@ pub(super) async fn hold_for_silent_peer(
     }
     let name = crate::backend::reactive::sanitize::route_name(&req.target_agent)?.to_lowercase();
     let host = seen_agents::lookup(&name).map_or_else(|| "its machine".to_string(), |seen| seen.hostname);
-    hold_for_peer(state, req, resp, &name, host, caller_uid, false).await
+    hold_for_peer(state, req, resp, &name, host, caller_uid, Peer::Silent).await
+}
+
+/// Why the peer did not take the message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Peer {
+    /// Its machine gives no answer: nothing reached it.
+    Down,
+    /// Its machine answers and does not list the agent: nothing reached it.
+    NotListed,
+    /// It answers its polls but gave no answer to this message, which it may have taken.
+    Silent,
 }
 
 /// The answer for a message that went to the relay at once and is also held here: the relay's own answer (queued), and which
@@ -134,16 +146,16 @@ fn with_held_copy(mut queued: serde_json::Value, host: &str) -> serde_json::Valu
     queued
 }
 
-/// A copy to the cloud relay at once, for a peer that is not answering while this install is signed in to the relay: the relay
+/// A copy to the cloud relay at once, for a peer that did not take the message while this install is signed in to the relay: the relay
 /// does not always know where the agent runs (its lease may be missing though the machine is up on the cloud), and a hold alone left
 /// such an agent dark for hours. `None` when the relay did not take it (not signed in, a limit, or it said no).
 async fn relay_copy(state: &AppState, req: &InjectionRequest, caller_uid: &str) -> Option<serde_json::Value> {
     try_cloud_relay(state, req, caller_uid).await
 }
 
-/// The hold itself, for [`hold_for_down_peer`] and [`hold_for_silent_peer`]. `down`: the peer did not answer at all, so nothing reached it;
-/// a silent peer may have taken the message, and it is not told "not sent".
-async fn hold_for_peer(state: &AppState, req: &InjectionRequest, resp: &InjectionResponse, name: &str, host: String, caller_uid: &str, down: bool) -> Option<serde_json::Value> {
+/// The hold itself, for [`hold_for_down_peer`] and [`hold_for_silent_peer`]. A silent peer may have taken the message, so its sender
+/// is not told "not sent".
+async fn hold_for_peer(state: &AppState, req: &InjectionRequest, resp: &InjectionResponse, name: &str, host: String, caller_uid: &str, peer: Peer) -> Option<serde_json::Value> {
     let mstore = state.mstore.clone();
     let target = req.target_agent.clone();
     if tokio::task::spawn_blocking(move || defined_here(&mstore, &target)).await.ok()?.is_some() {
@@ -153,17 +165,14 @@ async fn hold_for_peer(state: &AppState, req: &InjectionRequest, resp: &Injectio
     if let Some(row) = req.request_id.as_deref().and_then(crate::backend::jekt_outbox::row_of).filter(|row| row.state.max_attempts > 1) {
         return being_sent_again(state, req, resp, &host, row.state.expires).await;
     }
-    if relay_has_it(state, req.source_agent.as_deref(), name).await {
-        return None;
-    }
-    // The relay does not know the agent as running, yet the peer may be up on the cloud: send a copy there at once, and keep the
-    // held one for when the peer is back on the LAN (a copy that came by both ways says on the late one that it was sent earlier).
+    // A copy goes to the cloud at once, where the agent may be reachable, and one is kept here for the LAN whatever the relay says of
+    // it: what the relay took is not known to have arrived (a copy that came by both ways says on the late one it was sent earlier).
     let relayed = relay_copy(state, req, caller_uid).await;
     // The person's words ride only a delivery, not a held row: a sensitive action is never held and sent later as plain words. A copy the
-    // relay took is still the answer; with none, a machine that is down is told it was not sent, and a silent one is left to the caller's
-    // own answer, since it may have taken the message.
+    // relay took is still the answer; with none, the sender is told it was not sent, except after a silent peer, which may have taken
+    // the message: that is left to the caller's own answer.
     if let Some(refused) = crate::server::jekt_terms::refuse_hold_of_action(req) {
-        return relayed.or(down.then_some(refused));
+        return relayed.or((peer != Peer::Silent).then_some(refused));
     }
     let mut held = crate::server::jekt_hold::held_row(req, resp.request_id.clone(), agentmux_common::time::now_ms());
     held.target_uid = peer_key(name);
@@ -173,9 +182,11 @@ async fn hold_for_peer(state: &AppState, req: &InjectionRequest, resp: &Injectio
         return relayed;
     };
     let target = &req.target_agent;
+    let listed = peer != Peer::NotListed;
+    let (trouble, until) = if listed { ("is not answering", "it is seen again") } else { ("does not list it yet", "it does") };
     match outcome {
         Ok(HoldOutcome::Held | HoldOutcome::AlreadyHeld) => {
-            tracing::info!(target = %target, host = %host, relayed = relayed.is_some(), "peer jekt: the agent's machine is not answering, holding the message");
+            tracing::info!(target = %target, host = %host, relayed = relayed.is_some(), listed, "peer jekt: the agent could not be reached on its machine, holding the message");
             if let Some(queued) = relayed {
                 return Some(with_held_copy(queued, &host));
             }
@@ -185,9 +196,10 @@ async fn hold_for_peer(state: &AppState, req: &InjectionRequest, resp: &Injectio
                 "held_reason": HoldReason::PeerOffline.as_str(),
                 "retry_when": "peer_online",
                 "held_host": host,
+                "peer_answers": !listed,
                 "request_id": resp.request_id,
                 "error": format!(
-                    "agent {target} is on {host}, which is not answering — held on this AgentMux instance for up to 24 h, delivered when it is seen again"
+                    "agent {target} is on {host}, which {trouble} — held on this AgentMux instance for up to 24 h, delivered when {until}"
                 ),
             }))
         }
@@ -196,7 +208,7 @@ async fn hold_for_peer(state: &AppState, req: &InjectionRequest, resp: &Injectio
         Ok(HoldOutcome::Full) => Some(serde_json::json!({
             "success": false,
             "request_id": resp.request_id,
-            "error": format!("agent {target} is on {host}, which is not answering (hold full: too many messages already held for {target})"),
+            "error": format!("agent {target} is on {host}, which {trouble} (hold full: too many messages already held for {target})"),
         })),
         Err(e) => {
             tracing::warn!(error = %e, target = %target, "peer jekt: hold failed");
@@ -487,7 +499,7 @@ fn ends_note(named: &[PeerEnd], more: usize) -> String {
     let lines = named.iter().map(end_line).collect::<Vec<_>>().join("; ");
     let rest = if more > 0 { format!("; and {more} more, named in a later note") } else { String::new() };
     format!(
-        "{} Messages of yours held while their computer was not answering have ended: {lines}{rest}. `Message` with action `receipt` and an id shows where one stands.",
+        "{} Messages of yours held for an agent on another computer have ended: {lines}{rest}. `Message` with action `receipt` and an id shows where one stands.",
         crate::muxbus::delivery_status::notes::NOTE_MARKER
     )
 }

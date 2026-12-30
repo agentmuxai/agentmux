@@ -438,17 +438,6 @@ async fn a_send_that_cannot_reach_a_machine_that_just_answered_its_poll_is_held(
     assert_eq!(state.mstore.jekt_held_for_target("peer:pfirstminute", 10).unwrap().len(), 1);
 }
 
-#[tokio::test]
-async fn a_machine_that_is_up_and_no_longer_has_the_agent_holds_nothing() {
-    let state = test_state();
-    listed("Pgoneagent", "stillon");
-    state.lan_discovery.seed_peers_for_test(vec![polled_just_now("stillon", &peer_without_the_agent().await)]);
-    let (req, _) = request("Pgoneagent", "req-gone-agent");
-    let answer = crate::server::reactive::deliver(&state, ReactiveAuthVia::FullAuthKey, "", req).await;
-    assert_ne!(answer["held"], serde_json::json!(true), "{answer}");
-    assert!(state.mstore.jekt_held_for_target("peer:pgoneagent", 10).unwrap().is_empty());
-}
-
 /// A peer that is up, has every agent asked about, and takes what it is sent.
 async fn peer_that_takes_it() -> String {
     let app = axum::Router::new()
@@ -473,6 +462,26 @@ fn may_send_to_test_peers(state: &AppState) -> tempfile::TempDir {
     let older = agentmux_common::jekt_sign::wan_instance_id(&public);
     wan.agent_instance_pin_get_or_set("nova", "stable", &older, "otherhost", agentmux_common::time::now_secs()).unwrap();
     dir
+}
+
+/// A computer that is just back answers before its agents are listed, and the relay may already say it has one: the message is
+/// still kept here, and delivered over the LAN once the agent is listed.
+#[tokio::test]
+async fn a_message_to_an_agent_its_machine_does_not_list_yet_is_kept_until_it_does() {
+    let state = test_state();
+    let _wan = may_send_to_test_peers(&state);
+    listed("Pnotyetlisted", "justback");
+    crate::muxbus::wan_lease::note_not_holder("pnotyetlisted", &serde_json::json!({}));
+    state.lan_discovery.seed_peers_for_test(vec![polled_just_now("justback", &peer_without_the_agent().await)]);
+    let (req, _) = request("Pnotyetlisted", "req-not-yet");
+    let answer = crate::server::reactive::deliver(&state, ReactiveAuthVia::FullAuthKey, "", req).await;
+    assert_eq!((answer["held"].clone(), answer["peer_answers"].clone()), (serde_json::json!(true), serde_json::json!(true)), "{answer}");
+    assert_eq!(state.mstore.jekt_held_for_target("peer:pnotyetlisted", 10).unwrap().len(), 1);
+
+    state.lan_discovery.seed_peers_for_test(vec![polled_just_now("justback", &peer_that_takes_it().await)]);
+    state.lan_discovery.evict_agent("Pnotyetlisted");
+    replay_pass(&state).await;
+    assert!(state.mstore.jekt_held_for_target("peer:pnotyetlisted", 10).unwrap().is_empty(), "sent once listed");
 }
 
 #[tokio::test]
