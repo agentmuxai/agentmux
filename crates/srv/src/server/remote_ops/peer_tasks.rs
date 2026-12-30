@@ -54,6 +54,8 @@ const ASK_EVERY: Duration = Duration::from_secs(12);
 const AFTER_SILENCE: Duration = Duration::from_secs(15);
 /// One that refused, or does not know the question, is left alone this long.
 const AFTER_REFUSAL: Duration = Duration::from_secs(5 * 60);
+/// How many times in a row one that could not check who asks is asked again after [`AFTER_SILENCE`]. After that it has refused.
+const SOON_AGAIN: u32 = 3;
 /// An answer older than this is not shown: less than the minute after which the computer itself is shown as not seen lately.
 const FRESH_FOR: Duration = Duration::from_secs(45);
 /// An ask still not over by now was lost with its task.
@@ -185,7 +187,7 @@ enum Said {
     /// It refused, or gave something else: it has nothing to show.
     No,
     /// It refused because it could not check who signed the question. That can pass in seconds (it has just started, or could not look
-    /// up the key just then), so it is asked again soon; one that goes on so has refused.
+    /// up the key just then), so it is asked again soon, [`SOON_AGAIN`] times; one that goes on so has refused.
     Unchecked,
     /// It refused because its clock and this computer's are more than a minute apart, which lasts until one is put right.
     Clock,
@@ -204,6 +206,8 @@ struct Known {
     answer: Option<(Instant, Vec<AgentTasks>)>,
     /// Why its last ask brought no tasks, as the app is told it.
     trouble: Option<&'static str>,
+    /// How many times in a row it could not check who asks.
+    unchecked: u32,
     asking_since: Option<Instant>,
     ask_again: Option<Instant>,
 }
@@ -230,6 +234,7 @@ impl Known {
     /// Takes in how the ask made at `asked` ended, at `now`.
     fn heard(&mut self, said: Said, asked: Instant, now: Instant) {
         self.asking_since = None;
+        self.unchecked = if said == Said::Unchecked { self.unchecked.saturating_add(1) } else { 0 };
         self.trouble = match said {
             Said::Tasks(_) | Said::Unproven => None,
             Said::TooOld => Some("outdated"),
@@ -251,6 +256,7 @@ impl Known {
                 self.answer = None;
                 AFTER_SILENCE
             }
+            Said::Unchecked if self.unchecked > SOON_AGAIN => AFTER_REFUSAL,
             // What it said last still counts for as long as any answer does.
             Said::Unchecked | Said::NotAsked | Said::Silent => AFTER_SILENCE,
         };
