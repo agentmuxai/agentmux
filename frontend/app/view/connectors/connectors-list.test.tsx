@@ -23,6 +23,7 @@ const rpc = vi.hoisted(() => ({
     AccountOAuthPollCommand: vi.fn(),
     AccountOAuthCancelCommand: vi.fn(),
     MuxBusUnlockKeyringCommand: vi.fn(),
+    ListAssistantsCommand: vi.fn(),
 }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: rpc }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
@@ -81,6 +82,7 @@ beforeEach(() => {
     rpc.MuxBusStatusCommand.mockResolvedValue({ connected: true, valid: true, email: "cloud@example.com" });
     rpc.MuxBusCloudConfigCommand.mockResolvedValue({});
     rpc.GithubConnectionCommand.mockResolvedValue({});
+    rpc.ListAssistantsCommand.mockResolvedValue({ assistants: [] });
     rpc.AccountOAuthClientGetCommand.mockResolvedValue({ saved: false, hasSecret: false, builtinAvailable: true, offeredServices: ["gmail", "calendar", "drive"] });
     // A sign-in that stops at once: what is asked of Google is what the test reads.
     rpc.AccountOAuthStartCommand.mockResolvedValue({ error: "stopped by the test" });
@@ -104,10 +106,10 @@ const disclosure = (name: RegExp) =>
 const ready = () => waitFor(() => expect(connectedNames()).toHaveLength(4));
 
 describe("Connectors as cards", () => {
-    it("shows what is connected first (AgentMux Cloud, then the catalog's order), then what is available", async () => {
+    it("shows what is connected first (AgentMux, then the catalog's order), then what is available", async () => {
         render(() => <ConnectorsList />);
         await ready();
-        expect(connectedNames()).toEqual(["AgentMux Cloud", "GitHub", "AWS", "Anthropic"]);
+        expect(connectedNames()).toEqual(["AgentMux", "GitHub", "AWS", "Anthropic"]);
         expect(availableNames()).toEqual(["Google", "OpenAI", "Slack", "Custom"]);
         expect(ownPaneNames()).toEqual(["xAI"]);
         expect(screen.getByText("Agents that sign in inside their own pane")).toBeTruthy();
@@ -369,11 +371,12 @@ describe("Connectors as cards", () => {
         expect(disclosure(/^GitHub/).getAttribute("aria-expanded")).toBe("false");
     });
 
-    it("signs in to AgentMux Cloud in the details under its card, not in a dialog", async () => {
+    it("signs in to AgentMux in the details under its card, not in a dialog", async () => {
         render(() => <ConnectorsList />);
         await ready();
-        fireEvent.click(disclosure(/^AgentMux Cloud/));
-        expect(await screen.findByText(/Connected as/)).toBeTruthy();
+        fireEvent.click(disclosure(/^AgentMux/));
+        const details = await screen.findByRole("region", { name: "AgentMux details" });
+        expect(details.querySelector(".tile-account-name")?.textContent).toBe("cloud@example.com");
         expect(screen.queryByRole("dialog")).toBeNull();
     });
 });
@@ -531,7 +534,7 @@ describe("Connect", () => {
         expect(connect().getAttribute("aria-expanded")).toBe("false");
     });
 
-    it("has no Connect on AgentMux Cloud, which has one sign-in", async () => {
+    it("has no Connect on AgentMux, which has one sign-in", async () => {
         render(() => <ConnectorsList />);
         await ready();
         expect(document.querySelector('[data-connector="agentmux"] .connector-card-control button')).toBeNull();
@@ -601,7 +604,7 @@ describe("with nothing connected", () => {
         render(() => <ConnectorsList />);
         await waitFor(() => expect(availableNames()).toHaveLength(8));
         expect(availableNames()).toEqual([
-            "AgentMux Cloud", "GitHub", "Google", "AWS", "OpenAI", "Anthropic", "Slack", "Custom",
+            "AgentMux", "GitHub", "Google", "AWS", "OpenAI", "Anthropic", "Slack", "Custom",
         ]);
         expect(ownPaneNames()).toEqual(["xAI"]);
         expect(document.querySelector('[aria-label="Connected"]')).toBeNull();
@@ -696,7 +699,7 @@ describe("a click anywhere on a tile that is not connected", () => {
 describe("Connectors while the keyring is locked", () => {
     afterEach(() => acceptMuxbusDelivery({ state: "connected", since_ms: 2 }));
 
-    it("offers Unlock on the closed AgentMux Cloud card, and leaves it to the details once they are open", async () => {
+    it("offers Unlock on the closed AgentMux card, and leaves it to the details once they are open", async () => {
         acceptMuxbusDelivery({ state: "keyring_locked", keyring_locked: true, since_ms: 1 });
         rpc.MuxBusUnlockKeyringCommand.mockResolvedValue(undefined);
         render(() => <ConnectorsList />);
@@ -707,7 +710,7 @@ describe("Connectors while the keyring is locked", () => {
         expect(unlock.getAttribute("data-operator-only")).toBeTruthy();
         fireEvent.click(unlock);
         expect(rpc.MuxBusUnlockKeyringCommand).toHaveBeenCalledOnce();
-        fireEvent.click(disclosure(/AgentMux Cloud/));
+        fireEvent.click(disclosure(/AgentMux/));
         await waitFor(() => expect(card().querySelector(".connector-card-square")).toBeNull());
     });
 });
