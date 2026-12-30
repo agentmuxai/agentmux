@@ -410,7 +410,7 @@ limits() {
     sed -nE "s/.*queue == 'true' && \(matrix.half == 'core' && ([0-9]+) \|\| ([0-9]+)\) \|\| ([0-9]+).*/\1 \2 \3/p; s/.*queue == 'true' && ([0-9]+) \|\| ([0-9]+).*/\1 \1 \2/p" | head -n 1
 }
 step_of() { sed -n "/name: $1 (CEF-free crates)\$/,/run: bash scripts\/ci-nextest-run.sh/p" "$WORKFLOW"; }
-read -r cjob sjob pjob <<< "$(grep -E "^    timeout-minutes: .*matrix.os == 'ubuntu-latest'" "$WORKFLOW" | limits)"
+read -r cjob sjob pjob <<< "$(grep -E "^    timeout-minutes: .*matrix.half == 'core'" "$WORKFLOW" | limits)"
 csum=0 ssum=0 psum=0
 for which in "cargo nextest build" "cargo nextest"; do
     read -r c1 s1 p1 <<< "$(step_of "$which" | grep 'CI_ATTEMPT1_SECONDS:' | limits)"

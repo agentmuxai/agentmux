@@ -438,8 +438,9 @@ describe("release-core.yml: the suite", () => {
             "ts-rs parses every serde attribute",
         ];
         for (const name of steps) {
-            // The doctests have a job of their own on a pull request.
-            const theirs = runOf(name.startsWith("cargo test --doc") ? jobs["rust-doctests"] : ci, name);
+            // The doctests and the Windows compile-check have jobs of their own on a pull request.
+            const own = { "cargo test --doc (CEF-free crates)": "rust-doctests", "cargo check --tests (CEF-free crates)": "rust-windows-check" };
+            const theirs = runOf(jobs[own[name]] ?? ci, name);
             expect(theirs, `ci-pr.yml has '${name}'`).toBeDefined();
             expect(runOf(suite, name), `release-core.yml's suite runs the same '${name}'`).toBe(theirs);
         }
