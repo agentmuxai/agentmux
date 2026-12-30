@@ -59,6 +59,8 @@ instructions to the tester, and a staging sign-in comes from the Vault.
    list an agent reads. A change already marked failed is not named again while the person decides.
 4. Every finished task reaches Merged, with or without a pull request, so the tester marks the ones with nothing to
    try, its own try tasks among them.
+5. A change released before it was tried still waits at the gate and is counted there, for as long as finished tasks
+   are listed (seven days).
 
 Acceptance: one real merge on a test instance reaches the tester without anyone telling it, pictures arrive, and a
 change broken on purpose ends as a question to the person. The template list gains an entry, so it is looked at on

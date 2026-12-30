@@ -19,6 +19,8 @@ pub(super) struct Checked {
     wan_row: crate::muxbus::wan_verify::CarriedRow,
     wan_store: Option<Arc<crate::backend::storage::wan_identity::WanIdentityStore>>,
     wan_verdict: crate::muxbus::wan_verify::WanVerdict,
+    /// It is delivered although a record it is checked against can't be read: whether it came before is not known.
+    may_be_a_copy: bool,
 }
 
 /// The files could not be fetched and the claim was given back to the relay.
@@ -39,14 +41,20 @@ pub(super) enum ClaimStep {
 }
 
 impl Checked {
-    /// Nothing can be said of the message now, because a record it is checked against can't be read.
-    pub(super) fn must_wait(&self) -> bool {
-        self.wan_verdict.must_wait()
+    /// Whether `inj`, claimed at `claimed_at`, goes back to the relay because a record it is checked against can't be read. One that has
+    /// waited as long as it may is marked as a possible second copy instead (`undecided`). A receipt always goes back: nobody reads one,
+    /// and one that is not proven counts for nothing.
+    pub(super) fn waits(&mut self, inj: &PendingInj, claimed_at: &str) -> bool {
+        let decided = undecided::decide(inj, claimed_at, &self.wan_verdict);
+        let unchecked = decided == undecided::Decided::Unchecked;
+        let receipt = inj.message.starts_with(crate::backend::jekt_receipts::PREFIX);
+        self.may_be_a_copy = unchecked && !receipt;
+        decided == undecided::Decided::Waits || (unchecked && receipt)
     }
 
     #[cfg(test)]
     pub(super) fn with_verdict(wan_verdict: crate::muxbus::wan_verify::WanVerdict) -> Self {
-        Self { reagent_verified: None, reagent_expired: false, reagent_delivery: None, repeat_of: None, wan_row: Default::default(), wan_store: None, wan_verdict }
+        Self { reagent_verified: None, reagent_expired: false, reagent_delivery: None, repeat_of: None, wan_row: Default::default(), wan_store: None, wan_verdict, may_be_a_copy: false }
     }
 }
 
@@ -322,13 +330,13 @@ pub(super) async fn verify(
                 )
                 .await
             }
-            Err(e) => crate::muxbus::wan_verify::WanVerdict::unchecked("wan_no_local_instance", e.to_string()),
+            Err(e) => crate::muxbus::wan_verify::WanVerdict::unchecked(crate::muxbus::wan_verify::NO_OWN_INSTANCE, e.to_string()),
         },
         (None, Some(_)) => crate::muxbus::wan_verify::WanVerdict::unchecked("wan_no_local_store", "no wan.db attached"),
         (_, None) => crate::muxbus::wan_verify::WanVerdict::default(),
     };
     log_wan_outcome(inj, &wan_verdict);
-    Checked { reagent_verified, reagent_expired, reagent_delivery, repeat_of, wan_row, wan_store, wan_verdict }
+    Checked { reagent_verified, reagent_expired, reagent_delivery, repeat_of, wan_row, wan_store, wan_verdict, may_be_a_copy: false }
 }
 
 /// The verdict on a reagent-signed message; `None` when it carries no complete signature.
@@ -596,8 +604,9 @@ pub(super) fn request(inj: &PendingInj, target: &str, checked: &Checked, mstore:
     // Marked only after the verdicts and the transcript-request fields have read the message as sent.
     let created_ms = inj.created_at.as_deref().and_then(delivery_status::notes::parse_created_at);
     let late = delivery_status::notes::delayed_prefix(created_ms, now_ms());
-    if !late.is_empty() {
-        req.message = format!("{late}{}", req.message);
+    let copy = if checked.may_be_a_copy { undecided::MAY_BE_A_COPY } else { "" };
+    if !late.is_empty() || !copy.is_empty() {
+        req.message = format!("{late}{copy}{}", req.message);
     }
     req
 }
@@ -848,6 +857,7 @@ mod tests {
             wan_row: Default::default(),
             wan_store: None,
             wan_verdict: Default::default(),
+            may_be_a_copy: false,
         }
     }
 

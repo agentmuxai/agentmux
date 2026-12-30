@@ -563,7 +563,7 @@ async fn a_run_with_a_held_message_blocks_later_slots_until_the_message_ends() {
     let run = rig.store.job_run_get(&second).unwrap().unwrap();
     assert!(run.state != state::PENDING && run.state != state::MISSED, "it landed: {}", run.state);
     assert_eq!(rig.fire_count("j-held"), 1, "counted when it lands, not when it was held");
-    rig.sched.held_landed(&second, "b1");
+    rig.sched.held_landed(&second, "b1", 0);
     assert_eq!(rig.fire_count("j-held"), 1, "told twice of one message, counted once");
 
     // Run now, held and then landed, is none of the schedule's fires.
@@ -608,6 +608,42 @@ async fn a_run_with_a_held_message_blocks_later_slots_until_the_message_ends() {
     let got: Vec<_> = runs.iter().map(|id| (of(id).state, of(id).reason)).collect();
     let one_waits = [(state::PENDING.to_string(), reason::HELD.to_string()), (state::SKIPPED.to_string(), reason::OVERLAP.to_string())];
     assert_eq!(got, one_waits);
+}
+
+/// A message another computer holds went from here: the run ends saying so, is not retried, and is no miss or failure.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_passed_to_another_computer_is_not_a_miss() {
+    let rig = rig();
+    let mut job = test_job("j-passed", "", "AgentY", "uid-y", "uid-creator");
+    job.expression = "0 * * * *".to_string();
+    job.action_kind = "drone".to_string();
+    job.policy.retries = 2;
+    rig.store.cron_create(&job).unwrap();
+    rig.sched.install_actions(Arc::new(|_, _| Box::pin(async { crate::backend::cron::ActionOutcome::MessagePassedOn })));
+    let now = agentmux_common::time::now_ms();
+    let run = rig.sched.fire(&job, Slot::Scheduled(now - now % HOUR)).await.run_id.unwrap();
+    let run = rig.store.job_run_get(&run).unwrap().unwrap();
+    assert_eq!((run.reason.as_str(), run.ended_at_ms.is_some()), (reason::PASSED_ON, true));
+    assert!(!crate::backend::jobs::verdict::run_failed(&run), "no incident for a message that may still arrive");
+    assert!(run.links["retried_by"].is_null(), "a retry would send a second copy");
+    let job = rig.store.cron_get("j-passed").unwrap().unwrap();
+    assert_eq!((job.missed_count, job.fire_count), (0, 1));
+}
+
+/// A held run runs from when its delivery started, so a turn that ended before that isn't taken for its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_landed_held_run_starts_with_its_delivery() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap());
+    let rig = rig_with(dir, store, Some(Arc::new(Store::open_in_memory().unwrap())));
+    let mut job = test_job("j-held-start", "", "AgentY", "uid-y", "uid-creator");
+    job.action_kind = "drone".to_string();
+    rig.store.cron_create(&job).unwrap();
+    rig.sched.install_actions(Arc::new(|_, _| Box::pin(async { crate::backend::cron::ActionOutcome::MessageHeld })));
+    let run = rig.sched.run_now(&job, "operator").await.run_id.unwrap();
+    let delivery_started = agentmux_common::time::now_ms() - 50;
+    rig.sched.held_landed(&run, "b1", delivery_started);
+    assert_eq!(rig.store.job_run_get(&run).unwrap().unwrap().started_at_ms, delivery_started);
 }
 
 /// A one-time job given another time takes back what it held for the old one, so the new one is sent.

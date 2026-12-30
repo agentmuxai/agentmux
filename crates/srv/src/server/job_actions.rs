@@ -128,12 +128,23 @@ pub(crate) async fn run_action(state: &AppState, job: CronJob, run_id: &str) -> 
                     ActionOutcome::MessageDelivered { block_id }
                 }
                 Err(e) if e.contains("agent not found") => ActionOutcome::TargetStopped,
-                Err(e) if e.contains(crate::drone::executor::blocks::message::HELD_MARK) => ActionOutcome::MessageHeld,
+                Err(e) if e.contains(crate::drone::executor::blocks::message::HELD_MARK) => held_outcome(&state.mstore, run_id),
                 Err(e) => ActionOutcome::Failed(e),
             }
         }
         Ok(other) => ActionOutcome::Failed(format!("action kind {} has nothing to run here", other.kind())),
         Err(e) => ActionOutcome::Failed(format!("the job's action doesn't read: {e}")),
+    }
+}
+
+/// What the run of a one-step Message job whose message came back held is recorded as. It waits only while this computer
+/// holds the message: one that another computer holds is never heard of here, so a run waiting for it would be counted
+/// as missed.
+fn held_outcome(mstore: &Store, run_id: &str) -> ActionOutcome {
+    use crate::backend::storage::jekt_seen::HeldFate;
+    match mstore.jekt_held_fate(run_id, agentmux_common::time::now_secs()) {
+        Ok(HeldFate::Gone) => ActionOutcome::MessagePassedOn,
+        _ => ActionOutcome::MessageHeld,
     }
 }
 
@@ -158,7 +169,7 @@ pub(crate) fn held_landed(state: &AppState, row: &crate::backend::storage::jekt_
         return;
     }
     let block = state.reactive_handler.block_for_uid(&row.target_uid).unwrap_or_default();
-    state.cron_scheduler.held_landed(&row.request_id, &block);
+    state.cron_scheduler.held_landed(&row.request_id, &block, row.claimed_at_ms);
 }
 
 /// What a job hands the drone it runs, read as `{{trigger.*}}`: how the run
@@ -389,6 +400,19 @@ mod tests {
         assert!(message_target_away(&state, &id));
         state.reactive_handler.register_agent("waits-52006", "block-52006", None).unwrap();
         assert!(!message_target_away(&state, &id));
+    }
+
+    #[tokio::test]
+    async fn a_run_waits_for_a_held_message_only_while_this_computer_holds_it() {
+        let state = crate::server::tests::test_state();
+        let elsewhere = held_outcome(&state.mstore, "run-held-elsewhere");
+        assert_eq!(elsewhere, ActionOutcome::MessagePassedOn, "the run can't wait for it here");
+
+        let req = InjectionRequest { target_agent: "kept".into(), message: "hi".into(), ..Default::default() };
+        let mut row = held_row(&req, "run-held-here".into(), now_ms());
+        row.target_uid = "uid-kept".into();
+        state.mstore.jekt_held_insert(&row).unwrap();
+        assert_eq!(held_outcome(&state.mstore, "run-held-here"), ActionOutcome::MessageHeld);
     }
 
     #[test]

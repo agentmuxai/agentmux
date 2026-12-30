@@ -272,6 +272,8 @@ fn tell_expired(owed: Vec<crate::backend::jekt_receipts::Owed>) {
 pub(super) async fn drop_expired(state: &AppState, now: i64) -> Vec<String> {
     // What waits for another person's agent is told to its sender, which the sweep below does not do.
     super::reactive::peer_hold::drop_spent_for_people(state, now).await;
+    // And one whose relay copy got there is not an expiry.
+    super::reactive::peer_hold::settle_spent_that_arrived(state, now).await;
     let mstore = state.mstore.clone();
     let (targets, expired, expiring) = tokio::task::spawn_blocking(move || {
         let mut expired = Vec::new();
@@ -512,18 +514,7 @@ pub(super) async fn replay_in_order(state: &AppState, row: HeldJekt) -> ReplayOu
         );
         return ReplayOutcome::Expired;
     }
-    // The batch was fetched a moment ago; the inbox may have marked this row read since, or another
-    // pass may have claimed it. Claim it before touching the conversation, so a message is never both
-    // delivered here and handed to the inbox (a read row is never replayed either way).
-    let claimed = {
-        let mstore = state.mstore.clone();
-        let id = row.request_id.clone();
-        let now = agentmux_common::time::now_ms();
-        tokio::task::spawn_blocking(move || mstore.jekt_held_claim_for_replay(&id, now)).await.ok().and_then(Result::ok).unwrap_or(false)
-    };
-    if !claimed {
-        return ReplayOutcome::Taken;
-    }
+    let Some(row) = claim_for_delivery(state, row).await else { return ReplayOutcome::Taken };
     match removed_as_delivered(state, &row).await {
         Ok(true) => return ReplayOutcome::Taken,
         Ok(false) => {}
@@ -584,6 +575,17 @@ pub(super) async fn replay_in_order(state: &AppState, row: HeldJekt) -> ReplayOu
         return ReplayOutcome::Dropped;
     }
     count_failed_try(state, &row, error).await
+}
+
+/// `row`, claimed for a delivery that starts now; `None` when it was taken. The batch was fetched a moment ago; the inbox may
+/// have marked the row read since, or another pass may have claimed it. It is claimed before the conversation is touched,
+/// so a message is never both delivered here and handed to the inbox (a read row is never replayed either way). The row
+/// carries the claim's time: a job's run runs from there.
+async fn claim_for_delivery(state: &AppState, row: HeldJekt) -> Option<HeldJekt> {
+    let now = agentmux_common::time::now_ms();
+    let (mstore, id) = (state.mstore.clone(), row.request_id.clone());
+    let claimed = tokio::task::spawn_blocking(move || mstore.jekt_held_claim_for_replay(&id, now)).await.ok().and_then(Result::ok).unwrap_or(false);
+    claimed.then_some(HeldJekt { claimed_at_ms: now, ..row })
 }
 
 /// How this pass ends for a claimed row that isn't to go now: a job's message, while Pause all is on or once its job

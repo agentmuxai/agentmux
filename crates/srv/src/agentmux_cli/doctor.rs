@@ -634,7 +634,7 @@ mod tests {
     }
 
     fn running(version: &str) -> ServerState {
-        ServerState { pid: 9, version: version.into(), channel: "headless".into(), web_port: 7380, ws_port: 7381, started_unix: 0, key_file: "/k".into(), data_dir: "/d".into(), srv: "/s".into(), supervisor: None }
+        ServerState { pid: 9, version: version.into(), channel: "headless".into(), web_port: 7380, ws_port: 7381, started_unix: 0, key_file: "/k".into(), data_dir: "/d".into(), srv: "/s".into(), secret_store: None, public_origin: None, supervisor: None }
     }
 
     #[test]

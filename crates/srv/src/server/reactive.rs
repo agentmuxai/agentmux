@@ -311,6 +311,7 @@ pub(crate) mod lan_continuity; pub(crate) mod lan_handover;
 pub(crate) mod lan_refusals;
 pub(crate) mod lan_cause;
 pub(crate) mod replay;
+mod record_watch;
 mod register;
 pub(super) use register::handle_reactive_register;
 #[cfg(test)]

@@ -186,6 +186,10 @@ fn check_keys(state: &Arc<AppState>, focus: HWND, foreground: HWND) {
         }
     };
     let Some((active, have, described)) = registry::snapshot(&window) else { return };
+    if !active {
+        // Its activation was missed: the owner takes the keyboard back now, so no more keys go astray.
+        super::windows::wait_for_front(foreground);
+    }
     let problem = if !active {
         "the window is in front but its input owner counts it inactive"
     } else if surface == Surface::Elsewhere {

@@ -16,6 +16,7 @@
 import { t } from "@/app/i18n/i18n";
 import type { NoticeStateRow } from "@/types/rpc/NoticeStateRow";
 import { srvOnWindows } from "@/app/store/srv-info";
+import { muxbusSignInEndingSoon } from "@/app/view/accounts/muxbus-session";
 import type { MuseSandboxState } from "@/app/view/agent/defaults/muse-sandbox-state";
 import type { DurableAction } from "./durable-action";
 
@@ -172,9 +173,6 @@ async function museSandboxCheck(): Promise<Finding | null> {
 export const CLOUD_SIGN_IN_NOTICE = "cloud-sign-in-ending";
 /** The last day's warning has a key of its own, so a snooze of the earlier notice does not hold it back. */
 export const CLOUD_SIGN_IN_LAST_DAY_NOTICE = "cloud-sign-in-last-day";
-/** How long before the sign-in ends the notice appears. */
-const CLOUD_SIGN_IN_AHEAD_MS = 3 * DAY_MS;
-
 /**
  * The notice for a Cloud sign-in that ends within three days. On the last day it is another notice, so a person who
  * snoozed or dismissed the first one is told once more, and it can't be snoozed past the end. One that already ended has
@@ -184,11 +182,9 @@ export function cloudSignInFinding(
     status: { connected: boolean; needsReauth?: boolean; signInEndsAt?: number } | null | undefined,
     now: number
 ): Finding | null {
-    if (!status?.connected || status.needsReauth || !status.signInEndsAt) return null;
+    if (!status?.signInEndsAt || !muxbusSignInEndingSoon(status, now)) return null;
     const ends = status.signInEndsAt * 1000;
-    const left = ends - now;
-    if (left <= 0 || left > CLOUD_SIGN_IN_AHEAD_MS) return null;
-    const lastDay = left <= DAY_MS;
+    const lastDay = ends - now <= DAY_MS;
     const date = new Date(ends).toLocaleString(undefined, { weekday: "long", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
     return {
         key: lastDay ? CLOUD_SIGN_IN_LAST_DAY_NOTICE : CLOUD_SIGN_IN_NOTICE,

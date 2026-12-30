@@ -30,7 +30,14 @@ pub(super) async fn answer_copy(req: &InjectionRequest) -> Result<(), serde_json
 fn record_of(req: &InjectionRequest, owed: &Owed, now: i64) -> Result<(Answer, bool), super::replay::Wait> {
     let answer = crate::backend::jekt_dedup::answer_for(&owed.to, &owed.from, &owed.msg, &owed.digest, &owed.env, now)
         .map_err(|e| super::replay::Wait::Store(e.to_string()))?;
-    Ok((answer, super::replay::claimed(req, now)?))
+    with_claim(answer, || super::replay::claimed(req, now))
+}
+
+/// Only a first copy asks whether another is `claimed`. Any other has its answer, and a receipt counts as given once it is read from the
+/// record: it goes out whatever else can't be read.
+fn with_claim(answer: Answer, claimed: impl FnOnce() -> Result<bool, super::replay::Wait>) -> Result<(Answer, bool), super::replay::Wait> {
+    let claimed = matches!(answer, Answer::First) && claimed()?;
+    Ok((answer, claimed))
 }
 
 /// `answer` to the copy `req` is, as `owed` names it: the receipt it earns is sent, and the sender gets the one line that says so.
@@ -122,6 +129,16 @@ mod tests {
         assert!(answered(&req, &owed(), Answer::First, false).is_ok());
         let said = answered(&req, &owed(), Answer::First, true).unwrap_err();
         assert_eq!((said["success"].as_bool(), said["copy"].as_bool()), (Some(true), Some(true)), "answered, not delivered");
+    }
+
+    #[test]
+    fn a_receipt_is_given_although_the_delivered_messages_cannot_be_read() {
+        use crate::server::reactive::replay::Wait;
+        let unreadable = || Err(Wait::Store("disk I/O error".into()));
+        let receipt = Answer::Receipt { state: State::Delivered, reason: None };
+        assert!(matches!(with_claim(receipt, unreadable), Ok((Answer::Receipt { .. }, false))));
+        assert!(matches!(with_claim(Answer::First, unreadable), Err(Wait::Store(_))), "a first copy waits");
+        assert!(matches!(with_claim(Answer::First, || Ok(true)), Ok((Answer::First, true))));
     }
 
     #[test]

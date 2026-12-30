@@ -109,6 +109,8 @@ pub enum FireOutcome {
     Missed { reason: MissReason },
     /// The message is kept for its agent and goes when the agent can take it (`jobs::held`).
     Held,
+    /// The computer the agent is on holds the message: it went from here, and how it ends there isn't heard here.
+    PassedOn,
     Failed { error: String },
 }
 
@@ -117,11 +119,16 @@ impl FireOutcome {
         matches!(self, FireOutcome::Delivered { .. })
     }
 
-    /// The job's `last_miss_reason` for an undelivered fire; `None` when
-    /// delivered.
+    /// The message went from here, delivered or passed on: it counts as a fire of the job.
+    pub(crate) fn sent(&self) -> bool {
+        matches!(self, FireOutcome::Delivered { .. } | FireOutcome::PassedOn)
+    }
+
+    /// The job's `last_miss_reason` for a fire that reached no one; `None` when
+    /// the message went from here.
     pub(crate) fn miss_reason(&self) -> Option<String> {
         match self {
-            FireOutcome::Delivered { .. } => None,
+            FireOutcome::Delivered { .. } | FireOutcome::PassedOn => None,
             FireOutcome::Missed { reason: MissReason::TargetStopped } => Some("target_stopped".into()),
             FireOutcome::Missed { reason: MissReason::TargetMissing } => Some("target_missing".into()),
             FireOutcome::Held => Some("held".into()),
@@ -558,7 +565,7 @@ impl CronScheduler {
         match admitted {
             Admission::Run(run_id) => {
                 let fired = self.start_run(job, Some(run_id), true, None).await;
-                if matches!(fired.outcome, Some(FireOutcome::Delivered { .. })) {
+                if fired.outcome.as_ref().is_some_and(FireOutcome::sent) {
                     self.stop_at_max_fires(&job.id);
                 }
                 fired
@@ -807,7 +814,7 @@ impl CronScheduler {
             // Its message is in the hold, which delivers it: nothing to send or expire here, only its end to record.
             if run.reason == job_runs::reason::HELD {
                 match runs.held_ended(&run) {
-                    Some(landed) => self.end_held(&runs, &run.id, landed.then_some("")),
+                    Some(landed) => self.end_held(&runs, &run.id, landed.then_some(""), 0),
                     // Still held: taken back if its job is no longer wanted.
                     None => {
                         self.held_send(&run.id);
@@ -877,7 +884,7 @@ impl CronScheduler {
             // Only a delivery is recorded here: the slot already counted as one
             // miss when it first went undelivered, and a pending fire that
             // misses again stays pending (it is retried, not a new miss).
-            if outcome.delivered() {
+            if outcome.sent() {
                 self.record_result(&job.id, &outcome);
                 self.stop_at_max_fires(&job.id);
                 delivered += 1;
@@ -925,18 +932,18 @@ impl CronScheduler {
         }
     }
 
-    /// The held message of run `run_id` reached its agent on `block_id`. Nothing for a run that waits for no such
-    /// message.
-    pub fn held_landed(&self, run_id: &str, block_id: &str) {
+    /// The held message of run `run_id` reached its agent on `block_id`, in a delivery begun at `delivery_started_ms`
+    /// (0 when not known). Nothing for a run that waits for no such message.
+    pub fn held_landed(&self, run_id: &str, block_id: &str, delivery_started_ms: i64) {
         if let Some(runs) = self.runs() {
-            self.end_held(runs, run_id, Some(block_id));
+            self.end_held(runs, run_id, Some(block_id), delivery_started_ms);
         }
     }
 
     /// End a held run's wait: landed on the block named, or dropped. A Run now and a retry are none of the schedule's
     /// fires or misses, held or not.
-    fn end_held(&self, runs: &RunLedger, run_id: &str, landed_on: Option<&str>) {
-        let Some(run) = runs.end_held(run_id, landed_on) else { return };
+    fn end_held(&self, runs: &RunLedger, run_id: &str, landed_on: Option<&str>, delivery_started_ms: i64) {
+        let Some(run) = runs.end_held(run_id, landed_on, delivery_started_ms) else { return };
         if run.trigger != jobs::TRIGGER_MANUAL && run.trigger != jobs::TRIGGER_RETRY {
             if landed_on.is_some() {
                 self.record_result(&run.job_id, &FireOutcome::Delivered { block_id: None });

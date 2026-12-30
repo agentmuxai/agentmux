@@ -93,6 +93,7 @@ fn note_in(store: &Store, owed: &Owed, state: State, reason: Option<Refusal>, no
     record.state = state;
     record.reason = reason.map(|r| r.code().to_string());
     if let Err(e) = store.jekt_dedup_put(source, target, &owed.msg, &record, now) {
+        crate::backend::delivered_record::write_failed();
         tracing::warn!(error = %e, "could not keep the dedup record of a jekt");
     }
 }
