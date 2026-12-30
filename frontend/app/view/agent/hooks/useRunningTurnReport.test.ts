@@ -28,6 +28,9 @@ it("reports a turn as running only while srv's ledger and its status both say so
     expect(last()).toEqual({ type: "TurnReported", since: null });
     setState({ turnLedger: { active: true, startedAtMs: 5_000 }, turnPhase: { kind: "Streaming" } });
     expect(last()).toEqual({ type: "TurnReported", since: 5_000 });
+    // A later pass of the same turn: a call the ended pass left without a result can't finish any more.
+    setState({ turnLedger: { active: true, startedAtMs: 5_000, lastPassEndedAtMs: 7_000 }, turnPhase: { kind: "Streaming" } });
+    expect(last()).toEqual({ type: "TurnReported", since: 7_000 });
     setState({ turnLedger: { active: false, startedAtMs: 5_000 }, turnPhase: { kind: "Streaming" } });
     expect(last()).toEqual({ type: "TurnReported", since: null });
     dispose();

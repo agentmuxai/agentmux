@@ -39,7 +39,7 @@ export interface AgentDocumentState {
      * leaves indices untouched and can pass the same map through.
      */
     nodeIndexById: Map<string, number>;
-    /** When the turn began that srv says is running (ms epoch); null when none runs, or before srv has said so. */
+    /** From when on a call can belong to the pass srv says is running (ms epoch); null when none runs, or before srv has said so. */
     turnSince: number | null;
     /** The calls the conversation was read with no result for: cut off, or still running (`TurnReported`). */
     readWithoutResult: ReadonlySet<string>;
