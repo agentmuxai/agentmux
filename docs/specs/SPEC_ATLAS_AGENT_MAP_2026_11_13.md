@@ -264,8 +264,9 @@ The same tasks are on the node itself, under its name and state, so the map can 
     Audit does not: there would be one every few seconds. An agent that asks for the tasks itself leaves its row on its
     own computer, as for any read of a board.
   - **What is current.** An answer counts for 45 s and is kept in memory only. A computer that refuses, or is too old to
-    know the question, shows nothing at once and is left alone for five minutes, or until it runs another version; one
-    that is off shows nothing once its last answer is 45 s old or it is itself shown as not seen lately. Nothing old is
+    know the question, shows nothing at once and is left alone for five minutes, or until it runs another version. One
+    that could not check who asks (it has just started, say) is asked again within seconds, and its last answer stays while
+    it is current. One that is off shows nothing once its last answer is 45 s old or it is itself shown as not seen lately. Nothing old is
     shown as current.
   - **What it says when it can't.** A computer of the person's own that has no current answer says why in its own note,
     beside its name in the hosts' key, on the map and on its agents' cards: "tasks not shown: it isn't answering", "update

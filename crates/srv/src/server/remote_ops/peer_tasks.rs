@@ -12,7 +12,7 @@
 //! **Asking:** the route answers at once with what is known and current, and asks each computer that is due in a task of its
 //! own, so a slow computer delays neither the map nor the others. Nothing is asked unless the route is: the map asks it only
 //! while it is on screen. An answer counts for [`FRESH_FOR`] and is in memory only. A computer that refuses (or is too old to
-//! know the question) shows nothing from that moment on. Why a computer of the person's own has nothing to show is in the answer too.
+//! know the question) shows nothing from that moment on, unless it only could not check who asks. Why a computer of the person's own has nothing to show is in the answer too.
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -45,8 +45,6 @@ const MAX_TASKS: usize = 6;
 const MAX_AGENTS: usize = 200;
 /// The longest title sent, in characters: a node shows the start of it and its hover label the rest.
 const MAX_TITLE: usize = 200;
-/// The most tasks of the board looked through, as the board itself lists.
-const LIST_LIMIT: usize = 500;
 
 /// How long one computer gets to answer, and how long the check before it that the computer is the person's own may take.
 const ASK_FOR: Duration = Duration::from_secs(4);
@@ -157,10 +155,10 @@ pub(super) async fn by_agent(state: &AppState, caller: &RemoteCaller, _params: V
     let agents = tokio::task::spawn_blocking(move || -> Result<Vec<AgentTasks>, RemoteRefusal> {
         let board = crate::server::work_tasks::pick_board(&state, None, Some((&actor, "")), false).map_err(|e| RemoteRefusal::new("board_not_open", e))?;
         let agents = state.reactive_handler.list_agents();
-        // Nothing finished is anyone's work: no finished task is recent enough for this.
+        // Every unfinished task of the board, and no finished one, which is nobody's work: the 0 is how many finished ones to list.
         let tasks = state
             .work_store
-            .work_board_list_in(Some(&board.id), i64::MAX, LIST_LIMIT, agentmux_common::time::now_ms())
+            .work_board_list_in(Some(&board.id), i64::MAX, 0, agentmux_common::time::now_ms())
             .map_err(|e| RemoteRefusal::failed(format!("{OP}: {e}")))?;
         let rows: Vec<Row> = tasks
             .into_iter()
@@ -186,6 +184,9 @@ enum Said {
     TooOld,
     /// It refused, or gave something else: it has nothing to show.
     No,
+    /// It refused because it could not check who signed the question. That can pass in seconds (it has just started, or could not look
+    /// up the key just then), so it is asked again soon; one that goes on so has refused.
+    Unchecked,
     /// It refused because its clock and this computer's are more than a minute apart, which lasts until one is put right.
     Clock,
     /// This computer could not tell now that it is the person's own, so it was not asked: nothing to show, but that can change.
@@ -232,7 +233,7 @@ impl Known {
         self.trouble = match said {
             Said::Tasks(_) | Said::Unproven => None,
             Said::TooOld => Some("outdated"),
-            Said::No => Some("refused"),
+            Said::No | Said::Unchecked => Some("refused"),
             Said::Clock => Some("clock"),
             Said::NotAsked => Some("not_asked"),
             Said::Silent => Some("no_answer"),
@@ -251,7 +252,7 @@ impl Known {
                 AFTER_SILENCE
             }
             // What it said last still counts for as long as any answer does.
-            Said::NotAsked | Said::Silent => AFTER_SILENCE,
+            Said::Unchecked | Said::NotAsked | Said::Silent => AFTER_SILENCE,
         };
         self.ask_again = Some(now + wait);
     }
@@ -300,6 +301,7 @@ fn said_by(answer: RemoteOpResult) -> Said {
         Some("unknown_op" | "peer_cannot_do_remote_ops") => Said::TooOld,
         // An ask is given up long before it could be a minute old, so the time it is refused for is a clock's.
         Some("stale_request") => Said::Clock,
+        Some("unknown_sender" | "unverified_sender") => Said::Unchecked,
         Some(_) => Said::No,
         None if answer.status == OpStatus::Refused => Said::No,
         None => Said::Silent,
