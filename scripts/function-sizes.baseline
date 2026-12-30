@@ -4,12 +4,12 @@
 # entry or raising a number is a hand edit that the PR has to justify.
 # Format: <lines> <path>::<name>; a method is <path>::<Type>::<name>, inside an inline mod
 # <path>::<module>::<Type>::<name>.
-239 crates/bashwrap/src/bash_wrap.rs::pty_reader_loop
+202 crates/bashwrap/src/bash_wrap.rs::pty_reader_loop
 135 crates/bashwrap/src/bash_wrap.rs::run_command
 155 crates/bashwrap/src/bash_wrap.rs::run_via_pipes
 202 crates/bashwrap/src/bash_wrap.rs::run_via_pty
-129 crates/bashwrap/src/bash_wrap.rs::spawn_publisher_loop
-132 crates/bashwrap/src/bash_wrap.rs::stream_reader
+104 crates/bashwrap/src/bash_wrap.rs::spawn_publisher_loop
+102 crates/bashwrap/src/bash_wrap.rs::stream_reader
 218 crates/bashwrap/src/hook.rs::scan_redirect
 541 crates/cef/src/app/mod.rs::AgentMuxApp::App::on_before_command_line_processing
 114 crates/cef/src/app/mod.rs::AgentMuxBrowserProcessHandler::BrowserProcessHandler::on_context_initialized
@@ -18,7 +18,7 @@
 107 crates/cef/src/browser_api/act.rs::snapshot_route
 153 crates/cef/src/browser_api/routes.rs::dispatch_key
 126 crates/cef/src/browser_api/routes.rs::screenshot
-193 crates/cef/src/browser_pane/creation.rs::CreateBrowserPaneTask::Task::execute
+189 crates/cef/src/browser_pane/creation.rs::CreateBrowserPaneTask::Task::execute
 390 crates/cef/src/browser_pane/creation_views.rs::create_browser_pane_view
 119 crates/cef/src/browser_pane/creation_views.rs::resize_browser_pane_view_inner
 240 crates/cef/src/browser_pane/hwnd.rs::install_browser_pane_subclass
@@ -254,7 +254,7 @@
 141 frontend/app/view/agent/components/MyAgentsList.tsx::MyAgentsList
 128 frontend/app/view/agent/components/SeatRosterImport.tsx::SeatRosterImport
 108 frontend/app/view/agent/components/SlashCommandPicker.tsx::SlashCommandPicker
-203 frontend/app/view/agent/components/agent-picker-launch.ts::createPickerLaunch
+200 frontend/app/view/agent/components/agent-picker-launch.ts::createPickerLaunch
 120 frontend/app/view/agent/components/agent-picker-templates.ts::createTemplates
 249 frontend/app/view/agent/components/my-agents-list-data.ts::useMyAgentsData
 326 frontend/app/view/agent/components/shell-highlight/tokenize.ts::Scanner::scanListInner
@@ -273,7 +273,7 @@
 173 frontend/app/view/agent/hooks/useSubagentBackfillGate.ts::useSubagentBackfillGate
 185 frontend/app/view/agent/offline/offline-input.ts::createOfflineInput
 222 frontend/app/view/agent/parseHistoryLines.ts::HistoryParser::feed
-166 frontend/app/view/agent/quick-fork.ts::quickForkAgent
+164 frontend/app/view/agent/quick-fork.ts::quickForkAgent
 112 frontend/app/view/agent/shutdown/ShutdownPendingBanner.tsx::ShutdownPendingBanner
 114 frontend/app/view/agent/stream-parser.ts::ClaudeCodeStreamParser::eventToNode
 215 frontend/app/view/agent/useAgentStream.ts::useAgentStream

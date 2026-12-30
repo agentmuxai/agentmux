@@ -750,7 +750,7 @@ async fn claim_named(
         Ok(Some((item, from))) => {
             let num = state.work_store.work_card_ensure(&item.id, now).ok();
             if from == crate::backend::storage::work_queue::work_state::HELD {
-                super::work_tasks::record(state, &item.id, &item.claimed_by, "agent", "unheld", "held", "open", "claimed by name");
+                super::work_tasks::record(state, &item.id, &item.claimed_by, "agent", "unheld", "held", "open", crate::backend::storage::work_queue::CLAIMED_BY_NAME);
             }
             let claim_from = if from == crate::backend::storage::work_queue::work_state::HELD {
                 crate::backend::storage::work_queue::work_state::OPEN

@@ -326,6 +326,36 @@ fn a_merge_after_a_send_back_closes_the_task_and_an_older_one_does_not() {
     assert!(close_merged(&s, "t", &pr, 7000, 7000));
 }
 
+/// ada claims, links #10, sees it merge at 2500 and gives the task up; then `agent` claims it and hands it in.
+fn handed_in_after_an_earlier_merge(agent: &str, uid: &str) -> (Store, tempfile::TempDir) {
+    let (s, dir) = open_store();
+    filed(&s, "t", "o/r");
+    let first = claim_as(&s, "ada", "uid-a", 2000);
+    history(&s, "t", "claimed", "open", "claimed", "", 2000);
+    link_as(&s, "t", "o/r", 10, PrSource::Holder, "uid-a", 2300);
+    mark_merged(&s, "t", "o/r", 10, PrSource::Read, 2500);
+    s.work_queue_release("t", "ada", "uid-a", first, "the rest is left", 3000).unwrap().unwrap();
+    let attempt = claim_as(&s, agent, uid, 5000);
+    history(&s, "t", "claimed", "open", "claimed", "", 5000);
+    hand_in(&s, "t", agent, uid, attempt, 6000);
+    (s, dir)
+}
+
+#[test]
+fn a_merge_from_before_another_agent_took_the_task_does_not_close_its_hand_in() {
+    let (s, _d) = handed_in_after_an_earlier_merge("bob", "uid-b");
+    let pr = PrRef { repo: "o/r".into(), number: 10 };
+    assert!(!close_merged(&s, "t", &pr, 2500, 7000));
+    assert_eq!(s.work_queue_get("t").unwrap().unwrap().state, work_state::REVIEW);
+}
+
+#[test]
+fn a_holder_that_takes_the_task_again_still_has_its_own_merge_close_it() {
+    let (s, _d) = handed_in_after_an_earlier_merge("ada", "uid-a");
+    let pr = PrRef { repo: "o/r".into(), number: 10 };
+    assert!(close_merged(&s, "t", &pr, 2500, 7000));
+}
+
 fn open_store() -> (Store, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let s = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();

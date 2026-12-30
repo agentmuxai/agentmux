@@ -902,6 +902,9 @@ declare global {
         // lose; ForkProviderFallbackBanner (agent-view.tsx) reads it.
         // SPEC_AGENT_QUICK_FORK_NEW_TAB_2026_08_21.md §4.4.
         "quickfork:noHistoryFallback"?: boolean;
+        // Why a fork's pane lacks its parent's history, and the fork it is about
+        // (quick-fork.ts; ForkProviderFallbackBanner reads it).
+        "quickfork:historyNotCopied"?: { agentId: string; reason: string } | null;
         // The client's: the open workspace (a named set of windows), its name,
         // and which older copy a launch had to open, if one
         // (srv `user_workspace.rs`, SPEC_WORKSPACES_2026_10_23.md).

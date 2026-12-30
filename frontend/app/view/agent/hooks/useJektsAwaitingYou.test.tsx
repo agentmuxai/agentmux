@@ -47,7 +47,7 @@ const jekt = (over: Partial<JektMessageNode> = {}): JektMessageNode => ({
 const user = (): DocumentNode => ({ type: "user_message", id: `u${++n}`, message: "go on" }) as DocumentNode;
 /** srv's word that these messages of pane `blockId` were passed to the person. */
 const raise = (blockId: string, ...nodes: JektMessageNode[]) =>
-    noteJektWait({ block_id: blockId, led: [], waiting: 0, lead: "", raised: nodes.map((node) => node.msgId), collided: [] });
+    noteJektWait({ block_id: blockId, led: [], waiting: 0, lead: "", raised: nodes.map((node) => node.msgId), collided: [], failed: [] });
 
 beforeEach(() => {
     sync.mockReset();
@@ -100,12 +100,12 @@ describe("useJektsAwaitingYou", () => {
     it("draws no card for a message in its leader's hands, and draws it after a Raise", () => {
         const waiting = jekt();
         const person = () => paneRequests.of("p10").filter((r) => r.source === "jekt-needs-you");
-        noteJektWait({ block_id: "p10", led: [waiting.msgId], waiting: 1, lead: "AgentY", raised: [], collided: [] });
+        noteJektWait({ block_id: "p10", led: [waiting.msgId], waiting: 1, lead: "AgentY", raised: [], collided: [], failed: [] });
         mount("p10", () => [waiting]);
         expect(person()).toEqual([]);
         expect(started).not.toHaveBeenCalled();
         // The lead answered it: still not the person's.
-        noteJektWait({ block_id: "p10", led: [waiting.msgId], waiting: 0, lead: "", raised: [], collided: [] });
+        noteJektWait({ block_id: "p10", led: [waiting.msgId], waiting: 0, lead: "", raised: [], collided: [], failed: [] });
         expect(person()).toEqual([]);
         // Raised: the person's card comes.
         raise("p10", waiting);
@@ -119,7 +119,7 @@ describe("useJektsAwaitingYou", () => {
         mount("p11", () => [old]);
         // History, as before: nothing waits on the person.
         expect(person()).toEqual([]);
-        noteJektWait({ block_id: "p11", led: [], waiting: 0, lead: "", raised: ["old-1"], collided: [] });
+        noteJektWait({ block_id: "p11", led: [], waiting: 0, lead: "", raised: ["old-1"], collided: [], failed: [] });
         expect(person()).toHaveLength(1);
     });
 
@@ -129,7 +129,7 @@ describe("useJektsAwaitingYou", () => {
         const old = jekt({ timestamp: 1_000, msgId: "old-2" });
         const person = () => paneRequests.of("p12").filter((r) => r.source === "jekt-needs-you");
         const dispose = mount("p12", () => [old]);
-        noteJektWait({ block_id: "p12", led: [], waiting: 0, lead: "", raised: ["old-2"], collided: [] });
+        noteJektWait({ block_id: "p12", led: [], waiting: 0, lead: "", raised: ["old-2"], collided: [], failed: [] });
         render(() => <PaneRequestDock blockId="p12" />);
         fireEvent.click(screen.getByText("Dismiss"));
         expect(person()).toEqual([]);
@@ -145,17 +145,17 @@ describe("useJektsAwaitingYou", () => {
         const first = jekt({ timestamp: 1_000, msgId: "dup-1" });
         const dispose = mount("p14", () => [first]);
         const person = () => paneRequests.of("p14").filter((r) => r.source === "jekt-needs-you");
-        noteJektWait({ block_id: "p14", led: [], waiting: 0, lead: "", raised: ["dup-1"], collided: [] });
+        noteJektWait({ block_id: "p14", led: [], waiting: 0, lead: "", raised: ["dup-1"], collided: [], failed: [] });
         render(() => <PaneRequestDock blockId="p14" />);
         fireEvent.click(screen.getByText("Dismiss"));
         expect(person()).toEqual([]);
         // srv names the collision: the dismissal does not cover the second message.
-        noteJektWait({ block_id: "p14", led: [], waiting: 0, lead: "", raised: ["dup-1"], collided: [{ msg_id: "dup-1", first: "dismissed", at: 100 }] });
+        noteJektWait({ block_id: "p14", led: [], waiting: 0, lead: "", raised: ["dup-1"], collided: [{ msg_id: "dup-1", first: "dismissed", at: 100 }], failed: [] });
         expect(person()).toHaveLength(1);
         expect(screen.getByText(/Your leader dismissed the first one/)).toBeTruthy();
         // The same collision again changes nothing for a card the person dismissed again.
         fireEvent.click(screen.getByText("Dismiss"));
-        noteJektWait({ block_id: "p14", led: [], waiting: 0, lead: "", raised: ["dup-1"], collided: [{ msg_id: "dup-1", first: "dismissed", at: 100 }] });
+        noteJektWait({ block_id: "p14", led: [], waiting: 0, lead: "", raised: ["dup-1"], collided: [{ msg_id: "dup-1", first: "dismissed", at: 100 }], failed: [] });
         expect(person()).toEqual([]);
         dispose();
     });
@@ -165,13 +165,30 @@ describe("useJektsAwaitingYou", () => {
         sync.mockResolvedValue({ panes: [] });
         const first = jekt({ timestamp: 1_000, msgId: "dup-2" });
         const dispose = mount("p15", () => [first]);
-        noteJektWait({ block_id: "p15", led: [], waiting: 0, lead: "", raised: ["dup-2"], collided: [] });
+        noteJektWait({ block_id: "p15", led: [], waiting: 0, lead: "", raised: ["dup-2"], collided: [], failed: [] });
         render(() => <PaneRequestDock blockId="p15" />);
         expect(screen.queryByText(/Two different messages arrived/)).toBeNull();
         // Nothing was dismissed and the list of messages is the same: only the view changed.
-        noteJektWait({ block_id: "p15", led: [], waiting: 0, lead: "", raised: ["dup-2"], collided: [{ msg_id: "dup-2", first: "waiting", at: 100 }] });
+        noteJektWait({ block_id: "p15", led: [], waiting: 0, lead: "", raised: ["dup-2"], collided: [{ msg_id: "dup-2", first: "waiting", at: 100 }], failed: [] });
         expect(paneRequests.of("p15").filter((r) => r.source === "jekt-needs-you")).toHaveLength(1);
         expect(screen.getByText(/Your leader had not answered the first one/)).toBeTruthy();
+        dispose();
+    });
+
+    it("names the check that failed, also on a card that is already up", () => {
+        const first = jekt({ timestamp: 1_000, msgId: "chk-1" });
+        const dispose = mount("p16", () => [first]);
+        const srvSays = (failed: { msg_id: string; checks: string[] }[]) =>
+            noteJektWait({ block_id: "p16", led: [], waiting: 0, lead: "", raised: ["chk-1"], collided: [], failed });
+        const cards = () => paneRequests.of("p16").filter((r) => r.source === "jekt-needs-you");
+        srvSays([]);
+        render(() => <PaneRequestDock blockId="p16" />);
+        expect(screen.queryByText(/check of this message failed/)).toBeNull();
+        srvSays([{ msg_id: "another", checks: ["wan"] }]);
+        expect(screen.queryByText(/check of this message failed/)).toBeNull();
+        srvSays([{ msg_id: "chk-1", checks: ["lan"] }]);
+        expect(cards()).toHaveLength(1);
+        expect(screen.getByText("A check of this message failed: the LAN signature.")).toBeTruthy();
         dispose();
     });
 

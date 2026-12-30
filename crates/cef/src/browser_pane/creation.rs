@@ -66,35 +66,29 @@ wrap_task! {
             // fails the pane rather than falling back to the shared jar, which
             // would put the tab in your Personal session.
             use crate::browser_pane::identity::{self, PaneJarStep};
+            use crate::browser_panes::unmade;
             let cache_root = self.state.cef_cache_dir.lock().clone();
             // The tab may have closed or been re-created since this task was
             // posted (a busy app, a wait for its profile), and a browser made
             // now would be one nothing tracks.
             let still_wanted = || self.state.live_browser_pane_label(&self.block_id).as_deref() == Some(self.label.as_str());
-            let retry_later = || {
-                let mut again = CreateBrowserPaneTask::new(
-                    self.state.clone(),
-                    self.block_id.clone(),
-                    self.label.clone(),
-                    self.url.clone(),
-                    self.rect.clone(),
-                    self.window_label.clone(),
-                );
-                post_delayed_task(ThreadId::UI, Some(&mut again), 100);
-            };
 
             if crate::pane_backend::label_is_views(&self.label) {
                 let jar = match identity::pane_jar_step(&self.block_id, &self.label, cache_root.as_deref(), still_wanted) {
                     PaneJarStep::Create(jar) => jar,
-                    PaneJarStep::Retry => return retry_later(),
-                    PaneJarStep::Abort => return,
+                    PaneJarStep::Retry => return retry_later(self),
+                    PaneJarStep::Abort => {
+                        unmade::take(&self.label);
+                        return;
+                    }
                 };
+                let rect = unmade::take(&self.label).unwrap_or_else(|| self.rect.clone());
                 crate::browser_pane::creation_views::create_browser_pane_view(
                     self.state.clone(),
                     self.block_id.clone(),
                     self.label.clone(),
                     self.url.clone(),
-                    self.rect.clone(),
+                    rect,
                     self.window_label.clone(),
                     jar,
                 );
@@ -153,13 +147,15 @@ wrap_task! {
                         PaneJarStep::Create(jar) => jar,
                         PaneJarStep::Retry => {
                             dequeue();
-                            return retry_later();
+                            return retry_later(self);
                         }
                         PaneJarStep::Abort => {
                             dequeue();
+                            unmade::take(&self.label);
                             return;
                         }
                     };
+                let rect = unmade::take(&self.label).unwrap_or_else(|| self.rect.clone());
 
                 // App-owned wrapper HWND, WS_CHILD of the target window at the
                 // pane's rect — CEF's browser embeds INTO this instead of
@@ -173,7 +169,7 @@ wrap_task! {
                 let wrapper_hwnd = match crate::browser_pane::wrapper::create_wrapper(
                     &self.label,
                     parent_hwnd_raw,
-                    &self.rect,
+                    &rect,
                 ) {
                     Ok(h) => h,
                     Err(e) => {
@@ -191,13 +187,13 @@ wrap_task! {
 
                 let parent_hwnd = sys::HWND(wrapper_hwnd as *mut _);
                 // CEF's browser fills the wrapper's entire client area — the
-                // wrapper itself already sits at self.rect within the target
+                // wrapper itself already sits at `rect` within the target
                 // window, so CEF's local rect is (0,0)-origin at the same size.
                 let local_rect = Rect {
                     x: 0,
                     y: 0,
-                    width: self.rect.width,
-                    height: self.rect.height,
+                    width: rect.width,
+                    height: rect.height,
                 };
                 // Use the clean set_as_child helper — it fills style/parent/bounds
                 // correctly and leaves other fields zeroed (in particular `window`
@@ -231,8 +227,8 @@ wrap_task! {
                     block_id = %self.block_id,
                     label = %self.label,
                     url = %address_for_log(&self.block_id, &self.url),
-                    x = self.rect.x, y = self.rect.y,
-                    w = self.rect.width, h = self.rect.height,
+                    x = rect.x, y = rect.y,
+                    w = rect.width, h = rect.height,
                     "browser pane created on UI thread"
                 );
             }
@@ -240,6 +236,18 @@ wrap_task! {
     }
 }
 
+/// Try `task` again in 100 ms: its pane's profile is still opening.
+fn retry_later(task: &CreateBrowserPaneTask) {
+    let mut again = CreateBrowserPaneTask::new(
+        task.state.clone(),
+        task.block_id.clone(),
+        task.label.clone(),
+        task.url.clone(),
+        task.rect.clone(),
+        task.window_label.clone(),
+    );
+    post_delayed_task(ThreadId::UI, Some(&mut again), 100);
+}
 
 /// [pane-trace] CONFIRM the parent window. `find_own_top_level_window`
 /// returns the process's FIRST visible top-level, NOT necessarily

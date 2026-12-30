@@ -830,6 +830,8 @@ impl UserRecordSink {
     pub(super) fn write(&self, message: &str) {
         // The prompt has reached the CLI.
         self.record.iter().for_each(|r| r.origin.copy.written());
+        // The CLI has the words: what waits for the notes in them runs (`held_notes::written_in`).
+        crate::backend::reactive::held_notes::written_in(&self.block_id, message);
         let Some(store) = self.mstore.as_ref() else {
             return;
         };

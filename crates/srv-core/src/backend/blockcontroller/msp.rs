@@ -734,19 +734,14 @@ fn write_to_host(block_id: &str, inner: &mut MspInner, fx: &Effects) {
         inner.noted.insert(waited.request, entry);
     }
     for (line, msg) in fx.send.iter().enumerate() {
-        let waited = fx.expect.as_ref().filter(|w| w.line == line);
         if tx.try_send(msg.clone()).is_err() {
             tracing::warn!(block_id = %block_id, "[msp] a message to muse serve was dropped — channel full or closed");
-            if let Some(waited) = waited {
+            if let Some(waited) = fx.expect.as_ref().filter(|w| w.line == line) {
                 inner.unnote(waited.request);
             }
-        } else {
-            if let Some((_, prompt)) = fx.flushed.as_ref().filter(|(carrier, _)| *carrier == line) {
-                prompt.written();
-            }
-            if let Some(waited) = waited {
-                crate::backend::reactive::held_notes::written_in(block_id, &waited.text);
-            }
+        } else if let Some((_, waited)) = fx.waited.as_ref().filter(|(at, _)| *at == line) {
+            waited.written();
+            crate::backend::reactive::held_notes::written_in(block_id, waited);
         }
     }
 }
