@@ -337,7 +337,7 @@ async fn wrap_for_peer_inner(
     let quote = crate::backend::jekt_quotes::for_send_as(&signer, terms.quote_of, &msgid, &req.target_agent, ts, Some(&instance.private_key), known_as.as_deref());
     // The signed chain of what the agent acts on, made from this machine's record of the delivery (Jekt 2.2): a message that asks for a
     // sensitive action is not sent without it.
-    let chain = match crate::backend::jekt_chain::for_send(&signer, &terms, &msgid, &req.target_agent, ts, Some(&instance.private_key)) {
+    let chain = match crate::backend::jekt_chain::for_send_as(&signer, &terms, &msgid, &req.target_agent, ts, Some(&instance.private_key), known_as.as_deref()) {
         Ok(chain) => chain,
         Err(why) => {
             give_back(&state.mstore, &taken);

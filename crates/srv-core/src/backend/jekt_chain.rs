@@ -10,8 +10,9 @@
 //! this machine gave it, and the quote it carried. The link is signed with the install's instance key, which no agent can reach.
 
 use ed25519_dalek::SigningKey;
-use jekt_core::chain::{self, Action, ChainError, LinkSource, Prior};
-use jekt_core::quote::FRESH_SECS;
+use jekt_core::chain::{self, Action, ChainError, Link, LinkSource, Prior};
+use jekt_core::keys;
+use jekt_core::quote::{self, Quote, QuoteSource, FRESH_SECS};
 use serde_json::Value;
 
 use crate::backend::jekt_delivered::{self, Delivered};
@@ -50,27 +51,64 @@ pub fn check_terms(source: &str, terms: &Terms<'_>, now: i64) -> Result<(), Stri
 /// after whatever the message carried. `None` when it named none. The checks of [`check_terms`] are made again here, because the
 /// record may have changed since the send was accepted.
 pub fn for_send(source: &str, terms: &Terms<'_>, msg: &str, to: &str, now: i64, instance_seed: Option<&[u8]>) -> Result<Option<Value>, String> {
+    for_send_as(source, terms, msg, to, now, instance_seed, None)
+}
+
+/// [`for_send`] to a computer that knows this one's person as `known_as`: a root this machine signed is signed under that id, with
+/// the links after it, when the links are this machine's too.
+pub fn for_send_as(source: &str, terms: &Terms<'_>, msg: &str, to: &str, now: i64, instance_seed: Option<&[u8]>, known_as: Option<&str>) -> Result<Option<Value>, String> {
     let Some(act_on) = terms.act_on else { return Ok(None) };
     check_terms(source, terms, now)?;
     let delivered = jekt_delivered::find(source, act_on, now)?;
     let seed: [u8; 32] = instance_seed.and_then(|s| s.try_into().ok()).ok_or_else(|| "this machine has no instance key to sign a link with".to_string())?;
+    let key = SigningKey::from_bytes(&seed);
+    let renamed = known_as.and_then(|person| match (&delivered.chain, &delivered.quote) {
+        (Some(chain), _) => chain_named(chain, person, &key, now),
+        (None, Some(quote)) => quote_named(quote, person, &key, now),
+        _ => None,
+    });
     // The chain the message carried goes on; failing that, the plain quote becomes the root.
     let prior = match (&delivered.chain, &delivered.quote) {
-        (Some(chain), _) => Prior::Chain(chain),
-        (None, Some(quote)) => Prior::Quote(quote),
+        (Some(chain), _) => Prior::Chain(renamed.as_ref().unwrap_or(chain)),
+        (None, Some(quote)) => Prior::Quote(renamed.as_ref().unwrap_or(quote)),
         _ => Prior::Nothing,
     };
     let link = LinkSource { agent: source, from: &delivered.from, on: &delivered.msg, digest: &delivered.digest, seen: &delivered.trust, msg, to, at: now };
-    chain::extend(prior, &link, &SigningKey::from_bytes(&seed)).map(Some).map_err(|e| match e {
+    chain::extend(prior, &link, &key).map(Some).map_err(|e| match e {
         ChainError::TooLong => "the chain behind that message is already as long as a chain may be (8 links): ask your person instead".to_string(),
         other => format!("the message you act on cannot be linked ({other})"),
     })
 }
 
-/// [`for_send`] to a computer that knows this one by `known_as`.
-pub fn for_send_as(source: &str, terms: &Terms<'_>, msg: &str, to: &str, now: i64, instance_seed: Option<&[u8]>, known_as: Option<&str>) -> Result<Option<Value>, String> {
-    let _ = known_as;
-    for_send(source, terms, msg, to, now, instance_seed)
+/// `quote` naming its person as `person`, when `key` signed it: signing it again as it stands then gives the same signature.
+fn quote_named(quote: &Value, person: &str, key: &SigningKey, now: i64) -> Option<Value> {
+    let had: Quote = serde_json::from_value(quote.clone()).ok()?;
+    let nonce = keys::b64url_decode(&had.nonce)?;
+    let signed_as = |person: &str| quote::sign(&QuoteSource { person, agent: &had.agent, at: had.at, text: &had.text, nonce: &nonce, msg: &had.msg, to: &had.to, now }, key).ok();
+    if signed_as(&had.person)?.sig != had.sig {
+        return None;
+    }
+    serde_json::to_value(signed_as(person)?).ok()
+}
+
+/// [`quote_named`] for the root of `chain`, when `key` signed every link too and each follows the one before it: the links are
+/// made again after the new root. `None` leaves the chain as it is, so nothing another machine signed is ever signed here.
+fn chain_named(chain: &Value, person: &str, key: &SigningKey, now: i64) -> Option<Value> {
+    let had = chain.get("root")?;
+    let root = quote_named(had, person, key, now)?;
+    let mut before = chain::element_hash(had)?;
+    let mut made: Option<Value> = None;
+    for element in chain.get("links")?.as_array()? {
+        let link: Link = serde_json::from_value(element.clone()).ok()?;
+        let source = LinkSource { agent: &link.agent, from: &link.from, on: &link.on, digest: &link.d, seen: &link.seen, msg: &link.msg, to: &link.to, at: link.at };
+        if link.prev != before || chain::make_link(&source, &link.prev, key).ok()?.sig != link.sig {
+            return None;
+        }
+        before = chain::element_hash(element)?;
+        let prior = made.as_ref().map_or(Prior::Quote(&root), Prior::Chain);
+        made = Some(chain::extend(prior, &source, key).ok()?);
+    }
+    made
 }
 
 #[cfg(test)]
