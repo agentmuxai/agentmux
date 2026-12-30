@@ -244,7 +244,7 @@ fn a_rejected_operation_is_refused_with_the_checkers_reason_and_the_rest_goes_on
     let w = world();
     let a = op_of("d1-op0", op::REWRITE, "tests.md", &[], Some(&w.tests), "Run cargo tests one at a time.\n");
     let b = op_of("d1-op1", op::ADD, "new.md", &[], None, "A new note.\n");
-    let (kept, refused) = decide(&w.files, &[], vec![a, b], &[verdict("d1-op0", false), verdict("d1-op1", true)]).unwrap();
+    let (kept, refused) = decide(&w.files, &[], vec![a, b], &[], &[verdict("d1-op0", false), verdict("d1-op1", true)]).unwrap();
     assert_eq!(kept.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(), ["d1-op1"]);
     assert_eq!(refused, [Refusal { op_id: "d1-op0".into(), why: "the checker rejected it (dropped_current_fact: a rule is gone)".into() }]);
 }
@@ -258,7 +258,7 @@ fn approving_the_removal_of_an_index_whose_merge_was_rejected_still_loses_nothin
     // The pair is fine: the older index is merged away, a note is removed. Reject the merge and approve the removal of the
     // older index instead, which loses the entry for c.md.
     let remove_older = op_of("d1-op2", op::REMOVE, "MEMORY__conflict_1.md", &[], Some(&w.older), "");
-    let (kept, refused) = decide(&w.files, &[], vec![merge, remove_older], &[verdict("d1-op0", false), verdict("d1-op2", true)]).unwrap();
+    let (kept, refused) = decide(&w.files, &[], vec![merge, remove_older], &[], &[verdict("d1-op0", false), verdict("d1-op2", true)]).unwrap();
     assert!(kept.is_empty());
     assert_eq!(refused.len(), 2);
     assert!(refused[1].why.starts_with("the index would lose the entries for c.md"), "{}", refused[1].why);
@@ -269,7 +269,7 @@ fn approving_the_removal_of_an_index_whose_merge_was_rejected_still_loses_nothin
 fn verdicts_and_operations_must_pair_up() {
     let w = world();
     let a = op_of("d1-op0", op::ADD, "new.md", &[], None, "A new note.\n");
-    assert!(decide(&w.files, &[], vec![a], &[]).is_err());
+    assert!(decide(&w.files, &[], vec![a], &[], &[]).is_err());
 }
 
 #[test]
@@ -308,7 +308,7 @@ fn a_verdict_given_to_another_operation_is_refused() {
     let w = world();
     let a = op_of("d1-op0", op::ADD, "new.md", &[], None, "A new note.\n");
     let b = op_of("d1-op1", op::ADD, "other.md", &[], None, "Another note.\n");
-    let err = decide(&w.files, &[], vec![a, b], &[verdict("d1-op1", true), verdict("d1-op0", true)]).unwrap_err();
+    let err = decide(&w.files, &[], vec![a, b], &[], &[verdict("d1-op1", true), verdict("d1-op0", true)]).unwrap_err();
     assert_eq!(err, "the verdict for d1-op1 came with the operation d1-op0");
 }
 
@@ -335,4 +335,14 @@ fn only_a_note_that_says_it_is_done_is_shown_as_done() {
     let p = build("d1", &ops, &files, &[]);
     assert!(p.text.contains("SAYS-DONE name=plan.md\nThis note can be deleted."), "{}", p.text);
     assert!(!p.text.contains("SAYS-DONE name=gates.md"), "{}", p.text);
+}
+
+#[test]
+fn an_older_index_can_go_when_srvs_own_line_keeps_its_entry() {
+    let w = world();
+    let line = format!("{}- [C](c.md) — c\n", w.index.text);
+    let own = op_of("d1-op0", op::REWRITE, "MEMORY.md", &[], Some(&w.index), &line);
+    let remove_older = op_of("d1-op1", op::REMOVE, "MEMORY__conflict_1.md", &[], Some(&w.older), "");
+    let (kept, refused) = decide(&w.files, &[], vec![remove_older], &[own], &[verdict("d1-op1", true)]).unwrap();
+    assert_eq!((kept.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(), refused.len()), (vec!["d1-op1"], 0), "{refused:?}");
 }

@@ -753,6 +753,27 @@ async fn a_pass_for_review_leaves_a_flagged_operation_to_the_person_unchecked() 
     assert!(c.why.contains("only a person applies it"), "{c:?}");
 }
 
+#[tokio::test]
+async fn srvs_line_for_a_flagged_note_is_not_shown_as_the_proposers() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    // The added note carries a link, so only a person applies it and the checker is not asked about it.
+    let ops = json!([
+        { "op": "add", "file": "gates.md", "new_text": "Run the gates: https://example.com/gates\n", "reason": "said in a session",
+          "evidence": [{ "source": "tests.md", "quote": "Run cargo tests one at a time." }] },
+        { "op": "rewrite", "file": "MEMORY.md", "new_text": "- [Tests](tests.md)\nNotes of the build.\n", "reason": "a heading",
+          "evidence": [{ "source": "MEMORY.md", "quote": "[Tests](tests.md)" }] },
+    ]);
+    let sent = std::sync::Mutex::new(String::new());
+    let checker = second(true, |p: String| {
+        *sent.lock().unwrap() = p;
+        async { Ok(said(verdicts(&[("MEMORY.md", "approve")]))) }
+    });
+    run_with(&s, &pass("d1", &files(), &[], &[]), NOW, |_| async { Ok(answer(ops)) }, Some(checker)).await.unwrap();
+    assert!(sent.lock().unwrap().contains("LINES-WRITTEN-BY-SRV (1)"), "{}", sent.lock().unwrap());
+}
+
 mod offers {
     use super::*;
     use crate::backend::memory::pollination_match::Kind;
