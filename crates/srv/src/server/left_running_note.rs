@@ -7,9 +7,9 @@
 //! carries a note with what does run. Nothing is said when nothing runs, and no turn is started for it.
 
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 
-use crate::backend::blockcontroller::{get_controller, STATUS_RUNNING};
+use crate::backend::blockcontroller::{get_controller, health::TurnActivityTracker, STATUS_RUNNING};
 use crate::backend::reactive::{held_notes, sanitize::quote_in_system_note};
 use crate::server::AppState;
 
@@ -18,37 +18,44 @@ const NOTE_KEY: &str = "left-running";
 const NAMES: usize = 8;
 const NAME_CHARS: usize = 80;
 
-/// The process an agent's message goes to, told apart by when it was spawned.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Process {
-    Runs(i64),
-    /// None runs: the message starts the one after this (`None`: the pane has had none, or has a new one for each turn).
-    After(Option<i64>),
+/// The process a message goes to.
+struct Process {
+    /// Whose it is: an agent has a new tracker each time it is opened. Held weakly, so that its address is not used again.
+    agent: Weak<TurnActivityTracker>,
+    /// Which of its processes; when none runs, the next one, which the message starts.
+    nth: u64,
 }
 
-/// The process each pane's last message went to.
-static TOLD: LazyLock<Mutex<HashMap<String, Process>>> = LazyLock::new(Default::default);
+impl Process {
+    fn of(agent: &Arc<TurnActivityTracker>, runs: bool) -> Self {
+        Process { agent: Arc::downgrade(agent), nth: agent.spawns() + u64::from(!runs) }
+    }
 
-/// Whether a message to `now` is the first one that process gets, after one to `last`.
-fn is_first(last: Option<Process>, now: Process) -> bool {
-    match (last, now) {
-        // The last message started it.
-        (Some(Process::After(_)), Process::Runs(_)) => false,
-        _ => last != Some(now),
+    /// Whether a message to it is the first it gets, after one to `last`.
+    fn is_new(&self, last: Option<&Process>) -> bool {
+        !last.is_some_and(|last| last.agent.ptr_eq(&self.agent) && self.nth <= last.nth)
     }
 }
 
+/// The newest process of each pane that has been given a message.
+static TOLD: LazyLock<Mutex<HashMap<String, Process>>> = LazyLock::new(Default::default);
+
 /// Runs as a message is about to be given to the agent in `block_id`. BLOCKING.
 pub(super) fn before_message(state: &AppState, block_id: &str) {
-    let status = get_controller(block_id).map(|c| c.get_runtime_status());
-    let spawned = status.as_ref().and_then(|s| s.spawn_ts_ms);
-    let now = match spawned {
-        Some(at) if status.is_some_and(|s| s.shellprocstatus == STATUS_RUNNING) => Process::Runs(at),
-        _ => Process::After(spawned),
+    let Some(ctrl) = get_controller(block_id) else { return };
+    let Some(agent) = ctrl.turn_tracker() else { return };
+    let now = Process::of(&agent, ctrl.get_runtime_status().shellprocstatus == STATUS_RUNNING);
+    let is_new = {
+        let mut told = TOLD.lock().unwrap_or_else(|e| e.into_inner());
+        let is_new = now.is_new(told.get(block_id));
+        if is_new {
+            told.retain(|_, process| process.agent.strong_count() > 0);
+            told.insert(block_id.to_string(), now);
+        }
+        is_new
     };
-    let last = TOLD.lock().unwrap_or_else(|e| e.into_inner()).insert(block_id.to_string(), now);
     // One that is still held is looked up again: the message it was for did not take it.
-    if !is_first(last, now) && !held_notes::holds(block_id, NOTE_KEY) {
+    if !is_new && !held_notes::holds(block_id, NOTE_KEY) {
         return;
     }
     match note_for(&super::left_running::seen_running(state, block_id)) {
@@ -75,19 +82,41 @@ fn note_for(programs: &[String]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_first, Process::*};
+    use super::*;
 
     #[test]
     fn each_process_of_an_agent_is_told_once() {
-        // Resumed before the message, and the next message.
-        assert!(is_first(None, Runs(1)));
-        assert!(!is_first(Some(Runs(1)), Runs(1)));
-        // Stopped, then a message that starts it, and the next message.
-        assert!(is_first(Some(Runs(1)), After(Some(1))));
-        assert!(!is_first(Some(After(Some(1))), Runs(2)));
-        // Stopped once more.
-        assert!(is_first(Some(Runs(2)), After(Some(2))));
+        let mut last = None;
+        let mut is_told = |agent: &Arc<TurnActivityTracker>, runs: bool| {
+            let now = Process::of(agent, runs);
+            let is_new = now.is_new(last.as_ref());
+            if is_new {
+                last = Some(now);
+            }
+            is_new
+        };
+        let opened = || Arc::new(TurnActivityTracker::new("block-told-once".into()));
+
+        let agent = opened();
+        assert!(is_told(&agent, false), "the message that starts it");
+        agent.note_spawned();
+        assert!(!is_told(&agent, true), "the next one");
+        agent.note_spawned();
+        assert!(is_told(&agent, true), "started again without a message");
+        assert!(is_told(&agent, false), "stopped, and started by a message");
+        agent.note_spawned();
+        assert!(!is_told(&agent, true));
+
+        // Opened again, with a process before the first message.
+        let again = opened();
+        again.note_spawned();
+        assert!(is_told(&again, true));
+        assert!(!is_told(&again, true));
+
         // An agent with a new process for each turn.
-        assert!(!is_first(Some(After(None)), After(None)));
+        let per_turn = opened();
+        assert!(is_told(&per_turn, false));
+        per_turn.note_turn_spawned(None, false);
+        assert!(!is_told(&per_turn, false));
     }
 }

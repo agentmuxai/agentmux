@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use super::park_agents_tests::{in_tab, seed_agent_block, seed_block, seed_workspace, set_always_available};
 use super::self_quit::{preview, run_shutdown, QuitOrigin, QuitSummary};
-use crate::backend::blockcontroller::{self, BlockControllerRuntimeStatus, BlockInputUnion};
+use crate::backend::blockcontroller::{self, health::TurnActivityTracker, BlockControllerRuntimeStatus, BlockInputUnion};
 use crate::backend::obj::{Block, MetaMapType};
 use crate::backend::process_tracker::{TrackedProcess, TrackerHandle, TrackingConfidence};
 use crate::server::agent_resources::{kill_tree_if_same_process, start_times};
@@ -25,6 +25,7 @@ use crate::server::AppState;
 /// An agent's CLI in a pane. A stop ends it with what it waits for, as `agentmux-bashwrap` does with a real one's.
 struct Cli {
     block_id: String,
+    turns: Arc<TurnActivityTracker>,
     child: Mutex<Child>,
 }
 
@@ -48,6 +49,9 @@ impl blockcontroller::Controller for Cli {
     }
     fn controller_type(&self) -> &str {
         "shut-down-test"
+    }
+    fn turn_tracker(&self) -> Option<Arc<TurnActivityTracker>> {
+        Some(self.turns.clone())
     }
     fn block_id(&self) -> &str {
         &self.block_id
@@ -106,7 +110,8 @@ impl Agent {
         if leaves_a_program && cfg!(unix) {
             child.stdin.take().unwrap().write_all(b"go\n").unwrap();
         }
-        blockcontroller::register_controller(block_id, Arc::new(Cli { block_id: block_id.into(), child: Mutex::new(child) }));
+        let turns = Arc::new(TurnActivityTracker::new(block_id.into()));
+        blockcontroller::register_controller(block_id, Arc::new(Cli { block_id: block_id.into(), turns, child: Mutex::new(child) }));
         let mut agent = Agent { state: state.clone(), block_id: block_id.into(), program: None, waits_for: Vec::new() };
         if leaves_a_program {
             let until = Instant::now() + Duration::from_secs(15);
@@ -240,6 +245,8 @@ async fn an_agent_started_again_is_told_once_what_still_runs() {
     let now = agentmux_common::time::now_ms();
     state.mstore.background_task_observe("task-again", &block, "a dev server", now, now).unwrap();
     crate::backend::background_task_pid::file_pid(&state.mstore, None, &block, "task-again", agent.program.unwrap() as i64, now);
+    // The process before the shutdown has had a message too.
+    next_message(&block);
     agent.shut_down(Some(false)).await;
     let _again = Agent::start(&state, &block, false).await;
 
