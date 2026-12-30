@@ -173,3 +173,33 @@ fn the_view_names_a_collision_and_where_the_first_message_stood() {
     seen(&s, "block-1", &["m1".to_string()]);
     assert!(view(&s, "block-1").collided.is_empty());
 }
+
+/// The checks that failed of a message passed to the person are named with it. One that failed none is not listed, and one whose record
+/// does not say, or that has no record, is listed with nothing named.
+#[test]
+fn the_view_names_the_failed_checks_of_what_was_passed_to_the_person() {
+    let s = store();
+    let now = agentmux_common::time::now_secs() as i64;
+    let both = FailedChecks { host: true, lan: true, ..Default::default() };
+    for msg in ["m-none", "m-both", "m-old", "m-led"] {
+        add(&s, msg, "block-failed", now - 100);
+    }
+    for msg in ["m-both", "m-led"] {
+        s.jekt_waiting_failed("beeb", msg, both).unwrap();
+    }
+    for msg in ["m-none", "m-both", "m-old"] {
+        assert!(s.jekt_waiting_decide("beeb", msg, WaitState::Raised, "timer", now - 50).unwrap());
+    }
+    s.vault_run_sql_for_tests("UPDATE db_jekt_waiting SET failed_checks = '' WHERE msg_id = 'm-old';");
+    name_unrecorded(&s, "block-failed", "m-unrecorded");
+    let v = view(&s, "block-failed");
+    assert_eq!(v.raised.len(), 4, "{v:?}");
+    let named = |msg: &str| v.failed.iter().find(|f| f.msg_id == msg).map(|f| f.checks.join(","));
+    assert_eq!(named("m-both").as_deref(), Some("host,lan"));
+    assert_eq!(named("m-none"), None, "none failed");
+    assert_eq!(named("m-old").as_deref(), Some(""), "the record does not say");
+    assert_eq!(named("m-unrecorded").as_deref(), Some(""), "there is no record");
+    assert_eq!(named("m-led"), None, "the lead has it: the person has no card for it");
+    seen(&s, "block-failed", &["m-both".to_string(), "m-old".to_string(), "m-unrecorded".to_string()]);
+    assert!(view(&s, "block-failed").failed.is_empty(), "put away");
+}
