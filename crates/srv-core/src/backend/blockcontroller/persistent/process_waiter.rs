@@ -355,6 +355,7 @@ impl ProcessWaiter {
     fn release_process(&self, inner: &mut PersistentInner, exit_code: i32) {
         crate::identity::token_warmup::release(&self.block_id);
         inner.proc_exit_code = exit_code;
+        inner.sent.process_gone();
         if let Some(ended) = inner.current_pid.take() {
             crate::backend::cli_native::pids::clear(&self.block_id, ended);
         }
@@ -841,6 +842,7 @@ impl ProcessWaiter {
         // never be cleared by this stale one's cleanup.
         if is_current_generation {
             inner.end_queue_with_process();
+            inner.sent.process_gone();
             PersistentSubprocessController::set_status(&mut inner, STATUS_DONE);
         }
         // This kill was a deferred config restart of THIS
