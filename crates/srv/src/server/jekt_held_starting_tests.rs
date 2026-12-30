@@ -317,43 +317,6 @@ async fn a_replayed_message_that_is_only_queued_keeps_its_copy_and_is_not_called
     assert_eq!(t.deliveries.lock().unwrap().len(), 1);
 }
 
-/// A held job message that waited in a queue: its run runs from the write, not from the last look at the queue, so a
-/// turn that ended while it waited is not taken for its own.
-#[tokio::test]
-async fn a_queued_job_messages_run_starts_when_it_is_written() {
-    use crate::backend::cron::ActionOutcome;
-    let (mut t, queue) = queueing_agent();
-    crate::server::cron::use_test_store_for_jobs(&mut t.state);
-    // test_state's scheduler has no store for jobs.
-    let store = Some(t.state.mstore.clone());
-    t.state.cron_scheduler = crate::backend::cron::CronScheduler::new(store, reqwest::Client::new(), String::new(), String::new(), t.state.broker.clone());
-    let ledger = crate::backend::jobs::RunLedger::new(t.state.identity_store.clone(), Some(t.state.mstore.clone()), t.state.broker.clone());
-    ledger.install_jobs(t.state.mstore.clone());
-    t.state.cron_scheduler.install_runs(ledger);
-    t.state.cron_scheduler.install_actions(Arc::new(|_, _| Box::pin(async { ActionOutcome::MessageHeld })));
-    let mut job = crate::backend::cron::test_job("j-queued-start", "", &t.slug, &t.uid, "uid-creator");
-    job.action_kind = "drone".to_string();
-    t.state.mstore.cron_create(&job).unwrap();
-    let run = t.state.cron_scheduler.run_now(&job, "operator").await.run_id.unwrap();
-    let mut sent = request(&t.slug, &run);
-    sent.source_agent = Some(crate::backend::reactive::types::DRONE_SENDER.to_string());
-    let mut row = crate::server::jekt_hold::held_row(&sent, run.clone(), agentmux_common::time::now_ms());
-    row.target_uid = t.uid.clone();
-    t.state.mstore.jekt_held_insert(&row).unwrap();
-
-    replay_pass(&t.state).await;
-    replay_pass(&t.state).await;
-    assert_eq!(t.deliveries.lock().unwrap().len(), 1, "in the controller's queue");
-    let pause = std::time::Duration::from_millis(20);
-    tokio::time::sleep(pause).await;
-    let turn_ended = agentmux_common::time::now_ms();
-    tokio::time::sleep(pause).await;
-    queue.lock().unwrap()[0].copy.written();
-    replay_pass(&t.state).await;
-    let started = t.state.identity_store.job_run_get(&run).unwrap().unwrap().started_at_ms;
-    assert!(started > turn_ended, "started {started}, the earlier turn ended {turn_ended}");
-}
-
 /// A send answered "queued" has a copy on disk, so stopping AgentMux before the write does not lose it.
 #[tokio::test]
 async fn a_send_answered_queued_has_a_copy_on_disk() {

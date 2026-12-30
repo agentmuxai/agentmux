@@ -50,8 +50,6 @@ struct State {
     end: Option<QueuedEnd>,
     /// After this it is not started any more.
     deadline_ms: Option<i64>,
-    /// When `end` was said.
-    ended_at_ms: i64,
 }
 
 fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
@@ -66,7 +64,6 @@ fn finish(state: &Mutex<State>, how: QueuedEnd) {
             return;
         }
         state.end = Some(how);
-        state.ended_at_ms = agentmux_common::time::now_ms();
         state.queued
     };
     if wake {
@@ -90,11 +87,6 @@ impl CopyTicket {
 
     pub fn end(&self) -> Option<QueuedEnd> {
         lock(&self.0).end
-    }
-
-    /// When it left the queue, `0` while it has not.
-    pub fn ended_at_ms(&self) -> i64 {
-        lock(&self.0).ended_at_ms
     }
 
     /// A person stopped the turn this message is in: said before anything is killed, so that nothing the kill brings on
