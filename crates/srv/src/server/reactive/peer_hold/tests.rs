@@ -539,6 +539,23 @@ async fn a_held_message_is_not_to_be_sent_again_when_its_relay_copy_runs_out() {
     assert_eq!(told["state"], "held", "{told}");
 }
 
+/// A sender may name its message itself, also with the ending a second relay copy gets.
+#[tokio::test]
+async fn a_held_message_whose_own_id_ends_like_a_second_copy_is_found() {
+    use crate::muxbus::relay_watch;
+    let state = test_state();
+    let _wan = may_send_to_test_peers(&state);
+    listed("Pheldsuffix", "gonehost");
+    state.lan_discovery.seed_peers_for_test(vec![polled_just_now("gonehost", &nothing_there())]);
+    relay_watch::seed_for_test("tester", "pheldsuffix", "inj-held-suffix", Some("req-try-again"));
+    let (req, _) = request("Pheldsuffix", "req-try-again");
+    let answer = crate::server::reactive::deliver(&state, ReactiveAuthVia::FullAuthKey, "", req).await;
+    assert_eq!(answer["held"], serde_json::json!(true), "{answer}");
+    relay_watch::end_for_test("inj-held-suffix");
+    let told = crate::server::app_api::message_receipt::answer_for(&state.mstore, "tester", "inj-held-suffix").ok().unwrap();
+    assert_eq!(told["state"], "held", "{told}");
+}
+
 #[test]
 fn the_lan_copy_takes_the_id_of_a_second_relay_copy_still_waiting() {
     let (req, _) = request("Plansecond", "req-lan-second");

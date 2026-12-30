@@ -108,8 +108,13 @@ pub(crate) fn answer_for(store: &crate::backend::storage::store::Store, sender: 
     }
     let msgid = msgid.trim();
     // A held row goes by the message's own id, which the relay watch's answer names when asked by the relay's.
-    let own = told["origin_msgid"].as_str().map_or(msgid, |id| id.strip_suffix("-again").unwrap_or(id));
-    match store.jekt_peer_message(sender, own) {
+    let named = told["origin_msgid"].as_str();
+    let mut found = store.jekt_peer_message(sender, named.unwrap_or(msgid));
+    // A second relay copy goes under "<id>-again" and its row is under <id>. A sender's own id may end so too.
+    if let (Ok(None), Some(first)) = (&found, named.and_then(|id| id.strip_suffix("-again"))) {
+        found = store.jekt_peer_message(sender, first);
+    }
+    match found {
         Ok(Some((to, state, at))) if open || gave_up || state != "held" => Ok(json!({ "msgid": msgid, "to": to, "state": state, "at": at.map(|ms| ms / 1000) })),
         _ => Ok(told),
     }
