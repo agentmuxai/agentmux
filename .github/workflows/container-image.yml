@@ -259,7 +259,7 @@ jobs:
         run: |
           {
             echo 'args<<EOF'
-            sed -n 's#^ARG \(RUST_IMAGE\|NODE_IMAGE\)=public\.ecr\.aws/docker/#\1=mirror.gcr.io/#p' docker/Dockerfile.agent-agentmux
+            sed -nE 's#^ARG (RUST_IMAGE|NODE_IMAGE)=public\.ecr\.aws/docker/#\1=mirror.gcr.io/#p' docker/Dockerfile.agent-agentmux
             echo 'EOF'
           } >> "$GITHUB_OUTPUT"
 
