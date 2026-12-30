@@ -98,7 +98,7 @@ fn end_if_refused(sent: &InjectionRequest, outcome: &ForwardOutcome) -> bool {
 /// Whether a peer's answer to an attempt says it delivered the message to its agent: `success`, not held, and for the answer to a
 /// copy (it already had the message) only when it says `delivered`. A refusal, a held message, a receipt, an unsure copy answer and
 /// the relay's "queued" answer (a peer that sent the message on to the cloud relay: no receiver has it yet) say nothing of the kind.
-fn answered_as_delivered(body: &serde_json::Value) -> bool {
+pub(super) fn answered_as_delivered(body: &serde_json::Value) -> bool {
     let said = |key: &str| body.get(key).and_then(|v| v.as_bool());
     said("success") == Some(true)
         && body.get("lan_peers").is_none()

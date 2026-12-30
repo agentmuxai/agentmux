@@ -9,6 +9,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type 
 import { Button, IconButton, MenuTrigger, Select, SidePanel, TextArea } from "@/app/element/ui";
 import { tip } from "@/app/element/tip";
 import { t as tr } from "@/app/i18n/i18n";
+import { holdUnsaved } from "@/app/view/editor/unsaved-holders";
 import { createBlock } from "@/app/store/block-layout-actions";
 import { openLink } from "@/app/store/misc-utils";
 import { onMuxEvent } from "@/app/store/mps";
@@ -746,6 +747,7 @@ function DrawerHistory(props: { m: DrawerState }): JSX.Element {
 export function KanbanDrawer(props: DrawerProps): JSX.Element {
     const m = createDrawerState(props);
     let panel: HTMLElement | undefined;
+    const hold = holdUnsaved(() => (m.text().trim() ? tr("unsaved.note") : null));
     createEffect(
         on(
             () => props.place,
@@ -759,7 +761,10 @@ export function KanbanDrawer(props: DrawerProps): JSX.Element {
     );
     return (
         <SidePanel
-            ref={(el) => (panel = el)}
+            ref={(el) => {
+                panel = el;
+                hold(el);
+            }}
             class="kanban-drawer"
             label={tr("kanban.drawer.taskLabel", { ref: refOf(m.t()).replace(/^#/, "") })}
             lead={

@@ -12,7 +12,8 @@
 //!   running command is moved to the background, `{status, end_time}` when it
 //!   ends (`completed`, `failed`, `killed`).
 //! - `task_notification` — `task_id`, `tool_use_id`, final `status`
-//!   (`completed`, `failed`, `stopped`) and a `summary`.
+//!   (`completed`, `failed`, `stopped`) and a `summary`. With the `reason` `unfinished_at_resume` it is no
+//!   end: a CLI that was started again says it of every call the one before it had not seen end.
 //!
 //! These arrive on the PARENT agent's stream even for tasks a subagent owns.
 //! Before this module nothing read them: the registry learned about a
@@ -58,6 +59,8 @@ pub(crate) enum TaskFeedEvent {
         tool_use_id: Option<String>,
         status: BackgroundTaskStatus,
     },
+    /// The CLI was started again and does not know what became of a call of the one before it, which may still run.
+    LostSight { tool_use_id: String },
     /// `background_tasks_changed`: the CLI's full list of live tasks.
     Snapshot { live: Vec<String> },
     /// A turn boundary (`result`, or a new session segment's `init`), where
@@ -140,6 +143,9 @@ pub(crate) fn parse(line: &Value) -> Option<TaskFeedEvent> {
         "task_notification" => {
             let status = terminal_status(str_field(line, "status").unwrap_or(""));
             let tool_use_id = str_field(line, "tool_use_id").map(str::to_string);
+            if str_field(line, "reason") == Some("unfinished_at_resume") {
+                return tool_use_id.map(|tool_use_id| TaskFeedEvent::LostSight { tool_use_id });
+            }
             Some(TaskFeedEvent::Ended {
                 task_id,
                 tool_use_id,
@@ -273,6 +279,7 @@ impl TaskFeed {
                     None => false,
                 }
             }
+            TaskFeedEvent::LostSight { tool_use_id } => super::background_task_sweep::ended_out_of_sight(store, block_id, &tool_use_id, now_ms),
             TaskFeedEvent::Snapshot { live } => {
                 // Settle what already vanished in an earlier snapshot and is
                 // still missing, before marking what vanished in this one.
@@ -787,6 +794,28 @@ mod tests {
                 .status,
             BackgroundTaskStatus::Stopped
         );
+    }
+
+    /// What the CLI prints as it is started again, for a call it had not seen end (2.1.354).
+    fn unfinished(tool: &str) -> Value {
+        json!({"type":"system","subtype":"task_notification","task_id":"b00mm13zx","tool_use_id":tool,"status":"stopped",
+               "reason":"unfinished_at_resume","output_file":"","summary":"Background shell command didn't finish before the previous session ended"})
+    }
+
+    /// The agent was stopped and started again while its background calls went on.
+    #[test]
+    fn a_call_that_still_runs_when_the_agent_starts_again_stays_running() {
+        let store = store();
+        let now = agentmux_common::time::now_ms();
+        for (id, pid) in [("runs", std::process::id()), ("gone", u32::MAX - 1)] {
+            store.background_task_observe(id, "blk", "task dev", now, now).unwrap();
+            store.background_task_set_pid(id, i64::from(pid)).unwrap();
+        }
+        let mut feed = TaskFeed::default();
+        assert!(!feed.apply(&store, None, "blk", &unfinished("runs"), now + 10));
+        assert!(feed.apply(&store, None, "blk", &unfinished("gone"), now + 10));
+        let ended = |id: &str| store.background_task_get(id).unwrap().unwrap().ended_at_ms;
+        assert_eq!((ended("runs"), ended("gone")), (None, Some(now + 10)));
     }
 
     // --- `background_tasks_changed` snapshots -------------------------------

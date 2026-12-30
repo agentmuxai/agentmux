@@ -74,7 +74,8 @@ pub(crate) fn rules_of(graph: &Value) -> Vec<GateRule> {
             };
             let window_secs = g.get("window_hours").and_then(Value::as_i64).filter(|h| *h > 0).map_or(DEFAULT_QUOTE_WINDOW_SECS, |h| h * 3600);
             let by = g.get("by").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
-            Some(GateRule { id, after, who, resets_on, needs_marks, window_secs, by })
+            let from_start = g.get("from_start").and_then(Value::as_bool).unwrap_or(false);
+            Some(GateRule { id, after, who, resets_on, needs_marks, window_secs, by, from_start })
         })
         .collect()
 }
@@ -94,14 +95,14 @@ pub(crate) fn head_key_since(t: &BoardTask, since: Option<i64>) -> String {
 
 // ---- what the counts take from the marks ----
 
-/// The counts of the gates that need marks, for `kanban.stage-counts`: a gate with no mark on the board stays "rule only"; one
-/// with marks is tracked, counting the tasks at its stage that have no counted `passed` mark (§2.2). `placed` is the tasks the
-/// counts cover, each with the stage source it sits in.
+/// The counts of the gates that need marks, for `kanban.stage-counts`: a gate with no mark on the board stays "rule only"
+/// (unless it is counted from the start); one with marks is tracked, counting the tasks at its stage that have no
+/// counted `passed` mark (§2.2). `placed` is the tasks the counts cover, each with the stage source it sits in.
 pub(crate) fn marked_gate_entries(rules: &[GateRule], marks: &[GateMark], placed: &[(&BoardTask, &'static str)], now: i64) -> Vec<Value> {
     let mut out = Vec::new();
     for rule in rules.iter().filter(|r| r.needs_marks && r.who != GateWho::Computed) {
         let of_gate: HashMap<&str, &GateMark> = marks.iter().filter(|m| m.gate == rule.id).map(|m| (m.work_id.as_str(), m)).collect();
-        if of_gate.is_empty() {
+        if of_gate.is_empty() && !rule.from_start {
             continue;
         }
         let (mut waiting, mut failing, mut passed_recent) = (0i64, 0i64, 0i64);

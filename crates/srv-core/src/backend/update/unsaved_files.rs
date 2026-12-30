@@ -27,6 +27,10 @@ pub fn init(store: Arc<Store>, page_open: fn() -> bool) {
     *PAGE_OPEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(page_open);
 }
 
+pub(super) fn store() -> Option<Arc<Store>> {
+    STORE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 /// Whether unsaved files can be waited for. A Headless server's page keeps its text over the restart, and a tab that
 /// was closed leaves its count behind with nothing to clear it: with no page open, the wait would never end.
 fn can_wait(headless: bool, page_open: bool) -> bool {
@@ -49,7 +53,7 @@ pub fn count(store: &Store) -> (u64, bool) {
 
 /// What a restart waits for: the unsaved files with their number, or with none when it couldn't be read. `None`: nothing.
 pub(super) fn waiting_on() -> Option<WaitingOn> {
-    let store = STORE.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+    let store = store()?;
     let page_open = *PAGE_OPEN.lock().unwrap_or_else(|e| e.into_inner());
     let headless = matches!(super::check::install_kind(), InstallKind::HeadlessUser { .. } | InstallKind::HeadlessService { .. });
     if !can_wait(headless, page_open.is_some_and(|open| open())) {

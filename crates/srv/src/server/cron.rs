@@ -853,6 +853,8 @@ pub(super) async fn run_job_now(state: &AppState, job: &CronJob, triggered_by: &
     let (outcome, error) = match &fired.outcome {
         Some(FireOutcome::Delivered { .. }) => ("delivered", None),
         Some(FireOutcome::Missed { .. }) => ("missed", Some(format!("agent {} is not running", job.target))),
+        Some(FireOutcome::Held) => ("held", Some(format!("agent {} can't take it now; it is sent when it can", job.target))),
+        Some(FireOutcome::PassedOn) => ("held", Some(format!("the computer agent {} is on holds it", job.target))),
         Some(FireOutcome::Failed { error }) => ("failed", Some(error.clone())),
         None => ("failed", Some("no way to deliver".to_string())),
     };

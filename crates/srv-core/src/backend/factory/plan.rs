@@ -105,6 +105,9 @@ pub struct PlanGate {
     /// The agents (ids or slugs) that may mark a gate an agent attests; empty: any agent that can see the board.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub by: Vec<String>,
+    /// A gate that waits on marks is counted from the start, not only once one has been marked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_start: bool,
 }
 
 /// A seat the factory staffs.
@@ -191,19 +194,22 @@ impl Plan {
     /// A gate's fields with the defaults filled in: an agent attests it with a mark that no new head clears.
     pub fn gate_filled(g: &PlanGate) -> PlanGate {
         let pick = |v: &str, d: &str| if v.trim().is_empty() { d.to_string() } else { v.trim().to_string() };
+        let needs = pick(&g.needs, "marks");
         PlanGate {
+            from_start: g.from_start && needs == "marks",
             id: g.id.trim().to_string(),
             label: if g.label.trim().is_empty() { g.id.trim().to_string() } else { g.label.trim().to_string() },
             after: g.after.trim().to_string(),
             who: pick(&g.who, "agent"),
-            needs: pick(&g.needs, "marks"),
+            needs,
             resets_on: pick(&g.resets_on, "none"),
             by: g.by.iter().map(|a| a.trim().to_string()).filter(|a| !a.is_empty()).collect(),
         }
     }
 
     /// The graph the Factory pane reads: one node per source, the edges, and the gates after their sources.
-    /// A gate the Kanban computes is tracked from the start; one that waits on a mark is tracked once a mark exists.
+    /// A gate the Kanban computes is tracked from the start; one that waits on a mark is tracked once a mark exists,
+    /// unless it is counted from the start.
     pub fn graph_json(&self) -> Value {
         let nodes: Vec<Value> = SOURCES.iter().map(|s| json!({ "id": s, "stage": s })).collect();
         let edges: Vec<Value> = self.edges_or_default().iter().map(|e| json!({ "from": e.from, "to": e.to, "kind": e.kind })).collect();
@@ -216,13 +222,16 @@ impl Plan {
                     "id": g.id,
                     "label": g.label,
                     "after": g.after,
-                    "tracked": g.needs == "computed",
+                    "tracked": g.needs == "computed" || g.from_start,
                     "who": g.who,
                     "needs": g.needs,
                     "resets_on": g.resets_on,
                 });
                 if !g.by.is_empty() {
                     gate["by"] = json!(g.by);
+                }
+                if g.from_start {
+                    gate["from_start"] = json!(true);
                 }
                 gate
             })
@@ -294,6 +303,7 @@ impl Plan {
                         needs: text(g, "needs"),
                         resets_on: text(g, "resets_on"),
                         by: g["by"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default(),
+                        from_start: g["from_start"].as_bool().unwrap_or(false),
                     })
                     .collect()
             })

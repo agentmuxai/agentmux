@@ -13,6 +13,7 @@ use super::*;
 use crate::backend::storage::agents::test_agent_def;
 use crate::backend::storage::lan_peer_pin_installs::PinInstall;
 use crate::server::lan_gate::test_support::peer_id;
+use crate::server::reactive::deliver;
 use crate::server::tests::test_state;
 
 const WORDS: &str = "back at work";
@@ -76,14 +77,18 @@ impl Rig {
     /// What the agent sends from its new computer: a LAN signature that holds, and a local signature made with the key
     /// it has there, which is not the one on file here.
     fn request(&self, msgid: &str) -> InjectionRequest {
+        self.request_saying(msgid, WORDS)
+    }
+
+    fn request_saying(&self, msgid: &str, words: &str) -> InjectionRequest {
         let ts = agentmux_common::time::now_secs();
         InjectionRequest {
             target_agent: self.lead.clone(),
-            message: WORDS.into(),
+            message: words.into(),
             source_agent: Some(self.name.into()),
             request_id: Some(msgid.into()),
             ts_secs: Some(ts),
-            lan_sig: sign_lan_jekt(&self.private, msgid, self.name, &self.lead, ts, WORDS),
+            lan_sig: sign_lan_jekt(&self.private, msgid, self.name, &self.lead, ts, words),
             jekt_sig: Some("made with another key".into()),
             delivery_tier: Some("lan".into()),
             lan_origin: LanOrigin::Install(self.install.clone()),
@@ -113,6 +118,95 @@ impl Rig {
 }
 
 const REFUSED: &str = "signature failed verification";
+
+/// The lead runs here, and what it is given is kept.
+fn lead_is_listening(rig: &mut Rig) -> Arc<std::sync::Mutex<Vec<String>>> {
+    let given: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+    let sink = given.clone();
+    let handler = Box::leak(Box::new(crate::backend::reactive::handler::ReactiveHandler::new()));
+    handler.set_message_sender(Arc::new(move |_, message, _, _, _| {
+        sink.lock().unwrap().push(message.to_string());
+        Ok(crate::backend::reactive::types::SenderDelivery::Delivered)
+    }));
+    handler.register_agent(&rig.lead, &format!("block-{}", rig.lead), None).unwrap();
+    rig.state.reactive_handler = handler;
+    given
+}
+
+#[derive(Clone, Default)]
+struct Log(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Log {
+    type Writer = Log;
+    fn make_writer(&'a self) -> Log {
+        self.clone()
+    }
+}
+
+/// A message its sender held was delivered, and the sender ended before it heard so. It sends the message again, signed afresh and with
+/// the note that it was sent earlier: the agent has it once, the sender hears that it was delivered, and the log says so.
+#[tokio::test]
+async fn a_held_message_sent_again_by_a_sender_that_restarted_is_given_once() {
+    let mut rig = moved("mvd-again");
+    let given = lead_is_listening(&mut rig);
+    let log = Log::default();
+    let _guard = tracing::subscriber::set_default(tracing_subscriber::fmt().with_writer(log.clone()).with_ansi(false).finish());
+    let first = deliver(&rig.state, ReactiveAuthVia::LanKey, "", rig.request("m-again")).await;
+    assert_eq!((first["success"].as_bool(), first["duplicate"].as_bool()), (Some(true), None), "{first}");
+
+    let note = crate::muxbus::delivery_status::notes::delayed_prefix(Some(0), 600_000);
+    let again = deliver(&rig.state, ReactiveAuthVia::LanKey, "", rig.request_saying("m-again", &format!("{note}{WORDS}"))).await;
+    assert_eq!((again["success"].as_bool(), again["duplicate"].as_bool()), (Some(true), Some(true)), "{again}");
+    let given = given.lock().unwrap();
+    assert_eq!(given.len(), 1, "{given:?}");
+    assert!(given[0].contains("TRUST=lan-verified"), "{given:?}");
+    let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert!(log.contains("was sent again: not delivered again") && log.contains("m-again"), "{log}");
+}
+
+/// Other words under the id of a delivered message are not that message: they still reach the agent.
+#[tokio::test]
+async fn other_words_under_the_same_id_still_reach_the_agent() {
+    let mut rig = moved("mvd-other");
+    let given = lead_is_listening(&mut rig);
+    for words in [WORDS, "something else"] {
+        let answer = deliver(&rig.state, ReactiveAuthVia::LanKey, "", rig.request_saying("m-other", words)).await;
+        assert_eq!((answer["success"].as_bool(), answer["duplicate"].as_bool()), (Some(true), None), "{words}: {answer}");
+    }
+    let given = given.lock().unwrap();
+    assert_eq!(given.len(), 2, "{given:?}");
+    assert!(given[1].contains("something else"), "{given:?}");
+}
+
+/// The files of the first copy were cut off: the copy with all of them is delivered, and the one after that is not.
+#[tokio::test]
+async fn a_message_whose_files_were_cut_off_does_not_stand_for_the_whole_one() {
+    let mut rig = moved("mvd-cut");
+    let given = lead_is_listening(&mut rig);
+    let store = crate::backend::attachments::init(rig.state.broker.clone(), rig.state.config_watcher.clone());
+    // Bytes no other test sends: the store is the whole process's.
+    let bytes: &[u8] = b"the files of a message whose first copy was cut off";
+    let sha256 = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(bytes));
+    let files = vec![JektFile { sha256: sha256.clone(), name: "notes.txt".into(), size: bytes.len() as u64 }];
+    let copy = || InjectionRequest { files: Some(files.clone()), ..rig.request(&bind_msgid("m-cut", &files)) };
+    for (arrives, duplicate, times) in [(&bytes[..10], None, 1), (bytes, None, 2), (bytes, Some(true), 2)] {
+        let mut reader = arrives;
+        let answer = crate::server::jekt_files::receive(&rig.state, ReactiveAuthVia::LanKey, "", copy(), &mut reader).await;
+        assert_eq!((answer["success"].as_bool(), answer["duplicate"].as_bool()), (Some(true), duplicate), "{answer}");
+        assert_eq!(given.lock().unwrap().len(), times, "{answer}");
+        assert_eq!(store.store().find_blob(&sha256).is_some(), arrives.len() == bytes.len(), "{answer}");
+    }
+}
 
 #[tokio::test]
 async fn a_moved_agent_is_judged_by_its_lan_proof() {

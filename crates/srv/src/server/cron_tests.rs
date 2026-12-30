@@ -320,10 +320,91 @@ async fn fire_a_prompt_at(registered: Option<bool>) -> FiredPrompt {
     }
 }
 
+/// A scheduled prompt whose agent can't take it at that moment (its pane is open, its controller is not there yet) is
+/// held, one copy however many slots come due, and delivered once when the agent can.
+#[tokio::test]
+async fn a_scheduled_prompt_to_an_agent_that_is_starting_waits_and_arrives_once() {
+    use crate::backend::reactive::controller_wait::{testing, NO_CONTROLLER};
+    use crate::backend::storage::jekt_seen::HeldFate;
+    // What delivers a message is one for the whole process, and the tests beside this one set their own.
+    if crate::test_support::ran_in_own_process() {
+        return;
+    }
+    let mut state = crate::server::tests::test_state();
+    crate::server::cron::use_test_store_for_jobs(&mut state);
+    state.reactive_handler = Box::leak(Box::new(crate::backend::reactive::handler::ReactiveHandler::new()));
+    state.cron_scheduler = crate::backend::cron::CronScheduler::new(
+        Some(state.mstore.clone()),
+        reqwest::Client::new(),
+        String::new(),
+        "test-secret-key".to_string(),
+        state.broker.clone(),
+    );
+    let ready = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let received = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let (has, got) = (ready.clone(), received.clone());
+    state.reactive_handler.set_message_sender(Arc::new(move |block_id, message, _, _, _| {
+        if !has.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(format!("{NO_CONTROLLER} {block_id}"));
+        }
+        got.lock().unwrap().push(message.to_string());
+        Ok(crate::backend::reactive::types::SenderDelivery::Delivered)
+    }));
+    for (uid, slug) in [("uid-starting-owner", "starting-owner"), ("starting-target", "starting-target")] {
+        let mut def = test_agent_def(uid, slug, "claude", "agent", 1, "");
+        def.slug = slug.to_string();
+        state.mstore.agent_def_insert(&mut def).unwrap();
+    }
+    state.mstore.attach_token_index().unwrap();
+    let owner = state.mstore.agent_token_ensure("uid-starting-owner").unwrap();
+    let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+    state.mstore.insert(&mut block).unwrap();
+    state.reactive_handler.register_agent_full("starting-target", &block.oid, None, 0, None, Some("starting-target"), "test").unwrap();
+    testing::without_controller(&block.oid);
+    let ledger = RunLedger::new(state.identity_store.clone(), Some(state.mstore.clone()), state.broker.clone());
+    ledger.install_jobs(state.mstore.clone());
+    state.cron_scheduler.install_runs(ledger.clone());
+    crate::drone::host::install(&state);
+    crate::server::job_actions::install(&state);
+    let id = create(
+        &state,
+        &owner,
+        json!({
+            "name": "starting prompt", "target": "starting-target", "target_uid": "starting-target",
+            "created_by": "starting-owner",
+        }),
+    )
+    .await;
+    let job = state.mstore.cron_get(&id).unwrap().unwrap();
+    state.cron_scheduler.cancel_job(&id);
+
+    let first = state.cron_scheduler.fire(&job, crate::backend::cron::Slot::Scheduled(1)).await;
+    assert_eq!(first.outcome, Some(crate::backend::cron::FireOutcome::Held));
+    let run_id = first.run_id.unwrap();
+    let second = state.cron_scheduler.fire(&job, crate::backend::cron::Slot::Scheduled(2)).await;
+    assert_eq!(second.outcome, None, "no second copy");
+    let held = state.mstore.jekt_held_for_target("starting-target", 10).unwrap();
+    assert_eq!(held.len(), 1);
+    assert_eq!(state.mstore.jekt_held_fate(&run_id, agentmux_common::time::now_secs()).unwrap(), HeldFate::Waiting);
+
+    testing::controller_arrived(&block.oid);
+    ready.store(true, std::sync::atomic::Ordering::SeqCst);
+    crate::server::jekt_held::replay_pass(&state).await;
+    crate::server::jekt_held::replay_pass(&state).await;
+    assert_eq!(received.lock().unwrap().len(), 1, "delivered once");
+    let run = ledger.store().job_run_get(&run_id).unwrap().unwrap();
+    assert_eq!(run.state, crate::backend::storage::job_runs::state::RUNNING);
+    assert_eq!(state.mstore.cron_get(&id).unwrap().unwrap().fire_count, 1);
+}
+
 /// The prompt a scheduled one-step Message sends carries its run id (the
 /// jobs ledger's closing line), while a slash command is left exactly as written.
 #[tokio::test]
 async fn a_scheduled_prompt_carries_its_run_line_and_a_slash_command_stays() {
+    // What delivers a message is one for the whole process, and the tests beside this one set their own.
+    if crate::test_support::ran_in_own_process() {
+        return;
+    }
     let block = "b-scheduled-line";
     let uid = "uid-scheduled-line";
     let mut state = crate::server::tests::test_state();

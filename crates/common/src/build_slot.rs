@@ -1322,7 +1322,8 @@ mod tests {
         let (name, text) = queue_tickets(&root).remove(0);
         assert!(text.contains("true"), "the ticket says who waits and for what: {text:?}");
         std::fs::remove_file(root.join("queue").join(&name)).unwrap();
-        wait_for("the ticket again", || !queue_tickets(&root).is_empty());
+        // Not its name alone: the file is there a moment before its text is.
+        wait_for("the ticket again", || queue_tickets(&root).first().is_some_and(|t| !t.1.is_empty()));
         assert_eq!(queue_tickets(&root), vec![(name, text)], "back under its own name, with its text");
         assert_eq!(waiter.wait_with_output().unwrap().status.code(), Some(0));
         holder.wait_with_output().unwrap();

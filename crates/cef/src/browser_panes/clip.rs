@@ -815,6 +815,20 @@ pub(crate) fn apply_overlay_clip_on_ui_thread(
     true
 }
 
+/// macOS: cut pane `label`, just shown, as its window's overlays are now, none included. A mask stays on the pane's
+/// own window while the pane is hidden, where no clip reaches it, so the hole the tab switch cover cut was kept
+/// when the tab it covered was then closed: the pane came back blank and dead to the mouse.
+#[cfg(target_os = "macos")]
+pub(crate) fn cut_shown_pane(state: &Arc<AppState>, window_label: &str, label: &str) {
+    if state.pane_overlay_rects.lock().get(window_label).is_some_and(|rects| !rects.is_empty()) {
+        return apply_published_overlays(state, window_label);
+    }
+    let wnum = state.browser_pane_overlay_wnums.lock().get(label).copied().unwrap_or(0);
+    let rect = state.browser_pane_physical_rects.lock().get(label).copied().unwrap_or_default();
+    let routing = overlay_holes::mouse_routing(&[]);
+    crate::ui_tasks::pane_hole_mask::apply_pane_overlay_hole_mask(wnum, rect, &[], routing);
+}
+
 /// Cut a window's panes from the overlays it last published, now, on every platform. A pane that becomes live while
 /// something covers its window (the window-tab switch cover) is created shown at its rect, above the app page, and
 /// the clip that went up before it existed never reached it; nothing re-sends that clip, because the overlays did

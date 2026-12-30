@@ -31,7 +31,7 @@ pub struct Handler {
     /// (a respawn). Empty for blocks the server has no row for (quick-launch
     /// panes, PTY shells), which are then reachable by name only.
     uid_to_block: HashMap<String, String>,
-    block_to_uid: HashMap<String, String>,
+    pub(super) block_to_uid: HashMap<String, String>,
     /// A stored agent's UID → the reserved names it had when srv started, which it keeps (`reserved_names::kept_names`).
     pub(super) reserved_kept: HashMap<String, Vec<String>>,
     /// Lowercased name → every block bound to it. A name may hold several
@@ -49,6 +49,7 @@ pub struct Handler {
     /// When set, it is tried before the PTY keystroke path so messages reach (and
     /// steer) agents that have no terminal. See `set_message_sender`.
     pub(super) message_sender: Option<MessageSender>,
+    pub(super) copy_keeper: Option<super::queued_copy::CopyKeeper>,
     /// Queries a resolved delivery target's own live identity before
     /// delivering, as a check independent of this handler's own
     /// `uid_to_block` / `name_to_blocks` registry. See
@@ -177,6 +178,7 @@ impl Handler {
             agent_info: HashMap::new(),
             input_sender: None,
             message_sender: None,
+            copy_keeper: None,
             agent_identity_confirmer: None,
             stable_agent_identity_confirmer: None,
             display_identity_confirmer: None,
@@ -410,9 +412,7 @@ impl Handler {
         }
 
         // 4. Replace the display binding; set or keep the stable one.
-        let stable_final: Option<String> = stable
-            .map(str::to_string)
-            .or_else(|| prev.as_ref().and_then(|p| p.stable.clone()));
+        let stable_final: Option<String> = stable.map(str::to_string).or_else(|| prev.as_ref().and_then(|p| p.stable.clone()));
         if let Some(prev) = &prev {
             for key in prev.keys() {
                 self.unbind_name(&key, block_id);
@@ -432,6 +432,7 @@ impl Handler {
         if let Some(u) = &effective_uid {
             self.uid_to_block.insert(u.clone(), block_id.to_string());
             self.block_to_uid.insert(block_id.to_string(), u.clone());
+            super::held_notes::adopt_waiting(u, block_id);
         }
 
         let now = now_unix_millis();
@@ -774,6 +775,15 @@ impl Handler {
         self.inject_message_inner(req, Some("held_delivered"), Some("held_retry"))
     }
 
+    /// [`Self::inject_held`] for a row that goes ahead of a message being sent now: neither limited nor counted, so that
+    /// one has what it would have had. Such rows were taken in earlier, and each send brings only a few.
+    pub fn inject_held_ahead(&mut self, req: InjectionRequest) -> InjectionResponse {
+        let kept = std::mem::replace(&mut self.rate_limiter, RateLimiter::new(RATE_LIMIT_MAX));
+        let response = self.inject_held(req);
+        self.rate_limiter = kept;
+        response
+    }
+
     /// Get agent registration by block ID.
     #[allow(dead_code)]
     pub fn get_agent_by_block(&self, block_id: &str) -> Option<&AgentRegistration> {
@@ -1077,6 +1087,11 @@ impl ReactiveHandler {
 
     pub fn set_message_sender(&self, sender: MessageSender) {
         self.inner.lock().set_message_sender(sender);
+    }
+
+    /// Who keeps the disk copy of a queued message.
+    pub fn set_copy_keeper(&self, keeper: super::queued_copy::CopyKeeper) {
+        self.inner.lock().copy_keeper = Some(keeper);
     }
 
     pub fn set_agent_identity_confirmer(&self, confirmer: AgentIdentityConfirmer) {
@@ -1409,6 +1424,13 @@ impl ReactiveHandler {
     /// See [`Handler::inject_held`].
     pub fn inject_held(&self, req: InjectionRequest) -> InjectionResponse {
         let resp = self.inner.lock().inject_held(req);
+        self.after_delivery(&resp);
+        resp
+    }
+
+    /// See [`Handler::inject_held_ahead`].
+    pub fn inject_held_ahead(&self, req: InjectionRequest) -> InjectionResponse {
+        let resp = self.inner.lock().inject_held_ahead(req);
         self.after_delivery(&resp);
         resp
     }

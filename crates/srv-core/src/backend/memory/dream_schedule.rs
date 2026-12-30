@@ -10,6 +10,8 @@
 //! Not here yet (step 4 of the build): the pull-forward into a quota window about to reset, and the cheaper-route
 //! choice beyond the `cheaper_route` flag below.
 
+use std::collections::HashMap;
+
 use crate::backend::storage::dreams::{memory_kind, trigger, Dream};
 
 /// What is true of the machine and the settings right now.
@@ -158,6 +160,44 @@ pub fn host_under_load(cpu_percent: f32, available_bytes: u64, total_bytes: u64)
 /// in the person's local time by the caller, so the sweep follows their day, not UTC.
 pub fn nightly_due(last_sweep_local_day: Option<i64>, today_local_day: i64) -> bool {
     last_sweep_local_day.is_none_or(|d| d < today_local_day)
+}
+
+/// How long after an agent's last turn it counts as idle (T2).
+pub const IDLE_AFTER_MS: i64 = 30 * 60_000;
+/// Enough has built up (T3): this many memory versions, or this many changed bytes, since the last pass.
+pub const BUILT_UP_VERSIONS: usize = 5;
+pub const BUILT_UP_BYTES: u64 = 8 * 1024;
+
+/// Whether an agent has been idle long enough for T2. One whose last turn cannot be told is not.
+pub fn idle_due(last_turn_ms: Option<i64>, now_ms: i64) -> bool {
+    last_turn_ms.is_some_and(|at| now_ms.saturating_sub(at) >= IDLE_AFTER_MS)
+}
+
+/// Whether enough has built up in a memory for T3.
+pub fn built_up(versions: usize, changed_bytes: u64) -> bool {
+    versions >= BUILT_UP_VERSIONS || changed_bytes >= BUILT_UP_BYTES
+}
+
+/// How much of a note one version changed: the bytes of the lines it added or of the lines it took away, whichever is
+/// more, each line counted as often as it occurs. A line moved is no change.
+pub fn changed_bytes(old: &str, new: &str) -> u64 {
+    let mut count: HashMap<&str, i64> = HashMap::new();
+    for line in old.lines() {
+        *count.entry(line).or_default() -= 1;
+    }
+    for line in new.lines() {
+        *count.entry(line).or_default() += 1;
+    }
+    let (mut added, mut removed) = (0u64, 0u64);
+    for (line, n) in count {
+        let bytes = (line.len() as u64).saturating_mul(n.unsigned_abs());
+        if n > 0 {
+            added += bytes;
+        } else {
+            removed += bytes;
+        }
+    }
+    added.max(removed)
 }
 
 #[cfg(test)]

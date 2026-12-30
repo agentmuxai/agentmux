@@ -48,6 +48,10 @@ impl ServerHooks for Hooks {
         Box::pin(super::jekt_cold::hold_relayed(req))
     }
 
+    fn waits_in_a_queue(&self, mstore: &Store, id: &str) -> bool {
+        super::jekt_queued::is_waiting(mstore, id)
+    }
+
     fn settle_files(&self, req: &InjectionRequest, delivered: bool) {
         super::jekt_files::settle(req, delivered);
     }

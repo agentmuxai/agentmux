@@ -12,7 +12,7 @@ import { loadOlderAgentHistory } from "../agent-input-history";
 import type { ComposerCtx } from "./composer-context";
 import type { Recalled } from "../hooks/recall-waiting";
 import { noteSuggestionTaken } from "../hooks/next-prompt-feedback";
-import { acceptCompletion, handleSend, setComposerValue, undoComposer, writeComposerValue } from "./composer-actions";
+import { acceptCompletion, handleSend, setComposerValue, stashDraft, undoComposer, writeComposerValue } from "./composer-actions";
 
 /** Backspace at the very start of the text, with nothing selected, moves into the attachment tray (Slack's pattern; spec §5.9). */
 function keyBackspaceToTray(c: ComposerCtx, e: KeyboardEvent): boolean {
@@ -157,21 +157,26 @@ function keyHistoryWalk(c: ComposerCtx, e: KeyboardEvent): boolean {
     if (e.key === "ArrowUp" && c.historyAgent && hist.pos <= 10 && caretAtStart) {
         void loadOlderAgentHistory(c.historyAgent);
     }
-    // Older: a partially typed draft is stashed (restorable with ArrowDown), and the caret lands at
-    // position 0 so a repeated ArrowUp steps back again at once.
+    // Older: a partially typed draft is stashed (ArrowDown or Esc bring it back, and so does sending the older message),
+    // and the caret lands at position 0 so a repeated ArrowUp steps back again at once.
     if (e.key === "ArrowUp" && hist.pos > 0 && caretAtStart) {
-        if (!navigating) hist.draft = ta.value;
+        // An edited sent message with a draft already set aside: there is one slot, so looking back again would let one
+        // of the two go. The key does nothing; Esc or sending brings the draft back.
+        if (!navigating && !!hist.draft && !empty && ta.value !== hist.draft) return false;
+        if (!navigating && !hist.draft) stashDraft(c, ta.value);
         hist.pos--;
         e.preventDefault();
-        setComposerValue(c, sentHistory[hist.pos], "start");
+        setComposerValue(c, sentHistory[hist.pos], "start", false, true);
         return true;
     }
     // Newer: only while navigating, and only once there is truly nowhere left below.
     if (e.key === "ArrowDown" && navigating && (caretAtEnd || (caretAtStart && currentIsSingleLine))) {
         hist.pos++;
         e.preventDefault();
-        const atLiveDraft = hist.pos >= sentHistory.length;
-        setComposerValue(c, atLiveDraft ? hist.draft : sentHistory[hist.pos], atLiveDraft ? "end" : "start");
+        if (hist.pos >= sentHistory.length) {
+            setComposerValue(c, hist.draft);
+            stashDraft(c, "");
+        } else setComposerValue(c, sentHistory[hist.pos], "start", false, true);
         return true;
     }
     return false;
@@ -201,7 +206,13 @@ function keyEscape(c: ComposerCtx, e: KeyboardEvent): boolean {
     if (e.key !== "Escape") return false;
     const ta = c.textarea();
     if (!ta) return true;
-    if (ta.value.trim().length > 0) {
+    if (c.hist.draft) {
+        // Back to what was being typed before a sent message was looked at.
+        e.preventDefault();
+        setComposerValue(c, c.hist.draft, "end", true);
+        c.hist.pos = c.sentHistory.length;
+        stashDraft(c, "");
+    } else if (ta.value.trim().length > 0) {
         e.preventDefault();
         c.escClearedDraft = ta.value;
         c.undoWhile = "";
@@ -209,7 +220,6 @@ function keyEscape(c: ComposerCtx, e: KeyboardEvent): boolean {
         c.setIsBangCmd(false);
         // Clearing exits history navigation. It dispatches no `input`, so handleInput's reset would not fire.
         c.hist.pos = c.sentHistory.length;
-        c.hist.draft = "";
         // Kick the RAF-debounced typing scroll so the footer's auto-grow collapses and the document stays anchored.
         c.props.onTyping?.();
     } else if (c.props.onStopAgent?.() !== false) {

@@ -97,12 +97,12 @@ fn names_line(names: &[String]) -> String {
     }
 }
 
-/// The dialog's text.
+/// The dialog's text. The count is of Editor files and of other typed text alike, so it says "items".
 pub fn text(q: &Question) -> String {
     let unsaved = match q.unsaved {
         0 => None,
-        1 => Some("1 file has unsaved changes".to_string()),
-        n => Some(format!("{n} files have unsaved changes")),
+        1 => Some("1 item has unsaved changes".to_string()),
+        n => Some(format!("{n} items have unsaved changes")),
     };
     if q.working.is_empty() {
         let unsaved = unsaved.unwrap_or_default();
@@ -338,9 +338,9 @@ mod tests {
     #[test]
     fn the_text_names_who_is_working_and_how_many_agents_stop() {
         let files = text(&Question { working: vec![], agents: 3, unsaved: 1 });
-        assert_eq!(files, "1 file has unsaved changes. Quit AgentMux?\n\nQuitting loses what isn't saved.");
+        assert_eq!(files, "1 item has unsaved changes. Quit AgentMux?\n\nQuitting loses what isn't saved.");
         let both = text(&Question { working: names(&["Korp"]), agents: 1, unsaved: 2 });
-        assert!(both.ends_with("at the next launch. 2 files have unsaved changes, which quitting loses."), "{both}");
+        assert!(both.ends_with("at the next launch. 2 items have unsaved changes, which quitting loses."), "{both}");
         let one = text(&Question { working: names(&["Korp"]), agents: 1, unsaved: 0 });
         assert!(one.starts_with("Korp is working. Quit AgentMux?\n\nThis stops 1 agent. "), "{one}");
         let two = text(&Question { working: names(&["Korp", "Loap"]), agents: 5, unsaved: 0 });

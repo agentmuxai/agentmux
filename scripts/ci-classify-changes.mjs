@@ -66,7 +66,6 @@
  *   docs_index=true|false    run the specs-index generator on all three OSes
  *   cef=true|false           run the agentmux-cef PR checks: tests on Linux and compile check on Windows (R10)
  *   look=true|false          run Browser watch and eval against the real browser engine (R13)
- *   srv=true|false           run the srv binary's tests in one process on Linux (R12)
  *   deps=true|false          run the known-vulnerability check (R11)
  *   proofs=true|false        run the machine-checked proofs (R14)
  *   version_only=true|false  the PR only moves the release version (R7)
@@ -74,11 +73,6 @@
  *   R11 The known-vulnerability check (ci-pr.yml's `advisories`) runs on a PR only when a changed file is a
  *       lock file, a manifest or part of the check itself (DEPENDENCY_INPUTS), and, like every output here, on
  *       anything unrecognised (R2). The nightly and the push to main never depend on this output.
- *
- *   R12 The srv binary's tests also run in ONE process on a PR (ci-pr.yml's `srv tests in one process` step) only when a
- *       changed file is one of the two srv crates or the step's own files (SRV_SINGLE_PROCESS_INPUTS), and, like every
- *       output here, on anything unrecognised (R2). The nightly runs every test in one process; PR CI runs one process per
- *       test, so a test that only passes in a fresh process shows on the PR, not four nights later.
  *
  *   R10 The agentmux-cef crate's PR checks (its tests on Linux in `cef-crate`, its Windows compile check in
  *       `cef-windows`) run only when a changed file is one the crate is built from (CEF_BUILT_FROM), and, like
@@ -239,16 +233,6 @@ const LOOK_INPUTS = [
     /^crates\/common\/src\/(redact|secret_shape|shown_once)\.rs$/,
     /^\.github\/workflows\/ci-pr\.yml$/,
     /^scripts\/ci-classify-changes\./,
-];
-
-/**
- * R12. What can make a srv test depend on the process it runs in: the two srv crates (the core's tests run in the
- * core's own binary, the server layer's in agentmux-srv's), and the step's own workflow, script and this classifier.
- */
-const SRV_SINGLE_PROCESS_INPUTS = [
-    /^crates\/srv(-core)?\//,
-    /^\.github\/workflows\/ci-pr\.yml$/,
-    /^scripts\/(ci-srv-single-process|ci-classify-changes)\./,
 ];
 
 /**
@@ -420,12 +404,6 @@ export function isLookInput(rawPath) {
     return LOOK_INPUTS.some((re) => re.test(p));
 }
 
-/** R12: a file that can make a srv test depend on the process it runs in. */
-export function isSrvSingleProcessInput(rawPath) {
-    const p = normalize(rawPath);
-    return SRV_SINGLE_PROCESS_INPUTS.some((re) => re.test(p));
-}
-
 /** R14: a file the proofs are about. */
 export function isProofInput(rawPath) {
     return PROOF_INPUTS.includes(normalize(rawPath));
@@ -468,7 +446,6 @@ export function classifyChanges(files) {
             docs_index: true,
             cef: true,
             look: true,
-            srv: true,
             deps: true,
             proofs: true,
             reason: "no files resolved — running everything (R2)",
@@ -483,8 +460,6 @@ export function classifyChanges(files) {
     const cef = malformed || paths.some(isCefInput);
     // R2 for the look check too; otherwise only a change to the CEF runtime or to that code runs it (R13).
     const look = malformed || paths.some(isLookInput);
-    // R2 for the srv single-process step too; otherwise only a change to a srv crate or the step's own files runs it (R12).
-    const srv = malformed || paths.some(isSrvSingleProcessInput);
     // R2 for the known-vulnerability check too; otherwise only a change to what it reads runs it (R11).
     const deps = malformed || paths.some(isDependencyInput);
     // R2 for the proofs too; otherwise only a change to what they are about runs them (R14).
@@ -500,7 +475,6 @@ export function classifyChanges(files) {
             docs_index,
             cef,
             look,
-            srv,
             deps,
             proofs,
             reason: `all ${paths.length} changed file(s) are documentation`,
@@ -517,7 +491,6 @@ export function classifyChanges(files) {
             docs_index,
             cef,
             look,
-            srv,
             deps,
             proofs,
             reason: `all ${nonDocs.length} non-doc file(s) are frontend files or script READMEs no Rust crate reads, e.g. ${nonDocs[0]} (R8)`,
@@ -534,7 +507,6 @@ export function classifyChanges(files) {
         docs_index,
         cef,
         look,
-        srv,
         deps,
         proofs,
         // Naming a concrete file makes a wrong decision debuggable from the log
@@ -589,7 +561,6 @@ export function classifyPullFiles(entries) {
             docs_index: false,
             cef: false,
             look: false,
-            srv: false,
             // The release moves only the version lines of the lock files: no dependency changes.
             deps: false,
             proofs: false,
@@ -644,7 +615,6 @@ if (isMain(import.meta.url)) {
     console.log(`docs_index=${result.docs_index}`);
     console.log(`cef=${result.cef}`);
     console.log(`look=${result.look}`);
-    console.log(`srv=${result.srv}`);
     console.log(`deps=${result.deps}`);
     console.log(`proofs=${result.proofs}`);
     console.log(`version_only=${result.version_only}`);

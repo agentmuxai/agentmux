@@ -9,11 +9,11 @@
  * the request the line names.
  */
 
-import { Show, type JSX } from "solid-js";
+import { createSignal, Show, type JSX } from "solid-js";
 
 import { Button } from "@/app/element/ui";
 import { openVaultAt } from "@/app/view/vault/open-vault";
-import { answerUse, declineRequest, sameAgent, vaultRequests, vaultUses } from "@/app/view/vault/vault-store";
+import { denyAsks, denyLostLine, vaultRequests, vaultUses } from "@/app/view/vault/vault-store";
 import { CLIP, clock } from "@/app/view/vault/vault-clip";
 import { Clipped, secondsLeft } from "@/app/view/vault/vault-use-question";
 import type { UseRequest } from "@/types/rpc/UseRequest";
@@ -26,16 +26,24 @@ function Countdown(props: { use: UseRequest }): JSX.Element {
     return <Show when={props.use.goes_ahead}> {t("vaultRowAsks.goesAhead", { time: clock(left()) })}</Show>;
 }
 
-/** What `agent` (its id) waits on with no pane to ask in, if anything; nothing
+/** What `agent` (its permanent id) waits on with no pane to ask in, if anything; nothing
  *  without an agent (its row has a pane, which asks its requests). */
 export function VaultRowAsks(props: { agent?: string }): JSX.Element {
-    const mine = (a: string) => !!props.agent && sameAgent(a, props.agent);
-    const uses = () => vaultUses().filter((u) => !u.block_id && mine(u.agent));
-    const asks = () => vaultRequests().filter((r) => !r.block_id && mine(r.agent));
+    const mine = (r: { agent_uid: string }) => !!props.agent && r.agent_uid === props.agent;
+    const uses = () => vaultUses().filter((u) => !u.block_id && mine(u));
+    const asks = () => vaultRequests().filter((r) => !r.block_id && mine(r));
     const count = () => uses().length + asks().length;
     const first = () => uses()[0]?.entry_label ?? asks()[0]?.label ?? "";
     // Only what this line shows: a request asked in a pane on screen is answered there.
-    const deny = () => Promise.all([...uses().map((u) => answerUse(u.id, "deny").catch(() => {})), ...asks().map((r) => declineRequest(r.id).catch(() => {}))]);
+    // What a Deny that did not arrive was about, and why. Shown while any of it still waits.
+    const [lost, setLost] = createSignal<{ line: string; ids: string[] }>();
+    const deny = async () => {
+        setLost(undefined);
+        const ids = [...uses(), ...asks()].map((r) => r.id);
+        const failure = await denyAsks(uses(), asks());
+        if (failure) setLost({ line: denyLostLine(failure.reason, failure.mayGoAhead), ids });
+    };
+    const notDenied = () => ([...uses(), ...asks()].some((r) => lost()?.ids.includes(r.id)) ? lost()!.line : undefined);
     return (
         <Show when={count() > 0}>
             <span class="vault-row-asks" data-operator-only data-testid="vault-row-asks">
@@ -60,6 +68,13 @@ export function VaultRowAsks(props: { agent?: string }): JSX.Element {
                 <Button tone="attention" density="compact" onClick={() => void openVaultAt(uses()[0]?.id ?? asks()[0]?.id)}>
                     {t("vaultRowAsks.answer")}
                 </Button>
+                <Show when={notDenied()}>
+                    {(line) => (
+                        <span class="vault-row-asks-failed" role="alert">
+                            {line()}
+                        </span>
+                    )}
+                </Show>
             </span>
         </Show>
     );

@@ -9,6 +9,7 @@
  * stand-ins, and one made while offline is never answered, as a call still queued in the page that a reload ends.
  */
 
+import { CONNECTION_LOST } from "@/app/store/connection-lost";
 import { createRoot } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -22,6 +23,8 @@ const hub = vi.hoisted(() => ({
     /** srv no longer has the agent: it keeps nothing for it. */
     gone: false,
     socketOpen: true,
+    /** What runs when the open connection closes. */
+    closed: [] as (() => void)[],
     /** Draft calls are answered once this resolves. */
     held: undefined as Promise<void> | undefined,
 }));
@@ -36,7 +39,7 @@ vi.mock("@/app/store/rpc-api", () => ({
                 hub.drafts.set(d.agent_id, d.text);
                 if (hub.loseAnswer) {
                     hub.loseAnswer = false;
-                    throw new Error("EC-LOST: the connection to AgentMux closed before the answer came");
+                    throw new Error(CONNECTION_LOST);
                 }
             }
             let files = hub.files.get(d.agent_id) ?? [];
@@ -53,6 +56,7 @@ vi.mock("@/app/store/ws", async (original) => ({
     get globalWS() {
         return { open: hub.socketOpen };
     },
+    addWSCloseHandler: (fn: () => void) => void hub.closed.push(fn),
 }));
 vi.mock("@/app/store/mos", async (original) => ({
     ...(await original<typeof import("@/app/store/mos")>()),
@@ -60,10 +64,10 @@ vi.mock("@/app/store/mos", async (original) => ({
     reloadMuxObject: async () => ({ meta }),
 }));
 
-const BLOCK = "left-for-good";
+let BLOCK = "left-for-good";
 let meta: Record<string, unknown> = {};
 const file = { id: "f1", name: "plan.md" };
-const CUT = "EC-LOST: the connection to AgentMux closed before the answer came";
+const CUT = CONNECTION_LOST;
 
 /** The modules of one page. A second call, after `vi.resetModules`, is the page after a reload. */
 async function page() {
@@ -131,6 +135,7 @@ beforeEach(() => {
     hub.drafts.clear();
     hub.files.clear();
     hub.agentInput.mockReset().mockResolvedValue(undefined);
+    hub.closed.length = 0;
     meta = { agentId: "agent-1" };
     sessionStorage.clear();
 });
@@ -183,6 +188,86 @@ describe("the draft write itself", () => {
         hub.gone = true;
         const next = await reloaded();
         expect(next.getComposerDraft(BLOCK)).toBe("see the plan");
+    });
+});
+
+describe("a pane closed while an earlier send is still under way, the connection dropping only then", () => {
+    let cases = 0;
+    // A block of its own each: a page an earlier case left behind still writes its box at `pagehide`.
+    beforeEach(() => void (BLOCK = `cut-behind-a-send-${cases++}`));
+    afterEach(() => void (BLOCK = "left-for-good"));
+    /** Two messages held: the pane is closed with the first on its way, and then the connection closes. `dies`: the call
+     *  on its way is never answered either, as one the window has not put on the wire yet. */
+    async function closedThenCut(dies: boolean): Promise<() => Promise<Page>> {
+        const p = await page();
+        p.busy();
+        await p.commands.sendMessage("first words", true, null, []);
+        await p.commands.sendMessage("second words", true, null, [file]);
+        let cut: (e: Error) => void = () => {};
+        hub.agentInput.mockReturnValueOnce(new Promise((_r, reject) => (cut = reject)));
+        hub.agentInput.mockImplementation(() => new Promise(() => {}));
+        void p.commands.flushHeldMessages();
+        await tick();
+        p.unregisterPane(BLOCK);
+        p.close();
+        await tick();
+        hub.offline = true;
+        hub.socketOpen = false;
+        for (const run of hub.closed) run();
+        if (!dies) cut(new Error(CUT));
+        await tick();
+        return async () => {
+            hub.closed.length = 0;
+            return reloaded();
+        };
+    }
+
+    it.each([
+        ["the send under way is refused as cut", false],
+        ["the send under way is still waiting", true],
+    ])("has the message held behind it, and its file, once after a reload (%s)", async (_name, dies) => {
+        const reload = await closedThenCut(dies);
+        const next = await reload();
+        await tick();
+        const { getAttachmentDraft } = await import("../attachments/attachment-draft");
+        const times = (text: string | undefined) => (text ?? "").split("second words").length - 1;
+        expect(times(hub.drafts.get("agent-1"))).toBe(1);
+        // The pane's own box, when it holds something, hides the draft: then it has the words and the file too.
+        const box = next.getComposerDraft(BLOCK);
+        if (box) expect(times(box)).toBe(1);
+        const inTray = getAttachmentDraft(BLOCK).items().map((i) => i.name);
+        expect([...(hub.files.get("agent-1") ?? []).map((f) => f.name), ...inTray]).toEqual(["plan.md"]);
+        hub.drafts.set("agent-1", "");
+        await reload();
+        expect(hub.drafts.get("agent-1")).toBe("");
+    });
+
+    it("keeps nothing for one that went after all once the connection was back", async () => {
+        const p = await page();
+        p.busy();
+        await p.commands.sendMessage("first words", true, null, []);
+        await p.commands.sendMessage("second words", true, null, []);
+        let answerFirst = () => {};
+        let answerSecond = () => {};
+        hub.agentInput.mockReturnValueOnce(new Promise<void>((resolve) => (answerFirst = resolve)));
+        hub.agentInput.mockReturnValueOnce(new Promise<void>((resolve) => (answerSecond = resolve)));
+        void p.commands.flushHeldMessages();
+        await tick();
+        p.unregisterPane(BLOCK);
+        p.close();
+        await tick();
+        hub.socketOpen = false;
+        for (const run of hub.closed) run();
+        hub.socketOpen = true;
+        answerFirst();
+        await tick();
+        answerSecond();
+        await tick();
+        // And a later drop finds nothing left to keep.
+        for (const run of hub.closed) run();
+        hub.closed.length = 0;
+        await reloaded();
+        expect(hub.drafts.get("agent-1") ?? "").toBe("");
     });
 });
 

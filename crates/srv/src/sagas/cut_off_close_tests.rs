@@ -268,11 +268,11 @@ async fn every_tab_of_a_pane_the_window_had_taken_away_stays_closed() {
     }
 }
 
-/// Finishing the close fails part way, at the second of two tabs: while the window's tab still lists that one, it stays in
+/// Finishing the close fails part way, at the second of two tabs: the window's tab still lists that one, and it stays in
 /// a pane, to close again. The first, closed or detached by then, leaves no empty pane.
 #[tokio::test]
 async fn a_tab_that_closed_leaves_no_pane_when_another_could_not_be() {
-    for (case, detach, stays) in [("close", false, true), ("detach", true, true), ("close, only its row stays", false, false)] {
+    for (case, detach, row_refuses) in [("close", false, false), ("detach", true, false), ("close, its row is refused", false, true)] {
         let state = test_state();
         let (_ws, tabs) = seed_workspace(&state, 1).await;
         let shown = seed_block(&state, &tabs[0], json!({ "view": "term" })).await;
@@ -284,10 +284,10 @@ async fn a_tab_that_closed_leaves_no_pane_when_another_could_not_be() {
         show(&state, &tabs[0], leaf(&shown, 10.0)).await;
         let input = json!({ "tab_id": tabs[0], "block_ids": [first, refuses], "park_agents": detach });
         state.saga_log.start_saga(900, "close_pane", &input).unwrap();
-        let refused = if stays {
-            format!("UPDATE ON db_tab WHEN OLD.oid = '{}' AND instr(CAST(NEW.data AS TEXT), '{refuses}') = 0", tabs[0])
-        } else {
+        let refused = if row_refuses {
             format!("DELETE ON db_block WHEN OLD.oid = '{refuses}'")
+        } else {
+            format!("UPDATE ON db_tab WHEN OLD.oid = '{}' AND instr(CAST(NEW.data AS TEXT), '{refuses}') = 0", tabs[0])
         };
         let trigger = format!("CREATE TRIGGER refuse BEFORE {refused} BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;");
         state.mstore.vault_run_sql_for_tests(&trigger);
@@ -297,9 +297,9 @@ async fn a_tab_that_closed_leaves_no_pane_when_another_could_not_be() {
         assert_eq!(stored(&next, &first), detach, "{case}: the first is closed, or detached");
         assert!(!on_screen(&next, &tabs[0], &first), "{case}: no pane is left of it");
         assert!(stored(&next, &refuses), "{case}: the second was refused");
-        assert_eq!(stored_tab(&next, &tabs[0]).0.contains(&refuses), stays, "{case}");
+        assert!(stored_tab(&next, &tabs[0]).0.contains(&refuses), "{case}: its tab lists it as before");
         assert!(on_screen(&next, &tabs[0], &shown));
-        assert_eq!(on_screen(&next, &tabs[0], &refuses), stays, "{case}: a pane for what is in the tab, and no other");
+        assert!(on_screen(&next, &tabs[0], &refuses), "{case}: a pane for it, to close again");
         assert!(next.saga_log.unresolved_sagas().unwrap().is_empty(), "{case}");
     }
 }

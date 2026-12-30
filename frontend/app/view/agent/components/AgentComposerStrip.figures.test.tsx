@@ -24,6 +24,11 @@ const ICON_PX = 12;
 const BUTTON_PADDING_PX = 10;
 const GAP_PX = 5;
 const MIB = 1024 * 1024;
+/**
+ * The width sweeps' step, under CHAR_PX on purpose: a figure that grows a character can move something only over a
+ * run of CHAR_PX widths, and a smaller step never passes a whole run.
+ */
+const STEP_PX = 5;
 
 type ROCallback = (entries: ResizeObserverEntry[]) => void;
 let observers: { cb: ROCallback; targets: Set<Element> }[] = [];
@@ -190,7 +195,7 @@ describe("AgentComposerStrip — a changing figure", () => {
                 [low, high],
                 [high, low],
             ]) {
-                for (let width = 200; width <= 900; width++) {
+                for (let width = 200; width <= 900; width += STEP_PX) {
                     strip.show(from);
                     strip.resizeTo(width);
                     const before = strip.drawn();
@@ -222,7 +227,7 @@ describe("AgentComposerStrip — a changing figure", () => {
         (role) => {
             const strip = renderStrip(role);
             const added: number[] = [];
-            for (let width = 200; width <= 900; width++) {
+            for (let width = 200; width <= 900; width += STEP_PX) {
                 strip.show({ tokens: 245_000 });
                 strip.resizeTo(width);
                 const before = strip.lines();

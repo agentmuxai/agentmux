@@ -22,6 +22,12 @@ pub struct PlanDownload {
     /// While `waiting`: how many Editor files must be saved first, 0 when that couldn't be read; absent when none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unsaved_files: Option<u32>,
+    /// While `waiting`: whether a command still running in a terminal is waited for.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub terminal_command: bool,
+    /// While `waiting`: whether a locked keyring is waited for.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keyring_locked: bool,
     /// Why it failed, or why an upgrade that was handed over did not finish.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -86,6 +92,22 @@ fn unsaved(d: &super::check::DownloadStatus) -> Option<&super::check::WaitingOn>
     d.waiting_on.iter().find(|w| w.why == super::unsaved_files::WHY)
 }
 
+fn download_of(d: &super::check::DownloadStatus) -> PlanDownload {
+    let unsaved = unsaved(d);
+    let terminal_command = d.waiting_on.iter().any(|w| w.why == super::terminal_work::WHY);
+    let keyring_locked = d.waiting_on.iter().any(|w| w.why == super::restart::KEYRING_WHY);
+    PlanDownload {
+        version: d.version.clone(),
+        state: d.state.clone(),
+        // The list waited for also names the files, a locked keyring and a terminal's command, which are not agents.
+        waiting_for: d.waiting_for.saturating_sub(u32::from(unsaved.is_some()) + u32::from(terminal_command) + u32::from(keyring_locked)),
+        unsaved_files: unsaved.map(|w| w.files.unwrap_or(0)),
+        terminal_command,
+        keyring_locked,
+        error: d.error.clone(),
+    }
+}
+
 /// The plan for `status` on an install of `kind`; `stopping` is what the restart would stop now.
 pub fn plan_of(status: &AppUpdateStatus, kind: &InstallKind, stopping: Vec<String>) -> UpdatePlan {
     let (folder, manager) = match kind {
@@ -108,13 +130,7 @@ pub fn plan_of(status: &AppUpdateStatus, kind: &InstallKind, stopping: Vec<Strin
         blocked,
         install_first: status.install_first.clone(),
         stopping,
-        download: status.download.as_ref().map(|d| PlanDownload {
-            version: d.version.clone(),
-            state: d.state.clone(),
-            waiting_for: d.waiting_for.saturating_sub(u32::from(unsaved(d).is_some())),
-            unsaved_files: unsaved(d).map(|w| w.files.unwrap_or(0)),
-            error: d.error.clone(),
-        }),
+        download: status.download.as_ref().map(download_of),
         ..UpdatePlan::default()
     }
 }
@@ -218,6 +234,20 @@ mod tests {
             ready_at: None,
         });
         let plan = plan_of(&s, &InstallKind::HeadlessOther, Vec::new());
-        assert_eq!(plan.download, Some(PlanDownload { version: "0.60.55".into(), state: "waiting".into(), waiting_for: 2, unsaved_files: None, error: None }));
+        let expected = PlanDownload { version: "0.60.55".into(), state: "waiting".into(), waiting_for: 2, unsaved_files: None, terminal_command: false, keyring_locked: false, error: None };
+        assert_eq!(plan.download, Some(expected.clone()));
+
+        // A command in a terminal is waited for beside the agents, and is not one of them.
+        let waited = |why: &str| super::super::check::WaitingOn { agent: String::new(), why: why.into(), cancel_in_s: None, files: None };
+        let d = s.download.as_mut().unwrap();
+        d.waiting_for = 3;
+        d.waiting_on = vec![waited(super::super::terminal_work::WHY), waited("turn"), waited("turn")];
+        let plan = plan_of(&s, &InstallKind::HeadlessOther, Vec::new());
+        assert_eq!(plan.download, Some(PlanDownload { terminal_command: true, ..expected.clone() }));
+
+        // So is a locked keyring.
+        s.download.as_mut().unwrap().waiting_on = vec![waited(super::super::restart::KEYRING_WHY), waited("turn"), waited("turn")];
+        let plan = plan_of(&s, &InstallKind::HeadlessOther, Vec::new());
+        assert_eq!(plan.download, Some(PlanDownload { keyring_locked: true, ..expected }));
     }
 }

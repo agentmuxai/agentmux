@@ -384,8 +384,10 @@ export function initTitleTooltips(doc: Document = document): () => void {
     doc.addEventListener("wheel", hideNow, { capture: true, passive: true });
     doc.documentElement.addEventListener("pointerleave", onLeave);
     win.addEventListener("blur", hideAll);
-    // A pane or a tab is dragged (drag-session.ts): the open tip goes now, with its title given back.
-    const stopDragGuard = onHoverPanelsBlocked(hideAll);
+    // A pane or a tab is dragged (drag-session.ts): the open tip goes now, with its title given back. What was pressed
+    // to start the drag stays quiet (`held`): after the drop the browser reports it entered again from where the
+    // pointer was, and with the pointer outside the window nothing would end that tip.
+    const stopDragGuard = onHoverPanelsBlocked(() => closeNow(t));
 
     const stop = () => {
         stopDragGuard();

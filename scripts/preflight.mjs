@@ -7,6 +7,7 @@
 //   node scripts/preflight.mjs                 run every gate against this branch
 //   node scripts/preflight.mjs --only a,b      only these gates (ids, from --list)
 //   node scripts/preflight.mjs --list          the gates and when each runs
+//   node scripts/preflight.mjs --job frontend  the gates CI's job of that name runs, as CI runs them
 //   node scripts/preflight.mjs --all           run tsc and the generated-types checks whatever changed
 //   node scripts/preflight.mjs --rust          also `cargo check --tests` on the CEF-free crates (the cargo shim queues it)
 //   node scripts/preflight.mjs --jobs 6        how many light gates run at once (default 4)
@@ -35,10 +36,11 @@ const MARK = "@@RESULT ";
 
 /** Command-line options. */
 export function parseArgs(argv) {
-    const o = { only: null, list: false, all: false, rust: false, jobs: 4, slot: true, heavyInner: null, help: false };
+    const o = { only: null, job: null, list: false, all: false, rust: false, jobs: 4, slot: true, heavyInner: null, help: false };
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
         if (a === "--only") o.only = String(argv[++i] ?? "").split(",").filter(Boolean);
+        else if (a === "--job") o.job = String(argv[++i] ?? "");
         else if (a === "--jobs") o.jobs = Math.max(1, Number(argv[++i]) || 4);
         else if (a === "--heavy-inner") o.heavyInner = String(argv[++i] ?? "").split(",").filter(Boolean);
         else if (a === "--list") o.list = true;
@@ -173,10 +175,11 @@ function printLine(r) {
     const mark = r.skipped ? "skip" : r.ok ? "ok" : "FAIL";
     const tail = r.skipped ? `  (${r.note})` : r.ok ? `  ${seconds(r.ms)}` : `  ${seconds(r.ms)}  ${r.reason}`;
     console.log(`  ${mark.padEnd(5)} ${r.name.padEnd(40)}${tail}`);
+    if (!r.ok && !r.skipped && r.fix) console.log(`        fix: ${r.fix}`);
 }
 
 function finish(gate, run) {
-    const r = { id: gate.id, name: gate.name, ok: run.ok, ms: run.ms, out: run.out, reason: run.ok ? "" : reasonOf(run.out) };
+    const r = { id: gate.id, name: gate.name, ok: run.ok, ms: run.ms, out: run.out, reason: run.ok ? "" : reasonOf(run.out), fix: gate.fix };
     printLine(r);
     return r;
 }
@@ -242,14 +245,30 @@ function printFirstFailure(results, logDir) {
     console.log(`\nfull output of each failed gate: ${logDir}`);
 }
 
+/**
+ * The gates of one CI job, for the workflow: every one runs, on no build slot, and each failure's whole output is
+ * printed, because the log is all a CI run leaves.
+ */
+async function runJob(job, jobs) {
+    const gates = [...GATES, ...HEAVY_GATES].filter((g) => g.job === job);
+    if (gates.length === 0) throw new Error(`no gate belongs to a job named ${job}`);
+    process.chdir(ROOT);
+    const results = await runPool(gates, jobs, (g) => runCommand(g.cmd).then((run) => finish(g, run)));
+    const failed = results.filter((r) => !r.ok);
+    for (const r of failed) console.log(`\n--- ${r.name} (${r.id})\n${r.out}\nfix: ${r.fix}`);
+    console.log(`\npreflight --job ${job}: ${results.length - failed.length} ok, ${failed.length} failed`);
+    process.exitCode = failed.length ? 1 : 0;
+}
+
 function help() {
-    console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").filter((l) => l.startsWith("//")).slice(2, 12).map((l) => l.slice(3)).join("\n"));
+    console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").filter((l) => l.startsWith("//")).slice(2, 13).map((l) => l.slice(3)).join("\n"));
 }
 
 async function main() {
     const opts = parseArgs(process.argv.slice(2));
     if (opts.help) return help();
     if (opts.heavyInner) return runHeavyInner(opts.heavyInner);
+    if (opts.job !== null) return runJob(opts.job, opts.jobs);
     if (opts.list) {
         for (const g of GATES) console.log(`${g.id.padEnd(28)} ${g.name}`);
         for (const g of HEAVY_GATES) console.log(`${g.id.padEnd(28)} ${g.name}  (build slot; when the branch changes ${g.paths.join(", ")})`);

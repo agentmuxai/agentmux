@@ -67,7 +67,7 @@ function createActivities(props: ActivityDockProps, nodes: Accessor<DocumentNode
         // (`system/task_notification`), which survives into an instance whose
         // registry never saw the task — the case the registry alone left
         // running forever (agent-model/task-outcomes.ts).
-        const closed = applyStreamOutcomes(transcriptDerived, streamOutcomes());
+        const closed = applyStreamOutcomes(transcriptDerived, streamOutcomes(), new Set(tasks.map((t) => t.id)));
         return [...applyRegistryOutcomes(closed, tasks), ...backgroundTaskActivities(tasks, knownIds)];
     });
 

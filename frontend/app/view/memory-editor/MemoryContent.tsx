@@ -9,6 +9,7 @@
  * docs/specs/SPEC_MEMORY_FOLLOWS_THE_AGENT_2026_09_24.md §2.3/§2.4.
  */
 
+import { holdUnsaved } from "@/app/view/editor/unsaved-holders";
 import { Show, type JSX } from "solid-js";
 import { Markdown } from "@/app/element/markdown";
 import { showTextInputContextMenu } from "@/app/store/contextmenu";
@@ -23,6 +24,8 @@ interface MemoryContentProps {
     error?: string | null;
     /** When set, render an editor on `draft` instead of the content. */
     editing: boolean;
+    /** The draft differs from what is saved: the pane asks before it goes. */
+    unsaved?: boolean;
     draft?: string;
     onDraftInput?: (value: string) => void;
     /** "markdown" renders the read-only view as Markdown (Memory);
@@ -37,7 +40,7 @@ interface MemoryContentProps {
 
 export function MemoryContent(props: MemoryContentProps): JSX.Element {
     return (
-        <div class="memory-content" data-testid="memory-content">
+        <div ref={holdUnsaved(() => (props.unsaved ? t("unsaved.memory") : null))} class="memory-content" data-testid="memory-content">
             <Show
                 when={props.editing}
                 fallback={

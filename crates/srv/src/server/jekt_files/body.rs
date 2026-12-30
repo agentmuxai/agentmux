@@ -5,24 +5,40 @@
 
 use super::{attachments, check_manifest, jekt_files, withheld_reason, InjectionRequest, TRANSFER_TIMEOUT};
 
+/// [`read_files`], for as long as a transfer may take: one that stalls gives its slot back, and what arrived whole is kept.
+pub(super) async fn read_files_in_time<R: tokio::io::AsyncRead + Unpin>(
+    reader: &mut R,
+    req: &InjectionRequest,
+    files: &[jekt_files::JektFile],
+    tier: &str,
+    withheld: bool,
+) -> Result<bool, String> {
+    let read = read_files(reader, files, tier, super::derives_on_receipt(req), withheld);
+    tokio::time::timeout(TRANSFER_TIMEOUT, read).await.unwrap_or_else(|_| {
+        tracing::warn!(target = %req.target_agent, "jekt files: transfer timed out");
+        Ok(false)
+    })
+}
+
 /// Take the jekt's files off the body: into the store, or (`withheld`) read
-/// past unstored. `Err` says why the message is refused.
-pub(super) async fn read_files<R: tokio::io::AsyncRead + Unpin>(
+/// past unstored. `Ok(false)`: some did not arrive, and may when the message
+/// is sent again. `Err` says why the message is refused.
+async fn read_files<R: tokio::io::AsyncRead + Unpin>(
     reader: &mut R,
     files: &[jekt_files::JektFile],
     tier: &str,
     derive: bool,
     withheld: bool,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     if withheld {
         // Same machine, full key: read past the files unstored, so the
         // sender gets this answer rather than a reset connection.
         read_past(reader, files).await;
-        return Ok(());
+        return Ok(true);
     }
     match attachments::get() {
         Some(svc) => store_files(&svc, files, reader, tier, derive).await,
-        None => Ok(()),
+        None => Ok(false), // no store: none was kept
     }
 }
 
@@ -67,7 +83,8 @@ const TRAILING_WAIT: std::time::Duration = std::time::Duration::from_millis(500)
 
 /// Stream each file into the store, keeping the ones whose bytes match
 /// their hash and size. A file that doesn't is dropped, and the list says it
-/// didn't arrive; a stream that ends early leaves the rest missing.
+/// didn't arrive; a stream that ends early leaves the rest missing. `Ok` says
+/// whether every file is in the store.
 ///
 /// Held to the limits of `tier` here as well as by the caller's manifest
 /// check: nothing is created for a file whose declared size, or the running
@@ -83,12 +100,13 @@ pub(super) async fn store_files<R: tokio::io::AsyncRead + Unpin>(
     reader: &mut R,
     tier: &str,
     derive: bool,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     use sha2::Digest;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     jekt_files::check_tier_limits(files, tier)?;
     let (per_file, per_jekt) = jekt_files::tier_limits(tier).unwrap_or((0, 0));
     let mut stored = 0u64;
+    let mut whole = true;
     for f in files {
         if f.size > per_file || f.size > per_jekt.saturating_sub(stored) {
             return Err("more bytes than the limits allow were declared".to_string());
@@ -126,13 +144,19 @@ pub(super) async fn store_files<R: tokio::io::AsyncRead + Unpin>(
                 };
                 match placed {
                     Ok(()) => guard.0 = None,
-                    Err(e) => tracing::warn!(file = %f.name, error = %e.message, "jekt files: received file not stored"),
+                    Err(e) => {
+                        whole = false;
+                        tracing::warn!(file = %f.name, error = %e.message, "jekt files: received file not stored");
+                    }
                 }
             }
-            Ok(_) => tracing::warn!(file = %f.name, "jekt files: received bytes don't match their hash"),
+            Ok(_) => {
+                whole = false;
+                tracing::warn!(file = %f.name, "jekt files: received bytes don't match their hash");
+            }
             Err(e) => {
                 tracing::warn!(file = %f.name, error = %e, "jekt files: transfer cut short");
-                return Ok(());
+                return Ok(false);
             }
         }
     }
@@ -143,7 +167,7 @@ pub(super) async fn store_files<R: tokio::io::AsyncRead + Unpin>(
             return Err("more bytes were sent than the message declared".to_string());
         }
     }
-    Ok(())
+    Ok(whole)
 }
 
 #[cfg(test)]

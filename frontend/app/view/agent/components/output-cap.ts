@@ -250,6 +250,50 @@ function looksLikeRedraw(prev: string, next: string): boolean {
  *  characters were merged, and only the last was shown. */
 const endsLine = (content: string): boolean => content.includes("\n");
 
+/** A chunk the command wrapper marks as redrawing the open line (a lone `\r` in front): it replaces that line of
+ *  the same stream, whatever either says. No guessing, unlike `looksLikeRedraw`. */
+const marked = (chunk: { content: string }): boolean => /^\r[^\r\n]/.test(chunk.content);
+const redraws = (prev: { kind: string }, next: { kind: string; content: string } | undefined): boolean =>
+    next !== undefined && next.kind === prev.kind && marked(next);
+
+/**
+ * The shown chunks that make up each stream's open line. Another stream can write between a line and its redraw, so
+ * the line to replace isn't always the one just before: stdout's progress, a warning on stderr, stdout's next frame.
+ */
+function openLines<T extends { kind: string; content: string }>() {
+    const open = new Map<string, T[]>();
+    return {
+        /** `shown` went into the list; `raw` is the last chunk of the stream that it stands for. */
+        note(shown: T, raw: T): void {
+            if (endsLine(raw.content)) {
+                open.delete(shown.kind);
+                return;
+            }
+            const line = marked(raw) ? undefined : open.get(shown.kind);
+            // Appended in place: copying the line so far would be quadratic for long output with no newline.
+            if (line) line.push(shown);
+            else open.set(shown.kind, [shown]);
+        },
+        /** `next` begins anew in `list`: if it redraws a line of its stream still open there, take that line out. */
+        replacedBy(next: T, list: T[]): void {
+            if (!marked(next)) return;
+            const line = open.get(next.kind) ?? [];
+            // Newest first: each chunk is then found near the end of the list.
+            for (let i = line.length - 1; i >= 0; i--) {
+                const at = list.lastIndexOf(line[i]);
+                if (at !== -1) list.splice(at, 1);
+            }
+            open.delete(next.kind);
+        },
+        clear: (): void => open.clear(),
+    };
+}
+
+/** What a run shows of its newest frame. A frame the wrapper marked keeps the spaces in front of it: they are the
+ *  command's own (a right-aligned percentage), and the line must not shift while it is redrawn. */
+const frameText = (content: string): string =>
+    content.startsWith("\r") ? capChars(content.slice(1)).trimEnd() : capChars(content).trim();
+
 /** Does `anchorTrimmed` (a chunk with no accepted run yet) start a run, given
  *  the very next chunk's trimmed content? Note the asymmetry with
  *  `continuesRun` below: this checks SPINNER_CHARS against the ANCHOR itself
@@ -293,28 +337,33 @@ export function collapseSpinnerChunks<T extends { kind: string; content: string 
     chunks: ReadonlyArray<T>,
 ): SpinnerCollapseResult<T> {
     const display: T[] = [];
+    const open = openLines<T>();
     let spinnerSlot: { content: string; kind: string } | null = null;
     for (let i = 0; i < chunks.length; i++) {
         const chunk = chunks[i];
+        open.replacedBy(chunk, display);
         let lastTrimmed = capChars(chunk.content).trim();
         let last = chunk;
         const nextTrimmed = i + 1 < chunks.length ? capChars(chunks[i + 1].content).trim() : null;
-        if (!endsLine(chunk.content) && startsRun(lastTrimmed, nextTrimmed)) {
+        if (!endsLine(chunk.content) && (redraws(chunk, chunks[i + 1]) || startsRun(lastTrimmed, nextTrimmed))) {
             while (i + 1 < chunks.length && !endsLine(last.content)) {
                 const candidate = capChars(chunks[i + 1].content).trim();
-                if (!continuesRun(lastTrimmed, candidate)) break;
+                if (!redraws(last, chunks[i + 1]) && !continuesRun(lastTrimmed, candidate)) break;
                 i++;
                 last = chunks[i];
                 lastTrimmed = candidate;
             }
             if (i === chunks.length - 1) {
-                spinnerSlot = { content: lastTrimmed, kind: last.kind };
+                spinnerSlot = { content: frameText(last.content), kind: last.kind };
             } else {
-                display.push({ ...last, content: lastTrimmed });
+                const frame = { ...last, content: frameText(last.content) };
+                display.push(frame);
+                open.note(frame, last);
                 spinnerSlot = null;
             }
         } else {
             display.push(chunk);
+            open.note(chunk, chunk);
             spinnerSlot = null;
         }
     }
@@ -349,6 +398,7 @@ export function createSpinnerCollapser<T extends { kind: string; content: string
     let pendingLastTrimmed = "";
     let processedCount = 0;
     let anchor: T | undefined;
+    const openInFinalized = openLines<T>();
 
     return function collapse(chunks: ReadonlyArray<T>): SpinnerCollapseResult<T> {
         // Reset on non-append (new stream / shrink) — same contract as
@@ -360,6 +410,7 @@ export function createSpinnerCollapser<T extends { kind: string; content: string
             pendingLastTrimmed = "";
             processedCount = 0;
             anchor = chunks[0];
+            openInFinalized.clear();
         }
 
         for (; processedCount < chunks.length; processedCount++) {
@@ -379,15 +430,19 @@ export function createSpinnerCollapser<T extends { kind: string; content: string
             // docs) — mixing them up absorbs an unrelated chunk into a run
             // just because it's a bare spinner glyph, regardless of whether
             // the run's own last frame looked anything like it.
-            const matches = !endsLine(pending[pending.length - 1].content) && (pending.length === 1
+            const open = pending[pending.length - 1];
+            const matches = !endsLine(open.content) && (redraws(open, next) || (pending.length === 1
                 ? startsRun(pendingLastTrimmed, nextTrimmed)
-                : continuesRun(pendingLastTrimmed, nextTrimmed));
+                : continuesRun(pendingLastTrimmed, nextTrimmed)));
             if (matches) {
                 pending.push(next);
                 pendingLastTrimmed = nextTrimmed;
             } else {
                 const last = pending[pending.length - 1];
-                finalized.push(pending.length > 1 ? ({ ...last, content: pendingLastTrimmed } as T) : last);
+                const shown = pending.length > 1 ? ({ ...last, content: frameText(last.content) } as T) : last;
+                finalized.push(shown);
+                openInFinalized.note(shown, last);
+                openInFinalized.replacedBy(next, finalized);
                 pending = [next];
                 pendingLastTrimmed = nextTrimmed;
             }
@@ -396,7 +451,8 @@ export function createSpinnerCollapser<T extends { kind: string; content: string
         const display = finalized.slice();
         let spinnerSlot: { content: string; kind: string } | null = null;
         if (pending.length > 1) {
-            spinnerSlot = { content: pendingLastTrimmed, kind: pending[pending.length - 1].kind };
+            const last = pending[pending.length - 1];
+            spinnerSlot = { content: frameText(last.content), kind: last.kind };
         } else if (pending.length === 1) {
             if (SPINNER_CHARS.has(pendingLastTrimmed) && !endsLine(pending[0].content)) {
                 spinnerSlot = { content: pendingLastTrimmed, kind: pending[0].kind };

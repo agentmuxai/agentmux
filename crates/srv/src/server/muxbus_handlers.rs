@@ -589,7 +589,10 @@ pub(crate) fn muxbus_login_cancel() -> Result<MuxBusLoginCancelResp, String> {
 
 /// `muxbus.status` — return current credential state, and how a sign-in a page started stands.
 pub(crate) async fn muxbus_status(state: &AppState) -> Result<MuxBusStatusResp, String> {
-    Ok(with_login_progress(credential_status(state).await?, login_progress_fields()))
+    let mut status = with_login_progress(credential_status(state).await?, login_progress_fields());
+    let unreadable = state.id_store.muxbus_unreadable();
+    status.delivery = status.delivery.map(|d| crate::muxbus::delivery_status::with_sign_in(d, unreadable));
+    Ok(status)
 }
 
 /// The page-started sign-in's progress joins the status, except when the channel is signed out because it belongs to another
@@ -677,7 +680,8 @@ async fn credential_status_when(state: &AppState, relay_allowed: bool) -> Result
         // answering that shape keeps it so, and still carries
         // `delivery`, which is what says the sign-in is unreadable.
         Err(e) => {
-            tracing::warn!(error = %e, "muxbus.status: stored sign-in unreadable");
+            // Said once, by the store, when the sign-in stops being readable.
+            tracing::debug!(error = %e, "muxbus.status: stored sign-in unreadable");
             Ok(not_connected("", None))
         }
     }
