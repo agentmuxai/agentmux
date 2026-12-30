@@ -221,9 +221,19 @@ A menu opened from a themed pane should look like the pane. Mechanism: **a scope
 
 - **Per pane**, in block meta: `backdrop: { kind: "builtin" | "color" | "image", id | hex | imageId, polarity: "follow" | "dark" | "light", fit?, position?, blur?, dim?, scrim?, ink?, version }`. Survives restart, tab tear-off and window move because block meta does.
 - **A default for new panes**: setting `pane:backdrop` (none by default), applied when a pane is created, not retroactively.
-- **Per agent**: a field on the agent's definition (`backdrop`), applied to the panes it opens, so an agent keeps its look wherever it is opened. A pane's own choice wins over the agent's; "Reset" removes the pane's, which reveals the agent's.
+- **Per agent**: `ui:backdrop`, applied to the panes it opens (section 9.1).
 - **Per tab and per workspace**: phase 4 (a tab-level backdrop is the same record applied to panes with none of their own). Not in the first builds.
 - **MuxAPI**: `Pane` gets an action `set_backdrop` (target pane, a `backdrop` record, or `reset`), for native and container agents alike (nothing in it writes or runs on the host). An agent may set built-ins, a custom colour, and an image by attachment id (uploaded through the same attachment route container agents already use). It is recorded under the agent's name, and the user sees it in the pane menu as "set by <agent>" with Reset. An agent setting its own pane's backdrop is allowed by default (workspace rule: agents can do anything except forge the operator's voice).
+
+### 9.1 Agent panes are born with a backdrop
+
+- The agent keeps `ui:backdrop` with its saved content: `border` (the hue of its border colour), `none`, or a backdrop record.
+- A new pane of the agent gets the record that resolves to, as its own `backdrop`. An agent with nothing saved is saved as `border`. A black or white border has no hue, so no backdrop. Templates, terminals and other panes get none.
+- A pick on an agent's pane, None included, is saved with the agent. Its other open panes keep theirs.
+- While the agent is `border`, a new Border Color on a pane changes that pane's backdrop with it.
+- The agent launched again in a pane it already ran in leaves the pane's backdrop as it is.
+- Existing agents get one once (migration 0061). An agent with a backdrop on a saved pane keeps it: every pane keeps its own, and the one most of its panes have is saved with the agent (between equals, the first pane by id). Every other agent is `border`, and its saved panes with no backdrop and no `bg` get the hue of the border each shows (the pane's own pick, the colour it was opened with, then the agent's). A backdrop removed before this can't be told from one never set, so such a pane gets one once.
+- An agent moved to another computer takes its border colour and its backdrop with it.
 
 ## 10. The UI
 

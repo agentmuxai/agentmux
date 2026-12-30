@@ -7,6 +7,8 @@
 
 use super::*;
 
+mod kill_cli;
+
 /// What the process waiter task captures from `spawn_process`.
 pub(super) struct ProcessWaiterCtx {
     pub(super) child: tokio::process::Child,
@@ -317,6 +319,10 @@ impl ProcessWaiter {
         let turn_cut_off = is_current_generation && !inner.stop_pending && self.health.is_active_turn();
         if is_current_generation {
             self.release_process(&mut inner, exit_code);
+            // A Stop that sent no kill, or lost to this exit: what was queued when it asked goes with the process.
+            if inner.stop_watch.stopped_since_install() {
+                inner.end_queue_with_process();
+            }
         }
         // One event resolves the ENTIRE retry/error-line
         // decision — including any earlier `StopRequested`
@@ -588,6 +594,19 @@ impl ProcessWaiter {
         }
     }
 
+    /// A stop ended the process and nothing replaces it: say that no turn runs any more. The status heartbeat only covers a
+    /// stop inside a turn; output of a background subagent can have put a pane back to working after its turn ended.
+    /// Not once another controller has the block: the status is that one's by then.
+    fn publish_stopped(&self) {
+        let replaced = super::super::get_controller(&self.block_id).is_some_and(|current| {
+            let current = current.as_any().downcast_ref::<PersistentSubprocessController>();
+            !current.is_some_and(|c| Arc::ptr_eq(&c.inner, &self.inner))
+        });
+        if !replaced {
+            self.publish_done(-1);
+        }
+    }
+
     /// Finish a committed config restart whose old process is gone.
     fn respawn_if_due(&self, respawn_after_restart: bool) {
         if respawn_after_restart {
@@ -701,6 +720,9 @@ impl ProcessWaiter {
             // `on_exited`.
             self.health.set_exited(-1);
             self.end_background_subagents();
+            if !record.respawn_after_restart {
+                self.publish_stopped();
+            }
             self.deregister_from_muxbus();
 
             // Clear active pid — user-initiated stop, no recovery needed.
@@ -718,9 +740,7 @@ impl ProcessWaiter {
             {
                 let mut inner = self.inner.lock().unwrap();
                 inner.stdin_tx = None; // drops the sender → stdin writer exits → stdin closes
-                // reagentx P0 on PR #2360 (sixth review pass,
-                // round 10): must clear pending_send_messages/
-                // spawning_in_progress in this SAME lock
+                // The queue and the process's claim end in this SAME lock
                 // acquisition as stdin_tx, not only later
                 // (after child.wait()/the 5s timeout below).
                 // During that window,
@@ -738,8 +758,7 @@ impl ProcessWaiter {
                 // resolves), only this graceful one, since it
                 // specifically needs stdin_tx gone early to
                 // trigger EOF.
-                inner.pending_send_messages.clear();
-                inner.spawning_in_progress = false;
+                inner.end_queue_with_process();
             }
             // Wait until the caller's deadline (a close shares
             // one deadline across every agent it stops — spec
@@ -748,13 +767,13 @@ impl ProcessWaiter {
                 _ = child.wait() => false,
                 _ = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => {
                     // With its process group: its MCP servers go too.
-                    let _ = agentmux_common::process::kill_child_and_group(child).await;
+                    kill_cli::kill_cli(child).await;
                     true
                 }
             };
             self.inner.lock().unwrap().stop_exit = Some((self.generation, killed));
         } else {
-            let _ = agentmux_common::process::kill_child_and_group(child).await;
+            kill_cli::kill_cli(child).await;
             self.inner.lock().unwrap().stop_exit = Some((self.generation, true));
         }
     }
@@ -812,15 +831,16 @@ impl ProcessWaiter {
         // still queued, treat that as a stall, and hand off to
         // `respawn_once_for_leftover_queue` — silently
         // reviving the agent moments after the user explicitly
-        // stopped it. Clearing the queue AND releasing the
+        // stopped it. Ending the queue AND the process's
         // claim here means that same check instead sees an
         // empty queue and just concludes normally, with no
-        // fallback respawn triggered. Gated the same way as
+        // fallback respawn triggered. A message sent since the
+        // process was asked to go has a claim of its own on the
+        // next start, and stays. Gated the same way as
         // the process state — a NEWER generation's own claim/queue must
         // never be cleared by this stale one's cleanup.
         if is_current_generation {
-            inner.pending_send_messages.clear();
-            inner.spawning_in_progress = false;
+            inner.end_queue_with_process();
             PersistentSubprocessController::set_status(&mut inner, STATUS_DONE);
         }
         // This kill was a deferred config restart of THIS

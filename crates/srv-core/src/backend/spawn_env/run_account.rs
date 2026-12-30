@@ -99,7 +99,7 @@ pub fn note_run_route(mstore: &Store, block_id: &str, own: &HashMap<String, Stri
 
 /// Whether the block's stored failure is the plan's usage limit or a refused sign-in: what an account causes.
 /// Not a model route's out-of-credits (`ROUTE_CREDITS_TITLE`), which no account change touches.
-fn stored_failure_is_the_accounts(block: &Block) -> bool {
+pub fn stored_failure_is_the_accounts(block: &Block) -> bool {
     crate::backend::agent_state::failure_of_block(block).is_some_and(|f| {
         matches!(f.code, FailureClass::UsageLimit | FailureClass::Auth | FailureClass::AccountRefused) && f.title != crate::agents::failure::ROUTE_CREDITS_TITLE
     })

@@ -23,6 +23,7 @@ use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::*;
 use crate::backend::storage::work_board::BoardTask;
 use crate::backend::storage::work_boards::Board;
+use crate::backend::storage::work_prs::pr_stage;
 use crate::backend::storage::work_queue::{work_state, WorkItem};
 use crate::server::app_api::kanban::holder_of;
 
@@ -30,7 +31,7 @@ use super::factory_gates;
 use super::AppState;
 
 /// The stage sources, in flow order: the columns a board's stage set takes from.
-pub(super) const SOURCES: [&str; 8] = ["backlog", "research", "specd", "progress", "needs", "review", "merged", "released"];
+pub(crate) const SOURCES: [&str; 8] = ["backlog", "research", "specd", "progress", "needs", "review", "merged", "released"];
 
 /// Tasks counted per board, mirroring `kanban.list`'s population: the pane follows the board with
 /// `board: "all"`, whose limit is this per board times the board count (clamped), and filters locally —
@@ -68,8 +69,13 @@ fn claimed_needs_holder(holder: Option<&str>) -> bool {
     matches!(holder, None | Some("gone" | "waiting" | "limited" | "signed_out" | "error" | "stopped"))
 }
 
+/// The column of a task's work in hand: where its pull request puts it, else research or progress.
+fn working_column(t: &BoardTask) -> &'static str {
+    pr_stage(t).unwrap_or(if is_research_kind(&t.item.kind) { "research" } else { "progress" })
+}
+
 /// The column a task belongs in: the port of the frontend's `columnOf`.
-pub(super) fn column_of(t: &BoardTask, holder: Option<&str>) -> &'static str {
+pub(crate) fn column_of(t: &BoardTask, holder: Option<&str>) -> &'static str {
     match t.item.state.as_str() {
         work_state::OPEN | work_state::HELD => {
             if is_specd(t) {
@@ -88,19 +94,8 @@ pub(super) fn column_of(t: &BoardTask, holder: Option<&str>) -> &'static str {
         }
         work_state::CANCELLED => "merged",
         work_state::BLOCKED | work_state::FAILED => "needs",
-        work_state::CLAIMED => {
-            if claimed_needs_holder(holder) {
-                "needs"
-            } else if t.card.pr.as_ref().and_then(|p| p.merged_at).is_some() {
-                "merged"
-            } else if !t.card.pr_url.is_empty() {
-                "review"
-            } else if is_research_kind(&t.item.kind) {
-                "research"
-            } else {
-                "progress"
-            }
-        }
+        work_state::CLAIMED if claimed_needs_holder(holder) => "needs",
+        work_state::CLAIMED => working_column(t),
         _ => "backlog",
     }
 }
@@ -234,7 +229,7 @@ pub(crate) fn graph_of(store: &crate::backend::storage::store::Store, board: &Bo
 }
 
 /// The holder state `agent_json` would carry for `item`: its registration's live state, or gone.
-pub(super) fn holder_state(regs: &[crate::backend::reactive::types::AgentRegistration], mstore: &crate::backend::storage::store::Store, item: &WorkItem) -> Option<&'static str> {
+pub(crate) fn holder_state(regs: &[crate::backend::reactive::types::AgentRegistration], mstore: &crate::backend::storage::store::Store, item: &WorkItem) -> Option<&'static str> {
     let reg = holder_of(regs, item)?;
     Some(agent_state::current_state(mstore, &reg.block_id).map_or("gone", |s| s.as_str()))
 }
@@ -311,7 +306,14 @@ mod tests {
     use crate::backend::storage::work_board::WorkCard;
     use crate::backend::storage::work_deps::AfterTask;
     use crate::backend::storage::work_prs::WorkPr;
+    use crate::backend::storage::work_spend::factory_stage_of;
     use crate::backend::storage::work_spend::CardTokens;
+
+    #[derive(serde::Deserialize)]
+    struct RepoName {
+        repo: String,
+        github: bool,
+    }
 
     fn task(state: &str) -> BoardTask {
         BoardTask {
@@ -382,6 +384,63 @@ mod tests {
         assert_eq!(column_of(&with_pr, Some("working")), "review");
         with_pr.card.pr = Some(WorkPr { merged_at: Some(1), released_in: String::new(), released_at: None });
         assert_eq!(column_of(&with_pr, Some("working")), "merged");
+    }
+
+    #[test]
+    fn a_merged_pull_request_of_another_repository_is_not_the_tasks_merge() {
+        let mut t = task("claimed");
+        t.card.repo = "Acme/App".into();
+        t.card.pr_url = "https://github.com/acme/engine/pull/7".into();
+        assert_eq!(column_of(&t, Some("working")), "review", "open, so still in review");
+        t.card.pr = Some(WorkPr { merged_at: Some(1), released_in: String::new(), released_at: None });
+        assert_eq!(column_of(&t, Some("working")), "progress");
+        assert_eq!(factory_stage_of(&t), "progress");
+        // Nor is that repository's release a release of the task's work, whatever unfinished state it is in.
+        t.card.pr = Some(WorkPr { merged_at: Some(1), released_in: "v1".into(), released_at: None });
+        assert_eq!(factory_stage_of(&t), "progress");
+        t.item.state = "held".into();
+        assert_eq!(factory_stage_of(&t), "backlog");
+        t.item.state = "claimed".into();
+        t.card.pr = Some(WorkPr { merged_at: Some(1), released_in: String::new(), released_at: None });
+        t.card.pr_url = "https://github.com/acme/app/pull/8".into();
+        assert_eq!(column_of(&t, Some("working")), "merged");
+        assert_eq!(factory_stage_of(&t), "merged");
+    }
+
+    /// The same names as `frontend/app/view/kanban/repository-names.json`, which the page test reads.
+    #[test]
+    fn a_card_repository_is_judged_as_the_page_judges_it() {
+        let rows: Vec<RepoName> = serde_json::from_str(include_str!(
+            "../../../../../frontend/app/view/kanban/repository-names.json"
+        ))
+        .unwrap();
+        for row in rows {
+            assert_eq!(
+                crate::backend::storage::work_card_prs::owner_and_repo(&row.repo).is_some(),
+                row.github,
+                "{}",
+                row.repo
+            );
+            let mut t = task("claimed");
+            t.card.repo = row.repo.clone();
+            t.card.pr_url = "https://github.com/acme/engine/pull/7".into();
+            t.card.pr = Some(WorkPr { merged_at: Some(1), released_in: String::new(), released_at: None });
+            let column = if row.github { "progress" } else { "merged" };
+            assert_eq!(column_of(&t, Some("working")), column, "{}", row.repo);
+        }
+    }
+
+    #[test]
+    fn a_card_on_another_host_still_reaches_merged() {
+        let mut t = task("claimed");
+        t.card.repo = "https://gitlab.com/group/project".into();
+        t.card.pr_url = "https://github.com/acme/app/pull/8".into();
+        t.card.pr = Some(WorkPr { merged_at: Some(1), released_in: String::new(), released_at: None });
+        assert_eq!(pr_stage(&t), Some("merged"));
+        t.card.repo = "gitlab.com/group/project".into();
+        assert_eq!(pr_stage(&t), Some("merged"));
+        t.card.repo = "host/group/project".into();
+        assert_eq!(pr_stage(&t), Some("merged"));
     }
 
     #[test]

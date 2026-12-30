@@ -5,6 +5,7 @@
 // app's tree as plain DOM nodes, so no app state or route can hide them.
 
 export const DEMO_BANNER_TEXT = "DEMO DATA — preview only";
+export const DEMO_RESET_LABEL = "Reset demo";
 export const DEMO_EXTERNAL_LINK_NOTE = "External links aren't available in the demo.";
 
 const BANNER_ID = "agentmux-demo-banner";
@@ -30,6 +31,34 @@ function baseStyle(el: HTMLElement): void {
     el.style.letterSpacing = "0.04em";
 }
 
+let reset: (() => void) | null = null;
+
+function resetButton(doc: Document): HTMLButtonElement {
+    const button = doc.createElement("button");
+    button.type = "button";
+    button.textContent = DEMO_RESET_LABEL;
+    const style = button.style;
+    style.marginLeft = "12px";
+    style.padding = "0";
+    style.border = "0";
+    style.background = "none";
+    style.color = "inherit";
+    style.font = "inherit";
+    style.textDecoration = "underline";
+    style.cursor = "pointer";
+    // The bar lets clicks through to the app under it; its one button takes them.
+    style.pointerEvents = "auto";
+    button.addEventListener("click", () => reset?.());
+    return button;
+}
+
+/** Puts a "Reset demo" button in the bar, once the demo holds something of the visitor's to drop. */
+export function offerDemoReset(onReset: () => void, doc: Document = document): void {
+    reset = onReset;
+    const bar = doc.getElementById(BANNER_ID);
+    if (bar && !bar.querySelector("button")) bar.appendChild(resetButton(doc));
+}
+
 /** Add the fixed, non-dismissable DEMO DATA bar and restore it if it is removed. */
 export function installDemoBanner(doc: Document = document): () => void {
     const ensure = (): void => {
@@ -45,6 +74,7 @@ export function installDemoBanner(doc: Document = document): () => void {
         bar.setAttribute("role", "note");
         bar.setAttribute("aria-label", DEMO_BANNER_TEXT);
         bar.textContent = DEMO_BANNER_TEXT;
+        if (reset) bar.appendChild(resetButton(doc));
         baseStyle(bar);
         bar.style.bottom = "5px";
         bar.style.padding = "2px 14px";
@@ -56,6 +86,7 @@ export function installDemoBanner(doc: Document = document): () => void {
         doc.documentElement.appendChild(bar);
     };
     const remove = (): void => {
+        reset = null;
         doc.getElementById(BANNER_ID)?.remove();
         if (doc.body) doc.body.style.height = "";
         doc.documentElement.style.background = "";

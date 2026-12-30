@@ -115,7 +115,9 @@ const REASON_KEYS: Record<string, string> = {
     computer_asleep: "jobsFormat.reason.asleep",
     target_missing: "swarm.cron.noTarget",
     target_stopped: "swarm.cron.notRunning",
+    held: "drone.runs.waitingForAgent",
     superseded: "jobsFormat.reason.superseded",
+    passed_on: "jobsFormat.reason.passedOn",
     expired: "jobsFormat.reason.expired",
     overlap: "jobsFormat.reason.overlap",
     group_busy: "jobsFormat.reason.groupBusy",
@@ -188,6 +190,10 @@ function pendingBadge(run: JobRunRow, withWhy: (s: string) => string): RunBadge 
     if (run.failed) {
         const label = t("jobsFormat.run.missed");
         return { label, tone: "error", detail: withWhy(label), hollow: false };
+    }
+    if (run.ended_at_ms != null && run.reason === "passed_on") {
+        const label = t("jobsFormat.run.passedOn");
+        return { label, tone: "neutral", detail: withWhy(label), hollow: false };
     }
     if (run.ended_at_ms != null) {
         return { label: t("jobsFormat.run.replaced"), tone: "neutral", detail: withWhy(t("jobsFormat.run.notRun")), hollow: true };

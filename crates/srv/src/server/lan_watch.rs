@@ -342,7 +342,7 @@ mod tests {
             kind,
             route: "/agentmux/remote/op",
             address: "203.0.113.7".into(),
-            machine: "narko".into(),
+            machine: "niche".into(),
             agent: "agenty".into(),
             stage: stage.into(),
             reason: reason.into(),
@@ -355,7 +355,7 @@ mod tests {
         let line = event(Kind::Refused, "sender key lookup", "unknown_sender").message(1);
         assert_eq!(
             line,
-            "incoming LAN request refused: /agentmux/remote/op from narko (203.0.113.7), claiming to be agent agenty, \
+            "incoming LAN request refused: /agentmux/remote/op from niche (203.0.113.7), claiming to be agent agenty, \
              at stage \"sender key lookup\" after 5012 ms, reason: unknown_sender"
         );
     }
@@ -363,7 +363,7 @@ mod tests {
     #[test]
     fn a_request_still_unanswered_names_the_stage_it_waits_in() {
         let line = event(Kind::Unanswered, "sender key lookup", "no answer yet").message(1);
-        assert!(line.starts_with("incoming LAN request still unanswered: /agentmux/remote/op from narko"), "{line}");
+        assert!(line.starts_with("incoming LAN request still unanswered: /agentmux/remote/op from niche"), "{line}");
         assert!(line.contains("at stage \"sender key lookup\" after 5012 ms, reason: no answer yet"), "{line}");
     }
 

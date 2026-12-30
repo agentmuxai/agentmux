@@ -240,6 +240,8 @@ export type EditorPaneCommand =
           readOnly?: boolean;
           source?: EditorCommandSource;
       }
+    /** The tab's file is asked for again: an earlier failure to load it no longer shows. */
+    | { type: "TabLoadStarted"; tabId: string; source?: EditorCommandSource }
     | { type: "TabContentLoadFailed"; tabId: string; error: string; source?: EditorCommandSource }
     | { type: "ReopenLastClosed"; source?: EditorCommandSource }
     | {
@@ -638,6 +640,12 @@ function onTabContentLoaded(state: EditorPaneState, command: Cmd<"TabContentLoad
     );
 }
 
+function onTabLoadStarted(state: EditorPaneState, command: Cmd<"TabLoadStarted">): ReducerResult {
+    const tab = tabById(state.doc, command.tabId);
+    if (!tab || tab.payload.contentLoaded || tab.payload.loadError == null) return same(state);
+    return next(state, patchBuffer(state.doc, tab.id, { loadError: null }));
+}
+
 function onTabContentLoadFailed(state: EditorPaneState, command: Cmd<"TabContentLoadFailed">): ReducerResult {
     const doc = state.doc;
     // contentLoaded stays as it was: for operational failures (a
@@ -771,6 +779,7 @@ const HANDLERS: Handlers = {
     MarkDirty: onMarkDirty,
     ClearDirty: onClearDirty,
     TabContentLoaded: onTabContentLoaded,
+    TabLoadStarted: onTabLoadStarted,
     TabContentLoadFailed: onTabContentLoadFailed,
     ReopenLastClosed: onReopenLastClosed,
     HydrateFromMeta: onHydrate,

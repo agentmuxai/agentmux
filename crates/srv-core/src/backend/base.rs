@@ -63,7 +63,7 @@ pub fn get_home_dir() -> PathBuf {
 /// `AGENTMUX_HOME_OVERRIDE` — two resolvers, two env vars, and two different
 /// answers if either was set. Both are now honoured by the one resolver, so
 /// an existing install finds its data exactly where it did before.
-/// A10 of docs/analysis/TRACKING_ARCHITECTURE_REFACTOR_A1_A15_2026_06_18.md.
+/// A10 of TRACKING_ARCHITECTURE_REFACTOR_A1_A15_2026_06_18.
 ///
 /// The old local copy fell back to `PathBuf::from("/")` when `home_dir()`
 /// returned `None`, which meant a host with no resolvable home silently

@@ -231,3 +231,65 @@ fn a_note_that_replaces_an_unread_one_says_what_that_one_said() {
     assert_eq!(labels(&with_unread(block, "uid-Korp", vec![one("Korp", "b")])), vec!["b"]);
     TOLD_NOT_READ.lock().unwrap().retain(|(b, _)| b != block);
 }
+
+/// What a call left on Windows, as its pane's job holds it: the wrapper that owns the terminal, with its starter gone, and
+/// what `held` adds.
+fn left_by_a_call(held: Vec<TrackedProcess>) -> Vec<Work> {
+    let mut members = vec![
+        proc(30, Some(29), "", r"C:\am\runtime\tools\bin\agentmux-bashwrap.exe", 2_000),
+        proc(31, Some(30), "", r"C:\Windows\System32\conhost.exe", 2_010),
+    ];
+    members.extend(held);
+    trees("Naki-2", "naki-2", &crate::backend::process_tracker::agent_started(members, &HashSet::new()))
+}
+
+/// The owner of a terminal keeps what a call left running. The person and the agent read of that, not of the owner.
+#[test]
+fn what_a_call_left_is_listed_under_its_own_command() {
+    let job = proc(33, Some(32), "", "node server.js", 2_100);
+    let its_shell_is_gone = left_by_a_call(vec![job.clone()]);
+    assert_eq!(its_shell_is_gone.iter().map(|w| w.label.as_str()).collect::<Vec<_>>(), ["node server.js"]);
+    let shell = proc(32, Some(30), "", r"C:\Program Files\Git\usr\bin\bash.exe", 2_050);
+    let with_its_shell = left_by_a_call(vec![shell, job]);
+    assert_eq!(with_its_shell.iter().map(|w| w.label.as_str()).collect::<Vec<_>>(), [r"C:\Program Files\Git\usr\bin\bash.exe"]);
+    assert_eq!(left_by_a_call(vec![]), vec![], "an owner with nothing to hold is on its way out");
+}
+
+/// A call in the background that a stop kept has its first wrapper above it still, and no shell above that.
+#[test]
+fn a_call_that_goes_on_after_a_stop_is_named_after_its_command() {
+    let kept = left_by_a_call(vec![
+        proc(29, Some(28), "", r"C:\am\runtime\tools\bin\agentmux-bashwrap.exe", 1_990),
+        proc(33, Some(30), "", "node server.js", 2_100),
+    ]);
+    assert_eq!(kept.iter().map(|w| w.label.as_str()).collect::<Vec<_>>(), ["node server.js"]);
+}
+
+/// The list for the launcher can hold a password typed on a command line.
+#[cfg(unix)]
+#[test]
+fn the_launchers_list_is_a_file_its_owner_alone_may_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("updates").join("stopping.txt");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "an older one").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    write_list(&path, &["Build: `deploy --token abc`".to_string()]).unwrap();
+    assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "Build: `deploy --token abc`");
+}
+
+#[test]
+fn a_start_removes_the_lists_that_were_left_in_every_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let list = |version: &str| dir.path().join(version).join("data").join("updates").join("stopping.txt");
+    for version in ["0.60.1", "0.60.2"] {
+        std::fs::create_dir_all(list(version).parent().unwrap()).unwrap();
+        std::fs::write(list(version), "Build: `x`").unwrap();
+    }
+    let other = list("0.60.1").with_file_name("other.txt");
+    std::fs::write(&other, "kept").unwrap();
+    forget_lists(dir.path());
+    assert!(!list("0.60.1").exists() && !list("0.60.2").exists() && other.exists());
+}

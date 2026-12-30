@@ -136,6 +136,12 @@ impl WpsClient {
             .await
     }
 
+    /// A preview of a line still being redrawn: a `tool_chunk` that live subscribers get and srv doesn't keep, so
+    /// however long a line is redrawn it takes none of the `TOOL_CHUNK_PERSIST` kept chunks.
+    pub async fn publish_preview(&self, block_id: Option<&str>, payload: &ToolChunk) -> Result<()> {
+        self.publish(TOOL_CHUNK_EVENT, 0, block_id, payload, None).await
+    }
+
     /// Publish a `compaction_started` event — the `PreCompact`-hook
     /// signal that fires the instant Claude Code begins compacting.
     /// `persist = 0`: live subscribers only, never replayed — see

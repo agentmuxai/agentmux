@@ -52,9 +52,13 @@ pub(crate) fn status_for(exit_code: i32) -> BackgroundTaskStatus {
     }
 }
 
-/// End the row `exit` is about. `true` when a running row ended (the pane is told to re-read).
+/// End the row `exit` is about. `true` when a running row ended (the pane is told to re-read). A command that a stop of its
+/// agent ended is `stopped`, whatever its exit code: on Windows that is 1, like that of many a command that failed.
 fn end_row(store: &Store, exit: &Exit) -> bool {
-    match store.background_task_end_if_running(&exit.tool_id, status_for(exit.exit_code), exit.at_ms) {
+    let started_at_ms = store.background_task_get(&exit.tool_id).ok().flatten().map(|row| row.started_at_ms);
+    let by_a_stop = started_at_ms.is_some_and(|at| super::background_task_sweep::ended_by_a_stop(&exit.block_id, at, exit.at_ms));
+    let status = if by_a_stop { BackgroundTaskStatus::Stopped } else { status_for(exit.exit_code) };
+    match store.background_task_end_if_running(&exit.tool_id, status, exit.at_ms) {
         Ok(ended) => ended,
         Err(e) => {
             tracing::warn!(target: "background_tasks", node_id = %exit.tool_id, error = %e, "could not end a background task from its exit");
@@ -156,6 +160,33 @@ mod tests {
         assert!(end_row(&store, &exit));
         let row = store.background_task_get("toolu_1").unwrap().unwrap();
         assert_eq!((row.status, row.ended_at_ms), (BackgroundTaskStatus::Error, Some(5000)));
+    }
+
+    /// How the row of a command ends that ran in `block` from `started` to `ended` and exited with `code`.
+    fn ends_as(block: &str, started: i64, ended: i64, code: i32) -> BackgroundTaskStatus {
+        let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+        store.background_task_observe("toolu_1", block, "task dev", started, started).unwrap();
+        let exit = Exit { block_id: block.into(), tool_id: "toolu_1".into(), exit_code: code, at_ms: ended };
+        assert!(end_row(&store, &exit));
+        store.background_task_get("toolu_1").unwrap().unwrap().status
+    }
+
+    #[test]
+    fn a_command_that_a_stop_ended_is_stopped_whatever_its_exit_code() {
+        super::super::background_task_sweep::background_work_ended("ended-by-a-stop", 4000);
+        for code in [1, 0, 2, 143] {
+            assert_eq!(ends_as("ended-by-a-stop", 1000, 4500, code), BackgroundTaskStatus::Stopped, "{code}");
+        }
+        assert_eq!(ends_as("not-stopped", 1000, 4500, 1), BackgroundTaskStatus::Error, "another pane's");
+        assert_eq!(ends_as("ended-by-a-stop", 4200, 4500, 1), BackgroundTaskStatus::Error, "of the agent as it was started again");
+    }
+
+    /// Its exit may be read only after the stop.
+    #[test]
+    fn a_command_that_failed_by_itself_just_before_the_stop_is_still_an_error() {
+        super::super::background_task_sweep::background_work_ended("failed-before-the-stop", 4000);
+        assert_eq!(ends_as("failed-before-the-stop", 1000, 3999, 1), BackgroundTaskStatus::Error);
+        assert_eq!(ends_as("failed-before-the-stop", 1000, 3999, 0), BackgroundTaskStatus::Done);
     }
 
     #[test]

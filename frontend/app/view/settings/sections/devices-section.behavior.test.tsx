@@ -31,7 +31,8 @@ const h = vi.hoisted(() => ({
 
 vi.mock("@/app/store/domain-store", () => ({
     createDomainStore: (opts: any) => {
-        h.opts = opts;
+        // The devices' own store; the paired computers' rows below it have one of their own.
+        if (opts.events.includes("ViewerPaired")) h.opts = opts;
         return {
             data: () => devices(),
             error: () => storeError(),
@@ -145,10 +146,6 @@ vi.mock("./muxbus-sign-in", () => ({
 vi.mock("./jekt-install-card", () => ({
     JEKT_CARD_SETTING: { id: "devices.jekt_card", label: "Jekt card" },
     JektInstallCard: () => <div data-stand="JektInstallCard" />,
-}));
-vi.mock("./contact-lobby", () => ({
-    LOBBY_SETTING: { id: "devices.lobby", label: "Lobby" },
-    ContactLobby: () => <div data-stand="ContactLobby" />,
 }));
 vi.mock("./pinned-senders", () => ({
     PINNED_SENDERS_SETTING: { id: "devices.pinned_senders", label: "Pinned senders" },
@@ -342,7 +339,7 @@ describe("DevicesSection, pinned", () => {
         return snapshot("settings");
     });
 
-    it("turns 'Allow other computers to watch agents here' on and off: off is the absent key", async () => {
+    it("turns 'Allow computers paired by link to watch agents here' on and off: off is the absent key", async () => {
         setDevices([]);
         mount();
         toggle("devices.allow_computers");
@@ -354,6 +351,19 @@ describe("DevicesSection, pinned", () => {
         expect(T).toContain("on: true");
     });
 
+    it("'Block every computer' is off until the person turns it on, and off again is the absent key", async () => {
+        setDevices([]);
+        mount();
+        const on = () => host.querySelector("[data-id='devices.block_computers'] [data-stand='ToggleControl']")?.getAttribute("data-checked");
+        expect(on()).toBe("false");
+        toggle("devices.block_computers");
+        setSettings({ "viewer:blockcomputers": true });
+        expect(on()).toBe("true");
+        toggle("devices.block_computers");
+        expect(T).toContain("set viewer:blockcomputers true");
+        expect(T).toContain("set viewer:blockcomputers null");
+    });
+
     it("a computer's Can drive asks first, in its row: nothing is granted until Allow driving, Cancel or switching back grants nothing, and off needs no confirm", async () => {
         setDevices([dev("c1", "Studio Mac", { device_kind: "computer" }), dev("p1", "Pixel 9", { device_kind: "phone" })]);
         mount();
@@ -363,6 +373,8 @@ describe("DevicesSection, pinned", () => {
         const panel = () => host.querySelector("[data-stand='ConfirmPanel']");
         expect(panel()?.getAttribute("data-title")).toBe("Let Studio Mac drive agents here?");
         expect(panel()?.textContent).toContain("A native agent runs commands on this computer");
+        // The switch is still off: the question has not been answered.
+        expect(host.querySelector('[data-aria-label="Studio Mac can drive agents here"]')?.getAttribute("data-checked")).toBe("false");
         expect(T.some((l) => l.startsWith("ViewerCanSendCommand"))).toBe(false);
         click("Cancel");
         expect(panel()).toBeNull();

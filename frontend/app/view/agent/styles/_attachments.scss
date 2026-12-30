@@ -135,8 +135,8 @@ $gap: 6px;
         // The tray's links ("Clear", "Undo") are the kit's link Buttons, at the tray's text size.
         --ui-link-font-size: var(--text-xs);
 
-        & + .agent-attachment-send-hint + textarea.agent-input,
-        & + textarea.agent-input {
+        & + .agent-attachment-send-hint + .agent-input-row textarea.agent-input,
+        & + .agent-input-row textarea.agent-input {
             border-top-color: color-mix(in srgb, var(--border-color) 50%, transparent);
         }
 

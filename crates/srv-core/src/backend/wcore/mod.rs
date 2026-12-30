@@ -422,6 +422,36 @@ mod tests {
         assert!(tab.blockids.is_empty());
     }
 
+    /// Several agents of a tab shut down in the same instant: the tab lists no pane that is gone, and none is lost.
+    #[test]
+    fn panes_deleted_and_made_at_the_same_moment_leave_the_tab_listing_just_those_that_are_there() {
+        let store = make_store();
+        let ws = create_workspace(&store, "WS").unwrap();
+        for _ in 0..20 {
+            let tab_id = create_tab(&store, &ws.oid).unwrap().oid;
+            let old: Vec<String> = (0..8).map(|_| create_block(&store, &tab_id, MetaMapType::new()).unwrap().oid).collect();
+            let at_once = std::sync::Barrier::new(old.len());
+            let mut made: Vec<String> = std::thread::scope(|s| {
+                let (store, tab_id, at_once) = (&store, &tab_id, &at_once);
+                let threads: Vec<_> = old
+                    .iter()
+                    .map(|id| {
+                        s.spawn(move || {
+                            at_once.wait();
+                            delete_block(store, tab_id, id).unwrap();
+                            create_block(store, tab_id, MetaMapType::new()).unwrap().oid
+                        })
+                    })
+                    .collect();
+                threads.into_iter().map(|t| t.join().unwrap()).collect()
+            });
+            let mut listed = store.must_get::<Tab>(&tab_id).unwrap().blockids;
+            made.sort();
+            listed.sort();
+            assert_eq!(listed, made);
+        }
+    }
+
     #[test]
     fn seed_default_layout_creates_three_pane_layout() {
         // Regression: "Open another window" opened blank because new windows

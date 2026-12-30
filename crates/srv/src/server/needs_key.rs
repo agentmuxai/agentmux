@@ -6,7 +6,9 @@
 //! announces a change, so a key the person adds from the request, the Vault pane or anywhere else is found.
 
 use super::AppState;
+use crate::backend::model_gateway::launch;
 use crate::backend::model_gateway::pending_route::{self, Settled};
+use crate::backend::model_gateway::switch::Moved;
 use crate::backend::vault::route_key;
 
 /// Settles every agent that waits for a route: the ones whose key is here now take their route. Tells the windows when one did, so the
@@ -135,6 +137,8 @@ fn relaunch(state: &AppState, def_id: &str) {
     for why in &failed {
         tracing::warn!(agent = %def_id, %why, "a moved agent took its route, but a pane could not be restarted onto it");
     }
+    let moved = Moved { from: None, to: launch::choice_of(&state.mstore, def_id) };
+    crate::server::account_episodes::after_route_change(state, def_id, &moved, failed.is_empty());
     tracing::info!(agent = %def_id, restarted, next_turn, failed = failed.len(), "a moved agent's panes were sent to its new route");
 }
 
@@ -189,6 +193,23 @@ mod tests {
         state.mstore.agent_def_insert(&mut def).unwrap();
         assert_eq!(crate::server::account_episodes::restart_panes_of(&state, "needs-key-3"), (0, 0, Vec::new()));
         relaunch(&state, "needs-key-3");
+    }
+
+    /// Its pane is parked and its last turn, on its own sign-in, was refused.
+    #[tokio::test]
+    async fn a_stopped_agent_that_takes_its_route_leaves_what_its_own_sign_in_failed_on() {
+        use crate::backend::{blockcontroller::core::META_LAST_FAILURE, obj::Block};
+        let state = crate::server::tests::test_state();
+        let took = waiting(&state, "took-refused");
+        let mut block = Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+        let refused = serde_json::json!({ "code": "auth", "title": "Refused", "detail": "", "retryable": false });
+        for (key, value) in [("agentId", serde_json::json!(took.id)), (crate::persist_subscriber::parked::PARKED_META_KEY, serde_json::json!(true)), (META_LAST_FAILURE, refused)] {
+            block.meta.insert(key.to_string(), value);
+        }
+        state.mstore.insert(&mut block).unwrap();
+        let (_, taken) = settle_each(&state, &[took], |_| true);
+        relaunch(&state, &taken[0]);
+        assert!(!state.mstore.get::<Block>(&block.oid).unwrap().unwrap().meta.contains_key(META_LAST_FAILURE));
     }
 
     #[tokio::test]

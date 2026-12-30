@@ -109,6 +109,42 @@ describe("TaskOutcomeTracker", () => {
     });
 });
 
+/** What the CLI prints as it is started again, for a call it had not seen end (2.1.354). */
+const unfinished = (task_id: string, tool_use_id: string) => ({
+    type: "system",
+    subtype: "task_notification",
+    task_id,
+    tool_use_id,
+    status: "stopped",
+    reason: "unfinished_at_resume",
+    summary: "Background shell command didn't finish before the previous session ended",
+});
+
+describe("a call the CLI lost sight of when it was started again", () => {
+    const running: PinnedActivity[] = [{ id: "toolu_1", kind: "tool", title: "task dev", status: "running", startedAt: 1_000, canStop: false }];
+
+    it("is left to srv's own record of it, which knows whether it still runs or when it ended", () => {
+        const t = new TaskOutcomeTracker();
+        t.note(unfinished("b1", "toolu_1"), 9_000);
+        expect(applyStreamOutcomes(running, t.outcomes, new Set(["toolu_1"]))).toBe(running);
+    });
+
+    it("has ended when srv has no record of it", () => {
+        const t = new TaskOutcomeTracker();
+        t.note(unfinished("b1", "toolu_1"), 9_000);
+        expect(applyStreamOutcomes(running, t.outcomes, new Set(["toolu_2"]))[0]).toMatchObject({ status: "stopped", endedAt: 9_000 });
+    });
+
+    it("ended as the CLI saw it end, whichever of the two lines is read first", () => {
+        const seen = { type: "system", subtype: "task_notification", task_id: "b1", tool_use_id: "toolu_1", status: "completed" };
+        for (const frames of [[seen, unfinished("b1", "toolu_1")], [unfinished("b1", "toolu_1"), seen]]) {
+            const t = new TaskOutcomeTracker();
+            for (const f of frames) t.note(f, f === seen ? 5_000 : 9_000);
+            expect(applyStreamOutcomes(running, t.outcomes, new Set(["toolu_1"]))[0]).toMatchObject({ status: "done", endedAt: 5_000 });
+        }
+    });
+});
+
 describe("applyStreamOutcomes", () => {
     const row = (over: Partial<PinnedActivity>): PinnedActivity => ({
         id: "toolu_1",

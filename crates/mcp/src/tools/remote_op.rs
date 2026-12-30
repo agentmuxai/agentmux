@@ -105,21 +105,21 @@ mod tests {
         let wait = std::time::Duration::from_millis(600);
         let srv = stub_srv_after(wait, "200 OK", json!({ "status": "done", "result": {} }).to_string());
         let fx = Fixture::impatient(&srv, wait / 3);
-        remote_op_call(&fx.cx(), "Area54", "agents.list", json!({}), "").await.unwrap();
+        remote_op_call(&fx.cx(), "Atrium", "agents.list", json!({}), "").await.unwrap();
     }
 
     #[test]
     fn a_refusal_for_an_older_machine_names_the_version_to_update_to_once() {
         let own = env!("CARGO_PKG_VERSION");
         // With the sending machine's sentence (it names both versions), the hint is not said again.
-        let with = json!({ "status": "refused", "refused_reason": "peer_cannot_do_remote_ops", "result": { "message": "Area54 runs AgentMux 0.60.31, which is too old to do remote operations: update it to AgentMux 0.60.53 or newer." } });
-        let said = explain_not_done("Area54", "agents.list", &with).unwrap();
+        let with = json!({ "status": "refused", "refused_reason": "peer_cannot_do_remote_ops", "result": { "message": "Atrium runs AgentMux 0.60.31, which is too old to do remote operations: update it to AgentMux 0.60.53 or newer." } });
+        let said = explain_not_done("Atrium", "agents.list", &with).unwrap();
         assert!(said.contains("0.60.31") && said.matches("update it to").count() == 1, "{said}");
         assert!(!said.contains(".."), "{said}");
         // Without one, this machine's version is still named.
         for reason in ["peer_cannot_do_remote_ops", "unknown_op"] {
             let bare = json!({ "status": "refused", "refused_reason": reason, "result": null });
-            let said = explain_not_done("Area54", "agents.list", &bare).unwrap();
+            let said = explain_not_done("Atrium", "agents.list", &bare).unwrap();
             assert!(said.ends_with(&format!("update it to AgentMux {own} or newer.")), "{said}");
         }
     }
@@ -128,30 +128,30 @@ mod tests {
     fn a_blank_host_is_this_machine() {
         assert_eq!(host_arg(&json!({})), None);
         assert_eq!(host_arg(&json!({ "host": "  " })), None);
-        assert_eq!(host_arg(&json!({ "host": " narko " })), Some("narko".to_string()));
+        assert_eq!(host_arg(&json!({ "host": " niche " })), Some("niche".to_string()));
     }
 
     #[test]
     fn a_refusal_says_who_refused_why_and_what_to_do() {
         let answer = json!({ "status": "refused", "refused_reason": "remote_ops_off", "result": null });
-        let text = explain_not_done("narko", "app.version", &answer).unwrap();
-        assert!(text.contains("narko refused app.version (remote_ops_off)") && text.contains("network:remote_ops"), "{text}");
+        let text = explain_not_done("niche", "app.version", &answer).unwrap();
+        assert!(text.contains("niche refused app.version (remote_ops_off)") && text.contains("network:remote_ops"), "{text}");
         let none = json!({ "status": "refused", "result": null });
-        assert!(explain_not_done("narko", "app.version", &none).unwrap().contains("no reason given"));
+        assert!(explain_not_done("niche", "app.version", &none).unwrap().contains("no reason given"));
     }
 
     #[test]
     fn a_done_or_waiting_answer_is_not_an_error() {
         for status in ["done", "queued", "pending_veto"] {
-            assert!(explain_not_done("narko", "x", &json!({ "status": status })).is_none(), "{status}");
+            assert!(explain_not_done("niche", "x", &json!({ "status": status })).is_none(), "{status}");
         }
-        assert!(explain_not_done("narko", "x", &json!({ "status": "failed", "result": { "error": "boom" } })).unwrap().contains("boom"));
+        assert!(explain_not_done("niche", "x", &json!({ "status": "failed", "result": { "error": "boom" } })).unwrap().contains("boom"));
     }
 
     #[test]
     fn the_answer_names_the_machine() {
-        let text = pretty("narko", &json!({ "status": "done", "result": { "version": "0.60.7" } }));
-        assert!(text.starts_with("From narko:") && text.contains("0.60.7"), "{text}");
-        assert!(pretty("narko", &json!({ "status": "queued", "result": {} })).starts_with("From narko [queued]:"));
+        let text = pretty("niche", &json!({ "status": "done", "result": { "version": "0.60.7" } }));
+        assert!(text.starts_with("From niche:") && text.contains("0.60.7"), "{text}");
+        assert!(pretty("niche", &json!({ "status": "queued", "result": {} })).starts_with("From niche [queued]:"));
     }
 }

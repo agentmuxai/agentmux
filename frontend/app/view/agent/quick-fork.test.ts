@@ -72,13 +72,26 @@ vi.mock("@/app/view/agent/providers", () => ({
     resolveProviderAlias: (...args: unknown[]) => resolveProviderAlias(...args),
 }));
 
+const setNotificationAction = vi.fn();
+vi.mock("@/app/notification/usenotification", () => ({
+    setNotificationAction: (...args: unknown[]) => setNotificationAction(...args),
+}));
+
+const unlockKeyring = vi.fn(async () => ({}));
+vi.mock("@/app/view/accounts/muxbus-keyring-unlock", () => ({ unlockMuxBusKeyring: () => unlockKeyring() }));
+
+vi.mock("@/app/view/vault/vault-store", () => ({ loadVaultKeyring: vi.fn() }));
+
 vi.mock("@/util/logger", () => ({
     Logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn() },
 }));
 
 describe("quickForkAgent", () => {
     const launchAgentDefinition = vi.fn();
-    const model = { blockId: "source-block", launchAgentDefinition };
+    const model: { blockId: string; launchAgentDefinition: typeof launchAgentDefinition; launchError?: string | null } = {
+        blockId: "source-block",
+        launchAgentDefinition,
+    };
 
     beforeEach(() => {
         vi.clearAllMocks();
@@ -120,7 +133,7 @@ describe("quickForkAgent", () => {
 
         expect(forkAgentDefinitionCommand).toHaveBeenCalledWith(
             expect.anything(),
-            { source_id: "source-def", branch_label: "" },
+            { source_id: "source-def", branch_label: "", carries_history: true },
         );
         // A tab of the source block's own pane — the same primitive Agent
         // History and the "+" new-tab button use, NOT a WorkspaceService.CreateTab call.
@@ -181,6 +194,85 @@ describe("quickForkAgent", () => {
             expect(await quickForkAgent(model)).toBe(true);
             expect(launchAgentDefinition).toHaveBeenCalledTimes(1);
         });
+
+        /** What was written into the fork's pane about its history. */
+        const said = () => setMetaCommand.mock.calls.map((call) => call[1].meta["quickfork:historyNotCopied"]).filter(Boolean);
+
+        it.each([
+            ["a locked keyring", "KEYRING_LOCKED: The keyring is locked. Unlock it first, then fork.", "The keyring is locked. Unlock it first, then fork."],
+            ["any other failure", "copyforkhistory: copy transcript: disk is full", "copy transcript: disk is full"],
+        ])("says in the fork's pane why its history wasn't copied: %s", async (_, error, reason) => {
+            copyForkHistoryCommand.mockRejectedValue(new Error(error));
+            expect(await quickForkAgent(model)).toBe(true);
+            expect(said()).toEqual([{ agentId: "forked-def", reason }]);
+        });
+
+        it.each(["not_the_last_session", "no_parent_history"])("says so when srv found no record of the conversation (%s)", async (reason) => {
+            copyForkHistoryCommand.mockResolvedValue({ copied: false, reason, bytes: 0 });
+            await quickForkAgent(model);
+            expect(said()).toEqual([{ agentId: "forked-def", reason: "no saved record of that conversation was found." }]);
+        });
+
+        it("says nothing when the fork has its history", async () => {
+            await quickForkAgent(model);
+            copyForkHistoryCommand.mockResolvedValue({ copied: false, reason: "fork_has_history", bytes: 0 });
+            await quickForkAgent(model);
+            expect(said()).toEqual([]);
+        });
+    });
+
+    describe("a locked keyring that would leave the history behind", () => {
+        const source = (more: Record<string, unknown>) =>
+            getObjectValue.mockReturnValue({ meta: { view: "agent", agentId: "source-def", ...more } });
+        const asked = () => forkAgentDefinitionCommand.mock.calls.map((call) => call[1].carries_history);
+
+        it("tells srv when it asks for a fork that is to carry history, and for no other", async () => {
+            source({ agentProvider: "claude", "agent:sessionid": "sid-parent" });
+            await quickForkAgent(model);
+            source({ agentProvider: "codex", "agent:sessionid": "sid-parent" });
+            await quickForkAgent(model);
+            source({ agentProvider: "claude" });
+            await quickForkAgent(model);
+            expect(asked()).toEqual([true, undefined, undefined]);
+        });
+
+        it("opens and launches nothing, says why, and the button beside it unlocks", async () => {
+            forkAgentDefinitionCommand.mockRejectedValue(
+                new Error("KEYRING_LOCKED: The keyring is locked. Unlock it first, then fork.")
+            );
+            expect(await quickForkAgent(model)).toBe(false);
+            expect(openBlockInStack).not.toHaveBeenCalled();
+            expect(launchAgentDefinition).not.toHaveBeenCalled();
+            expect(copyForkHistoryCommand).not.toHaveBeenCalled();
+            const notice = pushNotification.mock.calls[0][0] as NotificationType;
+            expect(notice.message).toBe("The keyring is locked. Unlock it first, then fork.");
+            expect(notice.actions).toEqual([
+                { label: "Unlock", actionKey: "quick-fork-unlock-keyring", operatorOnly: expect.stringContaining("person") },
+            ]);
+            const [actionKey, run] = setNotificationAction.mock.calls[0];
+            expect(actionKey).toBe("quick-fork-unlock-keyring");
+            expect(unlockKeyring).not.toHaveBeenCalled();
+            run();
+            expect(unlockKeyring).toHaveBeenCalledTimes(1);
+        });
+
+        it("offers no unlock for any other refusal, whatever its words", async () => {
+            forkAgentDefinitionCommand.mockRejectedValue(new Error("the keyring is locked, or so it says"));
+            await quickForkAgent(model);
+            expect((pushNotification.mock.calls[0][0] as NotificationType).actions).toBeUndefined();
+        });
+    });
+
+    it("a fork whose launch is refused says why, and leaves nothing behind for the picker to say again", async () => {
+        launchAgentDefinition.mockImplementation(async () => {
+            model.launchError = "X #2's environment is sealed with the Vault key.";
+            return false;
+        });
+        await quickForkAgent(model);
+        expect((pushNotification.mock.calls[0][0] as NotificationType).message).toBe(
+            "X #2's environment is sealed with the Vault key."
+        );
+        expect(model.launchError).toBeNull();
     });
 
     describe("the fork starts as the source is RUNNING", () => {

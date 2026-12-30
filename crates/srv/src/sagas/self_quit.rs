@@ -14,6 +14,9 @@
 //    sibling tabs, and the frontend update for an already-loaded tree (§12.4).
 // 5. Audit, success or failure.
 //
+// A Shut down the person asked for can keep the agent's programs (`run_shutdown`): the agent is stopped as Stop does,
+// and its block, which holds what tracks them, is put away without a pane instead of being deleted. Fleet lists it.
+//
 // Crons that target the agent are kept (decided Q2: a cron is a deliberate
 // schedule that resumes when the agent is reopened) and reported, so the
 // user can pause or delete them if they meant "stop everything".
@@ -181,6 +184,8 @@ pub struct ShutdownPreview {
     pub claims: usize,
     /// Cron jobs that target it (they are kept).
     pub crons_targeting: Vec<String>,
+    /// The programs it runs in the background, by name, looked up now: what the person can keep.
+    pub programs: Vec<String>,
 }
 
 /// [`ShutdownPreview`] of the agent in `block_id`.
@@ -200,7 +205,8 @@ pub async fn preview(state: &AppState, block_id: &str) -> ShutdownPreview {
     })
     .await
     .unwrap_or_default();
-    ShutdownPreview { working, claims, crons_targeting }
+    let programs = crate::server::left_running::of(state, block_id).await.names();
+    ShutdownPreview { working, claims, crons_targeting, programs }
 }
 
 #[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
@@ -224,6 +230,8 @@ pub struct QuitSummary {
     pub returned_typed: usize,
     pub unsaved_typed: usize,
     pub returned_files: bool,
+    /// The programs that go on, by name, because the person kept them. The agent's block stays then, without a pane.
+    pub kept_programs: Vec<String>,
 }
 
 pub async fn run(state: &AppState, block_id: &str, origin: QuitOrigin) -> Result<QuitSummary, String> {
@@ -233,24 +241,64 @@ pub async fn run(state: &AppState, block_id: &str, origin: QuitOrigin) -> Result
 /// [`run`] with an audit detail (for `QuitSelf`: the reason and the user's
 /// quoted instruction).
 pub async fn run_with(state: &AppState, block_id: &str, origin: QuitOrigin, detail: Option<&str>) -> Result<QuitSummary, String> {
-    run_policy(state, block_id, origin, detail, crate::sagas::agent_teardown::Policy::quit()).await
+    run_way(state, block_id, origin, detail, Way::End(crate::sagas::agent_teardown::Policy::quit())).await
 }
 
-/// A shutdown the person asked for. `stop_background` is their answer to "stop its background tasks
-/// too?": they are kept otherwise, as a quit has always kept them.
-pub async fn run_shutdown(state: &AppState, block_id: &str, origin: QuitOrigin, stop_background: bool) -> Result<QuitSummary, String> {
-    let mut policy = crate::sagas::agent_teardown::Policy::quit();
-    policy.stop_background = stop_background;
-    run_policy(state, block_id, origin, None, policy).await
+/// A shutdown the person asked for. `stop_background` is their answer to "stop its background tasks too?", `None` when
+/// nothing ran that could be asked about. Only with a no do its programs go on, if there are any now; everything it
+/// started ends otherwise.
+pub async fn run_shutdown(state: &AppState, block_id: &str, origin: QuitOrigin, stop_background: Option<bool>) -> Result<QuitSummary, String> {
+    let kept = if stop_background == Some(false) { kept_programs(state, block_id).await } else { Vec::new() };
+    let way = if kept.is_empty() {
+        let mut policy = crate::sagas::agent_teardown::Policy::quit();
+        policy.stop_background = stop_background == Some(true);
+        Way::End(policy)
+    } else {
+        Way::KeepPrograms(kept)
+    };
+    run_way(state, block_id, origin, None, way).await
 }
 
-async fn run_policy(
+/// The programs of the agent in `block_id` that can go on without it. None for a block that can't stay without its pane:
+/// they would run with nothing that lists or ends them.
+async fn kept_programs(state: &AppState, block_id: &str) -> Vec<String> {
+    let (st, id) = (state.clone(), block_id.to_string());
+    let can_stay = tokio::task::spawn_blocking(move || super::park_agents::is_parkable(&st, &id)).await.unwrap_or(false);
+    if !can_stay || crate::backend::blockcontroller::get_controller(block_id).is_none() {
+        return Vec::new();
+    }
+    crate::server::left_running::of(state, block_id).await.names()
+}
+
+/// How an agent is shut down.
+enum Way {
+    /// Its block goes, with everything it started.
+    End(crate::sagas::agent_teardown::Policy),
+    /// These programs go on: the agent stops, and its block stays without a pane.
+    KeepPrograms(Vec<String>),
+}
+
+/// Stops the agent and puts its block away without a pane, whatever `agents:always_available` says.
+async fn stop_and_put_away(
     state: &AppState,
+    tab_id: &str,
     block_id: &str,
-    origin: QuitOrigin,
-    detail: Option<&str>,
-    policy: crate::sagas::agent_teardown::Policy,
-) -> Result<QuitSummary, String> {
+) -> (Result<serde_json::Value, String>, Option<crate::sagas::agent_teardown::TeardownReport>) {
+    use crate::sagas::close_pane::{run_with, CloseOpts};
+    let report = match crate::sagas::agent_teardown::stop_keeping_programs(state, block_id).await {
+        Ok(report) => report,
+        Err(e) => return (Err(e), None),
+    };
+    // It may have no pane as it is.
+    let put_away = if tab_id.is_empty() {
+        Ok(serde_json::Value::Null)
+    } else {
+        run_with(state, vec![block_id.to_string()], CloseOpts { frontend_waits: true, park_agents: true }).await
+    };
+    (put_away, Some(report))
+}
+
+async fn run_way(state: &AppState, block_id: &str, origin: QuitOrigin, detail: Option<&str>, way: Way) -> Result<QuitSummary, String> {
     if crate::backend::blockcontroller::is_closing(block_id) {
         return Ok(QuitSummary { status: "already_quitting", ..Default::default() });
     }
@@ -268,15 +316,25 @@ async fn run_policy(
     // The agent is wanted stopped from here on, so a restart that lands mid-teardown doesn't bring it back.
     use crate::server::app_api::agent_attach::{desired_of, set_desired, DESIRED_RUNNING, DESIRED_STOPPED};
     let desired_before = state.mstore.must_get::<crate::backend::obj::Block>(block_id).ok().and_then(|b| desired_of(&b));
-    set_desired(&state.mstore, block_id, DESIRED_STOPPED);
-    // Before the teardown: it ends the queue, and the block the pane's held messages are stored on.
-    let typed = super::return_typed::return_waiting_typed(state, block_id);
+    set_desired(state, block_id, DESIRED_STOPPED);
     // 2–4. One teardown with the quit policy: releases claims, stops its
-    //      shells and shuts it down, then the block is closed.
-    let (result, report) = crate::sagas::delete_block::run_with_policy(state, tab_id, block_id.to_string(), policy).await;
-    // A close that failed with the agent still running leaves it wanted as it was, not stopped.
-    if result.is_err() && crate::backend::blockcontroller::get_controller(block_id).is_some() {
-        set_desired(&state.mstore, block_id, desired_before.as_deref().unwrap_or(DESIRED_RUNNING));
+    //      shells, puts what waited for it in its message box and shuts it
+    //      down, then the block is closed.
+    let (result, report, kept_programs) = match way {
+        Way::End(policy) => {
+            let (result, report) = crate::sagas::delete_block::run_with_policy(state, tab_id, block_id.to_string(), policy).await;
+            (result, report, Vec::new())
+        }
+        Way::KeepPrograms(kept) => {
+            let (result, report) = stop_and_put_away(state, &tab_id, block_id).await;
+            (result, report, kept)
+        }
+    };
+    // A close that failed with the agent still running leaves it wanted as it was, not stopped. One that was stopped and
+    // could not be put away is stopped all the same.
+    let still_runs = kept_programs.is_empty() || report.is_none();
+    if result.is_err() && still_runs && crate::backend::blockcontroller::get_controller(block_id).is_some() {
+        set_desired(state, block_id, desired_before.as_deref().unwrap_or(DESIRED_RUNNING));
     }
     // The real counts even when the close failed after the teardown ran.
     let report = report.unwrap_or_default();
@@ -312,6 +370,7 @@ async fn run_policy(
         stopped_shells,
         crons_targeting = crons.len(),
         survivors = survivors.len(),
+        kept_programs = kept_programs.len(),
         ok = result.is_ok(),
         "self-quit"
     );
@@ -324,9 +383,10 @@ async fn run_policy(
         crons_targeting: crons,
         survivors,
         containers_left,
-        returned_typed: typed.saved,
-        unsaved_typed: typed.unsaved,
-        returned_files: typed.files,
+        returned_typed: report.typed.saved,
+        unsaved_typed: report.typed.unsaved,
+        returned_files: report.typed.files,
+        kept_programs,
     })
 }
 
@@ -428,7 +488,7 @@ mod tests {
         state.mstore.set_person_text(&a, "agent:held_input", Some(held)).unwrap();
         state.mstore.input_draft_set("uid-q", "half typed", 1).unwrap();
 
-        let summary = run_shutdown(&state, &a, QuitOrigin::UserMenu, false).await.expect("shutdown");
+        let summary = run_shutdown(&state, &a, QuitOrigin::UserMenu, Some(false)).await.expect("shutdown");
 
         assert_eq!((summary.returned_typed, summary.unsaved_typed, summary.returned_files), (1, 0, false));
         assert_eq!(state.mstore.input_draft_get("uid-q").unwrap().as_deref(), Some("half typed\n\nheld text"));
@@ -465,7 +525,7 @@ mod tests {
         dispatch_apply(&state, Command::ParkBlock { tab_id: tab_id.clone(), block_id: a.clone() }).await;
         assert_eq!(state.srv_state.lock().await.blocks[&a].tab_id, "", "parked: in no tab");
 
-        let summary = run_shutdown(&state, &a, QuitOrigin::UserMenu, false).await.expect("shut down");
+        let summary = run_shutdown(&state, &a, QuitOrigin::UserMenu, Some(false)).await.expect("shut down");
         assert_eq!(summary.status, "quit");
 
         let s = state.srv_state.lock().await;
@@ -478,7 +538,7 @@ mod tests {
     #[tokio::test]
     async fn shutting_down_a_block_that_is_not_there_is_an_error() {
         let state = test_state();
-        assert!(run_shutdown(&state, "no-such-block", QuitOrigin::UserMenu, true).await.is_err());
+        assert!(run_shutdown(&state, "no-such-block", QuitOrigin::UserMenu, Some(true)).await.is_err());
     }
 
     /// The preview reads what a shutdown would end and ends nothing: an agent with no turn, claim or

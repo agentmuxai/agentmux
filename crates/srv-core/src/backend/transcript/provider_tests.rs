@@ -276,6 +276,10 @@ fn a_hold_that_is_lost_stops_the_removal_before_the_next_file() {
     assert!(r.is_err());
     assert_eq!(erased, 1, "one file was erased, the next was not touched");
     assert!(e.files().folder.join("tool-results/b.txt").exists());
+    assert!(e.files().jsonl.exists(), "the session's own file is the last to go: without it the next pass would not find the rest");
+
+    assert_eq!(e.end().map(|out| out.removed_files), Ok(2), "the next pass removes what was left");
+    assert!(!e.files().jsonl.exists() && !e.files().folder.exists());
 }
 
 #[test]

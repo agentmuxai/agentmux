@@ -7,7 +7,7 @@
 **Superseded-by:** [`SPEC_PIN_TRANSFORM_FACILITY_2026_12_02.md`](./SPEC_PIN_TRANSFORM_FACILITY_2026_12_02.md)
 **Requested by:** the operator (2026-11-23). A person can pin a pane, and it stays on screen as they move from tab to tab, and the other panes make room. Unpinning leaves it where it is, in the tab that is showing. Pin, move to another tab, unpin is therefore also a quick way to move a pane to a different tab.
 **Read at:** `origin/main` `486666bc`
-**Related:** `SPEC_PANE_DRAG_TO_TAB_2026_07_10.md` (cross-tab pane drag, already built), `SPEC_FLOATING_PANE_REDOCK_2026-05-27.md` (the redock saga this reuses), `SPEC_AGENT_PANE_TAB_SWITCH_PERF_2026_05_27.md` and `docs/analysis/ANALYSIS_WINDOW_TAB_SWITCH_SMOOTHNESS_2026_09_24.md` (how window tabs hide and show today), `SPEC_STRONG_REDUCER_AUTHORITY_LAYOUT_2026_06_30.md` (srv owns layout writes).
+**Related:** `SPEC_PANE_DRAG_TO_TAB_2026_07_10.md` (cross-tab pane drag, already built), `SPEC_FLOATING_PANE_REDOCK_2026-05-27.md` (the redock saga this reuses), `SPEC_AGENT_PANE_TAB_SWITCH_PERF_2026_05_27.md` and `ANALYSIS_WINDOW_TAB_SWITCH_SMOOTHNESS_2026_09_24` (how window tabs hide and show today), `SPEC_STRONG_REDUCER_AUTHORITY_LAYOUT_2026_06_30.md` (srv owns layout writes).
 
 ---
 

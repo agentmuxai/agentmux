@@ -155,12 +155,39 @@ fn idle_path(root: &Path) -> PathBuf {
 /// Records that the holder with `token` has been idle since `since_secs` (epoch seconds). Does
 /// nothing when the slot now belongs to another holder: a note about the last run must never
 /// land on the next one.
-pub fn write_idle(root: &Path, token: &str, since_secs: u64) -> io::Result<()> {
+/// `partial`: not every process of the run could be looked at, so no CPU seen is not no CPU used.
+pub fn write_idle(root: &Path, token: &str, since_secs: u64, partial: bool) -> io::Result<()> {
     let owner = std::fs::read_to_string(root.join("slot").join("owner")).unwrap_or_default();
     if !owner.lines().any(|l| l.strip_prefix("token=").is_some_and(|t| t.trim() == token)) {
         return Ok(());
     }
-    std::fs::write(idle_path(root), format!("token={token}\nidle_since={since_secs}\n"))
+    let partial = if partial { "partial=1\n" } else { "" };
+    std::fs::write(idle_path(root), format!("token={token}\nidle_since={since_secs}\n{partial}"))
+}
+
+/// What the holder's script says of its processes (`write_links`), as Windows process ids. Git
+/// Bash keeps the parent links that Windows loses.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TreeLinks {
+    /// (child, parent)
+    pub links: Vec<(u32, u32)>,
+    /// The script's own heartbeat: it and what is below it are not the run.
+    pub skip: Option<u32>,
+}
+
+/// The links of the held slot under `root`, or `None` when its script wrote none: one from before
+/// version 12, or not under Git Bash.
+pub fn read_tree_links(root: &Path) -> Option<TreeLinks> {
+    let text = std::fs::read_to_string(root.join("slot").join("links")).ok()?;
+    let mut lines = text.lines();
+    let skip = lines.next()?.strip_prefix("skip ")?.trim().parse().ok()?;
+    let links = lines
+        .filter_map(|line| {
+            let (child, parent) = line.trim().split_once(' ')?;
+            Some((child.parse().ok()?, parent.parse().ok()?))
+        })
+        .collect();
+    Some(TreeLinks { links, skip: Some(skip) })
 }
 
 /// Removes the idle note: the holder is busy again, or gone.
@@ -373,7 +400,7 @@ mod tests {
 
     #[test]
     fn the_embedded_files_are_what_the_installer_expects() {
-        assert_eq!(version_of(SCRIPT), Some(11), "build-slot.sh needs a `# build-slot-version: 11` line");
+        assert_eq!(version_of(SCRIPT), Some(12), "build-slot.sh needs a `# build-slot-version: 12` line");
         assert!(SHIM_SH.contains(SHIM_MARKER), "the cargo shim must carry its marker");
         assert!(SHIM_CMD.contains(SHIM_MARKER), "the cargo.cmd shim must carry its marker");
         assert!(SHIM_SH.contains("agentmux-build-slot-shim v6"), "the bash shim is version 6");
@@ -1197,12 +1224,12 @@ mod tests {
         let busy = status();
         assert!(busy.contains("HELD by") && !busy.contains("idle"), "a holder srv has not flagged is not idle: {busy}");
 
-        write_idle(&root, "some-other-run", now_secs() - 5 * 60).unwrap();
+        write_idle(&root, "some-other-run", now_secs() - 5 * 60, false).unwrap();
         assert!(!root.join("slot").join("idle").exists(), "a note for another run is not written onto this one");
         std::fs::write(root.join("slot").join("idle"), format!("token=an-earlier-run\nidle_since={}\n", now_secs() - 5 * 60)).unwrap();
         assert!(!status().contains("idle"), "a note an earlier holder left is not this holder's");
 
-        write_idle(&root, &held.token, now_secs() - 12 * 60).unwrap();
+        write_idle(&root, &held.token, now_secs() - 12 * 60, false).unwrap();
         let idle = status();
         assert!(
             idle.contains("idle for 12 min, no CPU") && idle.contains("not stopped"),
@@ -1295,7 +1322,8 @@ mod tests {
         let (name, text) = queue_tickets(&root).remove(0);
         assert!(text.contains("true"), "the ticket says who waits and for what: {text:?}");
         std::fs::remove_file(root.join("queue").join(&name)).unwrap();
-        wait_for("the ticket again", || !queue_tickets(&root).is_empty());
+        // Not its name alone: the file is there a moment before its text is.
+        wait_for("the ticket again", || queue_tickets(&root).first().is_some_and(|t| !t.1.is_empty()));
         assert_eq!(queue_tickets(&root), vec![(name, text)], "back under its own name, with its text");
         assert_eq!(waiter.wait_with_output().unwrap().status.code(), Some(0));
         holder.wait_with_output().unwrap();

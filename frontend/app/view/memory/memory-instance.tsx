@@ -25,7 +25,7 @@ import { ConversationHistoryManager } from "./conversation-history-manager";
 
 /**
  * Built the first time the section is shown, then kept like the others: every section of the pane is mounted, and opening
- * Memory on Skills must not count every agent's memory (the first look of the day does that) or read an agent's history.
+ * Memory on Workspace instructions must not count every agent's memory (the first look of the day does that) or read an agent's history.
  */
 function LazySection(props: { pane: SectionPaneModel<MemorySection>; section: MemorySection; children: () => JSX.Element }): JSX.Element {
     const [shown, setShown] = createSignal(false);
@@ -36,9 +36,9 @@ function LazySection(props: { pane: SectionPaneModel<MemorySection>; section: Me
 }
 
 const MEMORY_SPEC = sectionPaneSpec<MemorySection>(MEMORY_VIEW, "Memory section", MEMORY_SECTIONS, {
-    skills: () => <SkillManager />,
     global: () => <GlobalBundleManager />,
     personal: (pane) => <NativeMemoryManager pane={pane} />,
+    skills: () => <SkillManager />,
     dreams: (pane) => <DreamsManager pane={pane} />,
     pollination: () => <PollinationTab />,
     "conversation-history": (pane) => (

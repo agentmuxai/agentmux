@@ -17,6 +17,7 @@ vi.mock("@/app/store/mps", () => ({ onMuxEvent: () => () => {} }));
 const use = (over: Partial<UseRequest> = {}): UseRequest => ({
     id: "use-1",
     agent: "Agent1",
+    agent_uid: "",
     entry_id: "ssn-alex",
     entry_label: "Alex",
     what: "Social Security number",
@@ -761,6 +762,7 @@ describe("the Requests list's answers", () => {
             expect(card!.hasAttribute("data-operator-item")).toBe(true);
         }
         expect(document.querySelector(".vault-requests")!.hasAttribute("data-operator-only")).toBe(false);
+        expect(document.querySelector(".vault-request-text")!.textContent, "the kind as the form names it").toContain("Agent1 asks for Mail key (API key or token)");
     });
 });
 

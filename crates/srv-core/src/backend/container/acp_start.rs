@@ -330,11 +330,12 @@ impl ContainerManager {
             self.ensure_running_observed(name, image, volumes, &[], &req.mount_spec, &observe).await?;
             if self.cli_volume_of(name).await.is_some_and(|v| v != cli.volume_name()) {
                 tracing::info!(container = name, "the container's CLI volume is not the shared one: making the container again");
-                observe(StartEvent::Rebuilding);
-                let _ = self.stop(name, 10).await;
-                self.remove(name, true).await?;
+                if self.keep_aside(name).await.is_some() {
+                    observe(StartEvent::Rebuilding);
+                }
                 self.ensure_running_observed(name, image, volumes, &[], &req.mount_spec, &observe).await?;
             }
+            self.hold_kept_note(name, &req.block_id);
             self.check_image_tools(name, image).await
         }
         .await;

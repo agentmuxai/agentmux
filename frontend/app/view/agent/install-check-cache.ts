@@ -10,7 +10,7 @@
  * to issue one check per agent, and re-issue it for every agent still
  * pending each time an answer came back: ~700 calls per new window tab
  * with ~37 agents, which kept the page's main thread busy for ~400 ms
- * (docs/analysis/ANALYSIS_NEW_WINDOW_TAB_LATENCY_2026_09_30.md).
+ * (ANALYSIS_NEW_WINDOW_TAB_LATENCY_2026_09_30).
  *
  * A result is reused for `TTL_MS`; an in-flight check is shared. The
  * install flow calls `invalidateInstallCheck` once it has installed a CLI,

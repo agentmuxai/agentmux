@@ -219,8 +219,8 @@ A card's small marks are text with an icon (never colour alone): what it **start
 ### 6b.3 Explanation text (draft)
 
 - **Header, My drones, empty:** "No drones yet. A drone is a saved job of a few steps that runs on its own: on a schedule, when something arrives, or when you press Run. Each step is an agent, a message, a task, a web request or a check. Pick a template below, or start from Blank."
-- **Hint under "Templates":** "Each card is a <strong>template</strong>: a drone someone already built. Opening one makes your own copy, switched off, in My drones. You can read every step before you turn it on."
-- **Note:** "A drone runs on this computer with the same limits as an agent. A step that changes something outside AgentMux, or reads a credential from the Vault, is listed on its card and asks for your OK the first time it runs. Agents can make, change and run drones too: a drone an agent made shows who made it."
+- **Hint under "Templates":** "Each tile below is a <strong>template</strong>: a drone someone already built. Opening one makes your own copy, switched off, in My drones. You can read every step before you turn it on."
+- **Note:** "A drone runs on this computer with the same limits as an agent. A step that changes something outside AgentMux, or reads a credential from the Vault, is listed on its tile and asks for your OK the first time it runs. Agents can make, change and run drones too: a drone an agent made shows who made it."
 - **Per card:** one line of purpose, then the marks of 6b.2, then (on the settings form) a sentence per setting. The text for each template is in its `template.json` (`description`, and `title` and `description` per setting, the same fields the compact form shows as ghost heading and hover), so the catalog carries its own explanation and the pane writes none per template.
 
 ### 6b.4 Opening a template

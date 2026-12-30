@@ -178,7 +178,7 @@ pub fn get_instance_number(state: &Arc<AppState>, args: &serde_json::Value) -> s
 /// launcher channel). The host is the sole authority, so populate the projection directly.
 /// `resolve_window_at_cursor` reads it via `backend_window_id(label)` to resolve a redock target's
 /// window_id; without this it is always `None` and redock silently fails. See
-/// docs/analysis/REPORT_MACOS_FLOATING_PANE_REDOCK_2026_05_30.md.
+/// REPORT_MACOS_FLOATING_PANE_REDOCK_2026_05_30.
 ///
 /// macOS also writes where the window is now: its row had no place yet, and the window's place is
 /// otherwise written only when it moves.

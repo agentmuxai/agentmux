@@ -222,7 +222,8 @@ pub(super) fn open_value(aad: &str, plain: &str, sealed: &[u8]) -> Result<String
     }
     let key = match seal::cached() {
         Some(key) => key,
-        None => seal::key(false).map_err(|e| format!("{e}; {RESTORE}"))?,
+        // A locked keyring needs unlocking, not the key restored.
+        None => seal::key(false).map_err(|e| if crate::identity::linux_keyring::is_locked() { e } else { format!("{e}; {RESTORE}") })?,
     };
     let parts = seal::open(&key, aad, sealed)?;
     parts
@@ -262,13 +263,14 @@ pub(super) fn key_for_mint() -> Result<seal::Key, StoreError> {
         }
         // A locked Secret Service collection would make the keyring store unlock it, which can show a
         // dialog: the first agent of a fresh install must never be what does that. Reading the Locked
-        // property does not prompt; unlock it (or use the Vault once) and try again.
+        // property does not prompt; it is unlocked with Unlock in the Vault, or by another program.
         if let Some(why) = crate::identity::linux_keyring::locked_keyring_error(
             crate::identity::secret_store::backend_name(),
             crate::identity::linux_keyring::secret_service_locked(),
         ) {
             tracing::warn!("{why}");
-            return Err(StoreError::Other(format!("{why}; {RESTORE}")));
+            // A locked keyring needs unlocking, not the key restored.
+            return Err(StoreError::Other(why.to_string()));
         }
         match seal::stored_key() {
             Ok(Some(key)) => return Ok(key),
@@ -627,9 +629,11 @@ impl super::store::Store {
             return Ok(0);
         }
         let key = super::seal_boot::boot_key(vault, plaintext, sealed, "this machine's signing keys");
-        if key.is_none() && sealed > 0 {
+        // A locked keyring is not a lost key: every later read asks again, so nothing is recorded against them.
+        if key.is_none() && sealed > 0 && !crate::identity::linux_keyring::is_locked() {
             note_unavailable(&format!(
-                "this machine's signing keys are sealed, and the Vault key that opens them can't be read here: {RESTORE}"
+                "this machine's signing keys are sealed, and the Vault key that opens them can't be read here: {RESTORE}{}",
+                crate::backend::vault::key_holder::where_it_is()
             ));
         }
         let mut sealed_now = 0usize;
@@ -910,6 +914,34 @@ mod tests {
         }
         assert!(unavailable().is_none(), "every key opened back");
         assert_eq!(store.seal_signing_keys(&vault).unwrap(), 0, "nothing left to seal");
+    }
+
+    /// A boot pass that finds the keyring locked reads nothing and records nothing against the keys: they open once
+    /// it is unlocked, with no restart.
+    #[test]
+    fn a_locked_keyring_at_start_does_not_leave_the_signing_keys_unavailable() {
+        if crate::test_support::ran_in_own_process() { return; } // it forgets the Vault key, which every test here shares
+        crate::identity::secret_store::stand_in::keep_to_the_keychain();
+        use crate::identity::linux_keyring::fake;
+        seal::use_test_key();
+        clear_unavailable();
+        let store = Store::open_in_memory().unwrap();
+        one_row_in_every_object_table(&store);
+        let vault = Store::open_in_memory().unwrap();
+        store.seal_signing_keys(&vault).unwrap();
+        // The next start: the key is stored, nothing is read yet, and the keyring is locked.
+        crate::identity::secret_store::put_plain(seal::KEY_ID, &hex::encode(&seal::test_key()[..])).unwrap();
+        seal::forget_cached();
+        fake::set_locked(true);
+
+        store.seal_signing_keys(&vault).unwrap();
+
+        assert!(seal::cached().is_none(), "nothing was read");
+        assert!(unavailable().is_none(), "{:?}", unavailable());
+        assert_eq!(fake::dialogs(), 0);
+        fake::set_locked(false);
+        store.verify_signing_keys().unwrap();
+        assert!(seal::key(false).is_ok() && unavailable().is_none());
     }
 
     #[test]

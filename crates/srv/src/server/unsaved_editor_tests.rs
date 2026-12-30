@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! An agent's close of an Editor pane, by each route that reaches srv. Its moves are in `pane_dock_tests.rs`.
+//! An agent's close of a pane holding unsaved text, by each route that reaches srv. Its moves are in `pane_dock_tests.rs`.
 
 use agentmux_common::api_types::{ClosePaneRequest, UiAutomationAuth, UiRunCommandRequest};
 use agentmux_common::ipc::{Command, Event};
@@ -36,13 +36,18 @@ async fn block(state: &AppState, tab_id: &str, meta: Value) -> String {
 
 /// A tab holding the calling agent's pane and an Editor pane; with `in_a_window`, a window shows it.
 async fn seed(state: &AppState, in_a_window: bool) -> Seeded {
+    seed_view(state, in_a_window, "editor").await
+}
+
+/// [`seed`] with a pane of `view` in the Editor's place.
+async fn seed_view(state: &AppState, in_a_window: bool, view: &str) -> Seeded {
     let workspace = seed_workspace(state, "w").await;
     if in_a_window {
         dispatch_apply(state, Command::CreateWindow { window_id: format!("win-{workspace}"), workspace_id: workspace.clone() }).await;
     }
     let tab = seed_tab(state, &workspace, "t").await;
     let own = block(state, &tab, Value::Null).await;
-    let editor = block(state, &tab, json!({ "view": "editor" })).await;
+    let editor = block(state, &tab, json!({ "view": view })).await;
     let agent = format!("unsaved-{}", uuid::Uuid::new_v4());
     state.reactive_handler.register_agent(&agent, &own, Some(&tab)).unwrap();
     Seeded { workspace, agent, editor }
@@ -127,6 +132,10 @@ async fn text_typed_while_the_close_waits_keeps_the_pane() {
     assert_eq!(ended.status, "failed");
     assert!(ended.error.as_deref().is_some_and(|e| e.starts_with("UNSAVED:")), "{:?}", ended.error);
     assert!(still_there(&state, &s.editor).await);
+    // The pane is told it did not close, after the banner went for a close that was starting.
+    let told = state.broker.read_event_history(pending_shutdown::EVENT_SHUTDOWN_PENDING_CLEARED, &format!("block:{}", s.editor), 8);
+    let last = told.into_iter().filter_map(|e| e.data).last().expect("a cleared event");
+    assert_eq!(last["outcome"], "failed", "{last}");
 }
 
 #[tokio::test]
@@ -138,4 +147,30 @@ async fn an_editor_no_window_shows_closes_as_any_pane() {
     let request_id = body["request_id"].as_str().unwrap().to_string();
     pending_shutdown::expire_now(&request_id);
     assert_eq!(pending_shutdown::settled(&request_id).await.status, "shut_down");
+}
+
+#[tokio::test]
+async fn stop_pane_leaves_a_pane_of_another_kind_that_holds_typed_text() {
+    for view in ["atlas", "drone", "kanban", "memory", "swarm"] {
+        let state = test_state();
+        let s = seed_view(&state, true, view).await;
+        let (status, body) = stop_pane(&state, &s).await;
+        assert_eq!(status, 409, "{view}: {body}");
+        assert!(body["error"].as_str().unwrap().starts_with("UNSAVED_UNKNOWN:"), "{view}: {body}");
+
+        says_unsaved(&state, &s.workspace, &[s.editor.as_str()]);
+        let (status, body) = stop_pane(&state, &s).await;
+        assert_eq!(status, 409, "{view}: {body}");
+        assert!(body["error"].as_str().unwrap().starts_with("UNSAVED:"), "{view}: {body}");
+        assert!(still_there(&state, &s.editor).await, "{view}");
+    }
+}
+
+#[tokio::test]
+async fn a_pane_nothing_is_typed_in_closes_where_its_window_has_not_said() {
+    let state = test_state();
+    let s = seed_view(&state, true, "help").await;
+    let (status, body) = stop_pane(&state, &s).await;
+    assert_eq!(status, 202, "{body}");
+    pending_shutdown::keep(&state, &s.editor, body["request_id"].as_str().unwrap());
 }

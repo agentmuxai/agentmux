@@ -14,6 +14,11 @@ vi.mock("@/app/store/rpc-api", () => ({
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/util/reveal-block", () => ({ revealBlock: () => {} }));
+// What srv says of the pane's agent (store/agent-runtime.ts): nothing, unless a test sets it.
+const runtime = vi.hoisted(() => ({ state: undefined as string | undefined }));
+vi.mock("@/app/store/agent-runtime-live", () => ({
+    sharedAgentRuntime: () => ({ rowOf: () => undefined, rowOfBlock: () => (runtime.state ? { state: runtime.state } : undefined) }),
+}));
 
 import { __resetAllSlots, dispatch, registerPane } from "@/app/store/agent-document-store";
 import { formatResetTime, PROVIDER_BUSY_TITLE, ROUTE_CREDITS_TITLE } from "@/app/store/agent-unavailable";
@@ -28,6 +33,7 @@ import { AgentRow, RemoteAgentRow } from "./swarm-view";
 afterEach(() => {
     cleanup();
     __resetAllSlots();
+    runtime.state = undefined;
 });
 
 const BLOCK = "unavailable-b1";
@@ -98,6 +104,42 @@ function renderRow(agentStatus: "running" | "idle") {
 
 const hours = (n: number) => Date.now() + n * 3_600_000;
 
+describe("AgentRow — an agent with no process", () => {
+    const word = (status: "running" | "idle") => renderRow(status).container.querySelector(".swarm-status-label")?.textContent;
+
+    it("says stopped when srv says stopped and no turn runs", () => {
+        seedBlockMeta({});
+        runtime.state = "stopped";
+        expect(word("idle")).toBe("stopped");
+    });
+
+    // What srv calls `error`: a process that was killed or crashed, or a per-turn agent's turn that failed. Its next
+    // message still starts it, so it is not stopped, and it is not idle either.
+    it("says error, not idle or stopped, when srv says error and no turn runs", () => {
+        seedBlockMeta({});
+        runtime.state = "error";
+        expect(word("idle")).toBe("error");
+    });
+
+    it("believes a running turn over an error report", () => {
+        seedBlockMeta({});
+        runtime.state = "error";
+        expect(word("running")).toBe("working");
+    });
+
+    it("says idle for an agent between turns", () => {
+        seedBlockMeta({});
+        runtime.state = "idle";
+        expect(word("idle")).toBe("idle");
+    });
+
+    it("believes a running turn over a late report", () => {
+        seedBlockMeta({});
+        runtime.state = "stopped";
+        expect(word("running")).toBe("working");
+    });
+});
+
 describe("AgentRow — an agent that can't start a turn", () => {
     it("shows out of quota with the reset instead of the status chip", () => {
         const resets = hours(3);
@@ -126,6 +168,31 @@ describe("AgentRow — an agent that can't start a turn", () => {
         // The line is resolved by the model when it builds the row; the chip is what the row owns.
         const { container } = renderRow("idle");
         expect(container.querySelector(".swarm-unavailable-chip")).not.toBeNull();
+    });
+
+    // A launch that stops at sign-in has run nothing, so its block stores no failure: only srv knows.
+    it("shows signed out when srv says so and the block has no stored failure", () => {
+        seedBlockMeta({ "agent:launch_blocked": "sign_in" });
+        runtime.state = "signed_out";
+        const { container } = renderRow("idle");
+        expect(container.querySelector(".swarm-unavailable-chip--signed_out")?.textContent?.trim()).toBe("Signed out");
+        expect(container.querySelector(".swarm-status-chip")).toBeNull();
+    });
+
+    it("believes a running turn over srv's signed-out report", () => {
+        seedBlockMeta({});
+        runtime.state = "signed_out";
+        const { container } = renderRow("running");
+        expect(container.querySelector(".swarm-unavailable-chip")).toBeNull();
+        expect(container.querySelector(".swarm-status-chip")).not.toBeNull();
+    });
+
+    // srv drops the pane's mark once a process has run; the row does not read the mark for itself.
+    it("does not trust the pane's sign-in mark when srv says idle", () => {
+        seedBlockMeta({ "agent:launch_blocked": "sign_in" });
+        runtime.state = "idle";
+        const { container } = renderRow("idle");
+        expect(container.querySelector(".swarm-unavailable-chip")).toBeNull();
     });
 
     it("keeps the status chip for an agent mid-turn, whatever its last failure", () => {
@@ -213,8 +280,8 @@ describe("AgentRow — a tool call that has been running a while", () => {
 
 describe("a remote agent that can't start a turn", () => {
     const section = {
-        key: "lan:area54#1/stable",
-        title: "Area54",
+        key: "lan:atrium#1/stable",
+        title: "Atrium",
         badge: "LAN",
         tier: "lan",
         platform: "macOS",

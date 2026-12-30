@@ -89,7 +89,7 @@ export function refOf(t: KanbanTask): string {
 }
 
 /** A task that is on a board other than the default one shows its full ref. */
-function isOffDefault(t: KanbanTask): boolean {
+export function isOffDefault(t: KanbanTask): boolean {
     return !!t.card.task_ref && !t.card.task_ref.startsWith("#");
 }
 

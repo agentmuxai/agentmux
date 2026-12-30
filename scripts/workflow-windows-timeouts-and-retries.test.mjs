@@ -104,7 +104,6 @@ describe("every workflow job on windows-latest has a timeout-minutes", () => {
                 "release-core.yml:check-signed-windows",
                 "release-core.yml:winget",
                 "release-core.yml:ms-store",
-                "typing-stress.yml:stress",
                 "windows-service-check.yml:service",
             ]),
         );
@@ -171,6 +170,66 @@ describe("every job that checks out the repository retries the checkout", () => 
                 for (const step of stepsOf(job.lines)) {
                     if (!/\bgit\s+(fetch|clone)\b/.test(step)) continue;
                     if (!/for attempt in 1 2 3/.test(step)) failures.push(`${file}:${job.id}: ${/git\s+(fetch|clone)\b/.exec(step)[0]} without retry`);
+                }
+            }
+        }
+        expect(failures).toEqual([]);
+    });
+
+    it("bounds checkout steps to 3 minutes and gives jobs room for two retries plus waits", () => {
+        const coreFiles = ["ci-pr.yml", "input-handler-guardrails.yml", "ci-nightly-build.yml"];
+        const failures = [];
+        for (const { file, jobs } of parsed) {
+            if (!coreFiles.includes(file)) continue;
+            for (const job of jobs) {
+                const steps = stepsOf(job.lines);
+                const checkoutSteps = steps.filter((s) => /uses:\s*actions\/checkout@/.test(s));
+                if (checkoutSteps.length === 0) continue;
+
+                // Each checkout step must have timeout-minutes: 3
+                for (let i = 0; i < steps.length; i++) {
+                    const step = steps[i];
+                    if (!/uses:\s*actions\/checkout@/.test(step)) continue;
+                    const toMatch = /^\s+timeout-minutes:\s*(\d+)/m.exec(step);
+                    if (!toMatch) {
+                        failures.push(`${file}:${job.id} step ${i + 1}: checkout has no timeout-minutes`);
+                    } else if (Number(toMatch[1]) !== 3) {
+                        failures.push(`${file}:${job.id} step ${i + 1}: checkout timeout-minutes is ${toMatch[1]}, expected 3`);
+                    }
+                }
+
+                // Job-level timeout must exceed two checkout timeouts (2 * 3 = 6 min) plus two 60s waits (2 min)
+                const stepsRel = job.lines.findIndex((l) => /^\s+steps:\s*$/.test(l));
+                const header = (stepsRel >= 0 ? job.lines.slice(0, stepsRel) : job.lines).join("\n");
+                const jobTimeoutMatch = /^\s+timeout-minutes:\s*(\S+)/m.exec(header);
+                if (!jobTimeoutMatch) {
+                    failures.push(`${file}:${job.id}: job has no timeout-minutes`);
+                    continue;
+                }
+                const jobTimeoutVal = jobTimeoutMatch[1];
+                const jobTimeoutNum = /^\d+$/.test(jobTimeoutVal) ? Number(jobTimeoutVal) : null;
+                // Two checkout limits (2 * 3 = 6 min) plus two 60s waits (2 min) = 8 min.
+                // An arbitrary job timeout must be strictly greater than 8 min.
+                // In addition, short jobs need at least 15 min, docs at least 20 min, rust-windows-host at least 20 min.
+                if (jobTimeoutNum !== null) {
+                    if (jobTimeoutNum <= 8) {
+                        failures.push(`${file}:${job.id}: job timeout-minutes (${jobTimeoutNum}) must be greater than two checkout timeouts plus waits (8 min)`);
+                    }
+                    if (job.id === "docs" && jobTimeoutNum < 20) {
+                        failures.push(`${file}:${job.id}: docs job timeout-minutes (${jobTimeoutNum}) must be at least 20 min to allow 2 retries and 3.4 min run`);
+                    }
+                    if (job.id === "rust-windows-host" && jobTimeoutNum < 20) {
+                        failures.push(`${file}:${job.id}: rust-windows-host timeout-minutes (${jobTimeoutNum}) must be at least 20 min to allow 2 retries and 5.2 min run`);
+                    }
+                    if (job.id === "cef-windows" && jobTimeoutNum < 20) {
+                        failures.push(`${file}:${job.id}: cef-windows timeout-minutes (${jobTimeoutNum}) must be at least 20 min to allow 2 retries and 7.8 min run`);
+                    }
+                    if (job.id === "rust-windows" && jobTimeoutNum < 25) {
+                        failures.push(`${file}:${job.id}: rust-windows timeout-minutes (${jobTimeoutNum}) must be at least 25 min to allow 2 retries and 13.1 min run`);
+                    }
+                    if (["changes", "ci-required", "docs-index", "main-status", "layout-reads", "sync-ipc", "gates", "doc-link-report", "nightly-status"].includes(job.id) && jobTimeoutNum < 15) {
+                        failures.push(`${file}:${job.id}: job timeout-minutes (${jobTimeoutNum}) must be at least 15 min`);
+                    }
                 }
             }
         }

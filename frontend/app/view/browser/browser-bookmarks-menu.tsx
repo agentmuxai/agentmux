@@ -12,7 +12,7 @@ import { browserStartPageAtom } from "@/store/config-signals";
 import type { MenuEntry } from "@/app/element/ui";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { findBookmark, toggleBookmark } from "./browser-bookmarks-logic";
+import { findBookmark } from "./browser-bookmarks-logic";
 import type { BrowserViewModel } from "./browser-model";
 import { plainError } from "./plain-error";
 import { t } from "@/app/i18n/i18n";
@@ -63,10 +63,12 @@ interface BookmarkList {
     bookmarksLoading: Accessor<boolean>;
     /** Why the last load or save failed; null once a later one worked. */
     bookmarksError: Accessor<string | null>;
+    /** Why the list could not be read the last time it was asked for; null once it could. */
+    listUnreadable: Accessor<string | null>;
     loadBookmarks: () => Promise<void>;
     /** The saved bookmark for the page being shown, if any. */
     currentBookmark: Accessor<BrowserBookmark | undefined>;
-    toggleCurrentBookmark: () => void;
+    toggleCurrentBookmark: () => Promise<void>;
 }
 
 /**
@@ -85,6 +87,9 @@ export function useBookmarkList(model: BrowserViewModel): BookmarkList {
     const [bookmarks, setBookmarks] = createSignal<BrowserBookmark[]>([]);
     const [bookmarksLoading, setBookmarksLoading] = createSignal(false);
     const [bookmarksError, setBookmarksError] = createSignal<string | null>(null);
+    // Cleared by an answer with the list in it, not when a load starts: a menu opened again would
+    // show "No bookmarks yet" until the new load failed.
+    const [listUnreadable, setListUnreadable] = createSignal<string | null>(null);
     // True once loadBookmarks() has resolved successfully at least once in
     // this pane's lifetime. Gates the "Loading…" placeholder to the very
     // first fetch only — see loadBookmarks' comment below for why later
@@ -118,57 +123,42 @@ export function useBookmarkList(model: BrowserViewModel): BookmarkList {
                 setBookmarks(next);
             }
             setHasLoadedBookmarksOnce(true);
+            setListUnreadable(null);
         } catch (e) {
+            setListUnreadable(plainError(e, "load your bookmarks"));
             setBookmarksError(plainError(e, "load your bookmarks", (error) => t("browserBookmarks.loadFailed", { error })));
         } finally {
             setBookmarksLoading(false);
         }
     };
 
-    // Optimistic write with rollback — the menu already closed by the time
-    // this resolves (the Menu closes on any item pick), so a failure
-    // needs its own visible surface rather than silently reopening the
-    // menu. `bookmarksError` surfaces via the bookmark button itself (title
-    // tooltip + a red icon tint, below) rather than the page-load error
-    // banner in browser-view.tsx — that banner is `model`'s own
-    // `errorAtom`/`LoadFailed` state for page navigation failures, a
-    // different concern that gets cleared on the next navigation; a
-    // bookmark-save failure shouldn't ride along on that lifecycle. See the
-    // spec's "shared_dir can't be resolved" unhappy path — a write that
-    // didn't land must not look like it succeeded.
-    const persistBookmarks = async (next: BrowserBookmark[]) => {
-        const previous = bookmarks();
-        setBookmarks(next);
+    // The menu only knows the list as it was when it opened, or not at all after a failed load, so a
+    // change is sent as one page to add or to remove: srv makes it to the list that is stored then and
+    // answers with the whole of it. The menu has closed by the time that answer is here (it closes on
+    // any pick), so a failure shows on the bookmark button itself (its title and a red icon), not on
+    // the page-load banner in browser-view.tsx, which the next navigation clears.
+    const currentBookmark = createMemo(() => findBookmark(bookmarks(), model.urlAtom()));
+
+    const toggleCurrentBookmark = async () => {
+        const url = model.urlAtom();
+        if (!url) return;
         try {
-            await RpcApi.SetBookmarksCommand(TabRpcClient, { bookmarks: next });
+            const saved = currentBookmark()
+                ? await RpcApi.RemoveBookmarkCommand(TabRpcClient, { url })
+                : await RpcApi.AddBookmarkCommand(TabRpcClient, {
+                      url,
+                      title: model.titleAtom(),
+                      favicon_url: model.faviconUrlAtom() ?? "",
+                  });
+            setBookmarks(saved.bookmarks);
+            setBookmarksError(null);
+            setListUnreadable(null);
         } catch (e) {
-            setBookmarks(previous);
             setBookmarksError(plainError(e, "save your bookmarks", (error) => t("browserBookmarks.saveFailed", { error })));
         }
     };
 
-    // Exact-URL match, not append-only — repeatedly toggling the same page
-    // must flip between saved/unsaved, never pile up duplicate entries.
-    // The actual add/remove decision is in the pure, directly-unit-tested
-    // browser-bookmarks-logic.ts (toggleBookmark/findBookmark) — this
-    // component only wires it to the model's live signals and the RPC.
-    const currentBookmark = createMemo(() => findBookmark(bookmarks(), model.urlAtom()));
-
-    const toggleCurrentBookmark = () => {
-        const url = model.urlAtom();
-        if (!url) return;
-        void persistBookmarks(
-            toggleBookmark(bookmarks(), {
-                url,
-                title: model.titleAtom(),
-                faviconUrl: model.faviconUrlAtom() ?? "",
-                newId: () => crypto.randomUUID(),
-                now: () => Date.now(),
-            }),
-        );
-    };
-
-    return { bookmarks, bookmarksLoading, bookmarksError, loadBookmarks, currentBookmark, toggleCurrentBookmark };
+    return { bookmarks, bookmarksLoading, bookmarksError, listUnreadable, loadBookmarks, currentBookmark, toggleCurrentBookmark };
 }
 
 interface StartPage {
@@ -250,20 +240,20 @@ export function useBookmarkMenuItems(
             });
         }
         const saved = list.bookmarks();
-        if (saved.length > 0) {
-            if (items.length > 0) items.push({ label: "", divider: true });
-            for (const b of saved) {
-                items.push({
-                    label: b.title || b.url,
-                    icon: <BookmarkFavicon faviconUrl={b.favicon_url ?? ""} />,
-                    onSelect: () => navigateTo(b.url),
-                });
-            }
-        } else if (items.length > 0) {
-            items.push({ label: "", divider: true });
+        const unreadable = list.listUnreadable();
+        if (items.length > 0) items.push({ label: "", divider: true });
+        // Above the list as it was last read, if it ever was.
+        if (unreadable) {
+            items.push({ label: t("browserBookmarks.unreadable"), description: unreadable, icon: "triangle-exclamation" });
+        } else if (saved.length === 0) {
             items.push({ label: t("browserBookmarks.none"), icon: "bookmark" });
-        } else {
-            items.push({ label: t("browserBookmarks.none"), icon: "bookmark" });
+        }
+        for (const b of saved) {
+            items.push({
+                label: b.title || b.url,
+                icon: <BookmarkFavicon faviconUrl={b.favicon_url ?? ""} />,
+                onSelect: () => navigateTo(b.url),
+            });
         }
         return items;
     });

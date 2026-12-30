@@ -914,11 +914,15 @@ async fn a_step_that_was_running_at_a_restart_has_no_known_cost_when_run_again()
     let (tx, mut rx) = mpsc::unbounded_channel();
     let states = Arc::new(tokio::sync::Mutex::new(HashMap::new()));
     let answer = async {
-        while let Some(ev) = rx.recv().await {
-            if matches!(ev, RunEvent::NeedsAttention { .. }) {
-                break;
+        // `tx` outlives the run here, so a question that is never asked would be waited for without end.
+        let asked = async {
+            while let Some(ev) = rx.recv().await {
+                if matches!(ev, RunEvent::NeedsAttention { .. }) {
+                    break;
+                }
             }
-        }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(10), asked).await.expect("the run never asked");
         decide(&c.run_id, "call", Decision::RunAgain).unwrap();
     };
     let (ended, ()) = tokio::join!(resume((&graph, &c, Limits::default()), &tx, &states), answer);

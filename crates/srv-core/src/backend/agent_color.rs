@@ -15,6 +15,9 @@
 //! `docs/specs/SPEC_AGENT_COLOR_2026_08_08.md`.
 
 use crate::backend::palette::pick_slot;
+use crate::backend::storage::store::{AgentContent, Store};
+
+pub const CONTENT_TYPE: &str = "ui:color";
 
 /// Pick a palette color for an agent: the plain FNV-1a hash of the agent id
 /// over the shared palette's 12 hues (`backend::palette`). Stable across re-runs and
@@ -55,6 +58,28 @@ pub fn color_for_new_agent(
     agent_id: &str,
 ) -> String {
     pick_agent_color_avoiding(agent_id, colors_in_use(mstore)).to_string()
+}
+
+/// The color a pane of this agent is born with: the one the agent keeps, else a pick that is given to it. Given, not
+/// set: the agent's shared definition may be newer than this data folder's copy, and may already hold a color, which is
+/// then the one shown. A read that fails is not "no color": the pick is shown and nothing is saved.
+pub fn for_new_pane(mstore: &Store, agent_id: &str) -> String {
+    let valid = |color: &str| Some(color.trim().to_string()).filter(|c| is_valid_agent_color(c));
+    let Ok(saved) = mstore.agent_content_get(agent_id, CONTENT_TYPE) else {
+        return color_for_new_agent(mstore, agent_id);
+    };
+    if let Some(color) = saved.and_then(|c| valid(&c.content)) {
+        return color;
+    }
+    let picked = color_for_new_agent(mstore, agent_id);
+    // Best-effort: a store error leaves it unsaved, and the next open saves it.
+    let given = mstore.agent_content_give(&AgentContent {
+        agent_id: agent_id.to_string(),
+        content_type: CONTENT_TYPE.to_string(),
+        content: picked.clone(),
+        updated_at: agentmux_common::time::now_ms(),
+    });
+    given.ok().and_then(|in_force| valid(&in_force)).unwrap_or(picked)
 }
 
 /// Strict `#rrggbb` shape check — the stored value flows into block meta

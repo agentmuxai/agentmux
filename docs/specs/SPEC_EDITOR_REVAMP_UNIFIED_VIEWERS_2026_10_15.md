@@ -721,7 +721,7 @@ Tests:
 - **srv:** `crates/srv/src/server/editor_handlers.rs` (157–235, 466–615), `crates/srv/src/server/files.rs` (38, 171–190, 204–357), `crates/srv/src/server/routes.rs:51-88,205-207`, `crates/srv/src/server/app_api/pane.rs` (223–321, 367, 396, 1042), `crates/srv/src/backend/attachments/kind.rs`, `attachments/process.rs:34-76`, `crates/srv/src/backend/text_encoding.rs`, `editor_file_watcher.rs`, `media_file_watcher.rs`, `layout_file.rs:505-516,930-945`, `fs_ops/remote.rs:310-325`, `config/widgets.json:228-239`, `operator-config-seed.json`, `backend/shellintegration/muxsh.mjs:82-158`, `crates/srv/Cargo.toml:39,82-103`
 - **MCP:** `crates/mcp/src/tool_schemas.rs:362,692,836-866`, `crates/mcp/src/tools/panes.rs:11-170`, `tools/ui.rs:32`, `window_capture.rs:636`
 - **CEF:** `crates/cef/src/commands/platform.rs:687-740,1037-1062`, `crates/cef/src/app/mod.rs:572-1095`, `ui_tasks/window.rs:1731-1758`, `browser_pane/creation.rs:225`, `floating_pane.rs:696,930`, `ipc.rs:66-100`; `scripts/cef-build/args.gn`, `args-windows.gn`, `args-darwin.gn`; `crates/srv/src/backend/widget/packages.rs:1113-1115`; commit #4938
-- **Docs:** the specs listed under "Builds on"; `docs/specs/cef-size-reduction.md`; `docs/reports/REPORT_CEF_PROPRIETARY_CODEC_GAP_2026_07_26.md`; `docs/MUXSH.md`; `docs/analysis/ANALYSIS_READ_TOOL_PREVIEW_2026_10_01.md`
+- **Docs:** the specs listed under "Builds on"; `docs/specs/cef-size-reduction.md`; `docs/reports/REPORT_CEF_PROPRIETARY_CODEC_GAP_2026_07_26.md`; `docs/MUXSH.md`; `ANALYSIS_READ_TOOL_PREVIEW_2026_10_01`
 
 ### Web (retrieved 2026-10-15)
 - **VS Code:**

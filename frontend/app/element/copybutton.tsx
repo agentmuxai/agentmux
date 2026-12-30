@@ -16,7 +16,8 @@ type CopyButtonProps = {
 
 const CopyButton = ({ title, className, onClick }: CopyButtonProps): JSX.Element => {
     const [isCopied, setIsCopied] = createSignal(false);
-    const [isError, setIsError] = createSignal(false);
+    // Why the last copy failed, while the button says so.
+    const [failed, setFailed] = createSignal<string | null>(null);
     const [isPending, setIsPending] = createSignal(false);
     let timeoutRef: ReturnType<typeof setTimeout> | null = null;
 
@@ -36,19 +37,19 @@ const CopyButton = ({ title, className, onClick }: CopyButtonProps): JSX.Element
 
         try {
             await onClick?.(e);
-            setIsError(false);
+            setFailed(null);
             setIsCopied(true);
         } catch (err) {
             console.error("copy failed:", err);
             setIsCopied(false);
-            setIsError(true);
+            setFailed(err instanceof Error ? err.message : String(err));
         } finally {
             setIsPending(false);
         }
 
         timeoutRef = setTimeout(() => {
             setIsCopied(false);
-            setIsError(false);
+            setFailed(null);
             timeoutRef = null;
         }, 2000);
     };
@@ -63,9 +64,9 @@ const CopyButton = ({ title, className, onClick }: CopyButtonProps): JSX.Element
         <DeclIconButton
             decl={{
                 elemtype: "iconbutton",
-                icon: isCopied() ? "check" : isError() ? "triangle-exclamation" : "copy",
-                title: isError() ? t("copyButton.failed") : title,
-                className: clsx("copy-button", { copied: isCopied(), error: isError() }),
+                icon: isCopied() ? "check" : failed() !== null ? "triangle-exclamation" : "copy",
+                title: failed() !== null ? t("copyButton.failed", { reason: failed()! }) : title,
+                className: clsx("copy-button", { copied: isCopied(), error: failed() !== null }),
                 disabled: isPending(),
                 click: handleOnClick,
             }}

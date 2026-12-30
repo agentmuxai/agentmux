@@ -8,6 +8,7 @@
 //! it, and it uses nothing above the store. `server::service` re-exports it.
 
 use crate::backend::obj::*;
+use crate::backend::storage::error::StoreError;
 use crate::backend::storage::store::Store;
 
 /// Update object meta by oref string. Merges meta into existing object.
@@ -79,6 +80,20 @@ pub fn update_object_meta(
             Ok(())
         })
         .map_err(|e| e.to_string())
+}
+
+/// One change to a pane's block, made to what is stored at that moment: read and written in one step, like
+/// [`update_object_meta`], for the links to its sub-blocks that a meta merge can't make. `change` says whether it changed
+/// anything. The block as it is saved now, or `None` when there was nothing to change.
+pub fn change_block(store: &Store, block_id: &str, change: impl FnOnce(&mut Block) -> bool) -> Result<Option<Block>, StoreError> {
+    store.with_tx(|tx| {
+        let mut block = tx.must_get::<Block>(block_id)?;
+        if !change(&mut block) {
+            return Ok(None);
+        }
+        tx.update(&mut block)?;
+        Ok(Some(block))
+    })
 }
 
 #[cfg(test)]

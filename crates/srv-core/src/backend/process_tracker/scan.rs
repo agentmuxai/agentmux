@@ -19,7 +19,7 @@
 //!
 //! A process that cleared its environment after leaving the tree is missed;
 //! hence `BestEffort`. See
-//! `docs/analysis/agent-spawned-process-tracking-2026-10-07.md` §6.3.
+//! `agent-spawned-process-tracking-2026-10-07` §6.3.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -123,6 +123,21 @@ fn members_in(sys: &sysinfo::System, roots: &HashMap<u32, u64>, tag: Option<&OsS
             }
         })
         .collect()
+}
+
+/// Leaves out of `members`, which a shared scan listed, what has ended since. It looks at those processes alone.
+fn drop_ended(members: &mut Vec<TrackedProcess>) {
+    if members.is_empty() {
+        return;
+    }
+    let pids: Vec<sysinfo::Pid> = members.iter().map(|m| sysinfo::Pid::from_u32(m.pid)).collect();
+    let mut now = sysinfo::System::new();
+    let what = sysinfo::ProcessRefreshKind::nothing().without_tasks();
+    now.refresh_processes_specifics(sysinfo::ProcessesToUpdate::Some(&pids), true, what);
+    members.retain(|m| {
+        now.process(sysinfo::Pid::from_u32(m.pid))
+            .is_some_and(|p| p.status() != sysinfo::ProcessStatus::Zombie && same_process(m.started_at_ms, p))
+    });
 }
 
 /// Ask `pid` to exit. `false` where there is no such signal (Windows: the
@@ -244,12 +259,19 @@ impl TrackerHandle for ScanTracker {
         Ok(())
     }
 
+    /// From the shared scan, which may be from just before a stop: without what that stop has ended.
     fn list_members(&self) -> Vec<TrackedProcess> {
-        self.inner.members(false)
+        let mut members = self.inner.members(false);
+        drop_ended(&mut members);
+        members
+    }
+
+    fn list_members_since(&self, asked: std::time::Instant) -> Vec<TrackedProcess> {
+        self.inner.members_after(Some(asked))
     }
 
     fn member_pids_since(&self, asked: std::time::Instant) -> Vec<u32> {
-        self.inner.members_after(Some(asked)).into_iter().map(|p| p.pid).collect()
+        self.list_members_since(asked).into_iter().map(|p| p.pid).collect()
     }
 
     fn kill_tree(&self) {
@@ -416,6 +438,20 @@ mod tests {
         assert!(found.contains(&child.id()), "{found:?}");
     }
 
+    /// What the shared scan still has, and has ended since, is not listed; what goes on is.
+    #[test]
+    fn a_process_that_ended_after_the_last_scan_is_not_listed() {
+        let tracker = ScanTracker::new(&format!("scan-test-ended-{}", std::process::id()));
+        let (mut ends, mut stays) = (spawn("exec sleep 4071", None), spawn("exec sleep 4072", None));
+        tracker.assign_process(ends.id()).unwrap();
+        // The scan this makes has both, and is young enough to be reused.
+        tracker.assign_process(stays.id()).unwrap();
+        let _ = (ends.kill(), ends.wait());
+        let listed: Vec<u32> = tracker.list_members().iter().map(|p| p.pid).collect();
+        let _ = (stays.kill(), stays.wait());
+        assert_eq!(listed, [stays.id()], "{} has ended", ends.id());
+    }
+
     /// Descendants of an assigned root count even without the tag (a
     /// process that cleared its environment), and processes of other blocks
     /// don't.
@@ -425,7 +461,7 @@ mod tests {
         let tracker = ScanTracker::new(&block);
         let mut root = spawn("env -i sleep 4011 & sleep 4012; wait", None);
         tracker.assign_process(root.id()).unwrap();
-        let mut other = spawn("sleep 4013", Some("some-other-block"));
+        let mut other = spawn("exec sleep 4013", Some("some-other-block"));
         assert!(wait_for(|| commands(&tracker).iter().any(|c| c == "sleep 4011")), "{:?}", commands(&tracker));
         assert!(!commands(&tracker).iter().any(|c| c == "sleep 4013"), "another block's process is not a member");
         tracker.terminate();

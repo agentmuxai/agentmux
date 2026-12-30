@@ -190,7 +190,7 @@ fn same(have: &Value, want: &Value) -> bool {
 
 /// Starts the run of every job that listens for `event`. Returns how many jobs it was offered to. Reads the
 /// store: the job list is read off the async workers.
-pub async fn fire_matching(scheduler: &CronScheduler, jobs: &Arc<Store>, event: &AppEvent) -> usize {
+pub async fn fire_matching(scheduler: &Arc<CronScheduler>, jobs: &Arc<Store>, event: &AppEvent) -> usize {
     let listing = jobs.clone();
     let all = tokio::task::spawn_blocking(move || listing.cron_list_enabled()).await.ok().and_then(Result::ok).unwrap_or_default();
     let mut offered = 0;

@@ -14,7 +14,7 @@ use axum::Json;
 
 use super::{clean, me, no, nonce_of, now, ok, peer_of, post, publish, refused, registry, Me};
 use crate::backend::lan::pairing::code::Party;
-use crate::backend::lan::pairing::wire::{self, AbortData, AcceptData, AnswerData, HelloData, Opened, RevealData, SealData, Signed};
+use crate::backend::lan::pairing::wire::{self, AbortData, AcceptData, AnswerData, HelloData, NoticeData, Opened, RevealData, SealData, Signed};
 use crate::backend::storage::wan_identity::pairings::Relation;
 use crate::server::AppState;
 
@@ -49,9 +49,11 @@ pub(crate) async fn handle_hello(State(state): State<AppState>, ConnectInfo(addr
     };
     peer.same_account = me.same_account_as(&peer.person_id, &opened.head.sid, &from, &d.account_proof);
     let person_id = peer.person_id.clone();
-    if let Err(why) = registry().on_hello(now(), opened.head.sid, Some(addr.ip()), peer, d.commit.to_ascii_lowercase()) {
+    let sid = opened.head.sid;
+    if let Err(why) = registry().on_hello(now(), sid.clone(), Some(addr.ip()), peer, d.commit.to_ascii_lowercase()) {
         return refused(&why);
     }
+    super::watch(&state, &me, &sid, &from);
     publish(&state, &from, &person_id, "requested", "another machine wants to pair");
     ok(serde_json::json!({}))
 }
@@ -218,6 +220,21 @@ pub(crate) async fn handle_abort(State(state): State<AppState>, Json(msg): Json<
         publish(&state, &from, &person_id, "failed", &why);
     }
     ok(serde_json::json!({}))
+}
+
+/// `POST /agentmux/lan/pair/status`: the asking machine, still waiting for Pair to be pressed, asks whether this side failed to connect back
+/// to it. It is told that and nothing else.
+pub(crate) async fn handle_status(State(state): State<AppState>, Json(msg): Json<Signed>) -> Response {
+    let me = match me_or(&state).await {
+        Ok(me) => me,
+        Err(r) => return r,
+    };
+    let opened: Opened<NoticeData> = match open(&msg, wire::STATUS, &me) {
+        Ok(o) => o,
+        Err(r) => return r,
+    };
+    let unreached = registry().unreached(&opened.head.sid, &opened.head.from);
+    ok(serde_json::json!({ "unreached": unreached }))
 }
 
 /// `POST /agentmux/lan/pair/unpair`: a paired install ended the pairing.

@@ -36,12 +36,20 @@ impl ServerHooks for Hooks {
         super::jekt_hold::give_back_for_unavailable(mstore, handler, req)
     }
 
+    fn waits_for_a_start(&self, mstore: &Store, handler: &ReactiveHandler, req: &InjectionRequest) -> bool {
+        super::jekt_hold::waits_here(mstore, handler, req)
+    }
+
     fn agent_unavailable(&self, mstore: &Store, handler: &ReactiveHandler, target: &str) -> bool {
         super::jekt_hold::agent_unavailable(mstore, handler, target)
     }
 
     fn hold_relayed<'a>(&'a self, req: &'a InjectionRequest) -> BoxFuture<'a, bool> {
         Box::pin(super::jekt_cold::hold_relayed(req))
+    }
+
+    fn waits_in_a_queue(&self, mstore: &Store, id: &str) -> bool {
+        super::jekt_queued::is_waiting(mstore, id)
     }
 
     fn settle_files(&self, req: &InjectionRequest, delivered: bool) {

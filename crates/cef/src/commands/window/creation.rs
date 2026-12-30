@@ -31,7 +31,7 @@ use super::lifecycle::find_own_top_level_window;
 /// every child window (pool warmups, tab tear-off, floating pane) loads
 /// `localhost:5173` and hits `ERR_CONNECTION_REFUSED` on any other port —
 /// only the main window survives because the launcher passes `--url=…`
-/// on the CLI. See `docs/analysis/ANALYSIS_DEV_VITE_PORT_HARDCODE_2026-05-26.md`.
+/// on the CLI. See `ANALYSIS_DEV_VITE_PORT_HARDCODE_2026-05-26`.
 fn dev_vite_port() -> u16 {
     std::env::var("AGENTMUX_VITE_PORT")
         .ok()
@@ -274,6 +274,12 @@ pub fn open_new_window(state: &Arc<AppState>, args: &serde_json::Value) -> Resul
     if crate::start_hidden::release_for_request(state, "open_new_window") {
         return Ok(serde_json::json!(crate::start_hidden::HELD_LABEL));
     }
+    open_new_window_now(state, args)
+}
+
+/// [`open_new_window`] without releasing a login start's hold: AgentMux bringing back a window of the last
+/// session is not the person asking for a window.
+pub(super) fn open_new_window_now(state: &Arc<AppState>, args: &serde_json::Value) -> Result<serde_json::Value, String> {
     let initial_view = args
         .get("initial_view")
         .and_then(|v| v.as_str())
@@ -324,16 +330,22 @@ pub fn open_new_window(state: &Arc<AppState>, args: &serde_json::Value) -> Resul
     );
     #[cfg(not(target_os = "windows"))]
     let (pos_x, pos_y) = new_window_origin(win_w, win_h, None);
-    if let Some(label) = crate::commands::window_pool::promote_pool_window_for_new_window(
-        state,
-        pos_x,
-        pos_y,
-        win_w,
-        win_h,
-        initial_view.clone(),
-        initial_meta.clone(),
-        workspace_id.as_deref(),
-    ) {
+    // A pool window is shown by its promotion, past the hold: while a login start holds "main", the window a
+    // session restore brings back is built cold, so its first reveal can be held too (`crate::start_hidden`).
+    let warm = !state.start_hidden.is_holding();
+    let promoted = warm.then(|| {
+        crate::commands::window_pool::promote_pool_window_for_new_window(
+            state,
+            pos_x,
+            pos_y,
+            win_w,
+            win_h,
+            initial_view.clone(),
+            initial_meta.clone(),
+            workspace_id.as_deref(),
+        )
+    });
+    if let Some(label) = promoted.flatten() {
         tracing::info!(
             target: "pool:new-window",
             label = %label,
@@ -344,21 +356,7 @@ pub fn open_new_window(state: &Arc<AppState>, args: &serde_json::Value) -> Resul
 
     // Cold path — spin up a fresh CEF window (~2.5–3.5 s).
     if let Some(ws) = workspace_id {
-        // `open_window_with_kind` has no workspace parameter (its URL makes a
-        // fresh workspace); the tear-off cold path appends `&workspaceId=` —
-        // the same choice the pool's liveness fallback makes.
-        return crate::commands::drag::open_window_at_position(
-            state,
-            &serde_json::json!({
-                "workspaceId": ws,
-                "screenX": pos_x,
-                "screenY": pos_y,
-                "tabAnchorX": pos_x,
-                "tabAnchorY": pos_y,
-                "width": win_w,
-                "height": win_h,
-            }),
-        );
+        return open_cold_on_workspace(state, &ws, (pos_x, pos_y), (win_w, win_h));
     }
     open_window_with_kind(
         state,
@@ -368,6 +366,35 @@ pub fn open_new_window(state: &Arc<AppState>, args: &serde_json::Value) -> Resul
         initial_meta.as_deref(),
         None,
         None,
+    )
+}
+
+/// `open_new_window`'s cold path onto an existing workspace. `pos` and `size` are those computed for the pool.
+fn open_cold_on_workspace(
+    state: &Arc<AppState>,
+    workspace_id: &str,
+    (pos_x, pos_y): (i32, i32),
+    (win_w, win_h): (i32, i32),
+) -> Result<serde_json::Value, String> {
+    // Windows: the pool's position is in pixels, so the default place is put in pixels too.
+    #[cfg(target_os = "windows")]
+    if let Some(place) = super::placement::default_place(super::placement::open_window_area(), &crate::app::all_screens()) {
+        return super::placement::open_window_on(state, workspace_id, place);
+    }
+    // `open_window_with_kind` has no workspace parameter (its URL makes a
+    // fresh workspace); the tear-off cold path appends `&workspaceId=` —
+    // the same choice the pool's liveness fallback makes.
+    crate::commands::drag::open_window_at_position(
+        state,
+        &serde_json::json!({
+            "workspaceId": workspace_id,
+            "screenX": pos_x,
+            "screenY": pos_y,
+            "tabAnchorX": pos_x,
+            "tabAnchorY": pos_y,
+            "width": win_w,
+            "height": win_h,
+        }),
     )
 }
 
@@ -475,10 +502,14 @@ pub(crate) fn open_window_with_kind(
 ) -> Result<serde_json::Value, String> {
     // Refuse while a pane is mid-close (H.7) or the instance is quitting.
     state.check_top_level_creation_allowed("open_window")?;
-    let explicit_rect = super::restored::as_placed(explicit_rect);
 
     let window_id = uuid::Uuid::new_v4();
     let label = format!("window-{}", window_id.simple());
+    // Reopened at a login start, which holds "main": held with it.
+    state.start_hidden.hold_if_reopened(&label, reproject_of);
+    // Windows places in pixels (`placement`): an `explicit_rect` there is a window's row or a tray panel's rect.
+    #[cfg(target_os = "windows")]
+    let explicit_rect = super::placement::for_new_window(&label, explicit_rect);
 
     let ipc_port = *state.ipc_port.lock();
     let url = match resolve_frontend_base_url(ipc_port) {

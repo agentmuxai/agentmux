@@ -6,13 +6,16 @@
 //! fields are, so a screenshot can black them out
 //! (docs/specs/PLAN_BROWSER_PANE_FORM_FILLING_FIXES_2026_10_17.md §2.2, §4.1).
 
+use agentmux_common::shown_once::{looks_shown_once, may_be_shown_once};
 use serde_json::{json, Value};
 
 use super::act::{isolated_context, redact_secret};
 use super::cdp::CdpSession;
+use super::drawn::Drawn;
 use super::frames;
 use super::snapshot::{self, DomFacts};
 use super::typed_value::TypedFilter;
+use super::visibility;
 
 /// The focused element's state, for the read-back after `key` (the same
 /// fields as a fill's). Descends shadow roots and same-origin frames, as the
@@ -285,8 +288,9 @@ const SECRET_CANDIDATES: &str = r#"((MAX, WITH_TEXT) => {
 })"#;
 
 /// The secret fields' boxes in one document (`frame_id`, or the main frame),
-/// in that document's viewport. `None`: it couldn't be read completely.
-async fn secret_boxes_in(cdp: &mut CdpSession, frame_id: Option<&str>, typed: Option<&TypedFilter<'_>>) -> Option<(Vec<[f64; 4]>, Option<f64>, usize)> {
+/// in that document's viewport. `None`: it couldn't be read completely. `drawn`, for a picture: what the page draws, read when it is
+/// asked for and not there yet.
+async fn secret_boxes_in(cdp: &mut CdpSession, frame_id: Option<&str>, typed: Option<&TypedFilter<'_>>, drawn: Option<&mut Option<Drawn>>) -> Option<(Vec<[f64; 4]>, Option<f64>, usize)> {
     let ctx = isolated_context(cdp, frame_id).await.ok()?;
     let expression = format!("{SECRET_CANDIDATES}({MAX_SECRET_CANDIDATES}, {})", typed.is_some());
     let v = cdp
@@ -311,7 +315,8 @@ async fn secret_boxes_in(cdp: &mut CdpSession, frame_id: Option<&str>, typed: Op
     for f in fields {
         let facts = DomFacts::from_described(f);
         let filled = !facts.attr(super::vault_fill::TAINT_ATTR).is_empty();
-        let once = f.get("value").and_then(Value::as_str).is_some_and(agentmux_common::shown_once::has_shown_once);
+        // The value of a read-only field: no code, so any word that could be a secret counts, as for `eval`.
+        let once = f.get("value").and_then(Value::as_str).is_some_and(|v| v.split_whitespace().any(may_be_shown_once));
         if snapshot::is_secret(&facts) || once {
             boxes.extend(rect(f));
             vault_values += usize::from(filled || once);
@@ -323,15 +328,28 @@ async fn secret_boxes_in(cdp: &mut CdpSession, frame_id: Option<&str>, typed: Op
         let texts = result.get("texts").and_then(Value::as_array).into_iter().flatten();
         boxes.extend(texts.filter(|t| held(t, "text") || t.get("long").and_then(Value::as_bool) == Some(true)).filter_map(rect));
     }
+    fn words_of(shown: &Value) -> impl Iterator<Item = &str> {
+        shown.get("words").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str)
+    }
+    // A picture shows no word that a snapshot withholds because it isn't certainly drawn. That is for the boxes alone: whether the
+    // page may be looked at (`vault_values`) doesn't depend on it.
+    let drawn: Option<&Drawn> = match drawn {
+        Some(known) if shown.iter().flat_map(words_of).any(may_be_shown_once) => {
+            if known.is_none() {
+                *known = Some(visibility::capture(cdp).await.drawn);
+            }
+            known.as_ref()
+        }
+        _ => None,
+    };
+    let withheld = |w: &str| may_be_shown_once(w) && drawn.is_some_and(|d| !d.is_drawn_run(w));
     for s in &shown {
         let flag = |k: &str| s.get(k).and_then(Value::as_bool).unwrap_or(false);
-        let words = s.get("words").and_then(Value::as_array);
-        let once = words.is_some_and(|w| w.iter().filter_map(Value::as_str).any(agentmux_common::shown_once::looks_shown_once));
-        if flag("tainted") || once {
+        if flag("tainted") || words_of(s).any(looks_shown_once) {
             boxes.extend(rect(s));
             vault_values += 1;
-        } else if flag("many") {
-            // Too many words to send: hidden whole in the image, but not counted
+        } else if flag("many") || words_of(s).any(withheld) {
+            // Too many words to send, or one in doubt: hidden whole in the image, but not counted
             // as a secret (a long code listing mustn't block eval).
             boxes.extend(rect(s));
         }
@@ -339,7 +357,7 @@ async fn secret_boxes_in(cdp: &mut CdpSession, frame_id: Option<&str>, typed: Op
     Some((boxes, result.get("width").and_then(|w| w.as_f64()), vault_values))
 }
 
-/// Whether a `DOM.getDocument { depth: -1, pierce: true }` tree has a text
+/// Whether a `DOM.describeNode { depth: -1, pierce: true }` tree has a text
 /// field inside a closed shadow root, which the page script can't see (so
 /// it can't be checked for being a secret field).
 fn closed_shadow_has_fields(node: &Value, inside_closed: bool) -> bool {
@@ -369,14 +387,32 @@ fn closed_shadow_has_fields(node: &Value, inside_closed: bool) -> bool {
 /// Whether the documents reached through `cdp` hold a field the scan can't
 /// see (in a closed shadow root); `None` when the tree couldn't be read.
 async fn has_unseen_fields(cdp: &mut CdpSession) -> Option<bool> {
-    let doc = cdp.call("DOM.getDocument", json!({ "depth": -1, "pierce": true })).await.ok()?;
-    Some(closed_shadow_has_fields(doc.get("root")?, false))
+    // Not `DOM.getDocument`: that makes the browser send every later change of the page here, for as long as the page stays, and a
+    // page that changes all the time then holds up the app's main thread.
+    let ctx = isolated_context(cdp, None).await.ok()?;
+    let document = cdp.call("Runtime.evaluate", json!({ "expression": "document", "contextId": ctx })).await.ok()?;
+    let id = document.pointer("/result/objectId")?;
+    let tree = cdp.call("DOM.describeNode", json!({ "objectId": id, "depth": -1, "pierce": true })).await;
+    // Only this one: another look at the pane may be on, and holds its own.
+    let _ = cdp.call("Runtime.releaseObject", json!({ "objectId": id })).await;
+    Some(closed_shadow_has_fields(tree.ok()?.get("node")?, false))
 }
 
-/// [`SecretBoxes`] for the whole pane: the top frame and every iframe.
+/// [`SecretBoxes`] for a picture of the whole pane: the top frame and every iframe.
 pub async fn secret_boxes(root: &mut CdpSession, typed: Option<&TypedFilter<'_>>) -> SecretBoxes {
+    scan(root, typed, true).await
+}
+
+/// The same for whether the page may be looked at (`page_gate`), where the boxes themselves don't count.
+pub(super) async fn secrets_held(root: &mut CdpSession) -> SecretBoxes {
+    scan(root, None, false).await
+}
+
+async fn scan(root: &mut CdpSession, typed: Option<&TypedFilter<'_>>, picture: bool) -> SecretBoxes {
+    // What the page draws, and what is certainly drawn in a frame that runs in its own process: nothing, as in a snapshot.
+    let (mut drawn, mut in_frame) = (None, Some(Drawn::default()));
     let mut out = SecretBoxes { boxes: Vec::new(), css_width: None, complete: true, vault_values: 0, read_all: true };
-    match secret_boxes_in(root, None, typed).await {
+    match secret_boxes_in(root, None, typed, picture.then_some(&mut drawn)).await {
         Some((boxes, width, vault)) => {
             out.boxes.extend(boxes);
             out.css_width = width;
@@ -416,7 +452,7 @@ pub async fn secret_boxes(root: &mut CdpSession, typed: Option<&TypedFilter<'_>>
             // can appear in the image, but it may still hold a Vault value.
             frames::Placement::NotRendered if fl.placeable => {
                 let mut on = root.in_session(fl.raw.session.as_deref());
-                match secret_boxes_in(&mut on, Some(&fl.raw.id), typed).await {
+                match secret_boxes_in(&mut on, Some(&fl.raw.id), typed, None).await {
                     Some((_, _, vault)) => out.vault_values += vault,
                     None => out.read_all = false,
                 }
@@ -431,7 +467,8 @@ pub async fn secret_boxes(root: &mut CdpSession, typed: Option<&TypedFilter<'_>>
         if fl.is_session_root && has_unseen_fields(&mut on).await != Some(false) {
             out.complete = false;
         }
-        let scan = secret_boxes_in(&mut on, Some(&fl.raw.id), typed).await;
+        let known = if on.is_in_frame() { &mut in_frame } else { &mut drawn };
+        let scan = secret_boxes_in(&mut on, Some(&fl.raw.id), typed, picture.then_some(known)).await;
         add_frame(&mut out, scan, geometry.plain, geometry.offset, geometry.bounds);
     }
     out
@@ -554,6 +591,71 @@ mod tests {
         assert!(closed_shadow_has_fields(&editable, false));
         let framed = json!({ "nodeName": "IFRAME", "contentDocument": closed });
         assert!(closed_shadow_has_fields(&framed, false), "a same-process frame's document is searched too");
+    }
+
+    #[tokio::test]
+    async fn a_page_that_cant_be_read_for_unseen_fields_is_not_taken_for_one_without() {
+        let page = |fails: &'static str| {
+            CdpSession::scripted(move |method, params| match method {
+                m if m == fails => Err("gone".to_string()),
+                "Page.getFrameTree" => Ok(json!({ "frameTree": { "frame": { "id": "f" } } })),
+                "Page.createIsolatedWorld" => Ok(json!({ "executionContextId": 1 })),
+                "Runtime.evaluate" => Ok(json!({ "result": { "objectId": "1.1.1" } })),
+                "DOM.describeNode" => Ok(json!({ "node": { "nodeName": "#document", "children": [] } })),
+                "Runtime.releaseObject" if params["objectId"] == "1.1.1" => Ok(json!({})),
+                other => panic!("{other}"),
+            })
+        };
+        assert_eq!(has_unseen_fields(&mut page("")).await, Some(false));
+        for fails in ["Page.getFrameTree", "Page.createIsolatedWorld", "Runtime.evaluate", "DOM.describeNode"] {
+            assert_eq!(has_unseen_fields(&mut page(fails)).await, None, "{fails}");
+        }
+    }
+
+    #[tokio::test]
+    async fn two_looks_at_one_page_at_once_both_read_it() {
+        use std::sync::{Arc, Mutex};
+        /// What the page holds for its looks: each object's id and group.
+        type Held = Arc<Mutex<Vec<(String, String)>>>;
+        // `meanwhile` runs when the look has its document and before it reads it.
+        fn look(held: &Held, id: &'static str, mut meanwhile: impl FnMut() + Send + 'static) -> CdpSession {
+            let held = held.clone();
+            CdpSession::scripted(move |method, params| {
+                let text = |key: &str| params[key].as_str().unwrap_or("").to_string();
+                match method {
+                    "Page.getFrameTree" => Ok(json!({ "frameTree": { "frame": { "id": "f" } } })),
+                    "Page.createIsolatedWorld" => Ok(json!({ "executionContextId": 1 })),
+                    "Runtime.evaluate" => {
+                        held.lock().unwrap().push((id.to_string(), text("objectGroup")));
+                        Ok(json!({ "result": { "objectId": id } }))
+                    }
+                    "DOM.describeNode" => {
+                        meanwhile();
+                        let there = held.lock().unwrap().iter().any(|(i, _)| *i == text("objectId"));
+                        if there { Ok(json!({ "node": { "nodeName": "#document" } })) } else { Err("Could not find object with given id".to_string()) }
+                    }
+                    "Runtime.releaseObject" => {
+                        held.lock().unwrap().retain(|(i, _)| *i != text("objectId"));
+                        Ok(json!({}))
+                    }
+                    "Runtime.releaseObjectGroup" => {
+                        held.lock().unwrap().retain(|(_, g)| *g != text("objectGroup"));
+                        Ok(json!({}))
+                    }
+                    other => panic!("{other}"),
+                }
+            })
+        }
+        let held = Held::default();
+        let second = Arc::new(Mutex::new(None));
+        let (all, answer) = (held.clone(), second.clone());
+        let mut first = look(&held, "1.1.1", move || {
+            let mut other = look(&all, "1.1.2", || {});
+            let run = std::thread::spawn(move || tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(has_unseen_fields(&mut other)));
+            *answer.lock().unwrap() = run.join().unwrap();
+        });
+        assert_eq!((has_unseen_fields(&mut first).await, *second.lock().unwrap()), (Some(false), Some(false)));
+        assert!(held.lock().unwrap().is_empty(), "and leave nothing behind");
     }
 
     #[test]

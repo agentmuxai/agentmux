@@ -125,6 +125,12 @@ pub mod reason {
     pub const LATE: &str = "late";
     pub const TARGET_MISSING: &str = "target_missing";
     pub const TARGET_STOPPED: &str = "target_stopped";
+    /// The run's message is held for its agent, which can't take it now; the run stays `pending` until it lands or is
+    /// dropped (`jobs::held`).
+    pub const HELD: &str = "held";
+    /// The message went to the computer its agent is on, which holds it; how it ends there isn't heard here. The run
+    /// ends as a `pending` one does, with this reason: no failure, and no recovery of a failing job.
+    pub const PASSED_ON: &str = "passed_on";
     /// A newer pending fire replaced this one.
     pub const SUPERSEDED: &str = "superseded";
     /// The job's next fire time passed before its agent came back.
@@ -662,32 +668,55 @@ impl Store {
         Ok(n > 0)
     }
 
-    /// A fire that reached no one: `missed` (closed) or, under catch-up
-    /// `latest`, `pending` (waiting for its agent), with `why`.
-    pub fn job_run_set_undelivered(&self, id: &str, new_state: &str, why: &str, now_ms: i64) -> Result<bool, StoreError> {
-        let ended = (new_state != state::PENDING).then_some(now_ms);
+    /// `job_id` was paused: mark its runs that are being delivered (admitted, no answer yet; not a Run now), so one that
+    /// reaches nobody doesn't wait to be sent later, and none is retried.
+    pub fn job_runs_call_off(&self, job_id: &str) -> Result<usize, StoreError> {
         let conn = self.conn().lock().unwrap();
+        Ok(conn.execute(
+            "UPDATE db_job_runs
+                SET links = json_set(CASE WHEN json_valid(links) THEN links ELSE '{}' END, '$.called_off', json('true'))
+              WHERE job_id = ?1 AND state = 'scheduled' AND reason = '' AND ended_at_ms IS NULL AND trigger_kind <> 'manual'",
+            params![job_id],
+        )?)
+    }
+
+    /// A fire that reached no one: `missed` (closed) or, under catch-up
+    /// `latest`, `pending` (waiting for its agent), with `why`. One called off
+    /// meanwhile ([`Self::job_runs_call_off`]) waits for nobody: it ends as `paused`.
+    pub fn job_run_set_undelivered(&self, id: &str, new_state: &str, why: &str, now_ms: i64) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        const CALLED_OFF: &str = "(?2 = 'pending' AND json_valid(links) AND json_extract(links, '$.called_off') = 1)";
         let n = conn.execute(
             &format!(
-                "UPDATE db_job_runs SET state = ?2, reason = ?3, ended_at_ms = ?4
+                "UPDATE db_job_runs
+                    SET state = ?2, reason = CASE WHEN {CALLED_OFF} THEN ?5 ELSE ?3 END,
+                        ended_at_ms = CASE WHEN ?2 <> 'pending' OR {CALLED_OFF} THEN ?4 ELSE NULL END
                   WHERE id = ?1 AND {OPEN_NOT_ENDED}"
             ),
-            params![id, new_state, why, ended],
+            params![id, new_state, why, now_ms, reason::PAUSED],
         )?;
         Ok(n > 0)
     }
 
     /// End a job's waiting pending fires (other than `except`) with `why`
-    /// (`superseded`, `expired`). Returns their ids.
+    /// (`superseded`, `expired`, `paused`). Returns their ids. A run whose message is held is one of them only for a
+    /// pause, which takes the message back (never a Run now's); otherwise that message still goes, and its run ends with it.
     pub fn job_runs_end_pending(&self, job_id: &str, except: &str, why: &str, now_ms: i64) -> Result<Vec<String>, StoreError> {
         let conn = self.conn().lock().unwrap();
         let mut stmt = conn.prepare(
             "UPDATE db_job_runs SET reason = ?3, ended_at_ms = ?4
-              WHERE job_id = ?1 AND id <> ?2 AND state = 'pending' AND ended_at_ms IS NULL
+              WHERE job_id = ?1 AND id <> ?2 AND state = 'pending' AND (reason <> ?5 OR (?3 = ?6 AND trigger_kind <> 'manual')) AND ended_at_ms IS NULL
               RETURNING id",
         )?;
-        let rows = stmt.query_map(params![job_id, except, why, now_ms], |r| r.get(0))?;
+        let rows = stmt.query_map(params![job_id, except, why, now_ms, reason::HELD, reason::PAUSED], |r| r.get(0))?;
         Ok(rows.collect::<Result<Vec<String>, _>>()?)
+    }
+
+    /// Whether a run of `job_id` waits with its message held for the agent.
+    pub fn job_run_held_waiting(&self, job_id: &str) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let mut stmt = conn.prepare("SELECT 1 FROM db_job_runs WHERE job_id = ?1 AND state = 'pending' AND reason = ?2 AND ended_at_ms IS NULL")?;
+        Ok(stmt.exists(params![job_id, reason::HELD])?)
     }
 
     /// End one waiting pending fire with `why`.

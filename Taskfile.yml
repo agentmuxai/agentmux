@@ -286,8 +286,7 @@ tasks:
             Grep gate — fails on `transition: all` (or the Tailwind
             `transition-all` class) in the frontend. It animates the
             inherited `visibility` that hides window and pane tabs, so the
-            element pops in a frame late on every switch. See
-            docs/analysis/ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30.md §3.
+            element pops in a frame late on every switch.
         cmd: bash scripts/check-no-transition-all.sh
 
     check:utf8:

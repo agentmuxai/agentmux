@@ -334,7 +334,7 @@ function applySessionTick(): void {
     }
     const { model, snapshotRoot, snapshotWeights, startWidth, startHeight, lastEdge, lastShiftHeld } = session;
     // Nothing to stage or undo: skip the size read, which forces a layout
-    // mid-frame (ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06.md §3.4).
+    // mid-frame (ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06 §3.4).
     if (!lastShiftHeld && !session.staged) {
         return;
     }

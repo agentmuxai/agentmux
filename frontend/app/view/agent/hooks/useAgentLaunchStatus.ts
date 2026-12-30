@@ -32,7 +32,7 @@ export function useAgentLaunchStatus(p: {
     /** Read when a recovery finishes, after the pane has built the rest of itself. */
     retryLastTurn: () => void;
     /** The pane's send, for what was typed while signed out. */
-    send: (text: string, attachments: AttachmentRef[], system?: boolean) => Promise<void>;
+    send: (text: string, attachments: AttachmentRef[], system?: boolean, resend?: boolean, answerFor?: string) => Promise<void>;
     /** The pane's root element, for the launch term size; assigned during render. */
     rootEl: () => HTMLElement | undefined;
     reconcileTurnActive: (active: boolean) => void;

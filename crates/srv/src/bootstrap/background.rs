@@ -41,7 +41,7 @@ pub fn spawn_background_subsystems(
     let event_bus = Arc::new(EventBus::new());
     let broker = Arc::new(Broker::new());
     backend::transcript::append::install_resync_broker(broker.clone());
-    backend::panic_watch::start_reporter(broker.clone());
+    start_watches(&broker);
 
     // Bridge MPS events to WebSocket clients via EventBus
     let bridge = backend::eventbus::EventBusBridge::new(event_bus.clone());
@@ -80,7 +80,7 @@ pub fn spawn_background_subsystems(
     spawn_sampling_loops(mstore, filestore, work_store, &event_bus, &broker, &config_watcher);
 
     let (reactive_handler, poller) = set_up_reactive_handler(mstore);
-    crate::server::reactive::replay::attach_store(Arc::clone(mstore));
+    crate::server::reactive::replay::attach_store(Arc::clone(mstore), &broker);
     crate::backend::jekt_dedup::attach_store(Arc::clone(mstore));
     crate::backend::jekt_outbox::attach_store(Arc::clone(mstore));
     crate::muxbus::relay_watch::set_delivery_check(crate::server::jekt_receipt_out::delivered_at_relay);
@@ -147,6 +147,12 @@ fn install_build_slot() {
     });
     // A holder that has used no CPU for 10 minutes is shown as idle and its agent told once.
     backend::build_slot_idle::install();
+}
+
+/// The watches that tell the person of trouble nobody asked about: a panic, or a system update under the running app.
+fn start_watches(broker: &Arc<Broker>) {
+    backend::panic_watch::start_reporter(broker.clone());
+    backend::update::replaced::watch(broker.clone());
 }
 
 /// Deploys the shell integration scripts at startup, whichever pane is opened first.
@@ -544,9 +550,13 @@ fn start_cloud_services(
     if crate::muxbus::person_account_relay_allowed() {
         crate::muxbus::wan_publish::spawn(mstore.clone(), id_store.clone());
     }
+    // What a restart into a new version would lose, before one can start.
+    crate::backend::update::unsaved_files::init(mstore.clone(), crate::server::operator_proof::window_open_now);
     // Whether a newer release exists: checked and staged in the background, and when asked
     // (SPEC_BACKGROUND_UPDATES_ONE_CLICK_RESTART).
     crate::backend::update::init(event_bus.clone(), config_watcher.clone());
+    // Provider CLI versions published between releases. Does nothing while this build trusts no key for them.
+    crate::backend::toolchain::spawn(config_watcher.clone());
     // Whether this start is an upgrade, for the note resumed agents get.
     crate::backend::upgrade_notice::init(mstore.clone());
     // The sensitive requests the last run left open are settled here: a few are asked again, the rest end and who has to know
@@ -752,7 +762,7 @@ fn start_session_archiver(mstore: &Arc<Store>, filestore: &Arc<FileStore>) {
         let archiver = Arc::new(backend::session_archive::SessionArchiver::new(
             mstore.clone(),
             filestore.clone(),
-            7,                              // inactive days
+            backend::session_archive::INACTIVE_DAYS,
             archive_dir,
         ));
         tokio::spawn(run_archive_sweeps(move || {
@@ -790,7 +800,7 @@ fn cloud_subscriber_disabled_from_env() -> bool {
 /// MuxBus on its own (`muxbus:channel:<ch>`, never the host-wide set), so a channel with no
 /// sign-in of its own has nothing to read and stays skipped; one that has its own reconnects, as
 /// on Windows and Linux. Otherwise an in-app upgrade (the same channel, a new version) came back
-/// signed out on every version (starpower, 0.60.6). An explicit `AGENTMUX_ISOLATED_MUXBUS=1`
+/// signed out on every version (stockroom, 0.60.6). An explicit `AGENTMUX_ISOLATED_MUXBUS=1`
 /// still skips.
 fn skip_cloud_subscriber(reason: agentmux_common::IsolatedMuxbusReconnectReason, own_sign_in: bool) -> bool {
     use agentmux_common::IsolatedMuxbusReconnectReason as Reason;
@@ -1033,7 +1043,7 @@ mod boot_reconnect_tests {
     use super::*;
     use agentmux_common::IsolatedMuxbusReconnectReason as Reason;
 
-    /// starpower (macOS, a `local-…` channel kept current by in-app upgrades) came back signed out
+    /// stockroom (macOS, a `local-…` channel kept current by in-app upgrades) came back signed out
     /// on every version: the default isolation skipped the reconnect even though the channel had
     /// signed in on its own. A channel with its own sign-in reconnects.
     #[test]

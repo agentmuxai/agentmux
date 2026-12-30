@@ -196,7 +196,7 @@ unpack() {  # <tar path>: restores the piece's files where the packaging below l
     tar -xf "$1"
     echo "==> unpacked $1"
 }
-# Thin LTO for the server and the host, in one piece or apart (scripts/release-lto.sh says why).
+# Thin LTO for the server and the host, in one piece or apart, and build_srv (scripts/release-lto.sh says why).
 . "$REPO_ROOT/scripts/release-lto.sh"
 case "$ONLY" in
     srv)
@@ -204,7 +204,7 @@ case "$ONLY" in
         . "$REPO_ROOT/scripts/mem-sampler.sh"
         release_lto_begin
         mem_sampler_start
-        task build:backend
+        build_srv
         mem_sampler_stop
         pack macos-srv.tar "dist/bin/agentmux-srv-${VERSION}-darwin.${ARCH}"
         exit 0 ;;
@@ -238,7 +238,7 @@ if [ -n "${PREBUILT_SRV:-}" ]; then
     phase_done "srv (prebuilt)"
 else
     mem_sampler_start
-    task build:backend
+    build_srv
     mem_sampler_stop
     phase_done "srv (cargo build --release)"
 fi

@@ -71,15 +71,6 @@ pub fn get_monitor_work_area_physical(px: i32, py: i32) -> Option<(i32, i32, i32
     }
 }
 
-/// The work area, in physical pixels, of the monitor the window `hwnd` is on, or is nearest to: `(left, top,
-/// width, height)`. A window keeps its monitor while something of it is carried to the next one, where the
-/// monitor under a point changes at the edge.
-#[cfg(target_os = "windows")]
-pub fn window_work_area_physical(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
-    use windows_sys::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
-    unsafe { work_area_physical_of(MonitorFromWindow(hwnd as _, MONITOR_DEFAULTTONEAREST)) }
-}
-
 #[cfg(target_os = "windows")]
 unsafe fn work_area_physical_of(hmonitor: windows_sys::Win32::Graphics::Gdi::HMONITOR) -> Option<(i32, i32, i32, i32)> {
     use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO};
@@ -93,6 +84,33 @@ unsafe fn work_area_physical_of(hmonitor: windows_sys::Win32::Graphics::Gdi::HMO
     }
     let rc = info.rcWork;
     Some((rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top))
+}
+
+/// Every connected monitor: its bounds and work area in physical pixels, and its scale.
+#[cfg(target_os = "windows")]
+pub(crate) fn all_screens() -> Vec<crate::commands::tear_monitors::Screen> {
+    use crate::commands::tear_monitors::Screen;
+    use windows_sys::Win32::Foundation::{LPARAM, RECT};
+    use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    unsafe extern "system" fn each(monitor: HMONITOR, _dc: HDC, _rect: *mut RECT, out: LPARAM) -> i32 {
+        let screens = &mut *(out as *mut Vec<Screen>);
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(monitor, &mut info) != 0 {
+            let area = |r: RECT| (r.left, r.top, r.right - r.left, r.bottom - r.top);
+            let (mut dx, mut dy) = (96u32, 96u32);
+            let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
+            screens.push(Screen { bounds: area(info.rcMonitor), work: area(info.rcWork), scale: dx as f64 / 96.0 });
+        }
+        1
+    }
+    let mut screens: Vec<Screen> = Vec::new();
+    unsafe {
+        let out = &mut screens as *mut Vec<Screen> as LPARAM;
+        EnumDisplayMonitors(std::ptr::null_mut(), std::ptr::null(), Some(each), out);
+    }
+    screens
 }
 
 /// Effective DPI scale (1.0 == 96 DPI == 100%) of the monitor under `(px, py)`

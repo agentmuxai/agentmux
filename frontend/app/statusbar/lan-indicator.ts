@@ -38,7 +38,7 @@ interface LanIndicatorInput {
     enabled: boolean;
     /** `lanDiscoverabilityAtom().state` — whether OTHER machines can find this
      *  one. `"undiscoverable"` means the mDNS service never announced on any
-     *  IPv4 address, so peers cannot see us even though we may see them (Area54,
+     *  IPv4 address, so peers cannot see us even though we may see them (Atrium,
      *  2026-10-01). It outranks "peers": hearing peers says nothing about being
      *  heard, which is the whole failure. */
     discoverability?: "healthy" | "degraded" | "undiscoverable" | "off" | null;
@@ -52,7 +52,7 @@ interface LanIndicatorInput {
      *  exist.
      *  The inferred verdicts can be wrong for rules we cannot read, which is why
      *  their wording says what is missing rather than that LAN is broken.
-     *  See SPEC_LAN_FIREWALL_SETUP_2026_10_01.md 4.3. */
+     *  See SPEC_LAN_FIREWALL_SETUP_2026_10_01 4.3. */
     firewall?: "ok" | "needs-setup" | "blocked" | "public-network" | "managed" | "unknown" | "off" | null;
     /** Number of DISCOVERED peers — excludes this instance, post-#3025. */
     peerCount: number;

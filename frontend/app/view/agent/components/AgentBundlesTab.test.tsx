@@ -48,6 +48,9 @@ const BUNDLES = [
     mkBundle({ id: "b2", name: "Release Notes Writer" }),
 ];
 
+/** What srv holds: a save replaces the agent's whole list. */
+let stored: string[] = [];
+
 const names = () => screen.queryAllByTestId("bundle-list-editor-item").map((row) => row.textContent);
 
 /** The list has loaded and its controls are enabled. */
@@ -59,12 +62,12 @@ async function ready(expected: string[]) {
 describe("AgentBundlesTab", () => {
     beforeEach(() => {
         listBundles.mockReset().mockResolvedValue(BUNDLES);
-        getAgentBundles.mockReset().mockResolvedValue({ bundle_ids: ["b2"] });
-        setAgentBundles
-            .mockReset()
-            .mockImplementation(async (_c: unknown, d: { bundle_ids: string[] }) => ({
-                bundle_ids: d.bundle_ids,
-            }));
+        stored = ["b2"];
+        getAgentBundles.mockReset().mockImplementation(async () => ({ bundle_ids: [...stored] }));
+        setAgentBundles.mockReset().mockImplementation(async (_c: unknown, d: { bundle_ids: string[] }) => {
+            stored = [...d.bundle_ids];
+            return { bundle_ids: [...stored] };
+        });
         openInstructionSets.mockReset();
     });
 
@@ -146,5 +149,51 @@ describe("AgentBundlesTab", () => {
         render(() => <AgentBundlesTab agentId="agent-1" />);
         fireEvent.click(await screen.findByText("Settings → Agents → Advanced → Instruction sets"));
         expect(openInstructionSets).toHaveBeenCalledTimes(1);
+    });
+
+    describe("when the list was changed elsewhere while the panel was open", () => {
+        const add = (id: string) => fireEvent.change(screen.getByTestId("bundle-list-editor-add"), { target: { value: id } });
+        const press = (name: string, row: number) => fireEvent.click(screen.getAllByRole("button", { name })[row]);
+
+        beforeEach(async () => {
+            listBundles.mockResolvedValue([...BUNDLES, mkBundle({ id: "b3", name: "Security Checklist" })]);
+            stored = ["b1", "b2"];
+            render(() => <AgentBundlesTab agentId="agent-1" />);
+            await ready(["Code Reviewer", "Release Notes Writer"]);
+        });
+
+        it("adding one keeps the one given elsewhere, and shows it", async () => {
+            stored = ["b1"];
+            add("b3");
+            await waitFor(() => expect(stored).toEqual(["b1", "b3"]));
+            await ready(["Code Reviewer", "Security Checklist"]);
+        });
+
+        it("removing one takes only that one away", async () => {
+            stored = ["b3", "b1", "b2"];
+            press("Remove", 0);
+            await waitFor(() => expect(stored).toEqual(["b3", "b2"]));
+        });
+
+        it("moving one changes the order of those two only", async () => {
+            stored = ["b1", "b3", "b2"];
+            press("Move down", 0);
+            await waitFor(() => expect(stored).toEqual(["b2", "b1", "b3"]));
+        });
+
+        it("doesn't give back one that was taken away", async () => {
+            stored = ["b2"];
+            press("Move up", 1);
+            await waitFor(() => expect(setAgentBundles).toHaveBeenCalled());
+            expect(stored).toEqual(["b2"]);
+        });
+
+        it("saves nothing when the list can't be read again, and says why", async () => {
+            getAgentBundles.mockRejectedValue(new Error("timed out"));
+            add("b3");
+            await waitFor(() => expect(screen.getByText(/timed out/)).toBeTruthy());
+            expect(setAgentBundles).not.toHaveBeenCalled();
+            expect(names()).toEqual(["Code Reviewer", "Release Notes Writer"]);
+        });
     });
 });

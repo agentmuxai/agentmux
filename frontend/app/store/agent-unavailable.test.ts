@@ -36,6 +36,20 @@ describe("unavailableOfMeta", () => {
 
     it("is signed out on a refused sign-in", () => {
         expect(unavailableOfMeta(failure({ code: "auth" }), false, NOW)).toEqual({ reason: "signed_out" });
+        // Srv titles an agent with no sign-in to use: nothing was refused.
+        expect(unavailableOfMeta(failure({ code: "auth", title: "Not signed in" }), false, NOW)).toEqual({
+            reason: "signed_out",
+            notSignedIn: true,
+        });
+        // Srv titles an unlinked agent whose spawn was refused before it ran: nothing was refused.
+        expect(unavailableOfMeta(failure({ code: "auth", title: "No account linked" }), false, NOW)).toEqual({
+            reason: "signed_out",
+            notSignedIn: true,
+        });
+        // An actual refused sign-in (401 / bad token) keeps refused words.
+        expect(unavailableOfMeta(failure({ code: "auth", title: "Not authenticated" }), false, NOW)).toEqual({
+            reason: "signed_out",
+        });
     });
 
     it("is neither while a turn is in flight", () => {

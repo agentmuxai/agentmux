@@ -221,7 +221,12 @@ impl RunLedger {
     /// `skipped (overlap)` row; Run now is refused.
     pub fn admit_cron(&self, job: &CronJob, trigger: &str, scheduled_for_ms: Option<i64>, triggered_by: &str) -> Admission {
         let _one_at_a_time = self.agent_capacity.lock_admission();
-        let decision = self.decide(job, false);
+        if scheduled_for_ms.is_some() {
+            self.withdraw_retimed(job);
+        }
+        // A job has one message waiting in the hold at most: a slot that comes due meanwhile sends nothing.
+        let copy_waits = scheduled_for_ms.is_some() && self.store.job_run_held_waiting(&job.id).unwrap_or(false);
+        let decision = if copy_waits { Decision::SkipOverlap } else { self.decide(job, false) };
         if decision == Decision::SkipOverlap {
             return match scheduled_for_ms {
                 Some(slot) => {
@@ -479,9 +484,21 @@ impl RunLedger {
             return;
         }
         let now = now_ms();
+        // First the ones being delivered: such a run would start to wait only after this pause has looked.
+        if let Err(e) = self.store.job_runs_call_off(&job.id) {
+            tracing::warn!(job_id = %job.id, error = %e, "jobs: couldn't call off a paused job's run in delivery");
+        }
         // Whichever instance recorded them: a job two of them share is paused for both.
-        if let Err(e) = self.store.job_runs_end_pending(&job.id, "", reason::PAUSED, now) {
-            tracing::warn!(job_id = %job.id, error = %e, "jobs: couldn't end a paused job's pending fire");
+        match self.store.job_runs_end_pending(&job.id, "", reason::PAUSED, now) {
+            // A run among them may have its message held: it goes with its run.
+            Ok(ended) => {
+                for id in ended {
+                    if let Some(Err(e)) = self.mstore.as_ref().map(|m| m.jekt_held_delete_unread(&id)) {
+                        tracing::warn!(run_id = %id, error = %e, "jobs: couldn't withdraw a paused job's message");
+                    }
+                }
+            }
+            Err(e) => tracing::warn!(job_id = %job.id, error = %e, "jobs: couldn't end a paused job's pending fire"),
         }
         let waiting = self.store.job_runs_waiting().unwrap_or_default();
         for run in waiting.iter().filter(|r| r.job_id == job.id && r.trigger != super::TRIGGER_MANUAL) {
@@ -544,6 +561,10 @@ impl RunLedger {
     fn file_retry(&self, run_id: &str) -> Option<String> {
         let run = self.store.job_run_get(run_id).ok().flatten()?;
         if run.job_source != SOURCE_CRON || !policy::infra_retryable(&run) || !run.links["retried_by"].is_null() {
+            return None;
+        }
+        // Paused while it was being delivered.
+        if run.links["called_off"] == json!(true) {
             return None;
         }
         let job = self.job(&run.job_id)?;

@@ -17,6 +17,7 @@ import { ShutdownConfirm } from "@/app/view/agent/shutdown/shutdown-confirm";
 import { ReplacePaneConfirm } from "./replace-pane-confirm";
 
 vi.mock("@/app/notification/waiting-for-you", () => ({ startWaitingForYou: () => {}, endWaitingForYou: () => {} }));
+vi.mock("@/app/store/block-layout-actions", () => ({ tabsOfPane: (id: string) => [id] }));
 // The panes that exist, by id: a test deletes one by setting it to undefined.
 const panes = new Map<string, ReturnType<typeof createSignal<object | undefined>>>();
 const pane = (id: string) => {
@@ -54,13 +55,13 @@ const dialogs: { name: string; open: (blockId: string, onGone: () => void, answe
         name: "Shut down agent",
         title: "Shut down Korp?",
         open: (blockId, onGone, answer) =>
-            openPaneModal(blockId, ShutdownConfirm, { title: "Shut down Korp?", description: "x", onConfirm: answer }, { source: "shutdown", waits: false, operatorOnly: false, onGone }),
+            openPaneModal(blockId, ShutdownConfirm, { title: "Shut down Korp?", description: "x", asksAboutPrograms: true, onConfirm: answer }, { source: "shutdown", waits: false, operatorOnly: false, onGone }),
     },
     {
         name: "Replace this pane",
         title: "Replace this pane with Shortcuts?",
         open: (blockId, onGone, answer) =>
-            openPaneModal(blockId, ReplacePaneConfirm, { onConfirm: answer }, { source: "replace-pane", waits: false, operatorOnly: false, onGone }),
+            openPaneModal(blockId, ReplacePaneConfirm, { blockId, onConfirm: answer }, { source: "replace-pane", waits: false, operatorOnly: false, onGone }),
     },
 ];
 

@@ -114,6 +114,14 @@
             gap: 1px;
             position: relative;
 
+            // The mic's containing block: the textarea's own row, not the container, whose other rows (send
+            // hint, attachment tray) would move the box's middle.
+            .agent-input-row {
+                display: flex;
+                flex-direction: column;
+                position: relative;
+            }
+
             // Pinned mic — right edge of the composer, vertically centered
             // against the input's current (growable) height so it tracks the
             // middle of the box as more lines are typed, rather than staying
@@ -158,7 +166,7 @@
                 // CEF ships (we're on ~133). Replaces the old JS autoGrow
                 // helper in AgentFooter.tsx that forced a synchronous layout
                 // on every keystroke (22ms per keypress in the agent pane).
-                // See docs/analysis/agent-typing-lag-trace-2026-04-12.md.
+                // See agent-typing-lag-trace-2026-04-12.
                 field-sizing: content;
 
                 &:focus {

@@ -15,8 +15,9 @@
  * Closing a tab or a pane never had this: it deletes the block, CLI and meta together.
  */
 
-import { forgetOwedDocument, forgetRefusedSend } from "./failure/refused-send";
+import { forgetOwedDocument, forgetRefusedSend, refusedSendOf } from "./failure/refused-send";
 import { forgetSrvHold } from "./offline/own-send";
+import { draftAgentOf, keepForLeftAgent } from "./shutdown/return-unsent";
 
 /** Meta keys that describe the agent in the pane, or its launch. A null deletes the key (srv `merge_meta`). */
 export const LEFT_AGENT_META: Record<string, null> = {
@@ -55,10 +56,13 @@ export const LEFT_AGENT_META: Record<string, null> = {
     "agent:pending_account": null,
     "agent:prep": null,
     "agent:account_move": null,
+    "agent:run_identity": null,
     "agent:context": null,
     // the Supervisor's run of this conversation. The mode (the person's Off included), a mute and limits are the agent's:
     // srv keeps them on the pane for the same agent and removes them when a different one is launched into it.
     "supervisor:state": null,
+    // The summary of the leaving agent's initiatives (they are the agent's, kept by srv).
+    "supervisor:aims": null,
 };
 
 /**
@@ -90,9 +94,13 @@ export async function leavePaneAgent(
     } catch (e) {
         deps.warn?.(`stopping the CLI of ${blockId} before leaving its agent failed: ${String((e as Error)?.message ?? e)}`);
     }
+    const agentId = draftAgentOf(blockId);
     await deps.setMeta({ ...LEFT_AGENT_META });
-    // Kept by pane: left here, the next agent's Retry would send it a message written to this one.
+    // Kept by pane: left here, the next agent's Retry would send it a message written to this one. The person's words go
+    // into this one's draft, as Shut down puts them; AgentMux's own document is not theirs to send.
+    const refused = refusedSendOf(blockId);
     forgetRefusedSend(blockId);
     forgetOwedDocument(blockId);
     forgetSrvHold(blockId);
+    if (refused && !refused.system) await keepForLeftAgent(blockId, agentId, refused);
 }

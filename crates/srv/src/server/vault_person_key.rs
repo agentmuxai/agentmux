@@ -135,15 +135,18 @@ impl Drop for Held {
 /// The last write taken: one at a time, so a page cannot make the Vault write in a loop.
 static LAST: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
 
-/// The tests write many entries; only the gate's own test turns this on. Production always has the gate.
+// The tests write many entries; only the gate's own test turns this on, and only for its own thread: the tests of one
+// program run side by side. Production always has the gate.
 #[cfg(test)]
-pub(crate) static GATE_ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+thread_local! {
+    static GATE_ENABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 /// Takes the write's slot, or says a page asked twice inside the gap. Called only once the body is known to be a write
 /// that will happen (`save` or `decline`), so a refused attempt never makes the person's correction wait.
 fn too_soon() -> bool {
     #[cfg(test)]
-    if !GATE_ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
+    if !GATE_ENABLED.get() {
         return false;
     }
     let mut last = LAST.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|e| e.into_inner());

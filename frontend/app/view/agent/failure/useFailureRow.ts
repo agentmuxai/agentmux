@@ -7,7 +7,9 @@
  * decided by `useAgentFailure`; this supplies what they call.
  */
 
+import { onMount } from "solid-js";
 import type { AgentPaneModel } from "@/app/store/agent-pane-registration";
+import { workingFromPhase } from "@/app/store/agent-pane-state/types";
 import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
 import { accountLabel } from "@/app/view/identity/identity-model";
 import { openConnectors } from "@/app/store/section-panes";
@@ -20,6 +22,7 @@ import type { useOfflineInput } from "../offline/useOfflineInput";
 import { accountStateOf } from "./failure-verdict";
 import { openInOtherPaneActions } from "./open-in-other-pane";
 import { takeOpenHere } from "./open-here";
+import { restoreRefusedAfterReload } from "./refused-send-restore";
 import { requestAgentTakeover } from "./takeover";
 import type { useAgentAccountBinding } from "./useAgentAccountBinding";
 
@@ -34,10 +37,12 @@ export function useFailureRow(opts: {
     log: LogFn;
 }) {
     const { model, paneModel, status, account, log } = opts;
+    onMount(() => void restoreRefusedAfterReload(model.blockId));
     return useAgentFailure({
         blockId: model.blockId,
         model: paneModel,
         failure: () => paneModel.state.failure,
+        working: () => workingFromPhase(paneModel.state.turnPhase),
         // What srv says about this agent's account: a sign-in or limit row ends when it can work again.
         liveAccount: () => accountStateOf(sharedAgentRuntime().rowOfBlock(model.blockId)?.state),
         onRetry: opts.retryLastTurn,
@@ -50,7 +55,7 @@ export function useFailureRow(opts: {
             log("agent", r.released ? `Take over — released by ${r.fromChannel ?? "the other instance"}` : "Take over — nobody else was running it");
             if (turnAttempted) opts.retryLastTurn();
         },
-        ...openInOtherPaneActions({ blockId: model.blockId, log, send: opts.send }),
+        ...openInOtherPaneActions({ blockId: model.blockId, model: paneModel, log, send: opts.send }),
         moveHereAtOnce: () => takeOpenHere(model.blockId),
         onOpenAccounts: () => void openConnectors("accounts"),
         // context_exceeded: archive the over-full session and return to the picker (resuming would re-fail).

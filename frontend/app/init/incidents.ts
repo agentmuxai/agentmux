@@ -65,7 +65,7 @@ export function incidentNotification(i: Incident, earlier: readonly string[] = [
 
 /** Recoveries that were already done when they were recorded: a restart says nothing about the app that is
  *  running now once it has been up a day. */
-const RECOVERED_KINDS = new Set(["host_restarted", "host_restarted_safe_mode", "srv_restarted"]);
+const RECOVERED_KINDS = new Set(["host_restarted", "host_restarted_safe_mode", "srv_restarted", "restarted_after_system_update"]);
 
 /** How long a notice of a `RECOVERED_KINDS` kind stays unread before it is closed for the user. */
 const RECOVERED_NOTICE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -178,9 +178,15 @@ export async function surfaceIncidents(): Promise<void> {
             remember(i);
             show(i);
         });
-        // One srv recorded (a corrupt transcript zone): the host doesn't know of it, so srv says so itself.
+        // One srv recorded (a corrupt transcript zone): the host doesn't know of it, so srv says so itself. It says the same way
+        // that one gave way to a newer one: then it comes acknowledged.
         onMuxEvent(WpsEvent.IncidentRecorded, (i) => {
             if (!i?.id) return;
+            if (i.acknowledged_at_ms) {
+                acknowledged(i.id);
+                close(i.id);
+                return;
+            }
             remember(i);
             show(i);
         });

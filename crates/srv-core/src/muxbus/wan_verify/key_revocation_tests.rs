@@ -72,7 +72,7 @@ async fn stub(record: String) -> Stub {
     Stub { url: format!("http://{addr}"), record, feed, record_hits, feed_queries, _guard: token.drop_guard() }
 }
 
-/// The sending install (camper on narko) and the receiving one (agent2).
+/// The sending install (camper on niche) and the receiving one (agent2).
 struct World {
     _dirs: (tempfile::TempDir, tempfile::TempDir),
     sender: WanIdentityStore,
@@ -86,8 +86,8 @@ fn world() -> World {
     let (sd, rd) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let sender = WanIdentityStore::open(&sd.path().join("wan.db")).unwrap();
     let receiver = WanIdentityStore::open(&rd.path().join("wan.db")).unwrap();
-    let instance = sender.instance_ensure("narko").unwrap();
-    let receiver_instance = receiver.instance_ensure("area54").unwrap().instance_id;
+    let instance = sender.instance_ensure("niche").unwrap();
+    let receiver_instance = receiver.instance_ensure("atrium").unwrap().instance_id;
     let key = sender.agent_key_ensure("camper", None).unwrap();
     let record = crate::muxbus::wan_publish::certify(&instance, "camper", "stable", &key).unwrap();
     let private_key = base64::engine::general_purpose::STANDARD.decode(&key.private_key).unwrap();
@@ -131,7 +131,7 @@ impl World {
 
     /// The notice the sending install signs when it replaces this key.
     fn revocation(&self) -> WanKeyRevocation {
-        let instance = self.sender.instance_ensure("narko").unwrap();
+        let instance = self.sender.instance_ensure("niche").unwrap();
         WanKeyRevocation::sign(&instance.private_key, "camper", "stable", &self.record.key_fp, NOW - 30).unwrap()
     }
 }
@@ -294,7 +294,7 @@ async fn a_replaced_agents_new_key_is_not_touched_by_the_old_ones_revocation() {
     w.receiver.revoked_key_put(&w.revocation(), NOW).unwrap();
 
     // The install replaces camper's key: new key, same name, instance and channel.
-    let instance = w.sender.instance_ensure("narko").unwrap();
+    let instance = w.sender.instance_ensure("niche").unwrap();
     w.sender.agent_keys_delete(&["camper".to_string()]).unwrap();
     let new_key = w.sender.agent_key_ensure("camper", None).unwrap();
     let new_record = crate::muxbus::wan_publish::certify(&instance, "camper", "stable", &new_key).unwrap();

@@ -114,6 +114,12 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
                 // The loops live in this process, so srv being unreachable
                 // doesn't hide them.
                 "list" => {
+                    // One id asks for one thing: a loop's is only among the loops, a trigger's only among the triggers.
+                    match args.get("id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                        Some(id) if is_loop_id(id) => return loops::call("LoopList", &args, cx).await,
+                        Some(_) => return cron::call("CronList", &args, cx).await,
+                        None => {}
+                    }
                     let jobs = cron::call("CronList", &args, cx)
                         .await
                         .unwrap_or_else(|e| format!("unavailable: {e:#}"));

@@ -286,6 +286,38 @@ describe("the one follower of the board", () => {
         stop();
     });
 
+    it("takes a failed read's error away at the next read that succeeds, though nothing moved", async () => {
+        const first = {
+            tasks: [{ id: "a", title: "A", state: "open", updated_at: 10, v: "1" }],
+            agents: [], stamp: 10, now: 100,
+        } as unknown as KanbanBoard;
+        // As srv answers a delta: the newest row again.
+        const same = { ...first, now: 110, partial: true, task_total: 1, task_limit: 10 } as unknown as KanbanBoard;
+        h.list.mockResolvedValueOnce(first).mockRejectedValueOnce(new Error("srv restarting")).mockResolvedValue(same);
+        let error: unknown = null;
+        const boards: KanbanBoard[] = [];
+        const stop = followBoard({
+            onBoard: (b) => {
+                boards.push(b);
+                error = null;
+            },
+            onError: (e) => (error = e),
+        });
+        await settle();
+        const again = async () => {
+            await vi.advanceTimersByTimeAsync(MIN_GAP_MS);
+            await readBoardNow();
+        };
+        await again();
+        expect(error).not.toBeNull();
+        await again();
+        expect(error).toBeNull();
+        expect(boards).toHaveLength(2);
+        await again(); // unmoved once more: nobody is told
+        expect(boards).toHaveLength(2);
+        stop();
+    });
+
     it("reads now for a move of the operator's, without waiting for a burst", async () => {
         const stop = followBoard({ onBoard: () => {} });
         await settle();
@@ -377,6 +409,28 @@ describe("the one follower of the board", () => {
         stop();
     });
 
+    it("does not count unfinished tasks against the server's limit, which is on the finished ones", async () => {
+        const full = {
+            tasks: ["a", "b", "c"].map((id) => ({ id, title: id, state: "open", updated_at: 10, v: "1" })),
+            agents: [], stamp: 10, now: 100,
+        } as unknown as KanbanBoard;
+        const delta = {
+            tasks: [], agents: [], stamp: 20, now: 200, partial: true, finished_more: null, task_total: 3, task_limit: 2,
+        } as unknown as KanbanBoard;
+        h.list.mockResolvedValueOnce(full).mockResolvedValueOnce(delta).mockResolvedValue(full);
+        const onBoard = vi.fn();
+        const stop = followBoard({ onBoard });
+        await settle();
+        await vi.advanceTimersByTimeAsync(MIN_GAP_MS);
+        change();
+        await vi.advanceTimersByTimeAsync(BURST_MS + MIN_GAP_MS);
+        await settle();
+        expect(h.list).toHaveBeenCalledTimes(2);
+        // Nothing moved: no view is told to draw the board again.
+        expect(onBoard).toHaveBeenCalledTimes(1);
+        stop();
+    });
+
     it("does not treat paged-in older finished tasks as a deletion on the next delta", async () => {
         const now = 1_000_000_000_000;
         const full = {
@@ -403,12 +457,12 @@ describe("the one follower of the board", () => {
         stop();
     });
 
-    it("caps the held live count at the server limit when checking for deletions", async () => {
+    it("caps the held finished count at the server limit when checking for deletions", async () => {
         const first = {
             tasks: [
-                { id: "a", title: "A", state: "open", updated_at: 10, v: "1" },
-                { id: "b", title: "B", state: "open", updated_at: 9, v: "1" },
-                { id: "c", title: "C", state: "open", updated_at: 8, v: "1" },
+                { id: "a", title: "A", state: "done", updated_at: 10, v: "1" },
+                { id: "b", title: "B", state: "done", updated_at: 9, v: "1" },
+                { id: "c", title: "C", state: "done", updated_at: 8, v: "1" },
             ],
             agents: [], stamp: 10, now: 100,
         } as unknown as KanbanBoard;

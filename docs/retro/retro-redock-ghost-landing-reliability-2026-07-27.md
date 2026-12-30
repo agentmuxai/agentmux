@@ -65,4 +65,4 @@ Not a code fix yet — this needs a scoping pass before implementation, per the 
 - [`frontend/layout/lib/crossTabDrag.ts`](../../frontend/layout/lib/crossTabDrag.ts) — the second, newer `RedockFloatingPane` caller (#2079)
 - [`docs/architecture/ARCHITECTURE_FLOATING_PANE_DOCKING_2026_05_30.md`](../architecture/ARCHITECTURE_FLOATING_PANE_DOCKING_2026_05_30.md) — existing living doc, P1-P6 proposals (P3/P4/P6 still open)
 - [`docs/specs/SPEC_FLOATING_PANE_DND_RETHINK_2026_06_22.md`](../specs/SPEC_FLOATING_PANE_DND_RETHINK_2026_06_22.md) — R1/R3 done, R2 (CEF-Views floaters) explicitly deferred, never rescheduled
-- [`docs/analysis/ANALYSIS_FLOATING_PANE_GHOST_LANDING_DISCONNECT_2026_07_04.md`](../analysis/ANALYSIS_FLOATING_PANE_GHOST_LANDING_DISCONNECT_2026_07_04.md) — the analysis that drove the last functional fix (#1968)
+- `ANALYSIS_FLOATING_PANE_GHOST_LANDING_DISCONNECT_2026_07_04.md` — the analysis that drove the last functional fix (#1968)

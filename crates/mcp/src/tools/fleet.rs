@@ -285,19 +285,25 @@ async fn run_fleet_broadcast(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Stri
                     succeeded.push(target);
                 }
                 Ok(Sent::Held(reason)) => held.push(json!({ "id": target, "held": reason })),
-                Ok(Sent::Queued(request_id, ttl)) => {
-                    let mut entry = json!({ "id": target, "request_id": request_id });
-                    if let Some(secs) = ttl.filter(|s| *s > 0) {
-                        entry["delivery_ttl_seconds"] = json!(secs);
-                    }
-                    queued.push(entry);
-                }
+                Ok(Sent::Queued(request_id, ttl, held_copy)) => queued.push(queued_entry(target, request_id, ttl, held_copy)),
                 Err(error) => failed.push(json!({ "id": target, "error": error })),
             }
         }
     }
 
     Ok(broadcast_report(succeeded, failed, held, queued, &sent_names, files_short))
+}
+
+/// What a broadcast says of one target whose message is only queued at the cloud relay.
+fn queued_entry(target: String, request_id: String, ttl: Option<i64>, held_copy: bool) -> Value {
+    let mut entry = json!({ "id": target, "request_id": request_id });
+    if held_copy {
+        entry["held_copy"] = json!(true);
+    }
+    if let Some(secs) = ttl.filter(|s| *s > 0) {
+        entry["delivery_ttl_seconds"] = json!(secs);
+    }
+    entry
 }
 
 /// The targets and message a broadcast was given, refused when either is missing.
@@ -400,7 +406,7 @@ async fn post_jekt(client: &reqwest::Client, url: &str, auth_key: &str, req: &In
         if result.get("block_id").and_then(|v| v.as_str()).is_none() {
             let id = result.get("request_id").and_then(|v| v.as_str()).unwrap_or_default();
             let ttl = result.get("delivery_ttl_seconds").and_then(|v| v.as_i64());
-            return Ok(Sent::Queued(id.to_string(), ttl));
+            return Ok(Sent::Queued(id.to_string(), ttl, result.get("held_copy_host").is_some_and(Value::is_string)));
         }
         Ok(Sent::Delivered(result.get("files_delivered").and_then(Value::as_u64), files_note(&result).map(str::to_string)))
     } else if let Some(reason) = crate::tool_helpers::held_for(&result) {
@@ -415,14 +421,14 @@ async fn post_jekt(client: &reqwest::Client, url: &str, auth_key: &str, req: &In
     }
 }
 
-/// What a broadcast says of its held targets. Only an idle or quota hold can be woken: for the others, sending again
-/// stores or delivers a second copy.
+/// What a broadcast says of its held targets. Only an idle, quota or digest hold can be woken: for the others, sending
+/// again stores or delivers a second copy.
 fn held_note(held: &[Value]) -> String {
     let mut note = "held: the message is kept and delivered when the agent can take it; do not send it again".to_string();
-    let wakes = |entry: &Value| matches!(entry["held"].as_str(), Some(crate::tool_helpers::HELD_IDLE | crate::tool_helpers::HELD_QUOTA));
+    let wakes = |entry: &Value| matches!(entry["held"].as_str(), Some(crate::tool_helpers::HELD_IDLE | crate::tool_helpers::HELD_QUOTA | crate::tool_helpers::HELD_DIGEST));
     if held.iter().any(wakes) {
         note.push_str(
-            ". The exception: an \"idle\" one waits until the agent is next active (its session has been idle) and a \"quota\" one until then or until quota mode is off; if it is work that cannot wait, send it again with urgent: true to deliver it now",
+            ". The exception: an \"idle\" one waits until the agent is next active (its session has been idle), a \"quota\" one until then or until quota mode is off, and a \"digest\" one up to 10 minutes, to arrive with others; if it is work that cannot wait, or a failure, a stop or a changed head, send it again with urgent: true to deliver it now",
         );
     }
     note
@@ -436,7 +442,7 @@ fn broadcast_report(succeeded: Vec<String>, failed: Vec<Value>, held: Vec<Value>
         let window = queued.iter().find(|e| e.get("delivery_ttl_seconds").is_some()).map(crate::tool_helpers::relay_window_words).unwrap_or_else(|| "30 min".to_string());
         result["queued_unconfirmed"] = json!(queued);
         result["queued_unconfirmed_note"] = json!(format!(
-            "queued_unconfirmed: queued at the cloud relay and not confirmed yet; it may already have arrived, so do not send it again now. The relay drops it after {window} if nothing picks it up; if the target has not answered by then, check it is running and addressable (Agents list) and send it again"
+            "queued_unconfirmed: queued at the cloud relay and not confirmed yet; it may already have arrived, so do not send it again now. The relay drops it after {window} if nothing picks it up; if the target has not answered by then, check it is running and addressable (Agents list) and send it again. One marked held_copy is also held here and is not to be sent again: you are told how it ends"
         ));
     }
     if !held.is_empty() {
@@ -521,7 +527,8 @@ enum Sent {
     Held(String),
     /// Only queued at the cloud relay: no receiver has seen it, and it is dropped when the
     /// window the relay declared (`delivery_ttl_seconds`, when it declared one) runs out.
-    Queued(String, Option<i64>),
+    /// The last says a copy is also held here, so it is not one to send again.
+    Queued(String, Option<i64>, bool),
 }
 
 #[cfg(test)]

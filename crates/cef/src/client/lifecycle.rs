@@ -1194,12 +1194,11 @@ impl AgentMuxHandler {
         self.memory_pause_history.remove(&browser.identifier());
         self.unresponsive_reports.remove(&browser.identifier());
         self.terminated_unresponsive.remove(&browser.identifier());
-        // Remove this browser's popup tag HERE (not in do_close — do_close only
-        // checks membership). `closing_was_popup` then reliably distinguishes a
-        // popup's own self-close (true) from the PANE closing (false), which the
-        // cascade below depends on.
+        // Remove this browser's popup tag HERE (do_close only checks membership). `closing_was_popup` then reliably
+        // tells a popup's own self-close (true) from the PANE closing (false), which the cascade below depends on.
         let closing_id = browser.identifier();
         let closing_was_popup = self.popup_browser_ids.remove(&closing_id);
+        crate::browser_panes::media_capture::browser_closed(&self.state, closing_id);
         // A closing popup window, whichever way it closes (its own
         // `window.close()`, the person, or its pane closing): forget it and
         // tell srv, so nobody tries to drive it and the opener's strip drops it.

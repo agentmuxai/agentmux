@@ -39,6 +39,8 @@ mod host_stop_wait;
 mod host_restart;
 mod install_gate;
 mod quit_ask;
+#[cfg(target_os = "windows")]
+mod quit_keep;
 mod host_spawn;
 mod incidents;
 mod ipc;

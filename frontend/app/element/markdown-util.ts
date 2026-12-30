@@ -48,7 +48,7 @@ export function transformBlocks(content: string): { content: string; blocks: Map
         if (line.startsWith("@@@start ")) {
             // Already in a block? Add as content
             if (currentBlock) {
-                processedLines.push(line);
+                currentContent.push(line);
                 continue;
             }
 

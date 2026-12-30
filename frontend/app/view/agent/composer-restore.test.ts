@@ -9,7 +9,8 @@ vi.mock("./reload-persistence", () => ({
     setComposerDraft: (blockId: string, text: string) => void drafts.set(blockId, text),
 }));
 
-import { joinDraft, registerComposerRestore, restoreToComposer } from "./composer-restore";
+import { createRoot } from "solid-js";
+import { joinDraft, registerComposerRestore, restoreToComposer, useComposerRestore } from "./composer-restore";
 
 afterEach(() => drafts.clear());
 
@@ -64,5 +65,30 @@ describe("restoreToComposer", () => {
     it("does nothing for an empty text", () => {
         restoreToComposer("b1", "");
         expect(drafts.size).toBe(0);
+    });
+});
+
+describe("a kept message given back to a composer the person typed in", () => {
+    const box = (typed: string) => {
+        const el = { value: typed, selectionStart: 0, selectionEnd: 0, focus() {}, setSelectionRange() {} } as unknown as HTMLTextAreaElement;
+        const dispose = createRoot((done) => {
+            useComposerRestore("b9", () => el, (text) => void (el.value = text));
+            return done;
+        });
+        return { el, dispose };
+    };
+
+    it("does not overwrite what was typed meanwhile", () => {
+        const { el, dispose } = box("something new");
+        restoreToComposer("b9", "kept");
+        expect(el.value).toBe("something new\n\nkept");
+        dispose();
+    });
+
+    it("does not appear twice when the same words were typed again", () => {
+        const { el, dispose } = box("kept \n");
+        restoreToComposer("b9", "kept");
+        expect(el.value).toBe("kept \n");
+        dispose();
     });
 });

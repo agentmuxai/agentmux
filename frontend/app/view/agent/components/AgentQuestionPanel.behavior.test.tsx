@@ -284,7 +284,7 @@ describe("AgentQuestionPanel behavior", () => {
         await expectSnapshot("timeout-setting");
     });
 
-    it("cancels from the button and from Escape, but not from an editable control elsewhere", async () => {
+    it("cancels from the button and from Escape in the panel, but not from Escape elsewhere", async () => {
         mount([several("q1")]);
         fireEvent.click(button(/Cancel/));
         key(document.body, "Escape");

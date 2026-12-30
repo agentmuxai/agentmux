@@ -17,6 +17,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import { setBlockMeta } from "@/app/store/block-meta";
 import { t } from "@/app/i18n/i18n";
 import { pushNotification } from "@/app/store/flash-notifications";
+import { sayActionFailed } from "@/app/notification/action-failed";
 import { saveWithDialog } from "@/app/util/save-with-dialog";
 import { hostHas } from "@/util/host-caps";
 import type { SessionRestoreResult } from "@/types/rpc/SessionRestoreResult";
@@ -47,8 +48,14 @@ export const wasInterrupted = (blockAtom: BlockAccessor): boolean =>
 export const resumeFailed = (blockAtom: BlockAccessor): boolean =>
     (blockAtom()?.meta?.["session:resume_failed"] as boolean | undefined) === true;
 
+/** Archives the session. A failure is shown, since the buttons that ask have no line of their own for it. */
 export async function archiveSession(blockId: string): Promise<void> {
-    await RpcApi.SessionArchiveCommand(TabRpcClient, { block_id: blockId });
+    try {
+        await RpcApi.SessionArchiveCommand(TabRpcClient, { block_id: blockId });
+    } catch (e) {
+        sayActionFailed(t("session.archive.failedTitle"), e);
+        throw e;
+    }
 }
 
 /** The one line a Restore says about itself: what came back, or why nothing did. */

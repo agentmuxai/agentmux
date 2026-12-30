@@ -3,27 +3,66 @@
 
 //! Split out of the single-file bootstrap module unchanged (SPEC_LARGE_FILE_MODULE_ANALYSIS_2026_09_30.md §4.3).
 
-/// Route `log` crate records into `tracing`, at info and above.
+/// The `log` -> `tracing` bridge, with one rule of its own: the network library's (`mdns-sd`) records are taken from
+/// WARN up only. Held here, ahead of the subscriber, so no `RUST_LOG` changes it.
+struct LogBridge(tracing_log::LogTracer);
+
+impl log::Log for LogBridge {
+    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+        let of_network_library = metadata.target().split("::").next() == Some("mdns_sd");
+        !(of_network_library && metadata.level() > log::Level::Warn) && self.0.enabled(metadata)
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        if self.enabled(record.metadata()) {
+            self.0.log(record);
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+/// Route `log` crate records into `tracing`, at info and above (`mdns-sd`: warnings and errors, see [`LogBridge`]).
 ///
 /// The subscriber is built by hand (`registry()...set_global_default`), which does
 /// not install the `log` -> `tracing` bridge that `.init()` would. So every record
 /// from a dependency that logs through the `log` crate was dropped, at every level:
 /// `mdns-sd` included, whose `error!("bind a socket to {}: {}. Skipped.")` is exactly
 /// what was missing when an instance could hear its peers and not be heard
-/// (Area54, 2026-10-02), and which cost several cloud round trips to find by hand.
+/// (Atrium, 2026-10-02), and which cost several cloud round trips to find by hand.
 ///
 /// The cap is `Info`: the `log` macros skip anything above it before formatting, so
 /// the chatty `debug!`/`trace!` records of `mdns-sd`, `hyper` and friends cost
 /// nothing, and the `EnvFilter` below still decides what is written. Returns whether
 /// the bridge was installed (it is not if another `log` logger already is).
 pub(crate) fn install_log_bridge() -> bool {
-    tracing_log::LogTracer::builder().with_max_level(log::LevelFilter::Info).init().is_ok()
+    let installed = log::set_boxed_logger(Box::new(LogBridge(tracing_log::LogTracer::new()))).is_ok();
+    if installed {
+        log::set_max_level(log::LevelFilter::Info);
+    }
+    installed
+}
+
+/// What is written when `RUST_LOG` doesn't say.
+const DEFAULT_FILTER: &str = "agentmuxsrv=info,info";
+
+/// The server's log: a JSON line in the file and a readable one on stderr, both behind `filter`.
+fn server_subscriber<W>(filter: tracing_subscriber::EnvFilter, file: W) -> impl tracing::Subscriber + Send + Sync
+where
+    W: for<'a> tracing_subscriber::fmt::MakeWriter<'a> + Send + Sync + 'static,
+{
+    use tracing_subscriber::{fmt, layer::SubscriberExt};
+
+    tracing_subscriber::registry()
+        .with(filter)
+        .with(fmt::layer().json().with_writer(file).with_target(true).with_thread_ids(true))
+        .with(fmt::layer().with_writer(std::io::stderr).with_ansi(true))
 }
 
 /// Initialize tracing with dual output: JSON rolling file + human-readable stderr.
 /// Returns a guard that must be held for the lifetime of the app to ensure log flushing.
 pub fn init_logging() -> tracing_appender::non_blocking::WorkerGuard {
-    use tracing_subscriber::{fmt, layer::SubscriberExt, EnvFilter};
+    use tracing_subscriber::EnvFilter;
 
     // Prefer AGENTMUX_LOG_DIR (set by the launcher, per-instance-scoped —
     // agentmux-common::DataPaths::to_env_vars) so srv's log file lands in the
@@ -93,23 +132,8 @@ pub fn init_logging() -> tracing_appender::non_blocking::WorkerGuard {
             .ok();
     }
 
-    let subscriber = tracing_subscriber::registry()
-        .with(
-            EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new("agentmuxsrv=info,info")),
-        )
-        .with(
-            fmt::layer()
-                .json()
-                .with_writer(non_blocking_file)
-                .with_target(true)
-                .with_thread_ids(true),
-        )
-        .with(
-            fmt::layer()
-                .with_writer(std::io::stderr)
-                .with_ansi(true),
-        );
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(DEFAULT_FILTER));
+    let subscriber = server_subscriber(filter, non_blocking_file);
 
     install_log_bridge();
     tracing::subscriber::set_global_default(subscriber).ok();
@@ -204,11 +228,50 @@ mod tests {
         }
     }
 
+    /// The bridge is one per process; every test here shares the one installed.
+    fn bridge() -> bool {
+        static OURS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *OURS.get_or_init(super::install_log_bridge)
+    }
+
+    /// What reaches the log file of `emit`, through the subscriber the server builds, with `filter`.
+    fn written(filter: &str, emit: impl FnOnce()) -> String {
+        let out = Capture::default();
+        let filter = tracing_subscriber::EnvFilter::new(filter);
+        tracing::subscriber::with_default(super::server_subscriber(filter, out.clone()), emit);
+        let bytes = out.0.lock().unwrap().clone();
+        String::from_utf8(bytes).unwrap()
+    }
+
+    /// The network library's own info lines are left out, also when `RUST_LOG` asks for more.
+    #[test]
+    fn the_network_librarys_info_lines_are_left_out() {
+        if !bridge() {
+            eprintln!("skipped: a log logger is already installed in this process");
+            return;
+        }
+        for filter in [super::DEFAULT_FILTER, "debug", "trace", "info,mdns_sd=trace", "info,mdns_sd::service_daemon=trace"] {
+            let text = written(filter, || {
+                log::info!(target: "mdns_sd::service_daemon", "register service {}", "made-up-value");
+                log::info!(target: "mdns_sd", "made-up line at the root");
+                log::warn!(target: "mdns_sd::service_daemon", "a made-up warning");
+                log::error!(target: "mdns_sd::service_info", "a made-up error");
+                log::info!(target: "mdns_sdx", "another library's line");
+                tracing::info!("our own line");
+            });
+            assert!(!text.contains("register service") && !text.contains("made-up-value"), "{filter}: {text:?}");
+            assert!(!text.contains("made-up line at the root"), "{filter}: {text:?}");
+            for kept in ["a made-up warning", "a made-up error", "another library's line", "our own line"] {
+                assert!(text.contains(kept), "{filter}: {kept:?} must be written: {text:?}");
+            }
+        }
+    }
+
     /// The failure this exists for: a `log::error!` from `mdns-sd` must reach the srv
     /// log. Before the bridge it was dropped without a trace.
     #[test]
     fn a_log_crate_error_from_mdns_sd_reaches_tracing_but_debug_noise_does_not() {
-        if !super::install_log_bridge() {
+        if !bridge() {
             // Another `log` logger is already installed in this test process, so the
             // bridge cannot be exercised here; production has none before this runs.
             eprintln!("skipped: a log logger is already installed in this process");
@@ -217,11 +280,11 @@ mod tests {
         let out = Capture::default();
         let subscriber = tracing_subscriber::fmt().with_writer(out.clone()).with_max_level(tracing::Level::INFO).finish();
         tracing::subscriber::with_default(subscriber, || {
-            log::error!(target: "mdns_sd::service_daemon", "bind a socket to 192.168.1.26: socket bind to 0.0.0.0:5353 failed. Skipped.");
+            log::error!(target: "mdns_sd::service_daemon", "bind a socket to 198.51.100.23: socket bind to 0.0.0.0:5353 failed. Skipped.");
             log::debug!(target: "mdns_sd::service_daemon", "send outgoing query: 1 questions");
         });
         let text = String::from_utf8(out.0.lock().unwrap().clone()).unwrap();
-        assert!(text.contains("bind a socket to 192.168.1.26"), "the error must be logged: {text:?}");
+        assert!(text.contains("bind a socket to 198.51.100.23"), "the error must be logged: {text:?}");
         assert!(text.contains("mdns_sd"), "and attributed to its crate: {text:?}");
         assert!(!text.contains("send outgoing query"), "debug stays out (the bridge caps at info): {text:?}");
     }

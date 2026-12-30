@@ -23,6 +23,7 @@ const COLOUR = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab)\(|\bcolor-mix\(/i
 /** Tokens these panes read that stay a fixed colour inside a backdrop, and why that is right. */
 const KEEPS = {
     "--shadow-lg": "a black drop shadow reads the same on any surface",
+    "--jump-mark-color": "the yellow of the mark a jump leaves, one colour in every backdrop; scope.ts gives a pale pane its dark line (view/agent/styles/jump-mark.styles.test.ts)",
     "--remote-banner-bg": "the Remote band is one red in every backdrop, so a remote pane is never taken for a local one (themes/remote-banner.test.ts holds its contrast)",
     "--remote-banner-fg": "the words on the Remote band's red, paired with it in every theme",
     "--window-close-hover-bg": "the Windows close-button red, fixed by the platform",

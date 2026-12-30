@@ -34,7 +34,7 @@ fn now() -> i64 {
 /// A name pinned to `old`, bound to an old install, with `new` refused for it under another install's certificate.
 fn seed(state: &AppState, name: &str, old: &str, new: &str) {
     state.mstore.lan_peer_pubkey_pin_get_or_set(name, old).unwrap();
-    let install = PinInstall { instance_id: "2vb2zq0000000000".into(), host_hint: "charlie".into() };
+    let install = PinInstall { instance_id: "2vb2zq0000000000".into(), host_hint: "chamber".into() };
     assert!(state.mstore.lan_pin_bind(name, old, &install, 1).unwrap());
     refuse_key(name, new);
 }
@@ -47,7 +47,7 @@ fn refuse_key(name: &str, key: &str) {
         key_fp: String::new(),
         instance_pubkey: String::new(),
         agent_pubkey: String::new(),
-        host_hint: "charlie".into(),
+        host_hint: "chamber".into(),
         issued_at: 1,
         cert_sig: String::new(),
     };
@@ -55,7 +55,7 @@ fn refuse_key(name: &str, key: &str) {
 }
 
 fn move_req(name: &str, shown: &str) -> AskRequest {
-    request(json!({ "change": "move", "kind": "lan", "agent_id": name, "expect": fingerprint(shown), "reason": "charlie now runs the stable install" }))
+    request(json!({ "change": "move", "kind": "lan", "agent_id": name, "expect": fingerprint(shown), "reason": "chamber now runs the stable install" }))
 }
 
 fn forget_req(name: &str, pinned_key: &str) -> AskRequest {
@@ -112,7 +112,7 @@ async fn an_ask_is_filed_for_review_from_srvs_own_record_and_nothing_moves() {
     assert_eq!((r.op.as_str(), r.status), ("sender_key_repin", Status::Asked));
     let want = [("agent", "pinrev-a".to_string()), ("pin", "lan".to_string()), ("from", fingerprint("key-a")), ("to", fingerprint("key-b")), ("host", "did not confirm it".to_string())];
     assert_eq!(r.facts, want.into_iter().map(|(k, v)| (k.to_string(), v)).collect(), "only srv's own record is a fact");
-    assert_eq!(r.reason, "charlie now runs the stable install", "the agent's own words are only the reason");
+    assert_eq!(r.reason, "chamber now runs the stable install", "the agent's own words are only the reason");
     assert_eq!(pinned(&state, "pinrev-a").as_deref(), Some("key-a"), "filing moves nothing");
     // The same call again asks where the same request stands: no second request is made.
     let again = ask(&state, &fenn(), &move_req("pinrev-a", "key-b"), now()).await.unwrap();
@@ -318,7 +318,7 @@ async fn a_request_that_does_not_fit_what_srv_holds_is_refused_before_anything_i
     let state = crate::server::tests::test_state();
     seed(&state, "pinrev-l", "key-a", "key-b");
     let base = |extra: Value| {
-        let mut v = json!({ "change": "move", "kind": "lan", "agent_id": "pinrev-l", "expect": fingerprint("key-b"), "reason": "charlie moved" });
+        let mut v = json!({ "change": "move", "kind": "lan", "agent_id": "pinrev-l", "expect": fingerprint("key-b"), "reason": "chamber moved" });
         for (k, val) in extra.as_object().unwrap() {
             v[k] = val.clone();
         }
@@ -426,7 +426,7 @@ async fn a_change_stopped_when_the_countdown_ends_is_written_to_the_pin_log() {
 
 #[test]
 fn a_reason_is_one_line_of_plain_text() {
-    assert_eq!(clean_reason("charlie\nnow runs\t the   stable install\u{7}").unwrap(), "charlie now runs the stable install");
+    assert_eq!(clean_reason("chamber\nnow runs\t the   stable install\u{7}").unwrap(), "chamber now runs the stable install");
 }
 
 #[test]
@@ -442,10 +442,10 @@ fn the_two_operations_are_reviewed_thirty_second_countdowns_and_the_super_agent_
 
 fn seed_free_evidence() {
     lan_refusals::pin_mismatch("pinrev-evidence", "key-b");
-    let shown = Shown { from: "aaaa".into(), from_install: "charlie~2vb2zq00".into(), to: String::new(), to_install: String::new(), from_full: String::new(), to_full: String::new() };
+    let shown = Shown { from: "aaaa".into(), from_install: "chamber~2vb2zq00".into(), to: String::new(), to_install: String::new(), from_full: String::new(), to_full: String::new() };
     let text = super::super::pin_checks::evidence("lan", "pinrev-evidence", "", Change::Adopt, &shown, agentmux_common::time::now_secs());
     assert!(!text.contains('\n') && text.starts_with("AgentMux's own record:"), "{text}");
-    assert!(text.contains("pinned aaaa (bound to charlie~2vb2zq00)") && text.contains(&format!("refused for the name: {}", fingerprint("key-b"))) && text.contains("cause: "), "{text}");
+    assert!(text.contains("pinned aaaa (bound to chamber~2vb2zq00)") && text.contains(&format!("refused for the name: {}", fingerprint("key-b"))) && text.contains("cause: "), "{text}");
     assert!(text.contains("what the name's host says: not asked yet (no answer)") && text.contains("no refusal check stands against it"), "{text}");
     lan_refusals::clear("pinrev-evidence");
 }
