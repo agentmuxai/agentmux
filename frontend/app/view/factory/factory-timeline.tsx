@@ -84,7 +84,8 @@ export function FactoryTimeline(props: {
         for (const row of rows()) for (const s of within(row.segments, from(), to())) if (!s.waiting) byName.set(s.stage.name, s.stage);
         return [...byName.values()];
     });
-    const unstarted = () => props.items.length - started().length;
+    const unstarted = () => props.items.filter((item) => item.startedAt === null && item.result === "queued").length;
+    const untimed = () => props.items.length - started().length - unstarted();
     const titleOf = (id: string) => props.items.find((i) => i.task.id === id)?.task.title;
 
     return (
@@ -137,6 +138,9 @@ export function FactoryTimeline(props: {
             </Show>
             <Show when={unstarted() > 0}>
                 <p class="drone-runs-note">{tr("factory.work.unstarted", { count: unstarted() })}</p>
+            </Show>
+            <Show when={untimed() > 0}>
+                <p class="drone-runs-note">{tr("factory.work.untimed", { count: untimed() })}</p>
             </Show>
             <p class="drone-runs-note">{tr("kanban.time.notRecorded")}</p>
         </div>

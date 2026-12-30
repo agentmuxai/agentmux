@@ -16,7 +16,8 @@ const world = vi.hoisted(() => ({
 }));
 
 vi.mock("@/app/store/mps", () => ({ onMuxEvent: () => () => undefined }));
-vi.mock("@/app/store/misc-utils", () => ({ openLink: async () => undefined }));
+const opened = vi.fn();
+vi.mock("@/app/deeplinks/open", () => ({ openDestination: async (...args: unknown[]) => opened(...args) }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
@@ -49,7 +50,7 @@ function task(id: string, state: string, steps: [number, string, Partial<{ waiti
     } as unknown as KanbanTask;
 }
 
-const show = () => render(() => <FactoryWork boards={[board]} zoom={undefined} onOpen={() => undefined} />);
+const show = () => render(() => <FactoryWork active boards={[board]} zoom={undefined} onOpen={() => undefined} />);
 
 beforeEach(() => {
     world.asked = [];
@@ -77,6 +78,14 @@ describe("the Work tab", () => {
         expect(screen.queryByText("task waiting-to-be-taken")).toBeNull();
         expect(screen.getByText(/only in the List: 1/)).toBeTruthy();
         expect(screen.getByText(/isn't recorded/)).toBeTruthy();
+    });
+
+    it("opens a picked task inside the app", async () => {
+        show();
+        await waitFor(() => expect(screen.getByText("task working")).toBeTruthy());
+        fireEvent.click(screen.getByText("task working"));
+        fireEvent.click(screen.getByText("Open task"));
+        expect(opened.mock.calls[0]?.[0]).toBe("agentmux://kanban/board/shop/task/1");
     });
 });
 

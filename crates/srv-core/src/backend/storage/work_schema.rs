@@ -509,7 +509,7 @@ const STEPS: &[Step] = &[
     // Where each task was and when, for its timeline: the history is trimmed and does not name the column.
     Step {
         version: 20,
-        release: "0.60.104",
+        release: "0.60.105",
         actions: &[Action::Sql(
             "CREATE TABLE IF NOT EXISTS db_work_steps (
                  work_id TEXT NOT NULL,

@@ -4,7 +4,7 @@
 // Picking a factory template and reading a factory's ledger, in the Factory pane
 // (docs/specs/SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md §3.2, §3.4, §4, §5).
 // `FactoryTemplateOptions` is the reusable picker list (the first-run offer reuses it with its own
-// click handling); `FactoryNewPanel` is the pane's create flow on top of it; `FactoryLedgerList`
+// click handling); `FactoryLedgerList`
 // renders one board's change ledger, with an Undo per change once the pane wires the undo command.
 //
 // reactive-coverage: one-shot the template list is reference data read when the picker opens; the
@@ -186,40 +186,6 @@ export function FactoryTemplateLook(props: { template: FactoryTemplateOption; on
                     </p>
                 </Show>
             </div>
-        </section>
-    );
-}
-
-/**
- * The pane's "From a template" panel: look at a template, then make the factory from it. Making gives it a board, its stages and
- * its checkpoints and records the change in the board's ledger; the caller then shows the new board.
- */
-export function FactoryNewPanel(props: { onCreated: (slug: string, summary: string) => void; onClose: () => void }) {
-    const { templates, failed } = useFactoryTemplates();
-    const [pickedId, setPickedId] = createSignal<string | null>(null);
-    const picked = () => templates().find((next) => next.id === pickedId());
-
-    return (
-        <section class="factory-new" aria-label={t("factory.newFactory")}>
-            <div class="factory-new__head">
-                <h3>{t("factory.newFactoryTitle")}</h3>
-                <CloseButton label={t("factory.closePicker")} onClick={props.onClose} />
-            </div>
-            <Show
-                when={picked()}
-                keyed
-                fallback={
-                    <>
-                        <p class="factory-new__hint">{t("factory.what")}</p>
-                        <p class="factory-new__hint">{t("factory.pickTemplateHint")}</p>
-                        <Show when={failed()} fallback={<FactoryTemplateOptions templates={templates()} onPick={setPickedId} />}>
-                            <p class="factory-new__error">{t("factory.templatesFailed")}</p>
-                        </Show>
-                    </>
-                }
-            >
-                {(template) => <FactoryTemplateLook template={template} onMade={props.onCreated} onBack={() => setPickedId(null)} />}
-            </Show>
         </section>
     );
 }

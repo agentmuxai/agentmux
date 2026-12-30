@@ -3,7 +3,7 @@
 //
 // The work of the factories: the tasks on their boards, each with the steps it went through (`kanban.list` with
 // `steps`). Read, never copied. Read when the tab opens, when the factories or the time range change, and after the work
-// queue moves, at most once a wait.
+// queue moves, at most once a wait. Nothing is read while the pane is not in front; what was missed is read on return.
 
 import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from "solid-js";
 
@@ -75,10 +75,11 @@ export function workItem(task: KanbanTask, board: KanbanBoardInfo): WorkItem {
     };
 }
 
-/** The latest started first, then the latest filed of those not started. */
+/** The latest started first (or ended, with no start recorded), then the latest filed of those with neither. */
 function order(a: WorkItem, b: WorkItem): number {
-    if ((a.startedAt === null) !== (b.startedAt === null)) return a.startedAt === null ? 1 : -1;
-    return (b.startedAt ?? b.task.created_at) - (a.startedAt ?? a.task.created_at);
+    const [at, bt] = [a.startedAt ?? a.endedAt, b.startedAt ?? b.endedAt];
+    if ((at === null) !== (bt === null)) return at === null ? 1 : -1;
+    return (bt ?? b.task.created_at) - (at ?? a.task.created_at);
 }
 
 export interface FactoryWorkRead {
@@ -89,7 +90,7 @@ export interface FactoryWorkRead {
     now: Accessor<number>;
 }
 
-export function useFactoryWorkItems(boards: Accessor<KanbanBoardInfo[]>, range: Accessor<string>): FactoryWorkRead {
+export function useFactoryWorkItems(boards: Accessor<KanbanBoardInfo[]>, range: Accessor<string>, active: Accessor<boolean>): FactoryWorkRead {
     const [items, setItems] = createSignal<WorkItem[] | null>(null);
     const [error, setError] = createSignal("");
     const [now, setNow] = createSignal(Date.now());
@@ -117,12 +118,18 @@ export function useFactoryWorkItems(boards: Accessor<KanbanBoardInfo[]>, range: 
 
     // The boards by name, so a re-read of the factories with the same ones reads nothing again.
     const which = createMemo(() => `${range()}|${boards().map((b) => b.slug).join(",")}`);
-    createEffect(on(which, () => void read()));
+    let missed = false;
+    const readInFront = () => {
+        missed = !active();
+        if (!missed) void read();
+    };
+    createEffect(on(which, readInFront));
+    createEffect(on(active, (inFront) => inFront && missed && readInFront(), { defer: true }));
     onCleanup(
         onMuxEvent(WpsEvent.WorkQueueChanged, () => {
             waiting ??= setTimeout(() => {
                 waiting = undefined;
-                void read();
+                readInFront();
             }, WORK_REREAD_MS);
         })
     );

@@ -6,7 +6,7 @@
 
 import { createMemo, createSignal, onMount, Show, type JSX } from "solid-js";
 
-import { Button, CloseButton, Select, Switch, Tabs } from "@/app/element/ui";
+import { Button, CloseButton, Field, Select, Switch, Tabs } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -45,18 +45,16 @@ function StepFields(props: { id: string; board: KanbanBoardInfo; factory: Factor
     return (
         <>
             <Show when={props.factory.plan()}>
-                <label class="factory-editor__field">
-                    <span>{t("factory.page.seat")}</span>
+                <Field label={t("factory.page.seat")} layout="compact">
                     <Select value={value().seat} options={seats()} onChange={(seat) => props.factory.setStep(id(), { ...value(), seat })} />
-                </label>
-                <label class="factory-editor__field">
-                    <span>{t("factory.page.atOnce")}</span>
+                </Field>
+                <Field label={t("factory.page.atOnce")} layout="compact">
                     <Select
                         value={value().wip === null ? "" : String(value().wip)}
                         options={limits()}
                         onChange={(wip) => props.factory.setStep(id(), { ...value(), wip: wip === "" ? null : Number(wip) })}
                     />
-                </label>
+                </Field>
             </Show>
             <p class="factory-editor__hint">{t("factory.page.stepsOnBoard")}</p>
             <FactoryBoardLink board={props.board} onRefused={props.onBoardRefused} />
@@ -82,20 +80,17 @@ function GateFields(props: { id: string; factory: FactoryPlanState; agents: { va
     };
     return (
         <>
-            <label class="factory-editor__field">
-                <span>{t("factory.page.who")}</span>
+            <Field label={t("factory.page.who")} layout="compact">
                 <Select value={value().who} options={who()} onChange={(next) => props.factory.setGate(id(), { ...value(), who: next as GateWho })} />
-            </label>
+            </Field>
             <Show when={value().who === "agent"}>
-                <label class="factory-editor__field">
-                    <span>{t("factory.page.whichAgent")}</span>
+                <Field label={t("factory.page.whichAgent")} layout="compact">
                     <Select value={chosen()} options={which()} onChange={(next) => props.factory.setGate(id(), { ...value(), by: next ? next.split(",") : [] })} />
-                </label>
+                </Field>
             </Show>
-            <label class="factory-editor__switch">
+            <Field label={t("factory.page.askAgain")} layout="compact">
                 <Switch checked={value().again} onChange={(again) => props.factory.setGate(id(), { ...value(), again })} ariaLabel={t("factory.page.askAgain")} />
-                <span>{t("factory.page.askAgain")}</span>
-            </label>
+            </Field>
         </>
     );
 }

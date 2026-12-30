@@ -5,7 +5,7 @@
 // templates (Blank is one of them).
 
 import { Rich } from "@/app/i18n/rich";
-import { createMemo, createSignal, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, type JSX, Show } from "solid-js";
 
 import { FilterInput, SectionHeader, Select } from "@/app/element/ui";
 import { Card } from "@/app/element/ui/Card";
@@ -22,7 +22,23 @@ import { factoriesUsed } from "./factory-used";
 
 import "./factory-screens.scss";
 
-export function FactoryHome(props: { factories: KanbanBoardInfo[]; onOpen: (slug: string) => void; onMade: (slug: string, summary: string) => void }) {
+export function FactoryHome(props: {
+    factories: KanbanBoardInfo[];
+    onOpen: (slug: string) => void;
+    onMade: (slug: string, summary: string) => void;
+    /** A new factory was asked for: bring the templates into view, then say so. */
+    atTemplates?: boolean;
+    onAtTemplates?: () => void;
+}) {
+    let templatesSection: HTMLElement | undefined;
+    createEffect(() => {
+        if (!props.atTemplates) return;
+        // After this frame: the pane may be switching to this section.
+        requestAnimationFrame(() => {
+            templatesSection?.scrollIntoView?.({ block: "start" });
+            props.onAtTemplates?.();
+        });
+    });
     const [query, setQuery] = createSignal("");
     const [looking, setLooking] = createSignal<string | null>(null);
     const { templates, failed } = useFactoryTemplates();
@@ -80,7 +96,7 @@ export function FactoryHome(props: { factories: KanbanBoardInfo[]; onOpen: (slug
                     />
                 </Show>
             </section>
-            <section class="drone-landing-section" aria-label={t("factory.home.templates")}>
+            <section class="drone-landing-section" ref={(el) => (templatesSection = el)} aria-label={t("factory.home.templates")}>
                 <SectionHeader variant="group" title={t("factory.home.templates")} />
                 <Show when={failed()}>
                     <p class="factory-home__hint">{t("factory.templatesFailed")}</p>
