@@ -115,14 +115,15 @@ fn collide(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, now: i64) {
     let Ok(Some(row)) = store.jekt_waiting_get(new.target, new.msg_id) else {
         return super::jekt_wait_panel::name_unrecorded(store, new.block_id, new.msg_id);
     };
-    if row.sender == new.sender.to_lowercase() && row.digest == new.digest {
-        // The repeat's failed checks count too. A row that does not say stays so.
-        let both = row.failed.map(|failed| failed.and(new.failed));
-        if let Some(both) = both.filter(|both| Some(*both) != row.failed) {
-            if let Err(e) = store.jekt_waiting_failed(new.target, new.msg_id, both) {
-                tracing::warn!(error = %e, "leader confirm: could not keep the failed checks of a repeated message");
-            }
+    // The failed checks of what came now count too, a repeat or another message. A row that does not say stays so.
+    let both = row.failed.map(|failed| failed.and(new.failed)).filter(|both| Some(*both) != row.failed);
+    if let Some(both) = both {
+        if let Err(e) = store.jekt_waiting_failed(new.target, new.msg_id, both) {
+            tracing::warn!(error = %e, "leader confirm: could not keep the failed checks of a second message under one id");
         }
+        super::jekt_wait_panel::announce(store, &row.block_id);
+    }
+    if row.sender == new.sender.to_lowercase() && row.digest == new.digest {
         return;
     }
     match store.jekt_waiting_collided(new.target, new.msg_id, now) {
