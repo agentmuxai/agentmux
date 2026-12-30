@@ -33,7 +33,7 @@ use crate::backend::storage::work_board::BoardTask;
 use crate::backend::storage::work_boards::Board;
 use crate::backend::storage::work_factory_gates::{FactoryWatch, GateRule, GateWho};
 use crate::backend::storage::work_queue::work_state;
-use crate::backend::storage::work_spend::factory_stage_of;
+use crate::backend::storage::work_spend::{factory_stage_of, AFTER_RELEASE};
 
 const EVENT: &str = "gate_waiting_over";
 const FAILED: &str = "task_failed";
@@ -150,7 +150,7 @@ fn check_board(store: &Store, sink: &dyn NoteSink, board: &Board, watches: &[Fac
         // The waiting tasks of this gate, each with how long it has waited.
         let mut waiting: Vec<(i64, &BoardTask)> = Vec::new();
         let answered = |t: &BoardTask| rule.from_start && marks.iter().any(|m| m.gate == rule.id && m.work_id == t.item.id && m.state == "failed");
-        for task in tasks.iter().filter(|t| t.item.state != work_state::CANCELLED && still_at(factory_stage_of(t), rule) && waits_at(t, rule, &marks) && !answered(t)) {
+        for task in tasks.iter().filter(|t| stands_at(t, rule) && waits_at(t, rule, &marks) && !answered(t)) {
             let key = (board.id.clone(), rule.id.clone(), task.item.id.clone());
             let since = *waits.since.entry(key.clone()).or_insert_with(|| last_change(task).min(now));
             seen.insert(key);
@@ -161,6 +161,13 @@ fn check_board(store: &Store, sink: &dyn NoteSink, board: &Board, watches: &[Fac
             tell(store, sink, board, &gate_label(&graph, &rule.id), rule, watch, &waiting, now);
         }
     }
+}
+
+/// Whether `t` stands at `rule`'s gate, as the board's counts place it: a released task that was reopened is in its
+/// state's column, and a cancelled one has no next stage.
+fn stands_at(t: &BoardTask, rule: &GateRule) -> bool {
+    let stage = factory_stage_of(t);
+    (stage != AFTER_RELEASE || t.item.state == work_state::DONE) && still_at(stage, rule)
 }
 
 /// The latest change anything recorded for the task: the queue's, the card's, or a pull request's merge.
