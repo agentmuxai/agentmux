@@ -324,6 +324,9 @@ fn unsaved_line(files: u32) -> String {
 fn held_line(d: &PlanDownload) -> String {
     match d.unsaved_files {
         Some(files) => unsaved_line(files),
+        None if d.keyring_locked => {
+            "The keyring is locked. The upgrade goes on once it is unlocked, or press Restart anyway in the page.".to_string()
+        }
         None if d.terminal_command && d.waiting_for == 0 => {
             "A command is still running in a terminal. The upgrade goes on when it ends, or press Restart anyway in the page.".to_string()
         }

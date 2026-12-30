@@ -27,8 +27,10 @@
 //! background is not waited for: it is listed, and the restart stops it.
 //! Editor files with unsaved edits are waited for the same way
 //! ([`unsaved_files`]): the person saves them, or says to go on without.
+//! So is a locked keyring (Linux): a new AgentMux can't open what this one has already read. A restart nobody pressed is
+//! refused while it is locked ([`KEYRING_LOCKED`]); a person's press waits for the unlock, or for their word to go on.
 //! With nothing to wait for the state is `restarting` at once: `waiting`
-//! always names an agent or the files.
+//! always names what it waits for.
 //!
 //! A Headless install has no launcher to ask: once the agents are out of their turns, this server writes the plan, starts the
 //! helper that carries the upgrade on and ends itself (`update::handover`, `hand_over_headless` below).
@@ -51,6 +53,12 @@ pub(super) const POLL: Duration = Duration::from_secs(2);
 /// than the launcher counts a Yes (`ANSWER_WITHIN`, 150 s in `crates/launcher/src/upgrade_restart.rs`), so once
 /// this says the restart didn't happen, no open prompt can still start one.
 const RESTART_GRACE: Duration = Duration::from_secs(3 * 60);
+
+/// `why` of the wait on a locked keyring.
+pub(super) const KEYRING_WHY: &str = "keyring_locked";
+
+/// What a restart nobody pressed is refused with while the keyring is locked. An agent reads it too: it says who can unlock.
+pub const KEYRING_LOCKED: &str = "the keyring is locked, so AgentMux would come back unable to open its sign-ins and keys; unlock the keyring first (Unlock in the Vault, which only the person at this computer can do)";
 
 /// The current run, bumped by every start and cancel. Held across each
 /// change of state, so a run that was cancelled changes nothing.
@@ -274,13 +282,20 @@ pub(super) struct Skip {
     pub unsaved: bool,
     /// Commands in terminals are asked about only for a person's own press of Upgrade & restart.
     pub terminals: bool,
+    /// A locked keyring, gone past only on a person's word.
+    pub keyring: bool,
 }
 
 /// What `now` (Restart anyway) skips, clicked while `shown` was waited for. Unsaved files, and commands in terminals, only
 /// when the person was told of them: one that appeared since, or a first request that says `now`, is waited for and shown.
 fn skipped(by_person: bool, now: bool, shown: &[WaitingOn]) -> Skip {
     let told = |why: &str| now && shown.iter().any(|w| w.why == why);
-    Skip { agents: now, unsaved: told(unsaved_files::WHY), terminals: !by_person || told(terminal_work::WHY) }
+    Skip {
+        agents: now,
+        unsaved: told(unsaved_files::WHY),
+        terminals: !by_person || told(terminal_work::WHY),
+        keyring: by_person && told(KEYRING_WHY),
+    }
 }
 
 /// The agents in a turn and the unsaved files now, but for what is skipped.
@@ -289,16 +304,23 @@ fn held_by(skip: Skip) -> (Vec<Busy>, Option<WaitingOn>) {
     (busy, if skip.unsaved { None } else { unsaved_files::waiting_on() })
 }
 
-/// The list a window is told: the files, the command in a terminal (`command`), the agents. While the person is asked about
-/// either of the first two no harness's turn is cancelled, so none is said to be.
-fn waited_for(busy: &[Busy], unsaved: Option<WaitingOn>, command: bool) -> Vec<WaitingOn> {
-    let held = unsaved.is_some() || command;
-    let command = command.then(|| WaitingOn { agent: String::new(), why: terminal_work::WHY.into(), cancel_in_s: None, files: None });
+/// Whether the restart waits for the keyring to be unlocked. Reads the lock state only: no dialog.
+fn waits_for_keyring(skip: Skip) -> bool {
+    !skip.keyring && crate::identity::linux_keyring::is_locked()
+}
+
+/// The list a window is told: the files, the locked keyring (`keyring`), the command in a terminal (`command`), the agents.
+/// While the person is asked about any but the last no harness's turn is cancelled, so none is said to be.
+fn waited_for(busy: &[Busy], unsaved: Option<WaitingOn>, keyring: bool, command: bool) -> Vec<WaitingOn> {
+    let held = unsaved.is_some() || keyring || command;
+    let no_agent = |why: &str| WaitingOn { agent: String::new(), why: why.into(), cancel_in_s: None, files: None };
+    let keyring = keyring.then(|| no_agent(KEYRING_WHY));
+    let command = command.then(|| no_agent(terminal_work::WHY));
     let agents = busy.iter().map(|b| match b.on.why.as_str() {
         "acp_turn" if held => WaitingOn { why: "turn".into(), ..b.on.clone() },
         _ => b.on.clone(),
     });
-    unsaved.into_iter().chain(command).chain(agents).collect()
+    unsaved.into_iter().chain(keyring).chain(command).chain(agents).collect()
 }
 
 /// How the new version is put in place once the agents are out of their turns.
@@ -399,8 +421,9 @@ pub fn start_pressed(now: bool) -> Result<AppUpdateStatus, String> {
 }
 
 fn begin(by_person: bool, now: bool, askers: Vec<String>) -> Result<AppUpdateStatus, String> {
-    // Before the lock: it reads the process table.
+    // Before the lock: they read the process table and ask the keyring.
     let command = by_person && terminal_work::runs();
+    let locked = crate::identity::linux_keyring::is_locked();
     let mut current = run_lock();
     // A rollback that waits for agents or has handed over is the one restart under way: an upgrade does not supersede it.
     if let Some(why) = super::rollback::busy() {
@@ -416,10 +439,15 @@ fn begin(by_person: bool, now: bool, askers: Vec<String>) -> Result<AppUpdateSta
     *current += 1;
     let run_id = *current;
     let skip = skipped(by_person, now, &d.waiting_on);
+    let keyring = locked && !skip.keyring;
+    // Nobody is at a panel to be asked, or to unlock.
+    if keyring && !by_person {
+        return Err(KEYRING_LOCKED.into());
+    }
     let (busy, unsaved) = held_by(skip);
     // With nothing to wait for (or "Now") this says `restarting` at once: the launcher is asked a moment later.
     // What the restart stops follows from `run`, off the async threads.
-    set(&d, "waiting", waited_for(&busy, unsaved, command && !skip.terminals), None, Vec::new());
+    set(&d, "waiting", waited_for(&busy, unsaved, keyring, command && !skip.terminals), None, Vec::new());
     drop(current);
     tokio::spawn(run(run_id, d, target, skip, askers));
     Ok(check::current_status())
@@ -545,22 +573,25 @@ pub(super) async fn wait_for_agents(run_id: u64, skip: Skip, version: &str, mut 
     loop {
         let (mut busy, unsaved) = held_by(skip);
         let command = !skip.terminals && tokio::task::spawn_blocking(terminal_work::runs).await.unwrap_or(false);
-        if busy.is_empty() && unsaved.is_none() && !command {
+        // Read each pass, so that a keyring locked while the agents were waited for is still seen.
+        let keyring = waits_for_keyring(skip);
+        if busy.is_empty() && unsaved.is_none() && !keyring && !command {
             return true;
         }
-        // A person may take hours to save a file or to answer for a command: a harness's turn is not cancelled before that.
-        if unsaved.is_none() && !command && !pause_acp_turns(run_id, &mut acp_turns, &mut busy) {
+        // A person may take hours to save a file, unlock or answer for a command: a harness's turn is not cancelled before that.
+        if unsaved.is_none() && !keyring && !command && !pause_acp_turns(run_id, &mut acp_turns, &mut busy) {
             return false;
         }
         let files = unsaved.iter().map(|u| format!("unsaved files: {:?}", u.files));
         let terminal = command.then(|| "a command in a terminal".to_string());
-        let lines: Vec<String> = files.chain(terminal).chain(busy.iter().map(|b| b.log.clone())).collect();
+        let locked = keyring.then(|| "a locked keyring".to_string());
+        let lines: Vec<String> = files.chain(locked).chain(terminal).chain(busy.iter().map(|b| b.log.clone())).collect();
         if last_busy.as_ref() != Some(&lines) {
-            tracing::info!(version, busy = ?lines, "upgrade: waiting for agents, for files to be saved or for the person's word on a command in a terminal");
+            tracing::info!(version, busy = ?lines, "upgrade: waiting for agents, for files to be saved, for the keyring to be unlocked or for the person's word on a command in a terminal");
             last_busy = Some(lines);
         }
         let listed = stopping_now().await;
-        if !if_current(run_id, || waiting(waited_for(&busy, unsaved, command), listed)) {
+        if !if_current(run_id, || waiting(waited_for(&busy, unsaved, keyring, command), listed)) {
             return false;
         }
         tokio::time::sleep(POLL).await;
@@ -716,7 +747,7 @@ mod tests {
             agent("Idle", false, Some(None)),
         ];
         let busy = busy_controllers(&list);
-        assert_eq!(waited_for(&busy, None, false), [on("Vmer", "network_retry"), on("Deke", "api_retry"), on("Posa", "turn")]);
+        assert_eq!(waited_for(&busy, None, false, false), [on("Vmer", "network_retry"), on("Deke", "api_retry"), on("Posa", "turn")]);
         assert_eq!(busy[0].log, "b-Vmer (persistent, running, retrying after no answer from the API)");
         assert_eq!(busy[1].log, "b-Deke (persistent, running, retrying after an API error)");
         assert_eq!(busy[2].log, "b-Posa (persistent, running)");
@@ -789,16 +820,16 @@ mod tests {
         harness.kind = "acp".into();
         let busy = busy_controllers(&[harness]);
         // The files first; the harness is not said to be cancelled, since it is not while the files wait.
-        assert_eq!(waited_for(&busy, Some(files.clone()), false), [files.clone(), on("Deephar", "turn")]);
-        assert_eq!(waited_for(&busy, None, false), [on("Deephar", "acp_turn")]);
+        assert_eq!(waited_for(&busy, Some(files.clone()), false, false), [files.clone(), on("Deephar", "turn")]);
+        assert_eq!(waited_for(&busy, None, false, false), [on("Deephar", "acp_turn")]);
         // With nobody in a turn it is still a wait, never `restarting`.
-        let waiting = with_wait(&download("ready", None), "waiting", waited_for(&[], Some(files.clone()), false), None, Vec::new());
+        let waiting = with_wait(&download("ready", None), "waiting", waited_for(&[], Some(files.clone()), false, false), None, Vec::new());
         assert_eq!((waiting.state.as_str(), waiting.waiting_on.as_slice()), ("waiting", &[files.clone()][..]));
         // Restart now, and what an agent asked for or the timer starts.
-        assert_eq!(skipped(false, false, &[]), Skip { agents: false, unsaved: false, terminals: true });
+        assert_eq!(skipped(false, false, &[]), Skip { agents: false, unsaved: false, terminals: true, keyring: false });
         // "Restart anyway" while only agents were shown, or as the first request: the files are asked about first.
-        assert_eq!(skipped(false, true, &[on("Vmer", "turn")]), Skip { agents: true, unsaved: false, terminals: true });
-        assert_eq!(skipped(false, true, &[files, on("Vmer", "turn")]), Skip { agents: true, unsaved: true, terminals: true });
+        assert_eq!(skipped(false, true, &[on("Vmer", "turn")]), Skip { agents: true, unsaved: false, terminals: true, keyring: false });
+        assert_eq!(skipped(false, true, &[files, on("Vmer", "turn")]), Skip { agents: true, unsaved: true, terminals: true, keyring: false });
     }
 
     #[test]
@@ -813,6 +844,52 @@ mod tests {
         assert!(skipped(true, true, &[command, on("Vmer", "turn")]).terminals);
     }
 
+    #[tokio::test]
+    async fn a_restart_with_a_locked_keyring_is_never_taken_silently() {
+        if crate::test_support::ran_in_own_process() { return; } // it sets the one update status every test here shares
+        use crate::identity::linux_keyring::fake;
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("agentmux-99.0.0-x64-portable");
+        crate::backend::update::download::fake_portable(&folder, "99.0.0");
+        let mut staged = download("ready", Some(&folder));
+        staged.version = "99.0.0".into();
+        check::set_status_for_tests(AppUpdateStatus { latest: Some("99.0.0".into()), download: Some(staged), ..status(None) });
+        fake::set_locked(true);
+        let state = || check::current_status().download.unwrap().state;
+        // An agent's request, a steward's or the timer: refused, and nothing changes.
+        for now in [false, true] {
+            assert_eq!(start(now, Vec::new()).unwrap_err(), KEYRING_LOCKED);
+            assert_eq!(state(), "ready");
+        }
+        // The person's press, "Restart now" too: it waits and says why.
+        for now in [false, true] {
+            let said = start_pressed(now).unwrap().download.unwrap();
+            assert_eq!(said.state, "waiting");
+            assert!(said.waiting_on.iter().any(|w| w.why == KEYRING_WHY), "{:?}", said.waiting_on);
+            cancel().unwrap();
+        }
+        // "Restart anyway", once the lock was shown to them, goes on.
+        start_pressed(false).unwrap();
+        assert_eq!(start_pressed(true).unwrap().download.unwrap().state, "restarting");
+        fake::set_locked(false);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_keyring_locked_while_the_restart_waits_is_waited_for_until_it_is_unlocked() {
+        use crate::identity::linux_keyring::fake;
+        fake::set_locked(true);
+        let skip = Skip { agents: true, unsaved: true, terminals: true, keyring: false };
+        let run_id = *run_lock();
+        let mut said = Vec::new();
+        let done = wait_for_agents(run_id, skip, "0.59.27", |on, _| {
+            said.push(on.into_iter().map(|w| w.why).collect::<Vec<_>>());
+            fake::set_locked(false);
+        })
+        .await;
+        assert!(done);
+        assert_eq!(said, [[KEYRING_WHY]]);
+    }
+
     #[test]
     fn a_command_in_a_terminal_is_one_question_with_the_files_and_the_agents() {
         let files = WaitingOn { files: Some(2), ..on("", unsaved_files::WHY) };
@@ -820,11 +897,11 @@ mod tests {
         let mut harness = agent("Deephar", true, None);
         harness.kind = "acp".into();
         let busy = busy_controllers(&[harness]);
-        assert_eq!(waited_for(&busy, Some(files.clone()), true), [files, command.clone(), on("Deephar", "turn")]);
+        assert_eq!(waited_for(&busy, Some(files.clone()), false, true), [files, command.clone(), on("Deephar", "turn")]);
         // A harness's turn is not cancelled while the person is asked.
-        assert_eq!(waited_for(&busy, None, true), [command.clone(), on("Deephar", "turn")]);
+        assert_eq!(waited_for(&busy, None, false, true), [command.clone(), on("Deephar", "turn")]);
         // With nothing else it is still a wait, never `restarting`.
-        let waiting = with_wait(&download("ready", None), "waiting", waited_for(&[], None, true), None, Vec::new());
+        let waiting = with_wait(&download("ready", None), "waiting", waited_for(&[], None, false, true), None, Vec::new());
         assert_eq!((waiting.state.as_str(), waiting.waiting_on.as_slice()), ("waiting", &[command][..]));
     }
 
@@ -834,7 +911,7 @@ mod tests {
         unsaved_files::init(store.clone(), || true);
         let run_id = *run_lock();
         let mut said = Vec::new();
-        let done = wait_for_agents(run_id, Skip { agents: true, unsaved: false, terminals: true }, "0.59.27", |on, _| {
+        let done = wait_for_agents(run_id, Skip { agents: true, unsaved: false, terminals: true, keyring: false }, "0.59.27", |on, _| {
             said.push(on.iter().map(|w| w.files).collect::<Vec<_>>());
             // The person saves one file, sees that another is left, and saves that.
             unsaved_files::say(&store, said.len() - 1, 0);
@@ -844,7 +921,7 @@ mod tests {
         assert_eq!(said, [[Some(2)], [Some(1)]]);
         // Said to go on without them: nothing is waited for.
         unsaved_files::say(&store, 0, 4);
-        assert!(wait_for_agents(run_id, Skip { agents: true, unsaved: true, terminals: true }, "0.59.27", |_, _| panic!("a wait")).await);
+        assert!(wait_for_agents(run_id, Skip { agents: true, unsaved: true, terminals: true, keyring: false }, "0.59.27", |_, _| panic!("a wait")).await);
         unsaved_files::say(&store, 0, 0);
     }
 

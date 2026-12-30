@@ -158,6 +158,10 @@ pub fn installable(status: &AppUpdateStatus, wanted: Option<&str>) -> Result<Str
             url: status.url.clone(),
         });
     }
+    // Every request comes through here. The person's own press of the button does not: that one waits and asks them.
+    if crate::identity::linux_keyring::is_locked() {
+        return Err(Outcome::Unavailable { message: crate::backend::update::restart::KEYRING_LOCKED.into(), url: None });
+    }
     Ok(latest)
 }
 
@@ -411,6 +415,12 @@ mod tests {
         });
         let Err(Outcome::Unavailable { message, .. }) = installable(&busy, None) else { panic!("expected unavailable") };
         assert!(message.contains("already restarting into 0.59.26"), "{message}");
+        // A locked keyring (Linux): a request is refused, saying what to do first.
+        crate::identity::linux_keyring::fake::set_locked(true);
+        let refused = installable(&status("available", true), None);
+        crate::identity::linux_keyring::fake::set_locked(false);
+        let Err(Outcome::Unavailable { message, .. }) = refused else { panic!("expected unavailable") };
+        assert!(message.contains("unlock the keyring first"), "{message}");
         // Older than the release upgrades from: the floor version first.
         let mut old = status("available", false);
         old.install_first = Some("0.58.0".into());
