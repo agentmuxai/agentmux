@@ -97,7 +97,7 @@ impl SkillFiles {
 /// wrote earlier that it is no longer bound to. Best-effort: a block that is not an agent's, or whose
 /// working directory is gone, is left alone, and a failure is logged, never raised: an agent must start.
 /// Returns how many skill files it wrote.
-pub fn refresh_for_block(meta: &MetaMapType, mstore: &Store, identity_store: &Store) -> usize {
+pub fn refresh_for_block(meta: &MetaMapType, mstore: &Store, id_store: &Store, identity_store: &Store) -> usize {
     let uid = crate::backend::mcp_config_file::agent_of(meta);
     let raw_dir = meta_get_string(meta, "cmd:cwd", "");
     if uid.is_empty() || raw_dir.is_empty() {
@@ -114,7 +114,7 @@ pub fn refresh_for_block(meta: &MetaMapType, mstore: &Store, identity_store: &St
         return 0;
     };
     let slug = if agent.slug.is_empty() { agent.id.clone() } else { agent.slug.clone() };
-    let skills = mstore.effective_skills(identity_store, &agent.id);
+    let skills = mstore.effective_skills(identity_store, id_store, &agent.id);
     // The same Omarchy shared skills `agent.open` wrote, or the next start would remove them as no longer bound.
     let skills = crate::backend::omarchy::with_shared_skills(
         &crate::backend::omarchy::Roots::here(),

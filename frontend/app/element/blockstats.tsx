@@ -27,6 +27,7 @@ import {
     type Accessor,
 } from "solid-js";
 import { describeTermRenderer, termRendererOf } from "@/app/store/term-renderer";
+import { FIGURE_CH, figureBox, formatCpu } from "@/util/figures";
 import "./blockstats.scss";
 import { Tooltip } from "./tooltip";
 
@@ -36,10 +37,14 @@ import { Tooltip } from "./tooltip";
  */
 const DETAIL_INTERVAL_MS = 2000;
 
-function formatMem(bytes: number): string {
-    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)}K`;
-    if (bytes < 1024 * 1024 * 1024) return `${Math.round(bytes / (1024 * 1024))}M`;
-    return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)}G`;
+/** At most four characters: a figure that would need a fifth goes to the next unit ("999M", "1.0G", "12G"). */
+export function formatMem(bytes: number): string {
+    const kb = bytes / 1024;
+    if (Math.round(kb) < 1000) return `${Math.round(kb)}K`;
+    const mb = kb / 1024;
+    if (Math.round(mb) < 1000) return `${Math.round(mb)}M`;
+    const gb = mb / 1024;
+    return gb < 9.95 ? `${gb.toFixed(1)}G` : `${Math.round(gb)}G`;
 }
 
 /** "pwsh, node ×2, git and 3 more (8 processes)". */
@@ -387,19 +392,21 @@ type LocalBadgeProps = {
 };
 
 /** The figures, or in the compact form the icon and the CPU figure. */
-function StatsFigures(props: { stats: BlockStats; form: StatsForm }) {
+function StatsFigures(props: { stats: BlockStats; form: StatsForm; fixed?: boolean }) {
+    // In a slot of the composer strip each figure keeps the room of its widest text (util/figures.ts).
+    const room = (ch: number) => (props.fixed ? figureBox(ch) : {});
     return (
         <Show
             when={props.form === "compact"}
             fallback={
                 <>
-                    <span class="stats-cpu">{props.stats.cpu.toFixed(1)}%</span>
-                    <span class="stats-mem">{formatMem(props.stats.mem)}</span>
+                    <span class="stats-cpu" {...room(FIGURE_CH.cpu)}>{formatCpu(props.stats.cpu)}</span>
+                    <span class="stats-mem" {...room(FIGURE_CH.mem)}>{formatMem(props.stats.mem)}</span>
                 </>
             }
         >
             <i class="fa-solid fa-microchip stats-icon" aria-hidden="true" />
-            <span class="stats-cpu">{props.stats.cpu.toFixed(1)}%</span>
+            <span class="stats-cpu" {...room(FIGURE_CH.cpu)}>{formatCpu(props.stats.cpu)}</span>
         </Show>
     );
 }
@@ -439,7 +446,7 @@ function InlineChip(props: {
                 props.setDismissed(true);
             }}
         >
-            <StatsFigures stats={props.stats} form={props.form} />
+            <StatsFigures stats={props.stats} form={props.form} fixed />
         </span>
     );
 }
@@ -471,7 +478,7 @@ function LocalBadge(props: LocalBadgeProps) {
                     divClassName={`block-stats-badge ${inline() ? `inline ${form()}` : ""} ${cpuClass()} ${props.noHeader ? "no-header" : ""}`}
                     content={<LocalTooltip blockId={props.blockId} stats={s()} />}
                 >
-                    <Show when={inline() && !props.measuring} fallback={<StatsFigures stats={s()} form={form()} />}>
+                    <Show when={inline() && !props.measuring} fallback={<StatsFigures stats={s()} form={form()} fixed={inline()} />}>
                         <InlineChip stats={s()} form={form()} setPinned={setPinned} setDismissed={setDismissed} />
                     </Show>
                 </Tooltip>

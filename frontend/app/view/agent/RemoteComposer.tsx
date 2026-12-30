@@ -11,6 +11,9 @@ import type { RemoteDrive } from "./remote-pane-drive";
  * queue and launch flow are all about an agent on this computer). It opens watching: a row says so, with a "Drive"
  * button, which is the person's own click. Driving shows a text box and Send, and "Stop driving" is one click back.
  * Enter sends, Shift+Enter is a new line. A message the host did not take stays in the box, with the reason under it.
+ * Text not sent is never dropped: when driving stops, by either computer, it stays shown to be read and copied, and it
+ * is back in the box at the next "Drive". An ended view offers nothing to drive, only that text. While the other
+ * computer isn't letting this one in, the same, with why in place of the row.
  *
  * `host` and `agent` are fields in this computer's own words, never text the other computer sent; the refusal text is
  * this computer's own wording of the host's status (`Refusal::send_text`).
@@ -21,6 +24,10 @@ export function RemoteComposer(props: {
     agent: () => string;
     /** The feed is live: a send is offered only then. */
     live: () => boolean;
+    /** The feed has ended for good: nothing to drive, and nothing to send. */
+    ended: () => boolean;
+    /** What is said while the other computer isn't letting this one in now: nothing to drive until it does. */
+    held?: () => string | undefined;
 }): JSX.Element {
     const [text, setText] = createSignal("");
     let box: HTMLTextAreaElement | undefined;
@@ -37,21 +44,36 @@ export function RemoteComposer(props: {
         e.preventDefault();
         void submit();
     };
+    const driving = () => props.drive.driving() && !props.ended() && !props.held?.();
+    const unsent = () => (
+        <Show when={text().trim()}>
+            <span class="agent-remote-composer-hint">{t("remoteDrive.unsent")}</span>
+            <TextArea class="agent-remote-composer-input" rows={3} readOnly value={text()} aria-label={t("remoteDrive.unsent")} />
+        </Show>
+    );
     return (
         <div class="agent-remote-composer">
             <Show
-                when={props.drive.driving()}
+                when={driving()}
                 fallback={
-                    <div class="agent-remote-composer-watch">
-                        <span class="agent-remote-composer-hint">
-                            {props.drive.grant() === "off"
-                                ? t("remoteDrive.off", { host: props.host() })
-                                : t("remoteDrive.watching", { agent: props.agent(), host: props.host() })}
-                        </span>
-                        <Button tone="accent" disabled={props.drive.grant() === "off"} onClick={() => props.drive.start()}>
-                            {t("remoteDrive.drive")}
-                        </Button>
-                    </div>
+                    <>
+                        <Show when={!props.ended() && props.held?.()}>
+                            <span class="agent-remote-composer-hint">{props.held?.()}</span>
+                        </Show>
+                        <Show when={!props.ended() && !props.held?.()}>
+                            <div class="agent-remote-composer-watch">
+                                <span class="agent-remote-composer-hint">
+                                    {props.drive.grant() === "off"
+                                        ? t("remoteDrive.off", { host: props.host() })
+                                        : t("remoteDrive.watching", { agent: props.agent(), host: props.host() })}
+                                </span>
+                                <Button tone="accent" disabled={props.drive.grant() === "off"} onClick={() => props.drive.start()}>
+                                    {t("remoteDrive.drive")}
+                                </Button>
+                            </div>
+                        </Show>
+                        {unsent()}
+                    </>
                 }
             >
                 <div class="agent-remote-composer-watch">

@@ -21,15 +21,15 @@ describe("PrivacyChip", () => {
     beforeEach(() => setSettings({}));
     afterEach(cleanup);
 
-    it("says Limited on an agent whose provider is limited, and names the provider", () => {
+    it("says Privacy: limited on an agent whose provider is limited, and names the provider", () => {
         render(() => <PrivacyChip provider="dsh" meta={{}} />);
-        expect(chip()?.textContent).toBe("Limited");
+        expect(chip()?.textContent).toBe("Privacy: limited");
         expect(chip()?.closest("[title]")?.getAttribute("title")).toContain("Its provider: DeepSeek Harness.");
     });
 
-    it("says Limited on a trusted harness that runs on a limited route, and names the route", () => {
+    it("says Privacy: limited on a trusted harness that runs on a limited route, and names the route", () => {
         render(() => <PrivacyChip provider="claude" meta={onRoute("openrouter")} />);
-        expect(chip()?.textContent).toBe("Limited");
+        expect(chip()?.textContent).toBe("Privacy: limited");
         expect(chip()?.closest("[title]")?.getAttribute("title")).toContain("Its model route: OpenRouter models.");
     });
 

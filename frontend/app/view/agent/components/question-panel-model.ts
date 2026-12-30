@@ -36,7 +36,8 @@ export interface AnswerOutcome {
     tool_use_id: string;
     answers: AskUserQuestionAnswer[];
     /** Control-protocol `updatedInput.answers`: each question's TEXT → the
-     *  chosen label (string), a label array (multiSelect), or free-text ("Other").
+     *  chosen label or the free text ("Other") as a string; for multiSelect an
+     *  array of the chosen labels, then the free text if there is any.
      *  This is what the agent CLI consumes via the control_response. Spec:
      *  SPEC_AGENT_CONTROL_PROTOCOL_2026_06_15.md §2.3. */
     answers_map: Record<string, string | string[]>;

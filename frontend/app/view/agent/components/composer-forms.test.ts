@@ -5,17 +5,22 @@ import { describe, expect, it } from "vitest";
 
 import {
     ACCOUNT_BUDGETS,
+    ACCOUNT_FULL_BUDGET,
+    ACCOUNT_SPARE_BUDGETS,
     ACCOUNT_NAME_BUDGET,
     COMPACT_ORDER,
+    LABEL_KEY,
     accountInitial,
     chooseCompactKeys,
     chooseForms,
+    chooseFormsAt,
     chooseMiddleBudget,
     foldLabelWidth,
     middleTruncate,
     shortContextText,
+    spareBudget,
 } from "./composer-forms";
-import { computeComposerRows, rowsCost } from "./composer-row-layout";
+import { bestLines, lineCost } from "./composer-lines";
 
 // The strip at about 420 px: the runtime trigger, the account, the context reading with Compact, and Shell.
 const FULL = { runtime: 168, auth: 152, ctx: 256, hostShell: 72 };
@@ -67,18 +72,13 @@ describe("chooseCompactKeys", () => {
         expect([...chooseCompactKeys(COMPACT_ORDER, full, compact, rowsAt(640))]).toEqual(["auth"]);
     });
 
-    it("counts the anchor row's own wrap: Shell goes compact when that brings the runtime trigger and Shell inside the strip", () => {
-        // The real layout, not a stand-in: the runtime trigger and Shell stay in one anchor row that CSS wraps when it is
-        // wider than the strip. At 320 px that row is 280 + 8 + 64 = 352 with Shell full and 312 with it compact.
-        const full = { runtime: 280, auth: 80, ctx: 100, hostShell: 64 };
-        const compact = { auth: 24, ctx: 40, hostShell: 24 };
-        const cost = (widths: Record<string, number>) => {
-            const slots = Object.entries(widths).map(([key, width]) => ({ key, width }));
-            const rows = computeComposerRows(slots, "hostShell", 320, 8, "runtime", [{ leftKey: "auth", rightKey: "ctx" }]);
-            return rowsCost(rows, widths, 8, 320);
-        };
-        expect(cost({ ...full, hostShell: 24 })).toBeLessThan(cost(full));
-        expect([...chooseCompactKeys(COMPACT_ORDER, full, compact, cost)]).toEqual(["hostShell"]);
+    it("counts a slot wider than the strip by how far it overruns, so a shorter form of it is worth taking", () => {
+        // The real count, not a stand-in. At 320 px the context reading alone overruns by 80, and short still by 20.
+        const full = { runtime: 280, auth: 80, ctx: 400, hostShell: 64 };
+        const compact = { ctx: 340 };
+        const cost = (widths: Record<string, number>) => lineCost(Object.entries(widths).map(([key, width]) => ({ key, width })), 320, 8);
+        expect(cost({ ...full, ctx: 340 })).toBeLessThan(cost(full));
+        expect([...chooseCompactKeys(COMPACT_ORDER, full, compact, cost)]).toEqual(["ctx"]);
     });
 
     it("never touches a slot with no compact form", () => {
@@ -217,16 +217,16 @@ describe("middleTruncate", () => {
         expect(middleTruncate("Not logged in", 9)).toBe("Not logg…");
     });
 
-    it("keeps a key account's mark whole at every budget, cutting only the name", () => {
-        const long = "Research team shared evaluation key · API";
-        expect(middleTruncate(long, 15)).toBe("Research… · API");
-        expect(middleTruncate(long, 12)).toBe("Resea… · API");
-        expect(middleTruncate("Work key · API", 12)).toBe("Work… · API");
-        expect(middleTruncate("Work key · API", 7)).toBe("W · API");
+    it("drops a key account's mark before it cuts the name", () => {
         expect(middleTruncate("Work key · API", 14)).toBe("Work key · API");
+        expect(middleTruncate("Work key · API", 12)).toBe("Work key");
+        expect(middleTruncate("Work key · API", 8)).toBe("Work key");
+        expect(middleTruncate("Work key · API", 7)).toBe("Work k…");
+        const long = "Research team shared evaluation key · API";
+        expect(middleTruncate(long, 15)).toBe("Research team…");
         for (const budget of ACCOUNT_BUDGETS) {
             const cut = middleTruncate(long, budget);
-            expect(cut.endsWith("API")).toBe(true);
+            expect(cut).not.toContain("API");
             expect(cut.length).toBeLessThanOrEqual(budget);
         }
     });
@@ -235,6 +235,42 @@ describe("middleTruncate", () => {
         for (const budget of ACCOUNT_BUDGETS) {
             expect(middleTruncate("someone.long.name@example.org", budget).length).toBeLessThanOrEqual(budget);
         }
+    });
+});
+
+describe("middleTruncate: two accounts never read alike from the full form up", () => {
+    // Each pair differs only at the end of the name, of the domain or of a key's name, or at the domain's start.
+    const PAIRS: [string, string][] = [
+        ["agent.one@contoso-corp.com", "agent.two@contoso-corp.com"],
+        ["taylor.morgan@northwind-traders.com", "taylor.morgan@northwind-traders.co.uk"],
+        ["Production key for team A · API", "Production key for team B · API"],
+        ["agent.one@northwind-traders.com", "agent.two@northwind-traders.com"],
+        ["jonathan.alexander.ross1@example.com", "jonathan.alexander.ross2@example.com"],
+        ["christopher.lee@contoso.onmicrosoft.com", "christopher.lee@fabrikam.onmicrosoft.net"],
+        ["taylor.morgan@contoso-europe.example.com", "taylor.morgan@contoso-europe.example.org"],
+        ["build.bot.staging@example-industries.dev", "build.bot.release@example-industries.dev"],
+        ["agent.one@contoso-corp.com (Acme Team)", "agent.two@contoso-corp.com (Acme Team)"],
+        ["taylor.morgan@northwind-traders.com (Personal)", "taylor.morgan@northwind-traders.co.uk (Personal)"],
+        ["Research team shared evaluation key 1 · API", "Research team shared evaluation key 2 · API"],
+        ["Shared service login for the build farm east", "Shared service login for the build farm west"],
+    ];
+
+    it.each(PAIRS)("%s and %s", (one, other) => {
+        for (const budget of [ACCOUNT_FULL_BUDGET, ...ACCOUNT_SPARE_BUDGETS]) {
+            expect(middleTruncate(one, budget), `at ${budget}`).not.toBe(middleTruncate(other, budget));
+        }
+    });
+
+    it("stays in the budget where no organisation is kept past it", () => {
+        for (const budget of [ACCOUNT_FULL_BUDGET, ...ACCOUNT_SPARE_BUDGETS]) {
+            for (const label of PAIRS.flat().filter((l) => !l.endsWith(")"))) {
+                expect(middleTruncate(label, budget).length, `${label} at ${budget}`).toBeLessThanOrEqual(budget);
+            }
+        }
+    });
+
+    it("keeps a long key's mark", () => {
+        expect(middleTruncate("Production key for team A · API", ACCOUNT_FULL_BUDGET)).toBe("Productio…team A · API");
     });
 });
 
@@ -337,7 +373,7 @@ describe("chooseForms: the account never shows a shorter form in a wider strip",
     });
 });
 
-describe("chooseForms: the seat never shrinks anything else", () => {
+describe("chooseForms: the seat shrinks another only to save a line", () => {
     // The account ("Logged in"), then the seat's tag: "Leader · product", or "Leader".
     const full = { runtime: 168, auth: 152, seat: 200, ctx: 256, hostShell: 72 };
     const compact = { auth: 32, seat: 90, ctx: 112, hostShell: 32 };
@@ -345,14 +381,42 @@ describe("chooseForms: the seat never shrinks anything else", () => {
     const ranked = { key: "auth", budgets: ACCOUNT_BUDGETS, middle: Object.fromEntries(ACCOUNT_BUDGETS.map((b) => [b, 30 + b * 8])) };
     const widths = Array.from({ length: 176 }, (_, i) => 200 + i * 4);
 
-    it("leaves every other slot as it is without a seat, at every width", () => {
+    /** The widths in these forms, the seat left out. */
+    const applied = (forms: ReturnType<typeof chooseForms>): Record<string, number> => {
+        const out: Record<string, number> = { ...without };
+        for (const k of forms.keys) if (k !== "seat") out[k] = compact[k as keyof typeof compact];
+        if (forms.budget !== undefined) out.auth = ranked.middle[forms.budget];
+        return out;
+    };
+    /** The rows the seat takes beside these forms, in whichever of its own two forms is better. */
+    const seated = (forms: ReturnType<typeof chooseForms>, rows: (w: Record<string, number>) => number) =>
+        Math.min(rows({ ...applied(forms), seat: full.seat }), rows({ ...applied(forms), seat: compact.seat }));
+
+    it("leaves every other slot as it is without a seat, where the seat then costs no line", () => {
+        let checked = 0;
         for (const width of widths) {
-            const withSeat = chooseForms(COMPACT_ORDER, full, compact, rowsAt(width), ranked);
-            const alone = chooseForms(COMPACT_ORDER, without, compact, rowsAt(width), ranked);
+            const rows = rowsAt(width);
+            const alone = chooseForms(COMPACT_ORDER, without, compact, rows, ranked);
+            if (seated(alone, rows) > rows(applied(alone))) continue;
+            checked++;
+            const withSeat = chooseForms(COMPACT_ORDER, full, compact, rows, ranked);
             withSeat.keys.delete("seat");
             expect([...withSeat.keys].sort(), `${width} px`).toEqual([...alone.keys].sort());
             expect(withSeat.budget, `${width} px`).toBe(alone.budget);
         }
+        expect(checked).toBeGreaterThan(0);
+    });
+
+    it("lets the others shorten where the seat would cost a line and that saves it", () => {
+        let saved = 0;
+        for (const width of widths) {
+            const rows = rowsAt(width);
+            const alone = chooseForms(COMPACT_ORDER, without, compact, rows, ranked);
+            const chosen = chooseForms(COMPACT_ORDER, full, compact, rows, ranked);
+            expect(seated(chosen, rows), `${width} px`).toBeLessThanOrEqual(seated(alone, rows));
+            if (seated(chosen, rows) < seated(alone, rows)) saved++;
+        }
+        expect(saved).toBeGreaterThan(0);
     });
 
     it("drops the area only where that saves a row", () => {
@@ -400,5 +464,302 @@ describe("chooseForms: the words worth a second line", () => {
         // 524 in lines of 250 is three lines; "A" and "N" make 448, two.
         const chosen = at(250);
         expect(chosen.keys.has("label") || chosen.budget === undefined).toBe(true);
+    });
+});
+
+// The strip's own items, as a browser measured them in the app's face and sizes (rounded as the strip rounds them,
+// the readout with the fixed boxes of its figures), at every width.
+describe("chooseForms with the strip's own widths, 200 to 900 px", () => {
+    const measured = { runtime: 172, auth: 144, ctx: 137, stats: 77, hostShell: 93, label: 42 };
+    const short = { auth: 18, ctx: 79, stats: 62, hostShell: 75, label: 14 };
+    const ranked = { key: "auth", budgets: ACCOUNT_BUDGETS, middle: { 18: 120, 15: 102, 12: 84, 9: 66, 7: 54 } };
+    const gap = 5;
+    const items = (widths: Record<string, number>) => {
+        const folded = foldLabelWidth(widths, widths.label ?? 0, 5);
+        return ["seat", "runtime", "auth", "ctx", "stats", "hostShell"].map((key) => ({ key, width: folded[key] ?? 0 }));
+    };
+    const strip = (seat: number, seatShort: number, available: number) => {
+        const full: Record<string, number> = { ...measured, seat };
+        const compact: Record<string, number> = { ...short, seat: seatShort };
+        const forms = chooseForms(COMPACT_ORDER, full, compact, (w) => lineCost(items(w), available, gap), ranked);
+        const widths = { ...full };
+        for (const k of forms.keys) widths[k] = compact[k];
+        if (forms.budget !== undefined && forms.keys.has("auth")) widths.auth = ranked.middle[forms.budget as 9];
+        const account = forms.keys.has("auth") ? (forms.budget ?? 1) : Infinity;
+        return { keys: forms.keys, account, lines: bestLines(items(widths), available, gap) };
+    };
+    /** The seat's tag, long ("Leader · product") and short, or one that has a single form. */
+    const seats = [
+        ["a long role tag", 110, 50],
+        ["a short role tag", 50, 50],
+    ] as const;
+
+    it.each(seats)("never shows a shorter name in a wider strip of as many lines, with %s", (_, seat, seatShort) => {
+        let before = strip(seat, seatShort, 184);
+        for (let available = 185; available <= 884; available++) {
+            const now = strip(seat, seatShort, available);
+            if (now.lines.length === before.lines.length)
+                expect(now.account, `${available} px`).toBeGreaterThanOrEqual(before.account);
+            before = now;
+        }
+    });
+
+    it("keeps the readout on the context reading's line wherever the two fit one", () => {
+        for (let available = 184; available <= 884; available++) {
+            const { lines } = strip(110, 50, available);
+            const line = lines.find((l) => [...l.left, ...l.right].includes("ctx"))!;
+            expect([...line.left, ...line.right], `${available} px`).toContain("stats");
+        }
+    });
+
+    it("cuts a long role tag before it cuts the account's name to a letter", () => {
+        for (let available = 184; available <= 884; available++) {
+            const { keys, account } = strip(110, 50, available);
+            if (account === 1) expect(keys.has("seat"), `${available} px`).toBe(true);
+        }
+    });
+});
+
+describe("spareBudget: the account grows only into room nothing else needs", () => {
+    // 400 px is the address whole, 250 px cut to 40; the full form is FULL.auth.
+    const ranked = { key: "auth", budgets: ACCOUNT_BUDGETS, middle: { 254: 400, 40: 250, 18: 120 } };
+    const spare = [254, 40] as const;
+    const at = (width: number, keys: string[] = []) => spareBudget(new Set(keys), FULL, COMPACT, rowsAt(width), ranked, spare);
+
+    it("takes the widest form that costs no line", () => {
+        expect(at(1000)).toBe(254);
+        expect(at(800)).toBe(40);
+        expect(at(672)).toBeUndefined();
+    });
+
+    it("counts the room the others' compact forms leave", () => {
+        expect(at(672, ["ctx"])).toBe(40);
+    });
+
+    it("grows nothing while the account is compact", () => {
+        expect(at(1000, ["auth"])).toBeUndefined();
+    });
+
+    it("never gives a form narrower than the full one", () => {
+        const narrow = { ...ranked, middle: { 254: FULL.auth - 1 } };
+        expect(spareBudget(new Set(), FULL, COMPACT, rowsAt(1000), narrow, spare)).toBeUndefined();
+    });
+});
+
+describe("middleTruncate: an address two accounts share", () => {
+    const shared = "taylor.somebody@project-one.iam.example.com (Acme Team)";
+
+    it("keeps the organisation in every form wider than the full one", () => {
+        for (const budget of ACCOUNT_SPARE_BUDGETS.filter((b) => b < shared.length)) {
+            expect(middleTruncate(shared, budget), `at ${budget}`).toMatch(/….* \(Acme Team\)$/);
+        }
+        expect(middleTruncate(shared, 56)).toBe(shared);
+        expect(middleTruncate(shared, 48)).toBe(`${middleTruncate("taylor.somebody@project-one.iam.example.com", 36)} (Acme Team)`);
+    });
+
+    it("keeps within the budget where the organisation and both ends of the address fit", () => {
+        // The shortest address that still shows both ends, "ta…dy@p…le.com", beside the organisation.
+        for (let budget = 14 + " (Acme Team)".length; budget < shared.length; budget++) {
+            expect(middleTruncate(shared, budget).length, `at ${budget}`).toBeLessThanOrEqual(budget);
+        }
+    });
+});
+
+describe("middleTruncate: one way of cutting an address at every width", () => {
+    const long = "samantha.longfellow-winter@customer-example.invalid";
+    const all = [...ACCOUNT_BUDGETS, ACCOUNT_FULL_BUDGET, ...ACCOUNT_SPARE_BUDGETS];
+
+    it("cuts a long address from its end below the full form, and keeps both its ends from there up", () => {
+        for (const budget of all.filter((b) => b < ACCOUNT_FULL_BUDGET)) {
+            expect(middleTruncate(long, budget).match(/…/g), `at ${budget}`).toHaveLength(1);
+        }
+        expect(middleTruncate(long, 22)).toBe("samantha.l…er@c…nvalid");
+    });
+
+    it("keeps the end of the name where the domain leaves room, so two like addresses stay apart", () => {
+        expect(middleTruncate("alice.dev.one@example.com", 22)).toBe("alice.d…ne@example.com");
+        expect(middleTruncate("alice.dev.two@example.com", 22)).toBe("alice.d…wo@example.com");
+    });
+
+    const shared = "jonathan.ross@anthropic.example (Organisation)";
+
+    it("keeps the organisation behind a long address", () => {
+        expect(middleTruncate(shared, ACCOUNT_FULL_BUDGET)).toBe("jo…ss@a…xample (Organisation)");
+        expect(middleTruncate("jonathan.ross@anthropic.example (Acme)", 18)).toBe("jonathan.r… (Acme)");
+    });
+
+    it("never says less in a wider chip", () => {
+        let kept = false;
+        let shown = 0;
+        for (let budget = 7; budget <= 60; budget++) {
+            const cut = middleTruncate(shared, budget);
+            const keeps = cut.endsWith(" (Organisation)");
+            expect(keeps || !kept, `the organisation at ${budget}`).toBe(true);
+            if (keeps === kept) expect(cut.length, `at ${budget}`).toBeGreaterThanOrEqual(shown);
+            kept = keeps;
+            shown = cut.length;
+        }
+        expect(kept).toBe(true);
+    });
+});
+
+describe("chooseForms: the account is not cut where a narrower strip shows it whole", () => {
+    // A short address: its letter saves less than the context reading's short form does.
+    const full = { runtime: 100, auth: 60, ctx: 100 };
+    const compact = { auth: 20, ctx: 40 };
+    const middle = Object.fromEntries(ACCOUNT_BUDGETS.map((b) => [b, 20 + b]));
+    const pick = (width: number) =>
+        chooseForms(COMPACT_ORDER, full, compact, rowsAt(width, 0), { key: "auth", budgets: ACCOUNT_BUDGETS, middle });
+
+    it("keeps it whole by shortening another slot, at every width where that is enough", () => {
+        for (let width = 200; width < 260; width++) {
+            const { keys } = pick(width);
+            expect(keys.has("auth"), `at ${width} px`).toBe(false);
+            expect(keys.has("ctx"), `at ${width} px`).toBe(true);
+        }
+    });
+
+    it("still cuts it where shortening the others is not enough", () => {
+        expect(pick(180).keys.has("auth")).toBe(true);
+    });
+
+    it("cuts the account first where it frees the most: no narrower strip shows it whole", () => {
+        for (let width = 150; width < 310; width++) {
+            const long = chooseForms(COMPACT_ORDER, { runtime: 100, auth: 150, ctx: 60 }, { auth: 20, ctx: 40 }, rowsAt(width, 0), {
+                key: "auth",
+                budgets: ACCOUNT_BUDGETS,
+                middle,
+            });
+            if (long.keys.has("ctx")) expect(long.keys.has("auth"), `at ${width} px`).toBe(true);
+        }
+    });
+});
+
+describe("chooseFormsAt: a wider strip does not cut what a narrower one shows whole", () => {
+    // Lines as packed: under 360 px only the context reading's short form saves one; from 360 to 399 the account's
+    // does as well, and it comes first in the order.
+    const full = { auth: 150, ctx: 100 };
+    const compact = { auth: 20, ctx: 60 };
+    const middle = Object.fromEntries(ACCOUNT_BUDGETS.map((b) => [b, 20 + b]));
+    const ranked = { key: "auth", budgets: ACCOUNT_BUDGETS, middle };
+    const rowsFor = (widths: Record<string, number>, width: number) => {
+        if (width >= 400) return 2;
+        return widths.ctx <= 60 || (width >= 360 && widths.auth <= 100) ? 2 : 3;
+    };
+
+    it("keeps the account whole from 350 to 390 px", () => {
+        expect(chooseForms(COMPACT_ORDER, full, compact, (w) => rowsFor(w, 360), ranked).keys.has("auth")).toBe(true);
+        for (const width of [350, 360, 370, 380, 390]) {
+            const { keys } = chooseFormsAt(COMPACT_ORDER, full, compact, rowsFor, width, ranked);
+            expect([...keys], `at ${width} px`).toEqual(["ctx"]);
+        }
+    });
+
+    it("still cuts it where no narrower strip of as many lines shows it whole", () => {
+        const tight = (widths: Record<string, number>, width: number) => (width >= 400 || widths.auth <= 100 ? 2 : 3);
+        expect(chooseFormsAt(COMPACT_ORDER, full, compact, tight, 390, ranked).keys.has("auth")).toBe(true);
+    });
+});
+
+describe("middleTruncate: the organisation from the shortest name up", () => {
+    const at = (budget: number, organisation: string) => middleTruncate(`robin.asher@example.com (${organisation})`, budget);
+
+    it("tells two organisations of one address apart at every width a name is shown", () => {
+        for (const budget of [ACCOUNT_NAME_BUDGET, 12, 15, 18, ACCOUNT_FULL_BUDGET]) {
+            expect(at(budget, "Acme Team"), `at ${budget}`).toMatch(/\(Acme Team\)$/);
+            expect(at(budget, "Personal"), `at ${budget}`).toMatch(/\(Personal\)$/);
+        }
+    });
+
+    it("may drop it under the shortest name", () => {
+        expect(at(7, "Acme Team")).toBe("robin.…");
+    });
+});
+
+describe("chooseFormsAt: an address longer than its full form", () => {
+    // One line: the context reading's short form frees more than the account's would, so a narrow strip shortens it
+    // and draws the address whole (170) in the room; from 350 px both fit full, and the address would be cut again.
+    const full = { auth: 150, ctx: 200 };
+    const compact = { auth: 20, ctx: 60 };
+    const ranked = { key: "auth", budgets: ACCOUNT_BUDGETS, middle: { ...Object.fromEntries(ACCOUNT_BUDGETS.map((b) => [b, 20 + b])), 254: 170 } };
+    const rowsFor = (widths: Record<string, number>, width: number) => (widths.auth + widths.ctx <= width ? 1 : 2);
+
+    it("is whole at every width from the first that shows it whole", () => {
+        for (let width = 230; width <= 420; width++) {
+            const { keys, budget } = chooseFormsAt(COMPACT_ORDER, full, compact, rowsFor, width, ranked, ACCOUNT_SPARE_BUDGETS);
+            const roomy = spareBudget(keys, full, compact, (w) => rowsFor(w, width), ranked, ACCOUNT_SPARE_BUDGETS);
+            expect(budget ?? roomy, `at ${width} px`).toBe(254);
+            expect(keys.has("ctx"), `at ${width} px`).toBe(width < 370);
+        }
+    });
+});
+
+describe("chooseFormsAt: a sweep with every slot, lines packed as the strip packs them", () => {
+    // A 29-character address at 6.5 px a character beside 20 px of chip.
+    const chars = (n: number) => 20 + 6.5 * Math.min(n, 29);
+    const full = { runtime: 146, auth: chars(22), ctx: 155, stats: 102, hostShell: 76 };
+    const compact = { auth: 30, ctx: 52, stats: 94, hostShell: 39 };
+    const budgets = [...ACCOUNT_BUDGETS, ...ACCOUNT_SPARE_BUDGETS];
+    const ranked = { key: "auth", budgets: ACCOUNT_BUDGETS, middle: Object.fromEntries(budgets.map((b) => [b, chars(b)])) };
+    const rowsAtWidth = (widths: Record<string, number>, width: number) =>
+        lineCost(Object.keys(full).map((key) => ({ key, width: widths[key] ?? 0 })), width, 8);
+
+    it("never cuts the address where a narrower strip of as many lines shows it whole", () => {
+        const wholeFrom = new Map<number, number>();
+        for (let width = 300; width <= 900; width += 2) {
+            const { keys, budget } = chooseFormsAt(COMPACT_ORDER, full, compact, rowsAtWidth, width, ranked, ACCOUNT_SPARE_BUDGETS);
+            const count = (widths: Record<string, number>) => rowsAtWidth(widths, width);
+            const shown = budget ?? spareBudget(keys, full, compact, count, ranked, ACCOUNT_SPARE_BUDGETS);
+            const widths = Object.fromEntries(Object.entries(full).map(([k, v]) => [k, keys.has(k) ? compact[k as keyof typeof compact] : v]));
+            if (shown !== undefined) widths.auth = chars(shown);
+            const lines = Math.ceil(count(widths) - 1e-9);
+            if (widths.auth === chars(29)) {
+                if (!wholeFrom.has(lines)) wholeFrom.set(lines, width);
+            } else {
+                expect(wholeFrom.get(lines), `cut at ${width} px (${lines} lines)`).toBeUndefined();
+            }
+        }
+        expect(wholeFrom.size).toBeGreaterThan(0);
+    });
+});
+
+describe("chooseFormsAt: what it costs", () => {
+    // Made-up layouts, the same every run: strips of every slot with addresses of 14 to 40 characters.
+    const counted = (layouts: number) => {
+        let seed = 7;
+        const rnd = (a: number, b: number) => {
+            seed = (seed * 48271) % 2147483647;
+            return a + (seed % (b - a + 1));
+        };
+        const keys = ["runtime", "auth", "seat", "stats", "ctx", "hostShell"];
+        let calls = 0;
+        let most = 0;
+        const rowsAtWidth = (widths: Record<string, number>, width: number) => {
+            calls++;
+            const folded = foldLabelWidth(widths, widths[LABEL_KEY] ?? 0, 8);
+            return lineCost(keys.map((key) => ({ key, width: folded[key] ?? 0 })).filter((i) => i.width > 0), width, 8);
+        };
+        for (let c = 0; c < layouts; c++) {
+            const seat: Record<string, number> = c % 3 === 0 ? { seat: rnd(80, 160) } : {};
+            const full: Record<string, number> = { runtime: rnd(90, 200), stats: rnd(80, 200), ctx: rnd(70, 260), hostShell: rnd(60, 100), [LABEL_KEY]: rnd(30, 70), ...seat };
+            const compact: Record<string, number> = { auth: rnd(20, 34), stats: rnd(50, 70), ctx: rnd(40, 70), hostShell: rnd(28, 40), [LABEL_KEY]: 16, ...(c % 3 === 0 ? { seat: rnd(30, 70) } : {}) };
+            const long = c % 2 === 1;
+            const chars = long ? rnd(23, 40) : rnd(14, 22);
+            const px = (n: number) => 20 + 6.5 * Math.min(n, chars);
+            full.auth = px(22);
+            const middle = Object.fromEntries([...ACCOUNT_BUDGETS, ...ACCOUNT_SPARE_BUDGETS].map((b) => [b, px(b)]));
+            const order = COMPACT_ORDER.filter((k) => full[k]);
+            const ranked = { key: "auth", budgets: ACCOUNT_BUDGETS, middle };
+            for (let width = 280; width <= 900; width += 7) {
+                calls = 0;
+                chooseFormsAt(order, full, compact, rowsAtWidth, width, ranked, long ? ACCOUNT_SPARE_BUDGETS : undefined);
+                most = Math.max(most, calls);
+            }
+        }
+        return most;
+    };
+
+    it("counts rows no more than 300 times at any width", () => {
+        expect(counted(60)).toBeLessThanOrEqual(300);
     });
 });

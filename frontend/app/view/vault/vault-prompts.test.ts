@@ -25,12 +25,13 @@ describe("what the Vault may ask the person", () => {
         expect(vaultPromptNotes("darwin").join(" ")).toContain("Touch ID, or your Mac's password");
         expect(vaultPromptNotes("linux").join(" ")).toContain("ask for your login password each time");
         expect(vaultPromptNotes("darwin").join(" ")).toMatch(/first time.*Always Allow/);
-        expect(vaultPromptNotes("linux").join(" ")).toContain("keyring is locked");
+        expect(vaultPromptNotes("linux").join(" ")).toContain("keyring is locked, the Vault says so, and Unlock asks your desktop");
+        expect(vaultPromptNotes("linux").join(" ")).not.toContain("first time AgentMux uses");
     });
 
     it("warns before the first save only where something will ask", () => {
         expect(firstSaveNotice("win32")).toBeNull();
         expect(firstSaveNotice("darwin")).toContain("Always Allow");
-        expect(firstSaveNotice("linux")).toContain("keyring");
+        expect(firstSaveNotice("linux")).toBeNull();
     });
 });

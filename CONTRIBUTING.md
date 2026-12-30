@@ -76,6 +76,8 @@ Run `node scripts/preflight.mjs` from the repository root before the push. It ru
 
 A pull request that introduces a high or critical alert, or an error, from CodeQL cannot merge. Open the alert from the PR's checks, and fix the code it points at; most alerts go away with a small change, which belongs in the same PR. If you are sure the alert is a false positive, say why in the PR and ask a maintainer for a dismissal with that reason. Never dismiss an alert on your own PR. A path that holds only tests or developer-only tooling is left out of scanning in `.github/codeql/codeql-config.yml`; change that list only when a path truly holds nothing that ships, and say why in the PR.
 
+Rust is the exception: its scan takes too long to hold up a pull request, so it runs on `main` after the merge, and a pull request shows no new Rust alert. While a Rust alert is open, "Analyze (rust)" stays red on `main`, and a release is refused for a Rust alert the previous release did not have until it is fixed or dismissed.
+
 ## Project Structure
 
 AgentMux is a **four-process Rust desktop application** running a bundled Chromium (CEF) host.

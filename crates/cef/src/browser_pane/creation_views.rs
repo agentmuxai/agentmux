@@ -154,10 +154,15 @@ pub(crate) fn place_overlay(controller: &cef::OverlayController, window: Option<
 /// origin, was cut where that ran past the window's edge, and kept the cut size at its new origin: the
 /// page stayed short of its pane until the next layout change. With the origin first, the size is set
 /// where the pane ends up, so it is cut only if the rect itself is outside the window.
+///
+/// Then the origin again. CEF drops a change that would leave an overlay with empty bounds, so on one
+/// that has none yet (a pane opened into a hidden tab) the first origin is lost, and the size is set at
+/// the window's top left corner.
 #[cfg(any(not(target_os = "windows"), test))]
 fn place_at(controller: &impl OverlayPlace, rect: &Rect) {
     controller.set_origin(rect.x, rect.y);
     controller.set_extent(rect.width, rect.height);
+    controller.set_origin(rect.x, rect.y);
 }
 
 /// `add_overlay_view`'s `can_activate` for a pane's overlay.
@@ -651,7 +656,7 @@ pub(crate) fn resize_browser_pane_view_inner(
         // now. The full task below re-shows the pane, which makes CEF reset
         // its frame and needs a repair 50 ms later; run on every resize tick,
         // that kept panes ~0.3 s behind a window drag
-        // (ANALYSIS_MACOS_WINDOW_PAINT_2026_10_10.md §6.2).
+        // (ANALYSIS_MACOS_WINDOW_PAINT_2026_10_10 §6.2).
         let base = crate::browser_panes::bounds::layout_base(label);
         if crate::ui_tasks::move_shown_pane_overlay(&controller, overlay_wnum, &rect, base.as_ref()) {
             return None;
@@ -753,7 +758,7 @@ pub fn detach_browser_pane_view(state: &Arc<AppState>, label: &str) {
     crate::browser_panes::bounds::note_layout_base(label, None);
     #[cfg(not(target_os = "macos"))]
     crate::browser_panes::views_clip::forget(label);
-    let Some((_, controller)) = entry else {
+    let Some((window_label, controller)) = entry else {
         tracing::debug!(
             label = %label,
             "[browser-pane] views: detach requested but no OverlayController found"
@@ -787,7 +792,7 @@ pub fn detach_browser_pane_view(state: &Arc<AppState>, label: &str) {
         state
             .pending_overlay_destroy
             .lock()
-            .insert(label.to_string(), controller);
+            .insert(label.to_string(), (window_label, controller));
         host.close_browser(1);
         tracing::info!(
             label = %label,
@@ -826,7 +831,7 @@ mod place_tests {
     }
     use std::cell::Cell;
 
-    /// An overlay as CEF keeps one: every new bounds is cut to the window's.
+    /// An overlay as CEF keeps one: empty new bounds are dropped, and others are cut to the window's.
     struct Overlay {
         window: (i32, i32),
         bounds: Cell<(i32, i32, i32, i32)>,
@@ -837,6 +842,9 @@ mod place_tests {
             Self { window, bounds: Cell::new(bounds) }
         }
         fn cut(&self, (x, y, w, h): (i32, i32, i32, i32)) {
+            if w <= 0 || h <= 0 {
+                return;
+            }
             let (right, bottom) = ((x + w).min(self.window.0), (y + h).min(self.window.1));
             self.bounds.set((x, y, (right - x).max(0), (bottom - y).max(0)));
         }
@@ -875,6 +883,15 @@ mod place_tests {
         let overlay = Overlay::at((2689, 1470), (0, 0, 1334, 1470));
         place_at(&overlay, &rect(2000, 1000, 689, 470));
         assert_eq!(overlay.bounds.get(), (2000, 1000, 689, 470));
+    }
+
+    /// A pane opened into a hidden tab is made with an empty rect, and placed when its tab is shown.
+    #[test]
+    fn an_overlay_with_no_bounds_yet_takes_its_whole_rect() {
+        let overlay = Overlay::at((2689, 1470), (0, 0, 0, 0));
+        place_at(&overlay, &rect(0, 0, 0, 0));
+        place_at(&overlay, &rect(1349, 134, 661, 859));
+        assert_eq!(overlay.bounds.get(), (1349, 134, 661, 859));
     }
 
     #[test]

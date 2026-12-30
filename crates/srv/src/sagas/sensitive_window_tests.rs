@@ -204,7 +204,7 @@ async fn it_cannot_be_vetoed_once_it_is_under_way() {
     let id = reg.request("u-asker", "asker", "vault_always_allow", &facts(&[("entry", &unique), ("kind", "login")]), "", now_ms()).unwrap().id;
     reg.approve(&id, "super", now_ms()).unwrap();
     open(&state, &id, Duration::from_millis(10)).unwrap();
-    started.notified().await;
+    tokio::time::timeout(Duration::from_secs(10), started.notified()).await.expect("the operation never started");
     assert_eq!(status(&id).unwrap().status, "proceeding");
     assert_eq!(veto(&state, &id), "too_late");
     release.notify_one();
@@ -447,6 +447,10 @@ mod decide {
     /// is the same veto.
     #[tokio::test]
     async fn a_veto_shows_while_the_database_is_locked() {
+        // The registry keeps the file for good, and from then on no agent of another test's request is found in it.
+        if crate::test_support::ran_in_own_process() {
+            return;
+        }
         let mut h = harness(RpcContext::operator_for_tests());
         let state = h.state.clone();
         // Kept: the registry is this process's, and goes on using the file.
@@ -584,7 +588,7 @@ fn the_toast_names_what_happens_and_who_asked_but_never_a_fact() {
 #[test]
 fn an_asker_on_another_machine_is_not_told_by_a_note_and_that_is_not_a_failure() {
     // Its request is owned as `remote:<agent>@<machine>`: no pane here to put a note in. It reads the status.
-    assert!(!tell_one("remote:agenty@narko", "[AgentMux] nothing to deliver"));
+    assert!(!tell_one("remote:agenty@niche", "[AgentMux] nothing to deliver"));
 }
 
 // ---- A request that is asked again after a restart counts down only in front of a window of the person's.

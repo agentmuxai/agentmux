@@ -1051,6 +1051,51 @@ async fn a_feed_follows_its_agent_to_a_new_block() {
 }
 
 #[tokio::test]
+async fn a_computers_feed_ends_once_its_agent_has_run_nowhere_for_the_grace() {
+    let state = test_state();
+    let (name, block, _) = register_defined(&state, "viewer-gone");
+    append(&state, &block, "{\"n\":1}");
+    let lease = state.viewer.open_feed("dev", None).unwrap();
+    let mut probe = AgentProbe::of(&state, &name);
+    assert_eq!(probe.gone_after, None, "a phone's view stays");
+    probe.gone_after = Some(std::time::Duration::from_millis(200));
+    let mut stream = Box::pin(feed_stream(FeedSource::of(&state, &block), "claude".into(), None, lease, follow_timing(), probe));
+    next_bytes(&mut stream).await.unwrap();
+    assert_eq!(next_stream_event(&mut stream).await.unwrap().0, "snapshot");
+
+    let _ = state.reactive_handler.unregister_block(&block);
+    let (event, data) = next_stream_event(&mut stream).await.unwrap();
+    assert_eq!((event.as_str(), data["reason"].as_str()), ("reset", Some("gone")));
+    assert!(next_bytes(&mut stream).await.is_none(), "and the feed is closed");
+    assert_eq!(state.viewer.open_feeds(), 0);
+}
+
+#[tokio::test]
+async fn an_agent_that_is_back_within_the_grace_keeps_its_view() {
+    let state = test_state();
+    let (name, block, _) = register_defined(&state, "viewer-restarted");
+    append(&state, &block, "{\"n\":1}");
+    let lease = state.viewer.open_feed("dev", None).unwrap();
+    let mut probe = AgentProbe::of(&state, &name);
+    probe.gone_after = Some(std::time::Duration::from_millis(600));
+    let mut stream = Box::pin(feed_stream(FeedSource::of(&state, &block), "claude".into(), None, lease, follow_timing(), probe));
+    next_bytes(&mut stream).await.unwrap();
+    assert_eq!(next_stream_event(&mut stream).await.unwrap().0, "snapshot");
+
+    // Away twice, each time for less than the grace and together for more than it since the first: the count starts again.
+    for _ in 0..2 {
+        let _ = state.reactive_handler.unregister_block(&block);
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        state.reactive_handler.register_agent(&name, &block, None).unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(450)).await;
+    }
+    append(&state, &block, "{\"n\":2}");
+    let (event, data) = next_stream_event(&mut stream).await.unwrap();
+    assert_eq!(event, "append", "{data}");
+    assert_eq!(lines_of(&data), vec!["{\"n\":2}"]);
+}
+
+#[tokio::test]
 async fn a_feed_does_not_follow_its_agent_into_a_hidden_block() {
     let state = test_state();
     let (name, old_block, _) = register_defined(&state, "viewer-moved-hidden");

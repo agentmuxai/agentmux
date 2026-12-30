@@ -183,6 +183,20 @@ fn an_isolated_channel_is_offered_the_entries_it_lacks_and_imports_them_in_order
     assert!(import_sources_in(&fs, &channel, "channel:test").unwrap().sources.is_empty(), "nothing left to offer");
 }
 
+/// Importing is no restore: Memory's Removed list is where a deleted entry comes back from.
+#[test]
+fn an_entry_deleted_here_is_not_offered_for_import() {
+    let fs = FileStore::open_in_memory().unwrap();
+    shared_record(&fs);
+    let channel = Store::open_in_memory().unwrap();
+    let offer = import_sources_in(&fs, &channel, "channel:test").unwrap();
+    import(&fs, &channel, &offer.list_id, 0).unwrap();
+    assert!(channel.bundle_delete("g-rules").unwrap());
+    assert!(import_sources_in(&fs, &channel, "channel:test").unwrap().sources.is_empty());
+    assert_eq!(import(&fs, &channel, &offer.list_id, 0).unwrap(), ImportReport { added: 0, renamed: 0 });
+    assert!(channel.bundle_is_deleted("g-rules").unwrap());
+}
+
 /// An entry here is never overwritten; a clashing name is taken with the
 /// id's short form.
 #[test]

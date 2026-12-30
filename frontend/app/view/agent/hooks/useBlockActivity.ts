@@ -39,9 +39,17 @@ import { ObjectService } from "@/app/store/services";
 import { fireAndForget } from "@/util/util";
 import { MOS } from "@/app/store/global";
 import { isUsableTitle } from "@/app/store/ambient-title";
-import { META_AWAITING_USER, META_LAST_PROMPT, META_LAST_PROMPT_AT, META_RESTORED } from "@/app/store/swarm-line";
+import {
+    heuristicTitle,
+    META_AWAITING_USER,
+    META_LAST_PROMPT,
+    META_LAST_PROMPT_AT,
+    META_RESTORED,
+    META_RESTORED_FROM_PROMPT,
+} from "@/app/store/swarm-line";
 import { META_HUMAN_TURNS, resetHumanTurns } from "@/app/store/title-schedule";
 import { META_OSC_TITLE, META_SUGGESTION, META_TITLE, META_TITLE_AT, META_TITLE_TURN } from "@/app/store/meta-keys";
+import { clearSessionActivityState } from "./useAgentActivitySummary";
 
 interface UseBlockActivityOptions {
     blockId: string;
@@ -54,9 +62,21 @@ function clearActivity(blockId: string): void {
     // a fresh title exists. Without this a restart opened onto a blank row.
     // Block meta persists across a restart, so this needs no new store.
     // docs/specs/SPEC_AMBIENT_SWARM_SUMMARY_HARDENING_2026_10_02.md section 5.5.
-    const ended = MOS.getMuxObjectAtom<Block>(`block:${blockId}`)()?.meta?.[META_TITLE];
-    const restored = typeof ended === "string" && isUsableTitle(ended) ? ended.trim() : null;
+    const meta = MOS.getMuxObjectAtom<Block>(`block:${blockId}`)()?.meta;
+    const ended = meta?.[META_TITLE];
+    const existingRestored = meta?.[META_RESTORED];
+    const lastPrompt = meta?.[META_LAST_PROMPT];
+    const endedTitle = typeof ended === "string" && isUsableTitle(ended) ? ended.trim() : null;
+    const hasRestoredTitle =
+        meta?.[META_RESTORED_FROM_PROMPT] !== true &&
+        typeof existingRestored === "string" &&
+        isUsableTitle(existingRestored);
+    const promptFallback = !endedTitle && !hasRestoredTitle && typeof lastPrompt === "string"
+        ? heuristicTitle(lastPrompt)
+        : null;
+    const restored = endedTitle ?? promptFallback;
     resetHumanTurns(blockId);
+    clearSessionActivityState(blockId);
     fireAndForget(() =>
         ObjectService.UpdateObjectMeta(makeORef("block", blockId), {
             [META_OSC_TITLE]: null,
@@ -74,8 +94,14 @@ function clearActivity(blockId: string): void {
             // The title schedule counts this session's human turns from one.
             [META_HUMAN_TURNS]: null,
             // Only replaced by a title that was actually worth keeping: a session
-            // that never got one leaves the previous restored title in place.
-            ...(restored ? { [META_RESTORED]: restored } : {}),
+            // that never got one leaves the previous restored title in place, and
+            // falls back to the last message only when no usable title exists yet.
+            ...(restored
+                ? {
+                    [META_RESTORED]: restored,
+                    [META_RESTORED_FROM_PROMPT]: promptFallback ? true : null,
+                }
+                : {}),
         } as any)
     );
 }
@@ -86,11 +112,14 @@ function clearActivity(blockId: string): void {
  * `term:restored_summary` (`clearActivity`); a fresh session that carries
  * AgentMux's record of the same conversation is still about that goal, so the
  * title comes back rather than the next one starting from nothing. `null` when
- * there is a title already, or none worth restoring.
+ * there is a title already, when the restored summary came from the user's own
+ * message (a fallback must never become a generated title), or none is worth
+ * restoring.
  */
 export function titleToRestoreOnContinue(meta: Record<string, unknown> | undefined): string | null {
     const current = meta?.[META_TITLE];
     if (typeof current === "string" && isUsableTitle(current)) return null;
+    if (meta?.[META_RESTORED_FROM_PROMPT] === true) return null;
     const restored = meta?.[META_RESTORED];
     return typeof restored === "string" && isUsableTitle(restored) ? restored.trim() : null;
 }

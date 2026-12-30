@@ -92,7 +92,8 @@ fn remove_patterns(exclude: &Path, patterns: &[String]) -> std::io::Result<()> {
     if kept == existing {
         return Ok(());
     }
-    fs::write(exclude, kept)
+    // The list is the person's: a write cut off halfway must not cost them the rest of it.
+    crate::registry::atomic::rewrite_atomic(exclude, kept.as_bytes())
 }
 
 /// The repository root above `work_dir` (or `work_dir` itself) and the path of its `info/exclude`.

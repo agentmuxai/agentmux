@@ -25,21 +25,21 @@ import { SwarmSelectToggle } from "./swarm-select-toggle";
 afterEach(() => cleanup());
 
 const LOAP = "blk-loap";
-const MANOZ = "remote:lan:area54#1/stable/Manoz";
+const MANOZ = "remote:lan:atrium#1/stable/Manoz";
 
 const others: SwarmOtherInstances = {
-    hostname: "narko",
+    hostname: "niche",
     channel: "stable",
     hosts: [
         {
-            host_id: "host:narko",
-            display_name: "narko",
+            host_id: "host:niche",
+            display_name: "niche",
             tier: "host",
             channels: [{ channel: "dev", seen_at_ms: 1, stale: false, os: "windows", agents: [{ name: "Loap", block_id: LOAP }] }],
         },
         {
-            host_id: "lan:area54#1",
-            display_name: "Area54",
+            host_id: "lan:atrium#1",
+            display_name: "Atrium",
             tier: "lan",
             channels: [{ channel: "stable", seen_at_ms: 1, stale: false, os: "macos", agents: [{ name: "Manoz", block_id: "" }] }],
         },
@@ -173,12 +173,12 @@ describe("StopTargetRows", () => {
     });
 
     it("names an agent on another channel of this machine with its machine, platform and how it was found", () => {
-        expect(rows([LOAP]).map(text)).toEqual(["Loap narko · dev Windows this machine"]);
+        expect(rows([LOAP]).map(text)).toEqual(["Loap niche · dev Windows this machine"]);
     });
 
     it("lists an agent on another machine with why it can't be stopped, marked as left out", () => {
         const [row] = rows([MANOZ]);
-        expect(text(row)).toBe("Manoz Area54 macOS LAN can't stop: stopping an agent on another machine isn't supported yet");
+        expect(text(row)).toBe("Manoz Atrium macOS LAN can't stop: stopping an agent on another machine isn't supported yet");
         expect(row.classList.contains("swarm-fleet-confirm-target-row--unavailable")).toBe(true);
     });
 
@@ -192,12 +192,12 @@ describe("FleetResultPanel", () => {
         const entry: FleetResultEntry = {
             action: "broadcast",
             result: { succeeded: [LOAP], failed: [{ id: MANOZ, error: "can't message: no verified link to other machines yet" }], aborted_early: false, pending: [], held: [] },
-            labels: { [LOAP]: "Loap · narko · dev", [MANOZ]: "Manoz · Area54" },
+            labels: { [LOAP]: "Loap · niche · dev", [MANOZ]: "Manoz · Atrium" },
         };
         const model = { lastFleetResultAtom: () => entry, dismissFleetResult: () => {} } as unknown as SwarmViewModel;
         render(() => <FleetResultPanel model={model} />);
         const rows = [...document.querySelectorAll(".swarm-fleet-result-row")].map((r) => r.textContent!.replace(/\s+/g, " ").trim());
-        expect(rows).toEqual(["Loap · narko · dev", "Manoz · Area54 — can't message: no verified link to other machines yet"]);
+        expect(rows).toEqual(["Loap · niche · dev", "Manoz · Atrium — can't message: no verified link to other machines yet"]);
         expect(document.body.textContent).not.toContain("remote:lan");
     });
 

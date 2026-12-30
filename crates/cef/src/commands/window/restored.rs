@@ -8,7 +8,6 @@
 
 use std::sync::Arc;
 
-use agentmux_common::ipc::Rect;
 use serde_json::json;
 
 use crate::state::AppState;
@@ -22,41 +21,12 @@ fn saved_rect(args: &serde_json::Value) -> Option<(i32, i32, i32, i32)> {
     (rect.2 > 0 && rect.3 > 0).then_some(rect)
 }
 
-/// Whether the physical point `(x, y)` is on a monitor that is connected now.
-#[cfg(target_os = "windows")]
-fn on_a_monitor(x: i32, y: i32) -> bool {
-    use windows_sys::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTONULL};
-    let pt = windows_sys::Win32::Foundation::POINT { x, y };
-    !unsafe { MonitorFromPoint(pt, MONITOR_DEFAULTTONULL) }.is_null()
-}
-
-/// A rect a window is to be recreated at, as a new window is placed with it. On Windows it is `GetWindowRect`'s, in
-/// physical pixels, and placing is in DIP; elsewhere it already is what placing takes (macOS rows hold points).
-pub(super) fn as_placed(rect: Option<Rect>) -> Option<Rect> {
-    #[cfg(target_os = "windows")]
-    return rect.and_then(|r| in_dip(r, |x, y| on_a_monitor(x, y).then(|| crate::app::dpi_scale_at(x, y))));
-    #[cfg(not(target_os = "windows"))]
-    rect
-}
-
-/// `rect`, in physical pixels, as DIP on the monitor that holds its centre. `None` when none does (`scale_at` answers
-/// `None` off every monitor: one unplugged since, or a minimized window's rect), so the window takes the default place.
-#[cfg(any(target_os = "windows", test))]
-fn in_dip(rect: Rect, scale_at: impl Fn(i32, i32) -> Option<f32>) -> Option<Rect> {
-    let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
-    let scale = scale_at(rect.left + width / 2, rect.top + height / 2)?;
-    let dip = |v: i32| (v as f32 / scale).round() as i32;
-    let (left, top) = (dip(rect.left), dip(rect.top));
-    Some(Rect { left, top, right: left + dip(width), bottom: top + dip(height) })
-}
-
 /// `open_restored_window`: open a window onto `workspace_id`, a workspace a
 /// session restore rebuilt, at its saved position and size (`x`, `y`, `width`,
 /// `height`). Those come from srv's window row as `GetWindowRect` reported
-/// them, in physical pixels; a new window is placed in DIP, so they are scaled
-/// by the monitor the window was on. When that spot is on no monitor now (one
-/// unplugged since), or there is no saved size, or off Windows, the window
-/// opens where a new window goes.
+/// them, in physical pixels, and the window is put there in pixels
+/// (`placement`). When its monitor is gone (unplugged since), or there is no
+/// saved size, or on Linux, the window opens where a new window goes.
 pub fn open_restored_window(state: &Arc<AppState>, args: &serde_json::Value) -> Result<serde_json::Value, String> {
     let workspace_id = args
         .get("workspace_id")
@@ -64,20 +34,11 @@ pub fn open_restored_window(state: &Arc<AppState>, args: &serde_json::Value) -> 
         .filter(|ws| super::creation::is_object_id(ws))
         .ok_or("open_restored_window: invalid workspace_id")?;
     #[cfg(target_os = "windows")]
-    if let Some((x, y, w, h)) = saved_rect(args).filter(|&(x, y, _, _)| on_a_monitor(x, y)) {
-        let scale = crate::app::dpi_scale_at(x, y);
-        let dip = |v: i32| (v as f32 / scale).round() as i64;
-        tracing::info!(workspace_id, x, y, w, h, scale, "[window] reopening a restored window where it was");
-        return crate::commands::drag::open_window_at_position(
-            state,
-            &json!({
-                "workspaceId": workspace_id,
-                "width": dip(w),
-                "height": dip(h),
-                "tabAnchorX": dip(x),
-                "tabAnchorY": dip(y),
-            }),
-        );
+    if let Some(saved) = saved_rect(args) {
+        if let Some(place) = super::placement::restored_place(saved, &crate::app::all_screens()) {
+            tracing::info!(workspace_id, saved = ?saved, pixels = ?place.0, "[window] reopening a restored window where it was");
+            return super::placement::open_window_on(state, workspace_id, place);
+        }
     }
     // macOS: the row holds points (DIP), what CEF Views reports and takes, so there is no scale.
     // Whether a display still has that spot is checked where the window is built, on the UI thread
@@ -97,7 +58,7 @@ pub fn open_restored_window(state: &Arc<AppState>, args: &serde_json::Value) -> 
             }),
         );
     }
-    super::open_new_window(state, &json!({ "workspace_id": workspace_id }))
+    super::creation::open_new_window_now(state, &json!({ "workspace_id": workspace_id }))
 }
 
 /// Where a window about to be built goes: `rect` (`x, y, width, height`) when its centre is on a
@@ -118,23 +79,27 @@ pub(crate) fn keep_on_a_display(
 
 #[cfg(test)]
 mod tests {
-    use super::{in_dip, keep_on_a_display, saved_rect, Rect};
+    use std::sync::Arc;
+
+    use super::{keep_on_a_display, open_restored_window, saved_rect};
+    use crate::start_hidden::{Release, StartHidden};
+    use crate::state::{AppState, QuitReason, QuitState};
     use serde_json::json;
 
+    /// A login start holds "main" hidden. With no saved place the window opens as a new one does, and that must
+    /// not count as the person asking for a window: "main" would pop up and the workspace would get no window.
     #[test]
-    fn a_recreated_window_is_placed_in_dip() {
-        let rect = Rect { left: 600, top: 100, right: 1800, bottom: 900 };
-        let at_125 = in_dip(rect, |x, y| ((x, y) == (1200, 500)).then_some(1.25)).unwrap();
-        assert_eq!((at_125.left, at_125.top, at_125.right, at_125.bottom), (480, 80, 1440, 720), "960x640 at (480,80)");
-        let at_100 = in_dip(rect, |_, _| Some(1.0)).unwrap();
-        assert_eq!((at_100.left, at_100.top, at_100.right, at_100.bottom), (600, 100, 1800, 900));
-    }
+    fn restoring_a_window_does_not_release_a_login_starts_hold() {
+        let mut state = AppState::default();
+        state.start_hidden = StartHidden::new(true);
+        let state = Arc::new(state);
+        // Creation is refused before anything is built, so no CEF is needed.
+        state.host_state.lock().quit_state = QuitState::Draining { reason: QuitReason::LastWindowClosed };
 
-    #[test]
-    fn a_rect_on_no_monitor_takes_the_default_place() {
-        // Where Windows puts a minimized window.
-        let parked = Rect { left: -32000, top: -32000, right: -31840, bottom: -31972 };
-        assert!(in_dip(parked, |x, y| (x >= 0 && y >= 0).then_some(1.5)).is_none());
+        let opened = open_restored_window(&state, &json!({ "workspace_id": "ws-1" }));
+
+        assert!(opened.is_err(), "the held \"main\" was handed back instead of a window for ws-1: {opened:?}");
+        assert_eq!(state.start_hidden.release(), Release::LoadWillReveal, "\"main\" is still held");
     }
 
     #[test]

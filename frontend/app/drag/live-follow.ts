@@ -5,7 +5,7 @@
  * The picture that follows the cursor during a window-tab or pane drag, on Windows
  * (crates/cef/src/commands/live_follow.rs; docs/reports/REPORT_LIVE_TEAROFF_CHROME_STYLE_2026_11_04.md §5).
  * The drag is unchanged and nothing is torn off until release; the host's mouse hook moves the picture (a
- * window tab's once the cursor is below the tab strip, a pane's from its first move), and the real window
+ * window tab's while a release would tear it off, a pane's from its first move), and the real window
  * opens where it was last seen. The host drops the picture by itself when the drag ends, after a grace for
  * the window to open; `endLiveFollow` drops it as soon as the real window is up, or when the drag ends
  * with no window to open.
@@ -28,6 +28,8 @@ export interface LiveFollowSpec {
     offsetY: number;
     /** The viewport y below which a window tab's picture shows, DIP; none for a pane. */
     tearLineY?: number;
+    /** A window tab's picture also shows this far out of the window, above and beside it, DIP. */
+    tearMargin?: number;
     /**
      * A pane: the body of the layout its drag began in, in the viewport's CSS px, and the viewport's width. The
      * picture is not shown while the cursor is over it. None: shown everywhere from its first move.

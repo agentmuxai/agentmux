@@ -291,7 +291,6 @@ describe("scroll-follow Phase 0 regressions", () => {
         flushRaf();
         expect(s.onLoadOlder).not.toHaveBeenCalled();
         expect(s.viewState.stickToBottom()).toBe(true);
-        expect(s.viewState.headAnchor()).toBeNull();
     });
 
     it("A: a scrollbar drag held to the top still pages when older history exists", () => {

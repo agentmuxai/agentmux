@@ -155,7 +155,7 @@ export function seatsByAgent(
         seats.set(d.id, {
             role: d.seat.role,
             qualifier: optionalText(d.seat.qualifier),
-            // A lead on another machine is named as it was set ("AgentY@narko"), like srv's own summaries.
+            // A lead on another machine is named as it was set ("AgentY@niche"), like srv's own summaries.
             lead: leadId ? named(leadId) : null,
             ...(alsoIds.length > 0 ? { also_leads: alsoIds.map(named) } : {}),
             area: optionalText(d.seat.area),

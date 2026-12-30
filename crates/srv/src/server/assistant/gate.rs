@@ -34,14 +34,16 @@ const SHOWN: [&str; 14] = [
 pub(crate) struct Answer {
     pub text: String,
     pub is_error: bool,
+    /// The mail this answer carries, to leave the inbox once the answer has been accepted.
+    pub(super) handed: Option<super::mail::Handed>,
 }
 
 impl Answer {
     pub(super) fn ok(text: String) -> Self {
-        Self { text, is_error: false }
+        Self { text, is_error: false, handed: None }
     }
     pub fn refused(why: impl Into<String>) -> Self {
-        Self { text: why.into(), is_error: true }
+        Self { text: why.into(), is_error: true, handed: None }
     }
 }
 
@@ -179,6 +181,15 @@ fn shown(item: &Value) -> Value {
     Value::Object(out)
 }
 
+/// `out` with `yours` set when the connection holds `item` now, so a new session sees which tasks are its own.
+fn marked(mut out: Value, item: &Value, entry: &Entry) -> Value {
+    let said = |key: &str| item.get(key).and_then(Value::as_str).unwrap_or("");
+    if said("claimed_by") == entry.holder() && matches!(said("state"), "claimed" | "blocked") {
+        out["yours"] = true.into();
+    }
+    out
+}
+
 /// A task as `list` shows it: without the two fields that can be any length, so the answer stays one an assistant can take
 /// in whole. `get` answers with them.
 fn listed(item: &Value) -> Value {
@@ -202,7 +213,7 @@ fn list(state: &AppState, entry: &Entry, asked: &str) -> Answer {
     };
     match items_of(state, entry, filter, LOOKUP_LIMIT) {
         Ok(items) => {
-            let tasks: Vec<Value> = items.iter().take(LIST_LIMIT).map(listed).collect();
+            let tasks: Vec<Value> = items.iter().take(LIST_LIMIT).map(|item| marked(listed(item), item, entry)).collect();
             // The numbers of the rest, so an old task is not out of sight: `get` takes each.
             let rest: Vec<&Value> = items.iter().skip(LIST_LIMIT).filter_map(|i| i.get("num")).collect();
             let answer = json!({
@@ -271,7 +282,7 @@ fn get(state: &AppState, entry: &Entry, id: &str) -> Answer {
     }
     match find(state, entry, id) {
         Ok(Some(task)) => {
-            let mut out = shown(&task);
+            let mut out = marked(shown(&task), &task, entry);
             let work_id = task.get("id").and_then(Value::as_str).unwrap_or("");
             if let Some(reason) = sent_back_reason(state, entry, work_id) {
                 out["sent_back"] = reason.into();

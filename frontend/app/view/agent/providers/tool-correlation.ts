@@ -17,7 +17,7 @@ import type { ToolCallEvent, ToolResultEvent } from "../../../agent-model/types"
  * single-place fix; the genuinely provider-specific part — pulling the
  * name / id / params out of each wire format — stays in the translators.
  *
- * See docs/analysis/ANALYSIS_CODEBASE_ARCHITECTURE_AUDIT_2026_06_18.md (A7).
+ * See ANALYSIS_CODEBASE_ARCHITECTURE_AUDIT_2026_06_18 (A7).
  */
 export class ToolCorrelator {
     private nameById = new Map<string, string>();

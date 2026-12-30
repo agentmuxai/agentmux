@@ -80,6 +80,8 @@ export interface KanbanCardPr {
     updated_at: number;
     /** Where the link came from: `holder`, `hand_in`, `event`, `read` or `person`. */
     source: string;
+    /** The id of the agent who linked it, while holding the task or handing it in. Absent when that was not recorded. */
+    linked_by?: string;
     /** Taken off the card by the holder or a person (srv keeps it so no event puts it back). */
     unlinked?: boolean;
     /** Whether srv follows it (false: a private repository with no GitHub connection). */
@@ -396,6 +398,8 @@ export interface KanbanNeedsCounts {
 /** Answer of `kanban.list` with `counts_only: true`. */
 export interface KanbanCountsAnswer {
     counts?: KanbanNeedsCounts;
+    /** The counted tasks, when asked for with `needs_tasks`; absent from an older srv. */
+    tasks?: KanbanTask[];
     now?: number;
 }
 
@@ -448,6 +452,14 @@ export interface KanbanTaskDetail {
     media?: KanbanMediaItem[];
     /** Where the task's tokens went (absent from an older srv, or for a task with no spend counted). */
     tokens_detail?: KanbanTokensDetail;
+    /** The task's current gate marks, newest first (absent with none, or from an older srv). */
+    gate_marks?: KanbanTaskGateMark[];
+}
+
+/** One of a task's gate marks, with its gate's id and name (`kanban.task`). */
+export interface KanbanTaskGateMark extends KanbanGateMark {
+    gate: string;
+    label: string;
 }
 
 /** A set of task totals as a median and a 90th percentile (`kanban.tokens`). */

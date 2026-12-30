@@ -36,6 +36,8 @@ export interface LoginAttempt {
     /** Retry the failed turn on success (true), or send the startup
      *  sequence instead (false: no turn ever ran). */
     retryAfterLogin: boolean;
+    /** The pane said signed out when the sign-in was asked for: a failed one puts that back, and only then. */
+    startedSignedOut: boolean;
     /** Still counted in `recoveryFlows`. Released early on success so the
      *  retried send doesn't see `loginWaiting()` still true. */
     holdsRecoverySlot: boolean;
@@ -113,7 +115,7 @@ export type LoginStep =
  *  that couldn't be found (the hook supplies the text). */
 export type LoginFailure =
     | { kind: "save-failed" }
-    | { kind: "not-detected"; stage: "link" | "inapp" | "terminal" | "terminal-closed" }
+    | { kind: "not-detected"; stage: "link" | "inapp" | "terminal" | "terminal-closed" | "unchanged" }
     | { kind: "not-stored"; why: NotStoredWhy }
     | { kind: "unavailable" }
     | { kind: "error"; message: string };

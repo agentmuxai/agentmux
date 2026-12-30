@@ -186,7 +186,7 @@ const AGENT: &[Param] = &[
         .default(r#"{"workingDirectory":""}"#),
     p("output_schema", Ty::Object, "Answer shape", "A schema the agent's answer must fit (types string, number, boolean, enum, max); the answer is read as {{this.output}} and its fields."),
     p("max_turns", Ty::Int, "Turn limit", "At most this many turns.").range(1.0, 1000.0),
-    p("allow_commands", Ty::Any, "Allowed commands", "true, or a list of command lines the agent may run. Any value here makes the node write outside AgentMux for the Rule of Two.").as_written(),
+    p("allow_commands", Ty::Any, "Allowed commands", "true, or a list of commands the agent may run, one per entry: a line joined with && or a pipe is checked part by part. Any value here makes the node write outside AgentMux for the Rule of Two.").as_written(),
     TIMEOUT,
 ];
 const MESSAGE: &[Param] = &[
@@ -239,7 +239,7 @@ const SPAWN: &[Param] = &[
 ];
 const API: &[Param] = &[
     p("url", Ty::Text, "URL", "The address, https. {{references}} are filled in. Text from outside may not choose the scheme or host of a call that carries a credential or changes something.").req().default(r#""""#),
-    p("method", Ty::Text, "Method", "GET and HEAD read; any other method writes outside AgentMux.").default(r#""GET""#).choices(&["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"]).any_case(),
+    p("method", Ty::Text, "Method", "GET, HEAD and OPTIONS read; any other method writes outside AgentMux, and the step fails when the answer is not 2xx.").default(r#""GET""#).choices(&["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"]).any_case(),
     p("headers", Ty::Object, "Headers", "Header names and values (text). Names are fixed; values may use {{references}}. Authorization comes from `auth`, never from here.").default("{}"),
     p("body", Ty::Text, "Body", "The request body as text; {{references}} are filled in.").default(r#""""#),
     p("auth", Ty::Object, "Credential", "{ \"vault\": \"<entry id>\", \"as\": \"bearer\" or \"header:<Name>\" }. A reference to a Vault entry; the value is added when the call is sent and is never in the graph."),

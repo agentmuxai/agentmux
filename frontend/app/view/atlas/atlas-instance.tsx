@@ -6,6 +6,7 @@
 
 import { attentionMemo } from "@/app/attention/attention";
 import type { PaneTabHostContext, PaneTabInstance } from "@/app/store/pane-tab-registry";
+import { endBroadcastDraft } from "../swarm/swarm-broadcast";
 import { SwarmViewModel } from "../swarm/swarm-model";
 import { AtlasView } from "./atlas-view";
 import { useAtlasData, type AtlasData } from "./atlas-model";
@@ -31,6 +32,9 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
     return {
         component: () => <AtlasView data={heldWhileHidden(data)} ctx={ctx} />,
         liveTitle: () => ({ text: "Atlas" }),
-        dispose: () => model.dispose(),
+        dispose: () => {
+            endBroadcastDraft(model);
+            model.dispose();
+        },
     };
 }

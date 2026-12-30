@@ -242,6 +242,17 @@ impl Store {
         Ok(())
     }
 
+    /// [`Store::supervisor_log_followed`] for the turn a reminder of an initiative started.
+    pub fn supervisor_log_followed_reminder(&self, block_id: &str, calls: i64) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap();
+        ensure_log(&conn)?;
+        conn.execute(
+            "UPDATE db_supervisor_log SET followed = ?1 WHERE id = (SELECT id FROM db_supervisor_log WHERE block_id = ?2 AND outcome = 'reminded' AND followed IS NULL ORDER BY at_ms DESC, id DESC LIMIT 1)",
+            params![calls, block_id],
+        )?;
+        Ok(())
+    }
+
     /// Replace the stored hour with `sent`, as (reservation number, unix ms).
     pub fn supervisor_hour_save(&self, sent: &[(u64, u64)]) -> Result<(), StoreError> {
         let mut conn = self.conn.lock().unwrap();

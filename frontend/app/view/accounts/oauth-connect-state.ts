@@ -5,7 +5,7 @@
 // the polling, Connect, Reconnect's auto-start, Replace and Cancel. The pieces are made in the order the
 // panel always made them: the order effects and the clean-up are registered in is part of what it does.
 
-import { createEffect, createSignal, on, onCleanup } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, untrack } from "solid-js";
 
 import { RpcApi, type OAuthFlowStatus } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -37,12 +37,16 @@ export interface OAuthConnectPanelProps {
     accountId?: string;
     /** Scopes beyond the provider's base ones. */
     scopes?: string[];
+    /** The address the provider's account picker starts on (a new connection for one already connected). */
+    loginHint?: string;
     /** Start once the client is known, without a Connect click (a Reconnect). */
     autoStart?: boolean;
     /** Prefills the client id if the user has to enter the client again. */
     clientIdHint?: string;
     /** Connect with AgentMux's own client, whatever client the person saved (the GitHub App choice). */
     useBuiltinClient?: boolean;
+    /** Called as a sign-in starts running, and as it stops: cancelled, failed, succeeded or unmounted. */
+    onRunning?: (running: boolean) => void;
     /** Called once the backend reports success (account already created or updated). */
     onConnected: (result: OAuthConnectResult) => void;
     /** Shows a Cancel button beside Connect. */
@@ -78,6 +82,32 @@ function createPendingStart(onCancel: (sid: string) => void) {
     };
 }
 
+/** How often a panel that is gone asks again about a sign-in srv was past cancelling. */
+const LEFT_POLLS = 10;
+
+/**
+ * Ends the sign-in of a panel that is gone. srv announces the account before the sign-in reads as done, so the change
+ * can remove the panel first: where it is too late to cancel, what the provider left out is still recorded.
+ */
+async function leaveSession(sid: string): Promise<void> {
+    try {
+        const { cancelled } = await RpcApi.AccountOAuthCancelCommand(TabRpcClient, { sessionId: sid });
+        // Cancelled or already over: one look says which. Refused: srv is writing the account, so its end is waited for.
+        for (let looks = cancelled === false ? LEFT_POLLS : 1; looks > 0; looks--) {
+            const s = await RpcApi.AccountOAuthPollCommand(TabRpcClient, { sessionId: sid });
+            if (s.status === "success") return setOAuthNote(s.accountId, { missingScopes: s.missingScopes ?? [] });
+            if (!stillRunning(s)) return;
+            await new Promise((again) => window.setTimeout(again, POLL_INTERVAL_MS));
+        }
+    } catch {
+        // srv is gone, or no longer knows the session: there is nothing to record.
+    }
+}
+
+/** A status with more to come: srv is still waiting on the browser or the provider. */
+const stillRunning = (s: OAuthFlowStatus | null): boolean =>
+    s != null && s.status !== "success" && s.status !== "failed" && s.status !== "confirm-user";
+
 /** The flow's session, its status, and the polling that follows it to its end. */
 function createFlowSession(props: OAuthConnectPanelProps) {
     const [sessionId, setSessionId] = createSignal<string | null>(null);
@@ -101,27 +131,25 @@ function createFlowSession(props: OAuthConnectPanelProps) {
         }
     };
 
-    const isRunning = (): boolean => {
-        const s = status();
-        return s != null && s.status !== "success" && s.status !== "failed" && s.status !== "confirm-user";
-    };
+    const isRunning = () => stillRunning(status());
 
     onCleanup(() => {
         stopPolling();
         pending.cancel();
         const sid = sessionId();
         // Best-effort: release the backend session if we leave mid-flow.
-        if (sid && isRunning()) cancelSession(sid);
+        if (sid && isRunning()) void leaveSession(sid);
     });
 
     const finishSuccess = async (s: Extract<OAuthFlowStatus, { status: "success" }>) => {
         const missingScopes = s.missingScopes ?? [];
-        setOAuthNote(s.accountId, { missingScopes });
         await refreshAccountCache();
         props.onConnected({ accountId: s.accountId, missingScopes, email: s.email });
     };
 
     const applyStatus = (s: OAuthFlowStatus, sid: string) => {
+        // What was left out is recorded before the status says success: the panel may be gone as soon as it does.
+        if (s.status === "success") setOAuthNote(s.accountId, { missingScopes: s.missingScopes ?? [] });
         setStatus(s);
         if (s.status === "url-available" && !opened && !stopped) {
             opened = true;
@@ -165,7 +193,7 @@ function createFlowSession(props: OAuthConnectPanelProps) {
 
     return {
         sessionId, setSessionId, status, setStatus, busy, setBusy, localError, setLocalError,
-        stopPolling, applyStatus,
+        stopPolling, applyStatus, isRunning,
         cancelStarting: pending.cancel, waitingFor: pending.waitingFor, startingAny: pending.startingAny, answered: pending.answered,
         /** A new connect: the URL may open again, and polling may run. Answers the id it asks srv to use. */
         begin: (): string => {
@@ -215,6 +243,7 @@ function createConnect(
                 accountId: props.accountId,
                 scopes: scopes.length > 0 ? scopes : undefined,
                 replaceGithubUser: opts?.replaceGithubUser || undefined,
+                loginHint: props.loginHint,
                 sessionId: asked,
                 ...picked.fields,
             });
@@ -252,6 +281,13 @@ export function createOAuthConnect(props: OAuthConnectPanelProps, info: OAuthSer
     const { sessionId, setSessionId, status, setStatus, localError, setLocalError, stopPolling } = flow;
 
     const connect = createConnect(props, info, client, flow);
+
+    // From Connect until the attempt is over, however it ends: a parent may keep the panel only that long.
+    const running = createMemo(() => flow.busy() || flow.isRunning());
+    createEffect(on(running, (now) => props.onRunning?.(now), { defer: true }));
+    onCleanup(() => {
+        if (untrack(running)) props.onRunning?.(false);
+    });
 
     // GitHub through AgentMux's own App needs the Cloud sign-in: say so, with the sign-in, in place of Connect.
     const needsCloud = () =>

@@ -21,11 +21,18 @@ const MINUTE = 60 * 1000;
 /** How far back a slot is looked for: more than a week, the longest cron used. */
 const LOOKBACK = 8 * 24 * HOUR;
 
-/** The workflows to watch: the file, how late its run may be before it is started, and the inputs a started run needs. */
+/**
+ * The workflows to watch: the file, how late its run may be before it is started, and the inputs a started run needs.
+ *
+ * The nightlies get nine hours because GitHub starts them that late: from 17 to 27 December 2026 each came every day, 5.8 to
+ * 9.7 hours after its time, 21 of the 22 within nine. With four hours the watchdog had started one already, so each ran twice
+ * a day on all platforms. A late run can't end itself when one is there: the release check and the memory soak read the
+ * newest run, and would find one that built nothing.
+ */
 export const WATCHED = [
     { file: "actions-cache-cleanup.yml", graceHours: 2, inputs: { dry_run: "false" } },
-    { file: "ci-nightly-build.yml", graceHours: 4, inputs: {} },
-    { file: "ci-nightly-artifacts.yml", graceHours: 4, inputs: {} },
+    { file: "ci-nightly-build.yml", graceHours: 9, inputs: {} },
+    { file: "ci-nightly-artifacts.yml", graceHours: 9, inputs: {} },
 ];
 
 const FIELDS = [

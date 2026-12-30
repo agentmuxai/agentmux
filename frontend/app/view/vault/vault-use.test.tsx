@@ -17,6 +17,7 @@ vi.mock("@/app/store/mps", () => ({ onMuxEvent: () => () => {} }));
 const use = (over: Partial<UseRequest> = {}): UseRequest => ({
     id: "use-1",
     agent: "Agent1",
+    agent_uid: "",
     entry_id: "ssn-alex",
     entry_label: "Alex",
     what: "Social Security number",
@@ -761,6 +762,7 @@ describe("the Requests list's answers", () => {
             expect(card!.hasAttribute("data-operator-item")).toBe(true);
         }
         expect(document.querySelector(".vault-requests")!.hasAttribute("data-operator-only")).toBe(false);
+        expect(document.querySelector(".vault-request-text")!.textContent, "the kind as the form names it").toContain("Agent1 asks for Mail key (API key or token)");
     });
 });
 
@@ -781,7 +783,9 @@ describe("the question about a password an agent typed itself", () => {
         const text = dialog.textContent ?? "";
         expect(text).toContain("The new password was typed into the password-change form on");
         expect(text).toContain("vale typed the new password, so it knows it.");
-        expect(text).toContain("If you don't save it, the password in your Vault may no longer work.");
+        expect(text).toContain("If you don't save it, the password in your Vault for this site may stop working.");
+        // What a no costs comes first: in a narrow pane the rest of the card can be below the fold.
+        expect(text.indexOf("the password in your Vault for this site may stop working")).toBeLessThan(text.indexOf("The new password was typed"));
         expect(text).toContain("the old one is kept in the entry's history");
         expect(document.body.textContent).toContain("vale changed your password on shop.example. Save the new one?");
         for (const untrue of ["wants to change", "The Vault makes", "the Vault makes", "never sees it", "ID and card details", "says:", "asked because"]) {

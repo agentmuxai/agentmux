@@ -1048,7 +1048,7 @@ fn escape_query_value(s: &str) -> String {
 /// into a second floating window — the "double tear-off" bug). Same
 /// pattern as the main window's `useWindowDrag` hook.
 ///
-/// See `docs/analysis/ANALYSIS_FLOATING_PANE_HEADER_DRAG_2026-05-27.md`.
+/// See `ANALYSIS_FLOATING_PANE_HEADER_DRAG_2026-05-27`.
 #[cfg(target_os = "windows")]
 unsafe extern "system" fn floating_pane_wndproc(
     hwnd: *mut std::ffi::c_void,
@@ -1177,14 +1177,7 @@ unsafe extern "system" fn floating_pane_wndproc(
 unsafe fn size_frontend_browser(hwnd: *mut std::ffi::c_void) {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-    // Walk the sibling Z-order from topmost (GW_CHILD) to the
-    // bottom-most direct child = the frontend browser.
-    let mut frontend = GetWindow(hwnd, GW_CHILD);
-    let mut next = frontend;
-    while !next.is_null() {
-        frontend = next;
-        next = GetWindow(next, GW_HWNDNEXT);
-    }
+    let frontend = reveal::frontend_child(hwnd);
     if !frontend.is_null() {
         let mut rc = std::mem::zeroed::<windows_sys::Win32::Foundation::RECT>();
         if GetClientRect(hwnd, &mut rc) != 0 {
@@ -1275,12 +1268,9 @@ fn adopt_floater_window(
 
     let _ = CLOSE_ASK_STATE.set(state.clone());
 
-    // Bind the outer HWND in the reducer's `window_hwnds` under the floater's label. Without this,
-    // `resolve_window_hwnd(label)` falls through to the reducer-registry path which goes host.window_handle()
-    // (returns the CEF inner WS_CHILD) → GetAncestor(GA_ROOT), and in our setup GA_ROOT lands on MAIN's HWND (not
-    // the outer floater), so any close_window_by_label("floating-…") would actually post WM_CLOSE to MAIN and
-    // cascade-destroy every owned floater. Capturing the known-good outer HWND here makes the cache lookup in
-    // resolve_window_hwnd return the right window for floater-targeted IPCs.
+    // Bind the outer HWND in the reducer's `window_hwnds` under the floater's label: the only place a floater is found
+    // by its label (`own_window`). Its browser's host.window_handle() is the CEF inner WS_CHILD, and GetAncestor(GA_ROOT)
+    // from there can land on MAIN's HWND, so a close of "floating-…" would close MAIN with every owned floater.
     state.bind_window_hwnd(label, outer_hwnd as isize);
     // Register in the global cascade registry so the main-window WM_ACTIVATE/WM_SIZE/WM_DESTROY hook can reach this
     // floater. parent_main_hwnd binds it to its source window, so the hook only cascades its own floaters (not

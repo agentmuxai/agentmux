@@ -8,12 +8,16 @@
 //! other input can make it so:
 //!
 //! - the caller is the lead of the agent the message waits on, and is not the message's sender;
+//! - no check srv made of the message failed, whatever its label says: the label is one word for all the checks. When it is
+//!   not known which failed, the person decides;
 //! - the sender's trust is one of the two that mean "nothing was checked" (`self-declared`, `network-claimed`): any proven or failed
 //!   label, another person's agent included, keeps the message with the person;
 //! - srv matched the sender to a record it holds itself (a drone's run, a running agent, a task);
 //! - the message asks for none of the things the person keeps: a release, a deploy, spending, deleting a secret, a credential value.
 //!
 //! A trust label this code does not know is refused, so a label added later is kept with the person until it is named here.
+
+use super::types::FailedChecks;
 
 /// The trust labels whose message a lead may confirm: nothing about the sender was checked, so what the lead checks is srv's own
 /// record of the sender, not the message.
@@ -24,6 +28,8 @@ pub const CONFIRMABLE_TRUST: [&str; 2] = ["self-declared", "network-claimed"];
 pub struct Waiting<'a> {
     /// The `TRUST=` label the message was delivered with.
     pub trust: &'a str,
+    /// The checks of it that failed; `None` when that is not known (recorded before they were kept, or unreadable).
+    pub failed: Option<FailedChecks>,
     /// The sensitive action the message declares (its Jekt v2 `sensitive_action`), if any.
     pub action: Option<&'a str>,
     /// The words ask for a credential value (the keyword scan, run by the caller).
@@ -50,6 +56,10 @@ pub enum Refused {
     NotTheLead,
     /// The message is the lead's own (the lead, or the caller, is its sender).
     OwnMessage,
+    /// These checks of the message failed.
+    CheckFailed(FailedChecks),
+    /// Which checks of the message failed is not known.
+    ChecksUnknown,
     /// Another person's agent, a sender that was proven, or one whose check failed: the person's to decide.
     PersonKeeps,
     /// The message asks for a release, a deploy, spending, deleting a secret or a credential value.
@@ -60,14 +70,19 @@ pub enum Refused {
 
 impl Refused {
     /// The sentence for the lead.
-    pub fn say(self) -> &'static str {
-        match self {
+    pub fn say(self) -> String {
+        let why = match self {
+            Refused::CheckFailed(failed) => {
+                return format!("a check of this message failed ({}): only the person can confirm it. Dismiss it, or pass it to the person", failed.say());
+            }
+            Refused::ChecksUnknown => "AgentMux did not keep whether a check of this message failed: only the person can confirm it. Dismiss it, or pass it to the person",
             Refused::NotTheLead => "only the lead of the agent this message waits on can confirm it",
             Refused::OwnMessage => "an agent does not confirm its own message: dismiss it, or pass it to the person",
             Refused::PersonKeeps => "this sender was proven, or failed a check, or is another person's agent: only the person can confirm it. Dismiss it, or pass it to the person",
             Refused::SensitiveClass => "this asks for a release, a deploy, spending money, deleting a secret or a credential: only the person can confirm it. Dismiss it, or pass it to the person",
             Refused::NoRecord => "srv has no record of this sender to check it against: dismiss it, or pass it to the person",
-        }
+        };
+        why.to_string()
     }
 }
 
@@ -85,8 +100,14 @@ pub fn may_confirm(message: &Waiting<'_>, who: &Parties) -> Result<(), Refused> 
     if who.caller_is_sender || who.lead_is_sender {
         return Err(Refused::OwnMessage);
     }
+    if let Some(failed) = message.failed.filter(|failed| failed.any()) {
+        return Err(Refused::CheckFailed(failed));
+    }
     if !CONFIRMABLE_TRUST.contains(&message.trust) {
         return Err(Refused::PersonKeeps);
+    }
+    if message.failed.is_none() {
+        return Err(Refused::ChecksUnknown);
     }
     if names_an_action(message.action) || message.asks_credential {
         return Err(Refused::SensitiveClass);

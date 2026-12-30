@@ -9,9 +9,9 @@ import { createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import type { AgentViewModel } from "../agent-model";
 import type { SlashCommand } from "../commands/types";
 import { getAttachmentDraft } from "../attachments/attachment-draft";
-import { claimComposer } from "../composer-owner";
+import { claimComposer, forgetDraftIfPaneLeaves } from "../composer-owner";
 import { useComposerRestore } from "../composer-restore";
-import { getSentHistory } from "../reload-persistence";
+import { getSentHistory, getStashedDraft } from "../reload-persistence";
 import { agentHistory, historyAgentId, movedCursor, watchAgentHistory } from "../agent-input-history";
 import { useComposerPaste } from "../hooks/useComposerPaste";
 import { useComposerFocusHandle, useComposerVoiceHandle } from "../hooks/useComposerHandles";
@@ -85,7 +85,7 @@ function createSentHistory(props: AgentFooterProps, draftBlockId: string | undef
         : draftBlockId
           ? getSentHistory(draftBlockId)
           : [];
-    const hist = { pos: sentHistory.length, draft: "" };
+    const hist = { pos: sentHistory.length, draft: draftBlockId ? getStashedDraft(draftBlockId) : "" };
     const [historySearch, setHistorySearch] = createSignal(false); // Ctrl+R
     if (historyAgent) {
         onCleanup(
@@ -114,7 +114,7 @@ export function createAgentFooter(props: AgentFooterProps) {
     // Uncontrolled textarea: the DOM owns the value, and the value is read through the ref on send, so
     // the component tree does not re-render on every keystroke. Auto-resize is CSS alone
     // (`field-sizing: content` on .agent-input): a JS `scrollHeight` read forced a synchronous layout on
-    // every keystroke (~22ms in the agent pane, docs/analysis/agent-typing-lag-trace-2026-04-12.md).
+    // every keystroke (~22ms in the agent pane, agent-typing-lag-trace-2026-04-12).
     // The one onInput handler is tightly scoped (docs/specs/SPEC_TOOL_OVERLAY_AND_SCROLL_ON_TYPE_2026_04_13.md §3.4).
     let textareaRef: HTMLTextAreaElement | undefined;
     const setTextarea = (el: HTMLTextAreaElement) => {
@@ -172,6 +172,9 @@ export function createAgentFooter(props: AgentFooterProps) {
     });
     useComposerRestore(draftBlockId, () => textareaRef, (text) => setComposerValue(c, text));
     onMount(() => restoreDraftOnMount(c));
+    onCleanup(() => {
+        if (c.draftBlockId && c.historyAgent) forgetDraftIfPaneLeaves(c.draftBlockId, c.historyAgent);
+    });
 
     useComposerVoiceHandle(props.viewModel, () => textareaRef, () => {
         // Only a message that went is said to have: an empty box, or a send held back, keeps its own hint.

@@ -119,6 +119,10 @@ export function scopeVars(derived: DerivedBackdrop, ansi?: AnsiColours): ScopeVa
         "--ink-focus": ink.focus,
         "--ink-hover": ink.hover,
         "--ink-selected": ink.selected,
+        // The jump's mark is one yellow everywhere. A pale pane needs its dark line and a dark pane does not, whatever
+        // the window's theme is.
+        "--jump-mark-edge": derived.scheme === "light" ? "var(--jump-mark-edge-pale)" : "transparent",
+        "--jump-mark-outline": derived.scheme === "light" ? "1px" : "0px",
     };
     for (const [token, value] of Object.entries(SURFACE_TOKEN_MAP)) vars[token] = value;
     for (const [token, source] of Object.entries(INK_TOKEN_MAP)) vars[token] = `var(${source})`;

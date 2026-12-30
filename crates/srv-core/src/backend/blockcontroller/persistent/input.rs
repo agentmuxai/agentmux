@@ -36,12 +36,16 @@ impl PersistentSubprocessController {
     /// update and this write, so no concurrent sender or watchdog tick can
     /// slip between them.
     ///
+    /// `whose`: who the message is from and when it expires, for one that is not
+    /// to be lost when the process ends before it began with it (`cli_native::sent`).
+    ///
     /// On success the line is also tracked into the current generation's
     /// resume retry batch, so every write site (the send path and the
     /// watchdog) gets it without having to remember to.
     pub(super) fn try_write_stdin_locked(
         inner: &mut PersistentInner,
         line: &str,
+        whose: Option<(&RecordOrigin, Option<i64>)>,
     ) -> Result<(), String> {
         // reagentx P1 on PR #2360 (sixth review pass, round 7):
         // `spawn_process` sets `stdin_tx` synchronously, well before the
@@ -73,8 +77,18 @@ impl PersistentSubprocessController {
             .stdin_tx
             .as_ref()
             .ok_or("persistent process not running")?;
-        tx.try_send(line.to_string())
-            .map_err(|e| format!("stdin send failed: {e}"))?;
+        let tx = tx.clone();
+        let seq = inner.take_next_message_seq();
+        let kept = whose.map(|(record, expires_at_ms)| inner.sent.keep(line, record, expires_at_ms, seq));
+        tx.try_send(kept.clone().unwrap_or_else(|| line.to_string())).map_err(|e| {
+            if let Some(kept) = &kept {
+                inner.sent.not_sent(kept);
+            }
+            format!("stdin send failed: {e}")
+        })?;
+        if let Some((record, _)) = whose {
+            record.origin.copy.written();
+        }
         // codex P1 + reagent P1 on PR #3523, found independently by both:
         // track this into the CURRENT generation's retry batch, exactly as
         // `send_message`'s `DeliverDirect` branch does. That fix covered the
@@ -95,7 +109,6 @@ impl PersistentSubprocessController {
         // event carry a stale generation that `update()`'s catch-all silently
         // ignores. A no-op when no unconfirmed resume is in flight.
         let generation = inner.spawn_generation;
-        let seq = inner.take_next_message_seq();
         inner.apply_resume_event(persistent_resume::ResumeEvent::MessageAppendedToRetryBatch {
             generation,
             entry: persistent_resume::QueuedRetryEntry { seq, json: line.to_string() },
@@ -240,7 +253,7 @@ impl PersistentSubprocessController {
             // message was taken back (#4401).
             let label = if failure.is_none() && written.len() == 1 { origin } else { None };
             let was_active = (!written.is_empty()).then(|| self.mark_turn_active_locked_from(label));
-            (written, was_active, !inner.deferred_deliveries.is_empty(), failure)
+            (written, was_active, inner.still_queued(), failure)
         };
         // Anything still queued needs a guaranteed way out. Called after EVERY
         // enqueue that leaves the queue non-empty, so it cannot miss a watchdog
@@ -290,8 +303,11 @@ impl PersistentSubprocessController {
             let can_join = self.health_monitor.is_active_turn()
                 && inner.deferred_deliveries.is_empty()
                 && !self.deferred_must_wait_locked(&inner);
-            let joined = can_join && Self::try_write_stdin_locked(&mut inner, &line).is_ok();
-            if !joined {
+            let joined = can_join && Self::try_write_stdin_locked(&mut inner, &line, None).is_ok();
+            if joined {
+                // Under `inner` still, so the turn can't end before this is known.
+                self.health_monitor.note_written_into_pass();
+            } else {
                 crate::backend::reactive::held_notes::hold(&self.block_id, key, text);
             }
             joined
@@ -413,7 +429,7 @@ impl PersistentSubprocessController {
                 );
                 continue;
             }
-            if let Err(e) = Self::try_write_stdin_locked(inner, &head.line) {
+            if let Err(e) = Self::try_write_stdin_locked(inner, &head.line, Some((&head.record, head.expires_at_ms))) {
                 tracing::warn!(
                     block_id = %block_id,
                     error = %e,
@@ -423,6 +439,9 @@ impl PersistentSubprocessController {
                 return (written, Some(e));
             }
             inner.deferred_deliveries.pop_front();
+            for (key, text) in &head.notes {
+                crate::backend::reactive::held_notes::note_delivered(block_id, key, text);
+            }
             written.push(head);
         }
         (written, None)
@@ -469,6 +488,7 @@ impl PersistentSubprocessController {
             // The restart token, set in the acquisition that commits the
             // restart: nothing later may re-arm it after a Stop cleared it.
             inner.config_restart_generation = Some(generation);
+            inner.stop_watch.restart_under_way = true;
         }
         Some(apply_deferred_restart)
     }

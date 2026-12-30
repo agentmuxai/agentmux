@@ -12,7 +12,7 @@ vi.mock("@/store/config-signals", () => ({ settingsAtom: () => hub.settings }));
 import { answerCloses, settleBeforeClosing } from "./held-before-close";
 
 const stop: Array<() => void> = [];
-const page = (label: string) => stop.push(answerCloses(label));
+const page = (label: string) => stop.push(answerCloses(() => label));
 const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 beforeEach(() => {
@@ -37,6 +37,16 @@ describe("a window closed from another page", () => {
         expect(went).toBe(false);
         finish();
         await asked;
+
+        expect(hub.settle.mock.calls).toEqual([[true]]);
+    });
+
+    it("answers to the name it has when asked: a floating pane from the warm pool is renamed after it listens", async () => {
+        let label = "floating-pool-1";
+        stop.push(answerCloses(() => label));
+        label = "floating-1";
+
+        await settleBeforeClosing("floating-1", "main");
 
         expect(hub.settle.mock.calls).toEqual([[true]]);
     });

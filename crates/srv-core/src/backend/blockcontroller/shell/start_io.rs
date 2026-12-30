@@ -53,7 +53,7 @@ impl ShellController {
         // running" guard (which fires while `input_tx` is None). The channel is
         // unbounded, so a resize enqueued before the input task spawns is
         // buffered, not lost.
-        // See docs/analysis/AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.md.
+        // See AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.
         self.publish_status();
         input_rx
     }
@@ -82,7 +82,7 @@ impl ShellController {
         // outright, leaving output wrapped at 200 all session. Seeding the size
         // here removes that race; `pty_size_from_rt_opts` falls back to the
         // historical 25x200 when no size was supplied (e.g. programmatic
-        // spawns). See docs/analysis/AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.md.
+        // spawns). See AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.
         let pty_system = native_pty_system();
         let pty_size = self.spawn_pty_size(rt_opts);
 

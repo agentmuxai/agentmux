@@ -28,6 +28,7 @@ use crate::backend::storage::store::Store;
 use crate::state::{BlockRecord, State, TabRecord, WindowRecord, WorkspaceRecord};
 
 mod pins;
+mod unplaced;
 
 /// A block `Command::ParkBlock` left in no tab, which boot keeps (see `PARKED_META_KEY`). An agent pane that
 /// names no agent holds nothing to keep.
@@ -76,7 +77,12 @@ fn heal_loaded_layouts(state: &mut State, mstore: &Store, blocks_loaded: bool, b
     let tab_ids: Vec<String> = state.tabs.keys().cloned().collect();
     for tab_id in tab_ids {
         let parked_here = parked_from_tab(blocks, &tab_id);
-        for ev in crate::reducer::heal_loaded_layout(state, &tab_id, blocks_loaded, &parked_here) {
+        let mut events = crate::reducer::heal_loaded_layout(state, &tab_id, blocks_loaded, &parked_here);
+        if blocks_loaded {
+            let may_place = unplaced::may_place(state, mstore, blocks, &tab_id);
+            events.extend(crate::reducer::place_unplaced_blocks(state, &tab_id, &may_place));
+        }
+        for ev in events {
             if let Err(e) = crate::persist_subscriber::apply_event_to_mstore(&ev, mstore) {
                 tracing::warn!(target: "srv-persist", tab_id = %tab_id, "[srv-persist] bootstrap: storing the healed layout failed: {}", e);
             }

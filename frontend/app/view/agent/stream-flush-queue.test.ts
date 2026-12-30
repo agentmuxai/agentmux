@@ -105,6 +105,57 @@ describe("StreamFlushQueue.flushNow", () => {
         });
     });
 
+    describe("inline error rows (refused start)", () => {
+        const errorNode = (id: string): DocumentNode =>
+            ({ type: "agent_error", id, code: 0, message: "[AgentMux] Cannot start: Vault key missing" }) as DocumentNode;
+        const flushedRelevance = (phase: string | undefined, nodes: DocumentNode[]) => {
+            const { model, dispatched } = makeModel();
+            if (phase) model.state = { turnPhase: { kind: phase } };
+            const q = createStreamFlushQueue(model);
+            for (const n of nodes) q.pushNewNode(n);
+            q.flushNow();
+            return {
+                turnRelevant: dispatched.find((d) => d.command.type === "StreamFlushObserved")!.command.turnRelevant,
+                addedIds: dispatched.find((d) => d.command.type === "StreamFlush")!.command.newNodes.map((n: DocumentNode) => n.id),
+            };
+        };
+
+        it("render the refusal without promoting an idle or settled pane back to Working", () => {
+            for (const phase of ["Idle", "Disconnected", "Done"]) {
+                const res = flushedRelevance(phase, [errorNode("e1")]);
+                expect(res.addedIds).toEqual(["e1"]);
+                expect(res.turnRelevant, `phase=${phase}`).toBe(false);
+            }
+        });
+
+        it("never hide real model output flushed in the same batch", () => {
+            expect(flushedRelevance("Idle", [errorNode("e1"), textNode("n2")]).turnRelevant).toBe(true);
+        });
+    });
+
+    // The sender's copy of a held message arrives when it is delivered, long after its turn: the pane showed "Working…"
+    // with no turn running, and the next typed message stayed queued.
+    it("a row AgentMux writes on its own never starts Working; a message to this agent does", () => {
+        const startsWork = (node: object, phase: string) => {
+            const { model, dispatched } = makeModel();
+            model.state = { turnPhase: { kind: phase } };
+            const q = createStreamFlushQueue(model);
+            q.pushNewNode({ id: "n1", ...node } as DocumentNode);
+            q.flushNow();
+            return dispatched.find((d) => d.command.type === "StreamFlushObserved")!.command.turnRelevant;
+        };
+
+        for (const phase of ["Idle", "Disconnected", "Done"]) {
+            expect(startsWork({ type: "jekt_message", direction: "outgoing" }, phase), `sent copy, ${phase}`).toBe(false);
+            expect(startsWork({ type: "session_outcome", outcome: "fresh" }, phase), `resume line, ${phase}`).toBe(false);
+            const card = (reason: string, kind: string) => ({ type: "context_delivery", reason, items: [{ kind }] });
+            expect(startsWork(card("compaction", "personal_memory"), phase), `memory card, ${phase}`).toBe(false);
+            expect(startsWork(card("compaction", "compaction_summary"), phase), `CLI summary, ${phase}`).toBe(true);
+            expect(startsWork(card("command", "command_output"), phase), `CLI command output, ${phase}`).toBe(true);
+            expect(startsWork({ type: "jekt_message", direction: "incoming" }, phase), `jekt received, ${phase}`).toBe(true);
+        }
+    });
+
     it("lists the new nodes queued until they are flushed", () => {
         const { model } = makeModel();
         const q = createStreamFlushQueue(model);

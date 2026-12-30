@@ -32,7 +32,7 @@ const ROSTER: AgentEntry[] = [
 /** Tasks 3 and 6 exist, so the number in `Loap #3` is also a task on its own. */
 const SMALL: TaskEntry[] = [3, 6].map((number) => ({ board: "main", number, title: "t", state: "open" }));
 
-const here = () => testContext({ agents: buildAgentIndex(ROSTER, { localComputer: "narko", version: 1 }), tasks: buildTaskIndex([...TASKS, ...SMALL], "main", 1) });
+const here = () => testContext({ agents: buildAgentIndex(ROSTER, { localComputer: "niche", version: 1 }), tasks: buildTaskIndex([...TASKS, ...SMALL], "main", 1) });
 
 /** The links of `text` as `label=id`, in order. */
 function mentions(text: string): string[] {
@@ -55,8 +55,8 @@ const CASES: [string, string[]][] = [
     // 2. Route and id forms, and with a computer.
     ["Loap-3 and loap-3", ["Loap-3=loap-3", "loap-3=loap-3"]],
     ["Agent2-6 or naki-2", ["Agent2-6=agent2-6", "naki-2=naki-2"]],
-    ["Loap #3@narko", ["Loap #3@narko=loap-3"]],
-    ["AgentY@narko wrote", ["AgentY@narko=agenty"]],
+    ["Loap #3@niche", ["Loap #3@niche=loap-3"]],
+    ["AgentY@niche wrote", ["AgentY@niche=agenty"]],
     ["Loap #3@elsewhere", []],
     // 3. A name that is the start of another is not the other.
     ["Agent1 and Agent10 and Agent1-06309", ["Agent1=agent1"]],
@@ -74,7 +74,7 @@ const CASES: [string, string[]][] = [
     ["Night Ops and Ops", ["Night Ops=ops-x", "Ops=ops"]],
     ["Night Opsy", []],
     // 6. Two agents answering to one name: no link, never the wrong one.
-    ["Twin is here, twin-a@narko too", ["twin-a@narko=twin-a"]],
+    ["Twin is here, twin-a@niche too", ["twin-a@niche=twin-a"]],
     ["Ada #1 and Ada #2 and Ada", ["Ada #1=ada-1", "Ada #2=ada-2"]],
     // 7. The number of a whole numbered name is not read as a task or a pull request on its own.
     ["Loap #3 and Agent2 #6 are done", ["Loap #3=loap-3", "Agent2 #6=agent2-6"]],

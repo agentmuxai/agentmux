@@ -14,7 +14,7 @@ const MSGID: &str = "m1";
 const SOURCE: &str = "aria";
 const TARGET: &str = "lark";
 const CHANNEL: &str = "chan-a";
-const HOST: &str = "narko";
+const HOST: &str = "niche";
 const TS: i64 = 1_796_000_000;
 const MESSAGE: &str = "hello";
 

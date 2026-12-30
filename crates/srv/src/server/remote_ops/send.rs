@@ -24,6 +24,7 @@ use super::enabled;
 use crate::backend::lan::discovery::{one_per_instance, LanInstance};
 use crate::backend::lan::peer_words::{describe_peer, install_words};
 use crate::server::actor::{self, ActorSite};
+use crate::server::app_api::agent_move::signer::{MoveStep, ThisComputer};
 use crate::server::{app_api_response, caller, AppState};
 
 /// How long a peer gets to answer. An operation may wait on the peer's own countdown only by
@@ -80,7 +81,7 @@ pub(super) fn explain_too_old(result: &mut RemoteOpResult, peer: &LanInstance) {
 
 /// The one LAN instance `host` names, or why not. `machine`, `machine/channel` or
 /// `machine/channel/install` (`windows-store`, or "Microsoft Store"): two installs of one channel on a
-/// host differ only by how they are installed. Any of them may end in `:port` (`starpower/stable/macos-app:29702`), which
+/// host differ only by how they are installed. Any of them may end in `:port` (`stockroom/stable/macos-app:29702`), which
 /// two instances that look alike are told apart by. An install's own id (`Agents list` shows it as the instance's `install_id`)
 /// names it too, whatever else it looks like.
 pub(crate) fn resolve_peer(peers: &[LanInstance], host: &str) -> Result<LanInstance, String> {
@@ -113,6 +114,7 @@ pub(crate) fn resolve_peer(peers: &[LanInstance], host: &str) -> Result<LanInsta
         .collect();
     match found.as_slice() {
         [one] => Ok((*one).clone()),
+        [] if peers.is_empty() => Err(format!("no machine {wanted:?} among the LAN peers: none is known")),
         [] => {
             let known: Vec<String> = peers.iter().map(describe_peer).collect();
             Err(format!("no machine {wanted:?} among the LAN peers; they are: {}", known.join(", ")))
@@ -164,7 +166,7 @@ fn fresh_nonce() -> String {
 /// operations that other features make: the fleet Global Memory sync (`fleet_sync`) is the first.
 pub(crate) async fn call(state: &AppState, slug: &str, host: &str, op: &str, params: Value, reason: &str) -> RemoteOpResult {
     let answered = match signing_uid(state, slug) {
-        Ok(uid) => send_as(state, slug, &uid, host, Ask { op, params, reason, by_agent: false }).await,
+        Ok(uid) => send_as_agent(state, slug, &uid, host, Ask { op, params, reason, by_agent: false }).await,
         Err(none) => Err(none),
     };
     answered.unwrap_or_else(|unsent| *unsent)
@@ -189,7 +191,35 @@ pub(super) async fn call_peer_if_sent(state: &AppState, slug: &str, peer: &LanIn
         return unsent(RemoteOpResult::refused("remote_ops_off"));
     }
     let uid = signing_uid(state, slug)?;
-    send_to(state, slug, &uid, peer.hostname.trim(), peer, Ask { op, params, reason, by_agent: false }).await
+    send_to(state, &By::agent(state, slug, &uid)?, peer.hostname.trim(), peer, Ask { op, params, reason, by_agent: false }).await
+}
+
+/// A step of a move that this computer runs, signed with the computer's own key (`agent_move::signer`). The only way that key signs an
+/// operation: it takes a [`ThisComputer`], which only the move's own code makes, and a [`MoveStep`], not the name of an operation. The row
+/// here names who asked, and the reason that goes with it names the agent that moves and who asked.
+pub(crate) async fn call_as_this_computer(state: &AppState, this: &ThisComputer, host: &str, step: MoveStep, params: Value, reason: &str) -> RemoteOpResult {
+    let sender = crate::backend::lan::swarm_broadcast::this_sender_id(&state.hostname);
+    let by = By { slug: &sender, uid: &sender, source: this.source().to_string() };
+    let ask = Ask { op: step.op(), params, reason: &this.reason(reason), by_agent: false };
+    send_by(state, &by, host, ask).await.unwrap_or_else(|unsent| *unsent)
+}
+
+/// Who signs a request, and who the row of it here names.
+struct By<'a> {
+    slug: &'a str,
+    uid: &'a str,
+    source: String,
+}
+
+impl<'a> By<'a> {
+    /// An agent, as every request but a step of a move is signed. The name this computer signs with is no agent's, whatever a stored
+    /// agent is called.
+    fn agent(state: &AppState, slug: &'a str, uid: &'a str) -> Result<Self, Unsent> {
+        if slug.trim().eq_ignore_ascii_case(&crate::backend::lan::swarm_broadcast::this_sender_id(&state.hostname)) {
+            return Err(Box::new(RemoteOpResult::failed("no agent signs with this computer's own key")));
+        }
+        Ok(By { slug, uid, source: format!("{slug}@{}", state.hostname) })
+    }
 }
 
 /// What is asked of the other machine, and whether an agent asks it itself (or a feature of this machine, in an agent's name).
@@ -200,18 +230,24 @@ struct Ask<'a> {
     by_agent: bool,
 }
 
-async fn send_as(state: &AppState, slug: &str, uid: &str, host: &str, ask: Ask<'_>) -> Result<RemoteOpResult, Unsent> {
+async fn send_as_agent(state: &AppState, slug: &str, uid: &str, host: &str, ask: Ask<'_>) -> Result<RemoteOpResult, Unsent> {
+    send_by(state, &By::agent(state, slug, uid)?, host, ask).await
+}
+
+async fn send_by(state: &AppState, by: &By<'_>, host: &str, ask: Ask<'_>) -> Result<RemoteOpResult, Unsent> {
     if !enabled(state) {
         return unsent(RemoteOpResult::refused("remote_ops_off"));
     }
     match resolve_peer(&state.lan_discovery.get_instances(), host) {
-        Ok(peer) => send_to(state, slug, uid, host, &peer, ask).await,
+        Ok(peer) => send_to(state, by, host, &peer, ask).await,
         Err(e) => unsent(RemoteOpResult::failed(&e)),
     }
 }
 
 /// Signs what is asked and sends it to `peer`, which the asker named `host`.
-async fn send_to(state: &AppState, slug: &str, uid: &str, host: &str, peer: &LanInstance, ask: Ask<'_>) -> Result<RemoteOpResult, Unsent> {
+async fn send_to(state: &AppState, by: &By<'_>, host: &str, peer: &LanInstance, ask: Ask<'_>) -> Result<RemoteOpResult, Unsent> {
+    let By { slug, uid, source } = by;
+    let (slug, uid) = (*slug, *uid);
     let Ask { op, params, reason, by_agent } = ask;
     let Some(key) = state.mstore.agent_lan_key_ensure(slug).ok().and_then(|k| agentmux_common::jekt_sign::decode_key(&k.private_key)) else {
         return unsent(RemoteOpResult::failed("this agent has no LAN key to sign with"));
@@ -259,7 +295,7 @@ async fn send_to(state: &AppState, slug: &str, uid: &str, host: &str, peer: &Lan
         return ended(result);
     }
     state.reactive_handler.log_fleet_action_audit(
-        Some(&format!("{slug}@{}", state.hostname)),
+        Some(source.as_str()),
         peer.hostname.trim(),
         "",
         &format!("remote.request {op}"),
@@ -317,7 +353,7 @@ pub(crate) async fn handle_agent_remote_op(
         Err(e) => return app_api_response::<()>(Err(e)).into_response(),
     };
     let ask = Ask { op: &req.op, params: req.params, reason: &req.reason, by_agent: true };
-    let result = send_as(&state, &slug, &uid, &req.host, ask).await.unwrap_or_else(|unsent| *unsent);
+    let result = send_as_agent(&state, &slug, &uid, &req.host, ask).await.unwrap_or_else(|unsent| *unsent);
     Json(json!(result)).into_response()
 }
 

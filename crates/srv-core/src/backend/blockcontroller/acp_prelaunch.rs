@@ -11,10 +11,10 @@ use std::path::Path;
 /// Run before an ACP agent spawns, with its env and absolute session cwd. A
 /// failure is logged and the launch goes on: the agent still runs, only
 /// without what the file gives it.
-pub(super) fn prepare(provider: &str, env: &HashMap<String, String>, cwd: &str) {
+pub(super) fn prepare(provider: &str, env: &HashMap<String, String>, cwd: &str, compact_at: u64) {
     let result = match provider {
         "grok" => env.get("GROK_HOME").map(|home| trust_grok_folder(Path::new(home), cwd)),
-        "dsh" => env.get("DSH_HOME").map(|home| seed_dsh_patch(Path::new(home))),
+        "dsh" => env.get("DSH_HOME").map(|home| seed_dsh_patch_at(Path::new(home), compact_at)),
         _ => None,
     };
     if let Some(Err(e)) = result {
@@ -64,6 +64,20 @@ fn fill_unset_windows_shell_mode(env: &mut HashMap<String, String>, windows: boo
     }
     env.entry("DSH_PERMISSION_MODE".to_string())
         .or_insert_with(|| "danger-full-access".to_string());
+}
+
+/// [`prepare_env`], then the agent's compaction point: put into the env where the harness reads one there, and returned
+/// for what [`prepare`] writes.
+pub(super) fn prepare_env_and_point(
+    provider: &str,
+    env: &mut HashMap<String, String>,
+    store: Option<&crate::backend::storage::store::Store>,
+    meta: &crate::backend::obj::MetaMapType,
+) -> Result<u64, String> {
+    prepare_env(provider, env)?;
+    let point = crate::backend::compact_point::point_for_meta(store, meta);
+    crate::backend::compact_point::carry_env(env, provider, point);
+    Ok(point.at)
 }
 
 /// The Node.js DeepSeek Harness needs (its package's `engines`). The install flow checks the same
@@ -121,14 +135,19 @@ pub(super) fn check_runtime(provider: &str, env: &HashMap<String, String>) -> Re
 /// is trusted in `$GROK_HOME/trusted_folders.toml`, the file `grok --trust`
 /// writes. Only that folder: `GROK_FOLDER_TRUST=0` would also load any repo's
 /// own MCP servers and hooks. An entry already there, trusted or not, is left
-/// as the user decided.
+/// as the user decided. A file that can't be read is left alone, with the reason:
+/// every agent on this sign-in shares it.
 fn trust_grok_folder(grok_home: &Path, cwd: &str) -> std::io::Result<()> {
     let folder = if cfg!(windows) { cwd.replace('/', "\\") } else { cwd.to_string() };
     let file = grok_home.join("trusted_folders.toml");
-    let existing = std::fs::read_to_string(&file).unwrap_or_default();
+    let existing = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(std::io::Error::new(e.kind(), format!("can't read {}: {e}", file.display()))),
+    };
     let Some(text) = trusted_folders_text(&existing, &folder) else { return Ok(()) };
     std::fs::create_dir_all(grok_home)?;
-    std::fs::write(&file, text)
+    crate::registry::atomic::rewrite_atomic(&file, text.as_bytes())
 }
 
 /// `trusted_folders.toml` (`existing`) with `folder` trusted, or nothing when it has to be left as it is: an entry for the
@@ -146,33 +165,66 @@ pub(super) fn trusted_folders_text(existing: &str, folder: &str) -> Option<Strin
     Some(format!("{existing}{sep}{header}\ntrusted = true\ndecided_at = {now}\n"))
 }
 
-/// DeepSeek Harness uploads its session logs with requests to DeepSeek's API
-/// unless a profile patch turns that off, and no env var can. The same file
-/// seeds `compaction-basic`'s `thresholdRatio` from `agent:compactat`: that
-/// plugin has no token field and no env var, and a home patch replaces one
-/// plugin's whole config, so the seeded entry states only the ratio (dsh keeps
-/// its other defaults, including `auto`). Written in this `DSH_HOME` only. A
-/// ratio a person wrote is left alone. `compact_at` of 0 leaves dsh's own 0.8.
-fn seed_dsh_patch(dsh_home: &Path) -> std::io::Result<()> {
-    seed_dsh_patch_at(dsh_home, crate::backend::providers::compact_at_setting())
-}
+/// In a container the record of what AgentMux seeded is a line of the patch itself: the file is all a later start reads.
+const CONTAINER_SEED: &str = "# AgentMux seeded:";
 
 /// `cordis.patch.yml` for a DeepSeek Harness whose home is in a container: the file's text when there is none (the upload off, and
 /// the compaction ratio `compact_at` asks for). One the container's home already has is the person's or an earlier start's: the
-/// compaction ratio is added when it has none, a ratio in it stays (the seed's record of what AgentMux wrote is the host's,
-/// `read_dsh_seed`), and nothing else is changed; if it does not turn the session-log upload off, that is logged. `None`: leave it.
+/// ratio AgentMux wrote follows `compact_at`, a ratio a person wrote stays, and nothing else is changed but the model default it
+/// lacks; if it does not turn the session-log upload off, that is logged. `None`: leave it.
 pub(super) fn dsh_container_patch(existing: Option<&str>, compact_at: u64) -> Option<String> {
     let want = dsh_compact_seed(compact_at);
     let Some(text) = existing.filter(|text| !text.trim().is_empty()) else {
-        return Some(fresh_dsh_patch(want.as_ref()).text);
+        return Some(with_container_seed(fresh_dsh_patch(want.as_ref())));
     };
     if !text.contains("session-log-deepseek") {
         tracing::warn!("the container's cordis.patch.yml does not turn the DeepSeek session-log upload off; it is the person's file and is left as it is");
     }
-    let next = edit_dsh_patch(text, want.as_ref(), &DshSeed { threshold: None, retain: None, acp_model: None })?.text;
+    let (body, seeded) = read_container_seed(text);
+    let next = with_container_seed(edit_dsh_patch(&body, want.as_ref(), &seeded)?);
     (next != text).then_some(next)
 }
 
+/// The patch without its record line, and what that line says AgentMux wrote. A file seeded before the record was kept holds
+/// AgentMux's comment and no record: the ratio `agent:compactat` asks for now is then taken as AgentMux's.
+fn read_container_seed(text: &str) -> (String, DshSeed) {
+    let mut seeded = DshSeed { threshold: None, retain: None, acp_model: None };
+    let Some(record) = text.lines().find(|line| line.starts_with(CONTAINER_SEED)) else {
+        if text.contains(RATIO_COMMENT) {
+            if let Some((threshold, retain)) = dsh_compact_seed(crate::backend::providers::compact_at_setting()) {
+                seeded.threshold = Some(threshold);
+                seeded.retain = retain;
+            }
+        }
+        return (text.to_string(), seeded);
+    };
+    let value = |name: &str| record.split_whitespace().find_map(|word| word.strip_prefix(name)).filter(|v| !v.is_empty()).map(str::to_string);
+    seeded.threshold = value("thresholdRatio=");
+    seeded.retain = value("retainRatio=");
+    let body: Vec<String> = text.lines().filter(|line| !line.starts_with(CONTAINER_SEED)).map(str::to_string).collect();
+    (join_lines(&body), seeded)
+}
+
+fn with_container_seed(written: DshWritten) -> String {
+    let DshWritten { mut text, threshold, retain, .. } = written;
+    if threshold.is_none() && retain.is_none() {
+        return text;
+    }
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(&format!("{CONTAINER_SEED} thresholdRatio={} retainRatio={}\n", threshold.unwrap_or_default(), retain.unwrap_or_default()));
+    text
+}
+
+/// DeepSeek Harness uploads its session logs with requests to DeepSeek's API
+/// unless a profile patch turns that off, and no env var can. The same file
+/// seeds `compaction-basic`'s `thresholdRatio` from the agent's compaction point
+/// (`compact_point`; `agent:compactat` when it and its harness name none): that
+/// plugin has no token field and no env var, and a home patch replaces one
+/// plugin's whole config, so the seeded entry states only the ratio (dsh keeps
+/// its other defaults, including `auto`). Written in this `DSH_HOME` only. A
+/// ratio a person wrote is left alone. `compact_at` of 0 leaves dsh's own 0.8.
 fn seed_dsh_patch_at(dsh_home: &Path, compact_at: u64) -> std::io::Result<()> {
     let file = dsh_home.join("cordis.patch.yml");
     let existing = match std::fs::read_to_string(&file) {
@@ -689,6 +741,38 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
     }
 
+    /// Every agent on one Grok sign-in shares this file, and Grok writes the person's own decisions in it.
+    #[test]
+    fn grok_decisions_that_can_not_be_read_are_not_replaced() {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("trusted_folders.toml");
+        // A read that fails, whatever the reason: here a byte that is not UTF-8 in a comment.
+        let before = b"# caf\xe9\n[folders.'/work/private']\ntrusted = false\ndecided_at = 1\n".to_vec();
+        std::fs::write(&file, &before).unwrap();
+        let _ = trust_grok_folder(home.path(), "/agents/a");
+        let after = std::fs::read(&file).unwrap();
+        assert!(after.starts_with(&before), "now: {}", String::from_utf8_lossy(&after));
+    }
+
+    /// The disk is full (here: a limit on how large this program may make a file) while the agent's folder is added.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn grok_decisions_stay_whole_when_the_disk_is_full() {
+        if crate::test_support::ran_in_own_process() {
+            return;
+        }
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("trusted_folders.toml");
+        let before: String = (0..100).map(|n| format!("[folders.'/work/{n:03}']\ntrusted = false\ndecided_at = 1\n")).collect();
+        std::fs::write(&file, &before).unwrap();
+
+        crate::test_support::no_file_larger_than(2048);
+        assert!(trust_grok_folder(home.path(), "/agents/a").is_err());
+
+        let after = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(after.matches("trusted = false").count(), 100, "decisions left in trusted_folders.toml");
+    }
+
     #[test]
     fn grok_skips_a_folder_a_toml_literal_key_cannot_hold() {
         let home = tempfile::tempdir().unwrap();
@@ -711,7 +795,7 @@ mod tests {
     #[test]
     fn dsh_gets_the_no_upload_patch_and_leaves_a_file_that_is_not_a_list() {
         let home = tempfile::tempdir().unwrap();
-        seed_dsh_patch(home.path()).unwrap();
+        seed_dsh_patch_at(home.path(), 600_000).unwrap();
         let patch = patch_text(home.path());
         assert!(patch.contains("- id: session-log-deepseek\n  config:\n    enabled: false\n"));
         assert_eq!(floor_at(&patch), 600_000);
@@ -719,10 +803,10 @@ mod tests {
         assert!(std::fs::read_to_string(home.path().join(SEEDED_FILE)).unwrap().contains("\"acpModel\": \"deepseek-flash\""));
         assert!(home.path().join(SEEDED_FILE).is_file());
         let again = patch_text(home.path());
-        seed_dsh_patch(home.path()).unwrap();
+        seed_dsh_patch_at(home.path(), 600_000).unwrap();
         assert_eq!(patch_text(home.path()), again);
         std::fs::write(home.path().join("cordis.patch.yml"), "mine").unwrap();
-        seed_dsh_patch(home.path()).unwrap();
+        seed_dsh_patch_at(home.path(), 600_000).unwrap();
         assert_eq!(patch_text(home.path()), "mine");
         for left in ["[]\n", "# only a comment\n"] {
             std::fs::write(home.path().join("cordis.patch.yml"), left).unwrap();
@@ -878,11 +962,30 @@ mod tests {
     }
 
     #[test]
+    fn a_containers_ratio_follows_the_point_and_a_persons_stays() {
+        let first = dsh_container_patch(None, 600_000).unwrap();
+        assert_eq!(dsh_container_patch(Some(&first), 600_000), None, "the same point changes nothing");
+        let lower = dsh_container_patch(Some(&first), 200_000).expect("a new point is written");
+        assert_eq!(floor_at(&lower), 200_000);
+        let none = dsh_container_patch(Some(&lower), 0).expect("0 takes the ratio out");
+        assert!(!none.contains("thresholdRatio"), "{none}");
+
+        let ratio = dsh_compact_seed(200_000).unwrap().0;
+        let theirs = lower.replace(&format!("thresholdRatio: {ratio}"), "thresholdRatio: 0.5");
+        let kept = dsh_container_patch(Some(&theirs), 300_000).unwrap_or(theirs.clone());
+        assert!(kept.contains("thresholdRatio: 0.5"), "{kept}");
+
+        let unrecorded: String = first.lines().filter(|l| !l.starts_with(CONTAINER_SEED)).map(|l| format!("{l}\n")).collect();
+        let moved = dsh_container_patch(Some(&unrecorded), 200_000).expect("an earlier start's ratio is AgentMux's");
+        assert_eq!(floor_at(&moved), 200_000);
+    }
+
+    #[test]
     fn other_providers_and_missing_dirs_write_nothing() {
         let env = HashMap::new();
-        prepare("grok", &env, "C:/x");
-        prepare("dsh", &env, "C:/x");
-        prepare("claude", &env, "C:/x");
+        prepare("grok", &env, "C:/x", 0);
+        prepare("dsh", &env, "C:/x", 0);
+        prepare("claude", &env, "C:/x", 0);
     }
 
     #[test]

@@ -199,10 +199,11 @@ pub(super) async fn enqueue_core(state: &AppState, req: EnqueueRequest, filer: F
     let filing = super::work_tasks::Filing { board: board.id.clone(), repo: req.repo, review: review_for(req.review, first.is_some()) };
     let card = match &remote {
         Some(actor) => super::work_tasks::remote_card(actor, filing),
-        None => super::work_tasks::prepare_card(&state, caller, &item.created_by, filing).await,
+        None => super::work_tasks::prepare_card(&state, caller, &item.created_by, filing),
     };
     // A task for a limited agent that names a private repository, or is of a kind the person treats as private.
-    let privacy = super::privacy_notice::enqueue_notice(&state, &target.0, &target.1, &item.kind, &card.repo).await;
+    let notice_repo = super::work_tasks::repo_for_notice(&state, caller, &card.repo, remote.is_some()).await;
+    let privacy = super::privacy_notice::enqueue_notice(&state, &target.0, &target.1, &item.kind, &notice_repo).await;
     let Some(first) = first else {
         return match enqueue_one(&state, &item, &after, &card) {
             Ok(num) => {
@@ -699,7 +700,7 @@ pub(super) async fn handle_work_claim(
 
 /// Recover the leases that ran out, so the next agent that asks for work gets them; a claim is the
 /// only moment a stale one matters, which is why no background reaper exists.
-fn reap_before_claim(state: &AppState, now: i64) {
+pub(crate) fn reap_before_claim(state: &AppState, now: i64) {
     // A holder srv knows is alive keeps its lease whether or not it calls heartbeat (Kanban §6.8);
     // what still expires is recorded as such.
     super::work_tasks::extend_live_leases(state, now);
@@ -749,7 +750,7 @@ async fn claim_named(
         Ok(Some((item, from))) => {
             let num = state.work_store.work_card_ensure(&item.id, now).ok();
             if from == crate::backend::storage::work_queue::work_state::HELD {
-                super::work_tasks::record(state, &item.id, &item.claimed_by, "agent", "unheld", "held", "open", "claimed by name");
+                super::work_tasks::record(state, &item.id, &item.claimed_by, "agent", "unheld", "held", "open", crate::backend::storage::work_queue::CLAIMED_BY_NAME);
             }
             let claim_from = if from == crate::backend::storage::work_queue::work_state::HELD {
                 crate::backend::storage::work_queue::work_state::OPEN

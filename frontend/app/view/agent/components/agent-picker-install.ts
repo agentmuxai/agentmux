@@ -83,7 +83,7 @@ export function useInstallStates(agents: Accessor<AgentDefinition[]>) {
     // and an agent's entry is only written once its check returns, so
     // every returning check re-ran this and re-issued the check for every
     // agent still pending: ~n²/2 calls, ~700 with ~37 agents
-    // (docs/analysis/ANALYSIS_NEW_WINDOW_TAB_LATENCY_2026_09_30.md).
+    // (ANALYSIS_NEW_WINDOW_TAB_LATENCY_2026_09_30).
     const installCheckRequested = new Set<string>();
     createEffect(() => {
         for (const agent of agents()) {

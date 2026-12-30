@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { openListRefusal, PRIVATE_SELECTOR } from "./capture-mask";
+import { drawnPanels, openListRefusal, PRIVATE_SELECTOR } from "./capture-mask";
 import { EXIT_COPY_ATTR, keepOverlayAnchor, OVERLAY_SELECTOR, overlayAnchor, setOverlayAnchor } from "./overlay-anchors";
 
 afterEach(() => (document.body.innerHTML = ""));
@@ -36,6 +36,40 @@ describe("a list of Vault entries drawn by the system", () => {
             document.body.innerHTML = `<div class="${cls}"></div>`;
             expect(document.querySelectorAll(PRIVATE_SELECTOR)).toHaveLength(1);
         }
+    });
+});
+
+describe("the command palette, kept in the page while it is closed", () => {
+    // The palette as it is kept: `.modal-root[data-closed]` hides it (modal.scss), and its box keeps its size.
+    const drawn = (root: string, inside = "") => {
+        document.body.innerHTML = `<div class="modal-root" ${root}><div class="modal-panel"><div class="command-palette-container">Example login${inside}</div></div></div>`;
+        return drawnPanels(document).length;
+    };
+    const CLOSED = 'data-closed="" style="visibility: hidden"';
+
+    it("is left out of the mask while it draws nothing", () => {
+        expect(drawn(CLOSED, "<ul><li>Example login</li></ul>")).toBe(0);
+    });
+
+    it("is masked open", () => {
+        expect(drawn("")).toBe(1);
+    });
+
+    it("is masked while it is still on screen after being marked closed, as in a fade", () => {
+        expect(drawn('data-closed="" style="opacity: 0.4"')).toBe(1);
+    });
+
+    it("is masked when hidden by something that does not mark it closed", () => {
+        expect(drawn('style="visibility: hidden"')).toBe(1);
+    });
+
+    it("is masked when anything in it is made visible again", () => {
+        expect(drawn(CLOSED, '<span style="visibility: visible">Example login</span>')).toBe(1);
+    });
+
+    it("leaves every other private panel masked, whatever holds it", () => {
+        document.body.innerHTML = `<div class="modal-root" ${CLOSED}><div data-agent-hidden="contact-lobby"></div><div data-agent-hidden="ssh-approval"></div><div class="vault-form"></div></div>`;
+        expect(drawnPanels(document)).toHaveLength(3);
     });
 });
 

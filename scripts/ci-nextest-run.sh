@@ -2,10 +2,15 @@
 # Copyright 2026, AgentMux Corp.
 # SPDX-License-Identifier: Apache-2.0
 #
-# The Ubuntu leg's cargo-nextest step of ci-pr.yml: build and run the CEF-free crates' tests.
+# The Ubuntu leg's cargo-nextest steps of ci-pr.yml: build and run the CEF-free crates' tests.
 #
-#   scripts/ci-nextest-run.sh              run it (the workflow's step)
+#   scripts/ci-nextest-run.sh              run it: the build and the tests
 #   scripts/ci-nextest-run.sh --attempt    one attempt, run by the orchestrator below
+#
+# CI_PHASE=build compiles what the tests need and CI_PHASE=test runs them, as two steps of one job (ci-pr.yml): a runner
+# that stops answering leaves no log, but the job keeps the names and times of the steps it finished, so they say which
+# half it was lost in. Each call has its own attempts and time limits. The test phase compiles nothing, and adds to the
+# trace and the build log the build phase left. With CI_PHASE unset one call does both (release-core.yml).
 #
 # How long a healthy run takes is measured in ci-pr.yml, beside the limits. On 2026-11-12 one stalled for 40 minutes on a
 # PR that changed no Rust: the log was never uploaded, and the step's own timeout did not end it, because the job's
@@ -59,7 +64,7 @@
 #      certainty. The first and second builds peak at 11.8 and 9.2 GB and never stalled. So the last build of a PR attempt
 #      runs with one job (CI_FINAL_JOBS, default 1): one rustc at a time, a peak about 12 GB, and the tests are run by a
 #      separate call, which compiles nothing. The retry runs every build with one job. The trace line gains `top2=`, the
-#      second biggest process, so the next trace names the pair. docs/analysis/ANALYSIS_CI_LINUX_TEST_MEMORY_2026_11_16.md.
+#      second biggest process, so the next trace names the pair. ANALYSIS_CI_LINUX_TEST_MEMORY_2026_11_16.
 #
 #   8. 2026-12-24: on a starved machine the sampler itself can stop for as long as the attempt lasts (33 minutes without
 #      a sample on PR 11248, its last one reading 1.6 GB free and memory pressure 85), so it cannot end anything, while
@@ -295,6 +300,12 @@ attempt() {
     # held of the 14 GB ceiling, the first attempt ended by its time limit).
     local pkgs="$CRATES"
     [ "${IN_QUEUE:-}" = true ] && pkgs="$QUEUE_CRATES"
+    local phase="${CI_PHASE:-}"
+    local half="${CI_QUEUE_HALF:-all}"
+    case "$half" in
+        all | server | core) ;;
+        *) echo "ci-nextest-run: CI_QUEUE_HALF is all, server or core, not '$half'" >&2; return 2 ;;
+    esac
     if [ "${IN_QUEUE:-}" = true ]; then
         # The merge queue skips the first call below. It built the core's test harness on its own (`--lib`), and the run's
         # call built it again: a queue run on 2026-11-24 (job 138636759675) spent 13.2 of its 14.4 minutes compiling, and
@@ -309,14 +320,13 @@ attempt() {
         # The queue runs as two legs on two runners (ci-pr.yml, the rust job's matrix): CI_QUEUE_HALF=server builds the
         # server layer's and mcp's tests and checks the other crates, core builds the library tests. With no half named
         # one run does both. Both name the same packages, so each leg builds with the features of the whole.
-        local half="${CI_QUEUE_HALF:-all}" targets
+        local targets
         case "$half" in
             all) targets="--lib --bin agentmux-srv --bin agentmux-mcp --test spawn_no_window_inventory" ;;
             server) targets="--bin agentmux-srv --bin agentmux-mcp --test spawn_no_window_inventory" ;;
             core) targets="--lib" ;;
-            *) echo "ci-nextest-run: CI_QUEUE_HALF is all, server or core, not '$half'" >&2; return 2 ;;
         esac
-        if [ "$half" != core ]; then
+        if [ "$half" != core ] && [ "$phase" != test ]; then
             # shellcheck disable=SC2086 # pkgs is a list of arguments
             cargo nextest run --no-run $pkgs --bin agentmux-srv 2>&1 | tee -a "$BUILD_LOG" || return $?
             # The queue builds only what its tests need: srv's unit tests (where most guards are), mcp's unit tests and
@@ -329,7 +339,11 @@ attempt() {
         # lost their runner in two days; a PR's one job peaked at 15.4 GB with 2.5 GB swapped, and none of 138 PR runs
         # in the same window did. That memory is the cause is likely, not proven: a dead runner leaves no log. It costs
         # a minute or two (the core's harness then has one LLVM thread).
-        # shellcheck disable=SC2086
+        if [ "$phase" = build ]; then
+            # shellcheck disable=SC2086
+            CARGO_BUILD_JOBS="$FINAL_JOBS" cargo nextest run --no-run --profile queue $pkgs $targets 2>&1 | tee -a "$BUILD_LOG" || return $?
+            return 0
+        fi
         # shellcheck disable=SC2086 # targets is a list of arguments
         CARGO_BUILD_JOBS="$FINAL_JOBS" cargo nextest run --profile queue $pkgs $targets 2>&1 | tee -a "$BUILD_LOG" || return $?
         return 0
@@ -343,16 +357,35 @@ attempt() {
     # queue, which names fewer targets, builds them once). With one job there is one rustc at a time, the peak the last
     # build already had (about 12 GB), so the staged builds protected nothing the one job does not. The dependencies
     # come from the cache; a PR that changes the lock file compiles them here with one job.
-    # shellcheck disable=SC2086
-    CARGO_BUILD_JOBS="$FINAL_JOBS" cargo nextest run --no-run --profile ci $pkgs 2>&1 | tee -a "$BUILD_LOG" || return $?
+    # A PR and a push to main run this as two legs too (CI_QUEUE_HALF, as above). With no half named, cargo's default
+    # targets: one run does both (release-core.yml). `server` is every other target that holds tests, so that with `core`
+    # (the libraries') nothing is left out.
+    local targets=()
+    case "$half" in
+        server) targets=(--bins --test '*' --examples) ;;
+        core) targets=(--lib) ;;
+    esac
+    if [ "$phase" != test ]; then
+        # shellcheck disable=SC2086
+        CARGO_BUILD_JOBS="$FINAL_JOBS" cargo nextest run --no-run --profile ci $pkgs "${targets[@]}" 2>&1 | tee -a "$BUILD_LOG" || return $?
+        # The libraries' leg builds no program, and one of the server core's tests (mcp_selftest) runs the built wrapper.
+        # The same packages are named, so that it is built with the features of the whole.
+        if [ "$half" = core ]; then
+            # shellcheck disable=SC2086
+            CARGO_BUILD_JOBS="$FINAL_JOBS" cargo build $pkgs --bin agentmux-bashwrap 2>&1 | tee -a "$BUILD_LOG" || return $?
+        fi
+    fi
+    [ "$phase" = build ] && return 0
+    # Without the wrapper that test skips and passes. On the leg that builds it for the test, it is told to fail instead.
+    [ "$half" = core ] && export CI_BUILT_BASHWRAP=1
     # The generated RPC types first. ts-rs writes them from its export_bindings tests, which take seconds once the build
     # is there; a stale one used to be said only by the job's "RPC bindings are current" step, after the whole run, about
     # an hour after the job began (2026-12-25, twice). That step stays and decides the same way.
     # shellcheck disable=SC2086
-    cargo nextest run --profile ci $pkgs -E 'test(export_bindings)' 2>&1 | tee -a "$BUILD_LOG" || return $?
+    cargo nextest run --profile ci $pkgs "${targets[@]}" -E 'test(export_bindings)' 2>&1 | tee -a "$BUILD_LOG" || return $?
     bash "${CI_BINDINGS_CHECK:-$(dirname "$SELF")/check-rpc-bindings.sh}" --check-only 2>&1 | tee -a "$BUILD_LOG" || return $?
     # shellcheck disable=SC2086
-    cargo nextest run --profile ci $pkgs 2>&1 | tee -a "$BUILD_LOG"
+    cargo nextest run --profile ci $pkgs "${targets[@]}" 2>&1 | tee -a "$BUILD_LOG"
 }
 
 # The command prefix that runs the attempt in its own cgroup with the memory ceiling (sets CONFINE_BASE, an array; empty
@@ -392,8 +425,15 @@ confine_cleanup() {
 }
 
 main() {
-    : > "$TRACE"
-    : > "$BUILD_LOG"
+    case "${CI_PHASE:-}" in
+        "" | build) : > "$TRACE" && : > "$BUILD_LOG" ;;
+        # The build phase's trace and log stay: the ts-rs check after the tests reads the build's warnings from the log.
+        test) echo "[phase] test" >> "$TRACE" ;;
+        *)
+            echo "::error::CI_PHASE is build, test or unset, not '$CI_PHASE'"
+            return 2
+            ;;
+    esac
     rm -f "$FIRED"
     local monitor_pid=""
     if [ "${CI_MONITOR:-1}" != 0 ]; then

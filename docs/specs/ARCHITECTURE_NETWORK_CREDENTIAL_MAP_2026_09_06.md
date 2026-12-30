@@ -4,7 +4,7 @@
 **Current rules:** the jekt protocol specification, https://docs.agentmux.ai/internals/jekt-protocol/. This document is a design record; where it differs from that page, the page and the code are right. WAN agent keys live only in srv's channel-wide `wan.db`, and the dev reagent key (`reagent-v1-dev`) has been untrusted since #3657.
 **Date:** 2026-09-06
 **Author:** Agent2
-**Origin:** [`docs/reports/REPORT_NETWORK_ARCHITECTURE_DRYNESS_AND_ROBUST_LAN_2026_09_06.md`](../reports/REPORT_NETWORK_ARCHITECTURE_DRYNESS_AND_ROBUST_LAN_2026_09_06.md) §8
+**Origin:** `REPORT_NETWORK_ARCHITECTURE_DRYNESS_AND_ROBUST_LAN_2026_09_06.md` §8
 
 Several distinct secrets appear across srv's network surface. Each has a real,
 well-documented reason to exist, and this document is **not** an argument to

@@ -24,7 +24,7 @@ PR #2186 fixed the actual bug (a permanent DB row leak, independently confirmed 
 ## 2. Is there anything to revive?
 
 No. Checked:
-- [`docs/analysis/dead-code-audit.md`](../analysis/dead-code-audit.md) and [`docs/retro/audit-vestigial-types-2026-04-28.md`](audit-vestigial-types-2026-04-28.md) — neither identifies any disabled/dead restore-on-boot path. The audit's only `Workspace`-related finding is that its display `name`/`icon`/`color` fields are unused; `tabids`/`activetabid` are explicitly called load-bearing.
+- `dead-code-audit.md` and [`docs/retro/audit-vestigial-types-2026-04-28.md`](audit-vestigial-types-2026-04-28.md) — neither identifies any disabled/dead restore-on-boot path. The audit's only `Workspace`-related finding is that its display `name`/`icon`/`color` fields are unused; `tabids`/`activetabid` are explicitly called load-bearing.
 - `agentmux-srv/src/backend/storage/migrations.rs` — no default-workspace-reset logic exists; the reset the user sees is a direct consequence of §1's cascade running on an empty-by-design `windowids` list, not a migration wiping anything.
 - No upstream Wave Terminal restore-on-boot code was stripped during the fork/rebrand — both destructive-behavior commits above are homegrown AgentMux work (`e3a6f85c2`, `4cbf856b7`), not upstream diffs that got dropped.
 
@@ -45,5 +45,5 @@ There is no bug left to fix here in the narrow sense — the leak that accidenta
 - Commit `e3a6f85c2069e5f5ea9358b3dae85f8594ac0d0d` (2026-04-04, PR #299)
 - Commit `4cbf856b7fceba371b8b4545c0c8cc0eced6d3fd` (2026-07-16, PR #2186)
 - [`docs/retro/retro-last-window-close-quit-race-2026-07-16.md`](retro-last-window-close-quit-race-2026-07-16.md)
-- [`docs/analysis/dead-code-audit.md`](../analysis/dead-code-audit.md), [`docs/retro/audit-vestigial-types-2026-04-28.md`](audit-vestigial-types-2026-04-28.md)
+- `dead-code-audit.md`, [`docs/retro/audit-vestigial-types-2026-04-28.md`](audit-vestigial-types-2026-04-28.md)
 - [`docs/specs/SPEC_PILLAR1_HOST_REPROJECT_DESIGN_2026_06_30.md`](../specs/SPEC_PILLAR1_HOST_REPROJECT_DESIGN_2026_06_30.md), [`docs/specs/SPEC_PILLAR1_STEP4_CRASH_REPROJECT_2026_07_07.md`](../specs/SPEC_PILLAR1_STEP4_CRASH_REPROJECT_2026_07_07.md)

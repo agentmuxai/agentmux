@@ -35,6 +35,9 @@ interface TaskOutcome {
     status: ActivityStatus;
     /** Unix ms the end was observed, when the frame had a usable stamp. */
     endedAt?: number;
+    /** The CLI did not see it end: it was started again and lost sight of a call that may still run. It counts only for a
+     *  call srv has no record of. */
+    unseen?: boolean;
 }
 
 /** Same lenient mapping as tool-adapter's `parseTaskNotification` and srv's
@@ -78,7 +81,8 @@ export class TaskOutcomeTracker {
             }
             case "task_notification": {
                 const toolUseId = str(frame.tool_use_id) ?? this.toolByTask.get(taskId);
-                return this.end(taskId, toolUseId, { status: terminalStatus(frame.status), endedAt: at });
+                const unseen = frame.reason === "unfinished_at_resume";
+                return this.end(taskId, toolUseId, { status: terminalStatus(frame.status), endedAt: at, ...(unseen ? { unseen } : {}) });
             }
             case "task_updated": {
                 const status = str((frame.patch as Record<string, unknown> | undefined)?.status);
@@ -100,7 +104,8 @@ export class TaskOutcomeTracker {
 
     private record(toolUseId: string, outcome: TaskOutcome): boolean {
         const prior = this.byTool.get(toolUseId);
-        if (prior && prior.status === outcome.status && prior.endedAt === outcome.endedAt) return false;
+        if (prior && !prior.unseen && outcome.unseen) return false;
+        if (prior && prior.status === outcome.status && prior.endedAt === outcome.endedAt && prior.unseen === outcome.unseen) return false;
         this.byTool.set(toolUseId, outcome);
         return true;
     }
@@ -109,17 +114,19 @@ export class TaskOutcomeTracker {
 /**
  * Close every `running` row the stream says ended. Pure; returns the same array
  * when nothing changes. A row with no usable end time gets its own start, so the
- * dock's retention window can still expire it instead of pinning it.
+ * dock's retention window can still expire it instead of pinning it. `stored`:
+ * the calls srv has a record of, which says better than an unseen end what became of them.
  */
 export function applyStreamOutcomes(
     activities: readonly PinnedActivity[],
     outcomes: ReadonlyMap<string, TaskOutcome>,
+    stored: ReadonlySet<string> = new Set(),
 ): PinnedActivity[] {
     if (outcomes.size === 0) return activities as PinnedActivity[];
     let changed = false;
     const out = activities.map((a) => {
         const o = a.status === "running" ? outcomes.get(a.id) : undefined;
-        if (!o) return a;
+        if (!o || (o.unseen && stored.has(a.id))) return a;
         changed = true;
         return { ...a, status: o.status, endedAt: o.endedAt ?? a.startedAt };
     });

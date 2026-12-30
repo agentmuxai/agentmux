@@ -236,7 +236,7 @@ pub unsafe fn install_browser_pane_subclass(
     block_id: String,
 ) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallWindowProcW, SetWindowLongPtrW, GWLP_WNDPROC, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_SETFOCUS,
+        CallWindowProcW, SetWindowLongPtrW, GWLP_WNDPROC, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_SETFOCUS,
     };
 
     // Register context so the WndProc's WM_LBUTTONDOWN handler can emit
@@ -339,7 +339,7 @@ pub unsafe fn install_browser_pane_subclass(
         // owner selects it, so the focus Chromium takes next is the one asked
         // for. The DOM-level mousedown never fires for it: the pane's window
         // takes the click at the Win32 level.
-        if msg == WM_LBUTTONDOWN && find_context(hwnd).is_some_and(|c| is_pane_block(&c.block_id)) {
+        if matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) && find_context(hwnd).is_some_and(|c| is_pane_block(&c.block_id)) {
             if let Some(ctx) = find_context(hwnd) {
                 if let Some(state) = ctx.state.upgrade() {
                     crate::input_owner::windows::pane_pointer_down(&state, &ctx.block_id);

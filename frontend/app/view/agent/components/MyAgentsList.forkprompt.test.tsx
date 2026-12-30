@@ -14,6 +14,8 @@ import { MyAgentsList } from "./MyAgentsList";
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { ListRecentSessionsCommand: vi.fn() } }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/element/ProviderLogo", () => ({ ProviderLogo: () => null }));
+const unlockKeyring = vi.fn(async () => ({}));
+vi.mock("@/app/view/accounts/muxbus-keyring-unlock", () => ({ unlockMuxBusKeyring: () => unlockKeyring() }));
 
 let RpcApi: typeof import("@/app/store/rpc-api").RpcApi;
 
@@ -184,6 +186,29 @@ describe("the naming step", () => {
         await userEvent.click(document.body);
         expect(screen.queryByTestId("agent-fork-prompt")).not.toBeNull();
         expect((screen.getByTestId("agent-fork-name-input") as HTMLInputElement).value).toContain("v2");
+    });
+
+    const startFork = async (refusal: string) => {
+        await mountNoPane({ onFork: async () => Promise.reject(new Error(refusal)) });
+        await userEvent.click(screen.getByTestId("agent-fork-fork"));
+        const input = (await screen.findByTestId("agent-fork-name-input")) as HTMLInputElement;
+        await waitFor(() => expect(input.value).not.toBe(""));
+        await userEvent.click(screen.getByTestId("agent-fork-start"));
+    };
+
+    it("a fork refused for a locked keyring says so, with the button that unlocks it", async () => {
+        await startFork("KEYRING_LOCKED: The keyring is locked. Unlock it first, then fork.");
+        await screen.findByText("The keyring is locked. Unlock it first, then fork.");
+        const unlock = screen.getByRole("button", { name: "Unlock" });
+        expect(unlock.getAttribute("data-operator-only")).toContain("person");
+        await userEvent.click(unlock);
+        expect(unlockKeyring).toHaveBeenCalledTimes(1);
+    });
+
+    it("any other refusal has no Unlock button", async () => {
+        await startFork("boom");
+        await screen.findByText("boom");
+        expect(screen.queryByRole("button", { name: "Unlock" })).toBeNull();
     });
 
     it("stays after a failed start, with its error, when a click lands outside", async () => {

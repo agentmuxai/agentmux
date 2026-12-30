@@ -695,7 +695,7 @@ impl Transfer<'_> {
             }
         }
         if info.is_dir {
-            if let Err(e) = self.dest.mkdir(self.rt, &dest) {
+            if let Err(e) = self.make_dir(job, &dest) {
                 job.fail(&shown, e);
                 self.pass_over(job, src);
                 return Outcome::NotDone;

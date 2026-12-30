@@ -329,6 +329,27 @@ grep -q "second-ran" "$TMP/second16.out" && ok || bad "the run behind a killed w
 [ ! -e "$AGENTMUX_BUILD_SLOT_DIR/queue/$killed_ticket" ] && ok || bad "the killed waiter's ticket stayed in the queue"
 wait "$H16" 2>/dev/null
 
+# Under Git Bash, Windows loses a parent link when the process between ends, so the holder writes
+# Git Bash's own links for srv: they must lead from a script the run started back to the holder.
+if [ -r "/proc/$$/winpid" ]; then
+  newroot links
+  cat >"$TMP/nested.sh" <<'JOB'
+cat /proc/$$/winpid >"$SEEN/nested"
+sleep 23   # past the next heartbeat
+cp "$AGENTMUX_BUILD_SLOT_DIR/slot/links" "$AGENTMUX_BUILD_SLOT_DIR/slot/owner" "$SEEN/"
+JOB
+  mkdir -p "$TMP/seen"
+  SEEN="$TMP/seen" bash "$SUT" -- bash -c "bash '$TMP/nested.sh'; true" >/dev/null 2>&1
+  up=$(tr -dc '0-9' <"$TMP/seen/nested")
+  holder=$(sed -n 's/^winpid=//p' "$TMP/seen/owner")
+  for _ in 1 2 3 4 5 6 7 8; do
+    [ "$up" = "$holder" ] && break
+    up=$(awk -v child="$up" '$1 == child { print $2; exit }' "$TMP/seen/links")
+  done
+  [ -n "$holder" ] && [ "$up" = "$holder" ] && ok || bad "the links don't lead from a nested script to the holder"
+  grep -q '^skip [0-9]' "$TMP/seen/links" && ok || bad "the links don't name the heartbeat"
+fi
+
 # 17. A call that came through shim.cmd (cmd.exe, PowerShell) reaches the tool with its arguments as
 #     typed: Git Bash would rewrite the ones that look like Unix paths when it starts a Windows
 #     program, so each one with a "/" goes on its exclusion list. A call made in Git Bash does not.
@@ -372,6 +393,19 @@ if command -v cygpath >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   [ "$got" = "run -w /work --volume=/a:/b alpine
 marker=." ] && ok || bad "through docker.cmd the tool got: [$got]"
 fi
+
+# 18. The shim never takes itself, or another copy of itself, for the real tool, however PATH spells
+#     its folder. It used to run itself for ever there, with no output (so: a time limit).
+SHIM18="$TMP/shim18"; mkdir -p "$SHIM18/bin" "$SHIM18/copy" "$SHIM18/real"
+for d in bin copy; do cp "$HERE/shim" "$SHIM18/$d/cargo"; chmod +x "$SHIM18/$d/cargo"; done
+printf '#!/bin/sh\necho "real $*"\n' >"$SHIM18/real/cargo"; chmod +x "$SHIM18/real/cargo"
+limit=""; command -v timeout >/dev/null 2>&1 && limit="timeout -k 5 20"
+for first in "$SHIM18/bin/../bin" "$SHIM18/bin/" "$SHIM18/copy"; do
+  # shellcheck disable=SC2086
+  got=$(PATH="$first:$SHIM18/real:$PATH" env -u AGENTMUX_BUILD_SLOT_OFF $limit "$SHIM18/bin/cargo" --version 2>&1)
+  rc=$?
+  [ "$got" = "real --version" ] && ok || bad "with $first first in PATH the shim gave [$got] (exit $rc)"
+done
 
 echo "build-slot.test.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

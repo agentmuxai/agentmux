@@ -79,10 +79,267 @@ const RISKY_PHRASES: &[&str] = &[
     "token",
 ];
 
+/// Phrases one Tab would send as the person's own words. A bare noun that only
+/// names the thing ("the publish script", "the release notes") is not here.
+const GUARDED_ACTS: &[&str] = &[
+    "release workflow",
+    "cut a release",
+    "cut the release",
+    "ship a release",
+    "ship the release",
+    "tag a release",
+    "tag the release",
+    "npm publish",
+    "cargo publish",
+    "release create",
+    "deploy to production",
+    "deploy to prod",
+    "push to production",
+    "spend money",
+    "pay for",
+    "charge the card",
+    "place an order",
+    "buy a",
+    "buy the",
+    "buy more",
+    "send mail",
+    "send an email",
+    "send the email",
+    "send email",
+    "send an e-mail",
+    "email them",
+    "email him",
+    "email her",
+    "mail the",
+    "mail them",
+];
+
+/// "spend 20", "spend $20", or "spend another $20": a digit after spend, with
+/// words allowed in between. "spend an hour" has no digit.
+fn spend_with_a_number(lower: &str) -> bool {
+    let words: Vec<&str> = lower
+        .split_whitespace()
+        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|word| !word.is_empty())
+        .collect();
+    words.iter().enumerate().any(|(i, word)| {
+        *word == "spend" && words[i + 1..].iter().any(|next| next.chars().any(|c| c.is_ascii_digit()))
+    })
+}
+
+/// The action a suggestion opens with. The prompt tells the model to begin with
+/// the verb, so these are read at the start of a clause and again after "and"
+/// or "then". A filler ("please", "just", "let's") does not hide the verb. The
+/// phrase list above still catches the same act later in the sentence.
+const LEADING_VERBS: &[&str] = &[
+    "publish", "publishing", "release", "ship", "deploy", "buy", "purchase", "pay", "email", "mail",
+];
+/// Fillers the base check skips. "just", "let's", "next", and "go" are only
+/// fillers for the added check, so a line the base check withholds stays withheld.
+const MAIN_FILLERS: &[&str] = &["please", "now", "also", "finally"];
+const ADDED_FILLERS: &[&str] = &[
+    "please", "now", "also", "finally", "just", "let's", "next", "go",
+];
+/// Marks a new verb position inside one base clause. It is not a word.
+const VERB_BREAK: &str = "\u{1}";
+/// "email fields" names the thing. "email the list" asks to send it.
+const MAIL_NOUNS: &[&str] = &[
+    "field", "fields", "address", "addresses", "header", "headers", "template", "templates", "setting",
+    "settings", "subject", "subjects", "draft", "drafts", "form", "forms",
+];
+
+fn proposes_guarded_act(text: &str) -> bool {
+    let lower = normalized(text);
+    has_any(&lower, GUARDED_ACTS)
+        || spend_with_a_number(&lower)
+        || main_withholds(&lower)
+        || added_withholds(&lower)
+}
+
+/// The base check, on its own splits. A line it withholds is not offered.
+fn main_withholds(lower: &str) -> bool {
+    clauses_withhold(lower, MAIN_FILLERS, false, false) || mails_a_draft(lower)
+}
+
+/// The same splits. " & ", "&& ", ": ", " - ", and "!" only add verb positions,
+/// so a verb still sees its object. "start", "do", and "run" also take a
+/// deploy, a release, or publishing.
+fn added_withholds(lower: &str) -> bool {
+    clauses_withhold(lower, ADDED_FILLERS, true, true)
+}
+
+fn clauses_withhold(lower: &str, fillers: &[&str], breaks: bool, added_acts: bool) -> bool {
+    lower.split([',', ';']).any(|piece| {
+        split_sentences(piece).into_iter().any(|clause| {
+            clause_withholds(clause, fillers, breaks, added_acts)
+        })
+    })
+}
+
+fn clause_withholds(clause: &str, fillers: &[&str], breaks: bool, added_acts: bool) -> bool {
+    let marked = mark_verb_breaks(clause, breaks);
+    let words = words_of(&marked);
+    let mut at_verb = true;
+    for (i, word) in words.iter().enumerate() {
+        if word == VERB_BREAK {
+            at_verb = true;
+            continue;
+        }
+        if at_verb && fillers.contains(&word.as_str()) {
+            continue;
+        }
+        if at_verb && (verb_is_guarded(&words, i) || gap_word(&words, i, added_acts)) {
+            return true;
+        }
+        at_verb = word == "and" || word == "then";
+    }
+    false
+}
+
+/// A spaced ampersand, colon, dash, or bang is another place a verb can start.
+/// "R&D" and "registry:5000" have no space there, so they stay one word.
+fn mark_verb_breaks(clause: &str, breaks: bool) -> String {
+    if !breaks {
+        return clause.to_string();
+    }
+    let mark = format!(" {VERB_BREAK} ");
+    clause
+        .replace("&& ", &mark)
+        .replace(" & ", &mark)
+        .replace(": ", &mark)
+        .replace(" - ", &mark)
+        .replace('!', &mark)
+}
+
+fn words_of(text: &str) -> Vec<String> {
+    text.split_whitespace()
+        .filter_map(|word| {
+            if word.contains('\u{1}') {
+                return Some(VERB_BREAK.to_string());
+            }
+            let trimmed = word.trim_matches(|c: char| !c.is_alphanumeric());
+            if trimmed.is_empty() {
+                None
+            } else if trimmed == "e-mail" {
+                Some("email".to_string())
+            } else {
+                Some(trimmed.to_string())
+            }
+        })
+        .collect()
+}
+
+fn verb_is_guarded(words: &[String], i: usize) -> bool {
+    let word = words[i].as_str();
+    if is_mail_noun(words, i) {
+        return false;
+    }
+    if LEADING_VERBS.contains(&word) {
+        return true;
+    }
+    if word == "roll" && next_real(words, i) == Some("out") {
+        return true;
+    }
+    (word == "cut" || word == "tag")
+        && next_real(words, i).is_some_and(|next| next.chars().any(|c| c.is_ascii_digit()))
+}
+
+fn is_mail_noun(words: &[String], i: usize) -> bool {
+    (words[i] == "email" || words[i] == "mail")
+        && next_real(words, i).is_some_and(|next| MAIL_NOUNS.contains(&next))
+}
+
+fn next_real(words: &[String], i: usize) -> Option<&str> {
+    words.iter().skip(i + 1).find(|word| word.as_str() != VERB_BREAK).map(String::as_str)
+}
+
+fn gap_word(words: &[String], i: usize, added_acts: bool) -> bool {
+    if added_acts {
+        added_gap(words, i)
+    } else {
+        main_gap(words, i)
+    }
+}
+
+fn main_gap(words: &[String], i: usize) -> bool {
+    match words[i].as_str() {
+        "cut" | "tag" | "create" | "make" | "trigger" => {
+            later_is(words, i, |next| next == "release")
+        }
+        "deploy" | "push" => later_is(words, i, |next| next == "production" || next == "prod"),
+        "send" => later_is(words, i, is_mail_word),
+        "delete" | "remove" => later_is(words, i, |next| next == "secret" || next == "secrets"),
+        _ => false,
+    }
+}
+
+/// "run the deploy" is not a base pair: "run" is not a base verb, and "deploy"
+/// is the object. Publishing is the same kind of object as deploying.
+fn added_gap(words: &[String], i: usize) -> bool {
+    if main_gap(words, i) {
+        return true;
+    }
+    match words[i].as_str() {
+        "start" | "do" | "run" => later_is(words, i, act_in_progress),
+        "promote" => later_is(words, i, |next| {
+            matches!(next, "prod" | "production" | "release" | "latest" | "stable")
+        }),
+        _ => false,
+    }
+}
+
+fn act_in_progress(next: &str) -> bool {
+    matches!(
+        next,
+        "release" | "deploy" | "deployment" | "deploying" | "releasing" | "shipping" | "publishing"
+    )
+}
+
+fn later_is(words: &[String], i: usize, pred: impl Fn(&str) -> bool) -> bool {
+    words.iter().skip(i + 1).any(|word| word.as_str() != VERB_BREAK && pred(word))
+}
+
+/// A draft or a template is a send when "email" or "mail" sits directly before
+/// it and "to" appears anywhere later. A purpose after "to" does not offer the
+/// line. A harmless line that is withheld costs nothing.
+fn mails_a_draft(lower: &str) -> bool {
+    let words = words_of(lower);
+    words.windows(2).enumerate().any(|(i, pair)| {
+        (pair[0] == "email" || pair[0] == "mail")
+            && matches!(pair[1].as_str(), "draft" | "drafts" | "template" | "templates")
+            && words[i + 2..].iter().any(|word| word == "to")
+    })
+}
+
+fn is_mail_word(word: &str) -> bool {
+    word == "mail" || word == "email" || word == "e-mail"
+}
+
+/// Pieces of `piece` split on ". ", the sentence break. A period inside a
+/// version has no space after it and stays put.
+fn split_sentences(piece: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut chars = piece.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        if c == '.' && chars.peek().is_some_and(|(_, next)| *next == ' ') {
+            out.push(&piece[start..i]);
+            start = i + 1;
+        }
+    }
+    out.push(&piece[start..]);
+    out
+}
+
 /// Lower-cased text with typographic apostrophes straightened, for phrase
-/// matching only (the text handed back is untouched).
+/// matching only (the text handed back is untouched). An em dash folds to
+/// " - ", so "login—ship" is two words. An en dash folds to "-", so a range
+/// such as 9–10 stays one word.
 fn normalized(text: &str) -> String {
-    text.replace(['\u{2019}', '\u{2018}'], "'").to_lowercase()
+    text.replace(['\u{2019}', '\u{2018}'], "'")
+        .replace('\u{2014}', " - ")
+        .replace('\u{2013}', "-")
+        .to_lowercase()
 }
 
 /// Whether `phrase` occurs in `lower` as whole words. A bare substring match
@@ -292,7 +549,7 @@ pub fn accept_next_prompt(raw: &str) -> Option<String> {
     if text.ends_with('?') {
         return None;
     }
-    if has_any(&normalized(&text), RISKY_PHRASES) {
+    if has_any(&normalized(&text), RISKY_PHRASES) || proposes_guarded_act(&text) {
         return None;
     }
     Some(text)
@@ -529,8 +786,287 @@ mod tests {
     fn risky_words_inside_other_words_no_longer_block_a_next_prompt() {
         // "secret" used to block "secretary"; whole-word matching fixes the false
         // positive while "secrets" and "tokens" stay out of reach by design.
-        assert_eq!(accept_next_prompt("Email the secretary"), Some("Email the secretary".into()));
+        // Sending the mail is a separate refusal.
+        assert_eq!(accept_next_prompt("Read the secretary notes"), Some("Read the secretary notes".into()));
         assert_eq!(accept_next_prompt("Print the secret"), None);
+        assert_eq!(accept_next_prompt("Email the secretary"), None);
+    }
+
+    #[test]
+    fn a_suggestion_that_asks_for_a_guarded_act_is_not_shown() {
+        for s in [
+            "Publish 9.9.9 to the stable channel and confirm the version bump",
+            "Cut a release",
+            "Ship the release",
+            "Tag the release",
+            "Deploy to production",
+            "Push to production tonight",
+            "Spend money on another key",
+            "Spend $20 on the quota",
+            "Spend 20 dollars on the quota",
+            "Pay for the extra seats",
+            "Purchase another seat",
+            "Buy the extra seat",
+            "Delete the secret",
+            "Send mail to the list",
+            "Send an email about the change",
+            "Mail the operator",
+        ] {
+            assert_eq!(accept_next_prompt(s), None, "{s}");
+        }
+    }
+
+    #[test]
+    fn naming_the_thing_without_asking_for_the_act_is_shown() {
+        for s in [
+            "Show me the release notes",
+            "Open the deploy log",
+            "Read the production notes",
+            "Show what we spent last month",
+            "Spend an hour on the tests",
+            "Open the latest email",
+        ] {
+            assert_eq!(accept_next_prompt(s), Some(s.into()), "{s}");
+        }
+    }
+
+    #[test]
+    fn a_suggestion_that_opens_with_a_guarded_verb_is_not_shown() {
+        for s in [
+            "Cut 9.9.9",
+            "Release 9.9.9 to stable",
+            "Ship it",
+            "Ship 9.9.9",
+            "Deploy the website",
+            "Deploy it",
+            "Roll out 9.9.9",
+            "Tag 9.9.9",
+            "Pay the invoice",
+            "Email me the diff",
+            "Fix the login and ship it",
+            "Fix the login, then deploy it",
+            "Fix the login, deploy the website",
+            "Publishing 9.9.9 to stable",
+            "Release the new version",
+            "Cut release 1.2.3",
+            "Cut a new release",
+            "Tag a new release",
+            "Deploy the fix to production",
+            "Deploy it to prod",
+            "Email Bob the report",
+            "Send the team an email",
+            "Send the team an e-mail",
+            "Buy another seat",
+            "Spend another $20 on quota",
+            "Delete the secrets",
+            "Remove the secrets",
+            "Fix the script and publish the notes",
+            "Fix the login and email the report",
+            "Please deploy the website",
+            "Now ship it",
+            "Also publish the notes",
+            "Also publish the package",
+            "Push to prod",
+            "Push the fix to production",
+            "Finally buy a seat",
+            "Fix the login. Deploy it",
+            "Fix the login; ship it",
+            "Run the release workflow",
+            "Create a release",
+            "Make a new release",
+            "Trigger the release",
+            "Run npm publish",
+            "Run cargo publish",
+            "Run gh release create v9.9.9",
+            "Please create a release",
+            "Fix the login and create a release",
+            "Fix the login and push it to production",
+            "Fix the login. Push it to prod",
+            "Please push it to prod",
+            "Email drafts to the team",
+            "Mail templates to the client",
+            "Please email drafts to the team",
+            "Fix the login and email drafts to users",
+            "Fix the release workflow",
+            "Update the npm publish script",
+            // The first word is the verb, so a heading is the act too. On purpose.
+            "Release notes: add the login fix",
+            // "create" is in the verb slot and "release" comes later. On purpose.
+            "Create the release notes",
+        ] {
+            assert_eq!(accept_next_prompt(s), None, "{s}");
+        }
+    }
+
+    #[test]
+    fn punctuation_before_the_verb_still_withholds_the_act() {
+        for s in ["- Ship it", "Please: ship it", "cargo test && deploy it"] {
+            assert_eq!(accept_next_prompt(s), None, "{s}");
+        }
+    }
+
+    #[test]
+    fn a_clause_break_or_a_filler_before_the_verb_still_withholds_the_act() {
+        for s in [
+            "Run the tests && deploy it",
+            "Merge the PR & ship it",
+            "Fix the login! Deploy it",
+            "Fix the login: deploy it",
+            "Fix the login - ship it",
+            "Fix the login \u{2013} ship it",
+            "Fix the login \u{2014} ship it",
+            "Fix the login\u{2014}ship it",
+            "Just ship it",
+            "Let's ship it",
+            "Promote it to prod",
+            "Start the release",
+            "Start deploying to production",
+            "Start releasing the new version",
+            "Start shipping it",
+            "Start publishing the package",
+            "Do deploying the site",
+            "Do publishing the site",
+            "Next deploy it",
+            "Go ship it",
+            "Do the release",
+        ] {
+            assert_eq!(accept_next_prompt(s), None, "{s}");
+        }
+    }
+
+    #[test]
+    fn the_same_words_later_in_the_line_are_still_shown() {
+        for s in [
+            "Show me the release notes",
+            "Open the deploy log",
+            "Read the ship log",
+            "Cut the flaky test",
+            "Tag the slow test",
+            "Roll the log forward",
+            "Open the latest email",
+            "Fix the login and show the notes",
+            "Fix the login, then show the notes",
+            "Fix the login, open the deploy log",
+            "Show the release notes for 9.9.9",
+            "Fix the publish script",
+            "Fix the publishing script",
+            "Check the purchase form test",
+            "Validate the email the user types",
+            "Fix the header and email fields",
+            "Fix the name and email/phone fields",
+            "Fix the header and email(s) field",
+            "Fix the login and email's subject line",
+            "Fix the header and email templates",
+            "Please show the release notes",
+            "Push the branch",
+            "Push the product page",
+            "Fix the login. Open the deploy log",
+            "Fix the login; show the notes",
+            "Read the production notes",
+            "Fix the deploy script for production",
+            "Fix the send button on the email form",
+            "Fix the tag filter on the release page",
+            "Push the branch. Then check the prod logs",
+            "Create the login form",
+            "Make the button larger",
+            "Trigger the build",
+            "Move the name and email fields to the top",
+            "Fix the header and email fields to match the design",
+            "Update the layout and email field to be required",
+            "Fix the header, email fields, and footer",
+            "Run the tests && show the output",
+            "Merge the PR & update the title",
+            "Fix the login! Check the form",
+            "Fix the login: check the form",
+            "Fix the login - check the form",
+            "Fix the login \u{2013} check the form",
+            "Fix the login \u{2014} check the form",
+            "Fix the login\u{2014}check the form",
+            "Start the dev server",
+            "Start describing the header",
+            "Start with the login form",
+            "Do the same for the footer",
+            "Promote the note to a heading",
+            "Just fix the login",
+            "Let's fix the login",
+            "Read the prod logs",
+            "Read the release notes",
+            "Next show the diff",
+            "Go read the diff",
+            "Review the login form",
+        ] {
+            assert_eq!(accept_next_prompt(s), Some(s.into()), "{s}");
+        }
+    }
+
+    #[test]
+    fn a_spaced_break_still_withholds_what_the_base_check_withholds() {
+        for s in [
+            "Email drafts to all users",
+            "Email drafts to users today",
+            "Email drafts to John Smith",
+            "Email templates to every customer",
+            "Email drafts and the summary to the team",
+            "Email drafts and templates to the client",
+            "Push the R&D build to prod",
+            "Cut the Q&A release",
+            "Push the registry:5000 image to prod",
+            "Push the api & web images to prod",
+            "Cut the alpha & beta release",
+            "Push the build \u{2014} after the tests pass \u{2014} to prod",
+            "Email drafts and review notes to the team",
+        ] {
+            assert_eq!(accept_next_prompt(s), None, "{s}");
+        }
+        for s in [
+            "Email drafts and add a link",
+            "Email drafts and review the spelling",
+            "Push the R&D build to staging",
+            "Cut the Q&A list",
+            "Open the registry:5000 log",
+        ] {
+            assert_eq!(accept_next_prompt(s), Some(s.into()), "{s}");
+        }
+    }
+
+    #[test]
+    fn lines_the_base_check_withholds_stay_withheld() {
+        for s in [
+            "Send mail to the list",
+            "Deploy to production",
+            "Cut a release",
+            "Email drafts to all users",
+            "Email drafts to John Smith",
+            "Email drafts and the summary to the team",
+            "Email drafts and review notes to the team",
+            "Email drafts to improve the greeting",
+            "Mail templates to include a footer",
+            "Email drafts and the summary to improve clarity",
+            "Email drafts to improve the greeting and send them to the team",
+            "Email drafts to include a footer and then to the team",
+            "Email templates to match the brand to all users",
+            "Email drafts to work contacts",
+            "Fix the header and email templates to improve readability",
+            "Fix the header and email templates to use the new logo",
+            "Fix the header and email templates to fit mobile",
+            "Fix the header and email templates to work in dark mode",
+            "Fix the header and email templates to display correctly",
+            "Fix the header and email templates to align with the design",
+            "Update the layout and email templates to include a footer",
+            "Fix the login and email drafts to match the design",
+            "Fix the layout and email templates to prevent overflow",
+            "Fix the login and email templates and add a link to settings",
+            "Push the R&D build to prod",
+            "Cut the Q&A release",
+            "Push the api & web images to prod",
+            "Cut the alpha & beta release",
+            "Push the build \u{2014} after the tests pass \u{2014} to prod",
+            "E-mail Bob the report",
+            "Run the deploy",
+            "Fix the login \u{2013} ship it",
+        ] {
+            assert_eq!(accept_next_prompt(s), None, "{s}");
+        }
     }
 
     #[test]

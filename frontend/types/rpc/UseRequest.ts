@@ -9,6 +9,11 @@ export type UseRequest = { id: string,
  */
 agent: string, 
 /**
+ * The asking agent's permanent id, empty when it has none. A window finds an agent's own row by this, never
+ * by a name, which two agents can share.
+ */
+agent_uid: string, 
+/**
  * The asking agent's own pane, where the person answers it; empty when it
  * has none.
  */

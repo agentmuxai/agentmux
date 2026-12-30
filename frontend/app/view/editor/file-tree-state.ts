@@ -79,15 +79,12 @@ export function createFileTreeState(props: FileTreeProps): FileTreeState {
     });
     const treeHasFocus = () => !!treeRef?.contains(document.activeElement);
 
-    // A file opened from the tree: the reveal below skips it, since the user
-    // is already on its row. Only when it changes the open file, or nothing
-    // would clear it.
-    let openedHere: string | null = null;
     let previewTimer: ReturnType<typeof setTimeout> | undefined;
-    onCleanup(() => clearTimeout(previewTimer));
+    const cancelPreview = () => clearTimeout(previewTimer);
+    onCleanup(cancelPreview);
     const openFrom = (open: (path: string) => void, path: string) => {
-        clearTimeout(previewTimer);
-        if (!isOpenFile(path, props.activeFilePath)) openedHere = path;
+        cancelPreview();
+        noteOpenedHere(path);
         open(path);
     };
     const preview = (path: string) => openFrom(props.onFileClick, path);
@@ -102,31 +99,22 @@ export function createFileTreeState(props: FileTreeProps): FileTreeState {
         props.model.setSelectedPath(path);
         rowEls.get(path)?.focus({ preventScroll: true });
         scrollToRow(path);
-        clearTimeout(previewTimer);
+        cancelPreview();
         if (rows().find((r) => r.path === path)?.isDir === false) {
             previewTimer = setTimeout(() => preview(path), PREVIEW_DELAY_MS);
         }
     };
 
-    // Reveal the open file (VS Code's explorer.autoReveal): open the folders
-    // down to it, select it unless the user is in the tree, and scroll it into
-    // view if it's off screen. Again once the roots arrive.
-    createEffect(
-        on([() => props.activeFilePath, () => props.model.rootsAtom()], ([file]) => {
-            if (!file) return;
-            if (openedHere != null && isOpenFile(openedHere, file)) {
-                openedHere = null;
-                return;
-            }
-            void props.model.revealPath(file).then((row) => {
-                if (row == null || !isOpenFile(row, props.activeFilePath)) return;
-                if (!treeHasFocus()) props.model.setSelectedPath(row);
-                scrollToRow(row);
-            });
-        })
-    );
+    const noteOpenedHere = revealOpenFile(props, { treeHasFocus, scrollToRow });
 
-    const handleKeyDown = createTreeKeyHandler(props, { rows, tabStop, select, keep, treeRef: () => treeRef });
+    const handleKeyDown = createTreeKeyHandler(props, {
+        rows,
+        tabStop,
+        select,
+        keep,
+        cancelPreview,
+        treeRef: () => treeRef,
+    });
 
     const handleBackgroundContextMenu = (e: MouseEvent) => {
         if (props.onContextMenu) {
@@ -150,6 +138,43 @@ export function createFileTreeState(props: FileTreeProps): FileTreeState {
     };
 }
 
+/**
+ * Reveal the open file (VS Code's explorer.autoReveal): open the folders down to it, select it unless the user
+ * is in the tree, and scroll it into view if it's off screen. Again once the roots arrive.
+ * Returns what an open from the tree calls first: the reveal skips that file, since the user is already on its row.
+ */
+function revealOpenFile(
+    props: FileTreeProps,
+    tree: { treeHasFocus: () => boolean; scrollToRow: (path: string) => void }
+): (path: string) => void {
+    // Remembered only for the change the open itself makes: the open file changes as the open runs, so one that
+    // failed or was ignored leaves nothing behind to hide a later reveal of that file.
+    let openedHere: string | null = null;
+    let gone = false;
+    onCleanup(() => (gone = true));
+
+    createEffect(
+        on([() => props.activeFilePath, () => props.model.rootsAtom()], ([file]) => {
+            if (!file) return;
+            if (openedHere != null && isOpenFile(openedHere, file)) {
+                openedHere = null;
+                return;
+            }
+            void props.model.revealPath(file).then((row) => {
+                if (gone || row == null || !isOpenFile(row, props.activeFilePath)) return;
+                if (!tree.treeHasFocus()) props.model.setSelectedPath(row);
+                tree.scrollToRow(row);
+            });
+        })
+    );
+
+    return (path: string) => {
+        if (isOpenFile(path, props.activeFilePath)) return;
+        openedHere = path;
+        queueMicrotask(() => (openedHere = null));
+    };
+}
+
 /** The WAI-ARIA tree pattern's keys (spec §5.2). Modified keys are left to the app's shortcuts. */
 function createTreeKeyHandler(
     props: FileTreeProps,
@@ -158,10 +183,12 @@ function createTreeKeyHandler(
         tabStop: Accessor<string | null>;
         select: (path: string) => void;
         keep: (path: string) => void;
+        /** Stops the preview a file waits for: a key that leaves the row's selection for something else. */
+        cancelPreview: () => void;
         treeRef: () => HTMLDivElement | undefined;
     }
 ): (e: KeyboardEvent) => void {
-    const { rows, tabStop, select, keep } = tree;
+    const { rows, tabStop, select, keep, cancelPreview } = tree;
     const typeAhead = new TreeTypeAhead();
     const pageSize = (): number => {
         const treeRef = tree.treeRef();
@@ -210,11 +237,13 @@ function createTreeKeyHandler(
                 // Not a root: those are HOME and the drives.
                 if (!props.onStartRename || !row || row.depth === 0) return;
                 handled();
+                cancelPreview();
                 props.onStartRename(row.path);
                 return;
             case "Escape":
                 if (!props.onFocusEditor) return;
                 handled();
+                cancelPreview();
                 props.onFocusEditor();
                 return;
         }

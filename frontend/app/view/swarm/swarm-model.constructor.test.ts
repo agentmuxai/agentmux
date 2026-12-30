@@ -86,6 +86,7 @@ const TRACKED_BLOCK_EVENTS = [
     WpsEvent.AgentReactiveRegistered,
     WpsEvent.AgentReactiveUnregistered,
     WpsEvent.ProcessBrokerTrackedBlocksChanged,
+    WpsEvent.ContainerStatusChanged,
 ];
 
 const ALL_EVENTS = [

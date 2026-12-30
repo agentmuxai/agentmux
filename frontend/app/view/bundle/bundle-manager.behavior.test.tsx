@@ -85,6 +85,7 @@ vi.mock("./BundleProviderInstructionsSection", () => ({
     ),
 }));
 
+import { unsavedBlocks } from "@/app/view/editor/editor-unsaved";
 import { BundleManager } from "./bundle-manager";
 
 /** The host this renders under: the desktop's, or a browser tab's (AgentMux Web), which has no file dialogs. */
@@ -290,5 +291,23 @@ describe("BundleManager behavior", () => {
         await mount();
         view("recovered");
         await snapshot("errors");
+    });
+});
+
+describe("an instruction set form left unsaved", () => {
+    it("is unsaved text of its pane while it differs from what it opened with", async () => {
+        render(() => (
+            <div data-blockid="pane-bundle">
+                <BundleManager />
+            </div>
+        ));
+        await flush();
+        click(button(/New instruction set/));
+        await flush();
+        expect(unsavedBlocks()).toEqual([]);
+        type(field("bundle-view-input", 0), "Kit");
+        expect(unsavedBlocks()).toEqual(["pane-bundle"]);
+        type(field("bundle-view-input", 0), "");
+        expect(unsavedBlocks()).toEqual([]);
     });
 });

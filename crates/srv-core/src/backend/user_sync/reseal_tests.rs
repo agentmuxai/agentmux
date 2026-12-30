@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use super::adapter::NewestWins;
 use super::floor;
+use super::keys::{KeyStore, SqlKeys};
 use super::keys_tests::{catch_up, ended, join, n, C, N};
 use super::log::{self, Refused};
 use super::members::{Change, Policy};
@@ -146,7 +147,9 @@ fn a_machine_that_held_what_was_sealed_under_the_lost_removal_lets_it_go_and_tak
     changes_apart(&mut a);
     round(&mut b, &mut a);
     round(&mut d, &mut b);
-    assert_eq!(d.epochs(), b.epochs(), "d holds the key of the removal as signed again");
+    assert_eq!(d.epochs(), vec![0, 1], "d signed neither removal, so it keeps no key of the one that lost");
+    let key_of = |m: &N| SqlKeys(&m.conn).get(C, 1).map(|k| *k);
+    assert_eq!(key_of(&d), key_of(&b), "d holds the key of the removal as signed again");
     assert_eq!(read(&d, "task.1").as_deref(), Some("edited on b"));
     // And what d writes at that epoch is read by the others.
     d.write("task.2", "from d");

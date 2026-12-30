@@ -128,6 +128,22 @@ impl Pane {
         events[0].data.as_ref().unwrap()["title"].as_str().unwrap().to_string()
     }
 
+    /// The last status the pane was told: (what the process does, whether a turn runs).
+    fn status(&self) -> (String, bool) {
+        let events = self.broker.read_event_history(mps::EVENT_CONTROLLER_STATUS, &format!("block:{}", self.block_id), 1);
+        let last = events.last().expect("a status was published").data.clone().unwrap();
+        let last: BlockControllerRuntimeStatus = serde_json::from_value(last).unwrap();
+        (last.shellprocstatus, last.turn_active)
+    }
+
+    /// The state the server gives the pane's agent.
+    fn state(&self) -> Option<crate::backend::agent_state::AgentState> {
+        crate::backend::blockcontroller::register_controller(&self.block_id, self.c.clone());
+        let state = crate::backend::agent_state::current_state(&self.mstore, &self.block_id);
+        crate::backend::blockcontroller::delete_controller(&self.block_id);
+        state
+    }
+
     fn end(&self) -> Option<TurnEnd> {
         self.c.health_monitor.last_end()
     }
@@ -179,6 +195,18 @@ async fn a_stop_in_a_turn_is_no_failure() {
     assert_eq!(pane.stored(), None);
 }
 
+/// A Stop from outside the pane (Swarm, `agent.stop`): the pane and the Swarm hear of the end only from this report.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_says_the_turn_is_over() {
+    let Some(pane) = Pane::told("work") else { return };
+    pane.working().await;
+    Controller::stop(pane.c.as_ref(), true, STATUS_DONE).unwrap();
+    pane.gone().await;
+    let last = pane.broker.read_event_history(mps::EVENT_CONTROLLER_STATUS, &format!("block:{}", pane.block_id), 1);
+    let status: crate::backend::blockcontroller::BlockControllerRuntimeStatus = serde_json::from_value(last[0].data.clone().unwrap()).unwrap();
+    assert_eq!((status.shellprocstatus.as_str(), status.turn_active), (STATUS_DONE, false));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_cli_killed_between_turns_is_no_failure() {
     let Some(pane) = Pane::told("hello") else { return };
@@ -188,4 +216,32 @@ async fn a_cli_killed_between_turns_is_no_failure() {
     pane.gone().await;
     assert!(pane.failures().is_empty(), "{:?}", pane.failures());
     assert_eq!(pane.end(), Some(TurnEnd::Completed), "the finished turn stays finished");
+}
+
+/// The turn is over but a subagent still runs in the background when the agent is stopped: no turn's heartbeat is left to say so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_between_turns_tells_the_pane_nothing_runs() {
+    let Some(pane) = Pane::told("hello") else { return };
+    until("the turn to end", || pane.end() == Some(TurnEnd::Completed)).await;
+    assert_eq!(pane.status().0, STATUS_RUNNING);
+    Controller::stop(pane.c.as_ref(), true, STATUS_DONE).unwrap();
+    pane.gone().await;
+    // At once: the ended turn's heartbeat may still wake once, up to 20 seconds later, and would say it too.
+    assert_eq!(pane.status(), (STATUS_DONE.to_string(), false));
+}
+
+/// A Stop that was asked for leaves the agent stopped; a process killed from outside leaves it in error.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_agent_is_stopped_and_a_killed_one_is_in_error() {
+    use crate::backend::agent_state::AgentState;
+    let Some(stopped) = Pane::told("work") else { return };
+    stopped.working().await;
+    Controller::stop(stopped.c.as_ref(), true, STATUS_DONE).unwrap();
+    stopped.gone().await;
+    assert_eq!(stopped.state(), Some(AgentState::Stopped), "stopped on request");
+
+    let Some(killed) = Pane::told("work") else { return };
+    agentmux_common::process::force_kill_tree(killed.working().await).unwrap();
+    killed.gone().await;
+    assert_eq!(killed.state(), Some(AgentState::Error), "killed from outside");
 }

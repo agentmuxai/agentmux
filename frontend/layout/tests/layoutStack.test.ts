@@ -15,6 +15,9 @@ import { activeKeyFor, getNodeByBlockId, paneStackIds } from "@/layout/lib/layou
 import { closeNode, removeMovedBlock } from "@/layout/lib/layoutMagnify";
 import { collapseMaximizedNode, setMinimizeMerger } from "@/layout/lib/layoutMinimize";
 import { LANDING_BOUNCE_MS, landedTab } from "@/app/element/pane-tab-landing";
+import { createPaneTabDrops } from "@/app/element/pane-chrome-hooks";
+import { heldQuestion, registerUnsavedHolder } from "@/app/view/editor/editor-unsaved";
+import "@/app/view/editor/editor-unsaved-reveal"; // registers the question a move asks
 import { mergeIntoNeighbour } from "@/layout/lib/layoutMinimizeMergeApply";
 import {
     addWidgetAsPaneTab,
@@ -123,6 +126,9 @@ vi.mock("@/app/store/focusManager", () => ({
         ensureSelectionFocused,
     },
 }));
+
+// The question shows the pane it asks in first; there is no window to show it in here.
+vi.mock("@/app/util/reveal-block", () => ({ revealBlock: async () => {} }));
 
 /** Let the layout outbox send what is queued (pane-tab commands wait behind
  *  the intents ahead of them). */
@@ -1403,6 +1409,30 @@ describe("openBlockInStack", () => {
         expect(model.treeState.rootNode!.data!.activeBlockId).toBe("b3");
     });
 
+    it.each([
+        ["still wanted: comes to the front, and srv is told", true, "b3"],
+        ["no longer wanted: joins the pane behind the tab in front", false, "b1"],
+    ])("asked at the end whether to show it, %s", async (_what, wanted, front) => {
+        const model = createLayoutModel();
+        const nodeId = insertRootBlock(model, "b1");
+        pushBlockOntoStack(model, nodeId, "b2");
+        setActiveBlockInStack(model, nodeId, "b1");
+        await vi.waitFor(() => expect(rpcCall).toHaveBeenCalledTimes(1));
+        rpcCall.mockReset();
+        rpcCall.mockResolvedValue({ block_id: "b3" });
+        const show = vi.fn((_id: string) => wanted);
+
+        expect(await openBlockInStack(model, { blockId: "b1" }, "agent", { view: "agent" }, show)).toBe("b3");
+
+        // srv must not bring it to the front by itself either.
+        expect(rpcCall.mock.calls[0][1]).toEqual({ view: "agent", stack_onto_block_id: "b1", meta: { view: "agent" }, focus: false });
+        expect(show).toHaveBeenCalledWith("b3");
+        const data = model.treeState.rootNode!.data!;
+        expect([data.blockStack, data.activeBlockId, data.blockId]).toEqual([["b1", "b2", "b3"], front, front]);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(rpcCall.mock.calls.slice(1).map((c) => c[0])).toEqual(wanted ? ["pane.activateTab"] : []);
+    });
+
     it("by node id: returns null without an RPC when the pane is already gone", async () => {
         const model = createLayoutModel();
         const nodeId = insertRootBlock(model, "b1");
@@ -2203,5 +2233,38 @@ describe("placePill", () => {
         const p1 = insertRootBlock(model, "a1");
 
         expect(placePill(model, "nope", p1, { kind: "place", direction: DropDirection.Right, side: "right" })).toBe(false);
+    });
+});
+
+describe("a tab holding typed text, dragged out of its pane", () => {
+    beforeEach(() => layoutStateSignals.clear());
+
+    it.each(["onto another pane", "into a pane of its own"])("asks before it moves %s", async (where) => {
+        const model = createLayoutModel();
+        const first = insertRootBlock(model, "b1");
+        pushBlockOntoStack(model, first, "b2");
+        pushBlockOntoStack(model, first, "b3");
+        splitOutStackMember(model, "b3"); // two panes: [b1, b2] and [b3]
+        const paneOf = (id: string) => getNodeByBlockId(model, id)!;
+        const stackOf = (id: string) => effectiveStack(paneOf(id).data!);
+        const dropOn = (blockId: string) =>
+            createPaneTabDrops({ layoutModel: model, nodeId: paneOf(blockId).id } as NodeModel, () => stackOf(blockId), () => blockId);
+        const drop = () =>
+            where === "onto another pane"
+                ? dropOn("b3").handleReceiveForeignTab("b2")
+                : dropOn("b1").bodyDrop.place("b2", { kind: "place", side: "right", direction: DropDirection.Right });
+        const stop = registerUnsavedHolder("b2", () => "this drone");
+
+        expect(drop()).toBe(false);
+        await vi.waitFor(() => expect(heldQuestion("b2")?.names()).toEqual(["this drone"]));
+        heldQuestion("b2")!.answer(false);
+        await settle();
+        expect(stackOf("b2")).toEqual(["b1", "b2"]);
+
+        drop();
+        await vi.waitFor(() => expect(heldQuestion("b2")?.names()).toEqual(["this drone"]));
+        heldQuestion("b2")!.answer(true);
+        await vi.waitFor(() => expect(stackOf("b2")).not.toContain("b1"));
+        stop();
     });
 });

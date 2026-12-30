@@ -74,6 +74,8 @@ windows-sys = { version = "0.59", features = [
     # win32::resume_main_thread (CREATE_SUSPENDED children).
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Threading",
+    # call_job: what a call of an agent's started. left_running: what stays after a quit, in its own job.
+    "Win32_System_JobObjects",
     # process_hardening: the process's own access-control list.
     "Win32_Security",
     "Win32_Security_Authorization",

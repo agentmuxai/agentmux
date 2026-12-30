@@ -1288,8 +1288,8 @@ pub(crate) async fn run_windows(
     // 8. Cleanup. srv first, through the one stop path (`quiesce_srv`):
     // closing its stdin tells it to close every agent gracefully
     // (`agent_teardown::app_exit`) and exit; it is force-killed only if it
-    // hasn't within `SRV_EXIT_WAIT`. Then the happy path: drop(job) →
-    // KILL_ON_JOB_CLOSE reaps whatever survives + CEF renderers. Degraded
+    // hasn't within `SRV_EXIT_WAIT`. Then the happy path: `quit_keep::close(job)`
+    // ends all that survives, CEF renderers too, but the person's programs. Degraded
     // path (job is None): explicit start_kill on both — neither will be
     // reaped by the OS, so we have to terminate them ourselves to avoid
     // orphans. (gemini PR #570 round-1 MEDIUM L105 / round-2 P1
@@ -1309,7 +1309,7 @@ pub(crate) async fn run_windows(
         let _ = host_child.start_kill();
         let _ = srv_child.start_kill();
     }
-    drop(job);
+    crate::quit_keep::close(job);
     // A start that ended before any window is said: otherwise AgentMux just vanishes. The single-instance pipe goes first,
     // so a start made while the box is up starts.
     if let Some((title, body)) = crate::last_words::at_the_end(exit_code) {

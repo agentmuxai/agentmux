@@ -13,6 +13,7 @@ import {
     money,
     layoutZoom,
     panelTier,
+    rejectedKeyOf,
     resolveUnavailable,
     splitActions,
     windowWords,
@@ -58,6 +59,13 @@ const quotaFailure = (over: Record<string, unknown> = {}) => ({
 });
 
 describe("resolveUnavailable: precedence", () => {
+    it("a pane waiting for the keyring says that, whatever a start could not check meanwhile", () => {
+        const d = resolveUnavailable(facts({ keyringLocked: true, runtime: { state: "signed_out" }, failure: quotaFailure(), verdict: "active" }));
+        expect(d?.kind).toBe("keyring_locked");
+        expect(d?.primary).toBe("unlock_keyring");
+        expect(d?.dismissible).toBe(false);
+    });
+
     it("a start that srv refuses while a message waits wins over everything", () => {
         const d = resolveUnavailable(
             facts({
@@ -82,6 +90,13 @@ describe("resolveUnavailable: precedence", () => {
         expect(d?.kind).toBe("stopped");
         expect(d?.primary).toBe("start");
         expect(d?.dismissible).toBe(false);
+    });
+
+    // The panel hides the failure row, and "Stopped" with Start is no answer: the agent runs in another pane.
+    it("stopped gives way to the notice that the agent is open in another pane", () => {
+        const failure = { code: "open_in_other_pane" as const, title: "Open in another pane", turnAttempted: true, at: NOW };
+        expect(resolveUnavailable(facts({ runtime: { desired: "stopped" }, failure, verdict: "active" }))).toBeNull();
+        expect(resolveUnavailable(facts({ runtime: { desired: "stopped" }, verdict: null }))?.kind).toBe("stopped");
     });
 
     it("a healed failure is no state at all", () => {
@@ -165,15 +180,64 @@ describe("resolveUnavailable: precedence", () => {
                 facts({ failure: auth, verdict: "active", account: { linked: true, label: "Work", status: "valid" } })
             )?.kind
         ).toBe("signed_out");
-        // The pre-launch "not signed in" record (no turn attempted) is "no account yet".
-        const synthetic = resolveUnavailable(
+        // The pre-launch "not signed in" record (no turn attempted) is "no account yet" when none is linked.
+        const notStarted = { code: "auth" as const, turnAttempted: false, at: NOW };
+        const none = resolveUnavailable(facts({ failure: notStarted, verdict: "active", account: { linked: false } }));
+        expect(none?.kind).toBe("no_account");
+    });
+
+    it("never says no account is linked while one is (a pane that has not started a turn)", () => {
+        const d = resolveUnavailable(
             facts({
                 failure: { code: "auth", turnAttempted: false, at: NOW },
                 verdict: "active",
                 account: { linked: true, label: "Work", status: "valid" },
             })
-        );
-        expect(synthetic?.kind).toBe("no_account");
+        )!;
+        expect(d.kind).toBe("signed_out");
+        // No provider refused anything yet, so the row does not say one did.
+        expect(d.sentence).toBe("This agent's Claude account isn't signed in, so it can't take a turn. Sign in again.");
+        expect(d.detail).not.toContain("refused");
+    });
+
+    it("an agent with no sign-in to use is not told one was refused", () => {
+        const failure = { code: "auth" as const, title: "Not signed in", turnAttempted: true, at: NOW };
+        const unlinked = resolveUnavailable(facts({ failure, verdict: "active", account: { linked: false } }));
+        expect(unlinked?.kind).toBe("no_account");
+        const linked = resolveUnavailable(facts({ failure, verdict: "active" }))!;
+        expect(linked.kind).toBe("signed_out");
+        expect(linked.sentence).toBe("This agent's Claude account isn't signed in, so it can't take a turn. Sign in again.");
+        expect(linked.detail).toBe("The account this agent uses isn't signed in. Sign in again, or use another signed-in account.");
+        expect(linked.detail).not.toContain("refused");
+    });
+
+    it("no account -> noAccount: pane shows title, sentence and detail for an unlinked agent", () => {
+        const failure = { code: "auth" as const, title: "No account linked", turnAttempted: true, at: NOW };
+        const d = resolveUnavailable(facts({ failure, verdict: "active", account: { linked: false } }))!;
+        expect(d.kind).toBe("no_account");
+        expect(d.title).toBe("No account linked");
+        expect(d.sentence).toBe("This agent has no Claude account yet, so it can't take a turn. Sign in to give it one.");
+        expect(d.detail).toBe("Sign in to this agent's provider to give it an account. A new account is added in Connectors, on Accounts; an existing one can be used from the panel.");
+        expect(d.detail).not.toContain("refused");
+    });
+
+    it("No account linked record with an account linked gives signed_out, notSignedIn sentence, and no refused", () => {
+        const failure = { code: "auth" as const, title: "No account linked", turnAttempted: true, at: NOW };
+        const linked = resolveUnavailable(facts({ failure, verdict: "active", account: { linked: true, label: "Work", status: "valid" } }))!;
+        expect(linked.kind).toBe("signed_out");
+        expect(linked.sentence).toBe("This agent's Claude account isn't signed in, so it can't take a turn. Sign in again.");
+        expect(linked.detail).toBe("The account this agent uses isn't signed in. Sign in again, or use another signed-in account.");
+        expect(linked.detail).not.toContain("refused");
+    });
+
+    it("a refused sign-in -> today's signedOut words", () => {
+        const failure = { code: "auth" as const, title: "Not authenticated", turnAttempted: true, at: NOW };
+        const d = resolveUnavailable(facts({ failure, verdict: "active" }))!;
+        expect(d.kind).toBe("signed_out");
+        expect(d.title).toBe("Signed out");
+        expect(d.sentence).toBe("The provider refused this agent's sign-in, so it can't take a turn until you sign in again.");
+        expect(d.detail).toBe("The provider refused the sign-in this agent was using. Sign in again, or use another signed-in account.");
+        expect(d.detail).toContain("refused");
     });
 
     it("srv's signed_out with no failure record still answers", () => {
@@ -466,6 +530,98 @@ describe("resolveUnavailable: held messages after everything else heals", () => 
     it("is not blocking, so it shows at once rather than after the entry debounce", () => {
         expect(isBlockingKind("held_waiting")).toBe(false);
     });
+
+    it("hides Send now and says the message goes out when the current turn ends while a turn runs", () => {
+        const one = resolveUnavailable(facts({ waiting: 1, heldHere: 1, turnRunning: true }))!;
+        expect(one.kind).toBe("held_waiting");
+        expect(one.title).toBe("Messages waiting");
+        expect(one.sentence).toBe("This message goes out when the current turn ends.");
+        expect(one.primary).toBeUndefined();
+        expect(one.secondaries).toEqual([]);
+
+        const many = resolveUnavailable(facts({ waiting: 2, heldHere: 2, turnRunning: true }))!;
+        expect(many.kind).toBe("held_waiting");
+        expect(many.title).toBe("Messages waiting");
+        expect(many.sentence).toBe("These messages go out when the current turn ends.");
+        expect(many.primary).toBeUndefined();
+        expect(many.secondaries).toEqual([]);
+
+        const idle = resolveUnavailable(facts({ waiting: 1, heldHere: 1, turnRunning: false }))!;
+        expect(idle.primary).toBe("send_now");
+        expect(idle.sentence).toContain("couldn't be reached");
+
+        const heldManualOne = resolveUnavailable(
+            facts({ waiting: 1, heldHere: 1, turnRunning: true, heldAutoReleases: false })
+        )!;
+        expect(heldManualOne.kind).toBe("held_waiting");
+        expect(heldManualOne.title).toBe("Messages waiting");
+        expect(heldManualOne.sentence).toBe("This message is still held. You can send it when the current turn ends.");
+        expect(heldManualOne.primary).toBeUndefined();
+        expect(heldManualOne.secondaries).toEqual([]);
+
+        const heldManualMany = resolveUnavailable(
+            facts({ waiting: 2, heldHere: 2, turnRunning: true, heldAutoReleases: false })
+        )!;
+        expect(heldManualMany.kind).toBe("held_waiting");
+        expect(heldManualMany.title).toBe("Messages waiting");
+        expect(heldManualMany.sentence).toBe("These messages are still held. You can send them when the current turn ends.");
+        expect(heldManualMany.primary).toBeUndefined();
+        expect(heldManualMany.secondaries).toEqual([]);
+    });
+});
+
+describe("resolveUnavailable: busy provider retry vs unreachable API", () => {
+    it("says the provider is busy and when it tries again for both ACP and Claude retries", () => {
+        const agy = resolveUnavailable(
+            facts({
+                provider: "Antigravity",
+                api: { offline: false, degraded: false, retrying: true, retryBusy: true, retryInMs: 30_000 },
+            })
+        )!;
+        expect(agy.kind).toBe("api_offline");
+        expect(agy.title).toBe("Antigravity is busy");
+        expect(agy.sentence).toBe("Trying again in about 30 s.");
+        expect(agy.primary).toBe("stop_retrying");
+
+        const claude = resolveUnavailable(
+            facts({
+                provider: "Claude",
+                api: { offline: false, degraded: false, retrying: true, retryBusy: true, retryInMs: 120_000 },
+            })
+        )!;
+        expect(claude.kind).toBe("api_offline");
+        expect(claude.title).toBe("Claude is busy");
+        expect(claude.sentence).toBe("Trying again in about 2 min.");
+        expect(claude.primary).toBe("stop_retrying");
+
+        const soon = resolveUnavailable(
+            facts({
+                provider: "Claude",
+                api: { offline: false, degraded: false, retrying: true, retryBusy: true, retryInMs: 0 },
+            })
+        )!;
+        expect(soon.sentence).toBe("Trying again shortly.");
+    });
+
+    it("keeps Can't reach when the API is offline or not a busy refusal", () => {
+        const offline = resolveUnavailable(
+            facts({
+                provider: "Antigravity",
+                api: { offline: true, degraded: false, retrying: true, retryBusy: true, retryInMs: 30_000 },
+            })
+        )!;
+        expect(offline.title).toBe("Can't reach Antigravity");
+        expect(offline.sentence).toContain("isn't answering");
+
+        const plainRetry = resolveUnavailable(
+            facts({
+                provider: "Claude",
+                api: { offline: false, degraded: false, retrying: true },
+            })
+        )!;
+        expect(plainRetry.title).toBe("Can't reach Claude");
+        expect(plainRetry.sentence).toContain("isn't answering");
+    });
 });
 
 describe("the small pure pieces", () => {
@@ -583,5 +739,68 @@ describe("a spend cap on a harness whose requests nothing can refuse", () => {
         const d = stopped("openrouter");
         expect(d.sentence).toContain("its requests are refused");
         expect(d.secondaries).toContain("reset_spend");
+    });
+});
+
+describe("a rejected API key", () => {
+    it("says the key was rejected and offers Connectors, not a sign-in", () => {
+        const state = resolveUnavailable(
+            facts({ runtime: { state: "signed_out" }, account: { linked: true, label: "Work key", status: "invalid", keyService: "anthropic" } })
+        );
+        expect(state?.title).toBe("Key rejected");
+        expect(state?.detail).toContain("Replace it in Connectors");
+        expect(state?.primary).toBe("open_accounts");
+    });
+
+    const keyed = (keyService: string, status = "invalid") => ({ linked: true, label: "Demo key", status, keyService });
+
+    it("names who issued the key, never the harness", () => {
+        for (const [service, issuer] of [["anthropic", "Anthropic"], ["openai", "OpenAI"]]) {
+            const state = resolveUnavailable(facts({ provider: "Claude Code", runtime: { state: "signed_out" }, account: keyed(service) }));
+            expect(state?.sentence).toContain(`The ${issuer} API key was rejected`);
+            expect(state?.detail).toContain(`${issuer} refused`);
+            expect(`${state?.sentence} ${state?.detail}`).not.toContain("Claude Code");
+        }
+    });
+
+    it("says the same of a key still stored as good that a turn was refused on", () => {
+        const refused = facts({ verdict: "active", failure: { code: "auth", title: "Authentication failed", turnAttempted: true, at: NOW }, account: keyed("anthropic", "valid") });
+        expect(resolveUnavailable(refused)?.title).toBe("Key rejected");
+        expect(rejectedKeyOf(refused)).toEqual({ name: "Demo key", service: "Anthropic" });
+    });
+
+    it("offers Try again only where a turn was refused, not where the key is marked invalid", () => {
+        const refused = facts({ verdict: "active", failure: { code: "auth", title: "Authentication failed", turnAttempted: true, at: NOW }, account: keyed("anthropic", "valid") });
+        expect(resolveUnavailable(refused)?.secondaries).toContain("try_key");
+        const marked = resolveUnavailable(facts({ runtime: { state: "signed_out" }, account: keyed("anthropic") }));
+        expect(marked?.secondaries).not.toContain("try_key");
+    });
+
+    it("cannot dismiss a refused turn's card, which holds the only Try again", () => {
+        const refused = facts({ verdict: "active", failure: { code: "auth", title: "Authentication failed", turnAttempted: true, at: NOW }, account: keyed("anthropic", "valid") });
+        const d = resolveUnavailable(refused)!;
+        expect(d.dismissible).toBe(false);
+        expect(d.secondaries).not.toContain("dismiss");
+        // One dismissed before this rule comes back.
+        expect(isDismissed(d, { kind: d.dismissKey, at: NOW })).toBe(false);
+        const marked = resolveUnavailable(facts({ runtime: { state: "signed_out" }, account: keyed("anthropic") }))!;
+        expect(marked.dismissible).toBe(true);
+        expect(marked.secondaries).toContain("dismiss");
+    });
+
+    it("does not call a good key rejected when nothing was found to sign in with, or the key could not be read", () => {
+        const notSignedIn = facts({ verdict: "active", failure: { code: "auth", title: "Not signed in", turnAttempted: true, at: NOW }, account: keyed("anthropic", "valid") });
+        // The key route answers 503 for a key it cannot read (a locked keyring): the provider refused nothing.
+        const unreadable = facts({ runtime: { state: "signed_out" }, account: keyed("anthropic", "valid") });
+        for (const f of [notSignedIn, unreadable]) {
+            expect(rejectedKeyOf(f)).toBeNull();
+            expect(resolveUnavailable(f)?.title).not.toBe("Key rejected");
+        }
+    });
+
+    it("keeps a signed-out sign-in's own words", () => {
+        const oauth = facts({ runtime: { state: "signed_out" }, account: { linked: true, label: "a@example.invalid", status: "valid" } });
+        expect(resolveUnavailable(oauth)?.title).toBe("Signed out");
+        expect(rejectedKeyOf(oauth)).toBeNull();
     });
 });
