@@ -8,6 +8,7 @@ vi.mock("@/app/store/mps", () => ({ onMuxEvent: vi.fn(() => () => {}) }));
 vi.mock("@/app/store/global", () => ({ pushNotification: vi.fn() }));
 vi.mock("@/app/util/reveal-block", () => ({ loadObject: vi.fn(), revealBlock: vi.fn() }));
 
+import { withToastLifetime } from "@/app/notification/toast-live";
 import { handleAgentOpened, type AgentOpenedDeps } from "./agent-opened-notice";
 
 const event = { block_id: "b1", tab_id: "t-agent", view: "settings" };
@@ -35,6 +36,8 @@ describe("handleAgentOpened", () => {
         expect(pushed).toHaveLength(1);
         expect(pushed[0]).toMatchObject({ id: "agent-opened:b1", title: "Vault opened", type: "info" });
         expect(pushed[0].persistent).toBeFalsy();
+        // It goes away by itself, button and all.
+        expect(withToastLifetime(pushed[0], Date.now()).expiration).toBeGreaterThan(Date.now());
         expect(pushed[0].actions?.map((a) => a.label)).toEqual(["Show"]);
         actions.get("agent-opened:b1:show")!();
         expect(shown).toEqual([["b1", "t-agent"]]);
