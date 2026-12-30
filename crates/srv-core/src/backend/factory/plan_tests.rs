@@ -15,7 +15,7 @@ fn reasons(p: &Plan) -> String {
 #[test]
 fn every_built_in_template_parses_and_validates() {
     let ids = builtin::ids();
-    assert_eq!(ids.len(), 7);
+    assert_eq!(ids.len(), 8);
     assert_eq!(builtin::all().len(), ids.len(), "a template document that does not parse is missing from all()");
     for id in ids {
         let plan = builtin::get(id).unwrap_or_else(|| panic!("template {id} does not parse"));
@@ -30,7 +30,7 @@ fn every_built_in_template_parses_and_validates() {
 #[test]
 fn the_legacy_porting_template_is_a_preview_and_the_rest_are_not() {
     assert!(builtin::get("legacy-porting").unwrap().preview);
-    for id in ["software", "research", "docs", "support", "personal", "blank"] {
+    for id in ["software", "software-tried", "research", "docs", "support", "personal", "blank"] {
         assert!(!builtin::get(id).unwrap().preview, "{id}");
     }
     assert!(builtin::get("nope").is_none());

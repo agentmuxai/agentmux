@@ -13,10 +13,12 @@ import laptopSvg from "./hwn/laptop.svg?raw";
 import robotArmSvg from "./hwn/robot-arm.svg?raw";
 import scanSvg from "./hwn/scan.svg?raw";
 import serverSvg from "./hwn/server.svg?raw";
+import shieldLockSvg from "./hwn/shield-lock.svg?raw";
 
 /** Template id to piece. `blank` is drawn as an empty tile. */
 const TEMPLATE_ART: Record<string, string> = {
     software: robotArmSvg,
+    "software-tried": shieldLockSvg,
     research: scanSvg,
     docs: laptopSvg,
     support: bugSvg,
