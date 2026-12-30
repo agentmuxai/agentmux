@@ -90,7 +90,7 @@ function keepDraft(board: string, draft: Draft | null): void {
     });
 }
 
-/** Forget every board's unapplied changes, for a test. */
+/** Forget every board's unapplied changes. */
 export function resetStageDrafts(): void {
     setDrafts(new Map());
 }

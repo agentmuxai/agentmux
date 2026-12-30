@@ -17,6 +17,7 @@ import { collapseMaximizedNode, setMinimizeMerger } from "@/layout/lib/layoutMin
 import { LANDING_BOUNCE_MS, landedTab } from "@/app/element/pane-tab-landing";
 import { createPaneTabDrops } from "@/app/element/pane-chrome-hooks";
 import { heldQuestion, registerUnsavedHolder } from "@/app/view/editor/editor-unsaved";
+import "@/app/view/editor/editor-unsaved-reveal"; // registers the question a move asks
 import { mergeIntoNeighbour } from "@/layout/lib/layoutMinimizeMergeApply";
 import {
     addWidgetAsPaneTab,

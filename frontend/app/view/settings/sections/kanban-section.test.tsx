@@ -41,7 +41,9 @@ import { resetBoardFollowing } from "@/app/view/kanban/kanban-follow";
 import { KanbanSection } from "./kanban-section";
 import { recycleBlockers } from "@/app/store/recycle-blockers";
 import { resetStageDrafts } from "./kanban-section-state";
-import { unsavedBlocks } from "@/app/view/editor/editor-unsaved";
+import { confirmClosingUnsaved, heldQuestion, unsavedBlocks } from "@/app/view/editor/editor-unsaved";
+import "@/app/view/editor/editor-unsaved-reveal"; // registers the question a tab's move asks
+import { movingTabs } from "@/app/element/pane-tab-move-guard";
 import { SettingsView } from "../settings-view";
 import { SettingsViewModel } from "../settings-model";
 
@@ -392,7 +394,15 @@ describe("unapplied stage changes", () => {
         ));
         await Promise.resolve();
         expect(unsavedBlocks()).toEqual(["pane-settings"]);
-        resetStageDrafts();
+        // A tab dragged to another pane of this window loses none of it, so it just moves.
+        expect(movingTabs(["pane-settings"], () => "moved")).toBe("moved");
+
+        const answer = confirmClosingUnsaved(["pane-settings"], async () => {});
+        await waitFor(() => expect(heldQuestion("pane-settings")?.names()).toBeTruthy());
+        heldQuestion("pane-settings")!.answer(true);
+        expect(await answer).toBe(true);
+        // Discarded is gone: a reload has nothing to wait for, and the next close asks nothing.
+        expect(recycleBlockers()).toEqual([]);
         expect(unsavedBlocks()).toEqual([]);
     });
 });

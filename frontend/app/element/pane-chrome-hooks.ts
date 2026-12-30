@@ -46,12 +46,11 @@ import {
 import { placePill, type PillZone } from "@/layout/lib/paneBodyDrop";
 import { findNodeByBlockId } from "@/layout/lib/layoutNode";
 import { effectiveStack } from "@/layout/lib/stackMembers";
-import { holdsTypedText } from "@/app/view/editor/editor-unsaved";
-import { askBeforeMoving } from "@/app/view/editor/editor-unsaved-reveal";
 import { paneStackIds } from "@/layout/lib/layoutNodeModels";
 import { allBlockIds } from "@/layout/lib/stackOrder";
 import { clampCrossTabDirection } from "@/layout/lib/crossTabDrag";
 import { foreignTabMoves } from "./pane-foreign-tab";
+import { movingTabs } from "./pane-tab-move-guard";
 import { useWindowTabDisplayed } from "@/app/workspace/window-tab-visibility";
 import { clearPaneTabSelection, paneTabSelection, prunePaneTabSelection } from "./pane-tab-selection";
 import { openPaneTabWidgetPicker } from "./pane-tab-picker";
@@ -606,14 +605,6 @@ export function createPaneTabHandlers(
 export function createPaneTabDrops(nodeModel: NodeModel, stackIds: Accessor<string[]>, activeBlockId: Accessor<string>) {
     const layoutModel = nodeModel.layoutModel;
     const foreign = foreignTabMoves(layoutModel, activeBlockId); // a pill from another window tab goes through the one cross-tab move
-    // A tab that goes to another pane is built again there, and what was typed in it is only in its view: it asks
-    // first. The pill goes back meanwhile, and the move is made on "Discard and continue".
-    const asking = <T,>(moving: readonly string[], move: () => T): T | false => {
-        const holding = moving.filter(holdsTypedText);
-        if (holding.length === 0) return move();
-        void askBeforeMoving(holding).then((go) => go && move());
-        return false;
-    };
     const notHere = (blockIds: readonly string[]) => blockIds.filter((id) => !stackIds().includes(id));
     // A pane's only tab takes its pane along, view and all.
     const alone = (blockId: string) => {
@@ -633,7 +624,7 @@ export function createPaneTabDrops(nodeModel: NodeModel, stackIds: Accessor<stri
         // (pane-tab-gesture.ts), never a drop.
         return moved;
     };
-    const handleReceiveForeignTab = (blockId: string, opts?: { keepSeparate?: boolean }) => asking(notHere([blockId]), () => moveTabHere(blockId, opts));
+    const handleReceiveForeignTab = (blockId: string, opts?: { keepSeparate?: boolean }) => movingTabs(notHere([blockId]), () => moveTabHere(blockId, opts));
     // Several tabs (a Ctrl/Cmd+click selection) dropped on this pane, in one move. The anchor is
     // this pane's visible tab, which is never one of the moved tabs (blocks already here are left
     // alone). SPEC_PANE_TAB_MULTI_SELECT_MOVE_AND_COLLAPSED_EXPAND_2026_10_24.md §4.3.
@@ -647,7 +638,7 @@ export function createPaneTabDrops(nodeModel: NodeModel, stackIds: Accessor<stri
         return moved;
     };
     const handleReceiveForeignTabs = (blockIds: readonly string[], grabbed: string, opts?: { keepSeparate?: boolean }) =>
-        asking(notHere(blockIds), () => moveTabsHere(blockIds, grabbed, opts));
+        movingTabs(notHere(blockIds), () => moveTabsHere(blockIds, grabbed, opts));
     // A single pill dropped on this pane's body, outside its middle, becomes a pane of its own on that
     // side; the new pane's key is where the pill bounces.
     // SPEC_PANE_TAB_DRAG_BODY_PLACEMENT_AND_EDGE_GLOW_2026_10_29.md.
@@ -657,7 +648,7 @@ export function createPaneTabDrops(nodeModel: NodeModel, stackIds: Accessor<stri
         // not where the displayed pane is, so the pointer could not be placed against it.
         hasBody: () => !(nodeModel.isMinimized?.() ?? false) && !layoutModel.treeState.magnifiedNodeId,
         place: (blockId: string, zone: Extract<PillZone, { kind: "place" }>): string | false =>
-            asking(!foreign.isForeign(blockId) && alone(blockId) ? [] : [blockId], (): string | false => {
+            movingTabs(!foreign.isForeign(blockId) && alone(blockId) ? [] : [blockId], (): string | false => {
                 if (foreign.isForeign(blockId)) return foreign.move([blockId], blockId, { direction: clampCrossTabDirection(zone.direction)! });
                 const landedIn = placePill(layoutModel, blockId, nodeModel.nodeId, zone);
                 if (landedIn !== false && paneTabSelection().has(blockId)) clearPaneTabSelection();

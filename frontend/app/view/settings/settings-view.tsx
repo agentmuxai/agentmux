@@ -25,7 +25,7 @@ import { WidgetsSection } from "./sections/widgets-section";
 import { AgentsSection } from "./sections/agents-section";
 import { holdUnsaved } from "@/app/view/editor/unsaved-holders";
 import { KanbanSection } from "./sections/kanban-section";
-import { hasStageChanges } from "./sections/kanban-section-state";
+import { hasStageChanges, resetStageDrafts } from "./sections/kanban-section-state";
 import { SupervisorSection } from "./sections/supervisor-section";
 import { AdvancedSection } from "./sections/advanced-section";
 import "./settings.scss";
@@ -149,7 +149,7 @@ export function SettingsView(props: { model: SettingsViewModel }): JSX.Element {
     const section = () => props.model.activeSection();
     let container!: HTMLDivElement;
     // Unapplied Kanban stages outlive their section, and only this window has them: the pane asks, whichever it shows.
-    const hold = holdUnsaved(() => (hasStageChanges() ? t("unsaved.stages") : null));
+    const hold = holdUnsaved(() => (hasStageChanges() ? t("unsaved.stages") : null), resetStageDrafts);
     let lastPressAt = Number.NEGATIVE_INFINITY;
     // A section picked with the mouse hands the caret back to the search, its
     // text selected, so the next keystrokes search. Arrow keys in the tab list
