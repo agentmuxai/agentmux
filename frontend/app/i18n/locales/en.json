@@ -4395,6 +4395,7 @@
     "browserBookmarks.remove": "Remove Bookmark",
     "browserBookmarks.add": "Bookmark This Page",
     "browserBookmarks.none": "No bookmarks yet",
+    "browserBookmarks.unreadable": "Couldn't read your bookmarks",
     "browserBookmarks.loadFailed": "Failed to load bookmarks: {{error}}",
     "browserBookmarks.saveFailed": "Failed to save bookmarks: {{error}}",
     "browserBookmarks.homeSaveFailed": "Failed to save the Home page: {{error}}",
