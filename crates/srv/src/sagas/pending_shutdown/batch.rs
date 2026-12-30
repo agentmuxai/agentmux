@@ -174,7 +174,7 @@ pub(super) fn keep_member(state: &AppState, block_id: &str, request_id: &str) ->
         (e.view.clone(), e.covers.clone())
     };
     let data = PendingClearedEvent { block_id: block_id.to_string(), request_id: request_id.to_string(), outcome: "kept_by_user".to_string() };
-    forget_pending(state, block_id);
+    forget_pending(state, block_id, request_id);
     state.broker.publish_event::<crate::backend::mps_events::AgentShutdownPendingCleared>(&data, vec![format!("block:{block_id}")], 1);
     if left.is_empty() {
         if let Some(router) = notify_router(state) {
