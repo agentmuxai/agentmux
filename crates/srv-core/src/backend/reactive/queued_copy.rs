@@ -109,6 +109,11 @@ impl QueuedCopy {
         (QueuedCopy(Some(Arc::new(Marker(state.clone())))), CopyTicket(state))
     }
 
+    /// Whether this message has a disk copy: it is another sender's, and owed its delivery.
+    pub fn is_kept(&self) -> bool {
+        self.0.is_some()
+    }
+
     pub fn queued(&self) {
         if let Some(marker) = &self.0 {
             lock(&marker.0).queued = true;

@@ -419,6 +419,9 @@ impl Turn {
             },
             _ = &mut *kill_rx => {
                 tracing::info!(block_id = %block_id, "container turn stopped while its container was starting");
+                if let Some(ctrl) = self.self_ref_done.upgrade() {
+                    ctrl.hold_stopped(&self.config);
+                }
                 Readiness::Stopped
             }
         }

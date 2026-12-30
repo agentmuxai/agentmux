@@ -115,6 +115,7 @@ impl SubprocessController {
                 );
             }
             inner.queued_for_replacement.extend(queued);
+            inner.replaced = true;
         }
         self.stop_subprocess(true)?;
         let mut inner = self.inner.lock().unwrap();

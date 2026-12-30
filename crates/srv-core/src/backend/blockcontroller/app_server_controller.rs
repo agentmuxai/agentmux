@@ -399,8 +399,8 @@ impl AppServerController {
         tokio::spawn(async move {
             let started = session.start_turn(message.text, message.images, OPERATION_TIMEOUT).await;
             if started.is_ok() {
+                requeue_message.record.iter().for_each(|r| r.origin.copy.written());
                 if let Some(controller) = weak.as_ref().and_then(Weak::upgrade) {
-                    requeue_message.record.iter().for_each(|r| r.origin.copy.written());
                     crate::backend::reactive::held_notes::written_in(&controller.block_id, &requeue_message.text);
                 }
             }

@@ -1200,7 +1200,7 @@ async fn a_message_sent_straight_to_an_open_session_says_written() {
         let fx = inner.session.on_message(&json!({"jsonrpc": "2.0", "id": start, "result": {"session": {"sessionId": "s1"}}}));
         write_to_host("msp-test-block", &mut inner, &fx);
     }
-    c.send_message_from("now".into(), Vec::new(), false, Some(&RecordOrigin::new(origin))).unwrap();
+    c.send_message("now".into(), None, Some(&RecordOrigin::new(origin))).unwrap();
     assert_eq!(ticket.end(), Some(QueuedEnd::Written));
 }
 

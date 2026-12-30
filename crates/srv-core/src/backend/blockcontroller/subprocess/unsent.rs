@@ -24,7 +24,32 @@ const FIRST_RECHECK: Duration = Duration::from_millis(50);
 #[cfg(test)]
 const LONGEST_RECHECK: Duration = Duration::from_millis(200);
 
+/// Whether the message has a disk copy: another sender's, owed its delivery.
+fn has_kept_copy(config: &SubprocessSpawnConfig) -> bool {
+    config.record.as_ref().is_some_and(|r| r.origin.copy.is_kept())
+}
+
 impl SubprocessController {
+    /// A stop reached a turn before its CLI ran. A message with a disk copy is held with what the stop held, ahead
+    /// of it: dropped, it would count as a failed try and start the agent again on a timer. A replace is not a stop.
+    pub(super) fn hold_stopped(&self, config: &SubprocessSpawnConfig) {
+        let mut inner = self.inner.lock().unwrap();
+        if !inner.replaced && has_kept_copy(config) {
+            inner.held_after_stop.push_front(config.clone());
+        }
+    }
+
+    /// Stop during a compaction: nothing queued behind it runs now. A message with a disk copy is held, as a stop
+    /// holds it; the rest is dropped. Returns how many were dropped.
+    pub(super) fn drop_queue_holding_kept(&self) -> usize {
+        let mut inner = self.inner.lock().unwrap();
+        let queued = std::mem::take(&mut inner.pending_messages);
+        let total = queued.len();
+        let before = inner.held_after_stop.len();
+        inner.held_after_stop.extend(queued.into_iter().filter(has_kept_copy));
+        total - (inner.held_after_stop.len() - before)
+    }
+
     /// Puts `config`, whose turn did not start, back at the front of the queue, and tells the pane it waits.
     pub(super) fn keep_unsent(&self, config: SubprocessSpawnConfig) {
         let message_id = config.message_id.clone();

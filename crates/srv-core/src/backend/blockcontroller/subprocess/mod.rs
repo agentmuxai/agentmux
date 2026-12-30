@@ -209,6 +209,8 @@ struct SubprocessControllerInner {
     proc_exit_code: i32,
     /// The most recent turn was ended by a Stop or an interrupt; cleared when a turn runs.
     stop_asked: bool,
+    /// Stopped to be replaced, not by a stop: the turn's message is not held.
+    replaced: bool,
     /// Status version counter (incremented on each change).
     status_version: i32,
     /// Session ID captured from the first `system/init` message.
@@ -363,6 +365,7 @@ impl SubprocessController {
                 proc_status: STATUS_INIT.to_string(),
                 proc_exit_code: 0,
                 stop_asked: false,
+                replaced: false,
                 status_version: 0,
                 session_id,
                 current_pid: None,
@@ -412,6 +415,7 @@ impl SubprocessController {
         inner.proc_status = status.to_string();
         inner.status_version += 1;
         inner.stop_asked &= status != super::STATUS_RUNNING;
+        inner.replaced &= status != super::STATUS_RUNNING;
     }
 
     pub(crate) fn exit_was_asked_for(&self) -> bool {

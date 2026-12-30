@@ -179,7 +179,7 @@ impl SubprocessController {
             None => {
                 // Stopped: what was queued behind the compaction is dropped, or
                 // the next turn's drain would send it after the user stopped.
-                let dropped = std::mem::take(&mut self.inner.lock().unwrap().pending_messages).len();
+                let dropped = self.drop_queue_holding_kept();
                 tracing::info!(block_id = %self.block_id, dropped, "codex compact stopped");
                 let note = match dropped {
                     0 => "stopped before it finished".to_string(),
@@ -369,6 +369,24 @@ mod tests {
 
     fn config(strategy: &str, message: &str) -> SubprocessSpawnConfig {
         SubprocessSpawnConfig { resume_strategy: strategy.into(), message: message.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_stopped_compaction_holds_a_message_with_a_disk_copy_and_drops_the_rest() {
+        use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+        use crate::backend::reactive::queued_copy::QueuedCopy;
+        let c = SubprocessController::new("tab".into(), "compact-stop".into(), None, None, None, None, None, Arc::from("boot"));
+        let (copy, ticket) = QueuedCopy::new();
+        copy.queued();
+        let mut origin = MessageOrigin::system();
+        origin.copy = copy;
+        let kept = SubprocessSpawnConfig { record: Some(RecordOrigin::new(origin)), ..config("codex-exec", "from an agent") };
+        c.inner.lock().unwrap().pending_messages.extend([config("codex-exec", "typed"), kept]);
+        c.finish_codex_compact(None, Duration::from_millis(5), None);
+        let inner = c.inner.lock().unwrap();
+        assert!(inner.pending_messages.is_empty());
+        assert_eq!(inner.held_after_stop.iter().map(|m| m.message.as_str()).collect::<Vec<_>>(), ["from an agent"]);
+        assert_eq!(ticket.end(), None, "its disk copy stays");
     }
 
     #[test]

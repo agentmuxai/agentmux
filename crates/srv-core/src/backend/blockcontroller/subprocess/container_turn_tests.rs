@@ -347,6 +347,36 @@ async fn a_held_message_queued_behind_a_turn_says_written_only_when_its_own_turn
 }
 
 #[tokio::test]
+async fn a_message_with_a_disk_copy_stopped_before_its_cli_ran_is_held_and_runs_once_with_the_next_turn() {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd};
+    let fake = FakeDocker::start().await;
+    fake.script((0..2).map(|_| Turn::says(&[INIT, RESULT_OK], 0)).collect());
+    let ctrl = controller(&unique("blk"), None);
+    let ran = Arc::new(AtomicUsize::new(0));
+    startup_counting(&ctrl, &ran, 30_000);
+    let (cm, name) = (fake.manager(), unique("c"));
+    let (copy, ticket) = QueuedCopy::new();
+    let mut origin = MessageOrigin::system();
+    origin.copy = copy;
+    let kept = SubprocessSpawnConfig { record: Some(RecordOrigin::new(origin)), ..config("from an agent") };
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), kept).unwrap();
+    wait_for("the turn to begin", || ctrl.inner.lock().unwrap().kill_tx.is_some()).await;
+
+    Controller::stop(ctrl.as_ref(), true, STATUS_DONE).expect("the stop is accepted");
+    wait_done(&ctrl).await;
+    assert_eq!(ctrl.inner.lock().unwrap().held_after_stop.len(), 1);
+    assert_eq!(ticket.end(), None, "no failed try: its disk copy stays as it is");
+
+    startup_counting(&ctrl, &ran, 0);
+    ctrl.spawn_container_turn(cm, name, cli(), config("after the stop")).unwrap();
+    wait_for("the held message", || ticket.end() == Some(QueuedEnd::Written)).await;
+    wait_done(&ctrl).await;
+    let texts: Vec<String> = fake.uploads().into_iter().map(|u| u.3).collect();
+    assert_eq!(texts, ["after the stop", "from an agent"]);
+}
+
+#[tokio::test]
 async fn a_failed_turn_still_hands_the_container_to_the_message_queued_behind_it() {
     let fake = FakeDocker::start().await;
     fake.script(vec![Turn { refuse: true, ..Default::default() }, Turn::says(&[INIT, RESULT_OK], 0)]);
