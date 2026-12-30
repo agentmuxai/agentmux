@@ -126,11 +126,18 @@ pub fn calls_a_tool(v: &Value) -> bool {
     is(v, "assistant") && v.get("parent_tool_use_id").is_none_or(Value::is_null) && blocks.is_some_and(|b| b.iter().any(|b| is(b, "tool_use")))
 }
 
-/// Whether this is something the model said or did in the conversation itself: not the frame the CLI makes up for a failure,
-/// and not a subagent's.
+/// Whether this is something the model said or did in the conversation itself: a block it begins to stream, or one it has
+/// finished. Not a subagent's, and not the frame the CLI makes up for a failure.
 pub fn model_output(v: &Value) -> bool {
-    v.get("type").and_then(Value::as_str) == Some("assistant")
-        && v.get("parent_tool_use_id").is_none_or(Value::is_null)
+    if v.get("parent_tool_use_id").is_some_and(|parent| !parent.is_null()) {
+        return false;
+    }
+    let kind = v.get("type").and_then(Value::as_str);
+    // A long thought is one block, finished only when the model is done with it.
+    if kind == Some("stream_event") {
+        return v.pointer("/event/type").and_then(Value::as_str) == Some("content_block_start");
+    }
+    kind == Some("assistant")
         && v.get("error").is_none_or(Value::is_null)
         && v.get("isApiErrorMessage").and_then(Value::as_bool) != Some(true)
         && v.pointer("/message/model").and_then(Value::as_str) != Some("<synthetic>")
@@ -215,6 +222,15 @@ mod tests {
         assert_eq!((p.pid, p.proc_start.as_deref()), (Some(4120954), Some("215691469")));
         assert_eq!((p.claimed_name.as_deref(), p.from_mode.as_deref()), (Some("send-36"), Some("bypass")));
         assert_eq!(p.body, "XS-TEST2 mid-turn hello.");
+    }
+
+    #[test]
+    fn a_block_the_model_begins_to_stream_is_output_before_it_is_finished() {
+        let streamed = |event: &str, parent: Value| json!({"type": "stream_event", "parent_tool_use_id": parent,
+            "event": {"type": event, "index": 0}});
+        assert!(model_output(&streamed("content_block_start", Value::Null)));
+        assert!(!model_output(&streamed("message_start", Value::Null)), "the request is accepted, nothing is said yet");
+        assert!(!model_output(&streamed("content_block_start", json!("toolu_1"))), "a subagent's");
     }
 
     #[test]
