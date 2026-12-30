@@ -268,10 +268,10 @@ pub(super) async fn drop_expired(state: &AppState, now: i64) -> Vec<String> {
     // What waits for another person's agent is told to its sender, which the sweep below does not do.
     super::reactive::peer_hold::drop_spent_for_people(state, now).await;
     let mstore = state.mstore.clone();
-    let (targets, expired, senders) = tokio::task::spawn_blocking(move || {
+    let (targets, expired, expiring) = tokio::task::spawn_blocking(move || {
         let mut expired = Vec::new();
         // Read before the rows go.
-        let senders = mstore.jekt_held_expiring_senders(now).unwrap_or_default();
+        let expiring = mstore.jekt_held_expiring(now).unwrap_or_default();
         match mstore.jekt_held_delete_expired_owed(now) {
             Ok((n, owed, unread)) if n > 0 => {
                 expired = unread;
@@ -284,13 +284,17 @@ pub(super) async fn drop_expired(state: &AppState, now: i64) -> Vec<String> {
             Ok(_) => {}
             Err(e) => tracing::warn!(error = %e, "durable jekt: expiry failed"),
         }
-        (mstore.jekt_held_targets().unwrap_or_default(), expired, senders)
+        (mstore.jekt_held_targets().unwrap_or_default(), expired, expiring)
     })
     .await
     .unwrap_or_default();
     for (request_id, target_uid, digest) in expired {
-        if let Some((_, from, here)) = senders.iter().find(|(id, ..)| *id == request_id) {
-            super::undelivered::say(state, from, *here, &target_uid, &request_id, Undelivered::Expired);
+        if let Some(row) = expiring.iter().find(|row| row.request_id == request_id) {
+            // Past its sender's own deadline, the receipt has gone already (`tell_expired`).
+            if row.sender_expires_at_ms.is_none_or(|at| at > now) {
+                super::undelivered::receipt(row, Undelivered::Expired);
+            }
+            super::undelivered::row_note(state, row, Undelivered::Expired);
         }
         tell_end(state, &request_id, &target_uid, digest, HeldEnd::Expired).await;
     }
@@ -444,6 +448,7 @@ pub(super) async fn older_go_first(state: &AppState, req: &InjectionRequest) {
     let mut gate = replay_gate(state, &uid, agentmux_common::time::now_ms(), warm, crate::backend::quota_mode::is_tight(&extra));
     gate.digest_open = false; // another sender's digest keeps to its own time
     let mstore = state.mstore.clone();
+    // No more than a pass takes: each delivery uses one of the handler's few a second, and the message being sent needs one.
     let rows = tokio::task::spawn_blocking(move || mstore.jekt_held_ready_for(&uid, REPLAY_PER_PASS, &gate)).await.ok().and_then(Result::ok);
     let files_pending = crate::backend::old_versions_service::attachments_pending();
     // Not the message being sent, should a copy of it be held.

@@ -27,11 +27,12 @@ fn sender_is_here(row: &HeldJekt) -> bool {
 
 /// The notes for a held row that is given up.
 pub(super) fn row_note(state: &AppState, row: &HeldJekt, why: Undelivered) {
-    say(state, &row.source_agent, sender_is_here(row), &row.target_uid, &row.request_id, why);
+    say(state, &row.source_agent, sender_is_here(row), &row.target_uid, why);
 }
 
-/// `from`'s message `id` for the agent `to_uid` was given up. `tell_sender`: `from` is an agent here, and proven.
-pub(super) fn say(state: &AppState, from: &str, tell_sender: bool, to_uid: &str, id: &str, why: Undelivered) {
+/// A message from `from` for the agent `to_uid` was given up. `tell_sender`: `from` is an agent here, and proven. A pane
+/// keeps only a few notes, so there is one for each other party and reason, however many messages end that way.
+pub(super) fn say(state: &AppState, from: &str, tell_sender: bool, to_uid: &str, why: Undelivered) {
     if from.is_empty() {
         return;
     }
@@ -40,14 +41,13 @@ pub(super) fn say(state: &AppState, from: &str, tell_sender: bool, to_uid: &str,
         Undelivered::Expired => "its time to be delivered passed",
         Undelivered::Failed => "every try to deliver it failed",
     };
-    let key = format!("undelivered:{id}");
     // A name that nothing running here has is told nothing.
-    let note = format!("A message from {} was not delivered to you: {because}.", quote_in_system_note(from));
-    let _ = state.reactive_handler.hold_system_note(to_uid, &key, &note);
+    let note = format!("One or more messages from {} were not delivered to you: {because}.", quote_in_system_note(from));
+    let _ = state.reactive_handler.hold_system_note(to_uid, &format!("undelivered-from:{from}:{why:?}"), &note);
     if tell_sender {
         let defs = state.mstore.agent_def_list().unwrap_or_default();
         let to = defs.into_iter().find(|def| def.id == to_uid).map_or_else(|| "another agent".to_string(), |def| def.slug);
-        let note = format!("Your message to {} was not delivered: {because}.", quote_in_system_note(&to));
-        let _ = state.reactive_handler.hold_system_note(from, &key, &note);
+        let note = format!("One or more of your messages to {} were not delivered: {because}.", quote_in_system_note(&to));
+        let _ = state.reactive_handler.hold_system_note(from, &format!("undelivered-to:{to_uid}:{why:?}"), &note);
     }
 }

@@ -134,7 +134,7 @@ fn say_undelivered(state: &AppState, uid: &str, message: &WaitingOther, why: Und
     let Some(from) = message.origin.from.as_deref() else { return };
     // A name the sender only claimed starts with `?`.
     let here = message.origin.delivery == Some(crate::backend::message_origin::OriginDelivery::Host) && !from.starts_with('?');
-    super::undelivered::say(state, from, here, uid, &id_of(uid, message), why);
+    super::undelivered::say(state, from, here, uid, why);
 }
 
 /// Drop what is carried for agent `uid` and has run out of time, and tell whoever heard that a try had failed.

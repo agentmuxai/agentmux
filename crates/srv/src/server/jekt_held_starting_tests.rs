@@ -454,8 +454,9 @@ async fn the_sender_and_the_agent_hear_that_a_held_message_was_given_up() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
     }
-    let heard = |who: &str| t.state.reactive_handler.holds_system_note(who, "undelivered:req-given-up");
-    assert_eq!((heard("sender"), heard(&t.slug)), (true, true), "(the sender, the agent it was for)");
+    let heard = |who: &str, key: String| t.state.reactive_handler.holds_system_note(who, &key);
+    let both = (heard("sender", format!("undelivered-to:{}:Failed", t.uid)), heard(&t.slug, "undelivered-from:sender:Failed".to_string()));
+    assert_eq!(both, (true, true), "(the sender, the agent it was for)");
 }
 
 /// What an earlier run of AgentMux had claimed when it ended is nobody's any more: it goes at once, and ahead of what is new.
