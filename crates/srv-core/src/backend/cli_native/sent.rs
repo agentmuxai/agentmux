@@ -170,7 +170,13 @@ impl SentPrompts {
         if let Some((_, uuid)) = with_uuid(tagged) {
             let mut g = self.sent();
             g.unread.retain(|u| u.uuid != uuid);
-            g.owed.retain(|o| o.uuid != uuid);
+            g.owed.retain(|o| {
+                let not_sent = o.uuid == uuid;
+                if not_sent {
+                    o.copy.taken_back();
+                }
+                !not_sent
+            });
         }
     }
 
@@ -473,6 +479,18 @@ mod tests {
         ticket.expire(2);
         assert_eq!(ticket.end(), None, "the CLI has it");
         sent.process_gone();
+        ticket.expire(2);
+        assert_eq!(ticket.end(), Some(QueuedEnd::Lost));
+
+        // Nor was one that could not be sent after all; its queue still holds it.
+        let (copy, ticket) = QueuedCopy::new();
+        let mut origin = MessageOrigin::from_sender("an-agent");
+        origin.copy = copy;
+        let queued = RecordOrigin::new(origin);
+        let line = json!({ "type": "user", "message": { "role": "user", "content": "x" } }).to_string();
+        let tagged = sent.keep(&line, &queued, None, 0);
+        sent.not_sent(&tagged);
+        ticket.set_deadline(1);
         ticket.expire(2);
         assert_eq!(ticket.end(), Some(QueuedEnd::Lost));
         assert_eq!(after(false, &|s| s.turn_ended(true)), None, "not the turn that was refused");
