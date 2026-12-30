@@ -80,14 +80,15 @@ fn ruled_on(c: &OpCheck) -> bool {
     }
 }
 
-/// Whether srv wrote everything asked about itself (the pass's operations, or the one of `op_id`): undoing that says nothing
-/// of the proposer.
+/// Whether nothing of the proposer's is among the applied operations asked about (all of the pass's, or the one of `op_id`):
+/// none was applied, or srv wrote every one itself. Undoing that says nothing of the proposer.
 pub(crate) fn only_srv_wrote(store: &Store, dream_id: &str, op_id: Option<&str>) -> bool {
     let checks = store.dream_checks(dream_id).unwrap_or_default();
     let ops = store.dream_ops(dream_id).unwrap_or_default();
-    // Every operation asked about carries srv's own approval: one with no row (no second check ran) is the model's.
-    let mut asked = ops.iter().filter(|o| op_id.is_none_or(|id| o.id == id)).peekable();
-    asked.peek().is_some() && asked.all(|o| checks.iter().any(|c| c.op_id == o.id && c.srv_wrote()))
+    // What was refused or never applied changed no memory, so a revert takes nothing of it back. Every applied one carries
+    // srv's own approval: one with no row (no second check ran) is the model's.
+    let mut applied = ops.iter().filter(|o| !o.applied_version_id.is_empty() && op_id.is_none_or(|id| o.id == id));
+    applied.all(|o| checks.iter().any(|c| c.op_id == o.id && c.srv_wrote()))
 }
 
 /// What the checks of a finished pass say of the model that proposed it: `None` when the checker ruled on no operation (an outage or

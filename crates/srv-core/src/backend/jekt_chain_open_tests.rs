@@ -31,7 +31,7 @@ fn person_quote(typed_at: i64) -> Value {
 
 fn deliver_to_b(quote: Option<Value>) {
     let status = quote.is_some().then(|| "person-attested".to_string());
-    note(&["rx-b"], Delivered { msg: MSG_IN.to_string(), from: "rx-a".to_string(), digest: jekt_core::chain::text_digest("release 4.2 is ready"), trust: "lan-verified".to_string(), quote, quote_status: status, chain: None, chain_status: None, conflict: false, at: NOW - 60 });
+    note(&["rx-b"], Delivered { msg: MSG_IN.to_string(), from: "rx-a".to_string(), digest: jekt_core::chain::text_digest("release 4.2 is ready"), trust: "lan-verified".to_string(), quote, quote_status: status, chain: None, chain_status: None, conflict: false, at: NOW - 60, proof: None });
 }
 
 /// The wire text agent `rx-b` sends to `rx-c`, with the terms it names.

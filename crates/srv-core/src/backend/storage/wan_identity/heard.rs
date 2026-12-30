@@ -35,6 +35,15 @@ impl WanIdentityStore {
         Ok(())
     }
 
+    /// Drops what the person typed to `agent` and what was delivered to it, under this one name.
+    pub(crate) fn agent_words_delete(&self, agent: &str) -> Result<(), StoreError> {
+        let name = agent.to_lowercase();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute("DELETE FROM person_heard WHERE agent = ?1", params![name])?;
+        conn.execute("DELETE FROM agent_delivered WHERE agent = ?1", params![name])?;
+        Ok(())
+    }
+
     /// The messages kept for `agent` at second `at` that open with `key`.
     pub(crate) fn person_heard_at(&self, key: &seal::Key, agent: &str, at: i64) -> Result<Vec<Heard>, StoreError> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());

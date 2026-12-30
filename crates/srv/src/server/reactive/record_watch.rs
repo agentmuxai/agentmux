@@ -9,6 +9,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use crate::backend::mps::Broker;
+use crate::backend::reactive::types::InjectionRequest;
 use crate::backend::storage::store::Store;
 
 /// How long the record stays unreadable before the person is told.
@@ -35,10 +36,15 @@ impl Drop for Watch {
     }
 }
 
-/// A message waits because the record in `store` can't be read: watch it from now on, once for all that wait.
-pub(super) fn unreadable(store: Option<Arc<Store>>) {
-    if let Some(store) = store {
-        start(&WATCHING, store);
+/// `req` waits because the record in `store` can't be read: watch it from now on, once for all that wait. Not for a message from this
+/// computer: what the person would read is about the others.
+pub(super) fn unreadable(store: Option<Arc<Store>>, req: &InjectionRequest) {
+    watch_for(&WATCHING, store, req);
+}
+
+fn watch_for(on: &'static AtomicBool, store: Option<Arc<Store>>, req: &InjectionRequest) {
+    if let Some(store) = store.filter(|_| req.delivery_tier.as_deref() == Some("lan")) {
+        start(on, store);
     }
 }
 
@@ -155,9 +161,21 @@ mod tests {
         assert_eq!(Arc::strong_count(&store), 2, "a later one is watched again");
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn only_a_message_from_another_computer_starts_the_watch() {
+        static ON: AtomicBool = AtomicBool::new(false);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let from = |tier: &str| InjectionRequest { delivery_tier: Some(tier.into()), ..Default::default() };
+        watch_for(&ON, Some(Arc::clone(&store)), &from("host"));
+        watch_for(&ON, Some(Arc::clone(&store)), &InjectionRequest::default());
+        assert_eq!(Arc::strong_count(&store), 1, "its sender is told, and no other computer keeps it");
+        watch_for(&ON, Some(Arc::clone(&store)), &from("lan"));
+        assert_eq!(Arc::strong_count(&store), 2);
+    }
+
     #[tokio::test]
     async fn with_no_store_there_is_nothing_to_watch() {
-        unreadable(None);
+        unreadable(None, &InjectionRequest { delivery_tier: Some("lan".into()), ..Default::default() });
         assert!(!BODY.contains('/') && !BODY.contains('\\'), "no path in what the person reads");
     }
 }

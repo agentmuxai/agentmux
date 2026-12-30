@@ -476,6 +476,7 @@ fn verdict_words(state: &AppState, dream_id: &str) -> String {
     checks
         .iter()
         .enumerate()
+        .filter(|(_, c)| !c.srv_wrote())
         .map(|(n, c)| if c.by.is_empty() { format!("operation {}: {}", n + 1, c.outcome) } else { format!("operation {}: {} ({})", n + 1, c.outcome, c.by) })
         .collect::<Vec<_>>()
         .join("\n")

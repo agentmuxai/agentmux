@@ -32,6 +32,7 @@ vi.mock("@/app/store/services", () => ({
     ObjectService: {
         GetObject: (oref: string) => h.windowRecord(oref),
         UpdateObjectMeta: async (oref: string, meta: Record<string, unknown>) => {
+            if ("window:closegoing" in meta) return void h.calls.push(`going:${oref}`);
             h.asks.push({ oref, ask: meta["window:closeask"] as number });
         },
     },
@@ -514,7 +515,8 @@ describe("closing the last window while a floating pane holds unsaved Editor tex
         expect(h.calls).not.toContain("close");
         reply.answer = "go";
         await closing;
-        expect(h.calls).toContain("close");
+        // Told it is going, so it forgets the discarded text, and only then closed.
+        expect(h.calls.slice(-2)).toEqual(["going:window:f1", "close"]);
     });
 
     it("stays open when the text is kept", async () => {

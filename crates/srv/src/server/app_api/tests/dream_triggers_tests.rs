@@ -454,6 +454,17 @@ async fn a_checker_that_fails_every_time_is_not_asked_every_night_for_ever() {
     assert!(!memory_changed(&state, "a-broken").unwrap(), "after three, a note has to change first");
 }
 
+#[tokio::test]
+async fn a_changed_note_gets_the_failed_check_tries_again() {
+    let state = crate::server::tests::test_state();
+    let _dir = agent_with_memory(&state, "a-broken");
+    // Three failures before the note's last change (it was written just now), one after it.
+    for (id, at) in [("p-1", 1), ("p-2", 2), ("p-3", 3), ("p-4", i64::MAX / 2)] {
+        refused(&state, id, memory_kind::PERSONAL, "a-broken", "check failed: timeout", at);
+    }
+    assert!(memory_changed(&state, "a-broken").unwrap(), "the new text has had one try");
+}
+
 /// Write `count` different texts over an agent's one note: a version each.
 fn rewrite_note(state: &AppState, agent: &str, count: usize) {
     for i in 0..count {
