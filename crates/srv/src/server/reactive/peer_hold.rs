@@ -32,8 +32,8 @@ const POLL_FRESH_SECS: u64 = 90;
 const LOOKUPS_PER_PASS: usize = 32;
 const AGENTS_PER_PASS: usize = 8;
 const ROWS_PER_AGENT: usize = 16;
-/// Endings read in one pass: well past what waits, so senders that are not running don't hide the others.
-const ENDS_PER_PASS: usize = 1000;
+/// Endings read of one sender in one pass: well past what one note names.
+const ENDS_PER_SENDER: usize = 1000;
 /// Refusals by a peer that has the agent, before a held message is dropped (as for a local agent).
 const MAX_REFUSALS: i64 = 20;
 
@@ -224,12 +224,50 @@ async fn being_sent_again(state: &AppState, req: &InjectionRequest, resp: &Injec
             return None;
         }
     }
+    await_arrival(state, req, resp).await;
     Some(sent_again_answer(req, resp, host, expires))
+}
+
+/// The sender of `req` is being told that the outbox is still sending it: it is told when it arrives ([`note_arrivals`]).
+async fn await_arrival(state: &AppState, req: &InjectionRequest, resp: &InjectionResponse) {
+    let Some(from) = req.source_agent.clone().filter(|s| !s.is_empty()) else { return };
+    let (mstore, to) = (state.mstore.clone(), req.target_agent.clone());
+    let id = req.request_id.clone().unwrap_or_else(|| resp.request_id.clone());
+    let kept = tokio::task::spawn_blocking(move || mstore.jekt_peer_end_awaited(&id, &from, &to, agentmux_common::time::now_ms())).await;
+    if !matches!(kept, Ok(Ok(()))) {
+        tracing::warn!("peer jekt: a message being sent again was not noted, so its arrival is not told");
+    }
+}
+
+/// What the outbox has settled of the messages whose arrival is awaited.
+async fn note_arrivals(state: &AppState) {
+    use crate::backend::jekt_receipts::{state_of, State};
+    let mstore = state.mstore.clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        for id in mstore.jekt_peer_ends_awaited().unwrap_or_default() {
+            let arrived = match state_of(&id).map(|kept| kept.state) {
+                Some(State::Delivered) => true,
+                Some(state) if state.is_terminal() => false,
+                _ => continue,
+            };
+            if let Err(e) = mstore.jekt_peer_end_awaited_over(&id, arrived, agentmux_common::time::now_ms()) {
+                tracing::warn!(error = %e, "peer jekt: how a message being sent again ended was not kept");
+            }
+        }
+    })
+    .await;
+}
+
+/// [`still_being_sent`], for a sender that is about to be told so: it is then told when the message arrives.
+pub(super) async fn told_still_being_sent(state: &AppState, row: Option<crate::backend::jekt_outbox::Row>, req: &InjectionRequest, resp: &InjectionResponse) -> Option<serde_json::Value> {
+    let answer = still_being_sent(row, req, resp)?;
+    await_arrival(state, req, resp).await;
+    Some(answer)
 }
 
 /// The answer for a message nothing took when the relay was asked (`row` is its outbox row): while the outbox is still sending it,
 /// it is on its way, not "agent not found". `None` for a message the outbox is not sending.
-pub(super) fn still_being_sent(row: Option<crate::backend::jekt_outbox::Row>, req: &InjectionRequest, resp: &InjectionResponse) -> Option<serde_json::Value> {
+fn still_being_sent(row: Option<crate::backend::jekt_outbox::Row>, req: &InjectionRequest, resp: &InjectionResponse) -> Option<serde_json::Value> {
     let row = row.filter(|row| row.state.max_attempts > 1)?;
     let name = crate::backend::reactive::sanitize::route_name(&req.target_agent)?.to_lowercase();
     let host = seen_agents::lookup(&name).map_or_else(|| "its machine".to_string(), |seen| seen.hostname);
@@ -293,7 +331,7 @@ async fn send_over_lan(state: &AppState, row: &HeldJekt, url: &str, auth_key: &s
         trust: EchoTrust { delivery_tier: "lan", sig_verified: None, reagent_verified: None, lan_verified: None, channel_verified: None, person: None },
     };
     match forward_inject_to_peer(state, &req, &signed, peer).await {
-        ForwardOutcome::Delivered(_) => Sent::Delivered,
+        ForwardOutcome::Delivered(body) => after_taking(&body),
         ForwardOutcome::Refused(body) => after_refusal(&body),
         ForwardOutcome::Stale | ForwardOutcome::NoAnswer => {
             state.lan_discovery.evict_agent(&row.target_agent);
@@ -301,6 +339,12 @@ async fn send_over_lan(state: &AppState, row: &HeldJekt, url: &str, auth_key: &s
         }
         ForwardOutcome::Inconclusive => Sent::Later,
     }
+}
+
+/// What a held message comes to when a peer took it and answered `body`: delivered only when that says so. A peer that sent it on to
+/// the cloud relay has it, no more.
+fn after_taking(body: &serde_json::Value) -> Sent {
+    if super::lan_outbox::answered_as_delivered(body) { Sent::Delivered } else { Sent::Gone }
 }
 
 /// What a held message comes to when the peer that has its agent answered `body`, a refusal.
@@ -453,7 +497,7 @@ fn ends_note(named: &[PeerEnd], more: usize) -> String {
 /// each pass holds the note again if it was lost. One that is not running now is told at a later pass.
 async fn tell_ends(state: &AppState) {
     let mstore = state.mstore.clone();
-    let ends = tokio::task::spawn_blocking(move || mstore.jekt_peer_ends_untold(ENDS_PER_PASS)).await.ok().and_then(Result::ok).unwrap_or_default();
+    let ends = tokio::task::spawn_blocking(move || mstore.jekt_peer_ends_untold(ENDS_PER_SENDER)).await.ok().and_then(Result::ok).unwrap_or_default();
     let mut by_sender: std::collections::BTreeMap<String, Vec<PeerEnd>> = Default::default();
     for end in ends {
         by_sender.entry(end.from.clone()).or_default().push(end);
@@ -486,6 +530,7 @@ fn rotated(mut keys: Vec<String>, by: usize) -> Vec<String> {
 /// local agents, whose pass also drops what expired.
 pub(crate) async fn replay_pass(state: &AppState) {
     // Told first: sending can use up the whole time a pass is given.
+    note_arrivals(state).await;
     tell_ends(state).await;
     send_held(state).await;
 }
@@ -584,7 +629,7 @@ async fn replay_person(state: &AppState, key: &str, rows: &[HeldJekt]) {
         let computer = format!("{}'s computer", person_send::one_safe_line(&pairing.person_name));
         let (outcome, reach) = person_send::to_entry(state, &row.audit_source_uid, &req, &out, &entry, "lan-peer-held", Some(&computer)).await;
         match outcome {
-            ForwardOutcome::Delivered(_) => settle(state, row, Sent::Gone).await,
+            ForwardOutcome::Delivered(body) => settle(state, row, after_taking(&body)).await,
             ForwardOutcome::Refused(body) if body.get("held").and_then(|v| v.as_bool()) == Some(true) => settle(state, row, Sent::Gone).await,
             ForwardOutcome::Refused(body) if is_final(&body) => give_up(state, row, their_words(&body)).await,
             // Their computer can't take it now: it waits out its time, and what was said is kept for the end of it.
