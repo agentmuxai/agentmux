@@ -167,7 +167,9 @@ Screen 1 (Claude, ChatGPT), the foreman, the greeting and its buttons, Skip and 
 
 - **§2.1:** no download sizes are shown. AgentMux still asks before each system tool it installs, after "Install and sign in".
 - **§2.1:** the sign-in runs in the foreman's pane, through the pane's own sign-in panel, started by the same click.
-- **§3:** the ready line names the sign-in, git and Node.js. The "type here" box is the pane's own composer.
+- **§3:** the ready line names the sign-in, git and Node.js, and shows once the sign-in is confirmed. The "type here" box is the pane's own composer. Where the pane has lines of its own (a sign-in notice, an error), the greeting leaves them in view below it.
+- **§6:** AgentMux Web does not show the first start until slice 4.
+- **Name:** where an agent already has the name "Foreman", the new one is "Foreman 2".
 - **§4:** sign-in, usage limit and network failures use the pane's existing failure rows, which have no "Use another AI" button yet. A button sends nothing while the person is signed out.
 - **§5:** "First start" is in the command palette's Help group. The My Agents link shows on a new install that skipped and has no foreman.
 - **Resume** (§5, last point) is slice 3.

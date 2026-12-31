@@ -9,7 +9,7 @@
 import { type Accessor, createSignal, onCleanup } from "solid-js";
 
 import { t } from "@/app/i18n/i18n";
-import { writeFirstStart } from "@/app/store/first-start-state";
+import { dropFirstStartAsk, firstStartState, writeFirstStart } from "@/app/store/first-start-state";
 import type { AgentDefinition } from "@/app/store/rpc-api";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -17,7 +17,6 @@ import { createInstallSession, type InstallSession } from "@/element/install/ins
 import { SystemStepTracker } from "@/element/install/system-steps";
 
 import type { AgentViewModel } from "../agent/agent-model";
-import type { CreatedAgent } from "../agent/components/AgentCreateForm";
 import { createPrereqs } from "../agent/components/agent-picker-prereqs";
 import { createdAgentStub } from "../agent/components/created-agent-stub";
 import type { MissingPrereq } from "../agent/components/create-panel-model";
@@ -25,7 +24,7 @@ import { cancelSignInRequest, requestSignIn } from "../agent/flows/sign-in-reque
 import { checkProviderInstalled } from "../agent/install-check-cache";
 import { agentInstallSession, isAgentInstalling, onAgentInstallDone, watchAgentInstall } from "../agent/install-sessions";
 import { getProvider } from "../agent/providers";
-import { type Choice, createForeman, foremanTemplate } from "./first-start";
+import { type Choice, discardForeman, foremanFor, foremanTemplate, type MadeForeman } from "./first-start";
 
 export type SetupPhase = "checking" | "needs" | "working" | "failed";
 
@@ -51,7 +50,8 @@ function installCli(providerId: string): Promise<boolean> {
         const release = watchAgentInstall(providerId);
         const off = onAgentInstallDone(providerId, (ok) => {
             off();
-            release();
+            // Still watched while the session decides whether to raise a toast, which it does after its listeners.
+            queueMicrotask(release);
             resolve(ok);
         });
         if (!isAgentInstalling(providerId)) void agentInstallSession(providerId).start();
@@ -77,17 +77,17 @@ function createToolInstaller(blockId: string): { session: InstallSession; instal
     return { session, install };
 }
 
-/** Makes the foreman, once, and launches it in this pane. The pane's own sign-in then runs, from the same click. */
+/** Makes the foreman and launches it in this pane. The pane's own sign-in then runs, from the same click. */
 async function openForeman(
     model: AgentViewModel,
     choice: Choice,
     template: AgentDefinition,
-    made: { foreman?: CreatedAgent },
+    made: MadeForeman,
     current: () => boolean,
 ): Promise<void> {
-    const foreman = (made.foreman ??= await createForeman(template));
+    const foreman = await foremanFor(choice.id, template, made);
     if (!current()) return;
-    await writeFirstStart({ foreman: foreman.definitionId });
+    await writeFirstStart({ foreman: foreman.definitionId, unspoken: foreman.definitionId });
     requestSignIn(model.blockId);
     const launched = await model.launchAgentDefinition(createdAgentStub(template, foreman), {
         instanceName: foreman.name,
@@ -102,6 +102,7 @@ async function openForeman(
         model.nodejsError = null;
         throw new Error(why ?? t("firstStart.didNotStart", { name: choice.name }));
     }
+    dropFirstStartAsk(model.blockId);
     await writeFirstStart({ state: "done" });
 }
 
@@ -115,7 +116,7 @@ export function createFirstStartFlow(props: FirstStartProps) {
     const [error, setError] = createSignal("");
     let template: AgentDefinition | undefined;
     // Kept, so that Try again does not make a second one.
-    const made: { foreman?: CreatedAgent } = {};
+    const made: MadeForeman = {};
     // Back, or the pane closing, ends the run that is under way.
     let run = 0;
     onCleanup(() => run++);
@@ -182,7 +183,13 @@ export function createFirstStartFlow(props: FirstStartProps) {
         run++;
         setChosen(null);
     };
-    const skip = () => void writeFirstStart({ state: "skipped" });
+    const skip = async () => {
+        run++;
+        dropFirstStartAsk(props.model.blockId);
+        await discardForeman(made).catch((e) => console.warn("[first-start] the unused foreman stayed", e));
+        // Asked for from the palette on an install that never had it, there is no skip to record.
+        if (firstStartState() === "pending") await writeFirstStart({ state: "skipped" });
+    };
 
     return { chosen, phase, missing, cliMissing, error, toolSession: tools.session, pick, go, back, skip };
 }

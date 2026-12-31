@@ -21,7 +21,11 @@ vi.mock("@/app/store/rpc-api", () => ({
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
-vi.mock("@/app/store/first-start-state", () => ({ firstStartForeman: () => "foreman-1" }));
+vi.mock("@/app/store/first-start-state", () => ({
+    firstStartForeman: () => "foreman-1",
+    firstStartUnspoken: () => "",
+    writeFirstStart: async () => {},
+}));
 
 import type { DocumentNode } from "../../agent-model/node-types";
 import { ForemanGreeting } from "./ForemanGreeting";
@@ -35,6 +39,7 @@ function mount(over: { signedOut?: boolean; agentId?: string } = {}) {
             documentNodes={nodes}
             loading={() => false}
             providerName={() => "Claude"}
+            signedIn={() => !over.signedOut}
             signedOut={() => over.signedOut ?? false}
             send={send}
         />
@@ -85,6 +90,9 @@ describe("the foreman's greeting", () => {
         const { setNodes } = mount();
         setNodes([{ type: "user_message", id: "s", message: "context", isStartup: true }] as DocumentNode[]);
         expect(screen.queryByTestId("foreman-greeting")).not.toBeNull();
+        // A sign-in line is AgentMux's, not something said: the greeting stays and leaves it in view.
+        setNodes([{ type: "markdown", id: "system_notification_sign_in", content: "✓ Logged in" }] as DocumentNode[]);
+        expect(document.querySelector(".start-greeting--rows")).not.toBeNull();
         setNodes([{ type: "user_message", id: "m", message: "hi" }] as DocumentNode[]);
         expect(screen.queryByTestId("foreman-greeting")).toBeNull();
     });

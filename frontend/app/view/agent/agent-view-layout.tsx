@@ -221,13 +221,14 @@ function AgentViewOverlays({ v }: { v: AgentViewParts }): JSX.Element {
 
 /** The foreman's greeting over its empty conversation; its buttons send as the composer does. */
 function FirstWords({ v }: { v: AgentViewParts }): JSX.Element {
-    const { agentId, found, feed, shown, failure, sending } = v;
+    const { agentId, found, feed, shown, failure, sending, turn } = v;
     return (
         <ForemanGreeting
             agentId={agentId}
             documentNodes={shown.shownDocument}
             loading={() => feed.readiness.phase() === "assembling" || historyStillLoading(feed.readiness)}
             providerName={() => CHOICES.find((c) => c.id === found.provider()?.id)?.name ?? found.provider()?.displayName ?? ""}
+            signedIn={() => turn.loginStatus() === "authenticated" && !failure.unavailable.rejectedKey()}
             signedOut={() => sending.commands.signedOut() || !!failure.unavailable.rejectedKey()}
             send={(text) => failure.offline.submit(text, [])}
         />

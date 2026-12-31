@@ -138,18 +138,23 @@
 .start-failure {
     width: 100%;
     text-align: left;
-    color: var(--error-color);
+    color: var(--error-text-color);
     overflow-wrap: anywhere;
 }
 
-// The greeting lies over the empty conversation; the composer below it stays where it is.
+// The greeting lies over the empty conversation; the composer below it stays where it is. Where the pane has lines of
+// its own (a sign-in notice, an error), they keep the bottom of the region.
 .start-greeting {
     position: absolute;
     inset: 0;
+
+    &--rows {
+        bottom: 35%;
+    }
 }
 
-.agent-document-scroll-region:has(.start-greeting) .agent-document {
-    visibility: hidden;
+.agent-document-scroll-region:has(.start-greeting--rows) .agent-document {
+    top: 65%;
 }
 
 @container start (max-width: 420px) {

@@ -44,7 +44,7 @@ vi.mock("@/app/block/pane-tab-visibility", () => ({ usePaneTabVisibility: h.hook
 vi.mock("@/app/block/context-menu-region", () => ({ resolveContextMenuRegion: () => h.fns.region() }));
 vi.mock("@/app/store/contextmenu", () => ({ showCopyContextMenu: (...a: unknown[]) => h.fns.copyMenu(...a) }));
 vi.mock("@/app/store/global", () => ({ getBlockMetaKeyAtom: () => () => undefined }));
-vi.mock("@/app/store/first-start-state", () => ({ firstStartForeman: () => "" }));
+vi.mock("@/app/store/first-start-state", () => ({ firstStartForeman: () => "", firstStartUnspoken: () => "" }));
 vi.mock("@/app/store/pane-zoom-local", () => ({ paneZoom: () => 1 }));
 vi.mock("@/app/store/agent-pane-state/types", () => ({ isAuthFailure: (f: { auth?: boolean } | null) => !!f?.auth, isStopping: () => false, workingFromPhase: () => false }));
 vi.mock("@/app/store/agent-runtime-live", () => ({ sharedAgentRuntime: () => ({ rowOfBlock: () => undefined }) }));

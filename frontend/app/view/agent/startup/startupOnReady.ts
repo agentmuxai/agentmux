@@ -9,7 +9,7 @@
 
 import { getApi } from "@/app/store/global";
 import { snapshot as paneSnapshot } from "@/app/store/agent-pane-state-store";
-import { firstStartForeman } from "@/app/store/first-start-state";
+import { firstStartUnspoken, writeFirstStart } from "@/app/store/first-start-state";
 import { workingFromPhase } from "@/app/store/agent-pane-state/types";
 import { RpcApi, type AgentDefinition } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -29,7 +29,10 @@ export function startupOnReady(opts: {
 }): () => Promise<void> {
     return async () => {
         // First start's foreman has been greeted without a model call: nothing goes out until the person says something.
-        if (firstStartForeman() === opts.agentId && !opts.block()?.meta?.["agent:sessionid"]) return;
+        if (firstStartUnspoken() === opts.agentId) {
+            if (!opts.block()?.meta?.["agent:sessionid"]) return;
+            void writeFirstStart({ unspoken: "" });
+        }
         await sendStartupSequence({
             sessionId: () => opts.block()?.meta?.["agent:sessionid"] as string | undefined,
             agent: opts.currentAgent,

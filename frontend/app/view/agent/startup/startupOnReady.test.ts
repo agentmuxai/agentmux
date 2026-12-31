@@ -9,7 +9,7 @@ const sent = vi.hoisted(() => vi.fn(async () => {}));
 
 vi.mock("@/app/store/global", () => ({ getApi: () => ({}) }));
 vi.mock("@/app/store/agent-pane-state-store", () => ({ snapshot: () => undefined }));
-vi.mock("@/app/store/first-start-state", () => ({ firstStartForeman: () => "foreman-1" }));
+vi.mock("@/app/store/first-start-state", () => ({ firstStartUnspoken: () => "foreman-1", writeFirstStart: async () => {} }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: {} }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/view/identity/identity-model", () => ({ loadAccounts: () => [] }));

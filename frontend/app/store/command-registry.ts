@@ -4,7 +4,7 @@
 // Global command registry — the single source of truth for all palette commands.
 // Both the Ctrl+P UI and the `run_command` IPC endpoint use this registry.
 
-import { firstStartForeman, writeFirstStart } from "@/app/store/first-start-state";
+import { askForFirstStart, firstStartOffered, foremanKnown } from "@/app/store/first-start-state";
 import { t } from "@/app/i18n/i18n";
 import { atoms, getApi } from "@/app/store/global";
 import { paneIsPinned, togglePin } from "@/app/store/pin-actions";
@@ -726,11 +726,8 @@ function registerAppCommands(): void {
         category: "Help",
         icon: "wand-magic-sparkles",
         keywords: "setup foreman choose ai sign in",
-        when: () => !firstStartForeman(),
-        execute: () => {
-            void writeFirstStart({ state: "open" });
-            return createBlock({ meta: { view: "agent" } });
-        },
+        when: () => firstStartOffered() && !foremanKnown(),
+        execute: async () => askForFirstStart(await createBlock({ meta: { view: "agent" } })),
     });
     commandRegistry.register({
         id: "help:docs",
