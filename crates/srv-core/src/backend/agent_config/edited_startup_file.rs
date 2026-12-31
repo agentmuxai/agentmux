@@ -59,6 +59,11 @@ pub(super) fn written_text_whole(marker: &str, existing: &str) -> bool {
     split(marker, &text).is_none_or(|s| whole(s.below, s.record).is_some())
 }
 
+/// Does `existing` record what was written under `marker`, and still hold it whole?
+pub(super) fn holds_what_it_records(marker: &str, existing: &str) -> bool {
+    split(marker, existing).is_some_and(|s| whole(s.below, s.record).is_some())
+}
+
 /// Does `existing` record `body` as what was written under `marker`, and still hold it whole?
 pub(super) fn holds_as_written(marker: &str, existing: &str, body: &str) -> bool {
     let body = body.replace("\r\n", "\n");

@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Takes text AgentMux composed earlier out of an agent's folder. An agent on a limited provider is to find only what
-//! it is given now, and it can search its folder. Whatever is taken is saved first (`replaced_files_dir`).
+//! it is given now, and it can search its folder. What may hold a person's words is saved first (`replaced_files_dir`).
 
 use std::io;
 use std::path::Path;
 
-use super::edited_startup_file::{back_up, find_edit, holds_as_written, keep_copy, managed_file, their_words, Found};
+use super::edited_startup_file::{back_up, find_edit, holds_as_written, holds_what_it_records, keep_copy, managed_file, their_words, Found};
 use super::managed_skill_files::WRITTEN_FILES;
 use super::{AGENTMUX_MEMORY_FILENAME, CLAUDE_MD_MANAGED_MARKER, CLAUDE_MD_PRE_ADOPT_BACKUP, STARTUP_INSTRUCTIONS_MANAGED_MARKER};
 use crate::backend::confined_read::read_regular_file;
@@ -48,7 +48,10 @@ pub fn replace_earlier_text(base_path: &Path, filename: &str, body: Option<&str>
     if at == 0 && next.is_none() && body.is_some_and(|body| holds_as_written(marker, ours, body)) {
         return Ok(());
     }
-    save_first(base_path, filename, &existing)?;
+    // A text that is known to be ours and is only written anew needs no copy: each changed rule would leave one more.
+    if body.is_none() || at > 0 || next.is_some() || !holds_what_it_records(marker, ours) {
+        save_first(base_path, filename, &existing)?;
+    }
     let below = match find_edit(base_path, &wd, marker, filename, ours) {
         Found::Lines(lines) => lines,
         // No edit, or nothing to tell their lines by: they are in the saved copy.
