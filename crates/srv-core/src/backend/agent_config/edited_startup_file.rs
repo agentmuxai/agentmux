@@ -59,6 +59,13 @@ pub(super) fn written_text_whole(marker: &str, existing: &str) -> bool {
     split(marker, &text).is_none_or(|s| whole(s.below, s.record).is_some())
 }
 
+/// Does `existing` record `body` as what was written under `marker`, and still hold it whole?
+pub(super) fn holds_as_written(marker: &str, existing: &str, body: &str) -> bool {
+    let body = body.replace("\r\n", "\n");
+    let body = body.trim_end();
+    split(marker, existing).is_some_and(|s| s.record == Some((body.len(), digest(body).as_str())) && whole(s.below, s.record).is_some())
+}
+
 /// What stands in a startup file AgentMux wrote.
 pub(super) enum Found {
     /// Nothing of a person's to keep: it is written over.
@@ -72,7 +79,7 @@ pub(super) enum Found {
 }
 
 /// Where AgentMux keeps something about `filename`, beside the agent's config and out of git.
-pub(super) fn kept_path(what: &str, filename: &str) -> String {
+fn kept_path(what: &str, filename: &str) -> String {
     format!(".claude/.agentmux-{what}-{}", filename.replace('/', "-"))
 }
 

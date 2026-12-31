@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use crate::backend::agent_config::{
-    replace_earlier_text, take_away_kept_texts, write_claude_md_respecting_ownership, write_startup_instructions_respecting_existing,
+    clear_other_earlier_texts, replace_earlier_text, write_claude_md_respecting_ownership, write_startup_instructions_respecting_existing,
 };
 use crate::backend::global_recipient::Recipient;
 use crate::backend::obj::{meta_get_string, Block, MetaMapType};
@@ -42,43 +42,35 @@ pub(super) fn renew(mstore: &Store, id_store: &Store, identity_store: &Store, me
     // Rendered for this agent, so one on a limited provider gets only the entries marked for it.
     let mut files = super::picker_config::launch_files(mstore, id_store, identity_store, &agent, name, &folder.to_string_lossy())?;
     files.retain(|f| f.path == "CLAUDE.md" || providers::is_known_startup_instructions_filename(&f.path) || startup_fit::is_startup_overflow_filename(&f.path));
-    for file in &files {
-        let written = if file.path == "CLAUDE.md" {
-            write_claude_md_respecting_ownership(&folder, &file.content)
-        } else {
-            write_startup_instructions_respecting_existing(&folder, &file.path, &file.content)
-        };
-        written.map_err(|e| format!("failed to write {}: {e}", file.path))?;
-    }
-    if limited {
-        clear_earlier_texts(mstore, &agent, &def.provider, &folder, &files);
-    }
-    Ok(!files.is_empty())
-}
-
-/// A limited agent is to find no text in its folder that was composed for it before: not in a file the write above
-/// left as it was, in one that is no longer written, or in the copies AgentMux keeps.
-fn clear_earlier_texts(mstore: &Store, agent: &str, provider: &str, folder: &Path, files: &[AgentConfigFile]) {
-    let stays = |what: &str, why: &str| tracing::warn!(agent_id = %agent, folder = %folder.display(), "startup file: earlier text stays in {what}: {why}");
-    for file in files {
-        if let Err(e) = replace_earlier_text(folder, &file.path, Some(&file.content)) {
+    let stays = |what: &str, why: &str| tracing::warn!(agent_id = %agent, folder = %folder.display(), "startup file: {what} was not cleared of earlier text: {why}");
+    // Before the write, which keeps what it takes for a person's lines: a limited agent is to find no text in its
+    // folder that was composed for it before.
+    for file in files.iter().filter(|_| limited) {
+        if let Err(e) = replace_earlier_text(&folder, &file.path, Some(&file.content)) {
             stays(&file.path, &e.to_string());
         }
     }
-    if another_agents_folder(mstore, agent, folder) {
-        stays("the folder's other files", "another agent has a pane there");
-        return;
-    }
-    let written: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
-    let reads = providers::get_provider(provider).map(|p| p.native_instruction_sources).unwrap_or_default();
-    for name in reads.iter().copied().chain([startup_fit::STARTUP_OVERFLOW_FILENAME]).filter(|name| !written.contains(name)) {
-        if let Err(e) = replace_earlier_text(folder, name, None) {
-            stays(name, &e.to_string());
+    let written: Vec<Result<(), String>> = files.iter().map(|file| write(&folder, file)).collect();
+    if limited && another_agents_folder(mstore, &agent, &folder) {
+        stays("the rest of the folder", "another agent has a pane there");
+    } else if limited {
+        let current: Vec<(&str, &str)> = files.iter().map(|f| (f.path.as_str(), f.content.as_str())).collect();
+        let reads = providers::get_provider(&def.provider).map(|p| p.native_instruction_sources).unwrap_or_default();
+        for (what, why) in clear_other_earlier_texts(&folder, &current, reads) {
+            stays(&what, &why.to_string());
         }
     }
-    if let Err(e) = take_away_kept_texts(folder, &written) {
-        stays("the copies in .claude", &e.to_string());
-    }
+    written.into_iter().collect::<Result<Vec<()>, String>>()?;
+    Ok(!files.is_empty())
+}
+
+fn write(folder: &Path, file: &AgentConfigFile) -> Result<(), String> {
+    let written = if file.path == "CLAUDE.md" {
+        write_claude_md_respecting_ownership(folder, &file.content)
+    } else {
+        write_startup_instructions_respecting_existing(folder, &file.path, &file.content)
+    };
+    written.map_err(|e| format!("failed to write {}: {e}", file.path))
 }
 
 /// Whether a pane of another agent has `folder`: the files there may be that agent's.

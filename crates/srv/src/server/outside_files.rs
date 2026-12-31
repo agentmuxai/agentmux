@@ -3,8 +3,8 @@
 
 //! Writes again, before a controller starts an agent, what AgentMux keeps for it outside its folder when that is
 //! gone (`backend/agent_outside_files.rs`): an upgrade starts the version's data folder without it. It is rendered
-//! as a launch renders it. Nothing is written into the agent's folder, so nothing the person changed there is
-//! touched.
+//! as a launch renders it, and nothing of it goes into the agent's folder. The same step has the startup file in that
+//! folder renewed for an agent that isn't Claude (`startup_file_at_start.rs`).
 
 use std::sync::Arc;
 

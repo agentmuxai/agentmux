@@ -165,7 +165,7 @@ fn a_persons_lines_in_our_file_stay_under_the_new_text() {
 #[test]
 fn a_claude_agent_and_another_in_one_folder_each_keep_their_own_file() {
     in_folder(|dir| {
-        let store = store_with("opencode", "host");
+        let store = store_with("codex", "host");
         add_agent(&store, "c1", "claude", "host");
         let claude = "<!-- agentmux:managed-claude-md -->\n\nClaude's text\n";
         std::fs::write(dir.join("CLAUDE.md"), claude).unwrap();
@@ -177,35 +177,48 @@ fn a_claude_agent_and_another_in_one_folder_each_keep_their_own_file() {
     });
 }
 
-/// pi is on a limited provider, and "rule one" is in every file an AgentMux may have left it in. Its agent can search.
+/// "rule one" is in every file an AgentMux may have left it in, for this harness or another the agent had before. Its
+/// agent can search. Every limited harness of the registry: most read one of these files, and a search finds all.
 #[test]
 fn a_search_of_a_limited_agents_folder_finds_no_earlier_rule() {
-    in_folder(|dir| {
-        let store = store_with("pi", "host");
-        set_rule(&store, "rule two");
-        std::fs::create_dir_all(dir.join(".claude")).unwrap();
-        std::fs::create_dir_all(dir.join(".agentmux")).unwrap();
-        std::fs::create_dir_all(dir.join(".pi")).unwrap();
-        let claude = "<!-- agentmux:managed-claude-md -->";
-        for (file, first) in [
-            ("AGENTS.md", format!("Use tabs.\n{MARKER}")),
-            ("CLAUDE.md", claude.to_string()),
-            (".pi/APPEND_SYSTEM.md", MARKER.to_string()),
-            (".agentmux/startup-more.md", MARKER.to_string()),
-            (".claude/AGENTMUX_MEMORY.md", String::new()),
-            (".claude/CLAUDE.md.pre-adopt", String::new()),
-            (".claude/.agentmux-written-CLAUDE.md", String::new()),
-            (".claude/.agentmux-edited-AGENTS.md-0a1b2c3d.bak", String::new()),
-        ] {
-            std::fs::write(dir.join(file), format!("{first}\n\nrule one, in {file}\n")).unwrap();
+    let mut tried = 0;
+    for provider in providers::all_providers() {
+        let Some(own) = provider.startup_instructions_filename else { continue };
+        let store = store_with(provider.id, "host");
+        if provider.id == "claude" || !Recipient::for_agent_id(&store, "a1").is_limited() {
+            continue;
         }
-        start(&store, "a1", "host", dir).unwrap();
-        assert_eq!(found(dir, "rule one"), Vec::<std::path::PathBuf>::new());
-        assert_eq!(found(dir, "rule two"), Vec::<std::path::PathBuf>::new(), "it is not marked for a limited provider");
-        let now = read(dir, "AGENTS.md");
-        assert!(now.contains("text one") && now.ends_with("Use tabs.\n"), "{now}");
-        assert_eq!(kept(dir).len(), 8, "each is saved");
-    });
+        tried += 1;
+        set_rule(&store, "rule two");
+        in_folder(|dir| {
+            let claude = "<!-- agentmux:managed-claude-md -->";
+            let files = [
+                ("CLAUDE.md", claude),
+                ("AGENTS.md", MARKER),
+                ("GEMINI.md", MARKER),
+                ("QWEN.md", MARKER),
+                (".pi/APPEND_SYSTEM.md", MARKER),
+                (".agentmux/startup-more.md", MARKER),
+                (".claude/AGENTMUX_MEMORY.md", ""),
+                (".claude/CLAUDE.md.pre-adopt", ""),
+                (".claude/.agentmux-written-CLAUDE.md", ""),
+                (".claude/.agentmux-edited-AGENTS.md-0a1b2c3d.bak", ""),
+            ];
+            for (file, first) in files {
+                let theirs = if file == own { "Use tabs.\n" } else { "" };
+                std::fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
+                std::fs::write(dir.join(file), format!("{theirs}{first}\n\nrule one, in {file}\n")).unwrap();
+            }
+            start(&store, "a1", "host", dir).unwrap();
+            for rule in ["rule one", "rule two"] {
+                assert_eq!(found(dir, rule), Vec::<std::path::PathBuf>::new(), "{}: {rule}", provider.id);
+            }
+            let now = read(dir, own);
+            assert!(now.contains("text one") && now.ends_with("Use tabs.\n"), "{}: {now}", provider.id);
+            assert_eq!(kept(dir).len(), files.len(), "{}: each is saved", provider.id);
+        });
+    }
+    assert!(tried > 1, "the registry has limited harnesses");
 }
 
 /// Nothing can be written in the folder: the agent keeps the file it had, never none.

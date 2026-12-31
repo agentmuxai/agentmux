@@ -7,7 +7,8 @@
 use std::io;
 use std::path::Path;
 
-use super::edited_startup_file::{back_up, find_edit, keep_copy, kept_path, managed_file, their_words, Found};
+use super::edited_startup_file::{back_up, find_edit, holds_as_written, keep_copy, managed_file, their_words, Found};
+use super::managed_skill_files::WRITTEN_FILES;
 use super::{AGENTMUX_MEMORY_FILENAME, CLAUDE_MD_MANAGED_MARKER, CLAUDE_MD_PRE_ADOPT_BACKUP, STARTUP_INSTRUCTIONS_MANAGED_MARKER};
 use crate::backend::git_exclude::{keep_out_of_git, show_to_git};
 use crate::backend::workdir_fs::Workdir;
@@ -19,26 +20,35 @@ fn save_first(base_path: &Path, filename: &str, content: &str) -> io::Result<()>
     Err(io::Error::other("it could not be saved first"))
 }
 
-/// Where `marker` stands in `text` as a line of its own.
-fn marker_line(text: &str, marker: &str) -> Option<usize> {
-    let alone = |at: &usize| (*at == 0 || text[..*at].ends_with('\n')) && matches!(text[at + marker.len()..].chars().next(), None | Some('\n'));
-    text.match_indices(marker).map(|(at, _)| at).find(alone)
+/// The first line of `text` that is a marker of ours and nothing else: which marker, and where.
+fn first_marker(text: &str) -> Option<(&'static str, usize)> {
+    let line_of = |marker: &'static str| {
+        let alone = |at: &usize| (*at == 0 || text[..*at].ends_with('\n')) && matches!(text[at + marker.len()..].chars().next(), None | Some('\n'));
+        text.match_indices(marker).map(|(at, _)| at).find(alone).map(|at| (marker, at))
+    };
+    [CLAUDE_MD_MANAGED_MARKER, STARTUP_INSTRUCTIONS_MANAGED_MARKER].into_iter().filter_map(line_of).min_by_key(|(_, at)| *at)
 }
 
 /// Leaves only `body` in the startup file `filename`, or nothing (`None`: it is no longer written), with the lines a
 /// person put there where they can be told. A file without AgentMux's marker is a person's and stays.
 pub fn replace_earlier_text(base_path: &Path, filename: &str, body: Option<&str>) -> io::Result<()> {
     let wd = Workdir::open(base_path)?;
-    let Ok(existing) = std::fs::read_to_string(wd.resolve(filename)?) else { return Ok(()) };
+    let existing = match std::fs::read_to_string(wd.resolve(filename)?) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        read => read?,
+    };
     let plain = existing.replace("\r\n", "\n");
     let text = plain.trim_start_matches('\u{feff}');
-    let markers = [CLAUDE_MD_MANAGED_MARKER, STARTUP_INSTRUCTIONS_MANAGED_MARKER];
-    let Some((marker, at)) = markers.into_iter().find_map(|m| marker_line(text, m).map(|at| (m, at))) else { return Ok(()) };
-    if at == 0 && body.is_some_and(|b| text.contains(b.replace("\r\n", "\n").trim_end())) {
+    let Some((marker, at)) = first_marker(text) else { return Ok(()) };
+    // Up to the next marker: what follows that one is ours too, and older.
+    let rest = &text[at..];
+    let next = first_marker(&rest[marker.len()..]).map(|(_, next)| marker.len() + next);
+    let ours = &rest[..next.unwrap_or(rest.len())];
+    if at == 0 && next.is_none() && body.is_some_and(|body| holds_as_written(marker, ours, body)) {
         return Ok(());
     }
     save_first(base_path, filename, &existing)?;
-    let below = match find_edit(base_path, &wd, marker, filename, &text[at..]) {
+    let below = match find_edit(base_path, &wd, marker, filename, ours) {
         Found::Lines(lines) => lines,
         // No edit, or nothing to tell their lines by: they are in the saved copy.
         Found::Ours | Found::Whole(_) | Found::Leave => String::new(),
@@ -62,21 +72,54 @@ pub fn replace_earlier_text(base_path: &Path, filename: &str, body: Option<&str>
     Ok(())
 }
 
-/// Takes away what else AgentMux keeps of earlier texts in `.claude/`: the copies of files other than `current`, the
-/// ones saved there by an older AgentMux, and the text a `CLAUDE.md` imports.
-pub fn take_away_kept_texts(base_path: &Path, current: &[&str]) -> io::Result<()> {
-    let wd = Workdir::open(base_path)?;
-    let now: Vec<String> = current.iter().map(|filename| kept_path("written", filename)).collect();
-    let Ok(entries) = std::fs::read_dir(wd.resolve(".claude")?) else { return Ok(()) };
-    for entry in entries.flatten().filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file())) {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let path = format!(".claude/{name}");
-        let kept = name.starts_with(".agentmux-written-") || name.starts_with(".agentmux-edited-");
-        if now.contains(&path) || !(kept || path == AGENTMUX_MEMORY_FILENAME || path == CLAUDE_MD_PRE_ADOPT_BACKUP) {
-            continue;
-        }
-        save_first(base_path, &name, &std::fs::read_to_string(entry.path())?)?;
-        wd.remove_file(&path)?;
+/// Clears every other file of the folder that may hold earlier text: each startup file AgentMux writes for any harness,
+/// those this one `reads`, and the texts kept in `.claude/`. `current` is what was just composed, by file name. Each
+/// file is tried; the answer names the ones that were not cleared, and why.
+pub fn clear_other_earlier_texts(base_path: &Path, current: &[(&str, &str)], reads: &[&str]) -> Vec<(String, io::Error)> {
+    let mut others: Vec<&str> = WRITTEN_FILES.iter().map(|(name, _)| *name).collect();
+    others.extend(reads.iter().copied().filter(|name| WRITTEN_FILES.iter().all(|(known, _)| known != name)));
+    let mut left: Vec<(String, io::Error)> = others
+        .into_iter()
+        .filter(|name| current.iter().all(|(now, _)| now != name))
+        .filter_map(|name| replace_earlier_text(base_path, name, None).err().map(|e| (name.to_string(), e)))
+        .collect();
+    match kept_texts(base_path) {
+        Ok(names) => left.extend(names.into_iter().filter_map(|name| take_kept_text(base_path, &name, current).err().map(|e| (name, e)))),
+        Err(e) => left.push((".claude".to_string(), e)),
     }
-    Ok(())
+    left
 }
+
+/// The files in `.claude/` in which AgentMux keeps a text: as written, as edited (an older AgentMux), as it was before
+/// it was adopted, and the one a person's `CLAUDE.md` imports.
+fn kept_texts(base_path: &Path) -> io::Result<Vec<String>> {
+    let entries = match std::fs::read_dir(Workdir::open(base_path)?.resolve(".claude")?) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        read => read?,
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        let name = format!(".claude/{}", entry?.file_name().to_string_lossy());
+        let copy = name.starts_with(".claude/.agentmux-written-") || name.starts_with(".claude/.agentmux-edited-");
+        if copy || name == AGENTMUX_MEMORY_FILENAME || name == CLAUDE_MD_PRE_ADOPT_BACKUP {
+            names.push(name);
+        }
+    }
+    Ok(names)
+}
+
+/// Saves and removes the kept text `name`, unless it is one that was just composed, whatever its name says.
+fn take_kept_text(base_path: &Path, name: &str, current: &[(&str, &str)]) -> io::Result<()> {
+    let wd = Workdir::open(base_path)?;
+    let text = std::fs::read_to_string(wd.resolve(name)?)?;
+    let plain = |text: &str| text.replace("\r\n", "\n").trim_end().to_string();
+    if current.iter().any(|(_, body)| plain(body) == plain(&text)) {
+        return Ok(());
+    }
+    save_first(base_path, name, &text)?;
+    wd.remove_file(name)
+}
+
+#[cfg(test)]
+#[path = "earlier_startup_text_tests.rs"]
+mod tests;
