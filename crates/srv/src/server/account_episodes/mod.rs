@@ -804,16 +804,16 @@ pub(crate) fn after_container_sign_in(block_id: &str) {
     }
 }
 
-/// The other container panes of the account that `block_id` signed in stop saying they are signed out, so they take
-/// messages again. A kept message is sent by its own watch, and no turn is started here. This computer's own panes have
-/// their own sign-in, which this says nothing of. Returns how many were cleared. BLOCKING.
+/// The container panes of the account that `block_id` signed in, that one too, stop saying they are signed out, so they
+/// take messages again. A kept message is sent by its own watch, and no turn is started here. This computer's own panes
+/// have their own sign-in, which this says nothing of. Returns how many were cleared. BLOCKING.
 fn clear_signed_out_containers(mstore: &Arc<Store>, identity: &Store, event_bus: &Arc<EventBus>, block_id: &str) -> usize {
     let Some(signed) = mstore.get::<Block>(block_id).ok().flatten() else { return 0 };
     let accounts = linked_accounts(mstore, identity, &signed);
     let ours = |ids: Vec<String>| ids.iter().any(|a| accounts.contains(a));
     let mut cleared = 0;
     for block in tab_blocks(mstore) {
-        if block.oid == block_id || crate::backend::container::container_of_meta(&block.meta).is_none() {
+        if crate::backend::container::container_of_meta(&block.meta).is_none() {
             continue;
         }
         let refused = failure_of_block(&block).is_some_and(|f| f.code == FailureClass::Auth) && ours(run_accounts_of_block(identity, &block));
@@ -823,7 +823,7 @@ fn clear_signed_out_containers(mstore: &Arc<Store>, identity: &Store, event_bus:
         }
     }
     if cleared > 0 {
-        tracing::info!(cleared, "a container sign-in cleared its account's other signed-out container panes");
+        tracing::info!(cleared, "a container sign-in cleared its account's signed-out container panes");
         after_clearing();
     }
     cleared
