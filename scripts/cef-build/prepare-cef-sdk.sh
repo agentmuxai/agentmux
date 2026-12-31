@@ -15,6 +15,10 @@
 # and a build without them runs the renderer unsandboxed.
 # It prints the directory on the last line, so a workflow can `echo "CEF_PATH=$(...)" >> "$GITHUB_ENV"`.
 #
+# A finished directory is left untouched while the pins, this script and the arguments stay the same
+# (<dest-dir>.stamp records them): cef-dll-sys watches the directory, so rewriting it would make every cargo run
+# download it again and rebuild. A <runtime-dir> argument is always copied afresh.
+#
 # The kit's release tag (CEF_SDK_TAG) and, per platform, its asset name and sha256 (CEF_SDK_<PLATFORM>_ASSET and
 # _SHA256) come from cef-runtime-pins.sh.
 # CEF_SDK_FILE overrides the download with a local kit archive (a test, or a kit not published yet).
@@ -52,6 +56,36 @@ esac
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+
+# On Windows, print a path the caller (cargo, not bash) can open.
+print_dest() {
+  local out
+  out="$(cd "$dest" && pwd)"
+  if command -v cygpath >/dev/null 2>&1; then out="$(cygpath -m "$out")"; fi
+  echo "$out"
+}
+
+# Whether <dest-dir> has what a finished run puts there.
+assembled() {
+  local f needed=(CMakeLists.txt include/cef_version.h archive.json)
+  if [ "$platform" = "windows" ]; then needed+=(bootstrap.exe bootstrapc.exe); fi
+  if [ "$runtime" = "--download-runtime" ] && [ "$platform" = "windows" ]; then needed+=(libcef.dll); fi
+  if [ "$runtime" = "--download-runtime" ] && [ "$platform" = "linux" ]; then needed+=(libcef.so); fi
+  for f in "${needed[@]}"; do [ -f "$dest/$f" ] || return 1; done
+  [ -d "$dest/cmake" ] && [ -d "$dest/libcef_dll" ]
+}
+
+winpin="${CEF_WINDOWS_PIN_FILE:-$here/windows-runtime-pin.sh}"
+stamp="${dest%/}.stamp"
+for f in "$pins" "$winpin" "${BASH_SOURCE[0]}" "${CEF_SDK_FILE:-}"; do
+  if [ -f "$f" ]; then cat "$f"; fi
+done > "$work/inputs"
+key="$platform $runtime $(sha256_of "$work/inputs")"
+if { [ -z "$runtime" ] || [ "$runtime" = "--download-runtime" ]; } && [ "$(cat "$stamp" 2>/dev/null)" = "$key" ] && assembled; then
+  print_dest
+  exit 0
+fi
+
 archive="${CEF_SDK_FILE:-}"
 if [ -z "$archive" ]; then
   tag="${CEF_SDK_TAG:-}"
@@ -86,6 +120,7 @@ if [ -z "$top" ] || [ ! -f "$top/CMakeLists.txt" ] || [ ! -f "$top/include/cef_a
   exit 1
 fi
 
+rm -f "$stamp"
 rm -rf "$dest"
 mkdir -p "$dest"
 # Release/ (and, off macOS, Resources/) flatten into the directory, as cef-dll-sys does with a stock archive.
@@ -97,7 +132,6 @@ for d in cmake include libcef_dll; do cp -R "$top/$d" "$dest/$d"; done
 if [ "$runtime" = "--download-runtime" ] && [ "$platform" != "macos" ]; then
   # The pinned runtime, from the public release. Linux's archive is checked against its pinned sha256; Windows's
   # libcef.dll is checked against the Windows pin.
-  winpin="${CEF_WINDOWS_PIN_FILE:-$here/windows-runtime-pin.sh}"
   if [ "$platform" = "linux" ]; then
     rt_tag="${CEF_LINUX_RUNTIME_TAG:-}"; rt_asset="$rt_tag.tar.gz"; rt_want="${CEF_LINUX_RUNTIME_SHA256:-}"
   else
@@ -169,7 +203,5 @@ fi
 build_number="$(printf '%s' "$chromium" | cut -d. -f1-3)"
 printf '{\n  "type": "minimal",\n  "name": "cef_binary_%s-agentmux",\n  "sha1": ""\n}\n' "$build_number" > "$dest/archive.json"
 
-out="$(cd "$dest" && pwd)"
-# On Windows, print a path the caller (cargo, not bash) can open.
-if command -v cygpath >/dev/null 2>&1; then out="$(cygpath -m "$out")"; fi
-echo "$out"
+printf '%s\n' "$key" > "$stamp"
+print_dest

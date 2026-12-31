@@ -1971,6 +1971,11 @@ jobs:
       - name: CEF runtime resolution self-test (macOS)
         run: bash scripts/resolve-cef-runtime-darwin.test.sh
 
+      # The directory the CEF bindings build from: complete, refused without the sandbox's
+      # launchers, and left untouched when nothing changed (cargo watches it).
+      - name: CEF SDK directory self-test
+        run: bash scripts/cef-build/prepare-cef-sdk.test.sh
+
       # `task dev` refuses a Vite port Chromium won't load pages from (6000 and
       # friends); this is the list and the checks behind that.
       # docs/specs/SPEC_DEV_VITE_UNSAFE_PORT_GUARD_2026_10_02.md
