@@ -15,17 +15,18 @@ import { toolFilesOf, type ToolFile } from "../../../agent-model/tool-files";
 import { toolNameOf } from "../../../agent-model/tool-descriptors";
 import type { ToolNode } from "../../../agent-model/types";
 import type { WriterTag } from "../../../agent-model/node-types";
-import { resolveAgentPath, useAgentPaneFiles, type AgentPaneFiles } from "../agent-open-in-editor";
+import { openInEditorBeside, resolveAgentPath, useAgentPaneFiles, type AgentPaneFiles } from "../agent-open-in-editor";
 
 const FOLDER_TOOLS = new Set(["LS", "list_directory", "list_dir", "ReadFolder", "Grep", "grep"]);
 
-/** Only srv saying "not found": any other answer is left to the Editor. */
-async function isMissing(path: string): Promise<boolean> {
+/** What is at `path`. Only srv saying so makes it missing or a file; anything else is left to `openPathLink`. */
+async function lookAt(path: string): Promise<"missing" | "file" | "other"> {
     try {
-        const listing = await RpcApi.FsListCommand(TabRpcClient, { path, limit: 1 }, {});
-        return listing?.error?.kind === "not_found";
+        const kind = (await RpcApi.FsListCommand(TabRpcClient, { path, limit: 1 }, {}))?.error?.kind;
+        if (kind === "not_found") return "missing";
+        return kind === "not_a_directory" ? "file" : "other";
     } catch {
-        return false;
+        return "other";
     }
 }
 
@@ -48,15 +49,17 @@ function missingText(path: string, status: ToolNode["status"]): string {
 
 async function openToolFile(files: AgentPaneFiles, file: ToolFile, status: ToolNode["status"]): Promise<void> {
     const floating = takeFloatRequest();
-    // A container agent's path is its own: srv finds it in the agent's folders, or says why not.
-    const path = files.confined ? file.path : resolveAgentPath(file.path, files.baseDir);
-    if (!files.confined && (await isMissing(path))) {
-        say(missingText(path, status));
-        return;
-    }
-    const owner = files.confined ? { confined: true, blockId: files.blockId } : undefined;
     try {
-        await openPathLink(path, { floating, line: file.line, owner });
+        // A container agent's path is its own: srv finds it in the agent's folders, or says why not.
+        if (files.confined) {
+            await openPathLink(file.path, { floating, line: file.line, owner: { confined: true, blockId: files.blockId } });
+            return;
+        }
+        const path = resolveAgentPath(file.path, files.baseDir);
+        const there = await lookAt(path);
+        if (there === "missing") say(missingText(path, status));
+        else if (there === "file") await openInEditorBeside(files, path, { floating, line: file.line });
+        else await openPathLink(path, { floating, line: file.line });
     } catch (err) {
         if (!(err as { told?: boolean } | null)?.told) say(err instanceof Error ? err.message : String(err));
     }

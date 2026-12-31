@@ -51,16 +51,15 @@ export function resolveAgentPath(path: string, baseDir: string): string {
 }
 
 /**
- * `path` in the editor the agent's tab shows, as another document tab, or,
- * when the tab shows none (none open, minimized, behind another pane tab,
- * or another pane magnified), in a new editor pane split right of the agent
- * pane. srv decides which (`find_editor_block`); a new pane's file tree is
- * collapsed, the Editor's default for a pane opened on a file. No `tree_expanded`: srv
- * doesn't reuse a pane when one is given.
+ * `path` in an editor the agent's tab already shows, else in a new one split right of the agent pane (srv picks,
+ * `find_editor_block`). No `tree_expanded`: srv doesn't reuse a pane when one is given.
  */
-async function openInEditorBeside(files: AgentPaneFiles, path: string): Promise<void> {
-    // A Ctrl+click (Cmd on macOS): an Editor window of its own (srv doesn't reuse a pane for a floating one).
-    const floating = takeFloatRequest();
+export async function openInEditorBeside(
+    files: AgentPaneFiles,
+    path: string,
+    // `floating` (a Ctrl+click, Cmd on macOS) is a window of its own, which srv never reuses.
+    { floating, line }: { floating?: boolean; line?: number } = {}
+): Promise<void> {
     const opened = (await RpcApi.PaneOpenCommand(
         TabRpcClient,
         {
@@ -69,14 +68,15 @@ async function openInEditorBeside(files: AgentPaneFiles, path: string): Promise<
             split_direction: "right",
             split_reference_block_id: files.blockId,
             reuse_editor_pane: true,
+            // A path in a container agent's folder opens as srv's confined copy.
+            from_link: true,
             ...(floating ? { floating: true } : {}),
+            ...(line ? { line } : {}),
         },
         {}
     )) as { block_id?: string } | undefined;
-    // A new pane beside a magnified agent pane would stay hidden behind it,
-    // and the click would look like it did nothing: show it (un-magnify,
-    // without moving focus). The frontend places a new pane a moment after
-    // srv answers, so try for a short while.
+    // A pane beside a magnified one stays hidden behind it: show it, without moving focus. It is placed a moment
+    // after srv answers, so try for a short while.
     const blockId = opened?.block_id;
     // A floating window is its own window: nothing here to un-magnify.
     if (!blockId || floating) return;
@@ -103,7 +103,7 @@ export function OpenInEditorButton(props: { path: string }): JSX.Element {
                     onClick={(e: MouseEvent) => {
                         // Inside the tool's panel: a click here isn't a click on the tool.
                         e.stopPropagation();
-                        openInEditorBeside(f(), props.path).catch((err) =>
+                        openInEditorBeside(f(), props.path, { floating: takeFloatRequest() }).catch((err) =>
                             console.warn("[agent] couldn't open the file in an editor", err)
                         );
                     }}

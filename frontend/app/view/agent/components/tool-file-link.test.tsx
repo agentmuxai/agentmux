@@ -11,9 +11,10 @@ const h = vi.hoisted(() => ({
     open: vi.fn(async (_path: string, _opts: unknown) => {}),
     list: vi.fn(async (_client: unknown, _data: { path: string }, _opts: unknown): Promise<unknown> => ({})),
     said: vi.fn((_n: { message: string }) => {}),
+    pane: vi.fn(async (_client: unknown, _data: Record<string, unknown>, _opts: unknown) => ({})),
 }));
 vi.mock("@/app/element/link-destinations", () => ({ openPathLink: h.open }));
-vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { FsListCommand: h.list } }));
+vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { FsListCommand: h.list, PaneOpenCommand: h.pane } }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/global", () => ({ pushNotification: h.said, atoms: {} }));
 vi.mock("./ToolBlockOverlay", () => ({ ToolBlockOverlay: () => null }));
@@ -76,14 +77,25 @@ describe("which files a tool call names", () => {
 
 describe("the file link on a tool row", () => {
     it("opens the file at the call's line without opening or closing the row", async () => {
+        h.list.mockResolvedValue({ error: { kind: "not_a_directory" } });
         const { links, toggle } = row(call("Read", { file_path: "src/a.ts", offset: 7 }), HOST);
         fireEvent.click(links()[0]);
         await settle();
-        expect(h.open).toHaveBeenCalledWith("/work/src/a.ts", { floating: false, line: 7, owner: undefined });
+        // Beside the agent pane, so a magnified pane doesn't hide the editor.
+        expect(h.pane.mock.calls[0][1]).toMatchObject({ file: "/work/src/a.ts", line: 7, split_reference_block_id: "pane-1", from_link: true });
         fireEvent.keyDown(links()[0], { key: "Enter" });
         await settle();
-        expect(h.open).toHaveBeenCalledTimes(2);
+        expect(h.pane).toHaveBeenCalledTimes(2);
         expect(toggle).not.toHaveBeenCalled();
+    });
+
+    it("opens a folder in Files", async () => {
+        h.list.mockResolvedValue({});
+        const { links } = row(call("Grep", { pattern: "x", path: "/p/src" }), HOST);
+        fireEvent.click(links()[0]);
+        await settle();
+        expect(h.open).toHaveBeenCalledWith("/p/src", { floating: false, line: undefined });
+        expect(h.pane).not.toHaveBeenCalled();
     });
 
     it("says a file is not there instead of opening an empty editor", async () => {
