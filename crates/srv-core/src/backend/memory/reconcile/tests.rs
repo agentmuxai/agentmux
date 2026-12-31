@@ -1286,15 +1286,15 @@ fn a_note_left_behind_that_another_agents_record_has_is_not_taken() {
 // ── First sighting: content another agent's record already holds ───────
 
 fn put_in_other_record(f: &Fixture, body: &str) {
-    put_in_record_of(f, "agent-other", body);
+    put_in_record_of(f, "agent-other", "their.md", body);
 }
 
-fn put_in_record_of(f: &Fixture, uid: &str, body: &str) {
+fn put_in_record_of(f: &Fixture, uid: &str, file: &str, body: &str) {
     record::append_version(
         &f.fs,
         uid,
         NewVersion {
-            file: "their.md",
+            file,
             body: Some(body.as_bytes()),
             expected_parent: None,
             merged_parent: None,
@@ -1352,7 +1352,7 @@ fn the_agents_own_record_is_not_another_agents() {
     f.put("MEMORY.md", "idx");
     f.run();
     let sha = record::sha256_hex(b"idx");
-    assert!(record::held_by_other_records(&f.fs, UID, &[], &[sha]).unwrap().is_empty());
+    assert!(record::held_by_other_records(&f.fs, UID, &[sha]).unwrap().is_empty());
 }
 
 // ── AgentMux's own writes (MemoryWrite, Memory, revert, import) ─────────
@@ -1781,12 +1781,14 @@ fn older_texts_in_the_record_do_not_take_the_place_of_the_shared_ones() {
     assert_eq!(read(&Fixture::dir_for(&cfg), "topic.md").as_deref(), Some("newer"));
 }
 
-/// The one that stays has the same text in its record: the copy is the agent's own all the same, and follows it again.
+/// Two agents of a folder move alone to two accounts. The second's copied notes are its own though the first has
+/// recorded them, so they follow it at its next move.
 #[test]
 fn copied_shared_notes_follow_the_next_move_though_the_other_agent_has_recorded_them() {
     let f = fixture();
     shares_with_one_that_stays(&f);
-    put_in_record_of(&f, "other", "fact");
+    put_in_record_of(&f, "other", "MEMORY.md", "index");
+    put_in_record_of(&f, "other", "topic.md", "fact");
     let first = tempfile::tempdir().unwrap();
     let cfg = first.path().display().to_string();
     assert_eq!(f.run_in(&cfg).held, 0);
@@ -1795,7 +1797,42 @@ fn copied_shared_notes_follow_the_next_move_though_the_other_agent_has_recorded_
     let second = tempfile::tempdir().unwrap();
     let next = second.path().display().to_string();
     f.run_in(&next);
-    assert_eq!(read(&Fixture::dir_for(&next), "topic.md").as_deref(), Some("fact"));
+    let dir = Fixture::dir_for(&next);
+    assert_eq!((read(&dir, "MEMORY.md"), read(&dir, "topic.md")), (Some("index".into()), Some("fact".into())));
+}
+
+/// The same when the pass was cut off with the copy filled and nothing of it recorded yet.
+#[test]
+fn a_filled_copy_found_after_a_crash_is_the_agents_own() {
+    let f = fixture();
+    shares_with_one_that_stays(&f);
+    put_in_record_of(&f, "other", "topic.md", "fact");
+    let config = tempfile::tempdir().unwrap();
+    let cfg = config.path().display().to_string();
+    put_in(&beside_cut(&Fixture::dir_for(&cfg), "ready", UID), "topic.md", "fact");
+
+    assert_eq!(f.run_in(&cfg).held, 0);
+    assert_eq!(f.head_body("topic.md").as_deref(), Some("fact"));
+}
+
+/// A note that was in the new folder already was not copied: another agent's record has it, so it stays on hold.
+#[test]
+fn a_note_already_in_the_folder_stays_on_hold_beside_the_copied_ones() {
+    let f = fixture();
+    shares_with_one_that_stays(&f);
+    put_in_record_of(&f, "other", "topic.md", "fact");
+    put_in_record_of(&f, "other", "theirs.md", "another agent's fact");
+    let config = tempfile::tempdir().unwrap();
+    let cfg = config.path().display().to_string();
+    let memory = SpawnMemory { uid: UID, provider: "claude", config_dir: Some(&cfg), cwd: CWD, overridden: false, history_stores: Some(&[]) };
+    let budget = Budget { deadline: Instant::now() + Duration::from_secs(10), files_left: None, pass: Pass::Locked };
+    run(&f.fs, &f.store, &memory, budget);
+    put_in(&Fixture::dir_for(&cfg), "private.md", "another agent's fact");
+    log_start(&f, &cfg, CWD);
+    reconcile_beside_start(&f.fs, &f.store, &memory);
+
+    assert_eq!(f.head_body("private.md"), None);
+    assert_eq!(f.head_body("topic.md").as_deref(), Some("fact"));
 }
 
 /// The index written first can be older than the one in the folder used before. The agent's edit of it in between and

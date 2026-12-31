@@ -381,25 +381,37 @@ pub(crate) fn mark_met(fs: &FileStore, agent_uid: &str, dir_id: &str) -> Result<
     })
 }
 
-/// Which of `shas` another agent's record holds (a blob in its zone). Not those of `partners`: they share the agent's
-/// folder, so their notes are its notes too.
+/// Keep `body` in the agent's record, as no file's version: a text its own record has is its own, so first sighting takes
+/// it though another record has it too.
+pub(crate) fn keep_body(fs: &FileStore, agent_uid: &str, body: &[u8]) -> Result<(), StoreError> {
+    fs.zone_txn(&zone_or_err(agent_uid)?, |z| {
+        z.put_if_absent(&format!("blob/{}", sha256_hex(body)), body)?;
+        Ok(())
+    })
+}
+
+/// Which of `shas` another agent's record holds (a blob in its zone) and this one's doesn't.
 pub(crate) fn held_by_other_records(
     fs: &FileStore,
     agent_uid: &str,
-    partners: &[String],
     shas: &[String],
 ) -> Result<std::collections::BTreeSet<String>, StoreError> {
     let own = zone_or_err(agent_uid)?;
-    let shared: Vec<String> = partners.iter().filter_map(|p| zone_or_err(p).ok()).collect();
     let mut found = std::collections::BTreeSet::new();
     if shas.is_empty() {
         return Ok(found);
     }
+    let mut not_own = Vec::new();
+    for sha in shas {
+        if fs.stat(&own, &format!("blob/{sha}"))?.is_none() {
+            not_own.push(sha);
+        }
+    }
     for zone in fs.get_all_zone_ids()? {
-        if zone == own || shared.contains(&zone) || !(zone.starts_with("agent-uid:") && zone.ends_with(":memory")) {
+        if zone == own || !(zone.starts_with("agent-uid:") && zone.ends_with(":memory")) {
             continue;
         }
-        for sha in shas {
+        for &sha in &not_own {
             if !found.contains(sha) && fs.stat(&zone, &format!("blob/{sha}"))?.is_some() {
                 found.insert(sha.clone());
             }

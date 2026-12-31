@@ -340,10 +340,9 @@ fn reconcile_inner(
         }
         return Ok(());
     }
-    // Alone here, though the directory may be shared ([`earlier::sharing_agents`]). Not known: nothing is copied or
-    // discarded.
-    let partners = earlier::sharing_agents(mstore, m.uid, m.cwd);
-    let shares = partners.as_ref().map(|p| !p.is_empty());
+    // Alone here, though the directory may be shared ([`earlier::shares_working_directory`]). Not known: nothing is
+    // copied or discarded.
+    let shares = earlier::shares_working_directory(mstore, m.uid, m.cwd);
     if matches!(shares, Ok(false)) && budget.pass != Pass::Locked {
         earlier::discard_unfinished(m.uid, &dir);
     }
@@ -364,8 +363,7 @@ fn reconcile_inner(
     // Under the lock, with a shared copy still to come, nothing from the record is written: an older text there would
     // hold the name the newer one is copied to.
     let waits = budget.pass == Pass::Locked && due && !matches!(shares, Ok(false));
-    let partners = partners.unwrap_or_default();
-    let result = if waits { Ok(()) } else { reconcile_dir(fs, mstore, m.uid, &dir, &partners, m.history_stores, budget, report) };
+    let result = if waits { Ok(()) } else { reconcile_dir(fs, mstore, m.uid, &dir, m.history_stores, budget, report) };
     release_pass_lease(fs, m.uid, &lease);
     result
 }
@@ -385,7 +383,6 @@ fn reconcile_dir(
     mstore: &Store,
     uid: &str,
     dir: &Path,
-    partners: &[String],
     history_stores: Option<&[std::path::PathBuf]>,
     budget: &mut Budget,
     report: &mut Report,
@@ -423,7 +420,7 @@ fn reconcile_dir(
 
     let first = record::heads(fs, uid)?.files.is_empty();
     if first {
-        adopt_baseline(fs, uid, &dir_id, &disk, partners, "first sighting, own spawn dir", budget, report)?;
+        adopt_baseline(fs, uid, &dir_id, &disk, "first sighting, own spawn dir", budget, report)?;
         if report.deferred {
             return Ok(());
         }
@@ -476,13 +473,11 @@ fn reconcile_dir(
 
 /// The first time the record meets this agent's own exclusive directory:
 /// every file in it, index and topics together, becomes the baseline.
-#[allow(clippy::too_many_arguments)]
 fn adopt_baseline(
     fs: &FileStore,
     uid: &str,
     dir_id: &str,
     disk: &BTreeMap<String, OnDisk>,
-    partners: &[String],
     detail: &str,
     budget: &mut Budget,
     report: &mut Report,
@@ -498,7 +493,7 @@ fn adopt_baseline(
             OnDisk::Unreadable => None,
         })
         .collect();
-    let foreign = record::held_by_other_records(fs, uid, partners, &shas.iter().map(|(_, s)| s.clone()).collect::<Vec<_>>())?;
+    let foreign = record::held_by_other_records(fs, uid, &shas.iter().map(|(_, s)| s.clone()).collect::<Vec<_>>())?;
     let held: Vec<(String, String)> = shas.into_iter().filter(|(_, sha)| foreign.contains(sha)).collect();
     record::hold_for_adoption(fs, uid, dir_id, &held)?;
     report.held = held.len();
