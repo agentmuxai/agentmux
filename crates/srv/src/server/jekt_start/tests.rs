@@ -481,8 +481,11 @@ async fn only_an_agent_agentmux_stopped_is_still_listened_for() {
     set_always_available(&state, true);
     stopped_agent(&state, &tabs[0], "ag-asleep", true).await;
     stopped_agent(&state, &tabs[0], "ag-chosen", false).await;
-    // A closed duplicate of it is marked stopped by AgentMux, which does not undo the person's stop.
-    let duplicate = seed_block(&state, &tabs[0], serde_json::json!({ "view": "agent", "agentId": "ag-chosen" })).await;
+    // A duplicate pane of it, closed as AgentMux closes one, is marked stopped by AgentMux. That does not undo the
+    // person's stop.
+    let closed = serde_json::json!({ "code": "open_in_other_pane" });
+    let meta = serde_json::json!({ "view": "agent", "agentId": "ag-chosen", (crate::backend::blockcontroller::core::META_LAST_FAILURE): closed });
+    let duplicate = seed_block(&state, &tabs[0], meta).await;
     crate::server::app_api::agent_attach::set_stopped_by_agentmux(&state, &duplicate, "duplicate pane");
 
     assert_eq!(sleeping_agents(&state), vec!["ag-asleep".to_string()]);
