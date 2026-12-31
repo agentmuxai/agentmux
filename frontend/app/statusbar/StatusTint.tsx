@@ -3,7 +3,7 @@
 
 // A status bar text cut into label, number and unit, so each can take its own colour.
 
-import { createMemo, For, type JSX } from "solid-js";
+import { createMemo, Index, type JSX } from "solid-js";
 import { t } from "@/app/i18n/i18n";
 
 export function tintParts(text: string): { kind: "l" | "n" | "u"; text: string }[] {
@@ -20,10 +20,13 @@ export function tintParts(text: string): { kind: "l" | "n" | "u"; text: string }
 }
 
 export function Tint(props: { text: string; field: string }): JSX.Element {
-    const parts = createMemo(() => tintParts(props.text));
+    // A reading arrives every second or so. The same text changes nothing, and new text is written into the same spans:
+    // the bar measures its layout again whenever its elements are replaced (status-bar-row-edges.ts).
+    const text = createMemo(() => props.text);
+    const parts = createMemo(() => tintParts(text()));
     return (
         <span class="sb" data-field={props.field}>
-            <For each={parts()}>{(p) => <span class={`sb-${p.kind}`}>{p.text}</span>}</For>
+            <Index each={parts()}>{(p) => <span class={`sb-${p().kind}`}>{p().text}</span>}</Index>
         </span>
     );
 }

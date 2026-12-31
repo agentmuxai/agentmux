@@ -1,11 +1,12 @@
-// @vitest-environment jsdom
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { render } from "@solidjs/testing-library";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { createSignal } from "solid-js";
 import { describe, expect, it } from "vitest";
-import { tintParts } from "./StatusTint";
+import { Tint, tintParts } from "./StatusTint";
 
 const kinds = (text: string) => tintParts(text).map((p) => `${p.kind}:${p.text}`);
 
@@ -39,4 +40,16 @@ it("keeps the field colours off a warned readout and a waiting count", () => {
     </div>`;
     expect([...document.querySelectorAll(`${coloured} .sb-n`)].map((el) => el.textContent)).toEqual(["healthy"]);
     document.body.innerHTML = "";
+});
+
+it("writes a new reading into the spans it has", () => {
+    const [text, setText] = createSignal("CPU 7%");
+    const { container, unmount } = render(() => <Tint field="cpu" text={text()} />);
+    const before = [...container.querySelectorAll(".sb > span")];
+    setText("CPU 27%");
+    const after = [...container.querySelectorAll(".sb > span")];
+    expect(container.textContent).toBe("CPU 27%");
+    expect(after.length).toBe(before.length);
+    expect(after.every((span, i) => span === before[i])).toBe(true);
+    unmount();
 });
