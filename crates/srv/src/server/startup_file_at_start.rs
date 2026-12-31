@@ -11,6 +11,7 @@ use crate::backend::agent_config::{
 };
 use crate::backend::global_recipient::Recipient;
 use crate::backend::obj::{meta_get_string, Block, MetaMapType};
+use crate::backend::remote::ConnTarget;
 use crate::backend::rpc_types::AgentConfigFile;
 use crate::backend::storage::store::Store;
 use crate::backend::{mcp_config_file, mcp_folder_rule, providers, startup_fit};
@@ -30,8 +31,10 @@ pub(super) fn renew(mstore: &Store, id_store: &Store, identity_store: &Store, me
     }
     let limited = Recipient::for_agent(mstore, &def).is_limited();
     let folder = crate::backend::base::expand_home_dir_safe(folder.trim());
+    // On another computer or in WSL, the same path here is some other folder.
+    let here = matches!(ConnTarget::parse(&meta_get_string(meta, "connection", "")), Ok(ConnTarget::Local));
     // A host agent is given nothing in a folder a container agent can write.
-    if !folder.is_dir() || mcp_folder_rule::folder_of(meta).is_some() {
+    if !here || !folder.is_dir() || mcp_folder_rule::folder_of(meta).is_some() {
         if limited {
             tracing::warn!(agent_id = %agent, folder = %folder.display(), "startup file: not a folder it is renewed in; what a limited agent was given there before stays");
         }

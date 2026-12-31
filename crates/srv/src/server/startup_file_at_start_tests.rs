@@ -292,3 +292,19 @@ fn a_file_of_the_folders_other_agent_is_not_taken_away() {
         assert!(dir.join("CLAUDE.md").exists());
     });
 }
+
+/// Its folder's path can exist here too, as somebody else's folder.
+#[test]
+fn a_pane_on_another_computer_changes_no_folder_here() {
+    let ours = format!("{MARKER}\n\nrule one\n");
+    for (connection, renewed) in [("me@far", false), ("wsl://Ubuntu", false), ("local", true), ("", true)] {
+        in_folder(|dir| {
+            let store = store_with("pi", "host");
+            std::fs::write(dir.join("AGENTS.md"), &ours).unwrap();
+            let meta = [("agentId", json!("a1")), ("cmd:cwd", json!(dir.to_string_lossy())), ("connection", json!(connection))];
+            let meta = meta.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+            assert_eq!(renew(&store, &store, &store, &meta), Ok(renewed), "{connection}");
+            assert_eq!(read(dir, "AGENTS.md") == ours, !renewed, "{connection}");
+        });
+    }
+}
