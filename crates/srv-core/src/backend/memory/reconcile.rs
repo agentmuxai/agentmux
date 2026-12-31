@@ -6,7 +6,10 @@
 //!
 //! Runs before the provider process starts, so a new account, working
 //! directory or channel starts its first session WITH the agent's memory.
-//! Only a directory proven exclusive (`memory::dir_claims`) is touched.
+//! Only a directory proven exclusive (`memory::dir_claims`) is recorded or
+//! reconciled. One that isn't gets one thing: at the agent's first start in
+//! it, when it holds no notes, those of the folder the agent used before for
+//! the same directory are copied in ([`earlier::bring_shared_folder`]).
 //!
 //! Per file, comparing disk, the record's head, and the version last
 //! projected into this directory:
@@ -37,7 +40,8 @@
 //! - A deletion re-reads the file and removes it only if it still holds the
 //!   projected content, and only in a pass that finished everything else.
 //! - The pass has a time budget; exclusivity that can't be proven in time
-//!   counts as shared.
+//!   counts as shared. A folder that lacks notes the record has gets a longer
+//!   one ([`CATCH_UP_BUDGET`]): the agent would otherwise start without them.
 //! - The folder is the one the CLI really uses: keyed by the repository's
 //!   main checkout, not the working directory
 //!   ([`crate::backend::claude_layout::memory_project_root`]). A folder the
@@ -60,6 +64,9 @@ use crate::backend::storage::store::Store;
 
 /// The whole pass, before the spawn proceeds without it.
 pub(crate) const RECONCILE_BUDGET: Duration = Duration::from_secs(1);
+/// The pass for a folder that lacks notes the record has, or that no pass has met: a new account's folder is filled
+/// before the agent starts, however many notes there are. Within the minute a pass's lease may run.
+const CATCH_UP_BUDGET: Duration = Duration::from_secs(30);
 const INDEX_FILE: &str = "MEMORY.md";
 const CONFLICT_MARK: &str = "__conflict_";
 
@@ -329,9 +336,13 @@ fn reconcile_inner(
         report.skipped = Some("memory folder overridden");
         return Ok(());
     }
+    if lacks_notes(fs, m.uid, &dir)? {
+        budget.deadline = budget.deadline.max(Instant::now() + CATCH_UP_BUDGET);
+    }
     if let Exclusivity::Shared(reason) = claims::check_and_claim(fs, mstore, m.uid, &dir, m.cwd, budget.deadline)? {
-        tracing::info!(uid = m.uid, dir = %dir.display(), ?reason, "memory reconcile: directory not exclusive; left as is");
+        tracing::info!(uid = m.uid, dir = %dir.display(), ?reason, "memory reconcile: directory not exclusive; not reconciled");
         report.skipped = Some("shared directory");
+        report.written = earlier::bring_shared_folder(fs, m.uid, &dir, m.cwd, budget.deadline)?;
         return Ok(());
     }
     let Some(lease) = take_pass_lease(fs, m.uid, budget.deadline)? else {
@@ -342,6 +353,12 @@ fn reconcile_inner(
     let result = reconcile_dir(fs, mstore, m.uid, &dir, m.history_stores, budget, report);
     release_pass_lease(fs, m.uid, &lease);
     result
+}
+
+/// Whether `dir` may be missing notes of the agent's: no pass has met it, or a note the record has is not in it.
+fn lacks_notes(fs: &FileStore, uid: &str, dir: &Path) -> Result<bool, StoreError> {
+    let heads = record::heads(fs, uid)?;
+    Ok(!heads.projected.contains_key(&claims::dir_id(dir)) || heads.live().any(|(name, _)| !dir.join(name).exists()))
 }
 
 #[allow(clippy::too_many_arguments)]

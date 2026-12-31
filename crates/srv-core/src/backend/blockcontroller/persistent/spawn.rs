@@ -168,8 +168,8 @@ impl PersistentSubprocessController {
         // across it.
         // The agent's memory is in its folder before the provider reads it.
         // Runs before the resume claim below, not under it: a pass can take
-        // up to its one-second budget, and that lock is meant to be held only
-        // briefly (reagent P1 on #3721). Not for a session already live in
+        // up to its budget (seconds for a new account's folder), and that lock
+        // is meant to be held only briefly (reagent P1 on #3721). Not for a session already live in
         // another pane — that spawn is about to be refused, and its pass
         // would run beside the live provider writing the same folder. (A
         // second pass for the agent at the same moment skips on its lease.)

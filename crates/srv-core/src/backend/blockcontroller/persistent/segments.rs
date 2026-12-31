@@ -265,7 +265,8 @@ impl PersistentSubprocessController {
 
     /// Reconcile the agent's memory record with the folder this spawn is
     /// about to use, before the provider starts, within
-    /// [`reconcile::RECONCILE_BUDGET`](crate::backend::memory::reconcile::RECONCILE_BUDGET)
+    /// [`reconcile::RECONCILE_BUDGET`](crate::backend::memory::reconcile::RECONCILE_BUDGET),
+    /// longer for a folder that lacks notes
     /// (SPEC_MEMORY_FOLLOWS_THE_AGENT_2026_09_24.md §2.1.3). Never fails the
     /// spawn. Off for an agent with `agent:memoryrecord` = `off`.
     pub(super) fn reconcile_memory_before_spawn(&self, config: &PersistentSpawnConfig) {
@@ -319,7 +320,7 @@ impl PersistentSubprocessController {
                 crate::backend::memory::reconcile::RECONCILE_BUDGET,
             )
         };
-        // Up to a second of blocking file and SQLite I/O: on the async
+        // Blocking file and SQLite I/O, up to the pass's budget: on the async
         // callers' runtime (run_agent_turn, agent.send) hand the worker's
         // other tasks off first. block_in_place panics on a current-thread
         // runtime, where there is no other worker to hand them to.
@@ -327,7 +328,7 @@ impl PersistentSubprocessController {
             .is_ok_and(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread);
         let report = if on_multi_thread { tokio::task::block_in_place(reconcile) } else { reconcile() };
         if report.deferred {
-            tracing::info!(block_id = %self.block_id, uid, "memory reconcile deferred: over budget");
+            tracing::warn!(block_id = %self.block_id, uid, ?report, "memory reconcile deferred: over budget");
         } else if report != Default::default() {
             tracing::info!(block_id = %self.block_id, uid, ?report, "memory reconciled before spawn");
         }

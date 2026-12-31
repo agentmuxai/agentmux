@@ -10,11 +10,13 @@
 //!   notes stayed behind at its first switch. The agent's log of starts names such a folder; it is taken in once, as at a
 //!   first sighting.
 //!
-//! Only a folder that is still the agent's alone ([`Used::is_own`]), and nothing is written to any of them. A note of a name the record already has
+//! Only a folder that is still the agent's alone ([`Used::is_own`]), and nothing is written to any of them (a shared
+//! folder is never recorded; [`bring_shared_folder`] only copies it forward). A note of a name the record already has
 //! never replaces that one: its text is kept beside it, as a conflict copy. A folder that can't be listed is passed over:
 //! it must not keep the agent's memory from the folder it starts in.
 
 use std::collections::HashSet;
+use std::io::Write;
 
 use super::*;
 
@@ -34,6 +36,45 @@ pub(super) fn record_earlier_folders(
     record_changes_elsewhere(fs, mstore, uid, dir_id, &used, deadline, report)?;
     adopt_unmet(fs, mstore, uid, dir_id, &used, deadline, report)?;
     Ok(recorded(report) - before)
+}
+
+/// The folder the agent starts in is not its alone, so nothing of it is recorded. Under a new account it is still the
+/// same directory's folder, and the CLI finds it empty: at the agent's first start there, the notes of the folder it used
+/// before for that directory are copied in, never over a file that is there. Returns how many were.
+pub(super) fn bring_shared_folder(fs: &FileStore, uid: &str, dir: &Path, cwd: &str, deadline: Instant) -> Result<usize, StoreError> {
+    if !read_disk(dir)?.unwrap_or_default().is_empty() {
+        return Ok(0);
+    }
+    let used = used_folders(fs, uid, deadline);
+    let id = claims::dir_id(dir);
+    // Started here before: a folder that is empty now was emptied, and stays so.
+    if used.iter().any(|u| u.id == id) {
+        return Ok(0);
+    }
+    let root = |cwd: &str| crate::backend::claude_layout::memory_project_root(&crate::backend::base::expand_home_dir_safe(cwd));
+    let here = root(cwd);
+    for before in used.iter().filter(|u| root(&u.cwd) == here) {
+        let Ok(Some(files)) = read_disk(&before.dir) else { continue };
+        if files.is_empty() {
+            continue;
+        }
+        std::fs::create_dir_all(dir).map_err(|e| StoreError::Other(format!("memory reconcile: mkdir: {e}")))?;
+        let mut brought = 0;
+        for (name, on_disk) in files {
+            let OnDisk::Body(body) = on_disk else { continue };
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(dir.join(&name)) {
+                Ok(mut file) => {
+                    file.write_all(&body).map_err(|e| StoreError::Other(format!("memory reconcile: write: {e}")))?;
+                    brought += 1;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(StoreError::Other(format!("memory reconcile: write: {e}"))),
+            }
+        }
+        tracing::info!(uid, from = %before.id, brought, "memory reconcile: copied a shared folder's notes to the new one");
+        return Ok(brought);
+    }
+    Ok(0)
 }
 
 /// A memory folder the agent's log of starts names, and the working directory it was started in: what says whose the folder is.

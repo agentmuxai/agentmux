@@ -52,7 +52,8 @@ data, and all were accepted.
 - **Claims:** released when the claiming agent is retired or deleted,
   and by a human action.
 - **Drift:** re-checks the claim before every capture.
-- **Reconcile:** has a 1 s budget and never blocks a spawn.
+- **Reconcile:** has a 1 s budget, 30 s for a folder that lacks notes, and
+  never refuses a spawn.
 - **History import:** runs per agent, at its first M3 spawn.
 
 **Trigger:** the repo owner, on 2026-09-24, after upgrading to 0.57.2 and
@@ -449,6 +450,9 @@ exclusive.
   - no projection, so the record's files aren't written into it;
   - no capture, so its files aren't attributed to either agent;
   - no deletion.
+- **Under a new account:** the same directory's folder there starts empty, so
+  at the agent's first start in it, if it holds no notes, those of the folder
+  the agent used before for that directory are copied in, never over a file.
 - **What it does get:** the Armory flags it as "Memory folder shared with
   <other agent>" (or "may be shared"), with a fix: give the agent its own
   working directory. The agents keep working exactly as today in the
@@ -488,14 +492,16 @@ in the folder used before").
 
 **Where it runs:** in `persistent/spawn.rs`, **before the provider process
 starts** (`cmd.spawn()`, `:165`), within a **1 s budget**, and it never
-blocks a spawn.
+refuses a spawn. A folder that lacks notes the record has, or that no pass has
+met (a new account's), gets **30 s**: the spawn waits, rather than start the
+agent without its notes.
 - `spawn_process` is synchronous, and runs inline from `queue.rs:577`,
   `eager_resume.rs:234` and `resume_retry.rs:432`, while holding the
   resume-stripe mutex (`spawn.rs:111-121`).
 - The filestore's busy timeout is 5 s (`core.rs:74`).
 
 **If the budget runs out**, the spawn proceeds without projecting, and
-records "reconcile deferred". The drift sweep finishes the work later. A
+logs "reconcile deferred". The next start goes on with the rest. A
 partial pass never writes tombstones. `config.env_vars` and
 `config.working_dir` are already known there. It runs once per process
 spawn, before Claude reads MEMORY.md, so a new account or a new working

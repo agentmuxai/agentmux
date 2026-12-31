@@ -32,7 +32,7 @@
 //! between one sweep and the next collapse into one detected version, and
 //! `source_detail` never guesses a `session_id` for a drift-detected write.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -76,10 +76,11 @@ pub fn owned_targets(mstore: &Store, owned: &OwnedAgents) -> Vec<(String, PathBu
 /// What the sweep knows across ticks about files that have a recorded history.
 #[derive(Default)]
 pub(crate) struct DeletionWatch {
-    /// Files this process has itself found on disk. Only one of these can be "deleted": a file with
-    /// history that this process never saw is one it cannot find (a directory resolved another way,
-    /// a store another channel filled), not one that was removed.
-    seen: HashSet<(String, String)>,
+    /// The folder each file was last found in by this process. Only a file gone from that folder is
+    /// "deleted": one never seen there is one this process cannot find (a directory resolved another
+    /// way, a store another channel filled, a new account's folder the note is not in yet), not one
+    /// that was removed.
+    seen: HashMap<(String, String), PathBuf>,
     /// Deletions already reported, so a file that stays gone is reported once, not every tick.
     reported: HashSet<(String, String)>,
 }
@@ -268,10 +269,10 @@ pub(crate) fn reconciliation_sweep_once(
         let key = (agent_id.clone(), filename.clone());
         if memory_dir.join(&filename).is_file() {
             watch.reported.remove(&key);
-            watch.seen.insert(key);
+            watch.seen.insert(key, memory_dir.clone());
             continue;
         }
-        if !watch.seen.contains(&key) {
+        if watch.seen.get(&key) != Some(memory_dir) {
             continue;
         }
         if watch.reported.insert(key) {
