@@ -1,6 +1,6 @@
 # SPEC: Full control: an agent takes the mouse and keyboard until the person presses Esc
 
-**Status:** active. Approved by the operator on 2026-12-31 (§2). Being built for Windows.
+**Status:** proposed — the Windows build ships with this document; macOS and Linux remain.
 **Date:** 2026-12-31
 **Author:** Manoz@Area54
 **Builds on:** [`SPEC_DESKTOP_DRIVING_2026_10_20.md`](SPEC_DESKTOP_DRIVING_2026_10_20.md) (the `Desktop` tool: a grant per app, blocklist, limits, Stop, audit). Windows only today.
@@ -11,23 +11,16 @@ An agent asks for full control. The person gets one card: which agent, which app
 
 - the person's mouse and keyboard do nothing; only the agent moves the pointer and types;
 - every screen shows, large, at the top right: **"NOVA HAS CONTROL"**, then an **Esc** key and **"to take back"**;
-- every screen has faint red strips for as long as the agent has control;
-- **Esc**, and only Esc, ends it at once (the operator's choice). Strips and indicator go, the agent is told, and it does not act again until it is allowed again.
+- every screen has a soft red band along all four edges for as long as the agent has control;
+- **Esc**, and only Esc, ends it at once. Band and indicator go, the agent is told, and it does not act again until it is allowed again.
 
-"Nova" stands for the agent's name. Pictures (dark and light):
+"Nova" stands for the agent's name.
 
-| Picture | File |
-|---|---|
-| The card | `card.png` |
-| Two versions of the indicator | `indicator.png` |
-| Strips A: a soft red band along all four edges, two monitors | `strips-a.png` |
-| Strips B: faint diagonal strips over the whole of each monitor | `strips-b.png` |
-
-## 2. Decided by the operator
+## 2. Decisions
 
 | Question | Decision |
 |---|---|
-| Strips | **A**, the soft red band along all four edges of each monitor |
+| What shows control | A soft red band along all four edges of each monitor |
 | Indicator | Solid red, large letters, top right of every screen |
 | What takes control back | **Esc, and only Esc** |
 | How long at most | 10 minutes; the agent may ask for up to 30 |
@@ -57,7 +50,7 @@ An agent asks for full control. The person gets one card: which agent, which app
 
 - The agent uses the same `Desktop` actions, on the apps named on the card. The blocklist still holds. Another app is refused, not asked about.
 - No card can be answered while the mouse is blocked. So **anything that needs the person ends the takeover**: the agent's own question or tool approval, any new app grant, and anything that goes ahead unless the person stops it (a countdown, an upgrade). Another agent's card that only waits keeps waiting. The per-grant limit of 200 actions does not apply during a takeover; the time limit and a cap of 1,000 actions do. Two actions a second still applies.
-- Nothing blinks or moves in the strips or the indicator. Clicks go through both.
+- Nothing blinks or moves in the band or the indicator. Clicks go through both.
 
 ### 3.3 Everything that ends a takeover
 
@@ -73,7 +66,7 @@ An agent asks for full control. The person gets one card: which agent, which app
 10. A monitor is added or removed.
 11. The guard (§4) can no longer prove that it is blocking input, or any AgentMux process it depends on exits.
 
-In every case: keys and buttons the agent holds are let go, input is given back, strips and indicator are removed, the agent gets the reason, and the audit log gets a line.
+In every case: keys and buttons the agent holds are let go, input is given back, band and indicator are removed, the agent gets the reason, and the audit log gets a line.
 
 ## 4. Design (Windows)
 
@@ -94,7 +87,7 @@ srv starts a small process of its own for one takeover. It owns three things and
 - The value stops mistakes, not attacks: another program on the computer could copy it.
 - `BlockInput` is not used: it gives no documented way to see Esc while input is blocked.
 
-**Esc.** The person's Esc is swallowed, so it closes nothing in the app underneath. The agent stops at the press; input, strips and indicator are handed back together once the key is released (or after 2 seconds), so the app gets neither the press nor the release. The agent's own Esc carries the mark: it goes to the app and never ends the takeover. Every other key of the person's, Ctrl+X included, is swallowed and does nothing. Esc during the countdown cancels.
+**Esc.** The person's Esc is swallowed, so it closes nothing in the app underneath. The agent stops at the press; input, band and indicator are handed back together once the key is released (or after 2 seconds), so the app gets neither the press nor the release. The agent's own Esc carries the mark: it goes to the app and never ends the takeover. Every other key of the person's, Ctrl+X included, is swallowed and does nothing. Esc during the countdown cancels.
 
 **The agent's leftovers.** An action may still be sending when control ends. The guard removes the band and the indicator, then stays 2 more seconds, passing everything of the person's and dropping what carries the mark.
 
@@ -102,7 +95,7 @@ srv starts a small process of its own for one takeover. It owns three things and
 
 **A hook can vanish quietly.** Windows calls a slow hook no longer than a limit (at most 1 second since Windows 10 1709) and may then remove it without telling the program. So the guard sends itself a marked event that does nothing, once a second and before each agent action, and ends the takeover if its hook does not see it. A hung hook thread is ended by the watchdog. The one case where the band could outlast the blocking is a guard frozen as a whole (a debugger, say): Windows gives input back within a second, and srv kills the guard within 3.
 
-### 4.3 Strips and indicator
+### 4.3 Band and indicator
 
 One layered, topmost, click-through window per monitor that never takes focus. A monitor added, removed or rearranged ends the takeover.
 
@@ -122,7 +115,7 @@ Say these in the user docs, and the first two on the card:
 - A program the person cannot see is not stopped: full control blocks input, it does not restrict what other programs do.
 - Windows running as administrator and the UAC screen: the takeover ends instead.
 - Touch and pen may get past the hooks. To be measured on a touch screen before the build is called done.
-- A full-screen game in exclusive mode can draw over the strips and the indicator.
+- A full-screen game in exclusive mode can draw over the band and the indicator.
 - Whether Win+L gets past the hooks is to be measured; locking the screen ends the takeover either way.
 
 ## 6. macOS and Linux
@@ -143,11 +136,11 @@ One line when control is asked for, allowed or refused, started and ended: agent
 
 **On a test computer with two monitors**, never on another person's computer without their OK, and with a second way in ready in case input stays blocked (a remote shell, and a timer that kills the guard):
 
-1. **Kill each process in turn during a takeover** (guard, srv, mcp, the app): mouse and keyboard work again within seconds and the strips are gone. This comes first.
+1. **Kill each process in turn during a takeover** (guard, srv, mcp, the app): mouse and keyboard work again within seconds and the band is gone. This comes first.
 2. The person's mouse and keys do nothing; the agent's work goes on. Their Ctrl+X does nothing. Their Esc ends it and closes nothing in the app underneath (try with a dialog open). The agent's Esc closes that dialog and ends nothing. Esc from a remote-desktop tool ends it.
 3. Lock the screen, raise a UAC prompt, sleep, switch user, start a remote session, unplug and plug a monitor, bring an administrator's window to the front: each ends it.
-4. A `look` during a takeover has no strips in it.
-5. Small text under the strips is readable in dark and light.
+4. A `look` during a takeover has no band in it.
+5. Small text under the band is readable in dark and light.
 
 ## 9. Sources, and what is unchecked
 
