@@ -15,6 +15,7 @@ import { useTick } from "@/app/hook/useTick";
 import clsx from "clsx";
 import { Show, createMemo, onCleanup, untrack, type Accessor, type JSX } from "solid-js";
 import { OpenInEditorButton } from "../agent-open-in-editor";
+import { ToolDetail } from "./tool-file-link";
 import { takeBodyHeight } from "../body-height-cache";
 import type { AgentDispatch } from "../../swarm/swarm-model";
 import type { ToolNode } from "../../../agent-model/types";
@@ -135,13 +136,19 @@ function ToolNameText(props: { node: ToolNode; header: Accessor<ToolHeaderParts>
                             fallback={
                                 <Show
                                     when={header().detailIsPath}
-                                    fallback={<span class="agent-tool-detail">{header().detail}</span>}
+                                    fallback={
+                                        <span class="agent-tool-detail">
+                                            <ToolDetail node={props.node} detail={header().detail} />
+                                        </span>
+                                    }
                                 >
                                     {/* Cut from the left so the file name stays: the span runs
                                         right-to-left for the ellipsis, the <bdi> keeps the path
                                         itself reading left to right. */}
                                     <span class="agent-tool-detail agent-tool-detail--cut-start">
-                                        <bdi>{header().detail}</bdi>
+                                        <bdi>
+                                            <ToolDetail node={props.node} detail={header().detail} />
+                                        </bdi>
                                     </span>
                                 </Show>
                             }

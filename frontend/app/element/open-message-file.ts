@@ -19,14 +19,14 @@ import { t } from "@/app/i18n/i18n";
 
 const NOTICE_MS = 10_000;
 
-export function openMessageFile(path: string, blockId: string | undefined, opts: { floating?: boolean } = {}): void {
+export function openMessageFile(path: string, blockId: string | undefined, opts: { floating?: boolean; line?: number } = {}): void {
     if (!blockId) {
         notify(t("openMessageFile.noPane"));
         return;
     }
     fireAndForget(async () => {
         try {
-            await RpcApi.PaneOpenCommand(TabRpcClient, { view: "editor", file: path, message_of: blockId, tab_id: atoms.activeTabId(), ...(opts.floating ? { floating: true } : {}) }, {});
+            await RpcApi.PaneOpenCommand(TabRpcClient, { view: "editor", file: path, message_of: blockId, tab_id: atoms.activeTabId(), ...(opts.floating ? { floating: true } : {}), ...(opts.line ? { line: opts.line } : {}) }, {});
         } catch (err) {
             notify(err instanceof Error ? err.message : String(err));
         }

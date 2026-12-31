@@ -9,8 +9,7 @@
  * Context rather than a prop, as in `agent-media.tsx`: the render path runs
  * through the virtualized list, which shouldn't grow a prop it only forwards.
  *
- * A container agent's paths are inside its container, so its pane provides
- * nothing and no button shows.
+ * A container agent's paths are inside its container, so no button shows for it.
  */
 
 import { IconButton } from "@/app/element/ui";
@@ -26,9 +25,11 @@ export interface AgentPaneFiles {
     blockId: string;
     /** What a relative path resolves against. */
     baseDir: string;
+    /** A container agent (or one not yet known to be on the host): srv opens its files, this pane reads none. */
+    confined?: boolean;
 }
 
-/** Outside an agent pane, or for a container agent: nothing to open. */
+/** Nothing to open outside an agent pane, or for an agent whose files aren't on this computer. */
 const AgentPaneFilesContext = createContext<Accessor<AgentPaneFiles | undefined>>(() => undefined);
 
 export function AgentPaneFilesProvider(props: {
@@ -38,7 +39,7 @@ export function AgentPaneFilesProvider(props: {
     return <AgentPaneFilesContext.Provider value={props.files}>{props.children}</AgentPaneFilesContext.Provider>;
 }
 
-function useAgentPaneFiles(): Accessor<AgentPaneFiles | undefined> {
+export function useAgentPaneFiles(): Accessor<AgentPaneFiles | undefined> {
     return useContext(AgentPaneFilesContext);
 }
 
@@ -92,7 +93,7 @@ const SHOW_TRY_MS = 50;
 export function OpenInEditorButton(props: { path: string }): JSX.Element {
     const files = useAgentPaneFiles();
     return (
-        <Show when={files() && props.path ? files() : undefined}>
+        <Show when={files() && !files()!.confined && props.path ? files() : undefined}>
             {(f) => (
                 <IconButton
                     class="agent-tool-open-in-editor"
