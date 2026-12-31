@@ -996,6 +996,35 @@ async fn a_computer_paired_after_the_parting_has_the_other_ones_message_shown_as
     assert_eq!(state.mstore.chat_message("M-after", &local_person()).unwrap().author.key(), theirs);
 }
 
+/// An id this computer made and then replaced with a new one is, to a computer paired after that, the other computer's that still
+/// goes by it.
+#[tokio::test]
+async fn an_id_this_computer_made_and_gave_up_is_the_other_ones_to_a_computer_paired_after() {
+    use crate::backend::chat::wire::{Ids, WireConversation, WireMember, WireMessage, WireOp, WIRE_VERSION};
+    use crate::backend::chat::{local_person, ChatConversationKind};
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let made = super::me(&state).await.unwrap().person_id;
+    // This computer has the smaller id, so the other one takes it from here.
+    let (own, _) = make_pairing(&state, Relation::Own, 178, LARGE).await;
+    ops::end(&state, &own, "me").unwrap();
+    assert_eq!(super::person::act(&state, act("new_id")).await.status(), StatusCode::OK);
+    let now_mine = stored(&wan);
+    let (third, _) = make_pairing(&state, Relation::Other, 179, "loc:cee").await;
+    let pairing = wan.lan_pairing_get(&third).unwrap().unwrap();
+    let ids = Ids { me: now_mine.clone(), peer: pairing.person_id.clone(), peer_says: "loc:cee".into(), peer_is_me: false, held: vec![] };
+    let member = |person: &str, name: &str| WireMember { person: person.into(), name: name.into(), owner: false };
+    let members = vec![member("loc:cee", "Cee"), member(&now_mine, "Me"), member(&made, "Ay")];
+    let conversation = WireConversation { id: "G-made".into(), kind: ChatConversationKind::Group, name: "Crew".into(), topic: String::new(), created: 5, members };
+    crate::server::chat_lan::apply(&state, &pairing, &ids, WireOp::Conv { v: WIRE_VERSION, conversation }).unwrap();
+    let message = WireMessage { id: "M-made".into(), conversation: "G-made".into(), author: made.clone(), author_name: "Ay".into(), body: "hello".into(), reply_to: None, created: 10, mentions: vec![], files: vec![] };
+    crate::server::chat_lan::apply(&state, &pairing, &ids, WireOp::Msg { v: WIRE_VERSION, message }).unwrap();
+    let theirs = format!("person:{}", made.replacen(':', "_", 1));
+    let listed = state.mstore.chat_conversation_for("G-made", &local_person()).unwrap();
+    assert!(listed.members.iter().any(|m| m.principal.key() == theirs), "the other computer is a member of its own");
+    assert_eq!(state.mstore.chat_message("M-made", &local_person()).unwrap().author.key(), theirs);
+}
+
 #[tokio::test]
 async fn only_an_id_taken_from_another_computer_is_noted_as_that_ones() {
     let _turn = TURN.lock().await;
