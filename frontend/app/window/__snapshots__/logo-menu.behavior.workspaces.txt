@@ -24,19 +24,19 @@ refreshWorkspaceList
       <div data-item="4.1" data-label="Tokyo Night" data-checked="false" data-keepopen="true" data-divider="false">
     <div data-item="5" data-label="Opacity" data-icon="circle-half-stroke" data-checked="undefined" data-keepopen="undefined" data-divider="false">
       <div data-item="5.0" data-label="100%" data-checked="true" data-keepopen="true" data-divider="false">
-      <div data-item="5.1" data-label="95%" data-checked="false" data-keepopen="true" data-divider="false">
-      <div data-item="5.2" data-label="90%" data-checked="false" data-keepopen="true" data-divider="false">
-      <div data-item="5.3" data-label="85%" data-checked="false" data-keepopen="true" data-divider="false">
-      <div data-item="5.4" data-label="80%" data-checked="false" data-keepopen="true" data-divider="false">
-      <div data-item="5.5" data-label="75%" data-checked="false" data-keepopen="true" data-divider="false">
-      <div data-item="5.6" data-label="70%" data-checked="false" data-keepopen="true" data-divider="false">
-      <div data-item="5.7" data-label="65%" data-checked="false" data-keepopen="true" data-divider="false">
-      <div data-item="5.8" data-label="60%" data-checked="false" data-keepopen="true" data-divider="false">
-      <div data-item="5.9" data-label="55%" data-checked="false" data-keepopen="true" data-divider="false">
-      <div data-item="5.10" data-label="50%" data-checked="false" data-keepopen="true" data-divider="false">
-      <div data-item="5.11" data-label="45%" data-checked="false" data-keepopen="true" data-divider="false">
-      <div data-item="5.12" data-label="40%" data-checked="false" data-keepopen="true" data-divider="false">
-      <div data-item="5.13" data-label="35%" data-checked="false" data-keepopen="true" data-divider="false">
+      <div data-item="5.1" data-label="98%" data-checked="false" data-keepopen="true" data-divider="false">
+      <div data-item="5.2" data-label="96%" data-checked="false" data-keepopen="true" data-divider="false">
+      <div data-item="5.3" data-label="94%" data-checked="false" data-keepopen="true" data-divider="false">
+      <div data-item="5.4" data-label="92%" data-checked="false" data-keepopen="true" data-divider="false">
+      <div data-item="5.5" data-label="90%" data-checked="false" data-keepopen="true" data-divider="false">
+      <div data-item="5.6" data-label="85%" data-checked="false" data-keepopen="true" data-divider="false">
+      <div data-item="5.7" data-label="80%" data-checked="false" data-keepopen="true" data-divider="false">
+      <div data-item="5.8" data-label="75%" data-checked="false" data-keepopen="true" data-divider="false">
+      <div data-item="5.9" data-label="70%" data-checked="false" data-keepopen="true" data-divider="false">
+      <div data-item="5.10" data-label="65%" data-checked="false" data-keepopen="true" data-divider="false">
+      <div data-item="5.11" data-label="60%" data-checked="false" data-keepopen="true" data-divider="false">
+      <div data-item="5.12" data-label="55%" data-checked="false" data-keepopen="true" data-divider="false">
+      <div data-item="5.13" data-label="50%" data-checked="false" data-keepopen="true" data-divider="false">
     <div data-item="6" data-label="Workspaces" data-icon="grip" data-checked="undefined" data-keepopen="undefined" data-divider="false">
       <div data-item="6.0" data-label="New Workspace…" data-icon="plus" data-checked="undefined" data-keepopen="undefined" data-divider="false">
       <div data-item="6.1" data-label="Open Workspace" data-icon="folder-open" data-checked="undefined" data-keepopen="undefined" data-divider="false">
@@ -73,19 +73,19 @@ devModeOn
       <div data-item="4.1" data-label="Tokyo Night" data-checked="false" data-keepopen="true" data-divider="false">
     <div data-item="5" data-label="Opacity" data-icon="circle-half-stroke" data-checked="undefined" data-keepopen="undefined" data-divider="false">
       <div data-item="5.0" data-label="100%" data-checked="true" data-keepopen="true" data-divider="false">
-      <div data-item="5.1" data-label="95%" data-checked="false" data-keepopen="true" data-divider="false">
-      <div data-item="5.2" data-label="90%" data-checked="false" data-keepopen="true" data-divider="false">
-      <div data-item="5.3" data-label="85%" data-checked="false" data-keepopen="true" data-divider="false">
-      <div data-item="5.4" data-label="80%" data-checked="false" data-keepopen="true" data-divider="false">
-      <div data-item="5.5" data-label="75%" data-checked="false" data-keepopen="true" data-divider="false">
-      <div data-item="5.6" data-label="70%" data-checked="false" data-keepopen="true" data-divider="false">
-      <div data-item="5.7" data-label="65%" data-checked="false" data-keepopen="true" data-divider="false">
-      <div data-item="5.8" data-label="60%" data-checked="false" data-keepopen="true" data-divider="false">
-      <div data-item="5.9" data-label="55%" data-checked="false" data-keepopen="true" data-divider="false">
-      <div data-item="5.10" data-label="50%" data-checked="false" data-keepopen="true" data-divider="false">
-      <div data-item="5.11" data-label="45%" data-checked="false" data-keepopen="true" data-divider="false">
-      <div data-item="5.12" data-label="40%" data-checked="false" data-keepopen="true" data-divider="false">
-      <div data-item="5.13" data-label="35%" data-checked="false" data-keepopen="true" data-divider="false">
+      <div data-item="5.1" data-label="98%" data-checked="false" data-keepopen="true" data-divider="false">
+      <div data-item="5.2" data-label="96%" data-checked="false" data-keepopen="true" data-divider="false">
+      <div data-item="5.3" data-label="94%" data-checked="false" data-keepopen="true" data-divider="false">
+      <div data-item="5.4" data-label="92%" data-checked="false" data-keepopen="true" data-divider="false">
+      <div data-item="5.5" data-label="90%" data-checked="false" data-keepopen="true" data-divider="false">
+      <div data-item="5.6" data-label="85%" data-checked="false" data-keepopen="true" data-divider="false">
+      <div data-item="5.7" data-label="80%" data-checked="false" data-keepopen="true" data-divider="false">
+      <div data-item="5.8" data-label="75%" data-checked="false" data-keepopen="true" data-divider="false">
+      <div data-item="5.9" data-label="70%" data-checked="false" data-keepopen="true" data-divider="false">
+      <div data-item="5.10" data-label="65%" data-checked="false" data-keepopen="true" data-divider="false">
+      <div data-item="5.11" data-label="60%" data-checked="false" data-keepopen="true" data-divider="false">
+      <div data-item="5.12" data-label="55%" data-checked="false" data-keepopen="true" data-divider="false">
+      <div data-item="5.13" data-label="50%" data-checked="false" data-keepopen="true" data-divider="false">
     <div data-item="6" data-label="Workspaces" data-icon="grip" data-checked="undefined" data-keepopen="undefined" data-divider="false">
       <div data-item="6.0" data-label="New Workspace…" data-icon="plus" data-checked="undefined" data-keepopen="undefined" data-divider="false">
       <div data-item="6.1" data-label="Open Workspace" data-icon="folder-open" data-checked="undefined" data-keepopen="undefined" data-divider="false">

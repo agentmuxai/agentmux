@@ -27,6 +27,7 @@ import { resolveFloatingName } from "./instance-floating-name";
 import { MaintenanceSection } from "./MaintenanceSection";
 import { hostHas } from "@/util/host-caps";
 import { liveWindowOpacity, setWindowOpacityFor } from "@/app/store/window-opacity-store";
+import { nearestStep, OPACITY_STEPS } from "@/app/store/window-opacity/steps";
 import { AnchoredPopover, type PopoverAnchor } from "@/app/element/anchored-popover";
 import { type ClosedWindow } from "@/store/services";
 import { reopenClosedWindow } from "@/app/window/window-close";
@@ -79,13 +80,15 @@ const OpacityControl = (p: {
             onDblClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => e.stopPropagation()}
         >
+            {/* The thumb moves over the steps, which are not evenly spaced. */}
             <input
                 type="range"
                 class="instance-panel-opacity-slider"
-                min={0.35}
-                max={1.0}
-                step={0.05}
-                value={p.currentOpacity()}
+                min={0}
+                max={OPACITY_STEPS.length - 1}
+                step={1}
+                value={OPACITY_STEPS.indexOf(nearestStep(p.currentOpacity()))}
+                aria-valuetext={`${Math.round(p.currentOpacity() * 100)}%`}
                 title={t("instancePanelParts.opacity")}
                 aria-label={t("instancePanelParts.opacity")}
                 // The AgentMux logo's Opacity sets the same value through
@@ -93,14 +96,14 @@ const OpacityControl = (p: {
                 onInput={(e) =>
                     setWindowOpacityFor(
                         { label: p.label, windowId: p.persistWindowId },
-                        parseFloat(e.currentTarget.value),
+                        OPACITY_STEPS[Number(e.currentTarget.value)],
                         "live",
                     )
                 }
                 onChange={(e) =>
                     setWindowOpacityFor(
                         { label: p.label, windowId: p.persistWindowId },
-                        parseFloat(e.currentTarget.value),
+                        OPACITY_STEPS[Number(e.currentTarget.value)],
                         "commit",
                     )
                 }

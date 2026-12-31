@@ -246,7 +246,8 @@ describe("an open window's opacity slider", () => {
             { label: "window-3", windowId: null },
         ]);
         await renderPanel();
-        expect(slider(rows()[1])!.value).toBe("0.6");
+        // The thumb moves over the steps of window-opacity/steps.ts, so its value is a place in that list.
+        expect(slider(rows()[1])!.value).toBe("2");
         expect(rows()[1].querySelector(".instance-panel-opacity-value")!.textContent).toBe("60%");
         expect(rows()[0].querySelector(".instance-panel-opacity-value")!.textContent).toBe("100%");
         expect(slider(rows()[2])).toBeNull();
@@ -254,18 +255,18 @@ describe("an open window's opacity slider", () => {
         cleanup();
         await renderPanel();
         expect(rows()[1].querySelector(".instance-panel-opacity-value")!.textContent).toBe("42%");
-        expect(slider(rows()[1])!.min).toBe("0.35");
-        expect(slider(rows()[1])!.max).toBe("1");
-        expect(slider(rows()[1])!.step).toBe("0.05");
+        expect(slider(rows()[1])!.min).toBe("0");
+        expect(slider(rows()[1])!.max).toBe("13");
+        expect(slider(rows()[1])!.step).toBe("1");
     });
 
     it("sets the opacity live while dragging and commits on release, keyed to the window", async () => {
         h.caps.add("windowTransparency");
         await renderPanel();
         const s = slider(rows()[1])!;
-        fireEvent.input(s, { target: { value: "0.5" } });
+        fireEvent.input(s, { target: { value: "0" } });
         expect(h.setOpacity).toHaveBeenLastCalledWith({ label: "window-2", windowId: "win2" }, 0.5, "live");
-        fireEvent.change(s, { target: { value: "0.75" } });
+        fireEvent.change(s, { target: { value: "5" } });
         expect(h.setOpacity).toHaveBeenLastCalledWith({ label: "window-2", windowId: "win2" }, 0.75, "commit");
     });
 
