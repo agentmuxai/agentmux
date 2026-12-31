@@ -38,7 +38,7 @@ pub(super) fn record_earlier_folders(
 }
 
 /// Copy in, at a first start in a shared folder, the notes of the folder the agent used before for that directory: under a
-/// new account the CLI finds it empty. With  (see []) only a folder that was not its alone.
+/// new account the CLI finds it empty. With `alone` ([`shares_working_directory`]) only a folder that was not its alone.
 /// The budget does not stop it: a start is logged next. A copy cut off is taken up again. Returns how many were copied.
 pub(super) fn bring_shared_folder(fs: &FileStore, mstore: &Store, uid: &str, dir: &Path, cwd: &str, alone: bool) -> Result<usize, StoreError> {
     let failed = |e: std::io::Error| StoreError::Other(format!("memory reconcile: copy: {e}"));
