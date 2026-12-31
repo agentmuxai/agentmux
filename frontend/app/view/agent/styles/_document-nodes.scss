@@ -399,6 +399,21 @@ $tool-name-colors: (
                 font-weight: 400;
             }
 
+            // A file the call names, styled as our other links. Inline, so a cut path still ellipsizes.
+            .agent-tool-file-link {
+                color: var(--link-color);
+                text-decoration: underline;
+                text-underline-offset: 2px;
+
+                &:hover {
+                    text-decoration-thickness: 2px;
+                }
+
+                &:focus-visible {
+                    @include mixins.focus-ring;
+                }
+            }
+
             // A file path (Read, Write, Edit) or a Bash command: the icon, label
             // and line range keep their width and only the detail shrinks, cut
             // from the left, so a narrow row reads "Read …/view/agent/a.ts", not
