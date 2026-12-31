@@ -3858,6 +3858,7 @@
     "vault.activity.audit": "See agents' use in the Audit",
     "vault.activity.none": "Nothing yet.",
     "palette.listLabel": "Commands and agents",
+    "palette.remote.pairInFleet": "Pair with {{host}} first: choose {{agent}} in the Fleet pane.",
     "vault.activity.when": "When",
     "vault.activity.who": "Who",
     "vault.activity.what": "What",

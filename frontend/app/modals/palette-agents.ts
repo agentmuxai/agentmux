@@ -4,7 +4,8 @@
 /*
  * The agents in the command palette, live: the window's runtime rows (the Swarm's and My Agents' source)
  * with each agent's seat from the definitions, and what selecting one does: bring its pane forward (the
- * tab or window it is in), or open it as the Swarm's Open does.
+ * tab or window it is in), or open it as the Swarm's Open does. Agents of the person's other computers
+ * follow them (palette-remote-agents.ts).
  */
 
 import { getOpenDefinitionMap } from "@/app/store/agent-pane-state-store";
@@ -21,7 +22,8 @@ import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
 import type { AgentSeat } from "@/types/rpc/AgentSeat";
 import { afterPaint } from "@/perf/instant-path";
 import { createMemo, createSignal, onMount } from "solid-js";
-import { agentEntries } from "./palette-agent-entries";
+import { agentEntries, remoteAgentEntries } from "./palette-agent-entries";
+import { goToRemoteAgent, useRemoteAgentRows } from "./palette-remote-agents";
 import { t } from "@/app/i18n/i18n";
 
 /**
@@ -103,5 +105,6 @@ function useAgentSeats(): () => SeatMap {
 export function usePaletteAgents(): () => CommandEntry[] {
     const rows = sharedAgentRuntime().rows;
     const seats = useAgentSeats();
-    return createMemo(() => agentEntries(rows(), seats(), goToAgent));
+    const remote = useRemoteAgentRows();
+    return createMemo(() => [...agentEntries(rows(), seats(), goToAgent), ...remoteAgentEntries(remote(), goToRemoteAgent)]);
 }

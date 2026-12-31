@@ -226,6 +226,11 @@ export function remoteRows(sections: RemoteSection[]): RemoteRow[] {
     return sections.flatMap((section) => section.agents.map((agent) => ({ section, agent })));
 }
 
+/** A row that can be opened: an agent of a computer on the LAN that was seen lately. */
+export function isOpenable(row: RemoteRow): boolean {
+    return row.section.tier === "lan" && !row.section.stale;
+}
+
 /** What a remote agent's status chip shows, in the chip's own terms. */
 interface RemoteChip {
     status: AgentDisplayStatus;
