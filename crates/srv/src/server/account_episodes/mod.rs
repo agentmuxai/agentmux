@@ -776,13 +776,57 @@ pub(crate) fn clear_signed_out(mstore: &Arc<Store>, identity: &Store, event_bus:
 /// Whether `account_id` is the account `block`'s agent is linked to now for the pane's own provider, its template's link
 /// included. A launch that stopped at sign-in ran on no account, so only this says whose sign-in answers its mark.
 fn uses_for_pane(mstore: &Store, identity: &Store, block: &Block, account_id: &str) -> bool {
+    linked_accounts(mstore, identity, block).iter().any(|a| a == account_id)
+}
+
+/// The accounts `block`'s agent is linked to now for the pane's own provider.
+fn linked_accounts(mstore: &Store, identity: &Store, block: &Block) -> Vec<String> {
     let agent = obj::meta_get_string(&block.meta, "agentId", "");
     let provider = canonical(&obj::meta_get_string(&block.meta, "agentProvider", ""));
     let links = match mstore.agent_def_list().unwrap_or_default().into_iter().find(|d| d.id == agent) {
         Some(def) => crate::identity::resolver::effective_identity_links(mstore, identity, &def),
         None => identity.agent_identity_list_for_agent(&agent),
     };
-    links.unwrap_or_default().iter().any(|l| l.account_id == account_id && key_account::is_link_of(&provider, &l.provider))
+    links.unwrap_or_default().into_iter().filter(|l| key_account::is_link_of(&provider, &l.provider)).map(|l| l.account_id).collect()
+}
+
+/// A container agent's sign-in in the pane `block_id` was confirmed: [`clear_signed_out_containers`], off the async
+/// workers. Does nothing before [`install`].
+pub(crate) fn after_container_sign_in(block_id: &str) {
+    let Some(rt) = RUNTIME.get() else { return };
+    let block_id = block_id.to_string();
+    let run = move || {
+        clear_signed_out_containers(&rt.state.mstore, &rt.state.identity_store, &rt.state.event_bus, &block_id);
+    };
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) => drop(handle.spawn_blocking(run)),
+        Err(_) => run(),
+    }
+}
+
+/// The other container panes of the account that `block_id` signed in stop saying they are signed out, so they take
+/// messages again. A kept message is sent by its own watch, and no turn is started here. This computer's own panes have
+/// their own sign-in, which this says nothing of. Returns how many were cleared. BLOCKING.
+fn clear_signed_out_containers(mstore: &Arc<Store>, identity: &Store, event_bus: &Arc<EventBus>, block_id: &str) -> usize {
+    let Some(signed) = mstore.get::<Block>(block_id).ok().flatten() else { return 0 };
+    let accounts = linked_accounts(mstore, identity, &signed);
+    let ours = |ids: Vec<String>| ids.iter().any(|a| accounts.contains(a));
+    let mut cleared = 0;
+    for block in tab_blocks(mstore) {
+        if block.oid == block_id || crate::backend::container::container_of_meta(&block.meta).is_none() {
+            continue;
+        }
+        let refused = failure_of_block(&block).is_some_and(|f| f.code == FailureClass::Auth) && ours(run_accounts_of_block(identity, &block));
+        let marked = agent_state::launch_blocked_on_sign_in(&block) && ours(linked_accounts(mstore, identity, &block));
+        if (refused || marked) && clear_pane_failure_and_mark(mstore, event_bus, &block.oid, refused, marked) {
+            cleared += 1;
+        }
+    }
+    if cleared > 0 {
+        tracing::info!(cleared, "a container sign-in cleared its account's other signed-out container panes");
+        after_clearing();
+    }
+    cleared
 }
 
 /// Whether `account_id` is an API key: of what is linked to a container agent, only that is given to it.

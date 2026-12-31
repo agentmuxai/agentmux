@@ -217,3 +217,28 @@ async fn a_container_agent_is_found_when_parked_and_when_it_has_two_panes() {
     }
     cleanup(&[&shown, &twin1, &twin2, &host]);
 }
+
+/// One sign-in serves every container agent of the account: the others stop saying they are signed out. A host agent's
+/// sign-in is this computer's, and another account's container is not signed in by it.
+#[tokio::test]
+async fn a_container_sign_in_clears_the_other_container_panes_of_its_account_only() {
+    let _serial = serial();
+    let state = test_state();
+    accounts_and_agents(&state, "valid");
+    agent_def(&state, "ctr2");
+    state.identity_store.agent_identity_link("ctr2", "b", "claude").unwrap();
+    agent_def(&state, "signer");
+    state.identity_store.agent_identity_link("signer", "a", "claude").unwrap();
+    let tab = new_tab(&state).await;
+    let refused = || Some(failure("auth", None, None));
+    let host = pane(&state, &tab, "host", "Host", "a", refused(), false).await;
+    let ctr = container_pane(&state, &tab, "ctr", "Ctr", "a", refused()).await;
+    let other = container_pane(&state, &tab, "ctr2", "Ctr2", "b", refused()).await;
+    let signer = container_pane(&state, &tab, "signer", "Signer", "a", None).await;
+
+    assert_eq!(clear_signed_out_containers(&state.mstore, &state.identity_store, &state.event_bus, &signer), 1);
+
+    assert!(stored_failure(&state, &ctr).is_none());
+    assert!(stored_failure(&state, &host).is_some() && stored_failure(&state, &other).is_some());
+    cleanup(&[&host, &ctr, &other, &signer]);
+}

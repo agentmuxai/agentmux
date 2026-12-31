@@ -177,6 +177,7 @@ async fn run(
         Ok(true) => {
             tracing::info!(session_id = %session_id, "container sign-in succeeded");
             mgr.finish_success(&session_id, String::new(), None);
+            crate::server::account_episodes::after_container_sign_in(&block_id);
         }
         // Cancelled meanwhile: the session already says so.
         Ok(false) => {}
