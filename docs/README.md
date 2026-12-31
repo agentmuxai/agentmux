@@ -17,6 +17,7 @@ Project documentation organized by type.
 | [`providers/`](providers) | Provider (Claude/Codex/etc.) integration notes |
 | [`reports/`](reports) | Session reports, handoff notes, bug fix summaries |
 | [`retro/`](retro) | Post-incident retrospectives |
+| [`rules/`](rules) | Rules the code keeps, one page for each area: each with a number, its reason, the place that enforces it and its test or proof |
 | [`specs/`](specs) | Specs, design explorations, and implementation plans, from draft through implemented |
 | [`status/`](status) | Point-in-time subsystem status snapshots |
 

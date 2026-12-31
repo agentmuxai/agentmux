@@ -253,6 +253,7 @@ pub(crate) async fn require_actor(
         return Ok(());
     };
     let (mstore, uid, name) = (state.mstore.clone(), uid.to_string(), actor.to_string());
+    // TRUST-18: An agent's token cannot send under another agent's name.
     let own = tokio::task::spawn_blocking(move || names_the_caller(&mstore, &uid, &name)).await.unwrap_or(true);
     if own {
         Ok(())

@@ -136,6 +136,7 @@ pub(crate) async fn mark_read(state: &AppState, uid: &str, msgids: Vec<String>) 
         let rows: Vec<_> = msgids
             .into_iter()
             .filter_map(|id| mstore.jekt_held_unread_get(&uid, &id).ok().flatten())
+            // TRUST-36: Reading the inbox does not mark a stopped message as read.
             .filter(|row| !held_requires_stop(row))
             .collect();
         let released: Vec<String> = rows.iter().map(|row| row.request_id.clone()).collect();

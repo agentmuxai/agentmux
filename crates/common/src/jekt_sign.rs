@@ -89,6 +89,7 @@ pub fn verify_jekt(
     sig_b64: &str,
 ) -> bool {
     let Ok(sig) = BASE64.decode(sig_b64) else { return false };
+    // TRUST-8: A signature made on this computer holds only for the text, sender and receiver it was made for.
     let material = signed_material(msgid, source_agent, target_agent, ts_secs, message);
     let Ok(mut mac) = HmacSha256::new_from_slice(key) else { return false };
     mac.update(material.as_bytes());
@@ -185,6 +186,8 @@ pub fn verify_lan_jekt(
     let Ok(sig_bytes) = BASE64.decode(sig_b64) else { return false };
     let Ok(sig_arr) = <[u8; 64]>::try_from(sig_bytes.as_slice()) else { return false };
     let signature = Signature::from_bytes(&sig_arr);
+    // TRUST-10: A local network signature holds only for the text and sender it was made for.
+    // TRUST-11: A local network signature holds only for the receiver it was made for.
     let material = signed_material(msgid, source_agent, target_agent, ts_secs, message);
     verifying_key.verify(material.as_bytes(), &signature).is_ok()
 }
@@ -442,6 +445,7 @@ pub fn verify_wan_jekt(
     let Ok(sig_bytes) = BASE64.decode(sig_b64) else { return false };
     let Ok(sig_arr) = <[u8; 64]>::try_from(sig_bytes.as_slice()) else { return false };
     let signature = Signature::from_bytes(&sig_arr);
+    // TRUST-9: A relay signature holds only for the text, sender and receiver it was made for.
     let material = wan_signed_material(
         msgid,
         source_agent,

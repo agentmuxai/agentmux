@@ -169,6 +169,7 @@ pub(crate) async fn late(state: &AppState, auth_via: ReactiveAuthVia, req: &mut 
     // Another person's agent. It must have signed, as an agent of the very install that sent the request, and the agent it
     // writes to must be one shared with that person.
     let Some(pairing) = classified.pairing else { return Err(refusal(id, NOT_PAIRED)) };
+    // TRUST-5: A message from another person's agent is refused unless that agent signed it.
     if req.lan_verified != Some(true) || signer_install.as_deref() != Some(id) {
         return Err(refusal(id, "another person's message must be signed by one of its own agents"));
     }
@@ -180,6 +181,7 @@ pub(crate) async fn late(state: &AppState, auth_via: ReactiveAuthVia, req: &mut 
     super::address::note_from_person(state, &person.id, &person.handle, req.request_id.as_deref().unwrap_or(""));
     // Shown as `name@handle`, never by the bare name, so it cannot be taken for an agent of mine with the same name.
     req.source_agent = claimed.map(|name| format!("{name}@{}", person.handle));
+    // TRUST-4: A message from another person's agent is never labelled as coming from one of your own.
     req.lan_person = Some(person);
     // Nothing that needs my own fleet's proof reads this as proof: the label is `person-verified` and the tier is capped.
     req.lan_verified = None;

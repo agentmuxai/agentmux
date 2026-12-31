@@ -440,6 +440,7 @@ pub enum Inbound {
 /// tying that instance to the person, and the instance must be the one the envelope says it came from.
 fn check_quote_of(quote: &serde_json::Value, env: &Envelope, expect: &Expect<'_>) -> Quoted {
     let person = serde_json::from_value::<jekt_core::quote::Quote>(quote.clone()).ok().map(|q| q.person);
+    // TRUST-43: A quote reads as attested only when it was signed by an install tied to that person.
     let key = person.and_then(|person| {
         expect
             .quote_tie
@@ -567,6 +568,7 @@ fn due_of(id: &str, to: &str, value: &serde_json::Value) -> Option<Box<Due>> {
 /// not one the transport proves; the kind and the recipient are the entry's to allow. Nothing here takes a person's words or asks for a reply.
 fn open_service(wire: &serde_json::Value, name: &str, expect: &Expect<'_>, registry: &dyn super::jekt_services::Registry) -> Inbound {
     let Some(key_id) = wire["envelope"]["from"]["key"].as_str() else { return Inbound::Refused(Refusal::Malformed) };
+    // TRUST-30: A service gets its label only when its key is in this computer's list of services.
     let Some(key) = super::jekt_services::key_for(registry, name, key_id) else { return Inbound::Refused(Refusal::NotCertified) };
     let mut opts = VerifyOptions::new(expect.now);
     opts.window_secs = expect.window_secs;

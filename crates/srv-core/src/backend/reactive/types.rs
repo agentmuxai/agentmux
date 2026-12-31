@@ -35,6 +35,7 @@ impl JektTier {
             "sensitive" => Some(JektTier::Sensitive),
             other => {
                 tracing::warn!(tier = %other.chars().take(32).collect::<String>(), "jekt declares a tier this AgentMux does not know (made by a newer one): handled as sensitive");
+                // TRUST-25: A declared tier this version does not know counts as declared `sensitive`.
                 Some(JektTier::Sensitive)
             }
         }
@@ -267,6 +268,7 @@ pub struct InjectionRequest {
     /// signal: this `source_agent` DOES have a key, and either no signature
     /// was given or it didn't match.
     #[serde(skip_deserializing, default, skip_serializing_if = "Option::is_none")]
+    // TRUST-3: A request cannot set the result of its own sender check.
     pub sig_verified: Option<bool>,
     /// Identity M4c-2d (SPEC_AGENT_IDENTITY_CARRIED_NOT_DERIVED_2026_09_23.md
     /// §6.5.9): the sender's UID, from the request's `Caller` — its
@@ -973,6 +975,8 @@ impl WanCheck {
     }
     /// A failed check, or a check that held for a revoked instance: the message is forced sensitive.
     pub fn forces_sensitive(self) -> bool {
+        // TRUST-22: A message whose relay check failed is sensitive.
+        // TRUST-23: A message from an install its owner has revoked is sensitive.
         self.failed() || (self.held() && self.revoked())
     }
 }
