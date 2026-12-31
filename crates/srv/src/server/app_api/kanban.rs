@@ -281,12 +281,27 @@ fn list_tasks(
     Ok((rows, stamp, false, false, Some(more), None))
 }
 
-/// The board list only: what Tower's tokens and the share panel read.
+/// The board list only: what Tower's tokens, the share panel and the status bar's Factory item read. `factory` says
+/// which boards have a factory record; it is left out when the records cannot be read, as the rest needs none.
 fn boards_only_answer(work: &Store, boards: &[Board], default_board: Option<String>) -> Value {
-    json!({
-        "boards": boards.iter().map(|b| crate::server::work_boards::board_with_history(work, b)).collect::<Vec<_>>(),
-        "default_board": default_board,
-    })
+    let factories: Option<std::collections::HashSet<String>> = match work.factory_records_list() {
+        Ok(records) => Some(records.into_iter().map(|r| r.board_id).collect()),
+        Err(e) => {
+            tracing::warn!(error = %e, "kanban: factory records not read; the board list leaves `factory` out");
+            None
+        }
+    };
+    let boards: Vec<Value> = boards
+        .iter()
+        .map(|b| {
+            let mut row = crate::server::work_boards::board_with_history(work, b);
+            if let Some(factories) = &factories {
+                row["factory"] = factories.contains(&b.id).into();
+            }
+            row
+        })
+        .collect();
+    json!({ "boards": boards, "default_board": default_board })
 }
 
 /// The Needs-you counts only: regular needs by board plus the unavailable-holder groups an episode can cover, and the
