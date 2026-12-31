@@ -497,6 +497,10 @@ pub struct CommandAgentDefCreateFromTemplateData {
     #[serde(default)]
     #[ts(optional)]
     pub cli_source: Option<String>,
+    /// First start's foreman: AgentMux has drawn its first words, so it gets no introduction and no turn of its own.
+    #[serde(default)]
+    #[ts(optional)]
+    pub greeted: Option<bool>,
 }
 
 /// Response for `agentdefcreatefromtemplate`. The frontend uses

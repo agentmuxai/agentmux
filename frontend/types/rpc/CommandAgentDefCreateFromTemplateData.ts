@@ -82,4 +82,8 @@ container_image?: string,
  * "On this computer (Omarchy)" group sends `"system"`. A native agent only. Kept beside the definition
  * (`Store::agent_cli_source_get`), so an agent with no value runs the managed copy.
  */
-cli_source?: string, };
+cli_source?: string,
+/**
+ * First start's foreman: AgentMux has drawn its first words, so it gets no introduction and no turn of its own.
+ */
+greeted?: boolean, };

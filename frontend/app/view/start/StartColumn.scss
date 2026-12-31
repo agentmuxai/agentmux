@@ -1,0 +1,171 @@
+// The start screens' column. It fills its pane and scrolls when the pane is short.
+
+.start-host {
+    container: start / inline-size;
+    width: 100%;
+    height: 100%;
+    overflow: auto;
+    color: var(--main-text-color);
+    font: var(--base-font);
+    font-size: var(--text-base);
+}
+
+.start-column {
+    box-sizing: border-box;
+    min-height: 100%;
+    max-width: 660px;
+    margin: 0 auto;
+    padding: 28px 24px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    // `safe`: a column taller than its pane starts at the top, so nothing is cut off above.
+    justify-content: safe center;
+    gap: 16px;
+    text-align: center;
+
+    p {
+        margin: 0;
+        line-height: 1.5;
+    }
+}
+
+.start-logo {
+    width: 52px;
+    height: 52px;
+    flex: none;
+}
+
+.start-title {
+    font-size: var(--text-2xl);
+    font-weight: 600;
+    margin: 0;
+}
+
+.start-muted {
+    color: var(--secondary-text-color);
+}
+
+.start-lead {
+    font-size: var(--text-lg);
+}
+
+.start-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 100%;
+}
+
+.start-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    padding: 10px 14px;
+    text-align: left;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    border: 1px solid var(--border-color);
+    cursor: pointer;
+
+    &:hover,
+    &:focus-visible {
+        border-color: var(--accent-color);
+    }
+
+    .start-row-name {
+        font-weight: 600;
+        min-width: 110px;
+    }
+
+    .start-row-note {
+        flex: 1;
+        color: var(--secondary-text-color);
+    }
+
+    .start-row-action {
+        color: var(--accent-color);
+    }
+}
+
+.start-two {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    width: 100%;
+    max-width: 460px;
+}
+
+.start-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 18px;
+    justify-content: center;
+}
+
+.start-needs {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    text-align: left;
+
+    ul {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+    }
+
+    li {
+        display: flex;
+        gap: 12px;
+
+        b {
+            min-width: 110px;
+        }
+
+        span {
+            color: var(--secondary-text-color);
+        }
+    }
+}
+
+.start-failure {
+    width: 100%;
+    text-align: left;
+    color: var(--error-color);
+    overflow-wrap: anywhere;
+}
+
+// The greeting lies over the empty conversation; the composer below it stays where it is.
+.start-greeting {
+    position: absolute;
+    inset: 0;
+}
+
+.agent-document-scroll-region:has(.start-greeting) .agent-document {
+    visibility: hidden;
+}
+
+@container start (max-width: 420px) {
+    .start-title {
+        font-size: var(--text-xl);
+    }
+
+    .start-row .start-row-note {
+        display: none;
+    }
+
+    .start-row .start-row-name {
+        flex: 1;
+    }
+
+    .start-two {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

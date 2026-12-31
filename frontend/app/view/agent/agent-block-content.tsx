@@ -15,6 +15,7 @@ import { AgentHistoryTabView } from "./history/AgentHistoryTabView";
 import { HISTORY_TAB_FOR_META_KEY } from "./open-history-tab";
 import { paneLoad } from "./unavailable/keyring-wait";
 import { claimForBlock } from "@/util/pane-claim";
+import { FirstStartGate } from "../start/FirstStartGate";
 
 /**
  * Content half of the agent pane — becomes `AgentViewModel.viewComponent`.
@@ -100,7 +101,9 @@ export const AgentBlockContent = ({ model }: { model: AgentViewModel }): JSX.Ele
                     </Show>
                     <Show when={!agentId()}>
                         <div class="agent-picker-host">
-                            <AgentPicker model={model} />
+                            <FirstStartGate model={model} agents={agentDefinitions}>
+                                <AgentPicker model={model} />
+                            </FirstStartGate>
                         </div>
                     </Show>
                 </>

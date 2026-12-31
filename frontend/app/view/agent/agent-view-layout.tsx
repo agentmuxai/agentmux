@@ -32,6 +32,9 @@ import { AgentBottomPanels } from "./components/AgentBottomPanels";
 import { getRuntimeConfig } from "./buildRuntimeArgs";
 import { AgentLocalComposer } from "./components/local-context-notice";
 import { AgentComposerRegion, AgentTranscriptRegion, AgentViewPopoverHost } from "./components/AgentPaneRegions";
+import { historyStillLoading } from "./components/HistoryLoadingRow";
+import { CHOICES } from "../start/first-start";
+import { ForemanGreeting } from "../start/ForemanGreeting";
 import { AgentModelUndoneCard } from "./components/AgentModelUndoneCard";
 import { AgentPreparingRow } from "./components/AgentPreparingRow";
 import { AgentProgressBar } from "./components/AgentProgressBar";
@@ -216,6 +219,21 @@ function AgentViewOverlays({ v }: { v: AgentViewParts }): JSX.Element {
     );
 }
 
+/** The foreman's greeting over its empty conversation; its buttons send as the composer does. */
+function FirstWords({ v }: { v: AgentViewParts }): JSX.Element {
+    const { agentId, found, feed, shown, failure, sending } = v;
+    return (
+        <ForemanGreeting
+            agentId={agentId}
+            documentNodes={shown.shownDocument}
+            loading={() => feed.readiness.phase() === "assembling" || historyStillLoading(feed.readiness)}
+            providerName={() => CHOICES.find((c) => c.id === found.provider()?.id)?.name ?? found.provider()?.displayName ?? ""}
+            signedOut={() => sending.commands.signedOut() || !!failure.unavailable.rejectedKey()}
+            send={(text) => failure.offline.submit(text, [])}
+        />
+    );
+}
+
 /** The scroll region: `.agent-document` inside AgentDocumentView is absolutely positioned to fill it. The
  *  working row is a sibling below the dock, not an overlay on this box
  *  (SPEC_AGENT_WORKING_ROW_ABOVE_COMPOSER_2026_09_01.md). */
@@ -230,6 +248,7 @@ function AgentViewTranscript({ v }: { v: AgentViewParts }): JSX.Element {
         <SearchPaintContext.Provider value={searchPaint}>
             <AgentTranscriptRegion
                 readiness={feed.readiness}
+                overlay={<FirstWords v={v} />}
                 documentNodes={shown.shownDocument}
                 documentStateAtom={found.agentAtoms().documentStateAtom}
                 onOpenHistory={() => void openOrFocusHistoryTab({ currentBlockId: model.blockId, agentId })}
