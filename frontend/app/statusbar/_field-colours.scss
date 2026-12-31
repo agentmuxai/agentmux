@@ -84,10 +84,15 @@
     background-image: linear-gradient($wash, $wash);
     box-shadow: 0 0 0 2px $wash;
 
-    // The keyboard's focus ring takes the outline while it is there.
-    &:not(:focus-visible) {
-        outline: 1px solid currentColor;
-        outline-offset: 2px;
+    // Drawn apart from the box, so it takes no width and leaves the outline to the keyboard's focus ring.
+    position: relative;
+
+    &::after {
+        content: "";
+        position: absolute;
+        inset: -3px;
+        border: 1px solid currentColor;
+        pointer-events: none;
     }
 }
 
