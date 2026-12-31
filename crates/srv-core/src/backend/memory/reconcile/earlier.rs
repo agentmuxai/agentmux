@@ -358,7 +358,7 @@ fn adopt_one(fs: &FileStore, mstore: &Store, uid: &str, folder: &Used, deadline:
         return Ok(());
     }
     let disk = read_disk(&folder.dir)?.unwrap_or_default();
-    let mut all = Budget { deadline, files_left: None };
+    let mut all = Budget { deadline, files_left: None, catch_up: false };
     adopt_baseline(fs, uid, &folder.id, &disk, "first sighting, in a folder used before", &mut all, report)?;
     if std::mem::take(&mut report.deferred) || !keep_uncaptured(fs, uid, &folder.dir, &folder.id, &[], report)? {
         return Ok(());

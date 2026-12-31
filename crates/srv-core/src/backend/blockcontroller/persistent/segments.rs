@@ -266,7 +266,8 @@ impl PersistentSubprocessController {
     /// Reconcile the agent's memory record with the folder this spawn is
     /// about to use, before the provider starts, within
     /// [`reconcile::RECONCILE_BUDGET`](crate::backend::memory::reconcile::RECONCILE_BUDGET),
-    /// longer for a folder that lacks notes
+    /// longer for a folder that lacks notes, unless this start may not wait
+    /// (then what is left is brought over beside the running agent)
     /// (SPEC_MEMORY_FOLLOWS_THE_AGENT_2026_09_24.md §2.1.3). Never fails the
     /// spawn. Off for an agent with `agent:memoryrecord` = `off`.
     pub(super) fn reconcile_memory_before_spawn(&self, config: &PersistentSpawnConfig) {
@@ -305,20 +306,25 @@ impl PersistentSubprocessController {
             return;
         }
         let provider = crate::backend::obj::meta_get_string(&meta, "agentProvider", "");
+        let config_dir = config.env_vars.get("CLAUDE_CONFIG_DIR").cloned();
+        let overridden = crate::backend::memory::reconcile::spawn_overrides_memory_dir(&config.env_vars, &config.cli_args);
+        // A message delivered under the reactive handler's lock can start an agent: nothing may take long there.
+        let may_wait = crate::identity::token_warmup::may_wait();
+        let spawn_memory = crate::backend::memory::reconcile::SpawnMemory {
+            uid,
+            provider: &provider,
+            config_dir: config_dir.as_deref(),
+            cwd: &config.working_dir,
+            overridden,
+            history_stores: None,
+        };
         let reconcile = || {
-            crate::backend::memory::reconcile::reconcile_before_spawn(
-                gfs,
-                mstore,
-                &crate::backend::memory::reconcile::SpawnMemory {
-                    uid,
-                    provider: &provider,
-                    config_dir: config.env_vars.get("CLAUDE_CONFIG_DIR").map(String::as_str),
-                    cwd: &config.working_dir,
-                    overridden: crate::backend::memory::reconcile::spawn_overrides_memory_dir(&config.env_vars, &config.cli_args),
-                    history_stores: None,
-                },
-                crate::backend::memory::reconcile::RECONCILE_BUDGET,
-            )
+            use crate::backend::memory::reconcile::{reconcile_before_spawn, reconcile_without_waiting, RECONCILE_BUDGET};
+            if may_wait {
+                reconcile_before_spawn(gfs, mstore, &spawn_memory, RECONCILE_BUDGET)
+            } else {
+                reconcile_without_waiting(gfs, mstore, &spawn_memory)
+            }
         };
         // Blocking file and SQLite I/O, up to the pass's budget: on the async
         // callers' runtime (run_agent_turn, agent.send) hand the worker's
@@ -331,6 +337,25 @@ impl PersistentSubprocessController {
             tracing::warn!(block_id = %self.block_id, uid, ?report, "memory reconcile deferred: over budget");
         } else if report != Default::default() {
             tracing::info!(block_id = %self.block_id, uid, ?report, "memory reconciled before spawn");
+        }
+        // What the short pass left is brought over beside the starting agent: nothing it has written is overwritten.
+        // A shared folder's unproven claim reads as "shared", so that is tried again too.
+        if !may_wait && (report.deferred || report.skipped == Some("shared directory")) {
+            let Some(mstore) = self.mstore.clone() else { return };
+            let (uid, cwd) = (uid.clone(), config.working_dir.clone());
+            std::thread::spawn(move || {
+                use crate::backend::memory::reconcile::{reconcile_before_spawn, SpawnMemory, RECONCILE_BUDGET};
+                let m = SpawnMemory {
+                    uid: &uid,
+                    provider: &provider,
+                    config_dir: config_dir.as_deref(),
+                    cwd: &cwd,
+                    overridden,
+                    history_stores: None,
+                };
+                let report = reconcile_before_spawn(gfs, &mstore, &m, RECONCILE_BUDGET);
+                tracing::info!(uid = %uid, ?report, "memory reconciled after a start that could not wait");
+            });
         }
     }
 

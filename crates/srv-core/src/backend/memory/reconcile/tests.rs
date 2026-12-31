@@ -54,7 +54,7 @@ impl Fixture {
             &self.fs,
             &self.store,
             &SpawnMemory { uid: UID, provider: "claude", config_dir: Some(&cfg), cwd: CWD, overridden: false, history_stores: Some(&[]) },
-            Budget { deadline: Instant::now() + Duration::from_secs(10), files_left: Some(files) },
+            Budget { deadline: Instant::now() + Duration::from_secs(10), files_left: Some(files), catch_up: true },
         )
     }
     fn put(&self, name: &str, body: &str) {
@@ -1536,4 +1536,22 @@ fn a_copy_cut_off_halfway_is_finished_at_the_next_start() {
     assert_eq!(std::fs::read_to_string(new.join("MEMORY.md")).unwrap(), "index");
     assert_eq!(std::fs::read_to_string(new.join("topic.md")).unwrap(), "fact");
     assert!(!cut_off.exists());
+}
+
+/// A start made under the reactive handler's lock keeps its budget: a longer one holds up every delivery.
+#[test]
+fn a_start_that_may_not_wait_gets_no_longer_budget() {
+    let f = fixture();
+    f.put("MEMORY.md", "index");
+    f.run();
+    let new_config = tempfile::tempdir().unwrap();
+    let cfg = new_config.path().display().to_string();
+    let r = run(
+        &f.fs,
+        &f.store,
+        &SpawnMemory { uid: UID, provider: "claude", config_dir: Some(&cfg), cwd: CWD, overridden: false, history_stores: Some(&[]) },
+        Budget { deadline: Instant::now(), files_left: None, catch_up: false },
+    );
+    assert_eq!(r.written, 0, "{r:?}");
+    assert!(r.deferred || r.skipped.is_some(), "{r:?}");
 }

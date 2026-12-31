@@ -494,7 +494,9 @@ in the folder used before").
 starts** (`cmd.spawn()`, `:165`), within a **1 s budget**, and it never
 refuses a spawn. A folder that lacks notes the record has, or that no pass has
 met (a new account's), gets **30 s**: the spawn waits, rather than start the
-agent without its notes.
+agent without its notes. A start that a message delivery is waiting on keeps
+the 1 s budget, since every other delivery waits with it; what is left is
+brought over beside the starting agent.
 - `spawn_process` is synchronous, and runs inline from `queue.rs:577`,
   `eager_resume.rs:234` and `resume_retry.rs:432`, while holding the
   resume-stripe mutex (`spawn.rs:111-121`).

@@ -42,6 +42,7 @@
 //! - The pass has a time budget; exclusivity that can't be proven in time
 //!   counts as shared. A folder that lacks notes the record has gets a longer
 //!   one ([`CATCH_UP_BUDGET`]): the agent would otherwise start without them.
+//!   Not a start that may not wait ([`reconcile_without_waiting`]).
 //! - The folder is the one the CLI really uses: keyed by the repository's
 //!   main checkout, not the working directory
 //!   ([`crate::backend::claude_layout::memory_project_root`]). A folder the
@@ -222,6 +223,8 @@ pub(crate) struct Report {
 struct Budget {
     deadline: Instant,
     files_left: Option<usize>,
+    /// Whether a folder that lacks notes may push the deadline out.
+    catch_up: bool,
 }
 
 impl Budget {
@@ -243,7 +246,13 @@ impl Budget {
 /// Reconcile before a spawn. Never fails the spawn: every error is logged
 /// and reported as skipped.
 pub(crate) fn reconcile_before_spawn(fs: &FileStore, mstore: &Store, m: &SpawnMemory<'_>, budget: Duration) -> Report {
-    run(fs, mstore, m, Budget { deadline: Instant::now() + budget, files_left: None })
+    run(fs, mstore, m, Budget { deadline: Instant::now() + budget, files_left: None, catch_up: true })
+}
+
+/// [`reconcile_before_spawn`] for a start made under the reactive handler's lock, where every other delivery waits for
+/// it: the ordinary budget, however many notes the folder lacks. The caller finishes the rest outside the lock.
+pub(crate) fn reconcile_without_waiting(fs: &FileStore, mstore: &Store, m: &SpawnMemory<'_>) -> Report {
+    run(fs, mstore, m, Budget { deadline: Instant::now() + RECONCILE_BUDGET, files_left: None, catch_up: false })
 }
 
 fn run(fs: &FileStore, mstore: &Store, m: &SpawnMemory<'_>, mut budget: Budget) -> Report {
@@ -336,7 +345,8 @@ fn reconcile_inner(
         report.skipped = Some("memory folder overridden");
         return Ok(());
     }
-    if lacks_notes(fs, m.uid, &dir)? {
+    // An unreadable record is reported further on, once the folder is claimed.
+    if budget.catch_up && lacks_notes(fs, m.uid, &dir).unwrap_or(false) {
         budget.deadline = budget.deadline.max(Instant::now() + CATCH_UP_BUDGET);
     }
     if let Exclusivity::Shared(reason) = claims::check_and_claim(fs, mstore, m.uid, &dir, m.cwd, budget.deadline)? {
