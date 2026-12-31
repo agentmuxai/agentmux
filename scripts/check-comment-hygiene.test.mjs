@@ -18,12 +18,14 @@ import {
     isScanPath,
     isSourcePath,
     lexSource,
+    longBlocks,
     narrationRule,
     normalizeComment,
     parseAddedLines,
     parseDiff,
     protectedCounts,
     refKind,
+    removedComments,
     resolvesRef,
     staleAfterMove,
     statsOf,
@@ -200,8 +202,9 @@ describe("narrationRule", () => {
         expect(narrationRule(text)).toBeNull();
     });
 
-    it("honours the opt-out token", () => {
-        expect(narrationRule("round 2 of the handshake // comment-hygiene: allow")).toBeNull();
+    it("honours the opt-out token only with a reason behind it", () => {
+        expect(narrationRule("round 2 of the handshake // comment-hygiene: allow, protocol term")).toBeNull();
+        expect(narrationRule("round 2 of the handshake (comment-hygiene: allow)")).not.toBeNull();
     });
 });
 
@@ -289,13 +292,23 @@ describe("gateFile", () => {
         expect(gateFile(info, new Set([1])).errors).toEqual([]);
     });
 
-    it("warns, without failing, on a new long // block but not on a long doc block", () => {
-        const long = (p) => Array.from({ length: 10 }, (_, i) => `${p} line ${i}`).join("\n") + "\nfn f() {}\n";
-        const lines = new Set(Array.from({ length: 10 }, (_, i) => i + 1));
-        const plain = gateFile(rs(long("//")), lines);
-        expect(plain.errors).toEqual([]);
-        expect(plain.warnings).toHaveLength(1);
-        expect(gateFile(rs(long("///")), lines).warnings).toEqual([]);
+});
+
+describe("longBlocks", () => {
+    const rows = Array.from({ length: 8 }, (_, i) => `/// sentence number ${i} of one long explanation`);
+    const old = `fn a() {}\n${rows.join("\n")}\nfn f() {}\n`;
+    const removed = new Map([["a.rs", new Set([2, 3, 4, 5, 6, 7, 8, 9])]]);
+    const { before } = removedComments(removed, () => old);
+    const added = new Set([2, 3, 4, 5, 6, 7, 8, 9, 10]);
+
+    it("fails a new long doc block", () => {
+        expect(longBlocks(rs(old), added).map((b) => b.line)).toEqual([2]);
+    });
+
+    it("passes one that only moved, and fails it once it grows", () => {
+        expect(longBlocks(rs(old), added, before)).toEqual([]);
+        const grown = old.replace("fn f()", "/// and one more sentence\nfn f()");
+        expect(longBlocks(rs(grown), added, before).map((b) => b.lines)).toEqual([9]);
     });
 });
 
@@ -474,7 +487,7 @@ describe("file references", () => {
                 "// Was in persistent.rs.",
                 "// Writes CLAUDE.md into the workdir.",
                 "// See persistent/spawn.rs.",
-                "// Old: crates/srv/src/old.rs // comment-hygiene: allow",
+                "// Old: crates/srv/src/old.rs // comment-hygiene: allow, history",
                 "// Not added: SPEC_NOPE.md",
             ].join("\n"),
         );
