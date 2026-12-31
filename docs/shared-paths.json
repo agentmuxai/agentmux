@@ -470,6 +470,20 @@
       "scope": "state"
     },
     {
+      "name": "replaced startup files",
+      "paths": [
+        "agents/replaced-startup-files/"
+      ],
+      "why": "The startup file of an agent as it was before AgentMux replaced it, one folder per agent folder. Outside the agent's folder, where the agent does not search; in a version's own data an upgrade would lose a person's lines.",
+      "gate": "n/a: a file is the replaced text itself, and AgentMux never reads it back.",
+      "lock": "Written whole through a temporary file and a rename, named by a digest of its text and never changed; two writers write the same text. So a srv that has given the shared folder up writes it too.",
+      "users": [
+        "crates/srv-core/src/backend/agent_config/edited_startup_file.rs",
+        "crates/srv-core/src/registry/paths.rs"
+      ],
+      "scope": "state"
+    },
+    {
       "name": "container Claude logins",
       "paths": [
         "container-logins/"
