@@ -43,6 +43,11 @@ describe("opacityFor", () => {
         expect(opacityFor({ "window:opacity": 1 }, { "window:transparent": true, "window:opacity": 0.5 })).toBe(1);
     });
 
+    it("shows a value saved below the lowest step at the lowest step, the window's own or the setting's", () => {
+        expect(opacityFor({ "window:opacity": 0.35 }, {})).toBe(0.5);
+        expect(opacityFor({}, { "window:transparent": true, "window:opacity": 0.35 })).toBe(0.5);
+    });
+
     it("without one, is what every window showed before: the setting when see-through, else opaque", () => {
         expect(opacityFor({}, {})).toBe(1);
         expect(opacityFor({}, { "window:opacity": 0.5 })).toBe(1);

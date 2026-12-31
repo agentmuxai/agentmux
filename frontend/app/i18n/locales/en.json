@@ -461,7 +461,7 @@
     "settings.appearance.transparency.label": "Window transparency",
     "settings.appearance.transparency.description": "Enable background transparency and blur",
     "settings.appearance.opacity.label": "Opacity",
-    "settings.appearance.opacity.description": "Default window opacity (35–100%), for windows without one of their own (the ☰ menu sets one window's)",
+    "settings.appearance.opacity.description": "Default window opacity (50–100%), for windows without one of their own (the ☰ menu sets one window's)",
     "settings.appearance.blur.label": "Background blur",
     "settings.appearance.blur.description": "Blur the content behind the window",
     "settings.appearance.paneGap.label": "Pane gap size",
