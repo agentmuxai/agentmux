@@ -43,7 +43,7 @@ import { markFactoryUsed } from "./factory-used";
 import "../drone/drone-view.scss";
 import "./factory.scss";
 
-/** The width at or under which the graph reflows to a vertical pipeline (§4.4). */
+/** The width at or under which the pane counts as narrow (`factory--narrow` on its root). */
 const FACTORY_NARROW_PX = 720;
 
 /**

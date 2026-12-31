@@ -176,6 +176,17 @@
         border: 1px solid var(--border-color);
         border-radius: var(--radius-sm);
         box-sizing: border-box;
+
+        // A field with its own example keeps its heading beside it: the input takes the rest of the row, or the next
+        // one in a narrow pane, so the example reads whole.
+        .ui-field-control {
+            flex: 1 1 16rem;
+            align-items: stretch;
+        }
+
+        .ui-input {
+            width: 100%;
+        }
     }
 
     &__actions {

@@ -270,6 +270,8 @@ export interface KanbanAgent {
 
 /** One part of a task's time: where it was from `at` until the next row's `at` (`work_steps.rs`). */
 export interface KanbanTaskStep {
+    /** The display name of `who`, when AgentMux knows it. */
+    who_name?: string;
     at: number;
     /** A board source (`progress`, `needs`, …), or `cancelled` or `failed`. */
     step: string;

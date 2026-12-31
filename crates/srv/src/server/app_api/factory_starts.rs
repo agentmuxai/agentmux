@@ -10,6 +10,9 @@
 //! once the agent is open. Several AgentMux programs can share a board: a start in flight is its maker's while that
 //! runs, and one other takes it over once it has ended.
 
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use agentmux_common::time::now_ms;
@@ -36,6 +39,9 @@ const RESUME_GRACE_MS: i64 = 10 * 60_000;
 /// A mark not stamped for this long was left by a program that ended: a running one stamps its own every tick, since a
 /// delivery has no fixed upper time.
 const MARK_STALE_MS: i64 = 60_000;
+/// Looks further apart than this mean the computer slept, or the program stalled: every mark looks quiet then, so quiet
+/// is counted from now, which gives each running program the time to stamp its own.
+const WOKE_GAP_MS: i64 = 30_000;
 /// How long a reason stands against an AgentMux that has no one in the seat.
 const WHY_FRESH_MS: i64 = 60_000;
 /// Who the task's history and the message say started it.
@@ -45,13 +51,34 @@ const BY: &str = "agentmux";
 struct Watcher {
     /// This run of the program: made at its start, so no other has it.
     id: String,
-    /// When it began looking.
-    since: i64,
+    /// When it began looking, or last woke.
+    since: AtomicI64,
+    /// When it last looked.
+    looked: AtomicI64,
+    /// Tasks whose message arrived while the row could not be removed.
+    kept: Mutex<HashSet<String>>,
+}
+
+impl Watcher {
+    fn new(id: impl Into<String>, now: i64) -> Self {
+        Watcher { id: id.into(), since: AtomicI64::new(now), looked: AtomicI64::new(now), kept: Mutex::default() }
+    }
+
+    /// Note a look at `now`.
+    fn looking(&self, now: i64) {
+        if now - self.looked.swap(now, Ordering::Relaxed) > WOKE_GAP_MS {
+            self.since.store(now, Ordering::Relaxed);
+        }
+    }
+
+    fn kept(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+        self.kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 }
 
 /// Run the check for as long as the app does.
 pub(crate) fn start(state: AppState) {
-    let me = std::sync::Arc::new(Watcher { id: uuid::Uuid::new_v4().to_string(), since: now_ms() });
+    let me = std::sync::Arc::new(Watcher::new(uuid::Uuid::new_v4().to_string(), now_ms()));
     // On its own, so a slow delivery never lets this program's marks go quiet.
     let (store, id) = (state.work_store.clone(), me.id.clone());
     tokio::spawn(async move {
@@ -83,6 +110,7 @@ struct Look {
 }
 
 async fn pass(state: &AppState, me: &std::sync::Arc<Watcher>) {
+    me.looking(now_ms());
     let store = state.work_store.clone();
     let pending = match tokio::task::spawn_blocking(move || store.autostart_pending()).await {
         Ok(Ok(pending)) if !pending.is_empty() => pending,
@@ -98,7 +126,8 @@ async fn pass(state: &AppState, me: &std::sync::Arc<Watcher>) {
     }
     for (waiting, started) in looked.starts {
         let kept = match deliver(state, ("", BY), started).await {
-            Ok(_) => state.work_store.autostart_drop(&waiting.work_id),
+            // A row that could not be removed is remembered, so the next look removes it and sends nothing.
+            Ok(_) => state.work_store.autostart_drop(&waiting.work_id).inspect_err(|_| drop(me.kept().insert(waiting.work_id.clone()))),
             Err(why) => state.work_store.autostart_retry(&waiting.work_id, &sentence(&why), &me.id, now_ms()),
         };
         if let Err(e) = kept {
@@ -169,21 +198,30 @@ fn look(store: &Store, me: &Watcher, pending: Vec<Pending>, mut agents: Vec<Seat
 }
 
 /// A start whose message is not known to have arrived. While the program that made it runs, its mark stays fresh and no
-/// other touches it. A mark gone quiet is anyone's to take over, in one write, so only one does.
+/// other touches it. A mark gone quiet is anyone's to take over, in one write, so only one does. Its own, seen here, is
+/// one a write failed on: no delivery of this program is in flight while it looks.
 fn finish(store: &Store, me: &Watcher, waiting: Pending, task: Option<&BoardTask>, agents: &[SeatCandidate], now: i64, out: &mut Look) {
-    let quiet = now - waiting.tried_at >= MARK_STALE_MS;
+    let mine = waiting.owner == me.id;
+    if mine && me.kept().contains(&waiting.work_id) {
+        if store.autostart_drop_as(&waiting.work_id, &waiting.sending).is_ok() {
+            me.kept().remove(&waiting.work_id);
+        }
+        return;
+    }
+    let since = me.since.load(Ordering::Relaxed);
+    let quiet = now - waiting.tried_at.max(since) >= MARK_STALE_MS;
     match task.map(|t| (t.item.state.as_str(), t.item.attempts, again(&waiting.sending, t))) {
         Some((_, _, Some((started, uid, agent)))) => {
             // Its agent may not be open yet just after a start: wait for it, but not for ever.
             let here = agents.iter().any(|a| if uid.is_empty() { a.id == agent } else { a.uid == uid });
             let take_over = || store.autostart_take_over(&waiting.work_id, &waiting.sending, &waiting.owner, waiting.tried_at, &me.id, now);
-            if quiet && (here || now - waiting.tried_at.max(me.since) >= RESUME_GRACE_MS) && take_over().unwrap_or(false) {
+            if (mine || (quiet && (here || now - waiting.tried_at.max(since) >= RESUME_GRACE_MS))) && take_over().unwrap_or(false) {
                 out.starts.push((waiting, started));
             }
         }
         // The claim is gone without a message: once no one can be making it, it waits like any other.
         Some((work_state::OPEN | work_state::HELD, attempts, None)) => {
-            if quiet || waiting.owner == me.id {
+            if quiet || mine {
                 let _ = store.autostart_release(&waiting.work_id, &waiting.sending, attempts);
             }
         }

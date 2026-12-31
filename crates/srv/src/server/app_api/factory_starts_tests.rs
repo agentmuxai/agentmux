@@ -63,7 +63,7 @@ fn builder() -> SeatCandidate {
 }
 
 fn program(name: &str, since: i64) -> Watcher {
-    Watcher { id: name.into(), since }
+    Watcher::new(name, since)
 }
 
 fn look_as(s: &Store, me: &Watcher, agents: Vec<SeatCandidate>, now: i64) -> Look {
@@ -120,7 +120,7 @@ fn a_start_whose_message_never_arrived_is_sent_again_with_the_same_claim() {
 
     // AgentMux ended before the message went: the agent holds the task and was never told. The next run sends it.
     let after = NOW + MARK_STALE_MS;
-    let again = program("desktop-again", after);
+    let again = program("desktop-again", NOW);
     let looked = look_as(&s, &again, vec![builder()], after);
     assert_eq!(ids(&looked), ["cut-off"]);
     let task = s.work_board_get("cut-off").unwrap().unwrap();
@@ -163,7 +163,7 @@ fn after_a_long_shutdown_the_claim_waits_for_its_agent_to_open() {
     let back = NOW + 60 * 60_000;
     let desktop = program("desktop-again", back);
     assert!(look_as(&s, &desktop, Vec::new(), back).starts.is_empty());
-    assert_eq!(ids(&look_as(&s, &desktop, vec![builder()], back + 30_000)), ["cut-off"]);
+    assert_eq!(ids(&look_as(&s, &desktop, vec![builder()], back + MARK_STALE_MS)), ["cut-off"]);
     // An agent that never opens does not hold the task for ever: that run ends too, and the next one gives up on it.
     let third = back + 60 * 60_000;
     let last = program("desktop-third", third);
@@ -219,6 +219,33 @@ fn a_start_in_flight_is_its_makers_while_it_runs_and_one_others_when_it_ends() {
     let sent = look(&s, &second, read.clone(), vec![builder()], None, gone);
     let also = look(&s, &program("third", NOW), read, vec![builder()], None, gone);
     assert_eq!((ids(&sent), ids(&also)), (vec!["cut-off"], Vec::<&str>::new()));
+}
+
+#[test]
+fn after_a_sleep_the_maker_has_time_to_stamp_before_another_takes_its_start_over() {
+    let (s, _dir) = factory();
+    file(&s, "cut-off", 0);
+    assert_eq!(ids(&run(&s, vec![builder()])), ["cut-off"]);
+    let other = program("headless", NOW);
+
+    // Both slept an hour, and the other one looks first.
+    let woke = NOW + 60 * 60_000;
+    other.looking(woke);
+    assert!(look_as(&s, &other, vec![builder()], woke).starts.is_empty());
+    s.autostart_beat("desktop", woke + 1_000).unwrap();
+    assert!(look_as(&s, &other, vec![builder()], woke + MARK_STALE_MS).starts.is_empty());
+}
+
+#[test]
+fn a_row_left_after_its_message_arrived_is_removed_and_nothing_is_sent() {
+    let (s, _dir) = factory();
+    file(&s, "sent", 0);
+    let me = program("desktop", NOW);
+    assert_eq!(ids(&look_as(&s, &me, vec![builder()], NOW)), ["sent"]);
+    // As `pass` does when the removal fails.
+    me.kept().insert("sent".into());
+    assert!(look_as(&s, &me, vec![builder()], NOW + 10_000).starts.is_empty());
+    assert!(s.autostart_pending().unwrap().is_empty());
 }
 
 #[test]

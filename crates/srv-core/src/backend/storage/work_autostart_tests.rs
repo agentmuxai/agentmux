@@ -92,3 +92,19 @@ fn a_start_that_was_undone_ends_the_wait_unless_it_is_the_factorys_own() {
     }
     assert_eq!(waiting(&s), ["by-the-factory"]);
 }
+
+#[test]
+fn a_retry_keeps_the_mark_while_the_claim_could_not_be_taken_back() {
+    let (s, _dir) = store();
+    make_factory(&s);
+    file(&s, "one");
+    assert!(s.autostart_take("one", "run", "mark", NOW).unwrap());
+    let claimed = s.work_start_for("one", "agent-a", "uid-a", NOW, 60_000).unwrap().unwrap();
+    let marked = || s.autostart_pending().unwrap()[0].sending.clone();
+
+    s.autostart_retry("one", "couldn't reach", "run", NOW).unwrap();
+    assert_eq!(marked(), "mark");
+    assert!(s.work_unstart("one", "agent-a", claimed.attempts, "open", "", "", NOW).unwrap());
+    s.autostart_retry("one", "couldn't reach", "run", NOW).unwrap();
+    assert_eq!(marked(), "");
+}
