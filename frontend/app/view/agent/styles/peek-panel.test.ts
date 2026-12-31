@@ -58,7 +58,7 @@ describe("peek panel: command", () => {
         // Both consumers are generated from $tool-name-colors, so they can't drift.
         expect(scss).toMatch(/^\$tool-name-colors:\s*\(/m);
         expect(scss).toMatch(
-            /@each \$tool, \$color in \$tool-name-colors \{\s*\.agent-tool-block\[data-tool="#\{\$tool\}"\] \.agent-tool-name \{ color: \$color; \}/
+            /@each \$tool, \$color in \$tool-name-colors \{\s*\.agent-tool-block\[data-tool="#\{\$tool\}"\] \.agent-tool-name \{\s*color: color-mix\(in srgb, #\{\$color\} /
         );
         expect(scss).toMatch(
             /@each \$tool, \$color in \$tool-name-colors \{\s*&\[data-tool="#\{\$tool\}"\] \{ color: \$color; \}/
