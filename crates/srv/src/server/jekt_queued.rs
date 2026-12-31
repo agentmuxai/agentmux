@@ -71,10 +71,19 @@ fn hook_runs(state: &AppState) {
 /// The run of the kept message `id` was stopped: no turn starts with the message and it is not sent again. A turn of its
 /// own that has it is interrupted; one that may hold other work is left to run.
 fn call_back(state: &AppState, id: &str) {
+    let Some(runs) = state.cron_scheduler.runs() else { return };
     let found = waiting().iter().find(|w| Arc::ptr_eq(&w.mstore, &state.mstore) && w.id == id).map(|w| (w.uid.clone(), w.ticket.clone()));
-    let Some((uid, ticket)) = found else { return };
+    let Some((uid, ticket)) = found else {
+        // It landed, and its copy was settled, since the run was read: stopped as any followed run is.
+        if let Ok(Some(run)) = runs.store().job_run_get(id) {
+            if !run.cost_partial {
+                runs.interrupt_block(&run.block_id);
+            }
+        }
+        return;
+    };
     if ticket.call_back() {
-        if let (Some(runs), Some(block_id)) = (state.cron_scheduler.runs(), state.reactive_handler.block_for_uid(&uid)) {
+        if let Some(block_id) = state.reactive_handler.block_for_uid(&uid) {
             runs.interrupt_block(&block_id);
         }
     }

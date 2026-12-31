@@ -9,16 +9,21 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::backend::blockcontroller::persistent::{PersistentSpawnConfig, PersistentSubprocessController};
-use crate::backend::blockcontroller::{deliver_agent_message_from, register_controller, AgentDelivery};
+use crate::backend::blockcontroller::{deliver_agent_message_from, register_controller, AgentDelivery, Controller as _, STATUS_DONE};
 use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
 use crate::backend::reactive::types::SenderDelivery;
 use crate::backend::storage::job_runs::{infra, reason, state as run_state, JobRun};
 
 /// Stands in for Claude Code: it logs each message it reads, and refuses it until `<log>.signed-in` exists. While
-/// `<log>.busy` exists it only holds what it read. The first message, which only starts it, is always answered.
+/// `<log>.busy` exists it only holds what it read. The first message, which only starts it, is always answered. While
+/// `<log>.dies` exists it ends on reading anything else; `<log>.stale` makes one resume fail as a lost session does.
 const STUB: &str = r#"
 const fs = require("fs"); const log = process.argv[2];
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
+if (process.argv.includes("--resume") && fs.existsSync(log + ".stale")) {
+  fs.unlinkSync(log + ".stale"); process.stderr.write("No conversation found with session ID: s1\n");
+  process.exitCode = 1; return;
+}
 const rl = require("readline").createInterface({ input: process.stdin });
 const life = (uuid, state) => out({ type: "command_lifecycle", command_uuid: uuid, state });
 out({ type: "system", subtype: "init", session_id: "s1" });
@@ -27,6 +32,7 @@ rl.on("line", (line) => {
   if (m.type !== "user") return;
   const text = JSON.stringify(m.message.content);
   fs.appendFileSync(log, text + "\n");
+  if (!text.includes("warm up") && fs.existsSync(log + ".dies")) process.exit(1);
   life(m.uuid, "queued");
   const act = () => {
     life(m.uuid, "started");
@@ -98,16 +104,6 @@ async fn signed_out_agent() -> Option<Agent> {
     let ledger = RunLedger::new(state.identity_store.clone(), Some(state.mstore.clone()), state.broker.clone());
     ledger.install_jobs(state.mstore.clone());
     state.cron_scheduler.install_runs(ledger);
-    state.reactive_handler.set_message_sender(Arc::new(
-        |block_id: &str, message: &str, inline: &[Value], from: &MessageOrigin, expires_at_ms: Option<i64>| {
-            match deliver_agent_message_from(block_id, message, None, from.clone(), inline, expires_at_ms) {
-                Ok(AgentDelivery::Structured) => Ok(SenderDelivery::Delivered),
-                Ok(AgentDelivery::StructuredDeferred) => Ok(SenderDelivery::Deferred),
-                Ok(AgentDelivery::Pty) => Ok(SenderDelivery::Pty),
-                Err(e) => Err(e),
-            }
-        },
-    ));
     crate::drone::host::install(&state);
     crate::server::job_actions::install(&state);
     crate::server::jekt_queued::install(&state);
@@ -135,6 +131,22 @@ async fn signed_out_agent() -> Option<Agent> {
         session_id: String::new(),
         message_id: None,
     };
+    // As the app delivers: into the running program, else it starts one with the message.
+    let (starter, start) = (cli.clone(), config.clone());
+    state.reactive_handler.set_message_sender(Arc::new(
+        move |block_id: &str, message: &str, inline: &[Value], from: &MessageOrigin, expires_at_ms: Option<i64>| {
+            match deliver_agent_message_from(block_id, message, None, from.clone(), inline, expires_at_ms) {
+                Ok(AgentDelivery::Structured) => Ok(SenderDelivery::Delivered),
+                Ok(AgentDelivery::StructuredDeferred) => Ok(SenderDelivery::Deferred),
+                Ok(AgentDelivery::Pty) => Ok(SenderDelivery::Pty),
+                Err(e) if e.contains("not running") => {
+                    starter.send_message_from(message.to_string(), start.clone(), None, RecordOrigin::new(from.clone()))?;
+                    Ok(SenderDelivery::Delivered)
+                }
+                Err(e) => Err(e),
+            }
+        },
+    ));
     cli.send_message_from("warm up".to_string(), config, None, RecordOrigin::new(MessageOrigin::user())).unwrap();
     let agent = Agent { state, owner, uid, log, cli, block: block.oid, _dir: dir };
     until("the program to be up", || heard(&agent, "warm up") == 1).await;
@@ -371,10 +383,26 @@ async fn a_run_replaced_by_the_next_takes_its_queued_message_with_it() {
 #[tokio::test]
 async fn a_time_limit_interrupts_the_messages_own_silent_turn() {
     let Some(agent) = signed_out_agent().await else { return };
+    times_out_a_silent_turn(agent).await;
+}
+
+/// The same for an agent whose program isn't running when the job fires: the one started for it gets the message.
+// The drone host of a test build is the test thread's own.
+#[tokio::test]
+async fn a_time_limit_interrupts_the_silent_turn_of_a_program_started_for_the_message() {
+    let Some(agent) = signed_out_agent().await else { return };
+    agent.cli.stop_process(true).unwrap();
+    until("the program to end", || agent.cli.get_runtime_status().shellprocstatus == STATUS_DONE).await;
+    times_out_a_silent_turn(agent).await;
+}
+
+async fn times_out_a_silent_turn(agent: Agent) {
     let interrupted = interrupts(&agent);
     busy(&agent);
     let (job_id, run_id) = fired_to(&agent).await;
     let state = &agent.state;
+    let run = run_of(&agent, &run_id);
+    assert!(run.links.get("kept").is_some(), "the message is kept: {run:?}");
     let mut job = state.mstore.cron_get(&job_id).unwrap().unwrap();
     job.policy.timeout_minutes = Some(1);
     state.mstore.cron_update_definition(&job).unwrap();
@@ -384,6 +412,82 @@ async fn a_time_limit_interrupts_the_messages_own_silent_turn() {
     assert_eq!(state.cron_scheduler.runs().unwrap().enforce_timeouts(), 1);
     assert_eq!(*interrupted.lock().unwrap(), vec![agent.block.clone()]);
     assert_eq!(run_of(&agent, &run_id).infra, infra::TIMEOUT);
+    let _ = agent.cli.stop_process(true);
+}
+
+/// A person's Stop while the program started for the message is still starting: the run says so, and nothing starts it again.
+// The drone host of a test build is the test thread's own.
+#[tokio::test]
+async fn a_stop_during_the_start_ends_the_message_as_stopped() {
+    let Some(agent) = signed_out_agent().await else { return };
+    agent.cli.stop_process(true).unwrap();
+    until("the program to end", || agent.cli.get_runtime_status().shellprocstatus == STATUS_DONE).await;
+    busy(&agent);
+    let (_, run_id) = fired_to(&agent).await;
+
+    agent.cli.send_input(crate::backend::blockcontroller::BlockInputUnion::signal("SIGINT"), None).unwrap();
+    until("the program to end", || agent.cli.get_runtime_status().shellprocstatus == STATUS_DONE).await;
+    crate::server::jekt_queued::settle(&agent.state).await;
+    crate::server::jekt_held::replay_pass(&agent.state).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let run = run_of(&agent, &run_id);
+    assert_eq!((run.state.as_str(), run.reason.as_str()), (run_state::MISSED, reason::STOPPED), "{run:?}");
+    assert!(agent.state.mstore.jekt_held_unread_get(&agent.uid, &run_id).unwrap().is_none());
+    assert_eq!(heard(&agent, PROMPT), 1, "not sent again");
+}
+
+async fn stopped_program(agent: &Agent) {
+    agent.cli.stop_process(true).unwrap();
+    until("the program to end", || agent.cli.get_runtime_status().shellprocstatus == STATUS_DONE).await;
+}
+
+/// A program that ends on the message each time, before beginning with it: tried the counted number of times, then the
+/// run is over and the job's next slot fires.
+// The drone host of a test build is the test thread's own.
+#[tokio::test]
+async fn a_program_that_dies_before_beginning_is_tried_a_counted_number_of_times() {
+    let Some(agent) = signed_out_agent().await else { return };
+    stopped_program(&agent).await;
+    std::fs::write(agent.log.with_file_name("log.dies"), "").unwrap();
+    let (job_id, run_id) = fired_to(&agent).await;
+    let state = &agent.state;
+    let deadline = Instant::now() + Duration::from_secs(240);
+    while state.mstore.jekt_held_unread_get(&agent.uid, &run_id).unwrap().is_some() {
+        assert!(Instant::now() < deadline, "tried {} times and still kept", heard(&agent, PROMPT));
+        let (mstore, events) = (Some(state.mstore.clone()), Some(state.event_bus.clone()));
+        crate::backend::blockcontroller::core::persist_last_failure(&agent.block, None, &mstore, &events);
+        crate::backend::reactive::start_wait::end_for_agent(&agent.uid);
+        crate::server::jekt_held::replay_pass(state).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        crate::server::jekt_queued::settle(state).await;
+    }
+    state.cron_scheduler.deliver_pending().await;
+
+    assert_eq!(heard(&agent, PROMPT), 20, "the counted tries");
+    let run = run_of(&agent, &run_id);
+    assert_eq!(run.state, run_state::MISSED, "{run:?}");
+    let job = state.mstore.cron_get(&job_id).unwrap().unwrap();
+    let next = state.cron_scheduler.fire(&job, crate::backend::cron::Slot::Scheduled(agentmux_common::time::now_ms())).await;
+    assert!(next.run_id.is_some(), "{next:?}");
+    let _ = agent.cli.stop_process(true);
+}
+
+/// A resume that fails and is retried: the retry carries the message, and the hold doesn't send it too.
+// The drone host of a test build is the test thread's own.
+#[tokio::test]
+async fn a_failed_resume_retried_reads_the_message_once() {
+    let Some(agent) = signed_out_agent().await else { return };
+    stopped_program(&agent).await;
+    std::fs::write(agent.log.with_file_name("log.stale"), "").unwrap();
+    std::fs::write(agent.log.with_file_name("log.signed-in"), "").unwrap();
+    let (_, run_id) = fired_to(&agent).await;
+    signed_in_until(&agent, "the run to finish", || run_of(&agent, &run_id).state == run_state::FINISHED).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    crate::server::jekt_held::replay_pass(&agent.state).await;
+
+    assert!(!agent.log.with_file_name("log.stale").exists(), "the resume did fail");
+    assert_eq!(heard(&agent, PROMPT), 1);
     let _ = agent.cli.stop_process(true);
 }
 

@@ -798,7 +798,7 @@ impl CronScheduler {
 
     /// One pass over this channel's pending fires. Returns how many were
     /// delivered.
-    pub(crate) async fn deliver_pending(&self) -> usize {
+    pub async fn deliver_pending(&self) -> usize {
         let Some(runs) = self.runs().cloned() else { return 0 };
         let waiting = {
             let runs = runs.clone();

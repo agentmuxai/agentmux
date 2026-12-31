@@ -29,7 +29,7 @@ use serde_json::Value;
 
 use crate::backend::blockcontroller::waiting_typed::take_from;
 use crate::backend::message_origin::RecordOrigin;
-use crate::backend::reactive::queued_copy::QueuedCopy;
+use crate::backend::reactive::queued_copy::{QueuedCopy, Undelivered};
 
 /// Turns remembered; far more than the CLI can be behind by.
 const REMEMBERED: usize = 1024;
@@ -78,6 +78,12 @@ struct Sent {
     restarted: bool,
     /// The process was asked to end: see [`SentPrompts::end_asked`].
     asked: bool,
+    /// A turn is open, or about to be: what is written now joins it or waits behind it.
+    open: bool,
+    /// The program has begun a turn: it is past its start.
+    began: bool,
+    /// Copies ended while their turn may still run. Their mark goes with the turn.
+    acted: Vec<QueuedCopy>,
 }
 
 impl Sent {
@@ -101,6 +107,7 @@ impl Sent {
 
     /// The CLI is at the turn `uuid`: its copy ends with what the turn does.
     fn take_up(&mut self, uuid: &str) {
+        self.began = true;
         self.owed.iter_mut().filter(|o| o.uuid == uuid).for_each(|o| {
             o.begun = true;
             o.copy.turn_began();
@@ -111,13 +118,21 @@ impl Sent {
     /// taken up all it was written, once it has written something itself.
     fn end_taken(&mut self, how: impl Fn(&QueuedCopy)) {
         let all = !self.tells && self.wrote;
+        let acted = &mut self.acted;
         self.owed.retain(|o| {
             let taken = o.begun || all;
             if taken {
                 how(&o.copy);
+                acted.push(o.copy.clone());
             }
             !taken
         });
+    }
+
+    /// The turn is over: no stop from now on is about what it had.
+    fn turn_over(&mut self) {
+        self.acted.drain(..).for_each(|copy| copy.own_turn(false));
+        self.open = false;
     }
 }
 
@@ -157,8 +172,14 @@ impl SentPrompts {
         if g.unread.len() >= REMEMBERED {
             g.unread.pop_front();
         }
+        // A turn is a message's own only with nothing in it or ahead of it at the write, and nothing written after.
+        let alone = !g.open && g.unread.is_empty() && g.owed.is_empty();
+        g.owed.iter().for_each(|o| o.copy.own_turn(false));
+        g.acted.iter().for_each(|copy| copy.own_turn(false));
+        g.open = true;
         if record.origin.copy.is_kept() {
             record.origin.copy.handed_over();
+            record.origin.copy.own_turn(alone);
             g.owed.push_back(Owed { uuid: uuid.clone(), copy: record.origin.copy.clone(), begun: false });
         }
         g.unread.push_back(Unread { uuid, line: line.to_string(), record: record.clone(), expires_at_ms, seq, read: false, late: false });
@@ -205,13 +226,21 @@ impl SentPrompts {
 
     /// The model has said or done something: what was taken up has been acted on.
     pub fn worked(&self) {
-        self.sent().end_taken(QueuedCopy::written);
+        let mut g = self.sent();
+        g.began = true;
+        g.end_taken(QueuedCopy::written);
+    }
+
+    pub fn has_begun_a_turn(&self) -> bool {
+        self.sent().began
     }
 
     /// The turn ended. `refused`: before doing anything, for the sign-in, the account or the API being unreachable.
     pub fn turn_ended(&self, refused: bool) {
         let mut g = self.sent();
+        g.began = true;
         g.end_taken(|copy| if refused { copy.refused() } else { copy.written() });
+        g.turn_over();
         // Written behind the turn that ended, and nothing else waits: the next turn is its own.
         if let (1, Some(next)) = (g.unread.len(), g.unread.front()) {
             g.owed.iter().filter(|o| o.uuid == next.uuid).for_each(|o| o.copy.own_turn(true));
@@ -220,7 +249,13 @@ impl SentPrompts {
 
     /// The person pressed Stop: what was taken up is in the conversation, and is not given again.
     pub fn stopped(&self) {
-        self.sent().end_taken(QueuedCopy::written);
+        let mut g = self.sent();
+        g.end_taken(QueuedCopy::written);
+        // Stopped during its start: what it was given for that ends as stopped, or the hold would start it again.
+        if !g.began {
+            g.owed.drain(..).for_each(|o| o.copy.undelivered(Undelivered::Stopped));
+        }
+        g.turn_over();
     }
 
     /// The process is being ended because somebody, or AgentMux, asked: that is no failed try of what it has.
@@ -234,7 +269,17 @@ impl SentPrompts {
         let mut g = self.sent();
         let counted = !(g.asked || g.restarted);
         g.end_taken(|copy| copy.again(counted));
+        g.turn_over();
         g.owed.iter().for_each(|o| o.copy.taken_back());
+    }
+
+    /// The process ended by itself and nothing follows it: what it was given and never began with goes to the hold, as a
+    /// counted try. Its copy is over then, so a line queued again later is left out (`next_queued`).
+    pub fn give_unbegun_to_hold(&self) {
+        let mut g = self.sent();
+        if !(g.asked || g.restarted) {
+            g.owed.drain(..).for_each(|o| o.copy.again(true));
+        }
     }
 
     /// The CLI threw the turn `uuid` away. Never taken up, its message goes back to the hold.
@@ -264,6 +309,7 @@ impl SentPrompts {
         self.read(uuid);
         let mut g = self.sent();
         g.tells = true;
+        g.began = true;
         g.owed.iter_mut().filter(|o| o.uuid == uuid).for_each(|o| o.begun = true);
         g.unread.retain(|u| u.uuid != uuid);
     }
@@ -288,12 +334,14 @@ impl SentPrompts {
         if g.ending {
             return;
         }
+        g.turn_over();
         let read: Vec<String> = g.unread.iter().filter(|u| u.read).map(|u| u.uuid.clone()).collect();
         g.unread.retain(|u| !u.read);
         // Nothing will say more of them, so their copies end here.
         g.owed.retain(|o| {
             let had = read.contains(&o.uuid);
             if had {
+                o.copy.own_turn(false);
                 o.copy.written();
             }
             !had
@@ -446,6 +494,48 @@ mod tests {
         let mut lines = Vec::new();
         sent.take_unread(&mut lines, |u| Some(serde_json::from_str::<Value>(&u.line).unwrap()["message"]["content"].as_str().unwrap().to_string()));
         lines
+    }
+
+    /// A stop of a message's run ends a turn only when that turn is the message's own.
+    #[test]
+    fn a_turn_is_a_messages_own_only_with_nothing_else_in_it() {
+        let written = |sent: &SentPrompts, kept: bool| {
+            let (copy, ticket) = QueuedCopy::new();
+            let mut origin = MessageOrigin::from_sender("an-agent");
+            if kept {
+                origin.copy = copy;
+            }
+            let line = json!({ "type": "user", "message": { "role": "user", "content": "x" } }).to_string();
+            (uuid_of(&sent.keep(&line, &RecordOrigin::new(origin), None, 0)), ticket)
+        };
+        let own = |what: &dyn Fn(&SentPrompts, &str)| {
+            let sent = SentPrompts::default();
+            let (uuid, ticket) = written(&sent, true);
+            what(&sent, &uuid);
+            ticket.call_back()
+        };
+        assert!(own(&|_, _| {}), "alone, into an idle program");
+        assert!(own(&|s, uuid| {
+            s.started(uuid);
+            s.worked();
+        }));
+        assert!(!own(&|s, _| drop(written(s, false))), "another written before the program began with it");
+        assert!(!own(&|s, uuid| {
+            s.started(uuid);
+            s.turn_ended(false);
+        }), "its turn is over");
+
+        let sent = SentPrompts::default();
+        let (ahead, _) = written(&sent, false);
+        sent.started(&ahead);
+        let (_, behind) = written(&sent, true);
+        assert!(!behind.call_back(), "behind another's turn");
+        let sent = SentPrompts::default();
+        let (ahead, _) = written(&sent, false);
+        sent.started(&ahead);
+        let (_, next) = written(&sent, true);
+        sent.turn_ended(false);
+        assert!(next.call_back(), "the turn ahead ended: the next is its own");
     }
 
     /// A written turn keeps its message's copy until the model acts on it, or the turn ends; refused, or cut off with the
