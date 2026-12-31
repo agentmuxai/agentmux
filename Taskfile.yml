@@ -466,8 +466,8 @@ tasks:
             # build stops rather than stage the raw agentmux-cef.exe.
             - cmd: pwsh -Command "
                 New-Item -ItemType Directory -Force -Path dist/cef | Out-Null;
-                if (-not (Test-Path '{{.TARGET_DIR}}/release/bootstrap.exe')) {
-                  Write-Host 'ERROR - no bootstrap.exe in the release build, so the host would run without the renderer sandbox';
+                if (-not ((Test-Path '{{.TARGET_DIR}}/release/bootstrap.exe') -and (Test-Path '{{.TARGET_DIR}}/release/bootstrapc.exe'))) {
+                  Write-Host 'ERROR - bootstrap.exe or bootstrapc.exe is not in the release build, so the host would run without the renderer sandbox';
                   exit 1
                 };
                 Copy-Item '{{.TARGET_DIR}}/release/bootstrap.exe'    dist/cef/agentmux-cef.exe -Force;

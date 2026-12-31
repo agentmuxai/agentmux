@@ -11,8 +11,8 @@
 #     pinned runtime itself, downloaded, with --download-runtime (Linux and Windows; macOS's framework is not needed to
 #     build the wrapper);
 #   - an archive.json that names the kit's CEF line, which cef-dll-sys checks against its own version.
-# A Windows directory without bootstrap.exe is an error: it is the sandbox's launcher, and a build without it
-# runs the renderer unsandboxed.
+# A Windows directory without bootstrap.exe and bootstrapc.exe is an error: they are the sandbox's launchers,
+# and a build without them runs the renderer unsandboxed.
 # It prints the directory on the last line, so a workflow can `echo "CEF_PATH=$(...)" >> "$GITHUB_ENV"`.
 #
 # The kit's release tag (CEF_SDK_TAG) and, per platform, its asset name and sha256 (CEF_SDK_<PLATFORM>_ASSET and
@@ -149,9 +149,13 @@ elif [ -n "$runtime" ] && [ "$runtime" != "--download-runtime" ]; then
   cp -R "$runtime/." "$dest/"
 fi
 
-if [ "$platform" = "windows" ] && [ ! -f "$dest/bootstrap.exe" ]; then
-  echo "ERROR: no bootstrap.exe from the SDK kit or the runtime: a Windows build without it has no renderer sandbox" >&2
-  exit 1
+if [ "$platform" = "windows" ]; then
+  for launcher in bootstrap.exe bootstrapc.exe; do
+    if [ ! -f "$dest/$launcher" ]; then
+      echo "ERROR: no $launcher from the SDK kit or the runtime: a Windows build without it has no renderer sandbox" >&2
+      exit 1
+    fi
+  done
 fi
 
 # archive.json: the name's version part is the CEF line with a pre-release tag, so it never exceeds the version

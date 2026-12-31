@@ -56,13 +56,16 @@ done
 # `--features sandbox`) produces CEF's `bootstrap.exe` plus the cdylib
 # `agentmux_cef.dll`; the host entry point is bootstrap (renamed), which loads
 # the DLL and passes a real `sandbox_info` to `CefExecuteProcess`.
-# A package is always sandboxed: without bootstrap.exe the host would run with no
-# renderer sandbox, so there is nothing to package.
-if [ ! -f target/release/bootstrap.exe ] || [ ! -f target/release/agentmux_cef.dll ]; then
-    echo "ERROR: target/release/bootstrap.exe and agentmux_cef.dll are both needed for the sandboxed host." >&2
-    echo "       Re-run 'task build:host' (default 'sandbox' feature) and retry." >&2
-    exit 1
-fi
+# A package is always sandboxed: without CEF's launchers the host would run with no
+# renderer sandbox, so there is nothing to package. bootstrapc.exe (the console
+# launcher) is not shipped; a build without it took an incomplete CEF directory.
+for f in target/release/bootstrap.exe target/release/bootstrapc.exe target/release/agentmux_cef.dll; do
+    if [ ! -f "$f" ]; then
+        echo "ERROR: $f is missing, so the sandboxed host cannot be packaged." >&2
+        echo "       Re-run 'task build:host' (default 'sandbox' feature) and retry." >&2
+        exit 1
+    fi
+done
 
 # Refuse to wipe a portable that's currently running. Without this guard,
 # `rm -rf "$PORTABLE"` will silently delete the on-disk files of a live
