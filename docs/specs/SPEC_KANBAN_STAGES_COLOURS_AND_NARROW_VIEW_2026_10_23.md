@@ -213,7 +213,7 @@ Seven themes override one or two of these where two still met, or one didn't rea
   - a faint wash behind its cards;
   - a square before the column's name, and the dot in the section bar.
 - **Cards** stand off the wash with a tint of the text colour, never a stage's colour: their left edge stays the agent's (§7.2). A title is bold and cut after three lines; the number and age sit above it. Who asked shows only when it wasn't you, and the repository only when the board has more than one.
-- **Wide heads** show the count alone (and "over N" past the Review limit); Review's other statistics are on hover. The narrow list shows them all.
+- **Wide heads** show the count alone ("60/20" past the Review limit; a filtered count gets a warning icon instead); Review's other statistics are on hover. The narrow list shows them all.
 - **Contrast:** header text and card text read in every theme with any stage colour on any stage (`themes/kanban-look-contrast.test.ts`).
 - **Themes:** a theme where two of these collide or don't read on its surface overrides the alias in its own `themes/*.scss`. A test (`view/warden-kanban/kanban-stage-colours.test.ts`), modelled on `view/tower/process-kind-colours.test.ts`, checks two things in every theme, light and dark (a light theme with theme.scss's light-polarity block applied):
   - the eight stay apart (a minimum OKLCH distance);
@@ -222,14 +222,14 @@ Seven themes override one or two of these where two still met, or one didn't rea
 ### 7.2 Each card's agent colour
 
 - **The agent's colour, as its pane shows it:**
-  - **Card:** a 3 px left stripe in the agent's `border` role colour.
+  - **Card:** a 4 px left stripe in the agent's `border` role colour.
   - **Agent chip:** its dot in the `identity` role colour.
   - **Backlog and Spec'd agent groups:** the group header gets a dot in the agent's colour too.
 - **How the frontend gets it:**
   1. **The agent has a pane here:** `blockRoleColor(blockMeta, isLightThemeActive(), role, { widget: false })` on its block (`KanbanAgent.block_id`), exactly as Swarm and Tower do. This includes a colour the operator picked in the pane's Pane Color menu.
   2. **No pane here** (closed, another instance, not registered): srv sends the stored `ui:color` hex on the board's agent rows. The frontend passes it through the same role mapping, as `{ "frame:activebordercolor": hex }`, so it is theme-tuned the same way.
      - **Which agents:** srv adds `color` to `KanbanAgent`, and an `agents_by_uid` map on the board for each task's `target_agent_uid` and `claimed_by_uid` that has no registration. The lookup is the uid's `ui:color` entry; the uid is the definition id.
-  3. **Neither:** a task targeted by name only, a group, or Anyone. There's no stripe colour: the card uses `--border-color`.
+  3. **Neither:** a task targeted by name only, a group, or Anyone. There's no stripe colour: the stripe is a 30 % mix of the text colour.
 - **The fallback:** not Tower's `pickAgentColor(name)`. It hashes the name, while the stored colour was hashed from the definition id, so it would show a colour the agent doesn't have.
 - **Untracked cards** carry their agent's colour the same way, since they have a block.
 
@@ -246,8 +246,8 @@ The rule, already the Kanban's and the UI kit's (`Pill.tsx`, `SPEC_TOWER_AGENT_C
 - **Starts after:** the hourglass pill "after #N", or the "spec #N · state" pill (§4.4). Unchanged in meaning.
 - **Review over the soft limit:**
   - Today the count turns amber, which would vanish on Review's own yellow header.
-  - It becomes words plus an icon: "5 · over 4" with `triangle-exclamation`, in `--warning-color` and bold.
-  - The text alone says it.
+  - It becomes "5/4" in the warning colour, bold. A count that a search or a lane has narrowed gets `triangle-exclamation` instead.
+  - The hover text says it in words.
 
 ### 7.4 The CI checks this must pass
 

@@ -253,6 +253,8 @@ $stage: var(--kanban-stage, var(--border-color));
     // The narrow head wraps as before; the wide head's one-line rules are undone here.
     .kanban-board .kanban-column__head {
         flex-wrap: wrap;
+        padding: var(--space-1) var(--space-2);
+        column-gap: var(--space-1);
     }
 
     .kanban-board .kanban-column__count {
@@ -272,8 +274,6 @@ $stage: var(--kanban-stage, var(--border-color));
         // In a 168px pane at 200% the column is 84px and an 18px "Research" was 6px past it.
         // Cap the heading to the column so that word stays whole and inside; a wider pane keeps the setting.
         font-size: min(var(--kanban-heading-size), 13cqw);
-        // Capitals are wide: the spacing goes where the room does.
-        letter-spacing: normal;
         line-height: var(--leading-tight);
         // A short name stays whole words and keeps its own width. `break-word` on every label
         // turned "Backlog" into "Backl/og" at 168 px / 200%. Only `--break` (a word longer than
@@ -288,6 +288,11 @@ $stage: var(--kanban-stage, var(--border-color));
         &--break {
             min-width: 0;
             overflow-wrap: break-word;
+        }
+
+        // The fold arrow, not against the name.
+        > i {
+            margin-right: var(--space-1);
         }
 
         // The stage's dot grows with the label and stays on the first line.
@@ -385,6 +390,10 @@ $stage: var(--kanban-stage, var(--border-color));
 // shrink or wrap. The narrow list wraps again (container query).
 .kanban-column__head {
     @include color-section.framed-head($stage);
+
+    // The room goes to the stage's name: at 1440px with every column open "In Research" is cut without it.
+    padding: var(--space-1) var(--space-0-5) var(--space-1) var(--space-1);
+    column-gap: var(--space-0-5);
 }
 
 // Secondary and accent colours don't read on a tinted head.
@@ -393,13 +402,17 @@ $stage: var(--kanban-stage, var(--border-color));
     color: var(--main-text-color);
 }
 
+// The two buttons touch; each keeps its 24px target.
+.kanban-column__head .kanban-column__collapse {
+    margin-left: calc(-1 * var(--space-0-5));
+}
+
 // The stage's dot is beside its name.
 .kanban-column__label {
     @include color-section.label($stage);
 
     color: var(--main-text-color);
     font-weight: 700;
-    letter-spacing: 0.06em;
     text-transform: uppercase;
     // Wide heads: one line, ellipsis before the controls (D11). The name gives up room first, down to a
     // readable minimum (about four characters plus its dot); then the count's extra statistics shrink. The
@@ -415,7 +428,7 @@ $stage: var(--kanban-stage, var(--border-color));
     // In a block label the dot is an inline-block box, so its mixin width and height apply.
     &::before {
         display: inline-block;
-        margin-right: var(--space-1);
+        margin-right: var(--space-0-5);
         border-radius: var(--radius-sm);
         vertical-align: middle;
     }
@@ -433,9 +446,8 @@ $stage: var(--kanban-stage, var(--border-color));
     align-self: flex-start;
 }
 
-// The count sits after the name and before the controls. Its text starts with the number, so when it
-// has to shrink (Review's spec count, oldest age and over-limit text at a 160px column) the ellipsis trims
-// the extra statistics first. The sort button and collapse chevron are flex: none, so they stay inside.
+// The count sits after the name and before the controls. Its text starts with the number (and the limit
+// when over it), so an ellipsis trims the extra statistics first. The buttons are flex: none and stay inside.
 .kanban-column__count {
     margin-left: auto;
     flex: 0 1 auto;
@@ -534,7 +546,7 @@ $stage: var(--kanban-stage, var(--border-color));
     color: var(--main-text-color);
 }
 
-// A wide head shows the number (and "over" when it is); the other statistics are on hover.
+// A wide head shows the number ("60/20" over the limit); the other statistics and the words are on hover.
 .kanban-column__more {
     display: none;
 }
@@ -712,6 +724,22 @@ $stage: var(--kanban-stage, var(--border-color));
     gap: var(--space-1);
 }
 
+// The accent alone is below 4.5:1 on the raised card in some themes.
+.kanban-card__text,
+.kanban-card__reason,
+.kanban-card__note {
+    a {
+        color: color-mix(in srgb, var(--accent-color) 45%, var(--main-text-color));
+    }
+}
+
+// A pill's words end in an ellipsis; the pill itself is a flex box, which can't draw one.
+.kanban-card__spec {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 // A held task whose pull requests have all merged: it waits on its holder.
 .kanban-card__waiting {
     display: flex;
@@ -809,9 +837,9 @@ $stage: var(--kanban-stage, var(--border-color));
     color: var(--secondary-text-color);
 }
 
-// The age's hover target is larger than its text, without moving the foot: the padding is taken back by the margin.
+// The age's hover target is larger than its text, without moving the top row: the margin takes the padding back.
 .kanban-card__age {
-    // A short label stays whole: the card's rule for long words would let it split beside a long requester.
+    // A short label stays whole: the card's rule for long words would let it split.
     white-space: nowrap;
     padding: var(--space-1) 0 var(--space-1) var(--space-2);
     margin: calc(-1 * var(--space-1)) 0;

@@ -104,6 +104,7 @@ vi.mock("./kanban-board", () => ({
                 narrow: p.narrow,
                 collapsed: p.collapsed,
             });
+        (h as any).oneRepository = () => p.oneRepository;
         return (
             <div class="stub-board" data-id={id}>
                 <pre>{shown()}</pre>
@@ -570,5 +571,13 @@ describe("the narrow layout", () => {
         h.log.push(`${KANBAN_NARROW_PX + 1} px: ${narrow()}`);
         view.unmount();
         await expect(out()).toMatchFileSnapshot(snap("narrow"));
+    });
+});
+
+describe("the repository on cards", () => {
+    it("does not call a board one repository when some of its tasks have none", async () => {
+        h.board.tasks = [task(1, "open"), task(2, "open", {}, { repo: "" })];
+        await mount();
+        expect((h as any).oneRepository()).toBe(false);
     });
 });

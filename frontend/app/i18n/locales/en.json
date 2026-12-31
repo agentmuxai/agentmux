@@ -10046,7 +10046,6 @@
     "kanbanBoard.column.moreThan": "More than {{n}} waiting for review",
     "kanbanBoard.column.specs.one": "{{count}} spec",
     "kanbanBoard.column.specs.other": "{{count}} specs",
-    "kanbanBoard.column.over": "over {{n}}",
     "kanbanBoard.column.cancelled": "Cancelled · {{n}}",
     "kanbanBoard.column.showOlder": "Show older finished tasks",
     "kanbanBoard.boards.allAgents": "All agents",
