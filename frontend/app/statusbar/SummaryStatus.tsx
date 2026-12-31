@@ -72,7 +72,9 @@ function SummaryPartView(props: { summary: Accessor<Summary>; part: BarPart }): 
                     data-operator-only={props.part === "vault" ? "" : undefined}
                     data-operator-item={props.part === "vault" ? "" : undefined}
                 >
-                    <span class="status-summary__count">{count()}</span>
+                    <span class="status-summary__count sb" data-field="summary">
+                        <span class="sb-n">{count()}</span>
+                    </span>
                 </Button>
             </div>
             <Show when={open()}>

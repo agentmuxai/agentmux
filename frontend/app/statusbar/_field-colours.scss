@@ -1,0 +1,71 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// Each status bar field has a hue on its name, its number is bright and its unit dimmer (StatusTint.tsx). Colour
+// never carries it alone: every field keeps its name or icon. field-colours.test.ts measures the values below on
+// every theme: readable on the bar, and no hue that looks like the warning or error colour.
+.status-bar {
+    --sb-a: var(--syntax-keyword);
+    --sb-b: var(--syntax-function);
+    // Green-teal: operator alone reads as function's blue, string alone as several themes' warning.
+    --sb-c: color-mix(in srgb, var(--syntax-string) 40%, var(--syntax-operator));
+    --sb-unit: var(--secondary-text-color);
+}
+
+// Themes whose own warning or error colour sits on one of those hues.
+:root[data-theme="omarchy-lumon"] .status-bar {
+    --sb-b: var(--syntax-string);
+    --sb-c: color-mix(in srgb, var(--syntax-keyword) 50%, var(--main-text-color));
+}
+
+:root[data-theme="omarchy-lupine"] .status-bar {
+    --sb-a: color-mix(in srgb, var(--syntax-keyword) 50%, var(--main-text-color));
+    --sb-b: color-mix(in srgb, var(--syntax-string) 90%, var(--main-text-color));
+    --sb-c: color-mix(in srgb, var(--syntax-string) 50%, var(--main-text-color));
+}
+
+:root[data-theme="omarchy-vantablack"] .status-bar {
+    --sb-c: var(--syntax-string);
+}
+
+// Themes whose dim text is almost as bright as their text: a unit would read as part of the number.
+:root:is([data-theme="omarchy-last-horizon"], [data-theme="omarchy-miasma"], [data-theme="omarchy-solitude"]) .status-bar {
+    --sb-unit: color-mix(in srgb, var(--main-text-color) 76%, var(--main-bg-color));
+}
+
+// Rose Pine's dim text, too, but it has less room before a unit can no longer be read.
+:root[data-theme="omarchy-rose-pine"] .status-bar {
+    --sb-unit: color-mix(in srgb, var(--main-text-color) 90%, var(--main-bg-color));
+}
+
+:root[data-theme="omarchy-miasma"] .status-bar {
+    --sb-c: color-mix(in srgb, var(--syntax-string) 20%, var(--syntax-operator));
+}
+
+// Which field takes which hue. Neighbours in the bar never share one.
+.status-bar .sb {
+    --sb-hue: var(--sb-b);
+
+    &:is([data-field="mem"], [data-field="net"], [data-field="history"]) {
+        --sb-hue: var(--sb-a);
+    }
+
+    &:is([data-field="gpu"], [data-field="free"], [data-field="host"]) {
+        --sb-hue: var(--sb-c);
+    }
+}
+
+// A warning or error reading keeps its one colour, all of it.
+.status-bar .sb:not([style*="warning-text"] .sb):not([style*="error-text"] .sb) {
+    .sb-l {
+        color: var(--sb-hue);
+    }
+
+    .sb-n {
+        color: var(--main-text-color);
+    }
+
+    .sb-u {
+        color: var(--sb-unit);
+    }
+}
