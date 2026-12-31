@@ -384,6 +384,9 @@ impl RunLedger {
         // A one-time job has no later slot to make up for one its agent was away for: it waits, as `latest` does.
         let latest = job.catch_up == CATCH_UP_LATEST || job.trigger_kind == definition::trigger_kind::ONCE;
         let result = match outcome {
+            // Its message is kept: only the hold says how it goes, whatever the delivery answered. It was recorded as
+            // waiting when it was kept, and it may have landed since.
+            _ if self.keeps_message(run_id) => Ok(()),
             FireOutcome::Delivered { block_id } => {
                 self.mark_running(run_id, &job.target_uid, block_id.as_deref().unwrap_or(""), delivery_started_ms);
                 Ok(())
@@ -395,8 +398,6 @@ impl RunLedger {
             FireOutcome::Missed { reason: MissReason::TargetMissing } => {
                 self.store.job_run_skip(run_id, reason::TARGET_MISSING, 1, now).map(drop)
             }
-            // Recorded when the message was kept, and it may have landed since.
-            FireOutcome::Held if self.keeps_message(run_id) => Ok(()),
             // Not over: no retry, which would send a second copy.
             FireOutcome::Held => self.record_held(run_id, now),
             // No retry, which would send a second copy.
@@ -430,12 +431,12 @@ impl RunLedger {
     pub fn record_pending_delivery(&self, run: &JobRun, outcome: &FireOutcome, delivery_started_ms: i64) {
         let now = now_ms();
         let result = match outcome {
+            _ if self.keeps_message(&run.id) => Ok(()),
             FireOutcome::Delivered { block_id } => {
                 self.mark_running(&run.id, &run.target_agent_uid, block_id.as_deref().unwrap_or(""), delivery_started_ms);
                 Ok(())
             }
             FireOutcome::Missed { .. } => self.wait_again(&run.id, now),
-            FireOutcome::Held if self.keeps_message(&run.id) => Ok(()),
             FireOutcome::Held => self.record_held(&run.id, now),
             FireOutcome::PassedOn => self.close_passed_on(&run.id, now),
             FireOutcome::Failed { error } if retry_later(error) => self.wait_again(&run.id, now),

@@ -78,6 +78,10 @@ pub(crate) async fn inbox(state: &AppState, uid: &str, peek: bool) -> Result<Inb
 
     let mut messages = Vec::with_capacity(rows.len());
     for row in &rows {
+        // A job's message that is no longer wanted is taken back here, as by the replay.
+        if super::job_actions::held_send(state, row) == crate::backend::cron::HeldSend::Dropped {
+            continue;
+        }
         // A withheld message releases nothing, not even its file list, so its files are not prepared.
         let withheld = held_requires_stop(row);
         if withheld && !peek {

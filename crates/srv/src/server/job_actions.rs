@@ -15,10 +15,13 @@ use crate::backend::cron::ActionOutcome;
 use crate::backend::jobs;
 use crate::backend::jobs::definition::Action;
 use crate::backend::reactive::sanitize::{neutralize_markers, sanitize_message};
+use crate::backend::reactive::types::DroneRun;
 use crate::backend::storage::cron::CronJob;
+use crate::backend::storage::job_runs::JobRun;
 use crate::backend::storage::store::Store;
 use crate::backend::storage::work_board::{requested, NewCard, WorkEvent};
 use crate::backend::storage::work_queue::{work_state, WorkItem};
+use crate::backend::storage::StoreError;
 
 use super::AppState;
 
@@ -121,14 +124,21 @@ pub(crate) async fn run_action(state: &AppState, job: CronJob, run_id: &str) -> 
             if let Some(run_on) = run_on {
                 return super::drone_run_on::start(state, &job, run_id, &drone_id, &run_on, trigger).await;
             }
-            note_drone_owner(state, run_id, &drone_id);
+            note_sender(state, run_id, &drone_id);
             let cap = state.cron_scheduler.runs().map(|l| l.run_cap_usd(&job));
-            match super::drone_handlers::start_job_drone_run(state, &drone_id, trigger, (run_id, cap)).await {
+            let outcome = match super::drone_handlers::start_job_drone_run(state, &drone_id, trigger, (run_id, cap)).await {
                 Ok(super::drone_handlers::JobDroneStart::Started) => ActionOutcome::Drone,
-                Ok(super::drone_handlers::JobDroneStart::MessageDelivered { block_id }) => delivered(state, run_id, block_id),
+                Ok(super::drone_handlers::JobDroneStart::MessageDelivered { block_id }) => ActionOutcome::MessageDelivered { block_id },
                 Err(e) if e.contains("agent not found") => ActionOutcome::TargetStopped,
                 Err(e) if e.contains(crate::drone::executor::blocks::message::HELD_MARK) => held_outcome(&state.mstore, run_id),
                 Err(e) => ActionOutcome::Failed(e),
+            };
+            // Written to its agent and kept (`jekt_queued`): it is not delivered until the agent acts on it, and whatever
+            // the delivery answered, only the hold says how it goes.
+            if state.cron_scheduler.runs().is_some_and(|ledger| ledger.keeps_message(run_id)) {
+                ActionOutcome::MessageHeld
+            } else {
+                outcome
             }
         }
         Ok(other) => ActionOutcome::Failed(format!("action kind {} has nothing to run here", other.kind())),
@@ -136,65 +146,75 @@ pub(crate) async fn run_action(state: &AppState, job: CronJob, run_id: &str) -> 
     }
 }
 
-/// A message written to its agent and kept (`jekt_queued`) is not delivered until the agent acts on it.
-fn delivered(state: &AppState, run_id: &str, block_id: Option<String>) -> ActionOutcome {
-    if state.cron_scheduler.runs().is_some_and(|ledger| ledger.keeps_message(run_id)) {
-        ActionOutcome::MessageHeld
-    } else {
-        ActionOutcome::MessageDelivered { block_id }
-    }
-}
-
-/// Noted in a run's links at its first fire: who owns the drone it sends with. A message kept for later goes only
-/// while that holds.
+/// Noted in a run's links when it sends with a one-Message drone: who owns the drone (at its first send) and who the
+/// message is from (at this send, whose words are the ones kept). A message kept for later goes only while that owner
+/// holds, under those names.
 const SEND_OWNER: &str = "send_owner";
+const SEND_AUTHORS: &str = "send_authors";
 
-fn note_drone_owner(state: &AppState, run_id: &str, drone_id: &str) {
+fn note_sender(state: &AppState, run_id: &str, drone_id: &str) {
     use crate::drone::access::DroneAccessStore;
     let Some(ledger) = state.cron_scheduler.runs() else { return };
-    if job_run(state, run_id).is_none_or(|run| run.links.get(SEND_OWNER).is_some())
-        || crate::server::drone_handlers::one_step_kind_of(state, drone_id).as_deref() != Some("message")
-    {
+    let Ok(Some(run)) = job_run(state, run_id) else { return };
+    if crate::server::drone_handlers::one_step_kind_of(state, drone_id).as_deref() != Some("message") {
         return;
     }
     let Ok(access) = state.id_store.access_get(drone_id) else { return };
-    if let Err(e) = ledger.store().job_run_add_links(run_id, &serde_json::json!({ SEND_OWNER: access.owner })) {
-        tracing::warn!(run_id, error = %e, "jobs: couldn't note who owns a run's drone");
+    let (owner, editor) = crate::drone::executor::blocks::message::authors(&*state.id_store, drone_id);
+    let mut links = serde_json::json!({ SEND_AUTHORS: [owner, editor] });
+    if run.links.get(SEND_OWNER).is_none() {
+        links[SEND_OWNER] = serde_json::json!(access.owner);
+    }
+    if let Err(e) = ledger.store().job_run_add_links(run_id, &links) {
+        tracing::warn!(run_id, error = %e, "jobs: couldn't note who a run's message is from");
     }
 }
 
-/// The job run whose id `run_id` is, when it is one.
-fn job_run(state: &AppState, run_id: &str) -> Option<crate::backend::storage::job_runs::JobRun> {
-    let run = state.cron_scheduler.runs()?.store().job_run_get(run_id).ok().flatten()?;
-    (run.job_source == jobs::SOURCE_CRON).then_some(run)
+/// The job run whose id `run_id` is, when it is one. `Err` when that can't be read just now.
+fn job_run(state: &AppState, run_id: &str) -> Result<Option<JobRun>, StoreError> {
+    let Some(ledger) = state.cron_scheduler.runs() else { return Ok(None) };
+    Ok(ledger.store().job_run_get(run_id)?.filter(|run| run.job_source == jobs::SOURCE_CRON))
 }
 
-/// The proof of the drone that sends `run`'s message, from its job and that drone as they are now; `None` when the
-/// drone no longer sends it: it is gone, is no longer one message, or has a new owner.
-fn drone_of_run(state: &AppState, run: &crate::backend::storage::job_runs::JobRun) -> Option<crate::backend::reactive::types::DroneRun> {
+fn noted(run: &JobRun) -> bool {
+    run.links.get(SEND_OWNER).is_some() && run.links.get(SEND_AUTHORS).is_some()
+}
+
+/// Whether run `run_id` says who its message is from. Only then is its message kept: a later send is proven from that.
+pub(crate) fn sender_noted(state: &AppState, run_id: &str) -> bool {
+    job_run(state, run_id).ok().flatten().is_some_and(|run| noted(&run))
+}
+
+/// The proof of the drone that sends `run`'s message, from its job and that drone as they are now. `Ok(None)` when the
+/// drone no longer sends it: it is gone, is no longer one message, or has a new owner. `Err` when that can't be read
+/// just now, which drops nothing.
+fn drone_of_run(state: &AppState, run: &JobRun) -> Result<Option<DroneRun>, StoreError> {
+    use crate::backend::storage::drone_store::DroneStore;
     use crate::drone::access::DroneAccessStore;
-    let job = super::cron::jobs_store(state)?.cron_get(&run.job_id).ok().flatten()?;
-    let Ok(Action::Drone { drone_id, .. }) = serde_json::from_value::<Action>(job.action) else { return None };
-    if crate::server::drone_handlers::one_step_kind_of(state, &drone_id).as_deref() != Some("message") {
-        return None;
+    let Some(jobs_store) = super::cron::jobs_store(state) else { return Ok(None) };
+    let Some(job) = jobs_store.cron_get(&run.job_id)? else { return Ok(None) };
+    let Ok(Action::Drone { drone_id, .. }) = serde_json::from_value::<Action>(job.action) else { return Ok(None) };
+    let Some(drone) = state.id_store.drone_get(&drone_id)? else { return Ok(None) };
+    if super::drone_handlers::one_step_kind(&drone.graph).as_deref() != Some("message")
+        || Some(state.id_store.access_get(&drone_id)?.owner.as_str()) != run.links[SEND_OWNER].as_str()
+    {
+        return Ok(None);
     }
-    if state.id_store.access_get(&drone_id).ok()?.owner != run.links[SEND_OWNER].as_str()? {
-        return None;
-    }
-    let (owner, editor) = crate::drone::executor::blocks::message::authors(&*state.id_store, &drone_id);
+    let author = |at: usize| run.links[SEND_AUTHORS][at].as_str().unwrap_or_default().to_string();
     let run_id = run.links["drone_run_id"].as_str().unwrap_or_default().to_string();
-    Some(crate::backend::reactive::types::DroneRun { drone_id, run_id, job_run_id: run.id.clone(), owner, editor })
+    Ok(Some(DroneRun { drone_id, run_id, job_run_id: run.id.clone(), owner: author(0), editor: author(1) }))
 }
 
-/// A job's held message is proven by the ledger and its drone as they are when it is sent, never by what is stored
-/// with the message.
-pub(crate) fn prove_from_schedule(state: &AppState, req: &mut crate::backend::reactive::types::InjectionRequest) {
+/// A job's held message is proven by its run and drone as they are when it is sent, never by what is stored with the
+/// message. `Err` when they can't be read just now: it waits.
+pub(crate) fn prove_from_schedule(state: &AppState, req: &mut crate::backend::reactive::types::InjectionRequest) -> Result<(), StoreError> {
     let id = req.request_id.as_deref().unwrap_or_default();
-    let Some(run) = job_run(state, id).filter(|run| run.links.get(SEND_OWNER).is_some()) else { return };
-    req.drone_run = drone_of_run(state, &run).map(Box::new);
+    let Some(run) = job_run(state, id)?.filter(noted) else { return Ok(()) };
+    req.drone_run = drone_of_run(state, &run)?.map(Box::new);
     req.source_agent = Some(crate::backend::reactive::types::DRONE_SENDER.to_string());
     req.delivery_tier = Some("host".to_string());
     (req.sig_verified, req.lan_verified, req.channel_verified) = (None, None, None);
+    Ok(())
 }
 
 /// What the run of a one-step Message job whose message came back held is recorded as. It waits only while this computer
@@ -218,20 +238,24 @@ pub(crate) fn is_a_jobs(row: &crate::backend::storage::jekt_held::HeldJekt) -> b
 /// Whether the held message `row` may be sent now: a job's is taken back once its job is paused or deleted.
 pub(crate) fn held_send(state: &AppState, row: &crate::backend::storage::jekt_held::HeldJekt) -> crate::backend::cron::HeldSend {
     use crate::backend::cron::HeldSend;
-    let run = job_run(state, &row.request_id);
+    let Ok(run) = job_run(state, &row.request_id) else { return HeldSend::Wait };
     if run.is_none() && row.source_agent != crate::backend::reactive::types::DRONE_SENDER {
         return HeldSend::Go;
     }
     let answer = state.cron_scheduler.held_send(&row.request_id);
-    let waiting = run.filter(|run| run.ended_at_ms.is_none() && run.links.get(SEND_OWNER).is_some());
-    match waiting {
-        Some(run) if answer != HeldSend::Dropped && drone_of_run(state, &run).is_none() => {
+    let Some(run) = run.filter(|run| answer != HeldSend::Dropped && run.is_open() && noted(run)) else { return answer };
+    match drone_of_run(state, &run) {
+        Ok(Some(_)) => answer,
+        Ok(None) => {
             if let Some(ledger) = state.cron_scheduler.runs() {
                 ledger.held_withdraw(&run.id, crate::backend::storage::job_runs::reason::DRONE_CHANGED);
             }
             HeldSend::Dropped
         }
-        _ => answer,
+        Err(e) => {
+            tracing::warn!(run_id = %run.id, error = %e, "jobs: couldn't read a held message's drone; it waits");
+            HeldSend::Wait
+        }
     }
 }
 
@@ -454,7 +478,7 @@ fn registered_on_this_computer(state: &AppState, agent: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::reactive::types::{DroneRun, InjectionRequest};
+    use crate::backend::reactive::types::InjectionRequest;
     use crate::server::jekt_hold::held_row;
 
     #[tokio::test]

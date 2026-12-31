@@ -60,8 +60,10 @@ pub(super) fn keep(state: &AppState, req: &InjectionRequest, id: &str, uid: &str
         return;
     }
     let now = agentmux_common::time::now_ms();
-    // The run of a one-Message job: it waits with its message, and runs once the agent acts on it.
-    let job = super::jekt_hold::is_one_step_message(state, req) && req.drone_run.as_ref().is_some_and(|run| run.job_run_id == id);
+    // The run of a one-Message job: it waits with its message, and runs once the agent acts on it. A one-Message drone's
+    // message is kept only for such a run, and only when the run says who it is from.
+    let one_step = super::jekt_hold::is_one_step_message(state, req);
+    let job = one_step && req.drone_run.as_ref().is_some_and(|run| run.job_run_id == id) && super::job_actions::sender_noted(state, id);
     let runs = state.cron_scheduler.runs().filter(|_| job);
     // A row here already is one the replay is sending, from when it took it: read before the claim is renewed.
     let replayed_at = runs.and_then(|_| state.mstore.jekt_held_unread_get(uid, id).ok().flatten()).map(|row| row.claimed_at_ms);
@@ -69,7 +71,7 @@ pub(super) fn keep(state: &AppState, req: &InjectionRequest, id: &str, uid: &str
     let mut kept = state.mstore.jekt_held_claim_queued(id, uid, now);
     if matches!(kept, Ok(false)) {
         // One the hold could not give back as it came has no copy, and that is no fault.
-        if !may_keep(state, req) || runs.is_some_and(|runs| !runs.may_keep_message(id)) {
+        if !may_keep(state, req) || (one_step && runs.is_none()) || runs.is_some_and(|runs| !runs.may_keep_message(id)) {
             return;
         }
         let mut row = super::jekt_hold::held_row(req, id.to_string(), now);

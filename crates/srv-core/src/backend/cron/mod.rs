@@ -904,7 +904,13 @@ impl CronScheduler {
         // A pause ended it while it was held, or while it was being held.
         let called_off = run.state == job_runs::state::PENDING && run.reason == job_runs::reason::PAUSED && run.ended_at_ms.is_some();
         if !waits && !called_off {
-            return HeldSend::Go;
+            if run.is_open() {
+                return HeldSend::Go;
+            }
+            // Over, and its copy not yet removed (AgentMux ended between the two, or the run was ended as the copy was
+            // made): nothing waits for it, and it is not sent.
+            runs.held_withdraw(run_id, &run.reason);
+            return HeldSend::Dropped;
         }
         let taken_back = match jobs_store.cron_get(&run.job_id) {
             _ if called_off => Some(job_runs::reason::PAUSED),

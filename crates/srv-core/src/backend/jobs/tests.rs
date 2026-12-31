@@ -548,6 +548,35 @@ async fn latest_keeps_one_pending_fire_and_delivers_it_once() {
     assert_eq!(rig.fire_count("j-latest"), 1, "a delivered pending fire counts");
 }
 
+/// Once a run's message is kept, only the hold says how it goes: no answer of the delivery ends the run, which would
+/// send it twice, and a run that is over sends nothing, whatever copy is left.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kept_message_is_the_holds_to_decide_and_an_ended_run_sends_none() {
+    use crate::backend::cron::{FireOutcome, HeldSend, MissReason};
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap());
+    let rig = rig_with(dir, store, Some(Arc::new(Store::open_in_memory().unwrap())));
+    let mut job = test_job("j-kept", "", "AgentY", "uid-y", "uid-creator");
+    job.action_kind = "drone".to_string();
+    rig.store.cron_create(&job).unwrap();
+    rig.sched.install_actions(Arc::new(|_, _| Box::pin(async { crate::backend::cron::ActionOutcome::MessageHeld })));
+    let id = rig.sched.run_now(&job, "operator").await.run_id.unwrap();
+    let ledger = rig.sched.runs().unwrap();
+    ledger.message_kept(&id, None);
+
+    for outcome in [FireOutcome::Failed { error: "refused".to_string() }, FireOutcome::Missed { reason: MissReason::TargetStopped }] {
+        ledger.record_delivery(&id, &job, &outcome, true, 0);
+        let run = rig.store.job_run_get(&id).unwrap().unwrap();
+        ledger.record_pending_delivery(&run, &outcome, 0);
+        let run = rig.store.job_run_get(&id).unwrap().unwrap();
+        assert_eq!((run.state.as_str(), run.reason.as_str(), run.ended_at_ms), (state::PENDING, reason::HELD, None), "{outcome:?}");
+    }
+    assert_eq!(rig.sched.held_send(&id), HeldSend::Go);
+
+    ledger.message_stopped(&id);
+    assert_eq!(rig.sched.held_send(&id), HeldSend::Dropped);
+}
+
 /// A run whose message is held waits for it: no other slot sends a copy, and the run ends with the message, missed when
 /// the hold dropped it, so the job is not left waiting.
 #[tokio::test(flavor = "multi_thread")]

@@ -538,7 +538,11 @@ pub(super) async fn replay_in_order(state: &AppState, row: HeldJekt) -> ReplayOu
     // recomputed: the replay addresses the target by UID, and the slug-keyed
     // recompute would lose a forced escalation.
     let mut req = request_from_held(&row);
-    super::job_actions::prove_from_schedule(state, &mut req);
+    if let Err(e) = super::job_actions::prove_from_schedule(state, &mut req) {
+        tracing::warn!(target_uid = %row.target_uid, error = %e, "durable jekt: a job's message can't be proven now; it waits");
+        release_claim(state, &row.request_id).await;
+        return ReplayOutcome::Deferred;
+    }
     super::jekt_files::prepare(&mut req).await;
     let charged = req.clone();
     // Named, so that once the lead has been told why a try failed, the next ones say nothing.
