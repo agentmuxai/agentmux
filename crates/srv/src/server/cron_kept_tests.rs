@@ -19,14 +19,15 @@ use crate::backend::storage::job_runs::{infra, reason, state as run_state, JobRu
 /// `<log>.dies` exists it ends on reading anything else; `<log>.stale` makes one resume fail as a lost session does.
 const STUB: &str = r#"
 const fs = require("fs"); const log = process.argv[2];
+const sid = "s-" + log.replace(/[^A-Za-z0-9]/g, "").slice(-24);
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
 if (process.argv.includes("--resume") && fs.existsSync(log + ".stale")) {
-  fs.unlinkSync(log + ".stale"); process.stderr.write("No conversation found with session ID: s1\n");
+  fs.unlinkSync(log + ".stale"); process.stderr.write("No conversation found with session ID: " + sid + "\n");
   process.exitCode = 1; return;
 }
 const rl = require("readline").createInterface({ input: process.stdin });
 const life = (uuid, state) => out({ type: "command_lifecycle", command_uuid: uuid, state });
-out({ type: "system", subtype: "init", session_id: "s1" });
+out({ type: "system", subtype: "init", session_id: sid });
 rl.on("line", (line) => {
   let m; try { m = JSON.parse(line); } catch { return; }
   if (m.type !== "user") return;
@@ -37,11 +38,11 @@ rl.on("line", (line) => {
   const act = () => {
     life(m.uuid, "started");
     if (text.includes("warm up") || fs.existsSync(log + ".signed-in")) {
-      out({ type: "assistant", message: { content: [{ type: "text", text: "on it" }] }, session_id: "s1" });
-      return out({ type: "result", subtype: "success", is_error: false, result: "ok", session_id: "s1" });
+      out({ type: "assistant", message: { content: [{ type: "text", text: "on it" }] }, session_id: sid });
+      return out({ type: "result", subtype: "success", is_error: false, result: "ok", session_id: sid });
     }
-    out({ type: "assistant", error: "authentication_failed", message: { model: "<synthetic>", content: [] }, session_id: "s1" });
-    out({ type: "result", subtype: "success", is_error: true, api_error_status: 401, result: "Not logged in · Please run /login", session_id: "s1" });
+    out({ type: "assistant", error: "authentication_failed", message: { model: "<synthetic>", content: [] }, session_id: sid });
+    out({ type: "result", subtype: "success", is_error: true, api_error_status: 401, result: "Not logged in · Please run /login", session_id: sid });
   };
   const wait = () => (!text.includes("warm up") && fs.existsSync(log + ".busy") ? setTimeout(wait, 50) : act());
   wait();

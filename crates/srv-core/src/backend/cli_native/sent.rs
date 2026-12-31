@@ -250,11 +250,12 @@ impl SentPrompts {
     /// The person pressed Stop: what was taken up is in the conversation, and is not given again.
     pub fn stopped(&self) {
         let mut g = self.sent();
-        g.end_taken(QueuedCopy::written);
-        // Stopped during its start: what it was given for that ends as stopped, or the hold would start it again.
+        // Stopped during its start: what it was given for that ends as stopped, or the hold would start it again. Said
+        // first: a program not yet heard to report its turns is otherwise taken to have had all it was written.
         if !g.began {
             g.owed.drain(..).for_each(|o| o.copy.undelivered(Undelivered::Stopped));
         }
+        g.end_taken(QueuedCopy::written);
         g.turn_over();
     }
 
