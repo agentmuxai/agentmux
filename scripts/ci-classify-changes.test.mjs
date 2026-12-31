@@ -1069,6 +1069,12 @@ describe("R10 — the agentmux-cef crate's tests run when what it is built from 
         expect(classifyQueueEntry([null, "frontend/app/a.ts"]).cef).toBe(true);
     });
 
+    it("lists the scripts and pins the CEF bindings' build reads", () => {
+        for (const script of ["prepare-cef-sdk.sh", "cef-runtime-pins.sh", "windows-runtime-pin.sh"]) {
+            expect(isCefInput(`scripts/cef-build/${script}`), script).toBe(true);
+        }
+    });
+
     it("lists every file outside the crate that its sources include at compile time", () => {
         const crate = join(repo, "crates", "cef");
         const sources = (dir) =>
