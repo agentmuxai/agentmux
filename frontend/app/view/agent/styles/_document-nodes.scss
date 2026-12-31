@@ -310,6 +310,8 @@ $tool-bar-width: 3px;
         border-left: $tool-bar-width solid var(--border-color);
         border-radius: 0;
         background: $tool-backdrop;
+        // Keeps the panel's bottom margin inside the shade: collapsed out of the block it left a stripe before the next row.
+        display: flow-root;
         cursor: default;
         transition: background var(--duration-decorative-fast);
 
@@ -781,6 +783,10 @@ $tool-bar-width: 3px;
         --tool-hue-share: 20%;
     }
     [data-theme-polarity="light"] & .agent-tool-block {
+        // Faded less than on dark: at 0.7 a cancelled row's words drop near 3:1.
+        &.canceled {
+            opacity: 0.85;
+        }
         @each $state, $color in ("success": success, "failed": error, "running": warning, "pending_approval": warning) {
             &.#{$state} .agent-tool-status-icon {
                 color: color-mix(in srgb, var(--#{$color}-text-color) var(--tool-mark-share), var(--main-text-color));
