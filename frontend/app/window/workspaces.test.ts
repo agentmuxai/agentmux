@@ -293,7 +293,7 @@ describe("unsaved Editor text", () => {
         await switchWorkspace(ws("b", "Reviews"));
         expect(switched()).toBe(false);
         expect(h.pushNotification).toHaveBeenCalledWith(
-            expect.objectContaining({ type: "warning", title: "Couldn't open Reviews", message: expect.stringContaining("Another window has unsaved") })
+            expect.objectContaining({ type: "warning", title: "Couldn't open Reviews", message: expect.stringContaining("Another window has unsaved changes.") })
         );
     });
 
@@ -309,7 +309,7 @@ describe("unsaved Editor text", () => {
         await switchWorkspace(ws("b", "Reviews"));
         expect(switched()).toBe(false);
         expect(h.pushNotification).toHaveBeenCalledWith(
-            expect.objectContaining({ message: expect.stringContaining("Couldn't check another window") })
+            expect.objectContaining({ message: expect.stringContaining("Couldn't check another window for unsaved changes.") })
         );
     });
 

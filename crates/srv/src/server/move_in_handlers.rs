@@ -551,8 +551,11 @@ pub(crate) async fn handle_create(state: State<AppState>, Json(body): Json<Creat
         }
     }
     let now = agentmux_common::time::now_ms();
-    let (environment, environment_notes) =
+    let (environment, mut environment_notes) =
         super::move_in_ready::build(&state, &data_dir, &plan_id, &ready, body.workspace_id.as_deref()).await;
+    if let Err(e) = plan::write_create_failures(&data_dir, &plan_id, &failed) {
+        environment_notes.push(format!("the list of agents that were not created could not be saved: {e}"));
+    }
     let _ = manifest::refresh(&data_dir, &plan_id, now);
     let _ = vault_store::sync_plan(&data_dir, &plan_id);
     Json(json!({
@@ -661,6 +664,9 @@ fn job_block_reason(state: &AppState, plan_id: &str, job: &dream::Job) -> Option
     if job.private {
         return Some("this domain is private: its memory runs only on a local model, and this build has none".to_string());
     }
+    if job.all_left_out {
+        return Some("this agent's work is marked private or skipped, or could not be checked".to_string());
+    }
     if job.sessions.is_empty() {
         return Some("none of this agent's sessions are in the import yet".to_string());
     }
@@ -691,7 +697,8 @@ fn dream_detail(state: &AppState, dream: &Dream) -> (Vec<Value>, Value) {
         })
         .collect();
     let checks = state.id_store.dream_checks(&dream.id).unwrap_or_default();
-    let count = |wanted: &str| checks.iter().filter(|check| check.outcome == wanted).count();
+    // A line srv wrote itself was checked by nobody.
+    let count = |wanted: &str| checks.iter().filter(|check| check.outcome == wanted && !check.srv_wrote()).count();
     (ops, json!({ "approved": count(verdict::APPROVED), "refused": count(verdict::REFUSED), "unchecked": count(verdict::UNCHECKED) }))
 }
 
@@ -941,7 +948,7 @@ fn latest_applied_pass(state: &AppState, plan_id: &str, job: &dream::Job) -> Opt
             return None;
         }
         for pass in &page {
-            if dstate::is_applied(&pass.state) && dream_belongs(pass, plan_id, &job.proposed_id) {
+            if dstate::is_applied(&pass.state) && !nothing_left(pass) && dream_belongs(pass, plan_id, &job.proposed_id) {
                 return Some(pass.clone());
             }
         }
@@ -952,6 +959,11 @@ fn latest_applied_pass(state: &AppState, plan_id: &str, job: &dream::Job) -> Opt
         }
     }
     None
+}
+
+/// A pass whose every change a rule dropped ends applied, but nothing it read reached memory: the next one does not go on from it.
+fn nothing_left(pass: &Dream) -> bool {
+    serde_json::from_str::<Vec<String>>(&pass.caps_hit).is_ok_and(|notes| notes.iter().any(|n| n == crate::backend::memory::dream_runner::NOTHING_LEFT))
 }
 
 fn dream_belongs(dream: &Dream, plan_id: &str, proposed_id: &str) -> bool {
@@ -1046,6 +1058,7 @@ type PlanStatus = (
     Value,
     Vec<plan::EarlierPlan>,
     Option<Value>,
+    Vec<create::CreateFailure>,
 );
 
 /// What status read: a plan's progress, or, with no current plan, only the earlier ones with agents.
@@ -1091,12 +1104,19 @@ pub(crate) async fn handle_status(state: State<AppState>, Json(body): Json<Statu
         let earlier = plan::plans_with_agents(&data_dir, &inventory.plan_id);
         // An undone plan says how many imported sessions it still holds (kept with their agents).
         let undone = manifest::read(&data_dir, &inventory.plan_id).ok().flatten().and_then(|m| m.undone_ms);
+        // The approved agents that were not made, and why. An undone plan has none left to make.
+        let failed = if undone.is_some() || ready.as_ref().is_some_and(|ready| ready.undone_ms.is_some()) {
+            Vec::new()
+        } else {
+            let chosen = plan::read_team(&data_dir, &inventory.plan_id).ok().flatten();
+            create::still_failed(plan::read_create_failures(&data_dir, &inventory.plan_id), ready.as_ref(), chosen.as_ref())
+        };
         let import_undone = undone.map(|_| json!({ "kept": ingest::written(&data_dir, &inventory.plan_id).len() }));
-        Ok(Ok((inventory, report, domains, team, ready, dreaming, approvals, environment, vault_requests, ongoing, earlier, import_undone)))
+        Ok(Ok((inventory, report, domains, team, ready, dreaming, approvals, environment, vault_requests, ongoing, earlier, import_undone, failed)))
     })
     .await;
     match joined {
-        Ok(Ok(Ok((inventory, report, domains, team, ready, dreaming, approvals, environment_now, vault_requests, ongoing, earlier, import_undone)))) => {
+        Ok(Ok(Ok((inventory, report, domains, team, ready, dreaming, approvals, environment_now, vault_requests, ongoing, earlier, import_undone, failed)))) => {
             let dreaming_json = dreaming.map(|data| {
                 let settings = dream_run::settings(&state);
                 let priced = dream_run::price_for(&settings).is_some();
@@ -1109,6 +1129,7 @@ pub(crate) async fn handle_status(state: State<AppState>, Json(body): Json<Statu
                 "domains": domains,
                 "team": team,
                 "ready": ready,
+                "failed": failed,
                 "dreaming": dreaming_json,
                 "approvals": approvals,
                 "environment": environment_now,
@@ -1461,3 +1482,7 @@ mod tests {
         assert_eq!(resolve_cursor(None, false), NextCursor::Fresh);
     }
 }
+
+#[cfg(test)]
+#[path = "move_in_handlers_cursor_tests.rs"]
+mod cursor_tests;

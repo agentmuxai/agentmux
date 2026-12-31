@@ -33,6 +33,7 @@ use super::caller::Caller;
 use super::AppState;
 use crate::backend::reactive::held_request::{held_marker, held_requires_stop, request_from_held};
 use crate::backend::storage::jekt_held::HELD_PER_TARGET;
+use crate::backend::worker_notes::HeldEnd;
 
 /// The most ids one acknowledgement may name (a target's whole inbox).
 const MAX_ACK: usize = HELD_PER_TARGET as usize;
@@ -109,9 +110,10 @@ pub(crate) async fn inbox(state: &AppState, uid: &str, peek: bool) -> Result<Inb
 /// against `uid`'s own inbox in the store.
 pub(crate) async fn mark_read(state: &AppState, uid: &str, msgids: Vec<String>) -> Result<usize, String> {
     let mstore = state.mstore.clone();
-    let uid = uid.to_string();
+    let owner = uid.to_string();
     let now = agentmux_common::time::now_ms();
-    tokio::task::spawn_blocking(move || {
+    let (marked, read) = tokio::task::spawn_blocking(move || {
+        let uid = owner;
         // The client's own filter is not the guard: an id for a withheld message (or another agent's)
         // is refused here, so an agent cannot acknowledge away a message it was never given.
         let rows: Vec<_> = msgids
@@ -127,11 +129,17 @@ pub(crate) async fn mark_read(state: &AppState, uid: &str, msgids: Vec<String>) 
         }
         // A held urgent resend that was read: the copies it replaced are told too.
         rows.iter().for_each(|row| crate::backend::jekt_receipts::resend_landed(&mstore, Some(&row.request_id)));
-        Ok::<_, crate::backend::storage::StoreError>(marked)
+        let read: Vec<_> = rows.into_iter().map(|row| (row.is_digest(), row.attempts, row.request_id)).collect();
+        Ok::<_, crate::backend::storage::StoreError>((marked, read))
     })
     .await
     .map_err(|e| format!("could not mark the inbox read: {e}"))?
-    .map_err(|e| format!("could not mark the inbox read: {e}"))
+    .map_err(|e| format!("could not mark the inbox read: {e}"))?;
+    // A watcher told of a failed try hears that the message got there, this way too.
+    for (digest, failed_tries, request_id) in read {
+        super::jekt_held::tell_end(state, &request_id, uid, digest, HeldEnd::Delivered { failed_tries }).await;
+    }
+    Ok(marked)
 }
 
 /// `POST /agentmux/reactive/inbox` — the caller's own unread messages. Behind

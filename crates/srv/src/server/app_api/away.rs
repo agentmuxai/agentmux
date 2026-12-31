@@ -17,7 +17,7 @@ use crate::backend::storage::away_offers::Reveal;
 use crate::backend::storage::store::Store;
 use crate::backend::viewer::away_check::{check_code, commit, same_code};
 use crate::backend::viewer::away_computer::ComputerKey;
-use crate::backend::viewer::away_grant::{pinned_grant_keys, verify_grant, AwayGrant, GrantExpect, GrantRefused};
+use crate::backend::viewer::away_grant::{verify_grant, AwayGrant, GrantExpect, GrantRefused};
 use crate::backend::viewer::away_proof::{new_nonce, thumbprints_match, NONCE_LEN};
 use crate::muxbus::away_install;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -273,20 +273,38 @@ async fn offer(state: &AppState) -> Result<AwayOfferResult, String> {
     Ok(AwayOfferResult { code: made.code, expires_at: made.expires_at })
 }
 
-/// Tells the cloud of the pairings a new offer ended. They are ended here already, so nothing waits for it; one it does not take
-/// stays listed as not yet disconnected, with its Disconnect.
+/// Tells the cloud of the pairings a new offer ended, those it still lists as paired. They are ended here already, so nothing waits
+/// for it; one it does not take stays listed as not yet disconnected, with its Disconnect.
 fn tell_ended(state: &AppState, ids: Vec<String>) {
     if ids.is_empty() {
         return;
     }
     let state = state.clone();
     tokio::spawn(async move {
-        for id in ids {
-            if let Err(e) = send_revoke(&state, &id).await {
-                tracing::debug!("away: a pairing ended by a newer one was not sent on: {e}");
+        let (mine, listed) = match (computer_id(), fetch_pairings(&state).await) {
+            (Ok(mine), Ok(listed)) => (mine, listed),
+            (Err(e), _) | (_, Err(e)) => return tracing::warn!("away: the pairings ended by a newer one were not sent on: {e}"),
+        };
+        for id in still_paired(&listed, &mine, ids) {
+            if let Some(why) = not_taken(&send_revoke(&state, &id).await) {
+                tracing::warn!("away: a pairing ended by a newer one was not ended at AgentMux Cloud: {why}");
             }
         }
     });
+}
+
+/// Those of `ids` that the cloud lists as this computer's and not ended.
+fn still_paired(listed: &[RelayPairing], mine: &str, ids: Vec<String>) -> Vec<String> {
+    ids.into_iter().filter(|id| listed.iter().any(|p| p.pairing_id == *id && p.computer_id == mine && !p.revoked)).collect()
+}
+
+/// Why the cloud did not end a pairing, from its answer; `None` when it did, or no longer has it.
+fn not_taken(answer: &Result<u16, String>) -> Option<String> {
+    match answer {
+        Ok(200..=299 | 404) => None,
+        Ok(status) => Some(format!("it answered {status}")),
+        Err(e) => Some(e.clone()),
+    }
 }
 
 /// The account's pairings as the cloud lists them.
@@ -567,18 +585,27 @@ async fn confirm_listed(state: &AppState, key: &ComputerKey, mine: &str, listed:
     }
 }
 
-/// Why a pairing is ended from this computer: only the log differs.
+/// Why a pairing is ended from this computer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Ended {
     Disconnected,
+    /// The person dismissed a row that said it was stopped for safety.
+    Dismissed,
     /// The person compared the check codes and they did not match.
     NoMatch,
     /// Another key turned up for this pairing (see `another_key`).
     OtherKey,
 }
 
-async fn revoke(state: &AppState, pairing_id: &str, mismatch: bool) -> Result<(), String> {
-    end_pairing(state, pairing_id, if mismatch { Ended::NoMatch } else { Ended::Disconnected }).await
+impl Ended {
+    /// What the window says the person pressed.
+    fn pressed(mismatch: bool, dismiss: bool) -> Self {
+        match (mismatch, dismiss) {
+            (true, _) => Ended::NoMatch,
+            (false, true) => Ended::Dismissed,
+            (false, false) => Ended::Disconnected,
+        }
+    }
 }
 
 async fn end_pairing(state: &AppState, pairing_id: &str, why: Ended) -> Result<(), String> {
@@ -600,7 +627,7 @@ async fn end_pairing(state: &AppState, pairing_id: &str, why: Ended) -> Result<(
     match why {
         Ended::NoMatch => tracing::warn!("away: the person says the check codes of a paired browser do not match: a possible interception; the pairing is ended"),
         Ended::OtherKey => tracing::warn!("away: another key turned up for a pairing than the ones this computer showed and saw: a possible interception; the pairing is ended"),
-        Ended::Disconnected => {}
+        Ended::Disconnected | Ended::Dismissed => {}
     }
     let ended = state.viewer.away_end(pairing_id);
     if ended > 0 {
@@ -610,8 +637,9 @@ async fn end_pairing(state: &AppState, pairing_id: &str, why: Ended) -> Result<(
         tracing::warn!(error = %e, "away: could not record a disconnect");
         return Err("UNAVAILABLE: this computer could not record the disconnect; its views were ended, try again".to_string());
     }
-    // The person's own Dismiss of one stopped for safety is them having seen why: it is cleared here first, whatever the cloud says.
-    let dismissed = why == Ended::Disconnected && state.mstore.away_stopped(pairing_id).unwrap_or(false);
+    // Dismiss is pressed on a row that says why it was stopped: it is cleared here first, whatever the cloud says. A Disconnect does
+    // not clear it: one stopped since its row was drawn is listed again, saying so.
+    let dismissed = why == Ended::Dismissed;
     if dismissed {
         state.mstore.away_stopped_clear(pairing_id).map_err(|e| {
             tracing::warn!(error = %e, "away: could not clear a dismissed pairing");
@@ -746,7 +774,8 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         let s = s.clone();
         async move {
             ctx.operator_only(PERSON_ONLY)?;
-            revoke(&s, cmd.pairing_id.trim(), cmd.mismatch.unwrap_or(false)).await
+            let why = Ended::pressed(cmd.mismatch.unwrap_or(false), cmd.dismiss.unwrap_or(false));
+            end_pairing(&s, cmd.pairing_id.trim(), why).await
         }
     });
 }
@@ -754,6 +783,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::viewer::away_grant::pinned_grant_keys;
     use crate::backend::viewer::ViewerService;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     use base64::Engine;
@@ -762,6 +792,14 @@ mod tests {
 
     fn p(id: &str, computer: &str, created: i64, revoked: bool) -> RelayPairing {
         RelayPairing { pairing_id: id.to_string(), computer_id: computer.to_string(), created_ms: created, revoked, jkt: None, browser_nonce: None, revealed: false, computer_key: None, computer_nonce: None, cloud_knows_confirmed: false }
+    }
+
+    async fn revoke(state: &AppState, pairing_id: &str, mismatch: bool) -> Result<(), String> {
+        end_pairing(state, pairing_id, Ended::pressed(mismatch, false)).await
+    }
+
+    async fn dismiss(state: &AppState, pairing_id: &str) -> Result<(), String> {
+        end_pairing(state, pairing_id, Ended::pressed(false, true)).await
     }
 
     #[test]
@@ -1046,6 +1084,25 @@ mod tests {
     }
 
     #[test]
+    fn a_new_offer_tells_the_cloud_only_of_the_earlier_ones_it_still_lists_as_paired() {
+        let ids = ["paired", "revoked", "elsewhere", "never-claimed"].map(String::from).to_vec();
+        let listed = [p("paired", "me", 1, false), p("revoked", "me", 2, true), p("elsewhere", "you", 3, false), p("newest", "me", 4, false)];
+        assert_eq!(still_paired(&listed, "me", ids.clone()), vec!["paired".to_string()]);
+        assert!(still_paired(&[], "me", ids).is_empty());
+    }
+
+    #[test]
+    fn an_answer_that_is_no_success_is_not_taken_for_one() {
+        for ended in [200, 204, 404] {
+            assert_eq!(not_taken(&Ok(ended)), None, "{ended}");
+        }
+        for status in [401, 403, 429, 500, 503] {
+            assert!(not_taken(&Ok(status)).is_some_and(|why| why.contains(&status.to_string())), "{status}");
+        }
+        assert_eq!(not_taken(&Err("UNAVAILABLE: no answer".to_string())).as_deref(), Some("UNAVAILABLE: no answer"));
+    }
+
+    #[test]
     fn only_a_conflict_answer_to_the_reveal_ends_the_offer() {
         assert!(reveal_was_overtaken(409));
         for status in [200, 404, 429, 500, 503] {
@@ -1232,7 +1289,7 @@ mod tests {
             mark_local(&state, &mut rows[0]);
             assert!(rows[0].stopped_for_safety && !rows[0].pair_again);
             // Dismissed: it goes here, although the cloud does not take it (no sign-in here), and stays ended.
-            assert_eq!(revoke(&state, &id, false).await, Ok(()));
+            assert_eq!(dismiss(&state, &id).await, Ok(()));
             assert!(!state.mstore.away_stopped(&id).unwrap());
             assert!(!state.mstore.away_offer_live(&id).unwrap());
         }
@@ -1341,13 +1398,32 @@ mod tests {
             assert!(got.pairings[0].stopped_for_safety && got.pairings[0].revoked);
             assert!(got.list_error.is_some());
         }
-        assert_eq!(revoke(&state, &id, false).await, Ok(()));
+        assert_eq!(dismiss(&state, &id).await, Ok(()));
         assert!(!state.mstore.away_stopped(&id).unwrap());
         assert!(state.mstore.away_offer_ended(&id).unwrap());
         // Nothing stopped is left: the error alone.
         assert!(pairings(&state).await.is_err());
         // A pairing that was not stopped still says that its Disconnect was not taken.
         assert!(revoke(&state, &other, false).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn only_a_dismiss_takes_a_stopped_pairing_off_the_list() {
+        let state = crate::server::tests::test_state();
+        let id = "0".repeat(32);
+        state.mstore.away_offer_insert(&id, 5).unwrap();
+        state.mstore.away_offer_end(&id, 6).unwrap();
+        state.mstore.away_stopped_put(&id, 6).unwrap();
+        // Disconnect or "It doesn't match", pressed on a row that did not say so yet: it is still listed, saying so.
+        for mismatch in [false, true] {
+            let _ = revoke(&state, &id, mismatch).await;
+            assert!(state.mstore.away_stopped(&id).unwrap(), "mismatch: {mismatch}");
+            assert!(pairings(&state).await.unwrap().pairings[0].stopped_for_safety);
+        }
+        assert_eq!(dismiss(&state, &id).await, Ok(()));
+        assert!(!state.mstore.away_stopped(&id).unwrap());
+        // Pressed twice: the second has nothing more to say.
+        assert_eq!(dismiss(&state, &id).await, Ok(()));
     }
 
     #[test]

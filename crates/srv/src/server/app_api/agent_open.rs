@@ -188,31 +188,52 @@ mod resolve_cli_args_tests {
 }
 
 /// The agent `agent.open` opens: a user agent (`is_seeded == 0`), named by
-/// definition id or by display name (ASCII case-insensitive) — its id first,
-/// then its name. Only when no user agent answers is a template consulted,
-/// and then only to refuse it with `TEMPLATE_NOT_OPENABLE`: opening one would
-/// launch a session that is no agent's (spec §6.5.8, template sessions); an
-/// agent is created from a template in the picker. A template's id is its
-/// lowercase name (`claude`), which a user agent created from it shares
-/// case-insensitively, so templates must never be matched first.
+/// definition id, by display name or by slug (both in any letter case), in that
+/// order. A slug is what messages, tasks and links call an agent; no index keeps
+/// it unique, so one that two agents share is refused, never guessed. Only when
+/// no user agent answers is a template consulted, and then only to refuse it
+/// with `TEMPLATE_NOT_OPENABLE`: opening one would launch a session that is no
+/// agent's (spec §6.5.8, template sessions); an agent is created from a template
+/// in the picker. A template's id is its lowercase name (`claude`), which a user
+/// agent created from it shares case-insensitively, so templates must never be
+/// matched first.
+///
+/// What follows the code in a refusal is shown to the person: plain words.
 pub(super) fn select_openable_agent<'a>(
     agents: &'a [AgentDefinition],
     wanted: &str,
 ) -> Result<&'a AgentDefinition, String> {
-    let names = |a: &&AgentDefinition| a.id == wanted || a.name.eq_ignore_ascii_case(wanted);
+    let wanted = wanted.trim();
+    let named = |a: &&AgentDefinition| a.name.eq_ignore_ascii_case(wanted);
     let users = || agents.iter().filter(|a| a.is_seeded == 0);
-    let found = users()
-        .find(|a| a.id == wanted)
-        .or_else(|| users().find(|a| a.name.eq_ignore_ascii_case(wanted)))
-        .or_else(|| agents.iter().find(names))
-        .ok_or_else(|| format!("AGENT_NOT_FOUND: no agent definition with id '{wanted}'"))?;
-    if found.is_seeded != 0 {
-        return Err(format!(
-            "TEMPLATE_NOT_OPENABLE: '{}' is a template; agent.open opens an agent from My Agents — create an agent from this template in the agent picker first",
-            found.name
-        ));
+    if let Some(found) = users().find(|a| a.id == wanted).or_else(|| users().find(named)) {
+        return Ok(found);
     }
-    Ok(found)
+    let with_slug: Vec<_> = users().filter(|a| !wanted.is_empty() && a.slug.eq_ignore_ascii_case(wanted)).collect();
+    match with_slug.as_slice() {
+        [] => {}
+        [one] => return Ok(one),
+        several => {
+            let names: Vec<&str> = several.iter().map(|a| a.name.as_str()).collect();
+            return Err(format!("AGENT_AMBIGUOUS: {} share the id “{wanted}”. Open the one you mean by its name", and_list(&names)));
+        }
+    }
+    match agents.iter().find(|a| a.is_seeded != 0 && (a.id == wanted || named(a))) {
+        Some(template) => Err(format!(
+            "TEMPLATE_NOT_OPENABLE: {} is a template, not an agent. Create an agent from it in the agent picker first",
+            template.name
+        )),
+        None => Err(format!("AGENT_NOT_FOUND: There is no agent called “{wanted}” on this computer")),
+    }
+}
+
+/// `a`, `a and b`, `a, b and c`.
+pub(super) fn and_list(items: &[&str]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.to_string(),
+        [init @ .., last] => format!("{} and {last}", init.join(", ")),
+    }
 }
 
 /// Identity M4b-4 (spec §6.5.8): a user agent's local row, backfilled from
@@ -242,9 +263,14 @@ pub(super) fn require_local_agent_row(mstore: &Store, agent_id: &str) -> Result<
 /// spawn would otherwise resolve to nothing, tokenless and past the
 /// credential gate (Codex P1 on #3584). A failed stamp is only logged — for a
 /// user agent the block's `agentId` already names its row.
-pub(super) fn record_agent_open_launch(mstore: &Store, agent_id: &str, block_id: &str) -> Result<(), String> {
+pub(super) fn record_agent_open_launch(mstore: &Store, agent_id: &str, block_id: &str, work_dir: &str) -> Result<(), String> {
     let now = agentmux_common::time::now_ms();
-    match mstore.instance_record_launch(agent_id, block_id, now) {
+    mstore
+        .note_default_folder(agent_id, work_dir)
+        .map_err(|e| format!("AGENT_ROW_UNAVAILABLE: recording the folder of agent '{agent_id}' failed ({e}) — not started"))?;
+    // The whole path, as a launch from the picker saves it.
+    let folder = crate::backend::base::expand_home_dir_safe(work_dir);
+    match mstore.instance_record_launch(agent_id, block_id, now, &folder.to_string_lossy()) {
         Ok(true) => {
             let mut stamp = obj::MetaMapType::new();
             stamp.insert("agentInstanceId".to_string(), json!(agent_id));
@@ -368,7 +394,7 @@ pub(super) async fn open_agent_inner(
 
     tracing::info!(agent_id = %cmd.agent_id, "agent.open");
 
-    // 1. Load the agent definition (by id or name)
+    // 1. Load the agent definition (by id, name or slug)
     let agent = steps::pick_openable_agent(state, &cmd.agent_id)?;
 
     // Serialize the rest of this handler per agent definition —
@@ -421,26 +447,26 @@ pub(super) async fn open_agent_inner(
     steps::add_launch_meta(&mut meta, provider, launch);
     steps::seed_harness_choice(&mut meta, &mstore, &agent, controller_type);
 
-    // 7. Create the block (see `create_agent_block`).
-    let meta_val = serde_json::to_value(&meta)
-        .map_err(|e| format!("agent.open: meta serialize: {e}"))?;
-    let block_id = match into_block {
-        Some(target) => steps::fill_existing_pane(state, target, meta_val).await?,
-        None => steps::create_agent_block(state, &tab_id, meta_val, headless, &cmd).await?,
-    };
+    // 7. The agent's config files, then the block: whoever can see the pane can start its agent, which reads them
+    //    as it starts.
+    write_agent_config_files(&mstore, &state.id_store, &state.identity_store, &agent, &routing_id, &work_dir)?;
+    let block_id = steps::agent_block(state, &tab_id, &meta, into_block, headless).await?;
 
     tracing::info!(
         block_id = %block_id,
         agent_id = %cmd.agent_id,
         provider = %agent.provider,
         controller_type = %controller_type,
-        "agent.open: block created + layout updated"
+        "agent.open: block created"
     );
 
-    // 8. Write the config files and record the launch (see `write_files_and_record_launch`).
-    steps::write_files_and_record_launch(state, &agent, &routing_id, &work_dir, &block_id)?;
-
-    steps::start_controller(state, provider, &tab_id, &block_id, headless)?;
+    // 8-9. Record the launch (found by block when the controller reports its session, #3584), start, then show.
+    let show = !headless && into_block.is_none();
+    steps::start_then_show(state, &tab_id, &block_id, show, &cmd, || {
+        steps::record_launch_and_tell(state, &agent.id, &block_id, &work_dir)?;
+        steps::start_controller(state, provider, &tab_id, &block_id, headless, into_block.is_some())
+    })
+    .await?;
 
     // 10. Broadcast block + tab + layout updates to frontend
     super::open_updates::broadcast_block_in_tab(state, &block_id, &tab_id);
@@ -509,9 +535,13 @@ pub(crate) async fn create_held_agent_pane(state: &AppState, agent_id: &str, tab
         focus: Some(false),
         into_block_id: None,
     };
-    let block_id = steps::create_agent_block(state, tab_id, meta_val, false, &cmd).await?;
-    steps::write_files_and_record_launch(state, &agent, &routing_id, &work_dir, &block_id)?;
-    super::agent_attach::set_desired(&state.mstore, &block_id, super::agent_attach::DESIRED_STOPPED);
+    let block_id = steps::create_agent_block(state, tab_id, meta_val, false).await?;
+    steps::start_then_show(state, tab_id, &block_id, true, &cmd, || {
+        steps::write_files_and_record_launch(state, &agent, &routing_id, &work_dir, &block_id)?;
+        super::agent_attach::set_desired(state, &block_id, super::agent_attach::DESIRED_STOPPED);
+        Ok(())
+    })
+    .await?;
     super::open_updates::broadcast_block_in_tab(state, &block_id, tab_id);
     Ok(block_id)
 }
@@ -1045,7 +1075,7 @@ mod record_agent_open_launch_tests {
         assert!(require_local_agent_row(&store, "agent-gone-mid").is_ok());
         assert!(store.agent_def_delete("agent-gone-mid").unwrap());
         let err =
-            record_agent_open_launch(&store, "agent-gone-mid", &uuid::Uuid::new_v4().to_string())
+            record_agent_open_launch(&store, "agent-gone-mid", &uuid::Uuid::new_v4().to_string(), "")
                 .unwrap_err();
         assert!(err.starts_with("AGENT_ROW_UNAVAILABLE"), "{err}");
     }
@@ -1072,7 +1102,7 @@ mod record_agent_open_launch_tests {
         };
         store.insert(&mut block).unwrap();
 
-        record_agent_open_launch(&store, "agent-open-x", &block_id).unwrap();
+        record_agent_open_launch(&store, "agent-open-x", &block_id, "~/.agentmux/agents/openx").unwrap();
 
         let stamped: Block = store.must_get(&block_id).unwrap();
         assert_eq!(
@@ -1082,11 +1112,35 @@ mod record_agent_open_launch_tests {
         let row = store.instance_get("agent-open-x").unwrap().unwrap();
         assert_eq!(row.block_id, block_id);
         assert_eq!(row.status, "running");
+        let folder = std::path::Path::new(&row.working_directory);
+        assert!(folder.is_absolute() && folder.ends_with("agents/openx"), "the folder it runs in is saved: {folder:?}");
         let resolved = store
             .instance_get_active_for_block(&block_id)
             .unwrap()
             .map(|r| r.id);
         assert_eq!(resolved.as_deref(), Some("agent-open-x"));
+    }
+
+    /// The folder an open saves on an agent that had none was taken for the agent's own from the next open on, although every
+    /// agent of that name runs there.
+    #[test]
+    fn the_default_folder_an_open_saves_is_still_known_as_the_default_one() {
+        let store = Store::open_in_memory().unwrap();
+        for (id, name, own) in [("agent-none", "Nofolder", ""), ("agent-own", "Ownfolder", "/home/u/agents/ownfolder")] {
+            let mut def = test_agent_def(id, name, "claude", "agent", 1, "");
+            def.working_directory = own.to_string();
+            store.agent_def_insert(&mut def).unwrap();
+            let runs_in = super::super::agent_open_steps::agent_work_dir(&store.agent_def_get(id).unwrap().unwrap());
+            for _ in 0..2 {
+                record_agent_open_launch(&store, id, &uuid::Uuid::new_v4().to_string(), &runs_in).unwrap();
+            }
+        }
+        let saved = |id: &str| store.agent_def_get(id).unwrap().unwrap().working_directory;
+
+        assert!(saved("agent-none").replace('\\', "/").ends_with(".agentmux/agents/nofolder"), "{}", saved("agent-none"));
+        assert!(store.is_recorded_fallback_folder("agent-none", &saved("agent-none")), "shared by every agent of that name");
+        assert_eq!(saved("agent-own"), "/home/u/agents/ownfolder");
+        assert!(!store.is_recorded_fallback_folder("agent-own", &saved("agent-own")), "a folder of its own stays its own");
     }
 
     fn def(id: &str, name: &str, is_seeded: i64) -> AgentDefinition {
@@ -1119,8 +1173,57 @@ mod record_agent_open_launch_tests {
         let err = pick("nobody").unwrap_err();
         assert!(err.starts_with("AGENT_NOT_FOUND"), "{err}");
     }
+
+    fn def_with_slug(id: &str, name: &str, slug: &str) -> AgentDefinition {
+        let mut d = def(id, name, 0);
+        d.slug = slug.to_string();
+        d
+    }
+
+    /// The slug is what messages, tasks and links call an agent by.
+    #[test]
+    fn agent_open_finds_an_agent_by_its_slug_after_its_uid_and_its_name() {
+        let agents = vec![
+            def_with_slug("uid-1", "Name #2", "name-2"),
+            def_with_slug("uid-2", "Ada", "dora"),
+            def_with_slug("uid-3", "Dora", "dora-old"),
+            def("codex", "Codex", 1),
+        ];
+        let pick = |wanted| select_openable_agent(&agents, wanted).map(|a| a.id.as_str());
+
+        for wanted in ["name-2", "Name-2", " name-2 ", "name #2", "uid-1"] {
+            assert_eq!(pick(wanted), Ok("uid-1"), "{wanted}");
+        }
+        assert_eq!(pick("dora"), Ok("uid-3"), "a name wins over another agent's slug");
+        assert!(pick("codex").unwrap_err().starts_with("TEMPLATE_NOT_OPENABLE"));
+        assert!(pick("").unwrap_err().starts_with("AGENT_NOT_FOUND"));
+    }
+
+    #[test]
+    fn agent_open_refuses_a_slug_two_agents_share_and_names_them() {
+        let agents = vec![def_with_slug("uid-1", "Ada", "helper"), def_with_slug("uid-2", "Bo", "helper")];
+        let err = select_openable_agent(&agents, "Helper").unwrap_err();
+        assert!(err.starts_with("AGENT_AMBIGUOUS: "), "{err}");
+        assert!(err.contains("Ada") && err.contains("Bo"), "{err}");
+        assert_eq!(select_openable_agent(&agents, "bo").map(|a| a.id.as_str()), Ok("uid-2"), "the name still tells them apart");
+    }
+
+    /// The person reads what follows the code (a link that opens nothing says why).
+    #[test]
+    fn agent_open_refuses_in_plain_words() {
+        let agents = vec![def("codex", "Codex", 1), def_with_slug("uid-1", "Ada", "helper"), def_with_slug("uid-2", "Bo", "helper")];
+        for wanted in ["codex", "nobody", "helper"] {
+            let err = select_openable_agent(&agents, wanted).unwrap_err();
+            let (_, words) = err.split_once(": ").unwrap();
+            assert!(!words.contains("definition") && !words.contains("agent.open") && !words.contains('_'), "{words}");
+        }
+    }
 }
 
 #[cfg(test)]
 #[path = "agent_open_single_live_instance_tests.rs"]
 mod single_live_instance_tests;
+
+#[cfg(test)]
+#[path = "agent_open_show_tests.rs"]
+mod show_tests;

@@ -33,6 +33,8 @@ vi.mock("@/app/store/mps", () => ({
 }));
 
 import { recycleBlockers } from "@/app/store/recycle-blockers";
+import { onUnsavedHeldChanged, unsavedHeldCount } from "@/app/view/editor/editor-unsaved";
+import { createSignal } from "solid-js";
 import { DroneViewModel } from "./drone-model";
 
 vi.stubGlobal(
@@ -115,5 +117,39 @@ describe("a drone being edited and the idle reload", () => {
         expect(recycleBlockers()).not.toContain(WHY);
         model.setName("Nightly");
         expect(recycleBlockers()).toContain(WHY);
+    });
+});
+
+describe("what the window is told the open drone holds", () => {
+    // The window publishes what it was last told: a count that changes in silence stays wrong on its record.
+    let told = 0;
+    let stop: () => void;
+    beforeEach(() => {
+        told = unsavedHeldCount();
+        stop = onUnsavedHeldChanged(() => (told = unsavedHeldCount()));
+    });
+    afterEach(() => stop());
+
+    it("is nothing again once an edit is saved", async () => {
+        rpc.upsert.mockImplementation(async (sent: DroneDefinition) => ({ ...sent, updated_at: 2 }));
+        model.setName("Mine, edited");
+        expect(told).toBe(1);
+        await model.save();
+        await flush();
+        expect(told).toBe(0);
+    });
+
+    it("is nothing for a new drone that starts from a template", () => {
+        model.newDrone(() => model.setName("From a template"));
+        expect(told).toBe(0);
+    });
+
+    it("is the drone while something is typed only in its open trigger form", () => {
+        const [edited, setEdited] = createSignal(false);
+        const closeForm = model.watchTriggerForm({ edited, commit: () => true });
+        setEdited(true);
+        expect(told).toBe(1);
+        closeForm();
+        expect(told).toBe(0);
     });
 });

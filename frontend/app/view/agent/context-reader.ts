@@ -16,10 +16,13 @@
  *     the thread's session file after each turn (subprocess/codex_context.rs),
  *     since `codex exec --json` reports only the thread's running totals.
  *     `{"type":"agentmux_context","tokens":94399,"window":258400,"model":"gpt-6-astra"}`
- *   - an ACP agent's `usage_update`, for a format measured to send it:
- *     OpenCode 1.19.0 sends one per turn, with `used` the turn's last call's
- *     whole prompt (uncached + cached), and names its model in `session/new`'s
- *     `configOptions` (`{id: "model", currentValue: "opencode/big-pickle"}`).
+ *   - an ACP agent's `usage_update`: `used` is what its conversation holds and
+ *     `size` its window, the two fields srv reads for every ACP harness
+ *     (blockcontroller/acp_spawn.rs `watch_context`), so the pane and `Agents
+ *     status` say the same. The model is the one `session/new` names
+ *     (`configOptions`: `{id: "model", currentValue: "opencode/big-pickle"}`,
+ *     or `models.currentModelId`). Whatever else the line carries about usage
+ *     (Antigravity's `_meta.antigravity.turnUsage`) is a turn's total, not a size.
  *
  * Never a turn's total: Codex's `turn.completed` usage sums the whole thread
  * (three one-word turns read 14,295, 28,608, 42,939), and a difference of two
@@ -33,8 +36,8 @@ export interface ReportedContext {
     /** The window it was measured against; null when the provider sent none. */
     window: number | null;
     /** The model it was measured on; null when the report names none (the
-     *  pane's last model stands). For ACP, the agent's name until it names one,
-     *  so the window is kept for a pane whose restored tail starts after
+     *  pane's last model stands). For ACP, a stand-in name until the agent names
+     *  one, so the window is kept for a pane whose restored tail starts after
      *  `session/new`. */
     model: string | null;
 }
@@ -44,8 +47,14 @@ export interface ContextReader {
     observe(rawEvent: unknown): ReportedContext | null;
 }
 
-/** The ACP agent each format that sends `usage_update` belongs to. */
-const ACP_CONTEXT_AGENTS: Record<string, string> = { "opencode-acp": "OpenCode" };
+/** The ACP formats (providers/catalog.ts), with the name a reading goes under until the agent names a model:
+ *  `opencode-acp` is one agent's, `acp` is every other ACP harness's. */
+const ACP_CONTEXT_AGENTS: Record<string, string> = { "opencode-acp": "OpenCode", acp: "this agent" };
+
+/** Whether an agent whose lines are in `outputFormat` speaks ACP. */
+export function isAcpFormat(outputFormat: string | undefined): boolean {
+    return outputFormat != null && outputFormat in ACP_CONTEXT_AGENTS;
+}
 
 /** A reader for `outputFormat`'s lines. Every format reads `agentmux_context`. */
 export function contextReaderFor(outputFormat: string): ContextReader {

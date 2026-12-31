@@ -6,7 +6,7 @@
 //! The watchdog, the controller replace and the tab close below `sagas/` each end an agent's processes
 //! through the one teardown path (`sagas/agent_teardown.rs`, which a structural test pins as the only place
 //! that stops them). This module is the seam: `backend/` names the [`TeardownHooks`] it needs, and the sagas
-//! register them once at startup ([`install`]), so `backend/` stops naming `sagas` (Area54 #1350).
+//! register them once at startup ([`install`]), so `backend/` stops naming `sagas` (Atrium #1350).
 
 use std::sync::{Arc, OnceLock};
 

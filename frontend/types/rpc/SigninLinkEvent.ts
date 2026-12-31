@@ -5,7 +5,7 @@
  */
 export type SigninLinkEvent = { provider: string, 
 /**
- * The machine that is signing in: "Sign narko in to Claude".
+ * The machine that is signing in: "Sign niche in to Claude".
  */
 machine: string, url: string, 
 /**

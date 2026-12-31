@@ -91,7 +91,7 @@ function host(p = pkg(), meta: Record<string, unknown> = {}) {
         openUrl: vi.fn(async () => {}),
         openPane: vi.fn(async () => "b2"),
         agentmuxVersion: () => "0.60.0",
-        hostName: () => "narko",
+        hostName: () => "niche",
         currentMeta: () => current,
     };
     return h as typeof h & BridgeHost;
@@ -184,7 +184,7 @@ describe("the handshake", () => {
         const r = (await handleBridgeRequest(h, state, "hello", { protocol: 1 })) as { result: Record<string, any> };
         expect(r.result.protocol).toBe(1);
         expect(r.result.widget).toEqual({ id: "acme.notes", version: "1.0.0", pane: "main" });
-        expect(r.result.agentmux).toEqual({ version: "0.60.0", host: "narko" });
+        expect(r.result.agentmux).toEqual({ version: "0.60.0", host: "niche" });
         expect(r.result.permissions).toEqual(["storage"]);
         // Its own keys only, without the prefix.
         expect(r.result.meta).toEqual({ filter: "open" });

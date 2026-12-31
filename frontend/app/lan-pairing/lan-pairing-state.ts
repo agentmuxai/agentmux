@@ -32,6 +32,10 @@ export interface PairSession {
     tries_left: number;
     my_relation: Relation | null;
     their_relation: Relation | null;
+    /** Both computers go by one person id, so they can't be two persons to each other. */
+    shared_id?: boolean;
+    /** With `shared_id`: why this computer can't take a new id now, or null when it can. */
+    new_id_blocked?: { reason: "signed_in" | "unread" } | { reason: "own"; names: string[] } | null;
     failed: string | null;
     /** Epoch seconds. */
     expires_at: number;
@@ -46,6 +50,8 @@ export interface Pairing {
     name: string;
     /** What this person calls them here. */
     nickname: string;
+    /** How their agents are addressed, `agent@handle`; only another person's pairing has one. */
+    handle?: string | null;
     relation: Relation;
     made: "code" | "hand";
     paired_at: number;
@@ -53,6 +59,8 @@ export interface Pairing {
     /** The agents of this machine that this person's machine may reach. */
     shared: string[];
     shared_with_me: string[];
+    /** Entries of `shared` that more than one agent goes by: they cover none until the person chooses again. */
+    choose_again?: string[];
 }
 
 /** A machine that was refused, and how many times. */
@@ -138,6 +146,7 @@ export function createPairingState(act: (args: PairingAction) => Promise<unknown
     const [error, setError] = createSignal("");
     let reading = false;
     let again = false;
+    let read = false;
     const refresh = async (): Promise<void> => {
         // One read at a time; an event that comes during one asks for another when it ends.
         if (reading) {
@@ -148,9 +157,11 @@ export function createPairingState(act: (args: PairingAction) => Promise<unknown
         try {
             const next = (await act({ action: "list" })) as Partial<PairingList> | null;
             merge({ ...structuredClone(EMPTY), ...(next ?? {}) });
+            read = true;
             setError("");
         } catch (err) {
-            setError(err instanceof Error ? err.message : String(err));
+            // A list read before stays: one re-read that fails must not close what is open or typed.
+            if (!read) setError(err instanceof Error ? err.message : String(err));
         } finally {
             reading = false;
             setLoaded(true);

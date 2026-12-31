@@ -9,9 +9,10 @@
 import { join } from "node:path";
 import * as sass from "sass";
 import { describe, expect, it } from "vitest";
-import { findBrowser, measureInBrowser } from "@/app/view/agent/components/layout-browser";
+import { findBrowser, measureInBrowser, NO_BROWSER_HINT } from "@/app/view/agent/components/layout-browser";
 
 const BROWSER = findBrowser();
+if (!BROWSER) console.info(NO_BROWSER_HINT);
 const ui = sass.compile(join(__dirname, "../../../element/ui/ui.scss")).css;
 const settings = sass.compile(join(__dirname, "../settings.scss")).css;
 const approval = sass.compile(join(__dirname, "widget-approval.scss")).css;
@@ -78,21 +79,21 @@ describe.skipIf(!BROWSER)("a widget's card in a narrow Settings pane", () => {
         expect(r.narrow).toEqual({ nameLines: 1, past: 0, oneLine: false, besideIcon: true });
         expect(r.narrowest).toEqual({ nameLines: 1, past: 0, oneLine: false, besideIcon: true });
         expect(r.wide).toEqual({ nameLines: 1, past: 0, oneLine: true, besideIcon: true });
-    }, 30_000);
+    });
 
     it("wraps a name longer than the card beside its icon", async () => {
         const r = await measure(card("long", 220, "A weather board with a really rather long name"));
         expect(r.long).toMatchObject({ past: 0, besideIcon: true });
         expect(r.long.nameLines).toBeLessThanOrEqual(3);
-    }, 30_000);
+    });
 
     it("keeps an address in the approval inside the card", async () => {
         const r = await measure(card("prompt", 300, "Weather board", prompt));
         expect(r.prompt.past).toBe(0);
-    }, 30_000);
+    });
 
     it("keeps a publisher's name whole while it asks to forget the key", async () => {
         const r = await measure(publisher("publisher", 300));
         expect(r.publisher).toMatchObject({ nameLines: 1, past: 0 });
-    }, 30_000);
+    });
 });

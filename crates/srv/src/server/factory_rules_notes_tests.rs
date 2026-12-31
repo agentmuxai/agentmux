@@ -179,13 +179,72 @@ fn files_are_written_again_after_any_change_but_the_first_look() {
 
 #[test]
 fn someone_new_answering_to_an_agent_is_one_line() {
-    let (key, note) = note_for("rules\n\nNo one answers to you.", "rules\n\n**Ren** answers to you.");
+    let (key, note) = note_for("rules\n\nNo one answers to you.", "rules\n\n**Ren** answers to you.", &Ended::default(), &Ended::default());
     assert_eq!((key, note.as_str()), (SEAT_KEY, "[AgentMux] Your seat changed. **Ren** answers to you."));
 }
 
 #[test]
 fn the_rules_going_away_is_said() {
-    let (key, note) = note_for("rules\n\nline", "");
+    let (key, note) = note_for("rules\n\nline", "", &Ended::default(), &Ended::default());
     assert_eq!(key, RULES_KEY);
     assert!(note.contains("no longer apply"), "{note}");
+}
+
+#[tokio::test]
+async fn a_job_taken_away_is_named_and_a_renamed_boards_job_is_not() {
+    use crate::backend::factory::jobs::paragraph;
+    use crate::backend::storage::work_boards::BoardEdit;
+    let b = Bench::new();
+    let work = &b.state.work_store;
+    let now_ms = agentmux_common::time::now_ms();
+    let named = |name: &str| BoardEdit { name: Some(name.into()), ..Default::default() };
+    let board = work.work_board_create(&named("Software"), "test", now_ms).unwrap();
+    let had = format!("rules\n\n{}\n\nline", paragraph("reviewer", &board.slug, "You review."));
+
+    let (_, note) = note_for(&had, "rules\n\nline", &ended(work, &had, "rules\n\nline"), &Ended::default());
+    assert!(note.contains(&format!("no longer have the job you were given as **reviewer** in the factory of board {}", board.slug)), "{note}");
+
+    let slug = BoardEdit { slug: Some("renamed".into()), ..Default::default() };
+    work.work_board_edit(&board.id, &slug, now_ms).unwrap();
+    let has = format!("rules\n\n{}\n\nline", paragraph("reviewer", "renamed", "You review."));
+    assert_eq!(ended(work, &had, &has), Ended::default());
+}
+
+#[tokio::test]
+async fn a_role_taken_away_is_named_until_the_agent_has_heard() {
+    let b = Bench::new();
+    b.seat("worker");
+    b.write_file();
+    assert_eq!(b.message(1, true), "next");
+    b.state.mstore.agent_seat_set(&b.agent, None).unwrap();
+    // The first note is dropped and the seat changes again before the next.
+    let dropped = b.message(1, false);
+    assert!(dropped.contains("You are no longer a **worker**"), "{dropped}");
+    b.seat("specialist");
+    let got = b.message(1, true);
+    assert!(got.contains("You are no longer a **worker**"), "{got}");
+}
+
+#[tokio::test]
+async fn a_role_given_back_takes_back_only_a_note_the_agent_was_given() {
+    let b = Bench::new();
+    b.seat("worker");
+    b.write_file();
+    assert_eq!(b.message(1, true), "next");
+    // A note that was dropped took nothing from what the agent has heard.
+    b.state.mstore.agent_seat_set(&b.agent, None).unwrap();
+    b.message(1, false);
+    b.seat("worker");
+    let got = b.message(1, true);
+    assert!(!got.contains("This replaces"), "{got}");
+
+    b.state.mstore.agent_seat_set(&b.agent, None).unwrap();
+    assert!(b.message(1, true).contains("You are no longer a **worker**"));
+    b.seat("worker");
+    let got = b.message(1, true);
+    assert!(got.contains("This replaces what an earlier note said you had lost: you are a **worker** again."), "{got}");
+    // Said once.
+    b.seat("specialist");
+    let got = b.message(1, true);
+    assert!(!got.contains("This replaces"), "{got}");
 }

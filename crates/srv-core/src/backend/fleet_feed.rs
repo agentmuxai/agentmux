@@ -438,7 +438,7 @@ mod tests {
 
     fn feed() -> Arc<FleetFeed> {
         Arc::new(FleetFeed::new(
-            "narko".into(),
+            "niche".into(),
             "stable".into(),
             "0.59.7".into(),
         ))
@@ -553,7 +553,7 @@ mod tests {
         assert_eq!(keys_of(&body), want, "no install_id without a WAN identity");
         assert_eq!(v["epoch"], f.epoch());
         assert_eq!(v["rev"], 2);
-        assert_eq!(v["hostname"], "narko");
+        assert_eq!(v["hostname"], "niche");
         assert_eq!(v["channel"], "stable");
         assert_eq!(v["version"], "0.59.7");
         assert_eq!(v["agents"], serde_json::json!(["AgentY", "Clamk"]));
@@ -641,7 +641,7 @@ mod tests {
 
     #[test]
     fn the_install_id_is_reported_when_known() {
-        let f = FleetFeed::new("narko".into(), "stable".into(), "0.59.7".into())
+        let f = FleetFeed::new("niche".into(), "stable".into(), "0.59.7".into())
             .with_install_id(Some("mw3am46w5weex4a4fqrc3avnua".into()));
         let body = f.body_json(&f.snapshot());
         assert!(keys_of(&body).contains(&"install_id".to_string()));
@@ -722,7 +722,7 @@ mod tests {
     #[tokio::test]
     async fn a_client_already_up_to_date_gets_no_initial_event_but_does_get_changes() {
         let f = Arc::new(
-            FleetFeed::new("narko".into(), "stable".into(), "0.59.7".into())
+            FleetFeed::new("niche".into(), "stable".into(), "0.59.7".into())
                 .with_heartbeat(Duration::from_secs(3600)),
         );
         f.observe(names(&["AgentY"]));

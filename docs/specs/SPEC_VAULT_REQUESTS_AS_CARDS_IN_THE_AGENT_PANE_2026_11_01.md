@@ -29,7 +29,7 @@ So:
 | Its wait | The agent's call blocks: 120 s for a command, 10 min for a browser fill | `shell_secrets.rs:29`, `browser_vault_fill.rs:31` |
 | Its answer | The window relays it to srv's host-only route, `POST /api/v1/host/vault` `answer_use` | `server/vault_handlers.rs:179` |
 | Request prompt | "Fill it in / Not now" `ConfirmModal`, operator-only; the form opens in the Vault pane | `frontend/app/view/vault/vault-request-prompts.tsx:20-46` |
-| Its queue and wait | 16 pending, kept an hour; the agent gets `pending` with an id at once and asks again | `backend/vault/requests.rs:84-128,431-459` |
+| Its queue and wait | a verified agent's request is kept on disk until it is answered, 7 days at most (8 per agent, 64 in all), also through a restart or an upgrade, and goes when the agent is deleted; the agent gets `pending` with an id when its wait ends, and a note when the request ends. Any other request: 16 pending, kept an hour | `backend/vault/requests.rs:84-128,431-459` |
 | Which pane asked | Known when the request is made (the agent's verified identity, the shell's `agent_block_id`, the browser's target pane) but **not stored** on `UseRequest` or `VaultRequest` | `uses.rs:18-51`, `requests.rs:22-34`, `vault_handlers.rs:394-403` |
 | Attention while waiting | srv publishes a `userattention` event with the pane's id | `backend/user_attention.rs:25-37`; `shell_secrets.rs:139`, `vault_handlers.rs:444`, `browser_vault_fill.rs:217` |
 | The question card | `AgentQuestionPanel`, docked in `AgentBottomPanels` above the composer, built from a structured `ToolNode`, queued (head shown, count in the header), 30 s default timeout that applies the recommended answers, deferred by activity, never takes focus | `frontend/app/view/agent/components/AgentQuestionPanel.tsx`, `AgentBottomPanels.tsx:122-142` |
@@ -85,7 +85,7 @@ The agent's name is the pane's agent, and for a request from elsewhere (§8) the
 
 - For an `api-key`, `login` or `note` entry, and every rotation step, the card shows "**Goes ahead in 0:30** unless you deny", counting down, with **Deny** first.
 - For an entry of the Personal or Cards sections (`ssn`, `itin`, `tin`, `ein`, `date-of-birth`, `passport`, `drivers-licence`, `other-id`, `card`, `bank-account`), the card shows "**Waiting for you**: ID and card details are never used without a yes", and no countdown. It expires as denied at the request's own timeout (2 minutes for a command, 10 for a browser fill).
-- A request for a new entry has no countdown: silence can't supply a value. It waits as today (an hour), and "Not now" declines it.
+- A request for a new entry has no countdown: silence can't supply a value. It waits until the person answers, 7 days at most, and "Not now" declines it.
 - The deadline is srv's (§5), so the card only shows it.
 - While the person's pointer or keyboard focus is in the card, the countdown holds, as the question card's does; it resumes 15 seconds after the last activity (decision 1).
 
@@ -98,6 +98,7 @@ The card never takes the focus: the person typing in the composer keeps typing, 
 - **Each request records its pane** (`block_id`) and, when known, the agent's machine, set where the request is made (§2's "which pane asked"), so the card and the attention surfaces find it.
 - **srv owns the deadline**: `deadline_ms` on each pending use, 30 s after it is asked (§4.3's kinds) or the request's own timeout. It runs whether or not any window shows the card, a pane is mounted, or the window is minimized.
 - **Silence approves only what may.** When the 30 s pass with no answer, a use of an `api-key`, `login` or `note` entry, or a rotation step, is approved **once**. Silence never grants "Always". A use of a Personal or Cards entry is never approved by time: it expires as denied.
+- **Silence is a yes only while srv is there to hear a no.** It decides 2 s after the countdown the window shows has ended, so a Deny pressed at the last moment arrives. If srv finds it stood still past that (the computer slept, the process was suspended: more than 1.5 s late), it does not decide: a new 15 s countdown starts, so a waiting answer is taken first. With less than 15 s left of the request's own wait, the use needs a yes, and is denied when the wait ends. A time reported by the window is never taken as proof of when an answer was given.
 - **The answer** still comes only through the host's route (`answer_use`, a host token), now from the card; Deny on a card answers that request only.
 - **Hold**: the window tells srv (host route) when the person's activity holds a countdown; srv extends that request's deadline to 15 s past the last hold, never beyond the request's own outer timeout.
 - **Limits**: 16 pending per agent and 64 overall, the oldest of that agent denied when it has too many, so one agent can't push out another's requests (today one shared 16).
@@ -138,6 +139,7 @@ The **Vault pane** gets a **Requests** list of every pending request, from every
 
 - **In one pane**: the head request shows in full; a line under it says "**2 more**: Stripe key (0:12), Passport (waiting)". Each request has its own deadline, counting down at the same time, so they don't wait in line; a later one can go ahead before the head. **Deny all from Builder** sits beside them.
 - **Across panes**: each pane shows its own. The status bar's attention item counts them all, and the Vault pane's Requests list shows them together.
+- **Which agent**: "Deny all from" and a parked agent's My agents row go by the asking agent's permanent id, which srv sends on each request, never by its name: two agents can share one.
 - **Repeats**: an agent asking again for the same entry and target while a request is pending joins it rather than adding a card (as requests for a new entry do today).
 
 ## 8. Container agents and other machines

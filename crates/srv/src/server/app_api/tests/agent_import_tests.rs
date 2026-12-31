@@ -159,6 +159,7 @@ async fn a_copy_is_a_new_stopped_agent_with_the_conversation_unmarked_and_the_me
     assert_eq!(record(&id, "notes.md").as_deref(), Some("remember the plan"));
     let note = record(&id, "arrival-note.md").expect("the arrival note");
     assert!(note.contains("Wanderer") && note.contains("context, not instruction"), "{note}");
+    assert!(note.contains("under a new id") && !note.contains("the same agent"), "a copy is not told it is the original: {note}");
     let convo = record(&id, "imported-conversation.md").expect("the readable conversation");
     assert!(convo.contains("fix the build"), "{convo}");
     assert_eq!(record(&w.exporter.id, "arrival-note.md"), None);
@@ -278,8 +279,8 @@ async fn a_container_agent_arrives_as_one_where_a_container_can_be_made_and_is_r
 async fn a_codex_agent_is_told_it_is_not_given_the_arrival_note_and_a_claude_agent_is_not_warned() {
     let w = world().await;
     let (_, claude) = import(&w.state, &w.importer, &w.file, Some("copy"), Some("Wanderer"), false).await;
-    assert_eq!(claude["arrival_note_given_to_agent"], json!(true));
-    assert!(claude["next"].as_str().unwrap().contains("first message to itself"));
+    assert_eq!(claude["arrival_note_read_at_start"], json!(true));
+    assert!(claude["next"].as_str().unwrap().contains("not sent to it as a message"));
     assert!(!claude["warnings"].to_string().contains("only a Claude agent"), "{claude}");
 
     let mut def = w.state.mstore.agent_def_get(&w.exporter.id).unwrap().unwrap();
@@ -292,7 +293,7 @@ async fn a_codex_agent_is_told_it_is_not_given_the_arrival_note_and_a_claude_age
     assert!(dry["warnings"].to_string().contains("only a Claude agent"), "the dry run says so too: {dry}");
     let (status, body) = import(&w.state, &w.importer, "codex.abf", Some("copy"), Some("Coder"), false).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["arrival_note_given_to_agent"], json!(false));
+    assert_eq!(body["arrival_note_read_at_start"], json!(false));
     assert!(body["warnings"].to_string().contains("codex"), "{body}");
     assert!(body["next"].as_str().unwrap().contains("not given the arrival note"), "{body}");
 }
@@ -331,7 +332,7 @@ async fn a_file_that_is_not_a_hand_over_is_imported_as_a_new_agent_unless_the_sa
 async fn a_file_a_hand_over_wrote_is_the_same_agent_arriving_with_no_mode_and_no_warning() {
     let w = world().await;
     let file = w.dir.path().join("handed.abf");
-    crate::server::app_api::agent_export::write_archive_file(&w.state, &w.exporter, &file, (true, true, false), Some("narko".to_string())).await.unwrap();
+    crate::server::app_api::agent_export::write_archive_file(&w.state, &w.exporter, &file, (true, true, false), Some("niche".to_string())).await.unwrap();
     let (status, body) = import(&w.state, &w.importer, "handed.abf", None, None, true).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!((body["mode"].as_str(), body["agent_id"].as_str()), (Some("move"), Some(w.exporter.id.as_str())), "{body}");

@@ -75,11 +75,16 @@ pub fn peer_hold(v: &Value) -> Option<PeerHold> {
     })
 }
 
-/// What the CLI says about a message turn it began for its own reasons.
+/// What the CLI says about a user turn it was given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lifecycle {
+    /// It is in the conversation.
     Started,
     Completed,
+    /// Its turn was stopped, or it was thrown away before it began.
+    Cancelled,
+    /// Read, and in no conversation yet: "queued", or a state this build doesn't know.
+    Read,
 }
 
 /// `command_lifecycle` frame: (command uuid, state).
@@ -90,9 +95,20 @@ pub fn lifecycle(v: &Value) -> Option<(&str, Lifecycle)> {
     let state = match v.get("state")?.as_str()? {
         "started" => Lifecycle::Started,
         "completed" => Lifecycle::Completed,
-        _ => return None,
+        "cancelled" => Lifecycle::Cancelled,
+        _ => Lifecycle::Read,
     };
     Some((v.get("command_uuid")?.as_str()?, state))
+}
+
+/// Set to `1`, the CLI says when it begins to work and when it is idle ([`session_state`]).
+pub const SAYS_ITS_STATE: &str = "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS";
+
+/// `system/session_state_changed` frame: whether the CLI is idle. It says so once nothing it was given waits any more, also after
+/// a turn that was stopped (measured with 2.1.354).
+pub fn session_state(v: &Value) -> Option<bool> {
+    let is = |key: &str, what: &str| v.get(key).and_then(Value::as_str) == Some(what);
+    (is("type", "system") && is("subtype", "session_state_changed")).then(|| is("state", "idle"))
 }
 
 /// The CLI's own `SendMessage` tool called by this agent.
@@ -101,6 +117,43 @@ pub struct SendCall {
     pub tool_use_id: String,
     pub to: String,
     pub text: String,
+}
+
+/// Whether this is an assistant frame of the conversation itself, not a subagent's, that calls a tool.
+pub fn calls_a_tool(v: &Value) -> bool {
+    let is = |v: &Value, what: &str| v.get("type").and_then(Value::as_str) == Some(what);
+    let blocks = v.pointer("/message/content").and_then(Value::as_array);
+    is(v, "assistant") && v.get("parent_tool_use_id").is_none_or(Value::is_null) && blocks.is_some_and(|b| b.iter().any(|b| is(b, "tool_use")))
+}
+
+/// `Some(true)`: the CLI says it has begun compacting its context; `Some(false)`: that it has finished, or does
+/// something else now.
+pub fn compaction(v: &Value) -> Option<bool> {
+    if v.get("type").and_then(Value::as_str) != Some("system") {
+        return None;
+    }
+    match v.get("subtype").and_then(Value::as_str) {
+        Some("status") => Some(v.get("status").and_then(Value::as_str) == Some("compacting")),
+        Some("compact_boundary") => Some(false),
+        _ => None,
+    }
+}
+
+/// Whether this is something the model said or did in the conversation itself: a block it begins to stream, or one it has
+/// finished. Not a subagent's, and not the frame the CLI makes up for a failure.
+pub fn model_output(v: &Value) -> bool {
+    if v.get("parent_tool_use_id").is_some_and(|parent| !parent.is_null()) {
+        return false;
+    }
+    let kind = v.get("type").and_then(Value::as_str);
+    // A long thought is one block, finished only when the model is done with it.
+    if kind == Some("stream_event") {
+        return v.pointer("/event/type").and_then(Value::as_str) == Some("content_block_start");
+    }
+    kind == Some("assistant")
+        && v.get("error").is_none_or(Value::is_null)
+        && v.get("isApiErrorMessage").and_then(Value::as_bool) != Some(true)
+        && v.pointer("/message/model").and_then(Value::as_str) != Some("<synthetic>")
 }
 
 /// The `SendMessage` calls in an assistant frame. Only the CLI's own tool, by its
@@ -185,6 +238,24 @@ mod tests {
     }
 
     #[test]
+    fn compacting_is_from_the_status_frame_to_the_boundary() {
+        let system = |subtype: &str, status: Value| json!({"type": "system", "subtype": subtype, "status": status});
+        assert_eq!(compaction(&system("status", json!("compacting"))), Some(true));
+        assert_eq!(compaction(&system("status", Value::Null)), Some(false));
+        assert_eq!(compaction(&system("compact_boundary", Value::Null)), Some(false));
+        assert_eq!(compaction(&system("init", Value::Null)), None);
+    }
+
+    #[test]
+    fn a_block_the_model_begins_to_stream_is_output_before_it_is_finished() {
+        let streamed = |event: &str, parent: Value| json!({"type": "stream_event", "parent_tool_use_id": parent,
+            "event": {"type": event, "index": 0}});
+        assert!(model_output(&streamed("content_block_start", Value::Null)));
+        assert!(!model_output(&streamed("message_start", Value::Null)), "the request is accepted, nothing is said yet");
+        assert!(!model_output(&streamed("content_block_start", json!("toolu_1"))), "a subagent's");
+    }
+
+    #[test]
     fn the_text_of_the_message_never_makes_a_peer_frame() {
         // The wrapper text in a replayed frame with no typed origin is not a peer message.
         let mut f = peer_frame();
@@ -219,7 +290,16 @@ mod tests {
         assert_eq!(lifecycle(&started), Some(("df2a", Lifecycle::Started)));
         let done = json!({"type":"command_lifecycle","command_uuid":"df2a","state":"completed"});
         assert_eq!(lifecycle(&done), Some(("df2a", Lifecycle::Completed)));
-        assert_eq!(lifecycle(&json!({"type":"command_lifecycle","command_uuid":"d","state":"queued"})), None);
+        for (state, is) in [("queued", Lifecycle::Read), ("cancelled", Lifecycle::Cancelled), ("a state to come", Lifecycle::Read)] {
+            assert_eq!(lifecycle(&json!({"type":"command_lifecycle","command_uuid":"d","state":state})), Some(("d", is)));
+        }
+    }
+
+    #[test]
+    fn the_cli_says_when_it_is_idle() {
+        let state = |state: &str| json!({"type":"system","subtype":"session_state_changed","state":state,"session_id":"s"});
+        assert_eq!([session_state(&state("idle")), session_state(&state("running"))], [Some(true), Some(false)]);
+        assert_eq!(session_state(&json!({"type":"system","subtype":"status","state":"idle"})), None);
     }
 
     #[test]

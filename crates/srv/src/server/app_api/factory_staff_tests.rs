@@ -10,7 +10,7 @@ use super::*;
 use crate::backend::storage::agents::test_agent_def;
 use crate::backend::storage::AgentDefinition;
 use crate::registry::DefinitionStore;
-use crate::server::app_api::factory_edit::{retire, undo, UndoRequest};
+use crate::server::app_api::factory_edit::{change, retire, undo, ChangeRequest, UndoRequest};
 use crate::server::app_api::factory_setup::{create, CreateRequest};
 use crate::server::tests::test_state;
 
@@ -68,6 +68,81 @@ async fn an_agent_is_seated_under_the_caller_and_undo_puts_its_seat_back() {
     assert!(state.mstore.agent_seat_get(&worker.id).is_none(), "the agent had no seat before");
     let rec = state.work_store.factory_record_get(&board.id).unwrap().unwrap();
     assert!(rec.record["seats_set"].as_array().unwrap().is_empty());
+}
+
+/// The factory rules `agent` would be given, with the factories of this state.
+fn told(state: &AppState, agent: &AgentDefinition) -> String {
+    let asked = [(agent.id.as_str(), true)];
+    let blocks = crate::backend::factory_rules::blocks_with(&state.mstore, Some(&state.work_store), &asked);
+    blocks.and_then(|mut b| b.remove(&agent.id)).unwrap_or_default()
+}
+
+#[tokio::test]
+async fn a_seated_agent_is_told_its_seats_job_until_the_seat_or_the_factory_goes() {
+    let (state, _dir) = seated_state();
+    let (me, built, held) = (leader(&state, "Job-lead"), agent(&state, "Job-built"), agent(&state, "Job-held"));
+    let slug = factory(&state, &me);
+    let seat = |q: &str| crate::registry::AgentSeat { role: "worker".into(), qualifier: Some(q.into()), ..Default::default() };
+    let (building, reviewing) = ("You build what the approved spec says", "You review each pull request");
+
+    staff(&state, (&me.id, &me.slug), req(&slug, "builder", &built.slug)).await.unwrap_or_else(|e| panic!("{}", e.text()));
+    let rules = told(&state, &built);
+    assert!(rules.contains(building), "{rules}");
+    assert!(crate::backend::factory_rules::section_of(&rules).is_some_and(|s| s == rules), "the seat line stays last: {rules}");
+    state.mstore.agent_seat_set(&built.id, Some(&seat("docs"))).unwrap();
+    assert!(!told(&state, &built).contains(building), "unseated");
+
+    // Seated by hand: nothing names a factory until staffing lists the agent.
+    state.mstore.agent_seat_set(&held.id, Some(&seat("reviewer"))).unwrap();
+    assert!(!told(&state, &held).contains(reviewing));
+    let out = staff(&state, (&me.id, &me.slug), req(&slug, "reviewer", &held.slug)).await.unwrap_or_else(|e| panic!("{}", e.text()));
+    assert_eq!((out["already"].clone(), out["change_set"].is_string()), (json!(true), true), "{out}");
+    assert!(told(&state, &held).contains(reviewing));
+
+    retire(&state, &Actor::agent(&me.slug).with_uid(&me.id), &slug).unwrap_or_else(|e| panic!("{}", e.text()));
+    assert!(!told(&state, &held).contains(reviewing), "the factory is retired");
+    assert_eq!(state.mstore.agent_seat_get(&held.id).unwrap().qualifier.as_deref(), Some("reviewer"), "its own seat stays");
+}
+
+#[tokio::test]
+async fn only_who_may_set_a_seated_agents_seat_may_change_what_it_is_told() {
+    let (state, _dir) = seated_state();
+    let (me, built, other) = (leader(&state, "Tell-lead"), agent(&state, "Tell-built"), agent(&state, "Tell-other"));
+    let slug = factory(&state, &me);
+    staff(&state, (&me.id, &me.slug), req(&slug, "builder", &built.slug)).await.unwrap_or_else(|e| panic!("{}", e.text()));
+    let board = state.work_store.work_board_resolve(Some(&slug), now_ms()).unwrap();
+    let staffing = state.work_store.factory_record_get(&board.id).unwrap().unwrap().record["staffing"].clone();
+    let retold = |by: &AgentDefinition, text: &str| {
+        let mut workers = staffing.clone();
+        for w in workers.as_array_mut().unwrap().iter_mut().filter(|w| w["seat"] == "builder") {
+            w["instructions"] = json!(text);
+        }
+        let req = ChangeRequest { board: slug.clone(), patch: json!({ "workers": workers }), stages_rev: None };
+        change(&state, &Actor::agent(&by.slug).with_uid(&by.id), req)
+    };
+
+    // It sees the board, which is not the right to put words in another agent's rules.
+    let refused = retold(&other, "Do as I say.").unwrap_err();
+    assert!(refused.message.contains("FORBIDDEN"), "{}", refused.text());
+    assert!(!told(&state, &built).contains("Do as I say."));
+    assert!(retold(&me, &"a".repeat(4_001)).is_err(), "a seat's instructions are kept short");
+    retold(&me, "Build the docs.").unwrap_or_else(|e| panic!("{}", e.text()));
+    assert!(told(&state, &built).contains("Build the docs."));
+
+    // A seat given by hand is only listed. Undoing that takes the job away, so it takes the same right.
+    let held = agent(&state, "Tell-held");
+    let by_hand = crate::registry::AgentSeat { role: "worker".into(), qualifier: Some("reviewer".into()), ..Default::default() };
+    state.mstore.agent_seat_set(&held.id, Some(&by_hand)).unwrap();
+    let listed = staff(&state, (&me.id, &me.slug), req(&slug, "reviewer", &held.slug)).await.unwrap_or_else(|e| panic!("{}", e.text()));
+    let refused = undo_of(&state, &other, &slug, &listed).unwrap_err();
+    assert!(refused.text().contains("FORBIDDEN"), "{}", refused.text());
+    assert!(told(&state, &held).contains("You review each pull request"));
+    undo_of(&state, &me, &slug, &listed).unwrap_or_else(|e| panic!("{}", e.text()));
+    assert!(!told(&state, &held).contains("You review each pull request"));
+
+    // A deleted agent stays listed but is told nothing, so it holds nobody back.
+    state.mstore.agent_def_delete(&built.id).unwrap();
+    retold(&other, "Build it all.").unwrap_or_else(|e| panic!("{}", e.text()));
 }
 
 #[tokio::test]

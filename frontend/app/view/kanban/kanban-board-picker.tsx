@@ -8,7 +8,7 @@
 // open a panel in the pane (kanban-boards-panel.tsx), never a modal. A task's "Move to board…" lists the
 // same boards.
 
-import { Show, type JSX } from "solid-js";
+import { createMemo, Show, type JSX } from "solid-js";
 
 import { Button, MenuTrigger, Pill, type MenuEntry } from "@/app/element/ui";
 import { t as tr } from "@/app/i18n/i18n";
@@ -17,12 +17,16 @@ import { tierOf } from "./kanban-boards";
 import type { KanbanSectionState } from "./kanban-section-state";
 import type { KanbanBoardInfo } from "./kanban-types";
 
-function needsPill(n: number): JSX.Element | undefined {
-    return n > 0 ? (
-        <Pill tone="warn" title={tr("kanbanBoard.picker.needsHere", { n })}>
-            {n}
+function NeedsPill(props: { n: number }): JSX.Element {
+    return (
+        <Pill tone="warn" title={tr("kanbanBoard.picker.needsHere", { n: props.n })}>
+            {props.n}
         </Pill>
-    ) : undefined;
+    );
+}
+
+function needsPill(n: number): JSX.Element | undefined {
+    return n > 0 ? <NeedsPill n={n} /> : undefined;
 }
 
 /** A board's row in the menu. */
@@ -68,6 +72,8 @@ export function moveEntries(boards: readonly KanbanBoardInfo[], from: string, on
 
 export function KanbanBoardPicker(props: { s: KanbanSectionState }): JSX.Element {
     const s = props.s;
+    // Written into the pill that is there: built again, it was a change in the button on every refresh.
+    const needs = createMemo(() => s.needsOn()[s.selectedSlug()] ?? 0);
     return (
         <Show when={s.boards().length > 0}>
             <MenuTrigger items={pickerEntries(s)} aria-label={tr("kanbanBoard.picker.boards")} placement="bottom-start" testId="kanban-board-menu">
@@ -80,7 +86,9 @@ export function KanbanBoardPicker(props: { s: KanbanSectionState }): JSX.Element
                     data-testid="kanban-board-picker"
                 >
                     <span class="kanban-board-picker__name">{s.selectedInfo()?.name}</span>
-                    {needsPill(s.needsOn()[s.selectedSlug()] ?? 0)}
+                    <Show when={needs() > 0}>
+                        <NeedsPill n={needs()} />
+                    </Show>
                     <i class="fa-solid fa-chevron-down kanban-board-picker__chevron" aria-hidden="true" />
                 </Button>
             </MenuTrigger>

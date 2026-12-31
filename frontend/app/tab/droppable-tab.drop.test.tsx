@@ -41,6 +41,7 @@ vi.mock("@/app/drag/wayland-drag-image", () => ({ hideDragImageOnNativeWayland()
 vi.mock("@/app/motion/solid", () => ({ usePulseWhen() {} }));
 
 import { paneTabItemType, tileItemType } from "@/app/drag/drag-types";
+import { setPaneTabMoveGuard } from "@/app/element/pane-tab-move-guard";
 import { DroppableTab } from "./droppable-tab";
 
 function mount(tabId = "tab-b") {
@@ -123,5 +124,41 @@ describe("a drop on a window tab's button", () => {
         const target = mount();
         target.onDrop(pill({ blockId: "b" }));
         expect(hub.moves).toEqual([]);
+    });
+
+    describe("with text typed in a pane that only its view holds", () => {
+        let answer: (go: boolean) => void;
+        const asked = vi.fn();
+        beforeEach(() => {
+            asked.mockClear();
+            setPaneTabMoveGuard((ids) => {
+                asked([...ids]);
+                return new Promise<boolean>((resolve) => (answer = resolve));
+            });
+        });
+        afterEach(() => setPaneTabMoveGuard(() => null));
+
+        const dropPane = () => {
+            const target = mount();
+            hub.payload = { kind: "tile", sourceTabId: "tab-a", node: { data: { blockId: "typed" } } };
+            target.onDrop({ source: { data: { type: tileItemType } } });
+        };
+
+        it("asks before the pane moves, and leaves it on Keep editing", async () => {
+            dropPane();
+            expect(hub.moves).toEqual([]);
+            expect(asked).toHaveBeenCalledWith(["typed"]);
+            answer(false);
+            await Promise.resolve();
+            expect(hub.moves).toEqual([]);
+        });
+
+        it("moves it once the person says discard", async () => {
+            dropPane();
+            answer?.(true);
+            await Promise.resolve();
+            expect(asked).toHaveBeenCalledTimes(1);
+            expect(hub.moves).toHaveLength(1);
+        });
     });
 });

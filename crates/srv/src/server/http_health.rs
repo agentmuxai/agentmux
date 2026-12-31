@@ -96,7 +96,7 @@ pub(super) async fn handle_lan_instances(State(state): State<AppState>) -> Json<
 ///     `wan.subscribed_agents` until 2026-09-06, which read as "agents
 ///     reachable via cloud" under a heading called `wan` in a response whose
 ///     whole purpose is reachability, and produced a wrong diagnosis. See
-///     REPORT_NETWORK_ARCHITECTURE_DRYNESS_AND_ROBUST_LAN_2026_09_06.md §6.
+///     REPORT_NETWORK_ARCHITECTURE_DRYNESS_AND_ROBUST_LAN_2026_09_06 §6.
 /// Addressing is case-insensitive (registration lowercases the key). Authed like
 /// the other reactive routes; agents reach it via AGENTMUX_LOCAL_URL + X-AuthKey.
 /// See SPEC_MUXBUS_AGENT_DISCOVERY_AND_PERSISTENT_DELIVERY_2026_06_16.

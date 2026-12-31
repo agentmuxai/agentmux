@@ -23,7 +23,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("@/store/global", () => ({
-    getHostName: () => "narko",
+    getHostName: () => "niche",
     getApi: () => ({
         openDataDirInFileManager: () => {
             h.log.push("host openDataDirInFileManager");
@@ -112,7 +112,7 @@ const flush = async () => {
 };
 
 const INFO = {
-    hostname: "NARKO",
+    hostname: "NICHE",
     os: "Windows x86_64",
     localIp: "203.0.113.20",
     version: "0.60.17",
@@ -143,6 +143,10 @@ function mount(initial: Record<string, any> = {}) {
         isConfigured: configured,
         refresh: async () => void log("muxbus refresh"),
         connect: async () => void log("muxbus connect"),
+        codeWanted: () => false,
+        submitCode: async () => true,
+        canUseCodeInstead: () => false,
+        useCodeInstead: async () => {},
         signInUrl: () => null as string | null,
         cancel: () => void log("muxbus cancel"),
         disconnect: async () => void log("muxbus disconnect"),
@@ -153,7 +157,7 @@ function mount(initial: Record<string, any> = {}) {
         <HostPopoverPanel
             anchor={anchor}
             onClose={() => log("onClose")}
-            hostname="narko"
+            hostname="niche"
             hostInfo={info}
             lanInstances={peers}
             lanCount={() => peers().length}

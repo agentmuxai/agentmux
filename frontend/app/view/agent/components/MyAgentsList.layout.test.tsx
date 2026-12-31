@@ -270,7 +270,7 @@ body{margin:0;background:#111;font-family:sans-serif}`;
 
 const NARROW_COPY =
     `<div class="agent-picker-templates-header"><span>On this computer (Omarchy)</span></div>` +
-    `<p class="agent-picker-templates-hint">Agents Omarchy installed on this computer that AgentMux can run. A card here runs the copy already on this computer.</p>` +
+    `<p class="agent-picker-templates-hint">Agents Omarchy installed on this computer that AgentMux can run. A tile here runs the copy already on this computer.</p>` +
     `<div class="agent-picker-templates-header"><span>New Agent</span></div>` +
     `<div class="agent-picker-templates-intro"><div><p>Your agents work in a <strong>software factory</strong>.</p>` +
     `<ul><li>A <strong>specialist</strong> looks after one area, such as releases or design.</li></ul></div></div>`;

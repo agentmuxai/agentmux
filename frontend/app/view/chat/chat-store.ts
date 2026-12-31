@@ -121,6 +121,9 @@ function settle(list: ChatMessage[], stored: ChatMessage, client_id: string): Ch
     );
 }
 
+/** Late messages that arrived while a page of older ones was being read: that page may have been read without them. */
+const passedOver = new Map<string, ChatMessage[]>();
+
 /** The System feed's own reference: its bulletins are replaced under their key, so a change to it is read again, not merged. */
 const FEED_REF = "feed:system";
 
@@ -214,12 +217,11 @@ function onChanged(event: ChatChanged): void {
         const message = event.message;
         if (message) {
             noteRefreshUpdate(event.conversation, message);
-            if (messages()[event.conversation]) {
-                setMessages((all) => {
-                    const list = all[event.conversation];
-                    if (!shownCanTake(list, message, hasOlder(event.conversation))) return all;
-                    return { ...all, [event.conversation]: merge(list, message) };
-                });
+            const shown = messages()[event.conversation];
+            if (shown && shownCanTake(shown, message, hasOlder(event.conversation))) {
+                setMessages((all) => ({ ...all, [event.conversation]: merge(all[event.conversation], message) }));
+            } else if (shown) {
+                passedOver.get(event.conversation)?.push(message);
             }
         }
     });
@@ -360,11 +362,20 @@ export async function loadOlder(conversation: string): Promise<void> {
     const shown = messages()[conversation];
     const oldest = shown?.find((m) => !isLocalOnly(m));
     if (!c || !oldest || stale.has(conversation)) return;
-    const page = await c.read({ conversation, before: oldest.id, limit: CHAT_PAGE });
+    const late: ChatMessage[] = [];
+    passedOver.set(conversation, late);
+    let page: ChatMessage[];
+    try {
+        page = await c.read({ conversation, before: oldest.id, limit: CHAT_PAGE });
+    } finally {
+        passedOver.delete(conversation);
+    }
+    // Those that fall inside the page just read, or anywhere when it was the last one.
+    const within = late.filter((m) => page.length < CHAT_PAGE || m.id > page[0].id);
     batch(() => {
         setMessages((all) => ({
             ...all,
-            [conversation]: [...page.filter((p) => !all[conversation].some((m) => m.id === p.id)), ...all[conversation]],
+            [conversation]: within.reduce(merge, [...page.filter((p) => !all[conversation].some((m) => m.id === p.id)), ...all[conversation]]),
         }));
         setMore((m) => ({ ...m, [conversation]: page.length >= CHAT_PAGE }));
     });

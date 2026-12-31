@@ -168,6 +168,7 @@ describe("the boards panel keeps a row mounted while its counts change", () => {
             boards,
             agents: () => [],
             managing: () => "boards",
+            visible: () => true,
             selectBoard: () => {},
             setManaging: () => {},
         } as unknown as KanbanSectionState;

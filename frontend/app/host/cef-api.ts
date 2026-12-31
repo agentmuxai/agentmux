@@ -213,6 +213,9 @@ function fileApi() {
         revealInFileExplorer: (filePath: string) => {
             return invokeCommand<void>("reveal_in_file_explorer", { filePath });
         },
+        allowForeground: () => {
+            return invokeCommand<void>("allow_foreground");
+        },
         showOpenFileDialog: () => {
             return invokeCommand<string | null>("show_open_file_dialog");
         },
@@ -611,6 +614,12 @@ function crossWindowDragApi() {
         },
         stopTabDragTracking: async () => {
             await invokeCommand("stop_tab_drag_tracking");
+        },
+        answerTabDrop: async (drag, taken) => {
+            return await invokeCommand<boolean>("answer_tab_drop", { drag, taken });
+        },
+        tabDropTaken: async (tabId) => {
+            return await invokeCommand<boolean>("tab_drop_taken", { tabId });
         },
     } satisfies Partial<AppApi>;
 }

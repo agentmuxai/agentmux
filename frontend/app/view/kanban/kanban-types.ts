@@ -80,6 +80,8 @@ export interface KanbanCardPr {
     updated_at: number;
     /** Where the link came from: `holder`, `hand_in`, `event`, `read` or `person`. */
     source: string;
+    /** The id of the agent who linked it, while holding the task or handing it in. Absent when that was not recorded. */
+    linked_by?: string;
     /** Taken off the card by the holder or a person (srv keeps it so no event puts it back). */
     unlinked?: boolean;
     /** Whether srv follows it (false: a private repository with no GitHub connection). */
@@ -266,8 +268,25 @@ export interface KanbanAgent {
     unavailable?: KanbanUnavailable | null;
 }
 
+/** One part of a task's time: where it was from `at` until the next row's `at` (`work_steps.rs`). */
+export interface KanbanTaskStep {
+    at: number;
+    /** A board source (`progress`, `needs`, …), or `cancelled` or `failed`. */
+    step: string;
+    waiting: boolean;
+    /** The task ended here: no time runs after it. */
+    ended: boolean;
+    who: string;
+    /** Rebuilt from the task's history, not saved as it happened. */
+    rebuilt: boolean;
+}
+
 export interface KanbanTask {
     id: string;
+    /** The steps it went through, oldest first: on `kanban.task`, and on a list asked for them (absent from an older srv). */
+    steps?: KanbanTaskStep[];
+    /** Why its factory has not started it, in words; absent when nothing is in the way. */
+    start_why?: string;
     /** The row's version: it differs when anything the list sends of the task differs (absent from an older srv). */
     v?: string;
     title: string;
@@ -396,6 +415,8 @@ export interface KanbanNeedsCounts {
 /** Answer of `kanban.list` with `counts_only: true`. */
 export interface KanbanCountsAnswer {
     counts?: KanbanNeedsCounts;
+    /** The counted tasks, when asked for with `needs_tasks`; absent from an older srv. */
+    tasks?: KanbanTask[];
     now?: number;
 }
 
@@ -448,6 +469,14 @@ export interface KanbanTaskDetail {
     media?: KanbanMediaItem[];
     /** Where the task's tokens went (absent from an older srv, or for a task with no spend counted). */
     tokens_detail?: KanbanTokensDetail;
+    /** The task's current gate marks, newest first (absent with none, or from an older srv). */
+    gate_marks?: KanbanTaskGateMark[];
+}
+
+/** One of a task's gate marks, with its gate's id and name (`kanban.task`). */
+export interface KanbanTaskGateMark extends KanbanGateMark {
+    gate: string;
+    label: string;
 }
 
 /** A set of task totals as a median and a 90th percentile (`kanban.tokens`). */

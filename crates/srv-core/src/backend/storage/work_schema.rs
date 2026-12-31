@@ -42,7 +42,7 @@ use super::StoreError;
 
 /// The shape this build writes, and the newest `db_kanban_schema.version` it opens. Add a
 /// [`Step`] for every change from now on; a released shape already written is never edited.
-pub const KANBAN_SCHEMA_VERSION: i64 = 18;
+pub const KANBAN_SCHEMA_VERSION: i64 = 21;
 
 /// What this build stamps a file with: the oldest shape a build must know to open it. An older
 /// AgentMux refuses a file stamped above its own newest shape, and with it the whole identity
@@ -51,7 +51,15 @@ pub const KANBAN_SCHEMA_VERSION: i64 = 18;
 /// A step above this number only adds: new tables and plain indexes, or columns that are nullable
 /// or have a default a newer build reads as "not set". And the builds that still open the file
 /// must not rewrite whole rows of a table that gained one (`INSERT OR REPLACE`, copy and rename,
-/// delete and insert) or read it with `SELECT *` by position.
+/// delete and insert), read it with `SELECT *` by position, or insert into it without naming the
+/// columns. A new value in an old column (a new state, kind or source) is not an addition: an older
+/// build reads it its own way, so it raises this number unless that reading is harmless.
+///
+/// Accepted when a person goes back to 0.60.96: it closes a card on merge without the card's
+/// "done" points (the open card still lists each one's state), a factory gate's commits named
+/// there aren't added to `named_heads` (an old mark can count until the commit is named again),
+/// it does not record who linked a pull request (another repository's merge still closes the task),
+/// and with Vault sync on it purges a set-aside entry at 30 days without this build's newer check.
 pub const KANBAN_LOCK_VERSION: i64 = 17;
 
 const _: () = assert!(KANBAN_LOCK_VERSION <= KANBAN_SCHEMA_VERSION);
@@ -492,6 +500,48 @@ const STEPS: &[Step] = &[
         release: "0.60.97",
         actions: &[Action::Columns(&["ALTER TABLE db_work_card_prs ADD COLUMN named_heads TEXT NOT NULL DEFAULT '[]'"])],
     },
+    // Who linked the pull request: the holder's id, written when they link it or hand it in. Empty before that.
+    Step {
+        version: 19,
+        release: "0.60.101",
+        actions: &[Action::Columns(&["ALTER TABLE db_work_card_prs ADD COLUMN linked_by TEXT NOT NULL DEFAULT ''"])],
+    },
+    // Where each task was and when, for its timeline: the history is trimmed and does not name the column.
+    Step {
+        version: 20,
+        release: "0.60.105",
+        actions: &[Action::Sql(
+            "CREATE TABLE IF NOT EXISTS db_work_steps (
+                 work_id TEXT NOT NULL,
+                 at      INTEGER NOT NULL,
+                 step    TEXT NOT NULL,
+                 waiting INTEGER NOT NULL DEFAULT 0,
+                 ended   INTEGER NOT NULL DEFAULT 0,
+                 who     TEXT NOT NULL DEFAULT '',
+                 rebuilt INTEGER NOT NULL DEFAULT 0,
+                 PRIMARY KEY (work_id, at, step)
+             );",
+        )],
+    },
+    // Tasks added to a factory's board that wait to be started (`work_autostart.rs`). Any claim ends the wait, whoever
+    // makes it, so one task is started once.
+    Step {
+        version: 21,
+        release: "0.60.105",
+        actions: &[Action::Sql(
+            "CREATE TABLE IF NOT EXISTS db_work_autostart (
+                 work_id  TEXT PRIMARY KEY,
+                 board    TEXT NOT NULL,
+                 why      TEXT NOT NULL DEFAULT '',
+                 tried_at INTEGER NOT NULL DEFAULT 0,
+                 sending  TEXT NOT NULL DEFAULT '',
+                 owner    TEXT NOT NULL DEFAULT '',
+                 why_by   TEXT NOT NULL DEFAULT '',
+                 why_at   INTEGER NOT NULL DEFAULT 0,
+                 attempts INTEGER NOT NULL DEFAULT 0
+             );",
+        )],
+    },
 ];
 
 /// Refuse a file whose Kanban shape is newer than this build speaks, before anything is written —
@@ -549,6 +599,8 @@ pub(crate) fn apply_through(conn: &Connection, upto: i64) -> Result<(), StoreErr
 fn run(conn: &Connection, upto: i64, stamp: i64) -> Result<(), StoreError> {
     conn.execute_batch("BEGIN IMMEDIATE;")?;
     let done = (|| -> Result<(), StoreError> {
+        // Again, now that no one else can write: a newer build may have stamped the file since.
+        check_before_open(conn)?;
         conn.execute_batch(VERSION_TABLE)?;
         for step in STEPS.iter().filter(|s| s.version <= upto) {
             for action in step.actions {
@@ -559,8 +611,7 @@ fn run(conn: &Connection, upto: i64, stamp: i64) -> Result<(), StoreError> {
             }
         }
         // A stamp up to `upto` covers only steps this build knows, so it is replaced by this
-        // build's (0.60.97 stamped a step that only adds). A higher one is a newer build's,
-        // perhaps written in the moments between the check and this transaction: it stays.
+        // build's (0.60.97 stamped a step that only adds).
         conn.execute(
             "INSERT INTO db_kanban_schema (id, version) VALUES (1, ?1)
              ON CONFLICT(id) DO UPDATE SET version = excluded.version WHERE version <= ?2",

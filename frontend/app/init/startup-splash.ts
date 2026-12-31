@@ -53,8 +53,11 @@ export function markPoolPromoted(onReveal?: () => void): void {
  * Cover the splash with a picture of the torn-off pane, so the floater shows
  * the pane from its first frame, and cross-fades to the live pane when the
  * gate lifts. SPEC_TEAROFF_PAINT_LATENCY_2026_09_30.md phase 3.1.
+ *
+ * `onPress` runs for a left press anywhere on the picture. The header's drag handling arrives with the content, so
+ * until then this is how the new window is moved (SPEC_PANE_TEAROFF_ACROSS_MONITORS_2026_12_26.md §5).
  */
-export function showTearOffSnapshot(base64Jpeg: string, onShown?: () => void): void {
+export function showTearOffSnapshot(base64Jpeg: string, onShown?: () => void, onPress?: () => void): void {
     if (typeof document === "undefined") return;
     const el = document.getElementById("startup-loading");
     if (!el || el.dataset.amFading === "1") {
@@ -67,6 +70,14 @@ export function showTearOffSnapshot(base64Jpeg: string, onShown?: () => void): v
     img.style.cssText = "position:absolute;inset:0;width:100%;height:100%;object-fit:fill;";
     img.src = `data:image/jpeg;base64,${base64Jpeg}`;
     el.appendChild(img);
+    if (onPress) {
+        el.addEventListener("mousedown", (e) => {
+            if (e.button !== 0) return;
+            // Not a drag of the image itself.
+            e.preventDefault();
+            onPress();
+        });
+    }
     // The host keeps the window hidden until this, so its first frame is the
     // picture, not the splash (it shows it anyway after a short wait).
     const decoded = typeof img.decode === "function" ? img.decode() : Promise.resolve();

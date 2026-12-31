@@ -21,7 +21,7 @@
 //! Each is one
 //! conditional UPDATE, like the queue's, so it can't race another.
 
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{TransactionBehavior, params, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
 use super::store::Store;
@@ -203,15 +203,20 @@ pub struct CardUpdate {
     /// Where `pr_url` came from, for the card's list of pull requests (`work_card_prs.rs`): the holder when
     /// `None`.
     pub pr_source: Option<super::work_card_prs::PrSource>,
+    /// Who linked `pr_url`: their id. `None` leaves the row's id alone. An empty string is stored as a value
+    /// no agent has, so the row cannot pass for one from before the column.
+    pub pr_by: Option<String>,
+    /// An annotate records `pr_by` only when the row has none yet. A holder's own link and a hand-in replace it.
+    pub pr_by_keep: bool,
     /// The path of the document the task wrote (`db_work_docs`).
     pub doc: Option<String>,
 }
 
-const CARD_COLS: &str = "c.board_num AS num, c.board_id, c.repo, c.branch, c.pr_url, c.rank, c.review_required, c.checklist, \
+pub(super) const CARD_COLS: &str = "c.board_num AS num, c.board_id, c.repo, c.branch, c.pr_url, c.rank, c.review_required, c.checklist, \
                          c.question, c.note, c.requested_by, c.requested_by_kind, c.request_text, \
                          c.filed_by, c.last_reminded_at, c.updated_at";
 
-fn row_to_card(row: &Row) -> rusqlite::Result<WorkCard> {
+pub(super) fn row_to_card(row: &Row) -> rusqlite::Result<WorkCard> {
     let checklist: String = row.get("checklist")?;
     Ok(WorkCard {
         num: row.get("num")?,
@@ -298,21 +303,24 @@ impl Store {
     /// Create the card of a task just enqueued, or fill the empty one a claim
     /// or a list made for it meanwhile (`work_card_ensure`). Returns its number.
     pub fn work_card_create(&self, work_id: &str, card: &NewCard, now_ms: i64) -> Result<i64, StoreError> {
-        let conn = self.conn().lock().unwrap();
+        let mut conn = self.conn().lock().unwrap();
         number_unboarded(&conn)?;
-        let want = if card.board.is_empty() { default_board_id(&conn)? } else { card.board.clone() };
+        // One transaction: another AgentMux must never see the task waiting to be started without its card.
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let want = if card.board.is_empty() { default_board_id(&tx)? } else { card.board.clone() };
         // A card a claim or list made first (on the default board) keeps its number only if it is
         // on the board asked for; else it takes the next number there.
-        let existing: Option<(String, i64)> = conn
+        let existing: Option<(String, i64)> = tx
             .query_row("SELECT board_id, board_num FROM db_work_cards WHERE work_id = ?1", params![work_id], |r| {
                 Ok((r.get(0)?, r.get(1)?))
             })
             .optional()?;
         let board_num = match existing {
             Some((board, n)) if board == want => n,
-            _ => alloc_num(&conn, &want)?,
+            _ => alloc_num(&tx, &want)?,
         };
-        conn.execute(
+        super::work_autostart::add(&tx, work_id, &want)?;
+        tx.execute(
             "INSERT INTO db_work_cards
                 (work_id, repo, branch, review_required, requested_by, requested_by_kind,
                  request_text, filed_by, updated_at, board_id, board_num)
@@ -336,6 +344,7 @@ impl Store {
                 board_num
             ],
         )?;
+        tx.commit()?;
         Ok(board_num)
     }
 
@@ -432,8 +441,12 @@ impl Store {
                     )
                 )
                 AND (?3 = '' OR c.board_id = ?3)
-              ORDER BY q.updated_at DESC
-              LIMIT ?2",
+                AND (q.state NOT IN ('{done}', '{cancelled}', '{failed}') OR q.id IN (
+                    SELECT f.id FROM db_work_queue f JOIN db_work_cards fc ON fc.work_id = f.id
+                     WHERE f.state IN ('{done}', '{cancelled}', '{failed}') AND f.updated_at >= ?1
+                       AND (?3 = '' OR fc.board_id = ?3)
+                     ORDER BY f.updated_at DESC LIMIT ?2))
+              ORDER BY q.updated_at DESC",
             q = q_cols(),
             done = work_state::DONE,
             cancelled = work_state::CANCELLED,
@@ -534,7 +547,6 @@ impl Store {
         super::work_spend::attach_tokens(&conn, &mut out)?;
         Ok((out, more))
     }
-
 
     /// Whether any finished task last changed before `before_ms` (for the "show older" control).
     pub fn work_board_has_finished_before(&self, board_id: Option<&str>, before_ms: i64) -> Result<bool, StoreError> {
@@ -749,7 +761,7 @@ impl Store {
                 tx.query_row("SELECT repo FROM db_work_cards WHERE work_id = ?1", params![work_id], |r| r.get(0)).optional()?;
             if let Some((repo, number)) = super::work_card_prs::parse_pr_ref(pr, repo.as_deref().unwrap_or("")) {
                 let source = u.pr_source.unwrap_or(super::work_card_prs::PrSource::Holder);
-                super::work_card_prs::link_in(&tx, work_id, &repo, number, source, now_ms)?;
+                super::work_card_prs::link_in(&tx, work_id, &repo, number, source, u.pr_by.as_deref(), u.pr_by_keep, now_ms)?;
             }
         }
         tx.commit()?;
@@ -1096,7 +1108,8 @@ impl Store {
         now_ms: i64,
     ) -> Result<bool, StoreError> {
         let conn = self.conn().lock().unwrap();
-        Ok(conn.execute(
+        let tx = conn.unchecked_transaction()?;
+        let undone = tx.execute(
             &format!(
                 "UPDATE db_work_queue
                     SET state = ?4, attempts = attempts - 1, claimed_by = '', claimed_by_uid = '',
@@ -1105,7 +1118,14 @@ impl Store {
                 c = work_state::CLAIMED
             ),
             params![work_id, agent, attempt, state, target_agent, target_uid, now_ms],
-        )? > 0)
+        )? > 0;
+        if undone {
+            // The attempt is given back, so only this says the task is no longer one that waits to be started. A
+            // factory's own start has its mark on the row, and keeps it to try again.
+            tx.execute("DELETE FROM db_work_autostart WHERE work_id = ?1 AND sending = ''", params![work_id])?;
+        }
+        tx.commit()?;
+        Ok(undone)
     }
 
     /// Put back the group aim [`Store::work_start_for`] cleared, after
@@ -1379,16 +1399,19 @@ impl Store {
     /// Extend the lease of a claim whose holder srv knows is alive (§6.8:
     /// activity is the heartbeat). Only the live claim, never a newer one.
     pub fn work_extend_lease(&self, work_id: &str, attempt: i64, now_ms: i64, lease_ms: i64) -> Result<bool, StoreError> {
-        let conn = self.conn().lock().unwrap();
-        Ok(conn.execute(
-            &format!(
-                "UPDATE db_work_queue SET claim_expires = ?3
-                  WHERE id = ?1 AND attempts = ?2 AND state = '{c}'
-                    AND (claim_expires IS NULL OR claim_expires < ?3)",
-                c = work_state::CLAIMED
-            ),
-            params![work_id, attempt, now_ms + lease_ms],
-        )? > 0)
+        // Called from async handlers, and the write waits for the disk: off the runtime worker, and done on return.
+        crate::backend::storage::filestore::off_worker::off_worker(|| {
+            let conn = self.conn().lock().unwrap();
+            Ok(conn.execute(
+                &format!(
+                    "UPDATE db_work_queue SET claim_expires = ?3
+                      WHERE id = ?1 AND attempts = ?2 AND state = '{c}'
+                        AND (claim_expires IS NULL OR claim_expires < ?3)",
+                    c = work_state::CLAIMED
+                ),
+                params![work_id, attempt, now_ms + lease_ms],
+            )? > 0)
+        })
     }
 
     /// Every claimed task, for the liveness check.

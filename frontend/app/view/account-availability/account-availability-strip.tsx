@@ -21,6 +21,7 @@ import { openConnectors } from "@/app/store/section-panes";
 import type { AccountAvailability } from "@/types/rpc/AccountAvailability";
 
 import "./account-availability-strip.scss";
+import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
 
 function statusWord(status: string): string {
@@ -29,11 +30,17 @@ function statusWord(status: string): string {
     return status.replace(/_/g, " ");
 }
 
+const candidateLabel = (c: AccountAvailability["candidates"][number]) => `${c.label} (${statusWord(c.status)})`;
+
 function EpisodeRow(props: { ep: Accessor<AccountAvailability> }): JSX.Element {
     const [picking, setPicking] = createSignal(false);
     const [to, setTo] = createSignal("");
     const [moving, setMoving] = createSignal(false);
     const [note, setNote] = createSignal<string | null>(null);
+    const picked = () => {
+        const c = props.ep().candidates.find((c) => c.account_id === to());
+        return c ? candidateLabel(c) : undefined;
+    };
     const open = () => {
         setNote(null);
         setTo(preselectedCandidate(props.ep()));
@@ -74,7 +81,7 @@ function EpisodeRow(props: { ep: Accessor<AccountAvailability> }): JSX.Element {
                             when={props.ep().candidates.length > 0}
                             fallback={<span class="account-strip__dim">{t("accountAvailability.noOtherAccount")}</span>}
                         >
-                            <Button density="compact" tone="attention" icon="arrow-right-arrow-left" onClick={open}>
+                            <Button density="compact" tone="attention" icon="arrow-right-arrow-left" onClick={open} {...tip(t("accountAvailability.moveAgents"), { label: true })}>
                                 {t("accountAvailability.moveAgents")}
                             </Button>
                         </Show>
@@ -87,10 +94,8 @@ function EpisodeRow(props: { ep: Accessor<AccountAvailability> }): JSX.Element {
                         ariaLabel={t("accountAvailability.moveTargetLabel")}
                         value={to()}
                         onChange={setTo}
-                        options={props.ep().candidates.map((c) => ({
-                            value: c.account_id,
-                            label: `${c.label} (${statusWord(c.status)})`,
-                        }))}
+                        options={props.ep().candidates.map((c) => ({ value: c.account_id, label: candidateLabel(c) }))}
+                        {...tip(picked())}
                     />
                     <Button density="compact" tone="accent" busy={moving()} disabled={!to()} onClick={() => move()}>
                         {t("accountAvailability.move")}

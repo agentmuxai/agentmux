@@ -63,7 +63,10 @@ pub(crate) enum Kind {
     Terminal,
     /// A secret the page showed, saved into the Vault (`Browser` `capture`).
     Capture,
+    /// A script that only read the page (`Browser` `eval`).
     Eval,
+    /// A reading of what moves in the page (`Browser` `watch`).
+    Watch,
     Handoff,
     AutoApproveOn,
     AutoApproveOff,

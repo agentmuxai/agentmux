@@ -336,6 +336,10 @@
     gap: var(--space-1);
 }
 
+.vault-use-account strong {
+    overflow-wrap: anywhere;
+}
+
 .vault-use-unseen {
     margin: 0 0 var(--space-2);
     overflow-wrap: anywhere;
@@ -549,9 +553,17 @@
     align-items: center;
     gap: var(--space-2);
 
-    > :first-child {
+    // Deny, apart from the yeses.
+    > button:first-of-type {
         margin-inline-end: auto;
     }
+}
+
+// Why an answer did not get through: a line of its own above the buttons. A width, not a flex-basis: a narrow card
+// stacks its answers in a column, where a basis is a height and pushes the buttons out into a second column.
+.vault-use-answer-error {
+    width: 100%;
+    box-sizing: border-box;
 }
 
 // A button that names a site or an agent ("Always on shop.example.com") wraps in a narrow pane, whole,

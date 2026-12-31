@@ -797,7 +797,7 @@ pub fn on_pool_window_destroyed(state: &Arc<AppState>, label: &str) {
 /// `pool:promote` event (and to send `pool_window_ready` once booted).
 /// Shared by `spawn_pool_window` (fresh spawn) and the round-6 demote path
 /// (reloading a previously-promoted window back to its pool boot state).
-fn pool_frontend_url(state: &Arc<AppState>, label: &str) -> String {
+pub(crate) fn pool_frontend_url(state: &Arc<AppState>, label: &str) -> String {
     let ipc_port = *state.ipc_port.lock();
     match super::window::resolve_frontend_base_url(ipc_port) {
         Ok(base_url) => {
@@ -1573,7 +1573,7 @@ pub fn promote_pool_window(
     // not the sole source of truth it once was. It still matters: it's what
     // keeps this path correct if that entry was ever evicted between
     // creation and promote (e.g. a stale-HWND eviction from
-    // `resolve_window_hwnd`'s `IsWindow` liveness check), and it overwrites
+    // `find_own_window`'s `IsWindow` liveness check), and it overwrites
     // any leftover entry pointing at the off-screen pre-promote pool window.
     // `raw_hwnd` is the CefWindow top-level handle (already the outer HWND),
     // so store it directly.

@@ -3,7 +3,7 @@
 
 /**
  * ToolOverlayLog — height-FLIP transition tests
- * (ANALYSIS_TOOL_PREVIEW_RUNNING_TO_COMPLETED_JERK_2026_07_05.md).
+ * (ANALYSIS_TOOL_PREVIEW_RUNNING_TO_COMPLETED_JERK_2026_07_05).
  *
  * `scrollHeight` is always 0 in jsdom (no real layout engine), so each
  * test stubs it per-render to simulate the streaming vs. terminal content

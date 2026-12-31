@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { findBrowser, measureInBrowser, NO_BROWSER_HINT, type BrowserLookup } from "./layout-browser";
+import { answered } from "./layout-browser-cdp";
 import {
     browserSignals,
     browserSpawnOptions,
@@ -33,7 +34,7 @@ const CACHE = join(HOME, ".cache", "puppeteer", "chrome-headless-shell");
 function lookup(over: Partial<BrowserLookup> & { files?: string[]; dirs?: Record<string, string[]> }): BrowserLookup {
     const files = new Set(over.files ?? []);
     return {
-        env: over.env ?? {},
+        env: { AGENTMUX_LAYOUT_TESTS: "1", ...over.env },
         platform: over.platform ?? "darwin",
         arch: over.arch ?? "arm64",
         home: HOME,
@@ -48,6 +49,14 @@ const shellIn = (version: string, platform = "mac_arm") => ({
 });
 
 describe("findBrowser", () => {
+    it("finds no browser unless the run asks for layout tests: AGENTMUX_LAYOUT_TESTS=1, or CI", () => {
+        const l = lookup({ platform: "linux", files: ["/usr/bin/google-chrome"] });
+        expect(findBrowser({ ...l, env: {} })).toBeNull();
+        expect(findBrowser({ ...l, env: { AGENTMUX_TEST_BROWSER: "/usr/bin/google-chrome" } })).toBeNull();
+        expect(findBrowser({ ...l, env: { AGENTMUX_LAYOUT_TESTS: "1" } })).toBe("/usr/bin/google-chrome");
+        expect(findBrowser({ ...l, env: { CI: "true" } })).toBe("/usr/bin/google-chrome");
+    });
+
     it("takes AGENTMUX_TEST_BROWSER first", () => {
         expect(
             findBrowser(lookup({ env: { AGENTMUX_TEST_BROWSER: "/x/browser" }, files: ["/x/browser", CHROME_APP] }))
@@ -161,6 +170,9 @@ describe("layout test skip guard", () => {
             }
             if (/findBrowser\s*\(/.test(text) && !/skipIf\(!BROWSER\)/.test(text)) {
                 offenders.push(`${rel}: uses findBrowser without describe.skipIf(!BROWSER)`);
+            }
+            if (/findBrowser\s*\(/.test(text) && !/console\.info\(NO_BROWSER_HINT\)/.test(text)) {
+                offenders.push(`${rel}: skips without saying how to run it (console.info(NO_BROWSER_HINT))`);
             }
         }
         expect(offenders).toEqual([]);
@@ -322,22 +334,17 @@ describe.skipIf(!BROWSER)("measuring a page in a browser", () => {
                     document.body.appendChild(pre);
                 });
             </script></body></html>`;
-            const r = await measureInBrowser<{ written: string }>(BROWSER!, page, {
-                width: 200,
-                height: 200,
-                timeoutMs: 10_000,
-            });
+            const r = await measureInBrowser<{ written: string }>(BROWSER!, page, { width: 200, height: 200 });
             expect(r.written).toBe("after the first frame");
-        },
-        15_000
+        }
     );
 
     it(
         "fails with the page it could not measure, not a retry",
         async () => {
-            // The budget must cover the browser's start and the page's readiness as well as the wait for a result
-            // that never comes: at 1.5 s a slow CI runner spent it all on the start, and the helper answered "the
-            // browser did not answer within N ms" instead of the page's own reason (Kanban #49713).
+            // The budget must cover the page's readiness as well as the wait for a result that never comes: a
+            // budget spent before the wait makes the helper answer "the browser did not answer within N ms" instead
+            // of the page's own reason (Kanban #49713).
             await expect(
                 measureInBrowser(BROWSER!, "<!doctype html><html><body>nothing measured here</body></html>", {
                     width: 200,
@@ -345,8 +352,7 @@ describe.skipIf(!BROWSER)("measuring a page in a browser", () => {
                     timeoutMs: 6000,
                 })
             ).rejects.toThrow(/the page produced no measurements:[\s\S]*the page's DOM ends with:[\s\S]*nothing measured here/);
-        },
-        20_000
+        }
     );
 
     it(
@@ -355,17 +361,27 @@ describe.skipIf(!BROWSER)("measuring a page in a browser", () => {
             // The bug this pins: a fixture that blocks its own renderer (a nonterminating script) cannot answer
             // the readiness evaluate, so an unbounded wait left the browser and its profile behind until the test
             // runner gave up. The measurement deadline must reject, and the cleanup must still run.
-            const started = Date.now();
-            await expect(
-                measureInBrowser(BROWSER!, "<!doctype html><html><body><script>while (true) {}</script></body></html>", {
-                    width: 200,
-                    height: 200,
-                    timeoutMs: 4000,
-                })
-            ).rejects.toThrow(/did not answer within \d+ ms/);
-            expect(Date.now() - started).toBeLessThan(9_000);
+            const failed = await measureInBrowser(
+                BROWSER!,
+                "<!doctype html><html><body><script>while (true) {}</script></body></html>",
+                { width: 200, height: 200, timeoutMs: 4000 }
+            ).catch((e: Error) => e);
+            // The limit it names is what was left of this test's own, not some longer default. The clock is not
+            // read: how long the browser takes to start is not part of the limit.
+            const waited = /did not answer within (\d+) ms/.exec((failed as Error).message)?.[1];
+            expect(Number(waited)).toBeLessThanOrEqual(4000);
             expect(liveBrowserCount()).toBe(0);
-        },
-        20_000
+        }
     );
+});
+
+describe("the limits on a test that starts a browser", () => {
+    it("is given longer than the helpers wait for the browser, without asking", ({ task }) => {
+        expect(task.timeout).toBeGreaterThan(60_000);
+    });
+
+    it("fails with the command's name when the browser never answers it", async () => {
+        const silent = answered(() => new Promise(() => {}), 20);
+        await expect(silent("Runtime.evaluate")).rejects.toThrow("did not answer Runtime.evaluate within 20 ms");
+    });
 });

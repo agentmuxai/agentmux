@@ -29,14 +29,13 @@ export function useQuestionActivity(s: QuestionState, a: QuestionAnswers, t: Que
             e.preventDefault();
             a.submit();
         } else if (e.key === "Escape") {
-            // Same editable-target guard as Enter above, and it matters more
-            // here: Escape calls cancel() — a real, irreversible
-            // protocol-level decline delivered to the agent (agent.cancel ->
-            // behavior: "deny"). Without this guard, pressing Escape to clear
-            // the composer textarea or dismiss an unrelated search/autocomplete
-            // input anywhere in the pane would silently and permanently
-            // decline the pending question (#2950).
-            if (!inPanel && editable) return;
+            // Stricter than Enter: Escape calls cancel() — a real,
+            // irreversible protocol-level decline delivered to the agent
+            // (agent.cancel -> behavior: "deny"). Only a key from inside the
+            // panel means that. One from anywhere else closes what is open
+            // there (a picture, a dialog, a menu, a search) or clears the
+            // composer (#2950), and is left to it.
+            if (!inPanel) return;
             e.preventDefault();
             t.cancel();
         }

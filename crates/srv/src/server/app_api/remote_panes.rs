@@ -22,11 +22,21 @@ fn the_windows(ctx: &RpcContext) -> Result<(), String> {
 }
 
 /// The app's panes, publishing their changes on `broker`.
-pub(crate) fn panes(broker: Arc<crate::backend::mps::Broker>) -> &'static Panes {
+pub(crate) fn panes(state: &AppState) -> &'static Panes {
+    let broker = state.broker.clone();
     let publish: crate::backend::remote_panes::pane::OnChange = Arc::new(move |computer: &str, agent: &str, change| {
         broker.publish_event_for::<RemotePaneChanged>(&wire::event_id(computer, agent), &wire::change(change), vec![], 0);
     });
-    Panes::install_global(Panes::new(crate::backend::tower::peers::Peers::global()).with_on_change(publish))
+    let state = state.clone();
+    let lan = state.clone();
+    let addresses: crate::backend::remote_panes::pane::AddressOf =
+        Arc::new(move |install_id: &str| crate::server::lan_computers::addresses_of(&lan, install_id));
+    let install_key: crate::backend::remote_panes::pane::InstallKey = Arc::new(move || -> Option<[u8; 32]> {
+        let identity = crate::server::lan_computers::identity(&state)?;
+        identity.instance_ensure(&state.hostname).ok().map(|instance| instance.private_key)
+    });
+    let panes = Panes::new(crate::backend::tower::peers::Peers::global()).with_on_change(publish).with_install_key(install_key).with_addresses(addresses);
+    Panes::install_global(panes)
 }
 
 /// The blocks an event says are gone: a deleted pane, or every pane of a deleted tab or workspace.
@@ -63,7 +73,7 @@ fn computers(panes: &Panes) -> RemoteComputersResult {
 }
 
 pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
-    let panes = panes(state.broker.clone());
+    let panes = panes(state);
     engine.register_typed(COMMAND_REMOTE_PANE_COMPUTERS, move |_req: Option<NoArgsReq>, ctx| async move {
         the_windows(&ctx)?;
         Ok(computers(panes))
@@ -85,6 +95,22 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         // Its open panes end now, not at their feed's next reconnect.
         panes.end_computer(&req.id);
         Ok(computers(panes))
+    });
+    let asking = state.clone();
+    engine.register_typed(COMMAND_REMOTE_PANE_ASK, move |req: RemotePaneAskReq, ctx| {
+        let state = asking.clone();
+        async move {
+            the_windows(&ctx)?;
+            use crate::server::lan_viewer_offer::{ask, Outcome};
+            let (outcome, computer, port) = match ask(&state, panes.peers(), &req.install_id).await? {
+                Outcome::Connected(id) => ("connected", id, 0),
+                Outcome::NotTicked => ("not_ticked", String::new(), 0),
+                Outcome::TooOld => ("too_old", String::new(), 0),
+                Outcome::Blocked => ("blocked", String::new(), 0),
+                Outcome::Unreached(port) => ("unreached", String::new(), port),
+            };
+            Ok(RemotePaneAskResult { outcome: outcome.to_string(), computer, port })
+        }
     });
     engine.register_typed(COMMAND_REMOTE_PANE_OPEN, move |req: RemotePaneOpenReq, ctx| async move {
         the_windows(&ctx)?;
@@ -130,7 +156,13 @@ pub(crate) async fn send(panes: &Panes, req: &RemotePaneSendReq) -> Result<Remot
     let user = std::env::var("USERNAME").or_else(|_| std::env::var("USER")).ok().filter(|u| !u.is_empty());
     match host.send(&req.agent, &req.message, &req.message_id, user.as_deref()).await {
         Ok((_, body)) => Ok(RemotePaneSendResult { status: body["state"].as_str().unwrap_or("accepted").to_string() }),
-        Err(refusal) => Err(refusal.send_text(&host.peer.hostname)),
+        Err(refusal) => {
+            // The view asks for the agent again, and waits without Drive while it is not there.
+            if refusal.no_such_agent() {
+                panes.agent_missing(&req.computer, &req.agent);
+            }
+            Err(host.send_refused(&refusal))
+        }
     }
 }
 

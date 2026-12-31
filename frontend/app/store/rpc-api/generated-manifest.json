@@ -26,7 +26,7 @@
         {
             "command": "account.oauth.start",
             "method": "AccountOAuthStartCommand",
-            "dataType": "{ provider: string; name?: string; clientId?: string; clientSecret?: string; clientMode?: \"byo\" | \"workspace\"; saveClient?: boolean; scopes?: string[]; accountId?: string; replaceGithubUser?: boolean; useBuiltinClient?: boolean; sessionId?: string }"
+            "dataType": "{ provider: string; name?: string; clientId?: string; clientSecret?: string; clientMode?: \"byo\" | \"workspace\"; saveClient?: boolean; scopes?: string[]; accountId?: string; replaceGithubUser?: boolean; useBuiltinClient?: boolean; sessionId?: string; loginHint?: string }"
         },
         {
             "command": "away.confirm",
@@ -249,6 +249,10 @@
             "method": "AgentStopCommand"
         },
         {
+            "command": "agentmessagestates",
+            "method": "AgentMessageStatesCommand"
+        },
+        {
             "command": "agentwithdraw",
             "method": "AgentWithdrawCommand"
         },
@@ -341,6 +345,10 @@
             "command": "agent.start",
             "method": "AgentStartCommand",
             "opts": "{ timeout: 300000, ...opts }"
+        },
+        {
+            "command": "agent.stop",
+            "method": "AgentStopApiCommand"
         },
         {
             "command": "agent.tracked-blocks",
@@ -731,6 +739,14 @@
             "method": "FleetCheckLimitsCommand"
         },
         {
+            "command": "supervisor.initiatives",
+            "method": "SupervisorInitiativesCommand"
+        },
+        {
+            "command": "supervisor.save-initiative",
+            "method": "SupervisorSaveInitiativeCommand"
+        },
+        {
             "command": "supervisor.set-mode",
             "method": "SupervisorSetModeCommand"
         },
@@ -921,6 +937,10 @@
         {
             "command": "runs.list",
             "method": "RunsListCommand"
+        },
+        {
+            "command": "remotepane.ask",
+            "method": "RemotePaneAskCommand"
         },
         {
             "command": "remotepane.close",
@@ -1135,7 +1155,7 @@
         {
             "command": "kanban.list",
             "method": "KanbanListCommand",
-            "dataType": "{ board?: string; since?: number; finished_before?: number; finished_before_id?: string; finished_limit?: number; boards_only?: boolean; counts_only?: boolean; index_only?: boolean }",
+            "dataType": "{ board?: string; since?: number; finished_before?: number; finished_before_id?: string; finished_limit?: number; boards_only?: boolean; counts_only?: boolean; needs_tasks?: boolean; index_only?: boolean; steps?: boolean; finished_since?: number }",
             "returns": "import(\"@/app/view/kanban/kanban-types\").KanbanBoard"
         },
         {
@@ -1319,7 +1339,7 @@
         {
             "command": "listrecentsessions",
             "method": "ListRecentSessionsCommand",
-            "dataType": "{ limit?: number; identity_id?: string }"
+            "dataType": "{ limit?: number; identity_id?: string; definition_id?: string }"
         },
         {
             "command": "lspsend",
@@ -1433,6 +1453,10 @@
             "send": "{}"
         },
         {
+            "command": "muxbus.login.code",
+            "method": "MuxBusLoginCodeCommand"
+        },
+        {
             "command": "muxbus.login.begin",
             "method": "MuxBusLoginBeginCommand",
             "opts": "{ timeout: 60000, ...opts }"
@@ -1445,6 +1469,11 @@
         {
             "command": "muxbus.status",
             "method": "MuxBusStatusCommand",
+            "send": "{}"
+        },
+        {
+            "command": "muxbus.unlock_keyring",
+            "method": "MuxBusUnlockKeyringCommand",
             "send": "{}"
         },
         {
@@ -1495,6 +1524,18 @@
         {
             "command": "agent:memory:dream_groups",
             "method": "DreamGroupsCommand"
+        },
+        {
+            "command": "agent:memory:dream_all",
+            "method": "DreamAllCommand"
+        },
+        {
+            "command": "agent:memory:dream_all_plan",
+            "method": "DreamAllPlanCommand"
+        },
+        {
+            "command": "agent:memory:dream_all_stop",
+            "method": "DreamAllStopCommand"
         },
         {
             "command": "agent:memory:dream_now",
@@ -1878,8 +1919,12 @@
             "method": "SetAgentContentCommand"
         },
         {
-            "command": "bookmarks.set",
-            "method": "SetBookmarksCommand"
+            "command": "bookmarks.add",
+            "method": "AddBookmarkCommand"
+        },
+        {
+            "command": "bookmarks.remove",
+            "method": "RemoveBookmarkCommand"
         },
         {
             "command": "browser_start_page.set",
@@ -2023,6 +2068,14 @@
         {
             "command": "skill.get",
             "method": "SkillGetCommand"
+        },
+        {
+            "command": "skill.learned.list",
+            "method": "SkillLearnedListCommand"
+        },
+        {
+            "command": "skill.learned.set_archived",
+            "method": "SkillLearnedSetArchivedCommand"
         },
         {
             "command": "skill.list",
@@ -2348,12 +2401,24 @@
             "method": "IdentityAccountSignedInCommand"
         },
         {
+            "command": "identity.account.set_address",
+            "method": "IdentityAccountSetAddressCommand"
+        },
+        {
             "command": "identity.account.set_failover",
             "method": "IdentityAccountSetFailoverCommand"
         },
         {
             "command": "app.desktop",
             "method": "AppDesktopCommand"
+        },
+        {
+            "command": "lan.computers.list",
+            "method": "LanComputersListCommand"
+        },
+        {
+            "command": "lan.computers.set",
+            "method": "LanComputersSetCommand"
         },
         {
             "command": "viewer.agent-hidden",

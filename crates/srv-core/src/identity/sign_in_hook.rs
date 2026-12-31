@@ -4,7 +4,7 @@
 //! What the sign-in code tells the account episodes. A sign-in that completed, or a validate that passed, means
 //! the account's credentials are good, so the panes stopped on a refused sign-in can go on. The episodes live in
 //! the server layer, which registers its reader here once at startup ([`set_after_sign_in`]), so `identity` does
-//! not name `server` (Area54 #1350). Before that registration there is nothing to tell.
+//! not name `server` (Atrium #1350). Before that registration there is nothing to tell.
 
 use std::sync::OnceLock;
 

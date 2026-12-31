@@ -15,23 +15,10 @@ use axum::response::Json;
 use serde_json::{json, Value};
 
 use super::AppState;
-use crate::backend::obj::{Client, Window};
-use crate::backend::storage::store::Store;
+use crate::backend::update::unsaved_files;
 
 /// The close warning's setting. Its "Don't ask again" turns this question off too.
 const CONFIRM_SETTING: &str = "window:confirmcloseworking";
-
-/// What each window records of its Editor files with unsaved edits (`editor-unsaved-publish.ts`): the text lives
-/// only in the window's page, so a quit loses it.
-const UNSAVED_META: &str = "window:unsavedfiles";
-
-/// The files with unsaved edits in the open windows.
-fn unsaved_files(store: &Store) -> u64 {
-    let open = store.get_all::<Client>().unwrap_or_default().into_iter().flat_map(|client| client.windowids);
-    open.filter_map(|id| store.get::<Window>(&id).ok().flatten())
-        .filter_map(|window| window.meta.get(UNSAVED_META).and_then(Value::as_u64))
-        .sum()
-}
 
 /// The answer, from each running agent's `(name, mid-turn)` and the unsaved files: `ask` (an agent is mid-turn and
 /// the warning is on, or a file is unsaved, which is asked about either way), `working` (their names, sorted),
@@ -49,7 +36,7 @@ pub(super) async fn handle_quit_question(State(state): State<AppState>) -> Json<
         .filter_map(|block_id| super::service::session_closed::agent_of(&state.mstore, block_id))
         .collect();
     let confirm = state.config_watcher.get_full_config().settings.extra.get(CONFIRM_SETTING) != Some(&Value::Bool(false));
-    Json(question(&agents, confirm, unsaved_files(&state.mstore)))
+    Json(question(&agents, confirm, unsaved_files::count(&state.mstore).0))
 }
 
 #[cfg(test)]

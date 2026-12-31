@@ -122,7 +122,7 @@ mod tests {
 
     #[test]
     fn an_enqueue_for_another_machine_carries_only_what_that_board_takes() {
-        let args = json!({ "action": "enqueue", "host": "starpower", "title": "Verify", "payload": "run it", "target_agent": "clare", "first": "spec",
+        let args = json!({ "action": "enqueue", "host": "stockroom", "title": "Verify", "payload": "run it", "target_agent": "clare", "first": "spec",
             "reason": "x", "created_by": "forged", "files": ["a.png"] });
         let p = enqueue_params(&args).unwrap();
         assert_eq!(p, json!({ "title": "Verify", "payload": "run it", "target_agent": "clare", "first": "spec" }));

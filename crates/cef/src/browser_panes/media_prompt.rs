@@ -32,8 +32,14 @@
 use crate::browser_pane::identity::address_for_log;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use cef::*;
+use parking_lot::Mutex;
+use tokio::sync::oneshot;
+
+use crate::state::AppState;
 
 /// The one thing a parked request can have done to it.
 ///
@@ -92,9 +98,23 @@ impl Registry {
                 block_id: block_id.to_string(),
                 origin: origin.to_string(),
                 requested,
+                asked: None,
             },
         );
         id
+    }
+
+    /// The person is asked about `id` from now on.
+    fn ask_person(&mut self, id: u64, now: Instant) -> Option<Question> {
+        self.pending.get_mut(&id)?.asked = Some(now);
+        self.pending.get(&id)?.question(id, now)
+    }
+
+    /// What the person is still asked, oldest first. A request srv decides (`client::agent_permission`) is not one.
+    fn questions(&self, now: Instant) -> Vec<Question> {
+        let mut open: Vec<Question> = self.pending.iter().filter_map(|(id, r)| r.question(*id, now)).collect();
+        open.sort_unstable_by_key(|q| q.request_id);
+        open
     }
 
     /// Remove BEFORE continuing, so no second path can continue the same
@@ -127,6 +147,33 @@ struct PendingRequest {
     /// requires `allowed_permissions` to match `required_permissions`, so a
     /// grant is all-or-nothing for the request as posed.
     requested: u32,
+    /// Since when the person is asked; `None` while nobody or srv is.
+    asked: Option<Instant>,
+}
+
+impl PendingRequest {
+    fn question(&self, request_id: u64, now: Instant) -> Option<Question> {
+        let left = Duration::from_millis(PROMPT_TIMEOUT_MS as u64).saturating_sub(now.saturating_duration_since(self.asked?));
+        Some(Question {
+            request_id,
+            block_id: self.block_id.clone(),
+            origin: self.origin.clone(),
+            requested: self.requested,
+            expires_in_ms: left.as_millis() as u64,
+        })
+    }
+}
+
+/// A request the person is asked about, as the window shows it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Question {
+    pub request_id: u64,
+    pub block_id: String,
+    pub origin: String,
+    pub requested: u32,
+    /// When the timeout denies it.
+    pub expires_in_ms: u64,
 }
 
 /// Park a request and return its id, for handing to the prompt UI.
@@ -147,6 +194,53 @@ pub fn park_boxed(callback: Box<dyn MediaContinuation>, block_id: &str, origin: 
         "media prompts must be parked on the CEF UI thread"
     );
     REGISTRY.with(|r| r.borrow_mut().park(callback, block_id, origin, requested))
+}
+
+/// The person is asked about the parked request `id`: what to send to the window that has the pane. Until it is
+/// answered, [`open_in_window`] names it too.
+pub fn ask_person(id: u64) -> Option<Question> {
+    debug_assert_ne!(cef::currently_on(cef::ThreadId::UI), 0);
+    REGISTRY.with(|r| r.borrow_mut().ask_person(id, Instant::now()))
+}
+
+/// The questions of `window`'s panes that are still open, for a window that just began to listen: a page can ask before
+/// that, and the event is then heard by nobody.
+pub async fn open_in_window(state: &Arc<AppState>, window: &str) -> Result<Vec<Question>, String> {
+    let (tx, rx) = oneshot::channel();
+    let mut task = OpenQuestionsTask::new(state.clone(), window.to_string(), Arc::new(Mutex::new(Some(tx))));
+    if cef::post_task(cef::ThreadId::UI, Some(&mut task)) == 0 {
+        return Err("the UI thread takes no tasks".to_string());
+    }
+    match tokio::time::timeout(UI_WAIT, rx).await {
+        Ok(Ok(questions)) => Ok(questions),
+        _ => Err("the UI thread didn't answer".to_string()),
+    }
+}
+
+const UI_WAIT: Duration = Duration::from_secs(5);
+type QuestionsReply = Arc<Mutex<Option<oneshot::Sender<Vec<Question>>>>>;
+
+wrap_task! {
+    pub(crate) struct OpenQuestionsTask {
+        state: Arc<AppState>,
+        window: String,
+        reply: QuestionsReply,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            let mut open = REGISTRY.with(|r| r.borrow().questions(Instant::now()));
+            open.retain(|q| window_of(&self.state, &q.block_id) == self.window);
+            if let Some(reply) = self.reply.lock().take() {
+                let _ = reply.send(open);
+            }
+        }
+    }
+}
+
+/// The window that asks for the pane: the one that has it.
+pub fn window_of(state: &AppState, block_id: &str) -> String {
+    state.browser_pane_window_label(block_id).unwrap_or_else(|| "main".to_string())
 }
 
 /// Resolve a parked request. `None` if it is already gone — an unknown id, a
@@ -243,6 +337,7 @@ wrap_task! {
                     .media_grants
                     .lock()
                     .grant(&block_id, &origin, requested);
+                super::media_capture::allowed(&self.state, &block_id, &origin, requested);
                 tracing::info!(
                     target: "pane-media",
                     %block_id, origin = %address_for_log(&block_id, &origin), requested,
@@ -379,6 +474,52 @@ mod tests {
         let (id, _) = park(&mut reg, "b1", VIDEO);
         let out = reg.resolve(id, true).expect("resolved");
         assert_eq!(out, ("b1".to_string(), "https://example.com".to_string(), VIDEO));
+    }
+
+    #[test]
+    fn a_question_stays_open_until_it_is_answered() {
+        let mut reg = Registry::default();
+        let (id, _) = park(&mut reg, "b1", VIDEO);
+        let asked = Instant::now();
+        let sent = reg.ask_person(id, asked).expect("the window is told");
+        assert_eq!((sent.block_id.as_str(), sent.requested, sent.expires_in_ms), ("b1", VIDEO, 60_000));
+
+        // A window that begins to listen later gets the same question, with the time that is left.
+        let later = reg.questions(asked + Duration::from_secs(20));
+        assert_eq!(later, vec![Question { expires_in_ms: 40_000, ..sent }]);
+
+        reg.resolve(id, false);
+        assert!(reg.questions(asked).is_empty());
+    }
+
+    #[test]
+    fn a_request_srv_decides_is_no_question_for_the_person() {
+        let mut reg = Registry::default();
+        let (held, _) = park(&mut reg, "agents", VIDEO);
+        let (mine, _) = park(&mut reg, "mine", VIDEO);
+        let now = Instant::now();
+        reg.ask_person(mine, now);
+        assert!(reg.is_pending(held));
+        assert_eq!(reg.questions(now).iter().map(|q| q.request_id).collect::<Vec<_>>(), vec![mine]);
+    }
+
+    #[test]
+    fn questions_come_oldest_first() {
+        let mut reg = Registry::default();
+        let now = Instant::now();
+        let ids: Vec<u64> = (0..20).map(|_| park(&mut reg, "b1", VIDEO).0).collect();
+        for id in ids.iter().rev() {
+            reg.ask_person(*id, now);
+        }
+        assert_eq!(reg.questions(now).iter().map(|q| q.request_id).collect::<Vec<_>>(), ids);
+    }
+
+    #[test]
+    fn a_request_answered_before_it_was_asked_is_not_asked() {
+        let mut reg = Registry::default();
+        let (id, _) = park(&mut reg, "b1", VIDEO);
+        reg.resolve(id, false);
+        assert!(reg.ask_person(id, Instant::now()).is_none());
     }
 
     #[test]

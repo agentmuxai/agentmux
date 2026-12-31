@@ -31,6 +31,11 @@ pub fn stopped_on_purpose(meta: &crate::backend::obj::MetaMapType) -> bool {
     meta_get_string(meta, META_DESIRED, "") == DESIRED_STOPPED && meta_get_string(meta, META_STOPPED_BY_AGENTMUX, "").is_empty()
 }
 
+/// Whether the pane's last failure says it was closed for an agent open in another pane (`open_in_other_pane`).
+pub fn closed_for_another_pane(meta: &crate::backend::obj::MetaMapType) -> bool {
+    meta.get(META_LAST_FAILURE).and_then(|f| f.get("code")).and_then(|c| c.as_str()) == Some("open_in_other_pane")
+}
+
 /// The signal that ended a process, when one did: its exit code is then not reported.
 pub(super) fn exit_signal(status: &std::process::ExitStatus) -> Option<i32> {
     #[cfg(unix)]
@@ -50,6 +55,8 @@ pub(super) fn exit_signal(status: &std::process::ExitStatus) -> Option<i32> {
 pub const META_LAST_FAILURE: &str = "agent:last_failure";
 /// The field of the stored failure that says when it was recorded (unix ms).
 pub(crate) const META_FAILURE_AT_MS: &str = "atMs";
+/// The field that says when it was last hit (unix ms): the same failure hit again keeps [`META_FAILURE_AT_MS`] and moves this.
+pub(crate) const META_FAILURE_LAST_AT_MS: &str = "lastAtMs";
 /// Where a pane's model API calls go when that is not srv's own address: `{service, url}`
 /// (`connectivity::endpoint_meta`). Absent for a pane that calls the default.
 pub(crate) const META_API_ENDPOINT: &str = "agent:api_endpoint";
@@ -371,11 +378,10 @@ pub fn persist_last_failure(
                     .and_then(|b| b.meta.get(META_LAST_FAILURE).cloned())
                     .filter(|old| old.get("code") == v.get("code"))
                     .and_then(|old| old.get(META_FAILURE_AT_MS).cloned());
+                let now = serde_json::json!(agentmux_common::time::now_ms_u64());
                 if let Some(o) = v.as_object_mut() {
-                    o.insert(
-                        META_FAILURE_AT_MS.to_string(),
-                        first_at.unwrap_or_else(|| serde_json::json!(agentmux_common::time::now_ms_u64())),
-                    );
+                    o.insert(META_FAILURE_AT_MS.to_string(), first_at.unwrap_or_else(|| now.clone()));
+                    o.insert(META_FAILURE_LAST_AT_MS.to_string(), now);
                 }
                 v
             }
@@ -401,7 +407,7 @@ pub fn persist_last_failure(
         }
         Ok(_) => {
             if failure.is_none() {
-                // A cleared failure can free held messages (a limited agent's clean turn).
+                crate::backend::reactive::start_wait::end(block_id); // A cleared failure can free held messages.
                 crate::backend::reactive::held_jekt_wake().notify_one();
             }
             let Some(ref bus) = event_bus else {

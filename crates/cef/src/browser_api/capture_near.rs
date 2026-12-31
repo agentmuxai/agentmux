@@ -66,7 +66,7 @@ pub(super) fn is_value_token(token: &str, shape: Option<&CaptureShape>, broad: b
     match shape {
         Some(s) => s.matches(token),
         None => {
-            agentmux_common::shown_once::looks_shown_once(token)
+            agentmux_common::shown_once::may_be_shown_once(token)
                 || (broad && (agentmux_common::secret_shape::has_key_shape(token) || agentmux_common::secret_shape::token_like(token)))
         }
     }

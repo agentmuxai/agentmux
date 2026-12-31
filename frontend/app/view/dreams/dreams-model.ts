@@ -56,7 +56,17 @@ export const HOLD_REASONS: readonly Named[] = [
     { id: "quota", labelKey: "memory.dreams.hold.quota" },
     { id: "busy", labelKey: "memory.dreams.hold.busy" },
     { id: "memory_changed", labelKey: "memory.dreams.hold.memoryChanged" },
+    { id: "stopped", labelKey: "memory.dreams.hold.stopped" },
+    { id: "skipped: stopped", labelKey: "memory.dreams.hold.stopped" },
+    { id: "skipped: cap_reached", labelKey: "memory.dreams.hold.capReached" },
 ];
+
+/** The wording of why a held dream waits, if the pane has one. A connected assistant's pass limit names the assistant, so
+ * it is found by what it says. */
+export function holdReason(reason: string): Named | undefined {
+    const passes = reason.includes("memory passes for the last 24 hours");
+    return passes ? { id: reason, labelKey: "memory.dreams.hold.passLimit" } : find(HOLD_REASONS, reason);
+}
 
 /** What a proposed operation does to its file (storage/dreams.rs `op`). */
 export const OPS: readonly Named[] = [
@@ -145,13 +155,14 @@ export type Decision = "apply" | "reject" | "revert";
  */
 export function decisionsFor(
     d: Pick<DreamView, "state" | "memory_kind"> & Partial<Pick<DreamView, "hold_reason">>,
-    ops: readonly Pick<DreamOpView, "applied_version_id">[] = []
+    ops?: readonly Pick<DreamOpView, "applied_version_id">[]
 ): Decision[] {
     if (d.state === "ready") {
-        const stopped = d.hold_reason === "applying" || ops.some((o) => o.applied_version_id !== "");
+        const stopped = d.hold_reason === "applying" || (ops ?? []).some((o) => o.applied_version_id !== "");
         return stopped ? ["apply", "revert"] : ["apply", "reject"];
     }
-    if (d.state === "applied" || d.state === "partly_applied") return ["revert"];
+    // A pass that was read and has no operation changed nothing: there is nothing to revert.
+    if (d.state === "applied" || d.state === "partly_applied") return ops?.length === 0 ? [] : ["revert"];
     return [];
 }
 
@@ -263,3 +274,13 @@ export function skippedWhy(reason: string): string | null {
 }
 
 export const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** Whether srv noted that the rules dropped every change the pass proposed (`dream_runner::NOTHING_LEFT`). */
+export function allDropped(capsHit: string): boolean {
+    try {
+        const notes: unknown = JSON.parse(capsHit);
+        return Array.isArray(notes) && notes.includes("every proposed change was dropped");
+    } catch {
+        return false;
+    }
+}

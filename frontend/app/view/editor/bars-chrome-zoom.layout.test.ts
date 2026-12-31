@@ -11,9 +11,10 @@
 import { join } from "node:path";
 import * as sass from "sass";
 import { describe, expect, it } from "vitest";
-import { findBrowser, measureInBrowser } from "@/app/view/agent/components/layout-browser";
+import { findBrowser, measureInBrowser, NO_BROWSER_HINT } from "@/app/view/agent/components/layout-browser";
 
 const BROWSER = findBrowser();
+if (!BROWSER) console.info(NO_BROWSER_HINT);
 const CSS = sass.compile(join(__dirname, "editor-view.scss")).css + sass.compile(join(__dirname, "viewers", "viewers.scss")).css;
 const TOKENS = `:root{--pane-tab-strip-height:28px;--space-1:4px;--space-2:8px;--space-3:12px;--border-color:#444;--block-bg-color:#111;--main-text-color:#eee}
 *{box-sizing:border-box}body{margin:0;font:13px sans-serif;background:#111;color:#eee}`;

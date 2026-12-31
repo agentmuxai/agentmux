@@ -2,13 +2,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // A pane dragged out by its header tears off with ALL of its tabs
-// (docs/analysis/RCA_WHOLE_PANE_TEAROFF_MOVES_ONLY_THE_VISIBLE_TAB_2026_10_19.md).
+// (RCA_WHOLE_PANE_TEAROFF_MOVES_ONLY_THE_VISIBLE_TAB_2026_10_19).
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { removeMovedBlock, svc, redockFloaterPane } = vi.hoisted(() => ({
     removeMovedBlock: vi.fn(),
-    svc: { GetWorkspace: vi.fn(), DeleteWorkspace: vi.fn() },
+    svc: {
+        GetWorkspace: vi.fn(),
+        DeleteWorkspace: vi.fn(),
+        CreateTab: vi.fn(),
+        MoveTabToWorkspace: vi.fn(),
+        SetActiveTab: vi.fn(),
+    },
     redockFloaterPane: vi.fn(),
 }));
 vi.mock("@/layout/lib/layoutMagnify", () => ({ removeMovedBlock: (...a: unknown[]) => removeMovedBlock(...a) }));
@@ -76,8 +82,11 @@ describe("removeTornOffPane", () => {
 
 describe("rollBackPaneTearOff", () => {
     beforeEach(() => {
-        svc.GetWorkspace.mockReset().mockResolvedValue({ tabids: ["ft"] });
+        svc.GetWorkspace.mockReset().mockImplementation(async (id: string) => ({ tabids: id === "nw" ? ["ft"] : ["st"] }));
         svc.DeleteWorkspace.mockReset().mockResolvedValue(undefined);
+        svc.CreateTab.mockReset().mockResolvedValue("spare-tab");
+        svc.MoveTabToWorkspace.mockReset().mockResolvedValue(undefined);
+        svc.SetActiveTab.mockReset().mockResolvedValue(undefined);
         redockFloaterPane.mockReset().mockResolvedValue({ redocked: true });
     });
 
@@ -90,6 +99,29 @@ describe("rollBackPaneTearOff", () => {
             { tabId: "st", workspaceId: "sw" }
         );
         expect(svc.DeleteWorkspace).toHaveBeenCalledWith("nw");
+    });
+
+    it("moves the torn-off tab back to the window when the pane's own window tab closed with it", async () => {
+        // The pane was alone in its tab and the window had another, so srv closed the tab: nothing to redock into.
+        svc.GetWorkspace.mockImplementation(async (id: string) => ({ tabids: id === "nw" ? ["ft"] : ["other"] }));
+        const ok = await rollBackPaneTearOff({ blockId: "a", members: ["a"] }, "nw", "st", "sw");
+        expect(ok).toBe(true);
+        expect(redockFloaterPane).not.toHaveBeenCalled();
+        // A workspace keeps at least one tab, so the new one gets a second before its first leaves.
+        expect(svc.CreateTab).toHaveBeenCalledWith("nw", "", false, false);
+        expect(svc.MoveTabToWorkspace).toHaveBeenCalledWith("ft", "nw", "sw");
+        expect(svc.SetActiveTab).toHaveBeenCalledWith("sw", "ft");
+        const [moved] = svc.MoveTabToWorkspace.mock.invocationCallOrder;
+        expect(svc.DeleteWorkspace.mock.invocationCallOrder[0]).toBeGreaterThan(moved);
+    });
+
+    it("redocks into a source tab that is pinned", async () => {
+        svc.GetWorkspace.mockImplementation(async (id: string) =>
+            id === "nw" ? { tabids: ["ft"] } : { tabids: [], pinnedtabids: ["st"] }
+        );
+        await rollBackPaneTearOff({ blockId: "a", members: ["a"] }, "nw", "st", "sw");
+        expect(redockFloaterPane).toHaveBeenCalled();
+        expect(svc.MoveTabToWorkspace).not.toHaveBeenCalled();
     });
 
     it("keeps the new workspace and reports false when the tabs cannot go back", async () => {

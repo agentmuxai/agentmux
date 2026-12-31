@@ -18,7 +18,7 @@ use super::get_window_on_ui;
 // BLANK despite a valid DOM. This is the macOS-vs-Windows asymmetry. Bounds are
 // DIP (CEF Views space); the Win32 caller converts physical -> DIP via
 // `app::dpi_scale_at`. Must run on the UI thread.
-// See docs/research/RESEARCH_CEF_PREWARM_WINDOW_BLANK_ON_WINDOWS_2026_06_21.md.
+// See RESEARCH_CEF_PREWARM_WINDOW_BLANK_ON_WINDOWS_2026_06_21.
 // Windows-only: run the macOS-parity CEF Views show() on the UI thread. The
 // Windows promote runs on the IPC thread, but CEF Views calls are UI-thread-only,
 // so the set_bounds()+show() must be posted here (mirroring the macOS
@@ -326,12 +326,12 @@ wrap_task! {
                 width: self.width,
                 height: self.height,
             }));
-            // An agent's floating pane must not take the foreground (placement spec §2.4): Views' show() activates,
-            // so on Linux the foreground is handed back right after (`floater_focus`).
-            let previous = if self.activate { None } else { super::floater_focus::before_show() };
-            window.show();
-            if !self.activate {
-                super::floater_focus::after_show(&window, previous);
+            // An agent's floating pane must not take the keyboard (placement spec §2.4), and Views' show() activates
+            // (`floater_focus`).
+            if self.activate {
+                window.show();
+            } else {
+                super::floater_focus::show_unasked(&window);
             }
 
             tracing::info!(

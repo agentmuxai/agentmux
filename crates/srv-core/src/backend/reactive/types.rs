@@ -178,6 +178,10 @@ pub struct InjectionRequest {
     /// it never travels (the receiving end renders its own).
     #[serde(skip)]
     pub marker_target: Option<String>,
+    /// A held message that is given once more (`HeldJekt::is_again`): the body says so above the words, which keep the
+    /// whole of their length limit. Server-set only, as `marker_target`.
+    #[serde(skip)]
+    pub given_again: bool,
     pub message: String,
     /// What a checked Jekt v2 envelope proved (kind, reply, priority, expiry): the marker says `V=2` and shows it. Set only by
     /// srv, once it has opened an envelope carried in `message`. `skip` keeps it out of both directions, so no request body
@@ -421,6 +425,10 @@ pub struct InjectionRequest {
     /// Which install sent this request over a LAN route (see [`LanOrigin`]). `serde(skip)`: set by srv, never by a body.
     #[serde(skip)]
     pub lan_origin: LanOrigin,
+    /// Who the sender was proven to be, kept with the delivery (`backend::jekt_sender`). Set by srv from its own checks;
+    /// `skip`: no body sets it, and it never travels. Boxed: the request is carried everywhere.
+    #[serde(skip)]
+    pub sender_proof: Option<Box<crate::backend::jekt_sender::SenderProof>>,
     /// Set only by srv, for a receipt it made for a message that came over the LAN from this install (its envelope held): the receipt
     /// goes to that install, whatever agents here are called. `serde(skip)`: no body sets it, and it never travels. Boxed: the request is
     /// carried everywhere.
@@ -528,7 +536,7 @@ pub struct InjectionRequest {
     /// (`wan_sig_stale`, `wan_sig_replay`, `wan_key_unavailable`,
     /// `wan_cert_invalid`, `wan_key_revoked`, …) — audit only, never rendered. One exception: with
     /// `wan_instance_pin_mismatch` the delivered message opens with `wan_detail`
-    /// (`sanitize::with_wan_pin_note`).
+    /// (`sanitize::with_body_notes`).
     #[serde(skip_deserializing, default, skip_serializing_if = "Option::is_none")]
     pub wan_reason: Option<String>,
     /// The cause behind `wan_reason`, when there is one to read (e.g.
@@ -619,6 +627,16 @@ pub struct FilesDelivery {
 }
 
 impl InjectionRequest {
+    /// Which of the checks srv made of this message failed. The label is one word for all of them.
+    pub fn failed_checks(&self) -> FailedChecks {
+        FailedChecks {
+            host: self.sig_verified == Some(false),
+            review: self.reagent_verified == Some(false),
+            lan: self.lan_verified == Some(false),
+            channel: self.channel_verified == Some(false),
+            wan: self.wan_check().failed(),
+        }
+    }
     /// What srv's check of the WAN sender came to: the one reading of `wan_verified` and `wan_instance`, which everything that
     /// decides on a WAN verdict (the marker, the tier, the stop rule, files, holding) asks.
     pub fn wan_check(&self) -> WanCheck {
@@ -628,6 +646,14 @@ impl InjectionRequest {
     pub fn restore_wan(&mut self, verified: bool, instance: Option<WanInstanceInfo>) {
         self.wan_verified = (verified && instance.is_some()).then_some(true);
         self.wan_instance = instance;
+    }
+    /// The name of the agent the message is for, as its sender is told it: another person's computer knows ours by what it
+    /// wrote, never by the id the message was then addressed with.
+    pub fn target_for_sender(&self) -> &str {
+        match &self.marker_target {
+            Some(written) if self.person_other() => written,
+            _ => &self.target_agent,
+        }
     }
     /// Whether this jekt came from another person's paired install (see [`LanPerson`]).
     pub fn person_other(&self) -> bool {
@@ -828,6 +854,86 @@ impl WanInstanceStatus {
             Self::New => "new",
             Self::Revoked => "revoked",
         }
+    }
+}
+
+/// The checks of a message that srv made and that failed. [`InjectionRequest::failed_checks`] makes one, and everything that asks
+/// whether a check failed reads it: the stop rule, the files rule and what a lead may confirm. A check that was not made is not here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FailedChecks {
+    pub host: bool,
+    pub review: bool,
+    pub lan: bool,
+    pub channel: bool,
+    pub wan: bool,
+}
+
+impl FailedChecks {
+    /// How a record says that none failed. An empty record says nothing: it was made before the checks were kept.
+    const NONE_FAILED: &'static str = "none";
+
+    pub fn any(self) -> bool {
+        self.host || self.review || self.lan || self.channel || self.wan
+    }
+
+    /// Those that failed in either.
+    pub fn and(self, other: Self) -> Self {
+        Self {
+            host: self.host || other.host,
+            review: self.review || other.review,
+            lan: self.lan || other.lan,
+            channel: self.channel || other.channel,
+            wan: self.wan || other.wan,
+        }
+    }
+
+    /// Each check: whether it failed, its word in a record, and its name for a reader.
+    fn each(self) -> [(bool, &'static str, &'static str); 5] {
+        [
+            (self.host, "host", "this computer's own (host) signature"),
+            (self.review, "review", "the review signature"),
+            (self.lan, "lan", "the LAN signature"),
+            (self.channel, "channel", "the signature of another AgentMux on this computer (channel)"),
+            (self.wan, "wan", "the cloud relay (WAN) signature"),
+        ]
+    }
+
+    /// The checks that failed, by name, for a sentence. Empty when none did.
+    pub fn say(self) -> String {
+        self.each().iter().filter(|(failed, ..)| *failed).map(|(.., name)| *name).collect::<Vec<_>>().join(" and ")
+    }
+
+    /// As a record keeps it.
+    pub fn stored(self) -> String {
+        if !self.any() {
+            return Self::NONE_FAILED.to_string();
+        }
+        self.words().join(",")
+    }
+
+    /// The checks that failed, each by its word in a record.
+    pub fn words(self) -> Vec<&'static str> {
+        self.each().iter().filter(|(failed, ..)| *failed).map(|(_, word, _)| *word).collect()
+    }
+
+    /// What a record says. `None` when it says nothing, or anything this build does not know: which checks failed is then not known,
+    /// which is never the same as none.
+    pub fn from_stored(text: &str) -> Option<Self> {
+        let mut failed = Self::default();
+        if text == Self::NONE_FAILED {
+            return Some(failed);
+        }
+        for word in text.split(',') {
+            match word {
+                "host" => failed.host = true,
+                "review" => failed.review = true,
+                "lan" => failed.lan = true,
+                "channel" => failed.channel = true,
+                "wan" => failed.wan = true,
+                _ => return None,
+            }
+        }
+        Some(failed)
     }
 }
 

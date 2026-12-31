@@ -10,7 +10,7 @@ import type {
     IdentityViewModel,
     SecretRef,
 } from "./identity-model";
-import { PROVIDER_LABELS, refreshAccountCache } from "./identity-model";
+import { PROVIDER_LABELS, refreshAccountCache, saveTypedAddress } from "./identity-model";
 import { keepsPastedKey } from "./pasted-key";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -20,7 +20,8 @@ import { supportsOAuth } from "@/app/view/accounts/oauth-catalog";
 import { isBrokeredGithub, isServiceOAuthAccount, reconnectScopes } from "@/app/view/accounts/oauth-account-state";
 import "./identity-view.scss";
 import "@/app/view/accounts/oauth-connect.scss";
-import { Button, CloseButton, TextInput } from "@/app/element/ui";
+import { Button, CloseButton, Field, TextInput } from "@/app/element/ui";
+import { isTypedAddress } from "@/app/view/agent/components/typed-address";
 import { focusOnOpen } from "@/util/focusutil";
 import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
@@ -75,6 +76,11 @@ interface FormFields {
     kind: Accessor<AccountKind>;
     setKind: Setter<AccountKind>;
     displayName: Accessor<string>;
+    /** The address typed for the account, shown only while its provider reports none. */
+    email: Accessor<string>;
+    setEmail: (value: string) => void;
+    /** The typed address the form opened with. */
+    openedEmail: string;
     setDisplayName: Setter<string>;
     secretBackend: Accessor<SecretRef["backend"]>;
     setSecretBackend: Setter<SecretRef["backend"]>;
@@ -128,6 +134,8 @@ function createFormFields(editing: Accessor<Account | null>, preset: AddPreset):
     const [provider, setProvider] = createSignal<AccountProvider>(editing()?.provider ?? preset?.provider ?? "github");
     const [kind, setKind] = createSignal<AccountKind>(editing()?.kind ?? preset?.kind ?? "pat");
     const [displayName, setDisplayName] = createSignal(editing()?.display_name ?? "");
+    const openedEmail = editing()?.context.typed_email?.address ?? "";
+    const [email, setEmail] = createSignal(openedEmail);
     // A key kept in the Vault is shown and replaced like one in the keychain.
     const initialBackend = keepsPastedKey(editing() ?? {}) ? "keychain" : editing()?.secret_ref?.backend;
     const [secretBackend, setSecretBackend] = createSignal<SecretRef["backend"]>(initialBackend ?? "keychain");
@@ -144,7 +152,7 @@ function createFormFields(editing: Accessor<Account | null>, preset: AddPreset):
     const [anthropicModel, setAnthropicModel] = createSignal(editing()?.context.anthropic_model ?? "");
     const [description, setDescription] = createSignal(editing()?.context.description ?? "");
     return {
-        name, setName, provider, setProvider, kind, setKind, displayName, setDisplayName,
+        name, setName, provider, setProvider, kind, setKind, displayName, setDisplayName, email, setEmail, openedEmail,
         secretBackend, setSecretBackend, secretEnvVar, setSecretEnvVar, secretSmPath, setSecretSmPath,
         secretSmJsonPath, setSecretSmJsonPath, secretValue, setSecretValue,
         ghUsername, setGhUsername, ghScopes, setGhScopes, awsProfile, setAwsProfile,
@@ -197,11 +205,15 @@ function buildContext({ f, editing }: FormCtx): AccountContext {
     return context;
 }
 
+/** What a form with no name says: a key is asked for one in so many words. */
+const nameMissing = (f: FormFields): string =>
+    t(f.kind() === "api_key" ? "accountForm.keyNameRequired" : "accountForm.nameRequired");
+
 function buildAccount(ctx: FormCtx): Omit<Account, "id" | "status" | "created_at" | "updated_at"> | null {
     const { model, editing, f } = ctx;
     const n = f.name().trim();
     if (!n) {
-        model["setFormError"](t("accountForm.nameRequired"));
+        model["setFormError"](nameMissing(f));
         return null;
     }
 
@@ -241,10 +253,43 @@ function buildAccount(ctx: FormCtx): Omit<Account, "id" | "status" | "created_at
     };
 }
 
+/** A browser sign-in whose provider reports no address: it saves here, with the address typed for it. */
+function takesAddress(ctx: FormCtx): boolean {
+    return editsSignIn(ctx) && !ctx.editing()!.context.email?.includes("@");
+}
+
+/** The typed address, and the names where they changed. Nothing else: the sign-in owns the rest of the account. */
+async function saveSignIn({ model, editing, f }: FormCtx): Promise<void> {
+    const account = editing()!;
+    const [name, displayName, typed] = [f.name(), f.displayName(), f.email()].map((v) => v.trim());
+    const refusal = !name ? nameMissing(f) : typed && !isTypedAddress(typed) ? t("composerStrip.addressInvalid") : null;
+    if (refusal) {
+        model["setFormError"](refusal);
+        return;
+    }
+    try {
+        // Only a changed address: a save records who added it, and an agent may have added one meanwhile.
+        if (typed !== f.openedEmail) {
+            await saveTypedAddress(account.id, typed);
+            await refreshAccountCache();
+        }
+    } catch (err) {
+        model["setFormError"]((err as Error)?.message ?? String(err));
+        return;
+    }
+    if (name === account.name && displayName === (account.display_name ?? "")) model.cancelForm();
+    else await model.updateAccount(account.id, { name, display_name: displayName || undefined });
+}
+
 function handleSubmit(ctx: FormCtx): void {
     const { model, editing, isEdit } = ctx;
     const data = buildAccount(ctx);
     if (!data) return;
+    // Only the names: where the sign-in is kept and what it may do stay as they are.
+    if (editsSignIn(ctx)) {
+        model.updateAccount(editing()!.id, { name: data.name, display_name: data.display_name });
+        return;
+    }
     if (isEdit()) {
         model.updateAccount(editing()!.id, data);
     } else {
@@ -260,7 +305,7 @@ async function submitKey(ctx: FormCtx, validate: boolean): Promise<void> {
     const { model, editing, isEdit, f, key } = ctx;
     const n = f.name().trim();
     if (!n) {
-        key.setKeyError(t("accountForm.nameRequired"));
+        key.setKeyError(nameMissing(f));
         return;
     }
     if (!key.keychainKey().trim()) {
@@ -345,6 +390,12 @@ export function AccountForm({ model, inline }: { model: IdentityViewModel; inlin
                     />
                 </FormField>
 
+                <Show when={takesAddress(ctx)}>
+                    <Field label={t("composerStrip.addressLabel")} description={t("composerStrip.addressHelp")} layout="compact">
+                        <TextInput type="text" inputMode="email" maxLength={254} value={f.email()} onInput={(e) => f.setEmail(e.currentTarget.value)} />
+                    </Field>
+                </Show>
+
                 <OAuthSection ctx={ctx} />
                 <SecretAndContextSections ctx={ctx} />
             </div>
@@ -369,7 +420,18 @@ const SOLE_KEY_PROVIDERS: AccountProvider[] = ["anthropic", "openai", "agentmux"
  * custom account, or a provider with more kinds (GitHub, AWS), still asks for what is left to choose.
  */
 function alreadyChosen(preset: AddPreset, editing: Account | null, f: FormFields): boolean {
+    if (signsInElsewhere(editing)) return true;
     return (editing !== null || preset !== null) && SOLE_KEY_PROVIDERS.includes(f.provider()) && f.kind() === "api_key";
+}
+
+/** A sign-in this form does not run (a CLI's, or one made inside an agent): what it is for is settled there. */
+function signsInElsewhere(editing: Account | null): boolean {
+    return editing?.kind === "oauth" && !supportsOAuth(editing.provider);
+}
+
+/** An edit of a sign-in as it is, not one turned into a key: its names are saved without signing in again. */
+function editsSignIn({ editing, f }: FormCtx): boolean {
+    return editing()?.kind === "oauth" && f.kind() === "oauth" && f.provider() === editing()!.provider;
 }
 
 /** What the Name field suggests: the provider's own name, which follows the Provider select. */
@@ -473,7 +535,7 @@ function OAuthSection({ ctx }: { ctx: FormCtx }): JSX.Element {
         // itself, so this form's secret-ref + Save path is skipped.
         // Editing an account connected that way authorizes it
         // again rather than making a second one.
-        <Show when={f.kind() === "oauth"}>
+        <Show when={f.kind() === "oauth" && !signsInElsewhere(editing())}>
             <OAuthConnectPanel
                 provider={f.provider()}
                 name={f.name}
@@ -700,8 +762,8 @@ function FormFooter({ ctx }: { ctx: FormCtx }): JSX.Element {
                 in both. A locked keychain account (editing, not replacing
                 the key) still uses this button for metadata-only saves;
                 buildAccount preserves the keychain pointer + context. */}
-            <Show when={f.kind() !== "oauth" && (f.secretBackend() !== "keychain" || (isEdit() && !key.keyReplacing()))}>
-                <Button tone="accent" class="identity-btn identity-btn-primary" onClick={() => handleSubmit(ctx)}>
+            <Show when={editsSignIn(ctx) || (f.kind() !== "oauth" && (f.secretBackend() !== "keychain" || (isEdit() && !key.keyReplacing())))}>
+                <Button tone="accent" class="identity-btn identity-btn-primary" onClick={() => (takesAddress(ctx) ? saveSignIn(ctx) : handleSubmit(ctx))}>
                     {isEdit() ? t("accountForm.save") : t("accountForm.addAccount")}
                 </Button>
             </Show>

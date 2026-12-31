@@ -4,7 +4,7 @@
 > doc's own recommendations), plus this PR's own deletion of
 > `input-bench-report.yml` and merge of the two `input-handler-*` guardrails
 > into one file. Superseded by
-> [`docs/analysis/ANALYSIS_CI_WORKFLOW_CATALOG_2026_07_18.md`](../analysis/ANALYSIS_CI_WORKFLOW_CATALOG_2026_07_18.md), which catalogs
+> `ANALYSIS_CI_WORKFLOW_CATALOG_2026_07_18.md`, which catalogs
 > the current state. Kept for historical reference only.
 
 # GitHub Actions Workflow Audit — 2026-06-28
@@ -19,8 +19,8 @@
 
 | File | Trigger | Purpose |
 |------|---------|---------|
-| `build-linux.yml` | `workflow_dispatch`, `repository_dispatch[build-linux]` | Linux AppImage release pipeline. Downloads patched libcef.so from agentmuxai/cef, runs [`scripts/package-linux.sh`](../../scripts/package-linux.sh), uploads AppImage to GitHub Release (when `release-tag` input set). Requires `A5AF_PACKAGES_TOKEN`, `CEF_RUNTIME_TOKEN`. |
-| `build-macos.yml` | `workflow_dispatch`, `repository_dispatch[build-macos]` | macOS signed + notarized DMG (arm64) release pipeline. Creates temp keychain, imports Developer ID cert, runs `task package:macos`, uploads DMG. Requires 5 Apple secrets + `A5AF_PACKAGES_TOKEN`. |
+| `build-linux.yml` | `workflow_dispatch`, `repository_dispatch[build-linux]` | Linux AppImage release pipeline. Downloads patched libcef.so from agentmuxai/cef, runs [`scripts/package-linux.sh`](../../scripts/package-linux.sh), uploads AppImage to GitHub Release (when `release-tag` input set). Requires a packages token and `CEF_RUNTIME_TOKEN`. |
+| `build-macos.yml` | `workflow_dispatch`, `repository_dispatch[build-macos]` | macOS signed + notarized DMG (arm64) release pipeline. Creates temp keychain, imports Developer ID cert, runs `task package:macos`, uploads DMG. Requires 5 Apple secrets + a packages token. |
 | `container-image.yml` | `push` (tags `v*`), `workflow_dispatch` | Builds + pushes Docker agent image (`ghcr.io/agentmuxai/agent-claude`) for linux/amd64 + linux/arm64. Pins a specific Claude Code version (defaults to latest). Triggered automatically on every version tag. |
 | `input-bench-report.yml` | `workflow_dispatch` only | Input latency bench (agent or terminal). Requires a self-hosted `[input-bench]` runner — **none registered yet**, so any accidental schedule would queue indefinitely. Report-only mode (never a blocking gate). |
 | `release-consistency.yml` | `pull_request`, `push` (main) — both filtered to `VERSION_HISTORY.md` changes | Verifies all 5 version locations agree. Fast (no build/install). Only fires on release-intent commits. |
@@ -83,7 +83,7 @@ Named "CI — cross-platform CEF-free crates (nightly)" internally but the filen
 
 | Secret | Used by |
 |--------|---------|
-| `A5AF_PACKAGES_TOKEN` | build-linux, build-macos, ci-nightly-artifacts (macOS + Linux legs), container-image |
+| Packages token | build-linux, build-macos, ci-nightly-artifacts (macOS + Linux legs), container-image |
 | `CEF_RUNTIME_TOKEN` | build-linux, ci-nightly-artifacts (Linux leg) |
 | `APPLE_CERTIFICATE` | build-macos, ci-nightly-artifacts (macOS leg) |
 | `APPLE_CERTIFICATE_PASSWORD` | build-macos, ci-nightly-artifacts (macOS leg) |

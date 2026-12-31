@@ -42,6 +42,7 @@ const revealBlock = vi.fn();
 vi.mock("@/app/util/reveal-block", () => ({ revealBlock: (...a: unknown[]) => revealBlock(...a) }));
 const openOrFocusHistoryTab = vi.fn();
 vi.mock("@/app/view/agent/open-history-tab", () => ({ openOrFocusHistoryTab: (...a: unknown[]) => openOrFocusHistoryTab(...a) }));
+vi.mock("@/layout/index", () => ({ getLayoutModelForStaticTab: () => ({ getNodeByBlockId: (id: string) => ({ id: `pane of ${id}` }) }) }));
 
 import { __resetPlayedSounds, noteSound } from "@/app/notification/sound/sound-history";
 import { AuditManager } from "./audit-manager";
@@ -300,14 +301,14 @@ describe("AuditManager", () => {
         expect(screen.queryByRole("heading", { level: 3 })).toBeNull();
 
         query.mockResolvedValue(
-            page([entry({ id: "b", summary: "stable one", provenance: { channel: "stable", host: "narko" } }), entry({ id: "a", summary: "dev one", provenance: { channel: "dev" } })], {
+            page([entry({ id: "b", summary: "stable one", provenance: { channel: "stable", host: "niche" } }), entry({ id: "a", summary: "dev one", provenance: { channel: "dev" } })], {
                 channel: "dev",
             })
         );
         fireEvent.click(screen.getByRole("radio", { name: "This machine" }));
         await waitFor(() => expect(screen.getByText("stable one")).toBeInTheDocument());
         expect(query.mock.calls.at(-1)![0].scope).toBe("machine");
-        expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["narko · stable", "dev"]);
+        expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["niche · stable", "dev"]);
     });
 
     it("shows a speaker on a row that makes a sound, lights the row a sound just came from and names who made it", async () => {

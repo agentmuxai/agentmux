@@ -349,14 +349,14 @@ pub struct SettingsType {
     /// skipping their layout (`content-visibility: hidden`), so switching
     /// back has nothing to catch up on. On unless `false` (the frontend
     /// treats unset as on); see
-    /// docs/analysis/ANALYSIS_WINDOW_TAB_SWITCH_SMOOTHNESS_2026_09_24.md §7.
+    /// ANALYSIS_WINDOW_TAB_SWITCH_SMOOTHNESS_2026_09_24 §7.
     #[serde(rename = "window:keepinactivetabslaidout", default, skip_serializing_if = "Option::is_none")]
     pub window_keep_inactive_tabs_laid_out: Option<bool>,
 
     /// Draw the agent transcripts of window tabs that were never shown while
     /// the window is idle, one pane at a time, so the first visit shows the
     /// whole tab at once. Off unless `true`; see
-    /// docs/analysis/ANALYSIS_WINDOW_TAB_PREWARM_2026_10_25.md.
+    /// ANALYSIS_WINDOW_TAB_PREWARM_2026_10_25.
     #[serde(rename = "window:prewarmagenttabs", default, skip_serializing_if = "Option::is_none")]
     pub window_prewarm_agent_tabs: Option<bool>,
 

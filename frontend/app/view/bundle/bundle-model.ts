@@ -25,6 +25,7 @@
 
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { onReconnectRefresh } from "@/app/store/domain-store";
 import { onMuxEvent } from "@/app/store/mps";
 import { createMemo, createSignal, type Accessor } from "solid-js";
 import { sha256Hex } from "@/util/sha256";
@@ -220,7 +221,8 @@ export class BundleViewModel {
 
         // Kick off initial load. Errors land in errorAtom for UI surfacing.
         void this.refresh();
-        this.unsubChanged = onMuxEvent(WpsEvent.MemoriesChanged, () => void this.refresh());
+        const stops = [onMuxEvent(WpsEvent.MemoriesChanged, () => void this.refresh()), onReconnectRefresh(() => void this.refresh())];
+        this.unsubChanged = () => stops.forEach((stop) => stop());
     }
 
     /** Re-fetch the full list. Called on mount and after each mutation.
@@ -245,6 +247,7 @@ export class BundleViewModel {
     startNew(): void {
         this.setError(null);
         this.setValidation(null);
+        this.opened = formText(emptyDraft());
         this.setDraft(emptyDraft());
         this.setSelectedId(null);
     }
@@ -263,8 +266,8 @@ export class BundleViewModel {
         }
         this.setError(null);
         this.setValidation(null);
-        this.setDraft(draftFromBundle(memory));
         this.opened = formText(draftFromBundle(memory));
+        this.setDraft(draftFromBundle(memory));
         this.setSelectedId(memory.id);
     }
 
@@ -278,8 +281,14 @@ export class BundleViewModel {
         this.setValidation(null);
     }
 
-    /** The row the edit started on, as the form shows it: a save over a different one is refused once. */
+    /** The form as it opened (an edit: its row): a save over a different row is refused once. */
     private opened: string | null = null;
+
+    /** The form holds something it did not open with. Reactive. */
+    unsaved(): boolean {
+        const draft = this.draftAtom();
+        return !!draft && formText(draft) !== this.opened;
+    }
 
     /** Persist the current draft (creates if id is empty, else updates). */
     async saveDraft(): Promise<void> {

@@ -408,13 +408,19 @@ async fn pick_for_person(state: &AppState, account_id: &str) -> Result<serde_jso
 
 fn account_panel(state: &AppState, account_id: &str) -> Result<serde_json::Value, String> {
     let grants = state.identity_store.google_grants_for_account(account_id).map_err(|e| e.to_string())?;
-    // Agents bound to the account (the window's link, kept for now) and agents holding a grant on it.
+    // Agents bound to the account (the window's link, kept for now) and agents holding a grant on it. The address's
+    // Gmail connection also lists those bound to a sign-in it stands in for, so one set to Off can be turned on again.
+    let accounts = google_accounts(state)?;
+    let mut ids = vec![account_id.to_string()];
+    if let Some(this) = accounts.iter().find(|a| a.id == account_id) {
+        ids.extend(accounts.iter().filter(|a| crate::identity::gmail_early::stands_in_for(this, a)).map(|a| a.id.clone()));
+    }
     let defs = state.mstore.agent_def_list().map_err(|e| e.to_string())?;
     let mut agents = Vec::new();
     for def in defs {
         let links = crate::identity::resolver::effective_identity_links(&state.mstore, &state.identity_store, &def)
             .map_err(|e| e.to_string())?;
-        let bound = links.iter().find(|l| l.provider == "google").map(|l| l.account_id.as_str()) == Some(account_id);
+        let bound = links.iter().find(|l| l.provider == "google").is_some_and(|l| ids.contains(&l.account_id));
         // An agent granted without being bound (an agent granted it, or it holds several accounts) is listed too.
         if !bound && !grants.iter().any(|g| g.agent_id == def.id) {
             continue;
@@ -655,8 +661,12 @@ pub(crate) fn grant_as(
     let level = crate::backend::storage::google_grants::GrantLevel::parse(&body.level)?;
     let asked = body.account.trim();
     let accounts = google_accounts(state)?;
-    let same_email: Vec<&crate::backend::storage::store::IdentityAccount> =
+    let mut same_email: Vec<&crate::backend::storage::store::IdentityAccount> =
         accounts.iter().filter(|a| access::email_of(a).eq_ignore_ascii_case(asked)).collect();
+    // Gmail lives on the address's own Gmail connection where it has one: a new grant goes there, not on an older sign-in.
+    if service == Service::Gmail {
+        same_email.sort_by_key(|a| !crate::identity::gmail_early::account_is_early(a));
+    }
     if same_email.is_empty() {
         let have: Vec<_> = accounts.iter().map(access::email_of).collect();
         return Err(if have.is_empty() {

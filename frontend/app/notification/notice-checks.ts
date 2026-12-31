@@ -16,6 +16,7 @@
 import { t } from "@/app/i18n/i18n";
 import type { NoticeStateRow } from "@/types/rpc/NoticeStateRow";
 import { srvOnWindows } from "@/app/store/srv-info";
+import { muxbusSignInEndingSoon } from "@/app/view/accounts/muxbus-session";
 import type { MuseSandboxState } from "@/app/view/agent/defaults/muse-sandbox-state";
 import type { DurableAction } from "./durable-action";
 
@@ -167,8 +168,44 @@ async function museSandboxCheck(): Promise<Finding | null> {
     return museSandboxFinding(await readMuseSandboxState());
 }
 
+// ---- The AgentMux Cloud sign-in is about to end ----------------------------------------------------------------------
+
+export const CLOUD_SIGN_IN_NOTICE = "cloud-sign-in-ending";
+/** The last day's warning has a key of its own, so a snooze of the earlier notice does not hold it back. */
+export const CLOUD_SIGN_IN_LAST_DAY_NOTICE = "cloud-sign-in-last-day";
+/**
+ * The notice for a Cloud sign-in that ends within three days. On the last day it is another notice, so a person who
+ * snoozed or dismissed the first one is told once more, and it can't be snoozed past the end. One that already ended has
+ * its own "sign in" state elsewhere.
+ */
+export function cloudSignInFinding(
+    status: { connected: boolean; needsReauth?: boolean; signInEndsAt?: number } | null | undefined,
+    now: number
+): Finding | null {
+    if (!status?.signInEndsAt || !muxbusSignInEndingSoon(status, now)) return null;
+    const ends = status.signInEndsAt * 1000;
+    const lastDay = ends - now <= DAY_MS;
+    const date = new Date(ends).toLocaleString(undefined, { weekday: "long", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    return {
+        key: lastDay ? CLOUD_SIGN_IN_LAST_DAY_NOTICE : CLOUD_SIGN_IN_NOTICE,
+        subjects: [`${lastDay ? "last-day" : "ending"}:${status.signInEndsAt}`],
+        severity: lastDay ? "warning" : "info",
+        titleKey: "notices.cloudSignIn.title",
+        messageKey: "notices.cloudSignIn.message",
+        params: { date },
+        action: { kind: "cloud-sign-in" },
+        snooze: lastDay ? [] : ["1d"],
+    };
+}
+
+async function cloudSignInCheck(): Promise<Finding | null> {
+    const [{ RpcApi }, { TabRpcClient }] = await Promise.all([import("@/app/store/rpc-api"), import("@/app/store/rpc-util")]);
+    return cloudSignInFinding(await RpcApi.MuxBusStatusCommand(TabRpcClient), Date.now());
+}
+
 /** Every check, in the order the notices show. */
 const CHECKS: readonly Check[] = [
+    { id: CLOUD_SIGN_IN_NOTICE, run: cloudSignInCheck },
     { id: "vault-review", run: vaultReviewCheck },
     { id: "muse-sandbox-setup", run: museSandboxCheck },
 ];

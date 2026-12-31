@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { t } from "@/app/i18n/i18n";
 import type { Bundle } from "@/app/store/rpc-api";
+import type { GlobalBundleManagerState } from "./global-bundle-manager-state";
 
 const h = vi.hoisted(() => ({
     rows: [] as unknown[],
@@ -83,6 +84,28 @@ describe("the view of a memory just added", () => {
         model.dispose();
     });
 
+    it("keeps an open draft and its buttons when the entry is removed elsewhere", async () => {
+        const { GlobalBundleViewModel } = await import("./global-bundle-model");
+        const { GlobalMemoryFullView } = await import("./GlobalMemoryFullView");
+        const model = new GlobalBundleViewModel();
+        h.rows.push(existing("g-draft", "Draft"));
+        await model.refresh();
+        model.open({ kind: "entry", id: "g-draft" });
+        const view = render(() => <GlobalMemoryFullView model={model} />);
+        model.startEdit();
+        model.draft.setDraft({ name: "Draft", instructions: "half written" });
+        h.rows.splice(h.rows.findIndex((r) => (r as { id: string }).id === "g-draft"), 1);
+        await model.refresh();
+
+        const labels = () => [...view.container.querySelectorAll("button")].map((b) => b.textContent?.trim());
+        expect(view.container.querySelector("textarea")?.value).toBe("half written");
+        expect(labels()).toContain(t("globalMemory.full.cancel"));
+        model.draft.cancel();
+        await waitFor(() => expect(labels()).not.toContain(t("globalMemory.full.cancel")));
+        expect(labels()).not.toContain(t("globalMemory.full.edit"));
+        model.dispose();
+    });
+
     it("mounts an entry whose list lands late, and says gone for one the list never gets", async () => {
         const { GlobalBundleViewModel } = await import("./global-bundle-model");
         const { GlobalMemoryFullView } = await import("./GlobalMemoryFullView");
@@ -96,10 +119,49 @@ describe("the view of a memory just added", () => {
         h.rows.push(existing("g-late", "Late"));
         await model.refresh();
         await waitFor(() => expect(view.container.textContent).toContain("rules for Late"));
+        const actions = () => [...view.container.querySelectorAll(".memory-editor-actions button, .memory-editor-actions [role=switch]")].length;
+        expect(actions()).toBeGreaterThan(0);
         expect(view.container.textContent).not.toContain(gone);
+
+        // Removed elsewhere while it is open: it can come back, and the view says where.
+        h.rows.splice(h.rows.findIndex((r) => (r as { id: string }).id === "g-late"), 1);
+        await model.refresh();
+        await waitFor(() => expect(view.container.textContent).toContain(t("globalMemory.full.removedElsewhere")));
+        expect(view.container.textContent).not.toContain(gone);
+        expect(actions(), "nothing to edit, share or remove there").toBe(0);
 
         model.open({ kind: "entry", id: "g-never" });
         await waitFor(() => expect(view.container.textContent).toContain(gone));
+        model.dispose();
+    });
+
+    it("keeps a removed memory's name in the header, and shows no lone dot for one it never knew", async () => {
+        const { GlobalBundleViewModel } = await import("./global-bundle-model");
+        const { FullViewPane } = await import("./global-bundle-manager-parts");
+        h.rows.push(existing("g-b", "Beta"));
+        const model = new GlobalBundleViewModel();
+        await model.refresh();
+        model.open({ kind: "entry", id: "g-b" });
+        const state = { model, back: () => {} } as unknown as GlobalBundleManagerState;
+        const view = render(() => <FullViewPane s={state} view={() => model.viewAtom()!} />);
+        const crumbs = () => view.container.querySelector(".native-memory-manager-crumbs")?.textContent;
+        const root = t("globalMemory.grid.crumb");
+        expect(crumbs()).toBe(`${root}·Beta`);
+
+        // Renamed, then removed, both elsewhere: the last name it had stays.
+        h.rows = [existing("g-a", "Alpha"), existing("g-b", "Beta two")];
+        await model.refresh();
+        await waitFor(() => expect(crumbs()).toBe(`${root}·Beta two`));
+        h.rows = [existing("g-a", "Alpha")];
+        await model.refresh();
+        await waitFor(() => expect(view.container.textContent).toContain(t("globalMemory.full.removedElsewhere")));
+        expect(crumbs()).toBe(`${root}·Beta two`);
+
+        // Another view never shows the name of the one before it.
+        model.open({ kind: "entry", id: "g-never" });
+        await waitFor(() => expect(crumbs()).toBe(root));
+        model.open({ kind: "entry", id: "g-a" });
+        await waitFor(() => expect(crumbs()).toBe(`${root}·Alpha`));
         model.dispose();
     });
 });

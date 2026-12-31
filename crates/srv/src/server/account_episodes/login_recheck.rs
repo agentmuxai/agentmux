@@ -104,13 +104,18 @@ pub(super) fn run(state: &AppState, panes: &[BlockedPane]) {
             continue;
         }
         crate::backend::blockcontroller::core::persist_last_failure(&block.oid, None, &Some(state.mstore.clone()), &Some(state.event_bus.clone()));
-        cleared.push(Failed { block_id: block.oid.clone(), failed_at_ms: failure.at_ms });
+        cleared.push(Failed {
+            block_id: block.oid.clone(),
+            failed_at_ms: failure.at_ms,
+            reason: super::resume::FailedReason::from_title(&failure.title),
+        });
     }
     drop(tried);
     if !cleared.is_empty() {
         tracing::info!(cleared = cleared.len(), "account episode: a login signed in again since a pane's turn failed cleared the pane's signed-out state");
         super::after_clearing();
         super::resume::start(cleared, now_ms);
+        crate::server::restart_resume::sign_in_returned(state);
     }
 }
 

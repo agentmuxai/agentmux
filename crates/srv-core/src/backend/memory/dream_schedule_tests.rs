@@ -151,3 +151,28 @@ fn a_machine_is_busy_by_its_processor_or_by_running_short_of_memory() {
     assert!(!host_under_load(10.0, 2 * gb, 16 * gb));
     assert!(!host_under_load(10.0, 0, 0), "no memory figure: the processor alone decides");
 }
+
+#[test]
+fn an_agent_is_idle_half_an_hour_after_its_last_turn() {
+    assert!(!idle_due(None, NOW), "a last turn that cannot be told");
+    assert!(!idle_due(Some(NOW - IDLE_AFTER_MS + 1), NOW));
+    assert!(idle_due(Some(NOW - IDLE_AFTER_MS), NOW));
+    assert!(!idle_due(Some(NOW + 1_000), NOW), "a clock that moved back is not idleness");
+}
+
+#[test]
+fn enough_has_built_up_by_the_number_of_versions_or_by_the_bytes_changed() {
+    assert!(!built_up(BUILT_UP_VERSIONS - 1, BUILT_UP_BYTES - 1));
+    assert!(built_up(BUILT_UP_VERSIONS, 0));
+    assert!(built_up(1, BUILT_UP_BYTES));
+}
+
+#[test]
+fn a_version_changed_the_lines_it_added_or_took_away_whichever_are_more() {
+    assert_eq!(changed_bytes("", "abc\nde\n"), 5, "a new note is all of it");
+    assert_eq!(changed_bytes("abc\nde\n", "abc\nde\n"), 0);
+    assert_eq!(changed_bytes("abc\nde\n", "de\nabc\n"), 0, "a line moved is no change");
+    assert_eq!(changed_bytes("abc\nde\n", "abc\nfghij\n"), 5, "a line rewritten counts once");
+    assert_eq!(changed_bytes("abc\nde\n", ""), 5, "a note emptied");
+    assert_eq!(changed_bytes("ab\n", "ab\nab\nab\n"), 4, "a repeated line counts as often as it was added");
+}

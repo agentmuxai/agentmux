@@ -12,13 +12,13 @@ vi.mock("./kanban-media", () => ({ CardMedia: () => <div /> }));
 vi.mock("./kanban-colors", () => ({ agentColor: () => undefined }));
 vi.mock("./kanban-seats", () => ({ useSeatIndex: () => () => ({ byUid: new Map(), uidByName: new Map() }), seatOf: () => null }));
 vi.mock("@/app/agent-model/seat-format", () => ({ seatTooltipLine: () => "" }));
-vi.mock("@/app/store/global", () => ({ MOS: { getMuxObjectAtom: () => () => undefined } }));
+vi.mock("@/app/store/global", () => ({ MOS: { getMuxObjectAtom: () => () => undefined }, lanInstancesAtom: () => [] }));
 vi.mock("@/app/store/agent-names", async () => {
     const { createSignal } = await import("solid-js");
     const [agentRoster] = createSignal<{ id: string; slug: string; name: string }[]>([]);
     return { followAgentNames: () => {}, agentRoster };
 });
-vi.mock("@/app/store/srv-info", () => ({ srvInfo: () => ({ hostName: "narko" }) }));
+vi.mock("@/app/store/srv-info", () => ({ srvInfo: () => ({ hostName: "niche" }) }));
 vi.mock("@/app/store/float-modifier", () => ({ takeFloatRequest: () => false }));
 vi.mock("@/app/element/link-open", () => ({ onLinkClick: () => {}, onLinkAuxClick: () => {} }));
 

@@ -83,9 +83,22 @@ pub(super) async fn register_refusal(
         return Some(forbidden(&refusal));
     }
     let store = crate::backend::agent_admission::lease_store_for(state.mstore.shared_agent_registry());
-    let uid_owned = uid.to_string();
-    let leased = tokio::task::spawn_blocking(move || store?.live_holder_block(&uid_owned).ok().flatten()).await.ok().flatten();
-    let holder = live_holder_elsewhere(&state.reactive_handler, leased, uid, block_id, |b| crate::backend::blockcontroller::get_controller(b).is_some())?;
+    let (mstore, uid_owned, own_block) = (state.mstore.clone(), uid.to_string(), block_id.to_string());
+    let (leased, had_by) = tokio::task::spawn_blocking(move || {
+        let leased = store.and_then(|s| s.live_holder_block(&uid_owned).ok().flatten());
+        // Before anything of the agent runs or is registered, after a restart, only what the pane itself says tells.
+        let had_by = leased.is_none().then(|| crate::backend::blockcontroller::one_live_pane::had_by(&mstore, &own_block)).flatten();
+        (leased, had_by)
+    })
+    .await
+    .unwrap_or_default();
+    let holder = match had_by {
+        Some(holder) => {
+            super::agent_move_here::address_at(state, uid, &holder).await;
+            holder
+        }
+        None => live_holder_elsewhere(&state.reactive_handler, leased, uid, block_id, |b| crate::backend::blockcontroller::get_controller(b).is_some())?,
+    };
     tracing::warn!(uid, block_id, holder_block = %holder, "reactive register refused: the agent is already open in another pane of this AgentMux");
     let error = crate::backend::blockcontroller::persistent::held_elsewhere_error(&holder, false);
     Some((StatusCode::CONFLICT, Json(serde_json::json!({ "success": false, "error": error }))).into_response())
@@ -180,6 +193,24 @@ mod tests {
         let (status, v) = post(&state, Some(&token), register, json!({ "agent_id": "pb-alpha", "block_id": "pb-block-a" })).await;
         assert_ne!(status, StatusCode::FORBIDDEN, "an agent registers its own pane: {v}");
         let _ = state.reactive_handler.unregister_block("pb-block-a");
+    }
+
+    #[tokio::test]
+    async fn a_view_of_another_computers_agent_is_not_registered_as_an_agent_here() {
+        let _env = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _data = crate::data_env_tests::DataEnv::new();
+        let (state, _token) = world();
+        let mut view = crate::backend::obj::Block { oid: "pb-block-view".to_string(), ..Default::default() };
+        view.meta.insert("view".to_string(), json!("agent"));
+        view.meta.insert("remote:computer".to_string(), json!("c1"));
+        view.meta.insert("remote:agent".to_string(), json!("pb-viewed"));
+        state.mstore.insert(&mut view).unwrap();
+
+        // What the window sends when the pane mounts, as for any agent pane.
+        let (status, v) = post(&state, None, "/agentmux/reactive/register", json!({ "agent_id": "pb-viewed", "block_id": "pb-block-view" })).await;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        assert!(state.reactive_handler.get_agent_by_block("pb-block-view").is_none(), "nothing to announce or send to");
+        assert!(state.reactive_handler.get_agent("pb-viewed").is_none());
     }
 
     #[tokio::test]

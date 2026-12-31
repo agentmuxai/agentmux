@@ -3,7 +3,7 @@
 
 /**
  * What a window-tab drag arms at its start: the host's mouse hook, and on Windows the picture of the window
- * that follows the cursor once the tab is below the strip (drag/live-follow.ts).
+ * that follows the cursor while a release would tear the tab off (drag/live-follow.ts).
  */
 
 import { beginLiveFollow } from "@/app/drag/live-follow";
@@ -40,14 +40,15 @@ export async function armWindowTabDrag(drag: WindowTabDrag): Promise<void> {
         Logger.warn("dnd", "startTabDragTracking failed", { error: String(e) });
         return;
     }
-    if (isWindows() && hostHas("tearOff") && !drag.isLastTab) await followBelowStrip(drag);
+    if (isWindows() && hostHas("tearOff") && !drag.isLastTab) await followTearOff(drag);
 }
 
-async function followBelowStrip(drag: WindowTabDrag): Promise<void> {
+async function followTearOff(drag: WindowTabDrag): Promise<void> {
     const strip = drag.tabEl.closest(".tab-bar-scroll");
     const offset = tabAnchorOffset(strip);
     const picture = await peekWindowTabSnapshot(drag.tabId, PICTURE_WAIT_MS);
     if (!strip || !offset || !picture) return;
+    const rect = strip.getBoundingClientRect();
     await beginLiveFollow(getApi(), {
         sourceWindowLabel: drag.windowLabel,
         picture,
@@ -55,6 +56,8 @@ async function followBelowStrip(drag: WindowTabDrag): Promise<void> {
         windowHeight: window.outerHeight,
         offsetX: offset.x,
         offsetY: offset.y,
-        tearLineY: strip.getBoundingClientRect().bottom + TEAR_PAST_PX,
+        tearLineY: rect.bottom + TEAR_PAST_PX,
+        // The margin `decideTabRelease` gives a release above or beside the window: the strip's height.
+        tearMargin: rect.bottom - rect.top,
     });
 }

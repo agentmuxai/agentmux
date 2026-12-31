@@ -36,7 +36,8 @@ pub fn open_browser(url: &str) {
         cmd.arg("/C").raw_arg(format!("start \"\" \"{url}\""));
         // CREATE_NO_WINDOW: console-flash suppression, see crates/common/src/cli.rs
         cmd.no_window();
-        let _ = cmd.spawn();
+        // A browser this starts is the person's, not ours: it stays open when AgentMux quits.
+        let _ = agentmux_common::left_running::spawn_kept(&mut cmd);
     }
     #[cfg(target_os = "macos")]
     {

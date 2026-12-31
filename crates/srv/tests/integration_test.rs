@@ -35,6 +35,8 @@ struct SrvGuard {
     /// The spawn's own data dir, when `spawn_backend` made one; removed after
     /// the child is reaped (fields drop after `Drop::drop`).
     _data_dir: Option<tempfile::TempDir>,
+    /// What srv wrote to stderr before it was ready, for a test of what it tells its supervisor.
+    before_ready: Vec<String>,
 }
 
 impl Drop for SrvGuard {
@@ -138,6 +140,11 @@ fn spawn_backend() -> (SrvGuard, String, String, String) {
 /// so a second spawn against the same path can prove state survived a real
 /// process exit, not just an in-process code path.
 fn spawn_backend_with_data_dir(data_dir: &std::path::Path) -> (SrvGuard, String, String, String) {
+    spawn_backend_with_env(data_dir, &[])
+}
+
+/// `spawn_backend_with_data_dir`, started with `extra` set as well.
+fn spawn_backend_with_env(data_dir: &std::path::Path, extra: &[(&str, &str)]) -> (SrvGuard, String, String, String) {
     let auth_key = "integration-test-key-12345";
     let host_secret = "integration-test-host-secret";
     let binary = env!("CARGO_BIN_EXE_agentmux-srv");
@@ -156,6 +163,7 @@ fn spawn_backend_with_data_dir(data_dir: &std::path::Path) -> (SrvGuard, String,
         .env("HOME", data_dir)
         .env_remove("AGENTMUX_DATA_HOME")
         .env("AGENTMUX_DISABLE_CLOUD_SUBSCRIBER", "1")
+        .envs(extra.iter().copied())
         .stdin(Stdio::piped())
         .stderr(Stdio::piped())
         .stdout(Stdio::null())
@@ -170,6 +178,7 @@ fn spawn_backend_with_data_dir(data_dir: &std::path::Path) -> (SrvGuard, String,
         #[cfg(windows)]
         _job: job,
         _data_dir: None,
+        before_ready: Vec::new(),
     };
 
     let stderr = guard.stderr.take().unwrap();
@@ -191,6 +200,7 @@ fn spawn_backend_with_data_dir(data_dir: &std::path::Path) -> (SrvGuard, String,
             }
             break;
         }
+        guard.before_ready.push(line);
     }
 
     assert!(!web_addr.is_empty(), "failed to parse web addr from ESTART");
@@ -467,6 +477,7 @@ fn a_data_dir_outside_the_home_without_a_shared_dir_does_not_start() {
         #[cfg(windows)]
         _job: None,
         _data_dir: None,
+        before_ready: Vec::new(),
     };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let status = loop {
@@ -513,4 +524,55 @@ fn a_dev_build_on_the_real_home_leaves_an_older_shared_store_alone() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("MIGRATION-FAILED") && stderr.contains("installed AgentMux build"), "{stderr}");
     assert_eq!(schema(&shared), 1, "the shared store must not have been touched");
+}
+
+/// A start under a supervisor, with nothing to prepare, is every desktop start after an upgrade's first. What the upgrade
+/// noted as not copied (`carry-missed.json`) is tried there, before srv opens anything; a file this version has written
+/// itself stays as it is, and its older copy stays waited on.
+#[test]
+fn a_supervised_start_tries_what_the_upgrade_could_not_copy() {
+    let root = tempfile::tempdir().expect("temp root");
+    let data = root.path().join("versions/9.9.9/data");
+    let older = root.path().join("versions/0.0.1/data");
+    std::fs::create_dir_all(&data).unwrap();
+    // The first start prepares the data; the supervised one below then has nothing to prepare.
+    drop(spawn_backend_with_data_dir(&data));
+
+    std::fs::create_dir_all(&older).unwrap();
+    std::fs::write(older.join("pack-kept.json"), "kept by the older version").unwrap();
+    std::fs::write(older.join("pack-unsettled.json"), "the older one").unwrap();
+    std::fs::write(data.join("pack-unsettled.json"), "this version's").unwrap();
+    let note = data.join("carry-missed.json");
+    std::fs::write(&note, r#"[{"from":"0.0.1","path":"pack-kept.json"},{"from":"0.0.1","path":"pack-unsettled.json"}]"#).unwrap();
+
+    let (_guard, ..) = spawn_backend_with_env(&data, &[("AGENTMUX_SUPERVISOR_PREPARES", "1")]);
+
+    let read = |name: &str| std::fs::read_to_string(data.join(name)).unwrap_or_default();
+    assert_eq!(read("pack-kept.json"), "kept by the older version");
+    assert_eq!(read("pack-unsettled.json"), "this version's");
+    let waiting = std::fs::read_to_string(&note).expect("something is still waited on");
+    assert!(waiting.contains("pack-unsettled.json") && !waiting.contains("pack-kept.json"), "{waiting}");
+}
+
+/// A name this version wrote itself stays waited on for good: nothing of it can arrive. Such a start must not ask its
+/// supervisor to wait longer than usual, or a srv that hangs would be noticed only after half an hour.
+#[test]
+fn a_name_that_is_only_waited_on_does_not_ask_the_supervisor_to_wait() {
+    let root = tempfile::tempdir().expect("temp root");
+    let data = root.path().join("versions/9.9.9/data");
+    let older = root.path().join("versions/0.0.1/data");
+    std::fs::create_dir_all(&data).unwrap();
+    drop(spawn_backend_with_data_dir(&data));
+
+    std::fs::create_dir_all(&older).unwrap();
+    std::fs::write(older.join("pack-unsettled.json"), "the older one").unwrap();
+    std::fs::write(data.join("pack-unsettled.json"), "this version's").unwrap();
+    let note = data.join("carry-missed.json");
+    std::fs::write(&note, r#"[{"from":"0.0.1","path":"pack-unsettled.json"}]"#).unwrap();
+
+    let (guard, ..) = spawn_backend_with_env(&data, &[("AGENTMUX_SUPERVISOR_PREPARES", "1")]);
+
+    let asked: Vec<_> = guard.before_ready.iter().filter(|line| line.starts_with("AGENTMUXSRV-MIGRATING")).collect();
+    assert!(asked.is_empty(), "{asked:?}");
+    assert!(std::fs::read_to_string(&note).expect("still waited on").contains("pack-unsettled.json"));
 }

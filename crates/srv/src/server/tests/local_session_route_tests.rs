@@ -14,7 +14,7 @@ use crate::server::tests::test_state;
 
 const HOST: &str = "127.0.0.1:7777";
 const KEY: &str = "test-secret-key";
-const COOKIE: &str = "amx-s-test-instance";
+const COOKIE: &str = "amx-s-7777";
 
 /// The store is the running server's, shared by every test of this file; a logout ends every session in it.
 /// A test that signs a browser in and then relies on it holds this for its whole length.
@@ -22,7 +22,7 @@ static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(())
 
 /// The shape every test shares (a process-wide one-time setting, like the running server's).
 fn ensure_shape() -> &'static Shape {
-    let _ = SHAPE.set(Shape::new(7777, "test-instance", Some("http://127.0.0.1:8080")));
+    let _ = SHAPE.set(Shape::new(7777, Some("http://127.0.0.1:8080")));
     SHAPE.get().unwrap()
 }
 
@@ -446,7 +446,7 @@ async fn a_browser_signs_itself_out_and_no_other_browser_with_it() {
         ("no fetch metadata", signout(&[], &cookie_a, &token_a)),
         ("cross-site", signout(&[("sec-fetch-site", "cross-site")], &cookie_a, &token_a)),
         ("another browser's token", signout(&[("sec-fetch-site", "same-origin")], &cookie_a, &token_b)),
-        ("a bad cookie", signout(&[("sec-fetch-site", "same-origin")], "amx-s-test-instance=nope", &token_a)),
+        ("a bad cookie", signout(&[("sec-fetch-site", "same-origin")], "amx-s-7777=nope", &token_a)),
     ] {
         assert_eq!(call(&router, req).await.0, 403, "{name}");
     }
@@ -459,11 +459,35 @@ async fn a_browser_signs_itself_out_and_no_other_browser_with_it() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(field(&body, "signedOut"), "true");
     let set = hs.get(header::SET_COOKIE).unwrap().to_str().unwrap();
-    assert!(set.starts_with("amx-s-test-instance=;") && set.contains("Max-Age=0"), "{set}");
+    assert!(set.starts_with("amx-s-7777=;") && set.contains("Max-Age=0"), "{set}");
     assert_eq!(call(&router, probe(&cookie_a, &token_a)).await.0, 401, "this browser is out");
     assert_ne!(call(&router, probe(&cookie_b, &token_b)).await.0, 401, "the other browser stays");
     // A second sign-out of the same session is refused like any request without one.
     assert_eq!(call(&router, signout(&[("sec-fetch-site", "same-origin")], &cookie_a, &token_a)).await.0, 403);
+}
+
+/// Every server on a computer used to call its cookie `amx-s-default`. A browser signed in under that name is still found,
+/// once: it is handed the same value under this server's name. A cookie there that is not this server's session (another
+/// server's) is neither accepted nor dropped.
+#[tokio::test]
+async fn a_browser_signed_in_under_the_former_cookie_name_stays_signed_in() {
+    let _only = ONE_AT_A_TIME.lock().await;
+    ensure_shape();
+    let router = build_router(test_state());
+    let (cookie, token) = signed_in_browser(&router).await;
+    let value = cookie.split_once('=').expect("a name and a value").1;
+    let probe = |cookie: &str| from_browser(Method::GET, "/agentmux/work/boards", cookie, &token, &[]);
+    let (status, hs, _) = call(&router, probe(&format!("amx-s-default={value}"))).await;
+    assert_ne!(status, 401);
+    let set: Vec<&str> = hs.get_all(header::SET_COOKIE).iter().filter_map(|v| v.to_str().ok()).collect();
+    assert_eq!(set.len(), 2, "{set:?}");
+    assert!(set[0].starts_with(&format!("{cookie};")), "{set:?}");
+    assert!(set[1].starts_with("amx-s-default=;") && set[1].contains("Max-Age=0"), "{set:?}");
+    let (status, hs, _) = call(&router, probe(&format!("amx-s-default=another-servers; {cookie}"))).await;
+    assert_ne!(status, 401);
+    assert!(hs.get(header::SET_COOKIE).is_none(), "another server's cookie is left alone");
+    assert_eq!(call(&router, probe(&format!("other={value}"))).await.0, 401, "under no other name");
+    assert_eq!(call(&router, probe("amx-s-default=another-servers")).await.0, 401, "not by its name");
 }
 
 /// `sessions` answers a number, counts only browsers that are fully signed in, and goes down as they sign out.
@@ -754,17 +778,17 @@ fn the_streamed_browser_socket_carries_its_token_as_a_protocol_too() {
 
 #[test]
 fn the_cookie_is_found_by_its_name_among_others() {
-    let hs = headers(&[("cookie", "a=1; amx-s-test-instance=zzz; amx-s-other=yyy")]);
-    assert_eq!(cookie_value(&hs, "amx-s-test-instance"), Some("zzz"));
+    let hs = headers(&[("cookie", "a=1; amx-s-7777=zzz; amx-s-other=yyy")]);
+    assert_eq!(cookie_value(&hs, "amx-s-7777"), Some("zzz"));
     assert_eq!(cookie_value(&hs, "amx-s-other"), Some("yyy"));
     assert_eq!(cookie_value(&hs, "amx-s-missing"), None);
     assert_eq!(cookie_value(&HeaderMap::new(), "x"), None);
 }
 
 #[test]
-fn the_cookie_name_is_per_instance_and_safe() {
-    assert_eq!(Shape::new(1, "default", None).cookie_name, "amx-s-default");
-    assert_eq!(Shape::new(1, "a b;c=d", None).cookie_name, "amx-s-a-b-c-d");
+fn the_cookie_is_named_for_the_port() {
+    assert_eq!(Shape::new(7777, None).cookie_name, "amx-s-7777");
+    assert_eq!(Shape::new(7778, Some("http://127.0.0.1:8080")).cookie_name, "amx-s-7778");
 }
 
 /// Each route takes the session pair, except the GETs the list names, which must be GET-only routes.
@@ -870,7 +894,7 @@ async fn a_person_only_route_answers_the_confirmed_browser_and_nothing_else() {
 fn a_cookie_only_get_needs_same_origin_fetch_metadata() {
     ensure_shape();
     let req = |site: Option<&str>| {
-        let mut hs = vec![("host", HOST), ("cookie", "amx-s-test-instance=none")];
+        let mut hs = vec![("host", HOST), ("cookie", "amx-s-7777=none")];
         hs.extend(site.map(|s| ("sec-fetch-site", s)));
         request(Method::GET, "/agentmux/work/boards", &hs, "")
     };
@@ -1035,7 +1059,7 @@ async fn the_account_route_shows_how_it_stands_to_a_proved_caller_and_changes_it
     let answer = serde_json::from_str::<serde_json::Value>(&seen).unwrap()["answer"].clone();
     assert_eq!(answer["result"], "status", "{seen}");
     assert!(answer["email"].is_null() && answer["offered"].is_boolean() && answer["login_state"].is_string(), "{seen}");
-    for action in ["begin", "cancel", "disconnect"] {
+    for action in ["begin", "code", "cancel", "disconnect"] {
         for how in [ConfirmHow::Refused("agent:opaz".into()), ConfirmHow::Unknown, ConfirmHow::Forwarded] {
             let body = format!(r#"{{"action":"{action}"}}"#);
             let answer = open.ask_from(&router, "/auth/account", &body, how.clone()).await;
@@ -1078,8 +1102,9 @@ async fn an_upgrade_is_never_started_for_a_run_that_is_not_the_persons_own() {
     for how in [ConfirmHow::Refused("agent:ghost".into()), ConfirmHow::Refused("not-an-agent".into()), ConfirmHow::Unknown, ConfirmHow::Forwarded] {
         let answer = decide(&state, &how, &available, None, false).await;
         let UpdateAnswer::NotPerson { message } = &answer else { panic!("{how:?}: {answer:?}") };
-        assert!(message.contains("in their own terminal"), "{message}");
-        assert_eq!(message.contains("update:autoapply"), cfg!(target_os = "linux") && how == ConfirmHow::Unknown, "a scheduled job on Linux is told what works instead: {message}");
+        let terminal = if cfg!(target_os = "linux") { "in a terminal they logged in to (a plain ssh login or tmux, " } else { "in their own terminal, " };
+        assert!(message.contains(terminal), "{message}");
+        assert_eq!(message.contains("update:autoapply"), cfg!(any(target_os = "linux", target_os = "macos")) && how == ConfirmHow::Unknown, "a scheduled job is told what works instead: {message}");
     }
     // Whoever asks, the same rule says what may be installed.
     let current = release_status("0.60.55", "0.60.55");

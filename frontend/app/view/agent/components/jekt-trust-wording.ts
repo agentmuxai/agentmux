@@ -66,6 +66,29 @@ export function trustLine(trust: string, sig: OriginSig | undefined): string {
     }
 }
 
+/** The name of each check srv makes of a message, by srv's word for it. */
+const CHECK_KEYS: Record<string, string> = {
+    host: "jektNeedsYou.check.host",
+    review: "jektNeedsYou.check.review",
+    lan: "jektNeedsYou.check.lan",
+    channel: "jektNeedsYou.check.channel",
+    wan: "jektNeedsYou.check.wan",
+};
+
+/**
+ * The Needs-you card's line on the checks that failed: none when `checks` is undefined (none failed). Nothing named in `checks` is said as
+ * not known. A review signature that only arrived late is named by the trust line, muted, and not a second time here. `collided`: two
+ * messages came under the id, and the checks are those of both.
+ */
+export function failedChecksLine(checks: readonly string[] | undefined, sig: OriginSig | undefined, collided: boolean): string | undefined {
+    if (checks === undefined) return undefined;
+    if (checks.length === 0) return t("jektNeedsYou.checksUnknown");
+    const named = sig === "expired" && !collided ? checks.filter((check) => check !== "review") : checks;
+    if (named.length === 0) return undefined;
+    const names = named.map((check) => t(CHECK_KEYS[check] ?? "jektNeedsYou.check.other")).join(" and ");
+    return t(collided ? "jektNeedsYou.failedCheckOfTwo" : "jektNeedsYou.failedCheck", { checks: names });
+}
+
 /** The short signature label of a message's origin row. */
 export function sigLabel(sig: OriginSig): string {
     return sig === "verified" ? "signed" : sig === "expired" ? SIG_EXPIRED_TEXT : "signature invalid";

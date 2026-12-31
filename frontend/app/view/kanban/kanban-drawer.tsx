@@ -4,13 +4,16 @@
 // A task opened on the Kanban: its prompt, the operator's own words, the checklist, links, its history,
 // and the moves its column allows (SPEC_WARDEN_KANBAN_2026_10_20.md §6.4, §6.7).
 
-import { createEffect, createMemo, createSignal, For, on, Show, type Accessor, type JSX, type Setter } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type Accessor, type JSX, type Setter } from "solid-js";
 
 import { Button, IconButton, MenuTrigger, Select, SidePanel, TextArea } from "@/app/element/ui";
 import { tip } from "@/app/element/tip";
 import { t as tr } from "@/app/i18n/i18n";
+import { holdUnsaved } from "@/app/view/editor/unsaved-holders";
 import { createBlock } from "@/app/store/block-layout-actions";
 import { openLink } from "@/app/store/misc-utils";
+import { onMuxEvent } from "@/app/store/mps";
+import { WpsEvent } from "@/app/store/mps-events";
 import { formatAge } from "@/app/view/warden-shared/warden-shared";
 
 import { writeText } from "@/util/clipboard";
@@ -18,16 +21,18 @@ import { writeText } from "@/util/clipboard";
 import { KanbanAfterSection } from "./kanban-after";
 import { moveEntries } from "./kanban-board-picker";
 import { refOf } from "./kanban-boards";
+import { DrawerGateMarks } from "./kanban-gate-marks";
 import { DrawerMedia } from "./kanban-media";
 import { DrawerPrs } from "./kanban-prs";
 import { stagesOfBoard, type KanbanStage } from "./kanban-stages";
 import { DrawerTokens } from "./kanban-tokens";
+import { TaskTime } from "./task-timeline";
 import { Linkified } from "@/app/links/linkified";
 import { holdPlace, markPlace } from "@/app/deeplinks/place-mark";
 import { agentStateWords, AgentChip } from "./kanban-card";
 import { AcceptButton, DoneSection } from "./kanban-done";
 import { surfaceOf } from "./kanban-links";
-import { agentLabel, columnOf, isFinishedColumn, isResearchKind, needsReason, ownerLabel, requestedBy } from "./kanban-columns";
+import { agentLabel, columnOf, isFinishedColumn, isResearchKind, needsReason, ownerLabel, releaseOf, requestedBy } from "./kanban-columns";
 import type { KanbanModel } from "./kanban-model";
 import type {
     KanbanActRequest,
@@ -205,6 +210,7 @@ interface DrawerState {
     specUnlocks: () => string;
     runningAgents: () => KanbanAgent[];
     act: (req: KanbanActRequest) => Promise<KanbanActResult | null>;
+    refused: () => string | undefined;
     prAct: (req: KanbanActRequest) => Promise<KanbanActResult | null>;
     takeBack: (req: KanbanActRequest) => Promise<void>;
     /** The board it would move to, waiting for the operator's yes because moving drops its dependencies. */
@@ -219,7 +225,8 @@ function stagesOfTaskBoard(task: KanbanTask, boards: KanbanBoardInfo[] | undefin
     return stagesOfBoard(boards?.find((b) => b.slug === board || b.id === boardId));
 }
 
-function createDrawerState(props: DrawerProps): DrawerState {
+/** The shown task with its history, marks and media, read again whenever it changes. */
+function createTaskDetail(props: DrawerProps): Accessor<KanbanTaskDetail | null> {
     const t = () => props.task;
     // Re-read the history whenever the task changes on the board. A signal filled by the fetch, never a
     // `createResource`: a pending resource read suspends the nearest `<Suspense>`, which is the pane's, and
@@ -227,8 +234,15 @@ function createDrawerState(props: DrawerProps): DrawerState {
     // A string, so an equal task after a refresh is the same source and isn't fetched again.
     const [fetched, setFetched] = createSignal<KanbanTaskDetail | null>(null);
     let asked = 0;
+    // A gate mark or a clear changes nothing on the task itself: the event names the task to read again.
+    const [marked, setMarked] = createSignal(0);
+    onCleanup(
+        onMuxEvent(WpsEvent.FactoryGate, (e) => {
+            if (e.task === t().card.task_ref) setMarked((n) => n + 1);
+        })
+    );
     // The token counts move without the task changing, so they are part of the key: the breakdown follows them.
-    const key = createMemo(() => `${t().id}|${t().updated_at}|${t().card.updated_at}|${t().card.tokens?.calls ?? 0}`);
+    const key = createMemo(() => `${t().id}|${t().updated_at}|${t().card.updated_at}|${t().card.tokens?.calls ?? 0}|${marked()}`);
     createEffect(
         on(
             key,
@@ -246,6 +260,12 @@ function createDrawerState(props: DrawerProps): DrawerState {
         const d = fetched();
         return d && d.task.id === t().id ? d : null;
     };
+    return detail;
+}
+
+function createDrawerState(props: DrawerProps): DrawerState {
+    const t = () => props.task;
+    const detail = createTaskDetail(props);
     const whole = () => detail()?.task ?? t();
     const stages = () => stagesOfTaskBoard(t(), props.boards);
     const [text, setText] = createSignal("");
@@ -280,9 +300,17 @@ function createDrawerState(props: DrawerProps): DrawerState {
             : "";
     const runningAgents = () => agentsByRecentUse(props.agents.filter((a) => a.state !== "stopped" && a.state !== "gone"));
 
+    // Why the last move was refused, shown where the operator pressed: the board's own line is behind the drawer.
+    const [refusal, setRefusal] = createSignal<{ id: string; words: string } | null>(null);
+    const refused = () => (refusal()?.id === t().id ? refusal()?.words : undefined);
+
     const act = async (req: KanbanActRequest) => {
         setBusy(true);
-        const res = await props.model.act({ id: t().id, ...req });
+        setRefusal(null);
+        const id = t().id;
+        const res = await props.model.act({ id, ...req });
+        const words = res === null ? props.model.error() : null;
+        if (words) setRefusal({ id, words });
         setBusy(false);
         if (res) setText("");
         return res;
@@ -313,7 +341,7 @@ function createDrawerState(props: DrawerProps): DrawerState {
     return {
         props, t, detail, whole, text, setText, startOn, setStartOn, busy, confirming, setConfirming, giveTo, setGiveTo,
         cancelBuild, setCancelBuild, openFollowers, docs, column, heldByAgent, otherAgents, specUnlocks,
-        runningAgents, act, prAct, takeBack, moving, setMoving, moveToBoard, stages,
+        runningAgents, act, refused, prAct, takeBack, moving, setMoving, moveToBoard, stages,
     };
 }
 
@@ -346,8 +374,8 @@ function DrawerFacts(props: { m: DrawerState }): JSX.Element {
             <Show when={t().card.pr?.merged_at}>
                 {(at) => (
                     <span class="warden-manager-dim">
-                        {t().card.pr?.released_in
-                            ? tr("kanban.drawer.mergedReleased", { age: formatAge(Math.max(0, m.props.now - at())), release: t().card.pr?.released_in ?? "" })
+                        {releaseOf(t())
+                            ? tr("kanban.drawer.mergedReleased", { age: formatAge(Math.max(0, m.props.now - at())), release: releaseOf(t()) })
                             : tr("kanban.drawer.merged", { age: formatAge(Math.max(0, m.props.now - at())) })}
                     </span>
                 )}
@@ -706,6 +734,13 @@ function DrawerActions(props: { m: DrawerState }): JSX.Element {
             <StartRows m={props.m} />
             <WordsBox m={props.m} />
             <MoveButtons m={props.m} />
+            <Show when={props.m.refused()}>
+                {(why) => (
+                    <div class="warden-manager-error" role="alert">
+                        {why()}
+                    </div>
+                )}
+            </Show>
             <MoveToBoardRows m={props.m} />
         </section>
     );
@@ -729,6 +764,7 @@ function DrawerHistory(props: { m: DrawerState }): JSX.Element {
 export function KanbanDrawer(props: DrawerProps): JSX.Element {
     const m = createDrawerState(props);
     let panel: HTMLElement | undefined;
+    const hold = holdUnsaved(() => (m.text().trim() ? tr("unsaved.note") : null));
     createEffect(
         on(
             () => props.place,
@@ -742,7 +778,10 @@ export function KanbanDrawer(props: DrawerProps): JSX.Element {
     );
     return (
         <SidePanel
-            ref={(el) => (panel = el)}
+            ref={(el) => {
+                panel = el;
+                hold(el);
+            }}
             class="kanban-drawer"
             label={tr("kanban.drawer.taskLabel", { ref: refOf(m.t()).replace(/^#/, "") })}
             lead={
@@ -767,7 +806,16 @@ export function KanbanDrawer(props: DrawerProps): JSX.Element {
             <DrawerMedia task={m.t()} items={m.detail()?.media ?? []} now={props.now} busy={m.busy()} onAct={m.act} />
             <DrawerDocs m={m} />
             <DrawerResult m={m} />
+            <DrawerGateMarks marks={m.detail()?.gate_marks ?? []} now={props.now} />
             <DrawerActions m={m} />
+            <Show when={m.detail()?.task.steps}>
+                {(steps) => (
+                    <section class="kanban-drawer__section">
+                        <h4>{tr("kanban.time.title")}</h4>
+                        <TaskTime steps={steps()} stages={m.stages()} now={props.now} />
+                    </section>
+                )}
+            </Show>
             <DrawerHistory m={m} />
         </SidePanel>
     );

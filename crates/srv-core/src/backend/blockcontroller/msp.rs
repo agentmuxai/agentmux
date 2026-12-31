@@ -19,6 +19,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 
 use super::health::TurnActivityTracker;
+use super::waiting_prompt::WaitingPrompt;
 use super::msp_session::{CompactAnswer, Effects, MspSession, PromptOutcome};
 use super::{
     agent_runtime_status, core, BlockControllerRuntimeStatus, BlockInputUnion, Controller, BLOCK_CONTROLLER_MSP,
@@ -37,6 +38,8 @@ const STDERR_TAIL_LINES: usize = 12;
 struct MspInner {
     proc_status: String,
     proc_exit_code: i32,
+    /// The last process was ended because it was asked to; cleared when one runs.
+    stop_asked: bool,
     status_version: i32,
     current_pid: Option<u32>,
     stdin_tx: Option<mpsc::Sender<String>>,
@@ -66,7 +69,7 @@ pub struct MspController {
     id_store: Option<Arc<Store>>,
     filestore: Option<Arc<FileStore>>,
     health_monitor: Arc<TurnActivityTracker>,
-    /// Serializes `ensure_started`, so two deliveries can't both start it.
+    /// One start at a time: two messages, or a message and the window that shows the pane, can't both start it.
     start_lock: Mutex<()>,
     /// srv's auth key, for the agent's `agentmux-mcp` (see the ACP controller).
     auth_key: String,
@@ -166,6 +169,9 @@ fn apply_effects(block_id: &str, fx: &Effects, broker: Option<&mps::Broker>, mst
         tracing::info!(block_id = %block_id, session_id = %sid, "[msp] session open");
         core::persist_session_id(block_id, sid, mstore, event_bus);
     }
+    if fx.new_session {
+        cr::new_session(block_id);
+    }
     if let Some((used, window)) = fx.usage {
         cr::observe_acp(block_id, used, window);
     }
@@ -195,6 +201,7 @@ fn apply_effects(block_id: &str, fx: &Effects, broker: Option<&mps::Broker>, mst
         cr::hold_hint_for_kind(block_id, cr::HintFor::acp(true));
         // An answered turn ends a stored sign-in refusal: the pane is no longer signed out.
         core::persist_last_failure(block_id, None, mstore, event_bus);
+        crate::backend::limit_evidence::clean_turn(block_id, mstore, event_bus);
     }
     if let Some(said) = &fx.sign_in_refused {
         super::persistent::surface_failure(block_id, &sign_in_failure(said), broker, mstore, event_bus);
@@ -231,6 +238,24 @@ struct Outlet {
 }
 
 impl Outlet {
+    /// What a line of the host's said of the turn: whether it failed, and whether one runs now.
+    fn turn_of(&self, inner: &MspInner, fx: &Effects) {
+        if fx.turn_failed {
+            self.health.note_turn_failed();
+        }
+        if let Some(active) = fx.turn_active {
+            self.set_turn(inner, active);
+        }
+    }
+
+    /// The process is gone, so no turn runs. One it took with it failed.
+    fn turn_lost(&self, inner: &MspInner, with_work: bool) {
+        if with_work {
+            self.health.note_turn_failed();
+        }
+        self.set_turn(inner, false);
+    }
+
     /// One line of the transcript. Muse's `userMessage` item for words srv delivered is stored with where they came from
     /// (`origin_ledger`), signed.
     fn write(&self, line: &str) {
@@ -281,6 +306,7 @@ impl MspController {
             inner: Arc::new(Mutex::new(MspInner {
                 proc_status: STATUS_INIT.to_string(),
                 proc_exit_code: 0,
+                stop_asked: false,
                 status_version: 0,
                 current_pid: None,
                 stdin_tx: None,
@@ -340,6 +366,11 @@ impl MspController {
     fn set_status(inner: &mut MspInner, status: &str) {
         inner.proc_status = status.to_string();
         inner.status_version += 1;
+        inner.stop_asked &= status != STATUS_RUNNING;
+    }
+
+    pub(crate) fn exit_was_asked_for(&self) -> bool {
+        self.inner.lock().unwrap().stop_asked
     }
 
     fn publish_status(&self) {
@@ -370,12 +401,28 @@ impl MspController {
             tracing::info!(block_id = %self.block_id, "[msp] the pane names another sign-in folder: restarting muse serve on it");
             Controller::stop(self, true, STATUS_DONE)?;
         }
-        Controller::start(self, block_meta, None, false)
+        self.start_now(block_meta)
+    }
+
+    /// The env a start gives `muse serve`, on the linked account's folder when there is one. Records that folder, which
+    /// later messages compare against.
+    pub(super) fn start_env(&self, block_meta: &super::super::obj::MetaMapType) -> Result<std::collections::HashMap<String, String>, String> {
+        let mut env_vars = super::acp::session_agent_env(block_meta, &self.block_id, &self.mstore, &self.id_store, &self.identity_store, &self.auth_key);
+        // A linked account that does not resolve stops the start here, before any folder is chosen for it.
+        super::acp::add_linked_account(&mut env_vars, block_meta, &self.block_id, self.broker.as_ref(), &self.mstore, &self.id_store, &self.identity_store)?;
+        // The login the agent is linked to wins over the folder `cmd:env` still names: that was written when the pane opened,
+        // before a new login or a switch, and a process starts on the folder it is given.
+        let launch_dir = self.auth_dir_now(block_meta);
+        if let (Some(dir), Some(var)) = (&launch_dir, auth_dir_var(block_meta)) {
+            env_vars.insert(var.to_string(), dir.clone());
+        }
+        self.inner.lock().unwrap().launch_auth_dir = launch_dir;
+        Ok(env_vars)
     }
 
     /// Whether the running process was started on a sign-in folder other than the one the agent's login names now, with no
     /// turn running that a restart would cut off.
-    fn on_another_auth_dir(&self, block_meta: &super::super::obj::MetaMapType) -> bool {
+    pub(super) fn on_another_auth_dir(&self, block_meta: &super::super::obj::MetaMapType) -> bool {
         self.on_another_dir(self.auth_dir_now(block_meta))
     }
 
@@ -388,14 +435,14 @@ impl MspController {
     /// The sign-in folder a launch now would use: the agent's linked login when it has one (a login made, or a switch made,
     /// after the pane's `cmd:env` was written), else the folder the pane names.
     fn auth_dir_now(&self, block_meta: &super::super::obj::MetaMapType) -> Option<String> {
-        launch_dir_of(self.bound_auth_dir(), launch_auth_dir(block_meta))
+        launch_dir_of(self.bound_auth_dir(block_meta), launch_auth_dir(block_meta))
     }
 
-    /// The folder of the login the agent is linked to, read where a persistent agent's spawn reads it. `None` when it is not
-    /// linked to one of its own, or a store is missing.
-    fn bound_auth_dir(&self) -> Option<String> {
+    /// The folder of the login the agent is linked to, by the lookup its start injects from, so the two name the same
+    /// one. `None` when it is not linked to one of its own, or a store is missing.
+    fn bound_auth_dir(&self, block_meta: &super::super::obj::MetaMapType) -> Option<String> {
         let (mstore, id_store, identity_store) = (self.mstore.as_ref()?, self.id_store.as_ref()?, self.identity_store.as_ref()?);
-        let dir = crate::identity::resolver::resolve_bound_oauth_config_dir(mstore, id_store, identity_store, &self.block_id)?;
+        let dir = crate::identity::resolver::linked_account_dir(mstore, id_store, identity_store, &self.block_id, block_meta)?;
         Some(dir.to_string_lossy().into_owned()).filter(|d| !d.is_empty())
     }
 
@@ -517,7 +564,7 @@ impl MspController {
             let init = inner.begin_session(super::acp::session_cwd(&working_dir), mcp_servers, resume, model);
             (inner.generation, init)
         };
-        self.health_monitor.set_active_turn(false);
+        self.health_monitor.cut_off_turn();
         self.health_monitor.note_spawned();
         self.publish_status();
 
@@ -558,9 +605,7 @@ impl MspController {
                     let mut inner = outlet.inner.lock().unwrap();
                     let fx = inner.session.on_message(&json);
                     write_to_host(&outlet.block_id, &mut inner, &fx);
-                    if let Some(active) = fx.turn_active {
-                        outlet.set_turn(&inner, active);
-                    }
+                    outlet.turn_of(&inner, &fx);
                     fx
                 };
                 apply_effects(&outlet.block_id, &fx, outlet.broker.as_deref(), &mstore, &event_bus);
@@ -575,16 +620,10 @@ impl MspController {
         });
 
         let outlet = self.outlet();
+        let runs = super::one_live_pane::Process::started_in(&self.block_id);
         tokio::spawn(async move {
-            // The exit code when the process ended by itself; `None` when
-            // `stop` killed it.
-            let exited = tokio::select! {
-                _ = kill_rx => {
-                    let _ = agentmux_common::process::kill_child_and_group(&mut child).await;
-                    None
-                }
-                status = child.wait() => Some(status.map(|s| s.code().unwrap_or(-1)).unwrap_or(-1)),
-            };
+            let exited = process_end(child, kill_rx).await;
+            drop(runs);
             if exited.is_some() {
                 // Its last lines (a final `turn/completed`) go first.
                 let _ = tokio::time::timeout(std::time::Duration::from_secs(2), reader).await;
@@ -601,9 +640,9 @@ impl MspController {
             }
             Self::set_status(&mut inner, STATUS_DONE);
             crate::backend::context_reading::cancel_acp_compaction(&outlet.block_id);
-            let had_work = inner.session.process_ended();
+            let had_work = inner.session.process_ended(exited.is_none());
             let tail: Vec<String> = inner.stderr_tail.iter().cloned().collect();
-            outlet.set_turn(&inner, false);
+            outlet.turn_lost(&inner, exited.is_some() && had_work);
             drop(inner);
             tracing::info!(block_id = %outlet.block_id, exit_code, killed = exited.is_none(), "[msp] muse serve ended");
             // Exited by itself with work in hand: say why, and end the turn.
@@ -620,14 +659,37 @@ impl MspController {
     }
 }
 
+/// Waits for the process to end. The exit code when it ended by itself; `None` when `stop` killed it.
+async fn process_end(mut child: tokio::process::Child, kill_rx: tokio::sync::oneshot::Receiver<bool>) -> Option<i32> {
+    tokio::select! {
+        _ = kill_rx => {
+            let _ = agentmux_common::process::kill_child_and_group(&mut child).await;
+            None
+        }
+        status = child.wait() => Some(status.map(|s| s.code().unwrap_or(-1)).unwrap_or(-1)),
+    }
+}
+
 impl MspController {
+    /// Drop what another person under one of `person_ids` sent that waits for a session, or that a stop kept.
+    pub fn drop_queued_from(&self, person_ids: &[String]) -> usize {
+        let mut inner = self.inner.lock().unwrap();
+        let held = WaitingPrompt::drop_from(&mut inner.session.held, person_ids);
+        let pending = WaitingPrompt::drop_from(&mut inner.session.pending, person_ids);
+        if pending > 0 && !inner.session.turn_active() {
+            self.set_turn(&inner, false);
+        }
+        held + pending
+    }
+
     /// Send `message` as a prompt, or keep it for the session that is opening.
     fn submit(&self, message: String, record: Option<&RecordOrigin>) -> Result<(), String> {
         use crate::backend::transcript::origin_ledger;
         if message.trim().is_empty() {
             return Ok(());
         }
-        if super::acp::is_compact_command(&message) {
+        // `session/compact` takes no words: with any after it, `/compact` is an ordinary message.
+        if message.trim() == "/compact" {
             return self.send_compact();
         }
         let mut inner = self.inner.lock().unwrap();
@@ -636,7 +698,8 @@ impl MspController {
             // sends the message once the process is up (delivery.rs).
             return Err("Muse Code is not running".to_string());
         };
-        match inner.session.prompt(&message, record)? {
+        let outcome = inner.session.prompt(&message, record)?;
+        match outcome {
             PromptOutcome::Send { id, line } => {
                 // Marked before the send: the lock is held until it is
                 // queued, so the reader can't report the turn's end first.
@@ -652,6 +715,11 @@ impl MspController {
                     }
                     return Err(format!("Muse Code stdin send failed: {e}"));
                 }
+                drop(inner);
+                if let Some(record) = record {
+                    record.origin.copy.written();
+                }
+                crate::backend::reactive::held_notes::written_in(&self.block_id, &message);
             }
             PromptOutcome::Queued { reopen } => {
                 self.set_turn(&inner, true);
@@ -674,7 +742,13 @@ fn write_to_host(block_id: &str, inner: &mut MspInner, fx: &Effects) {
         }
         None => {}
     }
-    let Some(tx) = inner.stdin_tx.clone() else { return };
+    let Some(tx) = inner.stdin_tx.clone() else {
+        // Stopped as the session opened: what was taken for it waits with the rest.
+        if let Some((_, waited)) = &fx.waited {
+            inner.session.put_back(waited.clone());
+        }
+        return;
+    };
     if let Some(waited) = &fx.expect {
         let entry = crate::backend::transcript::origin_ledger::expect(block_id, &waited.text, waited.source.clone());
         inner.noted.insert(waited.request, entry);
@@ -685,6 +759,9 @@ fn write_to_host(block_id: &str, inner: &mut MspInner, fx: &Effects) {
             if let Some(waited) = fx.expect.as_ref().filter(|w| w.line == line) {
                 inner.unnote(waited.request);
             }
+        } else if let Some((_, waited)) = fx.waited.as_ref().filter(|(at, _)| *at == line) {
+            waited.written();
+            crate::backend::reactive::held_notes::written_in(block_id, waited);
         }
     }
 }
@@ -725,10 +802,11 @@ impl super::resync_steps::LeftStopped for MspController {
     }
 }
 
-impl Controller for MspController {
-    fn start(&self, block_meta: super::super::obj::MetaMapType, _rt_opts: Option<serde_json::Value>, _force: bool) -> Result<(), String> {
+impl MspController {
+    /// Start `muse serve`. The caller holds `start_lock` and found it not running.
+    fn start_now(&self, block_meta: super::super::obj::MetaMapType) -> Result<(), String> {
         use super::super::obj::meta_get_string;
-        crate::backend::mcp_folder_rule::not_refused(&block_meta)?;
+        let _claim = super::one_live_pane::may_start(&self.mstore, &self.block_id, &block_meta)?;
         let cmd = meta_get_string(&block_meta, super::META_KEY_CMD, "");
         if cmd.is_empty() {
             return Err("MSP controller: no cmd specified in block meta".to_string());
@@ -737,14 +815,7 @@ impl Controller for MspController {
         let working_dir = meta_get_string(&block_meta, super::META_KEY_CMD_CWD, "");
         let args = super::acp::meta_string_list(&block_meta, super::META_KEY_CMD_ARGS);
         let resume = resume_id(&block_meta, &self.inner.lock().unwrap().retired_sessions);
-        let mut env_vars = super::acp::session_agent_env(&block_meta, &self.block_id, &self.mstore, &self.id_store, &self.identity_store, &self.auth_key);
-        // The login the agent is linked to wins over the folder `cmd:env` still names: that was written when the pane opened,
-        // before a new login or a switch, and a process starts on the folder it is given.
-        let launch_dir = self.auth_dir_now(&block_meta);
-        if let (Some(dir), Some(var)) = (&launch_dir, auth_dir_var(&block_meta)) {
-            env_vars.insert(var.to_string(), dir.clone());
-        }
-        self.inner.lock().unwrap().launch_auth_dir = launch_dir;
+        let env_vars = self.start_env(&block_meta)?;
         // AgentMux's MCP servers: the config the launch wrote for this agent, which is
         // outside the working directory when that is the user's own project (#3680),
         // passed in `session/start`.
@@ -766,7 +837,19 @@ impl Controller for MspController {
         if workspace_server_is_ours(&cwd, &mcp_servers) {
             super::msp_workspace_mcp::carry_env_by_reference(&cwd, &env_vars);
         }
-        self.spawn_process(cmd, args, Launch { working_dir, env_vars, mcp_servers, resume, model: chosen_model(&block_meta) })
+        self.spawn_process(cmd, args, Launch { working_dir, env_vars, mcp_servers, resume, model: chosen_model(&block_meta) })?;
+        super::one_live_pane::runs_here(&self.block_id, &self.mstore, &self.event_bus, self.broker.as_deref());
+        Ok(())
+    }
+}
+
+impl Controller for MspController {
+    fn start(&self, block_meta: super::super::obj::MetaMapType, _rt_opts: Option<serde_json::Value>, _force: bool) -> Result<(), String> {
+        let _one_at_a_time = self.start_lock.lock().unwrap();
+        if self.is_running() {
+            return Ok(());
+        }
+        self.start_now(block_meta)
     }
 
     fn stop(&self, _graceful: bool, _new_status: &str) -> Result<(), String> {
@@ -776,8 +859,10 @@ impl Controller for MspController {
             let mut inner = self.inner.lock().unwrap();
             inner.stdin_tx = None;
             Self::set_status(&mut inner, STATUS_DONE);
+            inner.stop_asked |= inner.kill_tx.is_some();
             inner.kill_tx.take()
         };
+        self.health_monitor.note_turn_cut_off();
         if let Some(tx) = kill_tx {
             let _ = tx.send(true);
         }
@@ -809,6 +894,20 @@ impl Controller for MspController {
             }
         }
         Ok(())
+    }
+
+    // A message sent while a turn runs joins it (`turn_start_params`), so only what waits for the session is here.
+    fn take_waiting_typed(&self) -> Vec<String> {
+        WaitingPrompt::take_typed(&mut self.inner.lock().unwrap().session.pending)
+    }
+
+    fn take_waiting_others(&self) -> Vec<super::waiting_others::WaitingOther> {
+        // Its record is Muse's own echo of it, which has not come.
+        let mut inner = self.inner.lock().unwrap();
+        let session = &mut inner.session;
+        let mut others = WaitingPrompt::take_others(&mut session.held, false);
+        others.extend(WaitingPrompt::take_others(&mut session.pending, false));
+        others
     }
 
     fn turn_tracker(&self) -> Option<Arc<TurnActivityTracker>> {

@@ -21,6 +21,7 @@ mod agent_config;
 mod file_io;
 mod save_whole;
 mod scratch;
+mod write_turns;
 #[cfg(test)]
 mod direct_tests;
 
@@ -232,13 +233,7 @@ fn register_file_io(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let auth_key = state.auth_key.clone();
     engine.register_typed("writeeditorfile", move |cmd: CommandWriteEditorFileData, _ctx| {
         let auth_key = auth_key.clone();
-        async move {
-            file_io::check_write_size(&cmd)?;
-            match remote_fs::ssh_connection(cmd.connection.as_deref()) {
-                Some(conn) => file_io::write_remote_file(conn, &cmd, &auth_key).await,
-                None => file_io::write_local_file(&home_or("writeeditorfile: cannot determine home directory")?, &cmd),
-            }
-        }
+        async move { file_io::write_file(|| home_or("writeeditorfile: cannot determine home directory"), &cmd, &auth_key).await }
     });
     engine.register_typed("listeditordir", |cmd: ListEditorDirReq, _ctx| async move { file_io::list_dir(&cmd) });
     // geteditorhome is the OS home directory, the editor file-tree's default root. The request is an `Option<_>`

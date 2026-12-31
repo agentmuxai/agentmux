@@ -1,17 +1,20 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 // @vitest-environment jsdom
-// A tool still running after its turn ended is scrubbed, unless a new turn began meanwhile.
+// A tool still running after its turn ended is scrubbed; when a new turn began meanwhile, only those of the ended one.
 
 import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentPaneModel } from "@/app/store/agent-pane-registration";
 import { ORPHAN_SCRUB_DELAY_MS, useTurnEndSweep } from "./useTurnEndSweep";
 
-function fakePane(working: { value: boolean }) {
+const tool = (id: string, status = "running") => ({ type: "tool", id, status });
+
+function fakePane(working: { value: boolean }, nodes: { value: unknown[] } = { value: [] }) {
     const dispatchDoc = vi.fn();
     const paneModel = {
         dispatchDoc,
+        document: () => nodes.value,
         get state() {
             return { turnPhase: working.value ? { kind: "Streaming" } : { kind: "Idle" } };
         },
@@ -54,9 +57,23 @@ describe("useTurnEndSweep", () => {
         dispose();
     });
 
-    it("skips the pass when a new turn started in the meantime", () => {
+    it("scrubs only the ended turn's tools when a new turn started in the meantime", () => {
         const working = { value: false };
-        const { paneModel, dispatchDoc } = fakePane(working);
+        const nodes = { value: [tool("done", "success"), tool("stopped"), { type: "markdown", id: "text" }] };
+        const { paneModel, dispatchDoc } = fakePane(working, nodes);
+        const { setN, dispose } = mount(paneModel);
+        setN(1);
+        working.value = true;
+        nodes.value = [...nodes.value, tool("new")];
+        vi.advanceTimersByTime(ORPHAN_SCRUB_DELAY_MS);
+        expect(dispatchDoc).toHaveBeenCalledTimes(1);
+        expect(dispatchDoc).toHaveBeenCalledWith(expect.objectContaining({ type: "ScrubOrphanedInProgress", scope: "tools-only", only: ["stopped"] }));
+        dispose();
+    });
+
+    it("does nothing in a new turn when the ended one left no tool running", () => {
+        const working = { value: false };
+        const { paneModel, dispatchDoc } = fakePane(working, { value: [tool("done", "success")] });
         const { setN, dispose } = mount(paneModel);
         setN(1);
         working.value = true;

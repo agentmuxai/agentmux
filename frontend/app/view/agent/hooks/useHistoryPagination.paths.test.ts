@@ -65,6 +65,7 @@ import type { AgentPaneModel } from "@/app/store/agent-pane-model";
 import { setLastInputForTests } from "@/app/store/last-input";
 import { sleep } from "@/util/util";
 import { __resetOpenTailForTests } from "./open-tail";
+import { CONNECTION_LOST } from "@/app/store/connection-lost";
 import { isRetriableHistoryError, useHistoryPagination } from "./useHistoryPagination";
 
 let RpcApi: typeof import("@/app/store/rpc-api").RpcApi;
@@ -165,10 +166,11 @@ afterEach(() => {
 });
 
 describe("isRetriableHistoryError", () => {
-    it("retries what srv says to retry, an unavailable index and a timeout, and nothing else", () => {
+    it("retries what srv says to retry, an unavailable index, a timeout and a closed connection, and nothing else", () => {
         expect(isRetriableHistoryError("please retry")).toBe(true);
         expect(isRetriableHistoryError("history is unavailable right now")).toBe(true);
         expect(isRetriableHistoryError("request timed out")).toBe(true);
+        expect(isRetriableHistoryError(CONNECTION_LOST)).toBe(true);
         expect(isRetriableHistoryError("no such file")).toBe(false);
     });
 });
@@ -396,6 +398,28 @@ describe("a history read that fails", () => {
     });
 });
 
+describe("whether the first read has ended", () => {
+    it("is still opening until the history is there, and an offset of 0 says nothing before that", async () => {
+        count(500);
+        range();
+        const m = mount();
+        expect(m.hook.opening()).toBe(true);
+        expect(m.hook.historyOffset()).toBe(0);
+        await flush();
+        expect(m.hook.opening()).toBe(false);
+        expect(m.hook.openFailed()).toBe(false);
+        expect(m.hook.historyOffset()).toBe(300);
+    });
+
+    it("says when it ended without the history", async () => {
+        vi.mocked(RpcApi.BlockfileLineCountCommand).mockRejectedValue(new Error("no such block"));
+        const m = mount();
+        await flush();
+        expect(m.hook.opening()).toBe(false);
+        expect(m.hook.openFailed()).toBe(true);
+    });
+});
+
 describe("a snapshot read for the agent", () => {
     const v2 = (over: Record<string, unknown> = {}) => ({
         schemaVersion: 2,
@@ -406,12 +430,12 @@ describe("a snapshot read for the agent", () => {
     });
     const open = (over: Record<string, unknown> = {}) => mount({ definitionId: "def-claude", ...over });
 
-    it("restores the newest 10,000 lines of the window, and none when the snapshot is of this block", async () => {
+    it("restores the newest 10,000 lines of the window, after reading the live count once", async () => {
         snapshot(v2());
         range({ total: 25_000, offset: undefined });
         const m = open();
         await flush();
-        expect(vi.mocked(RpcApi.BlockfileLineCountCommand)).not.toHaveBeenCalled();
+        expect(vi.mocked(RpcApi.BlockfileLineCountCommand)).toHaveBeenCalledTimes(1);
         expect(rangeCalls()[0][1]).toEqual({ block_id: "blk-1", filename: "output", offset: 15_000, limit: 10_000 });
         expect(rangeCalls()[0][2]).toEqual({ timeout: 30_000 });
         expect(m.docEvents[0]).toMatchObject({ type: "HistoryRestored", fromSnapshot: true });
@@ -447,7 +471,16 @@ describe("a snapshot read for the agent", () => {
         const m = open();
         await flush();
         expect(rangeCalls()[0][1]).toMatchObject({ offset: 0, limit: 5_000 });
-        expect(logged(m, "v2 cross-channel: hwm 15 → 5000 (global zone)")).toBe(true);
+        expect(logged(m, /hwm 15 → 5000/)).toBe(true);
+    });
+
+    it("reads on past a mark this block wrote, when the transcript grew after the save", async () => {
+        snapshot(v2({ highWaterMark: 100 }));
+        count(130);
+        range();
+        open();
+        await flush();
+        expect(rangeCalls()[0][1]).toMatchObject({ offset: 0, limit: 130 });
     });
 
     it("keeps the stored mark when the live count is not larger, or cannot be read", async () => {
@@ -457,7 +490,7 @@ describe("a snapshot read for the agent", () => {
         const smaller = open();
         await flush();
         expect(rangeCalls()[0][1]).toMatchObject({ limit: 15 });
-        expect(logged(smaller, /cross-channel/)).toBe(false);
+        expect(logged(smaller, /hwm 15 →/)).toBe(false);
         smaller.unmount();
 
         vi.mocked(RpcApi.BlockfileReadRangeCommand).mockClear();

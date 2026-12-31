@@ -119,7 +119,57 @@ pub struct IdentitySelfUnlinkResult {
     pub unlinked: bool,
 }
 
+/// `identity.account.set_address`: the address typed for an account whose sign-in reports none; empty takes it off.
+#[derive(Debug, Clone, serde::Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct IdentityAccountSetAddressReq {
+    pub account_id: String,
+    pub email: String,
+}
+
+/// `identity.account.set_address`: the typed address as it now stands.
+#[derive(Debug, Clone, serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct IdentityAccountSetAddressResult {
+    pub account_id: String,
+    pub email: Option<String>,
+}
+
+fn register_identity_account_set_address(engine: &Arc<WshRpcEngine>, state: &AppState) {
+    let state = state.clone();
+    engine.register_typed(COMMAND_IDENTITY_ACCOUNT_SET_ADDRESS, move |req: IdentityAccountSetAddressReq, ctx| {
+        let state = state.clone();
+        async move {
+            if ctx.agent_id.is_empty() {
+                ctx.operator_only("only the AgentMux window or an agent sets an account's address")?;
+            }
+            // Who added it is kept beside it, so the chip can say so.
+            let by = Some(ctx.agent_id.clone()).filter(|agent| !agent.is_empty());
+            tokio::task::spawn_blocking(move || set_address(&state, &req, by.as_deref())).await.map_err(|e| e.to_string())?
+        }
+    });
+}
+
+/// BLOCKING (store writes). Never logs or repeats the address.
+pub(crate) fn set_address(state: &AppState, req: &IdentityAccountSetAddressReq, by: Option<&str>) -> Result<IdentityAccountSetAddressResult, String> {
+    let fail = |why: &str| format!("identity.account.set_address: {why}");
+    let wanted = crate::backend::storage::identities::typed_address(&req.email).map_err(fail)?;
+    let account = state.id_store.identity_get(&req.account_id).map_err(|e| fail(&e.to_string()))?.ok_or_else(|| fail("no such account"))?;
+    if wanted.is_some() && !crate::backend::storage::identities::takes_typed_address(&account) {
+        return Err(fail("only a browser sign-in takes an address; an API key goes by its name"));
+    }
+    let reported = account.context.get("email").and_then(|e| e.as_str()).is_some_and(|e| e.contains('@'));
+    if reported && wanted.is_some() {
+        return Err(fail("the provider reports this account's address, which stands"));
+    }
+    let typed = wanted.as_deref().map(|address| (address, by));
+    state.id_store.identity_set_typed_address_with_mirror(&state.identity_store, &req.account_id, typed).map_err(|e| fail(&e.to_string()))?;
+    state.broker.publish_event::<crate::backend::mps_events::IdentityAccountsChanged>(&(), vec![], 0);
+    Ok(IdentityAccountSetAddressResult { account_id: req.account_id.clone(), email: wanted })
+}
+
 pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
+    register_identity_account_set_address(engine, state);
     register_identity_self_accounts(engine, state);
     register_identity_account_upsert(engine, state);
     register_identity_account_validate(engine, state);
@@ -167,6 +217,13 @@ pub(crate) async fn identity_account_upsert(
     let is_new = req.account_id.is_empty();
     let account_id = if is_new { uuid::Uuid::new_v4().to_string() } else { owned_account_id(state, &def_id, &req)? };
 
+    // The name first: a key that cannot be saved under it is not stored.
+    let named = account_to_store(state, &req, &account_id, "", "");
+    let stored = state.id_store.identity_list(None).map_err(|e| format!("identity.account.upsert: {e}"))?;
+    if let Some(why) = crate::backend::storage::identities::key_name_refusal(&named, &stored) {
+        return Err(format!("identity.account.upsert: {why}"));
+    }
+
     // Step 1: store in keychain unconditionally.
     {
         let aid = account_id.clone();
@@ -192,6 +249,11 @@ pub(crate) async fn identity_account_upsert(
 
     let account = account_to_store(state, &req, &account_id, &masked_tail, &status);
     store_account(state, &account, is_new).await?;
+    if !is_new {
+        if let Err(e) = state.id_store.identity_set_typed_address_with_mirror(&state.identity_store, &account_id, None) {
+            tracing::warn!(target: "identity", account_id = %account_id, error = %e, "identity.account.upsert: typed address not removed");
+        }
+    }
     link_account(state, &def_id, (&account_id, valid), &req.provider, is_new).await?;
     announce_account(state, &req.agent_id, &account_id, valid);
 
@@ -245,7 +307,7 @@ fn account_to_store(
 
     IdentityAccount {
         id: account_id.to_string(),
-        name: req.name.clone(),
+        name: req.name.trim().to_string(),
         provider: req.provider.clone(),
         kind: if req.kind.is_empty() { "api_key".to_string() } else { req.kind.clone() },
         display_name: String::new(),
@@ -292,7 +354,7 @@ async fn delete_secret(account_id: &str) {
 /// an unlink that succeeds followed by a link that fails would permanently drop
 /// the agent's existing provider link with no compensation (the
 /// failure branch below only cleans up for is_new accounts).
-async fn link_account(state: &AppState, def_id: &str, (account_id, valid): (&str, bool), provider: &str, is_new: bool) -> Result<(), String> {
+pub(crate) async fn link_account(state: &AppState, def_id: &str, (account_id, valid): (&str, bool), provider: &str, is_new: bool) -> Result<(), String> {
     // Read before the link changes (see COMMAND_LINK_AGENT_IDENTITY):
     // a pane left over from an earlier sign-in still carries that
     // account's usage limit, which must not outlive the move.
@@ -311,8 +373,17 @@ async fn link_account(state: &AppState, def_id: &str, (account_id, valid): (&str
         return Err(format!("identity.account.upsert: link: {e}"));
     }
     crate::backend::model_gateway::pending_route::forget_for_account(&state.mstore, def_id, provider);
-    // An agent whose last turn failed on the old login is told it is signed in only if this key passed its check.
-    crate::server::account_episodes::after_rebind_telling(&state.mstore, &state.event_bus, failed, account_id, valid);
+    let is_bad = state
+        .identity_store
+        .identity_get(account_id)
+        .ok()
+        .flatten()
+        .is_some_and(|a| crate::server::account_episodes::is_bad_key(&a));
+    if !is_bad {
+        // An agent whose last turn failed on the old login is told it is signed in only if this key passed its check.
+        crate::server::account_episodes::after_rebind_telling(&state.mstore, &state.identity_store, &state.event_bus, failed, account_id, valid);
+    }
+    crate::server::account_episodes::refresh_linked_auth_env(&state.mstore, &state.event_bus, &state.identity_store, def_id, account_id, provider);
     Ok(())
 }
 
@@ -320,9 +391,21 @@ async fn link_account(state: &AppState, def_id: &str, (account_id, valid): (&str
 fn announce_account(state: &AppState, agent_id: &str, account_id: &str, valid: bool) {
     state.broker.publish_event::<crate::backend::mps_events::IdentityAccountsChanged>(&(), vec![], 0);
     state.broker.publish_event_for::<crate::backend::mps_events::AgentIdentitiesChanged>(agent_id, &(), vec![], 0);
+    let is_bad = state
+        .identity_store
+        .identity_get(account_id)
+        .ok()
+        .flatten()
+        .is_some_and(|a| crate::server::account_episodes::is_bad_key(&a));
     // A new key the provider accepted proves the account works (#2237).
     if valid {
         crate::server::account_episodes::after_sign_in(account_id);
+    } else if !is_bad {
+        // Saving a new key value on an account lifts the refused sign-in of the panes on that account,
+        // without telling them they are signed in until a check or turn proves it.
+        crate::server::account_episodes::clear_signed_out(&state.mstore, &state.identity_store, &state.event_bus, account_id);
+        // An agent start-up left stopped for the refused sign-in has no process to try the new key with.
+        crate::server::restart_resume::sign_in_returned(state);
     }
 
     // The subagent watcher can have resolved this agent's config dir before this binding landed and keep
@@ -406,7 +489,7 @@ pub(crate) fn identity_self_unlink(
     );
     if unlinked {
         // No account left: whatever limit its panes carried belonged to the one it left.
-        crate::server::account_episodes::after_rebind(&state.mstore, &state.event_bus, failed, "");
+        crate::server::account_episodes::after_rebind(&state.mstore, &state.identity_store, &state.event_bus, failed, "");
         state.broker.publish_event_for::<crate::backend::mps_events::AgentIdentitiesChanged>(&req.agent_id, &(), vec![], 0);
     }
     Ok(IdentitySelfUnlinkResult { unlinked })
@@ -445,7 +528,7 @@ pub(crate) async fn identity_self_accounts_impl<'o>(
         // caller the account can't satisfy a spawn in THIS channel. Logged
         // below so it is at least observable; surfacing it in the payload (and
         // in Connectors) is tracked as follow-up, not silently assumed fine. See
-        // docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md §6.
+        // ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31 §6.
         match crate::identity::resolver::resolve_account(&state.id_store, &state.identity_store, &link.account_id) {
             Ok(Some((acct, account_store))) => {
                 // Observability for the divergence documented above: this
@@ -515,7 +598,7 @@ pub(crate) async fn identity_account_validate_stored_impl<'o>(
     // credential-validity answer is genuinely correct and callers use it to
     // check a key, not to predict a spawn — but do not read `valid` as
     // "this agent can launch". See the note in identity_self_accounts_impl.
-    let (acct, _account_store) = crate::identity::resolver::resolve_account(&state.id_store, &state.identity_store, account_id)
+    let (acct, account_store) = crate::identity::resolver::resolve_account(&state.id_store, &state.identity_store, account_id)
         .map_err(|e| format!("identity.account.validate: {e}"))?
         .ok_or_else(|| ApiError::not_found(format!("identity.account.validate: account {account_id} not found")))?;
     // An OAuth account is validated by its access token, refreshed first when
@@ -574,6 +657,9 @@ pub(crate) async fn identity_account_validate_stored_impl<'o>(
     .map_err(|e| format!("identity.account.validate: key: {e}"))?;
     let tail = crate::identity::key_validator::masked_tail(&plaintext);
     let outcome = crate::identity::key_validator::validate(&acct.provider, &plaintext).await;
+    if outcome.valid && acct.status != "valid" {
+        crate::server::account_episodes::key_passed(state, &account_store, &acct.id);
+    }
     Ok(proven(account_id, IdentityAccountValidateResult::of(outcome, tail)))
 }
 
@@ -715,5 +801,103 @@ mod handler_tests {
         let state = state_with_agent("idagent");
         let result = identity_self_unlink(&state, &caller("idagent"), IdentitySelfUnlinkReq { agent_id: "idagent".into(), provider: "claude".into() }).unwrap();
         assert!(!result.unlinked);
+    }
+}
+
+#[cfg(test)]
+mod announce_tests {
+    use super::*;
+    use crate::backend::agent_state::RUN_ACCOUNT_META_KEY;
+    use crate::backend::blockcontroller;
+    use crate::backend::storage::identities::SecretRef;
+    use crate::sagas::park_agents_tests::{seed_agent_block, seed_workspace};
+    use crate::server::tests::test_state;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_new_key_saved_without_a_check_starts_an_agent_left_signed_out_at_start_up() {
+        let state = test_state();
+        let (_ws, tabs) = seed_workspace(&state, 1).await;
+        state
+            .id_store
+            .identity_upsert(&IdentityAccount {
+                id: "key-back".into(),
+                name: "key-back".into(),
+                provider: "claude".into(),
+                kind: "api_key".into(),
+                display_name: String::new(),
+                secret_ref: SecretRef::Env { env_var: "KEY".into() },
+                context: json!({}),
+                status: "unknown".into(),
+                created_at: 0,
+                updated_at: 0,
+            })
+            .unwrap();
+        let block = seed_agent_block(&state, &tabs[0], "ag-new-key").await;
+        let meta = json!({
+            RUN_ACCOUNT_META_KEY: "key-back",
+            "agent:last_failure": { "code": "auth", "title": "Login expired", "detail": "d", "retryable": false },
+        });
+        let meta: crate::backend::obj::MetaMapType = serde_json::from_value(meta).unwrap();
+        crate::server::service::update_object_meta(&state.mstore, &format!("block:{block}"), &meta).unwrap();
+        assert_eq!(crate::server::controller_backstop::run_once(&state).await, 0, "a turn would only fail");
+
+        announce_account(&state, "ag-new-key", "key-back", false);
+
+        for _ in 0..100 {
+            if blockcontroller::get_controller(&block).is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        assert!(blockcontroller::get_controller(&block).is_some(), "it starts by itself");
+        blockcontroller::delete_controller(&block);
+    }
+}
+
+#[cfg(test)]
+mod set_address_tests {
+    use super::*;
+    use crate::backend::storage::identities::SecretRef;
+    use crate::server::tests::test_state;
+
+    #[tokio::test]
+    async fn a_typed_address_says_who_added_it_and_never_replaces_a_reported_one() {
+        let state = test_state();
+        let add = |id: &str, kind: &str, context: serde_json::Value| {
+            let account = IdentityAccount {
+                id: id.into(),
+                name: id.into(),
+                provider: "openrouter".into(),
+                kind: kind.into(),
+                display_name: String::new(),
+                secret_ref: SecretRef::Env { env_var: "KEY".into() },
+                context,
+                status: "valid".into(),
+                created_at: 0,
+                updated_at: 0,
+            };
+            state.id_store.identity_upsert(&account).unwrap();
+        };
+        let set = |id: &str, email: &str, by: Option<&str>| set_address(&state, &IdentityAccountSetAddressReq { account_id: id.into(), email: email.into() }, by);
+        let typed = |id: &str| state.id_store.identity_get(id).unwrap().unwrap().context.get("typed_email").cloned();
+
+        add("a", "oauth", json!({}));
+        assert_eq!(set("a", " me@example.com ", Some("agent-x")).unwrap().email.as_deref(), Some("me@example.com"));
+        assert_eq!(typed("a"), Some(json!({ "address": "me@example.com", "by": "agent-x" })));
+        let stored = state.id_store.identity_get("a").unwrap().unwrap();
+        assert_eq!(crate::server::app_api::agent_spawn::account_label(&stored), "me@example.com", "lists name it by the address");
+        let refused = set("a", "secret words", None).unwrap_err();
+        assert!(!refused.contains("secret words"), "the error repeats nothing that was typed");
+        assert_eq!(set("a", "", None).unwrap().email, None);
+        assert_eq!(typed("a"), None);
+
+        add("k", "api_key", json!({}));
+        assert!(set("k", "me@example.com", None).is_err(), "a key goes by its name");
+        assert_eq!(typed("k"), None);
+
+        add("b", "oauth", json!({ "email": "real@example.com" }));
+        assert!(set("b", "me@example.com", None).is_err());
+        assert_eq!(typed("b"), None);
+        assert!(set("no-such", "me@example.com", None).is_err());
     }
 }

@@ -35,3 +35,22 @@ fn a_record_that_cannot_be_read_refuses_a_reset() {
     std::fs::write(dir.path().join(FILE), b"{").unwrap();
     assert!(refusal(dir.path(), "A").unwrap().contains(FILE));
 }
+
+#[test]
+fn a_missing_key_kept_in_the_other_store_says_how_to_reach_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let files = "the secret files in /home/x/secrets";
+    let by_hand = InstallKind::HeadlessUser { base: dir.path().into(), manager: HeadlessManager::Direct };
+    let said_to = |here: &str, kind, install: &InstallKind| elsewhere(dir.path(), here, kind, install);
+    assert_eq!(said_to(files, ServerKind::Headless, &by_hand), None, "no record");
+    record(dir.path(), holder("the system keychain (item vault-key)", "aa"), false).unwrap();
+    let said = said_to(files, ServerKind::Headless, &by_hand).unwrap();
+    assert!(said.contains("the system keychain (item vault-key)") && said.contains("`agentmux start --secret-store keychain`"), "{said}");
+    assert_eq!(said_to("the system keychain (item vault-key)", ServerKind::Headless, &by_hand), None, "this store is the one named");
+    // With a login service `start` ignores flags, and the desktop app has no such command at all.
+    let service = InstallKind::HeadlessUser { base: dir.path().into(), manager: HeadlessManager::Systemd };
+    let said = said_to(files, ServerKind::Headless, &service).unwrap();
+    assert!(said.contains("`agentmux setup --secret-store keychain`") && !said.contains("agentmux start"), "{said}");
+    let said = said_to(files, ServerKind::Desktop, &InstallKind::WindowsSetup).unwrap();
+    assert!(said.contains("the system keychain (item vault-key)") && !said.contains("agentmux "), "{said}");
+}

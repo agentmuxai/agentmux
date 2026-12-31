@@ -113,7 +113,7 @@ function createChartSamples(model: SysinfoViewModel, paused: () => boolean) {
     onMount(() => {
         // Skipped while the window is being resized: rebuilding the chart reads
         // layout, which mid-resize forced the frame's whole layout early
-        // (ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06.md §2.3). The next tick
+        // (ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06 §2.3). The next tick
         // after the resize catches up.
         // A chart held back for 10 s writes a `[sysinfo]` line naming why (sysinfo-stall.ts, #49327).
         const watchStall = createStallWatch(console.warn, () => performance.now());

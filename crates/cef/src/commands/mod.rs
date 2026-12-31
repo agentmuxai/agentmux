@@ -21,6 +21,8 @@ pub mod drag;
 pub mod file_drag;
 pub mod tear_off_hook;
 pub mod window_pool;
+#[cfg(any(target_os = "windows", test))]
+pub(crate) mod tear_monitors;
 mod promote_front;
 pub mod live_follow;
 #[cfg(any(target_os = "windows", test))]
@@ -46,6 +48,8 @@ pub mod vault_files;
 pub(crate) mod file_dialog;
 pub(crate) mod save_file;
 pub(crate) mod file_dialog_helper;
+#[cfg(any(target_os = "linux", test))]
+mod file_dialog_owner;
 pub(crate) mod file_dialog_proto;
 pub mod stubs;
 pub mod palette;

@@ -21,7 +21,8 @@ export const settingsPaneTab = lazyPaneTab({
     icon: "cog",
     defaultColor: "red",
     // The shared per-pane zoom; 12 px is its text size. REPORT_PANE_ZOOM_COVERAGE_2026_10_22.md.
-    capabilities: { paneZoom: { baseFontSize: 12 } },
+    // holdsDrafts: a half-written instruction set stays while another tab of the pane shows.
+    capabilities: { holdsDrafts: true, paneZoom: { baseFontSize: 12 } },
     sections: SETTINGS_SECTIONS,
     members: ["liveTitle"],
     load: () => import("./settings-instance"),

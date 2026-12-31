@@ -7,6 +7,7 @@ import { createEffect, createMemo, on, onCleanup, untrack } from "solid-js";
 
 import { shouldReduceMotion } from "@/app/motion/motion";
 import { turnOpen, turnSettling } from "@/app/store/agent-pane-state/turn-ledger";
+import { useAgentDormant } from "../agent-dormancy";
 import { presentStatus, TIMING } from "../status/present-status";
 import { rowStatusWords } from "../status/row-status";
 import { leadInText } from "./working-row-model";
@@ -23,11 +24,12 @@ import type { RowState } from "./working-row-state";
  * the "still working" signal. Originally SPEC_AGENT_WORKING_INDICATOR_SHIMMER_AND_MIC_RELOCATION_2026_07_08.md §2.
  *
  * When the motion policy reduces `transition` (motion/motion.ts; dormant today), skips the one-shot type-out
- * and jumps straight to the full text.
+ * and jumps straight to the full text, as it does in a pane nobody can see.
  */
 export function useRowStatus(s: RowState) {
     const props = s.props;
     const reducedMotion = () => shouldReduceMotion("transition");
+    const dormant = useAgentDormant();
     const settling = createMemo(() => turnSettling(props.turnLedger, (s.tick(), Date.now())));
     const live = createMemo(() => props.loading || settling());
     const status = createMemo(() => {
@@ -75,7 +77,7 @@ export function useRowStatus(s: RowState) {
     createEffect(
         on([statusKey, live], () => {
             const text = untrack(leftText);
-            if (untrack(reducedMotion) || !text || !untrack(live)) {
+            if (untrack(reducedMotion) || untrack(dormant) || !text || !untrack(live)) {
                 s.setRevealed(Number.POSITIVE_INFINITY);
                 return;
             }

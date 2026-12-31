@@ -24,6 +24,14 @@ import { shortWhen, type HistoryMode } from "./HistoryNavigator";
  *  under the backend's 10k per-request cap. */
 export const HISTORY_PAGE = 3_000;
 
+/** The most lines one read asks for: under the backend's cap per request. */
+const READ_MAX = 9_000;
+
+/** Where a read that ends at `end` starts: a page before it, or at `from` when that is earlier. */
+export function firstLineOf(end: number, from?: number): number {
+    return Math.max(0, end - READ_MAX, Math.min(end - HISTORY_PAGE, from ?? end));
+}
+
 /** Older pages loaded on their own while what is shown doesn't fill the pane. */
 export const FILL_MAX_PAGES = 8;
 
@@ -83,8 +91,19 @@ export interface AgentHistoryViewProps {
     zoomFactor?: Accessor<number>;
     /** The agent's definition id: lists its archived conversations and sessions. */
     agentId?: string;
-    /** Goes back to the live conversation's tab, when the reader was opened beside one. */
+    /** Goes back to the live conversation, when the reader was opened beside one and it still has a pane. */
     onBackToConversation?: () => void;
+    /** Whether that tab is in this reader's own pane, so Next can go on there. Either one may be moved to another. */
+    conversationBeside?: () => boolean;
+}
+
+export interface LoadStaticOptions {
+    /** The caller places the reader itself. */
+    stay?: boolean;
+    /** Load from this line on, when that is more than a page. */
+    from?: number;
+    /** Another conversation takes the place of the one shown: an archive's, or the current one's (null). */
+    into?: { zone: string | null; wanted: () => boolean };
 }
 
 /** What the reader's parts call on each other: each is made by one group and read by the others. */
@@ -96,19 +115,39 @@ interface HistoryActions {
     appendRecords(text: string): void;
     newCursor(): TranscriptCursor;
     jumpToLatest(): Promise<void>;
-    load(): Promise<void>;
-    loadStatic(end?: number, opts?: { stay?: boolean }): Promise<void>;
+    /** Something was written to the transcript, while the page shown has no cursor on it (history-newest.ts). */
+    noteWritten(): void;
+    /** How many lines the current conversation has by now, for a page of it that isn't followed. */
+    recount(): Promise<void>;
+    /** Read again what could not be read. True when the reader then lands on a message by itself, unless `left` says that nobody waits for it any more. */
+    again(left: () => boolean): Promise<boolean>;
+    /** The first load: where the tab stood before (history-place.ts), else the newest page. */
+    open(): Promise<void>;
+    /** The newest page, or everything from line `from` on when that is more. */
+    load(from?: number): Promise<void>;
+    loadStatic(end?: number, opts?: LoadStaticOptions): Promise<void>;
     loadOlder(): Promise<void>;
     fillPane(seq: number): Promise<void>;
     showOlder(): Promise<void>;
     loadNewer(): Promise<void>;
     backToLatest(): Promise<void>;
     openArchive(zone: string | null): void;
+    /** A place picked before its line is known. Answers whether it is still the newest one asked for. */
+    pickPlace(): () => boolean;
     jumpTo(line: number): void;
     onWheel(e: WheelEvent): void;
 }
 
 export type HistoryReader = ReturnType<typeof createHistoryReader>;
+
+/** The reader chose a place here: what was asked for before it, a landing too, moves nothing any more. */
+export function choosePlace(s: HistoryReader): number {
+    if (untrack(s.landing)) {
+        s.forgetLanding?.();
+        s.setLanding(false);
+    }
+    return ++s.placeSeq;
+}
 
 /** What the reader shows and how far it has read: the mode, the lines loaded, the loading and error flags. */
 function createReadSignals(props: AgentHistoryViewProps) {
@@ -146,6 +185,8 @@ function createReadSignals(props: AgentHistoryViewProps) {
     const [loading, setLoading] = createSignal(true);
     const [loadingOlder, setLoadingOlder] = createSignal(false);
     const [loadError, setLoadError] = createSignal<string | null>(null);
+    // Opened at a position, and not on its message yet.
+    const [landing, setLanding] = createSignal(false);
     return {
         mode, setMode,
         archiveZone, setArchiveZone,
@@ -158,6 +199,7 @@ function createReadSignals(props: AgentHistoryViewProps) {
         loading, setLoading,
         loadingOlder, setLoadingOlder,
         loadError, setLoadError,
+        landing, setLanding,
     };
 }
 
@@ -243,6 +285,12 @@ export function createHistoryReader(props: AgentHistoryViewProps) {
         disposed: false,
         cursor: null as TranscriptCursor | null,
         loadSeq: 0,
+        // The mode of the page that is shown: `mode` itself changes before the page for it is read.
+        shownMode: "live" as HistoryMode,
+        // Counts the places asked for, from outside or in the reader: only the newest moves it.
+        placeSeq: 0,
+        // The request of the landing under way, by its number.
+        landingFor: undefined as number | undefined,
         skippedSeen: 0,
         genChangesSeen: 0,
         // What arrived while the tab was hidden:
@@ -250,8 +298,10 @@ export function createHistoryReader(props: AgentHistoryViewProps) {
         resetWhileHidden: false,
         // Set by the list and the root element as they are drawn:
         scrollToBottom: undefined as ((reason?: string) => void) | undefined,
+        // Set by the list: read the next older page with the reader's place kept; false when it is busy and read nothing.
+        pageOlder: undefined as (() => boolean) | undefined,
         // Set by the view: put the reader on the newest message before a line, or the newest shown (Up from the conversation).
-        landOnNewest: undefined as ((beforeLine?: number) => void) | undefined,
+        landOnNewest: undefined as ((beforeLine?: number, left?: () => boolean) => void) | undefined,
         // Set by the view: the reader was put somewhere by something other than Up.
         forgetLanding: undefined as (() => void) | undefined,
         rootEl: undefined as HTMLDivElement | undefined,

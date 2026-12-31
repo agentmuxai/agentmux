@@ -35,6 +35,8 @@ name: Release (core)
 # out of the run needs `suite`, directly or through a job that does: `container-image` (the registry
 # push), `sign-release`, `publish`, and what needs `publish` (the Linux repository, WinGet, the
 # Store, the upgrade check). The builds only make artifacts inside the run and run beside it.
+# The same jobs need `security-scan`: the Rust security scan of the tagged commit, with no finding
+# new since the last release.
 #
 # See docs/specs/SPEC_UNIFIED_RELEASE_CICD_2026_06_29.md and the correction
 # docs/specs/SPEC_RELEASE_CICD_CORRECTION_2026_06_30.md for the full design, and
@@ -245,12 +247,83 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: node scripts/check-tsrs-serde-warnings.mjs --log "$RUNNER_TEMP/nextest-build.log"
 
+  # ── The Rust security scan, on exactly the tagged commit ──────────────────
+  # A pull request no longer waits for the Rust scan (codeql.yml scans main after the merge), so the release does:
+  # it scans the commit it is about to ship itself, rather than wait for a scan of main, which a newer push can
+  # replace before it starts. Then scripts/release-scan-gate.mjs (main's copy) refuses a finding the last release's
+  # scan did not have, unless it is dismissed in code scanning. A scan that is missing, unfinished or failed leaves
+  # this job without `success`, which sign-release, publish and the image push require.
+  # `security-events: write` uploads the scan under the tag and reads the alerts; release.yml grants it, so a tag
+  # made before that grant cannot be run again from its own release.yml.
+  security-scan:
+    name: Rust security scan of the tagged commit
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        if: steps.retry_checkout.outcome == 'failure'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: rust
+          build-mode: none
+          config-file: ./.github/codeql/codeql-config.yml
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:rust"
+
+      - name: Refuse a finding new since the last release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gate="$RUNNER_TEMP/release-scan-gate.mjs"
+          gh api -H "Accept: application/vnd.github.raw+json" "repos/${REPO}/contents/scripts/release-scan-gate.mjs?ref=main" > "$gate"
+          node "$gate" release --repo "$REPO" --sha "$SHA" --tag "$REF_NAME"
+
   # ── The agent container image ───────────────────────────────────────────
   # Published for each release, after the gate, by main's container-image.yml (which
   # re-runs the gate from this run's own context). Independent of the builds below.
   container-image:
     name: Container agent image
-    needs: [gate, suite]
+    needs: [gate, suite, security-scan]
     permissions:
       contents: read
       packages: write
@@ -421,7 +494,7 @@ jobs:
 
   # Reuses build-linux.yml's own job instead of inlining a second copy of the
   # CEF-provisioning steps (previously ~100 lines duplicated verbatim — see
-  # docs/analysis/ANALYSIS_CI_WORKFLOW_CATALOG_2026_07_18.md §2.2). release-tag
+  # ANALYSIS_CI_WORKFLOW_CATALOG_2026_07_18 §2.2). release-tag
   # is left blank: the release doesn't exist yet at this point in the pipeline
   # (publish creates it after all three platforms finish) — the reused
   # workflow's own `actions/upload-artifact` step (name: linux-appimage) is
@@ -462,7 +535,7 @@ jobs:
 
   # Reuses build-macos.yml's own job instead of inlining a second copy of the
   # CEF-provisioning + signing/notarization steps (previously ~135 lines
-  # duplicated verbatim — see docs/analysis/ANALYSIS_CI_WORKFLOW_CATALOG_2026_07_18.md
+  # duplicated verbatim — see ANALYSIS_CI_WORKFLOW_CATALOG_2026_07_18
   # §2.2). release-tag is left blank: the release doesn't exist yet at this
   # point (publish creates it after all three platforms finish) — the reused
   # workflow's own `actions/upload-artifact` step (name: macos-dmg) is what
@@ -713,6 +786,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
         if: steps.retry_checkout.outcome == 'failure'
+        continue-on-error: true
       # A demo that does not build never stops a release: these steps may fail, and the job still succeeds.
       - uses: actions/setup-node@v4
         continue-on-error: true
@@ -786,10 +860,11 @@ jobs:
     # container-image is needed for its digest, not for the release: a failed image job
     # leaves the manifest without an image (the app then uses its versioned tag, as before),
     # so the other jobs are checked one by one instead of by `!failure()`.
-    needs: [gate, suite, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, build-demo, check-signed-windows, check-signed-macos, container-image]
+    needs: [gate, suite, security-scan, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, build-demo, check-signed-windows, check-signed-macos, container-image]
     if: >-
       ${{ vars.RELEASE_SIGNING_ENABLED == 'true' && !cancelled()
       && needs.suite.result == 'success'
+      && needs.security-scan.result == 'success'
       && contains(fromJSON('["success","skipped"]'), needs.gate.result)
       && contains(fromJSON('["success","skipped"]'), needs.check-macos.result)
       && contains(fromJSON('["success","skipped"]'), needs.cef-runtime-pins.result)
@@ -1273,10 +1348,11 @@ jobs:
   # scripts/release-publish-needs.test.mjs fails when a package job stops being required here.
   publish:
     name: Publish release
-    needs: [gate, suite, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, build-demo, check-signed-windows, check-signed-macos, sign-release, upgrade-rehearsal, upgrade-rehearsal-windows, upgrade-rehearsal-macos]
+    needs: [gate, suite, security-scan, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, build-demo, check-signed-windows, check-signed-macos, sign-release, upgrade-rehearsal, upgrade-rehearsal-windows, upgrade-rehearsal-macos]
     if: >-
       ${{ !cancelled()
       && needs.suite.result == 'success'
+      && needs.security-scan.result == 'success'
       && contains(fromJSON('["success","skipped"]'), needs.gate.result)
       && contains(fromJSON('["success","skipped"]'), needs.check-macos.result)
       && contains(fromJSON('["success","skipped"]'), needs.cef-runtime-pins.result)
@@ -1321,6 +1397,23 @@ jobs:
             echo "::error::${TAG} is held: nothing is published while the branch ${hold} exists. Delete it and use \"Re-run failed jobs\"."
             exit 1
           fi
+
+      # The server tests run in one process only in the nightly (ci-nightly-build.yml), so publishing asks for that job's
+      # result on this commit or the one under it: check 7 of main's copy of the gate. After a nightly run on the tag,
+      # "Re-run failed jobs" asks again.
+      - name: The one-process tests passed on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+          SUITE_RESULT: ${{ needs.suite.result }}
+        run: |
+          set -euo pipefail
+          gate="$RUNNER_TEMP/release-gate.mjs"
+          gh api -H "Accept: application/vnd.github.raw+json" "repos/${REPO}/contents/scripts/release-gate.mjs?ref=main" > "$gate"
+          node "$gate" --ref-type "$REF_TYPE" --ref-name "$REF_NAME" --sha "$SHA" --repo "$REPO" --suite-result "$SUITE_RESULT" --require-nightly
 
       - uses: actions/checkout@v4
         with:

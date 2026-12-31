@@ -46,9 +46,11 @@ import { selectionKeyOf } from "./atlas-select";
 import { clampZoom, onWholePixels, type Viewport } from "./atlas-viewport";
 import { nodeHeights, nodeTasksOf, showTaskLines, TASK_LINES_MIN_K } from "./atlas-node-tasks";
 import { NodeTasksList, TaskCount } from "./atlas-node-tasks-view";
+import { noteUnread, peerWorkOf, usePeerTasks, type PeerTasks } from "./atlas-peer-tasks";
 import type { AtlasWork, NodeTasks } from "./atlas-work";
 import { useAtlasTasks, useAtlasWork } from "./atlas-work-store";
 import { t } from "@/app/i18n/i18n";
+import { sayIfRefused } from "@/app/notification/action-failed";
 import "./atlas.scss";
 
 // Built when drawn, so a change of language shows.
@@ -172,13 +174,17 @@ function StoppedChip(props: { agents: { agent: AtlasAgent; host: string }[] }): 
                                 <Show when={agent.runtimeId}>
                                     <Button
                                         density="compact"
-                                        onClick={() => openAgentInActiveTab({ agent_id: agent.runtimeId!, name: agent.name })}
+                                        onClick={() =>
+                                            sayIfRefused(t("openFailed.named", { name: agent.name }), openAgentInActiveTab({ agent_id: agent.runtimeId!, name: agent.name }))
+                                        }
                                     >
                                         {t("atlas.open")}
                                     </Button>
                                     <Button
                                         density="compact"
-                                        onClick={() => startAgent({ agent_id: agent.runtimeId!, name: agent.name })}
+                                        onClick={() =>
+                                            sayIfRefused(t("startFailed.named", { name: agent.name }), startAgent({ agent_id: agent.runtimeId!, name: agent.name }))
+                                        }
                                     >
                                         {t("atlas.start")}
                                     </Button>
@@ -266,7 +272,7 @@ function Card(props: {
                         density="compact"
                         onClick={() => {
                             if (a().blockId) void revealBlock(a().blockId!, { source: "atlas" });
-                            else void openAgentInActiveTab({ agent_id: a().runtimeId!, name: a().name });
+                            else sayIfRefused(t("openFailed.named", { name: a().name }), openAgentInActiveTab({ agent_id: a().runtimeId!, name: a().name }));
                         }}
                     >
                         {t("atlas.open")}
@@ -536,15 +542,19 @@ function agentOf(data: AtlasData, key: string | null): AtlasAgent | undefined {
     return key ? data.agents().get(key) : undefined;
 }
 
+/** What the other computers say of their agents' tasks, and the map's data with a note on each one that can't say. */
+function usePeers(given: AtlasData, ctx: PaneTabHostContext): { data: AtlasData; peers: Accessor<PeerTasks> } {
+    // They are asked only while the map is on screen and shows an agent of one.
+    const looking = createMemo(() => ctx.visibility() === "active" && given.graph().regions.some((r) => r.shown.some((a) => a.remote)));
+    const { tasks, unread } = usePeerTasks(looking);
+    return { data: { ...given, graph: createMemo(() => noteUnread(given.graph(), unread())) }, peers: tasks };
+}
+
 /** Each shown agent's tasks for its node, and the node heights they make when listed line by line. */
-function useNodeTasks(data: AtlasData) {
+function useNodeTasks(data: AtlasData, peers: Accessor<PeerTasks>) {
     const tasks = useAtlasTasks();
-    const nodeTaskLists = createMemo(() =>
-        nodeTasksOf(
-            data.graph().regions.flatMap((r) => r.shown),
-            tasks()
-        )
-    );
+    const shown = createMemo(() => data.graph().regions.flatMap((r) => r.shown));
+    const nodeTaskLists = createMemo(() => nodeTasksOf(shown(), tasks(), peers()));
     const lineHeights = createMemo(() => nodeHeights(nodeTaskLists()), undefined, { equals: sameHeights });
     return { tasks, nodeTaskLists, lineHeights };
 }
@@ -584,11 +594,17 @@ function SelectedCard(props: {
     hosts: ReadonlyMap<string, HostStyle>;
     selected: string | null;
     tasks: Parameters<typeof useAtlasWork>[1];
+    peers: PeerTasks;
     onClose: () => void;
 }): JSX.Element {
     const { data } = props;
     const selectedAgent = () => agentOf(data, props.selected);
-    // Branch and tasks are this instance's facts: an agent of another instance has no pane here to ask about.
+    // Branch is this instance's fact: an agent of another instance has no pane here to ask about, only what its computer
+    // says of its tasks.
+    const theirs = createMemo(() => {
+        const agent = selectedAgent();
+        return agent?.remote ? peerWorkOf(agent, props.peers) : null;
+    });
     const work = useAtlasWork(() => {
         const agent = selectedAgent();
         return agent && !agent.remote ? agent : null;
@@ -601,7 +617,7 @@ function SelectedCard(props: {
                     machineTitle={props.hosts.get(agent().machine)?.name ?? data.machines().get(agent().machine)?.title ?? ""}
                     machineDetail={machineDetailOf(data, agent().machine)}
                     agents={data.agents()}
-                    work={work()}
+                    work={agent().remote ? theirs() : work()}
                     onClose={props.onClose}
                 />
             )}
@@ -610,7 +626,8 @@ function SelectedCard(props: {
 }
 
 export function AtlasView(props: { data: AtlasData; ctx: PaneTabHostContext }): JSX.Element {
-    const { data, ctx } = props;
+    const { ctx } = props;
+    const { data, peers } = usePeers(props.data, ctx);
     const mode = createMemo<AtlasLayoutMode>(() => readAtlasLayout(ctx.meta()));
     const [selected, setSelected] = createSignal<string | null>(null);
     const { hosts, ring, stopped } = useAtlasHosts(data);
@@ -624,7 +641,7 @@ export function AtlasView(props: { data: AtlasData; ctx: PaneTabHostContext }): 
     const zoom = useAtlasPanZoom(() => layout(), mode, () => setSelected(null), keepFree, rows);
     const graph = useStandingGraph(data.graph, () => zoom.moving() || sel.lasso.rect() !== null);
     // Zoomed in past the fitted view, the gaps close up (`zoom.spread`), so more of the cards are in the pane.
-    const { tasks, nodeTaskLists, lineHeights } = useNodeTasks(data);
+    const { tasks, nodeTaskLists, lineHeights } = useNodeTasks(data, peers);
     // Nodes list their tasks line by line when the fitted map with the lines is big enough to read them, or the person has
     // zoomed in to a scale that is. Otherwise a node says how many it has, and keeps the height every node has.
     const linesFit = createMemo(
@@ -689,7 +706,7 @@ export function AtlasView(props: { data: AtlasData; ctx: PaneTabHostContext }): 
                     stoppedCount={stoppedCount()}
                     legend={ring()}
                 />
-                <SelectedCard data={data} hosts={hosts()} selected={selected()} tasks={tasks} onClose={() => setSelected(null)} />
+                <SelectedCard data={data} hosts={hosts()} selected={selected()} tasks={tasks} peers={peers()} onClose={() => setSelected(null)} />
             </div>
             {/* Under the map, not over it: the map's top left stays put when the first agent is selected and this appears. */}
             <AtlasFleetBar model={data.model} swarm={data.swarm} selecting={sel.selecting()} nodeKeys={sel.nodeKeys} />

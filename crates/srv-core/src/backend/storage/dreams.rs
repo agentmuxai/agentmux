@@ -122,6 +122,7 @@ pub mod memory_kind {
 pub mod trigger {
     pub const COMPACTION: &str = "compaction";
     pub const IDLE: &str = "idle";
+    pub const BUILT_UP: &str = "built_up";
     pub const NIGHTLY: &str = "nightly";
     pub const PERSON: &str = "person";
     /// A pass that reads the messages the history layer's entries stand on and proposes lessons (v2 §5.6).
@@ -185,6 +186,8 @@ pub mod verdict {
     pub const BY_FLAG: &str = "flag";
     pub const BY_CHECKER: &str = "checker";
     pub const BY_RULE: &str = "rule";
+    /// How the reason begins when the second check could not be made or read: nobody judged the operations.
+    pub const CHECK_FAILED: &str = "check failed";
 }
 
 /// A file operation a dream proposes (§2.5).
@@ -225,6 +228,11 @@ pub struct Dream {
 }
 
 impl Dream {
+    /// The pass was refused because its second check could not be made or read, not for what it proposed.
+    pub fn check_failed(&self) -> bool {
+        self.state == state::REFUSED && self.error.starts_with(verdict::CHECK_FAILED)
+    }
+
     /// A queued dream with nothing read yet.
     pub fn queued(
         id: &str,
@@ -303,6 +311,11 @@ impl OpCheck {
 
     pub fn refused(op_id: &str, by: &str, why: &str, problems: &str, checker_model: &str) -> Self {
         Self { op_id: op_id.into(), outcome: verdict::REFUSED.into(), by: by.into(), why: why.into(), problems: problems.into(), checker_model: checker_model.into() }
+    }
+
+    /// Approved with no checker: srv wrote the operation itself, so it says nothing about the model that proposed the pass.
+    pub fn srv_wrote(&self) -> bool {
+        self.outcome == verdict::APPROVED && self.checker_model.is_empty()
     }
 
     pub fn unchecked(op_id: &str, why: &str) -> Self {
@@ -426,17 +439,36 @@ impl Store {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// Every dream of `memory_kind` asked by a name starting with `prefix` that was created or ended at or after `since_ms` or is
+    /// in one of `states`, newest first. No page limit: an old one still open must not be pushed out by newer dreams.
+    pub fn dream_asked(&self, memory_kind: &str, prefix: &str, since_ms: i64, states: &[&str]) -> Result<Vec<Dream>, StoreError> {
+        use rusqlite::types::Value;
+        let marks = (0..states.len()).map(|i| format!("?{}", i + 4)).collect::<Vec<_>>().join(",");
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {DREAM_COLS} FROM db_dreams
+             WHERE memory_kind = ?1 AND substr(requested_by, 1, length(?2)) = ?2 AND (created_at_ms >= ?3 OR ended_at_ms >= ?3 OR state IN ({marks}))
+             ORDER BY created_at_ms DESC, id DESC"
+        ))?;
+        let mut args = vec![Value::from(memory_kind.to_string()), Value::from(prefix.to_string()), Value::from(since_ms)];
+        args.extend(states.iter().map(|s| Value::from(s.to_string())));
+        let rows = stmt.query_map(rusqlite::params_from_iter(args.iter()), dream_from)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
     /// The pass of `agent_id` that read its memory last: of the dreams in one of `states`, the one that started latest (a pass
-    /// that never started falls back to its end, then its creation). Asked of the record directly, so newer held or failed
-    /// dreams cannot push it out of a page of the newest few.
+    /// that never started falls back to its end, then its creation). One whose check failed (`Dream::check_failed`) is passed
+    /// over: what it read came to nothing. Asked of the record directly, so newer held or failed dreams cannot push it out of
+    /// a page of the newest few.
     pub fn dream_last_read(&self, memory_kind: &str, agent_id: &str, states: &[&str]) -> Result<Option<Dream>, StoreError> {
-        let marks = (0..states.len()).map(|i| format!("?{}", i + 3)).collect::<Vec<_>>().join(",");
+        let marks = (0..states.len()).map(|i| format!("?{}", i + 5)).collect::<Vec<_>>().join(",");
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(&format!(
             "SELECT {DREAM_COLS} FROM db_dreams WHERE memory_kind = ?1 AND agent_id = ?2 AND state IN ({marks})
+               AND NOT (state = ?3 AND instr(error, ?4) = 1)
              ORDER BY COALESCE(started_at_ms, ended_at_ms, created_at_ms) DESC, id DESC LIMIT 1"
         ))?;
-        let args = std::iter::once(memory_kind).chain(std::iter::once(agent_id)).chain(states.iter().copied());
+        let args = [memory_kind, agent_id, state::REFUSED, verdict::CHECK_FAILED].into_iter().chain(states.iter().copied());
         Ok(stmt.query_row(rusqlite::params_from_iter(args), dream_from).optional()?)
     }
 
@@ -455,8 +487,9 @@ impl Store {
 
     /// Move a dream from `from` to `to` in one conditional update, so two callers that both saw it queued cannot both start
     /// it. `Ok(false)` when it was no longer in `from`, or the move is not one `state::can_move` allows. `detail` is the
-    /// hold reason for `held`, the error for `failed`, and ignored otherwise. A move out of `running` stamps `ended_at_ms`,
-    /// a move into it `started_at_ms`, and a decision (applied, rejected, reverted) `decided_at_ms` and `decided_by`.
+    /// hold reason for `held`, the error for `failed`, and ignored otherwise. A move out of `running` or `checking`, or from
+    /// `queued` to `held`, stamps `ended_at_ms`, a move into `running` `started_at_ms`, and a decision (applied, rejected,
+    /// reverted) `decided_at_ms` and `decided_by`.
     /// The `APPLYING` mark stays on a dream moved to `ready`; every other move replaces the hold reason.
     pub fn dream_move(
         &self,
@@ -478,7 +511,7 @@ impl Store {
             "UPDATE db_dreams SET state = ?3, error = ?5,
                  hold_reason = CASE WHEN ?3 = 'ready' AND hold_reason = ?9 THEN hold_reason ELSE ?4 END,
                  started_at_ms = CASE WHEN ?3 = 'running' THEN ?8 ELSE started_at_ms END,
-                 ended_at_ms = CASE WHEN ?2 IN ('running', 'checking') THEN ?8 ELSE ended_at_ms END,
+                 ended_at_ms = CASE WHEN ?2 IN ('running', 'checking') OR (?2 = 'queued' AND ?3 = 'held') THEN ?8 ELSE ended_at_ms END,
                  decided_at_ms = CASE WHEN ?6 THEN ?8 ELSE decided_at_ms END,
                  decided_by = CASE WHEN ?6 THEN ?7 ELSE decided_by END
              WHERE id = ?1 AND state = ?2",
@@ -539,6 +572,13 @@ impl Store {
             params![op_id, version_id],
         )?;
         Ok(n == 1)
+    }
+
+    /// Change what an operation not yet applied will write: srv takes a line of its own back out before the apply.
+    pub fn dream_op_set_new_text(&self, op_id: &str, new_text: &str) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("UPDATE db_dream_ops SET new_text = ?2 WHERE id = ?1 AND applied_version_id = ''", params![op_id, new_text])?;
+        Ok(())
     }
 
     /// Record what the checks decided about a dream's operations, all or none. An operation has one decision: a second

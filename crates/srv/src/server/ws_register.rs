@@ -12,6 +12,7 @@ use crate::backend::blockcontroller;
 use crate::backend::base::normalize_working_dir;
 use crate::backend::obj::{Block, MetaMapType, MuxObjUpdate, mux_obj_to_value};
 use crate::backend::storage::store::Store;
+use crate::backend::wcore::object_meta::change_block;
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
     CommandPersonTimeZoneData, COMMAND_PERSON_TIME_ZONE,
@@ -27,6 +28,7 @@ use crate::backend::rpc_types::{
     COMMAND_GET_AI_RATE_LIMIT, COMMAND_GET_FULL_CONFIG, COMMAND_GET_META, COMMAND_LIST_BACKGROUND_TASKS,
     COMMAND_ROUTE_ANNOUNCE, COMMAND_ROUTE_UNANNOUNCE, COMMAND_SET_CONFIG, COMMAND_SET_META, COMMAND_TOOL_DECISION,
 };
+use super::app_api::agent_attach::{desired_of, runs_when_shown, set_running_unless_stopped_since, stopped_on_purpose, DESIRED_STOPPED};
 use super::service::{schedule_agent_zoom_mirror, update_object_meta};
 use super::websocket::{parse_block_input, refuse_agent_input, with_question_controller};
 use super::AppState;
@@ -236,6 +238,10 @@ fn set_meta(state: &AppState, ctx: &RpcContext, data: serde_json::Value) -> Resu
         crate::server::agent_handlers::window_only(ctx)?;
     }
     update_object_meta(&mstore, &oref_str, &rest)?;
+    // A failure taken off a pane ("Try again") ends its signed-out state: say so now, not at the next look.
+    if cmd.meta.contains_key("agent:last_failure") {
+        crate::server::agent_runtime::look_now();
+    }
     if let Some(block_id) = oref_str.strip_prefix("block:") {
         for (key, value) in theirs {
             let value = (!value.is_null()).then_some(value);
@@ -281,7 +287,7 @@ fn set_meta(state: &AppState, ctx: &RpcContext, data: serde_json::Value) -> Resu
 /// `setmeta` from a connection registered as an agent: a block's meta is written only on the pane that agent runs, the
 /// meta of any other object (tab, window, workspace) is the person's, and Take over (clearing a browser pane's owner) is
 /// the person's too, so an agent never writes it. On its own pane it writes only [`AGENT_PANE_KEYS`], so never a
-/// `supervisor:*` key: the Supervisor tool is the way in.
+/// `supervisor:*` key: such a write is refused by name, since the Supervisor tool is the way in.
 fn refuse_agent_meta_write(mstore: &Store, ctx: &RpcContext, oref: &str, meta: &MetaMapType) -> Result<(), String> {
     if ctx.agent_id.is_empty() {
         return Ok(());
@@ -329,7 +335,7 @@ fn register_block_controller(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let s = state.clone();
     engine.register_typed(COMMAND_CONTROLLER_RESYNC, move |data: serde_json::Value, ctx| {
         let s = s.clone();
-        async move { controller_resync(&s, &ctx, data) }
+        async move { show_pane(&s, &ctx, data).await }
     });
 
     // controllerinput → route keyboard input / signals / resize to block controller
@@ -361,7 +367,7 @@ fn register_block_controller(engine: &Arc<WshRpcEngine>, state: &AppState) {
     // `blockinput` arm below, which has the same lock check via
     // `dispatch_blockinput` (closed 2026-09-16, previously `agent_lock`'s
     // documented "Known gap" — see its module doc history). See also
-    // docs/analysis/ANALYSIS_CROSS_PANE_INPUT_DELAY_REGRESSION_2026_09_15.md.
+    // ANALYSIS_CROSS_PANE_INPUT_DELAY_REGRESSION_2026_09_15.
     engine.register_typed(
         COMMAND_CONTROLLER_INPUT,
         move |cmd: CommandBlockInputData, ctx| {
@@ -403,7 +409,17 @@ fn register_block_controller(engine: &Arc<WshRpcEngine>, state: &AppState) {
     );
 }
 
+/// [`controller_resync`], after the agent of a pane that was closed has come to the one that is shown.
+async fn show_pane(state: &AppState, ctx: &RpcContext, data: serde_json::Value) -> Result<(), String> {
+    let block_id = data.get("blockid").and_then(|v| v.as_str()).unwrap_or_default();
+    super::pane_caller::agent_acts_on_own_pane(&state.mstore, ctx, block_id, "restarting a pane's controller")?;
+    super::agent_move_here::take_from_a_closed_pane(&super::agent_move_here::Panes::of(state), block_id).await;
+    controller_resync(state, ctx, data)
+}
+
 /// `controllerresync`: load the block from the store and create or restart its controller.
+/// An agent AgentMux stopped by itself (idle with no view) that runs again when its pane is shown is recorded as
+/// wanted running, which its pane and its Fleet row read.
 fn controller_resync(state: &AppState, ctx: &RpcContext, data: serde_json::Value) -> Result<(), String> {
     let mstore = state.mstore.clone();
     let broker = state.broker.clone();
@@ -428,7 +444,10 @@ fn controller_resync(state: &AppState, ctx: &RpcContext, data: serde_json::Value
         .get(&cmd.blockid)
         .map_err(|e| format!("controllerresync: load block: {e}"))?
         .ok_or_else(|| format!("controllerresync: block {} not found", cmd.blockid))?;
+    let block = blockcontroller::one_live_pane::settled(block, &mstore, &event_bus, &broker);
     let registry = mstore.shared_agent_registry();
+    let stopped_by_agentmux = desired_of(&block).as_deref() == Some(DESIRED_STOPPED) && !stopped_on_purpose(&block);
+    let asked_at_ms = agentmux_common::time::now_ms_u64();
     blockcontroller::resync_controller(
         &block,
         &cmd.tabid,
@@ -449,6 +468,11 @@ fn controller_resync(state: &AppState, ctx: &RpcContext, data: serde_json::Value
         &auth_key,
         Some(config_watcher),
     )?;
+    // Not over a stop that was decided while it was being shown.
+    if stopped_by_agentmux && runs_when_shown(&block) && set_running_unless_stopped_since(&state.mstore, &block.oid, asked_at_ms) {
+        tracing::info!(block_id = %block.oid, "the pane of an agent AgentMux had stopped is shown: it is wanted running again");
+        blockcontroller::core::broadcast_block_update(&state.mstore, &state.event_bus, &block.oid);
+    }
     Ok(())
 }
 
@@ -503,16 +527,12 @@ fn create_sub_block(state: &AppState, ctx: &RpcContext, data: serde_json::Value)
         .insert(&mut block)
         .map_err(|e| format!("createsubblock: insert: {e}"))?;
 
-    // Best-effort link into the parent's subblockids. Not a CAS
-    // (Store::update is a blind version-bump) — an acceptable
-    // race for a single lazily-created shell per agent pane.
-    if let Ok(mut parent) = mstore.must_get::<Block>(&cmd.parentblockid) {
-        parent
-            .subblockids
-            .get_or_insert_with(Vec::new)
-            .push(child_id.clone());
-        let _ = mstore.update(&mut parent);
-    }
+    // Best-effort link into the parent's subblockids, in one step: the
+    // agent's process saves on the same block.
+    let _ = change_block(&mstore, &cmd.parentblockid, |parent| {
+        parent.subblockids.get_or_insert_with(Vec::new).push(child_id.clone());
+        true
+    });
 
     tracing::info!(
         child_id = %child_id,
@@ -523,6 +543,14 @@ fn create_sub_block(state: &AppState, ctx: &RpcContext, data: serde_json::Value)
     // `ORef` (srv-types.d.ts) is a plain string — return the
     // bare "block:<id>" string, not a wrapper object.
     Ok(format!("block:{child_id}"))
+}
+
+/// Take `child_id` off the block's list of sub-blocks. Whether it was there.
+pub(super) fn unlink_sub_block(parent: &mut Block, child_id: &str) -> bool {
+    let Some(ids) = parent.subblockids.as_mut() else { return false };
+    let before = ids.len();
+    ids.retain(|id| id != child_id);
+    ids.len() != before
 }
 
 /// `deletesubblock`: tear down a sub-block made by `createsubblock`.
@@ -547,12 +575,7 @@ fn delete_sub_block(state: &AppState, ctx: &RpcContext, cmd: CommandDeleteSubBlo
     // controller is already dead and the row is already gone
     // either way, so don't fail the call over this step.
     if let Some(parent_id) = parent_id {
-        if let Ok(mut parent) = mstore.must_get::<Block>(&parent_id) {
-            if let Some(ids) = parent.subblockids.as_mut() {
-                ids.retain(|id| id != &cmd.blockid);
-                let _ = mstore.update(&mut parent);
-            }
-        }
+        let _ = change_block(&mstore, &parent_id, |parent| unlink_sub_block(parent, &cmd.blockid));
     }
 
     tracing::info!(block_id = %cmd.blockid, "DeleteSubBlock");
@@ -1213,3 +1236,7 @@ fn register_service_handlers(engine: &Arc<WshRpcEngine>, state: &AppState, conn_
 #[cfg(test)]
 #[path = "tests/ws_register_tests.rs"]
 mod ws_register_tests;
+
+#[cfg(test)]
+#[path = "tests/one_live_pane_tests.rs"]
+mod one_live_pane_tests;

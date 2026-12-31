@@ -20,14 +20,17 @@
  * was over any native app — even during an active hover with no drop intended.
  */
 
-import { askBeforeMoving, blocksOfTab } from "@/app/view/editor/editor-unsaved-reveal";
 import { atoms, getApi } from "@/store/global";
 import { sleep } from "@/util/util";
+import { askBeforeMoving } from "@/app/view/editor/editor-unsaved-reveal";
 import { isSelfRelease } from "./pane-self-release";
 import { paneDragPayload, paneTearOffOf } from "./pane-tearoff";
 import { tearOffPane } from "./tear-off-pane";
 import { tearOffTabToWindow } from "./tear-off-tab";
+import { takenByAnotherWindow } from "./tab-handover";
+import { mayTearOff } from "./tab-leaving";
 import { getCurrentDragPayload, setCurrentDragPayload, type DragItemPayload } from "./drag-payload";
+import { isTabHeldInWindow, takeTabBarTearOff } from "./drag-payload";
 import { handlePaneTabDragEnd } from "./pane-tab-tearoff";
 import { Logger } from "@/util/logger";
 import { openTearOffWindow } from "./tear-off-pool-helper";
@@ -133,7 +136,7 @@ function CrossWindowDragMonitor(): JSX.Element {
             endSession();
             Logger.info("dnd:cross", "drag fallback fired: button released outside window (OLE dragend not received)");
             getApi().releaseDragCapture().catch(() => {});
-            await handleCrossWindowDragEnd(payload, windowLabelRef);
+            await handleFallbackRelease(payload, windowLabelRef);
         };
 
         // Cursor left our WebView2 window — arm the fallback.
@@ -176,7 +179,7 @@ function CrossWindowDragMonitor(): JSX.Element {
             });
 
             if (!payload) {
-                endLiveFollow(getApi());
+                endPictureOfNoDrag();
                 return;
             }
             if ((await abandonedByEscape(dragSession, e.dataTransfer?.dropEffect)) || abandonedByStall()) return;
@@ -231,6 +234,25 @@ function abandonedByStall(): boolean {
     return true;
 }
 
+// The fallback's release, while it is handled: its own dragend can arrive late, with nothing left to drag, and must
+// not end the picture, which says where the window opens.
+let fallbackHasRelease = false;
+
+async function handleFallbackRelease(payload: DragItemPayload, sourceWindow: string | null) {
+    fallbackHasRelease = true;
+    try {
+        await handleCrossWindowDragEnd(payload, sourceWindow);
+    } finally {
+        fallbackHasRelease = false;
+    }
+}
+
+/** A dragend with no payload: nothing is dragged any more, so its picture goes, unless a release still needs it. */
+function endPictureOfNoDrag() {
+    const tabBarHasIt = takeTabBarTearOff();
+    if (!tabBarHasIt && !fallbackHasRelease) endLiveFollow(getApi());
+}
+
 async function handleCrossWindowDragEnd(
     payload: DragItemPayload,
     sourceWindow: string | null,
@@ -279,6 +301,10 @@ async function handleCrossWindowDragEnd(
         tearOffMembers = tearOff.members;
         dragType = "pane";
     } else {
+        if (await takenByAnotherWindow(payload.tabId)) {
+            endLiveFollow(api);
+            return;
+        }
         dragPayloadForApi = { tabId: payload.tabId };
         dragType = "tab";
     }
@@ -297,21 +323,14 @@ async function handleCrossWindowDragEnd(
         const targetWindow = dragType === "tab" || isSelfRelease(payload) ? null : hitWindow;
 
         if (targetWindow && targetWindow !== src) {
-            // The pane lands in that window: its picture goes now.
-            endLiveFollow(api);
-            // Brief delay to allow native drop handlers to run first. Only a
-            // drop on another window can have any; a tear-off (no window under
-            // the cursor) doesn't wait. SPEC_TEAROFF_PAINT_LATENCY_2026_09_30.md
-            // phase 1.
-            await sleep(50);
-            await performCrossWindowDrop(dragType, dragPayloadForApi, workspace.oid, activeTabId);
-            await api.completeCrossDrag(dragId, targetWindow, cursorPoint.x, cursorPoint.y);
-        } else if (!targetWindow) {
+            await dropOnOtherWindow(api, dragId, { type: dragType, payload: dragPayloadForApi, members: tearOffMembers }, targetWindow, cursorPoint, workspace.oid, activeTabId);
+        } else if (!targetWindow && !isTabHeldInWindow(payload)) {
             await performTearOff(dragType, dragPayloadForApi, tearOffMembers, workspace, activeTabId, cursorPoint.x, cursorPoint.y, grabOffsetSnapshot, sourceWindow);
             await api.completeCrossDrag(dragId, null, cursorPoint.x, cursorPoint.y);
             try { await api.releaseDragCapture(); } catch {}
         } else {
-            // Released over its own window: the layout's drop handler has placed the pane (or nothing happens).
+            // Released over its own window (the layout's drop handler has placed the pane, or nothing happens),
+            // or a window tab held in it.
             endLiveFollow(api);
             await api.cancelCrossDrag(dragId);
         }
@@ -325,6 +344,32 @@ async function handleCrossWindowDragEnd(
         // tear-off with "drag session already active" until restart.
         if (dragId) { try { await api.cancelCrossDrag(dragId); } catch {} }
     }
+}
+
+/**
+ * The dragged pane or tab lands in another window. A pane is built again there from what is saved, so what is not is asked
+ * about first, as before a tear-off; keeping it cancels the drag.
+ */
+async function dropOnOtherWindow(
+    api: ReturnType<typeof getApi>,
+    dragId: string,
+    dragged: { type: "pane" | "tab"; payload: { blockId?: string; tabId?: string }; members: string[] },
+    targetWindow: string,
+    cursorPoint: { x: number; y: number },
+    workspaceId: string,
+    activeTabId: string
+): Promise<void> {
+    // The pane lands in that window: its picture goes now.
+    endLiveFollow(api);
+    if (dragged.type === "pane" && !(await askBeforeMoving(dragged.members))) {
+        await api.cancelCrossDrag(dragId);
+        return;
+    }
+    // Brief delay to allow native drop handlers to run first. Only a drop on another window can have any; a tear-off (no
+    // window under the cursor) doesn't wait. SPEC_TEAROFF_PAINT_LATENCY_2026_09_30.md phase 1.
+    await sleep(50);
+    await performCrossWindowDrop(dragged.type, dragged.payload, workspaceId, activeTabId);
+    await api.completeCrossDrag(dragId, targetWindow, cursorPoint.x, cursorPoint.y);
 }
 
 async function performCrossWindowDrop(
@@ -370,7 +415,7 @@ async function performTearOff(
                 }).catch(() => {}),
         });
     } else if (dragType === "tab" && payload.tabId) {
-        if (!(await askBeforeMoving(blocksOfTab(payload.tabId)))) return;
+        if (!(await mayTearOff(payload.tabId))) return;
         // The window's picture, taken before the drag; any wait overlaps
         // TearOffTab. SPEC_TEAROFF_PAINT_LATENCY §4 3.1.
         const snapshotTaken = takeWindowTabSnapshot(payload.tabId);

@@ -733,7 +733,7 @@ describe("AgentWorkingRow ambient summary and per-turn tokens", () => {
         expect(container.querySelector(".agent-working-row-left")?.textContent).toBe("Stopping…");
     });
 
-    // docs/analysis/REPORT_TIMERS_DEADLINES_AND_CLOCKS_AUDIT_2026_10_17.md §4.6:
+    // REPORT_TIMERS_DEADLINES_AND_CLOCKS_AUDIT_2026_10_17 §4.6:
     // the wait counts down to the provider's retry time.
     it("counts a rate-limit wait down to its retry time", () => {
         const retryAtMs = Date.now() + 12_000;

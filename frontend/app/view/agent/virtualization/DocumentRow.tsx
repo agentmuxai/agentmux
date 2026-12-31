@@ -277,7 +277,7 @@ function createNodeBodyState(props: DocumentNodeBodyProps): NodeBodyState {
     // previews that meant a full markdown parse plus an OverlayScrollbars
     // construction — 46% + 38% of `flushPendingNodes` under 4-pane load.
     // A memo compares the resolved value (`===`), so identity churn on the
-    // Map stops here. See ANALYSIS_AGENT_PANE_FLUSH_REMOUNT_CHURN_2026_09_23.md §2.
+    // Map stops here. See ANALYSIS_AGENT_PANE_FLUSH_REMOUNT_CHURN_2026_09_23 §2.
     const dispatchMatch = createMemo<AgentDispatch | undefined>(() => {
         const n = props.node();
         return n ? props.dispatchMatches?.().get(n.id) : undefined;

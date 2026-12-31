@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { SessionStats, StreamEvent } from "../../../agent-model/types";
+import { LIMIT_WORDS } from "../failure/sign-in-error";
 import { replayedUserMessage, type OutputTranslator } from "./translator";
 import { ToolCorrelator, wrapOutput } from "./tool-correlation";
 
@@ -46,6 +47,8 @@ export class AcpTranslator implements OutputTranslator {
     private calls = new Map<string, { name: string; named: boolean; input: Record<string, any> }>();
     /** A call's terminal output so far, from `_meta.terminal_output` on its frames (an agent that streams a command's output). */
     private terminal = new Map<string, string>();
+    /** Whether this turn has emitted message text since the last error or turn end, so a JSON-RPC error starts on its own line. */
+    private hasMessageText = false;
 
     constructor(private readonly opts: { readsPromptUsage?: boolean; replay?: boolean } = {}) {}
 
@@ -68,8 +71,15 @@ export class AcpTranslator implements OutputTranslator {
             this.ended.clear();
             this.calls.clear();
             this.terminal.clear();
+            this.hasMessageText = false;
+            if (stopReason === "retrying" || stopReason === "notice") {
+                return [...ended, { type: "attempt_end", settleIdle: true }];
+            }
+            if (stopReason === "attempt_error") {
+                return [...ended, { type: "attempt_end" }];
+            }
             const stats = this.opts.readsPromptUsage ? promptUsageStats(rawEvent.result.usage) : {};
-            return [...ended, { type: "session_end", stats }];
+            return [...ended, { type: "session_end", stats, ...(stopReason === "error" ? { failed: true } : {}) }];
         }
 
         // A JSON-RPC error: a failed prompt, or a session the agent refused to
@@ -90,14 +100,16 @@ export class AcpTranslator implements OutputTranslator {
             // ACP's auth_required (-32000), as Grok Build and Cline send it
             // signed out: the agent's own sign-in, which `/login` runs.
             const said = `${message}${detail}`;
+            const lead = this.hasMessageText ? "\n\n" : "";
+            this.hasMessageText = false;
             // DeepSeek Harness has no key: its own words name an internal store and a `dsh web` page the pane cannot
             // reach. srv files a Vault request for the key in this pane, so say what the person can do here.
             const noKey = deepseekNoKey(said);
-            if (noKey) return [{ type: "text", content: noKey }];
+            if (noKey) return [{ type: "text", content: `${lead}${noKey}` }];
             // Hermes before its first sign-in: srv shows the "Not signed in" row for it (failure_rules.rs `no_model_provider`).
-            if (/no llm provider configured/i.test(said)) return [{ type: "text", content: NO_PROVIDER_TEXT }];
-            const hint = error.code === -32000 ? `${/[.!?]$/.test(said) ? "" : "."} Type \`/login\` to sign in.` : "";
-            return [{ type: "text", content: `**Error:** ${said}${hint}` }];
+            if (/no llm provider configured/i.test(said)) return [{ type: "text", content: `${lead}${NO_PROVIDER_TEXT}` }];
+            const hint = isAcpSignInError(error.code, said, error.data) ? `${/[.!?]$/.test(said) ? "" : "."} Type \`/login\` to sign in.` : "";
+            return [{ type: "text", content: `${lead}**Error:** ${said}${hint}` }];
         }
 
         // The raw event may be the full JSON-RPC envelope or just the params.
@@ -114,7 +126,9 @@ export class AcpTranslator implements OutputTranslator {
         switch (u.sessionUpdate) {
             case "agent_message_chunk": {
                 const content = blockText(u.content);
-                return content ? [{ type: "text", content }] : [];
+                if (!content) return [];
+                this.hasMessageText = true;
+                return [{ type: "text", content }];
             }
             case "agent_thought_chunk": {
                 const content = blockText(u.content);
@@ -205,7 +219,9 @@ export class AcpTranslator implements OutputTranslator {
         switch (type) {
             case "agent_message_chunk": {
                 const content: string = params.content ?? params.text ?? "";
-                return content ? [{ type: "text", content }] : [];
+                if (!content) return [];
+                this.hasMessageText = true;
+                return [{ type: "text", content }];
             }
             case "agent_thought_chunk": {
                 const content: string = params.content ?? params.text ?? "";
@@ -234,6 +250,7 @@ export class AcpTranslator implements OutputTranslator {
         this.ended.clear();
         this.calls.clear();
         this.terminal.clear();
+        this.hasMessageText = false;
     }
 }
 
@@ -347,4 +364,24 @@ function toolOutput(u: any, streamed = ""): string {
     if (parts.length > 0) return parts.join("\n");
     if (u.rawOutput == null) return "";
     return typeof u.rawOutput === "string" ? u.rawOutput : JSON.stringify(u.rawOutput, null, 2);
+}
+
+const ACP_SIGN_IN_WORDS = /authentication required|authentication_error|authentication_failed|authentication failed|invalid authentication|failed to authenticate|unauthenticated|not authenticated|not logged in|not signed in|login required|sign in required|please run \/login|invalid api key|invalid x-api-key|oauth session expired|unauthorized|\b(?:http|status)\s*401\b/i;
+
+/**
+ * Whether a JSON-RPC error is a sign-in failure that `/login` answers. JSON-RPC `-32000` is the generic
+ * implementation-defined server-error code as well as ACP's `auth_required`, so the code alone is not
+ * enough: the text (or an HTTP 401 status in `data`) must name an auth/sign-in problem and not a quota,
+ * proxy, or plan-feature refusal.
+ */
+function isAcpSignInError(code: unknown, said: string, data: unknown): boolean {
+    if (code !== -32000) return false;
+    if (LIMIT_WORDS.test(said)) return false;
+    if (/proxy authentication required/i.test(said)) return false;
+    if (/not authorized to use this copilot feature/i.test(said)) return false;
+    const status = typeof data === "object" && data != null
+        ? ((data as { http_status?: unknown; status?: unknown }).http_status ?? (data as { status?: unknown }).status)
+        : undefined;
+    if (status === 401) return true;
+    return ACP_SIGN_IN_WORDS.test(said);
 }

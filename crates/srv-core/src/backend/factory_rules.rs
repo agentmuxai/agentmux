@@ -43,18 +43,46 @@ fn rules() -> Option<&'static Rules> {
 }
 
 /// The factory rules for agent `agent_id`, ready for its startup file; `""` while no agent has been given a seat, or
-/// for an agent this computer has no definition of. `with_area` is false for an agent that is not to be told what
-/// other people wrote about its work (a limited recipient).
+/// for an agent this computer has no definition of. They carry the jobs its factory seats give it. `with_area` is false
+/// for an agent that is not to be told what other people wrote about its work (a limited recipient): neither its area
+/// nor those jobs.
 pub fn block_for(mstore: &Store, agent_id: &str, with_area: bool) -> String {
-    blocks_for(mstore, &[(agent_id, with_area)]).and_then(|blocks| blocks.into_values().next()).unwrap_or_default()
+    let asked = [(agent_id, with_area)];
+    // Factories that can't be read leave the rest of the rules: an agent starting now is still given those.
+    let blocks = blocks_for(mstore, &asked).or_else(|| blocks_with(mstore, None, &asked));
+    blocks.and_then(|blocks| blocks.into_values().next()).unwrap_or_default()
 }
 
 /// [`block_for`] for several agents from one reading of the definitions, by agent id. `None` when they can't be read,
 /// so a caller watching for changes does not take that for the rules having gone.
 pub fn blocks_for(mstore: &Store, agents: &[(&str, bool)]) -> Option<BTreeMap<String, String>> {
+    let work = crate::backend::work_store_handle::get();
+    blocks_with(mstore, work.as_deref(), agents)
+}
+
+/// [`blocks_for`] with the store the factories' records are in.
+pub fn blocks_with(mstore: &Store, work: Option<&Store>, agents: &[(&str, bool)]) -> Option<BTreeMap<String, String>> {
     let (defs, started) = defs_with_seats(mstore)?;
-    let block = |id: &str, with_area| if started { block_from(&defs, id, with_area) } else { String::new() };
-    Some(agents.iter().map(|&(id, with_area)| (id.to_string(), block(id, with_area))).collect())
+    let block = |id: &str, with_area: bool| {
+        if !started {
+            return Some(String::new());
+        }
+        let block = block_from(&defs, id, with_area);
+        let seat = defs.iter().find(|d| d.id == id).and_then(|d| d.seat.as_ref());
+        match (work, seat) {
+            (Some(work), Some(seat)) if with_area => Some(with_jobs(block, &crate::backend::factory::jobs::jobs_of(work, id, seat)?)),
+            _ => Some(block),
+        }
+    };
+    agents.iter().map(|&(id, with_area)| Some((id.to_string(), block(id, with_area)?))).collect()
+}
+
+/// `block` with `jobs` before its last paragraph, the line that names the seat, which stays last.
+fn with_jobs(block: String, jobs: &str) -> String {
+    match block.rfind("\n\n") {
+        Some(at) if !jobs.is_empty() => format!("{}\n\n{jobs}{}", &block[..at], &block[at..]),
+        _ => block,
+    }
 }
 
 /// The definitions with their effective seats, and whether the rules have started: a spawned worker's seat is worked
@@ -79,6 +107,12 @@ pub fn section_of(file: &str) -> Option<&str> {
     let rules = &file[file.find(HEADING)?..];
     let line = rules.find("\n\nYou are **")? + 2;
     Some(&rules[..line + rules[line..].find('\n').unwrap_or(rules.len() - line)])
+}
+
+/// The role the seat line of a rules block gives, as it words it (`a **worker**`, `the **foreman**`).
+pub fn role_in(rules: &str) -> Option<&str> {
+    let line = rules.rsplit("\n\n").next()?.strip_prefix("You are **")?;
+    line.split_once(". You answer to ")?.0.split_once("**, ").map(|(_, role)| role)
 }
 
 /// [`block_for`] over definitions that carry their effective seats, once the rules have started.

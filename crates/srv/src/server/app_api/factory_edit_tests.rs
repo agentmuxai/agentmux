@@ -234,6 +234,20 @@ async fn retire_archives_the_board_and_undo_brings_it_back() {
 }
 
 #[tokio::test]
+async fn an_exported_plan_shows_the_seat_and_limit_in_force() {
+    let state = test_state();
+    let tess = Actor::agent("tess");
+    let (slug, _) = make(&state, &tess, "software", "Live");
+    let id = board(&state, &slug).id;
+    // As `Factory wip` writes them: the stage's own row, not the record.
+    state.work_store.factory_stage_wip(&id, "progress", Some(3), None, true, "tess", now_ms()).unwrap();
+    state.work_store.factory_stage_put_seat(&id, "progress", "closer", "tess", now_ms()).unwrap();
+    let exported = export(&state, &tess, &slug).unwrap();
+    let progress = exported["plan"]["stages"].as_array().unwrap().iter().find(|s| s["id"] == "progress").unwrap().clone();
+    assert_eq!((progress["wip"].clone(), progress["seat"].clone()), (json!(3), json!("closer")));
+}
+
+#[tokio::test]
 async fn an_exported_plan_makes_the_same_factory_again() {
     let state = test_state();
     let tess = Actor::agent("tess");

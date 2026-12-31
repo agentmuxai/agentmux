@@ -299,7 +299,7 @@ This spec's new tab-bar drop target (§4.1) must call `event.preventDefault()`-e
 
 ## 10. References
 
-- [`docs/analysis/ANALYSIS_FLOATING_PANE_GHOST_LANDING_DISCONNECT_2026_07_04.md`](../analysis/ANALYSIS_FLOATING_PANE_GHOST_LANDING_DISCONNECT_2026_07_04.md) — the `sizeFraction` fix this feature depends on; read before touching `queue_target_layout_split`.
+- `ANALYSIS_FLOATING_PANE_GHOST_LANDING_DISCONNECT_2026_07_04.md` — the `sizeFraction` fix this feature depends on; read before touching `queue_target_layout_split`.
 - [`docs/specs/SPEC_FLOATING_PANE_REDOCK_2026-05-27.md`](SPEC_FLOATING_PANE_REDOCK_2026-05-27.md) — original design doc for `RedockFloatingPane`, the pattern this spec copies.
 - [`frontend/layout/lib/layoutModelHooks.ts`](../../frontend/layout/lib/layoutModelHooks.ts), `layoutTree.ts`, `layoutGeometry.ts`, `layoutPersistence.ts` — reducer, tree ops, geometry, and backend-action delivery respectively.
 - [`frontend/app/tab/tabbar.tsx`](../../frontend/app/tab/tabbar.tsx), `tabbar-dnd.ts`, `droppable-tab.tsx` — existing tab-reorder drag to extend.

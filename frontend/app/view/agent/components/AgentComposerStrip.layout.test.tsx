@@ -2,20 +2,26 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The strip's measured layout, pinned before the component is split: the real
- * widths its observers report decide how many rows there are, which slots
- * share a row, where the stats zone sits and what a measurement is rounded
- * to. jsdom has no layout, so a fake ResizeObserver delivers the strip width
- * and `getBoundingClientRect` answers from a table of widths per element.
- * Row-layout maths itself is in composer-row-layout.test.ts; the unmeasured
+ * The strip's measured layout through the component: the real widths its
+ * observers report decide how many lines there are, which slots share one,
+ * what stays put and what a measurement is rounded to. jsdom has no layout,
+ * so a fake ResizeObserver delivers the strip width and
+ * `getBoundingClientRect` answers from a table of widths per element.
+ * The line arithmetic itself is in composer-lines.test.ts; the unmeasured
  * fallback and the slots' content are in AgentComposerStrip.test.tsx.
  */
 
-import { cleanup, render } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+import { cleanup, fireEvent, render } from "@solidjs/testing-library";
+import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+
 import { AgentComposerStrip } from "./AgentComposerStrip";
+import { ACCOUNT_FULL_BUDGET, middleTruncate } from "./composer-forms";
+import { createShownLines, SETTLE_MS } from "./composer-lines-view";
 
 vi.mock("../runtime-apply", () => ({ applyRuntimeChange: vi.fn().mockResolvedValue(undefined) }));
 
@@ -188,13 +194,14 @@ describe("AgentComposerStrip — measured row layout", () => {
         expect(layout(container)).toEqual(TWO_ROWS);
     });
 
-    it("splits into three rows, one slot alone on a side, in a very narrow strip", () => {
+    it("gives each item a line of its own in a very narrow strip", () => {
         const { container } = renderStrip();
         resizeTo(container, 150);
         expect(layout(container)).toEqual([
             { left: ["auth"], right: [] },
             { left: [], right: ["ctx"] },
-            { left: ["runtime"], right: ["hostShell"] },
+            { left: ["runtime"], right: [] },
+            { left: [], right: ["hostShell"] },
         ]);
     });
 
@@ -205,18 +212,16 @@ describe("AgentComposerStrip — measured row layout", () => {
         expect(layout(container)).toEqual(TWO_ROWS);
     });
 
-    it("rounds the ticking context reading up to the next 8 px, so a figure gaining a few px changes nothing", () => {
+    it("takes the ticking context reading in whole pixels, with no spare room rounded in", () => {
         const { container } = renderStrip();
         widths.ctxReading = 83;
-        expect(narrowestOneRow(container)).toBe(514);
-        widths.ctxReading = 90;
-        expect(narrowestOneRow(container)).toBe(514);
-        widths.ctxReading = 91;
-        expect(narrowestOneRow(container)).toBe(522);
-        // Three width searches, one pixel at a time: close to the default 5 s on a busy CI runner.
+        expect(narrowestOneRow(container)).toBe(507);
+        widths.ctxReading = 90.2;
+        expect(narrowestOneRow(container)).toBe(515);
+        // Two width searches, one pixel at a time: close to the default 5 s on a busy CI runner.
     }, 20_000);
 
-    it("rounds a slot that doesn't tick up to a whole pixel only", () => {
+    it("rounds a slot up to a whole pixel", () => {
         const { container } = renderStrip();
         widths.auth = 96.2;
         expect(narrowestOneRow(container)).toBe(511);
@@ -225,7 +230,7 @@ describe("AgentComposerStrip — measured row layout", () => {
     it("adds the column gap between the children of a multi-child slot", () => {
         columnGap = "4px";
         const { container } = renderStrip();
-        expect(narrowestOneRow(container)).toBe(526);
+        expect(narrowestOneRow(container)).toBe(522);
     });
 
     it("scales the gaps by the strip's zoom (its rect over its layout width)", () => {
@@ -239,8 +244,33 @@ describe("AgentComposerStrip — measured row layout", () => {
         columnGap = "10px";
         outerWidth = 200;
         const { container } = renderStrip();
-        // 120 + 100 + (160 + 20 -> 184) + (110 + 20 -> 130) = 534, plus 3 gaps of 8 x 2.
-        expect(narrowestOneRow(container)).toBe(582);
+        // 120 + 100 + (160 + 20) + (110 + 20) = 530, plus 3 gaps of 8 x 2.
+        expect(narrowestOneRow(container)).toBe(578);
+    });
+
+    it("measures a slot again when only what it says changes (the model button gaining a warning)", async () => {
+        const { container } = renderStrip();
+        resizeTo(container, 520);
+        expect(layout(container)).toEqual(ONE_ROW);
+        widths.runtime = 134;
+        const button = container.querySelector(".agent-runtime-dropup-trigger")!;
+        const reads = vi.spyOn(Element.prototype, "getBoundingClientRect");
+        button.append(" \u26a0");
+        await Promise.resolve();
+        button.append("!");
+        await Promise.resolve();
+        await new Promise((done) => requestAnimationFrame(done));
+        expect(layout(container)).toEqual(TWO_ROWS);
+        // Both edits in one frame's measurement.
+        expect(reads.mock.contexts.filter((el) => el === button)).toHaveLength(1);
+    });
+
+    it("draws everything on a line one gap apart, the gap the line arithmetic adds", () => {
+        const scss = readFileSync(resolve(__dirname, "../styles/_composer-strip.scss"), "utf8");
+        for (const rule of [".agent-composer-strip-row-left", ".agent-composer-strip-row-right", ".agent-composer-strip-probe", ".agent-composer-strip-row"]) {
+            const body = scss.split(`\n${rule} {`).at(-1)?.split("\n}")[0];
+            expect(body, rule).toMatch(/\bgap: var\(--space-2\);/);
+        }
     });
 
     it("reads the gap between a row's children from --space-2, 8 px when it can't", () => {
@@ -263,7 +293,7 @@ describe("AgentComposerStrip — measured row layout", () => {
         const { container } = renderStrip();
         resizeTo(container, 300);
         expect(layout(container)).toEqual([
-            { left: ["ctx"], right: [] },
+            { left: [], right: ["ctx"] },
             { left: ["runtime", "auth"], right: ["hostShell"] },
         ]);
     });
@@ -277,54 +307,115 @@ describe("AgentComposerStrip — a hidden slot", () => {
         resizeTo(container, 300);
         expect(layout(container)).toEqual([
             { left: ["auth"], right: [] },
-            { left: ["runtime"], right: ["hostShell", "ctx"] },
+            { left: ["runtime"], right: ["ctx", "hostShell"] },
         ]);
     });
 });
 
-describe("AgentComposerStrip — where the stats zone sits", () => {
-    it("shares the single row's line when everything fits on it", () => {
-        const { container, strip } = renderStrip();
-        resizeTo(container, 1000);
-        expect(strip.querySelectorAll(".agent-composer-strip-stats-zone").length).toBe(1);
-        expect(strip.querySelector(":scope > .agent-composer-strip-stats-zone")).toBeNull();
-        expect(container.querySelector(".agent-composer-strip-rows .agent-composer-strip-row > .agent-composer-strip-stats-zone")).not.toBeNull();
-    });
-
-    it("moves above the rows once the strip needs more than one", () => {
-        const { container, strip } = renderStrip();
-        resizeTo(container, 400);
-        expect(strip.querySelectorAll(".agent-composer-strip-stats-zone").length).toBe(1);
-        expect(strip.querySelector(":scope > .agent-composer-strip-stats-zone")).not.toBeNull();
-        expect(strip.firstElementChild?.classList.contains("agent-composer-strip-stats-zone")).toBe(true);
-    });
-});
-
-describe("AgentComposerStrip — the anchors stay put", () => {
-    it("keeps the runtime trigger and the Shell button the same elements when the row count changes", () => {
+describe("AgentComposerStrip — what stays put", () => {
+    it("keeps the model button and Shell the same elements when the line count changes", () => {
         const { container } = renderStrip();
         resizeTo(container, 1000);
         const runtime = container.querySelector(".agent-runtime-dropup-trigger");
         const shell = container.querySelector(".agent-composer-strip-log-btn");
         expect(runtime).not.toBeNull();
-        resizeTo(container, 400);
-        expect(layout(container).length).toBe(2);
-        expect(container.querySelector(".agent-runtime-dropup-trigger")).toBe(runtime);
-        expect(container.querySelector(".agent-composer-strip-log-btn")).toBe(shell);
-        resizeTo(container, 150);
-        expect(layout(container).length).toBe(3);
-        expect(container.querySelector(".agent-runtime-dropup-trigger")).toBe(runtime);
-        expect(container.querySelector(".agent-composer-strip-log-btn")).toBe(shell);
+        for (const [width, lines] of [[400, 2], [150, 4], [1000, 1]]) {
+            resizeTo(container, width);
+            expect(layout(container).length).toBe(lines);
+            expect(container.querySelector(".agent-runtime-dropup-trigger")).toBe(runtime);
+            expect(container.querySelector(".agent-composer-strip-log-btn")).toBe(shell);
+        }
     });
 
-    it("puts the anchors in the last row, however many rows there are", () => {
+    it("keeps Shell on the last line, and the model button with it where the two fit", () => {
         const { container } = renderStrip();
         for (const w of [1000, 400, 150]) {
             resizeTo(container, w);
-            const rows = layout(container);
-            const last = rows[rows.length - 1];
-            expect([...last.left, ...last.right]).toEqual(expect.arrayContaining(["runtime", "hostShell"]));
+            const last = layout(container).at(-1)!;
+            expect(last.right.at(-1), `at ${w}`).toBe("hostShell");
+            expect(last.left.includes("runtime"), `at ${w}`).toBe(w > 150);
         }
+    });
+
+    it("moves nothing while the pointer is on it, and catches up when it leaves", async () => {
+        vi.useFakeTimers();
+        const [size, setSize] = createSignal(200_000);
+        const { container } = render(() => <AgentComposerStrip {...baseProps} contextWindow={size()} />);
+        const strip = container.querySelector(".agent-composer-strip") as HTMLElement;
+        Object.defineProperty(strip, "clientWidth", { configurable: true, value: 100 });
+        resizeTo(container, 514);
+        vi.advanceTimersByTime(SETTLE_MS + 1);
+        expect(layout(container).length).toBe(1);
+        fireEvent.pointerEnter(strip);
+        widths.ctxReading = 120;
+        setSize(1_000_000);
+        // The changed text is measured in the next frame.
+        await vi.advanceTimersByTimeAsync(20);
+        expect(layout(container).length).toBe(1);
+        fireEvent.pointerLeave(strip);
+        expect(layout(container).length).toBe(2);
+        vi.useRealTimers();
+    });
+
+    it("moves nothing while a popover of its own is open, and catches up when it closes", async () => {
+        vi.useFakeTimers();
+        const [size, setSize] = createSignal(200_000);
+        const { container } = render(() => <AgentComposerStrip {...baseProps} contextWindow={size()} />);
+        const strip = container.querySelector(".agent-composer-strip") as HTMLElement;
+        Object.defineProperty(strip, "clientWidth", { configurable: true, value: 100 });
+        resizeTo(container, 514);
+        vi.advanceTimersByTime(SETTLE_MS + 1);
+        expect(layout(container).length).toBe(1);
+        // What a popover's button says while it is open; closing it changes no width and no pointer.
+        const opener = container.querySelector(".agent-composer-strip-compact-btn") as HTMLElement;
+        opener.setAttribute("aria-expanded", "true");
+        widths.ctxReading = 120;
+        setSize(1_000_000);
+        await vi.advanceTimersByTimeAsync(20);
+        expect(layout(container).length).toBe(1);
+        opener.setAttribute("aria-expanded", "false");
+        await vi.advanceTimersByTimeAsync(0);
+        expect(layout(container).length).toBe(2);
+        vi.useRealTimers();
+    });
+
+    it("takes a turn's end that came while it was held, once it is let go", () => {
+        vi.useFakeTimers();
+        const [widths, setWidths] = createSignal<Record<string, number>>({ ctx: 100, hostShell: 100 });
+        const [busy, setBusy] = createSignal(true);
+        const [pointed, setPointed] = createSignal(false);
+        const { lines, dispose } = createRoot((dispose) => ({
+            lines: createShownLines({
+                keys: () => ["ctx", "hostShell"],
+                widths,
+                stripWidth: () => 150,
+                metrics: () => ({ gap: 8, key: "" }),
+                busy,
+                pointed,
+                strip: () => undefined,
+            }),
+            dispose,
+        }));
+        expect(lines().length).toBe(2);
+        vi.advanceTimersByTime(SETTLE_MS + 1);
+        setPointed(true);
+        // One line would hold them now, with less to spare than a mid-turn rearrangement asks for.
+        setWidths({ ctx: 40, hostShell: 100 });
+        setBusy(false);
+        expect(lines().length).toBe(2);
+        setPointed(false);
+        expect(lines().length).toBe(1);
+        dispose();
+        vi.useRealTimers();
+    });
+
+    it("keeps focus on a button that is moved to another line", () => {
+        const { container } = renderStrip();
+        resizeTo(container, 1000);
+        const compact = real(container, ".agent-composer-strip-compact-btn");
+        compact.focus();
+        resizeTo(container, 150);
+        expect(document.activeElement).toBe(compact);
     });
 });
 
@@ -359,6 +450,9 @@ function real(container: HTMLElement, selector: string): HTMLElement {
 describe("AgentComposerStrip — compact forms", () => {
     const withProbes = () => Object.assign(probeWidths, PROBES);
     const authed = { authEmail: "alice@example.com" };
+    // The account's letter frees more than any other short form does, so it is the first to give way at every width.
+    // (With `PROBES` as they are Shell frees more, and a narrower strip then keeps the address whole.)
+    const withAccountFirst = () => Object.assign(probeWidths, { ...PROBES, "auth:compact": 20 });
 
     it("keeps every slot in its full form while they fit one row", () => {
         withProbes();
@@ -370,8 +464,21 @@ describe("AgentComposerStrip — compact forms", () => {
         expect(real(container, ".agent-composer-strip-log-btn").textContent).toBe("Shell");
     });
 
-    it("shrinks the account first, then the context reading, then Shell, and stays on one row", () => {
+    it("never cuts an address that a narrower strip shows whole", () => {
         withProbes();
+        const { container } = renderStrip(authed);
+        const whole = () => real(container, ".agent-composer-strip-auth").textContent === authed.authEmail;
+        let cut = false;
+        for (let width = 540; width >= 320; width -= 2) {
+            resizeTo(container, width);
+            expect(whole() && cut, `whole again at ${width} px`).toBe(false);
+            cut ||= !whole();
+        }
+        expect(cut).toBe(true);
+    });
+
+    it("shrinks the account first, then the context reading, then Shell, and stays on one row", () => {
+        withAccountFirst();
         const { container } = renderStrip(authed);
         const shell = () => real(container, ".agent-composer-strip-log-btn");
         const compactBtn = () => real(container, ".agent-composer-strip-compact-btn");
@@ -431,7 +538,7 @@ describe("AgentComposerStrip — compact forms", () => {
     });
 
     it("marks a signed-out account with ! when it is tight, the full label in its accessible name", () => {
-        withProbes();
+        withAccountFirst();
         const { container } = renderStrip({ authStatus: "unauthenticated" });
         resizeTo(container, 400);
         const auth = real(container, ".agent-composer-strip-auth");
@@ -482,8 +589,39 @@ describe("AgentComposerStrip — compact forms", () => {
         expect(probes.getAttribute("aria-hidden")).toBe("true");
         expect(probes.hasAttribute("inert")).toBe(true);
         expect(probes.closest(".agent-composer-strip-rows")).toBeNull();
-        // Three slots and the tag in two forms each, and the account's five middle forms (composer-forms.ts ACCOUNT_BUDGETS).
+        // Three slots and the tag in two forms each, and the account's five middle forms (composer-forms.ts
+        // ACCOUNT_BUDGETS).
         expect(probes.querySelectorAll("[data-probe]").length).toBe(8 + 5);
+    });
+
+    it("measures the account's eight wider forms only while the chip cuts its address", () => {
+        withProbes();
+        const [email, setEmail] = createSignal("a@up.example");
+        const { container } = render(() => <AgentComposerStrip {...baseProps} authEmail={email()} />);
+        resizeTo(container, 400);
+        const count = () => container.querySelectorAll(".agent-composer-strip-probes [data-probe]").length;
+        expect(count()).toBe(8 + 5);
+        setEmail("sa-with-a-long-name@project-one.iam.example.com");
+        expect(count()).toBe(8 + 5 + 8);
+        setEmail("a@up.example");
+        expect(count()).toBe(8 + 5);
+    });
+
+    it("shows an address whole when the strip has room to spare, and never takes another slot's word for it", () => {
+        // Whole, the address is 100 px wider than its 22-character form.
+        Object.assign(probeWidths, PROBES, { "auth:b254": PROBES["auth:full"] + 100 });
+        const email = "sa-with-a-long-name@project-one.iam.example.com";
+        const { container } = renderStrip({ authEmail: email });
+        const chip = () => real(container, ".agent-composer-strip-auth").textContent;
+        const words = () => [".agent-composer-strip-compact-btn", ".agent-composer-strip-log-btn"].map((s) => real(container, s).textContent);
+        resizeTo(container, 1000);
+        expect(chip()).toBe(email);
+        resizeTo(container, 614); // 120 + 200 + 160 + 110 + 3 x 8
+        expect(chip()).toBe(email);
+        resizeTo(container, 613);
+        expect(chip()).toBe(middleTruncate(email, ACCOUNT_FULL_BUDGET));
+        expect(words()).toEqual(["Compact", "Shell"]);
+        expect(layout(container)).toEqual(ONE_ROW);
     });
 });
 
@@ -712,6 +850,14 @@ describe("AgentComposerStrip — the arrow and the NATIVE / CONTAINER tag (#5234
     ])("a pane whose agentMode is %s says %s", (agentMode, word) => {
         const { container } = renderStrip({ agentMode: agentMode as string | undefined });
         expect(tag(container).textContent).toBe(word);
+    });
+
+    // Next goes away under the pointer, and the tag takes its place: a quick second press lands on it.
+    it("a press on the tag leaves the focus where it was", () => {
+        const { container } = measuredPane();
+        const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+        tag(container).dispatchEvent(down);
+        expect(down.defaultPrevented).toBe(true);
     });
 
     it("has the arrow and the whole word at 1000 px", () => {

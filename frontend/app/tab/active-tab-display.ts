@@ -13,7 +13,7 @@
  * (already shown, kept laid out), which it shows from `setActiveTab`'s own
  * switch intent (tab-actions.ts `switchIntentTabId`) in the same frame as
  * this optimistic pill
- * (docs/analysis/ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30.md §5.2).
+ * (ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30 §5.2).
  *
  * It is the wrong thing for the tab pill. Two separate delays sit between
  * the click and the pill lighting up, and the second one is why the report

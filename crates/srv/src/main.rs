@@ -76,6 +76,8 @@ fn main() {
         .expect("Failed building the Runtime");
     backend::thread_roles::settle(runtime.metrics().num_workers());
     runtime.block_on(app_main());
+    // Unlike the bare macro, the end does not wait for ever (bootstrap/runtime_end.rs).
+    bootstrap::end_runtime(runtime);
 }
 
 /// Runs the document-reading or file-icon child srv was started as, and exits; returns when
@@ -225,7 +227,7 @@ async fn app_main() {
     bootstrap::spawn_state_services(&state);
     bootstrap::publish_instance_record(&state);
     // A headless srv that serves its own UI signs a browser in on its web port.
-    server::local_session_routes::enable(net.web_addr.port(), &config.instance_id);
+    server::local_session_routes::enable(net.web_addr.port());
     let routers = build_routers(state.clone());
     backend::container::listener::set_router(routers.container);
     let router = routers.full;

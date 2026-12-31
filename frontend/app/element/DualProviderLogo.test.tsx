@@ -73,6 +73,16 @@ describe("DualProviderLogo", () => {
         );
     });
 
+    it("gives a badge with no mark of its own the badge's size, whatever sizes the logo around it", () => {
+        // The tab sizes a badge's svg in em: without its own size the letter was drawn as big as the harness mark.
+        for (const vendor of ["custom", "google"]) {
+            const { container } = render(() => <DualProviderLogo harness="claude" vendor={vendor} size={14} />);
+            const mark = container.querySelector(".dual-provider-logo-badge .provider-logo") as HTMLElement;
+            expect(mark.style.fontSize, vendor).toBe("8px");
+            cleanup();
+        }
+    });
+
     it("names a route model in the tooltip when given a vendor label", () => {
         const { container } = render(() => (
             <DualProviderLogo harness="claude" vendor="deepseek" vendorLabel="DeepSeek V4.1 Flash via OpenRouter" />

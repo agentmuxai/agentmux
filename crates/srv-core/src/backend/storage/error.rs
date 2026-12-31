@@ -55,6 +55,11 @@ pub enum StoreError {
     #[error("conflict: {0}")]
     Conflict(String),
 
+    /// A save over an entry that was deleted meanwhile, in words for the person. Only a restore, or a newer write from
+    /// another machine, brings a deleted entry back; saved over, it would come back without anyone asking for it.
+    #[error("This entry was deleted, so your change was not saved. Restore it in Memory, or save your text as a new entry.")]
+    Deleted,
+
     /// A stored private key is sealed with the Vault key and cannot be opened here (the key is missing, or the
     /// value was sealed with another one). Callers must not treat this as "no key": minting a fresh key over it
     /// changes the machine's identity, which every peer pins. Distinct from a table that cannot be reached.

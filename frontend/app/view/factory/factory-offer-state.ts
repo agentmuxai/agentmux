@@ -40,17 +40,6 @@ export function factoryOfferRelease(about: { version?: string | null; buildLabel
     return version ? version : null;
 }
 
-/**
- * The Factory pane shows the types when a loaded board has no factory record, and when the palette
- * opened setup. A ledger that has not loaded is not an empty board. The create panel owns the screen
- * while it is open.
- */
-export function factoryOfferReachVisible(input: { ledger: { factory?: unknown } | null; creating: boolean; forced: boolean }): boolean {
-    if (input.creating) return false;
-    if (input.forced) return true;
-    return input.ledger != null && (input.ledger.factory ?? null) == null;
-}
-
 /** Marks the one-time card chosen. The empty state and the palette stay reachable. */
 export function chooseFactoryOffer(): void {
     setSettingPref("factory:offer", "chosen");

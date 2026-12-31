@@ -23,6 +23,8 @@ vi.mock("@/app/store/mps", () => ({
     },
 }));
 vi.mock("@/app/store/ws", () => ({ addWSReconnectHandler: (h: () => void) => void hub.reconnect.push(h) }));
+vi.mock("@/app/store/rpc-api", () => ({ RpcApi: {} }));
+vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/mos", () => ({ makeORef: (a: string, b: string) => `${a}:${b}` }));
 vi.mock("@/app/store/agent-pane-state-store", () => ({ snapshot: () => ({ turnPhase: { kind: "Submitting" } }) }));
 vi.mock("@/log/render-trail", () => ({ trail: vi.fn() }));

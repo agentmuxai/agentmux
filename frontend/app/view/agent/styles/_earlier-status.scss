@@ -1,0 +1,29 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+@use "../../../element/menu-frame";
+
+// EarlierMessagesStatus: why the last Up has not landed yet. In the transcript's bottom cluster (_document.scss), in the
+// live pane and in History, where it takes the New activity pill's place.
+.agent-transcript-actions > .agent-earlier-status {
+    box-sizing: border-box;
+    max-width: 100%;
+    padding: 3px 10px;
+    border: 1px solid var(--border-color);
+
+    @include menu-frame.menu-fill;
+    color: var(--secondary-text-color);
+    font-size: var(--text-sm);
+    text-align: center;
+    pointer-events: none;
+
+    &.is-failed {
+        border-color: var(--error-color);
+        color: var(--main-text-color);
+    }
+}
+
+// The spinner's glyph is a quarter em wider than the arrow's: it takes the arrow's room, so the strip doesn't move.
+.agent-jump-last-message > .fa-spinner {
+    margin-inline: -0.125em;
+}
