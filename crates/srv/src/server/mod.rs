@@ -99,6 +99,7 @@ pub(crate) mod judge_route;
 pub(crate) mod compact_backstop;
 pub(crate) mod spend_watch;
 pub(crate) mod spend_watch_dsh;
+mod startup_file_at_start;
 pub(crate) mod startup_refresh;
 mod factory_rules_notes;
 mod container_tool_chunk;

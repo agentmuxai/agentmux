@@ -12,13 +12,19 @@ use crate::backend::obj::{meta_get_string, MetaMapType};
 use crate::backend::storage::store::Store;
 use crate::backend::{host_agent_files, mcp_config_file};
 
-/// Has every controller start of this srv restore what is missing.
+/// Has every start of an agent of this srv restore what is missing, and renew the startup file of one that isn't
+/// Claude (`startup_file_at_start.rs`).
 pub(crate) fn install(mstore: Arc<Store>, id_store: Arc<Store>, identity_store: Arc<Store>) {
-    crate::backend::agent_outside_files::install(move |meta| match restore(&mstore, &id_store, &identity_store, meta) {
-        Ok(true) => tracing::info!("agent files: written again outside the folder for a controller start"),
-        Ok(false) => {}
-        // An agent must start: it starts without them, as it would have.
-        Err(e) => tracing::warn!(error = %e, "agent files: could not be written again outside the folder"),
+    crate::backend::agent_outside_files::install(move |meta| {
+        match restore(&mstore, &id_store, &identity_store, meta) {
+            Ok(true) => tracing::info!("agent files: written again outside the folder for a controller start"),
+            Ok(false) => {}
+            // An agent must start: it starts without them, as it would have.
+            Err(e) => tracing::warn!(error = %e, "agent files: could not be written again outside the folder"),
+        }
+        if let Err(e) = super::startup_file_at_start::renew(&mstore, &id_store, &identity_store, meta) {
+            tracing::warn!(error = %e, "startup file: could not be renewed for a start");
+        }
     });
 }
 

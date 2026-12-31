@@ -93,17 +93,17 @@ fn kept_copy(wd: &Workdir, filename: &str) -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
 
-/// Saves an edited file whole, before any of it is written over.
-fn back_up(base_path: &std::path::Path, wd: &Workdir, filename: &str, content: &str) -> bool {
-    let path = format!("{}-{}.bak", kept_path("edited", filename), &digest(content)[..8]);
+/// Saves a file whole under a name with `what` in it, before any of it is written over. `false`: it could not be saved.
+fn back_up(base_path: &std::path::Path, wd: &Workdir, what: &str, filename: &str, content: &str) -> bool {
+    let path = format!("{}-{}.bak", kept_path(what, filename), &digest(content)[..8]);
     crate::backend::git_exclude::keep_out_of_git(base_path, &[&path]);
     match wd.write(&path, content.as_bytes(), false) {
         Ok(()) => {
-            tracing::info!(work_dir = %base_path.display(), backup = %path, "{filename} was edited inside AgentMux's text: the lines added or changed are kept, and the whole file is saved");
+            tracing::info!(work_dir = %base_path.display(), backup = %path, "{filename} is saved whole before it is written again");
             true
         }
         Err(e) => {
-            tracing::warn!(work_dir = %base_path.display(), error = %e, "{filename} was edited and could not be saved; leaving it as it is");
+            tracing::warn!(work_dir = %base_path.display(), error = %e, "{filename} could not be saved; leaving it as it is");
             false
         }
     }
@@ -186,7 +186,7 @@ pub(super) fn find_edit(base_path: &std::path::Path, wd: &Workdir, marker: &str,
         .and_then(|copy| added_lines(copy.trim_end(), file.below));
     match added {
         None => Found::Whole(their_words(file.above, file.below)),
-        Some(_) if !back_up(base_path, wd, filename, existing) => Found::Leave,
+        Some(_) if !back_up(base_path, wd, "edited", filename, existing) => Found::Leave,
         Some(added) => lines(their_words(file.above, &added)),
     }
 }
@@ -201,6 +201,11 @@ fn rewritten(
     existing: &str,
     body: &str,
 ) -> Option<String> {
+    // Without a record nothing tells a person's lines from ours: the file is saved first. Once, as the new one has a record.
+    let no_record = split(marker, &existing.replace("\r\n", "\n")).is_none();
+    if no_record && !back_up(base_path, wd, "earlier", filename, existing) {
+        return None;
+    }
     match find_edit(base_path, wd, marker, filename, existing) {
         Found::Ours => Some(managed_file(marker, body)),
         Found::Lines(theirs) => Some(format!("{}\n\n{theirs}\n", managed_file(marker, body).trim_end())),
