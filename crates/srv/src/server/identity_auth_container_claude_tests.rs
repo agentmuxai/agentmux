@@ -48,4 +48,5 @@ fn the_shared_login_is_replaced_only_by_a_new_one() {
     assert!(commit().success());
     assert_eq!(std::fs::read_to_string(shared.join(".credentials.json")).unwrap(), "new");
     assert!(!shared.join(".oauth_refresh.lock").exists());
+    assert!(!shared.join(".storage-write.lock").exists());
 }

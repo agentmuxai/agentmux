@@ -26,23 +26,30 @@ use super::AppState;
 const SIGN_IN_LIMIT: Duration = Duration::from_secs(600);
 
 /// `$1` is the temporary folder the sign-in wrote, `$2` the account's shared login folder. The new file replaces the old
-/// one in a single rename, under the CLI's own refresh lock (`.oauth_refresh.lock`, shared by every container of the
-/// account), so a refresh of the old login can't end on top of the new one. A lock older than a minute was abandoned.
-/// The whole fits in the time a short exec is given.
+/// one in a single rename, under the CLI's own two locks, folders shared by every container of the account: the refresh
+/// lock, so a refresh of the old login (which blanks the file when refused) can't end on top of the new one, then the
+/// lock the CLI writes that file under. A lock older than a minute was abandoned. The whole fits in the time a short
+/// exec is given.
 const COMMIT_SCRIPT: &str = r#"set -e
 [ -f "$1/store/.credentials.json" ] || exit 3
 [ -d "$2" ] || exit 4
 umask 077
-lock="$2/.oauth_refresh.lock"
+refresh="$2/.oauth_refresh.lock"
+write="$2/.storage-write.lock"
 new="$2/.credentials.json.agentmux-signin"
 tries=0
-until mkdir "$lock" 2>/dev/null; do
-  if [ -n "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then rm -rf "$lock"; continue; fi
-  tries=$((tries+1))
-  [ "$tries" -lt 35 ] || exit 6
-  sleep 0.2
-done
-trap 'rm -f "$new"; rmdir "$lock" 2>/dev/null || true' EXIT
+take() {
+  until mkdir "$1" 2>/dev/null; do
+    if [ -n "$(find "$1" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then rm -rf "$1"; continue; fi
+    tries=$((tries+1))
+    [ "$tries" -lt 35 ] || exit 6
+    sleep 0.2
+  done
+}
+take "$refresh"
+trap 'rmdir "$refresh" 2>/dev/null || true' EXIT
+take "$write"
+trap 'rm -f "$new"; rmdir "$write" "$refresh" 2>/dev/null || true' EXIT
 cp "$1/store/.credentials.json" "$new"
 mv -f "$new" "$2/.credentials.json""#;
 
