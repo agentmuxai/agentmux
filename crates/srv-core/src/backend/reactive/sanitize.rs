@@ -410,6 +410,7 @@ pub fn wrap_jekt_message(
 /// How far a jekt's sender is trusted: the marker's `TRUST=` label and the record's `trust`, from one function so that they
 /// can't differ. Each verdict is srv's own check on that tier: `Some(true)` held, `Some(false)` made and failed, `None`
 /// nothing to check against. Failed is `unverified`, which is not the same as unchecked. `wan` is [`wan_verdict`]'s answer.
+/// The channel tier falls back to the host labels: another instance of the same channel can hold the sender's host key.
 pub fn jekt_trust(
     delivery_tier: &str,
     sig_verified: Option<bool>,

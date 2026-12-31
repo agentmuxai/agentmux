@@ -98,8 +98,9 @@ fn service_tier(req: &InjectionRequest) -> Option<TierDecision> {
 }
 
 /// Decides the tier a message gets and whether it stops the receiver: TRUST-20 to TRUST-31 in docs/rules/message-trust.md.
-/// A declared `sensitive` and a keyword match make it sensitive too, also from a proven sender. `Message inbox` asks this
-/// function for a held message (`reactive::held_request::held_marker`), so its `ESCALATE=` can't differ from a delivery's.
+/// A declared `sensitive` and a keyword match make it sensitive too, also from a proven sender, except where a rule caps the
+/// tier (TRUST-27 to TRUST-29); a service's words are not scanned (`service_tier`). `Message inbox` asks this function for a
+/// held message (`reactive::held_request::held_marker`), so its `ESCALATE=` can't differ from a delivery's.
 pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
     // Checked first, so no keyword, transcript request or declared tier can raise it.
     if req.unproven {

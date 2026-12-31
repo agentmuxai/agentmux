@@ -1,9 +1,10 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! The lasting copy of the audit trail: one JSON line for each entry, in a file that is never cut or rotated. The handler keeps
-//! only the last [`AUDIT_LOG_MAX`](super::AUDIT_LOG_MAX) in memory. A line has the message's hash and length, never its text, and names
-//! its channel, as every srv on the computer writes to the same file.
+//! The lasting copy of the audit trail: one JSON line for each entry, in a file that is never cut or rotated, because AgentMux
+//! keeps the record of what agents did for good. The handler has only the last [`AUDIT_LOG_MAX`](super::AUDIT_LOG_MAX) in
+//! memory. A line has the message's hash and length, never its text, and names its channel, as every srv on the computer
+//! writes to the same file.
 //!
 //! The handler records while it holds its lock, so this only queues the line, for a thread that writes.
 

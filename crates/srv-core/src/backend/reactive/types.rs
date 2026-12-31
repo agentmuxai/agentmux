@@ -243,8 +243,9 @@ pub struct InjectionRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jekt_sig: Option<String>,
     /// What srv's check of the sender's host key or token came to; `skip_deserializing` keeps it out of a request's reach.
-    /// `Some(false)`: the named sender has a key here, and the signature was missing or wrong. `None`: it has no key, so nothing
-    /// was checked; a chat bridge or an agent that can't sign is not suspect for that (TRUST-26).
+    /// `Some(false)`: the named sender has a key here and the signature was missing or wrong, or the name is one its agent no
+    /// longer has (TRUST-19). `None`: it has no key, so nothing was checked; a chat bridge or an agent that can't sign is not
+    /// suspect for that (TRUST-26).
     #[serde(skip_deserializing, default, skip_serializing_if = "Option::is_none")]
     // TRUST-3: A request cannot set the result of its own sender check.
     pub sig_verified: Option<bool>,

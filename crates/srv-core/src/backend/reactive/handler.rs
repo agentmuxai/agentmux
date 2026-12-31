@@ -1102,8 +1102,7 @@ impl ReactiveHandler {
         )
     }
 
-    /// [`try_register_agent_with_nonce`]'s full-identity form — same
-    /// non-blocking, bounded-retry lock discipline, for the spawn path.
+    /// [`Self::register_agent_full`] for a spawn, which must not wait for the lock: see `try_lock_bounded`.
     #[allow(clippy::too_many_arguments)]
     pub fn try_register_agent_full(
         &self,
