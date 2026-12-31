@@ -1630,6 +1630,8 @@ fn a_note_written_before_the_copy_does_not_stop_the_rest() {
     assert_eq!(f.run_in(&cfg).written, 1);
     assert_eq!(std::fs::read_to_string(new.join("MEMORY.md")).unwrap(), "index");
     assert_eq!(std::fs::read_to_string(new.join("topic.md")).unwrap(), "written since");
+    let kept = Fixture::conflict_files(&new);
+    assert_eq!(kept.iter().map(|n| read(&new, n)).collect::<Vec<_>>(), [Some("fact".to_string())], "{kept:?}");
     assert_eq!(f.run_in(&cfg).written, 0);
 }
 
@@ -1679,8 +1681,8 @@ fn another_agents_copy_beside_the_folder_is_left_alone() {
     assert!(!new.join("theirs.md").exists());
 }
 
-/// An agent with two notes in a folder it shares with one that has the same working directory, on the same account.
-fn shares_with_one_that_stays(f: &Fixture) {
+/// Another agent with the same working directory, on the same account.
+fn partner_joins(f: &Fixture) {
     let mut other = crate::backend::storage::agents::test_agent_def("other", "other", "claude", "agent", 1, "");
     other.working_directory = CWD.to_string();
     f.store.agent_def_insert(&mut other).unwrap();
@@ -1692,6 +1694,11 @@ fn shares_with_one_that_stays(f: &Fixture) {
             updated_at: 0,
         })
         .unwrap();
+}
+
+/// An agent with two notes in a folder it shares.
+fn shares_with_one_that_stays(f: &Fixture) {
+    partner_joins(f);
     f.put("MEMORY.md", "index");
     f.put("topic.md", "fact");
     assert_eq!(f.run().skipped, Some("shared directory"));
@@ -1745,6 +1752,29 @@ fn a_copy_stays_due_when_the_pass_does_not_get_to_it() {
     release_pass_lease(&f.fs, UID, &lease);
 
     assert_eq!(f.run_in(&cfg).written, 2);
+}
+
+/// The record can hold older texts of shared notes, from before the folder was shared. A start that may not wait writes
+/// none of them where the newer ones are to go.
+#[test]
+fn older_texts_in_the_record_do_not_take_the_place_of_the_shared_ones() {
+    let f = fixture();
+    f.put("MEMORY.md", "index");
+    f.put("topic.md", "older");
+    f.run();
+    log_start(&f, &f.cfg(), CWD);
+    partner_joins(&f);
+    f.put("topic.md", "newer");
+    let config = tempfile::tempdir().unwrap();
+    let cfg = config.path().display().to_string();
+    let memory = SpawnMemory { uid: UID, provider: "claude", config_dir: Some(&cfg), cwd: CWD, overridden: false, history_stores: Some(&[]) };
+
+    let budget = Budget { deadline: Instant::now() + Duration::from_secs(10), files_left: None, pass: Pass::Locked };
+    run(&f.fs, &f.store, &memory, budget);
+    log_start(&f, &cfg, CWD);
+    reconcile_beside_start(&f.fs, &f.store, &memory);
+
+    assert_eq!(read(&Fixture::dir_for(&cfg), "topic.md").as_deref(), Some("newer"));
 }
 
 /// The index written first can be older than the one in the folder used before. The agent's edit of it in between and

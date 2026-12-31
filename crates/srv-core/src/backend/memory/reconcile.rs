@@ -407,7 +407,10 @@ fn reconcile_inner(
             Err(e) => tracing::warn!(uid = m.uid, error = %e, "memory reconcile: the notes of the folder used before were not copied; tried again at the next start"),
         }
     }
-    let result = reconcile_dir(fs, mstore, m.uid, &dir, m.history_stores, budget, report);
+    // Under the lock, with a shared copy still to come, nothing from the record is written: an older text there would
+    // hold the name the newer one is copied to.
+    let waits = budget.pass == Pass::Locked && due && !matches!(shares, Ok(false));
+    let result = if waits { Ok(()) } else { reconcile_dir(fs, mstore, m.uid, &dir, m.history_stores, budget, report) };
     release_pass_lease(fs, m.uid, &lease);
     result
 }

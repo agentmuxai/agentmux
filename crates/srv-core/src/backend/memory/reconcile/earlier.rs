@@ -231,22 +231,34 @@ fn move_in(dir: &Path, ready: &Path) -> std::io::Result<usize> {
     let mut brought = 0;
     for name in notes {
         let (from, to) = (ready.join(&name), dir.join(&name));
-        match std::fs::hard_link(&from, &to) {
-            Ok(()) => brought += 1,
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-            // A file system without hard links: the whole note is renamed into place, so none is ever there half
-            // written. A rename replaces, hence the look first.
-            Err(_) if !to.try_exists()? => {
-                rename_patiently(&from, &to)?;
-                brought += 1;
-                continue;
+        if publish(&from, &to)? {
+            brought += 1;
+        } else {
+            // A note there with another text stays, and this one is kept beside it.
+            let text = std::fs::read(&from)?;
+            if std::fs::read(&to)? != text {
+                let beside_it = conflict_file_name(&name.to_string_lossy(), &record::sha256_hex(&text));
+                publish(&from, &dir.join(beside_it))?;
             }
-            Err(_) => {}
         }
-        std::fs::remove_file(&from)?;
+        match std::fs::remove_file(&from) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
     }
     std::fs::remove_dir(ready)?;
     Ok(brought)
+}
+
+/// Put the note `from` at `to`, whole and never over a file there. Whether it did; `from` may be gone afterwards.
+fn publish(from: &Path, to: &Path) -> std::io::Result<bool> {
+    match std::fs::hard_link(from, to) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        // A file system without hard links: renamed into place. A rename replaces, hence the look first.
+        Err(_) if !to.try_exists()? => rename_patiently(from, to).map(|()| true),
+        Err(_) => Ok(false),
+    }
 }
 
 /// Windows refuses a rename while a scanner still holds a file just written.
