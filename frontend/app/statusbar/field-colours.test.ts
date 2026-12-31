@@ -78,6 +78,15 @@ describe.each(bundledThemeIds())("the status bar's field colours on %s", (id) =>
         }
     });
 
+    it("can be read on the wash behind a warned readout", () => {
+        const share = Number(scss.match(/\$wash: color-mix\(in srgb, currentColor (\d+)%/)![1]) / 100;
+        for (const kind of ["warning", "error"]) {
+            const status = theme.pick(`${kind}-text-color`)!;
+            const washed = status.map((v, i) => v * share + bar[i] * (1 - share)) as Rgb;
+            expect(contrast(status, washed), kind).toBeGreaterThanOrEqual(4.5);
+        }
+    });
+
     it("keeps the three hues apart, and units dimmer than numbers", () => {
         for (const [a, b] of [[0, 1], [0, 2], [1, 2]]) expect(apart(hues[a], hues[b]), `hues ${"abc"[a]} and ${"abc"[b]}`).toBeGreaterThanOrEqual(10);
         expect(contrast(number, bar) / contrast(unit, bar)).toBeGreaterThanOrEqual(1.25);
@@ -87,9 +96,9 @@ describe.each(bundledThemeIds())("the status bar's field colours on %s", (id) =>
 describe("neighbouring fields of the status bar", () => {
     // The bar's order; a machine with no GPU or no page file leaves that one out.
     it.each([
-        ["all", ["cpu", "gpu", "mem", "pf", "free", "net", "io"]],
-        ["no GPU", ["cpu", "mem", "pf", "free", "net", "io"]],
-        ["no page file", ["cpu", "gpu", "mem", "free", "net", "io"]],
+        ["all", ["cpu", "gpu", "mem", "pf", "free", "net", "io", "gfx"]],
+        ["no GPU", ["cpu", "mem", "pf", "free", "net", "io", "gfx"]],
+        ["no page file", ["cpu", "gpu", "mem", "free", "net", "io", "gfx"]],
         ["the right side", ["history", "tokens", "host", "version"]],
     ])("never share a hue (%s)", (_what, order) => {
         for (let i = 1; i < order.length; i++) expect(hueOf(order[i]), `${order[i - 1]} and ${order[i]}`).not.toBe(hueOf(order[i - 1]));

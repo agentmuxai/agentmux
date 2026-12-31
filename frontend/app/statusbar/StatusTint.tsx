@@ -8,7 +8,7 @@ import { t } from "@/app/i18n/i18n";
 
 export function tintParts(text: string): { kind: "l" | "n" | "u"; text: string }[] {
     const parts: { kind: "l" | "n" | "u"; text: string }[] = [];
-    for (const m of text.matchAll(/(\d+(?:[.,]\d+)?)(\s?(?:%|[kKMGT]i?B|[kKMGT]|B)(?![a-z]))?|(\/)|([^\d/]+)/g)) {
+    for (const m of text.matchAll(/(\d+(?:[.,]\d+)?)(\s?(?:%|[kKMGT]i?B|[kKmMbGT]|B)(?![a-z]))?|(\/)|([^\d/]+)/g)) {
         if (m[1] != null) {
             parts.push({ kind: "n", text: m[1] });
             if (m[2]) parts.push({ kind: "u", text: m[2] });

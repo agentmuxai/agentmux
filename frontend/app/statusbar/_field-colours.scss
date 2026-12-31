@@ -42,11 +42,20 @@
     --sb-c: color-mix(in srgb, var(--syntax-string) 20%, var(--syntax-operator));
 }
 
+// The kit's chrome button rests faded. A readout on one is as bright as the rest, and shows hover as they do.
+.status-bar :is(.stat-mono, .status-summary__part:not(.status-summary__part--recent)).ui-button--chrome:not(:active) {
+    opacity: 1;
+
+    &:hover {
+        background-color: var(--hover-bg-color);
+    }
+}
+
 // Which field takes which hue. Neighbours in the bar never share one.
 .status-bar .sb {
     --sb-hue: var(--sb-b);
 
-    &:is([data-field="mem"], [data-field="net"], [data-field="history"]) {
+    &:is([data-field="mem"], [data-field="net"], [data-field="history"], [data-field="gfx"]) {
         --sb-hue: var(--sb-a);
     }
 
@@ -55,8 +64,18 @@
     }
 }
 
-// A warning or error reading keeps its one colour, all of it.
-.status-bar .sb:not([style*="warning-text"] .sb):not([style*="error-text"] .sb) {
+// Some themes' warning colour is a grey or a blue, no stronger than a healthy readout. A wash of it behind the
+// readout marks a warning on every theme, without relying on the colour. No width: the spread is paint only.
+.status-bar .status-bar-flow .stat-mono:is([style*="warning-text"], [style*="error-text"]) {
+    $wash: color-mix(in srgb, currentColor 14%, transparent);
+
+    background-image: linear-gradient($wash, $wash);
+    box-shadow: 0 0 0 2px $wash;
+    border-radius: 2px;
+}
+
+// A warning or error reading keeps its one colour, all of it: the readouts say so inline, a waiting count by class.
+.status-bar .sb:not([style*="warning-text"] .sb):not([style*="error-text"] .sb):not(.status-summary__part--waits .sb) {
     .sb-l {
         color: var(--sb-hue);
     }

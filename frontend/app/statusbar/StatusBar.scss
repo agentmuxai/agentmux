@@ -516,15 +516,12 @@
             color: inherit;
 
             &:hover {
-                opacity: 0.7;
                 background: var(--hover-bg-color);
                 color: inherit;
             }
 
             &:focus-visible {
                 @include mixins.focus-ring-inset(2px);
-                // The chip is quiet at rest; focused, it is not dimmed so its ring stays clear.
-                opacity: 1;
             }
         }
 
