@@ -624,14 +624,14 @@ async function onLoginSignedIn(c: ControllerCtx, id: number, retryAfterLogin: bo
 
 /** A container's Claude sign-in: nothing is restarted, as each turn is its own process and a restart would drop the message
  *  srv keeps. srv sends that one by itself once its next look at the container finds it signed in. */
-function onContainerSignedIn(c: ControllerCtx, id: number, retryAfterLogin: boolean) {
+function onContainerSignedIn(c: ControllerCtx, id: number, retryAfterLogin: boolean, srvRunsIt: () => boolean) {
     const { opts } = c;
     opts.log("auth", "Signed in inside the agent's container");
     c.dispatch({ type: "LoginSucceeded", id });
     opts.onLoginSuccess?.(null);
     c.dispatch({ type: "LoginRecoveryReleased", id });
     setAuthNotice(c, t("containerSignIn.done"));
-    if (retryAfterLogin) opts.onRecovered?.(srvHoldBeforeRestart(opts.blockId)());
+    if (retryAfterLogin) opts.onRecovered?.(srvRunsIt());
     else if (opts.onSignedInUnsent && refusedSendOf(opts.blockId)) opts.onSignedInUnsent();
 }
 
@@ -680,8 +680,10 @@ async function runPaneLogin(c: ControllerCtx, via: LoginVia, retryAfterLogin: bo
         const cliPath = await loginCliPath(c, prov, via, id, step, inContainer);
         if (cliPath === null) return;
         step({ step: "cli-ready" });
+        // Asked before the sign-in: srv can send what it holds before this pane hears that the sign-in worked (own-send.ts).
+        const heldBySrv = srvHoldBeforeRestart(opts.blockId);
         const result = await runLoginAndConfirm(c, prov, via, cliPath, step, inContainer, choice);
-        if (result.kind === "signed-in" && inContainer && prov.containerShellSignIn) onContainerSignedIn(c, id, retryAfterLogin);
+        if (result.kind === "signed-in" && inContainer && prov.containerShellSignIn) onContainerSignedIn(c, id, retryAfterLogin, heldBySrv);
         else if (result.kind === "signed-in") await onLoginSignedIn(c, id, retryAfterLogin, result.email, result.unconfirmed);
         else onLoginNotSignedIn(c, via, id, result);
     } catch (err: any) {
