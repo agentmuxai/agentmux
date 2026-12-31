@@ -251,6 +251,8 @@ interface BoardProps {
     narrow?: boolean;
     /** The narrow list's bar of links to its sections and Collapse all, at the head of the list (not in a lane). */
     sectionBar?: boolean;
+    /** The board's tasks, filtered or not, are of one repository: its name tells nothing. */
+    oneRepository?: boolean;
     /** The stages collapsed to a strip, by id (wide layout only; the narrow list folds its own). */
     collapsed?: readonly string[];
     /** Collapse or expand a stage; without it the board has no collapse control. */
@@ -286,7 +288,6 @@ interface BoardState {
     over: () => boolean;
     showCancelled: () => boolean;
     setShowCancelled: Setter<boolean>;
-    oneRepository: () => boolean;
 }
 
 const DEFAULT_STAGES = defaultStages();
@@ -328,9 +329,7 @@ function createBoardState(props: BoardProps): BoardState {
     const windowMin = () => (large() ? LARGE_BOARD_WINDOW_MIN : undefined);
     const over = () => props.reviewLimit > 0 && props.reviewTotal > props.reviewLimit;
     const [showCancelled, setShowCancelled] = createSignal(false);
-    const oneRepository = createMemo(() => new Set(props.tasks.map((t) => t.card.repo).filter(Boolean)).size < 2);
     return {
-        oneRepository,
         props,
         groups,
         sort,
@@ -651,7 +650,7 @@ function ColumnCount(shown: { s: BoardState; stage: KanbanStage; count: number }
 }
 
 function card(s: BoardState, t: () => KanbanTask) {
-    const { props, oneRepository } = s;
+    const { props } = s;
     return (
         <KanbanCard
             task={t()}
@@ -659,7 +658,7 @@ function card(s: BoardState, t: () => KanbanTask) {
             agents={props.agents}
             colors={props.colors}
             onOpen={props.onOpen}
-            oneRepository={oneRepository()}
+            oneRepository={props.oneRepository}
         />
     );
 }
@@ -688,7 +687,7 @@ function WaitingList({ s, stage, keep }: { s: BoardState; stage: KanbanStage; ke
                                 onOpen={props.onOpen}
                                 windowMin={s.windowMin()}
                                 openId={keep()}
-                                oneRepository={s.oneRepository()}
+                                oneRepository={props.oneRepository}
                             />
                         )}
                     </Show>

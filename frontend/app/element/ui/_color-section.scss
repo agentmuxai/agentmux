@@ -80,7 +80,7 @@ $framed-head-caps: (
     "vantablack": 54%,
 );
 
-/// The framed section (the Kanban, and the Atlas): an outline and a tinted head in the section's colour over a faint
+/// The framed section (the Kanban; shared so another view can use it): an outline and a tinted head in the section's colour over a faint
 /// wash of it. `strong` is for the one section that must stand out.
 @mixin framed-shares {
     --section-head-cap: 60%;

@@ -560,11 +560,11 @@ export function ownerLabel(t: KanbanTask): string {
     return t.claimed_by ? t.claimed_by_name || t.claimed_by : t.target_agent_name || t.target_agent;
 }
 
-/** Who asked for a task, in words. */
 export function askedByYou(t: KanbanTask): boolean {
     return t.card.requested_by_kind === "operator" && !t.card.filed_by;
 }
 
+/** Who asked for a task, in words. */
 export function requestedBy(t: KanbanTask): string {
     const c = t.card;
     if (c.requested_by_kind === "operator") return c.filed_by ? tr("kanban.who.youVia", { who: c.filed_by }) : tr("kanban.who.you");

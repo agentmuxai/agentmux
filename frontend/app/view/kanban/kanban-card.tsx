@@ -34,6 +34,7 @@ import {
     waitingOn,
     releaseOf,
 } from "./kanban-columns";
+import { tipWhenCut } from "./kanban-cut-tip";
 import { refOf } from "./kanban-boards";
 import { DonePills } from "./kanban-done";
 import { surfaceOf } from "./kanban-links";
@@ -275,7 +276,7 @@ export function KanbanCard(props: KanbanCardProps): JSX.Element {
                         {age()}
                     </span>
                 </div>
-                <span class="kanban-card__text">
+                <span class="kanban-card__text" ref={(el) => tipWhenCut(el, () => t().title)}>
                     <Linkified text={t().title} surface={surfaceOf(t())} />
                 </span>
             </div>
@@ -492,7 +493,9 @@ export function UntrackedCard(props: {
     return (
         <div class="kanban-card kanban-card--untracked">
             <div class="kanban-card__title">
-                <span class="kanban-card__text">{summary()}</span>
+                <span class="kanban-card__text" ref={(el) => tipWhenCut(el, summary)}>
+                    {summary()}
+                </span>
             </div>
             <div class="kanban-card__meta">
                 <AgentChip name={props.agent.name} agent={props.agent} />
