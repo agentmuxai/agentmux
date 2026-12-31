@@ -197,8 +197,8 @@ async fn claim(
     body: PendingResp,
     using_per_agent: bool,
 ) -> AgentSyncOutcome {
-    let mstore = Arc::new(Store::open_in_memory().unwrap());
-    claim_and_deliver(base, agent, "shared-token", &reqwest::Client::new(), &mstore, handler, body, "agent-token".into(), using_per_agent)
+    let shared_store = Arc::new(Store::open_in_memory().unwrap());
+    claim_and_deliver(base, agent, "shared-token", &reqwest::Client::new(), &shared_store, handler, body, "agent-token".into(), using_per_agent)
         .await
 }
 
@@ -375,6 +375,18 @@ async fn a_relay_notice_for_an_agent_out_of_quota_is_not_even_claimed_and_the_ag
     assert!(!crate::muxbus::delivery_status::has_left_at_relay(&agent), "told once");
 }
 
+/// Several agents are pulled with one request, and one with nothing waiting does not reach the claim.
+#[tokio::test]
+async fn an_agent_that_can_work_again_is_told_what_it_may_have_missed_when_a_pull_for_several_brings_it_nothing() {
+    let agent = agent_name();
+    let (handler, _) = live_pane(&agent);
+    let (base, _) = relay(vec![]).await;
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    crate::muxbus::delivery_status::left_at_relay(&agent);
+    super::nothing_in_batch(&base, &agent, "shared-token", &reqwest::Client::new(), &store, handler, &rows(serde_json::json!([]))).await;
+    assert!(!crate::muxbus::delivery_status::has_left_at_relay(&agent));
+}
+
 #[tokio::test]
 async fn an_agent_that_could_work_all_along_is_never_told_anything() {
     let agent = agent_name();
@@ -502,15 +514,15 @@ async fn a_release_that_got_no_answer_is_sent_again_at_the_next_pull_and_then_fo
     let (handler, _) = live_pane(&agent_name());
     let lost = ("POST /reactive/release".into(), 0, serde_json::Value::Null);
     let (base, asked) = relay(vec![won(&["inj-1"]), lost, released()]).await;
-    let mstore = Arc::new(Store::open_in_memory().unwrap());
+    let shared_store = Arc::new(Store::open_in_memory().unwrap());
     let http = reqwest::Client::new();
-    let pull = |body| claim_and_deliver(&base, &nobody, "shared-token", &http, &mstore, handler, body, "agent-token".into(), true);
+    let pull = |body| claim_and_deliver(&base, &nobody, "shared-token", &http, &shared_store, handler, body, "agent-token".into(), true);
 
     pull(rows(serde_json::json!([{ "id": "inj-1", "message": "hello" }]))).await;
-    assert_eq!(mstore.relay_releases_for(&nobody).unwrap().len(), 1, "kept");
+    assert_eq!(shared_store.relay_releases_for(&nobody).unwrap().len(), 1, "kept");
 
     pull(rows(serde_json::json!([]))).await;
-    assert!(mstore.relay_releases_for(&nobody).unwrap().is_empty(), "taken, so forgotten");
+    assert!(shared_store.relay_releases_for(&nobody).unwrap().is_empty(), "taken, so forgotten");
 
     pull(rows(serde_json::json!([]))).await;
     let releases = body_of(&asked, "POST /reactive/release");
@@ -523,15 +535,15 @@ async fn a_kept_release_the_relay_does_not_allow_holds_up_no_other() {
     let agent = agent_name();
     let (handler, _) = live_pane(&agent);
     let (base, asked) = relay(vec![("POST /reactive/release".into(), 403, serde_json::json!({})), released()]).await;
-    let mstore = Arc::new(Store::open_in_memory().unwrap());
+    let shared_store = Arc::new(Store::open_in_memory().unwrap());
     let now = agentmux_common::time::now_ms();
-    mstore.relay_release_keep(&agent, "inj-1", STAMP, now - 1).unwrap();
-    mstore.relay_release_keep(&agent, "inj-2", STAMP, now).unwrap();
+    shared_store.relay_release_keep(&agent, "inj-1", STAMP, now - 1).unwrap();
+    shared_store.relay_release_keep(&agent, "inj-2", STAMP, now).unwrap();
 
-    claim_and_deliver(&base, &agent, "shared-token", &reqwest::Client::new(), &mstore, handler, rows(serde_json::json!([])), "agent-token".into(), true).await;
+    claim_and_deliver(&base, &agent, "shared-token", &reqwest::Client::new(), &shared_store, handler, rows(serde_json::json!([])), "agent-token".into(), true).await;
 
     assert_eq!(body_of(&asked, "POST /reactive/release").len(), 2, "both were sent");
-    let kept = mstore.relay_releases_for(&agent).unwrap();
+    let kept = shared_store.relay_releases_for(&agent).unwrap();
     assert_eq!(kept.iter().map(|k| k.injection_id.as_str()).collect::<Vec<_>>(), ["inj-1"]);
 }
 
@@ -610,11 +622,11 @@ fn the_deadline_counts_the_time_spent_here_since_the_claim() {
 async fn a_message_that_cannot_be_checked_now_gives_its_claim_back() {
     use crate::muxbus::wan_verify::{WanVerdict, NO_OWN_INSTANCE, REVOCATION_UNREADABLE, SEEN_UNREADABLE};
     let (base, asked) = relay(vec![released(), released(), released()]).await;
-    let mstore = Store::open_in_memory().unwrap();
+    let shared_store = Store::open_in_memory().unwrap();
     let inj = pulled(serde_json::json!({ "id": "inj-1" }));
     let back = |mut checked: steps::Checked| {
-        let (base, inj, mstore) = (&base, &inj, &mstore);
-        async move { given_back_undecided(base, &reqwest::Client::new(), "agent-token", "agenty", inj, STAMP, &mut checked, mstore).await }
+        let (base, inj, shared_store) = (&base, &inj, &shared_store);
+        async move { given_back_undecided(base, &reqwest::Client::new(), "agent-token", "agenty", inj, STAMP, &mut checked, shared_store).await }
     };
     assert!(!back(steps::Checked::with_verdict(WanVerdict::default())).await, "nothing to wait for");
     assert!(!back(steps::Checked::with_verdict(WanVerdict::unchecked("wan_key_unavailable", "503"))).await, "delivered unproven, as before");
@@ -631,18 +643,18 @@ async fn a_message_that_cannot_be_checked_now_gives_its_claim_back() {
 async fn a_message_that_can_wait_no_longer_is_delivered_unproven_as_a_possible_second_copy() {
     use crate::muxbus::wan_verify::{WanVerdict, SEEN_UNREADABLE};
     let (base, asked) = relay(vec![released()]).await;
-    let mstore = Arc::new(Store::open_in_memory().unwrap());
+    let shared_store = Arc::new(Store::open_in_memory().unwrap());
     let inj = pulled(serde_json::json!({ "expires_at": STAMP }));
     let mut checked = steps::Checked::with_verdict(WanVerdict::unchecked(SEEN_UNREADABLE, "disk I/O error"));
-    assert!(!given_back_undecided(&base, &reqwest::Client::new(), "agent-token", "agenty", &inj, STAMP, &mut checked, &mstore).await);
+    assert!(!given_back_undecided(&base, &reqwest::Client::new(), "agent-token", "agenty", &inj, STAMP, &mut checked, &shared_store).await);
     assert!(lines(&asked).is_empty(), "nothing is given back");
-    let req = steps::opened_request(&inj, "agenty", "agenty", &checked, &mstore).unwrap();
+    let req = steps::opened_request(&inj, "agenty", "agenty", &checked).unwrap();
     assert_eq!(req.message, format!("{}hello", super::undecided::MAY_BE_A_COPY));
     assert_eq!((req.wan_verified, req.wan_instance.is_none(), req.wan_reason.as_deref()), (None, true, Some(SEEN_UNREADABLE)));
 
     // A message that could be checked says nothing of the kind.
     let checked = steps::Checked::with_verdict(WanVerdict::default());
-    assert_eq!(steps::opened_request(&inj, "agenty", "agenty", &checked, &mstore).unwrap().message, "hello");
+    assert_eq!(steps::opened_request(&inj, "agenty", "agenty", &checked).unwrap().message, "hello");
 }
 
 /// Unproven, a receipt counts for nothing: it goes back to the relay when another message would be delivered.
@@ -650,11 +662,11 @@ async fn a_message_that_can_wait_no_longer_is_delivered_unproven_as_a_possible_s
 async fn a_receipt_that_cannot_be_checked_goes_back_however_long_it_lasts() {
     use crate::muxbus::wan_verify::{WanVerdict, SEEN_UNREADABLE};
     let (base, asked) = relay(vec![released()]).await;
-    let mstore = Store::open_in_memory().unwrap();
+    let shared_store = Store::open_in_memory().unwrap();
     let receipt = format!("{}{{}}", crate::backend::jekt_receipts::PREFIX);
     let inj = pulled(serde_json::json!({ "message": receipt, "expires_at": STAMP }));
     let mut checked = steps::Checked::with_verdict(WanVerdict::unchecked(SEEN_UNREADABLE, "disk I/O error"));
-    assert!(given_back_undecided(&base, &reqwest::Client::new(), "agent-token", "agenty", &inj, STAMP, &mut checked, &mstore).await);
+    assert!(given_back_undecided(&base, &reqwest::Client::new(), "agent-token", "agenty", &inj, STAMP, &mut checked, &shared_store).await);
     assert_eq!(lines(&asked), ["POST /reactive/release"]);
 }
 

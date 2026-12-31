@@ -25,8 +25,6 @@ fn start_sensitive_requests(state: &AppState) {
 pub fn install_state_hooks(state: &AppState) {
     // Before anything can be received: a file sent from elsewhere needs the store.
     crate::server::attachments::start(state);
-    // The relay's delivery path reaches the server's holds and file steps through this, before anything is claimed.
-    crate::server::muxbus_hooks::install();
     // The controller code reaches the agent teardown through this, before any controller runs.
     crate::sagas::teardown_hooks::install();
     start_sensitive_requests(state);
@@ -64,6 +62,8 @@ pub fn install_state_hooks(state: &AppState) {
     crate::server::jekt_held_summary::install(state);
     // A routine message that came by the relay waits for a session gone cold, as a local one does (#2263).
     crate::server::jekt_cold::install(state);
+    // The relay's delivery path reaches the server's holds, records and file steps through this, and claims nothing before it.
+    crate::server::muxbus_hooks::install(state);
     // A parked agent no pane shows is sent the input held for it while its model API was out.
     crate::server::held_input::install(state);
 

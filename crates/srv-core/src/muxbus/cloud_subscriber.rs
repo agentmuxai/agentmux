@@ -163,8 +163,8 @@ pub fn get_global_subscriber() -> Option<&'static CloudSubscriber> {
 
 impl CloudSubscriber {
     /// Initialize the global subscriber and start the background WS loop.
-    /// Should be called once at startup. No-op if already initialized.
-    pub fn init_global(mstore: Arc<Store>) {
+    /// Should be called once at startup. No-op if already initialized. An agent's own records are not in `shared_store`.
+    pub fn init_global(shared_store: Arc<Store>) {
         let (ctrl_tx, ctrl_rx) = mpsc::unbounded_channel::<CtrlMsg>();
         let agents = Arc::new(Mutex::new(HashSet::<String>::new()));
         // Agents that registered before this subscriber existed (an isolated
@@ -193,8 +193,8 @@ impl CloudSubscriber {
         // The loop owns the receiver while it runs; a replacement takes it over.
         let ctrl_rx = Arc::new(tokio::sync::Mutex::new(ctrl_rx));
         tokio::spawn(supervisor::supervise_loop(move || {
-            let (mstore, agents, ctrl_rx) = (mstore.clone(), agents.clone(), ctrl_rx.clone());
-            tokio::spawn(async move { run_loop(mstore, agents, &mut *ctrl_rx.lock().await).await })
+            let (shared_store, agents, ctrl_rx) = (shared_store.clone(), agents.clone(), ctrl_rx.clone());
+            tokio::spawn(async move { run_loop(shared_store, agents, &mut *ctrl_rx.lock().await).await })
         }));
     }
 
@@ -301,7 +301,7 @@ impl CloudSubscriber {
 // ── Background loop ───────────────────────────────────────────────────────────
 
 async fn run_loop(
-    mstore: Arc<Store>,
+    shared_store: Arc<Store>,
     agents: Arc<Mutex<HashSet<String>>>,
     mut ctrl_rx: &mut mpsc::UnboundedReceiver<CtrlMsg>,
 ) {
@@ -315,8 +315,8 @@ async fn run_loop(
     // disconnected/backing off, which the old ping-tick-only check could not.
     let scheduler = crate::broker::init_global(Duration::from_secs(BROKER_SWEEP_INTERVAL_SECS));
     {
-        let mstore_fresh = mstore.clone();
-        let mstore_refresh = mstore.clone();
+        let store_fresh = shared_store.clone();
+        let store_refresh = shared_store.clone();
         let http_refresh = http.clone();
         scheduler
             .register(
@@ -340,24 +340,24 @@ async fn run_loop(
                 // to keychain reads elsewhere (see
                 // app_api/mod.rs's account_validate_impl).
                 move || {
-                    let mstore = mstore_fresh.clone();
+                    let shared_store = store_fresh.clone();
                     Box::pin(async move {
-                        tokio::task::spawn_blocking(move || mstore.muxbus_is_fresh())
+                        tokio::task::spawn_blocking(move || shared_store.muxbus_is_fresh())
                             .await
                             .unwrap_or(false)
                     })
                 },
                 move || {
-                    let mstore = mstore_refresh.clone();
+                    let shared_store = store_refresh.clone();
                     let http = http_refresh.clone();
                     Box::pin(async move {
                         // Held until this attempt ends, across the token request.
-                        let lock_store = mstore.clone();
+                        let lock_store = shared_store.clone();
                         let _leader = tokio::task::spawn_blocking(move || lock_store.muxbus_refresh_lock())
                             .await
                             .map_err(|e| RefreshErrorKind::Transient(format!("refresh lock task: {e}")))?
                             .map_err(|e| RefreshErrorKind::Transient(e.to_string()))?;
-                        let load_store = mstore.clone();
+                        let load_store = shared_store.clone();
                         let current = tokio::task::spawn_blocking(move || load_store.muxbus_load())
                             .await
                             .map_err(|e| RefreshErrorKind::Transient(format!("muxbus_load task: {e}")))?
@@ -390,7 +390,7 @@ async fn run_loop(
                                 "signed in to a user pool AgentMux Cloud no longer uses".to_string(),
                             ));
                         }
-                        sign_in::refresh_and_save(&mstore, current, discovered, &http).await
+                        sign_in::refresh_and_save(&shared_store, current, discovered, &http).await
                     })
                 },
             )
@@ -425,8 +425,8 @@ async fn run_loop(
         // Secret Service D-Bus daemon) must not stall this loop's tokio
         // worker thread.
         let has_stored_creds_load = {
-            let mstore = mstore.clone();
-            tokio::task::spawn_blocking(move || mstore.muxbus_load()).await
+            let shared_store = shared_store.clone();
+            tokio::task::spawn_blocking(move || shared_store.muxbus_load()).await
         };
         let nothing_stored = matches!(has_stored_creds_load, Ok(Ok(None)));
         let mut load_problem: Option<String> = None;
@@ -477,7 +477,7 @@ async fn run_loop(
             delay_secs = RECONNECT_DELAY_SECS;
             continue;
         }
-        let token = match token_for_loop(&mstore, &scheduler).await {
+        let token = match token_for_loop(&shared_store, &scheduler).await {
             Some(t) => t,
             None if !has_stored_creds => {
                 // Nothing usable: the broker now knows (NeedsReauth), and the
@@ -518,7 +518,7 @@ async fn run_loop(
 
         let session_start = std::time::Instant::now();
 
-        match connect_and_run(&token, agents.clone(), &mut ctrl_rx, &mstore, &http, SessionLimits::default()).await {
+        match connect_and_run(&token, agents.clone(), &mut ctrl_rx, &shared_store, &http, SessionLimits::default()).await {
             Ok(()) => {
                 // Apply the same >30s healthy-session guard as the error branch: a server
                 // that immediately closes after handshake must not suppress back-off.
@@ -565,7 +565,7 @@ async fn connect_and_run(
     token: &str,
     agents: Arc<Mutex<HashSet<String>>>,
     ctrl_rx: &mut mpsc::UnboundedReceiver<CtrlMsg>,
-    mstore: &Arc<Store>,
+    shared_store: &Arc<Store>,
     http: &reqwest::Client,
     limits: SessionLimits,
 ) -> Result<(), String> {
@@ -625,9 +625,9 @@ async fn connect_and_run(
 
     // Leases are renewed beside the session's steps, not as one of them (`lease_renewal`).
     lease_renewal::beside(
-        serve_socket(write, read, base, token, http, &agents, ctrl_rx, mstore, limits),
+        serve_socket(write, read, base, token, http, &agents, ctrl_rx, shared_store, limits),
         super::wan_lease::RENEW_EVERY,
-        || lease_renewal::renew(base, token, http, &agents, mstore),
+        || lease_renewal::renew(base, token, http, &agents, shared_store),
     )
     .await
 }
@@ -642,7 +642,7 @@ async fn serve_socket<W, R>(
     http: &reqwest::Client,
     agents: &Arc<Mutex<HashSet<String>>>,
     ctrl_rx: &mut mpsc::UnboundedReceiver<CtrlMsg>,
-    mstore: &Arc<Store>,
+    shared_store: &Arc<Store>,
     limits: SessionLimits,
 ) -> Result<(), String>
 where
@@ -655,7 +655,7 @@ where
     // before its agents were subscribed: the relay only wakes us for what
     // arrives from now on. A wake is a best-effort broadcast, and this loop
     // pulled only on one (CATCH_UP_EVERY, `agents_to_seed`).
-    if catch_up(base, token, http, &agents, mstore).await {
+    if catch_up(base, token, http, &agents, shared_store).await {
         return Ok(());
     }
 
@@ -677,7 +677,7 @@ where
             }
 
             _ = catch_up_interval.tick() => {
-                if catch_up(base, token, http, &agents, mstore).await {
+                if catch_up(base, token, http, &agents, shared_store).await {
                     return Ok(());
                 }
             }
@@ -702,14 +702,14 @@ where
                 if matches!(msg, Some(Ok(_))) {
                     watchdog.heard();
                 }
-                if let Some(ended) = frames::on_frame(msg, &mut write, base, token, http, agents, mstore).await {
+                if let Some(ended) = frames::on_frame(msg, &mut write, base, token, http, agents, shared_store).await {
                     return ended;
                 }
             }
 
             // Control messages from register/unregister calls
             ctrl = ctrl_rx.recv() => {
-                if frames::on_control(ctrl, &mut write, base, token, http, agents, mstore).await {
+                if frames::on_control(ctrl, &mut write, base, token, http, agents, shared_store).await {
                     return Ok(());
                 }
             }
@@ -753,9 +753,9 @@ async fn catch_up(
     token: &str,
     http: &reqwest::Client,
     agents: &Arc<Mutex<HashSet<String>>>,
-    mstore: &Arc<Store>,
+    shared_store: &Arc<Store>,
 ) -> bool {
-    match handle_server_msg(ServerMsg::InjectAvailable, base, token, http, agents, mstore).await {
+    match handle_server_msg(ServerMsg::InjectAvailable, base, token, http, agents, shared_store).await {
         Ok(()) => false,
         Err(e) if e.starts_with("reconnect:") => {
             tracing::info!("cloud_subscriber: {e}, reconnecting");
@@ -777,7 +777,7 @@ async fn handle_server_msg(
     token: &str,
     http: &reqwest::Client,
     agents: &Arc<Mutex<HashSet<String>>>,
-    mstore: &Arc<Store>,
+    shared_store: &Arc<Store>,
 ) -> Result<(), String> {
     match msg {
         ServerMsg::InjectAvailable => {
@@ -791,13 +791,13 @@ async fn handle_server_msg(
             // N times as long; join_all bounds it to the slowest one (#2342). One
             // request pulls for every agent (`sync_agents_batched`); a relay without
             // the batch route, or a single agent, is pulled one at a time.
-            let outcomes = match sync_agents_batched(base, &registered, token, http, mstore, handler).await {
+            let outcomes = match sync_agents_batched(base, &registered, token, http, shared_store, handler).await {
                 Some(outcomes) => outcomes,
                 None => {
                     futures_util::future::join_all(
                         registered
                             .iter()
-                            .map(|agent_id| sync_agent_reactive(base, agent_id, token, http, mstore, handler)),
+                            .map(|agent_id| sync_agent_reactive(base, agent_id, token, http, shared_store, handler)),
                     )
                     .await
                 }
@@ -904,7 +904,7 @@ async fn sync_agent_reactive(
     agent_id: &str,
     token: &str,
     http: &reqwest::Client,
-    mstore: &Arc<Store>,
+    shared_store: &Arc<Store>,
     handler: &'static crate::backend::reactive::handler::ReactiveHandler,
 ) -> AgentSyncOutcome {
     // Prefer a credential bound to exactly this agent_id over the shared
@@ -914,10 +914,10 @@ async fn sync_agent_reactive(
     // delivery. `using_per_agent` tracks which one is currently in play so
     // a 401 can be attributed correctly and, for a per-agent credential,
     // retried once with the shared token instead of just giving up.
-    let per_agent_token = crate::muxbus::agent_credentials::ensure_agent_credential(agent_id, mstore, http).await;
+    let per_agent_token = crate::muxbus::agent_credentials::ensure_agent_credential(agent_id, shared_store, http).await;
     let mut agent_token = match per_agent_token.clone() {
         Some(t) => t,
-        None => shared_token_now(mstore, token).await,
+        None => shared_token_now(shared_store, token).await,
     };
     let mut using_per_agent = per_agent_token.is_some();
 
@@ -967,16 +967,16 @@ async fn sync_agent_reactive(
                 // invalidate_binding_mismatched_credential's doc comment for
                 // why a plain token-clear isn't enough for that status.
                 if resp.status() == reqwest::StatusCode::FORBIDDEN {
-                    crate::muxbus::agent_credentials::invalidate_binding_mismatched_credential(agent_id, mstore);
+                    crate::muxbus::agent_credentials::invalidate_binding_mismatched_credential(agent_id, shared_store);
                 } else {
-                    crate::muxbus::agent_credentials::invalidate_cached_token(agent_id, mstore);
+                    crate::muxbus::agent_credentials::invalidate_cached_token(agent_id, shared_store);
                 }
                 tracing::warn!(
                     agent_id = %agent_id,
                     status = %resp.status(),
                     "cloud_subscriber: per-agent credential rejected — invalidated, retrying with shared token",
                 );
-                agent_token = shared_token_now(mstore, token).await;
+                agent_token = shared_token_now(shared_store, token).await;
                 using_per_agent = false;
                 continue;
             }
@@ -1010,7 +1010,7 @@ async fn sync_agent_reactive(
         };
     };
 
-    claim_and_deliver(base, agent_id, token, http, mstore, handler, body, agent_token, using_per_agent).await
+    claim_and_deliver(base, agent_id, token, http, shared_store, handler, body, agent_token, using_per_agent).await
 }
 
 /// Every agent in `registered` pulled in one request
@@ -1029,13 +1029,13 @@ async fn sync_agents_batched(
     registered: &[String],
     token: &str,
     http: &reqwest::Client,
-    mstore: &Arc<Store>,
+    shared_store: &Arc<Store>,
     handler: &'static crate::backend::reactive::handler::ReactiveHandler,
 ) -> Option<Vec<AgentSyncOutcome>> {
     if registered.len() < 2 || super::relay::batch_routes_missing(base) {
         return None;
     }
-    let shared = shared_token_now(mstore, token).await;
+    let shared = shared_token_now(shared_store, token).await;
 
     // The lease first, as for a single pull: claimed or renewed (no request
     // while a renewal is fresh), and no pull for an agent another instance
@@ -1088,7 +1088,7 @@ async fn sync_agents_batched(
         let shared = &shared;
         async move {
             let Some(entry) = entry else {
-                return sync_agent_reactive(base, agent_id, token, http, mstore, handler).await;
+                return sync_agent_reactive(base, agent_id, token, http, shared_store, handler).await;
             };
             match entry.get("error").and_then(|e| e.as_str()) {
                 Some("not_holder") => {
@@ -1105,15 +1105,15 @@ async fn sync_agents_batched(
                 None => match serde_json::from_value::<PendingResp>(entry) {
                     Ok(body) if body.injections.is_empty() => {
                         // It does not reach claim_and_deliver, which sends the releases kept for the agent.
-                        delivery::nothing_in_batch(base, agent_id, shared, http, mstore, &body).await
+                        delivery::nothing_in_batch(base, agent_id, shared, http, shared_store, handler, &body).await
                     }
                     Ok(body) => {
                         // Claimed with the agent's own credential when it has
                         // one, as a single pull would be.
-                        let own = crate::muxbus::agent_credentials::ensure_agent_credential(agent_id, mstore, http).await;
+                        let own = crate::muxbus::agent_credentials::ensure_agent_credential(agent_id, shared_store, http).await;
                         let using_per_agent = own.is_some();
                         let agent_token = own.unwrap_or_else(|| shared.clone());
-                        claim_and_deliver(base, agent_id, token, http, mstore, handler, body, agent_token, using_per_agent).await
+                        claim_and_deliver(base, agent_id, token, http, shared_store, handler, body, agent_token, using_per_agent).await
                     }
                     Err(e) => {
                         tracing::warn!(agent_id = %agent_id, error = %e, "cloud_subscriber: parse pending failed");
@@ -1199,13 +1199,13 @@ pub async fn release_agent_now(id_store: &Arc<Store>, agent: &str) -> RelayRelea
     sub.release_now(agent, &super::relay::rest_base_url(), shared_token_now(id_store, "")).await
 }
 
-/// [`fresh_shared_token`] against the broker and `mstore` (the store muxbus
+/// [`fresh_shared_token`] against the broker and `shared_store` (the store muxbus
 /// credentials live in — `CloudSubscriber::init_global`'s `id_store`).
-async fn shared_token_now(mstore: &Arc<Store>, connection_token: &str) -> String {
+async fn shared_token_now(shared_store: &Arc<Store>, connection_token: &str) -> String {
     fresh_shared_token(
         || async {
             let scheduler = crate::broker::get_global()?;
-            load_valid_token(mstore, &scheduler).await
+            load_valid_token(shared_store, &scheduler).await
         },
         connection_token,
     )
@@ -1223,7 +1223,7 @@ async fn shared_token_now(mstore: &Arc<Store>, connection_token: &str) -> String
 /// POST /agents/provision call, which requires the human's own user-level
 /// (PKCE) token, not an agent-bound M2M one.
 pub async fn load_valid_token(
-    mstore: &Arc<Store>,
+    shared_store: &Arc<Store>,
     scheduler: &Arc<crate::broker::RefreshScheduler>,
 ) -> Option<String> {
     sign_in::refresh_to_its_end(scheduler).await;
@@ -1235,7 +1235,7 @@ pub async fn load_valid_token(
     //
     // spawn_blocking — reagent P1 on #2260: same synchronous-keychain-read
     // concern as every other muxbus_load call site in this file.
-    let load_store = mstore.clone();
+    let load_store = shared_store.clone();
     let creds = tokio::task::spawn_blocking(move || load_store.muxbus_load())
         .await
         .ok()
@@ -1722,9 +1722,9 @@ mod tests {
 
     /// Run one `InjectAvailable` sync of `agent` against the relay at `base`.
     async fn sync(base: &str, agent: &str) {
-        let mstore = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+        let shared_store = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
         let handler = crate::backend::reactive::handler::get_global_handler();
-        let outcome = super::sync_agent_reactive(base, agent, "test-token", &reqwest::Client::new(), &mstore, handler).await;
+        let outcome = super::sync_agent_reactive(base, agent, "test-token", &reqwest::Client::new(), &shared_store, handler).await;
         assert!(matches!(outcome, AgentSyncOutcome::Ok));
     }
 
@@ -1792,9 +1792,9 @@ mod tests {
 
     /// Run one `InjectAvailable` pull of `agents` through the batch path.
     async fn sync_batched(base: &str, agents: &[String]) -> Option<usize> {
-        let mstore = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+        let shared_store = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
         let handler = crate::backend::reactive::handler::get_global_handler();
-        super::sync_agents_batched(base, agents, "test-token", &reqwest::Client::new(), &mstore, handler)
+        super::sync_agents_batched(base, agents, "test-token", &reqwest::Client::new(), &shared_store, handler)
             .await
             .map(|outcomes| outcomes.len())
     }
@@ -1860,11 +1860,11 @@ mod tests {
         ])
         .await;
         let agents = Arc::new(Mutex::new(HashSet::from([a.clone(), b.clone()])));
-        let mstore = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+        let shared_store = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
 
-        assert!(!catch_up(&base, "test-token", &reqwest::Client::new(), &agents, &mstore).await);
+        assert!(!catch_up(&base, "test-token", &reqwest::Client::new(), &agents, &shared_store).await);
         assert!(crate::muxbus::relay::batch_routes_missing(&base));
-        assert!(!catch_up(&base, "test-token", &reqwest::Client::new(), &agents, &mstore).await);
+        assert!(!catch_up(&base, "test-token", &reqwest::Client::new(), &agents, &shared_store).await);
 
         let seen = seen.lock().unwrap();
         assert_eq!(seen.iter().filter(|s| *s == "POST /reactive/pending-batch").count(), 1, "asked once, then remembered: {seen:?}");
@@ -1910,9 +1910,9 @@ mod tests {
         ])
         .await;
         let agents = Arc::new(Mutex::new(HashSet::from([a.clone(), b.clone()])));
-        let mstore = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+        let shared_store = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
 
-        let reconnect = catch_up(&base, "test-token", &reqwest::Client::new(), &agents, &mstore).await;
+        let reconnect = catch_up(&base, "test-token", &reqwest::Client::new(), &agents, &shared_store).await;
 
         assert!(!reconnect, "nothing went wrong, so no reconnect");
         let seen = seen.lock().unwrap();
@@ -1924,9 +1924,9 @@ mod tests {
     async fn a_catch_up_with_no_registered_agents_asks_the_relay_for_nothing() {
         let (base, seen) = fake_relay(vec![lease_granted()]).await;
         let agents = Arc::new(Mutex::new(HashSet::new()));
-        let mstore = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+        let shared_store = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
 
-        assert!(!catch_up(&base, "test-token", &reqwest::Client::new(), &agents, &mstore).await);
+        assert!(!catch_up(&base, "test-token", &reqwest::Client::new(), &agents, &shared_store).await);
 
         assert!(seen.lock().unwrap().is_empty());
     }
@@ -1981,11 +1981,11 @@ mod tests {
 
         let agents = Arc::new(Mutex::new(HashSet::from([a.clone()])));
         let (ctrl_tx, mut ctrl_rx) = tokio::sync::mpsc::unbounded_channel::<super::CtrlMsg>();
-        let mstore = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+        let shared_store = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
         let session = tokio::spawn({
-            let (agents, mstore) = (Arc::clone(&agents), Arc::clone(&mstore));
+            let (agents, shared_store) = (Arc::clone(&agents), Arc::clone(&shared_store));
             async move {
-                super::connect_and_run("test-token", agents, &mut ctrl_rx, &mstore, &reqwest::Client::new(), super::SessionLimits::default()).await
+                super::connect_and_run("test-token", agents, &mut ctrl_rx, &shared_store, &reqwest::Client::new(), super::SessionLimits::default()).await
             }
         });
 

@@ -7,49 +7,53 @@
 //! and a few of those steps (the holds, the files, the transcript-request tier rules) live in
 //! `server/` because they read the server's state and handlers. This module is the seam: muxbus
 //! names the [`ServerHooks`] it needs, and the server registers them once at startup
-//! ([`install`]), the way `server::jekt_cold::install` hands the cold hold its state. It is also
+//! ([`install`]), the way `server::jekt_cold::install` hands the cold hold its state. The steps that
+//! read or write this instance's records use the server's own store: the relay's side has none to give. It is also
 //! the one place `muxbus` stops naming `server`, which the srv core split needs (Atrium #1350).
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 use agentmux_common::jekt_files::CloudFile;
 
 use crate::backend::reactive::handler::ReactiveHandler;
 use crate::backend::reactive::types::InjectionRequest;
-use crate::backend::storage::store::Store;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// The server-side steps of delivering a relayed message.
 pub trait ServerHooks: Send + Sync {
     /// Verified and its agent can't work now: keep it here until it can. `true` when it is kept.
-    fn hold_wan_for_unavailable(&self, mstore: &Store, handler: &ReactiveHandler, req: &InjectionRequest) -> bool;
+    fn hold_wan_for_unavailable(&self, handler: &ReactiveHandler, req: &InjectionRequest) -> bool;
 
     /// Not held, and its agent can't work now (out of quota, signed out): injecting it would start a turn that
     /// ends in an error. `true` when the caller gives the claim back to the relay instead.
-    fn give_back_for_unavailable(&self, mstore: &Store, handler: &ReactiveHandler, req: &InjectionRequest) -> bool;
+    fn give_back_for_unavailable(&self, handler: &ReactiveHandler, req: &InjectionRequest) -> bool;
 
     /// Nothing is wrong with the agent here that `req` is for: it waits to be started, and `req` is no reason to start it.
-    fn waits_for_a_start(&self, mstore: &Store, handler: &ReactiveHandler, req: &InjectionRequest) -> bool;
+    fn waits_for_a_start(&self, handler: &ReactiveHandler, req: &InjectionRequest) -> bool;
 
     /// The agent here that `target` names can't work now (out of quota, signed out).
-    fn agent_unavailable(&self, mstore: &Store, handler: &ReactiveHandler, target: &str) -> bool;
+    fn agent_unavailable(&self, handler: &ReactiveHandler, target: &str) -> bool;
 
     /// A routine message to a session gone cold waits for its next activity. `true` when it is kept.
     fn hold_relayed<'a>(&'a self, req: &'a InjectionRequest) -> BoxFuture<'a, bool>;
 
     /// The message `id` went to its agent only as far as the queue, and its copy on disk waits for the write.
-    fn waits_in_a_queue(&self, _mstore: &Store, _id: &str) -> bool {
-        false
-    }
+    fn waits_in_a_queue(&self, id: &str) -> bool;
+
+    /// The message `id` went to its agent: the kept copies it replaced go, and their senders are told it arrived.
+    fn resend_landed(&self, id: Option<&str>);
+
+    /// `req` arrived for an agent here: remembered, so a bare "got it" back to its sender is refused.
+    fn remember_arrival(&self, req: &InjectionRequest);
 
     /// A message's inline files are charged until it is delivered; give the charge back when it was not.
     fn settle_files(&self, req: &InjectionRequest, delivered: bool);
 
     /// The two tier fields a transcript request carries, from the responding agent's own definition.
-    fn resolve_transcript_request_tier_fields(&self, mstore: &Arc<Store>, req: &mut InjectionRequest);
+    fn resolve_transcript_request_tier_fields(&self, req: &mut InjectionRequest);
 
     /// Check a cloud manifest, then fetch, decrypt and store each file. `Err` when the relay could
     /// not be reached, so the caller releases the claim.
@@ -107,23 +111,28 @@ pub(crate) fn hooks() -> &'static dyn ServerHooks {
 struct NotReady;
 
 impl ServerHooks for NotReady {
-    fn hold_wan_for_unavailable(&self, _: &Store, _: &ReactiveHandler, _: &InjectionRequest) -> bool {
+    fn waits_in_a_queue(&self, _: &str) -> bool {
         false
     }
-    fn give_back_for_unavailable(&self, _: &Store, _: &ReactiveHandler, _: &InjectionRequest) -> bool {
+    fn hold_wan_for_unavailable(&self, _: &ReactiveHandler, _: &InjectionRequest) -> bool {
         false
     }
-    fn waits_for_a_start(&self, _: &Store, _: &ReactiveHandler, _: &InjectionRequest) -> bool {
+    fn give_back_for_unavailable(&self, _: &ReactiveHandler, _: &InjectionRequest) -> bool {
         false
     }
-    fn agent_unavailable(&self, _: &Store, _: &ReactiveHandler, _: &str) -> bool {
+    fn waits_for_a_start(&self, _: &ReactiveHandler, _: &InjectionRequest) -> bool {
+        false
+    }
+    fn agent_unavailable(&self, _: &ReactiveHandler, _: &str) -> bool {
         false
     }
     fn hold_relayed<'a>(&'a self, _: &'a InjectionRequest) -> BoxFuture<'a, bool> {
         Box::pin(async { false })
     }
     fn settle_files(&self, _: &InjectionRequest, _: bool) {}
-    fn resolve_transcript_request_tier_fields(&self, _: &Arc<Store>, _: &mut InjectionRequest) {}
+    fn resolve_transcript_request_tier_fields(&self, _: &mut InjectionRequest) {}
+    fn resend_landed(&self, _: Option<&str>) {}
+    fn remember_arrival(&self, _: &InjectionRequest) {}
     fn fetch_files<'a>(
         &'a self,
         _: &'a str,
@@ -162,26 +171,28 @@ struct PlainSteps;
 
 #[cfg(any(test, feature = "test-support"))]
 impl ServerHooks for PlainSteps {
-    fn waits_in_a_queue(&self, _: &Store, id: &str) -> bool {
+    fn waits_in_a_queue(&self, id: &str) -> bool {
         TEST_QUEUED.lock().unwrap().iter().any(|queued| queued == id)
     }
-    fn hold_wan_for_unavailable(&self, _: &Store, _: &ReactiveHandler, _: &InjectionRequest) -> bool {
+    fn hold_wan_for_unavailable(&self, _: &ReactiveHandler, _: &InjectionRequest) -> bool {
         false
     }
-    fn give_back_for_unavailable(&self, _: &Store, _: &ReactiveHandler, req: &InjectionRequest) -> bool {
+    fn give_back_for_unavailable(&self, _: &ReactiveHandler, req: &InjectionRequest) -> bool {
         TEST_LIMITED.lock().unwrap().contains(&req.target_agent) || TEST_WAITING.lock().unwrap().contains(&req.target_agent)
     }
-    fn waits_for_a_start(&self, _: &Store, _: &ReactiveHandler, req: &InjectionRequest) -> bool {
+    fn waits_for_a_start(&self, _: &ReactiveHandler, req: &InjectionRequest) -> bool {
         TEST_WAITING.lock().unwrap().contains(&req.target_agent)
     }
-    fn agent_unavailable(&self, _: &Store, _: &ReactiveHandler, target: &str) -> bool {
+    fn agent_unavailable(&self, _: &ReactiveHandler, target: &str) -> bool {
         TEST_LIMITED.lock().unwrap().iter().any(|a| a == target)
     }
     fn hold_relayed<'a>(&'a self, _: &'a InjectionRequest) -> BoxFuture<'a, bool> {
         Box::pin(async { false })
     }
     fn settle_files(&self, _: &InjectionRequest, _: bool) {}
-    fn resolve_transcript_request_tier_fields(&self, _: &Arc<Store>, _: &mut InjectionRequest) {}
+    fn resolve_transcript_request_tier_fields(&self, _: &mut InjectionRequest) {}
+    fn resend_landed(&self, _: Option<&str>) {}
+    fn remember_arrival(&self, _: &InjectionRequest) {}
     fn fetch_files<'a>(
         &'a self,
         _: &'a str,
@@ -212,11 +223,10 @@ mod tests {
     #[tokio::test]
     async fn the_steps_a_lost_registration_falls_back_to_hold_nothing_and_fetch_nothing() {
         let not_ready: &dyn ServerHooks = &NotReady;
-        let store = Arc::new(Store::open_in_memory().unwrap());
         let mut r = req();
         assert!(!not_ready.hold_relayed(&r).await);
         not_ready.settle_files(&r, false);
-        not_ready.resolve_transcript_request_tier_fields(&store, &mut r);
+        not_ready.resolve_transcript_request_tier_fields(&mut r);
         not_ready.prepare_files(&mut r).await;
         assert!(!r.is_transcript_request && r.files.is_none() && r.files_delivery.is_none());
         let http = reqwest::Client::new();
@@ -232,10 +242,9 @@ mod tests {
     #[tokio::test]
     async fn the_steps_leave_a_message_with_no_files_and_no_transcript_request_alone() {
         let steps = installed().unwrap();
-        let store = Arc::new(Store::open_in_memory().unwrap());
         let mut r = req();
         r.message = "plain words".into();
-        steps.resolve_transcript_request_tier_fields(&store, &mut r);
+        steps.resolve_transcript_request_tier_fields(&mut r);
         steps.settle_files(&r, false);
         steps.prepare_files(&mut r).await;
         assert!(!r.is_transcript_request);
