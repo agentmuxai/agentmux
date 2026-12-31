@@ -1462,3 +1462,52 @@ fn timing_a_pass_over_a_long_record() {
     let r = f.run();
     eprintln!("TIMING pass over 3000 versions: {:?} ({r:?})", t.elapsed());
 }
+
+// ── A new account's folder is never left without the notes ─────────────
+
+/// An agent with many notes started under a new account with none of them: the pass was out of time before it wrote one.
+#[test]
+fn a_new_account_folder_is_filled_though_the_budget_is_spent() {
+    let f = fixture();
+    f.put("MEMORY.md", "index");
+    f.put("topic.md", "fact");
+    f.run();
+    let new_config = tempfile::tempdir().unwrap();
+    let cfg = new_config.path().display().to_string();
+    let r = reconcile_before_spawn(
+        &f.fs,
+        &f.store,
+        &SpawnMemory { uid: UID, provider: "claude", config_dir: Some(&cfg), cwd: CWD, overridden: false, history_stores: Some(&[]) },
+        Duration::ZERO,
+    );
+    assert!(!r.deferred, "{r:?}");
+    assert_eq!(r.written, 2, "{r:?}");
+    assert_eq!(std::fs::read_to_string(Fixture::dir_for(&cfg).join("topic.md")).unwrap(), "fact");
+}
+
+/// A folder AgentMux leaves alone, because others work in it too, is brought to a new account's copy of it at the agent's
+/// first start there. What the agent removes from that copy later stays removed.
+#[test]
+fn a_shared_folder_comes_along_to_a_new_account() {
+    let f = fixture();
+    let mut other = crate::backend::storage::agents::test_agent_def("other", "other", "claude", "agent", 1, "");
+    other.working_directory = format!("{CWD}/sub");
+    f.store.agent_def_insert(&mut other).unwrap();
+    f.put("MEMORY.md", "index");
+    f.put("topic.md", "fact");
+    log_start(&f, &f.cfg(), CWD);
+
+    let new_config = tempfile::tempdir().unwrap();
+    let cfg = new_config.path().display().to_string();
+    let r = f.run_in(&cfg);
+    assert_eq!((r.skipped, r.written), (Some("shared directory"), 2), "{r:?}");
+    let new = Fixture::dir_for(&cfg);
+    assert_eq!(std::fs::read_to_string(new.join("MEMORY.md")).unwrap(), "index");
+    assert_eq!(std::fs::read_to_string(new.join("topic.md")).unwrap(), "fact");
+
+    log_start(&f, &cfg, CWD);
+    std::fs::remove_file(new.join("MEMORY.md")).unwrap();
+    std::fs::remove_file(new.join("topic.md")).unwrap();
+    assert_eq!(f.run_in(&cfg).written, 0, "not brought a second time");
+    assert!(!new.join("topic.md").exists());
+}
