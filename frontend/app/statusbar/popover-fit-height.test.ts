@@ -18,6 +18,7 @@ const PANELS = [
     "BackendStatus",
     "CpuCoresPopover",
     "DiskVolumesPopover",
+    "FactoryStatus",
     "GpuPanel",
     "HistoryUsagePopover",
     "HostPopover",
