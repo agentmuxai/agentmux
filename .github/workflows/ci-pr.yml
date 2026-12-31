@@ -3,8 +3,10 @@ name: CI (PR) — compile tests + run
 # Compiles and tests every pull request, so that a break shows before the merge and not in the next nightly
 # (ci-nightly-build.yml, which covers the whole workspace on all three platforms).
 # The `rust` job leaves agentmux-cef out: its C++ build alone took the job's whole time. That crate has jobs of its own,
-# `cef-windows` and `cef-crate`. A crate that no other one pulls in needs its own `-p` in the `rust` job.
+# `cef-windows` and `cef-crate`. A crate that no other one pulls in must be in the crate lists itself: CRATES in
+# scripts/ci-nextest-run.sh and the `-p` lines in this file.
 # Branch protection requires "CI required" and never a single leg: a skipped leg reports under another name (#3506).
+# Standard GitHub-hosted runners only: they are free on public repositories, larger ones are billed.
 
 on:
   pull_request:
