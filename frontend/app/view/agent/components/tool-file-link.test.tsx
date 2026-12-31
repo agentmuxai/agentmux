@@ -107,6 +107,14 @@ describe("the file link on a tool row", () => {
         expect(h.said.mock.calls[0][0].message).toBe("/gone.ts was never written: the call didn't go through.");
     });
 
+    it("does not say a failed read never wrote its file", async () => {
+        h.list.mockResolvedValue({ error: { kind: "not_found" } });
+        const { links } = row(call("Read", { file_path: "/no.ts" }, { status: "failed" }), HOST);
+        fireEvent.click(links()[0]);
+        await settle();
+        expect(h.said.mock.calls[0][0].message).toBe("/no.ts isn't there.");
+    });
+
     it("leaves a container agent's file to srv, and reads nothing here", async () => {
         const { links } = row(call("Read", { file_path: "/workspace/a.ts" }), { ...HOST, confined: true });
         fireEvent.click(links()[0]);

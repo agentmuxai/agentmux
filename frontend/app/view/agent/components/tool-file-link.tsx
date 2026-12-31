@@ -7,17 +7,22 @@ import { openPathLink } from "@/app/element/link-destinations";
 import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
 import { takeFloatRequest } from "@/app/store/float-modifier";
-import { pushNotification } from "@/app/store/global";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { createMemo, For, type JSX } from "solid-js";
 import { toolFilesOf, type ToolFile } from "../../../agent-model/tool-files";
-import { toolNameOf } from "../../../agent-model/tool-descriptors";
+import { CHANGES_FILES, toolNameOf } from "../../../agent-model/tool-descriptors";
 import type { ToolNode } from "../../../agent-model/types";
 import type { WriterTag } from "../../../agent-model/node-types";
-import { openInEditorBeside, resolveAgentPath, useAgentPaneFiles, type AgentPaneFiles } from "../agent-open-in-editor";
+import { openInEditorBeside, resolveAgentPath, sayOpenFailed, useAgentPaneFiles, type AgentPaneFiles } from "../agent-open-in-editor";
 
-const FOLDER_TOOLS = new Set(["LS", "list_directory", "list_dir", "ReadFolder", "Grep", "grep"]);
+const FOLDER_TOOLS = new Set(["LS", "list_directory", "list_dir", "ReadFolder"]);
+
+/** What a link says it does. A search's path may be one file or a folder, so it promises neither. */
+function linkText(tool: string): "toolFile.openFolder" | "toolFile.openPath" | "toolFile.open" {
+    if (tool === "Grep" || tool === "grep") return "toolFile.openPath";
+    return FOLDER_TOOLS.has(tool) ? "toolFile.openFolder" : "toolFile.open";
+}
 
 /** What is at `path`. Only srv saying so makes it missing or a file; anything else is left to `openPathLink`. */
 async function lookAt(path: string): Promise<"missing" | "file" | "other"> {
@@ -30,24 +35,14 @@ async function lookAt(path: string): Promise<"missing" | "file" | "other"> {
     }
 }
 
-function say(message: string): void {
-    pushNotification({
-        icon: "fa-triangle-exclamation",
-        title: t("toolFile.failed"),
-        message,
-        timestamp: new Date().toISOString(),
-        type: "info",
-        expiration: Date.now() + 10_000,
-    });
-}
-
-function missingText(path: string, status: ToolNode["status"]): string {
-    if (status === "running") return t("toolFile.notYet", { path });
+function missingText(path: string, node: ToolNode): string {
+    const { status } = node;
+    if (status === "running" || status === "pending_approval" || status === "awaiting_answer") return t("toolFile.notYet", { path });
     if (status === "success") return t("toolFile.gone", { path });
-    return t("toolFile.notWritten", { path });
+    return t(CHANGES_FILES.has(toolNameOf(node)) ? "toolFile.notWritten" : "toolFile.missing", { path });
 }
 
-async function openToolFile(files: AgentPaneFiles, file: ToolFile, status: ToolNode["status"]): Promise<void> {
+async function openToolFile(files: AgentPaneFiles, file: ToolFile, node: ToolNode): Promise<void> {
     const floating = takeFloatRequest();
     try {
         // A container agent's path is its own: srv finds it in the agent's folders, or says why not.
@@ -57,11 +52,11 @@ async function openToolFile(files: AgentPaneFiles, file: ToolFile, status: ToolN
         }
         const path = resolveAgentPath(file.path, files.baseDir);
         const there = await lookAt(path);
-        if (there === "missing") say(missingText(path, status));
+        if (there === "missing") sayOpenFailed(missingText(path, node));
         else if (there === "file") await openInEditorBeside(files, path, { floating, line: file.line });
         else await openPathLink(path, { floating, line: file.line });
     } catch (err) {
-        if (!(err as { told?: boolean } | null)?.told) say(err instanceof Error ? err.message : String(err));
+        if (!(err as { told?: boolean } | null)?.told) sayOpenFailed(err instanceof Error ? err.message : String(err));
     }
 }
 
@@ -90,14 +85,13 @@ export function ToolDetail(props: { node: ToolNode; detail: string }): JSX.Eleme
         const foreign = (props.node as WriterTag).fromContainer && !files?.confined;
         return files && !foreign ? pieces(props.detail, toolFilesOf(props.node)) : [props.detail];
     });
-    const label = (file: ToolFile): string =>
-        t(FOLDER_TOOLS.has(toolNameOf(props.node)) ? "toolFile.openFolder" : "toolFile.open", { path: file.path });
+    const label = (file: ToolFile): string => t(linkText(toolNameOf(props.node)), { path: file.path });
     const open = (e: Event, file: ToolFile): void => {
         // The row opens and closes on a click: this one is for the file.
         e.stopPropagation();
         e.preventDefault();
         const files = paneFiles();
-        if (files) void openToolFile(files, file, props.node.status);
+        if (files) void openToolFile(files, file, props.node);
     };
     return (
         <For each={parts()}>

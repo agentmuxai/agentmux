@@ -585,6 +585,8 @@
     "agentOpenInEditor.label": "Open in editor",
     "toolFile.open": "Open {{path}} in the Editor",
     "toolFile.openFolder": "Open {{path}} in Files",
+    "toolFile.openPath": "Open {{path}}",
+    "toolFile.missing": "{{path}} isn't there.",
     "toolFile.gone": "{{path}} isn't there any more.",
     "toolFile.notWritten": "{{path}} was never written: the call didn't go through.",
     "toolFile.notYet": "{{path}} isn't there yet.",

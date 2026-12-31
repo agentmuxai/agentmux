@@ -76,7 +76,7 @@ export function mcpDisplayName(name: string): string | null {
 
 /** A file tool's path, under whichever name its harness gives it. */
 export const pathOf = (p: Record<string, any>): string =>
-    p.file_path || p.notebook_path || p.absolute_path || p.AbsolutePath || p.TargetFile || p.path || "";
+    p.file_path || p.notebook_path || p.absolute_path || p.AbsolutePath || p.TargetFile || p.DirectoryPath || p.path || "";
 
 /** The files of a patch (`changes: [{path, kind}]`). */
 export function changedPaths(params: Record<string, any>): string[] {
@@ -88,6 +88,11 @@ export function changedPaths(params: Record<string, any>): string[] {
 export function changeName(path: string, count: number): string {
     return count > 1 ? (path.split(/[\\/]/).pop() ?? path) : path;
 }
+
+const WRITE_NAMES = ["Write", "write", "write_file", "WriteFile", "write_to_file"];
+const EDIT_NAMES = ["Edit", "edit", "str_replace_editor", "multiedit", "MultiEdit", "NotebookEdit", "replace", "StrReplaceFile", "replace_file_content"];
+/** The calls that change a file: a failed one may be why its file isn't there. */
+export const CHANGES_FILES: ReadonlySet<string> = new Set([...WRITE_NAMES, ...EDIT_NAMES, "FileChange"]);
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 
@@ -156,7 +161,7 @@ export const TOOL_DESCRIPTORS: readonly ToolDescriptor[] = [
     // Documents: read from the top.
     { names: ["Read", "read", "read_file", "ReadFile", "view_file"], icon: "📖", detail: pathOf, detailIsPath: true, scroll: "top" },
     {
-        names: ["Write", "write", "write_file", "WriteFile", "write_to_file"],
+        names: WRITE_NAMES,
         icon: "📝",
         detail: pathOf,
         detailIsPath: true,
@@ -167,7 +172,7 @@ export const TOOL_DESCRIPTORS: readonly ToolDescriptor[] = [
                 : { label: "written", variant: "written" },
     },
     {
-        names: ["Edit", "edit", "str_replace_editor", "multiedit", "MultiEdit", "NotebookEdit", "replace", "StrReplaceFile", "replace_file_content"],
+        names: EDIT_NAMES,
         icon: "✏️",
         detail: pathOf,
         detailIsPath: true,

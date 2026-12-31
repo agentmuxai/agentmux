@@ -15,6 +15,7 @@
 import { IconButton } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { takeFloatRequest } from "@/app/store/float-modifier";
+import { pushNotification } from "@/app/store/global";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { showOpenedPane } from "@/app/util/show-opened-pane";
@@ -79,6 +80,17 @@ export async function openInEditorBeside(
     if (!floating) await showOpenedPane(opened);
 }
 
+export function sayOpenFailed(message: string): void {
+    pushNotification({
+        icon: "fa-triangle-exclamation",
+        title: t("toolFile.failed"),
+        message,
+        timestamp: new Date().toISOString(),
+        type: "info",
+        expiration: Date.now() + 10_000,
+    });
+}
+
 /** The button, for a Markdown preview's top-right actions; nothing outside a host agent's pane. */
 export function OpenInEditorButton(props: { path: string }): JSX.Element {
     const files = useAgentPaneFiles();
@@ -94,7 +106,7 @@ export function OpenInEditorButton(props: { path: string }): JSX.Element {
                         // Inside the tool's panel: a click here isn't a click on the tool.
                         e.stopPropagation();
                         openInEditorBeside(f(), props.path, { floating: takeFloatRequest() }).catch((err) =>
-                            console.warn("[agent] couldn't open the file in an editor", err)
+                            sayOpenFailed(err instanceof Error ? err.message : String(err))
                         );
                     }}
                 />
