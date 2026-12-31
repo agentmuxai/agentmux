@@ -832,7 +832,7 @@ pub(crate) fn unique_skill_slug(name: &str, used: &mut HashSet<String>) -> Strin
 }
 
 mod edited_startup_file;
-pub use edited_startup_file::managed_file;
+pub use edited_startup_file::{managed_file, retire_startup_file, startup_file_holds};
 use edited_startup_file::{find_edit, hand_over_claude_md, keep_copy, offer_side_file, write_ours, written_text_whole, Found};
 mod managed_skill_files;
 pub use managed_skill_files::{

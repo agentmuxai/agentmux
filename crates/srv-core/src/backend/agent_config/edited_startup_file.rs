@@ -7,7 +7,8 @@
 use sha2::{Digest, Sha256};
 
 use super::{
-    ClaudeMdOwnershipMarker, AGENTMUX_MEMORY_FILENAME, CLAUDE_MD_IMPORT_MARKER_COMMENT, CLAUDE_MD_OWNERSHIP_MARKER_PATH,
+    ClaudeMdOwnershipMarker, AGENTMUX_MEMORY_FILENAME, CLAUDE_MD_IMPORT_MARKER_COMMENT, CLAUDE_MD_MANAGED_MARKER,
+    CLAUDE_MD_OWNERSHIP_MARKER_PATH, STARTUP_INSTRUCTIONS_MANAGED_MARKER,
 };
 use crate::backend::workdir_fs::Workdir;
 
@@ -107,6 +108,27 @@ fn back_up(base_path: &std::path::Path, wd: &Workdir, what: &str, filename: &str
             false
         }
     }
+}
+
+/// Does `filename` hold `body` as it was just composed?
+pub fn startup_file_holds(base_path: &std::path::Path, filename: &str, body: &str) -> bool {
+    let text = std::fs::read_to_string(base_path.join(filename)).unwrap_or_default();
+    text.replace("\r\n", "\n").contains(body.replace("\r\n", "\n").trim_end())
+}
+
+/// Takes a startup file with AgentMux's marker out of the harness's sight: saved whole in `.claude/`, then removed.
+/// `Ok(false)`: there is none, or it is a person's.
+pub fn retire_startup_file(base_path: &std::path::Path, filename: &str) -> std::io::Result<bool> {
+    let wd = Workdir::open(base_path)?;
+    let Ok(text) = std::fs::read_to_string(wd.resolve(filename)?) else { return Ok(false) };
+    if ![CLAUDE_MD_MANAGED_MARKER, STARTUP_INSTRUCTIONS_MANAGED_MARKER].iter().any(|marker| text.starts_with(marker)) {
+        return Ok(false);
+    }
+    if !back_up(base_path, &wd, "earlier", filename, &text) {
+        return Err(std::io::Error::other("it could not be saved first"));
+    }
+    wd.remove_file(filename)?;
+    Ok(true)
 }
 
 /// The most cells the comparison of two texts may take.

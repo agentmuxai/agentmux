@@ -16,6 +16,18 @@ fn set_text(store: &Store, agent: &str, text: &str) {
     store.agent_content_set(&content).unwrap();
 }
 
+/// The one Global Memory entry, marked for no limited provider.
+fn set_rule(store: &Store, text: &str) {
+    let bundle = json!({ "id": "g-rules", "name": "Rules", "is_global": true, "instructions": text });
+    store.bundle_upsert(&serde_json::from_value(bundle).unwrap()).unwrap();
+}
+
+/// The files AgentMux keeps in `.claude/` when it replaces or removes one.
+fn kept(dir: &Path) -> Vec<String> {
+    let files = std::fs::read_dir(dir.join(".claude")).into_iter().flatten().flatten().map(|e| e.path());
+    files.filter(|p| p.extension().is_some_and(|x| x == "bak")).map(|p| std::fs::read_to_string(p).unwrap()).collect()
+}
+
 fn add_agent(store: &Store, id: &str, provider: &str, runs: &str) {
     let mut def = crate::backend::storage::agents::test_agent_def(id, id, provider, runs, 1, "");
     store.agent_def_insert(&mut def).unwrap();
@@ -73,8 +85,7 @@ fn a_changed_global_memory_rule_arrives_at_the_next_start() {
     in_folder(|dir| {
         let store = store_with("codex", "host");
         for rule in ["rule one", "rule two"] {
-            let bundle = json!({ "id": "g-rules", "name": "Rules", "is_global": true, "instructions": rule });
-            store.bundle_upsert(&serde_json::from_value(bundle).unwrap()).unwrap();
+            set_rule(&store, rule);
             start(&store, "a1", "host", dir).unwrap();
         }
         let now = read(dir, "AGENTS.md");
@@ -94,10 +105,7 @@ fn an_old_file_is_kept_beside_the_new_one_once() {
             start(&store, "a1", "host", dir).unwrap();
             assert!(read(dir, "AGENTS.md").contains(text));
         }
-        let files = std::fs::read_dir(dir.join(".claude")).unwrap().flatten().map(|e| e.path());
-        let kept: Vec<_> = files.filter(|p| p.extension().is_some_and(|x| x == "bak")).collect();
-        assert_eq!(kept.len(), 1, "one copy, of the old file: {kept:?}");
-        assert_eq!(std::fs::read_to_string(&kept[0]).unwrap(), old);
+        assert_eq!(kept(dir), [old], "one copy, of the old file");
     });
 }
 
@@ -151,5 +159,72 @@ fn a_claude_agent_and_another_in_one_folder_each_keep_their_own_file() {
         assert_eq!(start(&store, "a1", "host", dir), Ok(true));
         assert_eq!(read(dir, "CLAUDE.md"), claude);
         assert!(read(dir, "AGENTS.md").contains("text one"));
+    });
+}
+
+/// opencode is on a limited provider, and the entry is not marked for it.
+#[test]
+fn a_limited_agent_gets_no_unmarked_entry_and_its_old_one_goes() {
+    in_folder(|dir| {
+        let store = store_with("opencode", "host");
+        set_rule(&store, "rule two");
+        std::fs::write(dir.join("AGENTS.md"), format!("{MARKER}\n\n# Memory\nrule one\n")).unwrap();
+        start(&store, "a1", "host", dir).unwrap();
+        let now = read(dir, "AGENTS.md");
+        assert!(now.contains("text one") && !now.contains("rule one") && !now.contains("rule two"), "{now}");
+    });
+}
+
+/// Edited, and the copy to compare it with is gone: other agents' files are left then, a limited one's is not.
+#[test]
+fn a_limited_agents_edited_file_is_saved_and_written_anew() {
+    in_folder(|dir| {
+        let store = store_with("opencode", "host");
+        start(&store, "a1", "host", dir).unwrap();
+        let edited = read(dir, "AGENTS.md").replace("text one", "text one, and mine");
+        std::fs::write(dir.join("AGENTS.md"), &edited).unwrap();
+        std::fs::remove_file(dir.join(".claude/.agentmux-written-AGENTS.md")).unwrap();
+        set_text(&store, "a1", "text two");
+        start(&store, "a1", "host", dir).unwrap();
+        let now = read(dir, "AGENTS.md");
+        assert!(now.contains("text two") && !now.contains("text one"), "{now}");
+        assert_eq!(kept(dir), [edited]);
+    });
+}
+
+/// pi reads `CLAUDE.md` beside its own `AGENTS.md`.
+#[test]
+fn an_earlier_file_of_ours_that_a_limited_harness_reads_is_taken_away() {
+    let ours = "<!-- agentmux:managed-claude-md -->\n\nrule one\n";
+    for (claude_md, stays) in [(ours, false), ("# My project\n", true)] {
+        in_folder(|dir| {
+            let store = store_with("pi", "host");
+            std::fs::write(dir.join("CLAUDE.md"), claude_md).unwrap();
+            start(&store, "a1", "host", dir).unwrap();
+            assert_eq!(dir.join("CLAUDE.md").exists(), stays, "{claude_md}");
+            assert_eq!(kept(dir).len(), usize::from(!stays));
+        });
+    }
+}
+
+#[test]
+fn a_file_of_the_folders_other_agent_is_not_taken_away() {
+    in_folder(|dir| {
+        let store = store_with("pi", "host");
+        add_agent(&store, "c1", "claude", "host");
+        let meta = [("agentId", json!("c1")), ("cmd:cwd", json!(dir.to_string_lossy()))];
+        let mut pane = Block {
+            oid: "5d0e7a21-3b64-4c9f-9a18-6e2f7c1b8d03".to_string(),
+            parentoref: String::new(),
+            version: 0,
+            runtimeopts: None,
+            stickers: None,
+            meta: meta.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+            subblockids: None,
+        };
+        store.insert(&mut pane).unwrap();
+        std::fs::write(dir.join("CLAUDE.md"), "<!-- agentmux:managed-claude-md -->\n\nrule one\n").unwrap();
+        start(&store, "a1", "host", dir).unwrap();
+        assert!(dir.join("CLAUDE.md").exists());
     });
 }
