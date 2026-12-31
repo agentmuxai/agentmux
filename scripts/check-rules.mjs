@@ -244,7 +244,13 @@ function main() {
 
     const base = baseRef(root);
     if (!base) return;
-    const touched = evidenceTouched(rules, read, git("diff", "-U1", git("merge-base", base, "HEAD").trim(), "--", "*.rs"));
+    let diff;
+    try {
+        diff = git("diff", "-U1", git("merge-base", base, "HEAD").trim(), "--", "*.rs");
+    } catch {
+        return; // a shallow checkout has no merge base: the note is left out, and the check stands
+    }
+    const touched = evidenceTouched(rules, read, diff);
     if (touched.length) {
         console.log(`This change touches the test or proof of ${touched.join(", ")}. Break each rule once, watch its test fail, and say so in the pull request.`);
     }

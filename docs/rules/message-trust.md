@@ -317,7 +317,7 @@ A sensitive message that does not stop has a proven label or a verified review s
 
 ### TRUST-34
 
-A held message from another computer comes back with the check result it was held with.
+A held message from another computer comes back with the result of its sender check.
 
 - **Why:** A signature runs out in minutes, and a message can be held for a day.
 - **Without it:** A proven message would come back as unproven, or the other way round.
