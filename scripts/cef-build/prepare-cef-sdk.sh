@@ -74,7 +74,7 @@ fi
 mkdir -p "$work/kit"
 # GNU tar warns about the extended keywords a tar made on macOS leaves; bsdtar (macOS) has no such option and no warning.
 tar_quiet=""
-if tar --version 2>/dev/null | grep -q "GNU tar"; then tar_quiet="--warning=no-unknown-keyword"; fi
+if grep -q "GNU tar" <<< "$(tar --version 2>/dev/null)"; then tar_quiet="--warning=no-unknown-keyword"; fi
 # shellcheck disable=SC2086
 tar $tar_quiet -xzf "$archive" -C "$work/kit"
 # One top folder, named by the kit.
