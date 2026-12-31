@@ -1,21 +1,11 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Who may release a message that is waiting on the person (`TIER=sensitive`, `ESCALATE=required`): the one rule, in one place.
+//! Who may release a message that waits for the person: TRUST-37 to TRUST-42 in docs/rules/message-trust.md. The lead of the
+//! receiving agent may confirm it, dismiss it or pass it on, and [`may_confirm`] alone decides about a confirm.
 //!
-//! A message whose sender was not proven, and that asks for something sensitive, waits. Its first reader is the receiving agent's
-//! lead, who may confirm it, dismiss it or pass it to the person. A confirm is allowed only when every one of these holds, and no
-//! other input can make it so:
-//!
-//! - the caller is the lead of the agent the message waits on, and is not the message's sender;
-//! - no check srv made of the message failed, whatever its label says: the label is one word for all the checks. When it is
-//!   not known which failed, the person decides;
-//! - the sender's trust is one of the two that mean "nothing was checked" (`self-declared`, `network-claimed`): any proven or failed
-//!   label, another person's agent included, keeps the message with the person;
-//! - srv matched the sender to a record it holds itself (a drone's run, a running agent, a task);
-//! - the message asks for none of the things the person keeps: a release, a deploy, spending, deleting a secret, a credential value.
-//!
-//! A trust label this code does not know is refused, so a label added later is kept with the person until it is named here.
+//! The person also keeps a message that asks for a credential value, and one with a trust label this code does not know, so
+//! a label added later stays with the person until it is named here.
 
 use super::types::FailedChecks;
 

@@ -97,51 +97,9 @@ fn service_tier(req: &InjectionRequest) -> Option<TierDecision> {
     Some(TierDecision { effective_tier, requires_stop: effective_tier == "sensitive" })
 }
 
-// Determine effective jekt tier.
-// Escalation rules (spec §5.2, extended by
-// SPEC_JEKT_TRUST_LAYER_COMPLETION_2026_08_13.md §2.2, by
-// SPEC_JEKT_REAGENT_TRUST_RELAXATION_2026_08_14.md §1 for the
-// network-tier exception below, and NARROWED by
-// SPEC_JEKT_SENSITIVE_TIER_NARROWING_2026_08_15.md — repo-owner-
-// confirmed directly in a live conversation, not a jekt/muxbus claim):
-//   1. WAN delivery, a reagent signature was present but failed, or
-//      was valid only under an untrusted key such as `reagent-v1-dev`
-//      (SIG=invalid) → always SENSITIVE, regardless of declared tier
-//      or keyword content. No reagent signature at all is NOT this
-//      case; that is rule 5's default. Failed LAN and WAN-instance
-//      checks are their own forcing rules below.
-//   1b. WAN delivery, sender verified via reagent's pinned Ed25519
-//      key (`reagent_verified == Some(true)`) → NOT forced to
-//      SENSITIVE by delivery tier alone. As of the 2026-08-15
-//      narrowing this is NOT a distinct check anymore — it's simply
-//      rule 1 not matching (`Some(true)` isn't `Some(false)`).
-//      `Some(true)` only ever means a trusted key:
-//      the verifiers use `verify_trusted_reagent_jekt`, and
-//      `deliver_audited` downgrades any other key to `Some(false)`.
-//      Rules 3/4 below still apply on top: a verified reagent
-//      message that declares SENSITIVE or matches the keyword scan
-//      still escalates.
-//   2. Host check failed, on any delivery tier (the claimed sender
-//      has a host key on file and the signature is missing or wrong,
-//      or it is a slug its agent was renamed from) → always
-//      SENSITIVE (see `sig_verified` on `InjectionRequest` for
-//      exactly when this applies vs. is skipped). Same "an active
-//      verification FAILURE is the red flag, not mere absence of
-//      one" logic as rule 1 — this rule was already scoped that way.
-//   3. Declared SENSITIVE (any tier) → SENSITIVE.
-//   4. Keyword match (any tier) → SENSITIVE.
-//   5. Otherwise → use declared tier (default: coord). This is now
-//      reachable by ordinary unverified LAN/WAN traffic with clean
-//      content — `TRUST` in the marker is UNCHANGED by this
-//      narrowing (still reads `network-claimed`, still exactly as
-//      forgeable as ever); only whether that lack of proof alone
-//      is sufficient grounds to interrupt the human has changed.
-/// Decide the effective jekt tier and whether it stops the receiver.
-///
-/// `pub` since P4a: `Message inbox` renders a held message's marker with the
-/// same decision a delivery makes (`reactive::held_request::held_marker`), so
-/// `ESCALATE=` in an inbox reply can never disagree with what a delivery would
-/// have shown.
+/// Decides the tier a message gets and whether it stops the receiver: TRUST-20 to TRUST-31 in docs/rules/message-trust.md.
+/// A declared `sensitive` and a keyword match make it sensitive too, also from a proven sender. `Message inbox` asks this
+/// function for a held message (`reactive::held_request::held_marker`), so its `ESCALATE=` can't differ from a delivery's.
 pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
     // Checked first, so no keyword, transcript request or declared tier can raise it.
     if req.unproven {
@@ -166,15 +124,8 @@ pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
     let declared_tier = req.jekt_tier.as_ref();
     let delivery_tier = req.delivery_tier.as_deref().unwrap_or("host");
     let is_network_tier = delivery_tier == "wan" || delivery_tier == "lan";
-    // A reagent_sig that was PRESENT but didn't verify — someone tried to
-    // forge it. `reagent_verified` is WAN-only by construction
-    // (`sync_agent_reactive`/`verify_reagent_signature` never compute it
-    // off the WAN tier, so it's always `None` for LAN — reagent is a
-    // WAN-only service sender, this never applied to LAN). A signature
-    // that verified only under a key other than the trusted production
-    // key IS this case (it arrives as `Some(false)`, see
-    // `deliver_audited`); absence of a signature attempt (`None`) falls
-    // through to rule 5 like any other self-declared sender.
+    // `Some(false)`: a signature was there and failed, or held only under a key other than the production one
+    // (`deliver_audited`). With no signature it is `None`, which forces nothing. Only the WAN tier checks it.
     let is_network_tier_sig_invalid = is_network_tier && req.reagent_verified == Some(false);
     // A lan_sig that was PRESENT, whose claimed sender's public key WAS
     // found, but didn't cryptographically verify — a specific agent's
@@ -189,15 +140,9 @@ pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
     // its owner has revoked — the key is known to be out of its owner's
     // control — is forced sensitive, like `SIG=invalid`.
     let is_wan_sig_invalid = delivery_tier == "wan" && req.wan_check().forces_sensitive();
-    // SPEC_JEKT_TRANSCRIPT_REQUEST_TIER_RULES_2026_08_22.md rule 1: a
-    // transcript_request (muxspect Phase B/C's LAN/WAN conversation-
-    // visibility protocol) is forced sensitive unconditionally, on any
-    // tier, regardless of trust — the existing credential/destructive-
-    // keyword scan (is_sensitive_message) doesn't catch a content-
-    // disclosure *request* at all. `req.is_transcript_request` is
-    // server-computed in `handle_reactive_inject` by re-parsing
-    // `message` itself (never attacker-settable — see its own doc
-    // comment), so this can't be spoofed by a client claiming/denying it.
+    // A transcript request is sensitive also from a proven sender: the keyword scan can't see a request for content. srv reads
+    // `is_transcript_request` from `message` itself, so a sender can't deny it
+    // (SPEC_JEKT_TRANSCRIPT_REQUEST_TIER_RULES_2026_08_22.md rule 1).
     let is_sensitive = is_network_tier_sig_invalid // TRUST-24: A review notice whose signature is wrong or too old is sensitive.
         // TRUST-21: A message whose local network check failed is sensitive.
         || is_lan_sig_invalid
@@ -218,18 +163,8 @@ pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
         })
     };
     let is_cryptographically_verified = is_cryptographically_verified(req, delivery_tier);
-    // SPEC_JEKT_TRANSCRIPT_REQUEST_TIER_RULES_2026_08_22.md rule 2: the
-    // ONE named exception to the verified-sender relaxation above. A
-    // transcript_request's ESCALATE=required is not relaxed by a
-    // verified sender when the RESPONDING agent's own
-    // conversation_visibility is `ask` (or `trusted_peers` with a
-    // non-allow-listed requester) — `req.transcript_request_escalate_forced`,
-    // resolved by the server (`resolve_transcript_request_tier_fields`)
-    // against that agent's own setting before the marker is rendered,
-    // and meaningful only with `is_transcript_request`. A valid signature
-    // answers *who is asking*, not *whether to disclose this content* —
-    // identity proof alone doesn't relax that question, unlike every
-    // other TIER=sensitive case above.
+    // Proof says who asks, not whether to disclose: a transcript request stops also for a proven sender when the receiving
+    // agent's own `conversation_visibility` wants that (`resolve_transcript_request_tier_fields`; same spec, rule 2).
     let requires_stop = is_sensitive
         // TRUST-31: A sensitive message from a sender nothing has proven stops the receiving agent.
         && (!is_cryptographically_verified || req.transcript_request_escalate_forced);
@@ -245,28 +180,9 @@ pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
 /// Whether this message's sender is verified on some tier, with no failed verdict anywhere. The one reading of it: the stop rule
 /// (`decide_tier`) and the files rule (`srv` `jekt_files::sender_verified`) both ask this.
 pub fn is_cryptographically_verified(req: &InjectionRequest, delivery_tier: &str) -> bool {
-    // Whether TIER=sensitive should actually STOP the receiving agent and
-    // require human confirmation, vs. just carry the tag for visual
-    // indication (SPEC_JEKT_SENSITIVE_TIER_VERIFIED_SENDER_NO_STOP_2026_08_17.md,
-    // repo-owner-confirmed directly in a live conversation, same channel
-    // this policy's own STOP rule already treats as authoritative).
-    //
-    // Cryptographic proof of identity is what the STOP rule guards the
-    // absence of (a spoofed jekt followed by a spoofed "confirmation").
-    // Once this message's sender is verified on some tier (host
-    // `sig_verified`, reagent `reagent_verified` under the trusted key,
-    // `lan_verified`, cross-channel `channel_verified`
-    // (SPEC_JEKT_CROSS_CHANNEL_TRUST_2026_09_02.md §D3), or `wan_verified`
-    // from an `approved` or `new` install, W3-S §2.6), that attack is
-    // ruled out, whatever made the message sensitive (a declared tier, or
-    // a keyword in content a verified sender may legitimately discuss).
-    //
-    // Any failed verdict vetoes the relaxation (`failed_checks`), so it never
-    // covers an active-forgery case and another tier's success can't
-    // cancel a failure. A failed `channel_verified` is not a forcing rule
-    // above, but it still blocks the relaxation. A revoked install is
-    // forcing, above; a WAN verdict with no instance relaxes nothing.
-    // (see https://docs.agentmux.ai/internals/jekt-protocol/)
+    // The stop guards against a forged sender, so a proven one lifts it, whatever made the message sensitive
+    // (SPEC_JEKT_SENSITIVE_TIER_VERIFIED_SENDER_NO_STOP_2026_08_17.md). A failed cross-channel check doesn't make a message
+    // sensitive, but it blocks this. A WAN check that names no instance lifts nothing.
     let any_failed = req.failed_checks().any();
     // TRUST-33: A sensitive message that does not stop has a proven label or a verified review signature.
     // A host-tier signature proves the sender only where `jekt_trust` reads it: on the host and channel tiers. On a LAN or WAN
@@ -314,15 +230,9 @@ impl Handler {
         now: u64,
         outcome_on_failure: Option<&str>,
     ) -> Result<(String, Option<String>), InjectionResponse> {
-        // Resolve the target (identity M2, spec §4.4.3): UID first, then a
-        // name held by exactly one live block. A name held by several is
-        // refused WITH the candidates — the only place a collision is
-        // visible is the only place it can be resolved (§5.2). The error
-        // string deliberately does not begin with "agent not found": that
-        // prefix is what `handle_reactive_inject` forwards to other
-        // instances, and a local collision must not be forwarded.
-        // The UID a target resolved by: its own, or the agent's whose
-        // former slug it is. `None` for a name.
+        // A UID first, then a name held by exactly one live block. The error for a name held by several must not begin with
+        // "agent not found": `handle_reactive_inject` forwards on that prefix, and a local collision must not be forwarded.
+        // The UID is the target's own, or that of the agent whose former slug it is; `None` for a name.
         Ok(match self.resolve_target(&req.target_agent) {
             TargetResolution::Uid(b) => (b, Some(req.target_agent.clone())),
             TargetResolution::FormerSlug { block, uid } => (block, Some(uid)),
@@ -414,31 +324,9 @@ impl Handler {
         block_id: &str,
         resolved_by_uid: bool,
     ) -> Result<(), InjectionResponse> {
-        // Recipient-identity check (issue #2695): before delivering, compare
-        // the resolved block's own live, spawn-time-captured identity
-        // (queried via `agent_identity_confirmer`, which goes straight to
-        // the controller — independent of this handler's own agent_to_block
-        // map) against who this jekt is addressed to. Checking agent_to_block
-        // against itself would be a tautology and catch nothing; this is a
-        // genuine second, independently-written source of truth that can
-        // drift from the registry (e.g. a stale registry entry survived a
-        // respawn, or a resync overwrote registration without updating the
-        // block's own field).
-        //
-        // `None` (no confirmer configured, or this controller type doesn't
-        // implement `agent_id()`) is "unverifiable," not "confirmed absent" —
-        // delivery proceeds exactly as before this check existed. Matches
-        // this codebase's existing jekt trust philosophy elsewhere (see the
-        // TRUST=/ESCALATE= rules): only an ACTIVE mismatch is a red flag,
-        // mere absence of proof is not.
-        //
-        // Checked against BOTH the live identity (`agent_identity_confirmer`)
-        // and the stable one (`stable_agent_identity_confirmer`) — a target
-        // resolved via the alias registry is legitimately the stable ID, not
-        // the live display name, and would otherwise always fail this check
-        // once the primary key has moved on post-rename. Either source
-        // reporting a match is sufficient; both reporting `None` is
-        // "unverifiable" exactly as before.
+        // The registry can be stale after a respawn or a resync, so the block's own identity is asked of its controller, a second
+        // source (#2695). Only a mismatch refuses; no answer is not one. The stable id counts as well as the live name: a target
+        // found through the alias registry is the stable id, and would always fail after a rename.
         if !resolved_by_uid
             && (self.agent_identity_confirmer.is_some()
                 || self.stable_agent_identity_confirmer.is_some())
