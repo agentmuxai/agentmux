@@ -180,7 +180,9 @@ impl ProcessWaiter {
             return;
         }
         let inner = self.inner.lock().unwrap();
-        if !inner.spawning_in_progress && !inner.drain_claim && inner.pending_send_messages.is_empty() {
+        // A replacement may have started since the exit was recorded: the tracker is then its own.
+        let replaced = inner.spawn_generation != self.generation;
+        if !replaced && !inner.spawning_in_progress && !inner.drain_claim && inner.pending_send_messages.is_empty() {
             inner.sent.give_unbegun_to_hold();
         }
     }
