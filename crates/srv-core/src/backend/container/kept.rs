@@ -62,6 +62,15 @@ impl ContainerManager {
         })
     }
 
+    /// For a sign-in, which must not stop or replace a container a turn may be in: `None` when `container_name` is not
+    /// running, else whether its login folder is the one `spec` asks for.
+    pub async fn running_with_login(&self, container_name: &str, spec: &ContainerMountSpec) -> Option<bool> {
+        if self.find_container(container_name).await.ok().flatten().as_deref() != Some("running") {
+            return None;
+        }
+        Some(!self.holds_an_unbound_login(container_name, spec).await)
+    }
+
     /// Removes the kept containers of `container_name`, all but `except`.
     pub(super) async fn remove_kept(&self, container_name: &str, except: Option<&str>) {
         let prefix = kept_prefix(container_name);

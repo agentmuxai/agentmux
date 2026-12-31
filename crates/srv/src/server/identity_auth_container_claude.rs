@@ -17,7 +17,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use crate::backend::container::acp_channel::{self, AcpExecSpec, ContainerAcpProcess, DockerExec, ExecApi, ExecRequest, AGENT_USER};
 use crate::backend::container::own_login::CONTAINER_LOGIN_DIR;
 use crate::backend::container::{acp_start, CONTAINER_WORKSPACE_DIR};
-use crate::identity::account_email::{email_from_oauth_dir, organization_name_from_oauth_dir};
+use crate::identity::account_email::{email_from_oauth_dir, organization_id_from_oauth_dir, organization_name_from_oauth_dir};
 use crate::identity::auth_session::{AuthSessionManager, StartSessionResult};
 
 use super::AppState;
@@ -26,18 +26,40 @@ use super::AppState;
 const SIGN_IN_LIMIT: Duration = Duration::from_secs(600);
 
 /// `$1` is the temporary folder the sign-in wrote, `$2` the account's shared login folder. The new file replaces the old
-/// one in a single rename.
+/// one in a single rename, under the CLI's own refresh lock (`.oauth_refresh.lock`, shared by every container of the
+/// account), so a refresh of the old login can't end on top of the new one. A lock older than a minute was abandoned.
+/// The whole fits in the time a short exec is given.
 const COMMIT_SCRIPT: &str = r#"set -e
 [ -f "$1/store/.credentials.json" ] || exit 3
 [ -d "$2" ] || exit 4
 umask 077
-cp "$1/store/.credentials.json" "$2/.credentials.json.agentmux-signin"
-mv -f "$2/.credentials.json.agentmux-signin" "$2/.credentials.json""#;
+lock="$2/.oauth_refresh.lock"
+new="$2/.credentials.json.agentmux-signin"
+tries=0
+until mkdir "$lock" 2>/dev/null; do
+  if [ -n "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then rm -rf "$lock"; continue; fi
+  tries=$((tries+1))
+  [ "$tries" -lt 35 ] || exit 6
+  sleep 0.2
+done
+trap 'rm -f "$new"; rmdir "$lock" 2>/dev/null || true' EXIT
+cp "$1/store/.credentials.json" "$new"
+mv -f "$new" "$2/.credentials.json""#;
+
+/// Removes what a sign-in left when AgentMux ended under it, then makes this one's folders (`$1`).
+const PREPARE_SCRIPT: &str = r#"find /tmp -maxdepth 1 -name 'agentmux-signin-*' -mmin +15 -exec rm -rf {} + 2>/dev/null
+umask 077
+mkdir -p "$1/config" "$1/store""#;
+
+/// The CLI ends by itself after this many seconds, should AgentMux not be there to end it.
+const CLI_LIMIT_SECS: &str = "660";
 
 /// Who a Claude login is for, as far as it says.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct Who {
     pub email: Option<String>,
+    /// The organisation's id, which is what is compared: its name can be changed at the provider.
+    pub organization_id: Option<String>,
     pub organization: Option<String>,
 }
 
@@ -49,7 +71,7 @@ pub(crate) fn signed_in_as(output: &str) -> Option<Who> {
         return None;
     }
     let text = |key: &str| value.get(key).and_then(|v| v.as_str()).map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
-    Some(Who { email: text("email"), organization: text("orgName") })
+    Some(Who { email: text("email"), organization_id: text("orgId"), organization: text("orgName") })
 }
 
 /// Why a login for `got` must not replace the one of an agent whose account is `expected`; `None` when nothing says they
@@ -63,7 +85,7 @@ pub(crate) fn other_account(expected: &Who, got: &Who) -> Option<String> {
             None => email,
         }
     };
-    (differs(&expected.email, &got.email) || differs(&expected.organization, &got.organization)).then(|| {
+    (differs(&expected.email, &got.email) || differs(&expected.organization_id, &got.organization_id)).then(|| {
         format!(
             "You signed in as {}, but this agent's account is {}. Nothing was changed. Sign in again and pick that account.",
             named(got),
@@ -175,15 +197,17 @@ async fn sign_in(
         ("CLAUDE_CONFIG_DIR".to_string(), format!("{folder}/config")),
         ("CLAUDE_SECURESTORAGE_CONFIG_DIR".to_string(), format!("{folder}/store")),
     ];
-    let mkdir = ["mkdir", "-p", "-m", "700", folder.as_str(), &format!("{folder}/config"), &format!("{folder}/store")].map(String::from);
+    let prepare = ["sh", "-c", PREPARE_SCRIPT, "agentmux-prepare", folder.as_str()].map(String::from);
     let mut clean = CleanUp { api: api.clone(), folder: folder.clone(), process: None };
-    let made = api.run_short(request(mkdir.to_vec(), Vec::new())).await.map_err(|e| e.user_message())?;
+    let made = api.run_short(request(prepare.to_vec(), Vec::new())).await.map_err(|e| e.user_message())?;
     if made.exit != Some(0) {
         return Err("Couldn't start the sign-in in the agent's container.".to_string());
     }
 
     let claude = |args: &[&str]| acp_start::harness_argv(&target.command, &args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
-    let spec = AcpExecSpec { argv: claude(&["auth", "login"]), env: env.clone(), working_dir: CONTAINER_WORKSPACE_DIR.to_string() };
+    let mut login = ["timeout", "--foreground", CLI_LIMIT_SECS].map(String::from).to_vec();
+    login.extend(claude(&["auth", "login"]));
+    let spec = AcpExecSpec { argv: login, env: env.clone(), working_dir: CONTAINER_WORKSPACE_DIR.to_string() };
     let launched = acp_channel::launch(api.clone(), spec).await.map_err(|e| e.user_message())?;
     clean.process = Some(launched.process);
     // Readying the container may have taken much of the session's time: the person's starts now.
@@ -224,6 +248,7 @@ async fn sign_in(
     let got = signed_in_as(&status.output).ok_or("The sign-in ended, but Claude doesn't say it is signed in.")?;
     let expected = Who {
         email: email_from_oauth_dir("claude", config_dir),
+        organization_id: organization_id_from_oauth_dir("claude", config_dir),
         organization: organization_name_from_oauth_dir("claude", config_dir),
     };
     if let Some(why) = other_account(&expected, &got) {
@@ -234,13 +259,18 @@ async fn sign_in(
     }
     let commit = ["sh", "-c", COMMIT_SCRIPT, "agentmux-commit", folder.as_str(), CONTAINER_LOGIN_DIR].map(String::from);
     let moved = api.run_short(request(commit.to_vec(), Vec::new())).await.map_err(|e| e.user_message())?;
-    if moved.exit != Some(0) {
-        return Err("Signed in, but the container couldn't save the login.".to_string());
+    match moved.exit {
+        Some(0) => {}
+        Some(6) => return Err("The login was busy being renewed, so nothing was changed. Sign in again.".to_string()),
+        _ => return Err("Signed in, but the container couldn't save the login.".to_string()),
     }
     // The container's own answer, from where a turn reads the login.
     let live = api.run_short(request(claude(&["auth", "status"]), Vec::new())).await.map_err(|e| e.user_message())?;
     if live.exit != Some(0) {
         return Err("The login was saved, but the agent's container still says it is not signed in.".to_string());
+    }
+    if let Some(email) = got.email {
+        mgr.note_email(session_id, email);
     }
     Ok(true)
 }

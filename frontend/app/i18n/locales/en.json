@@ -2837,6 +2837,7 @@
     "shellSignIn.opening": "Opening the Shell drawer to sign in inside this agent's container…",
     "shellSignIn.started": "Finish the sign-in in the Shell drawer below; it serves every container agent on this account on this computer. If your message comes back to the box afterwards, press Enter to send it.",
     "containerSignIn.done": "Signed in. A message that was waiting is sent within half a minute. One still in the box is sent when you press Enter.",
+    "containerSignIn.doneAs": "Signed in as {{email}}. A message that was waiting is sent within half a minute. One still in the box is sent when you press Enter.",
     "containerSignIn.failed": "The sign-in didn't finish. Sign in again to get a new link.",
     "containerSignIn.notReached": "This agent runs in a container, which this computer's sign-in doesn't reach. Give it a model route or a key.",
     "shellSignIn.notTyped": "Nothing was typed: the Shell drawer isn't at an empty prompt. If a sign-in is already running there, finish it; otherwise run {{command}} there. If it shows a Docker error, the agent's container isn't running: send the agent a message to start it, then try again.",

@@ -72,7 +72,7 @@ export async function signInToContainer(p: ContainerSignInParams): Promise<Login
     while (latest.get(p.blockId) === mine && !p.isCancelled() && Date.now() < deadlineMs) {
         try {
             const s = await RpcApi.AuthPollCommand(TabRpcClient, { sessionId });
-            if (s.status === "success") return ended({ kind: "signed-in", email: null });
+            if (s.status === "success") return ended({ kind: "signed-in", email: s.email ?? null });
             if (s.status === "failed") return ended({ kind: "error", message: s.error });
             if (s.status === "url-available" && link === undefined && !p.isCancelled()) {
                 link = s.authUrl;
@@ -83,8 +83,10 @@ export async function signInToContainer(p: ContainerSignInParams): Promise<Login
                     p.log("auth", "could not open a browser; copy the link from the box and open it", "warn");
                 }
             }
-        } catch {
-            // keep polling on transient RPC errors
+        } catch (e) {
+            // srv no longer has this sign-in (it restarted): the link on screen is dead.
+            if (String((e as Error)?.message ?? e).includes("unknown session")) return ended({ kind: "error", message: t("containerSignIn.failed") });
+            // Anything else may pass: keep polling.
         }
         await new Promise<void>((resolve) => setTimeout(resolve, POLL_MS));
     }

@@ -43,6 +43,13 @@ pub fn organization_name_from_oauth_dir(provider: &str, dir: &str) -> Option<Str
     (!name.is_empty()).then(|| name.to_string())
 }
 
+/// The id of that organisation (`oauthAccount.organizationUuid`): the same after a rename, which its name is not.
+pub fn organization_id_from_oauth_dir(provider: &str, dir: &str) -> Option<String> {
+    let account = oauth_account(provider, dir)?;
+    let id = account.get("organizationUuid")?.as_str()?.trim();
+    (!id.is_empty()).then(|| id.to_string())
+}
+
 /// The Anthropic identity a Claude config dir is signed in as: a short hash
 /// of `oauthAccount.accountUuid` and `oauthAccount.organizationUuid`
 /// (SPEC_RESUME_GATE_AND_SAME_IDENTITY_CONTINUATION_2026_09_25.md §4.1).

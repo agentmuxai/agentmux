@@ -319,6 +319,13 @@ impl AuthSessionManager {
         (StartSessionResult { session_id, auth_url: None }, false)
     }
 
+    /// Who a sign-in turned out to be, for one that learns it other than from a line of the CLI's output.
+    pub fn note_email(&self, session_id: &str, email: String) {
+        if let Some(session) = self.sessions.lock().unwrap().get_mut(session_id) {
+            session.captured_email = Some(email);
+        }
+    }
+
     /// Starts the session's time limit again: for a sign-in whose CLI could only start after slower work (readying a
     /// container), so the person has the whole of it.
     pub fn restart_clock(&self, session_id: &str) {
@@ -498,7 +505,8 @@ impl AuthSessionManager {
     /// unknown / already-terminal session — the process refs are
     /// torn down either way so a re-fired cancel is a no-op).
     pub fn cancel_session(&self, session_id: &str) -> bool {
-        // One of several who joined leaves; the sign-in goes on for the others.
+        // One of several who joined leaves; the sign-in goes on for the others. A pane cancels once for each start it
+        // made (`container-sign-in.ts` has the one call, after its wait), so the count is of panes.
         if let Some(session) = self.sessions.lock().unwrap().get_mut(session_id) {
             if session.joined > 0 {
                 session.joined -= 1;

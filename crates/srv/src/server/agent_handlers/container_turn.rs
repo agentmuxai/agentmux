@@ -397,10 +397,16 @@ pub(crate) async fn ready_for_sign_in(deps: &super::input::AgentTurnDeps, block_
         deps.filestore_gate.clone(),
         deps.mstore.clone(),
     );
-    match startup.run_reporting(false).await {
-        Ok(()) | Err(Refused::SignIn(_)) => Ok(SignInTarget { cm, container: startup.container_name.clone(), command: startup.container_command.clone() }),
-        Err(refused) => Err(refused.message()),
+    match cm.running_with_login(&startup.container_name, &startup.mount_spec).await {
+        Some(true) => {}
+        Some(false) => return Err("This agent's container still has another account's login folder. Send it a message when it is idle, then sign in.".to_string()),
+        // Not running, so there is no turn in it to lose.
+        None => match startup.run_reporting(false).await {
+            Ok(()) | Err(Refused::SignIn(_)) => {}
+            Err(refused) => return Err(refused.message()),
+        },
     }
+    Ok(SignInTarget { cm, container: startup.container_name.clone(), command: startup.container_command.clone() })
 }
 
 /// The `result` frame that ends a turn with an error and carries `message`.

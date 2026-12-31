@@ -4,7 +4,8 @@
 use super::*;
 
 fn who(email: &str, organization: Option<&str>) -> Who {
-    Who { email: Some(email.to_string()), organization: organization.map(str::to_string) }
+    let organization_id = organization.map(|o| format!("id-{o}"));
+    Who { email: Some(email.to_string()), organization_id, organization: organization.map(str::to_string) }
 }
 
 /// A login for another account, or another organisation of the same address, never replaces the shared one.
@@ -15,11 +16,13 @@ fn a_sign_in_as_another_account_is_refused() {
     assert!(other_account(&agent, &who("a@example.com", Some("Personal"))).is_some());
     assert!(other_account(&agent, &who("A@example.com", Some("Team"))).is_none());
     assert!(other_account(&Who::default(), &agent).is_none());
+    // A renamed organisation is the same one.
+    assert!(other_account(&agent, &Who { organization: Some("Renamed".to_string()), ..agent.clone() }).is_none());
 }
 
 #[test]
 fn only_a_signed_in_answer_counts() {
-    let yes = "{\n  \"loggedIn\": true,\n  \"email\": \"a@example.com\",\n  \"orgName\": \"Team\"\n}";
+    let yes = "{\n  \"loggedIn\": true,\n  \"email\": \"a@example.com\",\n  \"orgId\": \"id-Team\",\n  \"orgName\": \"Team\"\n}";
     assert_eq!(signed_in_as(yes), Some(who("a@example.com", Some("Team"))));
     assert_eq!(signed_in_as("{\"loggedIn\": false, \"authMethod\": \"none\"}"), None);
 }
@@ -37,6 +40,12 @@ fn the_shared_login_is_replaced_only_by_a_new_one() {
     assert!(!commit().success());
     assert_eq!(std::fs::read_to_string(shared.join(".credentials.json")).unwrap(), "old");
     std::fs::write(staging.join("store/.credentials.json"), "new").unwrap();
+    // A refresh holding the CLI's lock: nothing is changed.
+    std::fs::create_dir(shared.join(".oauth_refresh.lock")).unwrap();
+    assert!(!commit().success());
+    assert_eq!(std::fs::read_to_string(shared.join(".credentials.json")).unwrap(), "old");
+    std::fs::remove_dir(shared.join(".oauth_refresh.lock")).unwrap();
     assert!(commit().success());
     assert_eq!(std::fs::read_to_string(shared.join(".credentials.json")).unwrap(), "new");
+    assert!(!shared.join(".oauth_refresh.lock").exists());
 }
