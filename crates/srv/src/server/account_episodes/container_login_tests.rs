@@ -156,7 +156,7 @@ async fn an_identity_switch_does_not_pick_an_account_for_a_container_agent_but_a
     let moved = switch::switch(&state, "lead", &switch_req("ctr", "b", switch::AccountSwitchWhen::AfterTurn)).unwrap();
     assert_eq!(linked_account(&state, "ctr"), ["b"], "a named move is allowed: {:?}", moved.status);
     let notes = held_for(&ctr);
-    assert!(notes.iter().any(|n| n.contains("claude auth login") && n.contains("signs in on its own")), "the agent is told: {notes:?}");
+    assert!(notes.iter().any(|n| n.contains("sign in from your pane") && n.contains("signs in on its own")), "the agent is told: {notes:?}");
     cleanup(&[&host, &ctr]);
 }
 
