@@ -15,12 +15,12 @@
 // Themes whose own warning or error colour sits on one of those hues.
 :root[data-theme="omarchy-lumon"] .status-bar {
     --sb-b: var(--syntax-string);
-    --sb-c: color-mix(in srgb, var(--syntax-keyword) 50%, var(--main-text-color));
+    --sb-c: color-mix(in srgb, var(--syntax-operator) 55%, var(--main-text-color));
 }
 
 :root[data-theme="omarchy-lupine"] .status-bar {
     --sb-a: color-mix(in srgb, var(--syntax-keyword) 50%, var(--main-text-color));
-    --sb-b: color-mix(in srgb, var(--syntax-string) 90%, var(--main-text-color));
+    --sb-b: var(--syntax-type);
     --sb-c: color-mix(in srgb, var(--syntax-string) 50%, var(--main-text-color));
 }
 
@@ -71,7 +71,6 @@
 
     background-image: linear-gradient($wash, $wash);
     box-shadow: 0 0 0 2px $wash;
-    border-radius: 2px;
 }
 
 // A warning or error reading keeps its one colour, all of it: the readouts say so inline, a waiting count by class.
