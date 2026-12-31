@@ -407,9 +407,23 @@ jobs:
           # A macOS pin this release will not build is not compared.
           MACOS_AVAILABLE: ${{ needs.check-macos.outputs.available }}
         run: |
-          bash scripts/cef-build/check-runtime-pins.sh
           # shellcheck source=/dev/null
           source scripts/cef-build/cef-runtime-pins.sh
+          if [ -f scripts/cef-build/check-runtime-pins.sh ]; then
+            bash scripts/cef-build/check-runtime-pins.sh
+          else
+            # A run of a tag cut before the script, when every platform was on one milestone.
+            # shellcheck source=/dev/null
+            source scripts/cef-build/windows-runtime-pin.sh
+            ms() { echo "$1" | sed -E 's/^cef-[a-z0-9_]+-[a-z0-9_]+-//' | cut -d. -f1; }
+            WIN_MS=$(ms "$CEF_WINDOWS_RUNTIME_TAG")
+            if [ "$CEF_WINDOWS_RUNTIME_TAG" != "$CEF_WINDOWS_RELEASE_TAG" ] \
+              || [ "$WIN_MS" != "$(ms "$CEF_LINUX_RUNTIME_TAG")" ] \
+              || { [ "$MACOS_AVAILABLE" = "true" ] && [ "$WIN_MS" != "$(ms "$CEF_MACOS_RUNTIME_TAG")" ]; }; then
+              echo "ERROR: the pinned CEF runtimes do not agree: $CEF_WINDOWS_RUNTIME_TAG, $CEF_WINDOWS_RELEASE_TAG, $CEF_LINUX_RUNTIME_TAG, $CEF_MACOS_RUNTIME_TAG"
+              exit 1
+            fi
+          fi
           echo "windows-tag=$CEF_WINDOWS_RUNTIME_TAG" >> "$GITHUB_OUTPUT"
           echo "linux-tag=$CEF_LINUX_RUNTIME_TAG" >> "$GITHUB_OUTPUT"
           echo "macos-tag=$CEF_MACOS_RUNTIME_TAG" >> "$GITHUB_OUTPUT"

@@ -774,9 +774,8 @@ tasks:
                 rm -rf "dist/Frameworks/Chromium Embedded Framework.framework"
                 # `ditto` preserves the Versions/Current symlink chain that the
                 # CEF loader follows on macOS; `cp -R` flattens it and breaks
-                # framework lookup. The cef-dll-sys cargo-cache framework is
-                # already flat (no Versions/), so `ditto` works for both that
-                # and a real cef-build framework.
+                # framework lookup. `ditto` also copies a flat framework (no
+                # Versions/) as it is.
                 ditto "$CEF_DIR/Chromium Embedded Framework.framework" "dist/Frameworks/Chromium Embedded Framework.framework"
                 # Chromium's GPU process discovers GL libraries via
                 # base::PathService::Get(DIR_MODULE), which resolves to the
