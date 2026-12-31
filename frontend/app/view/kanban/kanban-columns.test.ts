@@ -565,8 +565,8 @@ describe("what a card says", () => {
         expect(headingSizeOf({ "kanban:headingsize": 4 })).toBe(12);
         expect(headingSizeOf({ "kanban:headingsize": 99 })).toBe(32);
         expect(headingSizeOf({ "kanban:headingsize": 17.6 })).toBe(18);
-        expect(headingSizeOf({ "kanban:headingsize": "20" })).toBe(18);
-        expect(headingSizeOf(undefined)).toBe(18);
+        expect(headingSizeOf({ "kanban:headingsize": "20" })).toBe(12);
+        expect(headingSizeOf(undefined)).toBe(12);
     });
 
     it("says what a task still waits for, and reads the numbers typed for it", () => {

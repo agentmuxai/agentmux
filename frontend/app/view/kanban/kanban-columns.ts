@@ -561,6 +561,10 @@ export function ownerLabel(t: KanbanTask): string {
 }
 
 /** Who asked for a task, in words. */
+export function askedByYou(t: KanbanTask): boolean {
+    return t.card.requested_by_kind === "operator" && !t.card.filed_by;
+}
+
 export function requestedBy(t: KanbanTask): string {
     const c = t.card;
     if (c.requested_by_kind === "operator") return c.filed_by ? tr("kanban.who.youVia", { who: c.filed_by }) : tr("kanban.who.you");
@@ -613,8 +617,8 @@ export function reviewLimitOf(settings: Record<string, unknown> | undefined): nu
     return typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
 }
 
-/** The default size, in px, of a section's heading in the list view (the narrow pane): large so the sections read at a glance, not overwhelming. */
-const KANBAN_HEADING_SIZE_DEFAULT = 18;
+/** A section heading's default size, in px, in the list view (the narrow pane): the tinted head marks the section. */
+const KANBAN_HEADING_SIZE_DEFAULT = 12;
 export const KANBAN_HEADING_SIZE_MIN = 12;
 export const KANBAN_HEADING_SIZE_MAX = 32;
 

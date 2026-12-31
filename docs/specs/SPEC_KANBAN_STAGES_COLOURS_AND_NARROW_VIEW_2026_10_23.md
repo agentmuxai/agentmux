@@ -208,11 +208,13 @@ There are eight new `:root` tokens in `frontend/app/theme.scss`, aliases of toke
 
 Seven themes override one or two of these where two still met, or one didn't read on its surface (catppuccin, high-contrast, light, midnight, monokai, solarized-light, tokyo-night), each in a small block at the end of its theme file.
 
-- **Where the colour shows:**
-  - a 3 px top bar on the column's header;
-  - a dot before the column's label;
-  - in the narrow view, the section header's left bar.
-- **What stays uncoloured:** column bodies and cards. The Kanban's rule is borders, not fills (`kanban.scss`'s header note), and fills would fight the agent colours on the cards.
+- **Where the colour shows** (the framed look, `element/ui/_color-section.scss`):
+  - an outline around the column, and a tint on its header;
+  - a faint wash behind its cards;
+  - a square before the column's name, and the dot in the section bar.
+- **Cards** stand off the wash with a tint of the text colour, never a stage's colour: their left edge stays the agent's (§7.2). A title is bold and cut after three lines; the number and age sit above it. Who asked shows only when it wasn't you, and the repository only when the board has more than one.
+- **Wide heads** show the count alone (and "over N" past the Review limit); Review's other statistics are on hover. The narrow list shows them all.
+- **Contrast:** header text and card text read in every theme with any stage colour on any stage (`themes/kanban-look-contrast.test.ts`).
 - **Themes:** a theme where two of these collide or don't read on its surface overrides the alias in its own `themes/*.scss`. A test (`view/warden-kanban/kanban-stage-colours.test.ts`), modelled on `view/tower/process-kind-colours.test.ts`, checks two things in every theme, light and dark (a light theme with theme.scss's light-polarity block applied):
   - the eight stay apart (a minimum OKLCH distance);
   - each has at least 3:1 contrast against `--main-bg-color` (WCAG 1.4.11 for indicators).

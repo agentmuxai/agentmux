@@ -106,6 +106,7 @@ function BacklogGroupView(props: {
     windowMin?: number;
     /** The task whose drawer is open: its card is drawn wherever it is. */
     openId?: string | null;
+    oneRepository?: boolean;
 }): JSX.Element {
     let el: HTMLDivElement | undefined;
     // Dropped here: at the end of this list's manual order, whatever sort the section shows (D10).
@@ -172,6 +173,7 @@ function BacklogGroupView(props: {
                         agents={props.agents}
                         colors={props.colors}
                         onOpen={props.onOpen}
+                        oneRepository={props.oneRepository}
                     />
                 )}
             />
@@ -284,6 +286,7 @@ interface BoardState {
     over: () => boolean;
     showCancelled: () => boolean;
     setShowCancelled: Setter<boolean>;
+    oneRepository: () => boolean;
 }
 
 const DEFAULT_STAGES = defaultStages();
@@ -325,7 +328,9 @@ function createBoardState(props: BoardProps): BoardState {
     const windowMin = () => (large() ? LARGE_BOARD_WINDOW_MIN : undefined);
     const over = () => props.reviewLimit > 0 && props.reviewTotal > props.reviewLimit;
     const [showCancelled, setShowCancelled] = createSignal(false);
+    const oneRepository = createMemo(() => new Set(props.tasks.map((t) => t.card.repo).filter(Boolean)).size < 2);
     return {
+        oneRepository,
         props,
         groups,
         sort,
@@ -615,20 +620,27 @@ function ColumnCount(shown: { s: BoardState; stage: KanbanStage; count: number }
     const { props, review, over } = s;
     // Review's load is said on the stage that shows Review, whatever it is called.
     const hasReview = stage.takes.includes("review");
+    const more = () => {
+        if (!hasReview) return [];
+        const { specs, count, oldestMs } = review();
+        return [
+            ...(specs > 0 ? [tr("kanbanBoard.column.specs", { count: specs })] : []),
+            ...(count > 0 ? [tr("kanbanBoard.collapsed.oldest", { age: formatAge(oldestMs) })] : []),
+        ];
+    };
+    const hover = () => {
+        const limit = hasReview && over() ? [tr("kanbanBoard.column.moreThan", { n: props.reviewLimit })] : [];
+        return [...more(), ...limit].join(" · ") || undefined;
+    };
     return (
         <span
             class="kanban-column__count"
             classList={{ "kanban-column__count--over": hasReview && over() }}
-            {...tip(hasReview && over() ? tr("kanbanBoard.column.moreThan", { n: props.reviewLimit }) : undefined)}
+            {...tip(hover())}
         >
             {shown.count}
-            <Show when={hasReview && review().specs > 0}>
-                {" · "}
-                {tr("kanbanBoard.column.specs", { count: review().specs })}
-            </Show>
-            <Show when={hasReview && review().count > 0}>
-                {" · "}
-                {tr("kanbanBoard.collapsed.oldest", { age: formatAge(review().oldestMs) })}
+            <Show when={more().length > 0}>
+                <span class="kanban-column__more">{` · ${more().join(" · ")}`}</span>
             </Show>
             <Show when={hasReview && over()}>
                 {" · "}
@@ -639,8 +651,17 @@ function ColumnCount(shown: { s: BoardState; stage: KanbanStage; count: number }
 }
 
 function card(s: BoardState, t: () => KanbanTask) {
-    const { props } = s;
-    return <KanbanCard task={t()} now={props.now} agents={props.agents} colors={props.colors} onOpen={props.onOpen} />;
+    const { props, oneRepository } = s;
+    return (
+        <KanbanCard
+            task={t()}
+            now={props.now}
+            agents={props.agents}
+            colors={props.colors}
+            onOpen={props.onOpen}
+            oneRepository={oneRepository()}
+        />
+    );
 }
 
 /** A waiting stage: one group per agent, each a drop target. A stage that shows Backlog always shows Anyone,
@@ -667,6 +688,7 @@ function WaitingList({ s, stage, keep }: { s: BoardState; stage: KanbanStage; ke
                                 onOpen={props.onOpen}
                                 windowMin={s.windowMin()}
                                 openId={keep()}
+                                oneRepository={s.oneRepository()}
                             />
                         )}
                     </Show>
