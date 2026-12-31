@@ -26,8 +26,9 @@ CEF_MACOS_RUNTIME_SHA256="e86881611c5b5ada9f61abeabf55acf16442b0f36e4e36bfd50c6b
 # CEF download has no build of the fork's CEF line. One release in agentmuxai/cef, one asset per platform, made from the
 # same fork commit as the runtimes above; scripts/cef-build/prepare-cef-sdk.sh turns a kit plus a runtime into CEF_PATH.
 # Linux has none: on the 156 line it takes the stock CEF download.
+# The Windows kit is r2: r1 had no bootstrap.exe, the launcher the renderer sandbox needs.
 CEF_SDK_TAG="cef-sdk-160.0.8195.45-r1"
-CEF_SDK_WINDOWS_ASSET="cef-sdk-windows-x86_64-160.0.8195.45-r1.tar.gz"
-CEF_SDK_WINDOWS_SHA256="76e8d4c3c92065ec2b8121b344a309b10a4b3775231f741c50390a69c3cea316"
+CEF_SDK_WINDOWS_ASSET="cef-sdk-windows-x86_64-160.0.8195.45-r2.tar.gz"
+CEF_SDK_WINDOWS_SHA256="f816606a25e79317a24768fec14566fe74a099a43438d85ece9f44c0a0aa41e6"
 CEF_SDK_MACOS_ASSET="cef-sdk-macos-arm64-160.0.8195.45-r1.tar.gz"
 CEF_SDK_MACOS_SHA256="535a89c8400cf290f268c632eb1f0373b7c95ec688b68bb6259cb7925e5bd49d"
