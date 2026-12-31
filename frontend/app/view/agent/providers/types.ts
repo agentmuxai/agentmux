@@ -185,7 +185,7 @@ export interface ProviderDefinition {
      *  domain, blank for github.com), before the link and code come. */
     loginEnterFirst?: boolean;
     /** The harness's own sign-in runs in the agent's container when the agent is a container agent (srv's `auth.start` with
-     *  `containerBlockId`: Hermes's Nous Portal sign-in, written into the agent's own volume). Without it a container agent's sign-in is the host's. */
+     *  `containerBlockId`: Claude's, and Hermes's Nous Portal sign-in). Without it this computer's sign-in never reaches a container agent. */
     signInInContainer?: boolean;
     /** A container agent's sign-in is this command, typed into its Shell drawer, which runs in the container
      *  (`flows/shell-sign-in.ts`): the pane's sign-in buttons and `/login` never run this computer's login for it. */

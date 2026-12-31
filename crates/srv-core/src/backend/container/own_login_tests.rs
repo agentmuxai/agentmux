@@ -104,7 +104,7 @@ fn a_folder_that_holds_or_is_above_the_logins_is_exposed() {
 #[test]
 fn the_sign_in_message_says_what_to_run_and_where() {
     let message = sign_in_message();
-    assert!(message.contains("claude auth login") && message.contains("Shell drawer"));
+    assert!(message.contains("Sign in to Claude"));
     assert!(message.contains("every container agent on this Claude account"), "one login for the account, not one per container");
 }
 

@@ -130,6 +130,8 @@ export interface SlashCommandContext {
     canRetry: () => boolean;
     /** The pane's sign-in notice: what /login says when the sign-in goes on elsewhere in the pane. */
     setAuthNotice: (notice: string | null) => void;
+    /** The pane's own "Sign in", which a container agent's `/login` is. */
+    signInInPane?: () => void;
     /**
      * Clear stale auth-recovery UI (the mount-time "Log in" bar, any
      * lingering `authNotice`) once a command has independently confirmed

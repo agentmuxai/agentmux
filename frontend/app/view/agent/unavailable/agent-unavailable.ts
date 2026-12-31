@@ -62,6 +62,7 @@ export type UnavailableActionId =
     | "try_key"
     | "sign_in"
     | "sign_in_again"
+    | "sign_in_claude"
     | "sign_in_terminal"
     | "use_account"
     | "switch_to"
@@ -146,6 +147,8 @@ export interface UnavailableFacts {
     dismissed: { kind?: string; at?: number } | null;
     /** A container or headless agent: the sign-in opens in a browser, with no display of its own. */
     containerOrHeadless: boolean;
+    /** A Claude agent in a container: its sign-in is the container's own, run from this pane. */
+    containerClaude?: boolean;
     /** An Antigravity agent signed in with a Google Workspace (or other managed-domain) account: its default plan is a starter quota. */
     workspaceAccount?: boolean;
     /** A turn of this agent is currently running (`workingFromPhase(turnPhase)`). */
@@ -241,6 +244,7 @@ export const ACTION_LABEL_KEY: Record<UnavailableActionId, string> = {
     try_key: "unavailable.action.tryAgain",
     sign_in: "unavailable.action.signIn",
     sign_in_again: "unavailable.action.signInAgain",
+    sign_in_claude: "unavailable.action.signInToClaude",
     sign_in_terminal: "unavailable.action.signInWithTerminal",
     use_account: "unavailable.action.useAccount",
     switch_to: "unavailable.action.switchTo",
@@ -508,19 +512,21 @@ function describeAccount(kind: "no_account" | "sign_in_expired" | "signed_out", 
         };
     }
     const signedOut = kind === "signed_out";
-    const signedOutDetail = notStarted(f) ? "unavailable.detail.notSignedIn" : "unavailable.detail.signedOut";
+    const signedOutDetail = f.containerClaude
+        ? "unavailable.detail.containerSignedOut"
+        : notStarted(f) ? "unavailable.detail.notSignedIn" : "unavailable.detail.signedOut";
     return {
         tone: signedOut ? "error" : "warning",
         sigil: "🔑",
         title: t(signedOut ? "unavailable.title.signedOut" : "unavailable.title.signInExpired"),
-        primary: "sign_in_again",
+        primary: f.containerClaude ? "sign_in_claude" : "sign_in_again",
         secondaries: [
             ...useAccount,
             ...(signedOut ? (["sign_in_terminal", "copy_details"] as UnavailableActionId[]) : []),
             "details",
             "dismiss",
         ],
-        detail: t(signedOut ? signedOutDetail : "unavailable.detail.signInExpired", { provider: f.provider }),
+        detail: t(signedOut || f.containerClaude ? signedOutDetail : "unavailable.detail.signInExpired", { provider: f.provider }),
         codeLine: codeLineOf(failure),
         dismissible: true,
         dismissKey: `${kind}:${failure?.at ?? ""}`,

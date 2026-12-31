@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A container agent whose harness signs in from its own shell (Claude: `claude auth login`) never takes this
- * computer's login, so the pane's sign-in buttons and `/login` don't run it. They open the agent's Shell drawer, whose
- * shell runs in the container, and type the command there.
+ * A container agent whose harness signs in inside its container (Claude: `claude auth login`) never takes this
+ * computer's login. The pane's "Sign in" and `/login` run the container's from the pane (`container-sign-in.ts`); "Sign
+ * in with terminal" opens the agent's Shell drawer, whose shell runs in the container, and types the command there.
  *
  * Nothing here sends a message. One the server refused is kept there and runs once the container is signed in
  * (`subprocess/unsent.rs`); one the pane refused comes back to the box (`failure/useKeptSendReturn.ts`), so the

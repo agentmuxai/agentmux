@@ -159,7 +159,8 @@ async function tryKeyAgain(opts: UseAgentUnavailableOptions): Promise<void> {
 
 /** Whether the in-app sign-in can add an account for this agent's provider. */
 function canSignInAnotherFor(opts: UseAgentUnavailableOptions): boolean {
-    return accountsCanAddAnother(opts.providerId());
+    // That sign-in is this computer's, which never reaches a container.
+    return accountsCanAddAnother(opts.providerId()) && !isContainerAgentMode(opts.block()?.meta?.["agentMode"]);
 }
 
 /** The credentials-revoked notices the panel absorbs, cleared when a new sign-in starts. */
@@ -268,6 +269,7 @@ function readFacts(args: {
         dismissed,
         // Not for a harness that signs in from its Shell drawer: there the person opens the link themselves.
         containerOrHeadless: isContainerAgentMode(opts.block()?.meta?.["agentMode"]) && !opts.provider()?.containerShellSignIn,
+        containerClaude: isContainerAgentMode(opts.block()?.meta?.["agentMode"]) && !!opts.provider()?.containerShellSignIn,
         // srv names a used-up quota of a Workspace account by its title (it reads the machine's own sign-in too); a linked account's address
         // says it otherwise. An agent on a key or a Google Cloud project is on that route's quota, whatever account is linked.
         workspaceAccount:
@@ -529,6 +531,7 @@ function actOn(
             return;
         case "sign_in":
         case "sign_in_again":
+        case "sign_in_claude":
             opts.log("auth", "Sign in — starting the provider login");
             // The flag says whether a turn ran before this failure (a pre-launch login must not resend
             // an old message), and the click is the anchor a harness's own sign-in picker opens at.

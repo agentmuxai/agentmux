@@ -94,10 +94,11 @@ export const loginCommand: SlashCommand = {
     // comes later), and is closed on every way out if no URL used it
     // (login-window.ts).
     handler: (ctx) => {
-        // A container agent that signs in from its own shell (Claude) never runs this computer's login.
+        // A container agent that signs in inside its container (Claude) never runs this computer's login.
         const shellCommand = shellSignInCommand(ctx.blockId, ctx.provider(), ctx.canRetry());
         if (!shellCommand) return withLoginWindow(ctx.provider(), () => runLogin(ctx));
-        void signInInShell(ctx.blockId, shellCommand, ctx.setAuthNotice);
+        if (ctx.signInInPane) ctx.signInInPane();
+        else void signInInShell(ctx.blockId, shellCommand, ctx.setAuthNotice);
         return Promise.resolve<SlashResult>({ kind: "ok" });
     },
 };

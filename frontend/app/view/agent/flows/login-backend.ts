@@ -69,6 +69,8 @@ export interface LoginStatus {
     active: boolean;
     /** This login produced credentials. */
     credential_changed: boolean;
+    /** Why the sign-in failed, when srv said (a browser page's and a container's sign-in). */
+    error?: string;
     /** Bumped by every `start`: a different value means a newer login replaced
      *  the one a caller started. */
     generation: number;
@@ -225,6 +227,7 @@ const hostBackend: LoginBackend = {
 
 /** How long `start` waits for a URL, as the host's capture does. */
 const URL_CAPTURE_MS = 15_000;
+const CONTAINER_URL_CAPTURE_MS = 10 * 60_000;
 const URL_POLL_MS = 400;
 
 /** The "Sign in" terminal: an ordinary AgentMux terminal pane that srv runs the login in (phase L3). Gone a few seconds after the
@@ -301,7 +304,8 @@ function makeSrvBackend(rpc = RpcApi, client: () => typeof TabRpcClient = () => 
             sessionId = id;
             if (p.enterFirst) answerFirstQuestion(() => rpc.AuthSubmitCallbackCommand(client(), { sessionId: id, callbackUrl: "" }));
             if (authUrl) return { url: authUrl };
-            const deadline = Date.now() + URL_CAPTURE_MS;
+            // A container's sign-in may first have to start the container and put the CLI in it.
+            const deadline = Date.now() + (p.containerBlockId ? CONTAINER_URL_CAPTURE_MS : URL_CAPTURE_MS);
             while (Date.now() < deadline) {
                 await sleep(URL_POLL_MS);
                 if (await overtaken(mine, id)) return SUPERSEDED;
@@ -309,6 +313,8 @@ function makeSrvBackend(rpc = RpcApi, client: () => typeof TabRpcClient = () => 
                 if (await overtaken(mine, id)) return SUPERSEDED;
                 if (s.status === "url-available") return { url: s.authUrl };
                 if (s.status === "code-emitted") return { url: withUserCode(s.verificationUrl, s.deviceCode), deviceCode: s.deviceCode };
+                // A container's sign-in says why it could not start, which the pane shows.
+                if (s.status === "failed" && p.containerBlockId) throw new Error(s.error);
                 if (s.status === "success" || s.status === "failed") return null;
             }
             return null;
@@ -324,7 +330,7 @@ function makeSrvBackend(rpc = RpcApi, client: () => typeof TabRpcClient = () => 
             if (!sessionId) return { active: false, credential_changed: false, generation, terminal_open };
             const s = await rpc.AuthPollCommand(client(), { sessionId });
             const done = s.status === "success" || s.status === "failed";
-            return { active: !done, credential_changed: s.status === "success", generation, terminal_open };
+            return { active: !done, credential_changed: s.status === "success", generation, terminal_open, ...(s.status === "failed" ? { error: s.error } : {}) };
         },
         async cancel(opts) {
             const named = opts?.loginId;

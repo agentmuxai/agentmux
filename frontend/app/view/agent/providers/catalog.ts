@@ -112,6 +112,7 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         // stays alive for the paste. See docs / run_cli_login_pty.
         requiresLoginTty: true,
         // A container agent signs in on its own, from its Shell drawer: the container never takes this computer's login.
+        signInInContainer: true,
         containerShellSignIn: "claude auth login",
         // `headlessLoginUrlUnsupported` was dropped here on 2026-08-03
         // (SPEC_INAPP_CLAUDE_OAUTH_LOGIN_2026_08_03.md §3.2): the pinned CLI
