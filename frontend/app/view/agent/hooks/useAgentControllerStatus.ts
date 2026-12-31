@@ -38,9 +38,8 @@ import { RpcApi } from "@/app/store/rpc-api";
 import * as MOS from "@/app/store/mos";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { boundAccountDir, prestartContainerAgent, runLaunchFlow } from "../flows/launch-flow";
-import { shellSignInCommand, signInInShell } from "../flows/shell-sign-in";
+import { hostSignInCannotReach, shellSignInCommand, signInInShell } from "../flows/shell-sign-in";
 import { signInToContainer } from "../flows/container-sign-in";
-import { providerHasAccounts } from "../providers/add-another-account";
 import {
     checkCliAuth,
     logInAndConfirm,
@@ -514,10 +513,6 @@ function runsInContainer(blockId: string, prov: ProviderDefinition, noAccount: b
     return prov.signInInContainer === true && isContainerAgentMode(getBlockMetaKeyAtom(blockId, "agentMode")());
 }
 
-/** A container agent whose harness signs in only on this computer: a login here never reaches its container. */
-function hostSignInCannotReach(blockId: string, prov: ProviderDefinition, noAccount: boolean): boolean {
-    return !noAccount && !prov.signInInContainer && providerHasAccounts(prov.id) && isContainerAgentMode(getBlockMetaKeyAtom(blockId, "agentMode")());
-}
 
 /** The CLI path for a login: block meta's once the agent has launched, else resolved now.
  *  Null when it can't be found (the failure is already reported). */
@@ -561,7 +556,6 @@ async function runLoginAndConfirm(
         return signInToContainer({
             provider: harness,
             blockId: opts.blockId,
-            loginId: newLoginId(opts.blockId),
             setAuthUrl: (url) => setAuthUrl(c, url),
             log: opts.log,
             isCancelled: () => isCancelled(c),
@@ -659,6 +653,11 @@ async function runPaneLogin(c: ControllerCtx, via: LoginVia, retryAfterLogin: bo
         opts.log("auth", `${via === "relogin" ? "re-login" : "login via terminal"}: no active provider`, "warn");
         return;
     }
+    // Every sign-in of the pane passes here, the terminal's too.
+    if (hostSignInCannotReach(opts.blockId, prov, noAccount)) {
+        setAuthNotice(c, t("containerSignIn.notReached"));
+        return;
+    }
     const startedEvent = dispatch({ type: "LoginRequested", via, retryAfterLogin }, "user")
         .find((e) => e.type === "login-started");
     if (!startedEvent || startedEvent.type !== "login-started") return;
@@ -700,10 +699,6 @@ async function runPaneLogin(c: ControllerCtx, via: LoginVia, retryAfterLogin: bo
 function relogin(c: ControllerCtx, reloginOpts: ReloginOpts = {}) {
     if (c.store.snapshot().login) return Promise.resolve();
     const prov = c.opts.provider();
-    if (prov && hostSignInCannotReach(c.opts.blockId, prov, c.store.snapshot().canRetry)) {
-        setAuthNotice(c, t("containerSignIn.notReached"));
-        return Promise.resolve();
-    }
     // A harness that fronts several sign-ins (Pi) asks which one, at the click that asked for the login.
     if (prov?.loginChoices && prov.loginChoices.length > 1 && !reloginOpts.choice && reloginOpts.event) {
         chooseLogin(c, prov.loginChoices, reloginOpts, reloginOpts.event);

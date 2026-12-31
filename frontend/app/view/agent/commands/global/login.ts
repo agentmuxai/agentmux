@@ -25,7 +25,7 @@ import { notStoredNotice } from "@/app/agent-model/login-store-notice";
 import { logInAndConfirm, resolveProviderCli } from "../../flows/login-and-confirm";
 import { accountToReconnect } from "../../flows/shared-account-relogin";
 import { newLoginId } from "../../flows/login-owner";
-import { shellSignInCommand, signInInShell } from "../../flows/shell-sign-in";
+import { hostSignInCannotReach, shellSignInCommand, signInInShell } from "../../flows/shell-sign-in";
 import type { SlashCommand, SlashCommandContext, SlashResult } from "../types";
 import { turnFailure } from "../../failure/refused-message";
 
@@ -96,6 +96,10 @@ export const loginCommand: SlashCommand = {
     handler: (ctx) => {
         // A container agent that signs in inside its container (Claude) never runs this computer's login.
         const shellCommand = shellSignInCommand(ctx.blockId, ctx.provider(), ctx.canRetry());
+        const unreachable = hostSignInCannotReach(ctx.blockId, ctx.provider(), ctx.canRetry());
+        // The pane's own "Sign in" says why there is nothing to run.
+        if (unreachable) ctx.signInInPane?.();
+        if (unreachable) return Promise.resolve<SlashResult>({ kind: "ok" });
         if (!shellCommand) return withLoginWindow(ctx.provider(), () => runLogin(ctx));
         if (ctx.signInInPane) ctx.signInInPane();
         else void signInInShell(ctx.blockId, shellCommand, ctx.setAuthNotice);

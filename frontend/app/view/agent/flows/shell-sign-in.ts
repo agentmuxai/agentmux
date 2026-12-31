@@ -20,6 +20,7 @@ import { getBlockMetaKeyAtom } from "@/app/store/global";
 import { t } from "@/app/i18n/i18n";
 import { isContainerAgentMode } from "@/util/runtime-kind";
 import type { ProviderDefinition } from "../providers";
+import { providerHasAccounts } from "../providers/add-another-account";
 
 /** What the drawer's screen shows: an empty shell prompt, nothing yet, or anything else. */
 export type ShellScreen = "prompt" | "blank" | "busy";
@@ -74,6 +75,12 @@ export function shellSignInCommand(blockId: string, provider: ProviderDefinition
     if (!provider?.containerShellSignIn || noAccount) return undefined;
     const mode = getBlockMetaKeyAtom(blockId, "agentMode")();
     return isContainerAgentMode(mode) ? provider.containerShellSignIn : undefined;
+}
+
+/** A container agent whose harness signs in only on this computer: a login here never reaches its container. */
+export function hostSignInCannotReach(blockId: string, provider: ProviderDefinition | undefined, noAccount: boolean): boolean {
+    if (!provider || noAccount || provider.signInInContainer || !providerHasAccounts(provider.id)) return false;
+    return isContainerAgentMode(getBlockMetaKeyAtom(blockId, "agentMode")());
 }
 
 const POLL_MS = 200;

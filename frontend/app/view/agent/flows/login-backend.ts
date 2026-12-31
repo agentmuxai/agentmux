@@ -69,10 +69,6 @@ export interface LoginStatus {
     active: boolean;
     /** This login produced credentials. */
     credential_changed: boolean;
-    /** srv's session this answer is about. */
-    sessionId?: string;
-    /** Why the sign-in failed, when srv said (a browser page's and a container's sign-in). */
-    error?: string;
     /** Bumped by every `start`: a different value means a newer login replaced
      *  the one a caller started. */
     generation: number;
@@ -229,7 +225,6 @@ const hostBackend: LoginBackend = {
 
 /** How long `start` waits for a URL, as the host's capture does. */
 const URL_CAPTURE_MS = 15_000;
-const CONTAINER_URL_CAPTURE_MS = 10 * 60_000;
 const URL_POLL_MS = 400;
 
 /** The "Sign in" terminal: an ordinary AgentMux terminal pane that srv runs the login in (phase L3). Gone a few seconds after the
@@ -263,8 +258,6 @@ function makeSrvBackend(rpc = RpcApi, client: () => typeof TabRpcClient = () => 
     // Bumped by every start and cancel: a start whose number is no longer
     // current was overtaken while it awaited srv, and gives its session up.
     let attempt = 0;
-    // The last attempt a cancel was about.
-    let cancelled = 0;
     // The sign-in terminal panes this page opened, by the number `openTerminal` answered (srv has no process of its own to ask).
     const terminals = new Map<number, SignInPane>();
     // The id of the login last started here.
@@ -275,14 +268,8 @@ function makeSrvBackend(rpc = RpcApi, client: () => typeof TabRpcClient = () => 
         sessionId = null;
         if (id) await rpc.AuthCancelCommand(client(), { sessionId: id }).catch(() => {});
     };
-    // `shared`: a container's Claude sign-in, which srv serves to every pane of the account that asks: another pane's start
-    // does not end it, only a cancel does.
-    const overtaken = async (mine: number, id: string, shared: boolean) => {
+    const overtaken = async (mine: number, id: string) => {
         if (attempt === mine) return false;
-        if (shared && cancelled < mine) {
-            sessionId ??= id;
-            return true;
-        }
         if (sessionId === id) sessionId = null;
         await rpc.AuthCancelCommand(client(), { sessionId: id }).catch(() => {});
         return true;
@@ -297,8 +284,7 @@ function makeSrvBackend(rpc = RpcApi, client: () => typeof TabRpcClient = () => 
             current = p.loginId;
             generation += 1;
             beginLogin();
-            const shared = !!p.containerBlockId && p.providerId === "claude";
-            if (!shared) await stopSession();
+            await stopSession();
             // Not `directAccount`: the flow has already made the account's
             // directory (it's in authEnv) and saves the account itself, as it
             // does after a host login.
@@ -311,21 +297,18 @@ function makeSrvBackend(rpc = RpcApi, client: () => typeof TabRpcClient = () => 
                 requiresTty: p.requiresTty,
                 ...(p.containerBlockId ? { containerBlockId: p.containerBlockId } : {}),
             });
-            if (await overtaken(mine, id, shared)) return SUPERSEDED;
+            if (await overtaken(mine, id)) return SUPERSEDED;
             sessionId = id;
             if (p.enterFirst) answerFirstQuestion(() => rpc.AuthSubmitCallbackCommand(client(), { sessionId: id, callbackUrl: "" }));
             if (authUrl) return { url: authUrl };
-            // A container's sign-in may first have to start the container and put the CLI in it.
-            const deadline = Date.now() + (p.containerBlockId ? CONTAINER_URL_CAPTURE_MS : URL_CAPTURE_MS);
+            const deadline = Date.now() + URL_CAPTURE_MS;
             while (Date.now() < deadline) {
                 await sleep(URL_POLL_MS);
-                if (await overtaken(mine, id, shared)) return SUPERSEDED;
+                if (await overtaken(mine, id)) return SUPERSEDED;
                 const s = await rpc.AuthPollCommand(client(), { sessionId: id });
-                if (await overtaken(mine, id, shared)) return SUPERSEDED;
+                if (await overtaken(mine, id)) return SUPERSEDED;
                 if (s.status === "url-available") return { url: s.authUrl };
                 if (s.status === "code-emitted") return { url: withUserCode(s.verificationUrl, s.deviceCode), deviceCode: s.deviceCode };
-                // A container's sign-in says why it could not start, which the pane shows.
-                if (s.status === "failed" && p.containerBlockId) throw new Error(s.error);
                 if (s.status === "success" || s.status === "failed") return null;
             }
             return null;
@@ -341,14 +324,13 @@ function makeSrvBackend(rpc = RpcApi, client: () => typeof TabRpcClient = () => 
             if (!sessionId) return { active: false, credential_changed: false, generation, terminal_open };
             const s = await rpc.AuthPollCommand(client(), { sessionId });
             const done = s.status === "success" || s.status === "failed";
-            return { active: !done, credential_changed: s.status === "success", generation, sessionId, terminal_open, ...(s.status === "failed" ? { error: s.error } : {}) };
+            return { active: !done, credential_changed: s.status === "success", generation, terminal_open };
         },
         async cancel(opts) {
             const named = opts?.loginId;
             const running = named === undefined || named === current;
             if (running) {
                 attempt += 1;
-                cancelled = attempt;
                 clearEnter();
             }
             await Promise.all([running ? stopSession() : undefined, opts?.closeTerminal ? closeSignInPanes(panesOf(terminals, named)) : undefined]);

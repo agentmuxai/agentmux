@@ -7,6 +7,7 @@
  */
 
 import { createEffect, createSignal, type Accessor } from "solid-js";
+import { containerCodeSubmitter } from "../flows/container-sign-in";
 import { loginBackend } from "../flows/login-backend";
 import type { LoginSubject } from "../flows/login-subject";
 import type { LoginKeyEntryProps } from "./InAppLoginKeyEntry";
@@ -84,7 +85,8 @@ export function createLoginPaste(p: InAppLoginPanelProps): LoginPasteState {
             // session's completion poll (inside runProviderLogin) then
             // observes the CLI finishing. SECURITY: the code is single-use
             // and PKCE-bound to the spawned process (spec §5) — never logged.
-            await loginBackend().submitCode(p.providerId, code);
+            const container = containerCodeSubmitter(p.authUrl);
+            await (container ? container(code) : loginBackend().submitCode(p.providerId, code));
             setPasteResult("Code sent — signing you in…");
             setPasteCode("");
         } catch (err) {

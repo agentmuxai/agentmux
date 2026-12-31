@@ -108,6 +108,8 @@ struct Session {
     /// The account directory this login writes to. Only one live login per
     /// directory: starting another cancels this one (`start_session`).
     exclusive_key: Option<String>,
+    /// How many more than its starter wait on this sign-in (`join_or_start_session`).
+    joined: u32,
     /// All stdout/stderr lines we've seen, in order. Used for the
     /// diagnostic "show me what the CLI said" panel and the
     /// integration tests.
@@ -118,6 +120,7 @@ impl Session {
     fn new(provider_id: String, exclusive_key: Option<String>) -> Self {
         Self {
             provider_id,
+            joined: 0,
             status: AuthSessionStatus::Pending,
             captured_url: None,
             captured_device_code: None,
@@ -293,17 +296,27 @@ impl AuthSessionManager {
     /// The live session for `exclusive_key` when there is one (`true`), else a new one: for a sign-in that serves
     /// everyone who asks while it runs, where [`Self::start_session`] would replace it.
     pub fn join_or_start_session(&self, provider_id: String, exclusive_key: Option<String>) -> (StartSessionResult, bool) {
-        if let Some(key) = exclusive_key.as_deref() {
-            let sessions = self.sessions.lock().unwrap();
-            let live = sessions.iter().find(|(_, s)| {
-                s.exclusive_key.as_deref() == Some(key)
-                    && !matches!(s.status, AuthSessionStatus::Success { .. } | AuthSessionStatus::Failed { .. })
+        let session_id = format!("auth-{}", uuid::Uuid::new_v4());
+        // Looked for and inserted under one lock, so two starts at once can't both find none.
+        let finished: Vec<String> = {
+            let mut sessions = self.sessions.lock().unwrap();
+            let same = |s: &Session| exclusive_key.is_some() && s.exclusive_key == exclusive_key;
+            let live = sessions.iter_mut().find(|(_, s)| {
+                same(s) && !matches!(s.status, AuthSessionStatus::Success { .. } | AuthSessionStatus::Failed { .. })
             });
-            if let Some((id, _)) = live {
+            if let Some((id, session)) = live {
+                session.joined += 1;
                 return (StartSessionResult { session_id: id.clone(), auth_url: None }, true);
             }
+            // A finished one can still have its CLI running.
+            let finished = sessions.iter().filter(|(_, s)| same(s)).map(|(id, _)| id.clone()).collect();
+            sessions.insert(session_id.clone(), Session::new(provider_id, exclusive_key));
+            finished
+        };
+        for id in &finished {
+            self.stop_process(id);
         }
-        (self.start_session(provider_id, exclusive_key), false)
+        (StartSessionResult { session_id, auth_url: None }, false)
     }
 
     /// Feed a single line of CLI stdout/stderr into the session.
@@ -477,6 +490,13 @@ impl AuthSessionManager {
     /// unknown / already-terminal session — the process refs are
     /// torn down either way so a re-fired cancel is a no-op).
     pub fn cancel_session(&self, session_id: &str) -> bool {
+        // One of several who joined leaves; the sign-in goes on for the others.
+        if let Some(session) = self.sessions.lock().unwrap().get_mut(session_id) {
+            if session.joined > 0 {
+                session.joined -= 1;
+                return true;
+            }
+        }
         self.end_session(session_id, "cancelled by user".to_string())
     }
 

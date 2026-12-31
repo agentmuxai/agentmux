@@ -41,6 +41,7 @@ vi.mock("../../flows/shared-account-relogin", () => ({
 
 vi.mock("../../flows/shell-sign-in", () => ({
     shellSignInCommand: () => hub.shellCommand,
+    hostSignInCannotReach: () => false,
     signInInShell: (...args: unknown[]) => hub.signInInShell(...args),
 }));
 
