@@ -1,44 +1,14 @@
 // Copyright 2025-2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Empty-title recovery: a running agent with conversation and no usable
-//! session title gets one, written straight to its block's
-//! `term:ambient_summary`, which the pane header and the Swarm row read.
+//! Gives a running agent that has a conversation and no usable title one, in its block's `term:ambient_summary`. Otherwise only a
+//! person's message makes a title, so an agent driven by messages or tools could go without for as long as it ran
+//! (SPEC_AMBIENT_SWARM_SUMMARY_HARDENING_2026_10_02.md §2.1, §5.6, §5.7).
 //!
-//! The title is otherwise computed only when a human submits a message
-//! (`useAgentActivitySummary.ts`). An agent driven by jekts or tool work, one
-//! reattached mid-turn, or one whose title call failed or abstained could sit on
-//! an empty title for as long as it ran. This sweep is the second route.
-//!
-//! It replaces what this module used to do: a "what is being worked on" summary
-//! every 20 s for every running agent, published as an `agent:summary` event that
-//! nothing subscribed to, so every call was spent and its output went nowhere.
-//! Now an agent that already has a title costs nothing here.
-//! docs/specs/SPEC_AMBIENT_SWARM_SUMMARY_HARDENING_2026_10_02.md sections 2.1
-//! (defects 2 and 5), 5.6 and 5.7.
-//!
-//! Each call goes through `crate::ambient::tasks::generate_recovered_title`, so
-//! the Ambient Model Call gateway admits, cancels and accounts for it under its
-//! own purpose tag, distinct from the pane's own title request.
-//!
-//! Cost controls:
-//!   - only agents whose controller is running (`STATUS_RUNNING`) and that have no usable title;
-//!   - no agent on a model server of its own or on a model route ([`crate::ambient::cli::recovery_skips`]);
-//!   - only agents whose `output` is in a shape the digest can read
-//!     (`digest::reads_output_format`); another provider's file holds no
-//!     conversation it can find;
-//!   - only when the block's `output` has grown since the last completed attempt;
-//!   - at most [`MAX_ATTEMPTS`] completed attempts per block while the title stays
-//!     empty, counted again from zero once a title exists, so an agent whose
-//!     activity never shows what the work is (the model abstains) stops costing;
-//!   - no conversation in the digest means no call at all (`digest` returns
-//!     `None` for activity with no user or assistant text);
-//!   - a call that fails (the CLI could not run, exited badly or timed out) is tried again only
-//!     after a wait that doubles with each failure in a row ([`backoff_ticks`]), up to half an hour,
-//!     counted from when the failed call ends;
-//!   - one call in flight per block, waiting in the background class's queue
-//!     (`ambient::limits`) across all blocks;
-//!   - per-block bookkeeping is pruned each tick against the registration list.
+//! Each try is a paid model call, so they are few: only with new output that the digest can read, at most [`MAX_ATTEMPTS`]
+//! while the title stays empty, longer waits after each failure ([`backoff_ticks`]), and one at a time for each block. No
+//! conversation, no call. An agent on its own model server or route is left out ([`crate::ambient::cli::recovery_skips`]).
+//! The calls have a purpose of their own at the Ambient Model Call gateway, apart from the pane's title request.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};

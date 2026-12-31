@@ -1,32 +1,12 @@
 // Copyright 2025-2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Pushed per-agent **progress**: the agent's current todo checklist and the
-//! tool it is running right now, published as an `agent:progress` MuxEvent so
-//! the Swarm pane can list them under the agent's name.
+//! Each agent's todo list and the tool it is running, sent as `agent:progress` for the Fleet pane. It reads only the new bytes of
+//! a block's `output` and calls no model, so it can run often. It is done here and not in the window, which knows only the
+//! panes that are open.
 //!
-//! Sibling of [`super::activity_watcher`], and deliberately a separate loop:
-//! that one spends a Haiku call per agent to write an English one-liner and is
-//! throttled accordingly. This one only reads NEW bytes of a block's `output`
-//! file and parses JSON, so it costs nothing per tick and can run far more
-//! often — which is the point, since a checklist that lags 20s behind the agent
-//! is worse than no checklist.
-//!
-//! Why the backend and not the frontend: `agent-document-store` already holds
-//! every tool call, but only for panes that are currently MOUNTED. The Swarm
-//! pane's whole value is seeing agents you are not looking at, so the data has
-//! to come from the same place the shell/cron/summary rows come from.
-//!
-//! **Why state is carried across ticks** (reagent P1 on PR #2952): the
-//! checklist cannot be rebuilt from a fixed tail window. `TodoWrite`-style
-//! calls are immune — one call carries the whole list — but the vocabulary
-//! AgentMux actually ships against (`TaskCreate`/`TaskUpdate`) describes ONE
-//! item per call, so reconstructing the list needs every still-open task's
-//! original `TaskCreate` to be inside the window. A verbose `Bash` or a large
-//! `Read` pushes those out within seconds, and the task would then vanish from
-//! the checklist while still open, silently. So each block keeps an accumulated
-//! [`BlockState`] and each tick only consumes the bytes appended since the last
-//! one.
+//! State is kept between ticks ([`BlockState`]): `TaskCreate` and `TaskUpdate` name one item for each call, so a list made again from
+//! the end of the file would lose every open task whose first call has scrolled out.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -65,31 +45,13 @@ const MAX_OPEN_TOOLS: usize = 32;
 
 pub const EVENT_AGENT_PROGRESS: &str = "agent:progress";
 
-/// Republish an unchanged payload every N ticks (~15s at a 3s sweep).
-///
-/// The change-suppression below is what keeps this loop quiet, but on its own
-/// it strands a LATE subscriber (codex P1 on PR #2952): open the Swarm after an
-/// agent's checklist has settled and there is no further change to deliver, so
-/// the pane shows nothing indefinitely for a perfectly active agent. The event
-/// is also published with `persist: 1` so the broker replays the latest one to
-/// a freshly-subscribed route; this periodic republish is the belt to that
-/// suspenders, and covers any subscriber the replay path does not.
+/// An unchanged list is sent again every N ticks (about 15 s). Otherwise a pane opened after the last change would show nothing;
+/// the broker's replay (`persist: 1`) covers most of them, this the rest.
 const REPUBLISH_EVERY_TICKS: u64 = 5;
 
-/// Tool names whose **call arguments** carry checklist state.
-///
-/// Deliberately a list rather than the single `TodoWrite` everyone expects:
-/// Claude Code 2.1.177 — the version AgentMux ships against today — advertises
-/// `TaskCreate`/`TaskUpdate` and no `TodoWrite` at all, and other providers
-/// differ again. Matching by a known set plus the `Todo` substring below means
-/// a version bump that renames the tool degrades to "no rows" rather than to
-/// wrong rows.
-///
-/// READ-style tools (`TaskList`, `TodoRead`) are deliberately absent. Their
-/// task data lives in the tool RESULT, not the call's `input`, and this parser
-/// only reads `input` — so listing them would advertise support that silently
-/// contributes nothing (reagent P2 on PR #2952). Supporting them means parsing
-/// tool_result payloads, which is its own change.
+/// Tools whose call arguments carry the list. Claude Code has `TaskCreate` and `TaskUpdate` and no `TodoWrite`; others differ. A
+/// name that is unknown gives no rows, never wrong ones. `TaskList` and `TodoRead` are left out: their data is in the result,
+/// which this doesn't read.
 const TODO_TOOL_NAMES: &[&str] = &["TodoWrite", "TaskCreate", "TaskUpdate"];
 
 #[path = "progress_codex_plan.rs"]
@@ -342,17 +304,9 @@ impl BlockState {
     }
 }
 
-/// Fold newly-appended transcript lines into `state`.
-///
-/// Pure w.r.t. I/O so it can be unit-tested against real transcript shapes
-/// without a FileStore. Called once per tick with only the lines appended since
-/// the previous call — never the whole file.
-///
-/// A recent file takes its line's own timestamp. Without one it takes
-/// `live_now_ms`: the read time when these lines were just written, `None`
-/// when they are backlog read on first sight of the block (srv restarted, or
-/// the block predates the watcher), whose read time says nothing about when
-/// the edit happened. Such an edit is not recorded.
+/// Folds the lines added since the last call into `state`; no I/O, so it can be tested. An edited file takes its line's own time,
+/// else `live_now_ms`. That is `None` for lines from before the watcher saw the block: when they are read says nothing about
+/// when the edit was, so it is not recorded.
 fn apply_lines(state: &mut BlockState, lines: &[&str], live_now_ms: Option<u64>) {
     for line in lines {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
@@ -447,17 +401,9 @@ fn apply_lines(state: &mut BlockState, lines: &[&str], live_now_ms: Option<u64>)
     }
 }
 
-/// Every frame in a transcript line that could be a tool call or result.
-///
-/// Covers two genuinely different provider shapes (codex P2 on PR #2952):
-///   * Claude stream-json — blocks inside `message.content` (or a bare
-///     top-level `content` array).
-///   * Gemini and friends — the LINE ITSELF is the frame:
-///     `{"type":"tool_use","tool_name":…,"tool_id":…,"parameters":{…}}`
-///     (see `frontend/app/view/agent/providers/gemini-translator.ts`).
-///
-/// Without the second, every non-Claude agent silently showed no in-flight
-/// tool and no todos at all, since the array lookup just yielded nothing.
+/// Every frame of a transcript line that could be a tool call or result. Claude has blocks inside `message.content` or a
+/// `content` array; with Gemini and others the line itself is the frame (`{"type":"tool_use","tool_name":…}`), and without
+/// that second case they would show no tool and no list.
 fn tool_frames(v: &serde_json::Value) -> Vec<&serde_json::Value> {
     let mut frames: Vec<&serde_json::Value> = v
         .get("message")
@@ -535,28 +481,15 @@ fn parse_todo_entry(entry: &serde_json::Value) -> Option<TodoItem> {
     Some(TodoItem { text, status })
 }
 
-/// Fold a Task-style call describing a SINGLE item into the accumulated rows.
-///
-/// Keyed by whatever id the tool uses so a later call revises the same row,
-/// falling back to the text for tools that hand back no id.
-///
-/// Fields are merged, not replaced (codex P1 on PR #2952). A `TaskUpdate`
-/// legitimately carries only `task_id` + the changed `status` — it has no
-/// reason to resend text that did not change. Requiring a complete item meant
-/// such a call parsed to nothing and the row sat at `pending` forever, which is
-/// precisely the case a checklist exists to show moving.
-/// Does this tool name describe CREATING an item, as opposed to revising one?
-///
-/// Only consulted for calls that carry no id (reagent P2 on PR #2952). With an
-/// id the key is unambiguous; without one, text is the only identity available,
-/// and keying on it alone silently collapses two genuinely distinct in-flight
-/// tasks that happen to share a title. Two visible duplicate rows are a much
-/// smaller harm than one invisibly missing row, so an idless CREATE always
-/// appends and only an idless UPDATE matches by text.
+/// Whether a tool's name says that it creates an item. Asked only when the call has no id: two tasks can have one title, and
+/// two rows too many do less harm than a task that is missing. So a create without an id always adds a row, and only an
+/// update without one goes by its text.
 fn is_create_call(tool_name: &str) -> bool {
     tool_name.contains("Create") || tool_name.contains("Add") || tool_name.contains("New")
 }
 
+/// Puts a call about one item into the rows: by its id, else by its text. Fields are merged, not replaced: a `TaskUpdate`
+/// carries only the id and what changed, and a row must not stay `pending` because its text wasn't sent again.
 fn merge_single_task(items: &mut Vec<(String, TodoItem)>, input: &serde_json::Value, tool_name: &str) {
     let text = first_string(input, &["content", "title", "text", "activeForm", "description"]);
     let status = first_string(input, &["status", "state"]);
@@ -699,14 +632,8 @@ struct SweepOutcome {
 /// PRs the overlap notes check.
 type Swept = (HashMap<String, BlockState>, Vec<SweepOutcome>, (Vec<NewEdit>, Vec<NewPr>));
 
-/// The whole file-reading half of a sweep, run OFF the async runtime.
-///
-/// `FileStore::stat`/`read_at` are synchronous, mutex-guarded SQLite reads, and
-/// this loop runs them for every live agent at a 3s cadence (reagent P2 on PR
-/// #2952). Doing that inline would park a Tokio worker thread on disk I/O
-/// several times a second — tolerable at `activity_watcher`'s 20s, much less so
-/// here. `states` is moved in and back out rather than shared behind a lock:
-/// only this loop ever touches it, and one owner is simpler than one mutex.
+/// The part of a sweep that reads files, run off the async runtime: `FileStore` reads block, and every 3 s for each agent they
+/// would hold up a worker thread. `states` is moved in and out, as nothing else uses it.
 fn sweep_blocking(
     filestore: &FileStore,
     mstore: &Store,

@@ -17,11 +17,9 @@ pub enum IfAbsentError {
 }
 
 impl ReactiveHandler {
-    /// [`ReactiveHandler::try_register_agent_full`] for a block and agent that have no registration yet, checked and made under
-    /// one lock take: `Ok(true)` when it registered, `Ok(false)` when the block, or the uid on any block, was already registered
-    /// (nothing is replaced or evicted), `Err(Busy)` when the lock stayed busy and `Err(Refused)` when the registration was refused.
-    /// A name another agent holds stops a spawn with no uid (it is bound by name), but not one with a uid: two agents with distinct
-    /// uids may share a name, as `register_agent_full` keeps them.
+    /// [`ReactiveHandler::try_register_agent_full`] only when neither the block nor the uid is registered, checked and made under one
+    /// lock: `Ok(false)` when one was, and nothing is replaced. `Err(Busy)`: the lock stayed busy. A name another agent has stops
+    /// only a spawn without a uid, which has nothing but the name.
     #[allow(clippy::too_many_arguments)]
     pub fn try_register_agent_full_if_absent(
         &self,
