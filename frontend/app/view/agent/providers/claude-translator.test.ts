@@ -170,8 +170,10 @@ describe("ClaudeTranslator", () => {
                 expect(t.translate(reply("msg_9")).map((e) => e.type)).toEqual(["text", "session_end"]);
             });
 
-            it("leaves a subagent's reply out of the main thread", () => {
-                expect(new ClaudeTranslator({ replay: true }).translate(reply("msg_1", { parent_tool_use_id: "toolu_1" })).map((e) => e.type)).toEqual(["session_end"]);
+            it("leaves a subagent's reply out of the main thread, and does not end the turn on it", () => {
+                expect(new ClaudeTranslator({ replay: true }).translate(reply("msg_1", { parent_tool_use_id: "toolu_1" }))).toEqual([]);
+                // A background helper that ends while the parent is in a tool call must not end the parent's turn.
+                expect(new ClaudeTranslator().translate(reply("msg_1", { parent_tool_use_id: "toolu_1" }))).toEqual([]);
                 expect(new ClaudeTranslator().translate(reply("msg_1")).map((e) => e.type)).toEqual(["text", "session_end"]);
             });
         });
