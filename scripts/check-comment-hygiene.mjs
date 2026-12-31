@@ -19,7 +19,7 @@
 // review bot named next to a PR number or a verdict. That text belongs in the
 // PR thread, and `(#NNNN)` is the whole citation. It is scoped to added lines
 // on purpose: a repo-wide gate would fail on the existing backlog and be
-// switched off). A comment the same diff also removes elsewhere (a move, a
+// switched off. A comment the same diff also removes elsewhere (a move, a
 // re-indent) is not new, so a move-only PR passes. It also fails a new or grown
 // comment block over LIMITS (doc comments included, any scanned language), and
 // only warns when a file above 40% comment lines gets a higher ratio.
@@ -85,7 +85,6 @@ export const LIMITS = { lines: 7, chars: 700, topLines: 14, topChars: 1400 };
 const CHAR_SLACK = 80;
 const LICENCE_RE = /^(?:Copyright\b|SPDX-)/;
 const GENERATED_PATH_RE = /\.generated\.|(^|\/)generated\.ts$/;
-const GENERATED_HEADER_RE = /@generated|DO NOT EDIT|^\W*(?:this file is )?(?:auto-?)?generated (?:by|from)\b/im;
 const SOURCE_RE = /\.(?:tsx?|rs)$/;
 const SKIP_RE = /(^|\/)(node_modules|target|dist|build)\/|^frontend\/types\/rpc\/|(^|\/)splash_font\.rs$/;
 const TEST_RE = /\.(?:test|spec)\.tsx?$|(^|\/)(?:tests?|__tests__)\/|_tests?\.rs$|\/tests\.rs$/;
@@ -240,6 +239,7 @@ export function lexSource(src, lang) {
                     space(true);
                     line++;
                     i++;
+                    cur().open = true;
                 } else {
                     comment(src[i++], kind);
                 }
@@ -577,6 +577,7 @@ export function staleAfterMove(gone, files) {
 export function parseDiff(diff) {
     const added = new Map();
     const removed = new Map();
+    const hunks = [];
     let oldFile = null;
     let newFile = null;
     let inHeader = false;
@@ -612,9 +613,10 @@ export function parseDiff(diff) {
                 for (const n of range(m, 1)) removed.get(oldFile).add(n);
             }
             if (newFile) for (const n of range(m, 3)) added.get(newFile).add(n);
+            if (oldFile && newFile) hunks.push({ oldFile, newFile, removed: new Set(range(m, 1)), added: range(m, 3) });
         }
     }
-    return { added, removed };
+    return { added, removed, hunks };
 }
 
 /** Added-line numbers per file (see parseDiff). */
@@ -665,7 +667,7 @@ export function commentBlocks(info, { shebang = false } = {}) {
     let block = null;
     let seenCode = false;
     info.lines.forEach((l, idx) => {
-        if (isCommentOnly(l)) {
+        if (isCommentOnly(l) || (block && l.open && !l.code)) {
             if (!block) blocks.push((block = { top: !seenCode, rows: [] }));
             block.rows.push({ line: idx + 1, text: l.text });
             return;
@@ -682,32 +684,39 @@ export function blockSize(rows) {
     return { texts, lines: texts.length, chars: texts.reduce((n, t) => n + t.length, 0) };
 }
 
-/** The largest block in `before` that holds at least half the lines of `size`, or null. */
-function earlierSize(size, before) {
-    let best = null;
-    for (const old of before) {
+/**
+ * How long `block` was before: the largest of the old blocks it replaces (a diff
+ * hunk removed lines of one and added lines of the other, so a rewording counts)
+ * or shares at least half its lines with (a move). Null when it is new.
+ */
+function earlierSize(block, size, before, hunks) {
+    const replaced = hunks.filter((h) => block.rows.some((r) => h.added.includes(r.line)));
+    const found = before.filter((old) => {
+        if (replaced.some((h) => h.oldFile === old.file && old.at.some((n) => h.removed.has(n)))) return true;
         const have = new Set(old.texts);
-        if (size.texts.filter((t) => have.has(t)).length * 2 < size.lines) continue;
-        if (!best || old.chars > best.chars) best = old;
-    }
-    return best;
+        return size.texts.filter((t) => have.has(t)).length * 2 >= size.lines;
+    });
+    if (!found.length) return null;
+    return { lines: Math.max(...found.map((o) => o.lines)), chars: Math.max(...found.map((o) => o.chars)) };
 }
 
 /**
- * Comment blocks this change makes too long. `before` is the size of each old
- * block the diff removed lines from: a block that only moves, shrinks or keeps
- * its length stays free.
+ * Comment blocks this change makes too long. `before` holds each old block the
+ * diff removed lines from, `opts.hunks` this file's hunks: a block that only
+ * moves, shrinks or keeps its length stays free.
  */
 export function longBlocks(info, added, before = [], opts = {}) {
     const out = [];
     for (const block of commentBlocks(info, opts)) {
-        if (!block.rows.some((r) => added.has(r.line)) || block.rows.some((r) => allowed(r.text))) continue;
+        // An added separator line alone changes nothing that is counted.
+        if (!block.rows.some((r) => added.has(r.line) && normalizeComment(r.text))) continue;
+        if (block.rows.some((r) => allowed(r.text))) continue;
         const size = blockSize(block.rows);
         const max = block.top ? { lines: LIMITS.topLines, chars: LIMITS.topChars } : LIMITS;
         const overLines = size.lines > max.lines;
         const overChars = size.chars > max.chars;
         if (!overLines && !overChars) continue;
-        const was = earlierSize(size, before);
+        const was = earlierSize(block, size, before, opts.hunks || []);
         if (was && !(overLines && size.lines > was.lines) && !(overChars && size.chars > was.chars + CHAR_SLACK)) continue;
         const where = block.top ? "at the top of a file" : "here";
         out.push({
@@ -725,8 +734,9 @@ export function longBlocks(info, added, before = [], opts = {}) {
     return out;
 }
 
+/** A generator's own mark, not a sentence about generating. */
 export function isGenerated(path, info) {
-    return GENERATED_PATH_RE.test(path) || GENERATED_HEADER_RE.test(info.lines.slice(0, 8).map((l) => l.text).join("\n"));
+    return GENERATED_PATH_RE.test(path) || info.lines.slice(0, 8).some((l) => normalizeComment(l.text).startsWith("@generated"));
 }
 
 // Items a condensing PR must not remove (spec C8). Counted in comment text only;
@@ -860,7 +870,7 @@ function runGate() {
         console.error("check-comment-hygiene: no merge base; nothing to check.");
         return 0;
     }
-    const { added, removed } = parseDiff(git("diff", "-U0", "--no-color", "-M", mb, "--", ...SCAN_GLOBS));
+    const { added, removed, hunks } = parseDiff(git("diff", "-U0", "--no-color", "-M", mb, "--", ...SCAN_GLOBS));
     // Comments this diff removes (from the base version of each file) are not
     // new when they reappear: `-M` follows only whole-file renames, so a split or
     // a move into another file would otherwise count every moved line as added.
@@ -886,7 +896,7 @@ function runGate() {
         const source = isSourcePath(file);
         const res = source ? gateFile(info, lines, moved) : { errors: [], warnings: [] };
         const refs = deadRefFindings(info, lines, index, moved);
-        const tooLong = isGenerated(file, info) ? [] : longBlocks(info, lines, before, { shebang: text.startsWith("#!") });
+        const tooLong = isGenerated(file, info) ? [] : longBlocks(info, lines, before, { shebang: text.startsWith("#!"), hunks: hunks.filter((h) => h.newFile === file) });
         for (const e of [...res.errors, ...tooLong, ...refs.errors]) annotate("error", file, e.line, e.message);
         for (const w of [...res.warnings, ...refs.warnings]) annotate("warning", file, w.line, w.message);
         errors += res.errors.length;
@@ -947,7 +957,8 @@ export function removedComments(removed, read) {
             if (t) moved.add(t);
         }
         for (const block of commentBlocks(info)) {
-            if (block.rows.some((r) => lines.has(r.line))) before.push(blockSize(block.rows));
+            const at = block.rows.map((r) => r.line);
+            if (at.some((n) => lines.has(n))) before.push({ ...blockSize(block.rows), file: oldFile, at });
         }
     }
     return { moved, before };

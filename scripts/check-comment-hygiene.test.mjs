@@ -299,6 +299,7 @@ describe("longBlocks", () => {
     const old = `fn a() {}\n${rows.join("\n")}\nfn f() {}\n`;
     const removed = new Map([["a.rs", new Set([2, 3, 4, 5, 6, 7, 8, 9])]]);
     const { before } = removedComments(removed, () => old);
+    const hunk = { oldFile: "a.rs", newFile: "a.rs", removed: removed.get("a.rs"), added: [2, 3, 4, 5, 6, 7, 8, 9] };
     const added = new Set([2, 3, 4, 5, 6, 7, 8, 9, 10]);
 
     it("fails a new long doc block", () => {
@@ -309,6 +310,19 @@ describe("longBlocks", () => {
         expect(longBlocks(rs(old), added, before)).toEqual([]);
         const grown = old.replace("fn f()", "/// and one more sentence\nfn f()");
         expect(longBlocks(rs(grown), added, before).map((b) => b.lines)).toEqual([9]);
+    });
+
+    it("passes a long block reworded shorter in place, though no line matches", () => {
+        const reworded = old.replace(/sentence number (\d) of one long explanation/g, "reason $1, said again");
+        expect(longBlocks(rs(reworded), added, before, { hunks: [hunk] })).toEqual([]);
+        expect(longBlocks(rs(reworded), added, before)).toHaveLength(1);
+    });
+
+    it("keeps a block comment whole across an empty line", () => {
+        const para = "one line of a paragraph\n".repeat(5);
+        const css = `a {}\n/*\n${para}\n${para}*/\nb {}\n`;
+        const all = new Set(css.split("\n").map((_, i) => i + 1));
+        expect(longBlocks(ts(css), all).map((b) => b.lines)).toEqual([10]);
     });
 });
 
