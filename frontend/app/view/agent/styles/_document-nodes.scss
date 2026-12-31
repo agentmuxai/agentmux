@@ -804,7 +804,7 @@ $tool-bar-width: 3px;
                 color: color-mix(in srgb, #{$color} var(--tool-mark-share), var(--main-text-color));
             }
         }
-        .agent-tool-file-link {
+        .agent-tool-summary .agent-tool-file-link {
             color: color-mix(in srgb, var(--link-color) var(--tool-mark-share), var(--main-text-color));
         }
         .agent-tool-summary .agent-shell-inline .sh-program {
