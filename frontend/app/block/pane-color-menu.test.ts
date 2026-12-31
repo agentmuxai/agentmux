@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const setMetaCommand = vi.fn().mockResolvedValue(undefined);
 const setAgentContentCommand = vi.fn().mockResolvedValue(undefined);
@@ -145,15 +145,30 @@ describe("setPaneColor and the pane's backdrop", () => {
         setMetaCommand.mockClear();
         getAgentContentCommand.mockReset().mockResolvedValue({ content: "border" });
         listAgents.mockReset().mockResolvedValue([{ id: "agent-42" }]);
-        paneMeta = { view: "agent", agentId: "agent-42", "frame:activebordercolor": slotById("teal")!.hex };
+        paneMeta = { view: "agent", agentId: "agent-42", "frame:activebordercolor": slotById("teal")!.hex, backdrop: hue("teal") };
+        // The pane shows a pick at once, as the store does.
+        setMetaCommand.mockImplementation((_client, { meta }) => {
+            paneMeta = { ...paneMeta, ...meta };
+            return Promise.resolve();
+        });
     });
+    afterEach(() => void setMetaCommand.mockReset().mockResolvedValue(undefined));
 
     it("follows a new border color, and Default goes back to the pane's own", async () => {
+        // Both before srv has said what the agent saved.
         setPaneColor("block-1", "rose", "agent-42");
-        await settle();
         setPaneColor("block-1", null, "agent-42");
         await settle();
         expect(written()).toEqual([{ backdrop: hue("rose") }, { backdrop: hue("teal") }]);
+    });
+
+    it("leaves a backdrop that was not the old border's hue", async () => {
+        for (const backdrop of [hue("amber"), null]) {
+            paneMeta = { ...paneMeta, "frame:color": null, backdrop };
+            setPaneColor("block-1", "rose", "agent-42");
+            await settle();
+        }
+        expect(written()).toEqual([]);
     });
 
     it("clears it for a black or white border", async () => {

@@ -6,7 +6,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import { pickBlockMeta, PICK_NOT_SAVED_ID, PICK_SAVE_TIMEOUT_MS } from "@/app/store/block-meta";
 import { showSetting } from "@/app/store/config-signals";
 import { MOS } from "@/app/store/global";
-import { agentBackdrop, FOLLOW_BORDER } from "@/app/backdrop/agent-backdrop";
+import { agentBackdrop, FOLLOW_BORDER, followsBorder } from "@/app/backdrop/agent-backdrop";
 import { withSavedBackdrop } from "@/app/backdrop/saved-backdrop";
 import { sayActionFailed } from "@/app/notification/action-failed";
 import { t } from "@/app/i18n/i18n";
@@ -21,6 +21,8 @@ import { widgetColorKeys } from "./pane-identity";
  */
 export function setPaneColor(blockId: string, slotId: string | null, agentId?: string): void {
     const slot = slotId === null ? undefined : slotById(slotId);
+    // First: it reads the border as it was.
+    if (agentId) followBorder(blockId, agentId, slot?.hex);
     void pickBlockMeta(blockId, { "frame:color": slot?.id ?? null, "frame:hue": null } as any);
     if (slot && agentId) {
         void RpcApi.SetAgentContentCommand(TabRpcClient, {
@@ -29,18 +31,21 @@ export function setPaneColor(blockId: string, slotId: string | null, agentId?: s
             content: slot.hex,
         });
     }
-    if (agentId) followBorder(blockId, agentId, slot?.hex);
 }
 
 /** An agent's pane whose backdrop follows the border gets the hue of the border it now has. */
 function followBorder(blockId: string, agentId: string, picked: string | undefined): void {
-    const meta = MOS.getMuxObjectAtom<Block>(MOS.makeORef("block", blockId))()?.meta;
+    const block = () => MOS.getMuxObjectAtom<Block>(MOS.makeORef("block", blockId))()?.meta;
+    const meta = block();
     if (meta?.view !== "agent") return;
+    const border = meta["frame:color"] ?? meta["frame:hue"] ?? meta["frame:activebordercolor"];
     // With no pick the border is the color the pane was born with.
     const hex = picked ?? String(meta["frame:activebordercolor"] ?? "");
     withSavedBackdrop(agentId, ({ choice, template }) => {
         // None saved is the default, following the border, but a template has no backdrop.
         if (choice ? choice !== FOLLOW_BORDER : template) return;
+        // Read now, not at the click: an earlier quick pick may just have moved it to that border's hue.
+        if (!followsBorder(block()?.backdrop, border as string | number | undefined)) return;
         void pickBlockMeta(blockId, { backdrop: agentBackdrop(FOLLOW_BORDER, hex) } as never);
     });
 }
