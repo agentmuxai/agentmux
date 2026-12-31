@@ -89,8 +89,8 @@ impl ServerHooks for Hooks {
         super::jekt_receipt_out::send_relayed(req);
     }
 
-    fn sleeping_agents(&self) -> Vec<String> {
-        super::jekt_cold::relay_state().map(super::jekt_start::sleeping_agents).unwrap_or_default()
+    fn sleeping_agents(&self) -> Option<Vec<String>> {
+        super::jekt_cold::relay_state().and_then(super::jekt_start::sleeping_agents)
     }
 
     fn wake_for_relayed(&self, req: &InjectionRequest) -> bool {

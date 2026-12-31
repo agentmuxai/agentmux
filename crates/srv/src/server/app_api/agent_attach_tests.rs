@@ -390,5 +390,5 @@ async fn a_stop_agentmux_decides_leaves_no_registration_behind() {
     crate::sagas::agent_teardown::stop_by_agentmux(&state, &block, "a test").await.unwrap();
 
     assert!(!state.reactive_handler.has_uid_registration("ag-idle"), "nothing is left to deliver into");
-    assert!(crate::server::jekt_start::sleeping_agents(&state).contains(&"ag-idle".to_string()), "its names are still answered for");
+    assert!(crate::server::jekt_start::sleeping_agents(&state).unwrap().contains(&"ag-idle".to_string()), "its names are still answered for");
 }

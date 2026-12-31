@@ -76,8 +76,8 @@ pub trait ServerHooks: Send + Sync {
     fn taken_from_relay(&self, source: &str, target: &str, msg: &str);
 
     /// UIDs of the agents here that AgentMux stopped by itself (idle, or to make room) and that aren't running. Nobody chose
-    /// that stop, so their names stay subscribed.
-    fn sleeping_agents(&self) -> Vec<String>;
+    /// that stop, so their names stay subscribed. `None` when the blocks could not be read.
+    fn sleeping_agents(&self) -> Option<Vec<String>>;
 
     /// A relayed message for one of [`Self::sleeping_agents`]: start it. `true` when the caller gives the claim back to the
     /// relay, which offers the message again once the agent is up.
@@ -149,8 +149,8 @@ impl ServerHooks for NotReady {
     }
     fn send_receipt(&self, _: InjectionRequest) {}
     fn taken_from_relay(&self, _: &str, _: &str, _: &str) {}
-    fn sleeping_agents(&self) -> Vec<String> {
-        Vec::new()
+    fn sleeping_agents(&self) -> Option<Vec<String>> {
+        Some(Vec::new())
     }
     fn wake_for_relayed(&self, _: &InjectionRequest) -> bool {
         false
@@ -218,8 +218,8 @@ impl ServerHooks for PlainSteps {
     fn send_receipt(&self, _: InjectionRequest) {}
     fn taken_from_relay(&self, _: &str, _: &str, _: &str) {}
     // Empty, so one test's entry never shows in another's live agents; `with_sleeping` is tested by itself.
-    fn sleeping_agents(&self) -> Vec<String> {
-        Vec::new()
+    fn sleeping_agents(&self) -> Option<Vec<String>> {
+        Some(Vec::new())
     }
     fn wake_for_relayed(&self, req: &InjectionRequest) -> bool {
         TEST_SLEEPING.lock().unwrap().contains(&req.target_agent)

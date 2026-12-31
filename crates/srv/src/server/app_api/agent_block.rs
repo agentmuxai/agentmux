@@ -101,8 +101,7 @@ pub(crate) fn agent_blocks_by_uid(mstore: &Store, agent_uid: &str) -> Result<Vec
     found.retain(|b| is_parked(b) || tab_of(b).is_some());
     let last_launched = mstore.instance_get(agent_uid).ok().flatten().map(|i| i.block_id).unwrap_or_default();
     let shown = shown_tabs(mstore);
-    let hidden = |b: &Block| tab_of(b).is_some_and(|t| !shown.contains(&t));
-    found.sort_by_key(|b| (lost_the_conversation(b), !controller_is_live(&b.oid), tab_of(b).is_none(), hidden(b), b.oid != last_launched, b.oid.clone()));
+    found.sort_by_cached_key(|b| keeper_rank(b, tab_of(b).as_deref(), &shown, &last_launched));
     Ok(found
         .into_iter()
         .map(|block| {
@@ -110,6 +109,22 @@ pub(crate) fn agent_blocks_by_uid(mstore: &Store, agent_uid: &str) -> Result<Vec
             AgentBlock { block, tab_id }
         })
         .collect())
+}
+
+/// The order of [`agent_blocks_by_uid`]: the block that keeps the agent sorts first.
+fn keeper_rank(block: &Block, tab: Option<&str>, shown: &std::collections::HashSet<String>, last_launched: &str) -> (bool, bool, bool, bool, bool, String) {
+    let hidden = tab.is_some_and(|t| !shown.contains(t));
+    (lost_the_conversation(block), !controller_is_live(&block.oid), tab.is_none(), hidden, block.oid != last_launched, block.oid.clone())
+}
+
+/// [`find_agent_block_by_uid`] over blocks already read ([`blocks_in_tabs_or_parked`]), for a caller that asks about many agents.
+pub(crate) fn keeper_among<'a>(mstore: &Store, blocks: &'a [(Block, Option<String>)], shown: &std::collections::HashSet<String>, agent_uid: &str) -> Option<&'a Block> {
+    let last_launched = mstore.instance_get(agent_uid).ok().flatten().map(|i| i.block_id).unwrap_or_default();
+    blocks
+        .iter()
+        .filter(|(block, _)| is_agent_block_of(mstore, block, agent_uid))
+        .min_by_key(|(block, tab)| keeper_rank(block, tab.as_deref(), shown, &last_launched))
+        .map(|(block, _)| block)
 }
 
 /// The tabs windows show now (and those restored windows have waiting to open). A tab of a workspace no

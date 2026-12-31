@@ -314,6 +314,13 @@ fn find_same_locked(conn: &rusqlite::Connection, held: &HeldJekt, now_ms: i64) -
 }
 
 impl Store {
+    /// Unread rows noted `unowned` (kept from the cloud for a sender that is not the person's own): for `target_uid`, and in all.
+    pub fn jekt_held_count_unowned(&self, target_uid: &str) -> Result<(i64, i64), StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let sql = r#"SELECT COALESCE(SUM(target_uid = ?1), 0), COUNT(*) FROM db_jekt_held WHERE read_at_ms = 0 AND wan_json LIKE '%"unowned":true%'"#;
+        Ok(conn.query_row(sql, params![target_uid], |r| Ok((r.get(0)?, r.get(1)?)))?)
+    }
+
     /// Hold `held`, unless its `request_id` is already held or a cap is
     /// reached — decided under the one connection lock, so two concurrent
     /// holds cannot both slip under a cap.

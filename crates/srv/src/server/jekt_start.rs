@@ -10,8 +10,8 @@
 //!   The start runs in the background; the replay delivers the row when the agent registers (`jekt_held`).
 //!   A LAN peer starts only an agent AgentMux stopped by itself ([`may_start_sleeping`]).
 //! - A message at the cloud relay for an agent AgentMux stopped by itself ([`wake_for_relayed`]): its
-//!   names stay subscribed. A message of the person's own starts it and is left at the relay until the agent is up;
-//!   any other is kept here for it ([`keep_for_sleeping`]).
+//!   names stay subscribed, and what is sent to it is kept here ([`keep_for_sleeping`]); the person's own starts it.
+//!   One that can't be kept is left at the relay while the agent starts.
 //! - An operator Job or cron fire, which is never held: [`deliver_cron`] starts the agent first, waits
 //!   for it to register and then delivers.
 //!
@@ -144,24 +144,30 @@ fn may_start(req: &InjectionRequest) -> bool {
 
 /// The agents here that AgentMux stopped by itself (idle, or to make room) and that aren't running: nobody chose that
 /// stop, so what is sent to them is still theirs to get, and starts them.
-pub(super) fn sleeping_agents(state: &AppState) -> Vec<String> {
+pub(super) fn sleeping_agents(state: &AppState) -> Option<Vec<String>> {
     if !enabled(state) {
-        return Vec::new();
+        return Some(Vec::new());
     }
-    let Ok(blocks) = super::app_api::agent_block::blocks_in_tabs_or_parked(&state.mstore) else {
-        return Vec::new();
-    };
+    let blocks = super::app_api::agent_block::blocks_in_tabs_or_parked(&state.mstore).ok()?;
     let mut uids: Vec<String> = blocks
-        .into_iter()
+        .iter()
         .filter(|(block, _)| super::app_api::agent_attach::stopped_by_agentmux(block))
-        .filter_map(|(block, _)| crate::sagas::park_agents::agent_of_block(state, &block.oid, &block))
+        .filter_map(|(block, _)| crate::sagas::park_agents::agent_of_block(state, &block.oid, block))
         .map(|agent| agent.id)
-        // Judged on the block that keeps the agent: a closed duplicate's stop says nothing of it.
-        .filter(|uid| is_sleeping(state, uid))
         .collect();
     uids.sort();
     uids.dedup();
-    uids
+    if uids.is_empty() {
+        return Some(uids);
+    }
+    // Judged on the block that keeps the agent (a closed duplicate's stop says nothing of it), from the one read above.
+    let shown = super::app_api::agent_block::shown_tabs(&state.mstore);
+    uids.retain(|uid| {
+        may_be_started(state, uid)
+            && super::app_api::agent_block::keeper_among(&state.mstore, &blocks, &shown, uid)
+                .is_some_and(super::app_api::agent_attach::stopped_by_agentmux)
+    });
+    Some(uids)
 }
 
 /// Nothing runs the agent `uid`, and it was not handed to another computer or retired: its names and its relay lease are
@@ -206,8 +212,8 @@ fn sleeping_target(state: &AppState, req: &InjectionRequest) -> Option<String> {
     (enabled(state) && is_sleeping(state, &uid)).then_some(uid)
 }
 
-/// A message pulled from the cloud relay for an agent AgentMux stopped by itself: start it, when the message is the
-/// person's own ([`own_from_cloud`]). `true` when the message is to wait at the relay for the agent.
+/// A message of the person's own ([`own_from_cloud`]) that [`keep_for_sleeping`] did not keep: start the agent. `true`
+/// when the message is to wait at the relay for it.
 pub(super) fn wake_for_relayed(state: &AppState, req: &InjectionRequest) -> bool {
     if !own_from_cloud(req) {
         return false;
@@ -218,9 +224,13 @@ pub(super) fn wake_for_relayed(state: &AppState, req: &InjectionRequest) -> bool
     matches!(start_for_held(state, req, &uid), HeldStart::Starting | HeldStart::Later(_) | HeldStart::Blocked(_))
 }
 
-/// Keep a relayed message here, for up to a day, for an agent AgentMux stopped by itself, when it may not start the
-/// agent or would not now (it asks no turn, or a limit refuses the start): given back, the relay would drop it before
-/// the agent next ran. `true` when it is kept.
+/// Most messages kept for senders that are not the person's own, per agent and in all, well under the hold's caps: without
+/// this they could fill it, and then nobody's message could wake the agent.
+pub(super) const UNOWNED_PER_AGENT: i64 = 16;
+const UNOWNED_IN_ALL: i64 = 200;
+
+/// Keep a relayed message here, for up to a day, for an agent AgentMux stopped by itself, and start the agent when it is
+/// the person's own ([`own_from_cloud`]): left at the relay it is dropped after 30 minutes, start or no start. `true` when kept.
 ///
 /// One whose check failed is not kept: a held copy does not record the failure, so it would be delivered later as
 /// merely unsigned. Nor is one that a hold for a proven peer would refuse.
@@ -238,27 +248,38 @@ pub(super) fn keep_for_sleeping(state: &AppState, req: &InjectionRequest) -> boo
     let Some(uid) = sleeping_target(state, req) else {
         return false;
     };
-    // The person's own message starts the agent instead (`wake_for_relayed`), when that start would happen now.
-    if own_from_cloud(req) && !asks_no_turn(req) && super::agent_lifecycle::start_blocked(state, &uid).is_none() {
+    let own = own_from_cloud(req);
+    if !own && !matches!(state.mstore.jekt_held_count_unowned(&uid), Ok((one, all)) if one < UNOWNED_PER_AGENT && all < UNOWNED_IN_ALL) {
         return false;
     }
-    let mut row = super::jekt_hold::held_row(req, id, agentmux_common::time::now_ms());
-    row.target_uid = uid;
+    let now = agentmux_common::time::now_ms();
+    let mut row = super::jekt_hold::held_row(req, id, now);
+    row.target_uid = uid.clone();
     // `held_row` marks only a proven peer as from another machine. This one still came from the cloud.
     row.delivery_tier = "wan".to_string();
     row.wan_json = recording_sender(&row.wan_json, req);
-    let kept = matches!(state.mstore.jekt_held_insert(&row), Ok(HoldOutcome::Held | HoldOutcome::AlreadyHeld));
+    // Once: a sender that saw no answer and sends the same words again gets one delivery.
+    let kept = matches!(state.mstore.jekt_held_insert_once(&row, now), Ok((HoldOutcome::Held | HoldOutcome::AlreadyHeld, _)));
     if kept {
         // Not delivered: the inline budget charged for this attempt goes back. The replay prepares its own.
         super::jekt_files::settle(req, false);
+        if own {
+            start_for_held(state, req, &uid);
+        }
     }
     kept
 }
 
-/// `wan_json` with the sender's proven install and the receipt it is owed, where the row does not record them yet: the
-/// row of a sender that is not an approved install has neither.
+/// `wan_json` with the review key that verified the message, and the sender's proven install and owed receipt where the
+/// row does not record them yet: the row of a sender that is not an approved install has neither.
 fn recording_sender(wan_json: &str, req: &InjectionRequest) -> String {
     let mut kept = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(wan_json).unwrap_or_default();
+    if let (Some(true), Some(key)) = (req.reagent_verified, &req.reagent_key_id) {
+        kept.insert("review_key".into(), serde_json::json!(key));
+    }
+    if !own_from_cloud(req) {
+        kept.insert("unowned".into(), serde_json::json!(true));
+    }
     if req.wan_check().proves_instance() && !kept.contains_key("instance") {
         kept.insert("verified".into(), serde_json::json!(true));
         kept.insert("instance".into(), serde_json::json!(req.wan_instance));
@@ -487,7 +508,7 @@ pub(super) fn start_for_held(state: &AppState, req: &InjectionRequest, target_ui
         }
         match launch(&state, &uid).await {
             Ok(()) => tracing::info!(target_uid = %uid, "message for a stopped agent: started it, the held message follows"),
-            Err(e) => tracing::warn!(target_uid = %uid, "message for a stopped agent: could not start it, the message stays held: {e}"),
+            Err(e) => tracing::warn!(target_uid = %uid, "message for a stopped agent: could not start it; what is held for it waits for the next start: {e}"),
         }
     });
     wait.map_or(HeldStart::Starting, HeldStart::Later)

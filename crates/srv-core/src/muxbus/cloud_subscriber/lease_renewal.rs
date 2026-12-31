@@ -80,8 +80,8 @@ pub(super) async fn renew(base: &str, token: &str, http: &reqwest::Client, agent
     let asleep = live_names::listen_only(handler, &registered).await;
     for agent_id in asleep.iter().filter(|a| crate::muxbus::wan_lease::is_held(a)) {
         let token = shared_token_now(mstore, token).await;
-        // Kept if a pane runs it again by the time the release has its turn.
-        crate::muxbus::wan_lease::release(base, agent_id, &token, http, || !handler.has_live_name(agent_id)).await;
+        // Kept if a pane runs it again, under any of its names, by the time the release has its turn.
+        crate::muxbus::wan_lease::release(base, agent_id, &token, http, || !live_names::runs_now(handler, agent_id, &dir)).await;
     }
     registered.retain(|a| !asleep.contains(a));
     // One request renews every held lease that is due (`renew_held_batch`); anything it leaves out, and every agent on a
