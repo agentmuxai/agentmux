@@ -1511,3 +1511,29 @@ fn a_shared_folder_comes_along_to_a_new_account() {
     assert_eq!(f.run_in(&cfg).written, 0, "not brought a second time");
     assert!(!new.join("topic.md").exists());
 }
+
+/// A copy that stopped halfway (AgentMux stopped, a full disk) is finished at the next start, though a start is logged
+/// there, and what was left of it is removed.
+#[test]
+fn a_copy_cut_off_halfway_is_finished_at_the_next_start() {
+    let f = fixture();
+    let mut other = crate::backend::storage::agents::test_agent_def("other", "other", "claude", "agent", 1, "");
+    other.working_directory = format!("{CWD}/sub");
+    f.store.agent_def_insert(&mut other).unwrap();
+    f.put("MEMORY.md", "index");
+    f.put("topic.md", "fact");
+    log_start(&f, &f.cfg(), CWD);
+
+    let new_config = tempfile::tempdir().unwrap();
+    let cfg = new_config.path().display().to_string();
+    let new = Fixture::dir_for(&cfg);
+    let cut_off = new.with_file_name("memory.agentmux-incoming-cut");
+    put_in(&cut_off, "MEMORY.md", "ind");
+    log_start(&f, &cfg, CWD);
+
+    let r = f.run_in(&cfg);
+    assert_eq!(r.written, 2, "{r:?}");
+    assert_eq!(std::fs::read_to_string(new.join("MEMORY.md")).unwrap(), "index");
+    assert_eq!(std::fs::read_to_string(new.join("topic.md")).unwrap(), "fact");
+    assert!(!cut_off.exists());
+}

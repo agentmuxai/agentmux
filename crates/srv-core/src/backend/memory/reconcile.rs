@@ -355,10 +355,13 @@ fn reconcile_inner(
     result
 }
 
-/// Whether `dir` may be missing notes of the agent's: no pass has met it, or a note the record has is not in it.
+/// Whether `dir` may be missing notes of the agent's: no pass has met it, or a note the record has is not in it. A name
+/// the pass writes no file for doesn't count.
 fn lacks_notes(fs: &FileStore, uid: &str, dir: &Path) -> Result<bool, StoreError> {
     let heads = record::heads(fs, uid)?;
-    Ok(!heads.projected.contains_key(&claims::dir_id(dir)) || heads.live().any(|(name, _)| !dir.join(name).exists()))
+    let writable = |name: &str| crate::backend::memory::native_files::validate_filename(name).is_ok();
+    Ok(!heads.projected.contains_key(&claims::dir_id(dir))
+        || heads.live().any(|(name, _)| writable(name) && !dir.join(name).exists()))
 }
 
 #[allow(clippy::too_many_arguments)]
