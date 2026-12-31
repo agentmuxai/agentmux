@@ -63,12 +63,20 @@ impl ContainerManager {
     }
 
     /// For a sign-in, which must not stop or replace a container a turn may be in: `None` when `container_name` is not
-    /// running, else whether its login folder is the one `spec` asks for.
+    /// running, else whether it mounts the login folder `spec` asks for, and no other.
     pub async fn running_with_login(&self, container_name: &str, spec: &ContainerMountSpec) -> Option<bool> {
         if self.find_container(container_name).await.ok().flatten().as_deref() != Some("running") {
             return None;
         }
-        Some(!self.holds_an_unbound_login(container_name, spec).await)
+        if self.holds_an_unbound_login(container_name, spec).await {
+            return Some(false);
+        }
+        if !Self::desired_owned_mounts(container_name, spec).contains_key(CONTAINER_LOGIN_DIR) {
+            return Some(true);
+        }
+        // A container made without the folder has nowhere to keep the login.
+        let mounts = self.inner.docker.inspect_container(container_name, None).await.ok().and_then(|d| d.mounts);
+        Some(mounts.unwrap_or_default().iter().any(|m| m.destination.as_deref() == Some(CONTAINER_LOGIN_DIR)))
     }
 
     /// Removes the kept containers of `container_name`, all but `except`.

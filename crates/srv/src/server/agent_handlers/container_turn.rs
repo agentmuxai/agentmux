@@ -399,7 +399,7 @@ pub(crate) async fn ready_for_sign_in(deps: &super::input::AgentTurnDeps, block_
     );
     match cm.running_with_login(&startup.container_name, &startup.mount_spec).await {
         Some(true) => {}
-        Some(false) => return Err("This agent's container still has another account's login folder. Send it a message when it is idle, then sign in.".to_string()),
+        Some(false) => return Err("This agent's container doesn't have this account's login folder. Send it a message when it is idle, then sign in.".to_string()),
         // Not running, so there is no turn in it to lose.
         None => match startup.run_reporting(false).await {
             Ok(()) | Err(Refused::SignIn(_)) => {}

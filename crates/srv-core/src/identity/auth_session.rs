@@ -1092,4 +1092,20 @@ mod tests {
         m.record_line(&id, url);
         assert_eq!(m.poll_session(&id).unwrap().status, AuthSessionStatus::UrlAvailable { auth_url: url.into() });
     }
+
+    /// Two panes of one account share a sign-in: one pane's Cancel leaves it running for the other.
+    #[test]
+    fn a_joined_sign_in_ends_only_when_its_last_caller_cancels() {
+        let m = mgr();
+        let key = Some("container-login:a".to_string());
+        let (first, joined) = m.join_or_start_session("claude".into(), key.clone());
+        assert!(!joined);
+        let (second, joined) = m.join_or_start_session("claude".into(), key);
+        assert!(joined);
+        assert_eq!(first.session_id, second.session_id);
+        m.cancel_session(&first.session_id);
+        assert!(matches!(m.poll_session(&first.session_id).unwrap().status, AuthSessionStatus::Pending));
+        m.cancel_session(&first.session_id);
+        assert!(matches!(m.poll_session(&first.session_id).unwrap().status, AuthSessionStatus::Failed { .. }));
+    }
 }

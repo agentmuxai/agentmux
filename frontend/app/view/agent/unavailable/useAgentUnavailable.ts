@@ -267,7 +267,7 @@ function readFacts(args: {
         disconnected: phase.kind === "Disconnected",
         signInFlowRunning: !!opts.status.authUrl(),
         dismissed,
-        // Not for a harness that signs in from its Shell drawer: there the person opens the link themselves.
+        // Not for Claude in a container: it has a sentence of its own (`containerClaude`).
         containerOrHeadless: isContainerAgentMode(opts.block()?.meta?.["agentMode"]) && !opts.provider()?.containerShellSignIn,
         containerClaude: isContainerAgentMode(opts.block()?.meta?.["agentMode"]) && !!opts.provider()?.containerShellSignIn,
         // srv names a used-up quota of a Workspace account by its title (it reads the machine's own sign-in too); a linked account's address

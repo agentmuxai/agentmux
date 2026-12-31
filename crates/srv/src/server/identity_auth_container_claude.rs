@@ -197,7 +197,17 @@ async fn sign_in(
     config_dir: &str,
     mut stdin_rx: tokio::sync::mpsc::Receiver<String>,
 ) -> Result<bool, String> {
-    let target = super::agent_handlers::container_turn::ready_for_sign_in(deps, block_id).await?;
+    // Readying the container (an image to get, a CLI to install) must not use up the time the sign-in has.
+    let target = {
+        let ready = super::agent_handlers::container_turn::ready_for_sign_in(deps, block_id);
+        tokio::pin!(ready);
+        loop {
+            match tokio::time::timeout(Duration::from_secs(60), &mut ready).await {
+                Ok(target) => break target?,
+                Err(_) => mgr.restart_clock(session_id),
+            }
+        }
+    };
     let api: Arc<dyn ExecApi> = Arc::new(DockerExec::new(target.cm, target.container.clone()));
     let folder = format!("/tmp/agentmux-signin-{session_id}");
     let env = vec![
@@ -217,7 +227,7 @@ async fn sign_in(
     let spec = AcpExecSpec { argv: login, env: env.clone(), working_dir: CONTAINER_WORKSPACE_DIR.to_string() };
     let launched = acp_channel::launch(api.clone(), spec).await.map_err(|e| e.user_message())?;
     clean.process = Some(launched.process);
-    // Readying the container may have taken much of the session's time: the person's starts now.
+    // The person's time starts now.
     mgr.restart_clock(session_id);
     tracing::info!(session_id = %session_id, container = %target.container, "container sign-in started");
 
