@@ -4,6 +4,16 @@
       "id": "GHSA-p9q2-3w37-w9wr",
       "reason": "minimatch is a development dependency only: ESLint, its config-array and typescript-estree use it, with glob patterns from our own configuration, and it is not in the app. The first fixed version is less than 7 days old.",
       "until": "2027-01-06"
+    },
+    {
+      "id": "GHSA-69rp-mmxg-f33g",
+      "reason": "minimatch and @isaacs/nonrecursive-glob-match are development dependencies only: ESLint, its config-array and typescript-estree use them, with glob patterns from our own configuration, and neither is in the app. The first fixed versions are less than 7 days old.",
+      "until": "2027-01-02"
+    },
+    {
+      "id": "GHSA-x3pc-7mcg-p4r2",
+      "reason": "minimatch and @isaacs/nonrecursive-glob-match are development dependencies only: ESLint, its config-array and typescript-estree use them, with glob patterns from our own configuration, and neither is in the app. The first fixed versions are less than 7 days old.",
+      "until": "2027-01-02"
     }
   ]
 }
