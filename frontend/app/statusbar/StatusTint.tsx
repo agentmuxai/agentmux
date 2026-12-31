@@ -31,13 +31,20 @@ export function Tint(props: { text: string; field: string }): JSX.Element {
     );
 }
 
+/** The words before and after the version in the chip's text: a translation may put some on either side. */
+export function aroundVersion(text: string, version: string): [string, string] {
+    const at = text.indexOf(version);
+    return at < 0 ? [text, ""] : [text.slice(0, at), text.slice(at + version.length)];
+}
+
 /** The version chip's "v0.60.104": the mark takes the hue, the version reads as one number. */
 export function VersionText(props: { version: string }): JSX.Element {
-    const text = () => t("versionTag.v", { version: props.version });
+    const around = () => aroundVersion(t("versionTag.v", { version: props.version }), props.version);
     return (
         <span class="sb" data-field="version">
-            <span class="sb-l">{text().slice(0, text().length - props.version.length)}</span>
+            <span class="sb-l">{around()[0]}</span>
             <span class="sb-n">{props.version}</span>
+            <span class="sb-l">{around()[1]}</span>
         </span>
     );
 }

@@ -19,20 +19,17 @@
 // review bot named next to a PR number or a verdict. That text belongs in the
 // PR thread, and `(#NNNN)` is the whole citation. It is scoped to added lines
 // on purpose: a repo-wide gate would fail on the existing backlog and be
-// switched off (the same reason scripts/check-spec-citations.sh is scoped to
-// changed files). A comment the same diff also removes elsewhere (a split, a
-// move to another file, a re-indent) is not new and is not held to the rule, so
-// a move-only PR passes. It also prints two warnings that never fail the build:
-//   - a new `//` or `/* */` block longer than 8 lines (rule C3; doc comments
-//     are exempt, an interface doc may be long);
-//   - a file already above 40% comment lines whose ratio this branch raised.
-// A line can opt out with `comment-hygiene: allow` in the comment, for the rare
-// case where the marker words are the subject (e.g. documenting the review bot).
+// switched off. A comment the same diff also removes elsewhere (a move, a
+// re-indent) is not new, so a move-only PR passes. It also fails a new or grown
+// comment block over LIMITS (doc comments included, any scanned language), and
+// only warns when a file above 40% comment lines gets a higher ratio.
+// `comment-hygiene: allow <reason>` opts out, for text that must stand in the
+// file. The mark without a reason does nothing on an added line.
 //
 // DEAD FILE REFERENCES (rule C7), also part of the gate:
 //   - An added comment that names a file not in the repo fails when the name
 //     is a doc (`SPEC_…`, `docs/…`) or a repo-rooted path (`crates/…`,
-//     `frontend/…`); a bare name (`persistent.rs`) or partial path only warns. (comment-hygiene: allow)
+//     `frontend/…`); a bare name or partial path only warns.
 //     The split follows a triage of every dead reference on main: repo paths
 //     were 95% genuinely stale and doc names 72%, bare names and partial paths
 //     under 60% (property accesses, other repos, history).
@@ -79,8 +76,15 @@ function repoRoot() {
     return rootDir;
 }
 const ALLOW_TOKEN = "comment-hygiene: allow";
+const ALLOW_WITH_REASON = /comment-hygiene: allow[\s:,;—–-]*[\p{L}\p{N}]/u;
+const allowed = (text) => ALLOW_WITH_REASON.test(text);
 const DENSITY_WARN_RATIO = 0.4;
-const LONG_BLOCK_LINES = 8;
+/** The longest new comment block, in non-blank lines and characters of text. `top` is above the first code line. */
+export const LIMITS = { lines: 7, chars: 700, topLines: 14, topChars: 1400 };
+// Fixing a word in an old long block may add this much and not count as longer.
+const CHAR_SLACK = 80;
+const LICENCE_RE = /^(?:Copyright\b|SPDX-)/;
+const GENERATED_PATH_RE = /\.generated\.|(^|\/)generated\.ts$/;
 const SOURCE_RE = /\.(?:tsx?|rs)$/;
 const SKIP_RE = /(^|\/)(node_modules|target|dist|build)\/|^frontend\/types\/rpc\/|(^|\/)splash_font\.rs$/;
 const TEST_RE = /\.(?:test|spec)\.tsx?$|(^|\/)(?:tests?|__tests__)\/|_tests?\.rs$|\/tests\.rs$/;
@@ -235,6 +239,7 @@ export function lexSource(src, lang) {
                     space(true);
                     line++;
                     i++;
+                    cur().open = true;
                 } else {
                     comment(src[i++], kind);
                 }
@@ -379,7 +384,7 @@ const NARRATION = [
 
 /** Returns the rule name for review-history narration in `text`, or null. */
 export function narrationRule(text) {
-    if (text.includes(ALLOW_TOKEN)) return null;
+    if (allowed(text)) return null;
     for (const [name, re] of NARRATION) if (re.test(text)) return name;
     return null;
 }
@@ -521,13 +526,13 @@ export function deadRefFindings(info, added, index, moved = new Set()) {
     const errors = [];
     const warnings = [];
     for (const { line, ref, text } of commentRefs(info)) {
-        if (!added.has(line) || text.includes(ALLOW_TOKEN)) continue;
+        if (!added.has(line) || allowed(text)) continue;
         if (moved.has(normalizeComment(text))) continue;
         if (refIsFine(ref, info, index)) continue;
         const kind = refKind(ref, index);
         const message =
             `comment names \`${ref}\`, which is not in this repo. Point it at the current file or drop it (rule C7). ` +
-            `A file in another repo: prefix it with the repo (\`agentmux-cloud/…\`). An illustrative name: add \`${ALLOW_TOKEN}\`.`;
+            `A file in another repo: prefix it with the repo (\`agentmux-cloud/…\`). An illustrative name: add \`${ALLOW_TOKEN} <reason>\`.`;
         (kind === "bare" ? warnings : errors).push({ line, message });
     }
     return { errors, warnings };
@@ -572,6 +577,7 @@ export function staleAfterMove(gone, files) {
 export function parseDiff(diff) {
     const added = new Map();
     const removed = new Map();
+    const hunks = [];
     let oldFile = null;
     let newFile = null;
     let inHeader = false;
@@ -607,9 +613,10 @@ export function parseDiff(diff) {
                 for (const n of range(m, 1)) removed.get(oldFile).add(n);
             }
             if (newFile) for (const n of range(m, 3)) added.get(newFile).add(n);
+            if (oldFile && newFile) hunks.push({ oldFile, newFile, removed: new Set(range(m, 1)), added: range(m, 3) });
         }
     }
-    return { added, removed };
+    return { added, removed, hunks };
 }
 
 /** Added-line numbers per file (see parseDiff). */
@@ -649,23 +656,87 @@ export function gateFile(info, added, moved = new Set()) {
             });
         }
     });
-    let run = [];
-    const flush = () => {
-        if (run.length > LONG_BLOCK_LINES) {
-            warnings.push({
-                line: run[0],
-                message: `new comment block of ${run.length} lines (rule C3: constraint plus consequence in 3 lines; over ~8 lines belongs in docs/ with a pointer).`,
-            });
-        }
-        run = [];
-    };
-    info.lines.forEach((l, idx) => {
-        const ln = idx + 1;
-        if (added.has(ln) && isCommentOnly(l) && !l.kinds.has("doc")) run.push(ln);
-        else flush();
-    });
-    flush();
     return { errors, warnings };
+}
+
+// ------------------------------------------------------- long comments
+
+/** Runs of comment-only lines: `{ top, rows: [{ line, text }] }`. */
+export function commentBlocks(info, { shebang = false } = {}) {
+    const blocks = [];
+    let block = null;
+    let seenCode = false;
+    info.lines.forEach((l, idx) => {
+        if (isCommentOnly(l) || (block && l.open && !l.code)) {
+            if (!block) blocks.push((block = { top: !seenCode, rows: [] }));
+            block.rows.push({ line: idx + 1, text: l.text });
+            return;
+        }
+        block = null;
+        if (l.code && !(shebang && idx === 0)) seenCode = true;
+    });
+    return blocks;
+}
+
+/** What counts against the limit: the text of the non-blank lines, licence lines aside. */
+export function blockSize(rows) {
+    const texts = rows.map((r) => normalizeComment(r.text)).filter((t) => t && !LICENCE_RE.test(t));
+    return { texts, lines: texts.length, chars: texts.reduce((n, t) => n + t.length, 0) };
+}
+
+/**
+ * How long `block` was before: the largest of the old blocks it replaces (a diff
+ * hunk removed lines of one and added lines of the other, so a rewording counts)
+ * or shares at least half its lines with (a move). Null when it is new.
+ */
+function earlierSize(block, size, before, hunks) {
+    const replaced = hunks.filter((h) => block.rows.some((r) => h.added.includes(r.line)));
+    const found = before.filter((old) => {
+        if (replaced.some((h) => h.oldFile === old.file && old.at.some((n) => h.removed.has(n)))) return true;
+        const have = new Set(old.texts);
+        return size.texts.filter((t) => have.has(t)).length * 2 >= size.lines;
+    });
+    if (!found.length) return null;
+    return { lines: Math.max(...found.map((o) => o.lines)), chars: Math.max(...found.map((o) => o.chars)) };
+}
+
+/**
+ * Comment blocks this change makes too long. `before` holds each old block the
+ * diff removed lines from, `opts.hunks` this file's hunks: a block that only
+ * moves, shrinks or keeps its length stays free.
+ */
+export function longBlocks(info, added, before = [], opts = {}) {
+    const out = [];
+    for (const block of commentBlocks(info, opts)) {
+        // An added separator line alone changes nothing that is counted.
+        if (!block.rows.some((r) => added.has(r.line) && normalizeComment(r.text))) continue;
+        if (block.rows.some((r) => allowed(r.text))) continue;
+        const size = blockSize(block.rows);
+        const max = block.top ? { lines: LIMITS.topLines, chars: LIMITS.topChars } : LIMITS;
+        const overLines = size.lines > max.lines;
+        const overChars = size.chars > max.chars;
+        if (!overLines && !overChars) continue;
+        const was = earlierSize(block, size, before, opts.hunks || []);
+        if (was && !(overLines && size.lines > was.lines) && !(overChars && size.chars > was.chars + CHAR_SLACK)) continue;
+        const where = block.top ? "at the top of a file" : "here";
+        out.push({
+            line: block.rows[0].line,
+            lines: size.lines,
+            chars: size.chars,
+            top: block.top,
+            message:
+                `comment block of ${size.lines} lines and ${size.chars} characters; the limit ${where} is ${max.lines} lines and ${max.chars} characters. ` +
+                "A long explanation is usually a sign the code needs work: try a clearer name, a smaller function, or a type that rules the case out. " +
+                "Still needed? Put it in a doc under docs/ and leave one line here that links to it (or keep the constraint and what breaks, about three lines). " +
+                `\`${ALLOW_TOKEN} <reason>\` is only for text that must stand in the file.`,
+        });
+    }
+    return out;
+}
+
+/** A generator's own mark, not a sentence about generating. */
+export function isGenerated(path, info) {
+    return GENERATED_PATH_RE.test(path) || info.lines.slice(0, 8).some((l) => normalizeComment(l.text).startsWith("@generated"));
 }
 
 // Items a condensing PR must not remove (spec C8). Counted in comment text only;
@@ -799,21 +870,11 @@ function runGate() {
         console.error("check-comment-hygiene: no merge base; nothing to check.");
         return 0;
     }
-    const { added, removed } = parseDiff(git("diff", "-U0", "--no-color", "-M", mb, "--", ...SCAN_GLOBS));
+    const { added, removed, hunks } = parseDiff(git("diff", "-U0", "--no-color", "-M", mb, "--", ...SCAN_GLOBS));
     // Comments this diff removes (from the base version of each file) are not
     // new when they reappear: `-M` follows only whole-file renames, so a split or
     // a move into another file would otherwise count every moved line as added.
-    const moved = new Set();
-    for (const [oldFile, lines] of removed) {
-        if (!isScanPath(oldFile)) continue;
-        const before = gitShow(mb, oldFile);
-        if (before === null) continue;
-        const info = lexSource(before, langOf(oldFile));
-        for (const ln of lines) {
-            const t = info.lines[ln - 1] && normalizeComment(info.lines[ln - 1].text);
-            if (t) moved.add(t);
-        }
-    }
+    const { moved, before } = removedComments(removed, (p) => gitShow(mb, p));
     for (const f of git("ls-files", "--others", "--exclude-standard", "--", ...SCAN_GLOBS).split("\n").filter(Boolean)) {
         const text = readWorking(f);
         if (text !== null) added.set(f, new Set(Array.from({ length: text.split("\n").length }, (_, k) => k + 1)));
@@ -821,6 +882,7 @@ function runGate() {
     const tree = trackedTree();
     const index = buildRefIndex(tree);
     let errors = 0;
+    let long = 0;
     let deadRefs = 0;
     let checked = 0;
     for (const [file, lines] of added) {
@@ -834,9 +896,11 @@ function runGate() {
         const source = isSourcePath(file);
         const res = source ? gateFile(info, lines, moved) : { errors: [], warnings: [] };
         const refs = deadRefFindings(info, lines, index, moved);
-        for (const e of [...res.errors, ...refs.errors]) annotate("error", file, e.line, e.message);
+        const tooLong = isGenerated(file, info) ? [] : longBlocks(info, lines, before, { shebang: text.startsWith("#!"), hunks: hunks.filter((h) => h.newFile === file) });
+        for (const e of [...res.errors, ...tooLong, ...refs.errors]) annotate("error", file, e.line, e.message);
         for (const w of [...res.warnings, ...refs.warnings]) annotate("warning", file, w.line, w.message);
         errors += res.errors.length;
+        long += tooLong.length;
         deadRefs += refs.errors.length;
         const now = statsOf(info);
         if (source && now.ratio > DENSITY_WARN_RATIO && now.lines >= 200) {
@@ -864,14 +928,40 @@ function runGate() {
             stale++;
         }
     }
-    if (errors || deadRefs || stale) {
+    if (errors || long || deadRefs || stale) {
         if (errors) console.error(`\ncheck-comment-hygiene: ${errors} review-history comment line(s) added. Review history lives in the PR thread; keep the constraint and cite (#NNNN) once.`);
+        if (long) console.error(`check-comment-hygiene: ${long} new or grown comment block(s) over the limit (CONTRIBUTING.md "Comments").`);
         if (deadRefs) console.error(`check-comment-hygiene: ${deadRefs} added comment(s) name a file that is not in the repo.`);
         if (stale) console.error(`check-comment-hygiene: ${stale} comment(s) name a file this branch deleted or renamed away.`);
         return 1;
     }
     console.log(`check-comment-hygiene: ok (${checked} changed source file(s) checked${gone.length ? `; ${gone.length} removed name(s) checked for stale references` : ""})`);
     return 0;
+}
+
+/**
+ * From the base version of every file the diff removes lines from: each removed
+ * comment line (`moved`) and the size of each comment block that lost a line
+ * (`before`). `read(path)` returns the old source or null.
+ */
+export function removedComments(removed, read) {
+    const moved = new Set();
+    const before = [];
+    for (const [oldFile, lines] of removed) {
+        if (!isScanPath(oldFile)) continue;
+        const text = read(oldFile);
+        if (text === null) continue;
+        const info = lexSource(text, langOf(oldFile));
+        for (const ln of lines) {
+            const t = info.lines[ln - 1] && normalizeComment(info.lines[ln - 1].text);
+            if (t) moved.add(t);
+        }
+        for (const block of commentBlocks(info)) {
+            const at = block.rows.map((r) => r.line);
+            if (at.some((n) => lines.has(n))) before.push({ ...blockSize(block.rows), file: oldFile, at });
+        }
+    }
+    return { moved, before };
 }
 
 /** Lists every unresolved file reference in the tree's comments. */
