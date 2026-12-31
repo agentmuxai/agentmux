@@ -294,6 +294,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
+| [`SPEC_FACTORY_STATUS_BAR_PILL_2026_12_30`](SPEC_FACTORY_STATUS_BAR_PILL_2026_12_30.md) | Spec: a Factory pill in the status bar | living | 2026-12-30 |  |
 | [`SPEC_FACTORY_TEMPLATE_TRY_AFTER_MERGE_2026_12_29`](SPEC_FACTORY_TEMPLATE_TRY_AFTER_MERGE_2026_12_29.md) | SPEC: a factory template that tries each change after it merges | living | 2026-12-29 |  |
 | [`SPEC_FLEET_ROW_ONE_WRAPPING_LINE_2026_12_27`](SPEC_FLEET_ROW_ONE_WRAPPING_LINE_2026_12_27.md) | Spec: Fleet rows, one wrapping line for the icon, name and every tag | implemented | 2026-12-27 |  |
 | [`SPEC_DEMO_MOCK_REPLIES_2026_12_26`](SPEC_DEMO_MOCK_REPLIES_2026_12_26.md) | Spec: the web demo answers you | living | 2026-12-26 |  |

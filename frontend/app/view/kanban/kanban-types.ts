@@ -344,6 +344,8 @@ export interface KanbanBoardInfo {
     agent_names?: Record<string, string>;
     default: boolean;
     archived: boolean;
+    /** Has a factory record; only in a `boards_only` answer, and absent from an older srv. */
+    factory?: boolean;
     /** Tasks not finished, and all tasks. */
     open: number;
     total: number;

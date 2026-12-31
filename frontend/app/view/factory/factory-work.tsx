@@ -4,7 +4,7 @@
 // The Factory pane's Work tab, laid out as the Drone's Runs (drone-runs-section.tsx): filters, the tasks of the
 // factories' boards as a list or a timeline, and one task's detail with its gates and its time in each step.
 
-import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show, type JSX } from "solid-js";
 
 import { openDestination } from "@/app/deeplinks/open";
 import { Button, Field, Pill, SegmentedControl, Select, type PillTone } from "@/app/element/ui";
@@ -224,11 +224,31 @@ function WorkFilters(props: { boards: KanbanBoardInfo[]; factory: Choice; by: Ch
     );
 }
 
-export function FactoryWork(props: { boards: KanbanBoardInfo[]; active: boolean; zoom: number | string | undefined; onOpen: (slug: string) => void }): JSX.Element {
+/** The filters' own state. A factory asked for is shown, over whatever they say, each time one is asked. */
+function useWorkFilterState(asked: () => { slug: string } | null | undefined) {
     const [factory, setFactory] = createSignal("");
     const [by, setBy] = createSignal("all");
     const [result, setResult] = createSignal("all");
     const [range, setRange] = createSignal("7d");
+    createEffect(() => {
+        const found = asked();
+        if (!found) return;
+        setFactory(found.slug);
+        setBy("all");
+        setResult("all");
+    });
+    return { factory, setFactory, by, setBy, result, setResult, range, setRange };
+}
+
+export function FactoryWork(props: {
+    boards: KanbanBoardInfo[];
+    active: boolean;
+    zoom: number | string | undefined;
+    onOpen: (slug: string) => void;
+    /** A factory to show the tasks of, over whatever the filters say. */
+    asked?: { slug: string } | null;
+}): JSX.Element {
+    const { factory, setFactory, by, setBy, result, setResult, range, setRange } = useWorkFilterState(() => props.asked);
     const [selected, setSelected] = createSignal<string | null>(null);
     const [view, setView] = createSignal("list");
     const work = useFactoryWorkItems(() => props.boards, range, () => props.active);

@@ -281,12 +281,20 @@ fn list_tasks(
     Ok((rows, stamp, false, false, Some(more), None))
 }
 
-/// The board list only: what Tower's tokens and the share panel read.
-fn boards_only_answer(work: &Store, boards: &[Board], default_board: Option<String>) -> Value {
-    json!({
-        "boards": boards.iter().map(|b| crate::server::work_boards::board_with_history(work, b)).collect::<Vec<_>>(),
-        "default_board": default_board,
-    })
+/// The board list only: what Tower's tokens, the share panel and the status bar's Factory item read. `factory` says
+/// which boards have a factory record, so no caller has to ask each board's ledger.
+fn boards_only_answer(work: &Store, boards: &[Board], default_board: Option<String>) -> Result<Value, String> {
+    let factories: std::collections::HashSet<String> =
+        work.factory_records_list().map_err(|e| e.to_string())?.into_iter().map(|r| r.board_id).collect();
+    let boards: Vec<Value> = boards
+        .iter()
+        .map(|b| {
+            let mut row = crate::server::work_boards::board_with_history(work, b);
+            row["factory"] = factories.contains(&b.id).into();
+            row
+        })
+        .collect();
+    Ok(json!({ "boards": boards, "default_board": default_board }))
 }
 
 /// The Needs-you counts only: regular needs by board plus the unavailable-holder groups an episode can cover, and the
@@ -481,7 +489,7 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
         let boards = work.work_boards_list(true, now).map_err(|e| e.to_string())?;
         let default_board = boards.iter().find(|b| b.is_default).map(|b| b.slug.clone());
         if boards_only {
-            return Ok(boards_only_answer(&work, &boards, default_board));
+            return boards_only_answer(&work, &boards, default_board);
         }
         let states: Vec<Option<AgentState>> = regs.iter().map(|r| agent_state::shown_state(&mstore, &r.block_id)).collect();
         if counts_only {
