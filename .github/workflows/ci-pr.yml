@@ -1957,6 +1957,11 @@ jobs:
       - name: runtime archive check self-test
         run: bash scripts/cef-build/verify-runtime-archive.test.sh
 
+      # The check a release runs on the pinned runtimes before it builds anything, on the pins as
+      # committed here: a pin change that would stop the release fails its pull request.
+      - name: CEF runtime pins agree
+        run: bash scripts/cef-build/check-runtime-pins.sh
+
       # `task dev` on a host with an old ~/cef-build tree must not bundle it
       # against a newer pin: use the pin (a matching local tree, or the
       # downloaded runtime) and refuse a mismatch clearly (#50232).

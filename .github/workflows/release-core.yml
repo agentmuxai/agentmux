@@ -345,15 +345,13 @@ jobs:
   #
   # This job is now the ONE place the release reads the three pins — build-windows/
   # linux/macos below reference its outputs, not a literal string of their
-  # own — and it fails the release if they don't agree on Chromium MILESTONE
-  # before any build starts. Milestone, not full version equality: the three
-  # platforms don't even share a version-string format. Confirmed against the
-  # tags PR #3086 pinned: windows=148.0.7778.180, linux=148.0.7778.180-codecs
-  # (both Chromium's own major.minor.branch.patch), macos=148.23.23-codecs (an
-  # unrelated local build-counter scheme — 148.23.23 is not a Chromium build
-  # number). All three do keep the milestone as the leading dot-separated
-  # segment regardless of scheme, so that's the one component a comparison
-  # can mean something for.
+  # own — and it fails the release if they don't agree before any build starts
+  # (scripts/cef-build/check-runtime-pins.sh, which every pull request runs too):
+  # Windows and macOS on one Chromium MILESTONE, and the Linux runtime on the
+  # milestone of the CEF line its build is compiled against, which may be another
+  # one. Milestone, not full version equality: the three platforms' tags don't
+  # share a version-string format, and the leading dot-separated segment is the
+  # one part a comparison can mean something for.
   #
   # No GitHub API calls, no secrets: this only parses the three literal
   # strings in the committed pin file, so it's a fast, offline,
@@ -406,62 +404,15 @@ jobs:
       - name: Read pins and check milestone agreement
         id: pins
         env:
+          # A macOS pin this release will not build is not compared.
           MACOS_AVAILABLE: ${{ needs.check-macos.outputs.available }}
         run: |
+          bash scripts/cef-build/check-runtime-pins.sh
           # shellcheck source=/dev/null
           source scripts/cef-build/cef-runtime-pins.sh
-          WIN_TAG="$CEF_WINDOWS_RUNTIME_TAG"
-          LINUX_TAG="$CEF_LINUX_RUNTIME_TAG"
-          MACOS_TAG="$CEF_MACOS_RUNTIME_TAG"
-
-          # Local and package Windows builds read their own pin
-          # (windows-runtime-pin.sh, which also carries libcef.dll's SHA-256).
-          # A release whose CI Windows runtime differs from it would ship a
-          # runtime no local build verifies against.
-          # shellcheck source=/dev/null
-          source scripts/cef-build/windows-runtime-pin.sh
-          if [ "$WIN_TAG" != "$CEF_WINDOWS_RELEASE_TAG" ]; then
-            echo "ERROR: cef-runtime-pins.sh has windows=$WIN_TAG but windows-runtime-pin.sh has $CEF_WINDOWS_RELEASE_TAG — bump both in the same PR."
-            exit 1
-          fi
-
-          # Chromium milestone = the leading dot-separated numeric segment
-          # after the cef-<platform>-<arch>- prefix. Works across both
-          # version schemes above because both keep the milestone number
-          # first — it's the one component the three schemes agree on the
-          # meaning of.
-          milestone() {
-            echo "$1" | sed -E 's/^cef-[a-z0-9_]+-[a-z0-9_]+-//' | cut -d. -f1
-          }
-          WIN_MS=$(milestone "$WIN_TAG")
-          LINUX_MS=$(milestone "$LINUX_TAG")
-          MACOS_MS=$(milestone "$MACOS_TAG")
-          echo "Pinned CEF runtime tags: windows=$WIN_TAG (m$WIN_MS) linux=$LINUX_TAG (m$LINUX_MS) macos=$MACOS_TAG (m$MACOS_MS) macos-available=$MACOS_AVAILABLE"
-
-          # Cross-check windows/linux unconditionally — both always build.
-          # Only cross-check macos when it's actually going to build
-          # (APPLE_CEF_AVAILABLE set): a stale macOS pin that build-macos's
-          # own `if:` is going to skip anyway ships nothing this run, so
-          # hard-failing on it would block an otherwise-fine Windows/Linux
-          # release for a mismatch with no real consequence. Deferring the
-          # check to whenever macOS is actually available means it still
-          # fires the moment the stale pin WOULD matter.
-          MISMATCH=""
-          if [ "$WIN_MS" != "$LINUX_MS" ]; then
-            MISMATCH="windows ($WIN_TAG, m$WIN_MS) vs linux ($LINUX_TAG, m$LINUX_MS)"
-          elif [ "$MACOS_AVAILABLE" = "true" ] && [ "$WIN_MS" != "$MACOS_MS" ]; then
-            MISMATCH="windows/linux (m$WIN_MS) vs macos ($MACOS_TAG, m$MACOS_MS)"
-          fi
-          if [ -n "$MISMATCH" ]; then
-            echo "ERROR: CEF Chromium milestone mismatch across the pinned tags — refusing to build a release from mismatched runtimes."
-            echo "  $MISMATCH"
-            echo "  One platform's pin was bumped without the others — update all three together, in the same PR."
-            exit 1
-          fi
-
-          echo "windows-tag=$WIN_TAG" >> "$GITHUB_OUTPUT"
-          echo "linux-tag=$LINUX_TAG" >> "$GITHUB_OUTPUT"
-          echo "macos-tag=$MACOS_TAG" >> "$GITHUB_OUTPUT"
+          echo "windows-tag=$CEF_WINDOWS_RUNTIME_TAG" >> "$GITHUB_OUTPUT"
+          echo "linux-tag=$CEF_LINUX_RUNTIME_TAG" >> "$GITHUB_OUTPUT"
+          echo "macos-tag=$CEF_MACOS_RUNTIME_TAG" >> "$GITHUB_OUTPUT"
 
   # ── Phase 2: Build all platforms (parallel) ───────────────────────────────
   # Reuses build-windows.yml's own job instead of inlining a second copy of
