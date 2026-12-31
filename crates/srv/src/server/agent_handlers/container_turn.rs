@@ -361,6 +361,48 @@ pub(crate) async fn prestart(deps: &super::input::AgentTurnDeps, block_id: Strin
     Ok(())
 }
 
+/// A container a sign-in can run in.
+pub(crate) struct SignInTarget {
+    pub cm: ContainerManager,
+    pub container: String,
+    /// The CLI as the container names it.
+    pub command: String,
+}
+
+/// The container of the pane's agent, up, with its CLI and its account's login folder mounted, as a turn would have it:
+/// what a sign-in needs. Being signed out is not a failure here.
+pub(crate) async fn ready_for_sign_in(deps: &super::input::AgentTurnDeps, block_id: &str) -> Result<SignInTarget, String> {
+    let block = deps.mstore.get::<crate::backend::obj::Block>(block_id).ok().flatten().ok_or("the agent's pane is gone")?;
+    let cm = deps.container_manager.get_or_explain().await?;
+    let working_dir = crate::backend::obj::meta_get_string(&block.meta, "cmd:cwd", "");
+    let mut env_vars = crate::backend::spawn_env::build::build_persistent_spawn_env(
+        deps.mstore.clone(),
+        deps.id_store.clone(),
+        deps.identity_store.clone(),
+        Some(deps.broker.clone()),
+        &block.meta,
+        block_id,
+        &deps.auth_key,
+        crate::backend::blockcontroller::cmd_env_of(&block.meta),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    let startup = ContainerStartup::for_block(
+        cm.clone(),
+        block_id,
+        &block.meta,
+        &mut env_vars,
+        &working_dir,
+        deps.broker.clone(),
+        deps.filestore_gate.clone(),
+        deps.mstore.clone(),
+    );
+    match startup.run_reporting(false).await {
+        Ok(()) | Err(Refused::SignIn(_)) => Ok(SignInTarget { cm, container: startup.container_name.clone(), command: startup.container_command.clone() }),
+        Err(refused) => Err(refused.message()),
+    }
+}
+
 /// The `result` frame that ends a turn with an error and carries `message`.
 pub(crate) fn error_result_frame(message: &str) -> Value {
     json!({

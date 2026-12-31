@@ -290,6 +290,22 @@ impl AuthSessionManager {
         }
     }
 
+    /// The live session for `exclusive_key` when there is one (`true`), else a new one: for a sign-in that serves
+    /// everyone who asks while it runs, where [`Self::start_session`] would replace it.
+    pub fn join_or_start_session(&self, provider_id: String, exclusive_key: Option<String>) -> (StartSessionResult, bool) {
+        if let Some(key) = exclusive_key.as_deref() {
+            let sessions = self.sessions.lock().unwrap();
+            let live = sessions.iter().find(|(_, s)| {
+                s.exclusive_key.as_deref() == Some(key)
+                    && !matches!(s.status, AuthSessionStatus::Success { .. } | AuthSessionStatus::Failed { .. })
+            });
+            if let Some((id, _)) = live {
+                return (StartSessionResult { session_id: id.clone(), auth_url: None }, true);
+            }
+        }
+        (self.start_session(provider_id, exclusive_key), false)
+    }
+
     /// Feed a single line of CLI stdout/stderr into the session.
     /// Returns the pattern match (if any) so the handler can decide
     /// to forward the URL elsewhere (e.g. broker event).

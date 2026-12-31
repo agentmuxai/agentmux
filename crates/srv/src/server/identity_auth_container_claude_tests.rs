@@ -1,0 +1,42 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+
+fn who(email: &str, organization: Option<&str>) -> Who {
+    Who { email: Some(email.to_string()), organization: organization.map(str::to_string) }
+}
+
+/// A login for another account, or another organisation of the same address, never replaces the shared one.
+#[test]
+fn a_sign_in_as_another_account_is_refused() {
+    let agent = who("a@example.com", Some("Team"));
+    assert!(other_account(&agent, &who("b@example.com", Some("Team"))).is_some());
+    assert!(other_account(&agent, &who("a@example.com", Some("Personal"))).is_some());
+    assert!(other_account(&agent, &who("A@example.com", Some("Team"))).is_none());
+    assert!(other_account(&Who::default(), &agent).is_none());
+}
+
+#[test]
+fn only_a_signed_in_answer_counts() {
+    let yes = "{\n  \"loggedIn\": true,\n  \"email\": \"a@example.com\",\n  \"orgName\": \"Team\"\n}";
+    assert_eq!(signed_in_as(yes), Some(who("a@example.com", Some("Team"))));
+    assert_eq!(signed_in_as("{\"loggedIn\": false, \"authMethod\": \"none\"}"), None);
+}
+
+/// A sign-in that did not succeed leaves the login that was there.
+#[cfg(unix)]
+#[test]
+fn the_shared_login_is_replaced_only_by_a_new_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let (staging, shared) = (dir.path().join("staging"), dir.path().join("shared"));
+    std::fs::create_dir_all(staging.join("store")).unwrap();
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::write(shared.join(".credentials.json"), "old").unwrap();
+    let commit = || std::process::Command::new("sh").arg("-c").arg(COMMIT_SCRIPT).arg("commit").arg(&staging).arg(&shared).status().unwrap();
+    assert!(!commit().success());
+    assert_eq!(std::fs::read_to_string(shared.join(".credentials.json")).unwrap(), "old");
+    std::fs::write(staging.join("store/.credentials.json"), "new").unwrap();
+    assert!(commit().success());
+    assert_eq!(std::fs::read_to_string(shared.join(".credentials.json")).unwrap(), "new");
+}

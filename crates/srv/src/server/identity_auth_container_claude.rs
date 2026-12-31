@@ -1,0 +1,263 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Claude's sign-in run in its agent's container, from the pane (`claude auth login`, as an exec there; the code the person
+//! pastes is written to its input).
+//!
+//! The containers of an account share one login folder (`own_login`), so a sign-in never writes into it directly: it signs
+//! in to a temporary folder of the container, and the new login is moved into the shared one only when it succeeded and is
+//! the agent's account. A sign-in that is cancelled, fails, times out or picks another account changes nothing. The move
+//! is a command run in the container: AgentMux still never reads the login.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+use crate::backend::container::acp_channel::{self, AcpExecSpec, ContainerAcpProcess, DockerExec, ExecApi, ExecRequest, AGENT_USER};
+use crate::backend::container::own_login::CONTAINER_LOGIN_DIR;
+use crate::backend::container::{acp_start, CONTAINER_WORKSPACE_DIR};
+use crate::identity::account_email::{email_from_oauth_dir, organization_name_from_oauth_dir};
+use crate::identity::auth_session::{AuthSessionManager, StartSessionResult};
+
+use super::AppState;
+
+/// How long the person has to finish in the browser and paste the code.
+const SIGN_IN_LIMIT: Duration = Duration::from_secs(600);
+
+/// `$1` is the temporary folder the sign-in wrote, `$2` the account's shared login folder. The new file replaces the old
+/// one in a single rename.
+const COMMIT_SCRIPT: &str = r#"set -e
+[ -f "$1/store/.credentials.json" ] || exit 3
+[ -d "$2" ] || exit 4
+umask 077
+cp "$1/store/.credentials.json" "$2/.credentials.json.agentmux-signin"
+mv -f "$2/.credentials.json.agentmux-signin" "$2/.credentials.json""#;
+
+/// Who a Claude login is for, as far as it says.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct Who {
+    pub email: Option<String>,
+    pub organization: Option<String>,
+}
+
+/// `claude auth status`'s answer; `None` when it does not say signed in.
+pub(crate) fn signed_in_as(output: &str) -> Option<Who> {
+    let json = output.get(output.find('{')?..=output.rfind('}')?)?;
+    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+    if value.get("loggedIn")?.as_bool() != Some(true) {
+        return None;
+    }
+    let text = |key: &str| value.get(key).and_then(|v| v.as_str()).map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
+    Some(Who { email: text("email"), organization: text("orgName") })
+}
+
+/// Why a login for `got` must not replace the one of an agent whose account is `expected`; `None` when nothing says they
+/// differ.
+pub(crate) fn other_account(expected: &Who, got: &Who) -> Option<String> {
+    let differs = |a: &Option<String>, b: &Option<String>| matches!((a, b), (Some(a), Some(b)) if !a.eq_ignore_ascii_case(b));
+    let named = |who: &Who| {
+        let email = who.email.clone().unwrap_or_else(|| "another account".to_string());
+        match &who.organization {
+            Some(organization) => format!("{email} ({organization})"),
+            None => email,
+        }
+    };
+    (differs(&expected.email, &got.email) || differs(&expected.organization, &got.organization)).then(|| {
+        format!(
+            "You signed in as {}, but this agent's account is {}. Nothing was changed. Sign in again and pick that account.",
+            named(got),
+            named(expected)
+        )
+    })
+}
+
+/// The CLI's own last words, without the prompt it wrote them after.
+fn said(line: &str) -> &str {
+    line.rsplit("Paste code here if prompted >").next().unwrap_or(line).trim()
+}
+
+/// Start the sign-in of the container agent in pane `block_id`, or join the one already running for its account: two panes
+/// asking at once are served by one.
+pub(crate) fn start(state: &AppState, block_id: &str) -> StartSessionResult {
+    let mgr = state.auth_session_manager.clone();
+    let config_dir = config_dir_of_pane(state, block_id);
+    let key = config_dir.as_ref().ok().map(|dir| format!("container-login:{dir}"));
+    let (started, joined) = mgr.join_or_start_session("claude".to_string(), key);
+    match config_dir {
+        _ if joined => {}
+        Ok(config_dir) => {
+            let deps = super::agent_handlers::AgentTurnDeps::from_state(state);
+            let (stdin_tx, stdin_rx) = tokio::sync::mpsc::channel::<String>(4);
+            let session_id = started.session_id.clone();
+            let handle = tokio::spawn(run(mgr.clone(), session_id, deps, block_id.to_string(), config_dir, stdin_rx));
+            mgr.attach_process(&started.session_id, handle, stdin_tx);
+        }
+        Err(why) => {
+            mgr.finish_failure(&started.session_id, why);
+        }
+    }
+    started
+}
+
+/// The config dir of the account the pane's agent is bound to, as a turn would get it.
+fn config_dir_of_pane(state: &AppState, block_id: &str) -> Result<String, String> {
+    let meta = super::agent_media_files::pane_meta(state, block_id).ok_or("this pane is not a container agent's")?;
+    let mut env = crate::backend::blockcontroller::cmd_env_of(&meta);
+    crate::identity::resolver::inject_identity_env(state.mstore.clone(), state.id_store.clone(), state.identity_store.clone(), block_id, &mut env)
+        .map_err(|e| e.to_string())?;
+    env.remove("CLAUDE_CONFIG_DIR")
+        .filter(|dir| !dir.is_empty())
+        .ok_or_else(|| "This agent has no Claude account to sign in. Pick one for it first.".to_string())
+}
+
+/// Ends the sign-in's process and removes its temporary folder when the task that holds them ends or is dropped (a cancel
+/// aborts the task): both are the container's, so neither goes with the task.
+struct CleanUp {
+    api: Arc<dyn ExecApi>,
+    folder: String,
+    process: Option<ContainerAcpProcess>,
+}
+
+impl Drop for CleanUp {
+    fn drop(&mut self) {
+        let (api, process) = (self.api.clone(), self.process.take());
+        let remove = request(vec!["rm".to_string(), "-rf".to_string(), self.folder.clone()], Vec::new());
+        tokio::spawn(async move {
+            if let Some(mut process) = process {
+                process.kill().await;
+            }
+            let _ = api.run_short(remove).await;
+        });
+    }
+}
+
+fn request(argv: Vec<String>, env: Vec<(String, String)>) -> ExecRequest {
+    ExecRequest { argv, env, working_dir: Some(CONTAINER_WORKSPACE_DIR.to_string()), user: AGENT_USER.to_string(), attach_stdin: false }
+}
+
+async fn run(
+    mgr: Arc<AuthSessionManager>,
+    session_id: String,
+    deps: super::agent_handlers::AgentTurnDeps,
+    block_id: String,
+    config_dir: String,
+    stdin_rx: tokio::sync::mpsc::Receiver<String>,
+) {
+    match sign_in(&mgr, &session_id, &deps, &block_id, &config_dir, stdin_rx).await {
+        Ok(true) => {
+            tracing::info!(session_id = %session_id, "container sign-in succeeded");
+            mgr.finish_success(&session_id, String::new(), None);
+        }
+        // Cancelled meanwhile: the session already says so.
+        Ok(false) => {}
+        Err(why) => {
+            tracing::warn!(session_id = %session_id, "container sign-in could not finish");
+            mgr.finish_failure(&session_id, why);
+        }
+    }
+    mgr.detach_process(&session_id);
+}
+
+/// The sign-in itself: `true` when the container is signed in, `false` when it was cancelled, else why it did not.
+async fn sign_in(
+    mgr: &Arc<AuthSessionManager>,
+    session_id: &str,
+    deps: &super::agent_handlers::AgentTurnDeps,
+    block_id: &str,
+    config_dir: &str,
+    mut stdin_rx: tokio::sync::mpsc::Receiver<String>,
+) -> Result<bool, String> {
+    let target = super::agent_handlers::container_turn::ready_for_sign_in(deps, block_id).await?;
+    let api: Arc<dyn ExecApi> = Arc::new(DockerExec::new(target.cm, target.container.clone()));
+    let folder = format!("/tmp/agentmux-signin-{session_id}");
+    let env = vec![
+        ("CLAUDE_CONFIG_DIR".to_string(), format!("{folder}/config")),
+        ("CLAUDE_SECURESTORAGE_CONFIG_DIR".to_string(), format!("{folder}/store")),
+    ];
+    let mkdir = ["mkdir", "-p", "-m", "700", folder.as_str(), &format!("{folder}/config"), &format!("{folder}/store")].map(String::from);
+    let mut clean = CleanUp { api: api.clone(), folder: folder.clone(), process: None };
+    let made = api.run_short(request(mkdir.to_vec(), Vec::new())).await.map_err(|e| e.user_message())?;
+    if made.exit != Some(0) {
+        return Err("Couldn't start the sign-in in the agent's container.".to_string());
+    }
+
+    let claude = |args: &[&str]| acp_start::harness_argv(&target.command, &args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+    let spec = AcpExecSpec { argv: claude(&["auth", "login"]), env: env.clone(), working_dir: CONTAINER_WORKSPACE_DIR.to_string() };
+    let launched = acp_channel::launch(api.clone(), spec).await.map_err(|e| e.user_message())?;
+    clean.process = Some(launched.process);
+    tracing::info!(session_id = %session_id, container = %target.container, "container sign-in started");
+
+    let last_line = Arc::new(Mutex::new(String::new()));
+    let readers = [
+        read(mgr.clone(), session_id.to_string(), launched.stdout, last_line.clone()),
+        read(mgr.clone(), session_id.to_string(), launched.stderr, last_line.clone()),
+    ];
+    // The pasted code goes to the CLI's input, never into an argument or a log.
+    let mut stdin = launched.stdin;
+    let writer = tokio::spawn(async move {
+        while let Some(code) = stdin_rx.recv().await {
+            if stdin.write_all(format!("{}\n", code.trim()).as_bytes()).await.is_err() || stdin.flush().await.is_err() {
+                break;
+            }
+        }
+    });
+
+    let Some(process) = clean.process.as_mut() else { return Ok(false) };
+    let exit = tokio::time::timeout(SIGN_IN_LIMIT, process.wait()).await;
+    writer.abort();
+    let exit = exit.map_err(|_| "The sign-in wasn't finished within 10 minutes. Sign in again to get a new link.".to_string())?;
+    for reader in readers {
+        let _ = reader.await;
+    }
+    if exit.code != 0 {
+        let words = last_line.lock().unwrap().clone();
+        return Err(match words.is_empty() {
+            false => words,
+            true => exit.reason.unwrap_or_else(|| format!("The sign-in ended with exit code {}.", exit.code)),
+        });
+    }
+
+    let status = api.run_short(request(claude(&["auth", "status"]), env)).await.map_err(|e| e.user_message())?;
+    let got = signed_in_as(&status.output).ok_or("The sign-in ended, but Claude doesn't say it is signed in.")?;
+    let expected = Who {
+        email: email_from_oauth_dir("claude", config_dir),
+        organization: organization_name_from_oauth_dir("claude", config_dir),
+    };
+    if let Some(why) = other_account(&expected, &got) {
+        return Err(why);
+    }
+    if mgr.ended(session_id) {
+        return Ok(false);
+    }
+    let commit = ["sh", "-c", COMMIT_SCRIPT, "agentmux-commit", folder.as_str(), CONTAINER_LOGIN_DIR].map(String::from);
+    let moved = api.run_short(request(commit.to_vec(), Vec::new())).await.map_err(|e| e.user_message())?;
+    if moved.exit != Some(0) {
+        return Err("Signed in, but the container couldn't save the login.".to_string());
+    }
+    // The container's own answer, from where a turn reads the login.
+    let live = api.run_short(request(claude(&["auth", "status"]), Vec::new())).await.map_err(|e| e.user_message())?;
+    if live.exit != Some(0) {
+        return Err("The login was saved, but the agent's container still says it is not signed in.".to_string());
+    }
+    Ok(true)
+}
+
+/// Reads the CLI's output: the line with the link goes to the session, and the last line is kept as what it said.
+fn read(mgr: Arc<AuthSessionManager>, session_id: String, output: tokio::io::DuplexStream, last: Arc<Mutex<String>>) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut lines = BufReader::new(output).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            // Only the link's line: a line that reads as success would end the session before the login is checked.
+            if line.contains("https://") {
+                let _ = mgr.record_line(&session_id, &line);
+            } else if !said(&line).is_empty() {
+                *last.lock().unwrap() = said(&line).to_string();
+            }
+        }
+    })
+}
+
+#[cfg(test)]
+#[path = "identity_auth_container_claude_tests.rs"]
+mod tests;

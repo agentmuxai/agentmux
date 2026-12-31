@@ -142,6 +142,9 @@ pub struct EnsureAccountDirResp {
 /// Spawns the CLI and returns at once; the caller polls the session.
 pub(crate) fn start_provider_auth(state: &AppState, mut req: StartProviderAuthReq) -> crate::identity::auth_session::StartSessionResult {
     if let Some(block_id) = req.container_block_id.clone().filter(|b| !b.is_empty()) {
+        if crate::backend::providers::resolve_provider_alias(&req.provider_id) == "claude" {
+            return super::identity_auth_container_claude::start(state, &block_id);
+        }
         return start_container_sign_in(state, &req.provider_id, &block_id);
     }
     // A server with no screen of its own, and sign-in test mode, run the harness's no-browser sign-in (`pane_env::NO_BROWSER_LOGINS`).
