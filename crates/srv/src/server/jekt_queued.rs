@@ -45,7 +45,7 @@ pub(crate) fn install(state: &AppState) {
 
 /// What the hold keeps, it keeps in full: a message it would give back with less proof, or without what it carried, is
 /// not copied.
-fn may_keep(state: &AppState, req: &InjectionRequest) -> bool {
+fn may_keep(req: &InjectionRequest) -> bool {
     let proven = req.delivery_tier.as_deref() == Some("host") || super::jekt_hold::verified_peer(req);
     proven
         && !super::jekt_hold::carries_service(req)
@@ -71,7 +71,7 @@ pub(super) fn keep(state: &AppState, req: &InjectionRequest, id: &str, uid: &str
     let mut kept = state.mstore.jekt_held_claim_queued(id, uid, now);
     if matches!(kept, Ok(false)) {
         // One the hold could not give back as it came has no copy, and that is no fault.
-        if !may_keep(state, req) || (one_step && runs.is_none()) || runs.is_some_and(|runs| !runs.may_keep_message(id)) {
+        if !may_keep(req) || (one_step && runs.is_none()) || runs.is_some_and(|runs| !runs.may_keep_message(id)) {
             return;
         }
         let mut row = super::jekt_hold::held_row(req, id.to_string(), now);
