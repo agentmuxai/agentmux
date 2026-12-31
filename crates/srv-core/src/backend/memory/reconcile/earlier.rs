@@ -37,16 +37,9 @@ pub(super) fn record_earlier_folders(
     Ok(recorded(report) - before)
 }
 
-/// The folder the agent starts in is not its alone, so nothing of it is recorded. Under a new account it is still the
-/// same directory's folder, and the CLI finds it empty: at the agent's first start there, the notes of the folder it used
-/// before for that directory are copied in. Returns how many were. `alone`: the folder is the agent's alone though it
-/// shares the directory ([`shares_working_directory`]), so only a folder that was not its alone is copied: what one of its
-/// own held is in the record, which fills this one. It does not stop at the pass's budget: a start is
-/// logged here next, and one that gave up would never be taken up again.
-///
-/// The copy is filled beside the folder first ([`fill`]) and then handed over ([`move_in`]). What the agent left beside
-/// the folder says what is still to do: a filled copy is finished, anything else (a mark, a fill cut off) is filled again.
-/// It stays while the folder used before can't be read.
+/// Copy in, at a first start in a shared folder, the notes of the folder the agent used before for that directory: under a
+/// new account the CLI finds it empty. With  (see []) only a folder that was not its alone.
+/// The budget does not stop it: a start is logged next. A copy cut off is taken up again. Returns how many were copied.
 pub(super) fn bring_shared_folder(fs: &FileStore, mstore: &Store, uid: &str, dir: &Path, cwd: &str, alone: bool) -> Result<usize, StoreError> {
     let failed = |e: std::io::Error| StoreError::Other(format!("memory reconcile: copy: {e}"));
     if let Some(ready) = beside_folders(dir, READY, uid).first() {
