@@ -44,6 +44,7 @@ struct Agent {
     uid: String,
     log: PathBuf,
     cli: Arc<PersistentSubprocessController>,
+    block: String,
     _dir: tempfile::TempDir,
 }
 
@@ -127,7 +128,7 @@ async fn signed_out_agent() -> Option<Agent> {
         message_id: None,
     };
     cli.send_message_from("warm up".to_string(), config, None, RecordOrigin::new(MessageOrigin::user())).unwrap();
-    let agent = Agent { state, owner, uid, log, cli, _dir: dir };
+    let agent = Agent { state, owner, uid, log, cli, block: block.oid, _dir: dir };
     until("the program to be up", || heard(&agent, "warm up") == 1).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     Some(agent)
@@ -167,23 +168,34 @@ fn run_of(agent: &Agent, run_id: &str) -> JobRun {
     agent.state.identity_store.job_run_get(run_id).unwrap().unwrap()
 }
 
-/// Sign the agent in and let the hold send what it has: the wait after a refusal is minutes, so it is ended as its
-/// time passing would end it. Until `done`.
+/// Sign the agent in as the app's sign-in check does, which clears what its refused turn recorded, and let the hold
+/// send what it has: the wait after a refusal is minutes, so it is ended as its time passing would end it. Until `done`.
 async fn signed_in_until(agent: &Agent, what: &str, mut done: impl FnMut() -> bool) {
+    let state = &agent.state;
     std::fs::write(agent.log.with_file_name("log.signed-in"), "").unwrap();
+    let (mstore, events) = (Some(state.mstore.clone()), Some(state.event_bus.clone()));
+    crate::backend::blockcontroller::core::persist_last_failure(&agent.block, None, &mstore, &events);
     crate::backend::reactive::start_wait::end_for_agent(&agent.uid);
     let deadline = Instant::now() + Duration::from_secs(30);
+    let mut outcomes = Vec::new();
     while !done() {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        crate::server::jekt_held::replay_pass(&agent.state).await;
-        crate::server::jekt_queued::settle(&agent.state).await;
+        if Instant::now() >= deadline {
+            let held = state.mstore.jekt_held_for_target(&agent.uid, 5);
+            let log = std::fs::read_to_string(&agent.log).unwrap_or_default();
+            panic!("timed out waiting for {what}\nreplay: {outcomes:?}\nheld: {held:?}\nread: {log}");
+        }
+        for outcome in crate::server::jekt_held::replay_pass(state).await {
+            outcomes.push(format!("{outcome:?}"));
+        }
+        crate::server::jekt_queued::settle(state).await;
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
 
 /// Refused at sign-in before any work, the schedule's message is kept; after signing in it arrives, once, and its run
 /// ends done.
-#[tokio::test(flavor = "multi_thread")]
+// The drone host of a test build is the test thread's own.
+#[tokio::test]
 async fn a_scheduled_message_refused_at_sign_in_arrives_once_after_it() {
     let Some(agent) = signed_out_agent().await else { return };
     let run_id = refused(&agent).await;
@@ -200,7 +212,8 @@ async fn a_scheduled_message_refused_at_sign_in_arrives_once_after_it() {
 
 /// AgentMux ending between keeping a message and recording its run: the run waits, it is not interrupted, so no retry
 /// sends a second copy.
-#[tokio::test(flavor = "multi_thread")]
+// The drone host of a test build is the test thread's own.
+#[tokio::test]
 async fn a_restart_leaves_a_run_waiting_while_its_message_is_kept() {
     let Some(agent) = signed_out_agent().await else { return };
     let run_id = refused(&agent).await;
@@ -214,7 +227,8 @@ async fn a_restart_leaves_a_run_waiting_while_its_message_is_kept() {
 }
 
 /// The drone deleted while its message waits: nothing is sent, and the run says why.
-#[tokio::test(flavor = "multi_thread")]
+// The drone host of a test build is the test thread's own.
+#[tokio::test]
 async fn a_kept_message_of_a_deleted_drone_is_not_sent() {
     let Some(agent) = signed_out_agent().await else { return };
     let run_id = refused(&agent).await;
@@ -229,7 +243,8 @@ async fn a_kept_message_of_a_deleted_drone_is_not_sent() {
 }
 
 /// A kept message is sent as the schedule's own drone, as its run and job name it when it goes.
-#[tokio::test(flavor = "multi_thread")]
+// The drone host of a test build is the test thread's own.
+#[tokio::test]
 async fn a_kept_message_is_sent_as_its_schedules_drone() {
     let Some(agent) = signed_out_agent().await else { return };
     let run_id = refused(&agent).await;
