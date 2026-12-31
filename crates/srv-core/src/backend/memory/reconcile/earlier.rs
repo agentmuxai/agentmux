@@ -16,7 +16,6 @@
 //! it must not keep the agent's memory from the folder it starts in.
 
 use std::collections::HashSet;
-use std::io::Write;
 
 use super::*;
 
@@ -216,20 +215,14 @@ fn move_in(dir: &Path, ready: &Path) -> std::io::Result<usize> {
         match std::fs::hard_link(&from, &to) {
             Ok(()) => brought += 1,
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-            // A file system without hard links.
-            Err(_) => match std::fs::OpenOptions::new().write(true).create_new(true).open(&to) {
-                Ok(mut file) => {
-                    // A note cut off must not hold the whole one's place: the next pass would keep it and drop the copy.
-                    if let Err(e) = std::fs::read(&from).and_then(|body| file.write_all(&body)) {
-                        drop(file);
-                        let _ = std::fs::remove_file(&to);
-                        return Err(e);
-                    }
-                    brought += 1;
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(e) => return Err(e),
-            },
+            // A file system without hard links: the whole note is renamed into place, so none is ever there half
+            // written. A rename replaces, hence the look first.
+            Err(_) if !to.try_exists()? => {
+                rename_patiently(&from, &to)?;
+                brought += 1;
+                continue;
+            }
+            Err(_) => {}
         }
         std::fs::remove_file(&from)?;
     }
