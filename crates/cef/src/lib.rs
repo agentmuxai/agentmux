@@ -109,7 +109,7 @@ fn suppress_os_crash_dialogs() {}
 /// model (every child would inherit the main bundle's identity), which makes
 /// the renderers crash-loop. When no Helper.app is present (dev: a bare binary
 /// with no bundle) fall back to the current exe — self-reexec works there.
-/// Windows/Linux always use the current exe (self-reexec is fine off-bundle).
+/// Linux always uses the current exe (self-reexec is fine off-bundle).
 #[cfg(target_os = "macos")]
 fn resolve_browser_subprocess_path() -> String {
     let exe = std::env::current_exe().unwrap();
@@ -129,7 +129,13 @@ fn resolve_browser_subprocess_path() -> String {
     exe.to_string_lossy().into_owned()
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Windows: empty, so CEF starts this same program. CEF's sandbox there works only with no path set.
+#[cfg(target_os = "windows")]
+fn resolve_browser_subprocess_path() -> String {
+    String::new()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn resolve_browser_subprocess_path() -> String {
     std::env::current_exe()
         .ok()
