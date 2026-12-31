@@ -164,6 +164,13 @@ pub fn resolve_shared_folder_overlap_choices_dir() -> Option<PathBuf> {
     host_root_ignoring_deferral().map(|h| h.join("folder-overlap-choices"))
 }
 
+/// This channel's `agents/replaced-startup-files/`: the startup files AgentMux saved before it replaced them
+/// (`agent_config::replaced_files_dir`). Written once and never changed, so by a srv that has given the shared stores
+/// up too. An upgrade leaves it, and it is bound into no container.
+pub fn resolve_shared_replaced_startup_files_dir() -> Option<PathBuf> {
+    state_root_ignoring_deferral().map(|h| h.join("agents").join("replaced-startup-files"))
+}
+
 /// The root of this channel's user state: accounts, agent definitions and registry, transcripts, provider logins,
 /// the identity stores. Callers that need the true
 /// `~/.agentmux` home (e.g. `migrations/runner.rs`'s `MigrationContext.home`) call [`resolve_agentmux_home`]
@@ -177,8 +184,8 @@ pub fn resolve_state_root() -> Option<PathBuf> {
 }
 
 /// The same root while this srv has given the folder up: only for a plain file it reads and never
-/// writes (the jekt audit file), where an earlier srv's lines are still the account's record, and for the containers'
-/// login folder, which srv only makes and mounts.
+/// writes (the jekt audit file), where an earlier srv's lines are still the account's record, for the containers'
+/// login folder, which srv only makes and mounts, and for the saved startup files, each written once.
 pub fn state_root_ignoring_deferral() -> Option<PathBuf> {
     // A test's home override puts everything under one root; otherwise the launcher's state folder, else the host's.
     if std::env::var_os("AGENTMUX_HOME_OVERRIDE").is_some_and(|s| !s.is_empty()) {

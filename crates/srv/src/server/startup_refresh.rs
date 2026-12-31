@@ -50,7 +50,7 @@ pub(crate) enum Refresh {
     Written,
     /// The file already holds exactly this text, so nothing was written.
     Current,
-    /// Not a Claude agent: the other providers' files are never overwritten once they exist.
+    /// Not a Claude agent: its file is renewed when it starts (`startup_file_at_start.rs`).
     NotClaude,
     /// No folder on the pane, or no startup file of AgentMux's in it: a user's own project is left as it is.
     NotOurs,
