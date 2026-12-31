@@ -21,6 +21,7 @@ mod start_hidden;
 mod browser_api;
 mod browser_panes;
 mod cdp_port;
+mod sandbox_log;
 mod client;
 mod commands;
 mod dev_authfile;
@@ -1050,13 +1051,6 @@ pub fn run(windows_sandbox_info: *mut std::ffi::c_void) -> i32 {
     agentmux_common::log_retention::keep_previous_runs(&cef_log_path, 3);
     let cef_log_file = CefString::from(cef_log_path.to_str().unwrap_or(""));
 
-    if force_no_sandbox {
-        tracing::warn!(
-            "AGENTMUX_UNSAFE_NOSANDBOX=1: renderer sandbox disabled. \
-             Only use in environments where namespace/Seatbelt sandbox is known-incompatible."
-        );
-    }
-
     // Sandbox active on macOS (Seatbelt via libcef_sandbox.dylib), Linux
     // (kernel namespace isolation), and Windows (bootstrap.exe DLL wrapper,
     // Phase 3) when built with `--features sandbox` (the default).
@@ -1069,6 +1063,7 @@ pub fn run(windows_sandbox_info: *mut std::ffi::c_void) -> i32 {
     } else {
         0
     };
+    sandbox_log::log(no_sandbox, force_no_sandbox, windows_sandbox_info);
 
     let settings = Settings {
         no_sandbox,
