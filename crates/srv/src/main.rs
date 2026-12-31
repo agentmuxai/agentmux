@@ -106,6 +106,14 @@ fn exit_if_helper_child() {
             std::process::exit(backend::file_icons::child::run_child());
         }
     }
+    // -2c. The guard of a desktop takeover: a process of its own, so that its input
+    //      hooks and overlays die together (SPEC_DESKTOP_TAKEOVER_2026_12_31.md §4.1).
+    {
+        let args: Vec<String> = std::env::args().collect();
+        if args.get(1).map(String::as_str) == Some(agentmux_takeover::CHILD_ARG) {
+            std::process::exit(agentmux_takeover::run_guard());
+        }
+    }
 }
 
 /// Prepares the process for headless or launcher-owned running; true when headless.

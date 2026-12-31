@@ -327,6 +327,7 @@ dependencies = [
  "agentmux-procstats",
  "agentmux-remote",
  "agentmux-srv-core",
+ "agentmux-takeover",
  "async-stream",
  "axum 0.7.9",
  "base64 0.22.1",
@@ -486,6 +487,15 @@ dependencies = [
  "zeroize",
  "zip",
  "zstd",
+]
+
+[[package]]
+name = "agentmux-takeover"
+version = "0.60.104"
+dependencies = [
+ "serde",
+ "serde_json",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

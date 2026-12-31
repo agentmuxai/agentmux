@@ -3220,7 +3220,7 @@
     "name": "App"
   },
   {
-    "description": "Look at and control a native desktop app (Windows only for now). The last resort: use a connector, the app's own API, Browser, Terminal or UI first. Off unless the user turned it on in Settings; you need a grant for each app, which you ask for as a sensitive operation (the super agent decides, and the person sees a countdown and can veto it), and the user can Stop you at any time; every action is logged. Web browsers, password managers and AgentMux itself are refused. Every call takes an action. apps: the windows you could control, with their ids. request: ask for several apps at once (windows: their ids); each app is its own request with its own card and answer, and one note names every answer when all are decided. look: a screenshot of one window (saved to a path; Read it); it says its look number and scale, restores a minimised window, and with region (x, y, w, h in the pixels of your last look) returns that part enlarged for small labels. click, scroll: x and y are pixels of your last look at that window; it is refused if the window moved since, so look again. drag: press at x, y, move in steps (through any via points) and let go at x2, y2, all inside that one window: faders, sliders, wires, canvases, moving items; the button is always let go, and hold can keep ctrl, alt or shift down. type: text into the focused control (never passwords: ask the user). key: a chord such as enter or ctrl+s (no Windows key). click, scroll, drag, type and key take look: true to return the fresh look too, and of_look (the look number your x and y come from) to be told if a newer look has replaced it. wait: pause up to 5 seconds. release: give your access back.",
+    "description": "Look at and control a native desktop app (Windows only for now). The last resort: use a connector, the app's own API, Browser, Terminal or UI first. Off unless the user turned it on in Settings; you need a grant for each app, which you ask for as a sensitive operation (the super agent decides, and the person sees a countdown and can veto it), and the user can Stop you at any time; every action is logged. Web browsers, password managers and AgentMux itself are refused. Every call takes an action. apps: the windows you could control, with their ids. request: ask for several apps at once (windows: their ids); each app is its own request with its own card and answer, and one note names every answer when all are decided. look: a screenshot of one window (saved to a path; Read it); it says its look number and scale, restores a minimised window, and with region (x, y, w, h in the pixels of your last look) returns that part enlarged for small labels. click, scroll: x and y are pixels of your last look at that window; it is refused if the window moved since, so look again. drag: press at x, y, move in steps (through any via points) and let go at x2, y2, all inside that one window: faders, sliders, wires, canvases, moving items; the button is always let go, and hold can keep ctrl, alt or shift down. type: text into the focused control (never passwords: ask the user). key: a chord such as enter or ctrl+s (no Windows key). click, scroll, drag, type and key take look: true to return the fresh look too, and of_look (the look number your x and y come from) to be told if a newer look has replaced it. wait: pause up to 5 seconds. release: give your access back. take_control (windows, reason, minutes): ask the person for full control of their mouse and keyboard, for a job that needs them out of the way; theirs do nothing until it ends and only the apps of those windows can be used. It answers at once and an [AgentMux] note says when you have it; Esc ends it. give_back: hand mouse and keyboard back as soon as you are done.",
     "inputSchema": {
       "properties": {
         "action": {
@@ -3235,7 +3235,9 @@
             "type",
             "key",
             "wait",
-            "release"
+            "release",
+            "take_control",
+            "give_back"
           ],
           "type": "string"
         },
@@ -3272,6 +3274,10 @@
           "description": "click, scroll, drag, type, key: also return a fresh look at the window after the action",
           "type": "boolean"
         },
+        "minutes": {
+          "description": "take_control: how long at most, default 10, up to 30",
+          "type": "integer"
+        },
         "ms": {
           "description": "wait: milliseconds, at most 5000",
           "type": "integer"
@@ -3279,6 +3285,10 @@
         "of_look": {
           "description": "click, scroll, drag: the look number your coordinates come from; refused if a newer look exists",
           "type": "integer"
+        },
+        "reason": {
+          "description": "take_control: one or two sentences the person reads on the card: what you will do and why it needs full control",
+          "type": "string"
         },
         "region": {
           "description": "look: a part of your last look, in its pixels, returned enlarged up to 4 times (at least 8x8)",
@@ -3332,7 +3342,7 @@
           "type": "integer"
         },
         "windows": {
-          "description": "request: the ids of the windows, from apps, whose apps you need (at most 8)",
+          "description": "request, take_control: the ids of the windows, from apps, whose apps you need (at most 8)",
           "items": {
             "type": "integer"
           },

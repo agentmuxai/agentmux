@@ -33,6 +33,7 @@ agentmux-common = { path = "../common", features = ["ts", "tls-provider"] }
 agentmux-local-proof = { path = "../local-proof" }
 # The Windows Firewall helper: `agentmux --configure-lan-firewall`, `agentmux service install` and `agentmux doctor` use it.
 agentmux-lan-firewall = { path = "../lan-firewall" }
+agentmux-takeover = { path = "../takeover" }
 tokio = { version = "1", features = ["full"] }
 axum = { version = "0.7", features = ["ws"] }
 tower-http = { version = "0.6", features = ["cors", "fs"] }

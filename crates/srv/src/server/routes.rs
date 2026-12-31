@@ -978,6 +978,7 @@ declared_routes! {
     POST "/api/v1/agent/desktop/authorize", Always => app_api::desktop::handle_authorize;
     POST "/api/v1/agent/desktop/record", Always => app_api::desktop::handle_record;
     POST "/api/v1/agent/desktop/release", Always => app_api::desktop::handle_release;
+    POST "/api/v1/agent/desktop/takeover", Always => app_api::takeover::handle_takeover;
     // `agentmux-mcp doctor`, from the agent's shell: its own pane by token.
     POST "/api/v1/agent/self/mcp-health", Never => app_api::mcp_health::handle_mcp_health;
     POST "/api/v1/agent/self/mcp-heal", Always => app_api::mcp_health::handle_mcp_heal;

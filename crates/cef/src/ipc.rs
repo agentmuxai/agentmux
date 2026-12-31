@@ -962,12 +962,12 @@ async fn route_command(
             Ok(serde_json::json!(true))
         }
         "desktop_request_decide" => {
-            // The user's answer to an agent's request to drive a native app,
-            // relayed to srv as the host: no agent can approve its own
-            // request (SPEC_DESKTOP_DRIVING_2026_10_20.md §5.4).
+            // The user's answer to an agent's request to drive a native app, relayed as
+            // the host so no agent can approve its own (SPEC_DESKTOP_DRIVING_2026_10_20.md §5.4).
             let body = serde_json::json!({
                 "id": args.get("id").and_then(|v| v.as_str()).unwrap_or(""),
                 "choice": args.get("choice").and_then(|v| v.as_str()).unwrap_or("deny"),
+                "host_pid": std::process::id(), // a takeover ends when this process does
             });
             let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
             let auth_key = state.auth_key.lock().clone();

@@ -1273,6 +1273,26 @@ pub struct DesktopReleaseRequest {
     pub window: DesktopWindowRef,
 }
 
+/// `POST /api/v1/agent/desktop/takeover` — `Desktop`'s `take_control` and `give_back`
+/// (docs/specs/SPEC_DESKTOP_TAKEOVER_2026_12_31.md): full control of mouse and keyboard.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DesktopTakeoverRequest {
+    #[serde(flatten)]
+    pub auth: UiAutomationAuth,
+    /// `take` or `give`.
+    pub action: String,
+    /// The windows of the apps the agent asks to act on.
+    #[serde(default)]
+    pub windows: Vec<DesktopWindowRef>,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub minutes: Option<u64>,
+    /// The tool's process, which the takeover ends with.
+    #[serde(default)]
+    pub pid: u32,
+}
+
 /// `POST /api/v1/agent/spawn` — backs the `Agents` tool's `spawn`
 /// (docs/specs/SPEC_AGENT_WORKERS_2026_10_15.md §3.1): the calling agent, the
 /// leader, opens a worker: a new agent built from its own definition (not a

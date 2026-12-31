@@ -413,6 +413,7 @@ pub(crate) mod win {
     //! so the window rectangles `xcap` reports and the points sent here are in
     //! the same physical pixels.
 
+    use std::sync::atomic::{AtomicU32, Ordering};
     use std::mem::size_of;
     use std::sync::Once;
     use std::time::Duration;
@@ -622,7 +623,23 @@ pub(crate) mod win {
         }
     }
 
+    static MARK: AtomicU32 = AtomicU32::new(0);
+
+    /// `dwExtraInfo` of everything sent from now on.
+    pub(crate) fn set_mark(mark: u32) {
+        MARK.store(mark, Ordering::Relaxed);
+    }
+
     fn send(inputs: &[INPUT]) -> Result<(), String> {
+        let mark = MARK.load(Ordering::Relaxed) as usize;
+        let mut inputs = inputs.to_vec();
+        for input in &mut inputs {
+            match input.r#type {
+                INPUT_MOUSE => input.Anonymous.mi.dwExtraInfo = mark,
+                INPUT_KEYBOARD => input.Anonymous.ki.dwExtraInfo = mark,
+                _ => {}
+            }
+        }
         let sent = unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), size_of::<INPUT>() as i32) };
         if sent as usize == inputs.len() {
             Ok(())
@@ -773,6 +790,8 @@ pub(crate) mod win {
     pub(crate) fn window_rect(_id: u32) -> Option<Rect> {
         None
     }
+    pub(crate) fn set_mark(_mark: u32) {}
+
     pub(crate) fn bring_to_front(_id: u32) -> Result<(), String> {
         Err(NOT_YET.into())
     }
