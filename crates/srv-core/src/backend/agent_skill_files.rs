@@ -10,8 +10,9 @@
 //! agent's files until it was launched fresh. Only the skill files are refreshed here: the startup file
 //! and `.mcp.json` carry the agent's keys and its own memory, and a resume must not rewrite them.
 
-use std::collections::{BTreeSet, HashMap};
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::backend::agent_config::{
     build_config_files, cleanup_stale_managed_skill_files, managed_skill_file_paths, write_managed_skill_file_manifest,
@@ -23,6 +24,16 @@ use crate::backend::storage::store::Store;
 
 const PROJECT_SETTINGS: &str = ".claude/settings.json";
 
+/// The folder's lock. Each agent that starts in a folder reads the list of AgentMux's files there and writes it again, so
+/// two at once would leave one's files out of it: never updated again, nor removed.
+fn lock_folder(base_path: &Path) -> MutexGuard<'static, ()> {
+    static LOCKS: Mutex<BTreeMap<PathBuf, &'static Mutex<()>>> = Mutex::new(BTreeMap::new());
+    let folder = std::fs::canonicalize(base_path).unwrap_or_else(|_| base_path.to_path_buf());
+    // One small lock per folder, kept for the life of the process.
+    let lock: &'static Mutex<()> = LOCKS.lock().unwrap_or_else(PoisonError::into_inner).entry(folder).or_insert_with(|| Box::leak(Box::new(Mutex::new(()))));
+    lock.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// The skill files of one materialization in a working directory. A file that was there and is not AgentMux's is the
 /// project's own skill or command of that name: it is never written, nor recorded as AgentMux's, which would delete it
 /// once the skill is no longer bound.
@@ -31,12 +42,15 @@ pub struct SkillFiles {
     theirs: BTreeSet<String>,
     /// The folder's Claude settings, if written, are AgentMux's making: there were none, or they read as these will.
     settings_ours: bool,
+    /// Held until the files are recorded, or the materialization is given up.
+    _folder: MutexGuard<'static, ()>,
 }
 
 impl SkillFiles {
     /// Removes what AgentMux wrote before and is not in `files` (path and content), then tells the rest apart. Call before
     /// writing any of them.
     pub fn prepare<'a>(base_path: &Path, files: impl Iterator<Item = (&'a str, &'a str)>) -> Self {
+        let folder = lock_folder(base_path);
         let files: HashMap<&str, &str> = files.collect();
         let wanted = managed_skill_file_paths(files.keys().copied());
         let before: BTreeSet<String> = std::fs::read_to_string(base_path.join(MANAGED_SKILL_FILES_MANIFEST))
@@ -70,7 +84,7 @@ impl SkillFiles {
         for path in &theirs {
             tracing::info!(work_dir = %base_path.display(), %path, "skill files: the project has its own file of that name; it is left as it is");
         }
-        Self { ours, theirs, settings_ours }
+        Self { ours, theirs, settings_ours, _folder: folder }
     }
 
     /// Whether `path` may be written: every file but the project's own skills.
@@ -80,8 +94,8 @@ impl SkillFiles {
 
     /// Records what is AgentMux's, for the next launch, and keeps it out of the folder's commits.
     /// Call after writing. A file that could not be written is not there and not recorded: one a person puts there later is
-    /// theirs.
-    pub fn record(&self, base_path: &Path) {
+    /// theirs. It ends the materialization: the folder's next one may begin.
+    pub fn record(self, base_path: &Path) {
         let there: BTreeSet<String> = self.ours.iter().filter(|p| base_path.join(p).symlink_metadata().is_ok()).cloned().collect();
         write_managed_skill_file_manifest(base_path, &there);
         let mut made: BTreeSet<&str> = there.iter().map(String::as_str).collect();
