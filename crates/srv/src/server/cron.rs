@@ -850,8 +850,11 @@ pub(super) async fn run_job_now(state: &AppState, job: &CronJob, triggered_by: &
         let body = json!({"run_id": fired.run_id, "outcome": "queued", "error": null, "waiting_for": why});
         return (StatusCode::OK, Json(body));
     }
+    // Written or queued for its agent, as a delivery is: it is kept until the agent acts on it.
+    let with_agent = fired.run_id.as_deref().zip(state.cron_scheduler.runs()).is_some_and(|(id, runs)| runs.message_with_agent(id));
     let (outcome, error) = match &fired.outcome {
         Some(FireOutcome::Delivered { .. }) => ("delivered", None),
+        Some(FireOutcome::Held) if with_agent => ("delivered", None),
         Some(FireOutcome::Missed { .. }) => ("missed", Some(format!("agent {} is not running", job.target))),
         Some(FireOutcome::Held) => ("held", Some(format!("agent {} can't take it now; it is sent when it can", job.target))),
         Some(FireOutcome::PassedOn) => ("held", Some(format!("the computer agent {} is on holds it", job.target))),

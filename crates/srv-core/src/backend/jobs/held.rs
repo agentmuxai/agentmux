@@ -24,6 +24,14 @@ use crate::backend::storage::job_runs::{reason, state, JobRun};
 /// Set in a run's links while its message is kept until the agent acts on it: `since_ms`, when this send began.
 pub const KEPT: &str = "kept";
 
+/// Whether `run` is running with a kept message that has not landed: nothing follows its turn yet.
+fn with_agent(run: &JobRun) -> bool {
+    run.state == state::RUNNING
+        && run.ended_at_ms.is_none()
+        && run.links.get(KEPT).is_some()
+        && run.links.get(SENT_FROM_HOLD).is_none()
+}
+
 /// How long before a landing is heard of its turn may have opened, when the delivery's start isn't known.
 const TURN_MAY_PRECEDE_MS: i64 = 2_000;
 
@@ -31,10 +39,11 @@ const TURN_MAY_PRECEDE_MS: i64 = 2_000;
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 impl RunLedger {
-    /// Run `run_id`, when it waits for its held message.
+    /// Run `run_id`, when its end is its held message's: it waits for it, or is running with it not landed.
     fn held_run(&self, run_id: &str) -> Option<JobRun> {
         let run = self.store.job_run_get(run_id).ok().flatten()?;
-        (run.state == state::PENDING && run.reason == reason::HELD && run.ended_at_ms.is_none()).then_some(run)
+        let waits = run.state == state::PENDING && run.reason == reason::HELD && run.ended_at_ms.is_none();
+        (waits || with_agent(&run)).then_some(run)
     }
 
     /// Whether the message of run `run_id`, now written or queued for its agent, is to be kept: a job's run, and no
@@ -49,27 +58,60 @@ impl RunLedger {
             || !self.store.job_run_held_waiting(&run.job_id).unwrap_or(true)
     }
 
-    /// Run `run_id`'s message is kept: the run waits, `pending` and `held`, until it lands or is dropped.
-    /// `replayed_at_ms`: when the hold took it to send it again; the first send began with the run.
-    pub fn message_kept(&self, run_id: &str, replayed_at_ms: Option<i64>) {
-        let _one_at_a_time = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-        let Ok(Some(run)) = self.store.job_run_get(run_id) else { return };
-        if run.job_source != SOURCE_CRON || !run.is_open() {
-            return;
+    /// Run `run_id`'s message is written or queued for its agent, and kept: the run runs, followed only once it lands.
+    /// `replayed_at_ms`: when the hold took it to send it again; the first send began with the run. `false` when the run
+    /// is over or can't be written: the copy is then taken back. Never under the delivery's lock.
+    pub fn message_kept(&self, run_id: &str, replayed_at_ms: Option<i64>) -> bool {
+        let Ok(Some(run)) = self.store.job_run_get(run_id) else { return false };
+        if run.job_source != SOURCE_CRON {
+            return false;
         }
-        let kept = serde_json::json!({ KEPT: { "since_ms": replayed_at_ms.unwrap_or(run.started_at_ms) } });
-        if let Err(e) = self.store.job_run_add_links(run_id, &kept) {
-            tracing::warn!(run_id, error = %e, "jobs: couldn't note a kept message");
+        match self.store.job_run_set_kept(run_id, replayed_at_ms.unwrap_or(run.started_at_ms)) {
+            Ok(true) => {
+                self.changed(&run.job_id);
+                true
+            }
+            Ok(false) => false,
+            Err(e) => {
+                tracing::warn!(run_id, error = %e, "jobs: couldn't note a kept message");
+                false
+            }
         }
-        if let Err(e) = self.store.job_run_set_undelivered(run_id, state::PENDING, reason::HELD, now_ms()) {
-            tracing::warn!(run_id, error = %e, "jobs: couldn't record a run as waiting for its kept message");
-        }
-        self.changed(&run.job_id);
     }
 
     /// Whether run `run_id`'s message was kept: what happens to it from then is the hold's to say.
     pub fn keeps_message(&self, run_id: &str) -> bool {
-        self.store.job_run_get(run_id).ok().flatten().is_some_and(|run| run.links.get(KEPT).is_some())
+        match self.store.job_run_get(run_id) {
+            Ok(run) => run.is_some_and(|run| run.links.get(KEPT).is_some()),
+            Err(e) => {
+                tracing::warn!(run_id, error = %e, "jobs: couldn't read whether a run's message is kept");
+                false
+            }
+        }
+    }
+
+    /// Whether run `run_id` is running with a kept message that has not landed.
+    pub fn message_with_agent(&self, run_id: &str) -> bool {
+        self.store.job_run_get(run_id).ok().flatten().is_some_and(|run| with_agent(&run))
+    }
+
+    /// This channel's runs whose kept message is with their agent.
+    pub fn with_agent_here(&self) -> Vec<JobRun> {
+        let running = self.store.job_runs_open_recorded_by(&self.channel, SOURCE_CRON, &[state::RUNNING]).unwrap_or_default();
+        running.into_iter().filter(with_agent).collect()
+    }
+
+    /// No queue has run `run_id`'s kept message any more: the run waits for the hold to send it again, as any held one
+    /// does. Nothing for a run that isn't running with it.
+    pub fn message_returned(&self, run_id: &str) {
+        let Ok(Some(run)) = self.store.job_run_get(run_id) else { return };
+        if !with_agent(&run) {
+            return;
+        }
+        if let Err(e) = self.record_held(run_id, now_ms()) {
+            tracing::warn!(run_id, error = %e, "jobs: couldn't record a run as waiting for its message");
+        }
+        self.changed(&run.job_id);
     }
 
     /// A person stopped the turn run `run_id`'s kept message was in.
@@ -83,15 +125,15 @@ impl RunLedger {
     }
 
     /// After a restart: a run whose message is still in the hold, which sends it, waits for that whatever it was doing.
+    /// `false` when that can't be recorded: the run is interrupted, and an ended run's copy is not sent.
     pub(super) fn waits_for_kept(&self, run: &JobRun, now: i64) -> bool {
         let fate = self.mstore.as_ref().map(|m| m.jekt_held_fate(&run.id, now_secs()));
         if run.job_source != SOURCE_CRON || !matches!(fate, Some(Ok(HeldFate::Waiting))) {
             return false;
         }
-        if let Err(e) = self.store.job_run_set_undelivered(&run.id, state::PENDING, reason::HELD, now) {
-            tracing::warn!(run_id = %run.id, error = %e, "jobs: couldn't record a run as still waiting");
-        }
-        true
+        self.record_held(&run.id, now)
+            .inspect_err(|e| tracing::warn!(run_id = %run.id, error = %e, "jobs: couldn't record a run as still waiting"))
+            .is_ok()
     }
 
     /// Record that run `run_id`'s message was held. A job keeps one copy waiting: while another of its runs waits,

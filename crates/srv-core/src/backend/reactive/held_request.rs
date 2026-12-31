@@ -146,8 +146,7 @@ pub struct HeldMarker {
 pub const WITHHELD_BODY: &str = "[The message body is withheld: it is ESCALATE=required until the person decides.]";
 
 /// [`request_from_held`] plus the tier decision the delivery makes for it.
-fn decision(row: &HeldJekt) -> (InjectionRequest, String, &'static str, bool) {
-    let req = request_from_held(row);
+fn decision(req: InjectionRequest) -> (InjectionRequest, String, &'static str, bool) {
     let sanitized = crate::backend::reactive::sanitize::sanitize_message(&req.message);
     let decided = crate::backend::reactive::handler::deliver_steps::decide_tier(&req, &sanitized);
     (req, sanitized, decided.effective_tier, decided.requires_stop)
@@ -156,7 +155,7 @@ fn decision(row: &HeldJekt) -> (InjectionRequest, String, &'static str, bool) {
 /// Whether `inbox` must withhold this message's body: the marker's
 /// `ESCALATE=required`, decided exactly as a delivery decides it.
 pub fn held_requires_stop(row: &HeldJekt) -> bool {
-    decision(row).3
+    decision(request_from_held(row)).3
 }
 
 /// The marker block for a held message, built the way `Handler::deliver_audited`
@@ -165,7 +164,12 @@ pub fn held_requires_stop(row: &HeldJekt) -> bool {
 /// A message whose decision is `requires_stop` gets [`WITHHELD_BODY`] in place of
 /// its body and no WAN pin note, so `inbox` never releases it.
 pub fn held_marker(row: &HeldJekt, files: Option<&FilesDelivery>) -> HeldMarker {
-    let (req, sanitized, effective_tier, requires_stop) = decision(row);
+    held_marker_of(request_from_held(row), row, files)
+}
+
+/// [`held_marker`] for `req`, the request the row is to be delivered as.
+pub fn held_marker_of(req: InjectionRequest, row: &HeldJekt, files: Option<&FilesDelivery>) -> HeldMarker {
+    let (req, sanitized, effective_tier, requires_stop) = decision(req);
     let delivery_tier = req.delivery_tier.as_deref().unwrap_or("host");
     let body = if requires_stop {
         WITHHELD_BODY.to_string()

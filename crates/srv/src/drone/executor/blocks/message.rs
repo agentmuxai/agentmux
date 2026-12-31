@@ -82,6 +82,8 @@ fn delivered_for_job(out: Value, to: &str) -> Result<Value, String> {
 pub(crate) async fn send(state: &crate::server::AppState, scope: &ExecutionScope, mut req: InjectionRequest) -> Value {
     if let Some(run) = req.drone_run.as_mut() {
         (run.owner, run.editor) = authors(&*state.id_store, &scope.drone_id);
+        // A job's message may be sent again later, under these names.
+        crate::server::job_actions::note_sender(state, run);
     }
     let id = req.request_id.clone().unwrap_or_default();
     // srv's own record that this run sent this id: what ties a copy of it that comes back unproven to its sender (a lead's confirm).
@@ -92,7 +94,10 @@ pub(crate) async fn send(state: &crate::server::AppState, scope: &ExecutionScope
     // Boxed: the delivery's state is large (every step `deliver` gains grows it), and the scheduler's dispatch holds this block's
     // future inline in each frame of its recursion (a for-each body). Held here, it would carry the delivery's size into every
     // frame, and a test thread's stack on Windows is close to what the deepest scheduler test uses.
-    Box::pin(crate::server::reactive::deliver(state, crate::server::ReactiveAuthVia::FullAuthKey, "", req)).await
+    let answer = Box::pin(crate::server::reactive::deliver(state, crate::server::ReactiveAuthVia::FullAuthKey, "", req)).await;
+    // Its run hears that the message is with its agent, now that the delivery's lock is let go.
+    crate::server::jekt_queued::record_kept(state, &id);
+    answer
 }
 
 /// A one-step Message job's message carries the job run's id as its own, as the old message action did, so the
@@ -168,12 +173,17 @@ pub(crate) fn outcome(answer: &Value, to: &str, id: &str) -> Result<Value, Strin
 /// whose id is `operator` never reads as the person. Both from the store, never from the drone's own words.
 pub(crate) fn authors<S: crate::drone::access::DroneAccessStore + crate::drone::versions::DroneVersionStore>(store: &S, drone_id: &str) -> (String, String) {
     use crate::drone::versions::Pin;
-    let owner = store.access_get(drone_id).map(|a| a.owner).unwrap_or_default();
-    let owner = if owner.trim().is_empty() { String::new() } else { format!("agent:{}", owner.trim().to_ascii_lowercase()) };
+    let owner = owner_label(&store.access_get(drone_id).map(|a| a.owner).unwrap_or_default());
     let saved_by = store.version_resolve(drone_id, Pin::Latest).ok().flatten().map(|v| v.saved_by).unwrap_or_default();
     let editor = saved_by.trim().to_ascii_lowercase();
     let editor = if editor == owner { String::new() } else { editor };
     (owner, editor)
+}
+
+/// A drone's owner as a message names them.
+pub(crate) fn owner_label(owner: &str) -> String {
+    let owner = owner.trim();
+    if owner.is_empty() { String::new() } else { format!("agent:{}", owner.to_ascii_lowercase()) }
 }
 
 /// The request the block sends, and its id. Pure, so the quoting is testable without a server.

@@ -14,8 +14,8 @@ use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
 use crate::backend::reactive::types::SenderDelivery;
 use crate::backend::storage::job_runs::{infra, reason, state as run_state, JobRun};
 
-/// Stands in for Claude Code: it logs each message it reads, and refuses it until `<log>.signed-in` exists. The first,
-/// which only starts it, is always answered.
+/// Stands in for Claude Code: it logs each message it reads, and refuses it until `<log>.signed-in` exists. While
+/// `<log>.busy` exists it only holds what it read. The first message, which only starts it, is always answered.
 const STUB: &str = r#"
 const fs = require("fs"); const log = process.argv[2];
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
@@ -27,13 +27,18 @@ rl.on("line", (line) => {
   if (m.type !== "user") return;
   const text = JSON.stringify(m.message.content);
   fs.appendFileSync(log, text + "\n");
-  life(m.uuid, "queued"); life(m.uuid, "started");
-  if (text.includes("warm up") || fs.existsSync(log + ".signed-in")) {
-    out({ type: "assistant", message: { content: [{ type: "text", text: "on it" }] }, session_id: "s1" });
-    return out({ type: "result", subtype: "success", is_error: false, result: "ok", session_id: "s1" });
-  }
-  out({ type: "assistant", error: "authentication_failed", message: { model: "<synthetic>", content: [] }, session_id: "s1" });
-  out({ type: "result", subtype: "success", is_error: true, api_error_status: 401, result: "Not logged in · Please run /login", session_id: "s1" });
+  life(m.uuid, "queued");
+  const act = () => {
+    life(m.uuid, "started");
+    if (text.includes("warm up") || fs.existsSync(log + ".signed-in")) {
+      out({ type: "assistant", message: { content: [{ type: "text", text: "on it" }] }, session_id: "s1" });
+      return out({ type: "result", subtype: "success", is_error: false, result: "ok", session_id: "s1" });
+    }
+    out({ type: "assistant", error: "authentication_failed", message: { model: "<synthetic>", content: [] }, session_id: "s1" });
+    out({ type: "result", subtype: "success", is_error: true, api_error_status: 401, result: "Not logged in · Please run /login", session_id: "s1" });
+  };
+  const wait = () => (!text.includes("warm up") && fs.existsSync(log + ".busy") ? setTimeout(wait, 50) : act());
+  wait();
 });
 rl.on("close", () => process.exit(0));
 "#;
@@ -136,8 +141,9 @@ async fn signed_out_agent() -> Option<Agent> {
 
 const PROMPT: &str = "check the build";
 
-/// Fire a schedule that sends [`PROMPT`] to the signed-out agent, and see its turn refused. Answers the run's id.
-async fn refused(agent: &Agent) -> String {
+/// Fire a schedule that sends [`PROMPT`] to the signed-out agent, and see the program read it. Answers the job's id and
+/// the run's.
+async fn fired_to(agent: &Agent) -> (String, String) {
     let state = &agent.state;
     let slug = agent.uid.trim_start_matches("uid-");
     let extra = json!({ "prompt": PROMPT, "target": slug, "target_uid": agent.uid });
@@ -158,10 +164,25 @@ async fn refused(agent: &Agent) -> String {
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    (id, run_id)
+}
+
+/// [`fired_to`], and its turn refused. Answers the run's id.
+async fn refused(agent: &Agent) -> String {
+    let (_, run_id) = fired_to(agent).await;
     // The refused turn ends, and what follows from it is done.
     tokio::time::sleep(Duration::from_secs(2)).await;
-    crate::server::jekt_queued::settle(state).await;
+    crate::server::jekt_queued::settle(&agent.state).await;
     run_id
+}
+
+/// The program holds what it reads until [`free`].
+fn busy(agent: &Agent) {
+    std::fs::write(agent.log.with_file_name("log.busy"), "").unwrap();
+}
+
+fn free(agent: &Agent) {
+    std::fs::remove_file(agent.log.with_file_name("log.busy")).unwrap();
 }
 
 fn run_of(agent: &Agent, run_id: &str) -> JobRun {
@@ -259,5 +280,61 @@ async fn a_kept_message_is_sent_as_its_schedules_drone() {
     signed_in_until(&agent, "the run to finish", || run_of(&agent, &run_id).state == run_state::FINISHED).await;
     let log = std::fs::read_to_string(&agent.log).unwrap();
     assert!(log.contains("JOB=drone:") && !log.contains("made-up-drone"), "{log}");
+    let _ = agent.cli.stop_process(true);
+}
+
+/// The job paused while the message waits in the program's input: the run goes on, and ends done when it is answered.
+// The drone host of a test build is the test thread's own.
+#[tokio::test]
+async fn a_job_paused_while_its_message_is_read_still_ends_done_when_answered() {
+    let Some(agent) = signed_out_agent().await else { return };
+    busy(&agent);
+    let (job_id, run_id) = fired_to(&agent).await;
+    assert_eq!(run_of(&agent, &run_id).state, run_state::RUNNING);
+    agent.state.mstore.cron_set_enabled(&job_id, false).unwrap();
+    std::fs::write(agent.log.with_file_name("log.signed-in"), "").unwrap();
+    free(&agent);
+    signed_in_until(&agent, "the run to finish", || run_of(&agent, &run_id).state == run_state::FINISHED).await;
+    assert_eq!(run_of(&agent, &run_id).infra, infra::OK);
+    let _ = agent.cli.stop_process(true);
+}
+
+/// The same, refused: the run ends paused and the message is not sent again.
+// The drone host of a test build is the test thread's own.
+#[tokio::test]
+async fn a_job_paused_while_its_message_is_read_sends_nothing_more_when_refused() {
+    let Some(agent) = signed_out_agent().await else { return };
+    busy(&agent);
+    let (job_id, run_id) = fired_to(&agent).await;
+    agent.state.mstore.cron_set_enabled(&job_id, false).unwrap();
+    free(&agent);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    crate::server::jekt_queued::settle(&agent.state).await;
+
+    let run = run_of(&agent, &run_id);
+    assert_eq!((run.reason.as_str(), run.ended_at_ms.is_some()), (reason::PAUSED, true));
+    assert!(agent.state.mstore.jekt_held_unread_get(&agent.uid, &run_id).unwrap().is_none());
+    let _ = agent.cli.stop_process(true);
+}
+
+/// Only this AgentMux's own drone message stands for a run. Any other goes as it was accepted.
+// The drone host of a test build is the test thread's own.
+#[tokio::test]
+async fn only_a_drones_own_message_stands_for_its_run() {
+    let Some(agent) = signed_out_agent().await else { return };
+    let run_id = refused(&agent).await;
+    let ordinary = crate::backend::reactive::types::InjectionRequest {
+        target_agent: agent.uid.clone(),
+        message: "mine".into(),
+        source_agent: Some("someone".into()),
+        delivery_tier: Some("host".into()),
+        ..Default::default()
+    };
+    let row = crate::server::jekt_hold::held_row(&ordinary, run_id, agentmux_common::time::now_ms());
+    let mut req = crate::backend::reactive::held_request::request_from_held(&row);
+
+    assert!(crate::server::job_actions::prove_from_schedule(&agent.state, &row, &mut req));
+    assert_eq!((req.source_agent.as_deref(), req.drone_run.is_none(), req.sig_verified), (Some("someone"), true, None));
+    assert_eq!(crate::server::job_actions::held_send(&agent.state, &row), crate::backend::cron::HeldSend::Go);
     let _ = agent.cli.stop_process(true);
 }

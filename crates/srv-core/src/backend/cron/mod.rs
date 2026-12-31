@@ -809,6 +809,7 @@ impl CronScheduler {
             let runs = runs.clone();
             tokio::task::spawn_blocking(move || runs.paused_all().is_some()).await.unwrap_or(false)
         };
+        self.end_unqueued(&runs);
         let mut delivered = 0;
         for run in waiting {
             // Its message is in the hold, which delivers it: nothing to send or expire here, only its end to record.
@@ -898,6 +899,8 @@ impl CronScheduler {
     /// is taken back here, so asking is enough to drop it. Any message that is not a job run's goes.
     pub fn held_send(&self, run_id: &str) -> HeldSend {
         let (Some(runs), Some(jobs_store)) = (self.runs(), &self.jobs_store) else { return HeldSend::Go };
+        // The hold is asked about it, so no queue has it: a run still running with it is recorded as waiting first.
+        runs.message_returned(run_id);
         let Ok(run) = runs.store().job_run_get(run_id) else { return HeldSend::Wait };
         let Some(run) = run else { return HeldSend::Go };
         let waits = run.state == job_runs::state::PENDING && run.reason == job_runs::reason::HELD && run.ended_at_ms.is_none();
@@ -935,6 +938,21 @@ impl CronScheduler {
             HeldSend::Wait
         } else {
             HeldSend::Go
+        }
+    }
+
+    /// The queue gave run `run_id`'s kept message back to the hold: the run waits, unless its job no longer wants it.
+    pub fn message_returned(&self, run_id: &str) {
+        self.held_send(run_id);
+        self.publish_changed();
+    }
+
+    /// A run whose kept message was dropped or recorded delivered with no queue left to say so.
+    fn end_unqueued(&self, runs: &RunLedger) {
+        for run in runs.with_agent_here() {
+            if let Some(landed) = runs.held_ended(&run) {
+                self.end_held(runs, &run.id, landed.then_some(""), 0);
+            }
         }
     }
 
