@@ -9,9 +9,8 @@
 //!   host-tier, full-key sender (`hold_applies`) or a LAN peer that proved who it is (`peer_waits`).
 //!   The start runs in the background; the replay delivers the row when the agent registers (`jekt_held`).
 //!   A LAN peer starts only an agent AgentMux stopped by itself ([`may_start_sleeping`]).
-//! - A message at the cloud relay for an agent AgentMux stopped by itself ([`wake_for_relayed`]): its
-//!   names stay subscribed, and what is sent to it is kept here ([`keep_for_sleeping`]); the person's own starts it.
-//!   One that can't be kept is left at the relay while the agent starts.
+//! - A message at the cloud relay for an agent AgentMux stopped by itself: kept here ([`keep_for_sleeping`]), or left at
+//!   the relay while the agent starts ([`wake_for_relayed`]). Only the person's own starts it.
 //! - An operator Job or cron fire, which is never held: [`deliver_cron`] starts the agent first, waits
 //!   for it to register and then delivers.
 //!
@@ -230,11 +229,9 @@ pub(super) fn wake_for_relayed(state: &AppState, req: &InjectionRequest) -> bool
 pub(super) const UNOWNED_PER_AGENT: i64 = 16;
 const UNOWNED_IN_ALL: i64 = 200;
 
-/// Keep a relayed message here, for up to a day, for an agent AgentMux stopped by itself, and start the agent when it is
-/// the person's own ([`own_from_cloud`]): left at the relay it is dropped after 30 minutes, start or no start. `true` when kept.
-///
-/// One whose check failed is not kept: a held copy does not record the failure, so it would be delivered later as
-/// merely unsigned. Nor is one that a hold for a proven peer would refuse.
+/// Keep a relayed message for up to a day (the relay drops it after 30 minutes) for an agent AgentMux stopped by itself,
+/// starting it when the message is the person's own ([`own_from_cloud`]). `true` when kept. Not one that failed a check (a
+/// held copy doesn't record that, so it would arrive as merely unsigned), nor one a proven peer's hold would refuse.
 pub(super) fn keep_for_sleeping(state: &AppState, req: &InjectionRequest) -> bool {
     if failed_a_check(req)
         || super::jekt_hold::carries_service(req)

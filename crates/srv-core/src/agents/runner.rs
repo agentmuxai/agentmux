@@ -77,13 +77,9 @@ pub enum AgentError {
     CommitPressure { avail_gb: f64, reserve_gb: f64 },
 }
 
-/// Minimum free system commit (GB) required to admit a new agent spawn. Below
-/// this, launching another `claude.exe` risks pushing the system commit charge
-/// to its limit, where a failed allocation aborts the CEF host (Chromium OOM).
-///
-/// The reserve is well above [`MEASURED_AGENT_COMMIT_GB`] on purpose: the room it keeps also protects AgentMux's
-/// own windows, and that measurement covers Claude Code only. Overridable via `AGENTMUX_AGENT_COMMIT_RESERVE_GB`
-/// (e.g. 0 disables the gate on a host with a huge page file; higher on a constrained box).
+/// Minimum free system commit (GB) to admit a new agent: under it another `claude.exe` risks the commit limit, where a
+/// failed allocation aborts the CEF host. Well above [`MEASURED_AGENT_COMMIT_GB`], to protect AgentMux's own windows
+/// too. `AGENTMUX_AGENT_COMMIT_RESERVE_GB` overrides it (0 disables the gate).
 const DEFAULT_AGENT_COMMIT_RESERVE_GB: f64 = 1.0;
 
 /// What one running agent holds, in GB of commit (`claude.exe`, its helpers and MCP server), measured as private

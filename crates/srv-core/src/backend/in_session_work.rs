@@ -1,17 +1,11 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! What a Claude Code session holds that ends with its process and that no background shell row shows: subagents,
-//! workflows and other tasks the CLI lists as live, and timers set inside the session. An idle agent that has any is
-//! not stopped (`server::agent_lifecycle`), for at most [`KEEPS_FOR_MS`].
-//!
-//! Read from the agent's own stream:
-//! - `system` `background_tasks_changed` is the CLI's whole list of live tasks. Shells (`local_bash`, which `Monitor`
-//!   is too) are left to [`super::background_set`], which checks their processes.
-//! - A `ScheduleWakeup` call holds until its time; a `CronCreate` call for the whole limit (which jobs are still
-//!   set is not on the stream).
-//!
-//! Only Claude Code's persistent sessions say this. Other harnesses give no way to know, so nothing is held for them.
+//! What a Claude Code session holds that ends with its process and that no background shell row shows: live subagents,
+//! workflows and other tasks, and in-session timers. An idle agent with any is not stopped, for at most [`KEEPS_FOR_MS`].
+//! Read from its stream: `background_tasks_changed` (shells, `local_bash` and so `Monitor`, are left to
+//! [`super::background_set`], which checks their processes), `ScheduleWakeup` (until its time) and `CronCreate` (the whole
+//! limit: which jobs are still set is not on the stream). Other harnesses say nothing, so nothing is held for them.
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};

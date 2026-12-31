@@ -840,11 +840,9 @@ pub(crate) fn hold_wan_for_unavailable(
     kept
 }
 
-/// A relayed message that is not held ([`hold_wan_for_unavailable`] keeps a verified peer's) to an agent here
-/// that can't work now (out of quota, or signed out): not to be injected, because the turn it starts ends in
-/// an error. `true` tells the caller to give the message back to the relay, which offers it again on a later
-/// pull. Nothing is stored by this: the replay of a held copy would raise the tier of a message with no proof
-/// of its sender. A periodic `cron` fire is left to the old path.
+/// A relayed message not held, to an agent here that can't work now (out of quota, signed out): injected, it starts a turn
+/// that ends in an error, so `true` has the caller give it back to the relay. Store nothing: replaying a held copy would
+/// raise the tier of a message with no proof of its sender. A periodic `cron` fire is left to the old path.
 pub(crate) fn give_back_for_unavailable(
     mstore: &crate::backend::storage::store::Store,
     handler: &crate::backend::reactive::handler::ReactiveHandler,
