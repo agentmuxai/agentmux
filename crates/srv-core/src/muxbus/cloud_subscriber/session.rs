@@ -83,9 +83,9 @@ impl Watchdog {
 }
 
 /// An agent went away here: let another instance have it, once the release has a fresh token.
-pub(super) fn release_in_background(id: String, base: String, token: String, http: reqwest::Client, mstore: Arc<Store>, agents: Arc<Mutex<HashSet<String>>>) {
+pub(super) fn release_in_background(id: String, base: String, token: String, http: reqwest::Client, shared_store: Arc<Store>, agents: Arc<Mutex<HashSet<String>>>) {
     tokio::spawn(async move {
-        let token = shared_token_now(&mstore, &token).await;
+        let token = shared_token_now(&shared_store, &token).await;
         // Skip if it was subscribed again meanwhile: its fresh claim must not be released (#3897).
         let still_gone = || !agents.lock().unwrap().contains(&id);
         crate::muxbus::wan_lease::release(&base, &id, &token, &http, still_gone).await

@@ -8,14 +8,13 @@ use agentmux_common::jekt_files::CloudFile;
 
 use crate::backend::reactive::handler::ReactiveHandler;
 use crate::backend::reactive::types::InjectionRequest;
-use crate::backend::storage::store::Store;
 use crate::muxbus::server_hooks::{BoxFuture, ServerHooks};
 
 use super::AppState;
 
 /// The steps, with the server's own state: this instance's records are read and written in its own store.
-struct Hooks {
-    state: AppState,
+pub(super) struct Hooks {
+    pub(super) state: AppState,
 }
 
 /// Register them. Called once at startup, after `jekt_cold::install`: until then the relay subscriber claims nothing.
@@ -24,20 +23,20 @@ pub(crate) fn install(state: &AppState) {
 }
 
 impl ServerHooks for Hooks {
-    fn hold_wan_for_unavailable(&self, mstore: &Store, handler: &ReactiveHandler, req: &InjectionRequest) -> bool {
-        super::jekt_hold::hold_wan_for_unavailable(mstore, handler, req)
+    fn hold_wan_for_unavailable(&self, handler: &ReactiveHandler, req: &InjectionRequest) -> bool {
+        super::jekt_hold::hold_wan_for_unavailable(&self.state.mstore, handler, req)
     }
 
-    fn give_back_for_unavailable(&self, mstore: &Store, handler: &ReactiveHandler, req: &InjectionRequest) -> bool {
-        super::jekt_hold::give_back_for_unavailable(mstore, handler, req)
+    fn give_back_for_unavailable(&self, handler: &ReactiveHandler, req: &InjectionRequest) -> bool {
+        super::jekt_hold::give_back_for_unavailable(&self.state.mstore, handler, req)
     }
 
-    fn waits_for_a_start(&self, mstore: &Store, handler: &ReactiveHandler, req: &InjectionRequest) -> bool {
-        super::jekt_hold::waits_here(mstore, handler, req)
+    fn waits_for_a_start(&self, handler: &ReactiveHandler, req: &InjectionRequest) -> bool {
+        super::jekt_hold::waits_here(&self.state.mstore, handler, req)
     }
 
-    fn agent_unavailable(&self, mstore: &Store, handler: &ReactiveHandler, target: &str) -> bool {
-        super::jekt_hold::agent_unavailable(mstore, handler, target)
+    fn agent_unavailable(&self, handler: &ReactiveHandler, target: &str) -> bool {
+        super::jekt_hold::agent_unavailable(&self.state.mstore, handler, target)
     }
 
     fn hold_relayed<'a>(&'a self, req: &'a InjectionRequest) -> BoxFuture<'a, bool> {

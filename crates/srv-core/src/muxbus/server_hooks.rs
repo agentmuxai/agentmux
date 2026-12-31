@@ -19,24 +19,23 @@ use agentmux_common::jekt_files::CloudFile;
 
 use crate::backend::reactive::handler::ReactiveHandler;
 use crate::backend::reactive::types::InjectionRequest;
-use crate::backend::storage::store::Store;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// The server-side steps of delivering a relayed message.
 pub trait ServerHooks: Send + Sync {
     /// Verified and its agent can't work now: keep it here until it can. `true` when it is kept.
-    fn hold_wan_for_unavailable(&self, mstore: &Store, handler: &ReactiveHandler, req: &InjectionRequest) -> bool;
+    fn hold_wan_for_unavailable(&self, handler: &ReactiveHandler, req: &InjectionRequest) -> bool;
 
     /// Not held, and its agent can't work now (out of quota, signed out): injecting it would start a turn that
     /// ends in an error. `true` when the caller gives the claim back to the relay instead.
-    fn give_back_for_unavailable(&self, mstore: &Store, handler: &ReactiveHandler, req: &InjectionRequest) -> bool;
+    fn give_back_for_unavailable(&self, handler: &ReactiveHandler, req: &InjectionRequest) -> bool;
 
     /// Nothing is wrong with the agent here that `req` is for: it waits to be started, and `req` is no reason to start it.
-    fn waits_for_a_start(&self, mstore: &Store, handler: &ReactiveHandler, req: &InjectionRequest) -> bool;
+    fn waits_for_a_start(&self, handler: &ReactiveHandler, req: &InjectionRequest) -> bool;
 
     /// The agent here that `target` names can't work now (out of quota, signed out).
-    fn agent_unavailable(&self, mstore: &Store, handler: &ReactiveHandler, target: &str) -> bool;
+    fn agent_unavailable(&self, handler: &ReactiveHandler, target: &str) -> bool;
 
     /// A routine message to a session gone cold waits for its next activity. `true` when it is kept.
     fn hold_relayed<'a>(&'a self, req: &'a InjectionRequest) -> BoxFuture<'a, bool>;
@@ -115,16 +114,16 @@ impl ServerHooks for NotReady {
     fn waits_in_a_queue(&self, _: &str) -> bool {
         false
     }
-    fn hold_wan_for_unavailable(&self, _: &Store, _: &ReactiveHandler, _: &InjectionRequest) -> bool {
+    fn hold_wan_for_unavailable(&self, _: &ReactiveHandler, _: &InjectionRequest) -> bool {
         false
     }
-    fn give_back_for_unavailable(&self, _: &Store, _: &ReactiveHandler, _: &InjectionRequest) -> bool {
+    fn give_back_for_unavailable(&self, _: &ReactiveHandler, _: &InjectionRequest) -> bool {
         false
     }
-    fn waits_for_a_start(&self, _: &Store, _: &ReactiveHandler, _: &InjectionRequest) -> bool {
+    fn waits_for_a_start(&self, _: &ReactiveHandler, _: &InjectionRequest) -> bool {
         false
     }
-    fn agent_unavailable(&self, _: &Store, _: &ReactiveHandler, _: &str) -> bool {
+    fn agent_unavailable(&self, _: &ReactiveHandler, _: &str) -> bool {
         false
     }
     fn hold_relayed<'a>(&'a self, _: &'a InjectionRequest) -> BoxFuture<'a, bool> {
@@ -175,16 +174,16 @@ impl ServerHooks for PlainSteps {
     fn waits_in_a_queue(&self, id: &str) -> bool {
         TEST_QUEUED.lock().unwrap().iter().any(|queued| queued == id)
     }
-    fn hold_wan_for_unavailable(&self, _: &Store, _: &ReactiveHandler, _: &InjectionRequest) -> bool {
+    fn hold_wan_for_unavailable(&self, _: &ReactiveHandler, _: &InjectionRequest) -> bool {
         false
     }
-    fn give_back_for_unavailable(&self, _: &Store, _: &ReactiveHandler, req: &InjectionRequest) -> bool {
+    fn give_back_for_unavailable(&self, _: &ReactiveHandler, req: &InjectionRequest) -> bool {
         TEST_LIMITED.lock().unwrap().contains(&req.target_agent) || TEST_WAITING.lock().unwrap().contains(&req.target_agent)
     }
-    fn waits_for_a_start(&self, _: &Store, _: &ReactiveHandler, req: &InjectionRequest) -> bool {
+    fn waits_for_a_start(&self, _: &ReactiveHandler, req: &InjectionRequest) -> bool {
         TEST_WAITING.lock().unwrap().contains(&req.target_agent)
     }
-    fn agent_unavailable(&self, _: &Store, _: &ReactiveHandler, target: &str) -> bool {
+    fn agent_unavailable(&self, _: &ReactiveHandler, target: &str) -> bool {
         TEST_LIMITED.lock().unwrap().iter().any(|a| a == target)
     }
     fn hold_relayed<'a>(&'a self, _: &'a InjectionRequest) -> BoxFuture<'a, bool> {

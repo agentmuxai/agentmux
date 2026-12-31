@@ -52,8 +52,8 @@ async fn session(ws_url: &str, limits: SessionLimits) -> Result<(), String> {
     std::env::set_var("AGENTMUX_MUXBUS_WS_URL", ws_url);
     let agents = Arc::new(Mutex::new(HashSet::new()));
     let (_ctrl_tx, mut ctrl_rx) = tokio::sync::mpsc::unbounded_channel::<CtrlMsg>();
-    let mstore = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
-    connect_and_run("test-token", agents, &mut ctrl_rx, &mstore, &reqwest::Client::new(), limits).await
+    let shared_store = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+    connect_and_run("test-token", agents, &mut ctrl_rx, &shared_store, &reqwest::Client::new(), limits).await
 }
 
 #[tokio::test]
@@ -257,10 +257,10 @@ async fn a_caller_that_stops_waiting_for_a_token_does_not_cancel_the_refresh() {
             })
         })
         .await;
-    let mstore = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+    let shared_store = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
 
     // A request that waits only so long, as the LAN gate does for the account's directory.
-    let waited = tokio::time::timeout(Duration::from_millis(50), load_valid_token(&mstore, &scheduler)).await;
+    let waited = tokio::time::timeout(Duration::from_millis(50), load_valid_token(&shared_store, &scheduler)).await;
     assert!(waited.is_err(), "the caller gave up first");
 
     let until = Instant::now() + Duration::from_secs(5);
@@ -274,8 +274,8 @@ async fn a_caller_that_stops_waiting_for_a_token_does_not_cancel_the_refresh() {
 async fn the_loops_token_call_stamps_its_progress() {
     let scheduler = Arc::new(crate::broker::RefreshScheduler::new());
     scheduler.register(crate::muxbus::CREDENTIAL_ID, || Box::pin(async { true }), || Box::pin(async { Ok(()) })).await;
-    let mstore = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+    let shared_store = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
     supervisor::LOOP_BEAT.store(0, Ordering::Relaxed);
-    sign_in::token_for_loop(&mstore, &scheduler).await;
+    sign_in::token_for_loop(&shared_store, &scheduler).await;
     assert!(supervisor::LOOP_BEAT.load(Ordering::Relaxed) > 0, "the loop stamped after its token call");
 }

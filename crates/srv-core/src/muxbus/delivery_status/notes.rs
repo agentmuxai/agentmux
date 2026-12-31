@@ -392,7 +392,8 @@ impl NoteBook {
     }
 
     /// An agent's pull came back with `delivered` messages and `expired`
-    /// reports: its resume note, or an expiry note, or nothing.
+    /// reports: its resume note, or an expiry note, or nothing. One that is still to be told of messages left at the relay
+    /// ([`Self::can_work_again`]) hears of those that ran out there in that one note.
     pub fn fetched(&mut self, agent: &str, delivered: usize, expired: &[ExpiredItem]) -> Option<Note> {
         if let Some((at_ms, waiting)) = &mut self.resume {
             if waiting.remove(agent) {
@@ -402,6 +403,9 @@ impl NoteBook {
                 }
                 return Some(Note::new(agent, text, NoteKind::Resumed));
             }
+        }
+        if self.has_left_at_relay(agent) {
+            return None;
         }
         expired_note(expired).map(|text| Note::new(agent, text, NoteKind::Expired))
     }
@@ -491,6 +495,10 @@ mod tests {
         assert_eq!(note.text, limited_note(T0, T0 + 5 * 60_000), "from the first to the latest");
         assert!(note.text.starts_with(NOTE_MARKER) && note.text.contains("check your PRs directly"), "{}", note.text);
         assert!(book.can_work_again("a").is_none(), "once");
+        // What ran out at the relay meanwhile is in the one note, not in one of its own each time.
+        let ran_out = [item(ExpiredKind::Review, "github-consumer", Some("4477"))];
+        assert!(book.fetched("b", 0, &ran_out).is_none());
+        assert!(book.fetched("a", 0, &ran_out).is_some(), "nothing else will tell this one");
         assert!(book.can_work_again("b").is_some(), "each agent has its own");
     }
 

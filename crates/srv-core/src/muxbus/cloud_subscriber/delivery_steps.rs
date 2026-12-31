@@ -94,7 +94,7 @@ pub(super) async fn claim(
     agent_id: &str,
     token: &str,
     http: &reqwest::Client,
-    mstore: &Arc<Store>,
+    shared_store: &Arc<Store>,
     all_ids: &[String],
     mut agent_token: String,
     mut using_per_agent: bool,
@@ -136,8 +136,8 @@ pub(super) async fn claim(
                 // shared token, rather than reconnecting the whole session
                 // or leaving this agent's already-fetched pending
                 // injections unclaimed until an unrelated broadcast fires.
-                invalidate_rejected_credential(agent_id, claim_resp.status(), mstore);
-                agent_token = shared_token_now(mstore, token).await;
+                invalidate_rejected_credential(agent_id, claim_resp.status(), shared_store);
+                agent_token = shared_token_now(shared_store, token).await;
                 using_per_agent = false;
                 continue;
             }
@@ -200,11 +200,11 @@ fn log_claim_answer_lost(agent_id: &str, all_ids: &[String], e: &reqwest::Error)
 
 /// Drop the per-agent credential a claim was rejected with: a 403 (binding mismatch) records its
 /// failure, any other rejection clears only the cached token.
-fn invalidate_rejected_credential(agent_id: &str, status: reqwest::StatusCode, mstore: &Arc<Store>) {
+fn invalidate_rejected_credential(agent_id: &str, status: reqwest::StatusCode, shared_store: &Arc<Store>) {
     if status == reqwest::StatusCode::FORBIDDEN {
-        crate::muxbus::agent_credentials::invalidate_binding_mismatched_credential(agent_id, mstore);
+        crate::muxbus::agent_credentials::invalidate_binding_mismatched_credential(agent_id, shared_store);
     } else {
-        crate::muxbus::agent_credentials::invalidate_cached_token(agent_id, mstore);
+        crate::muxbus::agent_credentials::invalidate_cached_token(agent_id, shared_store);
     }
     tracing::warn!(
         agent_id = %agent_id,
@@ -275,7 +275,7 @@ pub(super) async fn verify(
     agent_id: &str,
     token: &str,
     http: &reqwest::Client,
-    mstore: &Arc<Store>,
+    shared_store: &Arc<Store>,
 ) -> Checked {
     let reagent_verified = reagent_verdict(inj, agent_id, now_unix_secs());
     let reagent_expired = reagent_expired(inj, agent_id, now_unix_secs());
@@ -311,7 +311,7 @@ pub(super) async fn verify(
         (Some(wan), Some(_)) => match wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()) {
             Ok(own) => {
                 let base_url = crate::muxbus::relay::rest_base_url();
-                let dir_token = shared_token_now(mstore, token).await;
+                let dir_token = shared_token_now(shared_store, token).await;
                 let dir = crate::muxbus::wan_verify::Directory {
                     base_url: &base_url,
                     http,
@@ -668,7 +668,7 @@ pub(super) async fn attach_files(
     inj: &PendingInj,
     req: &mut InjectionRequest,
     delivered_at: &str,
-    mstore: &Store,
+    shared_store: &Store,
 ) -> Result<(), GivenBack> {
     // Files sent with it: fetched now that the claim is ours. A relay that
     // can't be reached gives the claim back, for a retry with its files.
@@ -677,7 +677,7 @@ pub(super) async fn attach_files(
             crate::muxbus::server_hooks::hooks().fetch_files(base, http, agent_token, agent_id, req, files, inj.wan_msg_id.as_deref()).await
         {
             tracing::warn!(injection_id = %inj.id, error = %e, "cloud_subscriber: files not fetched; releasing for a retry");
-            release(base, http, agent_token, agent_id, &inj.id, delivered_at, mstore).await;
+            release(base, http, agent_token, agent_id, &inj.id, delivered_at, shared_store).await;
             return Err(GivenBack);
         }
         crate::muxbus::server_hooks::hooks().prepare_files(req).await;

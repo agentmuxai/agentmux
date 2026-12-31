@@ -38,7 +38,7 @@ where
 }
 
 /// Renew the lease of every agent in the subscription. It also brings the subscription up to date with the live panes.
-pub(super) async fn renew(base: &str, token: &str, http: &reqwest::Client, agents: &Arc<Mutex<HashSet<String>>>, mstore: &Arc<Store>) {
+pub(super) async fn renew(base: &str, token: &str, http: &reqwest::Client, agents: &Arc<Mutex<HashSet<String>>>, shared_store: &Arc<Store>) {
     let handler = get_global_handler();
     let (live, dir) = live_names::subscribe_live(handler).await;
     let mut registered: Vec<String> = agents.lock().unwrap().iter().cloned().collect();
@@ -61,7 +61,7 @@ pub(super) async fn renew(base: &str, token: &str, http: &reqwest::Client, agent
     }
     // One request renews every held lease that is due (`renew_held_batch`); anything it leaves out, and every agent on a
     // relay without the batch route, goes one by one.
-    let shared = shared_token_now(mstore, token).await;
+    let shared = shared_token_now(shared_store, token).await;
     let batched = crate::muxbus::wan_lease::renew_held_batch(base, &registered, &shared, http, |a| {
         agents.lock().unwrap().iter().any(|s| s.eq_ignore_ascii_case(a))
     })
@@ -73,10 +73,10 @@ pub(super) async fn renew(base: &str, token: &str, http: &reqwest::Client, agent
     }
     registered.retain(|a| !batched.contains_key(&a.trim().to_lowercase()));
     futures_util::future::join_all(registered.iter().map(|agent_id| async move {
-        let per_agent = crate::muxbus::agent_credentials::ensure_agent_credential(agent_id, mstore, http).await;
+        let per_agent = crate::muxbus::agent_credentials::ensure_agent_credential(agent_id, shared_store, http).await;
         let agent_token = match per_agent {
             Some(t) => t,
-            None => shared_token_now(mstore, token).await,
+            None => shared_token_now(shared_store, token).await,
         };
         // Re-checked under the lease's per-agent lock: a Take over may have released it since this list was copied.
         let still_subscribed = || agents.lock().unwrap().contains(agent_id);
