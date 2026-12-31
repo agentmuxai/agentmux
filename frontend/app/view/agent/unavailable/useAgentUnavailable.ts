@@ -530,8 +530,7 @@ function actOn(
             void tryKeyAgain(opts);
             return;
         case "sign_in":
-        case "sign_in_again":
-        case "sign_in_claude":
+        case "sign_in_again": case "sign_in_claude":
             opts.log("auth", "Sign in — starting the provider login");
             // The flag says whether a turn ran before this failure (a pre-launch login must not resend
             // an old message), and the click is the anchor a harness's own sign-in picker opens at.

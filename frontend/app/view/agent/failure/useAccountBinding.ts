@@ -226,6 +226,11 @@ function showAccountMenu(rows: ContextMenuItem[], actions: ContextMenuItem[], sh
     if (items.length > 0) show(items, e);
 }
 
+/** Whether the pane can sign in another account: that sign-in is this computer's, which never reaches a container. */
+function canAddFromPane(opts: AccountBindingOptions): boolean {
+    return accountsCanAddAnother(opts.providerId()) && !isContainerAgentMode(getBlockMetaKeyAtom(opts.blockId, "agentMode")());
+}
+
 export function useAccountBinding(opts: AccountBindingOptions): AccountBinding {
     const deps = { ...defaultDeps, ...opts.deps };
     // Quota notes come from srv's account episodes, the same source as the Swarm strip.
@@ -325,8 +330,7 @@ export function useAccountBinding(opts: AccountBindingOptions): AccountBinding {
         return providerId ? menuChoices(accountCache(), providerId) : [];
     });
     // Signing in a new account is the in-app login panel of the providers that have one (providers/add-another-account.ts).
-    // That sign-in is this computer's, which never reaches a container.
-    const canSignInAnother = createMemo(() => accountsCanAddAnother(opts.providerId()) && !isContainerAgentMode(getBlockMetaKeyAtom(opts.blockId, "agentMode")()));
+    const canSignInAnother = createMemo(() => canAddFromPane(opts));
     const canLogIn = () => !!opts.signedOut?.() && !!opts.onLogin;
     const canSignInAgain = () => !canLogIn() && !!opts.onLogin && providerHasAccounts(opts.providerId());
     const canSwitchAccount = createMemo(
