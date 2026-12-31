@@ -122,8 +122,8 @@ fn declared_tier(raw: Option<&str>) -> Option<crate::backend::reactive::types::J
 
 /// What is noted when a relay message arrives: it is remembered (a bare "got it" back is refused), and,
 /// as it shows the sender is reachable, a message queued to it is no longer watched for a reply.
-fn note_arrival(mstore: &Store, req: &InjectionRequest) {
-    crate::backend::ack_policy::remember_arrival(mstore, req);
+fn note_arrival(hooks: &dyn crate::muxbus::server_hooks::ServerHooks, req: &InjectionRequest) {
+    hooks.remember_arrival(req);
     crate::muxbus::relay_watch::heard_from(req.source_agent.as_deref(), &req.target_agent);
 }
 
@@ -223,7 +223,7 @@ pub(super) async fn claim_and_deliver(
         if ended_past_deadline(hooks, base, http, &agent_token, agent_id, inj, (delivered_at.as_str(), claimed_here), &req, mstore).await { continue; }
         // Remembered, so a bare "got it" back to this sender is refused (`backend::ack_policy`); the relay
         // doesn't carry `reply` yet, so a WAN message never arrives marked `REPLY=none`.
-        note_arrival(mstore, &req);
+        note_arrival(hooks, &req);
         let pr_flow = steps::pr_flow(inj, &checked, &req);
         // Verified, and its agent can't work now: kept here until it can. Injected now it would be lost in
         // a failed turn, or given back to the relay to come again. Or a routine message to a session gone
@@ -247,7 +247,7 @@ pub(super) async fn claim_and_deliver(
         if inject_or_release(base, http, &agent_token, agent_id, inj, &delivered_at, handler, req, mstore).await {
             delivered_count += 1;
             steps::record_delivered(&checked, &pr_flow);
-            steps::landed(hooks, mstore, owed, resent.as_deref());
+            steps::landed(hooks, owed, resent.as_deref());
         }
     }
 
@@ -367,7 +367,7 @@ async fn prepare(
     if steps::take_receipt(inj, &checked) {
         return None;
     }
-    let mut req = match steps::opened_request(inj, agent_id, target, &checked, mstore) {
+    let mut req = match steps::opened_request(inj, agent_id, target, &checked) {
         Ok(req) => req,
         Err(why) => {
             let code = why.code();

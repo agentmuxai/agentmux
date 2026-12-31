@@ -636,13 +636,13 @@ async fn a_message_that_can_wait_no_longer_is_delivered_unproven_as_a_possible_s
     let mut checked = steps::Checked::with_verdict(WanVerdict::unchecked(SEEN_UNREADABLE, "disk I/O error"));
     assert!(!given_back_undecided(&base, &reqwest::Client::new(), "agent-token", "agenty", &inj, STAMP, &mut checked, &mstore).await);
     assert!(lines(&asked).is_empty(), "nothing is given back");
-    let req = steps::opened_request(&inj, "agenty", "agenty", &checked, &mstore).unwrap();
+    let req = steps::opened_request(&inj, "agenty", "agenty", &checked).unwrap();
     assert_eq!(req.message, format!("{}hello", super::undecided::MAY_BE_A_COPY));
     assert_eq!((req.wan_verified, req.wan_instance.is_none(), req.wan_reason.as_deref()), (None, true, Some(SEEN_UNREADABLE)));
 
     // A message that could be checked says nothing of the kind.
     let checked = steps::Checked::with_verdict(WanVerdict::default());
-    assert_eq!(steps::opened_request(&inj, "agenty", "agenty", &checked, &mstore).unwrap().message, "hello");
+    assert_eq!(steps::opened_request(&inj, "agenty", "agenty", &checked).unwrap().message, "hello");
 }
 
 /// Unproven, a receipt counts for nothing: it goes back to the relay when another message would be delivered.

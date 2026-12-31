@@ -539,12 +539,12 @@ pub(super) fn send_delivered(owed: Option<Owed>) {
 
 /// A relayed message went to its agent: its sender is told it arrived, as are the copies a resend replaced. One that only
 /// waits in the agent's queue is told when it is written; until then its sender hears `accepted`.
-pub(super) fn landed(hooks: &dyn crate::muxbus::server_hooks::ServerHooks, mstore: &Store, owed: Option<Owed>, id: Option<&str>) {
-    if id.is_some_and(|id| hooks.waits_in_a_queue(mstore, id)) {
+pub(super) fn landed(hooks: &dyn crate::muxbus::server_hooks::ServerHooks, owed: Option<Owed>, id: Option<&str>) {
+    if id.is_some_and(|id| hooks.waits_in_a_queue(id)) {
         send_accepted(owed);
     } else {
         send_delivered(owed);
-        crate::backend::jekt_receipts::resend_landed(mstore, id);
+        hooks.resend_landed(id);
     }
 }
 
@@ -602,9 +602,9 @@ fn open_envelope_at(inj: &PendingInj, target: &str, checked: &Checked, now: i64)
 
 /// The request a claimed message is delivered as. Its envelope is checked against `polled`, the name the message was pulled
 /// for and so the one it was addressed to; it goes to `target`, the name the pane has now.
-pub(super) fn opened_request(inj: &PendingInj, polled: &str, target: &str, checked: &Checked, mstore: &Arc<Store>) -> Result<InjectionRequest, jekt_core::Refusal> {
+pub(super) fn opened_request(inj: &PendingInj, polled: &str, target: &str, checked: &Checked) -> Result<InjectionRequest, jekt_core::Refusal> {
     let opened = open_envelope(inj, polled, checked)?;
-    Ok(request(inj, target, checked, mstore, opened.as_ref()))
+    Ok(request(inj, target, checked, opened.as_ref()))
 }
 
 /// Put an opened envelope's words and values on the request: what the message says, its priority, and the marker's `V=2` fields.
@@ -627,7 +627,7 @@ fn apply_opened(req: &mut InjectionRequest, opened: Option<&Opened>) {
 
 /// The request a claimed message is delivered as, with the verdicts, its transcript-request fields and a
 /// note when it was late. `opened`: what its envelope held, when it was one.
-pub(super) fn request(inj: &PendingInj, target: &str, checked: &Checked, mstore: &Arc<Store>, opened: Option<&Opened>) -> InjectionRequest {
+pub(super) fn request(inj: &PendingInj, target: &str, checked: &Checked, opened: Option<&Opened>) -> InjectionRequest {
     let mut req = InjectionRequest {
         reagent_verified: checked.reagent_verified,
         reagent_expired: checked.reagent_expired,
@@ -647,7 +647,7 @@ pub(super) fn request(inj: &PendingInj, target: &str, checked: &Checked, mstore:
     // WAN-delivered `transcript_request` would silently skip both the
     // forced-TIER=sensitive rule and the escalate-forcing rule
     // entirely, not just get a weaker version of them.
-    crate::muxbus::server_hooks::hooks().resolve_transcript_request_tier_fields(mstore, &mut req);
+    crate::muxbus::server_hooks::hooks().resolve_transcript_request_tier_fields(&mut req);
     // Marked only after the verdicts and the transcript-request fields have read the message as sent.
     let created_ms = inj.created_at.as_deref().and_then(delivery_status::notes::parse_created_at);
     let late = delivery_status::notes::delayed_prefix(created_ms, now_ms());
@@ -968,15 +968,14 @@ mod tests {
     #[test]
     fn an_envelope_to_a_former_name_is_delivered_to_the_name_the_pane_has_now() {
         let inj = enveloped("sent to the old name");
-        let mstore = Arc::new(Store::open_in_memory().unwrap());
         let checked = proved(Some(true), Some(sender_key()));
-        let req = opened_request(&inj, "lazo", "lazo-renamed", &checked, &mstore).unwrap();
+        let req = opened_request(&inj, "lazo", "lazo-renamed", &checked).unwrap();
         assert_eq!((req.target_agent.as_str(), req.message.as_str()), ("lazo-renamed", "sent to the old name"));
         assert!(req.v2.is_some());
         // Its receipt goes out under the name the sender wrote to: from any other, the sender drops it.
         assert_eq!(owed_receipt(&req).map(|owed| owed.from).as_deref(), Some("lazo"));
         // Addressed to another name than the one it was pulled for: refused as before.
-        assert_eq!(opened_request(&inj, "someone", "lazo", &checked, &mstore).unwrap_err(), jekt_core::Refusal::Malformed);
+        assert_eq!(opened_request(&inj, "someone", "lazo", &checked).unwrap_err(), jekt_core::Refusal::Malformed);
     }
 
     #[test]
