@@ -795,9 +795,11 @@ $tool-bar-width: 3px;
         }
     }
     .agent-tool-block {
-        @each $state, $color in ("success": success, "failed": error, "running": warning, "pending_approval": warning) {
+        @each $state, $color in ("success": var(--success-text-color), "failed": var(--error-text-color),
+            "running": var(--warning-text-color), "pending_approval": var(--warning-text-color))
+        {
             &.#{$state} .agent-tool-status-icon {
-                color: color-mix(in srgb, var(--#{$color}-text-color) var(--tool-mark-share), var(--main-text-color));
+                color: color-mix(in srgb, #{$color} var(--tool-mark-share), var(--main-text-color));
             }
         }
         .agent-tool-file-link {
@@ -806,14 +808,19 @@ $tool-bar-width: 3px;
         .agent-tool-summary .agent-shell-inline .sh-program {
             color: color-mix(in srgb, var(--accent-color) var(--tool-hue-share), var(--main-text-color));
         }
-        @each $pill, $color in ("exit-ok": success, "written": success, "exit-err": error, "edited": warning, "agent-running": warning) {
+        @each $pill, $color in ("exit-ok": var(--success-text-color), "written": var(--success-text-color),
+            "exit-err": var(--error-text-color), "edited": var(--warning-text-color),
+            "agent-running": var(--warning-text-color))
+        {
             .agent-tool-result-pill.pill-#{$pill} {
-                color: color-mix(in srgb, var(--#{$color}-text-color) var(--tool-mark-share), var(--main-text-color));
+                color: color-mix(in srgb, #{$color} var(--tool-mark-share), var(--main-text-color));
             }
         }
-        @each $pill, $color in ("files": cyan, "matches": cyan, "sources": cyan, "agent": magenta) {
+        @each $pill, $color in ("files": var(--term-bright-cyan), "matches": var(--term-bright-cyan),
+            "sources": var(--term-bright-cyan), "agent": var(--term-bright-magenta))
+        {
             .agent-tool-result-pill.pill-#{$pill} {
-                color: color-mix(in srgb, var(--term-bright-#{$color}) var(--tool-hue-share), var(--main-text-color));
+                color: color-mix(in srgb, #{$color} var(--tool-hue-share), var(--main-text-color));
             }
         }
     }
