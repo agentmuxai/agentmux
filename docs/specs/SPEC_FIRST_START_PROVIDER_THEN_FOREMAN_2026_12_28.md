@@ -1,6 +1,6 @@
 # SPEC: First start: choose your AI, then the foreman is there and explains
 
-**Status:** active. Approved 2026-12-31. Slice 1 is built (§11, PR #PRNUM); slices 2 to 6 (§9) remain. **Date:** 2026-12-28. **Author:** Sable.
+**Status:** active. Approved 2026-12-31. Slice 1 is built (§11, PR #11971); slices 2 to 6 (§9) remain. **Date:** 2026-12-28. **Author:** Sable.
 **Amends:** `SPEC_FIRST_RUN_GUIDED_SETUP_2026_12_03.md` ("the December 3 spec"): replaces its §4.1 (start from a goal) and §4.7 (a Setup guide pane), answers its D1, and reorders its §9. Everything else in it stands: what AgentMux installs and what it hands over, consent, and every failure in its §5.
 **Related:** `SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md` §5 (the factory offer), `SPEC_SERVER_KINDS_DESKTOP_HEADLESS_WEB_2026_12_04.md`.
 

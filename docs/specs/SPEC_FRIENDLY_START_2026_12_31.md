@@ -1,6 +1,6 @@
 # SPEC: A friendlier start: the empty tab and the first start in one style
 
-**Status:** active. Approved 2026-12-31: the box, with "Pick up again". The column of §5 is built (PR #PRNUM); the empty tab (§2, §3) remains. **Author:** Sable.
+**Status:** active. Approved 2026-12-31: the box, with "Pick up again". The column of §5 is built (PR #11971); the empty tab (§2, §3) remains. **Author:** Sable.
 **Amends:** `SPEC_FIRST_START_PROVIDER_THEN_FOREMAN_2026_12_28.md` ("the first start spec"). That spec's screens, order and failure lines stay; this gives them one look and adds what an empty tab shows.
 
 ## 1. Today
