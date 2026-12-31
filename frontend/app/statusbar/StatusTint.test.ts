@@ -28,7 +28,7 @@ describe("a readout cut into name, number and unit", () => {
 });
 
 // The rule that colours names, numbers and units (_field-colours.scss) must pass over a readout that warns.
-it("leaves a warned readout and a waiting count in their warning colour", () => {
+it("keeps the field colours off a warned readout and a waiting count", () => {
     const scss = readFileSync(join(__dirname, "_field-colours.scss"), "utf8");
     const coloured = scss.match(/^(\.status-bar \.sb:not[^{]*)\{/m)![1].trim();
     document.body.innerHTML = `<div class="status-bar">

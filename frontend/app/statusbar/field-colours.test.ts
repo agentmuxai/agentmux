@@ -78,13 +78,16 @@ describe.each(bundledThemeIds())("the status bar's field colours on %s", (id) =>
         }
     });
 
-    it("can be read on the wash behind a warned readout", () => {
-        const share = Number(scss.match(/\$wash: color-mix\(in srgb, currentColor (\d+)%/)![1]) / 100;
-        for (const kind of ["warning", "error"]) {
-            const status = theme.pick(`${kind}-text-color`)!;
-            const washed = status.map((v, i) => v * share + bar[i] * (1 - share)) as Rgb;
-            expect(contrast(status, washed), kind).toBeGreaterThanOrEqual(4.5);
+    it("gives a warned or critical readout text at least as strong as a healthy number's", () => {
+        const text = colour(scss.match(/\.sb > span \{\s*color: ([^;]+);/)![1]);
+        expect(contrast(text, bar)).toBeGreaterThanOrEqual(contrast(number, bar));
+        const [warned, critical] = [...scss.matchAll(/\$wash: color-mix\(in srgb, currentColor (\d+)%/g)].map((m) => Number(m[1]) / 100);
+        const wash = (kind: string, share: number) => theme.pick(`${kind}-text-color`)!.map((v, i) => v * share + bar[i] * (1 - share)) as Rgb;
+        for (const [kind, share] of [["warning", warned], ["error", critical]] as const) {
+            expect(contrast(text, wash(kind, share)), `${kind} text on its wash`).toBeGreaterThanOrEqual(4.5);
         }
+        // The critical ring is the error colour at full strength.
+        expect(apart(theme.pick("error-text-color")!, bar)).toBeGreaterThanOrEqual(apart(wash("warning", warned), bar));
     });
 
     it("keeps the three hues apart, and units dimmer than numbers", () => {

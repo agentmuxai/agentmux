@@ -64,16 +64,34 @@
     }
 }
 
-// Some themes' warning colour is a grey or a blue, no stronger than a healthy readout. A wash of it behind the
-// readout marks a warning on every theme, without relying on the colour. No width: the spread is paint only.
-.status-bar .status-bar-flow .stat-mono:is([style*="warning-text"], [style*="error-text"]) {
-    $wash: color-mix(in srgb, currentColor 14%, transparent);
+// A warned or critical readout, and a waiting count, reads at least as well as a healthy one: its text is the bright
+// text colour and its own colour is the wash behind it. Paint only, so no width changes.
+.status-bar .status-bar-flow :is(.stat-mono:is([style*="warning-text"], [style*="error-text"]), .status-summary__part--waits) {
+    $wash: color-mix(in srgb, currentColor 18%, transparent);
 
     background-image: linear-gradient($wash, $wash);
     box-shadow: 0 0 0 2px $wash;
+
+    .sb > span {
+        color: var(--main-text-color);
+    }
 }
 
-// A warning or error reading keeps its one colour, all of it: the readouts say so inline, a waiting count by class.
+// Critical adds a ring, so it never looks weaker than warning, whichever of a theme's two colours is the brighter.
+.status-bar .status-bar-flow .stat-mono[style*="error-text"] {
+    $wash: color-mix(in srgb, currentColor 24%, transparent);
+
+    background-image: linear-gradient($wash, $wash);
+    box-shadow: 0 0 0 2px $wash;
+
+    // The keyboard's focus ring takes the outline while it is there.
+    &:not(:focus-visible) {
+        outline: 1px solid currentColor;
+        outline-offset: 2px;
+    }
+}
+
+// The field colours pass over a warned readout (it says so inline) and a waiting count (by class).
 .status-bar .sb:not([style*="warning-text"] .sb):not([style*="error-text"] .sb):not(.status-summary__part--waits .sb) {
     .sb-l {
         color: var(--sb-hue);
