@@ -366,16 +366,24 @@ describe("KanbanBoard: Review's header", () => {
 
     it("says when the board has more in Review than the limit, and turns the count", () => {
         mount({ tasks: [inReview(1, 5)], reviewLimit: 3, reviewTotal: 4 });
-        expect(countText("Review")).toBe("1 · oldest 5m · over 3");
+        // One shown of the four waiting: "1/3" would read as under the limit, so the count is marked instead.
+        expect(countText("Review")?.trim()).toBe("1 · oldest 5m");
+        expect(count("Review").querySelector(".fa-triangle-exclamation")).not.toBeNull();
         expect(count("Review")).toHaveClass("kanban-column__count--over");
         expect(count("Review")).toHaveAttribute("data-hover-tip", "oldest 5m · More than 3 waiting for review");
-        // A wide head hides these; the count and "over" stay.
+        // A wide head hides these; the count stays.
         expect(count("Review").querySelector(".kanban-column__more")?.textContent).toBe(" · oldest 5m");
         expect(count("Merged")).not.toHaveClass("kanban-column__count--over");
         expect(count("Merged")).not.toHaveAttribute("data-hover-tip");
         // Only Review's header says it.
         expect(countText("Merged")).toBe("0");
         expect(countText("In progress")).toBe("0");
+    });
+
+    it("shows the load against the limit when every task in Review is on screen", () => {
+        mount({ tasks: [inReview(1, 5), inReview(2, 4)], reviewLimit: 1, reviewTotal: 2 });
+        expect(countText("Review")?.startsWith("2/1")).toBe(true);
+        expect(count("Review").querySelector(".fa-triangle-exclamation")).toBeNull();
     });
 
     it("is not over at the limit, or without one", () => {
@@ -391,7 +399,8 @@ describe("KanbanBoard: Review's header", () => {
 
     it("says it is over even when the lane holds none of them", () => {
         mount({ tasks: [], reviewLimit: 2, reviewTotal: 5 });
-        expect(countText("Review")).toBe("0 · over 2");
+        expect(countText("Review")?.trim()).toBe("0");
+        expect(count("Review").querySelector(".fa-triangle-exclamation")).not.toBeNull();
         expect(count("Review")).toHaveClass("kanban-column__count--over");
     });
 });

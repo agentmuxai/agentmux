@@ -364,6 +364,8 @@ export function createKanbanSection(props: SectionProps) {
     const readOnly = () => selectedInfo()?.archived === true;
     const { agents, agentColors } = boardAgents(board);
     const repos = listMemo(() => [...new Set((board()?.tasks ?? []).map((t) => t.card.repo).filter(Boolean))].sort());
+    // Tasks with no repository count as one of their own: hiding the name must not make them look alike.
+    const oneRepository = () => new Set((board()?.tasks ?? []).map((t) => t.card.repo || "")).size < 2;
     const tasks = listMemo(() =>
         (board()?.tasks ?? []).filter(
             (t) =>
@@ -394,7 +396,7 @@ export function createKanbanSection(props: SectionProps) {
         query, setQuery, repo, setRepo, waits, setWaits, lead, setLead, showUntracked, setShowUntracked,
         boards, defaultSlug, selectedSlug, selectedInfo, selectBoard: select, needsOn, readOnly, managing, setManaging,
         stages, adding, setAdding, openId, setOpenId, lanes, setLanes, collapsed, toggleColumn, stageSorts, setSort, folded, fold, reviewLimit, stageCounts,
-        board, agents, agentColors, repos, tasks, openTask, openById, holding, untracked, laneList, reviewTotal, open, openAgent,
+        board, agents, agentColors, repos, oneRepository, tasks, openTask, openById, holding, untracked, laneList, reviewTotal, open, openAgent,
         linked, setLinked,
     };
 }

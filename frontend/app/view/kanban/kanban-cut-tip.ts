@@ -43,5 +43,9 @@ export function tipWhenCut(el: HTMLElement, text: () => string): void {
             { defer: true }
         )
     );
-    onCleanup(() => watch?.unobserve(el));
+    onCleanup(() => {
+        watch?.unobserve(el);
+        // No frame runs in a hidden window: a removed card must not wait in the set for one.
+        reworded.delete(el);
+    });
 }

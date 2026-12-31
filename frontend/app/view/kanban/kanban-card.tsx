@@ -372,7 +372,7 @@ function LinkPills({ s }: { s: CardState }) {
             <For each={(t().card.after ?? []).filter((a) => isResearchKind(a.kind))}>
                 {(a) => (
                     <Pill icon="file-lines" title={`${a.kind} #${a.num} ${a.title}`}>
-                        {`${a.kind?.trim().toLowerCase()} #${a.num} · ${linkWord(a)}`}
+                        <span class="kanban-card__spec">{`${a.kind?.trim().toLowerCase()} #${a.num} · ${linkWord(a)}`}</span>
                     </Pill>
                 )}
             </For>

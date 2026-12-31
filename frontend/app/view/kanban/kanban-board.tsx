@@ -637,13 +637,21 @@ function ColumnCount(shown: { s: BoardState; stage: KanbanStage; count: number }
             classList={{ "kanban-column__count--over": hasReview && over() }}
             {...tip(hover())}
         >
-            {shown.count}
+            {/* "60/20" only when this view holds them all: a search or a lane counts fewer than the board's load. */}
+            <Show when={hasReview && over()} fallback={shown.count}>
+                <Show
+                    when={shown.count === props.reviewTotal}
+                    fallback={
+                        <>
+                            <i class="fa-solid fa-triangle-exclamation" aria-hidden="true" /> {shown.count}
+                        </>
+                    }
+                >
+                    {`${shown.count}/${props.reviewLimit}`}
+                </Show>
+            </Show>
             <Show when={more().length > 0}>
                 <span class="kanban-column__more">{` · ${more().join(" · ")}`}</span>
-            </Show>
-            <Show when={hasReview && over()}>
-                {" · "}
-                {tr("kanbanBoard.column.over", { n: props.reviewLimit })}
             </Show>
         </span>
     );
