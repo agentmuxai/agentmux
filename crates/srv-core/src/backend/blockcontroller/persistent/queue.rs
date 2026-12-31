@@ -160,6 +160,9 @@ impl PersistentSubprocessController {
             return Err(e);
         }
         drop(inner);
+        if was_active {
+            record.origin.copy.own_turn(false);
+        }
         crate::backend::reactive::held_notes::written_with(&self.block_id, &record.notes);
         Ok(())
     }

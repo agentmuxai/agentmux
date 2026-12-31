@@ -21,8 +21,8 @@ use crate::backend::git_exclude::show_to_git;
 use crate::backend::startup_fit::STARTUP_OVERFLOW_FILENAME;
 use crate::backend::workdir_fs::Workdir;
 
-/// The startup-instructions files AgentMux writes, with the marker each carries.
-const WRITTEN_FILES: [(&str, &str); 6] = [
+/// The startup-instructions files AgentMux writes, or once wrote, with the marker each carries.
+pub(in crate::backend::agent_config) const WRITTEN_FILES: [(&str, &str); 6] = [
     ("CLAUDE.md", CLAUDE_MD_MANAGED_MARKER),
     ("AGENTS.md", STARTUP_INSTRUCTIONS_MANAGED_MARKER),
     ("GEMINI.md", STARTUP_INSTRUCTIONS_MANAGED_MARKER),

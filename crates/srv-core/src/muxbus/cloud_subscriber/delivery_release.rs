@@ -48,11 +48,11 @@ async fn send(base: &str, http: &reqwest::Client, agent_token: &str, agent_id: &
 }
 
 /// Give a claimed injection back to pending, so it's delivered on a later pull. One the relay did not answer is kept.
-pub(super) async fn release(base: &str, http: &reqwest::Client, agent_token: &str, agent_id: &str, injection_id: &str, delivered_at: &str, mstore: &Store) {
+pub(super) async fn release(base: &str, http: &reqwest::Client, agent_token: &str, agent_id: &str, injection_id: &str, delivered_at: &str, shared_store: &Store) {
     match send(base, http, agent_token, agent_id, injection_id, delivered_at).await {
         Sent::Taken => {}
         Sent::Later | Sent::NotAllowed => {
-            if let Err(e) = mstore.relay_release_keep(agent_id, injection_id, delivered_at, agentmux_common::time::now_ms()) {
+            if let Err(e) = shared_store.relay_release_keep(agent_id, injection_id, delivered_at, agentmux_common::time::now_ms()) {
                 tracing::warn!(injection_id = %injection_id, agent_id = %agent_id, error = %e, "cloud_subscriber: release not kept — injection stranded as delivered, message lost");
             }
         }
@@ -64,8 +64,8 @@ pub(super) async fn release(base: &str, http: &reqwest::Client, agent_token: &st
 
 /// Send again the releases kept for `agent_id`. Stops when the relay does not answer or cannot serve now: the rest wait for a
 /// later pull. One it does not allow stays kept and holds up no other.
-pub(super) async fn send_kept(base: &str, http: &reqwest::Client, agent_token: &str, agent_id: &str, mstore: &Store) {
-    let kept = mstore.relay_releases_for(agent_id).unwrap_or_default();
+pub(super) async fn send_kept(base: &str, http: &reqwest::Client, agent_token: &str, agent_id: &str, shared_store: &Store) {
+    let kept = shared_store.relay_releases_for(agent_id).unwrap_or_default();
     for one in kept {
         let expired = agentmux_common::time::now_ms().saturating_sub(one.kept_at_ms) > KEPT_FOR_MS;
         if !expired {
@@ -75,7 +75,7 @@ pub(super) async fn send_kept(base: &str, http: &reqwest::Client, agent_token: &
                 Sent::Taken | Sent::Refused => {}
             }
         }
-        if let Err(e) = mstore.relay_release_drop(&one.injection_id) {
+        if let Err(e) = shared_store.relay_release_drop(&one.injection_id) {
             tracing::warn!(injection_id = %one.injection_id, error = %e, "cloud_subscriber: a kept release could not be forgotten");
             return;
         }

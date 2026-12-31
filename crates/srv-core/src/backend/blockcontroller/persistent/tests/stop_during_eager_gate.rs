@@ -35,6 +35,23 @@ fn checkpoints(c: &PersistentSubprocessController) -> (Result<(), String>, Resul
     (before, install)
 }
 
+/// The Stop button while a start is under way ends what still waits for it as stopped, or the hold would start it again.
+#[test]
+fn a_stop_during_a_start_ends_a_waiting_message_as_stopped() {
+    use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd, Undelivered};
+    let c = controller("blk-stop-waiting");
+    let (copy, ticket) = QueuedCopy::new();
+    let mut origin = MessageOrigin::from_sender("an-agent");
+    origin.copy = copy;
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.spawning_in_progress = true;
+        inner.pending_send_messages.push_back(QueuedMessage::fresh(1, "for the start".into(), RecordOrigin::new(origin)));
+    }
+    Controller::send_input(&c, BlockInputUnion::signal("SIGINT"), None).unwrap();
+    assert_eq!(ticket.end(), Some(QueuedEnd::Undelivered(Undelivered::Stopped)));
+}
+
 #[test]
 fn a_stop_after_the_claim_cancels_the_spawn_at_both_checkpoints() {
     let c = controller("blk-stop-mid-gate");
