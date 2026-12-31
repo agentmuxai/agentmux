@@ -29,6 +29,23 @@ pub(crate) fn read_to_string_within(path: &Path, confine: Option<&Path>) -> Opti
     Some(text)
 }
 
+/// The text of the regular file at `path`. Anything else there is an error: a link would be followed, and a pipe an
+/// agent put there waited on.
+pub(crate) fn read_regular_file(path: &Path) -> std::io::Result<String> {
+    let not_regular = || std::io::Error::other("it is not a regular file");
+    if !std::fs::symlink_metadata(path)?.is_file() {
+        return Err(not_regular());
+    }
+    let mut file = open_nonblocking(path)?;
+    // Again on what was opened: the name may be another file's by now.
+    if !file.metadata()?.is_file() {
+        return Err(not_regular());
+    }
+    let mut text = String::new();
+    file.read_to_string(&mut text)?;
+    Ok(text)
+}
+
 /// Opened without waiting on a pipe or device, so a planted one can't hold srv.
 fn open_nonblocking(path: &Path) -> std::io::Result<File> {
     #[cfg(unix)]

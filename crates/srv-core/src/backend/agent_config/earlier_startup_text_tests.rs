@@ -96,3 +96,28 @@ fn a_startup_file_that_cannot_be_read_is_an_error_and_one_that_is_not_there_is_n
     std::fs::write(dir.path().join("AGENTS.md"), [0x23, 0xff, 0xfe]).unwrap();
     assert!(replace_earlier_text(dir.path(), "AGENTS.md", Some("text one")).is_err());
 }
+
+/// An agent can put a pipe where a startup file or a kept text goes. A read of it would never end, so all of this runs
+/// on a thread of its own.
+#[cfg(unix)]
+#[test]
+fn a_pipe_is_never_waited_on() {
+    let dir = folder(&[(".claude/.agentmux-written-CLAUDE.md", "rule one")]);
+    let pipes = ["AGENTS.md", "GEMINI.md", ".claude/.agentmux-written-x"];
+    for pipe in pipes {
+        let path = std::ffi::CString::new(dir.path().join(pipe).to_str().unwrap()).unwrap();
+        // SAFETY: `path` is a NUL-terminated string that outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+    }
+    let (tell, told) = std::sync::mpsc::channel();
+    let at = dir.path().to_path_buf();
+    std::thread::spawn(move || {
+        let own = replace_earlier_text(&at, "AGENTS.md", Some("text one")).is_err();
+        let written = super::super::write_startup_instructions_respecting_existing(&at, "AGENTS.md", "text one").is_ok();
+        let _ = tell.send((own, written, names(clear_other_earlier_texts(&at, &[("AGENTS.md", "text one")], &[]))));
+    });
+    let (own, written, left) = told.recv_timeout(std::time::Duration::from_secs(20)).expect("it waited on a pipe");
+    assert!(own && written, "the agent's own file is left, and named");
+    assert_eq!(left, pipes[1..]);
+    assert!(!dir.path().join(".claude/.agentmux-written-CLAUDE.md").exists(), "the others are cleared");
+}

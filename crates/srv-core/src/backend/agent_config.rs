@@ -1044,7 +1044,7 @@ pub fn write_startup_instructions_respecting_existing(
     // `Some(Err(_))` = exists but unreadable — MUST be treated the same as
     // "foreign," never as "no file yet" (same reasoning as
     // write_claude_md_respecting_ownership's own doc comment).
-    let existing = match std::fs::read_to_string(&path) {
+    let existing = match crate::backend::confined_read::read_regular_file(&path) {
         Ok(content) => Some(Ok(content)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => Some(Err(e)),
@@ -1287,7 +1287,7 @@ pub fn write_claude_md_respecting_ownership(
     // `None` = genuinely no file yet. `Some(Ok(content))` = read fine.
     // `Some(Err(_))` = exists but unreadable — MUST be treated the same
     // as "foreign," never as "no file yet" (see doc comment above).
-    let existing = match std::fs::read_to_string(&claude_md_path) {
+    let existing = match crate::backend::confined_read::read_regular_file(&claude_md_path) {
         Ok(content) => Some(Ok(content)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => Some(Err(e)),

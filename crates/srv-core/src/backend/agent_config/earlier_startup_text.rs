@@ -10,6 +10,7 @@ use std::path::Path;
 use super::edited_startup_file::{back_up, find_edit, holds_as_written, keep_copy, managed_file, their_words, Found};
 use super::managed_skill_files::WRITTEN_FILES;
 use super::{AGENTMUX_MEMORY_FILENAME, CLAUDE_MD_MANAGED_MARKER, CLAUDE_MD_PRE_ADOPT_BACKUP, STARTUP_INSTRUCTIONS_MANAGED_MARKER};
+use crate::backend::confined_read::read_regular_file;
 use crate::backend::git_exclude::{keep_out_of_git, show_to_git};
 use crate::backend::workdir_fs::Workdir;
 
@@ -33,7 +34,7 @@ fn first_marker(text: &str) -> Option<(&'static str, usize)> {
 /// person put there where they can be told. A file without AgentMux's marker is a person's and stays.
 pub fn replace_earlier_text(base_path: &Path, filename: &str, body: Option<&str>) -> io::Result<()> {
     let wd = Workdir::open(base_path)?;
-    let existing = match std::fs::read_to_string(wd.resolve(filename)?) {
+    let existing = match read_regular_file(&wd.resolve(filename)?) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         read => read?,
     };
@@ -111,7 +112,7 @@ fn kept_texts(base_path: &Path) -> io::Result<Vec<String>> {
 /// Saves and removes the kept text `name`, unless it is one that was just composed, whatever its name says.
 fn take_kept_text(base_path: &Path, name: &str, current: &[(&str, &str)]) -> io::Result<()> {
     let wd = Workdir::open(base_path)?;
-    let text = std::fs::read_to_string(wd.resolve(name)?)?;
+    let text = read_regular_file(&wd.resolve(name)?)?;
     let plain = |text: &str| text.replace("\r\n", "\n").trim_end().to_string();
     if current.iter().any(|(_, body)| plain(body) == plain(&text)) {
         return Ok(());

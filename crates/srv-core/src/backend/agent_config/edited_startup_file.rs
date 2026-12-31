@@ -92,12 +92,10 @@ pub(super) fn keep_copy(base_path: &std::path::Path, wd: &Workdir, filename: &st
     }
 }
 
-/// The copy kept of `filename` as written. An agent can write in the folder, so only a regular file inside it is
-/// read: a link would be followed, and a pipe waited on.
+/// The copy kept of `filename` as written. An agent can write in the folder, so only a regular file inside it is read.
 fn kept_copy(wd: &Workdir, filename: &str) -> Option<String> {
     let path = wd.resolve(&kept_path("written", filename)).ok()?;
-    std::fs::symlink_metadata(&path).ok().filter(|meta| meta.is_file())?;
-    std::fs::read_to_string(path).ok()
+    crate::backend::confined_read::read_regular_file(&path).ok()
 }
 
 /// Where the files AgentMux replaced in `base_path` are saved: outside the folder, where its agent does not search.
