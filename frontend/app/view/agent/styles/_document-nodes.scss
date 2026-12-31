@@ -803,7 +803,7 @@ $tool-bar-width: 3px;
         .agent-tool-file-link {
             color: color-mix(in srgb, var(--link-color) var(--tool-mark-share), var(--main-text-color));
         }
-        .agent-tool-summary .sh-program {
+        .agent-tool-summary .agent-shell-inline .sh-program {
             color: color-mix(in srgb, var(--accent-color) var(--tool-hue-share), var(--main-text-color));
         }
         @each $pill, $color in ("exit-ok": success, "written": success, "exit-err": error, "edited": warning, "agent-running": warning) {
