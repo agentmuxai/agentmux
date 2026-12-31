@@ -148,6 +148,10 @@
     // command flips it.
     // "window:showstatusbar": true,
 
+    // Show the start screen on an empty tab: a box for the foreman and ways to start. Default
+    // true.
+    // "window:emptytabstart": true,
+
     // Background opacity of a pane while it is magnified (0 to 1).
     // "window:magnifiedblockopacity": 1,
 

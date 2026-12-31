@@ -1104,6 +1104,8 @@ declare global {
         "window:tilegapsize"?: number;
         /** Draw the status bar (absent = on). */
         "window:showstatusbar"?: boolean;
+        /** The start screen on empty tabs (absent = on). */
+        "window:emptytabstart"?: boolean;
         "window:magnifiedblockopacity"?: number;
         "window:magnifiedblocksize"?: number;
         "window:magnifiedblockblurprimarypx"?: number;

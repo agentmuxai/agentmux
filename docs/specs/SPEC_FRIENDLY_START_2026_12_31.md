@@ -1,6 +1,6 @@
 # SPEC: A friendlier start: the empty tab and the first start in one style
 
-**Status:** active. Approved 2026-12-31: the box, with "Pick up again". The column of §5 is built (PR #11971); the empty tab (§2, §3) remains. **Author:** Sable.
+**Status:** active. Approved 2026-12-31: the box, with "Pick up again". Built: the column of §5 (PR #11971) and the empty tab without "Pick up again" (§8). Remains: "Pick up again". **Author:** Sable.
 **Amends:** `SPEC_FIRST_START_PROVIDER_THEN_FOREMAN_2026_12_28.md` ("the first start spec"). That spec's screens, order and failure lines stay; this gives them one look and adds what an empty tab shows.
 
 ## 1. Today
@@ -83,3 +83,12 @@ In a test copy: a new install from screen 1 to the greeting, then a new tab. Box
 | 1 | Which version? | **The box, with a short "Pick up again".** It is the same screen as the first start and the least to read. A full welcome page is more to read and its getting-started list stops being useful; a team board repeats Fleet and Kanban. |
 | 2 | Where is the person after Enter? | **With the foreman where it already is;** its pane opens in this tab only if it is open nowhere. Moving an open pane would break a layout the person made. |
 | 3 | Every empty tab, or only the first one of a window? | **Every empty tab,** with the switch on the screen itself. A new tab is exactly when a next step helps. |
+
+## 8. The empty tab as built
+
+- **Delivery.** The tab shows the foreman's pane (where it is open, else in this tab) and offers it the words over a channel every window hears. The pane sends them with the function its composer sends with, once. With none taken in 60 seconds they stay in the box.
+- **Signed out:** the pane holds the words and sends them after sign-in. Closing it drops them.
+- **"Use another AI"** takes the person to the foreman's pane, where the ways to change it are.
+- **Open a folder** asks for a folder and opens the Files pane there.
+- **The switch** is `window:emptytabstart` (Settings > Appearance).
+- **AgentMux Web** shows the box when there is a foreman, and no "Choose your AI" when there is none (first start spec §9).

@@ -552,6 +552,12 @@
           "description": "Show the status bar along the bottom of the window. Default true; set false to hide it. It comes back by itself while the backend is down. The \"Toggle Status Bar\" palette command flips it.",
           "x-section": "Window"
         },
+        "window:emptytabstart": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the start screen on an empty tab: a box for the foreman and ways to start. Default true.",
+          "x-section": "Window"
+        },
         "window:magnifiedblockopacity": {
           "type": "number",
           "description": "Background opacity of a pane while it is magnified (0 to 1).",
