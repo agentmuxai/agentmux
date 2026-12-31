@@ -77,7 +77,7 @@ function pieces(detail: string, files: ToolFile[]): (string | ToolFile)[] {
     return out;
 }
 
-export function ToolDetail(props: { node: ToolNode; detail: string }): JSX.Element {
+export function ToolDetail(props: { node: ToolNode; detail: string; onOpen?: () => void }): JSX.Element {
     const paneFiles = useAgentPaneFiles();
     // A row a container agent wrote into another agent's pane has no folders to open from: plain text.
     const parts = createMemo(() => {
@@ -90,6 +90,8 @@ export function ToolDetail(props: { node: ToolNode; detail: string }): JSX.Eleme
         // The row opens and closes on a click: this one is for the file.
         e.stopPropagation();
         e.preventDefault();
+        // Opening can move the row from under the pointer, which then sends no leave: close its hover card now.
+        props.onOpen?.();
         const files = paneFiles();
         if (files) void openToolFile(files, file, props.node);
     };

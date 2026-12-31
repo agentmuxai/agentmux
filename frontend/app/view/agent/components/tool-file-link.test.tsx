@@ -20,6 +20,7 @@ vi.mock("@/app/store/global", () => ({ pushNotification: h.said, atoms: {} }));
 vi.mock("./ToolBlockOverlay", () => ({ ToolBlockOverlay: () => null }));
 
 import { AgentPaneFilesProvider, type AgentPaneFiles } from "../agent-open-in-editor";
+import { PEEK_ENTER_DELAY_MS } from "./hover-anchor";
 import { ToolBlock } from "./ToolBlock";
 
 const call = (toolName: string, params: Record<string, unknown>, over: Partial<ToolNode> = {}): ToolNode => ({
@@ -96,6 +97,17 @@ describe("the file link on a tool row", () => {
         await settle();
         expect(h.open).toHaveBeenCalledWith("/p/src", { floating: false, line: undefined });
         expect(h.pane).not.toHaveBeenCalled();
+    });
+
+    // Opening can un-magnify the pane, which moves the row away with no mouse-leave: the card would stay.
+    it("closes the row's hover card on the click", async () => {
+        const { view, links } = row(call("Read", { file_path: "/a.ts" }), HOST);
+        fireEvent.mouseEnter(view.container.querySelector(".agent-tool-summary")!);
+        await new Promise((r) => setTimeout(r, PEEK_ENTER_DELAY_MS + 50));
+        expect(document.querySelector(".agent-node-peek-tooltip-body")).not.toBeNull();
+        fireEvent.click(links()[0]);
+        await settle();
+        expect(document.querySelector(".agent-node-peek-tooltip-body")).toBeNull();
     });
 
     it("says a file is not there instead of opening an empty editor", async () => {
