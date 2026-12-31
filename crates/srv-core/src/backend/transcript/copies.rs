@@ -381,6 +381,19 @@ fn shared_words(fs: &FileStore, block: &str, lacking: &HashMap<u128, usize>, the
     Ok(found)
 }
 
+/// How many of each line's places are this agent's and not yet in its store. `lacking` counts the places the store does
+/// not cover, so it covers the others, and those are this agent's places first.
+fn ours_not_stored(shared: &[Shared], lacking: &HashMap<u128, usize>) -> HashMap<u128, usize> {
+    let mut places: HashMap<u128, (usize, usize)> = HashMap::new();
+    for s in shared {
+        let (all, ours) = places.entry(s.line).or_default();
+        *all += 1;
+        *ours += usize::from(s.ours);
+    }
+    let stored = |line: &u128, all: usize| all.saturating_sub(lacking.get(line).copied().unwrap_or(0));
+    places.into_iter().map(|(line, (all, ours))| (line, ours.saturating_sub(stored(&line, all)))).collect()
+}
+
 /// The places that are not recovered: of each line all but as many as `lacking` counts, this agent's taken first.
 fn passed_over(mut shared: Vec<Shared>, lacking: &HashMap<u128, usize>) -> HashSet<(u64, u128)> {
     shared.sort_by_key(|s| (!s.ours, s.at));
@@ -699,8 +712,7 @@ impl Run<'_> {
                 return Ok(Checked::Done(Outcome::Changed));
             }
             shared = shared_words(self.own, block, &lacking, |line| held.of_others(def, line) > 0)?;
-            let mut ours = HashMap::new();
-            shared.iter().filter(|s| s.ours).for_each(|s| *ours.entry(s.line).or_insert(0) += 1);
+            let ours = ours_not_stored(&shared, &lacking);
             held.take_others(def, &mut lacking, &ours);
             lacking.retain(|_, n| *n > 0);
         }

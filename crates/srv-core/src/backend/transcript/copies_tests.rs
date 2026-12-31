@@ -214,6 +214,18 @@ fn an_agent_with_a_history_gets_its_own_typed_words_under_its_own_session() {
 }
 
 #[test]
+fn typed_words_both_histories_already_hold_are_not_written_again() {
+    let s = stores();
+    let typed = "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"continue\"}}\n";
+    let reply = |session: &str| format!("{{\"type\":\"assistant\",\"session_id\":\"{session}\"}}\n");
+    put(&s.own, BLOCK, &[typed, &reply("theirs"), typed, &reply("ours")].concat());
+    put(&s.global, &agent_current_zone("def-other"), &[typed, &reply("theirs")].concat());
+    put(&s.global, &agent_current_zone(DEF), &[typed, &reply("ours")].concat());
+    let report = reconcile(&s, opts());
+    assert_eq!((report.missing, report.placed), (0, Placed::No), "{report:?}");
+}
+
+#[test]
 fn a_pane_two_agents_used_gives_the_second_no_line_of_the_first() {
     let s = stores();
     put(&s.own, BLOCK, &lines(0..4));
