@@ -28,8 +28,9 @@ $tool-name-colors: (
 // A tool call's backdrop: the text colour mixed over whatever the pane shows, so it reads on every theme, pane colour
 // and see-through pane. What has to hide the text under it mixes the same share into the pane colour.
 $tool-backdrop-share: 14%;
-$tool-backdrop: color-mix(in srgb, var(--main-text-color) $tool-backdrop-share, transparent);
-$tool-backdrop-hover: color-mix(in srgb, var(--main-text-color) 17%, transparent);
+// Lighter than at rest: a darker hover would take contrast from the coloured words.
+$tool-backdrop-hover-share: 11%;
+$tool-backdrop: color-mix(in srgb, var(--main-text-color) var(--tool-shade-share), transparent);
 $tool-bar-width: 3px;
 
 // The default look of a meta row: a divider, notice, pill or card that is context
@@ -309,6 +310,7 @@ $tool-bar-width: 3px;
         border: none;
         border-left: $tool-bar-width solid var(--border-color);
         border-radius: 0;
+        --tool-shade-share: #{$tool-backdrop-share};
         background: $tool-backdrop;
         // Keeps the panel's bottom margin inside the shade: collapsed out of the block it left a stripe before the next row.
         display: flow-root;
@@ -316,7 +318,7 @@ $tool-bar-width: 3px;
         transition: background var(--duration-decorative-fast);
 
         &:hover {
-            background: $tool-backdrop-hover;
+            --tool-shade-share: #{$tool-backdrop-hover-share};
         }
 
         &.running {
@@ -637,7 +639,7 @@ $tool-bar-width: 3px;
             z-index: var(--z-over-content);
             display: flex;
             gap: var(--space-0-5);
-            background: color-mix(in srgb, var(--main-text-color) $tool-backdrop-share, var(--main-bg-color));
+            background: color-mix(in srgb, var(--main-text-color) var(--tool-shade-share), var(--main-bg-color));
             opacity: 0.55;
             transition: opacity var(--duration-decorative-fast) var(--ease-out);
         }
@@ -808,6 +810,49 @@ $tool-bar-width: 3px;
         .agent-tool-summary .agent-shell-inline .sh-program {
             color: color-mix(in srgb, var(--accent-color) var(--tool-hue-share), var(--main-text-color));
         }
+        // A pill, the live output line and a dispatch card have tints of their own: laid over the pane colour, as
+        // before the backdrop, not over it, which took their words under 4.5:1.
+        .agent-tool-result-pill {
+            &.pill-exit-ok,
+            &.pill-written {
+                background: linear-gradient(var(--success-bg), var(--success-bg)), var(--main-bg-color);
+            }
+            &.pill-exit-err {
+                background: linear-gradient(var(--error-bg), var(--error-bg)), var(--main-bg-color);
+            }
+            &.pill-edited,
+            &.pill-agent-running {
+                background: linear-gradient(var(--warning-bg), var(--warning-bg)), var(--main-bg-color);
+            }
+            &.pill-files,
+            &.pill-matches,
+            &.pill-sources {
+                background: color-mix(in srgb, var(--term-bright-cyan) 12%, var(--main-bg-color));
+            }
+            &.pill-agent {
+                background: color-mix(in srgb, var(--term-bright-magenta) 12%, var(--main-bg-color));
+            }
+        }
+        .agent-tool-summary .agent-tool-live-tail:not(.agent-tool-live-tail--waiting) {
+            color: color-mix(in srgb, var(--accent-color) var(--tool-hue-share), var(--main-text-color));
+            background: linear-gradient(var(--accent-bg-subtle), var(--accent-bg-subtle)), var(--main-bg-color);
+        }
+        .agent-dispatch-card {
+            background: color-mix(in srgb, var(--term-bright-magenta) 8%, var(--main-bg-color));
+
+            &:hover {
+                background: color-mix(in srgb, var(--term-bright-magenta) 14%, var(--main-bg-color));
+            }
+            .agent-dispatch-card-view-link {
+                color: color-mix(in srgb, var(--accent-color) var(--tool-hue-share), var(--main-text-color));
+            }
+            &.agent-dispatch-card-running .agent-dispatch-card-status-icon {
+                color: color-mix(in srgb, var(--warning-text-color) var(--tool-mark-share), var(--main-text-color));
+            }
+            &.agent-dispatch-card-done .agent-dispatch-card-status-icon {
+                color: color-mix(in srgb, var(--success-text-color) var(--tool-mark-share), var(--main-text-color));
+            }
+        }
         @each $pill, $color in ("exit-ok": var(--success-text-color), "written": var(--success-text-color),
             "exit-err": var(--error-text-color), "edited": var(--warning-text-color),
             "agent-running": var(--warning-text-color))
@@ -827,7 +872,10 @@ $tool-bar-width: 3px;
 
     // Tool rows right after each other read as one block: the gap below takes the shade too. Painted rather than a
     // margin, so rows keep their places (ROW_GAP_PX); a row that skips off-screen painting allows it by its clip margin.
-    .agent-document-row:has(+ .agent-document-row > .agent-tool-block) > .agent-tool-block {
+    .agent-document-row:has(+ .agent-document-row > .agent-tool-block) > .agent-tool-block,
+    // The last history row and the first live one sit in two containers.
+    .agent-document-virtualizer:has(+ .agent-document-streaming-buffer > .agent-document-row:first-child > .agent-tool-block)
+        > .agent-document-row:last-child > .agent-tool-block {
         box-shadow: 0 var(--space-1) 0 0 $tool-backdrop;
     }
 
@@ -1467,8 +1515,8 @@ $tool-bar-width: 3px;
         position: sticky;
         top: 0;
         // The tool block's shade, solid: it has to hide the rows that scroll under it.
-        background: color-mix(in srgb, var(--main-text-color) $tool-backdrop-share, var(--main-bg-color));
-        color: var(--accent-color);
+        background: color-mix(in srgb, var(--main-text-color) var(--tool-shade-share, #{$tool-backdrop-share}), var(--main-bg-color));
+        color: color-mix(in srgb, var(--accent-color) var(--tool-hue-share, 100%), var(--main-text-color));
         font-weight: 500;
     }
 
