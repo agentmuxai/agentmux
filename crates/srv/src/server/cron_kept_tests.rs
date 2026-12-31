@@ -272,7 +272,9 @@ async fn a_kept_message_of_a_deleted_drone_is_not_sent() {
     let run_id = refused(&agent).await;
     let drone_run = run_of(&agent, &run_id).links["drone_run_id"].as_str().unwrap().to_string();
     let drone_id = agent.state.mstore.drone_run_get(&drone_run).unwrap().unwrap().drone_id;
-    agent.state.id_store.drone_delete(&drone_id).unwrap();
+    // As the app deletes it: its schedule goes with it.
+    use crate::server::drone_handlers::{delete_drone, DeleteDroneReq};
+    delete_drone(&agent.state, DeleteDroneReq { id: drone_id }).unwrap();
 
     signed_in_until(&agent, "the run to end", || run_of(&agent, &run_id).ended_at_ms.is_some()).await;
     assert_eq!(run_of(&agent, &run_id).reason, reason::DRONE_CHANGED);

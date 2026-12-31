@@ -924,6 +924,7 @@ impl CronScheduler {
         }
         let taken_back = match jobs_store.cron_get(&run.job_id) {
             _ if called_off => Some(job_runs::reason::PAUSED),
+            Ok(None) if run.links["drone_deleted"] == true => Some(job_runs::reason::DRONE_CHANGED),
             Ok(None) => Some(job_runs::reason::PAUSED),
             // A one-time job given another time: this message was for the old one.
             Ok(Some(job)) if jobs::policy::once_retimed(&job, run.scheduled_for_ms) => Some(job_runs::reason::EXPIRED),
