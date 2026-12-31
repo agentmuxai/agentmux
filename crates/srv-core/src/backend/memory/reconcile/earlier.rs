@@ -62,17 +62,11 @@ pub(super) fn bring_shared_folder(fs: &FileStore, mstore: &Store, uid: &str, dir
         if alone && folder.is_own(fs, mstore, uid, deadline)? {
             break;
         }
-        match notes_to_copy(&folder.dir) {
-            Ok(files) if files.is_empty() => {}
-            Ok(files) => {
-                before = Some((folder, files));
-                break;
-            }
-            // An older folder is not taken in its place: what it holds is older.
-            Err(e) => {
-                mark_unfinished(fs, uid, dir);
-                return Err(e);
-            }
+        // An older folder is not taken in place of one that can't be read: what it holds is older.
+        let files = notes_to_copy(&folder.dir)?;
+        if !files.is_empty() {
+            before = Some((folder, files));
+            break;
         }
     }
     let Some((before, files)) = before else {
@@ -82,9 +76,15 @@ pub(super) fn bring_shared_folder(fs: &FileStore, mstore: &Store, uid: &str, dir
     // Notes are here though no pass of this agent's was due to bring any: another agent of the folder was here first and
     // wrote, or the folder had notes of its own. It is left as it is.
     if !unfinished && !notes_here.is_empty() {
-        let missing = files.keys().filter(|name| !notes_here.contains_key(*name)).count();
-        if missing > 0 {
-            tracing::warn!(uid, from = %before.id, to = %id, missing, "memory reconcile: the shared folder already holds notes, so none were copied; the rest are in the folder used before");
+        let differs = |(name, old): (&String, &OnDisk)| match (old, notes_here.get(name)) {
+            (_, None) => true,
+            (OnDisk::Body(old), Some(OnDisk::Body(new))) => old != new,
+            _ => false,
+        };
+        let left: Vec<&String> = files.iter().filter(|f| differs(*f)).map(|(name, _)| name).collect();
+        if !left.is_empty() {
+            let named = &left[..left.len().min(10)];
+            tracing::warn!(uid, from = %before.id, to = %id, count = left.len(), ?named, "memory reconcile: the folder already holds notes, so none were copied; these are missing or differ and stay in the folder used before");
         }
         return Ok(0);
     }
@@ -103,7 +103,9 @@ pub(super) fn mark_unfinished(fs: &FileStore, uid: &str, dir: &Path) -> bool {
         return true;
     }
     let id = claims::dir_id(dir);
-    if has_notes(dir) || used_folders(fs, uid, Instant::now() + RECONCILE_BUDGET).iter().any(|u| u.id == id) {
+    // A folder that can't be listed is marked too: nothing is ever copied over a file.
+    let holds_notes = matches!(read_disk(dir), Ok(Some(files)) if !files.is_empty());
+    if holds_notes || used_folders(fs, uid, Instant::now() + RECONCILE_BUDGET).iter().any(|u| u.id == id) {
         return false;
     }
     let marked = std::fs::create_dir_all(beside(dir, INCOMING, uid));
@@ -116,10 +118,10 @@ pub(super) fn mark_unfinished(fs: &FileStore, uid: &str, dir: &Path) -> bool {
 /// Whether another agent has the agent's working directory. Their memory folder is one under each account they are both
 /// on, but the agent is alone in it under an account the others haven't moved to, and its record never had what the
 /// folder they shared holds.
-pub(super) fn shares_working_directory(mstore: &Store, uid: &str, cwd: &str) -> bool {
+pub(super) fn shares_working_directory(mstore: &Store, uid: &str, cwd: &str) -> Result<bool, StoreError> {
     let here = project_root(cwd);
-    let agents = mstore.agent_def_list().unwrap_or_default();
-    agents.iter().any(|a| a.id != uid && !a.working_directory.trim().is_empty() && project_root(&a.working_directory) == here)
+    let agents = mstore.agent_def_list()?;
+    Ok(agents.iter().any(|a| a.id != uid && !a.working_directory.trim().is_empty() && project_root(&a.working_directory) == here))
 }
 
 /// The directory whose memory folder an agent started in `cwd` uses.

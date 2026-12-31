@@ -1732,6 +1732,21 @@ fn an_agent_moved_alone_at_a_start_that_may_not_wait_is_left_a_copy_due() {
     assert_eq!(std::fs::read_to_string(Fixture::dir_for(&cfg).join("topic.md")).unwrap(), "fact");
 }
 
+/// Whatever keeps the pass from copying, the copy stays due: here another pass of the agent's is running.
+#[test]
+fn a_copy_stays_due_when_the_pass_does_not_get_to_it() {
+    let f = fixture();
+    shares_with_one_that_stays(&f);
+    let config = tempfile::tempdir().unwrap();
+    let cfg = config.path().display().to_string();
+    let lease = take_pass_lease(&f.fs, UID, Instant::now() + Duration::from_secs(10)).unwrap().unwrap();
+    assert_eq!(f.run_in(&cfg).skipped, Some("another pass running"));
+    log_start(&f, &cfg, CWD);
+    release_pass_lease(&f.fs, UID, &lease);
+
+    assert_eq!(f.run_in(&cfg).written, 2);
+}
+
 /// The index written first can be older than the one in the folder used before. The agent's edit of it in between and
 /// the newer text there are both kept.
 #[test]

@@ -458,6 +458,9 @@ exclusive.
   directory: it is alone in the new folder, but the one it left was shared and
   its notes are in no record. They are copied in and are the agent's own from
   there on.
+  Known limit: if the new folder already holds notes (another agent of the
+  directory got there first), none are copied in. The notes of the folder used
+  before that are missing or differ stay there, and the log names them.
   While a copy is due, notes the agent wrote in the new folder stay, and the
   others are added beside them. A note handed over and then removed stays
   removed.

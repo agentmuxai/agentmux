@@ -369,6 +369,9 @@ fn reconcile_inner(
     if budget.pass != Pass::Locked && lacks_notes(fs, m.uid, &dir).unwrap_or(false) {
         budget.deadline = budget.deadline.max(Instant::now() + CATCH_UP_BUDGET);
     }
+    // A first start in a folder with no notes may owe it a copy. Marked before anything that can fail, so that every
+    // way out leaves it due.
+    let due = earlier::mark_unfinished(fs, m.uid, &dir);
     let verdict = claims::check_and_claim(fs, mstore, m.uid, &dir, m.cwd, budget.deadline)?;
     // Said once a start: by its first pass.
     if budget.pass != Pass::Beside {
@@ -379,16 +382,15 @@ fn reconcile_inner(
         report.skipped = Some("shared directory");
         // Under the lock nothing is copied: the mark has the pass beside the start do it. Not proven in time: it may
         // be the agent's own, which the record fills, so a later pass decides.
-        if budget.pass == Pass::Locked || reason == SharedReason::Unproven {
-            earlier::mark_unfinished(fs, m.uid, &dir);
-        } else {
+        if budget.pass != Pass::Locked && reason != SharedReason::Unproven {
             report.written = earlier::bring_shared_folder(fs, mstore, m.uid, &dir, m.cwd, false)?;
         }
         return Ok(());
     }
-    // Alone here, though the directory may be shared ([`earlier::shares_working_directory`]).
+    // Alone here, though the directory may be shared ([`earlier::shares_working_directory`]). Not known: nothing is
+    // copied or discarded.
     let shares = earlier::shares_working_directory(mstore, m.uid, m.cwd);
-    if !shares && budget.pass != Pass::Locked {
+    if matches!(shares, Ok(false)) && budget.pass != Pass::Locked {
         earlier::discard_unfinished(m.uid, &dir);
     }
     let Some(lease) = take_pass_lease(fs, m.uid, budget.deadline)? else {
@@ -397,9 +399,9 @@ fn reconcile_inner(
         return Ok(());
     };
     // The notes of the folder they shared first, so that they are the agent's own from here on.
-    if shares && budget.pass == Pass::Locked {
-        report.copy_due = earlier::mark_unfinished(fs, m.uid, &dir);
-    } else if shares {
+    if budget.pass == Pass::Locked {
+        report.copy_due = due;
+    } else if matches!(shares, Ok(true)) {
         match earlier::bring_shared_folder(fs, mstore, m.uid, &dir, m.cwd, true) {
             Ok(brought) => report.written = brought,
             Err(e) => tracing::warn!(uid = m.uid, error = %e, "memory reconcile: the notes of the folder used before were not copied; tried again at the next start"),
