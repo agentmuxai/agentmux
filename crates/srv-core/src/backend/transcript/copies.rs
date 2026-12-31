@@ -354,11 +354,13 @@ fn could_be_anyones(line: &[u8]) -> bool {
     matches!(value.as_ref().and_then(|v| v["type"].as_str()), Some("user" | "turn.started"))
 }
 
-/// Where in the copy a line that could be anyone's stands, and whether that one is this agent's.
+/// Where in the copy a line that could be anyone's stands, whether that one is this agent's, and whether the next
+/// distinctive line of the copy is in this agent's store.
 struct Shared {
     at: u64,
     line: u128,
     ours: bool,
+    answered: bool,
 }
 
 /// Each place such a line in `lacking` stands. It is this agent's when the next distinctive line of the copy (past the
@@ -374,31 +376,43 @@ fn shared_words(fs: &FileStore, block: &str, lacking: &HashMap<u128, usize>, the
             }
             return;
         }
-        last_ours = !(lacking.contains_key(&hash) && theirs(hash));
-        found.extend(waiting.drain(..).map(|(at, line)| Shared { at, line, ours: last_ours }));
+        let lacked = lacking.contains_key(&hash);
+        last_ours = !(lacked && theirs(hash));
+        found.extend(waiting.drain(..).map(|(at, line)| Shared { at, line, ours: last_ours, answered: !lacked }));
     })?;
-    found.extend(waiting.into_iter().map(|(at, line)| Shared { at, line, ours: last_ours }));
+    found.extend(waiting.into_iter().map(|(at, line)| Shared { at, line, ours: last_ours, answered: false }));
     Ok(found)
 }
 
-/// How many of each line's places are this agent's and not yet in its store. `lacking` counts the places the store does
-/// not cover, so it covers the others, and those are this agent's places first.
-fn ours_not_stored(shared: &[Shared], lacking: &HashMap<u128, usize>) -> HashMap<u128, usize> {
-    let mut places: HashMap<u128, (usize, usize)> = HashMap::new();
-    for s in shared {
-        let (all, ours) = places.entry(s.line).or_default();
-        *all += 1;
-        *ours += usize::from(s.ours);
-    }
-    let stored = |line: &u128, all: usize| all.saturating_sub(lacking.get(line).copied().unwrap_or(0));
-    places.into_iter().map(|(line, (all, ours))| (line, ours.saturating_sub(stored(&line, all)))).collect()
+/// How many of each line's places in the copy this agent's store holds: all but the `unstored` it was counted to lack.
+fn stored_places(shared: &[Shared], unstored: &HashMap<u128, usize>) -> HashMap<u128, usize> {
+    let mut places: HashMap<u128, usize> = HashMap::new();
+    shared.iter().for_each(|s| *places.entry(s.line).or_insert(0) += 1);
+    places.into_iter().map(|(line, n)| (line, n.saturating_sub(unstored.get(&line).copied().unwrap_or(0)))).collect()
 }
 
-/// The places that are not recovered: of each line all but as many as `lacking` counts, this agent's taken first.
-fn passed_over(mut shared: Vec<Shared>, lacking: &HashMap<u128, usize>) -> HashSet<(u64, u128)> {
+/// How many of each line's places are this agent's and not in its store, which holds this agent's places first.
+fn ours_not_stored(shared: &[Shared], stored: &HashMap<u128, usize>) -> HashMap<u128, usize> {
+    let mut ours: HashMap<u128, usize> = HashMap::new();
+    shared.iter().filter(|s| s.ours).for_each(|s| *ours.entry(s.line).or_insert(0) += 1);
+    ours.into_iter().map(|(line, n)| (line, n.saturating_sub(stored.get(&line).copied().unwrap_or(0)))).collect()
+}
+
+/// The places that are not recovered. First those the store holds: the ones whose answer it has, then this agent's.
+/// Of the rest, all but as many as `lacking` counts, this agent's taken first.
+fn passed_over(mut shared: Vec<Shared>, mut stored: HashMap<u128, usize>, lacking: &HashMap<u128, usize>) -> HashSet<(u64, u128)> {
+    let mut over = HashSet::new();
+    shared.sort_by_key(|s| (!s.answered, !s.ours, s.at));
+    shared.retain(|s| match stored.get_mut(&s.line).filter(|n| **n > 0) {
+        Some(n) => {
+            *n -= 1;
+            over.insert((s.at, s.line));
+            false
+        }
+        None => true,
+    });
     shared.sort_by_key(|s| (!s.ours, s.at));
     let mut wanted = lacking.clone();
-    let mut over = HashSet::new();
     for Shared { at, line, .. } in shared {
         match wanted.get_mut(&line).filter(|n| **n > 0) {
             Some(n) => *n -= 1,
@@ -704,7 +718,7 @@ impl Run<'_> {
         lacking.retain(|_, n| *n > 0);
         // A pane another agent used before this one holds that agent's lines too. What its history holds is its own, and
         // is not lost by being left out here; a line in nobody's history counts as this agent's.
-        let mut shared = Vec::new();
+        let (mut shared, mut stored) = (Vec::new(), HashMap::new());
         if !lacking.is_empty() {
             let Some(held) = others.as_deref() else { return Ok(Checked::AsksOthers(lacking.into_keys().collect())) };
             // A line that was not asked about: something changed since, so the copy waits for a later pass.
@@ -712,8 +726,8 @@ impl Run<'_> {
                 return Ok(Checked::Done(Outcome::Changed));
             }
             shared = shared_words(self.own, block, &lacking, |line| held.of_others(def, line) > 0)?;
-            let ours = ours_not_stored(&shared, &lacking);
-            held.take_others(def, &mut lacking, &ours);
+            stored = stored_places(&shared, &lacking);
+            held.take_others(def, &mut lacking, &ours_not_stored(&shared, &stored));
             lacking.retain(|_, n| *n > 0);
         }
         report.missing = lacking.values().sum();
@@ -721,7 +735,7 @@ impl Run<'_> {
             return Ok(Checked::Done(Outcome::DryRun));
         }
         if !lacking.is_empty() {
-            let over = passed_over(shared, &lacking);
+            let over = passed_over(shared, stored, &lacking);
             let lines = missing_lines(self.own, block, lacking, &over)?;
             if lines.bytes.len() > MAX_MISSING_BYTES {
                 return Ok(Checked::Done(Outcome::Failed("more missing lines than a pass holds".to_string())));
