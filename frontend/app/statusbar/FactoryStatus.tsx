@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The status bar's Factory item (docs/specs/SPEC_FACTORY_STATUS_BAR_PILL_2026_12_30.md): nothing with no factory;
- * otherwise the most pressing thing that is true of them all. A narrow bar keeps the icon, whose shape says which state
- * it is, and the number (factory-status.scss). A click opens a panel with each factory's tasks, and links to them.
+ * The status bar's Factory item (docs/specs/SPEC_FACTORY_STATUS_BAR_PILL_2026_12_30.md): nothing with no factory, else
+ * the most pressing thing true of them all, and a panel that leads to the tasks.
  */
 import { createEffect, createMemo, createSignal, For, on, Show, type Accessor, type JSX } from "solid-js";
 
@@ -103,13 +102,25 @@ export const FactoryStatus = (): JSX.Element => {
         return found ? countWords(found.state, found.n) : t("statusbar.factory.name");
     };
     const quiet = () => (work.error() ? t("statusbar.factory.unreadState") : t("statusbar.factory.quiet"));
-    const label = () => t("statusbar.factory.label", { state: top() ? words() : quiet() });
+    const state = () => {
+        if (!top()) return quiet();
+        return work.error() ? t("statusbar.factory.stale", { state: words() }) : words();
+    };
+    const label = () => t("statusbar.factory.label", { state: state() });
     // Nothing is said until the factories' own tasks have been read, or reading them failed.
     const present = createMemo(() => boards().length > 0 && (work.readFrom() > 0 || work.error() !== ""));
     const linesOf = (slug: string) => factories().find((factory) => factory.board.slug === slug)?.lines ?? [];
-    createEffect(on(present, refitStatusBar, { defer: true }));
-
     const [open, setOpen] = createSignal(false);
+    createEffect(
+        on(
+            present,
+            (now) => {
+                if (!now) setOpen(false);
+                refitStatusBar();
+            },
+            { defer: true }
+        )
+    );
     let anchor: HTMLSpanElement | undefined;
     let body: HTMLDivElement | undefined;
     const close = () => void setOpen(false);

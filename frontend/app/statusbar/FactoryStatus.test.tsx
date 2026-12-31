@@ -18,6 +18,8 @@ const world = vi.hoisted(() => ({
     level: "active",
     attention: [] as ((level: string) => void)[],
     reads: 0,
+    /** Board list reads left to fail. */
+    boardFails: 0,
 }));
 const opened = vi.hoisted(() => vi.fn());
 const metaSet = vi.hoisted(() => vi.fn());
@@ -48,7 +50,10 @@ vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
         KanbanListCommand: (_client: unknown, req: { boards_only?: boolean }) => {
             world.reads += 1;
-            if (req.boards_only) return Promise.resolve({ boards: world.boards });
+            if (req.boards_only) {
+                if (world.boardFails-- > 0) return Promise.reject(new Error("no answer"));
+                return Promise.resolve({ boards: world.boards });
+            }
             return world.fails ? Promise.reject(new Error(world.fails)) : Promise.resolve({ tasks: world.tasks });
         },
     },
@@ -87,6 +92,7 @@ beforeEach(() => {
     world.level = "active";
     world.attention = [];
     world.reads = 0;
+    world.boardFails = 0;
 });
 
 afterEach(() => {
@@ -180,6 +186,27 @@ describe("FactoryStatus", () => {
             world.tasks = [{ ...(world.tasks[0] as KanbanTask), holder: { state: "working" } } as KanbanTask];
             await vi.advanceTimersByTimeAsync(31_000);
             await waitFor(async () => expect((await chip()).textContent).toContain("1 working"));
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("appears once a failed first read of the boards succeeds, and closes its panel with its last factory", async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+            world.boardFails = 1;
+            world.tasks = [task("claimed")];
+            render(() => <FactoryStatus />);
+            await vi.advanceTimersByTimeAsync(31_000);
+            fireEvent.click(await chip());
+            await screen.findByRole("dialog");
+            world.boards = [plain];
+            await vi.advanceTimersByTimeAsync(31_000);
+            await waitFor(() => expect(screen.queryByTestId("status-factory")).toBeNull());
+            world.boards = [plain, shop];
+            await vi.advanceTimersByTimeAsync(31_000);
+            await chip();
+            expect(screen.queryByRole("dialog")).toBeNull();
         } finally {
             vi.useRealTimers();
         }

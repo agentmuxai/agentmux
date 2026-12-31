@@ -36,9 +36,10 @@ which opens the Work tab filtered to it.
   its own.
 - Every state is in words as well as colour. It is reached and used by keyboard and read by a screen reader like the other
   items.
-- It reads when the work queue changes, at most once in a few seconds, and every 30 seconds, because an agent that starts to
-  wait or is answered changes no queue. It reads nothing while nobody can see the window. The board list says which boards are
-  factories, so finding them is one read.
+- It reads the tasks when the work queue changes, at most once in a few seconds, and every 30 seconds, because an agent that
+  starts to wait or is answered changes no queue. Which boards are factories it reads at the start, on return to the window
+  and every 30 seconds, not on queue changes: the board list is large. A new factory shows within 30 seconds.
+- It reads nothing while nobody can see the window. A read that failed is tried again, and a state from before it says so.
 
 ## Not in this version
 

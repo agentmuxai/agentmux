@@ -26,7 +26,7 @@ export type FactoryState = (typeof FACTORY_STATES)[number];
 /** How long a failure is shown after the task stopped. */
 export const STOPPED_FOR_MS = 24 * 60 * 60 * 1000;
 
-/** How often the item reads while the window is seen: an agent that starts to wait, or is answered, moves no queue. */
+/** How often the item reads while the window is seen: a new factory, or an agent starting to wait, moves no queue. */
 export const STATUS_POLL_MS = 30_000;
 
 /** Whether someone may be looking at this window. Nothing is read for one nobody can see. */
@@ -69,37 +69,26 @@ export function factoryLines(boards: readonly KanbanBoardInfo[], items: readonly
 const sameBoards = (a: KanbanBoardInfo[], b: KanbanBoardInfo[]) =>
     a.length === b.length && a.every((board, i) => board.slug === b[i].slug && board.name === b[i].name);
 
-/** The live boards that are factories. Read at the start and after the work queue moves, at most once a wait; what was
- *  missed while the window was not seen is read when it is. */
+/** The live boards that are factories. Read at the start, on return to the window and on the poll, not on queue events:
+ *  the board list is large and the queue moves all the time. A failed read is tried again the same way. */
 export function useFactoryBoards(seen: Accessor<boolean>): Accessor<KanbanBoardInfo[]> {
     const [boards, setBoards] = createSignal<KanbanBoardInfo[]>([], { equals: sameBoards });
     let reads = 0;
-    let waiting: ReturnType<typeof setTimeout> | undefined;
     const read = async (): Promise<void> => {
         const mine = ++reads;
         try {
-            const list = await RpcApi.KanbanListCommand(TabRpcClient, { boards_only: true });
-            if (mine === reads) setBoards((list.boards ?? []).filter((b) => b.factory && !b.archived));
+            const found = (await RpcApi.KanbanListCommand(TabRpcClient, { boards_only: true })).boards ?? [];
+            // `factory` left out means srv could not say: not the same as no factory.
+            if (mine !== reads || found.some((b) => b.factory === undefined)) return;
+            setBoards(found.filter((b) => b.factory && !b.archived));
         } catch {
             // What was last read stays.
         }
     };
     void read();
-    let missed = false;
-    const readIfSeen = () => {
-        missed = !seen();
-        if (!missed) void read();
-    };
-    createEffect(on(seen, (now) => now && missed && readIfSeen(), { defer: true }));
-    onCleanup(
-        onMuxEvent(WpsEvent.WorkQueueChanged, () => {
-            waiting ??= setTimeout(() => {
-                waiting = undefined;
-                readIfSeen();
-            }, WORK_REREAD_MS);
-        })
-    );
-    onCleanup(() => clearTimeout(waiting));
+    createEffect(on(seen, (now) => now && void read(), { defer: true }));
+    const poll = setInterval(() => seen() && void read(), STATUS_POLL_MS);
+    onCleanup(() => clearInterval(poll));
     return boards;
 }
 
