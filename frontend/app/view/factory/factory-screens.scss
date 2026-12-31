@@ -272,6 +272,14 @@
     }
 }
 
+// Why the factory has not started a task, under its title.
+.factory-work__why {
+    display: block;
+    color: var(--secondary-text-color);
+    font-size: var(--text-xs);
+    white-space: normal;
+}
+
 // The look at one template: room inside its frame, and its question stays at the very foot of the cards' scroller.
 .factory-home .factory-look {
     padding: var(--space-3) var(--space-3) 0;

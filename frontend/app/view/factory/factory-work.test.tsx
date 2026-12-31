@@ -56,7 +56,7 @@ beforeEach(() => {
     world.asked = [];
     world.tasks = [
         task("working", "claimed", [[5, "backlog"], [2, "progress"]]),
-        task("waiting-to-be-taken", "open", [[5, "backlog"]]),
+        task("waiting-to-be-taken", "open", [[5, "backlog"]], { start_why: "Every builder agent is busy" }),
     ];
 });
 afterEach(cleanup);
@@ -68,6 +68,7 @@ describe("the Work tab", () => {
         expect(world.asked[0]).toMatchObject({ board: "shop", steps: true });
         expect(world.asked[0].finished_since).toBeGreaterThan(Date.now() - 8 * 24 * HOUR);
         expect(screen.getByText("task waiting-to-be-taken")).toBeTruthy();
+        expect(screen.getByText("Every builder agent is busy")).toBeTruthy();
     });
 
     it("draws only what has started in the timeline, and says how many haven't", async () => {

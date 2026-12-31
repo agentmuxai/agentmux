@@ -261,6 +261,13 @@ enum Cmd {
 }
 
 fn main() {
+    // Rust ignores SIGPIPE, so `println!` panics when the reader has gone
+    // (`agentmux status | head -1`). Restore the default disposition so a
+    // closed pipe ends every subcommand quietly, as other Unix tools end.
+    #[cfg(unix)]
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
     // The Windows Firewall helper (`agentmux --configure-lan-firewall`, `--remove-lan-firewall`): the install and the uninstall
     // run it, and `agentmux doctor` names it. Answered before the command line is read, which has no such command.
     let args = with_server_ports(std::env::args().collect());

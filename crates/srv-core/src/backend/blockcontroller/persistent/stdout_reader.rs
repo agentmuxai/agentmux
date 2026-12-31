@@ -391,7 +391,7 @@ impl StdoutReader {
         // can go back to false without waiting for process exit —
         // see `send_message`'s matching `set_active_turn(true)`.
         if is_result_frame {
-            self.on_turn_end(parsed);
+            self.on_turn_end(parsed, early_failure.as_ref().map(|failure| failure.title.as_str()));
         }
         // A turn WE interrupted to close the pane ends in an
         // `is_error: true` result (`error_during_execution`).
@@ -400,6 +400,11 @@ impl StdoutReader {
         // stale-`--resume` retry tracking (pane-close spec §9.4).
         let closing_this_generation = is_result_frame
             && self.inner_read.lock().unwrap().shutdown_generation == Some(self.my_generation_read);
+        // A turn cut off to close the pane did not end: its process going does that.
+        if is_result_frame && !closing_this_generation {
+            let unreachable = parsed.get("is_error").and_then(|v| v.as_bool()) == Some(true) && crate::connectivity::is_offline(&self.model_api);
+            self.cli_native.turn_ended(early_failure.is_some() || unreachable);
+        }
         let is_error_result = is_result_frame
             && !closing_this_generation
             && ended_because.is_none()
@@ -656,11 +661,14 @@ impl StdoutReader {
     }
 
     /// A turn ended: free what waited on it, apply a deferred restart, and publish the flip.
-    fn on_turn_end(&mut self, parsed: &serde_json::Value) {
+    fn on_turn_end(&mut self, parsed: &serde_json::Value, refused: Option<&str>) {
         // The first turn on an expired identity is over: others waiting on its refresh may go. Not a
-        // replaced process's late frame, which would free its replacement's hold.
+        // replaced process's late frame, which would free its replacement's hold, or call its turn refused.
         if self.inner_read.lock().unwrap().spawn_generation == self.my_generation_read {
             crate::identity::token_warmup::release(&self.block_id_read);
+            if let Some(why) = refused {
+                self.health_read.note_turn_refused(why);
+            }
             if parsed.get("is_error").and_then(|v| v.as_bool()) == Some(true) {
                 self.health_read.note_turn_failed();
             }

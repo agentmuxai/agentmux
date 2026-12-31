@@ -285,6 +285,8 @@ export interface KanbanTask {
     id: string;
     /** The steps it went through, oldest first: on `kanban.task`, and on a list asked for them (absent from an older srv). */
     steps?: KanbanTaskStep[];
+    /** Why its factory has not started it, in words; absent when nothing is in the way. */
+    start_why?: string;
     /** The row's version: it differs when anything the list sends of the task differs (absent from an older srv). */
     v?: string;
     title: string;

@@ -2632,6 +2632,7 @@
     "factory.work.took": "Took",
     "factory.work.notStarted": "Not yet",
     "factory.work.noTime": "Not recorded",
+    "factory.work.whyNot": "Not started because",
     "factory.work.ago": "{{time}} ago",
     "factory.work.now": "now",
     "factory.work.after": "after \"{{task}}\"",

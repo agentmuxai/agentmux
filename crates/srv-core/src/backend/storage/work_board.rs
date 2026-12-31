@@ -21,7 +21,7 @@
 //! Each is one
 //! conditional UPDATE, like the queue's, so it can't race another.
 
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{TransactionBehavior, params, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
 use super::store::Store;
@@ -303,21 +303,24 @@ impl Store {
     /// Create the card of a task just enqueued, or fill the empty one a claim
     /// or a list made for it meanwhile (`work_card_ensure`). Returns its number.
     pub fn work_card_create(&self, work_id: &str, card: &NewCard, now_ms: i64) -> Result<i64, StoreError> {
-        let conn = self.conn().lock().unwrap();
+        let mut conn = self.conn().lock().unwrap();
         number_unboarded(&conn)?;
-        let want = if card.board.is_empty() { default_board_id(&conn)? } else { card.board.clone() };
+        // One transaction: another AgentMux must never see the task waiting to be started without its card.
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let want = if card.board.is_empty() { default_board_id(&tx)? } else { card.board.clone() };
         // A card a claim or list made first (on the default board) keeps its number only if it is
         // on the board asked for; else it takes the next number there.
-        let existing: Option<(String, i64)> = conn
+        let existing: Option<(String, i64)> = tx
             .query_row("SELECT board_id, board_num FROM db_work_cards WHERE work_id = ?1", params![work_id], |r| {
                 Ok((r.get(0)?, r.get(1)?))
             })
             .optional()?;
         let board_num = match existing {
             Some((board, n)) if board == want => n,
-            _ => alloc_num(&conn, &want)?,
+            _ => alloc_num(&tx, &want)?,
         };
-        conn.execute(
+        super::work_autostart::add(&tx, work_id, &want)?;
+        tx.execute(
             "INSERT INTO db_work_cards
                 (work_id, repo, branch, review_required, requested_by, requested_by_kind,
                  request_text, filed_by, updated_at, board_id, board_num)
@@ -341,6 +344,7 @@ impl Store {
                 board_num
             ],
         )?;
+        tx.commit()?;
         Ok(board_num)
     }
 
@@ -1104,7 +1108,8 @@ impl Store {
         now_ms: i64,
     ) -> Result<bool, StoreError> {
         let conn = self.conn().lock().unwrap();
-        Ok(conn.execute(
+        let tx = conn.unchecked_transaction()?;
+        let undone = tx.execute(
             &format!(
                 "UPDATE db_work_queue
                     SET state = ?4, attempts = attempts - 1, claimed_by = '', claimed_by_uid = '',
@@ -1113,7 +1118,14 @@ impl Store {
                 c = work_state::CLAIMED
             ),
             params![work_id, agent, attempt, state, target_agent, target_uid, now_ms],
-        )? > 0)
+        )? > 0;
+        if undone {
+            // The attempt is given back, so only this says the task is no longer one that waits to be started. A
+            // factory's own start has its mark on the row, and keeps it to try again.
+            tx.execute("DELETE FROM db_work_autostart WHERE work_id = ?1 AND sending = ''", params![work_id])?;
+        }
+        tx.commit()?;
+        Ok(undone)
     }
 
     /// Put back the group aim [`Store::work_start_for`] cleared, after

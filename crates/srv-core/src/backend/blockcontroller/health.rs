@@ -247,6 +247,11 @@ pub struct TurnLedger {
     #[serde(skip)]
     #[ts(skip)]
     cancelled: bool,
+    /// Why the harness refused the turn (sign-in, account, usage limit), for the run that waits on it. The UI's type
+    /// leaves it out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub refused: Option<String>,
 }
 
 impl TurnLedger {
@@ -607,6 +612,7 @@ impl TurnActivityTrackerInner {
                 ledger.ended_at_ms = None;
                 ledger.end = None;
                 ledger.cancelled = false;
+                ledger.refused = None;
                 return;
             }
             ledger.close_if_lapsed(now);
@@ -637,6 +643,7 @@ impl TurnActivityTrackerInner {
             ended_at_ms: None,
             end: None,
             cancelled: false,
+            refused: None,
         });
     }
 
@@ -1024,6 +1031,14 @@ impl TurnActivityTracker {
         let mut inner = self.inner.lock().unwrap();
         if let Some(ledger) = inner.ledger.as_mut().filter(|l| l.active) {
             ledger.cancelled = true;
+        }
+    }
+
+    /// The turn now running was refused for `why`. Said before it is ended.
+    pub fn note_turn_refused(&self, why: &str) {
+        let mut inner = self.inner.lock().unwrap();
+        if let Some(ledger) = inner.ledger.as_mut().filter(|l| l.active) {
+            ledger.refused = Some(why.to_string());
         }
     }
 

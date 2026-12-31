@@ -58,6 +58,7 @@ fn a_sender_sets_no_field_that_only_this_srv_sets() {
             v2 = json!({ "kind": "work", "reply": "none", "priority": "urgent" }),
             arrived_as = "x",
             marker_target = "someone-else",
+            given_again = true,
             resent = true,
             held_sent_at_ms = 1,
             route_install = "i",
