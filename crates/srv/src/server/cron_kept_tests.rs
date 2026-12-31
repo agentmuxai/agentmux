@@ -143,8 +143,20 @@ async fn refused(agent: &Agent) -> String {
     let id = create(state, &agent.owner, extra).await;
     let job = state.mstore.cron_get(&id).unwrap().unwrap();
     let slot = crate::backend::cron::Slot::Scheduled(agentmux_common::time::now_ms());
-    let run_id = state.cron_scheduler.fire(&job, slot).await.run_id.expect("a run id");
-    until("the prompt to reach the program", || heard(agent, PROMPT) == 1).await;
+    let fired = state.cron_scheduler.fire(&job, slot).await;
+    let run_id = fired.run_id.clone().expect("a run id");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while heard(agent, PROMPT) != 1 {
+        if Instant::now() >= deadline {
+            // Where the message stopped.
+            let run = run_of(agent, &run_id);
+            let drone = run.links["drone_run_id"].as_str().and_then(|id| state.mstore.drone_run_get(id).ok().flatten());
+            let held = state.mstore.jekt_held_for_target(&agent.uid, 5);
+            let log = std::fs::read_to_string(&agent.log).unwrap_or_default();
+            panic!("the prompt never reached the program\nfired: {fired:?}\nrun: {run:?}\ndrone: {drone:?}\nheld: {held:?}\nread: {log}");
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     // The refused turn ends, and what follows from it is done.
     tokio::time::sleep(Duration::from_secs(2)).await;
     crate::server::jekt_queued::settle(state).await;
