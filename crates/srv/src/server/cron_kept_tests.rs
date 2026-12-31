@@ -16,7 +16,7 @@ use crate::backend::storage::job_runs::{infra, reason, state as run_state, JobRu
 
 /// Stands in for Claude Code: it logs each message it reads, and refuses it until `<log>.signed-in` exists. While
 /// `<log>.busy` exists it only holds what it read. The first message, which only starts it, is always answered. While
-/// `<log>.dies` exists it ends on reading anything else; `<log>.stale` makes one resume fail as a lost session does.
+/// `<log>.dies` exists it prints nothing and ends on reading anything else; `<log>.stale` makes one resume fail.
 const STUB: &str = r#"
 const fs = require("fs"); const log = process.argv[2];
 const sid = "s-" + log.replace(/[^A-Za-z0-9]/g, "").slice(-24);
@@ -27,7 +27,7 @@ if (process.argv.includes("--resume") && fs.existsSync(log + ".stale")) {
 }
 const rl = require("readline").createInterface({ input: process.stdin });
 const life = (uuid, state) => out({ type: "command_lifecycle", command_uuid: uuid, state });
-out({ type: "system", subtype: "init", session_id: sid });
+if (!fs.existsSync(log + ".dies")) out({ type: "system", subtype: "init", session_id: sid });
 rl.on("line", (line) => {
   let m; try { m = JSON.parse(line); } catch { return; }
   if (m.type !== "user") return;
