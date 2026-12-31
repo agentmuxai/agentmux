@@ -381,16 +381,17 @@ pub(crate) fn mark_met(fs: &FileStore, agent_uid: &str, dir_id: &str) -> Result<
     })
 }
 
-/// Keep `body` in the agent's record, as no file's version: a text its own record has is its own, so first sighting takes
-/// it though another record has it too.
-pub(crate) fn keep_body(fs: &FileStore, agent_uid: &str, body: &[u8]) -> Result<(), StoreError> {
+/// Mark `body` as a note brought to the agent from a folder it used: its own, so first sighting takes it though another
+/// record has it too. Only a copy's hand-over writes the mark: a blob here can also come from imported history.
+pub(crate) fn mark_brought(fs: &FileStore, agent_uid: &str, body: &[u8]) -> Result<(), StoreError> {
     fs.zone_txn(&zone_or_err(agent_uid)?, |z| {
-        z.put_if_absent(&format!("blob/{}", sha256_hex(body)), body)?;
+        z.put_if_absent(&format!("brought/{}", sha256_hex(body)), b"1")?;
         Ok(())
     })
 }
 
-/// Which of `shas` another agent's record holds (a blob in its zone) and this one's doesn't.
+/// Which of `shas` another agent's record holds (a blob in its zone), but for those brought to this one
+/// ([`mark_brought`]).
 pub(crate) fn held_by_other_records(
     fs: &FileStore,
     agent_uid: &str,
@@ -401,17 +402,17 @@ pub(crate) fn held_by_other_records(
     if shas.is_empty() {
         return Ok(found);
     }
-    let mut not_own = Vec::new();
+    let mut not_brought = Vec::new();
     for sha in shas {
-        if fs.stat(&own, &format!("blob/{sha}"))?.is_none() {
-            not_own.push(sha);
+        if fs.stat(&own, &format!("brought/{sha}"))?.is_none() {
+            not_brought.push(sha);
         }
     }
     for zone in fs.get_all_zone_ids()? {
         if zone == own || !(zone.starts_with("agent-uid:") && zone.ends_with(":memory")) {
             continue;
         }
-        for &sha in &not_own {
+        for &sha in &not_brought {
             if !found.contains(sha) && fs.stat(&zone, &format!("blob/{sha}"))?.is_some() {
                 found.insert(sha.clone());
             }

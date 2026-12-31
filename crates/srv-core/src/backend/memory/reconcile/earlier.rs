@@ -214,13 +214,14 @@ fn fill(uid: &str, dir: &Path, files: &BTreeMap<String, OnDisk>) -> std::io::Res
     Ok(ready)
 }
 
-/// [`move_in`], for a filled copy. What an agent alone in its folder is brought is kept in its record first: those notes
-/// are its own though another's record has them, also after a pass cut off here.
+/// [`move_in`], for a filled copy. What an agent alone in its folder is brought is marked in its record first: those
+/// notes are its own though another's record has them, also after a pass cut off here.
 fn hand_over(fs: &FileStore, uid: &str, dir: &Path, ready: &Path, alone: bool) -> Result<usize, StoreError> {
     let failed = |e: std::io::Error| StoreError::Other(format!("memory reconcile: copy: {e}"));
     if alone {
-        for note in std::fs::read_dir(ready).map_err(failed)?.flatten() {
-            record::keep_body(fs, uid, &std::fs::read(note.path()).map_err(failed)?)?;
+        for note in std::fs::read_dir(ready).map_err(failed)? {
+            let path = note.map_err(failed)?.path();
+            record::mark_brought(fs, uid, &std::fs::read(path).map_err(failed)?)?;
         }
     }
     move_in(dir, ready).map_err(failed)

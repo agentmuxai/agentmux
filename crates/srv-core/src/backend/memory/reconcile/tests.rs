@@ -1815,7 +1815,8 @@ fn a_filled_copy_found_after_a_crash_is_the_agents_own() {
     assert_eq!(f.head_body("topic.md").as_deref(), Some("fact"));
 }
 
-/// A note that was in the new folder already was not copied: another agent's record has it, so it stays on hold.
+/// A note that was in the new folder already was not copied: another agent's record has it, so it stays on hold, also
+/// with an unproven row of this agent's history holding the same text.
 #[test]
 fn a_note_already_in_the_folder_stays_on_hold_beside_the_copied_ones() {
     let f = fixture();
@@ -1824,7 +1825,13 @@ fn a_note_already_in_the_folder_stays_on_hold_beside_the_copied_ones() {
     put_in_record_of(&f, "other", "theirs.md", "another agent's fact");
     let config = tempfile::tempdir().unwrap();
     let cfg = config.path().display().to_string();
-    let memory = SpawnMemory { uid: UID, provider: "claude", config_dir: Some(&cfg), cwd: CWD, overridden: false, history_stores: Some(&[]) };
+    let history = config.path().join("channel.db");
+    Store::open(&history)
+        .unwrap()
+        .agent_native_memory_version_insert(UID, "private.md", "another agent's fact", "agent_inferred", "", "")
+        .unwrap();
+    let stores = [history];
+    let memory = SpawnMemory { uid: UID, provider: "claude", config_dir: Some(&cfg), cwd: CWD, overridden: false, history_stores: Some(&stores) };
     let budget = Budget { deadline: Instant::now() + Duration::from_secs(10), files_left: None, pass: Pass::Locked };
     run(&f.fs, &f.store, &memory, budget);
     put_in(&Fixture::dir_for(&cfg), "private.md", "another agent's fact");
