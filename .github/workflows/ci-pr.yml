@@ -1968,6 +1968,9 @@ jobs:
       - name: CEF runtime resolution self-test
         run: bash scripts/resolve-cef-runtime.test.sh
 
+      - name: CEF runtime resolution self-test (macOS)
+        run: bash scripts/resolve-cef-runtime-darwin.test.sh
+
       # `task dev` refuses a Vite port Chromium won't load pages from (6000 and
       # friends); this is the list and the checks behind that.
       # docs/specs/SPEC_DEV_VITE_UNSAFE_PORT_GUARD_2026_10_02.md

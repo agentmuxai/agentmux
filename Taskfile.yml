@@ -735,10 +735,10 @@ tasks:
         platforms: [darwin]
         cmds:
             - |
-                # Resolve macOS CEF runtime via shell helper. Three-tier order:
+                # Resolve macOS CEF runtime via shell helper, in this order:
                 #   1. $AGENTMUX_CEF_RUNTIME_DIR_DARWIN (explicit override)
-                #   2. ~/cef-build/darwin/<arch> (custom builds)
-                #   3. cef-dll-sys cargo cache (fallback — public upstream)
+                #   2. ~/cef-build/darwin/<arch>, if it is the pinned version
+                #   3. the pinned runtime, downloaded once and cached
                 # See docs/specs/SPEC_MACOS_CEF_FRAMEWORK_BUNDLING_2026_05_28.md.
                 # Fail fast on any step: a missing CEF framework, a `ditto`
                 # failure, or an unreadable GL lib should fail bundle, not
@@ -753,8 +753,8 @@ tasks:
                     exit 1
                 fi
                 # Advisory BeginWindowDrag-patch check — non-fatal here so `task dev`
-                # still works on the upstream cef-dll-sys fallback (no multi-hour CEF
-                # build required). Must run on the UNSTRIPPED framework, before the
+                # still works with a framework of your own that lacks the patches.
+                # Must run on the UNSTRIPPED framework, before the
                 # packaging strip. The hard release gate is in package-macos.sh.
                 # LOUD on failure (issue #1335 trap 1: an unpatched framework used to
                 # be bundled silently, wasting whole debugging sessions on features
