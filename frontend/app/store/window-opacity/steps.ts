@@ -17,8 +17,8 @@ export function clampOpacity(value: number): number {
 }
 
 /** The step nearest `value`, the more opaque of two equally near (0.97 is 0.98). */
-export function nearestStep(value: number): number {
+export function nearestStep(value: number, steps: readonly number[] = OPACITY_STEPS): number {
     // Whole percents: 0.98 - 0.97 and 0.97 - 0.96 are not the same number in floating point.
     const away = (step: number) => Math.abs(Math.round(step * 100) - Math.round(value * 100));
-    return OPACITY_STEPS.reduce((best, step) => (away(step) <= away(best) ? step : best));
+    return steps.reduce((best, step) => (away(step) <= away(best) ? step : best));
 }

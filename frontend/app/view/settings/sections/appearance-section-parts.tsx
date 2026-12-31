@@ -81,6 +81,7 @@ export function TransparencyRows(props: Rows): JSX.Element {
                     control={
                         <SliderControl
                             stops={OPACITY_STEPS}
+                            format={(v) => `${Math.round(v * 100)}%`}
                             value={clampOpacity((s()["window:opacity"] as number) ?? 0.8)}
                             onChange={(v) => set("window:opacity", v)}
                         />
