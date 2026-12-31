@@ -40,7 +40,10 @@ impl ServerHooks for Hooks {
     }
 
     fn hold_relayed<'a>(&'a self, req: &'a InjectionRequest) -> BoxFuture<'a, bool> {
-        Box::pin(super::jekt_cold::hold_relayed(req))
+        Box::pin(async move {
+            // First: a message that may not start a stopped agent is kept for it, not given back.
+            super::jekt_start::keep_for_sleeping(&self.state, req) || super::jekt_cold::hold_relayed(req).await
+        })
     }
 
     fn waits_in_a_queue(&self, id: &str) -> bool {
@@ -86,6 +89,14 @@ impl ServerHooks for Hooks {
 
     fn send_receipt(&self, req: InjectionRequest) {
         super::jekt_receipt_out::send_relayed(req);
+    }
+
+    fn sleeping_agents(&self) -> Option<Vec<String>> {
+        super::jekt_start::sleeping_agents(&self.state)
+    }
+
+    fn wake_for_relayed(&self, req: &InjectionRequest) -> bool {
+        super::jekt_start::wake_for_relayed(&self.state, req)
     }
 }
 

@@ -41,9 +41,9 @@ pub fn request_from_held(row: &HeldJekt) -> InjectionRequest {
     // A message from a Chat conversation is never replayed as proven, whatever the row says: it comes back as an ordinary
     // jekt from a sender that only names itself (the chat fact is not stored, and nothing else proves the sender).
     req.sig_verified = if row.source_agent == crate::backend::reactive::types::CHAT_SENDER { None } else { row.sig_verified };
-    // A review signature that failed comes back as failed. One that held does not come back: without its key id it would read as
-    // a failed one, and a held message has its sender's own proof (`wan_verified`, restored above).
-    req.reagent_verified = row.reagent_verified.filter(|held| !held);
+    // A passed review signature comes back only with the trusted key id the hold noted: without one it would read as failed.
+    req.reagent_key_id = review_key_of(row);
+    req.reagent_verified = row.reagent_verified.filter(|held| !held || req.reagent_key_id.is_some());
     req.drone_run = drone_of(row);
     req.lan_verified = row.lan_verified;
     req.channel_verified = row.channel_verified;
@@ -75,6 +75,13 @@ pub fn request_from_held(row: &HeldJekt) -> InjectionRequest {
     // Proven here, so the inbox's marker says what the replay's does.
     req.prove_drone();
     req
+}
+
+/// The review signing key a message from the cloud was verified under, when the hold noted a trusted one.
+fn review_key_of(row: &HeldJekt) -> Option<String> {
+    let kept: serde_json::Value = serde_json::from_str(&row.wan_json).ok()?;
+    let key = kept["review_key"].as_str()?;
+    (row.delivery_tier == "wan" && agentmux_common::jekt_sign::is_reagent_trusted_signing_key(key)).then(|| key.to_string())
 }
 
 /// Whether the hold noted that the sender wanted no reply.
@@ -297,22 +304,22 @@ mod tests {
         assert!(marker.contains("V=2") && marker.contains("KIND=result") && marker.contains("REPLY=none"), "{marker}");
     }
 
-    /// A review signature's result comes back only when it failed. One that passed comes back as not checked, because the row does
-    /// not keep its key id, and a row that has no result has none to give.
+    /// A failed review signature always comes back. A passed one comes back only when the row noted a trusted key id.
     #[test]
-    fn a_held_message_keeps_a_failed_review_signature_and_not_a_passed_one() {
-        let back = |stored: Option<bool>| {
+    fn a_held_message_keeps_a_passed_review_signature_only_with_its_trusted_key() {
+        let back = |stored: Option<bool>, key: &str| {
             let mut held = row("", None, "the build is green");
             held.delivery_tier = "wan".into();
-            held.wan_json = r#"{"verified":true,"instance":{"id":"I1","label":"host~I1","status":"approved"}}"#.into();
+            held.wan_json = format!(r#"{{"verified":true,"instance":{{"id":"I1","label":"host~I1","status":"approved"}},"review_key":"{key}"}}"#);
             held.reagent_verified = stored;
             let req = request_from_held(&held);
             assert_eq!(req.wan_verified, Some(true), "the sender's own proof is kept beside it");
             (req.reagent_verified, held_requires_stop(&held))
         };
-        assert_eq!(back(Some(false)), (Some(false), true), "failed");
-        assert_eq!(back(Some(true)), (None, false), "passed");
-        assert_eq!(back(None), (None, false), "a row without a result");
+        assert_eq!(back(Some(false), "reagent-v1"), (Some(false), true), "failed");
+        assert_eq!(back(Some(true), "reagent-v1"), (Some(true), false), "passed, key noted");
+        assert_eq!(back(Some(true), "another-key"), (None, false), "passed under a key that is not trusted");
+        assert_eq!(back(None, "reagent-v1"), (None, false), "a row without a result");
     }
 
     /// A released message's inbox marker is the one a delivery renders: same tag, same TRUST, body included.

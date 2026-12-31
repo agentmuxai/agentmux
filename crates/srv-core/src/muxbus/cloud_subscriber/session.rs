@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use std::collections::HashSet;
 
+use super::live_names;
 use super::supervisor::beat;
 use super::{shared_token_now, CLIENT_PING_INTERVAL_SECS};
 use crate::backend::storage::store::Store;
@@ -88,6 +89,24 @@ pub(super) fn release_in_background(id: String, base: String, token: String, htt
         let token = shared_token_now(&shared_store, &token).await;
         // Skip if it was subscribed again meanwhile: its fresh claim must not be released (#3897).
         let still_gone = || !agents.lock().unwrap().contains(&id);
-        crate::muxbus::wan_lease::release(&base, &id, &token, &http, still_gone).await
+        crate::muxbus::wan_lease::release(&base, &id, &token, &http, still_gone).await;
+        // An agent AgentMux stopped still holds its names: subscribe them again now, not at the next lease tick. After the
+        // release, which a name back in the subscription would skip.
+        live_names::registration_changed();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fails if a stopped agent's names stay unsubscribed until the next lease tick.
+    #[tokio::test]
+    async fn an_unsubscribe_has_the_names_looked_at_again() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let woken = |ms| tokio::time::timeout(Duration::from_millis(ms), live_names::registrations_changed());
+        let _ = woken(50).await; // a wake left over from another test in this process
+        release_in_background("nobody".into(), "http://127.0.0.1:9".into(), "token".into(), reqwest::Client::new(), store, Arc::new(Mutex::new(HashSet::new())));
+        assert!(woken(5_000).await.is_ok(), "nothing asked for another look");
+    }
 }

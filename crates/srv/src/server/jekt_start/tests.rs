@@ -4,6 +4,9 @@
 // Tests of `jekt_start`: what a message to a stopped agent starts.
 
 use super::*;
+use crate::backend::message_origin::OriginRelation;
+use crate::backend::reactive::types::{LanPerson, WanInstanceInfo, WanInstanceStatus};
+use crate::backend::storage::jekt_held::HeldJekt;
 use crate::sagas::park_agents_tests::{dispatch_apply, in_tab, seed_agent_block, seed_block, seed_workspace, set_always_available};
 use crate::server::tests::test_state;
 use agentmux_common::ipc::Command;
@@ -455,6 +458,265 @@ async fn a_message_starts_an_agent_the_idle_sweep_stopped() {
     let held = hold_as(&state, "ag-idle-wake", via, "sender", "more work", "req-iw-limits").await.expect("held");
     assert_eq!(held["starting"], true, "{held}");
     crate::backend::blockcontroller::delete_controller(&block);
+}
+
+/// A parked agent block stopped by AgentMux itself, or by a person with `by_agentmux` false.
+async fn stopped_agent(state: &AppState, tab: &str, uid: &str, by_agentmux: bool) -> String {
+    use crate::server::app_api::agent_attach::{set_desired, set_stopped_by_agentmux, DESIRED_STOPPED};
+    let block = seed_agent_block(state, tab, uid).await;
+    dispatch_apply(state, Command::ParkBlock { tab_id: tab.to_string(), block_id: block.clone() }).await;
+    if by_agentmux {
+        set_stopped_by_agentmux(state, &block, "idle with no view");
+    } else {
+        set_desired(state, &block, DESIRED_STOPPED);
+    }
+    block
+}
+
+/// Only what AgentMux stopped by itself stays subscribed at the relay, and nothing when agents do not stay available.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_an_agent_agentmux_stopped_is_still_listened_for() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    set_always_available(&state, true);
+    stopped_agent(&state, &tabs[0], "ag-asleep", true).await;
+    stopped_agent(&state, &tabs[0], "ag-chosen", false).await;
+    // A duplicate pane of it, closed as AgentMux closes one, is marked stopped by AgentMux. That does not undo the
+    // person's stop.
+    let closed = serde_json::json!({ "code": "open_in_other_pane" });
+    let meta = serde_json::json!({ "view": "agent", "agentId": "ag-chosen", (crate::backend::blockcontroller::core::META_LAST_FAILURE): closed });
+    let duplicate = seed_block(&state, &tabs[0], meta).await;
+    crate::server::app_api::agent_attach::set_stopped_by_agentmux(&state, &duplicate, "duplicate pane");
+
+    assert_eq!(sleeping_agents(&state), Some(vec!["ag-asleep".to_string()]));
+
+    set_always_available(&state, false);
+    assert_eq!(sleeping_agents(&state), Some(Vec::new()));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_proven_lan_peer_starts_only_an_agent_agentmux_stopped() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    set_always_available(&state, true);
+    stopped_agent(&state, &tabs[0], "ag-lan-asleep", true).await;
+    stopped_agent(&state, &tabs[0], "ag-lan-chosen", false).await;
+    let from_lan = InjectionRequest { delivery_tier: Some("lan".into()), lan_verified: Some(true), source_agent: Some("peer".into()), ..Default::default() };
+
+    assert!(may_start_sleeping(&state, &from_lan, "ag-lan-asleep"));
+    assert!(!may_start_sleeping(&state, &from_lan, "ag-lan-chosen"), "stopped on purpose");
+    assert!(!may_start_sleeping(&state, &InjectionRequest { lan_verified: None, ..from_lan.clone() }, "ag-lan-asleep"), "not proven");
+    assert!(!may_start_sleeping(&state, &InjectionRequest { sig_verified: Some(false), ..from_lan.clone() }, "ag-lan-asleep"), "failed signature");
+    assert!(!may_start_sleeping(&state, &InjectionRequest { unproven: true, ..from_lan }, "ag-lan-asleep"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_relayed_message_starts_an_agent_agentmux_stopped_and_waits_at_the_relay() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    set_always_available(&state, true);
+    let asleep = stopped_agent(&state, &tabs[0], "ag-relay-asleep", true).await;
+    stopped_agent(&state, &tabs[0], "ag-relay-chosen", false).await;
+    let notice = |target: &str| InjectionRequest { target_agent: target.into(), delivery_tier: Some("wan".into()), source_agent: Some("review-bot".into()), request_id: Some(format!("relay-{target}")), reagent_verified: Some(true), ..Default::default() };
+
+    assert!(!wake_for_relayed(&state, &notice("ag-relay-chosen")), "stopped on purpose");
+    assert!(!wake_for_relayed(&state, &InjectionRequest { reagent_verified: Some(false), ..notice("ag-relay-asleep") }), "failed signature");
+    assert!(!wake_for_relayed(&state, &notice("ag-nowhere")));
+    assert_eq!(desired_of(&state, &asleep).await.as_deref(), Some("stopped"), "none of those started it");
+
+    assert!(wake_for_relayed(&state, &notice("ag-relay-asleep")));
+    for _ in 0..100 {
+        if state.reactive_handler.has_uid_registration("ag-relay-asleep") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(state.reactive_handler.has_uid_registration("ag-relay-asleep"), "it was started");
+    assert!(!wake_for_relayed(&state, &notice("ag-relay-asleep")), "running now: the message is delivered as any other");
+    crate::backend::blockcontroller::delete_controller(&asleep);
+}
+
+/// A message from the cloud to the agent `uid`, as the relay path builds one, before its sender's proof.
+fn from_cloud(uid: &str) -> InjectionRequest {
+    InjectionRequest { target_agent: uid.into(), delivery_tier: Some("wan".into()), source_agent: Some("sender".into()), request_id: Some(format!("cloud-{uid}")), message: "work".into(), ..Default::default() }
+}
+
+fn signed_by_install(uid: &str, status: WanInstanceStatus) -> InjectionRequest {
+    let instance = WanInstanceInfo { id: "i".repeat(26), label: "host~iiiiiiii".into(), status };
+    InjectionRequest { wan_verified: Some(true), wan_instance: Some(instance), ..from_cloud(uid) }
+}
+
+/// Gives `req` to an agent AgentMux stopped by itself, in the order the relay path asks: whether it started the agent
+/// (watched for 5 s), and what was kept here for it.
+async fn relayed_to_sleeping(uid: &str, req: InjectionRequest) -> (bool, Vec<HeldJekt>) {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    set_always_available(&state, true);
+    let block = stopped_agent(&state, &tabs[0], uid, true).await;
+
+    if !keep_for_sleeping(&state, &req) {
+        wake_for_relayed(&state, &req);
+    }
+
+    let mut started = false;
+    for _ in 0..50 {
+        started = state.reactive_handler.has_uid_registration(uid);
+        if started {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    if started {
+        crate::backend::blockcontroller::delete_controller(&block);
+    } else {
+        assert_eq!(desired_of(&state, &block).await.as_deref(), Some("stopped"), "nothing started it");
+    }
+    (started, state.mstore.jekt_held_for_target(uid, 10).unwrap())
+}
+
+/// The one row kept for a message that starts nothing: kept for a day, still a message from the cloud.
+fn kept_from_the_cloud(woken: bool, kept: Vec<HeldJekt>) -> HeldJekt {
+    assert!(!woken, "it started the agent");
+    assert_eq!(kept.len(), 1, "kept here, not given back to the relay");
+    let row = kept.into_iter().next().unwrap();
+    assert_eq!(row.delivery_tier, "wan", "replayed as from another machine, never as from this one");
+    assert_eq!(row.expires_at_ms - row.sent_at_ms, agentmux_common::jekt_windows::HELD_TTL_MS);
+    row
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn from_the_cloud_an_approved_install_of_the_persons_starts_the_agent() {
+    let (woken, kept) = relayed_to_sleeping("ag-cloud-own", signed_by_install("ag-cloud-own", WanInstanceStatus::Approved)).await;
+    assert!(woken, "it did not start the agent");
+    // Kept too: if the start fails, the relay would drop it after 30 minutes.
+    assert_eq!(kept.len(), 1);
+}
+
+/// Fails if the person's own words, or the reply it needs, are dropped by keeping it here instead of leaving it at the relay.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn from_the_cloud_an_own_message_a_row_cannot_hold_whole_wakes_the_agent_and_waits_at_the_relay() {
+    use crate::backend::jekt_v2::{Delivery, Quoted};
+    let quoted = |uid: &str, reply: &'static str| {
+        let quote = (reply != "required").then(|| Box::new(Quoted { status: "unattested", typed: None, raw: None }));
+        let v2 = Delivery { kind: "work", reply, priority: "normal", expires: None, due: None, quote, service: None, order: None, chain: None };
+        InjectionRequest { v2: Some(v2), reply: (reply == "none").then(|| "none".to_string()), ..signed_by_install(uid, WanInstanceStatus::Approved) }
+    };
+    for (uid, reply) in [("ag-cloud-quoted", "optional"), ("ag-cloud-answer", "required")] {
+        let (woken, kept) = relayed_to_sleeping(uid, quoted(uid, reply)).await;
+        assert!(woken && kept.is_empty(), "{reply}: woken {woken}, kept {}", kept.len());
+    }
+    // One that asks no turn starts nothing, so only a copy here outlives the relay's 30 minutes.
+    let (woken, kept) = relayed_to_sleeping("ag-cloud-note-quoted", quoted("ag-cloud-note-quoted", "none")).await;
+    kept_from_the_cloud(woken, kept);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn from_the_cloud_a_signed_review_notice_starts_the_agent() {
+    let (woken, kept) = relayed_to_sleeping("ag-cloud-review", InjectionRequest { reagent_verified: Some(true), ..from_cloud("ag-cloud-review") }).await;
+    assert!(woken && kept.len() == 1);
+}
+
+/// Fails if senders that are not the person's own can fill an agent's hold, which would leave nobody able to wake it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn from_the_cloud_strangers_fill_only_a_small_share_of_the_hold() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    set_always_available(&state, true);
+    stopped_agent(&state, &tabs[0], "ag-cloud-full", true).await;
+    let nth = |i: i64| InjectionRequest { request_id: Some(format!("s{i}")), message: format!("work {i}"), ..from_cloud("ag-cloud-full") };
+
+    for i in 0..UNOWNED_PER_AGENT {
+        assert!(keep_for_sleeping(&state, &nth(i)), "{i}");
+    }
+    assert!(!keep_for_sleeping(&state, &nth(UNOWNED_PER_AGENT)), "over the share it is given back, as before");
+    let own = InjectionRequest { reply: Some("none".into()), message: "a note".into(), ..signed_by_install("ag-cloud-full", WanInstanceStatus::Approved) };
+    assert!(keep_for_sleeping(&state, &own), "the person's own is still kept");
+}
+
+/// Fails if a stop removes the registration of a start made while it ran.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_leaves_the_registration_of_a_newer_start() {
+    let state = test_state();
+    state.reactive_handler.register_agent_full("ag-anew", "block-anew", None, 2, Some("ag-anew"), Some("ag-anew"), "registration.start").unwrap();
+
+    crate::sagas::agent_teardown::forget_registration(&state, "block-anew", Some(1));
+    assert!(state.reactive_handler.has_uid_registration("ag-anew"), "the newer start's");
+
+    crate::sagas::agent_teardown::forget_registration(&state, "block-anew", Some(2));
+    assert!(!state.reactive_handler.has_uid_registration("ag-anew"), "the stopped run's own");
+}
+
+/// Fails if a kept review notice is replayed as unproven.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn from_the_cloud_a_review_notice_that_is_kept_replays_as_verified() {
+    let req = InjectionRequest { reagent_verified: Some(true), reagent_key_id: Some("reagent-v1".into()), reply: Some("none".into()), ..from_cloud("ag-cloud-note") };
+    let (woken, kept) = relayed_to_sleeping("ag-cloud-note", req).await;
+    let row = kept_from_the_cloud(woken, kept);
+    assert_eq!(crate::backend::reactive::held_request::request_from_held(&row).reagent_verified, Some(true));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn from_the_cloud_an_unsigned_message_starts_nothing_and_is_kept() {
+    let (woken, kept) = relayed_to_sleeping("ag-cloud-unsigned", from_cloud("ag-cloud-unsigned")).await;
+    let row = kept_from_the_cloud(woken, kept);
+    assert_eq!(crate::backend::reactive::held_request::request_from_held(&row).wan_verified, None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn from_the_cloud_a_new_install_starts_nothing_and_is_kept() {
+    let (woken, kept) = relayed_to_sleeping("ag-cloud-new", signed_by_install("ag-cloud-new", WanInstanceStatus::New)).await;
+    let back = crate::backend::reactive::held_request::request_from_held(&kept_from_the_cloud(woken, kept));
+    assert_eq!(back.wan_instance.map(|i| i.status), Some(WanInstanceStatus::New), "still a new install, not an approved one");
+}
+
+/// A note asks no turn, so nothing would start the agent before the relay dropped it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn from_the_cloud_a_note_of_the_persons_own_is_kept() {
+    let note = InjectionRequest { reply: Some("none".into()), ..signed_by_install("ag-cloud-note", WanInstanceStatus::Approved) };
+    let (woken, kept) = relayed_to_sleeping("ag-cloud-note", note).await;
+    let back = crate::backend::reactive::held_request::request_from_held(&kept_from_the_cloud(woken, kept));
+    assert_eq!(back.wan_instance.map(|i| i.status), Some(WanInstanceStatus::Approved));
+}
+
+/// The row of a sender that is not an approved install records it too, also when the message asked for no reply.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn from_the_cloud_a_new_installs_note_keeps_who_sent_it() {
+    let note = InjectionRequest { reply: Some("none".into()), ..signed_by_install("ag-cloud-new-note", WanInstanceStatus::New) };
+    let (woken, kept) = relayed_to_sleeping("ag-cloud-new-note", note).await;
+    let back = crate::backend::reactive::held_request::request_from_held(&kept_from_the_cloud(woken, kept));
+    assert_eq!(back.wan_instance.map(|i| i.status), Some(WanInstanceStatus::New));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn from_the_cloud_another_persons_agent_starts_nothing_and_is_kept() {
+    // A signature that holds for an install this account does not list.
+    let req = InjectionRequest { wan_verified: Some(true), ..from_cloud("ag-cloud-other") };
+    let (woken, kept) = relayed_to_sleeping("ag-cloud-other", req).await;
+    kept_from_the_cloud(woken, kept);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn from_the_cloud_a_failed_check_starts_nothing_and_is_not_kept() {
+    // A held copy would come back as merely unsigned, so it goes the way it did.
+    let req = InjectionRequest { reagent_verified: Some(false), ..from_cloud("ag-cloud-failed") };
+    let (woken, kept) = relayed_to_sleeping("ag-cloud-failed", req).await;
+    assert!(!woken && kept.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn over_the_lan_the_persons_own_computer_starts_the_agent_and_another_persons_never_does() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    set_always_available(&state, true);
+    stopped_agent(&state, &tabs[0], "ag-lan-who", true).await;
+    let own = InjectionRequest { delivery_tier: Some("lan".into()), lan_verified: Some(true), source_agent: Some("peer".into()), ..Default::default() };
+    let theirs = InjectionRequest {
+        lan_person: Some(LanPerson { id: "acct:0123456789abcdef".into(), name: "Someone".into(), handle: "someone".into(), relation: OriginRelation::Other, paired: true }),
+        ..own.clone()
+    };
+
+    assert!(may_start_sleeping(&state, &own, "ag-lan-who"));
+    assert!(!may_start_sleeping(&state, &theirs, "ag-lan-who"), "another person's computer");
 }
 
 /// The agent `id` named `name`, which need not be its id, with a pane block of its own in `tab_id`.
