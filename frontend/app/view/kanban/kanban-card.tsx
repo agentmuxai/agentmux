@@ -28,11 +28,13 @@ import {
     needsReason,
     stayReason,
     prLabel,
+    askedByYou,
     requestedBy,
     stageWord,
     waitingOn,
     releaseOf,
 } from "./kanban-columns";
+import { tipWhenCut } from "./kanban-cut-tip";
 import { refOf } from "./kanban-boards";
 import { DonePills } from "./kanban-done";
 import { surfaceOf } from "./kanban-links";
@@ -147,6 +149,8 @@ interface KanbanCardProps {
     /** The colours of agents not running here, by uid (`agent_colors`). */
     colors?: Record<string, string>;
     onOpen: (t: KanbanTask) => void;
+    /** Every task on the board is of one repository: its name tells nothing. */
+    oneRepository?: boolean;
 }
 
 /** What a card's parts share: its task, its column, why it needs you, who has it, and its edge colour. */
@@ -266,8 +270,13 @@ export function KanbanCard(props: KanbanCardProps): JSX.Element {
             }}
         >
             <div class="kanban-card__title">
-                <span class="kanban-card__num">{refOf(t())}</span>{" "}
-                <span class="kanban-card__text">
+                <div class="kanban-card__top">
+                    <span class="kanban-card__num">{refOf(t())}</span>
+                    <span class="kanban-card__age" {...tip(ageTip())}>
+                        {age()}
+                    </span>
+                </div>
+                <span class="kanban-card__text" ref={(el) => tipWhenCut(el, () => t().title)}>
                     <Linkified text={t().title} surface={surfaceOf(t())} />
                 </span>
             </div>
@@ -292,12 +301,9 @@ export function KanbanCard(props: KanbanCardProps): JSX.Element {
                 <FactPills s={s} />
             </div>
             <PrFlowLine card={t().card} />
-            <div class="kanban-card__foot">
-                <span>{tr("kanbanBoard.card.from", { who: requestedBy(t()) })}</span>
-                <span class="kanban-card__age" {...tip(ageTip())}>
-                    {age()}
-                </span>
-            </div>
+            <Show when={!askedByYou(t())}>
+                <div class="kanban-card__foot">{tr("kanbanBoard.card.from", { who: requestedBy(t()) })}</div>
+            </Show>
         </div>
     );
 }
@@ -436,7 +442,7 @@ function StatusPills({ s }: { s: CardState }) {
 
 /** Who accepted it, its checklist, its PR, how often it was taken, and its repository. */
 function FactPills({ s }: { s: CardState }) {
-    const { t } = s;
+    const { t, props } = s;
     return (
         <>
             <Show when={t().accepted_by}>
@@ -465,7 +471,7 @@ function FactPills({ s }: { s: CardState }) {
                     {tr("kanbanBoard.card.attempt", { n: String(t().attempts), max: String(t().max_attempts) })}
                 </Pill>
             </Show>
-            <Show when={t().card.repo}>
+            <Show when={!props.oneRepository && t().card.repo}>
                 <span class="kanban-card__repo">{t().card.repo.replace(/^local:.*[\\/]/, "")}</span>
             </Show>
         </>
@@ -487,7 +493,9 @@ export function UntrackedCard(props: {
     return (
         <div class="kanban-card kanban-card--untracked">
             <div class="kanban-card__title">
-                <span class="kanban-card__text">{summary()}</span>
+                <span class="kanban-card__text" ref={(el) => tipWhenCut(el, summary)}>
+                    {summary()}
+                </span>
             </div>
             <div class="kanban-card__meta">
                 <AgentChip name={props.agent.name} agent={props.agent} />

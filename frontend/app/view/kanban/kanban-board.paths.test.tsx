@@ -368,7 +368,9 @@ describe("KanbanBoard: Review's header", () => {
         mount({ tasks: [inReview(1, 5)], reviewLimit: 3, reviewTotal: 4 });
         expect(countText("Review")).toBe("1 · oldest 5m · over 3");
         expect(count("Review")).toHaveClass("kanban-column__count--over");
-        expect(count("Review")).toHaveAttribute("data-hover-tip", "More than 3 waiting for review");
+        expect(count("Review")).toHaveAttribute("data-hover-tip", "oldest 5m · More than 3 waiting for review");
+        // A wide head hides these; the count and "over" stay.
+        expect(count("Review").querySelector(".kanban-column__more")?.textContent).toBe(" · oldest 5m");
         expect(count("Merged")).not.toHaveClass("kanban-column__count--over");
         expect(count("Merged")).not.toHaveAttribute("data-hover-tip");
         // Only Review's header says it.
@@ -380,7 +382,7 @@ describe("KanbanBoard: Review's header", () => {
         mount({ tasks: [inReview(1, 5)], reviewLimit: 3, reviewTotal: 3 });
         expect(countText("Review")).toBe("1 · oldest 5m");
         expect(count("Review")).not.toHaveClass("kanban-column__count--over");
-        expect(count("Review")).not.toHaveAttribute("data-hover-tip");
+        expect(count("Review")).toHaveAttribute("data-hover-tip", "oldest 5m");
         cleanup();
         mount({ tasks: [inReview(1, 5)], reviewLimit: 0, reviewTotal: 9 });
         expect(countText("Review")).toBe("1 · oldest 5m");
