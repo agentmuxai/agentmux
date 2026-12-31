@@ -1,58 +1,11 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Reconcile an agent's memory record with the provider folder its spawn is
-//! about to use (SPEC_MEMORY_FOLLOWS_THE_AGENT_2026_09_24.md §2.1.3, M3b).
+//! Reconcile an agent's memory record with the provider folder its spawn is about to use. It runs before the provider
+//! process starts, so a new account, working directory or channel starts its first session with the agent's memory.
+//! Only a directory proven exclusive (`memory::dir_claims`) is recorded or reconciled.
 //!
-//! Runs before the provider process starts, so a new account, working
-//! directory or channel starts its first session WITH the agent's memory.
-//! Only a directory proven exclusive (`memory::dir_claims`) is recorded or
-//! reconciled. One that isn't gets one thing: at the agent's first start in
-//! it, when it holds no notes, those of the folder the agent used before for
-//! the same directory are copied in ([`earlier::bring_shared_folder`]).
-//!
-//! Per file, comparing disk, the record's head, and the version last
-//! projected into this directory:
-//! - disk equals the head → record the projection, nothing else (rule 0:
-//!   covers a crash between a write and its record);
-//! - the record changed, disk didn't → write the head to disk (or, for a
-//!   deletion, remove the file — only if it still holds what was projected);
-//! - disk changed, the record didn't → capture it as a new version;
-//! - both changed → conflict: disk's version becomes the head, marked
-//!   `conflicts_with` the record's, which is written beside it as
-//!   `<stem>__conflict_<short>.md` and recorded, so it follows the agent;
-//! - the first time the record meets an exclusive directory, its files are
-//!   adopted together as the baseline.
-//!
-//! Safety rules, each from a data-loss review of the first version:
-//! - A file that can't be read is left alone — never taken for deleted, and
-//!   never overwritten. A folder that can't be listed skips the pass. A
-//!   folder that doesn't exist, or holds none of the files projected into
-//!   it, has its projections forgotten first and is refilled — never
-//!   tombstoned, even if the refill stops part-way.
-//! - MEMORY.md is reconciled first, and every file is decided against a
-//!   fresh read of the record, never a snapshot from the start of the pass.
-//! - MEMORY.md is edited (to index a conflict file) only when disk, the
-//!   head and this directory's projection all agree on it; otherwise a
-//!   later pass adds the line.
-//! - What the agent wrote or deleted in a folder it used before is recorded
-//!   first ([`earlier`]), so it follows the agent to another account's folder.
-//! - A deletion re-reads the file and removes it only if it still holds the
-//!   projected content, and only in a pass that finished everything else.
-//! - The pass has a time budget; exclusivity that can't be proven in time
-//!   counts as shared. A folder that lacks notes the record has gets a longer
-//!   one ([`CATCH_UP_BUDGET`]): the agent would otherwise start without them.
-//!   Not a start that may not wait ([`reconcile_without_waiting`]), which copies
-//!   no shared folder either: [`reconcile_beside_start`] does what it left.
-//! - The folder is the one the CLI really uses: keyed by the repository's
-//!   main checkout, not the working directory
-//!   ([`crate::backend::claude_layout::memory_project_root`]). A folder the
-//!   spawn or a settings file may redirect is left alone.
-//! - Each file is read again when its turn comes, and again right before
-//!   it is overwritten; a provider write in between wins, and is captured
-//!   next pass.
-//! - One pass per agent at a time, across AgentMux processes (a lease in
-//!   the global store); a second one skips.
+//! The rules of a pass: docs/specs/SPEC_MEMORY_FOLLOWS_THE_AGENT_2026_09_24.md §2.1.3.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -494,6 +447,7 @@ fn reconcile_dir(
         .cloned()
         .collect();
     names.extend(disk.keys().cloned());
+    // The index first.
     names.sort_by(|a, b| (a != INDEX_FILE, a).cmp(&(b != INDEX_FILE, b)));
     names.dedup();
 
@@ -509,6 +463,7 @@ fn reconcile_dir(
     if report.deferred {
         return Ok(());
     }
+    // Deletions only after a pass that finished everything else.
     for d in deletions {
         delete_if_unchanged(fs, uid, dir, &dir_id, &d, report)?;
     }
