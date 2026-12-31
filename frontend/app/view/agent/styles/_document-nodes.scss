@@ -764,9 +764,42 @@ $tool-bar-width: 3px;
     // Colours live in $tool-name-colors (top of file), shared with the peek popover.
     @each $tool, $color in $tool-name-colors {
         .agent-tool-block[data-tool="#{$tool}"] .agent-tool-name { color: $color; }
-        // On a light pane the hues are too pale over the backdrop: the same hue, darkened with the text colour.
         [data-theme-polarity="light"] .agent-tool-block[data-tool="#{$tool}"] .agent-tool-name {
-            color: color-mix(in srgb, #{$color} 45%, var(--main-text-color));
+            color: color-mix(in srgb, #{$color} var(--tool-hue-share), var(--main-text-color));
+        }
+    }
+
+    // On a light pane the colours are too pale over the backdrop (under 4.5:1): the same hues, darkened with the text
+    // colour. tool-row-contrast.test.ts holds these shares to that on every light theme.
+    [data-theme-polarity="light"] .agent-tool-block {
+        --tool-hue-share: 30%;
+        --tool-mark-share: 70%;
+    }
+    // Its palette is paler than the other light ones.
+    [data-theme="omarchy-rose-pine"] .agent-tool-block {
+        --tool-hue-share: 20%;
+    }
+    [data-theme-polarity="light"] .agent-tool-block {
+        @each $state, $color in ("success": success, "failed": error, "running": warning, "pending_approval": warning) {
+            &.#{$state} .agent-tool-status-icon {
+                color: color-mix(in srgb, var(--#{$color}-text-color) var(--tool-mark-share), var(--main-text-color));
+            }
+        }
+        .agent-tool-file-link {
+            color: color-mix(in srgb, var(--link-color) var(--tool-mark-share), var(--main-text-color));
+        }
+        .agent-tool-summary .sh-program {
+            color: color-mix(in srgb, var(--accent-color) var(--tool-hue-share), var(--main-text-color));
+        }
+        @each $pill, $color in ("exit-ok": success, "written": success, "exit-err": error, "edited": warning, "agent-running": warning) {
+            .agent-tool-result-pill.pill-#{$pill} {
+                color: color-mix(in srgb, var(--#{$color}-text-color) var(--tool-mark-share), var(--main-text-color));
+            }
+        }
+        @each $pill, $color in ("files": cyan, "matches": cyan, "sources": cyan, "agent": magenta) {
+            .agent-tool-result-pill.pill-#{$pill} {
+                color: color-mix(in srgb, var(--term-bright-#{$color}) var(--tool-hue-share), var(--main-text-color));
+            }
         }
     }
 
