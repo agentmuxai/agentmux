@@ -943,6 +943,9 @@ impl CronScheduler {
 
     /// The queue gave run `run_id`'s kept message back to the hold: the run waits, unless its job no longer wants it.
     pub fn message_returned(&self, run_id: &str) {
+        if let Some(runs) = self.runs() {
+            runs.message_returned(run_id);
+        }
         self.held_send(run_id);
         self.publish_changed();
     }

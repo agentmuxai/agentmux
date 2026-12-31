@@ -83,6 +83,9 @@ async fn signed_out_agent() -> Option<Agent> {
     let mut state = crate::server::tests::test_state();
     state.reactive_handler = Box::leak(Box::new(crate::backend::reactive::handler::ReactiveHandler::new()));
     crate::server::cron::use_test_store_for_jobs(&mut state);
+    // As the app's scheduler has it: it reads each job before a held message goes.
+    let (url, key) = (String::new(), "test-secret-key".to_string());
+    state.cron_scheduler = crate::backend::cron::CronScheduler::new(Some(state.mstore.clone()), reqwest::Client::new(), url, key, state.broker.clone());
     let slug = format!("signed-out-{}", &uuid::Uuid::new_v4().to_string()[..8]);
     let uid = format!("uid-{slug}");
     for (uid, slug) in [("uid-jobs-owner", "jobs-owner"), (uid.as_str(), slug.as_str())] {
