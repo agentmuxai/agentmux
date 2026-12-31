@@ -423,24 +423,47 @@ fn spent(row: &HeldJekt, now_ms: i64) -> bool {
 /// asking where its agent is or sending the ones before it. The peer that receives it cannot tell.
 async fn send_row(state: &AppState, row: &HeldJekt, lan: &Option<(String, String)>) -> Sent {
     if spent(row, agentmux_common::time::now_ms()) {
-        return if relay_copies(row).await == UsedKey::Gone { Sent::Delivered } else { Sent::Expired };
+        return at_the_end(relay_copies(row).await).unwrap_or(Sent::Expired);
     }
     match lan {
         // A copy may have gone to the relay when this one was held: sending this one after that one arrived gives it twice.
-        Some((url, auth_key)) => match relay_copies(row).await {
-            UsedKey::Gone => Sent::Delivered,
-            UsedKey::Taken => Sent::Kept,
-            UsedKey::Later | UsedKey::SendAnew => send_over_lan(state, row, url, auth_key).await,
+        Some((url, auth_key)) => match by_relay_copy(relay_copies(row).await, true) {
+            Some(sent) => sent,
+            None => send_over_lan(state, row, url, auth_key).await,
         },
         None => send_over_relay(state, row).await,
+    }
+}
+
+/// What a held message comes to by its relay copy alone, on a pass that can reach its agent's computer over the LAN (`lan`) or only
+/// the relay; `None` when it is to be sent now.
+fn by_relay_copy(used: UsedKey, lan: bool) -> Option<Sent> {
+    match used {
+        UsedKey::Gone => Some(Sent::Delivered),
+        UsedKey::PickedUp => Some(Sent::Gone),
+        UsedKey::Claimed => Some(Sent::Kept),
+        // The receiver has it and may still refuse it or let it expire.
+        UsedKey::Taken => Some(if lan { Sent::Kept } else { Sent::Gone }),
+        UsedKey::Later => (!lan).then_some(Sent::Later),
+        UsedKey::SendAnew => None,
+    }
+}
+
+/// How a held message whose time ran out ended, by its relay copy; `None` when no computer has one. Whoever has it may still deliver
+/// it: "expired" would have its sender send it again.
+fn at_the_end(used: UsedKey) -> Option<Sent> {
+    match used {
+        UsedKey::Gone => Some(Sent::Delivered),
+        UsedKey::Taken | UsedKey::Claimed | UsedKey::PickedUp => Some(Sent::Gone),
+        UsedKey::Later | UsedKey::SendAnew => None,
     }
 }
 
 /// Longest the sweep waits for the relay to say what arrived: delivery of held messages to local agents waits behind it.
 const SPENT_CHECK_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// A held message of a peer's agent whose time ran out, and whose relay copy arrived, ends `delivered`: run before the sweep,
-/// which would tell its sender `expired`.
+/// A held message of a peer's agent whose time ran out, and whose relay copy arrived or is with a computer, ends `delivered` or
+/// `passed on`: run before the sweep, which would tell its sender `expired`.
 pub(crate) async fn settle_spent_that_arrived(state: &AppState, now_ms: i64) {
     settle_spent_asking(state, now_ms, SPENT_CHECK_LIMIT, |row| async move { relay_copies(&row).await }).await
 }
@@ -472,8 +495,12 @@ where
     let until = tokio::time::Instant::now() + limit;
     loop {
         match tokio::time::timeout_at(until, asked.join_next()).await {
-            Ok(Some(Ok((row, UsedKey::Gone)))) => settle(state, &row, Sent::Delivered).await,
-            Ok(Some(_)) => {}
+            Ok(Some(Ok((row, used)))) => {
+                if let Some(end) = at_the_end(used) {
+                    settle(state, &row, end).await;
+                }
+            }
+            Ok(Some(Err(_))) => {}
             Ok(None) => return,
             Err(_) => return tracing::warn!("peer jekt: no answer in time on whether messages whose hold ran out had arrived"),
         }
@@ -487,19 +514,26 @@ fn second_id(row: &HeldJekt) -> String {
 
 /// What became of the relay copies of `row`: of the one under its own id, else of the second.
 async fn relay_copies(row: &HeldJekt) -> UsedKey {
-    match first_copy(row, &row.request_id).await {
-        UsedKey::SendAnew => first_copy(row, &second_id(row)).await,
-        used => used,
+    let second = second_id(row);
+    let first_receipt = crate::backend::jekt_receipts::state_of(&row.request_id).map(|kept| kept.state);
+    if !only_the_second_counts(first_receipt, crate::muxbus::relay_watch::receipt_of(&row.source_agent, &second).is_some()) {
+        match first_copy(row, &row.request_id).await {
+            UsedKey::SendAnew => {}
+            used => return used,
+        }
     }
+    first_copy(row, &second).await
+}
+
+/// Whether the second relay copy alone says what became of the message. It is sent only when no computer has the first or can still
+/// take it, so from then on only a late receipt counts for the first: a relay that can't be asked about it must not hide the second.
+fn only_the_second_counts(first_receipt: Option<crate::backend::jekt_receipts::State>, second_sent: bool) -> bool {
+    second_sent && first_receipt.is_none()
 }
 
 async fn send_over_relay(state: &AppState, row: &HeldJekt) -> Sent {
-    match relay_copies(row).await {
-        UsedKey::Gone => return Sent::Delivered,
-        // The receiver has it and may still refuse it or let it expire.
-        UsedKey::Taken => return Sent::Gone,
-        UsedKey::Later => return Sent::Later,
-        UsedKey::SendAnew => {}
+    if let Some(sent) = by_relay_copy(relay_copies(row).await, false) {
+        return sent;
     }
     // Two relay copies are the most one message gets: after the second it waits for the LAN.
     if crate::muxbus::relay_watch::receipt_of(&row.source_agent, &second_id(row)).is_some() {
@@ -521,11 +555,9 @@ where
     match post(req.clone()).await {
         super::CloudVerdict::Accepted(_) => Sent::Kept,
         // The relay holds the copy sent at once under this message's id: what became of that one decides.
-        super::CloudVerdict::KeyUsed => match first_copy(row, &row.request_id).await {
-            UsedKey::Gone => Sent::Delivered,
-            UsedKey::Taken => Sent::Gone,
-            UsedKey::Later => Sent::Later,
-            UsedKey::SendAnew => {
+        super::CloudVerdict::KeyUsed => match by_relay_copy(first_copy(row, &row.request_id).await, false) {
+            Some(sent) => sent,
+            None => {
                 req.request_id = Some(second_id(row));
                 match post(req).await {
                     super::CloudVerdict::Accepted(_) | super::CloudVerdict::KeyUsed => Sent::Kept,
@@ -540,10 +572,14 @@ where
 /// What a held message does when the relay already holds a copy of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum UsedKey {
-    /// The copy reached its target: the held row goes.
+    /// The copy reached its target, by a receipt: the held row goes.
     Gone,
     /// The receiver has the copy and has not said it gave it to its agent: the held row goes, as passed on.
     Taken,
+    /// A computer claimed the copy and may still give it back to the relay: the row stays, and is asked about again.
+    Claimed,
+    /// A computer claimed the copy and its window is over, with no receipt of how it ended: the held row goes, as passed on.
+    PickedUp,
     /// The copy may still be picked up: the row stays.
     Later,
     /// The copy will not be: the row goes out as a message of its own.
@@ -551,7 +587,9 @@ enum UsedKey {
 }
 
 /// `receipt`: the state a receipt gave the copy. `watched`: the relay watch's word on the copy (`sent` while its window runs,
-/// `gave up` after), when it still watches it. `delivered`: whether the relay says it was picked up, `None` when it can't be asked.
+/// `gave up` after, `picked up` once there was word of it), when it still watches it. `delivered`: whether the relay says it was
+/// picked up, `None` when it can't be asked. It says so from the claim on, whatever the computer then does with it: only a receipt
+/// says that the agent has the message.
 fn after_used_key(receipt: Option<crate::backend::jekt_receipts::State>, watched: Option<&str>, delivered: Option<bool>) -> UsedKey {
     use crate::backend::jekt_receipts::State;
     match receipt {
@@ -562,7 +600,7 @@ fn after_used_key(receipt: Option<crate::backend::jekt_receipts::State>, watched
         None => {}
     }
     if delivered == Some(true) {
-        return UsedKey::Gone;
+        return if watched == Some("sent") { UsedKey::Claimed } else { UsedKey::PickedUp };
     }
     match watched {
         Some("sent") => UsedKey::Later,
@@ -576,11 +614,13 @@ async fn first_copy(row: &HeldJekt, msg: &str) -> UsedKey {
     let receipt = crate::backend::jekt_receipts::state_of(msg).map(|kept| kept.state);
     let watched = crate::muxbus::relay_watch::receipt_of(&row.source_agent, msg);
     let delivered = match &watched {
+        // A receipt says more than the relay can, and is not to wait for its answer.
+        _ if receipt.is_some() => None,
         Some(copy) if copy.picked_up => Some(true),
         Some(copy) => crate::server::jekt_receipt_out::delivered_at_relay(row.source_agent.clone(), copy.injection_id.clone()).await,
         None => None,
     };
-    after_used_key(receipt, watched.as_ref().map(|copy| copy.state), delivered)
+    after_used_key(receipt, watched.as_ref().map(|copy| if copy.picked_up { "picked up" } else { copy.state }), delivered)
 }
 
 async fn settle(state: &AppState, row: &HeldJekt, sent: Sent) {
@@ -915,5 +955,7 @@ async fn tell_and_remove(state: &AppState, row: &HeldJekt, note: &str, last: boo
     }
 }
 
+#[cfg(test)]
+mod copies_tests;
 #[cfg(test)]
 mod tests;

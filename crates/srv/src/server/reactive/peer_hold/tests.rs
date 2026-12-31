@@ -344,9 +344,8 @@ fn a_message_the_senders_hold_sends_hours_later_is_a_copy_of_the_one_delivered_a
 #[test]
 fn a_copy_the_relay_already_holds_ends_the_row_or_sends_it_anew_and_never_waits_past_its_window() {
     use crate::backend::jekt_receipts::State;
-    // It reached its target: by a receipt, or by the relay's word.
+    // It reached its target, by a receipt.
     assert_eq!(after_used_key(Some(State::Delivered), Some("gave up"), Some(false)), UsedKey::Gone);
-    assert_eq!(after_used_key(None, Some("sent"), Some(true)), UsedKey::Gone);
     // The receiver only has it, whatever the relay says.
     assert_eq!(after_used_key(Some(State::Accepted), Some("sent"), Some(true)), UsedKey::Taken);
     // The receiver would not have it, or let it expire: picked up is not delivered.
