@@ -1527,7 +1527,7 @@ fn a_copy_cut_off_halfway_is_finished_at_the_next_start() {
     let new_config = tempfile::tempdir().unwrap();
     let cfg = new_config.path().display().to_string();
     let new = Fixture::dir_for(&cfg);
-    let cut_off = new.with_file_name("memory.agentmux-incoming-cut");
+    let cut_off = beside_cut(&new, "incoming", UID);
     put_in(&cut_off, "MEMORY.md", "ind");
     log_start(&f, &cfg, CWD);
 
@@ -1586,15 +1586,25 @@ fn a_shared_folder_given_up_on_is_brought_by_the_next_pass() {
     assert_eq!(std::fs::read_to_string(Fixture::dir_for(&cfg).join("topic.md")).unwrap(), "fact");
 }
 
-/// A shared folder under a new account, where the start could not wait: the old folder holds two notes, and the locked
-/// pass has only marked the new one. Returns the new account's config dir and its folder.
-fn shared_folder_marked(f: &Fixture) -> (tempfile::TempDir, String, PathBuf) {
+/// A folder another agent works in too, with two notes, and the agent's start in it logged.
+fn shared_folder_used(f: &Fixture) {
     let mut other = crate::backend::storage::agents::test_agent_def("other", "other", "claude", "agent", 1, "");
     other.working_directory = format!("{CWD}/sub");
     f.store.agent_def_insert(&mut other).unwrap();
     f.put("MEMORY.md", "index");
     f.put("topic.md", "fact");
     log_start(f, &f.cfg(), CWD);
+}
+
+/// What `uid` left beside `dir` when it was cut off.
+fn beside_cut(dir: &Path, stage: &str, uid: &str) -> PathBuf {
+    dir.with_file_name(format!("memory.agentmux-{stage}-{}-cut", earlier::owner_tag(uid)))
+}
+
+/// A shared folder under a new account, where the start could not wait: the old folder holds two notes, and the locked
+/// pass has only marked the new one. Returns the new account's config dir and its folder.
+fn shared_folder_marked(f: &Fixture) -> (tempfile::TempDir, String, PathBuf) {
+    shared_folder_used(f);
 
     let config = tempfile::tempdir().unwrap();
     let cfg = config.path().display().to_string();
@@ -1629,11 +1639,44 @@ fn finishing_a_handover_does_not_bring_back_a_removed_note() {
     let f = fixture();
     let (_config, cfg, new) = shared_folder_marked(&f);
     put_in(&new, "MEMORY.md", "index");
-    put_in(&new.with_file_name("memory.agentmux-ready-cut"), "later.md", "not yet handed over");
+    put_in(&beside_cut(&new, "ready", UID), "later.md", "not yet handed over");
 
     assert_eq!(f.run_in(&cfg).written, 1);
     assert_eq!(std::fs::read_to_string(new.join("later.md")).unwrap(), "not yet handed over");
     assert!(!new.join("topic.md").exists(), "handed over before, then removed");
+}
+
+/// An old folder that can't be read for a moment is not one without notes: the copy stays due.
+#[test]
+fn an_old_folder_that_cannot_be_read_keeps_the_copy_due() {
+    let f = fixture();
+    shared_folder_used(&f);
+    let old = Fixture::dir_for(&f.cfg());
+    let aside = old.with_file_name("aside");
+    std::fs::rename(&old, &aside).unwrap();
+    std::fs::write(&old, "not a folder").unwrap();
+
+    let config = tempfile::tempdir().unwrap();
+    let cfg = config.path().display().to_string();
+    assert_eq!(f.run_in(&cfg).written, 0);
+    log_start(&f, &cfg, CWD);
+
+    std::fs::remove_file(&old).unwrap();
+    std::fs::rename(&aside, &old).unwrap();
+    assert_eq!(f.run_in(&cfg).written, 2);
+}
+
+/// Another agent of the folder can have a copy of its own beside it, from another folder: it is neither taken nor removed.
+#[test]
+fn another_agents_copy_beside_the_folder_is_left_alone() {
+    let f = fixture();
+    let (_config, cfg, new) = shared_folder_marked(&f);
+    let theirs = beside_cut(&new, "ready", "another-agent");
+    put_in(&theirs, "theirs.md", "another agent's note");
+
+    assert_eq!(f.run_in(&cfg).written, 2);
+    assert!(theirs.join("theirs.md").exists());
+    assert!(!new.join("theirs.md").exists());
 }
 
 /// The index written first can be older than the one in the folder used before. The agent's edit of it in between and

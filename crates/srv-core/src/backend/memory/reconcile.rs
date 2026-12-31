@@ -385,7 +385,7 @@ fn reconcile_inner(
         return Ok(());
     }
     if budget.pass != Pass::Locked {
-        earlier::discard_unfinished(&dir);
+        earlier::discard_unfinished(m.uid, &dir);
     }
     let Some(lease) = take_pass_lease(fs, m.uid, budget.deadline)? else {
         tracing::info!(uid = m.uid, "memory reconcile: another pass for this agent is running; skipped");

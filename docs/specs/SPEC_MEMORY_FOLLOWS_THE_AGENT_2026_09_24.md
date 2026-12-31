@@ -457,6 +457,12 @@ exclusive.
   While a copy is due, notes the agent wrote in the new folder stay, and the
   others are added beside them. A note handed over and then removed stays
   removed.
+  A copy stays due while the folder used before, or a note there within the
+  size cap, can't be read.
+  Each agent's due copy is its own: agents of one shared folder can have come
+  from different folders, and none takes or removes another's.
+  Known limit: in a shared folder, another agent's due copy can bring back a
+  note removed since the first copy.
 - **What comes along:** the notes at the top of a folder, in a shared folder
   and in the agent's own. Other files and folders stay, and the first start in
   the new folder logs them.
