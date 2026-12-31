@@ -66,14 +66,18 @@ export async function createForeman(template: AgentDefinition): Promise<CreatedA
     };
 }
 
-/** The foreman's instructions carry the words drawn for it, so it does not say them again. */
+/**
+ * The foreman's instructions carry the words drawn for it, so it does not say them again, and its startup text:
+ * no opening turn is sent to it (startupOnReady.ts).
+ */
 async function tellForemanItGreeted(agentId: string): Promise<void> {
-    const had = await RpcApi.GetAgentContentCommand(TabRpcClient, { agent_id: agentId, content_type: "agentmd" });
+    const read = (content_type: string) => RpcApi.GetAgentContentCommand(TabRpcClient, { agent_id: agentId, content_type });
+    const [had, startup] = await Promise.all([read("agentmd"), read("startup")]);
     const note = [
         "## First start",
         "When you were made, AgentMux showed the person this greeting as yours. Do not introduce yourself again.",
         `"${t("firstStart.greeting.hello")} ${t("firstStart.greeting.question")}"`,
     ].join("\n");
-    const content = had?.content ? `${had.content.trimEnd()}\n\n${note}\n` : `${note}\n`;
+    const content = [had?.content, startup?.content, note].flatMap((part) => (part?.trim() ? [part.trim()] : [])).join("\n\n") + "\n";
     await RpcApi.SetAgentContentCommand(TabRpcClient, { agent_id: agentId, content_type: "agentmd", content });
 }
