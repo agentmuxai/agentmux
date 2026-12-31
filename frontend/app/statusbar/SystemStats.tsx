@@ -10,6 +10,7 @@ import { LowDiskNotice } from "./LowDiskNotice";
 import { GpuReadout, MemReadouts, RateReadouts } from "./SystemStatsParts";
 import { createSystemStats } from "./SystemStatsState";
 import { t } from "@/app/i18n/i18n";
+import { Tint } from "./StatusTint";
 
 const SystemStats = (): JSX.Element => {
     const state = createSystemStats();
@@ -44,7 +45,7 @@ const SystemStats = (): JSX.Element => {
                         aria-haspopup="dialog"
                         aria-expanded={cpuPanelOpen()}
                     >
-                        {t("systemStats.cpu", { pct: Math.round(s().cpu) })}
+                        <Tint field="cpu" text={t("systemStats.cpu", { pct: Math.round(s().cpu) })} />
                     </button>
                     <Show when={cpuPanelOpen()}>
                         <CpuCoresPopover anchor={cpuButtonRef} onClose={() => setCpuPanelOpen(false)} />
@@ -79,7 +80,7 @@ const SystemStats = (): JSX.Element => {
                             aria-haspopup="dialog"
                             aria-expanded={diskPanelOpen()}
                         >
-                            {diskPillLabel(s().watchVolumeFreePct!, s().watchVolumeFreeGb)}
+                            <Tint field="free" text={diskPillLabel(s().watchVolumeFreePct!, s().watchVolumeFreeGb)} />
                         </button>
                         <Show when={diskPanelOpen()}>
                             <DiskVolumesPopover

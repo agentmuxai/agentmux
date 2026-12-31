@@ -35,6 +35,7 @@ import { MuxBusIndicator } from "./MuxBusIndicator";
 import { registerStatusBarItem, statusBarItems, type StatusBarItem } from "./status-bar-registry";
 import { StatusBarTip } from "./StatusBarTip";
 import { SystemStats } from "./SystemStats";
+import { VersionText } from "./StatusTint";
 import { HistoryUsageIndicator } from "./HistoryUsageIndicator";
 import { TokenUsageIndicator } from "./TokenUsageIndicator";
 import { UpdateStatus } from "./UpdateStatus";
@@ -74,7 +75,7 @@ const VersionChip = (): JSX.Element => {
                             data-tip={t("statusVersion.offline")}
                             aria-label={t("statusVersion.offline")}
                         >
-                            {t("versionTag.v", { version })}
+                            <VersionText version={version} />
                             <Show when={isDev()}>
                                 <span class="status-version-dev">{t("versionTag.dev")}</span>
                             </Show>
@@ -91,7 +92,7 @@ const VersionChip = (): JSX.Element => {
                         aria-haspopup="dialog"
                         aria-expanded={panelOpen()}
                     >
-                        {t("versionTag.v", { version })}
+                        <VersionText version={version} />
                         <Show when={isDev()}>
                             <span class="status-version-dev">{t("versionTag.dev")}</span>
                         </Show>
