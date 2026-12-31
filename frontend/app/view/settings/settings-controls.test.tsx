@@ -13,7 +13,7 @@ import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { KeyValueEditor, NumberControl } from "./settings-controls";
+import { KeyValueEditor, NumberControl, SliderControl } from "./settings-controls";
 
 afterEach(() => cleanup());
 
@@ -412,5 +412,47 @@ describe("KeyValueEditor", () => {
         setValue({ FOO: "elsewhere", BAR: "y" });
         expect((getByLabelText("Value of FOO") as HTMLInputElement).value).toBe("elsewhere");
         expect((getByLabelText("Value of BAR") as HTMLInputElement).value).toBe("y");
+    });
+});
+
+describe("SliderControl while it is being moved", () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it("keeps the thumb when an earlier write comes back late, then follows the saved value again", () => {
+        const [value, setValue] = createSignal(0);
+        const { container } = render(() => <SliderControl min={0} max={10} step={1} value={value()} onChange={vi.fn()} />);
+        const input = container.querySelector("input") as HTMLInputElement;
+
+        fireEvent.input(input, { target: { value: "1" } });
+        vi.advanceTimersByTime(200);
+        fireEvent.input(input, { target: { value: "2" } });
+        setValue(1); // the first write, coming back
+        expect(input.value).toBe("2");
+
+        vi.advanceTimersByTime(200);
+        setValue(2);
+        vi.advanceTimersByTime(1100);
+        setValue(7); // changed from somewhere else
+        expect(input.value).toBe("7");
+    });
+});
+
+describe("SliderControl with stops", () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it("moves over the stops and writes the value there, not the thumb's position", () => {
+        const onChange = vi.fn();
+        const { container } = render(() => <SliderControl stops={[0.5, 0.9, 0.94, 0.96, 1]} value={0.95} format={(v) => `${Math.round(v * 100)}%`} onChange={onChange} />);
+        const input = container.querySelector("input")!;
+        // A saved value between two stops keeps its number; halfway, the thumb takes the higher one, as the menu's
+        // tick does.
+        expect(input.value).toBe("3");
+        expect(container.textContent).toBe("95%");
+        expect(input.getAttribute("aria-valuetext")).toBe("95%");
+        fireEvent.input(input, { target: { value: "1" } });
+        vi.advanceTimersByTime(200);
+        expect(onChange).toHaveBeenCalledWith(0.9);
     });
 });

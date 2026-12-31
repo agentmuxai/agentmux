@@ -185,6 +185,74 @@ fn lines_in_another_agents_history_are_not_put_in_this_ones() {
 }
 
 #[test]
+fn the_same_typed_words_in_another_agents_history_do_not_drop_this_ones() {
+    let s = stores();
+    let typed = "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"continue\"}}\n";
+    let reply = |session: &str| format!("{{\"type\":\"assistant\",\"session_id\":\"{session}\"}}\n");
+    // The same words twice in the pane: once to the agent that used it before, once to this one.
+    put(&s.own, BLOCK, &[typed, &reply("theirs"), typed, &reply("ours")].concat());
+    put(&s.global, &agent_current_zone("def-other"), &[typed, &reply("theirs")].concat());
+    let report = reconcile(&s, opts());
+    assert_eq!((report.missing, report.placed), (2, Placed::Current), "{report:?}");
+    assert_eq!(text(&s.global, &agent_current_zone(DEF)), [typed, &reply("ours")].concat());
+}
+
+#[test]
+fn an_agent_with_a_history_gets_its_own_typed_words_under_its_own_session() {
+    let s = stores();
+    let typed = "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"continue\"}}\n";
+    let reply = |session: &str| format!("{{\"type\":\"assistant\",\"session_id\":\"{session}\"}}\n");
+    put(&s.own, BLOCK, &[typed, &reply("theirs"), typed, &reply("ours")].concat());
+    put(&s.global, &agent_current_zone("def-other"), &[typed, &reply("theirs")].concat());
+    put(&s.global, &agent_current_zone(DEF), &reply("earlier"));
+    let report = reconcile(&s, opts());
+    assert_eq!((report.missing, report.placed), (2, Placed::Recovered), "{report:?}");
+    // One part: the words stand before this agent's reply, so they are of its session and not the other's.
+    let archives = s.global.zone_ids_with_prefix(&format!("agent:{DEF}:archive:")).unwrap();
+    assert_eq!(archives.len(), 1, "{archives:?}");
+    assert_eq!(text(&s.global, &archives[0]), [typed, &reply("ours")].concat());
+}
+
+#[test]
+fn typed_words_both_histories_already_hold_are_not_written_again() {
+    let s = stores();
+    let typed = "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"continue\"}}\n";
+    let reply = |session: &str| format!("{{\"type\":\"assistant\",\"session_id\":\"{session}\"}}\n");
+    put(&s.own, BLOCK, &[typed, &reply("theirs"), typed, &reply("ours")].concat());
+    put(&s.global, &agent_current_zone("def-other"), &[typed, &reply("theirs")].concat());
+    put(&s.global, &agent_current_zone(DEF), &[typed, &reply("ours")].concat());
+    let report = reconcile(&s, opts());
+    assert_eq!((report.missing, report.placed), (0, Placed::No), "{report:?}");
+}
+
+#[test]
+fn of_the_same_typed_words_twice_the_one_the_store_lacks_is_recovered_not_the_one_it_holds() {
+    use crate::backend::history::record::AgentRecords;
+    let s = stores();
+    let (q, theirs, ours) = (typed("continue"), answered("theirs", "their answer"), answered("ours", "our answer"));
+    put(&s.own, BLOCK, &format!("{q}{theirs}{q}{ours}"));
+    put(&s.global, &agent_current_zone("def-other"), &theirs);
+    put(&s.global, &agent_current_zone(DEF), &format!("{q}{ours}"));
+    let report = reconcile(&s, opts());
+    assert_eq!((report.missing, report.placed), (1, Placed::Recovered), "{report:?}");
+    // Filed where the copy had the missing words, before the other answer: not a second time in our own session.
+    let (sessions, _) = AgentRecords::new(Some(s.global.clone())).sessions_of(DEF);
+    let session = sessions.iter().find(|x| x.session_id == "theirs").expect("the missing words' session");
+    assert!(session.ranges.iter().any(|r| r.0 == archive_zones(&s)[0]), "{:?}", session.ranges);
+}
+
+#[test]
+fn of_the_same_typed_words_twice_the_one_whose_answer_the_store_lacks_is_recovered() {
+    let s = stores();
+    let (q, first, second) = (typed("continue"), answered("s1", "first answer"), answered("s2", "second answer"));
+    put(&s.own, BLOCK, &format!("{q}{first}{q}{second}"));
+    put(&s.global, &agent_current_zone(DEF), &format!("{q}{second}"));
+    let report = reconcile(&s, opts());
+    assert_eq!((report.missing, report.placed), (2, Placed::Recovered), "{report:?}");
+    assert_eq!(text(&s.global, &archive_zones(&s)[0]), format!("{q}{first}"), "the words stand before their answer");
+}
+
+#[test]
 fn a_pane_two_agents_used_gives_the_second_no_line_of_the_first() {
     let s = stores();
     put(&s.own, BLOCK, &lines(0..4));

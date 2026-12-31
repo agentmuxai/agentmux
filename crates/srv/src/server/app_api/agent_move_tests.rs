@@ -384,6 +384,22 @@ async fn a_start_where_the_shared_definitions_did_not_open_removes_nothing() {
 }
 
 #[tokio::test]
+async fn a_journal_that_cannot_be_read_keeps_the_archives_no_journal_names() {
+    let (state, _keep) = seated_state();
+    let data = tempfile::tempdir().unwrap();
+    let (journals, archives) = (data.path().join("move-journals"), data.path().join("move-archives"));
+    std::fs::create_dir_all(&journals).unwrap();
+    std::fs::create_dir_all(&archives).unwrap();
+    std::fs::write(journals.join("half.json"), b"{\"file\":").unwrap();
+    // It may be the one that journal names.
+    let unlisted = archives.join("unlisted.abf");
+    std::fs::write(&unlisted, b"archive").unwrap();
+
+    assert_eq!(sweep_in(&state.mstore, &journals, &archives, &|| false), 0);
+    assert!(unlisted.is_file());
+}
+
+#[tokio::test]
 async fn a_start_with_no_folders_has_nothing_to_remove() {
     let (state, _keep) = seated_state();
     let data = tempfile::tempdir().unwrap();

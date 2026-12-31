@@ -17,6 +17,7 @@ import { getApi } from "@/store/global";
 import { makeORef } from "@/store/mos";
 import { ObjectService } from "@/store/services";
 import { update } from "./window-opacity/reducer";
+import { clampOpacity } from "./window-opacity/steps";
 import { initialState, type WindowOpacityCommand, type WindowOpacityState } from "./window-opacity/types";
 
 // Module-level reactive state. A signal (not a plain `let`) so a UI reader —
@@ -70,7 +71,7 @@ export function setWindowOpacityFor(
 ): void {
     dispatchWindowOpacity({ type: "SetWindowOpacity", label: target.label, opacity, source: "user" });
     if (phase !== "commit" || !target.windowId) return;
-    const value = Math.round(Math.max(0.35, Math.min(1, opacity)) * 100) / 100;
+    const value = Math.round(clampOpacity(opacity) * 100) / 100;
     ObjectService.UpdateObjectMeta(makeORef("window", target.windowId), {
         "window:opacity": value,
     } as MetaType).catch((e: unknown) => console.error("[window-opacity] persist failed:", e));
