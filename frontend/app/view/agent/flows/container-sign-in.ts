@@ -73,7 +73,8 @@ export async function signInToContainer(p: ContainerSignInParams): Promise<Login
         try {
             const s = await RpcApi.AuthPollCommand(TabRpcClient, { sessionId });
             if (s.status === "success") return ended({ kind: "signed-in", email: s.email ?? null });
-            if (s.status === "failed") return ended({ kind: "error", message: s.error });
+            // srv ends a sign-in left alone in its own words ("auth session timed out…"), which aren't for the person.
+            if (s.status === "failed") return ended({ kind: "error", message: s.error.startsWith("auth session timed out") ? t("containerSignIn.timedOut") : s.error });
             if (s.status === "url-available" && link === undefined && !p.isCancelled()) {
                 link = s.authUrl;
                 sessionsByUrl.set(link, sessionId);

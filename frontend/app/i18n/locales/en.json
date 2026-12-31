@@ -2840,6 +2840,7 @@
     "containerSignIn.doneAs": "Signed in as {{email}}. A message that was waiting is sent within half a minute. One still in the box is sent when you press Enter.",
     "containerSignIn.failed": "The sign-in didn't finish. Sign in again to get a new link.",
     "containerSignIn.notReached": "This agent runs in a container, which this computer's sign-in doesn't reach. Give it a model route or a key.",
+    "containerSignIn.timedOut": "The sign-in wasn't finished within 10 minutes. Sign in again to get a new link.",
     "shellSignIn.notTyped": "Nothing was typed: the Shell drawer isn't at an empty prompt. If a sign-in is already running there, finish it; otherwise run {{command}} there. If it shows a Docker error, the agent's container isn't running: send the agent a message to start it, then try again.",
     "shellDrawerMenu.pasteTooLarge": "Paste too large for the shell",
     "shellDrawerMenu.pasteTooLargeDetail": "The clipboard is {{size}}; the shell accepts up to {{max}}. Save it to a file and reference it from the shell instead.",
