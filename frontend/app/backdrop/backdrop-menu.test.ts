@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({ setBlockMeta: vi.fn(), save: vi.fn(), light: false, off: undefined as string | undefined }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { SetAgentContentCommand: h.save } }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
-vi.mock("@/app/store/block-meta", () => ({ setBlockMeta: h.setBlockMeta }));
+vi.mock("@/app/store/block-meta", () => ({ pickBlockMeta: h.setBlockMeta }));
 vi.mock("@/app/store/global", () => ({ MOS: { getMuxObjectAtom: () => () => undefined, makeORef: () => "" } }));
 vi.mock("@/app/element/ui/open-menu-at", () => ({ openMenuAt: vi.fn() }));
 vi.mock("../block/pane-identity", () => ({ isLightThemeActive: () => h.light }));

@@ -9,7 +9,7 @@
  * On an agent's pane a pick, None included, is also kept with the agent, for the panes it opens next.
  */
 
-import { setBlockMeta } from "@/app/store/block-meta";
+import { pickBlockMeta } from "@/app/store/block-meta";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { MOS } from "@/app/store/global";
@@ -21,6 +21,7 @@ import { t } from "@/app/i18n/i18n";
 import { AGENT_BACKDROP_CONTENT, storedBackdrop } from "./agent-backdrop";
 import { parseBackdrop, type BackdropMeta } from "./meta";
 import { builtinOptions, builtinRecord, schemeFor } from "./picker-model";
+import { forgetSavedBackdrop, noteSavedBackdrop } from "./saved-backdrop";
 import { backdropOffReason, type BackdropOffReason } from "./usePaneBackdrop";
 
 type LiveBlock = () => Block | undefined;
@@ -45,10 +46,14 @@ function offNotice(): ContextMenuItem[] {
 
 /** A pick on the pane, kept too with the agent the pane is of: its new panes are born with it. */
 function pick(block: Block, record: BackdropMeta | null): void {
-    void setBlockMeta(block.oid, { backdrop: record } as never);
+    void pickBlockMeta(block.oid, { backdrop: record } as never);
     const agentId = block.meta?.agentId;
     if (block.meta?.view !== "agent" || !agentId) return;
-    void RpcApi.SetAgentContentCommand(TabRpcClient, { agent_id: agentId, content_type: AGENT_BACKDROP_CONTENT, content: storedBackdrop(record) });
+    const content = storedBackdrop(record);
+    noteSavedBackdrop(agentId, content);
+    void Promise.resolve(RpcApi.SetAgentContentCommand(TabRpcClient, { agent_id: agentId, content_type: AGENT_BACKDROP_CONTENT, content })).catch(() =>
+        forgetSavedBackdrop(agentId)
+    );
 }
 
 /** The backdrop rows: None, the 12 hues, a divider, Black and White; the checked row follows the pane while the menu is open. */
