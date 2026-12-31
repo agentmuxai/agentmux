@@ -108,6 +108,7 @@ impl Sent {
     /// The CLI is at the turn `uuid`: its copy ends with what the turn does.
     fn take_up(&mut self, uuid: &str) {
         self.began = true;
+        self.open = true;
         self.owed.iter_mut().filter(|o| o.uuid == uuid).for_each(|o| {
             o.begun = true;
             o.copy.turn_began();
@@ -271,7 +272,11 @@ impl SentPrompts {
         let counted = !(g.asked || g.restarted);
         g.end_taken(|copy| copy.again(counted));
         g.turn_over();
-        g.owed.iter().for_each(|o| o.copy.taken_back());
+        // No turn is left to be its own: a stop now must not reach the next start. The next write decides anew.
+        g.owed.iter().for_each(|o| {
+            o.copy.own_turn(false);
+            o.copy.taken_back();
+        });
     }
 
     /// The process ended by itself and nothing follows it: what it was given and never began with goes to the hold, as a
@@ -516,6 +521,13 @@ mod tests {
             ticket.call_back()
         };
         assert!(own(&|_, _| {}), "alone, into an idle program");
+        assert!(!own(&|s, _| s.process_gone()), "the process it was alone in is gone");
+        // The CLI begins with a waiting message that has no copy: what is written then is behind it.
+        let sent = SentPrompts::default();
+        let (typed, _) = written(&sent, false);
+        sent.turn_ended(false);
+        sent.started(&typed);
+        assert!(!written(&sent, true).1.call_back(), "behind one the CLI began with");
         assert!(own(&|s, uuid| {
             s.started(uuid);
             s.worked();
