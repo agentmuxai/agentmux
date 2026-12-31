@@ -1679,6 +1679,59 @@ fn another_agents_copy_beside_the_folder_is_left_alone() {
     assert!(!new.join("theirs.md").exists());
 }
 
+/// An agent with two notes in a folder it shares with one that has the same working directory, on the same account.
+fn shares_with_one_that_stays(f: &Fixture) {
+    let mut other = crate::backend::storage::agents::test_agent_def("other", "other", "claude", "agent", 1, "");
+    other.working_directory = CWD.to_string();
+    f.store.agent_def_insert(&mut other).unwrap();
+    f.store
+        .agent_content_set(&crate::backend::storage::AgentContent {
+            agent_id: "other".into(),
+            content_type: "env".into(),
+            content: format!("CLAUDE_CONFIG_DIR={}\n", f.cfg()),
+            updated_at: 0,
+        })
+        .unwrap();
+    f.put("MEMORY.md", "index");
+    f.put("topic.md", "fact");
+    assert_eq!(f.run().skipped, Some("shared directory"));
+    log_start(f, &f.cfg(), CWD);
+}
+
+/// Moved to another account while the other stays: the agent is alone in the new folder, and its record never had the
+/// shared notes.
+#[test]
+fn an_agent_moved_alone_out_of_a_shared_folder_takes_its_notes_along() {
+    let f = fixture();
+    shares_with_one_that_stays(&f);
+    let config = tempfile::tempdir().unwrap();
+    let cfg = config.path().display().to_string();
+    let new = Fixture::dir_for(&cfg);
+
+    let r = f.run_in(&cfg);
+    assert_eq!((r.skipped, r.written), (None, 2), "{r:?}");
+    assert_eq!(std::fs::read_to_string(new.join("topic.md")).unwrap(), "fact");
+    assert_eq!(f.head_body("topic.md").as_deref(), Some("fact"), "the folder is its own now");
+}
+
+/// The same at a start that may not wait: the copy is left due, for the pass beside the start.
+#[test]
+fn an_agent_moved_alone_at_a_start_that_may_not_wait_is_left_a_copy_due() {
+    let f = fixture();
+    shares_with_one_that_stays(&f);
+    let config = tempfile::tempdir().unwrap();
+    let cfg = config.path().display().to_string();
+    let memory = SpawnMemory { uid: UID, provider: "claude", config_dir: Some(&cfg), cwd: CWD, overridden: false, history_stores: Some(&[]) };
+
+    let budget = Budget { deadline: Instant::now() + Duration::from_secs(10), files_left: None, pass: Pass::Locked };
+    let r = run(&f.fs, &f.store, &memory, budget);
+    assert_eq!((r.written, r.copy_due), (0, true), "{r:?}");
+    log_start(&f, &cfg, CWD);
+
+    assert_eq!(reconcile_beside_start(&f.fs, &f.store, &memory).written, 2);
+    assert_eq!(std::fs::read_to_string(Fixture::dir_for(&cfg).join("topic.md")).unwrap(), "fact");
+}
+
 /// The index written first can be older than the one in the folder used before. The agent's edit of it in between and
 /// the newer text there are both kept.
 #[test]

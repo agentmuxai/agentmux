@@ -218,6 +218,8 @@ pub(crate) struct Report {
     pub unreadable: usize,
     /// The budget ran out; the rest waits for the next spawn.
     pub deferred: bool,
+    /// Another folder's notes are still to be copied here, beside the start.
+    pub copy_due: bool,
 }
 
 /// The pass's time budget. `files_left` lets tests stop a pass part-way.
@@ -380,11 +382,13 @@ fn reconcile_inner(
         if budget.pass == Pass::Locked || reason == SharedReason::Unproven {
             earlier::mark_unfinished(fs, m.uid, &dir);
         } else {
-            report.written = earlier::bring_shared_folder(fs, m.uid, &dir, m.cwd)?;
+            report.written = earlier::bring_shared_folder(fs, mstore, m.uid, &dir, m.cwd, false)?;
         }
         return Ok(());
     }
-    if budget.pass != Pass::Locked {
+    // Alone here, though the directory may be shared ([`earlier::shares_working_directory`]).
+    let shares = earlier::shares_working_directory(mstore, m.uid, m.cwd);
+    if !shares && budget.pass != Pass::Locked {
         earlier::discard_unfinished(m.uid, &dir);
     }
     let Some(lease) = take_pass_lease(fs, m.uid, budget.deadline)? else {
@@ -392,6 +396,15 @@ fn reconcile_inner(
         report.skipped = Some("another pass running");
         return Ok(());
     };
+    // The notes of the folder they shared first, so that they are the agent's own from here on.
+    if shares && budget.pass == Pass::Locked {
+        report.copy_due = earlier::mark_unfinished(fs, m.uid, &dir);
+    } else if shares {
+        match earlier::bring_shared_folder(fs, mstore, m.uid, &dir, m.cwd, true) {
+            Ok(brought) => report.written = brought,
+            Err(e) => tracing::warn!(uid = m.uid, error = %e, "memory reconcile: the notes of the folder used before were not copied; tried again at the next start"),
+        }
+    }
     let result = reconcile_dir(fs, mstore, m.uid, &dir, m.history_stores, budget, report);
     release_pass_lease(fs, m.uid, &lease);
     result

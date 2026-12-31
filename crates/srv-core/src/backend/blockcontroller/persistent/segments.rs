@@ -340,7 +340,7 @@ impl PersistentSubprocessController {
         }
         // What the short pass left is brought over beside the starting agent: nothing it has written is overwritten.
         // A shared folder's unproven claim reads as "shared", so that is tried again too.
-        if !may_wait && (report.deferred || report.skipped == Some("shared directory")) {
+        if !may_wait && (report.deferred || report.copy_due || report.skipped == Some("shared directory")) {
             let Some(mstore) = self.mstore.clone() else { return };
             let (uid, cwd) = (uid.clone(), config.working_dir.clone());
             std::thread::spawn(move || {

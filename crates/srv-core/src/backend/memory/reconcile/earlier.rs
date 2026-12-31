@@ -39,13 +39,15 @@ pub(super) fn record_earlier_folders(
 
 /// The folder the agent starts in is not its alone, so nothing of it is recorded. Under a new account it is still the
 /// same directory's folder, and the CLI finds it empty: at the agent's first start there, the notes of the folder it used
-/// before for that directory are copied in. Returns how many were. It does not stop at the pass's budget: a start is
+/// before for that directory are copied in. Returns how many were. `alone`: the folder is the agent's alone though it
+/// shares the directory ([`shares_working_directory`]), so only a folder that was not its alone is copied: what one of its
+/// own held is in the record, which fills this one. It does not stop at the pass's budget: a start is
 /// logged here next, and one that gave up would never be taken up again.
 ///
 /// The copy is filled beside the folder first ([`fill`]) and then handed over ([`move_in`]). What the agent left beside
 /// the folder says what is still to do: a filled copy is finished, anything else (a mark, a fill cut off) is filled again.
 /// It stays while the folder used before can't be read.
-pub(super) fn bring_shared_folder(fs: &FileStore, uid: &str, dir: &Path, cwd: &str) -> Result<usize, StoreError> {
+pub(super) fn bring_shared_folder(fs: &FileStore, mstore: &Store, uid: &str, dir: &Path, cwd: &str, alone: bool) -> Result<usize, StoreError> {
     let failed = |e: std::io::Error| StoreError::Other(format!("memory reconcile: copy: {e}"));
     if let Some(ready) = beside_folders(dir, READY, uid).first() {
         let brought = move_in(dir, ready).map_err(failed)?;
@@ -54,16 +56,19 @@ pub(super) fn bring_shared_folder(fs: &FileStore, uid: &str, dir: &Path, cwd: &s
     }
     let unfinished = !beside_folders(dir, INCOMING, uid).is_empty();
     let notes_here = read_disk(dir)?.unwrap_or_default();
-    let used = used_folders(fs, uid, Instant::now() + CATCH_UP_BUDGET);
+    let deadline = Instant::now() + CATCH_UP_BUDGET;
+    let used = used_folders(fs, uid, deadline);
     let id = claims::dir_id(dir);
     // Started here before, with nothing still to do: what is not here was removed, and stays so.
     if !unfinished && used.iter().any(|u| u.id == id) {
         return Ok(0);
     }
-    let root = |cwd: &str| crate::backend::claude_layout::memory_project_root(&crate::backend::base::expand_home_dir_safe(cwd));
-    let here = root(cwd);
+    let here = project_root(cwd);
     let mut before = None;
-    for folder in used.iter().filter(|u| u.id != id && root(&u.cwd) == here) {
+    for folder in used.iter().filter(|u| u.id != id && project_root(&u.cwd) == here) {
+        if alone && folder.is_own(fs, mstore, uid, deadline)? {
+            break;
+        }
         match notes_to_copy(&folder.dir) {
             Ok(files) if files.is_empty() => {}
             Ok(files) => {
@@ -99,15 +104,34 @@ pub(super) fn bring_shared_folder(fs: &FileStore, uid: &str, dir: &Path, cwd: &s
 }
 
 /// Leave the mark of a copy still to be made, so that a later pass makes it though a start is logged here by then. Only
-/// at a first start in a folder with no notes.
-pub(super) fn mark_unfinished(fs: &FileStore, uid: &str, dir: &Path) {
+/// at a first start in a folder with no notes. Whether a copy is due.
+pub(super) fn mark_unfinished(fs: &FileStore, uid: &str, dir: &Path) -> bool {
+    if !beside_folders(dir, INCOMING, uid).is_empty() || !beside_folders(dir, READY, uid).is_empty() {
+        return true;
+    }
     let id = claims::dir_id(dir);
     if has_notes(dir) || used_folders(fs, uid, Instant::now() + RECONCILE_BUDGET).iter().any(|u| u.id == id) {
-        return;
+        return false;
     }
-    if let Err(e) = std::fs::create_dir_all(beside(dir, INCOMING, uid)) {
+    let marked = std::fs::create_dir_all(beside(dir, INCOMING, uid));
+    if let Err(e) = &marked {
         tracing::warn!(uid, to = %id, error = %e, "memory reconcile: could not note that the folder is still to be filled");
     }
+    marked.is_ok()
+}
+
+/// Whether another agent has the agent's working directory. Their memory folder is one under each account they are both
+/// on, but the agent is alone in it under an account the others haven't moved to, and its record never had what the
+/// folder they shared holds.
+pub(super) fn shares_working_directory(mstore: &Store, uid: &str, cwd: &str) -> bool {
+    let here = project_root(cwd);
+    let agents = mstore.agent_def_list().unwrap_or_default();
+    agents.iter().any(|a| a.id != uid && !a.working_directory.trim().is_empty() && project_root(&a.working_directory) == here)
+}
+
+/// The directory whose memory folder an agent started in `cwd` uses.
+fn project_root(cwd: &str) -> std::path::PathBuf {
+    crate::backend::claude_layout::memory_project_root(&crate::backend::base::expand_home_dir_safe(cwd))
 }
 
 /// Remove what the agent left beside `dir`: it has nothing left to copy. Copies only, of notes that are still where they

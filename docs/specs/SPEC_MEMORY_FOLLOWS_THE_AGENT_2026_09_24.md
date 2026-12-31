@@ -454,6 +454,10 @@ exclusive.
   at the agent's first start in it, if it holds no notes, those of the folder
   the agent used before for that directory are copied in, never over a file.
   A folder not proven shared in time is not copied into; a later pass decides.
+  The same holds for an agent that moves before the others of its working
+  directory: it is alone in the new folder, but the one it left was shared and
+  its notes are in no record. They are copied in and are the agent's own from
+  there on.
   While a copy is due, notes the agent wrote in the new folder stay, and the
   others are added beside them. A note handed over and then removed stays
   removed.
