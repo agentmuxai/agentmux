@@ -381,19 +381,22 @@ pub(crate) fn mark_met(fs: &FileStore, agent_uid: &str, dir_id: &str) -> Result<
     })
 }
 
-/// Which of `shas` another agent's record holds (a blob in its zone).
+/// Which of `shas` another agent's record holds (a blob in its zone). Not those of `partners`: they share the agent's
+/// folder, so their notes are its notes too.
 pub(crate) fn held_by_other_records(
     fs: &FileStore,
     agent_uid: &str,
+    partners: &[String],
     shas: &[String],
 ) -> Result<std::collections::BTreeSet<String>, StoreError> {
     let own = zone_or_err(agent_uid)?;
+    let shared: Vec<String> = partners.iter().filter_map(|p| zone_or_err(p).ok()).collect();
     let mut found = std::collections::BTreeSet::new();
     if shas.is_empty() {
         return Ok(found);
     }
     for zone in fs.get_all_zone_ids()? {
-        if zone == own || !(zone.starts_with("agent-uid:") && zone.ends_with(":memory")) {
+        if zone == own || shared.contains(&zone) || !(zone.starts_with("agent-uid:") && zone.ends_with(":memory")) {
             continue;
         }
         for sha in shas {

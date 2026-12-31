@@ -460,7 +460,8 @@ exclusive.
   there on. At a start that may not wait, nothing from the record is written
   there either until the copy is made, so the newer text takes the name.
   A file already there with another text stays, and the copied text is kept
-  beside it as a conflict copy.
+  beside it as a conflict copy. A text that an agent of the same working
+  directory has recorded is not held for adoption: it is this agent's too.
   Known limit: if the new folder already holds notes (another agent of the
   directory got there first), none are copied in. The notes of the folder used
   before that are missing or differ stay there, and the log names them.

@@ -1286,9 +1286,13 @@ fn a_note_left_behind_that_another_agents_record_has_is_not_taken() {
 // ── First sighting: content another agent's record already holds ───────
 
 fn put_in_other_record(f: &Fixture, body: &str) {
+    put_in_record_of(f, "agent-other", body);
+}
+
+fn put_in_record_of(f: &Fixture, uid: &str, body: &str) {
     record::append_version(
         &f.fs,
-        "agent-other",
+        uid,
         NewVersion {
             file: "their.md",
             body: Some(body.as_bytes()),
@@ -1348,7 +1352,7 @@ fn the_agents_own_record_is_not_another_agents() {
     f.put("MEMORY.md", "idx");
     f.run();
     let sha = record::sha256_hex(b"idx");
-    assert!(record::held_by_other_records(&f.fs, UID, &[sha]).unwrap().is_empty());
+    assert!(record::held_by_other_records(&f.fs, UID, &[], &[sha]).unwrap().is_empty());
 }
 
 // ── AgentMux's own writes (MemoryWrite, Memory, revert, import) ─────────
@@ -1775,6 +1779,23 @@ fn older_texts_in_the_record_do_not_take_the_place_of_the_shared_ones() {
     reconcile_beside_start(&f.fs, &f.store, &memory);
 
     assert_eq!(read(&Fixture::dir_for(&cfg), "topic.md").as_deref(), Some("newer"));
+}
+
+/// The one that stays has the same text in its record: the copy is the agent's own all the same, and follows it again.
+#[test]
+fn copied_shared_notes_follow_the_next_move_though_the_other_agent_has_recorded_them() {
+    let f = fixture();
+    shares_with_one_that_stays(&f);
+    put_in_record_of(&f, "other", "fact");
+    let first = tempfile::tempdir().unwrap();
+    let cfg = first.path().display().to_string();
+    assert_eq!(f.run_in(&cfg).held, 0);
+    log_start(&f, &cfg, CWD);
+
+    let second = tempfile::tempdir().unwrap();
+    let next = second.path().display().to_string();
+    f.run_in(&next);
+    assert_eq!(read(&Fixture::dir_for(&next), "topic.md").as_deref(), Some("fact"));
 }
 
 /// The index written first can be older than the one in the folder used before. The agent's edit of it in between and

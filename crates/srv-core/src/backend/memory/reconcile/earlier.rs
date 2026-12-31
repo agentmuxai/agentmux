@@ -38,7 +38,7 @@ pub(super) fn record_earlier_folders(
 }
 
 /// Copy in, at a first start in a shared folder, the notes of the folder the agent used before for that directory: under a
-/// new account the CLI finds it empty. With `alone` ([`shares_working_directory`]) only a folder that was not its alone.
+/// new account the CLI finds it empty. With `alone` ([`sharing_agents`]) only a folder that was not its alone.
 /// The budget does not stop it: a start is logged next. A copy cut off is taken up again. Returns how many were copied.
 pub(super) fn bring_shared_folder(fs: &FileStore, mstore: &Store, uid: &str, dir: &Path, cwd: &str, alone: bool) -> Result<usize, StoreError> {
     let failed = |e: std::io::Error| StoreError::Other(format!("memory reconcile: copy: {e}"));
@@ -115,13 +115,13 @@ pub(super) fn mark_unfinished(fs: &FileStore, uid: &str, dir: &Path) -> bool {
     marked.is_ok()
 }
 
-/// Whether another agent has the agent's working directory. Their memory folder is one under each account they are both
+/// The other agents that have the agent's working directory. Their memory folder is one under each account they are both
 /// on, but the agent is alone in it under an account the others haven't moved to, and its record never had what the
 /// folder they shared holds.
-pub(super) fn shares_working_directory(mstore: &Store, uid: &str, cwd: &str) -> Result<bool, StoreError> {
+pub(super) fn sharing_agents(mstore: &Store, uid: &str, cwd: &str) -> Result<Vec<String>, StoreError> {
     let here = project_root(cwd);
-    let agents = mstore.agent_def_list()?;
-    Ok(agents.iter().any(|a| a.id != uid && !a.working_directory.trim().is_empty() && project_root(&a.working_directory) == here))
+    let shares = |dir: &str| !dir.trim().is_empty() && project_root(dir) == here;
+    Ok(mstore.agent_def_list()?.into_iter().filter(|a| a.id != uid && shares(&a.working_directory)).map(|a| a.id).collect())
 }
 
 /// The directory whose memory folder an agent started in `cwd` uses.
@@ -497,7 +497,8 @@ fn adopt_one(fs: &FileStore, mstore: &Store, uid: &str, folder: &Used, deadline:
     }
     let disk = read_disk(&folder.dir)?.unwrap_or_default();
     let mut all = Budget { deadline, files_left: None, pass: Pass::Start };
-    adopt_baseline(fs, uid, &folder.id, &disk, "first sighting, in a folder used before", &mut all, report)?;
+    let partners = sharing_agents(mstore, uid, &folder.cwd).unwrap_or_default();
+    adopt_baseline(fs, uid, &folder.id, &disk, &partners, "first sighting, in a folder used before", &mut all, report)?;
     if std::mem::take(&mut report.deferred) || !keep_uncaptured(fs, uid, &folder.dir, &folder.id, &[], report)? {
         return Ok(());
     }
