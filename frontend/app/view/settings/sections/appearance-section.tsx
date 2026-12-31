@@ -7,7 +7,7 @@ import type { JSX } from "solid-js";
 import { t } from "@/app/i18n/i18n";
 import { settingsAtom } from "@/app/store/global";
 import { settingEntry, type SettingsIndexEntry } from "../settings-model";
-import { SectionHeader, set, SettingRow } from "../settings-controls";
+import { SectionHeader, set, SettingRow, ToggleControl } from "../settings-controls";
 import { MagnifyRows, PaneGapRow, ThemeRows, TransparencyRows } from "./appearance-section-parts";
 import { AGENT_WATERMARK_SETTING, AgentWatermarkSetting } from "./agent-watermark-setting";
 import { LANGUAGE_SETTINGS } from "./language-row";
@@ -60,6 +60,13 @@ export const APPEARANCE_SETTINGS = {
         descriptionKey: "settings.appearance.paneGap.description",
         section: "appearance",
         keywords: ["pane spacing", "tile gap", "split gap", "pane margin", "window:tilegapsize"],
+    }),
+    emptyTab: settingEntry({
+        id: "appearance.empty_tab",
+        labelKey: "settings.appearance.emptyTab.label",
+        descriptionKey: "settings.appearance.emptyTab.description",
+        section: "appearance",
+        keywords: ["empty tab", "new tab", "start screen", "welcome", "window:emptytabstart"],
     }),
     bgColor: settingEntry({
         id: "appearance.bg_color",
@@ -137,6 +144,13 @@ export function AppearanceSection(): JSX.Element {
                         onBlur={(e) => set("window:bgcolor", e.currentTarget.value || null)}
                     />
                 }
+            />
+            <SettingRow
+                settingKey="window:emptytabstart"
+                id={rows.emptyTab.id}
+                label={rows.emptyTab.label}
+                description={rows.emptyTab.description}
+                control={<ToggleControl checked={s()["window:emptytabstart"] !== false} onChange={(v) => set("window:emptytabstart", v)} />}
             />
             <AgentWatermarkSetting />
             <SectionHeader label={t("settings.appearance.group.paneHoverMagnify")} />

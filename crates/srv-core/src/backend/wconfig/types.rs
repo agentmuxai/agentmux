@@ -333,6 +333,10 @@ pub struct SettingsType {
     #[serde(rename = "window:showstatusbar", default, skip_serializing_if = "Option::is_none")]
     pub window_show_status_bar: Option<bool>,
 
+    /// The start screen on empty tabs (absent = on). The frontend reads it.
+    #[serde(rename = "window:emptytabstart", default, skip_serializing_if = "Option::is_none")]
+    pub window_empty_tab_start: Option<bool>,
+
     #[serde(rename = "window:magnifiedblockopacity", default, skip_serializing_if = "Option::is_none")]
     pub window_magnified_block_opacity: Option<f64>,
 

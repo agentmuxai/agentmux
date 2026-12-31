@@ -32,9 +32,11 @@ import { AgentBottomPanels } from "./components/AgentBottomPanels";
 import { getRuntimeConfig } from "./buildRuntimeArgs";
 import { AgentLocalComposer } from "./components/local-context-notice";
 import { AgentComposerRegion, AgentTranscriptRegion, AgentViewPopoverHost } from "./components/AgentPaneRegions";
+import { historyStillLoading } from "./components/HistoryLoadingRow";
 import { CHOICES } from "../start/first-start";
 import { ForemanGreeting } from "../start/ForemanGreeting";
 import { conversationUnknown } from "./conversation-at-open";
+import { HandedWords } from "../start/HandedWords";
 import { AgentModelUndoneCard } from "./components/AgentModelUndoneCard";
 import { AgentPreparingRow } from "./components/AgentPreparingRow";
 import { AgentProgressBar } from "./components/AgentProgressBar";
@@ -219,19 +221,27 @@ function AgentViewOverlays({ v }: { v: AgentViewParts }): JSX.Element {
     );
 }
 
-/** The foreman's greeting over its empty conversation; its buttons send as the composer does. */
+/** What is said to the agent from outside its composer, sent as the composer sends: the foreman's greeting over its
+ *  empty conversation, and words typed on an empty tab. */
 function FirstWords({ v }: { v: AgentViewParts }): JSX.Element {
-    const { agentId, found, feed, shown, failure, sending, turn } = v;
+    const { model, agentId, found, feed, shown, failure, sending, turn } = v;
+    // Not conversationUnknown: after a failed history read the composer still sends, so these words must too.
+    const loading = () => feed.readiness.phase() === "assembling" || historyStillLoading(feed.readiness);
+    const signedOut = () => sending.commands.signedOut() || !!failure.unavailable.rejectedKey();
+    const send = (text: string) => failure.offline.submit(text, []);
     return (
-        <ForemanGreeting
-            agentId={agentId}
-            documentNodes={shown.shownDocument}
-            loading={() => conversationUnknown(feed)}
-            providerName={() => CHOICES.find((c) => c.id === found.provider()?.id)?.name ?? found.provider()?.displayName ?? ""}
-            signedIn={() => turn.loginStatus() === "authenticated" && !failure.unavailable.rejectedKey()}
-            signedOut={() => sending.commands.signedOut() || !!failure.unavailable.rejectedKey()}
-            send={(text) => failure.offline.submit(text, [])}
-        />
+        <>
+            <HandedWords blockId={model.blockId} loading={loading} signedOut={signedOut} send={send} />
+            <ForemanGreeting
+                agentId={agentId}
+                documentNodes={shown.shownDocument}
+                loading={() => conversationUnknown(feed)}
+                providerName={() => CHOICES.find((c) => c.id === found.provider()?.id)?.name ?? found.provider()?.displayName ?? ""}
+                signedIn={() => turn.loginStatus() === "authenticated" && !failure.unavailable.rejectedKey()}
+                signedOut={signedOut}
+                send={send}
+            />
+        </>
     );
 }
 

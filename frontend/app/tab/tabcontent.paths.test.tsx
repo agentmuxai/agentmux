@@ -44,6 +44,7 @@ const h = vi.hoisted(() => ({
     objects: {} as Record<string, unknown>,
     aboutDetails: undefined as undefined | { version?: string; gitHash?: string },
     dev: false,
+    startOn: false,
     hibernationCheck: undefined as undefined | ((id: string) => Promise<{ leave_prompt?: boolean } | undefined>),
     keepRunning: false,
     parked: {} as Record<string, Parked>,
@@ -119,6 +120,13 @@ vi.mock("@/element/ModalLayer", () => ({
 vi.mock("@/app/store/contextmenu", () => ({ ContextMenuModel: { showLiveContextMenu: h.showLive } }));
 vi.mock("@/app/window/action-widgets-config", () => ({ buildPaneWidgetMenuItems: h.buildMenu }));
 vi.mock("@/store/block-layout-actions", () => ({ createNewPaneBlock: h.createNewPaneBlock }));
+// These pin the tab with the start screen switched off (the identity panel); EmptyTabStart has its own tests.
+vi.mock("@/app/view/start/empty-tab", () => ({ emptyTabStartOn: () => h.startOn }));
+vi.mock("@/app/view/start/EmptyTabStart", () => ({
+    EmptyTabStart: (props: { tabId: string; identity: JSX.Element }) => (
+        <div data-testid="empty-tab-start" data-tab={props.tabId}>{props.identity}</div>
+    ),
+}));
 vi.mock("@/store/global", () => ({
     atoms: { fullConfigAtom: () => h.fullConfig, settingsAtom: () => h.settings() },
     getApi: () => ({
@@ -314,6 +322,18 @@ describe("TabContent render", () => {
         const { container } = mount("t7");
         expect(container.querySelector(".empty-tab-logo")).toBeNull();
         expect(contents().tabId).toBe("t7");
+    });
+});
+
+describe("TabContent start screen", () => {
+    it("takes the empty tab while it is switched on, with the identity lines at its foot", () => {
+        h.startOn = true;
+        h.aboutDetails = { version: "1.2.3" };
+        setTabs({ "tab:t1": tabWith([]) });
+        const { container, getByTestId } = mount();
+        expect(getByTestId("empty-tab-start").textContent).toContain("1.2.3");
+        expect(container.querySelector(".empty-tab-logo")).toBeNull();
+        h.startOn = false;
     });
 });
 
