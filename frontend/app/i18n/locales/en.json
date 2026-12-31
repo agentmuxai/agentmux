@@ -2651,6 +2651,7 @@
     "factory.work.cut": "Only the latest {{max}} finished tasks of {{boards}} are listed.",
     "kanban.time.title": "Time in each step",
     "kanban.time.waiting": "Waiting for you",
+    "kanban.time.waited": "Waited for you",
     "kanban.time.none": "No time recorded in a step.",
     "kanban.time.notRecorded": "An agent waiting inside its own pane (a permission prompt, a sign-in) isn't recorded, so it shows as work.",
     "kanban.time.rebuilt": "The earlier part was rebuilt from the task's history.",

@@ -85,9 +85,14 @@ describe("a step's colour", () => {
 
     test("steps that show have their own colour before steps that no task has been in", () => {
         const unseen = [..."abcdefghijk"].map((n): [string, KanbanStage["colour"]] => [n, "active"]);
-        const queue = (name: string): KanbanStage => ({ id: name, name, colour: "muted", takes: ["backlog"] });
+        const queue = (name: string): KanbanStage => ({ id: name, name, colour: "research", takes: ["backlog"] });
         const colours = stepColours([[...board(unseen), queue("Backlog"), queue("Questions")]], new Set(["Backlog", "Questions"]));
         expect(colours.get("Backlog")).not.toBe(colours.get("Questions"));
+    });
+
+    test("a grey step that only queues is grey among several factories too", () => {
+        const queue = (name: string): KanbanStage => ({ id: name, name, colour: "muted", takes: ["backlog"] });
+        expect(stepColours([[queue("Inbox")], [queue("Backlog")]]).get("Backlog")).toBe("muted");
     });
 
     test("the colour of waiting is never handed out", () => {

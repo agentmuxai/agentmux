@@ -16,6 +16,8 @@ export interface TaskSegment {
     who: string;
     /** It waited for a person. */
     waiting: boolean;
+    /** It is still running: the last part of a task that hasn't ended. */
+    ongoing?: boolean;
 }
 
 /** The parts of a task's bar, oldest first: each row lasts until the next, and the last until `now` unless it ended the
@@ -27,12 +29,14 @@ export function segmentsOf(steps: readonly KanbanTaskStep[], stages: readonly Ka
         const to = steps[i + 1]?.at ?? now;
         if (to <= row.at) return;
         const stage = stageOfSource(stages, row.step as ColumnId);
+        const who = row.who_name || row.who;
         const last = out.at(-1);
-        if (last && last.to === row.at && last.stage.id === stage.id && last.waiting === row.waiting && last.who === row.who) {
+        if (last && last.to === row.at && last.stage.id === stage.id && last.waiting === row.waiting && last.who === who) {
             last.to = to;
+            last.ongoing = !steps[i + 1];
             return;
         }
-        out.push({ stage, from: row.at, to, who: row.who, waiting: row.waiting });
+        out.push({ stage, from: row.at, to, who, waiting: row.waiting, ongoing: !steps[i + 1] });
     });
     return out;
 }
@@ -81,7 +85,10 @@ export function stepColours(boards: readonly (readonly KanbanStage[])[], shown?:
             for (const stage of boards.flat()) {
                 if ((shown?.has(stage.name) ?? true) !== onScreen) continue;
                 if (colours.has(stage.name) || !stage.takes.some((s) => sources.includes(s))) continue;
-                const free = stage.colour !== "attention" && !taken.has(stage.colour) ? stage.colour : pool.find((c) => !taken.has(c));
+                // A grey step that only queues stays grey, so it reads the same in one task's details as among factories.
+                const grey = stage.colour === "muted" && sources === COLOURED_SOURCES[1];
+                const own = grey || (stage.colour !== "attention" && !taken.has(stage.colour));
+                const free = own ? stage.colour : pool.find((c) => !taken.has(c));
                 colours.set(stage.name, free ?? stage.colour);
                 taken.add(free ?? stage.colour);
             }

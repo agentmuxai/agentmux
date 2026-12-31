@@ -140,12 +140,17 @@ impl Store {
     }
 
     /// `owner`'s start was taken back because the message did not arrive: wait for another try. A start another has
-    /// marked since is left as it is.
+    /// marked since is left as it is, and so is the mark while the claim still stands: taking it back failed.
     pub fn autostart_retry(&self, work_id: &str, why: &str, owner: &str, tried_at: i64) -> Result<(), StoreError> {
         let conn = self.conn().lock().unwrap();
         conn.execute(
-            "UPDATE db_work_autostart SET why = ?2, tried_at = ?3, sending = '', owner = '', why_by = ?4, why_at = ?3
-              WHERE work_id = ?1 AND (owner = ?4 OR sending = '')",
+            &format!(
+                "UPDATE db_work_autostart SET why = ?2, tried_at = ?3, sending = '', owner = '', why_by = ?4, why_at = ?3
+                  WHERE work_id = ?1 AND (owner = ?4 OR sending = '')
+                    AND NOT EXISTS (SELECT 1 FROM db_work_queue q WHERE q.id = ?1 AND q.state = '{}'
+                                      AND q.attempts > db_work_autostart.attempts)",
+                work_state::CLAIMED
+            ),
             params![work_id, why, tried_at, owner],
         )?;
         Ok(())
