@@ -215,3 +215,22 @@ async fn a_kept_message_of_a_deleted_drone_is_not_sent() {
     assert_eq!(heard(&agent, PROMPT), 1, "not sent again");
     let _ = agent.cli.stop_process(true);
 }
+
+/// A kept message is sent as the schedule's own drone, as its run and job name it when it goes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kept_message_is_sent_as_its_schedules_drone() {
+    let Some(agent) = signed_out_agent().await else { return };
+    let run_id = refused(&agent).await;
+    let mstore = &agent.state.mstore;
+    let mut row = mstore.jekt_held_unread_get(&agent.uid, &run_id).unwrap().expect("kept");
+    let mut kept: Value = serde_json::from_str(&row.wan_json).unwrap();
+    kept["drone"]["drone_id"] = json!("made-up-drone");
+    row.wan_json = kept.to_string();
+    mstore.jekt_held_delete(&run_id).unwrap();
+    mstore.jekt_held_insert(&row).unwrap();
+
+    signed_in_until(&agent, "the run to finish", || run_of(&agent, &run_id).state == run_state::FINISHED).await;
+    let log = std::fs::read_to_string(&agent.log).unwrap();
+    assert!(log.contains("JOB=drone:") && !log.contains("made-up-drone"), "{log}");
+    let _ = agent.cli.stop_process(true);
+}

@@ -538,6 +538,7 @@ pub(super) async fn replay_in_order(state: &AppState, row: HeldJekt) -> ReplayOu
     // recomputed: the replay addresses the target by UID, and the slug-keyed
     // recompute would lose a forced escalation.
     let mut req = request_from_held(&row);
+    super::job_actions::prove_from_schedule(state, &mut req);
     super::jekt_files::prepare(&mut req).await;
     let charged = req.clone();
     // Named, so that once the lead has been told why a try failed, the next ones say nothing.

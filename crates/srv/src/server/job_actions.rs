@@ -186,6 +186,17 @@ fn drone_of_run(state: &AppState, run: &crate::backend::storage::job_runs::JobRu
     Some(crate::backend::reactive::types::DroneRun { drone_id, run_id, job_run_id: run.id.clone(), owner, editor })
 }
 
+/// A job's held message is proven by the ledger and its drone as they are when it is sent, never by what is stored
+/// with the message.
+pub(crate) fn prove_from_schedule(state: &AppState, req: &mut crate::backend::reactive::types::InjectionRequest) {
+    let id = req.request_id.as_deref().unwrap_or_default();
+    let Some(run) = job_run(state, id).filter(|run| run.links.get(SEND_OWNER).is_some()) else { return };
+    req.drone_run = drone_of_run(state, &run).map(Box::new);
+    req.source_agent = Some(crate::backend::reactive::types::DRONE_SENDER.to_string());
+    req.delivery_tier = Some("host".to_string());
+    (req.sig_verified, req.lan_verified, req.channel_verified) = (None, None, None);
+}
+
 /// What the run of a one-step Message job whose message came back held is recorded as. It waits only while this computer
 /// holds the message: one that another computer holds is never heard of here, so a run waiting for it would be counted
 /// as missed.
