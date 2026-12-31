@@ -87,6 +87,22 @@ function FactoryBlock(props: { board: KanbanBoardInfo; lines: Accessor<FactoryLi
     );
 }
 
+/** Whether the panel is open: closed when the item goes, and the bar fitted again when it comes or goes. */
+function usePanelOpen(present: Accessor<boolean>) {
+    const [open, setOpen] = createSignal(false);
+    createEffect(
+        on(
+            present,
+            (now) => {
+                if (!now) setOpen(false);
+                refitStatusBar();
+            },
+            { defer: true }
+        )
+    );
+    return [open, setOpen] as const;
+}
+
 export const FactoryStatus = (): JSX.Element => {
     const seen = useWindowSeen();
     const boards = useFactoryBoards(seen);
@@ -110,17 +126,7 @@ export const FactoryStatus = (): JSX.Element => {
     // Nothing is said until the factories' own tasks have been read, or reading them failed.
     const present = createMemo(() => boards().length > 0 && (work.readFrom() > 0 || work.error() !== ""));
     const linesOf = (slug: string) => factories().find((factory) => factory.board.slug === slug)?.lines ?? [];
-    const [open, setOpen] = createSignal(false);
-    createEffect(
-        on(
-            present,
-            (now) => {
-                if (!now) setOpen(false);
-                refitStatusBar();
-            },
-            { defer: true }
-        )
-    );
+    const [open, setOpen] = usePanelOpen(present);
     let anchor: HTMLSpanElement | undefined;
     let body: HTMLDivElement | undefined;
     const close = () => void setOpen(false);
