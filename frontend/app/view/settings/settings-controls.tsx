@@ -1,6 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { nearestStep } from "@/app/store/window-opacity/steps";
 import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
 
 import { Button, CloseButton, Field, IconButton, NumberInput, Switch, TextInput, useField } from "@/app/element/ui";
@@ -104,9 +105,13 @@ export function ToggleControl(p: { checked: boolean; onChange: (v: boolean) => v
 }
 
 export function SliderControl(p: {
-    min: number;
-    max: number;
-    step: number;
+    min?: number;
+    max?: number;
+    step?: number;
+    /** The only values offered, ascending, evenly spaced or not. Takes the place of `min`, `max` and `step`. */
+    stops?: readonly number[];
+    /** How the value is written beside the slider and read out; the number itself without it. */
+    format?: (v: number) => string;
     value: number;
     onChange: (v: number) => void;
     /** See NumberInput: show `value` again, in place, when it did not change (a dragged value that was corrected). */
@@ -115,13 +120,16 @@ export function SliderControl(p: {
     const field = useField();
     const [local, setLocal] = createSignal(p.value);
     createEffect(() => setLocal(p.value));
+    // Where the thumb sits for a value: with `stops`, at the nearest one.
+    const at = (v: number) => (p.stops ? p.stops.indexOf(nearestStep(v, p.stops)) : v);
+    const shown = () => p.format?.(local()) ?? String(Math.round(local() * 100) / 100);
     let input: HTMLInputElement | undefined;
     createEffect(
         on(
             () => p.resyncKey,
             () => {
                 setLocal(p.value);
-                if (input) input.value = String(p.value);
+                if (input) input.value = String(at(p.value));
             },
             { defer: true }
         )
@@ -135,16 +143,18 @@ export function SliderControl(p: {
                 id={field?.id}
                 aria-describedby={field?.describedBy()}
                 type="range"
-                min={p.min} max={p.max} step={p.step}
-                value={local()}
+                min={p.stops ? 0 : p.min} max={p.stops ? p.stops.length - 1 : p.max} step={p.stops ? 1 : p.step}
+                value={at(local())}
+                aria-valuetext={p.stops ? shown() : undefined}
                 onInput={(e) => {
-                    const v = parseFloat(e.currentTarget.value);
+                    const raw = parseFloat(e.currentTarget.value);
+                    const v = p.stops ? p.stops[raw] : raw;
                     setLocal(v);
                     if (timer != null) clearTimeout(timer);
                     timer = setTimeout(() => { timer = null; p.onChange(v); }, 180);
                 }}
             />
-            <span class="setting-slider-val">{Math.round(local() * 100) / 100}</span>
+            <span class="setting-slider-val">{shown()}</span>
         </div>
     );
 }

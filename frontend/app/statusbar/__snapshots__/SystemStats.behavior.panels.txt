@@ -5,360 +5,820 @@ parseDiskVolumes 2
 <div>
   <div class="status-bar-item system-stats">
     <button type="button" class="stat-mono stat-cpu stat-cpu-button" aria-haspopup="dialog" style="color: var(--cpu-20);" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-expanded="true">
-      "CPU 20%"
+      <span class="sb" data-field="cpu">
+        <span class="sb-l">
+          "CPU"
+        <span class="sb-n">
+          "20"
+        <span class="sb-u">
+          "%"
     <div data-stand="CpuCoresPopover" data-anchor="stat-mono stat-cpu stat-cpu-button">
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-mem" style="color: var(--secondary-text-color);" data-tip="Memory used and total" aria-label="Memory usage">
-      "Mem"
+      <span class="sb" data-field="mem">
+        <span class="sb-l">
+          "Mem"
       <span class="stat-long">
-        "0M"
-        "/"
-        "0M"
+        <span class="sb" data-field="mem">
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
+          <span class="sb-u">
+            "/"
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
       <span class="stat-short">
-        "0M"
-        "/"
-        "0M"
+        <span class="sb" data-field="mem">
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
+          <span class="sb-u">
+            "/"
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
     <span class="stat-separator">
       "|"
     <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="2 volumes" aria-label="Free disk space, click for per-drive breakdown" aria-expanded="false">
-      "Disk 55% free"
+      <span class="sb" data-field="free">
+        <span class="sb-l">
+          "Disk"
+        <span class="sb-n">
+          "55"
+        <span class="sb-u">
+          "%"
+        <span class="sb-l">
+          "free"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-net stat-idle" data-tip="Network upload and download" aria-label="Network traffic">
-      <span class="stat-disk-arrow">
-        "↑"
-      "0K"
-      <span class="stat-disk-arrow">
-        "↓"
-      "0K"
+      <span class="sb" data-field="net">
+        <span class="stat-disk-arrow sb-l">
+          "↑"
+      <span class="sb" data-field="net">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
+      <span class="sb" data-field="net">
+        <span class="stat-disk-arrow sb-l">
+          "↓"
+      <span class="sb" data-field="net">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-disk stat-idle" data-tip="Disk read and write" aria-label="Disk I/O">
-      <span class="stat-disk-arrow stat-label">
-        "R"
-      "0K"
-      <span class="stat-disk-arrow stat-label">
-        "W"
-      "0K"
+      <span class="sb stat-label" data-field="io">
+        <span class="stat-disk-arrow sb-l">
+          "R"
+      <span class="sb" data-field="io">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
+      <span class="sb stat-label" data-field="io">
+        <span class="stat-disk-arrow sb-l">
+          "W"
+      <span class="sb" data-field="io">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
 -- CPU panel closed by the button
 <div>
   <div class="status-bar-item system-stats">
     <button type="button" class="stat-mono stat-cpu stat-cpu-button" aria-haspopup="dialog" style="color: var(--cpu-20);" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-expanded="false">
-      "CPU 20%"
+      <span class="sb" data-field="cpu">
+        <span class="sb-l">
+          "CPU"
+        <span class="sb-n">
+          "20"
+        <span class="sb-u">
+          "%"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-mem" style="color: var(--secondary-text-color);" data-tip="Memory used and total" aria-label="Memory usage">
-      "Mem"
+      <span class="sb" data-field="mem">
+        <span class="sb-l">
+          "Mem"
       <span class="stat-long">
-        "0M"
-        "/"
-        "0M"
+        <span class="sb" data-field="mem">
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
+          <span class="sb-u">
+            "/"
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
       <span class="stat-short">
-        "0M"
-        "/"
-        "0M"
+        <span class="sb" data-field="mem">
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
+          <span class="sb-u">
+            "/"
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
     <span class="stat-separator">
       "|"
     <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="2 volumes" aria-label="Free disk space, click for per-drive breakdown" aria-expanded="false">
-      "Disk 55% free"
+      <span class="sb" data-field="free">
+        <span class="sb-l">
+          "Disk"
+        <span class="sb-n">
+          "55"
+        <span class="sb-u">
+          "%"
+        <span class="sb-l">
+          "free"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-net stat-idle" data-tip="Network upload and download" aria-label="Network traffic">
-      <span class="stat-disk-arrow">
-        "↑"
-      "0K"
-      <span class="stat-disk-arrow">
-        "↓"
-      "0K"
+      <span class="sb" data-field="net">
+        <span class="stat-disk-arrow sb-l">
+          "↑"
+      <span class="sb" data-field="net">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
+      <span class="sb" data-field="net">
+        <span class="stat-disk-arrow sb-l">
+          "↓"
+      <span class="sb" data-field="net">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-disk stat-idle" data-tip="Disk read and write" aria-label="Disk I/O">
-      <span class="stat-disk-arrow stat-label">
-        "R"
-      "0K"
-      <span class="stat-disk-arrow stat-label">
-        "W"
-      "0K"
+      <span class="sb stat-label" data-field="io">
+        <span class="stat-disk-arrow sb-l">
+          "R"
+      <span class="sb" data-field="io">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
+      <span class="sb stat-label" data-field="io">
+        <span class="stat-disk-arrow sb-l">
+          "W"
+      <span class="sb" data-field="io">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
 CpuCoresPopover onClose
 -- CPU panel closed by the panel
 <div>
   <div class="status-bar-item system-stats">
     <button type="button" class="stat-mono stat-cpu stat-cpu-button" aria-haspopup="dialog" style="color: var(--cpu-20);" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-expanded="false">
-      "CPU 20%"
+      <span class="sb" data-field="cpu">
+        <span class="sb-l">
+          "CPU"
+        <span class="sb-n">
+          "20"
+        <span class="sb-u">
+          "%"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-mem" style="color: var(--secondary-text-color);" data-tip="Memory used and total" aria-label="Memory usage">
-      "Mem"
+      <span class="sb" data-field="mem">
+        <span class="sb-l">
+          "Mem"
       <span class="stat-long">
-        "0M"
-        "/"
-        "0M"
+        <span class="sb" data-field="mem">
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
+          <span class="sb-u">
+            "/"
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
       <span class="stat-short">
-        "0M"
-        "/"
-        "0M"
+        <span class="sb" data-field="mem">
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
+          <span class="sb-u">
+            "/"
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
     <span class="stat-separator">
       "|"
     <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="2 volumes" aria-label="Free disk space, click for per-drive breakdown" aria-expanded="false">
-      "Disk 55% free"
+      <span class="sb" data-field="free">
+        <span class="sb-l">
+          "Disk"
+        <span class="sb-n">
+          "55"
+        <span class="sb-u">
+          "%"
+        <span class="sb-l">
+          "free"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-net stat-idle" data-tip="Network upload and download" aria-label="Network traffic">
-      <span class="stat-disk-arrow">
-        "↑"
-      "0K"
-      <span class="stat-disk-arrow">
-        "↓"
-      "0K"
+      <span class="sb" data-field="net">
+        <span class="stat-disk-arrow sb-l">
+          "↑"
+      <span class="sb" data-field="net">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
+      <span class="sb" data-field="net">
+        <span class="stat-disk-arrow sb-l">
+          "↓"
+      <span class="sb" data-field="net">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-disk stat-idle" data-tip="Disk read and write" aria-label="Disk I/O">
-      <span class="stat-disk-arrow stat-label">
-        "R"
-      "0K"
-      <span class="stat-disk-arrow stat-label">
-        "W"
-      "0K"
+      <span class="sb stat-label" data-field="io">
+        <span class="stat-disk-arrow sb-l">
+          "R"
+      <span class="sb" data-field="io">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
+      <span class="sb stat-label" data-field="io">
+        <span class="stat-disk-arrow sb-l">
+          "W"
+      <span class="sb" data-field="io">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
 -- Disk panel open
 <div>
   <div class="status-bar-item system-stats">
     <button type="button" class="stat-mono stat-cpu stat-cpu-button" aria-haspopup="dialog" style="color: var(--cpu-20);" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-expanded="false">
-      "CPU 20%"
+      <span class="sb" data-field="cpu">
+        <span class="sb-l">
+          "CPU"
+        <span class="sb-n">
+          "20"
+        <span class="sb-u">
+          "%"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-mem" style="color: var(--secondary-text-color);" data-tip="Memory used and total" aria-label="Memory usage">
-      "Mem"
+      <span class="sb" data-field="mem">
+        <span class="sb-l">
+          "Mem"
       <span class="stat-long">
-        "0M"
-        "/"
-        "0M"
+        <span class="sb" data-field="mem">
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
+          <span class="sb-u">
+            "/"
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
       <span class="stat-short">
-        "0M"
-        "/"
-        "0M"
+        <span class="sb" data-field="mem">
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
+          <span class="sb-u">
+            "/"
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
     <span class="stat-separator">
       "|"
     <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="2 volumes" aria-label="Free disk space, click for per-drive breakdown" aria-expanded="true">
-      "Disk 55% free"
+      <span class="sb" data-field="free">
+        <span class="sb-l">
+          "Disk"
+        <span class="sb-n">
+          "55"
+        <span class="sb-u">
+          "%"
+        <span class="sb-l">
+          "free"
     <div data-stand="DiskVolumesPopover" data-anchor="stat-mono stat-watch-disk stat-disk-button" data-volumes="v0,v1">
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-net stat-idle" data-tip="Network upload and download" aria-label="Network traffic">
-      <span class="stat-disk-arrow">
-        "↑"
-      "0K"
-      <span class="stat-disk-arrow">
-        "↓"
-      "0K"
+      <span class="sb" data-field="net">
+        <span class="stat-disk-arrow sb-l">
+          "↑"
+      <span class="sb" data-field="net">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
+      <span class="sb" data-field="net">
+        <span class="stat-disk-arrow sb-l">
+          "↓"
+      <span class="sb" data-field="net">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-disk stat-idle" data-tip="Disk read and write" aria-label="Disk I/O">
-      <span class="stat-disk-arrow stat-label">
-        "R"
-      "0K"
-      <span class="stat-disk-arrow stat-label">
-        "W"
-      "0K"
+      <span class="sb stat-label" data-field="io">
+        <span class="stat-disk-arrow sb-l">
+          "R"
+      <span class="sb" data-field="io">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
+      <span class="sb stat-label" data-field="io">
+        <span class="stat-disk-arrow sb-l">
+          "W"
+      <span class="sb" data-field="io">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
 sysinfo a second volume
 parseDiskVolumes 4
 -- Disk panel after another reading
 <div>
   <div class="status-bar-item system-stats">
     <button type="button" class="stat-mono stat-cpu stat-cpu-button" aria-haspopup="dialog" style="color: var(--cpu-20);" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-expanded="false">
-      "CPU 20%"
+      <span class="sb" data-field="cpu">
+        <span class="sb-l">
+          "CPU"
+        <span class="sb-n">
+          "20"
+        <span class="sb-u">
+          "%"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-mem" style="color: var(--secondary-text-color);" data-tip="Memory used and total" aria-label="Memory usage">
-      "Mem"
+      <span class="sb" data-field="mem">
+        <span class="sb-l">
+          "Mem"
       <span class="stat-long">
-        "0M"
-        "/"
-        "0M"
+        <span class="sb" data-field="mem">
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
+          <span class="sb-u">
+            "/"
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
       <span class="stat-short">
-        "0M"
-        "/"
-        "0M"
+        <span class="sb" data-field="mem">
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
+          <span class="sb-u">
+            "/"
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
     <span class="stat-separator">
       "|"
     <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="4 volumes" aria-label="Free disk space, click for per-drive breakdown" aria-expanded="true">
-      "Disk 55% free"
+      <span class="sb" data-field="free">
+        <span class="sb-l">
+          "Disk"
+        <span class="sb-n">
+          "55"
+        <span class="sb-u">
+          "%"
+        <span class="sb-l">
+          "free"
     <div data-stand="DiskVolumesPopover" data-anchor="stat-mono stat-watch-disk stat-disk-button" data-volumes="v0,v1,v2,v3">
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-net stat-idle" data-tip="Network upload and download" aria-label="Network traffic">
-      <span class="stat-disk-arrow">
-        "↑"
-      "0K"
-      <span class="stat-disk-arrow">
-        "↓"
-      "0K"
+      <span class="sb" data-field="net">
+        <span class="stat-disk-arrow sb-l">
+          "↑"
+      <span class="sb" data-field="net">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
+      <span class="sb" data-field="net">
+        <span class="stat-disk-arrow sb-l">
+          "↓"
+      <span class="sb" data-field="net">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-disk stat-idle" data-tip="Disk read and write" aria-label="Disk I/O">
-      <span class="stat-disk-arrow stat-label">
-        "R"
-      "0K"
-      <span class="stat-disk-arrow stat-label">
-        "W"
-      "0K"
+      <span class="sb stat-label" data-field="io">
+        <span class="stat-disk-arrow sb-l">
+          "R"
+      <span class="sb" data-field="io">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
+      <span class="sb stat-label" data-field="io">
+        <span class="stat-disk-arrow sb-l">
+          "W"
+      <span class="sb" data-field="io">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
 -- both panels open
 <div>
   <div class="status-bar-item system-stats">
     <button type="button" class="stat-mono stat-cpu stat-cpu-button" aria-haspopup="dialog" style="color: var(--cpu-20);" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-expanded="true">
-      "CPU 20%"
+      <span class="sb" data-field="cpu">
+        <span class="sb-l">
+          "CPU"
+        <span class="sb-n">
+          "20"
+        <span class="sb-u">
+          "%"
     <div data-stand="CpuCoresPopover" data-anchor="stat-mono stat-cpu stat-cpu-button">
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-mem" style="color: var(--secondary-text-color);" data-tip="Memory used and total" aria-label="Memory usage">
-      "Mem"
+      <span class="sb" data-field="mem">
+        <span class="sb-l">
+          "Mem"
       <span class="stat-long">
-        "0M"
-        "/"
-        "0M"
+        <span class="sb" data-field="mem">
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
+          <span class="sb-u">
+            "/"
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
       <span class="stat-short">
-        "0M"
-        "/"
-        "0M"
+        <span class="sb" data-field="mem">
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
+          <span class="sb-u">
+            "/"
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
     <span class="stat-separator">
       "|"
     <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="4 volumes" aria-label="Free disk space, click for per-drive breakdown" aria-expanded="true">
-      "Disk 55% free"
+      <span class="sb" data-field="free">
+        <span class="sb-l">
+          "Disk"
+        <span class="sb-n">
+          "55"
+        <span class="sb-u">
+          "%"
+        <span class="sb-l">
+          "free"
     <div data-stand="DiskVolumesPopover" data-anchor="stat-mono stat-watch-disk stat-disk-button" data-volumes="v0,v1,v2,v3">
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-net stat-idle" data-tip="Network upload and download" aria-label="Network traffic">
-      <span class="stat-disk-arrow">
-        "↑"
-      "0K"
-      <span class="stat-disk-arrow">
-        "↓"
-      "0K"
+      <span class="sb" data-field="net">
+        <span class="stat-disk-arrow sb-l">
+          "↑"
+      <span class="sb" data-field="net">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
+      <span class="sb" data-field="net">
+        <span class="stat-disk-arrow sb-l">
+          "↓"
+      <span class="sb" data-field="net">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-disk stat-idle" data-tip="Disk read and write" aria-label="Disk I/O">
-      <span class="stat-disk-arrow stat-label">
-        "R"
-      "0K"
-      <span class="stat-disk-arrow stat-label">
-        "W"
-      "0K"
+      <span class="sb stat-label" data-field="io">
+        <span class="stat-disk-arrow sb-l">
+          "R"
+      <span class="sb" data-field="io">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
+      <span class="sb stat-label" data-field="io">
+        <span class="stat-disk-arrow sb-l">
+          "W"
+      <span class="sb" data-field="io">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
 DiskVolumesPopover onClose
 -- Disk panel closed by the panel
 <div>
   <div class="status-bar-item system-stats">
     <button type="button" class="stat-mono stat-cpu stat-cpu-button" aria-haspopup="dialog" style="color: var(--cpu-20);" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-expanded="true">
-      "CPU 20%"
+      <span class="sb" data-field="cpu">
+        <span class="sb-l">
+          "CPU"
+        <span class="sb-n">
+          "20"
+        <span class="sb-u">
+          "%"
     <div data-stand="CpuCoresPopover" data-anchor="stat-mono stat-cpu stat-cpu-button">
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-mem" style="color: var(--secondary-text-color);" data-tip="Memory used and total" aria-label="Memory usage">
-      "Mem"
+      <span class="sb" data-field="mem">
+        <span class="sb-l">
+          "Mem"
       <span class="stat-long">
-        "0M"
-        "/"
-        "0M"
+        <span class="sb" data-field="mem">
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
+          <span class="sb-u">
+            "/"
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
       <span class="stat-short">
-        "0M"
-        "/"
-        "0M"
+        <span class="sb" data-field="mem">
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
+          <span class="sb-u">
+            "/"
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
     <span class="stat-separator">
       "|"
     <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="4 volumes" aria-label="Free disk space, click for per-drive breakdown" aria-expanded="false">
-      "Disk 55% free"
+      <span class="sb" data-field="free">
+        <span class="sb-l">
+          "Disk"
+        <span class="sb-n">
+          "55"
+        <span class="sb-u">
+          "%"
+        <span class="sb-l">
+          "free"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-net stat-idle" data-tip="Network upload and download" aria-label="Network traffic">
-      <span class="stat-disk-arrow">
-        "↑"
-      "0K"
-      <span class="stat-disk-arrow">
-        "↓"
-      "0K"
+      <span class="sb" data-field="net">
+        <span class="stat-disk-arrow sb-l">
+          "↑"
+      <span class="sb" data-field="net">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
+      <span class="sb" data-field="net">
+        <span class="stat-disk-arrow sb-l">
+          "↓"
+      <span class="sb" data-field="net">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-disk stat-idle" data-tip="Disk read and write" aria-label="Disk I/O">
-      <span class="stat-disk-arrow stat-label">
-        "R"
-      "0K"
-      <span class="stat-disk-arrow stat-label">
-        "W"
-      "0K"
+      <span class="sb stat-label" data-field="io">
+        <span class="stat-disk-arrow sb-l">
+          "R"
+      <span class="sb" data-field="io">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
+      <span class="sb stat-label" data-field="io">
+        <span class="stat-disk-arrow sb-l">
+          "W"
+      <span class="sb" data-field="io">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
 -- Disk panel toggled shut
 <div>
   <div class="status-bar-item system-stats">
     <button type="button" class="stat-mono stat-cpu stat-cpu-button" aria-haspopup="dialog" style="color: var(--cpu-20);" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-expanded="true">
-      "CPU 20%"
+      <span class="sb" data-field="cpu">
+        <span class="sb-l">
+          "CPU"
+        <span class="sb-n">
+          "20"
+        <span class="sb-u">
+          "%"
     <div data-stand="CpuCoresPopover" data-anchor="stat-mono stat-cpu stat-cpu-button">
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-mem" style="color: var(--secondary-text-color);" data-tip="Memory used and total" aria-label="Memory usage">
-      "Mem"
+      <span class="sb" data-field="mem">
+        <span class="sb-l">
+          "Mem"
       <span class="stat-long">
-        "0M"
-        "/"
-        "0M"
+        <span class="sb" data-field="mem">
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
+          <span class="sb-u">
+            "/"
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
       <span class="stat-short">
-        "0M"
-        "/"
-        "0M"
+        <span class="sb" data-field="mem">
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
+          <span class="sb-u">
+            "/"
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
     <span class="stat-separator">
       "|"
     <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="4 volumes" aria-label="Free disk space, click for per-drive breakdown" aria-expanded="false">
-      "Disk 55% free"
+      <span class="sb" data-field="free">
+        <span class="sb-l">
+          "Disk"
+        <span class="sb-n">
+          "55"
+        <span class="sb-u">
+          "%"
+        <span class="sb-l">
+          "free"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-net stat-idle" data-tip="Network upload and download" aria-label="Network traffic">
-      <span class="stat-disk-arrow">
-        "↑"
-      "0K"
-      <span class="stat-disk-arrow">
-        "↓"
-      "0K"
+      <span class="sb" data-field="net">
+        <span class="stat-disk-arrow sb-l">
+          "↑"
+      <span class="sb" data-field="net">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
+      <span class="sb" data-field="net">
+        <span class="stat-disk-arrow sb-l">
+          "↓"
+      <span class="sb" data-field="net">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-disk stat-idle" data-tip="Disk read and write" aria-label="Disk I/O">
-      <span class="stat-disk-arrow stat-label">
-        "R"
-      "0K"
-      <span class="stat-disk-arrow stat-label">
-        "W"
-      "0K"
+      <span class="sb stat-label" data-field="io">
+        <span class="stat-disk-arrow sb-l">
+          "R"
+      <span class="sb" data-field="io">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
+      <span class="sb stat-label" data-field="io">
+        <span class="stat-disk-arrow sb-l">
+          "W"
+      <span class="sb" data-field="io">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
 sysinfo the free share goes away
 parseDiskVolumes 0
 -- the Disk readout gone
 <div>
   <div class="status-bar-item system-stats">
     <button type="button" class="stat-mono stat-cpu stat-cpu-button" aria-haspopup="dialog" style="color: var(--cpu-20);" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-expanded="true">
-      "CPU 20%"
+      <span class="sb" data-field="cpu">
+        <span class="sb-l">
+          "CPU"
+        <span class="sb-n">
+          "20"
+        <span class="sb-u">
+          "%"
     <div data-stand="CpuCoresPopover" data-anchor="stat-mono stat-cpu stat-cpu-button">
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-mem" style="color: var(--secondary-text-color);" data-tip="Memory used and total" aria-label="Memory usage">
-      "Mem"
+      <span class="sb" data-field="mem">
+        <span class="sb-l">
+          "Mem"
       <span class="stat-long">
-        "0M"
-        "/"
-        "0M"
+        <span class="sb" data-field="mem">
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
+          <span class="sb-u">
+            "/"
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
       <span class="stat-short">
-        "0M"
-        "/"
-        "0M"
+        <span class="sb" data-field="mem">
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
+          <span class="sb-u">
+            "/"
+          <span class="sb-n">
+            "0"
+          <span class="sb-u">
+            "M"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-net stat-idle" data-tip="Network upload and download" aria-label="Network traffic">
-      <span class="stat-disk-arrow">
-        "↑"
-      "0K"
-      <span class="stat-disk-arrow">
-        "↓"
-      "0K"
+      <span class="sb" data-field="net">
+        <span class="stat-disk-arrow sb-l">
+          "↑"
+      <span class="sb" data-field="net">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
+      <span class="sb" data-field="net">
+        <span class="stat-disk-arrow sb-l">
+          "↓"
+      <span class="sb" data-field="net">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-disk stat-idle" data-tip="Disk read and write" aria-label="Disk I/O">
-      <span class="stat-disk-arrow stat-label">
-        "R"
-      "0K"
-      <span class="stat-disk-arrow stat-label">
-        "W"
-      "0K"
+      <span class="sb stat-label" data-field="io">
+        <span class="stat-disk-arrow sb-l">
+          "R"
+      <span class="sb" data-field="io">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
+      <span class="sb stat-label" data-field="io">
+        <span class="stat-disk-arrow sb-l">
+          "W"
+      <span class="sb" data-field="io">
+        <span class="sb-n">
+          "0"
+        <span class="sb-u">
+          "K"
