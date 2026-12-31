@@ -11,6 +11,7 @@ import { atoms, pushNotification } from "@/app/store/global";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { openInEditorPaneOnScreen } from "@/app/util/editor-open";
+import { showOpenedPane } from "@/app/util/show-opened-pane";
 import type { MediaOwner } from "./local-media";
 import { openMessageFile } from "./open-message-file";
 import { openKanbanTask } from "@/app/util/open-kanban-task";
@@ -54,11 +55,13 @@ export async function openPathLink(path: string, opts: { floating?: boolean; own
     const agents = await inAgentFolder(path);
     try {
         if (await isFolder(path)) {
-            await RpcApi.PaneOpenCommand(TabRpcClient, { view: "files", tab_id, ...open }, {});
+            const files = await RpcApi.PaneOpenCommand(TabRpcClient, { view: "files", tab_id, ...open }, {});
+            if (!opts.floating) await showOpenedPane(files);
             return;
         }
         if (!agents && !opts.floating && (await openInEditorPaneOnScreen(path, { line: opts.line }))) return;
-        await RpcApi.PaneOpenCommand(TabRpcClient, { view: "editor", tab_id, ...open, ...(opts.line ? { line: opts.line } : {}) }, {});
+        const opened = await RpcApi.PaneOpenCommand(TabRpcClient, { view: "editor", tab_id, ...open, ...(opts.line ? { line: opts.line } : {}) }, {});
+        if (!opts.floating) await showOpenedPane(opened);
     } catch (err) {
         if (agents) {
             pushNotification({

@@ -17,7 +17,7 @@ import { t } from "@/app/i18n/i18n";
 import { takeFloatRequest } from "@/app/store/float-modifier";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { showBlockWithoutFocus } from "@/app/util/reveal-block";
+import { showOpenedPane } from "@/app/util/show-opened-pane";
 import { createContext, Show, useContext, type Accessor, type JSX } from "solid-js";
 
 export interface AgentPaneFiles {
@@ -60,7 +60,7 @@ export async function openInEditorBeside(
     // `floating` (a Ctrl+click, Cmd on macOS) is a window of its own, which srv never reuses.
     { floating, line }: { floating?: boolean; line?: number } = {}
 ): Promise<void> {
-    const opened = (await RpcApi.PaneOpenCommand(
+    const opened = await RpcApi.PaneOpenCommand(
         TabRpcClient,
         {
             view: "editor",
@@ -74,20 +74,10 @@ export async function openInEditorBeside(
             ...(line ? { line } : {}),
         },
         {}
-    )) as { block_id?: string } | undefined;
-    // A pane beside a magnified one stays hidden behind it: show it, without moving focus. It is placed a moment
-    // after srv answers, so try for a short while.
-    const blockId = opened?.block_id;
+    );
     // A floating window is its own window: nothing here to un-magnify.
-    if (!blockId || floating) return;
-    for (let i = 0; i < SHOW_TRIES; i++) {
-        if (await showBlockWithoutFocus(blockId)) return;
-        await new Promise((r) => setTimeout(r, SHOW_TRY_MS));
-    }
+    if (!floating) await showOpenedPane(opened);
 }
-
-const SHOW_TRIES = 10;
-const SHOW_TRY_MS = 50;
 
 /** The button, for a Markdown preview's top-right actions; nothing outside a host agent's pane. */
 export function OpenInEditorButton(props: { path: string }): JSX.Element {
