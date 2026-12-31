@@ -28,7 +28,7 @@ const SIGN_IN_LIMIT: Duration = Duration::from_secs(600);
 /// `$1` is the temporary folder the sign-in wrote, `$2` the account's shared login folder. The new file replaces the old
 /// one in a single rename, under the CLI's own two locks, folders shared by every container of the account: the refresh
 /// lock, so a refresh of the old login (which blanks the file when refused) can't end on top of the new one, then the
-/// lock the CLI writes that file under. A lock older than a minute was abandoned. The whole fits in the time a short
+/// lock the CLI writes that file under. A lock two minutes old was abandoned. The whole fits in the time a short
 /// exec is given.
 const COMMIT_SCRIPT: &str = r#"set -e
 [ -f "$1/store/.credentials.json" ] || exit 3
