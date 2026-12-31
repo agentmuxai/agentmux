@@ -250,10 +250,10 @@ pub(super) fn keep_for_sleeping(state: &AppState, req: &InjectionRequest) -> boo
         return false;
     };
     let own = own_from_cloud(req);
-    if !own && !matches!(state.mstore.jekt_held_count_unowned(&uid), Ok((one, all)) if one < UNOWNED_PER_AGENT && all < UNOWNED_IN_ALL) {
+    let now = agentmux_common::time::now_ms();
+    if !own && !matches!(state.mstore.jekt_held_count_unowned(&uid, now), Ok((one, all)) if one < UNOWNED_PER_AGENT && all < UNOWNED_IN_ALL) {
         return false;
     }
-    let now = agentmux_common::time::now_ms();
     let mut row = super::jekt_hold::held_row(req, id, now);
     row.target_uid = uid.clone();
     // `held_row` marks only a proven peer as from another machine. This one still came from the cloud.

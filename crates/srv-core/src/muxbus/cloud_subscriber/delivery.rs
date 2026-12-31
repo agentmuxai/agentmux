@@ -239,7 +239,7 @@ pub(super) async fn claim_and_deliver(
         let woken = hooks.wake_for_relayed(&req);
         if woken || hooks.give_back_for_unavailable(mstore, handler, &req) {
             let waits = !woken && !limited && hooks.waits_for_a_start(mstore, handler, &req);
-            give_back(hooks, base, http, &agent_token, agent_id, inj, &delivered_at, &req, woken, waits, mstore).await;
+            give_back(hooks, handler, base, http, &agent_token, agent_id, inj, &delivered_at, &req, woken, waits, mstore).await;
             continue;
         }
         // W3-S §2.5: only after it landed is this signature "seen" (a release and redeliver is not a replay).
@@ -293,6 +293,7 @@ async fn ended_past_deadline(
 #[allow(clippy::too_many_arguments)]
 async fn give_back(
     hooks: &dyn crate::muxbus::server_hooks::ServerHooks,
+    handler: &ReactiveHandler,
     base: &str,
     http: &reqwest::Client,
     agent_token: &str,
@@ -307,7 +308,7 @@ async fn give_back(
     if waits {
         waiting::remember(agent_id, &inj.id, req);
     } else {
-        super::live_names::await_start(agent_id);
+        super::live_names::await_start_unless_up(handler, agent_id, woken).await;
         if !woken {
             delivery_status::left_at_relay(agent_id);
         }
