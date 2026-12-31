@@ -13,6 +13,7 @@ import {
     currentWindowTheme,
 } from "@/app/store/window-appearance";
 import { liveWindowOpacity, setWindowOpacityFor } from "@/app/store/window-opacity-store";
+import { nearestStep, OPACITY_STEPS } from "@/app/store/window-opacity/steps";
 import { windowId } from "@/app/store/window-identity";
 import { devModeOn } from "@/app/store/dev-mode";
 import { THEME_OPTIONS } from "@/app/menu/base-menus";
@@ -69,15 +70,14 @@ function buildOpacityItems(): MenuItem[] {
     const opacityStep = (): number => {
         const label = currentWindowLabel();
         const live = label ? liveWindowOpacity(label) : undefined;
-        return Math.round((live ?? currentWindowOpacity()) * 20) / 20;
+        return nearestStep(live ?? currentWindowOpacity());
     };
     const items: MenuItem[] = [];
-    for (let pct = 100; pct >= 35; pct -= 5) {
-        const value = pct / 100;
+    for (const value of [...OPACITY_STEPS].reverse()) {
         items.push({
-            label: `${pct}%`,
+            label: `${Math.round(value * 100)}%`,
             get checked() {
-                return Math.abs(value - opacityStep()) < 0.001;
+                return value === opacityStep();
             },
             keepOpen: true,
             onClick: () => {

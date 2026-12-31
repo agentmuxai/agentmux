@@ -315,6 +315,23 @@ fn launch(dir: &std::path::Path, files: &[(&str, &str)]) {
 }
 
 #[test]
+fn a_second_start_in_a_folder_waits_until_the_first_has_recorded() {
+    let dir = tempfile::tempdir().unwrap();
+    let files = [(".claude/commands/go.md", "body")];
+    let first = SkillFiles::prepare(dir.path(), files.into_iter());
+    let (done, waited) = std::sync::mpsc::channel();
+    let at = dir.path().to_path_buf();
+    let second = std::thread::spawn(move || {
+        launch(&at, &files);
+        done.send(()).unwrap();
+    });
+    assert!(waited.recv_timeout(std::time::Duration::from_millis(200)).is_err());
+    first.record(dir.path());
+    waited.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+    second.join().unwrap();
+}
+
+#[test]
 fn what_agentmux_makes_in_a_project_is_kept_out_of_its_commits() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join(".git/info")).unwrap();

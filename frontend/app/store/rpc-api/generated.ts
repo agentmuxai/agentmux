@@ -2566,7 +2566,12 @@ export const GeneratedApi = {
     client: RpcClient,
     data: { board: string },
     opts?: RpcOpts
-  ): Promise<{ plan: Record<string, unknown>; board: { id: string; slug: string; name: string }; rev: number }> {
+  ): Promise<{
+    plan: Record<string, unknown>;
+    live?: Record<string, unknown>[];
+    board: { id: string; slug: string; name: string };
+    rev: number;
+  }> {
     return client.rpcCall("factory.export", data, opts);
   },
   // command "kanban.stage-counts"

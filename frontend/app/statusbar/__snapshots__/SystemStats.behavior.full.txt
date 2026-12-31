@@ -5,56 +5,136 @@ parseDiskVolumes 4
 <div>
   <div class="status-bar-item system-stats">
     <button type="button" class="stat-mono stat-cpu stat-cpu-button" aria-haspopup="dialog" style="color: var(--cpu-38);" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-expanded="false">
-      "CPU 38%"
+      <span class="sb" data-field="cpu">
+        <span class="sb-l">
+          "CPU"
+        <span class="sb-n">
+          "38"
+        <span class="sb-u">
+          "%"
     <span class="stat-separator">
       "|"
     <button style="color: var(--secondary-text-color);" data-tip="GPU use of the busiest adapter. Click for use and memory per adapter and per process." aria-label="GPU use, click for the GPU panel" aria-haspopup="dialog" aria-expanded="false" type="button" class="ui-button--chrome stat-mono stat-gpu stat-gpu-button">
-      "GPU"
-      "12"
-      "%"
+      <span class="sb" data-field="gpu">
+        <span class="sb-l">
+          "GPU"
+        <span class="sb-n">
+          "12"
+        <span class="sb-u">
+          "%"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-mem" style="color: var(--secondary-text-color);" data-tip="Memory used and total" aria-label="Memory usage">
-      "Mem"
+      <span class="sb" data-field="mem">
+        <span class="sb-l">
+          "Mem"
       <span class="stat-long">
-        "6.3G"
-        "/"
-        "16.0G"
+        <span class="sb" data-field="mem">
+          <span class="sb-n">
+            "6.3"
+          <span class="sb-u">
+            "G"
+          <span class="sb-u">
+            "/"
+          <span class="sb-n">
+            "16.0"
+          <span class="sb-u">
+            "G"
       <span class="stat-short">
-        "6G"
-        "/"
-        "16G"
+        <span class="sb" data-field="mem">
+          <span class="sb-n">
+            "6"
+          <span class="sb-u">
+            "G"
+          <span class="sb-u">
+            "/"
+          <span class="sb-n">
+            "16"
+          <span class="sb-u">
+            "G"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-commit" style="color: var(--secondary-text-color);" data-tip="Commit charge used and total (RAM + page file budget)." aria-label="Commit charge">
-      "PF"
+      <span class="sb" data-field="pf">
+        <span class="sb-l">
+          "PF"
       <span class="stat-long">
-        "9.0G"
-        "/"
-        "24.0G"
+        <span class="sb" data-field="pf">
+          <span class="sb-n">
+            "9.0"
+          <span class="sb-u">
+            "G"
+          <span class="sb-u">
+            "/"
+          <span class="sb-n">
+            "24.0"
+          <span class="sb-u">
+            "G"
       <span class="stat-short">
-        "9G"
-        "/"
-        "24G"
+        <span class="sb" data-field="pf">
+          <span class="sb-n">
+            "9"
+          <span class="sb-u">
+            "G"
+          <span class="sb-u">
+            "/"
+          <span class="sb-n">
+            "24"
+          <span class="sb-u">
+            "G"
     <span class="stat-separator">
       "|"
     <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-haspopup="dialog" style="color: var(--watch-61.4-true);" data-tip="4 volumes" aria-label="Free disk space, click for per-drive breakdown" aria-expanded="false">
-      "Disk 61%/120GB free"
+      <span class="sb" data-field="free">
+        <span class="sb-l">
+          "Disk"
+        <span class="sb-n">
+          "61"
+        <span class="sb-u">
+          "%"
+        <span class="sb-u">
+          "/"
+        <span class="sb-n">
+          "120"
+        <span class="sb-u">
+          "GB"
+        <span class="sb-l">
+          "free"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-net" data-tip="Network upload and download" aria-label="Network traffic">
-      <span class="stat-disk-arrow">
-        "↑"
-      "256K"
-      <span class="stat-disk-arrow">
-        "↓"
-      "1.5G"
+      <span class="sb" data-field="net">
+        <span class="stat-disk-arrow sb-l">
+          "↑"
+      <span class="sb" data-field="net">
+        <span class="sb-n">
+          "256"
+        <span class="sb-u">
+          "K"
+      <span class="sb" data-field="net">
+        <span class="stat-disk-arrow sb-l">
+          "↓"
+      <span class="sb" data-field="net">
+        <span class="sb-n">
+          "1.5"
+        <span class="sb-u">
+          "G"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-disk" data-tip="Disk read and write" aria-label="Disk I/O">
-      <span class="stat-disk-arrow stat-label">
-        "R"
-      "2.5M"
-      <span class="stat-disk-arrow stat-label">
-        "W"
-      "512K"
+      <span class="sb stat-label" data-field="io">
+        <span class="stat-disk-arrow sb-l">
+          "R"
+      <span class="sb" data-field="io">
+        <span class="sb-n">
+          "2.5"
+        <span class="sb-u">
+          "M"
+      <span class="sb stat-label" data-field="io">
+        <span class="stat-disk-arrow sb-l">
+          "W"
+      <span class="sb" data-field="io">
+        <span class="sb-n">
+          "512"
+        <span class="sb-u">
+          "K"

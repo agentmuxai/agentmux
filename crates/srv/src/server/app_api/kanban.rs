@@ -281,12 +281,27 @@ fn list_tasks(
     Ok((rows, stamp, false, false, Some(more), None))
 }
 
-/// The board list only: what Tower's tokens and the share panel read.
+/// The board list only: what Tower's tokens, the share panel and the status bar's Factory item read. `factory` says
+/// which boards have a factory record; it is left out when the records cannot be read, as the rest needs none.
 fn boards_only_answer(work: &Store, boards: &[Board], default_board: Option<String>) -> Value {
-    json!({
-        "boards": boards.iter().map(|b| crate::server::work_boards::board_with_history(work, b)).collect::<Vec<_>>(),
-        "default_board": default_board,
-    })
+    let factories: Option<std::collections::HashSet<String>> = match work.factory_records_list() {
+        Ok(records) => Some(records.into_iter().map(|r| r.board_id).collect()),
+        Err(e) => {
+            tracing::warn!(error = %e, "kanban: factory records not read; the board list leaves `factory` out");
+            None
+        }
+    };
+    let boards: Vec<Value> = boards
+        .iter()
+        .map(|b| {
+            let mut row = crate::server::work_boards::board_with_history(work, b);
+            if let Some(factories) = &factories {
+                row["factory"] = factories.contains(&b.id).into();
+            }
+            row
+        })
+        .collect();
+    json!({ "boards": boards, "default_board": default_board })
 }
 
 /// The Needs-you counts only: regular needs by board plus the unavailable-holder groups an episode can cover, and the
@@ -534,7 +549,7 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
         let colors: Vec<Option<String>> = regs.iter().map(|r| r.uid.as_deref().and_then(|u| color_of(&mstore, u))).collect();
         let mut tasks_json = list_tasks_json(&tasks, index_only, &regs, &states, &colors, &unavailable, &names, &accepts);
         if with_steps {
-            add_steps(&work, &tasks, &mut tasks_json, now);
+            add_steps(&work, &tasks, &mut tasks_json, &step_names(&tasks, &regs, &names), now);
         }
         let agents = list_agents_json(&regs, &states, &colors, &unavailable, &names);
         let agent_colors = list_agent_colors(&mstore, &tasks, &regs);
@@ -553,15 +568,32 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
 
 /// The steps each task went through (`work_steps.rs`), written first so they reach now. `tasks` and `rows` are in the
 /// same order.
-fn add_steps(work: &Store, tasks: &[BoardTask], rows: &mut [Value], now: i64) {
+fn add_steps(work: &Store, tasks: &[BoardTask], rows: &mut [Value], who: &Names, now: i64) {
     let ids: Vec<String> = tasks.iter().map(|t| t.item.id.clone()).collect();
     if let Err(e) = work.work_steps_record(&ids, now) {
         tracing::debug!(error = %e, "kanban: steps not written");
     }
     let mut steps = work.work_steps_of(&ids).unwrap_or_default();
+    let mut why = work.autostart_whys().unwrap_or_default();
     for (t, row) in tasks.iter().zip(rows) {
-        row["steps"] = json!(steps.remove(&t.item.id).unwrap_or_default());
+        let mut list = json!(steps.remove(&t.item.id).unwrap_or_default());
+        for step in list.as_array_mut().into_iter().flatten() {
+            if let Some(name) = step["who"].as_str().and_then(|id| who.get(id)).cloned() {
+                step["who_name"] = json!(name);
+            }
+        }
+        row["steps"] = list;
+        if let Some(why) = why.remove(&t.item.id) {
+            row["start_why"] = json!(why);
+        }
     }
+}
+
+/// Agent id to display name, for the agents a task's steps name by id: the open ones, and each task's holder.
+fn step_names(tasks: &[BoardTask], regs: &[AgentRegistration], names: &Names) -> Names {
+    let open = regs.iter().filter_map(|r| Some((r.agent_id.clone(), names.get(r.uid.as_deref()?)?.clone())));
+    let holders = tasks.iter().filter_map(|t| Some((t.item.claimed_by.clone(), names.get(&t.item.claimed_by_uid)?.clone())));
+    open.chain(holders).collect()
 }
 
 /// Where a task's pictures are stored, for the card's thumbnails and the Editor.
@@ -607,9 +639,15 @@ async fn task(state: &AppState, data: &Value) -> Result<Value, String> {
     super::kanban_tokens::mark_not_measured(&state.work_store, &state.mstore, &state.id_store, std::slice::from_mut(&mut t));
     let events = state.work_store.work_events(&t.item.id, 200).map_err(|e| e.to_string())?;
     let accepts = state.work_store.work_recent_accepts(now_ms() - crate::backend::kanban_delegate::REOPEN_WINDOW_MS).unwrap_or_default();
-    let names = names_of(&state.mstore, [t.item.target_agent_uid.as_str(), t.item.claimed_by_uid.as_str()].into_iter());
+    // The open agents too, as the list does: a step can name one that no longer holds the task.
+    let regs = state.reactive_handler.list_agents();
+    let names = names_of(
+        &state.mstore,
+        regs.iter().filter_map(|r| r.uid.as_deref()).chain([t.item.target_agent_uid.as_str(), t.item.claimed_by_uid.as_str()]),
+    );
     let mut out = json!({ "task": task_json(&t, None, None, &accepts, &names), "events": events, "media": media_json(&t.item.id, &state.work_store) });
-    add_steps(&state.work_store, std::slice::from_ref(&t), std::slice::from_mut(&mut out["task"]), now_ms());
+    let who = step_names(std::slice::from_ref(&t), &regs, &names);
+    add_steps(&state.work_store, std::slice::from_ref(&t), std::slice::from_mut(&mut out["task"]), &who, now_ms());
     let gate_marks = super::factory_gates::marks_of_task(&state.work_store, &t, now_ms());
     if !gate_marks.is_empty() {
         out["gate_marks"] = Value::Array(gate_marks);

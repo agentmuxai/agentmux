@@ -201,6 +201,31 @@ async fn boards_only_returns_the_board_list_without_tasks() {
 }
 
 #[tokio::test]
+async fn boards_only_says_which_boards_are_factories() {
+    let state = test_state();
+    act(&state, json!({"action": "create", "title": "Anything", "payload": "do it"})).await.unwrap();
+    let ask = json!({"board": "all", "boards_only": true});
+    let before = list(&state, &ask).await.unwrap();
+    assert_eq!(before["boards"][0]["factory"], false, "{before}");
+    let board_id = before["boards"][0]["id"].as_str().unwrap().to_string();
+    state
+        .work_store
+        .factory_record_put(&crate::backend::storage::work_factory::FactoryRecord {
+            board_id,
+            template: "software".into(),
+            template_version: 1,
+            record: json!({}),
+            rev: 1,
+            created_by: "operator".into(),
+            created_at: 1,
+            updated_at: 1,
+        })
+        .unwrap();
+    let after = list(&state, &ask).await.unwrap();
+    assert_eq!(after["boards"][0]["factory"], true, "{after}");
+}
+
+#[tokio::test]
 async fn index_only_keeps_the_small_link_and_palette_fields_without_payloads() {
     let state = test_state();
     let long = "word ".repeat(2_000);

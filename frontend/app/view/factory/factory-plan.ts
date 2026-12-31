@@ -111,6 +111,13 @@ export function planPatch(
 /** What each factory's page has not saved, by board, so looking elsewhere and coming back loses nothing. */
 const drafts = new Map<string, { steps: StepEdits; gates: GateEdits }>();
 
+/** The plan as the factory works it now: `live` has each step's seat and limit in force, also one a plan can't carry. */
+function inForce(res: { plan: Record<string, unknown>; live?: Record<string, unknown>[] }): FactoryPlan {
+    const plan = res.plan as unknown as FactoryPlan;
+    const live = (res.live ?? []) as unknown as PlanStage[];
+    return { ...plan, stages: plan.stages.map((s) => ({ ...s, ...live.find((l) => l.id === s.id) })) };
+}
+
 /**
  * One factory's plan and the person's unsaved changes to it. `reread` is anything that changes when the factory may have
  * (its history); the plan is read again then, and what is unsaved stays.
@@ -134,7 +141,7 @@ export function useFactoryPlan(slug: () => string, reread: () => unknown) {
         void Promise.resolve()
             .then(() => RpcApi.FactoryExportCommand(TabRpcClient, { board }))
             .then((res) => {
-                if (live) setPlan(res.plan as unknown as FactoryPlan);
+                if (live) setPlan(inForce(res));
             })
             .catch(() => {
                 if (live) setPlan(null);

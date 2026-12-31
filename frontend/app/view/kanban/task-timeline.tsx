@@ -17,9 +17,12 @@ import { duration, endedAt, segmentsOf, stepColours, within, type StepColour, ty
 import "./kanban-stage-colours.scss";
 import "./task-timeline.scss";
 
+/** "Waiting for you" while it runs, "Waited for you" once it is over. */
+const waitWords = (s: TaskSegment) => (s.ongoing ? tr("kanban.time.waiting") : tr("kanban.time.waited"));
+
 /** A part in words, for its tooltip and for someone who can't see the bar. */
 function segmentWords(s: TaskSegment): string {
-    const who = s.waiting ? tr("kanban.time.waiting") : s.who;
+    const who = s.waiting ? waitWords(s) : s.who;
     return [s.stage.name, duration(s.to - s.from), who].filter(Boolean).join(" · ");
 }
 
@@ -91,7 +94,7 @@ export function TaskTime(props: {
                                 <span>{s.stage.name}</span>
                                 <span class="task-time__muted">{[duration(s.to - s.from), s.waiting ? "" : s.who].filter(Boolean).join(" · ")}</span>
                                 <Show when={s.waiting}>
-                                    <Pill tone="warn">{tr("kanban.time.waiting")}</Pill>
+                                    <Pill tone={s.ongoing ? "warn" : "neutral"}>{waitWords(s)}</Pill>
                                 </Show>
                             </li>
                         )}
