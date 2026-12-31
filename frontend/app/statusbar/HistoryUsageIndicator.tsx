@@ -15,6 +15,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import type { HistoryUsage } from "@/types/rpc/HistoryUsage";
 import { formatBytes } from "@/util/format-bytes";
 import { HistoryUsagePopover } from "./HistoryUsagePopover";
+import { Tint } from "./StatusTint";
 
 /** How often the total is asked for again. The server measures at most every five minutes (`FRESH_FOR`), so
  *  this costs a lookup, and a change shows within about that long, not twice it. */
@@ -53,8 +54,10 @@ export const HistoryUsageIndicator = (): JSX.Element => {
                 aria-expanded={open()}
                 data-tip={t("historyUsage.indicatorTip")}
             >
-                <i class="fa-regular fa-clock-rotate-left" aria-hidden="true" />{" "}
-                {usage() ? formatBytes(usage()!.total_bytes) : "…"}
+                <span class="sb" data-field="history">
+                    <i class="fa-regular fa-clock-rotate-left sb-l" aria-hidden="true" />
+                </span>{" "}
+                <Tint field="history" text={usage() ? formatBytes(usage()!.total_bytes) : "…"} />
             </Button>
             <Show when={open()}>
                 <HistoryUsagePopover
