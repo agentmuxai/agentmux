@@ -30,7 +30,9 @@ export interface StartupSequenceDeps {
     send: (payload: string) => Promise<void>;
     /** True while a turn runs (a pane attaching to a headless run): the opening update is not for a working agent. */
     isBusy?: () => boolean;
-    log: (tag: string, text: string, level?: "info" | "error" | "warn") => void;
+    /** True when the opening turn must wait: the agent is recorded as stopped, and sending would start it. */
+    holdWhileStopped?: () => boolean;
+    log:(tag: string, text: string, level?: "info" | "error" | "warn") => void;
 }
 
 /**
@@ -48,6 +50,7 @@ export async function sendStartupSequence(d: StartupSequenceDeps): Promise<void>
         else if (openedByPerson) await d.send(OPENING_SUMMARY_PROMPT).catch((err) => d.log("warn", `opening update failed: ${err}`, "warn"));
         return;
     }
+    if (d.holdWhileStopped?.()) return;
 
     try {
         const agent = d.agent();
