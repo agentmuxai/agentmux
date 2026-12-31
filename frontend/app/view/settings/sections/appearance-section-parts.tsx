@@ -7,6 +7,7 @@ import { Select } from "@/app/element/ui";
 import { For, Show, type JSX } from "solid-js";
 
 import { DEFAULT_THEME_ID, isKnownTheme, THEME_OPTIONS } from "@/app/menu/base-menus";
+import { clampOpacity, OPACITY_STEPS } from "@/app/store/window-opacity/steps";
 import { hostHas } from "@/util/host-caps";
 import { NumberControl, SettingRow, SliderControl, ToggleControl, set } from "../settings-controls";
 import type { APPEARANCE_SETTINGS as AppearanceSettings } from "./appearance-section";
@@ -79,10 +80,8 @@ export function TransparencyRows(props: Rows): JSX.Element {
                     description={rows.opacity.description}
                     control={
                         <SliderControl
-                            min={0.35}
-                            max={1}
-                            step={0.05}
-                            value={(s()["window:opacity"] as number) ?? 0.8}
+                            stops={OPACITY_STEPS}
+                            value={clampOpacity((s()["window:opacity"] as number) ?? 0.8)}
                             onChange={(v) => set("window:opacity", v)}
                         />
                     }

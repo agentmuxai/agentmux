@@ -27,6 +27,7 @@ import { getObjectValue, makeORef } from "./mos";
 import { applyThemeAttrs } from "./theme-scope";
 import { ObjectService, WindowService } from "./services";
 import { activeTabId, muxWindow, windowId } from "./window-identity";
+import { clampOpacity } from "./window-opacity/steps";
 
 type Meta = Record<string, unknown> | null | undefined;
 
@@ -51,11 +52,12 @@ export function hasOwnTheme(windowMeta: Meta): boolean {
  */
 export function opacityFor(windowMeta: Meta, settings: Meta): number {
     const own = windowMeta?.["window:opacity"];
-    if (typeof own === "number") return own;
+    // A value saved when lower ones were offered is shown at the lowest one now.
+    if (typeof own === "number") return clampOpacity(own);
     const seeThrough = !!(settings?.["window:transparent"] || settings?.["window:blur"]);
     if (!seeThrough) return 1.0;
     const dflt = settings?.["window:opacity"];
-    return typeof dflt === "number" ? Math.max(0, Math.min(1, dflt)) : 0.8;
+    return typeof dflt === "number" ? clampOpacity(dflt) : 0.8;
 }
 
 // The choice the person just made in the logo menu. It wins over the meta until its own write comes back, so the

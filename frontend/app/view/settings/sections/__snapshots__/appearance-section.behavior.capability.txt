@@ -45,8 +45,8 @@ hostHas windowTransparency
       <span data-stand="ToggleControl" data-checked="true">
     <div data-stand="SettingRow" data-id="appearance.transparency" data-indent="false" data-label="Window transparency" data-description="Enable background transparency and blur">
       <span data-stand="ToggleControl" data-checked="true">
-    <div data-stand="SettingRow" data-id="appearance.opacity" data-indent="true" data-label="Opacity" data-description="Default window opacity (35–100%), for windows without one of their own (the ☰ menu sets one window's)">
-      <span data-stand="SliderControl" data-min="0.35" data-max="1" data-step="0.05" data-value="0.8">
+    <div data-stand="SettingRow" data-id="appearance.opacity" data-indent="true" data-label="Opacity" data-description="Default window opacity (50–100%), for windows without one of their own (the ☰ menu sets one window's)">
+      <span data-stand="SliderControl" data-stops="0.5 0.55 0.6 0.65 0.7 0.75 0.8 0.85 0.9 0.92 0.94 0.96 0.98 1" data-value="0.8">
     <div data-stand="SettingRow" data-id="appearance.blur" data-indent="true" data-label="Background blur" data-description="Blur the content behind the window">
       <span data-stand="ToggleControl" data-checked="false">
     <div data-stand="SettingRow" data-id="appearance.pane_gap" data-indent="false" data-label="Pane gap size" data-description="Pixels between tiled panes (0–20)">
