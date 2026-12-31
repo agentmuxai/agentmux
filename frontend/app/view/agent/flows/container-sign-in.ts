@@ -20,6 +20,8 @@ import { openOAuthBrowserPane } from "./open-oauth-pane";
 
 /** Longer than srv ever waits: a slow first start of the container, then the person's ten minutes. srv says when it is over. */
 const SIGN_IN_LIMIT_MS = 30 * 60_000;
+/** What the person has once the link is up, as srv counts it. */
+const PERSON_LIMIT_MS = 10 * 60_000;
 const POLL_MS = 500;
 
 export interface ContainerSignInParams {
@@ -62,16 +64,21 @@ export async function signInToContainer(p: ContainerSignInParams): Promise<Login
     });
     const deadlineMs = Date.now() + SIGN_IN_LIMIT_MS;
     let link: string | undefined;
+    // The link and the code box go with the sign-in they belong to, unless the pane has started another since.
+    const ended = (result: LoginConfirmation): LoginConfirmation => {
+        if (latest.get(p.blockId) === mine) p.setAuthUrl(null);
+        return result;
+    };
     while (latest.get(p.blockId) === mine && !p.isCancelled() && Date.now() < deadlineMs) {
         try {
             const s = await RpcApi.AuthPollCommand(TabRpcClient, { sessionId });
-            if (s.status === "success") return { kind: "signed-in", email: null };
-            if (s.status === "failed") return { kind: "error", message: s.error };
+            if (s.status === "success") return ended({ kind: "signed-in", email: null });
+            if (s.status === "failed") return ended({ kind: "error", message: s.error });
             if (s.status === "url-available" && link === undefined && !p.isCancelled()) {
                 link = s.authUrl;
                 sessionsByUrl.set(link, sessionId);
                 p.setAuthUrl(link);
-                p.onWaiting(deadlineMs);
+                p.onWaiting(Date.now() + PERSON_LIMIT_MS);
                 if ((await openOAuthBrowserPane(link, undefined)) === "failed") {
                     p.log("auth", "could not open a browser; copy the link from the box and open it", "warn");
                 }
@@ -83,5 +90,5 @@ export async function signInToContainer(p: ContainerSignInParams): Promise<Login
     }
     // Cancelled, or given up on: this pane leaves the sign-in, which srv ends when no other pane waits for it.
     await RpcApi.AuthCancelCommand(TabRpcClient, { sessionId }).catch(() => {});
-    return { kind: "not-detected", stage: "inapp" };
+    return ended({ kind: "not-detected", stage: "inapp" });
 }

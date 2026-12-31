@@ -100,6 +100,8 @@ export interface UseAgentControllerStatusOptions {
     onRecovered?: (srvRunsIt?: boolean) => void;
     /** A sign-in made here, before any turn, with a message held while signed out: it is to be sent now. */
     onSignedInUnsent?: () => void;
+    /** A sign-in that leaves nothing for the pane to resend: its signed-out state is over. */
+    onSignedInIdle?: () => void;
     /**
      * Returns the pane's current `{rows, cols}` (or undefined if not laid out
      * yet). Forwarded to the launch flow to seed the PTY size at spawn.
@@ -633,6 +635,7 @@ function onContainerSignedIn(c: ControllerCtx, id: number, retryAfterLogin: bool
     setAuthNotice(c, t("containerSignIn.done"));
     if (retryAfterLogin) opts.onRecovered?.(srvRunsIt());
     else if (opts.onSignedInUnsent && refusedSendOf(opts.blockId)) opts.onSignedInUnsent();
+    else opts.onSignedInIdle?.();
 }
 
 function onLoginNotSignedIn(c: ControllerCtx, via: LoginVia, id: number, result: Exclude<LoginConfirmation, { kind: "signed-in" }>) {

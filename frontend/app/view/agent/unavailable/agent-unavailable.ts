@@ -345,6 +345,12 @@ function containerSuffix(f: UnavailableFacts): string | undefined {
     return f.containerOrHeadless ? t("unavailable.sentence.containerSignIn") : undefined;
 }
 
+/** A container Claude agent that needs a sign-in, whichever way srv names it; undefined for every other state. */
+function containerSentence(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts): { sentence: string; suffix?: string } | undefined {
+    if (!f.containerClaude || (kind !== "signed_out" && kind !== "sign_in_expired") || keyRejected(kind, f)) return undefined;
+    return { sentence: t("unavailable.sentence.containerNotSignedIn") };
+}
+
 /** The one sentence for a state, with every placeholder filled. */
 function sentenceFor(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts): { sentence: string; suffix?: string } {
     const provider = f.provider;
@@ -511,7 +517,8 @@ function describeAccount(kind: "no_account" | "sign_in_expired" | "signed_out", 
             ...(failure?.detail ? { rawDetail: failure.detail } : {}),
         };
     }
-    const signedOut = kind === "signed_out";
+    // A container Claude agent is "not signed in" either way: its container may never have had a sign-in to expire.
+    const signedOut = kind === "signed_out" || !!f.containerClaude;
     const signedOutDetail = f.containerClaude
         ? "unavailable.detail.containerSignedOut"
         : notStarted(f) ? "unavailable.detail.notSignedIn" : "unavailable.detail.signedOut";
@@ -526,7 +533,7 @@ function describeAccount(kind: "no_account" | "sign_in_expired" | "signed_out", 
             "details",
             "dismiss",
         ],
-        detail: t(signedOut || f.containerClaude ? signedOutDetail : "unavailable.detail.signInExpired", { provider: f.provider }),
+        detail: t(signedOut ? signedOutDetail : "unavailable.detail.signInExpired", { provider: f.provider }),
         codeLine: codeLineOf(failure),
         dismissible: true,
         dismissKey: `${kind}:${failure?.at ?? ""}`,
@@ -767,7 +774,7 @@ function describeKeyring(): DescribedState {
 }
 
 function describe(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts): UnavailableDescriptor {
-    const { sentence, suffix } = sentenceFor(kind, f);
+    const { sentence, suffix } = containerSentence(kind, f) ?? sentenceFor(kind, f);
     const base = {
         kind,
         sentence,
