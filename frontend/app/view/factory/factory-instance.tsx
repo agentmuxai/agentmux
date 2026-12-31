@@ -295,7 +295,8 @@ function useCardsReread(changed: () => number, onCards: () => boolean, refresh: 
     onCleanup(() => clearTimeout(waiting));
 }
 
-/** A factory the pane was asked to show on its Work tab; a new object each time, so asking again shows it again. */
+/** A factory the pane was asked to show on its Work tab, until the tab has shown it (`used`): the tab is made again each
+ *  time it is opened, and must not be sent back to that factory. */
 function useWorkAsked(ctx: PaneTabHostContext) {
     const [asked, setAsked] = createSignal<{ slug: string } | null>(null);
     createEffect(() => {
@@ -304,7 +305,7 @@ function useWorkAsked(ctx: PaneTabHostContext) {
         setAsked({ slug });
         void ctx.setMeta({ "factory:workOf": null });
     });
-    return asked;
+    return { asked, used: () => void setAsked(null) };
 }
 
 /** The pane's section, kept in its meta as the Drone keeps its own, and left for Factories when a factory is opened. */
@@ -474,7 +475,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
             onSelect={select}
             factories={page()}
             work={
-                <FactoryWork boards={boards()} active={ctx.visibility() === "active"} zoom={paneZoom(ctx.blockId, ctx.meta())} onOpen={openFromWork} asked={workAsked()} />
+                <FactoryWork boards={boards()} active={ctx.visibility() === "active"} zoom={paneZoom(ctx.blockId, ctx.meta())} onOpen={openFromWork} asked={workAsked.asked()} onAsked={workAsked.used} />
             }
         />
     );

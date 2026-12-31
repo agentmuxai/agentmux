@@ -7050,6 +7050,8 @@
     "statusbar.factory.nothing": "Nothing going on",
     "statusbar.factory.more": "and {{n}} more",
     "statusbar.factory.open": "Open Factories",
+    "statusbar.factory.unread": "Could not read the tasks",
+    "statusbar.factory.unreadState": "could not read the tasks",
     "statusbar.dreams.running": "Dreaming {{n}}",
     "statusbar.dreams.retiring": "{{n}} retiring · {{left}}",
     "statusbar.dreams.hours": "{{n}} h",

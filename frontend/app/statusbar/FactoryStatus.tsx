@@ -6,7 +6,7 @@
  * otherwise the most pressing thing that is true of them all. A narrow bar keeps the icon, whose shape says which state
  * it is, and the number (factory-status.scss). A click opens a panel with each factory's tasks, and links to them.
  */
-import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, Show, type Accessor, type JSX } from "solid-js";
 
 import { openDestination } from "@/app/deeplinks/open";
 import { AnchoredPopover } from "@/app/element/anchored-popover";
@@ -17,10 +17,11 @@ import {
     factoryLines,
     openFactoryWork,
     useFactoryBoards,
-    type FactoryLines,
+    type FactoryLine,
     type FactoryState,
 } from "@/app/view/factory/factory-status";
 import { useFactoryWorkItems } from "@/app/view/factory/factory-work-data";
+import type { KanbanBoardInfo } from "@/app/view/kanban/kanban-types";
 import { refitStatusBar } from "./status-bar-fit";
 import { StatusChip } from "./StatusChip";
 import "./factory-status.scss";
@@ -45,35 +46,41 @@ function lineWords(state: FactoryState): string {
     return t("statusbar.factory.lineWorking");
 }
 
-function FactoryBlock(props: { factory: FactoryLines; close: () => void }): JSX.Element {
-    const slug = () => props.factory.board.slug;
-    const more = () => props.factory.lines.length - SHOWN;
+/** One task's line. Kept while its task is listed, so a re-read leaves the keyboard focus where it is. */
+function TaskLine(props: { line: Accessor<FactoryLine | undefined>; open: (num: number) => void }): JSX.Element {
+    const words = () => {
+        const line = props.line();
+        return line ? lineWords(line.state) : "";
+    };
+    return (
+        <Button density="compact" tone="quiet" class="status-factory-panel__line" onClick={() => props.open(props.line()!.item.task.card.num)}>
+            <span class="status-factory-panel__title">{props.line()?.item.task.title}</span>
+            <span class={`status-factory-panel__state status-factory--${props.line()?.state}`}>{words()}</span>
+        </Button>
+    );
+}
+
+function FactoryBlock(props: { board: KanbanBoardInfo; lines: Accessor<FactoryLine[]>; unread: boolean; close: () => void }): JSX.Element {
+    const more = () => props.lines().length - SHOWN;
+    // By task id, a value that stays the same across reads.
+    const ids = createMemo(() => props.lines().slice(0, SHOWN).map((line) => line.item.task.id));
     const go = (open: () => unknown) => {
         props.close();
         void open();
     };
+    const openTask = (num: number) => go(() => openDestination(`agentmux://kanban/board/${props.board.slug}/task/${num}`, PERSON));
     return (
         <div class="status-factory-panel__factory">
-            <div class="status-factory-panel__name">{props.factory.board.name}</div>
-            <Show when={props.factory.lines.length > 0} fallback={<div class="status-factory-panel__nothing">{t("statusbar.factory.nothing")}</div>}>
-                <For each={props.factory.lines.slice(0, SHOWN)}>
-                    {(line) => (
-                        <Button
-                            density="compact"
-                            tone="quiet"
-                            class="status-factory-panel__line"
-                            onClick={() => go(() => openDestination(`agentmux://kanban/board/${slug()}/task/${line.item.task.card.num}`, PERSON))}
-                        >
-                            <span class="status-factory-panel__title">{line.item.task.title}</span>
-                            <span class={`status-factory-panel__state status-factory--${line.state}`}>{lineWords(line.state)}</span>
-                        </Button>
-                    )}
-                </For>
-                <Show when={more() > 0}>
-                    <Button density="compact" tone="quiet" class="status-factory-panel__line" onClick={() => go(() => openFactoryWork(slug()))}>
-                        {t("statusbar.factory.more", { n: String(more()) })}
-                    </Button>
-                </Show>
+            <div class="status-factory-panel__name">{props.board.name}</div>
+            <For each={ids()}>{(id) => <TaskLine line={() => props.lines().find((line) => line.item.task.id === id)} open={openTask} />}</For>
+            <Show when={more() > 0}>
+                <Button density="compact" tone="quiet" class="status-factory-panel__line" onClick={() => go(() => openFactoryWork(props.board.slug))}>
+                    {t("statusbar.factory.more", { n: String(more()) })}
+                </Button>
+            </Show>
+            {/* Not said of tasks that could not be read. */}
+            <Show when={props.lines().length === 0 && !props.unread}>
+                <div class="status-factory-panel__nothing">{t("statusbar.factory.nothing")}</div>
             </Show>
         </div>
     );
@@ -96,8 +103,11 @@ export const FactoryStatus = (): JSX.Element => {
         const found = top();
         return found ? countWords(found.state, found.n) : t("statusbar.factory.name");
     };
-    const label = () => t("statusbar.factory.label", { state: top() ? words() : t("statusbar.factory.quiet") });
-    const present = createMemo(() => boards().length > 0 && work.items() !== null);
+    const quiet = () => (work.error() ? t("statusbar.factory.unreadState") : t("statusbar.factory.quiet"));
+    const label = () => t("statusbar.factory.label", { state: top() ? words() : quiet() });
+    // Nothing is said until the factories' own tasks have been read, or reading them failed.
+    const present = createMemo(() => boards().length > 0 && (work.readFrom() > 0 || work.error() !== ""));
+    const linesOf = (slug: string) => factories().find((factory) => factory.board.slug === slug)?.lines ?? [];
     createEffect(on(present, refitStatusBar, { defer: true }));
 
     const [open, setOpen] = createSignal(false);
@@ -146,7 +156,12 @@ export const FactoryStatus = (): JSX.Element => {
                     aria-label={t("statusbar.factory.panel")}
                 >
                     <div ref={(el) => (body = el)} class="status-factory-panel__body">
-                        <For each={factories()}>{(factory) => <FactoryBlock factory={factory} close={close} />}</For>
+                        <Show when={work.error()}>
+                            <div class="status-factory-panel__unread status-factory--stopped">{t("statusbar.factory.unread")}</div>
+                        </Show>
+                        <For each={boards()}>
+                            {(board) => <FactoryBlock board={board} lines={() => linesOf(board.slug)} unread={work.error() !== ""} close={close} />}
+                        </For>
                         <Button
                             density="compact"
                             icon="industry"

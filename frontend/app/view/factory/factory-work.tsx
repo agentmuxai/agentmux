@@ -224,18 +224,19 @@ function WorkFilters(props: { boards: KanbanBoardInfo[]; factory: Choice; by: Ch
     );
 }
 
-/** The filters' own state. A factory asked for is shown, over whatever they say, each time one is asked. */
-function useWorkFilterState(asked: () => { slug: string } | null | undefined) {
+/** The filters' own state. A factory asked for is shown, over whatever they say, and `used` is then told. */
+function useWorkFilterState(props: { asked?: { slug: string } | null; onAsked?: () => void }) {
     const [factory, setFactory] = createSignal("");
     const [by, setBy] = createSignal("all");
     const [result, setResult] = createSignal("all");
     const [range, setRange] = createSignal("7d");
     createEffect(() => {
-        const found = asked();
+        const found = props.asked;
         if (!found) return;
         setFactory(found.slug);
         setBy("all");
         setResult("all");
+        props.onAsked?.();
     });
     return { factory, setFactory, by, setBy, result, setResult, range, setRange };
 }
@@ -247,8 +248,10 @@ export function FactoryWork(props: {
     onOpen: (slug: string) => void;
     /** A factory to show the tasks of, over whatever the filters say. */
     asked?: { slug: string } | null;
+    /** The factory asked for has been shown. */
+    onAsked?: () => void;
 }): JSX.Element {
-    const { factory, setFactory, by, setBy, result, setResult, range, setRange } = useWorkFilterState(() => props.asked);
+    const { factory, setFactory, by, setBy, result, setResult, range, setRange } = useWorkFilterState(props);
     const [selected, setSelected] = createSignal<string | null>(null);
     const [view, setView] = createSignal("list");
     const work = useFactoryWorkItems(() => props.boards, range, () => props.active);
