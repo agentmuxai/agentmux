@@ -415,6 +415,29 @@ describe("KeyValueEditor", () => {
     });
 });
 
+describe("SliderControl while it is being moved", () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it("keeps the thumb when an earlier write comes back late, then follows the saved value again", () => {
+        const [value, setValue] = createSignal(0);
+        const { container } = render(() => <SliderControl min={0} max={10} step={1} value={value()} onChange={vi.fn()} />);
+        const input = container.querySelector("input") as HTMLInputElement;
+
+        fireEvent.input(input, { target: { value: "1" } });
+        vi.advanceTimersByTime(200);
+        fireEvent.input(input, { target: { value: "2" } });
+        setValue(1); // the first write, coming back
+        expect(input.value).toBe("2");
+
+        vi.advanceTimersByTime(200);
+        setValue(2);
+        vi.advanceTimersByTime(1100);
+        setValue(7); // changed from somewhere else
+        expect(input.value).toBe("7");
+    });
+});
+
 describe("SliderControl with stops", () => {
     beforeEach(() => vi.useFakeTimers());
     afterEach(() => vi.useRealTimers());
