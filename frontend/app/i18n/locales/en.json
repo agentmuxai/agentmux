@@ -3029,6 +3029,7 @@
     "shutdownPending.nowTitle": "Don't wait for the countdown: do it now",
     "countdown.noAnswer": "No answer to “{{action}}” yet. Press it again.",
     "settingNotSaved.title": "Setting not saved",
+    "paneColorNotSaved.title": "Color not saved",
     "countdown.didNotGoThrough": "“{{action}}” didn't go through. Press it again. ({{reason}})",
     "streamParser.unprovenSender": "a local program (unproven)",
     "streamParser.waitingForAnswer": "Waiting for your answer",
