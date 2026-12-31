@@ -1,5 +1,48 @@
 # AgentMux Version History
 
+## 0.60.105 — 2026-12-31
+
+- Status bar: each field has its own colour, numbers are bright and units dimmer, checked in every theme
+- A Factory item in the status bar shows what waits for you, what stopped and what is being worked, and opens the tasks
+- Agent pane: tool calls stand out from the conversation on a clearly visible backdrop, and rows after each other read as one block
+- A pane colour or backdrop pick now shows at once, and is saved behind; a save that fails puts the old one back and says so
+- A new border colour no longer replaces a backdrop picked for that pane: the backdrop follows the border only if it was the old border's hue
+- Agent pane: a file named on a tool call is now a link that opens it in the Editor
+- An agent AgentMux stopped by itself keeps hearing: review and CI notices reach it, and one from your own computers, your approved installs or a signed review starts it; other cloud messages wait for it up to a day
+- An idle agent is not stopped while its session still runs a subagent or workflow, or, for up to 4 hours, has a timer set
+- The memory a stopped agent frees and the reserve for a new one use measured figures (0.25 GB freed, 1 GB kept for a start), so a stop that can't free enough isn't made
+- Factory: a new pane with your factories as cards, one factory's steps, checks, schedule and history, and a Work tab listing the factories' tasks as a list or a timeline
+- A task added to a factory's board is given to one of its agents; the Work tab says why when it can't be
+- A scheduled message refused at sign-in or a usage limit is kept and sent again, and its run waits for it
+- A scheduled message whose turn was refused for the sign-in no longer shows as done
+- An agent keeps its notes when its account changes: the new memory folder is filled before it starts, a shared folder's notes are copied across, and a note not there yet is no longer logged as deleted
+- Headless: a browser's sign-in now lasts up to 30 days instead of 7, and still ends after 12 hours without use (a sign-in that is still good at the update gets the 30 days too, counted from when you confirmed it); when it has ended, the page says why instead of naming a restart
+- A message that comes through the cloud for an agent that is out of quota or signed out no longer starts a turn that fails, and the agent is told when it may have missed some
+- Fixes for your files: a line you wrote in a repository's exclude list is kept, a stopped move's archive is not deleted, recovered history keeps your short messages, and two agents starting in one folder no longer trip over its skill files
+- A task's steps over time are saved, and kept after its history is trimmed
+- A renamed factory board no longer reads as a lost job, a lost role is named, and a reopened released task is not named at Tried.
+- Kanban: a stopped agent that runs one process per turn is shown as stopped, not idle, and an open board hears of a stop at once
+- The missing Vault key message names the command that fits how the server runs, and no Headless command in the desktop app
+- An agent's download in a browser pane is saved into its own downloads folder instead of opening a Save As window, also in a Personal pane (Windows and macOS) and for an agent with no working directory set
+- A pane with half-written text (a Kanban task, a memory entry, a drone, a broadcast, a form) asks before it is moved to another window tab, or fetched by a Shortcuts tile, instead of dropping the text
+- A window left alone no longer reloads itself over a half-written form (an instruction set, a skill, an MCP server, a note on a Kanban task, an answer)
+- A half-written MCP server in Connectors, or instruction set in Settings, is still there after a second tab is opened in the pane
+- A click in a message box that shows a blinking cursor but takes no keys now asks for the keyboard
+- A half-written message is kept when you press Up, edit an older one and then quit, upgrade or close the window
+- A message held for an agent on another computer is reported delivered only once that computer says its agent has it, and is not reported expired while that computer has it
+- A message from another agent that Claude had not yet acted on is no longer lost when its pane is closed or it is shut down
+- A replaced person ID is not counted as you
+- Factory: an exported plan stays usable after a limit change, History says which step or check changed and records Factory wip, and small fixes to the History box, task bars, step colours and the task field
+- A closed pipe ends the agentmux command quietly
+- Window opacity: finer steps at the top (100, 98, 96, 94, 92, 90, then every 5) and nothing below 50%
+- The built-in foreman instructions now say the rules and instructions are the foreman's to keep, without being asked
+- Agents that aren't Claude: a changed Global Memory rule reaches them at their next start, not only at their first launch
+- Settings sliders no longer jump back while being moved with the arrow keys, and the window opacity slider reads out the value it shows
+- Two tests no longer depend on a date in January 2027
+- A browser layout test with a short page limit no longer fails when the browser is slow to start
+- Development packages js-yaml, ws and minimatch updated past newly published security advisories
+- CI and preflight stop a new code comment that is a long paragraph, doc comments included
+
 ## 0.60.104 — 2026-12-30
 
 - A container agent cannot gain privileges inside its container; its container is made anew once at its next start: its workspace, sessions and caches stay, and a container AgentMux replaces on its own is kept, stopped, so that other files can be copied out of it
