@@ -11,6 +11,7 @@ import { atoms, pushNotification } from "@/app/store/global";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { openInEditorPaneOnScreen } from "@/app/util/editor-open";
+import { showOpenedPane } from "@/app/util/show-opened-pane";
 import type { MediaOwner } from "./local-media";
 import { openMessageFile } from "./open-message-file";
 import { openKanbanTask } from "@/app/util/open-kanban-task";
@@ -41,16 +42,12 @@ async function inAgentFolder(path: string): Promise<boolean> {
     }
 }
 
-/** A file in the Editor, a folder in Files. Whatever isn't there is left for the Editor to say so. With
- *  `floating` (a Ctrl+click), in a window of its own rather than a tab of the Editor on screen. A path in a
- *  container agent's folder is never given to the Editor on screen, which would read the path itself: srv
- *  opens it (`from_link`), and when it refuses, the person is told why. */
-export async function openPathLink(path: string, opts: { floating?: boolean; owner?: MediaOwner } = {}): Promise<void> {
-    // A link in a container agent's message names a path of the agent's own folders: srv finds it there and opens it
-    // (a file as a read-only copy, a folder confined to it), and refuses any other path with the reason. Nothing here
-    // reads the path, and a message with no pane to name opens nothing.
+/** A file in the Editor (at `line`), a folder in Files; `floating` is a window of its own. A path in a container
+ *  agent's folder is never given to the Editor on screen, which would read it: srv opens it, or says why not. */
+export async function openPathLink(path: string, opts: { floating?: boolean; owner?: MediaOwner; line?: number } = {}): Promise<void> {
+    // From a container agent: nothing here reads the path.
     if (opts.owner?.confined) {
-        openMessageFile(path, opts.owner.blockId, { floating: opts.floating });
+        openMessageFile(path, opts.owner.blockId, { floating: opts.floating, line: opts.line });
         return;
     }
     const tab_id = atoms.activeTabId();
@@ -58,11 +55,13 @@ export async function openPathLink(path: string, opts: { floating?: boolean; own
     const agents = await inAgentFolder(path);
     try {
         if (await isFolder(path)) {
-            await RpcApi.PaneOpenCommand(TabRpcClient, { view: "files", tab_id, ...open }, {});
+            const files = await RpcApi.PaneOpenCommand(TabRpcClient, { view: "files", tab_id, ...open }, {});
+            if (!opts.floating) await showOpenedPane(files);
             return;
         }
-        if (!agents && !opts.floating && (await openInEditorPaneOnScreen(path))) return;
-        await RpcApi.PaneOpenCommand(TabRpcClient, { view: "editor", tab_id, ...open }, {});
+        if (!agents && !opts.floating && (await openInEditorPaneOnScreen(path, { line: opts.line }))) return;
+        const opened = await RpcApi.PaneOpenCommand(TabRpcClient, { view: "editor", tab_id, ...open, ...(opts.line ? { line: opts.line } : {}) }, {});
+        if (!opts.floating) await showOpenedPane(opened);
     } catch (err) {
         if (agents) {
             pushNotification({
