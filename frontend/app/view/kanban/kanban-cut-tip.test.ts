@@ -23,10 +23,12 @@ const resize = vi.hoisted(() => {
     return fire;
 });
 
+// How often a height was asked for: each ask after a write lays the board out again.
+let reads = 0;
 function title(shown: number, whole: number): HTMLElement {
     const el = document.createElement("span");
     Object.defineProperty(el, "clientHeight", { value: shown });
-    Object.defineProperty(el, "scrollHeight", { value: whole, configurable: true });
+    Object.defineProperty(el, "scrollHeight", { get: () => (reads++, whole) });
     document.body.appendChild(el);
     return el;
 }
@@ -43,12 +45,14 @@ describe("tipWhenCut", () => {
             tipWhenCut(whole, () => "Short");
             return d;
         });
+        await new Promise(requestAnimationFrame);
+        expect(reads).toBe(0); // making a card measures nothing: the observer does, after layout
         resize[0](cut);
         resize[0](whole);
         expect(cut.dataset.hoverTip).toBe("A long title");
         expect(whole.dataset.hoverTip).toBeUndefined();
         setWords("Another long title");
-        await Promise.resolve();
+        await new Promise(requestAnimationFrame);
         expect(cut.dataset.hoverTip).toBe("Another long title");
         dispose();
     });
