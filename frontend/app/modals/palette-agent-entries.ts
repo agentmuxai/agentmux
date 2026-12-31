@@ -88,6 +88,7 @@ export function remoteAgentEntries(rows: readonly RemoteRow[], go: (row: RemoteR
             id: `agent:remote:${section.key}/${agent.name}`,
             label: agent.name,
             category: AGENT_CATEGORY,
+            elsewhere: true,
             icon: agent.provider ? undefined : "robot",
             provider: agent.provider || undefined,
             detail: [section.title, seat, state].filter(Boolean).join(" · "),

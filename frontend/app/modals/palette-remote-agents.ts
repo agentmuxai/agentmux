@@ -3,7 +3,7 @@
 
 /*
  * The palette's agents on the person's other computers: the rows the Fleet pane lists, and what a click there
- * does. Read after the palette has painted and kept for the life of the window, so opening it waits for nothing.
+ * does. Read after the palette has painted, each time it is shown, so opening it waits for nothing.
  */
 
 import { t } from "@/app/i18n/i18n";
@@ -12,7 +12,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { isOpenable, remoteRows, remoteSections, type RemoteRow, type SwarmOtherInstances } from "@/app/view/swarm/swarm-remote";
 import { afterPaint } from "@/perf/instant-path";
-import { createSignal, onMount } from "solid-js";
+import { createEffect, createSignal, on, onMount } from "solid-js";
 
 /** Agents that choosing can act on: of a computer seen lately that is paired with this one, or is the person's own. */
 export function offeredRows(data: SwarmOtherInstances | null | undefined): RemoteRow[] {
@@ -42,9 +42,12 @@ async function load(): Promise<void> {
     }
 }
 
-/** The other computers' agents: the last ones read, refreshed after the palette opens. Call inside a component. */
-export function useRemoteAgentRows(): () => RemoteRow[] {
-    onMount(() => afterPaint(() => void load()));
+/** The other computers' agents: the last ones read. Call inside a component, with whether the palette is shown. */
+export function useRemoteAgentRows(live: () => boolean): () => RemoteRow[] {
+    const refresh = () => afterPaint(() => void load());
+    onMount(refresh);
+    // The palette is built once and kept hidden: every showing reads again.
+    createEffect(on(live, (shown) => shown && refresh(), { defer: true }));
     return rows;
 }
 

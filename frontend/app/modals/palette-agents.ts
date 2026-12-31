@@ -102,9 +102,9 @@ function useAgentSeats(): () => SeatMap {
 }
 
 /** The palette's agent entries, following the runtime rows and the definitions. Call inside a component. */
-export function usePaletteAgents(): () => CommandEntry[] {
+export function usePaletteAgents(live: () => boolean = () => true): () => CommandEntry[] {
     const rows = sharedAgentRuntime().rows;
     const seats = useAgentSeats();
-    const remote = useRemoteAgentRows();
+    const remote = useRemoteAgentRows(live);
     return createMemo(() => [...agentEntries(rows(), seats(), goToAgent), ...remoteAgentEntries(remote(), goToRemoteAgent)]);
 }
