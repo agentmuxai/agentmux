@@ -25,7 +25,7 @@ use crate::backend::storage::job_runs::{reason, state, JobRun};
 pub const KEPT: &str = "kept";
 
 /// Whether `run` is running with a kept message that has not landed: nothing follows its turn yet.
-fn with_agent(run: &JobRun) -> bool {
+pub(super) fn with_agent(run: &JobRun) -> bool {
     run.state == state::RUNNING
         && run.ended_at_ms.is_none()
         && run.links.get(KEPT).is_some()

@@ -116,6 +116,13 @@ pub(super) enum QueueDrainClaim {
     RetryFlush,
 }
 
+/// One message written alone into an idle program has a turn of its own, which a stop of its run may end.
+pub(super) fn mark_own_turn(written: &[Deferred], was_active: bool) {
+    if let [only] = written {
+        only.record.origin.copy.own_turn(!was_active);
+    }
+}
+
 impl PersistentInner {
     /// Whether anything waits in the deferred queue. What does, says when it is written (`reactive::queued_copy`).
     pub(super) fn still_queued(&self) -> bool {
@@ -159,6 +166,7 @@ impl PersistentInner {
             unread.retain(|u| self.sent.give_again_once(u.seq));
         }
         for u in unread.into_iter().rev() {
+            u.record.origin.copy.own_turn(false);
             let again = QueuedMessage { seq: u.seq, json_str: u.line, already_persisted: true, record: Some(u.record) };
             self.pending_send_messages.push_front(again);
         }

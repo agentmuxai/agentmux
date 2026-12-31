@@ -596,6 +596,19 @@ async fn a_kept_message_is_the_holds_to_decide_and_an_ended_run_sends_none() {
     assert_eq!(rig.sched.held_send(&id), HeldSend::Dropped);
 }
 
+/// The sweep asks about a run it listed as waiting and the replay has sent meanwhile: that ends nothing, paused or not.
+#[tokio::test(flavor = "multi_thread")]
+async fn asking_about_a_run_whose_message_is_with_its_agent_changes_nothing() {
+    use crate::backend::cron::HeldSend;
+    let (rig, job) = kept_job("j-asked");
+    rig.store.cron_create(&job).unwrap();
+    let id = rig.sched.fire(&job, Slot::Scheduled(agentmux_common::time::now_ms())).await.run_id.unwrap();
+    rig.store.cron_set_enabled("j-asked", false).unwrap();
+
+    assert_eq!(rig.sched.held_send(&id), HeldSend::Go);
+    assert_eq!(said(&rig, &id), (state::RUNNING.to_string(), String::new(), false));
+}
+
 /// Two runs of one job, both with the agent, both given back: the job keeps one waiting copy, the first.
 #[tokio::test(flavor = "multi_thread")]
 async fn of_two_overlapping_messages_given_back_one_waits() {

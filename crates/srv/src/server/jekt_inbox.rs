@@ -80,6 +80,9 @@ pub(crate) async fn inbox(state: &AppState, uid: &str, peek: bool) -> Result<Inb
     for row in &rows {
         // A job's message is handed out only when the replay would send it, and as the replay would.
         let mut proven = request_from_held(row);
+        if !peek {
+            super::job_actions::given_back(state, row);
+        }
         let go = match super::job_actions::held_send(state, row) {
             crate::backend::cron::HeldSend::Go => super::job_actions::prove_from_schedule(state, row, &mut proven),
             crate::backend::cron::HeldSend::Wait => false,

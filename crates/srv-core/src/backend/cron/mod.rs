@@ -895,12 +895,19 @@ impl CronScheduler {
         delivered
     }
 
+    /// Whether `fired`'s message went to its agent: delivered, or written or queued there and kept until acted on.
+    pub fn reached_its_agent(&self, fired: &Fired) -> bool {
+        match (&fired.outcome, &fired.run_id) {
+            (Some(FireOutcome::Delivered { .. }), _) => true,
+            (Some(FireOutcome::Held), Some(id)) => self.runs().is_some_and(|runs| runs.message_with_agent(id)),
+            _ => false,
+        }
+    }
+
     /// Whether the held message with id `run_id` may be sent now. One that is a run's whose job was paused or deleted
     /// is taken back here, so asking is enough to drop it. Any message that is not a job run's goes.
     pub fn held_send(&self, run_id: &str) -> HeldSend {
         let (Some(runs), Some(jobs_store)) = (self.runs(), &self.jobs_store) else { return HeldSend::Go };
-        // The hold is asked about it, so no queue has it: a run still running with it is recorded as waiting first.
-        runs.message_returned(run_id);
         let Ok(run) = runs.store().job_run_get(run_id) else { return HeldSend::Wait };
         let Some(run) = run else { return HeldSend::Go };
         let waits = run.state == job_runs::state::PENDING && run.reason == job_runs::reason::HELD && run.ended_at_ms.is_none();

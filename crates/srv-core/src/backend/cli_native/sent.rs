@@ -210,7 +210,12 @@ impl SentPrompts {
 
     /// The turn ended. `refused`: before doing anything, for the sign-in, the account or the API being unreachable.
     pub fn turn_ended(&self, refused: bool) {
-        self.sent().end_taken(|copy| if refused { copy.refused() } else { copy.written() });
+        let mut g = self.sent();
+        g.end_taken(|copy| if refused { copy.refused() } else { copy.written() });
+        // Written behind the turn that ended, and nothing else waits: the next turn is its own.
+        if let (1, Some(next)) = (g.unread.len(), g.unread.front()) {
+            g.owed.iter().filter(|o| o.uuid == next.uuid).for_each(|o| o.copy.own_turn(true));
+        }
     }
 
     /// The person pressed Stop: what was taken up is in the conversation, and is not given again.

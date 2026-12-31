@@ -250,6 +250,13 @@ pub(crate) fn is_a_jobs(row: &HeldJekt) -> bool {
         && serde_json::from_str::<serde_json::Value>(&row.wan_json).is_ok_and(|kept| kept["drone"]["job_run_id"] == row.request_id.as_str())
 }
 
+/// The caller holds `row`'s claim, so no queue has it: a run still running with it waits again.
+pub(crate) fn given_back(state: &AppState, row: &HeldJekt) {
+    if let Some(runs) = state.cron_scheduler.runs().filter(|_| is_a_jobs(row)) {
+        runs.message_returned(&row.request_id);
+    }
+}
+
 /// Whether the held message `row` may be sent now: a job's is taken back once its job is paused or deleted.
 pub(crate) fn held_send(state: &AppState, row: &HeldJekt) -> crate::backend::cron::HeldSend {
     use crate::backend::cron::HeldSend;

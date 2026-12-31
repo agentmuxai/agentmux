@@ -154,6 +154,7 @@ async fn fired_to(agent: &Agent) -> (String, String) {
     let job = state.mstore.cron_get(&id).unwrap().unwrap();
     let slot = crate::backend::cron::Slot::Scheduled(agentmux_common::time::now_ms());
     let fired = state.cron_scheduler.fire(&job, slot).await;
+    assert!(state.cron_scheduler.reached_its_agent(&fired), "{fired:?}");
     let run_id = fired.run_id.clone().expect("a run id");
     let deadline = Instant::now() + Duration::from_secs(30);
     while heard(agent, PROMPT) != 1 {
@@ -317,6 +318,72 @@ async fn a_job_paused_while_its_message_is_read_sends_nothing_more_when_refused(
     let run = run_of(&agent, &run_id);
     assert_eq!((run.reason.as_str(), run.ended_at_ms.is_some()), (reason::PAUSED, true));
     assert!(agent.state.mstore.jekt_held_unread_get(&agent.uid, &run_id).unwrap().is_none());
+    let _ = agent.cli.stop_process(true);
+}
+
+/// The agent's pane, interrupted by the job's ledger.
+fn interrupts(agent: &Agent) -> Arc<std::sync::Mutex<Vec<String>>> {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    agent.state.cron_scheduler.runs().unwrap().install_interrupt(Arc::new(move |block: &str| sink.lock().unwrap().push(block.to_string())));
+    seen
+}
+
+/// `cancel_other`: the run being replaced takes its queued message with it, so no turn starts with it.
+// The drone host of a test build is the test thread's own.
+#[tokio::test]
+async fn a_run_replaced_by_the_next_takes_its_queued_message_with_it() {
+    let Some(agent) = signed_out_agent().await else { return };
+    let (state, interrupted) = (&agent.state, interrupts(&agent));
+    let extra = json!({ "prompt": PROMPT, "target": agent.uid.trim_start_matches("uid-"), "target_uid": agent.uid });
+    let mut job = state.mstore.cron_get(&create(state, &agent.owner, extra).await).unwrap().unwrap();
+    job.policy.overlap = crate::backend::jobs::definition::Overlap::CancelOther;
+    let runs = state.cron_scheduler.runs().unwrap();
+    let admit = |slot| match runs.admit_cron(&job, "schedule", Some(slot), "scheduler") {
+        crate::backend::jobs::admission::Admission::Run(id) => id,
+        _ => panic!("the run did not start"),
+    };
+    let now = agentmux_common::time::now_ms();
+    let first = admit(now - 60_000);
+    assert!(runs.message_kept(&first, None));
+    let (copy, ticket) = crate::backend::reactive::queued_copy::QueuedCopy::new();
+    copy.queued();
+    let request = crate::backend::reactive::types::InjectionRequest {
+        target_agent: agent.uid.clone(),
+        message: PROMPT.into(),
+        source_agent: Some("someone".into()),
+        delivery_tier: Some("host".into()),
+        ..Default::default()
+    };
+    crate::server::jekt_queued::keep(state, &request, &first, &agent.uid, ticket);
+    assert!(!copy.is_over());
+
+    admit(now);
+    assert!(copy.is_over(), "no turn starts with the replaced run's message");
+    assert!(interrupted.lock().unwrap().is_empty(), "no turn had it");
+    crate::server::jekt_queued::settle(state).await;
+    assert!(state.mstore.jekt_held_unread_get(&agent.uid, &first).unwrap().is_none());
+    let _ = agent.cli.stop_process(true);
+}
+
+/// A time limit reaches a turn that has the run's message and has said nothing yet.
+// The drone host of a test build is the test thread's own.
+#[tokio::test]
+async fn a_time_limit_interrupts_the_messages_own_silent_turn() {
+    let Some(agent) = signed_out_agent().await else { return };
+    let interrupted = interrupts(&agent);
+    busy(&agent);
+    let (job_id, run_id) = fired_to(&agent).await;
+    let state = &agent.state;
+    let mut job = state.mstore.cron_get(&job_id).unwrap().unwrap();
+    job.policy.timeout_minutes = Some(1);
+    state.mstore.cron_update_definition(&job).unwrap();
+    let started = agentmux_common::time::now_ms() - 120_000;
+    assert!(state.identity_store.job_run_set_kept(&run_id, started).unwrap());
+
+    assert_eq!(state.cron_scheduler.runs().unwrap().enforce_timeouts(), 1);
+    assert_eq!(*interrupted.lock().unwrap(), vec![agent.block.clone()]);
+    assert_eq!(run_of(&agent, &run_id).infra, infra::TIMEOUT);
     let _ = agent.cli.stop_process(true);
 }
 

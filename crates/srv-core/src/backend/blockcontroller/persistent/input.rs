@@ -251,7 +251,7 @@ impl PersistentSubprocessController {
             // failure, the one entry written is an older queued one and this
             // message was taken back (#4401).
             let label = if failure.is_none() && written.len() == 1 { origin } else { None };
-            let was_active = (!written.is_empty()).then(|| self.mark_turn_active_locked_from(label));
+            let was_active = (!written.is_empty()).then(|| self.mark_turn_active_locked_from(label)).inspect(|active| super::queued::mark_own_turn(&written, *active));
             (written, was_active, inner.still_queued(), failure)
         };
         // Anything still queued needs a guaranteed way out. Called after EVERY
@@ -585,7 +585,9 @@ impl PersistentSubprocessController {
                     return WatchdogStep::Continue;
                 }
                 // Flip inside the lock, exactly as the send path does.
-                (Some((written, self.mark_turn_active_locked())), Vec::new())
+                let was_active = self.mark_turn_active_locked();
+                super::queued::mark_own_turn(&written, was_active);
+                (Some((written, was_active)), Vec::new())
             }
         };
 

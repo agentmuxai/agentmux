@@ -187,6 +187,8 @@ pub struct RunLedger {
     /// delivery lands these count as running.
     pending_claims: std::sync::Mutex<std::collections::HashMap<String, String>>,
     interrupt: std::sync::OnceLock<BlockHook>,
+    /// Takes back a run's kept message, by run id, before it has landed (`install_call_back`).
+    call_back: std::sync::OnceLock<BlockHook>,
     worker_stop: std::sync::OnceLock<BlockHook>,
     /// How to ask another channel's instance to stop a run it follows (`remote.rs`).
     remote_stop: std::sync::OnceLock<remote::RemoteStopHook>,
@@ -238,6 +240,7 @@ impl RunLedger {
                 jobs: std::sync::OnceLock::new(),
                 pending_claims: std::sync::Mutex::default(),
                 interrupt: std::sync::OnceLock::new(),
+                call_back: std::sync::OnceLock::new(),
                 worker_stop: std::sync::OnceLock::new(),
                 remote_stop: std::sync::OnceLock::new(),
                 caps: std::sync::OnceLock::new(),
@@ -843,6 +846,8 @@ impl RunLedger {
         }
         if closed > 0 {
             tracing::info!(count = closed, "jobs: closed runs left open by the restart");
+        }
+        if !jobs.is_empty() {
             self.changed("");
             for job_id in jobs {
                 self.changed(&job_id);
