@@ -36,7 +36,8 @@ which opens the Work tab filtered to it.
   its own.
 - Every state is in words as well as colour. It is reached and used by keyboard and read by a screen reader like the other
   items.
-- It reads when the work queue changes, at most once in a few seconds, not on a timer. The board list says which boards are
+- It reads when the work queue changes, at most once in a few seconds, and every 30 seconds, because an agent that starts to
+  wait or is answered changes no queue. It reads nothing while nobody can see the window. The board list says which boards are
   factories, so finding them is one read.
 
 ## Not in this version

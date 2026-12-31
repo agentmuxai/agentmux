@@ -16,7 +16,9 @@ import {
     FACTORY_STATES,
     factoryLines,
     openFactoryWork,
+    STATUS_POLL_MS,
     useFactoryBoards,
+    useWindowSeen,
     type FactoryLine,
     type FactoryState,
 } from "@/app/view/factory/factory-status";
@@ -87,12 +89,9 @@ function FactoryBlock(props: { board: KanbanBoardInfo; lines: Accessor<FactoryLi
 }
 
 export const FactoryStatus = (): JSX.Element => {
-    const boards = useFactoryBoards();
-    const work = useFactoryWorkItems(
-        boards,
-        () => "24h",
-        () => true
-    );
+    const seen = useWindowSeen();
+    const boards = useFactoryBoards(seen);
+    const work = useFactoryWorkItems(boards, () => "24h", seen, STATUS_POLL_MS);
     const factories = createMemo(() => factoryLines(boards(), work.items() ?? [], work.now()));
     const top = createMemo(() => {
         const lines = factories().flatMap((factory) => factory.lines);

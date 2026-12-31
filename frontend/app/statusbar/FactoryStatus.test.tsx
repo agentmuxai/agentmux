@@ -15,6 +15,9 @@ const world = vi.hoisted(() => ({
     /** Why reading a board's tasks fails, or "". */
     fails: "",
     moved: [] as (() => void)[],
+    level: "active",
+    attention: [] as ((level: string) => void)[],
+    reads: 0,
 }));
 const opened = vi.hoisted(() => vi.fn());
 const metaSet = vi.hoisted(() => vi.fn());
@@ -26,6 +29,13 @@ vi.mock("@/app/store/mps", () => ({
     },
 }));
 vi.mock("./status-bar-fit", () => ({ refitStatusBar: () => {} }));
+vi.mock("@/app/attention/attention", () => ({
+    attentionLevel: () => world.level,
+    onAttention: (listener: (level: string) => void) => {
+        world.attention.push(listener);
+        return () => undefined;
+    },
+}));
 vi.mock("@/app/deeplinks/open", () => ({
     openDestination: async (...args: unknown[]) => {
         opened(...args);
@@ -37,6 +47,7 @@ vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
         KanbanListCommand: (_client: unknown, req: { boards_only?: boolean }) => {
+            world.reads += 1;
             if (req.boards_only) return Promise.resolve({ boards: world.boards });
             return world.fails ? Promise.reject(new Error(world.fails)) : Promise.resolve({ tasks: world.tasks });
         },
@@ -73,6 +84,9 @@ beforeEach(() => {
     world.tasks = [];
     world.fails = "";
     world.moved = [];
+    world.level = "active";
+    world.attention = [];
+    world.reads = 0;
 });
 
 afterEach(() => {
@@ -141,6 +155,31 @@ describe("FactoryStatus", () => {
             await vi.advanceTimersByTimeAsync(6_000);
             await screen.findByText("task 1, renamed");
             expect(document.activeElement).toBe(line);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("says an agent has started to wait, which moves no queue, and reads nothing for a window nobody sees", async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+            world.tasks = [task("claimed")];
+            render(() => <FactoryStatus />);
+            await waitFor(async () => expect((await chip()).textContent).toContain("1 working"));
+            const see = (level: string) => {
+                world.level = level;
+                world.attention.forEach((listener) => listener(level));
+            };
+            see("away");
+            const before = world.reads;
+            world.tasks = [{ ...(world.tasks[0] as KanbanTask), holder: { state: "waiting" } } as KanbanTask];
+            await vi.advanceTimersByTimeAsync(65_000);
+            expect(world.reads).toBe(before);
+            see("active");
+            await waitFor(async () => expect((await chip()).textContent).toContain("1 waiting for you"));
+            world.tasks = [{ ...(world.tasks[0] as KanbanTask), holder: { state: "working" } } as KanbanTask];
+            await vi.advanceTimersByTimeAsync(31_000);
+            await waitFor(async () => expect((await chip()).textContent).toContain("1 working"));
         } finally {
             vi.useRealTimers();
         }
