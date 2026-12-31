@@ -25,6 +25,13 @@ $tool-name-colors: (
     "other": var(--secondary-text-color),
 );
 
+// A tool call's backdrop: the text colour mixed over whatever the pane shows, so it reads on every theme, pane colour
+// and see-through pane. What has to hide the text under it mixes the same share into the pane colour.
+$tool-backdrop-share: 14%;
+$tool-backdrop: color-mix(in srgb, var(--main-text-color) $tool-backdrop-share, transparent);
+$tool-backdrop-hover: color-mix(in srgb, var(--main-text-color) 17%, transparent);
+$tool-bar-width: 3px;
+
 // The default look of a meta row: a divider, notice, pill or card that is context
 // about the conversation rather than part of it. Small and quiet. The pane's own
 // size (--font-agent-size, 15px) is for conversation text, and an element that sets
@@ -300,26 +307,26 @@ $tool-name-colors: (
         // (docs/specs/SPEC_TOOL_OVERLAY_AND_SCROLL_ON_TYPE_2026_04_13.md §2).
         position: relative;
         border: none;
-        border-left: 2px solid var(--border-color);
+        border-left: $tool-bar-width solid var(--border-color);
         border-radius: 0;
-        background: transparent;
+        background: $tool-backdrop;
         cursor: default;
         transition: background var(--duration-decorative-fast);
 
         &:hover {
-            background: var(--tint-1);
+            background: $tool-backdrop-hover;
         }
 
         &.running {
-            border-left: 2px solid var(--warning-color);
+            border-left: $tool-bar-width solid var(--warning-color);
         }
 
         &.success {
-            border-left: 2px solid var(--success-color);
+            border-left: $tool-bar-width solid var(--success-color);
         }
 
         &.failed {
-            border-left: 2px solid var(--error-color);
+            border-left: $tool-bar-width solid var(--error-color);
         }
 
         // Canceled — orphan-scrub flipped status from "running" on
@@ -330,7 +337,7 @@ $tool-name-colors: (
         // per the existing collapse contract.
         // Spec: SPEC_ORPHAN_THINKING_NODES_2026_05_27.md.
         &.canceled {
-            border-left: 2px solid var(--secondary-text-color);
+            border-left: $tool-bar-width solid var(--secondary-text-color);
             opacity: 0.7;
         }
 
@@ -537,18 +544,9 @@ $tool-name-colors: (
         .agent-tool-panel {
             display: flex;
             flex-direction: column;
-            margin: 4px 0 8px 0;
-            // Tool previews (Write/Read/Diff/Bash/etc.) need to read as a
-            // distinct surface from the rest of the conversation, not blend
-            // into it — this used to reference the undefined
-            // `--surface-elevated` token (always fell back to a
-            // near-invisible rgba(255,255,255,0.02) wash regardless of
-            // theme). color-mix against the real theme tokens gives every
-            // theme a consistent, visible-but-subtle offset. The nested
-            // per-tool-type backgrounds (.agent-tool-read-content,
-            // .agent-diff, .agent-bash, etc.) are transparent so this one
-            // shade is what the user actually sees for every tool type.
-            background: color-mix(in srgb, var(--main-text-color) 4%, var(--main-bg-color));
+            margin: 0 0 var(--space-1);
+            // No shade of its own: the block's covers the line and the panel, and the per-tool bodies are transparent.
+            background: transparent;
             border-radius: 0;
             // The containing block for `.agent-tool-panel-actions`.
             position: relative;
@@ -637,7 +635,7 @@ $tool-name-colors: (
             z-index: var(--z-over-content);
             display: flex;
             gap: var(--space-0-5);
-            background: color-mix(in srgb, var(--main-text-color) 4%, var(--main-bg-color));
+            background: color-mix(in srgb, var(--main-text-color) $tool-backdrop-share, var(--main-bg-color));
             opacity: 0.55;
             transition: opacity var(--duration-decorative-fast) var(--ease-out);
         }
@@ -766,6 +764,16 @@ $tool-name-colors: (
     // Colours live in $tool-name-colors (top of file), shared with the peek popover.
     @each $tool, $color in $tool-name-colors {
         .agent-tool-block[data-tool="#{$tool}"] .agent-tool-name { color: $color; }
+        // On a light pane the hues are too pale over the backdrop: the same hue, darkened with the text colour.
+        [data-theme-polarity="light"] .agent-tool-block[data-tool="#{$tool}"] .agent-tool-name {
+            color: color-mix(in srgb, #{$color} 45%, var(--main-text-color));
+        }
+    }
+
+    // Tool rows right after each other read as one block: the gap below takes the shade too. Painted rather than a
+    // margin, so rows keep their places (ROW_GAP_PX); a row that skips off-screen painting allows it by its clip margin.
+    .agent-document-row:has(+ .agent-document-row > .agent-tool-block) > .agent-tool-block {
+        box-shadow: 0 var(--space-1) 0 0 $tool-backdrop;
     }
 
     // Per-tool left-border identity colors — terminal (non-running, non-failed, non-pinned) state.
@@ -1403,11 +1411,8 @@ $tool-name-colors: (
     th {
         position: sticky;
         top: 0;
-        // Matches .agent-tool-panel's background exactly (not transparent —
-        // this header must stay opaque-ish to occlude rows scrolling
-        // beneath it) so the sticky row doesn't show a color seam against
-        // the panel's new shade.
-        background: color-mix(in srgb, var(--main-text-color) 4%, var(--main-bg-color));
+        // The tool block's shade, solid: it has to hide the rows that scroll under it.
+        background: color-mix(in srgb, var(--main-text-color) $tool-backdrop-share, var(--main-bg-color));
         color: var(--accent-color);
         font-weight: 500;
     }
