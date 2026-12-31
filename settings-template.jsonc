@@ -133,7 +133,7 @@
     // Blur the content behind the window.
     // "window:blur": false,
 
-    // Default window opacity (35 to 100 percent) for windows without one of their own; the menu
+    // Default window opacity (50 to 100 percent) for windows without one of their own; the menu
     // sets one window's.
     // "window:opacity": 0.8,
 
