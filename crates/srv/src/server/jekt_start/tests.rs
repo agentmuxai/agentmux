@@ -592,6 +592,24 @@ async fn from_the_cloud_an_approved_install_of_the_persons_starts_the_agent() {
     assert_eq!(kept.len(), 1);
 }
 
+/// Fails if the person's own words, or the reply it needs, are dropped by keeping it here instead of leaving it at the relay.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn from_the_cloud_an_own_message_a_row_cannot_hold_whole_wakes_the_agent_and_waits_at_the_relay() {
+    use crate::backend::jekt_v2::{Delivery, Quoted};
+    let quoted = |uid: &str, reply: &'static str| {
+        let quote = (reply != "required").then(|| Box::new(Quoted { status: "unattested", typed: None, raw: None }));
+        let v2 = Delivery { kind: "work", reply, priority: "normal", expires: None, due: None, quote, service: None, order: None, chain: None };
+        InjectionRequest { v2: Some(v2), reply: (reply == "none").then(|| "none".to_string()), ..signed_by_install(uid, WanInstanceStatus::Approved) }
+    };
+    for (uid, reply) in [("ag-cloud-quoted", "optional"), ("ag-cloud-answer", "required")] {
+        let (woken, kept) = relayed_to_sleeping(uid, quoted(uid, reply)).await;
+        assert!(woken && kept.is_empty(), "{reply}: woken {woken}, kept {}", kept.len());
+    }
+    // One that asks no turn starts nothing, so only a copy here outlives the relay's 30 minutes.
+    let (woken, kept) = relayed_to_sleeping("ag-cloud-note-quoted", quoted("ag-cloud-note-quoted", "none")).await;
+    kept_from_the_cloud(woken, kept);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn from_the_cloud_a_signed_review_notice_starts_the_agent() {
     let (woken, kept) = relayed_to_sleeping("ag-cloud-review", InjectionRequest { reagent_verified: Some(true), ..from_cloud("ag-cloud-review") }).await;

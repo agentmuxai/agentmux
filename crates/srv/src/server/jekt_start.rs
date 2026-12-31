@@ -224,6 +224,11 @@ pub(super) fn wake_for_relayed(state: &AppState, req: &InjectionRequest) -> bool
     matches!(start_for_held(state, req, &uid), HeldStart::Starting | HeldStart::Later(_) | HeldStart::Blocked(_))
 }
 
+/// Whether a held row gives `req` back with all it came with: it has no place for a quote, a chain or a required reply.
+fn held_whole(req: &InjectionRequest) -> bool {
+    !req.v2.as_ref().is_some_and(|d| d.quote.is_some() || d.chain.is_some() || d.reply == "required")
+}
+
 /// Most messages kept for senders that are not the person's own, per agent and in all, well under the hold's caps: without
 /// this they could fill it, and then nobody's message could wake the agent.
 pub(super) const UNOWNED_PER_AGENT: i64 = 16;
@@ -247,6 +252,10 @@ pub(super) fn keep_for_sleeping(state: &AppState, req: &InjectionRequest) -> boo
         return false;
     };
     let own = own_from_cloud(req);
+    // The person's own that would start the agent waits at the relay when a held copy would lose part of it.
+    if own && !asks_no_turn(req) && !held_whole(req) {
+        return false;
+    }
     let now = agentmux_common::time::now_ms();
     if !own && !matches!(state.mstore.jekt_held_count_unowned(&uid, now), Ok((one, all)) if one < UNOWNED_PER_AGENT && all < UNOWNED_IN_ALL) {
         return false;

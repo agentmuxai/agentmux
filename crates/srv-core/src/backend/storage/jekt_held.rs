@@ -332,8 +332,8 @@ fn find_same_locked(conn: &rusqlite::Connection, held: &HeldJekt, now_ms: i64) -
 /// Most copies' receipts one row carries.
 const ALSO_OWED_MAX: usize = 16;
 
-/// `copy` is not held beside the row `first`, which says the same: that row now owes the copy's sender the receipt too, and
-/// lasts as long as the longer of the two, unless the copy is the less proven one.
+/// `copy` is not held beside the row `first`, which says the same: that row now owes the copy's sender the receipt too. A
+/// relayed copy also lengthens it, unless less proven: its sender was told it is kept. A local one is told the row's deadline.
 fn merge_copy_locked(conn: &rusqlite::Connection, first: &str, copy: &HeldJekt) -> Result<(), StoreError> {
     let (wan_json, unproven): (String, bool) =
         conn.query_row("SELECT wan_json, unproven FROM db_jekt_held WHERE request_id = ?1", params![first], |r| Ok((r.get(0)?, r.get(1)?)))?;
@@ -347,7 +347,7 @@ fn merge_copy_locked(conn: &rusqlite::Connection, first: &str, copy: &HeldJekt) 
         }
     }
     let less_proven = (copy.unproven && !unproven) || (is_unowned(&copy.wan_json) && !is_unowned(&wan_json));
-    if !less_proven {
+    if !less_proven && copy.delivery_tier == "wan" {
         conn.execute(
             "UPDATE db_jekt_held SET expires_at_ms = MAX(expires_at_ms, ?2),
                     sender_expires_at_ms = CASE WHEN sender_expires_at_ms IS NULL OR ?3 IS NULL THEN NULL ELSE MAX(sender_expires_at_ms, ?3) END
@@ -1003,6 +1003,7 @@ pub(crate) mod tests {
         let copy = |id: &str, msg: &str, expires: i64| HeldJekt {
             wan_json: format!(r#"{{"owed":{{"msg":"{msg}","env":"e","from":"a","to":"b"}}}}"#),
             sender_expires_at_ms: Some(expires),
+            delivery_tier: "wan".into(),
             ..held(id, "uid-y", 100)
         };
         s.jekt_held_insert_once(&copy("first", "m1", 2_000), 1_000).unwrap();
@@ -1010,6 +1011,9 @@ pub(crate) mod tests {
         let kept = s.jekt_held_for_target("uid-y", 20).unwrap();
         assert_eq!(kept[0].all_owed().iter().map(|o| o.msg.as_str()).collect::<Vec<_>>(), ["m1", "m2"]);
         assert_eq!(kept[0].sender_expires_at_ms, Some(5_000));
+        let local = HeldJekt { delivery_tier: "host".into(), ..copy("third", "m3", 9_000) };
+        assert_eq!(s.jekt_held_insert_once(&local, 1_000).unwrap().0, HoldOutcome::AlreadyHeld);
+        assert_eq!(s.jekt_held_for_target("uid-y", 20).unwrap()[0].sender_expires_at_ms, Some(5_000), "a local copy lengthens nothing");
     }
 
     #[test]
