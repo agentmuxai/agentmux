@@ -41,9 +41,10 @@ export async function signInToContainer(p: ContainerSignInParams): Promise<Login
         containerBlockId: p.blockId,
         loginId: p.loginId,
     });
-    if ((started && "superseded" in started) || p.isCancelled()) return gone;
+    // Another pane of the same account started while this one waited: srv serves both with one sign-in, so this one waits on.
+    if (p.isCancelled()) return gone;
     const deadlineMs = Date.now() + SIGN_IN_LIMIT_MS;
-    const mine = (await loginBackend().status().catch(() => undefined))?.generation;
+    const mine = (await loginBackend().status().catch(() => undefined))?.sessionId;
     if (started && "url" in started) {
         p.setAuthUrl(started.url);
         if (!(await openOAuthBrowserPane(started.url, undefined))) {
@@ -54,7 +55,8 @@ export async function signInToContainer(p: ContainerSignInParams): Promise<Login
     while (!p.isCancelled() && Date.now() < deadlineMs) {
         try {
             const status = await loginBackend().status();
-            if (mine !== undefined && status.generation !== mine) return gone;
+            // The page's one sign-in slot moved to another account's sign-in: this pane's is no longer the one asked about.
+            if (mine !== undefined && status.sessionId !== mine) return gone;
             if (!status.active) {
                 if (status.credential_changed) return { kind: "signed-in", email: null };
                 return { kind: "error", message: status.error ?? t("containerSignIn.failed") };
