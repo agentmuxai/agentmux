@@ -832,7 +832,9 @@ pub(crate) fn unique_skill_slug(name: &str, used: &mut HashSet<String>) -> Strin
 }
 
 mod edited_startup_file;
-pub use edited_startup_file::{managed_file, retire_startup_file, startup_file_holds};
+mod earlier_startup_text;
+pub use earlier_startup_text::{replace_earlier_text, take_away_kept_texts};
+pub use edited_startup_file::{managed_file, replaced_files_dir};
 use edited_startup_file::{find_edit, hand_over_claude_md, keep_copy, offer_side_file, write_ours, written_text_whole, Found};
 mod managed_skill_files;
 pub use managed_skill_files::{
@@ -1028,36 +1030,9 @@ pub fn is_agentmux_managed_instructions(content: &str) -> bool {
         .any(|marker| content.starts_with(marker) && written_text_whole(marker, content))
 }
 
-/// Write a NON-`CLAUDE.md` startup-instructions file (`AGENTS.md`,
-/// `GEMINI.md`, `QWEN.md`, `.pi/APPEND_SYSTEM.md`, ...) WITHOUT ever
-/// overwriting a pre-existing, non-AgentMux-authored file at that path.
-///
-/// codex P1, PR #2788: before
-/// `docs/specs/SPEC_PROVIDER_AWARE_STARTUP_INSTRUCTIONS_2026_08_24.md`,
-/// every provider's agent got `CLAUDE.md` written regardless of provider —
-/// wrong, but harmless to a real Codex/Gemini/etc. project, since AgentMux
-/// was never writing to the filename that project's own real `AGENTS.md`/
-/// `GEMINI.md` actually lived at. Once `build_config_files` started
-/// resolving the CORRECT native filename per provider, an unconditional
-/// write (the plain `std::fs::write` every other config file still uses)
-/// would silently destroy a pre-existing, user-authored project file the
-/// moment its name collided with the now-correctly-resolved target — a
-/// real, novel data-loss regression introduced BY fixing the filename,
-/// not present before.
-///
-/// Mirrors [`write_claude_md_respecting_ownership`]'s OWNED-vs-foreign
-/// marker check (freely regenerate if AgentMux wrote it, either freshly or
-/// on a prior launch; never touch it otherwise) — WITHOUT that function's
-/// `@import`-line side-file fallback offer for the foreign case. That
-/// fuller mechanism is deliberately Claude-Code-`@import`-syntax-specific;
-/// whether `AGENTS.md`/`GEMINI.md`/`QWEN.md`/pi's `APPEND_SYSTEM.md`
-/// support an equivalent include directive their own harness actually
-/// honors is unverified per-provider research this spec didn't do (§5/§6
-/// of the spec above). The tradeoff accepted here: if the target file is
-/// foreign, this agent's Soul/AgentMD/Bundle content is simply not
-/// delivered via a file for this launch (logged, not silently dropped) —
-/// a real capability gap, but strictly safer than overwriting a stranger's
-/// file. Revisit once each provider's own include syntax is confirmed.
+/// Writes a startup file other than `CLAUDE.md` (`AGENTS.md`, `GEMINI.md`, ...), never over a file without AgentMux's
+/// marker: that is a person's, and this agent's text is then not delivered by a file. There is no side file to import,
+/// as `CLAUDE.md` has: whether these harnesses follow such a line is not known.
 pub fn write_startup_instructions_respecting_existing(
     base_path: &std::path::Path,
     filename: &str,

@@ -7,8 +7,9 @@
 //! files) when an agent is created. A controller that comes back later (a restart of AgentMux, an
 //! upgrade, a resume of a parked agent, a pane that was only reattached) starts from the block as it
 //! was, so a skill bound, or made to reach every agent, after that first launch never reached the
-//! agent's files until it was launched fresh. Only the skill files are refreshed here: the startup file
-//! and `.mcp.json` carry the agent's keys and its own memory, and a resume must not rewrite them.
+//! agent's files until it was launched fresh. Only the skill files are refreshed here: `.mcp.json`
+//! carries the agent's keys, which a resume must not rewrite, and srv renews the startup file of an agent that isn't
+//! Claude at the same moment (`startup_file_at_start.rs`).
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;

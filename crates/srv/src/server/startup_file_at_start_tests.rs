@@ -6,6 +6,7 @@ use std::path::Path;
 use serde_json::json;
 
 use super::*;
+use crate::backend::agent_config::replaced_files_dir;
 use crate::backend::storage::store::AgentContent;
 
 const MARKER: &str = "<!-- agentmux:managed-startup-instructions -->";
@@ -22,10 +23,22 @@ fn set_rule(store: &Store, text: &str) {
     store.bundle_upsert(&serde_json::from_value(bundle).unwrap()).unwrap();
 }
 
-/// The files AgentMux keeps in `.claude/` when it replaces or removes one.
+/// The files of `dir` that AgentMux saved, outside it, before it replaced or removed them.
 fn kept(dir: &Path) -> Vec<String> {
-    let files = std::fs::read_dir(dir.join(".claude")).into_iter().flatten().flatten().map(|e| e.path());
-    files.filter(|p| p.extension().is_some_and(|x| x == "bak")).map(|p| std::fs::read_to_string(p).unwrap()).collect()
+    let files = std::fs::read_dir(replaced_files_dir(dir).unwrap()).into_iter().flatten().flatten();
+    files.map(|e| std::fs::read_to_string(e.path()).unwrap()).collect()
+}
+
+/// The files anywhere in `dir` that hold `word`, as a search by the agent finds them.
+fn found(dir: &Path, word: &str) -> Vec<std::path::PathBuf> {
+    let paths = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path());
+    paths
+        .flat_map(|p| match p.is_dir() {
+            true => found(&p, word),
+            false if std::fs::read_to_string(&p).unwrap_or_default().contains(word) => vec![p],
+            false => Vec::new(),
+        })
+        .collect()
 }
 
 fn add_agent(store: &Store, id: &str, provider: &str, runs: &str) {
@@ -95,7 +108,7 @@ fn a_changed_global_memory_rule_arrives_at_the_next_start() {
 
 /// A file from before AgentMux recorded what it wrote: a line a person added can't be told from ours.
 #[test]
-fn an_old_file_is_kept_beside_the_new_one_once() {
+fn an_old_file_is_saved_once() {
     in_folder(|dir| {
         let store = store_with("opencode", "host");
         let old = format!("{MARKER}\n\n# Memory\nan old rule\n\nUse tabs.\n");
@@ -109,14 +122,16 @@ fn an_old_file_is_kept_beside_the_new_one_once() {
     });
 }
 
-/// A file stands where the copy's folder goes, so the copy fails.
+/// A file stands where the copies of this folder go, so the copy fails.
 #[test]
 fn an_old_file_that_cannot_be_kept_is_not_replaced() {
     in_folder(|dir| {
         let store = store_with("opencode", "host");
         let old = format!("{MARKER}\n\nan old rule\n\nUse tabs.\n");
         std::fs::write(dir.join("AGENTS.md"), &old).unwrap();
-        std::fs::write(dir.join(".claude"), "in the way").unwrap();
+        let copies = replaced_files_dir(dir).unwrap();
+        std::fs::create_dir_all(copies.parent().unwrap()).unwrap();
+        std::fs::write(&copies, "in the way").unwrap();
         let _ = start(&store, "a1", "host", dir);
         assert_eq!(read(dir, "AGENTS.md"), old);
     });
@@ -162,16 +177,52 @@ fn a_claude_agent_and_another_in_one_folder_each_keep_their_own_file() {
     });
 }
 
-/// opencode is on a limited provider, and the entry is not marked for it.
+/// pi is on a limited provider, and "rule one" is in every file an AgentMux may have left it in. Its agent can search.
 #[test]
-fn a_limited_agent_gets_no_unmarked_entry_and_its_old_one_goes() {
+fn a_search_of_a_limited_agents_folder_finds_no_earlier_rule() {
+    in_folder(|dir| {
+        let store = store_with("pi", "host");
+        set_rule(&store, "rule two");
+        std::fs::create_dir_all(dir.join(".claude")).unwrap();
+        std::fs::create_dir_all(dir.join(".agentmux")).unwrap();
+        std::fs::create_dir_all(dir.join(".pi")).unwrap();
+        let claude = "<!-- agentmux:managed-claude-md -->";
+        for (file, first) in [
+            ("AGENTS.md", format!("Use tabs.\n{MARKER}")),
+            ("CLAUDE.md", claude.to_string()),
+            (".pi/APPEND_SYSTEM.md", MARKER.to_string()),
+            (".agentmux/startup-more.md", MARKER.to_string()),
+            (".claude/AGENTMUX_MEMORY.md", String::new()),
+            (".claude/CLAUDE.md.pre-adopt", String::new()),
+            (".claude/.agentmux-written-CLAUDE.md", String::new()),
+            (".claude/.agentmux-edited-AGENTS.md-0a1b2c3d.bak", String::new()),
+        ] {
+            std::fs::write(dir.join(file), format!("{first}\n\nrule one, in {file}\n")).unwrap();
+        }
+        start(&store, "a1", "host", dir).unwrap();
+        assert_eq!(found(dir, "rule one"), Vec::<std::path::PathBuf>::new());
+        assert_eq!(found(dir, "rule two"), Vec::<std::path::PathBuf>::new(), "it is not marked for a limited provider");
+        let now = read(dir, "AGENTS.md");
+        assert!(now.contains("text one") && now.ends_with("Use tabs.\n"), "{now}");
+        assert_eq!(kept(dir).len(), 8, "each is saved");
+    });
+}
+
+/// Nothing can be written in the folder: the agent keeps the file it had, never none.
+#[cfg(unix)]
+#[test]
+fn a_write_that_fails_leaves_the_file_there_was() {
+    use std::os::unix::fs::PermissionsExt;
     in_folder(|dir| {
         let store = store_with("opencode", "host");
-        set_rule(&store, "rule two");
-        std::fs::write(dir.join("AGENTS.md"), format!("{MARKER}\n\n# Memory\nrule one\n")).unwrap();
-        start(&store, "a1", "host", dir).unwrap();
+        let old = format!("Use tabs.\n{MARKER}\n\nrule one\n");
+        std::fs::write(dir.join("AGENTS.md"), &old).unwrap();
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let writable = std::fs::write(dir.join("probe"), "").is_ok();
+        let _ = start(&store, "a1", "host", dir);
         let now = read(dir, "AGENTS.md");
-        assert!(now.contains("text one") && !now.contains("rule one") && !now.contains("rule two"), "{now}");
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(writable || now == old, "{now}");
     });
 }
 

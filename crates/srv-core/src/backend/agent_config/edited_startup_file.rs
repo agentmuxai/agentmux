@@ -7,8 +7,7 @@
 use sha2::{Digest, Sha256};
 
 use super::{
-    ClaudeMdOwnershipMarker, AGENTMUX_MEMORY_FILENAME, CLAUDE_MD_IMPORT_MARKER_COMMENT, CLAUDE_MD_MANAGED_MARKER,
-    CLAUDE_MD_OWNERSHIP_MARKER_PATH, STARTUP_INSTRUCTIONS_MANAGED_MARKER,
+    ClaudeMdOwnershipMarker, AGENTMUX_MEMORY_FILENAME, CLAUDE_MD_IMPORT_MARKER_COMMENT, CLAUDE_MD_OWNERSHIP_MARKER_PATH,
 };
 use crate::backend::workdir_fs::Workdir;
 
@@ -73,7 +72,7 @@ pub(super) enum Found {
 }
 
 /// Where AgentMux keeps something about `filename`, beside the agent's config and out of git.
-fn kept_path(what: &str, filename: &str) -> String {
+pub(super) fn kept_path(what: &str, filename: &str) -> String {
     format!(".claude/.agentmux-{what}-{}", filename.replace('/', "-"))
 }
 
@@ -94,13 +93,28 @@ fn kept_copy(wd: &Workdir, filename: &str) -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
 
-/// Saves a file whole under a name with `what` in it, before any of it is written over. `false`: it could not be saved.
-fn back_up(base_path: &std::path::Path, wd: &Workdir, what: &str, filename: &str, content: &str) -> bool {
-    let path = format!("{}-{}.bak", kept_path(what, filename), &digest(content)[..8]);
-    crate::backend::git_exclude::keep_out_of_git(base_path, &[&path]);
-    match wd.write(&path, content.as_bytes(), false) {
-        Ok(()) => {
-            tracing::info!(work_dir = %base_path.display(), backup = %path, "{filename} is saved whole before it is written again");
+/// Where the files AgentMux replaced in `base_path` are saved: outside the folder, where its agent does not search.
+/// One folder for each, in the shared folder, so an upgrade leaves it.
+pub fn replaced_files_dir(base_path: &std::path::Path) -> Option<std::path::PathBuf> {
+    #[cfg(any(test, feature = "test-support"))]
+    let root = Some(std::env::temp_dir().join(format!("agentmux-replaced-startup-files-{}", std::process::id())));
+    #[cfg(not(any(test, feature = "test-support")))]
+    let root = crate::registry::paths::resolve_shared_replaced_startup_files_dir();
+    let real = base_path.canonicalize().unwrap_or_else(|_| base_path.to_path_buf());
+    let name = real.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    Some(root?.join(format!("{name}-{}", &digest(&real.to_string_lossy())[..12])))
+}
+
+/// Saves a file whole, before any of it is written over. `false`: it could not be saved.
+pub(super) fn back_up(base_path: &std::path::Path, filename: &str, content: &str) -> bool {
+    let name = format!("{}-{}.bak", filename.replace('/', "-"), &digest(content)[..8]);
+    let saved = match replaced_files_dir(base_path).map(|dir| dir.join(name)) {
+        Some(path) => crate::backend::mcp_config_file::write_relocated(&path, content).map(|()| path),
+        None => Err(std::io::Error::other("there is no shared folder")),
+    };
+    match saved {
+        Ok(path) => {
+            tracing::info!(work_dir = %base_path.display(), saved = %path.display(), "{filename} is saved whole before it is replaced");
             true
         }
         Err(e) => {
@@ -108,27 +122,6 @@ fn back_up(base_path: &std::path::Path, wd: &Workdir, what: &str, filename: &str
             false
         }
     }
-}
-
-/// Does `filename` hold `body` as it was just composed?
-pub fn startup_file_holds(base_path: &std::path::Path, filename: &str, body: &str) -> bool {
-    let text = std::fs::read_to_string(base_path.join(filename)).unwrap_or_default();
-    text.replace("\r\n", "\n").contains(body.replace("\r\n", "\n").trim_end())
-}
-
-/// Takes a startup file with AgentMux's marker out of the harness's sight: saved whole in `.claude/`, then removed.
-/// `Ok(false)`: there is none, or it is a person's.
-pub fn retire_startup_file(base_path: &std::path::Path, filename: &str) -> std::io::Result<bool> {
-    let wd = Workdir::open(base_path)?;
-    let Ok(text) = std::fs::read_to_string(wd.resolve(filename)?) else { return Ok(false) };
-    if ![CLAUDE_MD_MANAGED_MARKER, STARTUP_INSTRUCTIONS_MANAGED_MARKER].iter().any(|marker| text.starts_with(marker)) {
-        return Ok(false);
-    }
-    if !back_up(base_path, &wd, "earlier", filename, &text) {
-        return Err(std::io::Error::other("it could not be saved first"));
-    }
-    wd.remove_file(filename)?;
-    Ok(true)
 }
 
 /// The most cells the comparison of two texts may take.
@@ -181,7 +174,7 @@ fn added_lines(written: &str, now: &str) -> Option<String> {
 
 /// What was put above the record line and what was added below, as one text; line endings and blank lines around it
 /// are not part of it.
-fn their_words(above: &str, added: &str) -> String {
+pub(super) fn their_words(above: &str, added: &str) -> String {
     [above, added]
         .into_iter()
         .map(|t| t.trim_start_matches('\n').trim_end())
@@ -208,7 +201,7 @@ pub(super) fn find_edit(base_path: &std::path::Path, wd: &Workdir, marker: &str,
         .and_then(|copy| added_lines(copy.trim_end(), file.below));
     match added {
         None => Found::Whole(their_words(file.above, file.below)),
-        Some(_) if !back_up(base_path, wd, "edited", filename, existing) => Found::Leave,
+        Some(_) if !back_up(base_path, filename, existing) => Found::Leave,
         Some(added) => lines(their_words(file.above, &added)),
     }
 }
@@ -225,7 +218,7 @@ fn rewritten(
 ) -> Option<String> {
     // Without a record nothing tells a person's lines from ours: the file is saved first. Once, as the new one has a record.
     let no_record = split(marker, &existing.replace("\r\n", "\n")).is_none();
-    if no_record && !back_up(base_path, wd, "earlier", filename, existing) {
+    if no_record && !back_up(base_path, filename, existing) {
         return None;
     }
     match find_edit(base_path, wd, marker, filename, existing) {

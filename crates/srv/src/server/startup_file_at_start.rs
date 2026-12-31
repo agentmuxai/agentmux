@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use crate::backend::agent_config::{
-    retire_startup_file, startup_file_holds, write_claude_md_respecting_ownership, write_startup_instructions_respecting_existing,
+    replace_earlier_text, take_away_kept_texts, write_claude_md_respecting_ownership, write_startup_instructions_respecting_existing,
 };
 use crate::backend::global_recipient::Recipient;
 use crate::backend::obj::{meta_get_string, Block, MetaMapType};
@@ -28,9 +28,13 @@ pub(super) fn renew(mstore: &Store, id_store: &Store, identity_store: &Store, me
     if providers::resolve_provider_alias(&def.provider) == "claude" {
         return Ok(false);
     }
+    let limited = Recipient::for_agent(mstore, &def).is_limited();
     let folder = crate::backend::base::expand_home_dir_safe(folder.trim());
     // A host agent is given nothing in a folder a container agent can write.
     if !folder.is_dir() || mcp_folder_rule::folder_of(meta).is_some() {
+        if limited {
+            tracing::warn!(agent_id = %agent, folder = %folder.display(), "startup file: not a folder it is renewed in; what a limited agent was given there before stays");
+        }
         return Ok(false);
     }
     let name = meta_get_string(meta, "agentName", "");
@@ -39,42 +43,42 @@ pub(super) fn renew(mstore: &Store, id_store: &Store, identity_store: &Store, me
     let mut files = super::picker_config::launch_files(mstore, id_store, identity_store, &agent, name, &folder.to_string_lossy())?;
     files.retain(|f| f.path == "CLAUDE.md" || providers::is_known_startup_instructions_filename(&f.path) || startup_fit::is_startup_overflow_filename(&f.path));
     for file in &files {
-        write(&folder, file)?;
+        let written = if file.path == "CLAUDE.md" {
+            write_claude_md_respecting_ownership(&folder, &file.content)
+        } else {
+            write_startup_instructions_respecting_existing(&folder, &file.path, &file.content)
+        };
+        written.map_err(|e| format!("failed to write {}: {e}", file.path))?;
     }
-    if Recipient::for_agent(mstore, &def).is_limited() {
-        clear_earlier_text(mstore, &agent, &def.provider, &folder, &files)?;
+    if limited {
+        clear_earlier_texts(mstore, &agent, &def.provider, &folder, &files);
     }
     Ok(!files.is_empty())
 }
 
-fn write(folder: &Path, file: &AgentConfigFile) -> Result<(), String> {
-    let written = if file.path == "CLAUDE.md" {
-        write_claude_md_respecting_ownership(folder, &file.content)
-    } else {
-        write_startup_instructions_respecting_existing(folder, &file.path, &file.content)
-    };
-    written.map_err(|e| format!("failed to write {}: {e}", file.path))
-}
-
-/// A limited agent is to read no text composed for it before: a file of ours that the write left as it was (edited,
-/// with no copy to compare) is saved and written anew, and one its harness reads that is no longer written goes.
-fn clear_earlier_text(mstore: &Store, agent: &str, provider: &str, folder: &Path, files: &[AgentConfigFile]) -> Result<(), String> {
-    let retire = |name: &str| retire_startup_file(folder, name).map_err(|e| format!("failed to take {name} away: {e}"));
+/// A limited agent is to find no text in its folder that was composed for it before: not in a file the write above
+/// left as it was, in one that is no longer written, or in the copies AgentMux keeps.
+fn clear_earlier_texts(mstore: &Store, agent: &str, provider: &str, folder: &Path, files: &[AgentConfigFile]) {
+    let stays = |what: &str, why: &str| tracing::warn!(agent_id = %agent, folder = %folder.display(), "startup file: earlier text stays in {what}: {why}");
     for file in files {
-        if !startup_file_holds(folder, &file.path, &file.content) && retire(&file.path)? {
-            write(folder, file)?;
+        if let Err(e) = replace_earlier_text(folder, &file.path, Some(&file.content)) {
+            stays(&file.path, &e.to_string());
         }
     }
-    let reads = providers::get_provider(provider).map(|p| p.native_instruction_sources).unwrap_or_default();
-    let left: Vec<&str> = reads.iter().copied().chain([startup_fit::STARTUP_OVERFLOW_FILENAME]).filter(|name| files.iter().all(|f| f.path != *name) && folder.join(name).is_file()).collect();
-    if left.is_empty() {
-        return Ok(());
-    }
     if another_agents_folder(mstore, agent, folder) {
-        tracing::warn!(folder = %folder.display(), files = ?left, "startup file: left for the other agent of this folder");
-        return Ok(());
+        stays("the folder's other files", "another agent has a pane there");
+        return;
     }
-    left.into_iter().try_for_each(|name| retire(name).map(|_| ()))
+    let written: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+    let reads = providers::get_provider(provider).map(|p| p.native_instruction_sources).unwrap_or_default();
+    for name in reads.iter().copied().chain([startup_fit::STARTUP_OVERFLOW_FILENAME]).filter(|name| !written.contains(name)) {
+        if let Err(e) = replace_earlier_text(folder, name, None) {
+            stays(name, &e.to_string());
+        }
+    }
+    if let Err(e) = take_away_kept_texts(folder, &written) {
+        stays("the copies in .claude", &e.to_string());
+    }
 }
 
 /// Whether a pane of another agent has `folder`: the files there may be that agent's.
