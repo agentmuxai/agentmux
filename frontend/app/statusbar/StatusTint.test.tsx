@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createSignal } from "solid-js";
 import { describe, expect, it } from "vitest";
-import { Tint, tintParts } from "./StatusTint";
+import { aroundVersion, Tint, tintParts } from "./StatusTint";
 
 const kinds = (text: string) => tintParts(text).map((p) => `${p.kind}:${p.text}`);
 
@@ -52,4 +52,9 @@ it("writes a new reading into the spans it has", () => {
     expect(after.length).toBe(before.length);
     expect(after.every((span, i) => span === before[i])).toBe(true);
     unmount();
+});
+
+it("finds the version wherever a translation puts it", () => {
+    expect(aroundVersion("v0.60.104", "0.60.104")).toEqual(["v", ""]);
+    expect(aroundVersion("0.60.104 版", "0.60.104")).toEqual(["", " 版"]);
 });
