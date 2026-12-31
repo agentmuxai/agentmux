@@ -114,7 +114,8 @@ pub(super) fn await_start(name: &str) {
 /// [`await_start`], unless nothing was woken and a registered pane holds `name`: such an agent is only limited or signed
 /// out, and awaiting it would pull for it again at every registration.
 pub(super) async fn await_start_unless_up(handler: &ReactiveHandler, name: &str, woken: bool) {
-    if woken || !is_held(&name.to_lowercase(), &registered_agents(handler), &directory().await) {
+    let (live, dir) = (registered_agents(handler), directory().await);
+    if woken || !is_held(&name.to_lowercase(), &live, &dir) {
         await_start(name);
     }
 }

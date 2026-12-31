@@ -293,7 +293,7 @@ async fn ended_past_deadline(
 #[allow(clippy::too_many_arguments)]
 async fn give_back(
     hooks: &dyn crate::muxbus::server_hooks::ServerHooks,
-    handler: &ReactiveHandler,
+    handler: &crate::backend::reactive::handler::ReactiveHandler,
     base: &str,
     http: &reqwest::Client,
     agent_token: &str,
