@@ -137,6 +137,7 @@
 /api/v1/agent/desktop/policy	native only (host_exec)	refused: desktop control can launch programs on the host, so container agents can't use it. Ask a native agent or your leader.
 /api/v1/agent/desktop/record	native only (host_exec)	refused: desktop control can launch programs on the host, so container agents can't use it. Ask a native agent or your leader.
 /api/v1/agent/desktop/release	native only (host_exec)	refused: desktop control can launch programs on the host, so container agents can't use it. Ask a native agent or your leader.
+/api/v1/agent/desktop/takeover	native only (host_exec)	refused: desktop control can launch programs on the host, so container agents can't use it. Ask a native agent or your leader.
 /api/v1/agent/desktops	no entry	refused: this route has not been classified for container agents yet. Ask your leader to have its audience set.
 /api/v1/agent/detach	everyone	open
 /api/v1/agent/dev_server/register	everyone	open
