@@ -10,9 +10,7 @@
 //!   (`agents:idle_stop_minutes`, default 60, 0 = never; `agent:idle_stop_minutes` on its block
 //!   overrides it; the agent definition's `idle_timeout_minutes` comes first: -1 never, a number its own
 //!   minutes, 0 the host's) is stopped by a sweep once a minute. It stays addressable: a message starts it and
-//!   resumes its session (`jekt_start`). Never stopped: an agent in a turn, one waiting on the user, one
-//!   that holds a claimed Kanban task or has a held message, one that holds the build slot, or one with
-//!   background work or a session timer still going (`background_set`, `in_session_work`).
+//!   resumes its session (`jekt_start`). Never stopped: an agent in a turn, or one [`exempt`] names.
 //! - **Cap (D6).** A start (`agent_attach::start_agent`: `agent.start`, a message, a Job) is admitted
 //!   while fewer than `agents:max_running` (default 24, 0 = no cap) agent processes run and, on Windows,
 //!   commit use is under `agents:commit_limit_pct` (default 85, 0 = off). Over either, the agent idle

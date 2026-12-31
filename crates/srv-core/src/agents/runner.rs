@@ -86,13 +86,8 @@ pub enum AgentError {
 /// (e.g. 0 disables the gate on a host with a huge page file; higher on a constrained box).
 const DEFAULT_AGENT_COMMIT_RESERVE_GB: f64 = 1.0;
 
-/// What one running agent holds, in GB of commit: its `claude.exe`, the helpers that runs and its MCP server.
-///
-/// Measured 2026-12-26 on two Windows computers, Claude Code 2.1.354, from the processes' private bytes
-/// (`PrivateUsage`), not their reserved address space: each `claude.exe` held 0.18 to 0.22 GB, 0.24 GB at its peak
-/// over five and a half hours, and about 0.25 GB with what runs under it; the second computer's about 25 agents held
-/// 6.3 GB together. An earlier figure of about 1.05 GB (`SPEC_MEMORY_COMMIT_ATTRIBUTION_CORRECTION_2026_07_02.md`)
-/// was taken on an older Claude Code. What an agent's commands use, a build above all, is not in it.
+/// What one running agent holds, in GB of commit (`claude.exe`, its helpers and MCP server), measured as private
+/// bytes on Windows with Claude Code 2.1.354. What its commands use, a build above all, is not in it.
 pub const MEASURED_AGENT_COMMIT_GB: f64 = 0.25;
 
 pub(crate) fn agent_commit_reserve_gb() -> f64 {
