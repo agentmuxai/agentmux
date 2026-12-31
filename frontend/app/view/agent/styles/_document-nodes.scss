@@ -311,11 +311,13 @@ $tool-bar-width: 3px;
         border-left: $tool-bar-width solid var(--border-color);
         border-radius: 0;
         --tool-shade-share: #{$tool-backdrop-share};
-        background: $tool-backdrop;
-        // Keeps the panel's bottom margin inside the shade: collapsed out of the block it left a stripe before the next row.
-        display: flow-root;
         cursor: default;
-        transition: background var(--duration-decorative-fast);
+
+        // The shade is the row line's, not the block's: an opened call's body lies on the pane, not on the shade.
+        > .agent-tool-summary {
+            background: $tool-backdrop;
+            transition: background var(--duration-decorative-fast);
+        }
 
         &:hover {
             --tool-shade-share: #{$tool-backdrop-hover-share};
@@ -342,7 +344,8 @@ $tool-bar-width: 3px;
         // Spec: SPEC_ORPHAN_THINKING_NODES_2026_05_27.md.
         &.canceled {
             border-left: $tool-bar-width solid var(--secondary-text-color);
-            opacity: 0.7;
+            // Barely faded: over the shade, 0.7 read worse than it did without one. The grey bar and icon mark it.
+            opacity: 0.95;
         }
 
         // Single-line collapsed summary — see docs/specs/tool-collapse.md.
@@ -548,9 +551,10 @@ $tool-bar-width: 3px;
         .agent-tool-panel {
             display: flex;
             flex-direction: column;
-            margin: 0 0 var(--space-1);
-            // No shade of its own: the block's covers the line and the panel, and the per-tool bodies are transparent.
-            background: transparent;
+            margin: 0;
+            // What an opened call shows (output, code, diffs) keeps this quieter surface: on the block's backdrop its
+            // colours fell under 4.5:1 on many themes. The per-tool bodies are transparent over it.
+            background: color-mix(in srgb, var(--main-text-color) 4%, var(--main-bg-color));
             border-radius: 0;
             // The containing block for `.agent-tool-panel-actions`.
             position: relative;
@@ -639,7 +643,7 @@ $tool-bar-width: 3px;
             z-index: var(--z-over-content);
             display: flex;
             gap: var(--space-0-5);
-            background: color-mix(in srgb, var(--main-text-color) var(--tool-shade-share), var(--main-bg-color));
+            background: color-mix(in srgb, var(--main-text-color) 4%, var(--main-bg-color));
             opacity: 0.55;
             transition: opacity var(--duration-decorative-fast) var(--ease-out);
         }
@@ -783,7 +787,7 @@ $tool-bar-width: 3px;
         --tool-hue-share: 30%;
         --tool-mark-share: 70%;
 
-        // Faded less than on dark: at 0.7 a cancelled row's words drop near 3:1.
+        // Light themes can fade a cancelled row a little more.
         &.canceled {
             opacity: 0.85;
         }
@@ -810,7 +814,7 @@ $tool-bar-width: 3px;
         .agent-tool-summary .agent-shell-inline .sh-program {
             color: color-mix(in srgb, var(--accent-color) var(--tool-hue-share), var(--main-text-color));
         }
-        // A pill, the live output line and a dispatch card have tints of their own: laid over the pane colour, as
+        // A pill and the live output line have tints of their own: laid over the pane colour, as
         // before the backdrop, not over it, which took their words under 4.5:1.
         .agent-tool-result-pill {
             &.pill-exit-ok,
@@ -836,22 +840,6 @@ $tool-bar-width: 3px;
         .agent-tool-summary .agent-tool-live-tail:not(.agent-tool-live-tail--waiting) {
             color: color-mix(in srgb, var(--accent-color) var(--tool-hue-share), var(--main-text-color));
             background: linear-gradient(var(--accent-bg-subtle), var(--accent-bg-subtle)), var(--main-bg-color);
-        }
-        .agent-dispatch-card {
-            background: color-mix(in srgb, var(--term-bright-magenta) 8%, var(--main-bg-color));
-
-            &:hover {
-                background: color-mix(in srgb, var(--term-bright-magenta) 14%, var(--main-bg-color));
-            }
-            .agent-dispatch-card-view-link {
-                color: color-mix(in srgb, var(--accent-color) var(--tool-hue-share), var(--main-text-color));
-            }
-            &.agent-dispatch-card-running .agent-dispatch-card-status-icon {
-                color: color-mix(in srgb, var(--warning-text-color) var(--tool-mark-share), var(--main-text-color));
-            }
-            &.agent-dispatch-card-done .agent-dispatch-card-status-icon {
-                color: color-mix(in srgb, var(--success-text-color) var(--tool-mark-share), var(--main-text-color));
-            }
         }
         @each $pill, $color in ("exit-ok": var(--success-text-color), "written": var(--success-text-color),
             "exit-err": var(--error-text-color), "edited": var(--warning-text-color),
@@ -1514,9 +1502,9 @@ $tool-bar-width: 3px;
     th {
         position: sticky;
         top: 0;
-        // The tool block's shade, solid: it has to hide the rows that scroll under it.
-        background: color-mix(in srgb, var(--main-text-color) var(--tool-shade-share, #{$tool-backdrop-share}), var(--main-bg-color));
-        color: color-mix(in srgb, var(--accent-color) var(--tool-hue-share, 100%), var(--main-text-color));
+        // Matches .agent-tool-panel's surface, opaque so it hides the rows that scroll under it.
+        background: color-mix(in srgb, var(--main-text-color) 4%, var(--main-bg-color));
+        color: var(--accent-color);
         font-weight: 500;
     }
 

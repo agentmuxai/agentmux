@@ -40,9 +40,19 @@ function colorOf(blockClasses: string, inner: string): string | undefined {
 }
 
 const span = (cls: string) => `<span data-probe class="${cls}"></span>`;
-const card = (state: string, cls: string) => `<div class="agent-dispatch-card ${state}">${span(cls)}</div>`;
 
 describe("tool row colours", () => {
+    // Output, code and diffs keep their own colours, which only read on the surface they had before the backdrop: the
+    // body keeps that surface, and no shade lies under it (a see-through pane would show it through).
+    it("keeps an opened call's body off the backdrop", () => {
+        const rule = (selector: string) => css.split("}").find((r) => r.trim().startsWith(`${selector} {`)) ?? "";
+        expect(rule(".agent-view .agent-tool-block .agent-tool-panel")).toContain(
+            "background: color-mix(in srgb, var(--main-text-color) 4%, var(--main-bg-color))"
+        );
+        expect(rule(".agent-view .agent-tool-block")).not.toContain("background:");
+        expect(rule(".agent-view .agent-tool-block > .agent-tool-summary")).toContain("--tool-shade-share");
+    });
+
     it.each([
         ["success", span("agent-tool-status-icon")],
         ["failed", span("agent-tool-status-icon")],
@@ -56,9 +66,6 @@ describe("tool row colours", () => {
         ["success", span("agent-tool-result-pill pill-edited")],
         ["success", span("agent-tool-result-pill pill-files")],
         ["success", span("agent-tool-result-pill pill-agent")],
-        ["success", card("agent-dispatch-card-done", "agent-dispatch-card-view-link")],
-        ["success", card("agent-dispatch-card-done", "agent-dispatch-card-status-icon")],
-        ["running", card("agent-dispatch-card-running", "agent-dispatch-card-status-icon")],
     ])("mixes the colour in a %s block: %s", (block, inner) => {
         expect(colorOf(block, inner)).toMatch(/^color-mix\(/);
     });

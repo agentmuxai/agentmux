@@ -29,7 +29,32 @@ function shares(theme: string) {
 const HUES = ["term-bright-green", "accent-color", "warning-color", "term-bright-cyan", "term-bright-magenta"];
 const MARKS = ["success-text-color", "error-text-color", "warning-text-color", "link-color"];
 
+// A cancelled row is faded as a whole. It must read no worse than it did without the shade (the raw colour, at 0.7).
+const fadeDark = Number(scss.match(/&\.canceled \{[^}]*?opacity: ([\d.]+);/)?.[1]);
+const fadeLight = Number(scss.match(/\[data-theme-polarity="light"\] & \.agent-tool-block \{[^]*?opacity: ([\d.]+);/)?.[1]);
+
 describe("tool rows", () => {
+    for (const id of bundledThemeIds()) {
+        it(`reads a cancelled row no worse than without the shade on ${id}`, () => {
+            const theme = resolveTheme(id);
+            const text = theme.pick("main-text-color")!;
+            const pane = theme.pick("main-bg-color")!;
+            const { hue, mark } = shares(id);
+            const fade = LIGHT_THEME_IDS.has(id) ? fadeLight : fadeDark;
+            const shaded = over(text, pane, shades[0]);
+            const worse = [
+                ...HUES.map((name) => [name, hue] as const),
+                ["secondary-text-color", hue] as const,
+                ["secondary-text-color", 1] as const,
+                ["link-color", mark] as const,
+            ].filter(([name, share]) => {
+                const color = theme.pick(name)!;
+                const before = contrast(over(color, pane, 0.7), pane);
+                return contrast(over(over(color, text, share), pane, fade), over(shaded, pane, fade)) < before;
+            });
+            expect(worse).toEqual([]);
+        });
+    }
     // The theme is named on <html>: a rule that puts it under the agent view matches nothing.
     it("puts the light theme condition above the agent view", () => {
         const css = sass.compile(fileURLToPath(file), { loadPaths: [fileURLToPath(new URL("../..", import.meta.url))] }).css;
@@ -63,11 +88,6 @@ describe("tool rows", () => {
                 check("pill", name, hue, over(theme.pick(name)!, pane, 0.12));
             }
             check("live line", "accent-color", hue, theme.washOf("accent-bg-subtle", pane));
-            const card = over(theme.pick("term-bright-magenta")!, pane, 0.14);
-            check("card", "accent-color", hue, card);
-            check("card", "success-text-color", mark, card);
-            check("card", "warning-text-color", mark, card);
-            check("card", "secondary-text-color", 1, card);
             expect(low).toEqual([]);
         });
     }
