@@ -8,7 +8,7 @@
 //   node scripts/check-rules.mjs                       the check (what CI runs)
 //   node scripts/check-rules.mjs --changed <old> <new> the rules that differ between two copies of docs/rules
 //
-// Spec: SPEC_RULES_IN_DOCS_ONE_LINE_IN_CODE_2026_12_30.md §3.
+// Specs: SPEC_RULES_IN_DOCS_ONE_LINE_IN_CODE_2026_12_30.md §3, SPEC_ONE_RULE_EVERYTHING_ELSE_POINTS_TO_IT_2026_12_31.md.
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";

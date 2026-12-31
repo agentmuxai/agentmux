@@ -3,6 +3,7 @@
 **Date:** 2026-12-30
 **Author:** Cobo@narko
 **Status:** active — approved 2026-12-31. The check and the page for message trust come with this document. Comments that are not needed at all: #11962. The comments of the trial (§4, second pull request) are not shortened yet.
+**Rule numbers:** TRUST-1 to TRUST-43
 **Baseline:** `main` @ `9f468837ec`
 **Builds on:** [`SPEC_CODE_COMMENT_DENSITY_AND_CONDENSING_2026_09_30`](SPEC_CODE_COMMENT_DENSITY_AND_CONDENSING_2026_09_30.md) and "Comments" in [`CONTRIBUTING.md`](../../CONTRIBUTING.md). The length limit for new comments is a separate change.
 

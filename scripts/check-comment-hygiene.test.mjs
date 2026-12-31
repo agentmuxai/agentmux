@@ -18,6 +18,7 @@ import {
     isScanPath,
     isSourcePath,
     lexSource,
+    longInFunctions,
     longBlocks,
     narrationRule,
     normalizeComment,
@@ -292,6 +293,18 @@ describe("gateFile", () => {
         expect(gateFile(info, new Set([1])).errors).toEqual([]);
     });
 
+});
+
+describe("longInFunctions", () => {
+    const long = (indent) => Array.from({ length: 8 }, (_, i) => `${indent}// reason ${i}`).join("\n");
+    const text = `fn a() {\n${long("    ")}\n    one();\n}\n\n${long("")}\n#[inline]\nfn b() {\n    two();\n}\n`;
+    const at = (line) => longInFunctions("a.rs", text, new Set([line])).map((b) => b.line);
+
+    it("lists the old long comments in and above the changed function, and no other's", () => {
+        expect(at(10)).toEqual([2]);
+        expect(at(22)).toEqual([13]);
+        expect(at(12), "a line between them").toEqual([]);
+    });
 });
 
 describe("longBlocks", () => {
