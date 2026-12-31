@@ -117,14 +117,31 @@ fn keeper_rank(block: &Block, tab: Option<&str>, shown: &std::collections::HashS
     (lost_the_conversation(block), !controller_is_live(&block.oid), tab.is_none(), hidden, block.oid != last_launched, block.oid.clone())
 }
 
-/// [`find_agent_block_by_uid`] over blocks already read ([`blocks_in_tabs_or_parked`]), for a caller that asks about many agents.
-pub(crate) fn keeper_among<'a>(mstore: &Store, blocks: &'a [(Block, Option<String>)], shown: &std::collections::HashSet<String>, agent_uid: &str) -> Option<&'a Block> {
-    let last_launched = mstore.instance_get(agent_uid).ok().flatten().map(|i| i.block_id).unwrap_or_default();
-    blocks
-        .iter()
-        .filter(|(block, _)| is_agent_block_of(mstore, block, agent_uid))
-        .min_by_key(|(block, tab)| keeper_rank(block, tab.as_deref(), shown, &last_launched))
-        .map(|(block, _)| block)
+/// [`find_agent_block_by_uid`] for each of `uids`, over one list already read ([`blocks_in_tabs_or_parked`]): what each
+/// block names is looked up once, however many agents are asked about. `uids` without a block are left out.
+pub(crate) fn keepers_among<'a>(mstore: &Store, blocks: &'a [(Block, Option<String>)], uids: &[String]) -> Vec<(String, &'a Block)> {
+    let named: Vec<[String; 3]> = blocks.iter().map(|(block, _)| agent_ids_of(mstore, block)).collect();
+    let shown = shown_tabs(mstore);
+    uids.iter()
+        .filter_map(|uid| {
+            let last_launched = mstore.instance_get(uid).ok().flatten().map(|i| i.block_id).unwrap_or_default();
+            blocks
+                .iter()
+                .zip(&named)
+                .filter(|(_, ids)| ids.contains(uid))
+                .min_by_key(|((block, tab), _)| keeper_rank(block, tab.as_deref(), &shown, &last_launched))
+                .map(|((block, _), _)| (uid.clone(), block))
+        })
+        .collect()
+}
+
+/// The ids [`is_agent_block_of`] matches `block` by.
+fn agent_ids_of(mstore: &Store, block: &Block) -> [String; 3] {
+    let meta = |key: &str| obj::meta_get_string(&block.meta, key, "");
+    let bound = (meta("view") == "agent" && !obj::is_empty_agent_pane(&block.meta))
+        .then(|| mstore.instance_get_by_block_id(&block.oid).ok().flatten().map(|i| i.id))
+        .flatten();
+    [meta("agentId"), meta("agent:id"), bound.unwrap_or_default()]
 }
 
 /// The tabs windows show now (and those restored windows have waiting to open). A tab of a workspace no

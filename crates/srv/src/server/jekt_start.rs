@@ -161,13 +161,14 @@ pub(super) fn sleeping_agents(state: &AppState) -> Option<Vec<String>> {
         return Some(uids);
     }
     // Judged on the block that keeps the agent (a closed duplicate's stop says nothing of it), from the one read above.
-    let shown = super::app_api::agent_block::shown_tabs(&state.mstore);
-    uids.retain(|uid| {
-        may_be_started(state, uid)
-            && super::app_api::agent_block::keeper_among(&state.mstore, &blocks, &shown, uid)
-                .is_some_and(super::app_api::agent_attach::stopped_by_agentmux)
-    });
-    Some(uids)
+    let keepers = super::app_api::agent_block::keepers_among(&state.mstore, &blocks, &uids);
+    Some(
+        keepers
+            .into_iter()
+            .filter(|(uid, block)| super::app_api::agent_attach::stopped_by_agentmux(block) && may_be_started(state, uid))
+            .map(|(uid, _)| uid)
+            .collect(),
+    )
 }
 
 /// Nothing runs the agent `uid`, and it was not handed to another computer or retired: its names and its relay lease are
