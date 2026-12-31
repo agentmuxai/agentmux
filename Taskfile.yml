@@ -461,19 +461,18 @@ tasks:
             # prints a directory to prepend, clears a cef-dll-sys CMakeCache
             # that pinned the unusable alias, or fails naming the fix.
             - cmd: bash -c 'NINJA_DIR="$(bash scripts/ensure-ninja.sh)" || exit $?; if [ -n "$NINJA_DIR" ]; then export PATH="$NINJA_DIR:$PATH"; fi; {{.CARGO_ENV}}cargo build --release -p agentmux-cef -p agentmux-launcher -p agentmux-bashwrap -p agentmux-mcp || { bash scripts/repair-cef-extract.sh && cargo build --release -p agentmux-cef -p agentmux-launcher -p agentmux-bashwrap -p agentmux-mcp; }'
-            # Phase 3 sandbox: bootstrap.exe presence means the sandbox feature
-            # was active (cef-dll-sys only emits it when cef/sandbox is ON).
-            # The cdylib agentmux_cef.dll is emitted unconditionally by
-            # crate-type so it cannot be used as the sandbox discriminator.
+            # Phase 3 sandbox: the host is CEF's bootstrap.exe, which loads
+            # agentmux_cef.dll. Without it there is no renderer sandbox, so the
+            # build stops rather than stage the raw agentmux-cef.exe.
             - cmd: pwsh -Command "
                 New-Item -ItemType Directory -Force -Path dist/cef | Out-Null;
-                if (Test-Path '{{.TARGET_DIR}}/release/bootstrap.exe') {
-                  Copy-Item '{{.TARGET_DIR}}/release/bootstrap.exe'    dist/cef/agentmux-cef.exe -Force;
-                  Copy-Item '{{.TARGET_DIR}}/release/agentmux_cef.dll' dist/cef/agentmux-cef.dll -Force;
-                  Copy-Item '{{.TARGET_DIR}}/release/agentmux_cef.pdb' dist/cef/agentmux-cef.pdb -Force -EA SilentlyContinue
-                } else {
-                  Copy-Item '{{.TARGET_DIR}}/release/agentmux-cef.exe' dist/cef/agentmux-cef.exe -Force
-                }"
+                if (-not (Test-Path '{{.TARGET_DIR}}/release/bootstrap.exe')) {
+                  Write-Host 'ERROR - no bootstrap.exe in the release build, so the host would run without the renderer sandbox';
+                  exit 1
+                };
+                Copy-Item '{{.TARGET_DIR}}/release/bootstrap.exe'    dist/cef/agentmux-cef.exe -Force;
+                Copy-Item '{{.TARGET_DIR}}/release/agentmux_cef.dll' dist/cef/agentmux-cef.dll -Force;
+                Copy-Item '{{.TARGET_DIR}}/release/agentmux_cef.pdb' dist/cef/agentmux-cef.pdb -Force -EA SilentlyContinue"
             # Stamp the AgentMux icon onto the staged host exe — bootstrap.exe
             # ships Chrome's icon under the Phase 3 sandbox; winres can't edit a
             # built PE so rcedit rewrites the resource. Idempotent on the raw bin.
