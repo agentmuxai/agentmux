@@ -42,7 +42,8 @@
 //! - The pass has a time budget; exclusivity that can't be proven in time
 //!   counts as shared. A folder that lacks notes the record has gets a longer
 //!   one ([`CATCH_UP_BUDGET`]): the agent would otherwise start without them.
-//!   Not a start that may not wait ([`reconcile_without_waiting`]).
+//!   Not a start that may not wait ([`reconcile_without_waiting`]), which copies
+//!   no shared folder either: [`reconcile_beside_start`] does what it left.
 //! - The folder is the one the CLI really uses: keyed by the repository's
 //!   main checkout, not the working directory
 //!   ([`crate::backend::claude_layout::memory_project_root`]). A folder the
@@ -223,8 +224,19 @@ pub(crate) struct Report {
 struct Budget {
     deadline: Instant,
     files_left: Option<usize>,
-    /// Whether a folder that lacks notes may push the deadline out.
-    catch_up: bool,
+    pass: Pass,
+}
+
+/// Which pass of a start this is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pass {
+    /// Before a start, which waits for it.
+    Start,
+    /// Before a start made under the reactive handler's lock, where every other delivery waits with it: the ordinary
+    /// budget, and no shared folder is copied.
+    Locked,
+    /// Beside a start that could not wait, for what the locked pass left.
+    Beside,
 }
 
 impl Budget {
@@ -246,13 +258,19 @@ impl Budget {
 /// Reconcile before a spawn. Never fails the spawn: every error is logged
 /// and reported as skipped.
 pub(crate) fn reconcile_before_spawn(fs: &FileStore, mstore: &Store, m: &SpawnMemory<'_>, budget: Duration) -> Report {
-    run(fs, mstore, m, Budget { deadline: Instant::now() + budget, files_left: None, catch_up: true })
+    run(fs, mstore, m, Budget { deadline: Instant::now() + budget, files_left: None, pass: Pass::Start })
 }
 
 /// [`reconcile_before_spawn`] for a start made under the reactive handler's lock, where every other delivery waits for
-/// it: the ordinary budget, however many notes the folder lacks. The caller finishes the rest outside the lock.
+/// it: the ordinary budget, however many notes the folder lacks. The caller then runs [`reconcile_beside_start`] outside
+/// the lock.
 pub(crate) fn reconcile_without_waiting(fs: &FileStore, mstore: &Store, m: &SpawnMemory<'_>) -> Report {
-    run(fs, mstore, m, Budget { deadline: Instant::now() + RECONCILE_BUDGET, files_left: None, catch_up: false })
+    run(fs, mstore, m, Budget { deadline: Instant::now() + RECONCILE_BUDGET, files_left: None, pass: Pass::Locked })
+}
+
+/// What [`reconcile_without_waiting`] left, done while the agent starts.
+pub(crate) fn reconcile_beside_start(fs: &FileStore, mstore: &Store, m: &SpawnMemory<'_>) -> Report {
+    run(fs, mstore, m, Budget { deadline: Instant::now() + RECONCILE_BUDGET, files_left: None, pass: Pass::Beside })
 }
 
 fn run(fs: &FileStore, mstore: &Store, m: &SpawnMemory<'_>, mut budget: Budget) -> Report {
@@ -346,23 +364,29 @@ fn reconcile_inner(
         return Ok(());
     }
     // An unreadable record is reported further on, once the folder is claimed.
-    if budget.catch_up && lacks_notes(fs, m.uid, &dir).unwrap_or(false) {
+    if budget.pass != Pass::Locked && lacks_notes(fs, m.uid, &dir).unwrap_or(false) {
         budget.deadline = budget.deadline.max(Instant::now() + CATCH_UP_BUDGET);
     }
     let verdict = claims::check_and_claim(fs, mstore, m.uid, &dir, m.cwd, budget.deadline)?;
-    earlier::log_left_behind(fs, m.uid, &dir);
+    // Said once a start: by its first pass.
+    if budget.pass != Pass::Beside {
+        earlier::log_left_behind(fs, m.uid, &dir, budget.deadline);
+    }
     if let Exclusivity::Shared(reason) = verdict {
         tracing::info!(uid = m.uid, dir = %dir.display(), ?reason, "memory reconcile: directory not exclusive; not reconciled");
         report.skipped = Some("shared directory");
-        // Not proven in time: it may be the agent's own, which the record fills. The next pass decides.
-        if reason == SharedReason::Unproven {
+        // Under the lock nothing is copied: the mark has the pass beside the start do it. Not proven in time: it may
+        // be the agent's own, which the record fills, so a later pass decides.
+        if budget.pass == Pass::Locked || reason == SharedReason::Unproven {
             earlier::mark_unfinished(fs, m.uid, &dir);
         } else {
             report.written = earlier::bring_shared_folder(fs, m.uid, &dir, m.cwd)?;
         }
         return Ok(());
     }
-    earlier::discard_unfinished(&dir);
+    if budget.pass != Pass::Locked {
+        earlier::discard_unfinished(&dir);
+    }
     let Some(lease) = take_pass_lease(fs, m.uid, budget.deadline)? else {
         tracing::info!(uid = m.uid, "memory reconcile: another pass for this agent is running; skipped");
         report.skipped = Some("another pass running");
@@ -434,7 +458,7 @@ fn reconcile_dir(
     }
 
     // A start that may not wait still gets the index, ahead of the rest: the provider reads it as the session begins.
-    if !first && !budget.catch_up && !dir.join(INDEX_FILE).exists() && projected_version(&record::heads(fs, uid)?, &dir_id, INDEX_FILE).is_none() {
+    if !first && budget.pass == Pass::Locked && !dir.join(INDEX_FILE).exists() && projected_version(&record::heads(fs, uid)?, &dir_id, INDEX_FILE).is_none() {
         reconcile_file(fs, uid, dir, &dir_id, INDEX_FILE, report, &mut Vec::new(), &mut ShaCache::default(), true)?;
     }
 

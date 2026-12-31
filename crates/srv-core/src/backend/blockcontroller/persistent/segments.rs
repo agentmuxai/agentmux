@@ -344,7 +344,7 @@ impl PersistentSubprocessController {
             let Some(mstore) = self.mstore.clone() else { return };
             let (uid, cwd) = (uid.clone(), config.working_dir.clone());
             std::thread::spawn(move || {
-                use crate::backend::memory::reconcile::{reconcile_before_spawn, SpawnMemory, RECONCILE_BUDGET};
+                use crate::backend::memory::reconcile::{reconcile_beside_start, SpawnMemory};
                 let m = SpawnMemory {
                     uid: &uid,
                     provider: &provider,
@@ -353,7 +353,7 @@ impl PersistentSubprocessController {
                     overridden,
                     history_stores: None,
                 };
-                let report = reconcile_before_spawn(gfs, &mstore, &m, RECONCILE_BUDGET);
+                let report = reconcile_beside_start(gfs, &mstore, &m);
                 tracing::info!(uid = %uid, ?report, "memory reconciled after a start that could not wait");
             });
         }

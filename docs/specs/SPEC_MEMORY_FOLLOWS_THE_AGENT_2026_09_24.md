@@ -453,7 +453,10 @@ exclusive.
 - **Under a new account:** the same directory's folder there starts empty, so
   at the agent's first start in it, if it holds no notes, those of the folder
   the agent used before for that directory are copied in, never over a file.
-  A folder not proven shared in time is not copied into; the next pass decides.
+  A folder not proven shared in time is not copied into; a later pass decides.
+  While a copy is due, notes the agent wrote in the new folder stay, and the
+  others are added beside them. A note handed over and then removed stays
+  removed.
 - **What comes along:** the notes at the top of a folder, in a shared folder
   and in the agent's own. Other files and folders stay, and the first start in
   the new folder logs them.
@@ -500,7 +503,8 @@ refuses a spawn. A folder that lacks notes the record has, or that no pass has
 met (a new account's), gets **30 s**: the spawn waits, rather than start the
 agent without its notes. A start that a message delivery is waiting on keeps
 the 1 s budget, since every other delivery waits with it. It writes the index
-first, and what is left is brought over beside the starting agent.
+first, copies no shared folder, and what is left is brought over beside the
+starting agent.
 - `spawn_process` is synchronous, and runs inline from `queue.rs:577`,
   `eager_resume.rs:234` and `resume_retry.rs:432`, while holding the
   resume-stripe mutex (`spawn.rs:111-121`).

@@ -54,7 +54,7 @@ impl Fixture {
             &self.fs,
             &self.store,
             &SpawnMemory { uid: UID, provider: "claude", config_dir: Some(&cfg), cwd: CWD, overridden: false, history_stores: Some(&[]) },
-            Budget { deadline: Instant::now() + Duration::from_secs(10), files_left: Some(files), catch_up: true },
+            Budget { deadline: Instant::now() + Duration::from_secs(10), files_left: Some(files), pass: Pass::Start },
         )
     }
     fn put(&self, name: &str, body: &str) {
@@ -1552,7 +1552,7 @@ fn a_start_that_may_not_wait_gets_the_index_and_no_longer_budget() {
         &f.fs,
         &f.store,
         &SpawnMemory { uid: UID, provider: "claude", config_dir: Some(&cfg), cwd: CWD, overridden: false, history_stores: Some(&[]) },
-        Budget { deadline: Instant::now(), files_left: None, catch_up: false },
+        Budget { deadline: Instant::now(), files_left: None, pass: Pass::Locked },
     );
     assert!(r.deferred, "{r:?}");
     assert_eq!(std::fs::read_to_string(Fixture::dir_for(&cfg).join("MEMORY.md")).unwrap(), "index");
@@ -1577,11 +1577,88 @@ fn a_shared_folder_given_up_on_is_brought_by_the_next_pass() {
         &f.fs,
         &f.store,
         &SpawnMemory { uid: UID, provider: "claude", config_dir: Some(&cfg), cwd: CWD, overridden: false, history_stores: Some(&[]) },
-        Budget { deadline: Instant::now(), files_left: None, catch_up: false },
+        Budget { deadline: Instant::now(), files_left: None, pass: Pass::Locked },
     );
     assert_eq!(r.written, 0, "{r:?}");
     log_start(&f, &cfg, CWD);
 
     assert_eq!(f.run_in(&cfg).written, 2);
     assert_eq!(std::fs::read_to_string(Fixture::dir_for(&cfg).join("topic.md")).unwrap(), "fact");
+}
+
+/// A shared folder under a new account, where the start could not wait: the old folder holds two notes, and the locked
+/// pass has only marked the new one. Returns the new account's config dir and its folder.
+fn shared_folder_marked(f: &Fixture) -> (tempfile::TempDir, String, PathBuf) {
+    let mut other = crate::backend::storage::agents::test_agent_def("other", "other", "claude", "agent", 1, "");
+    other.working_directory = format!("{CWD}/sub");
+    f.store.agent_def_insert(&mut other).unwrap();
+    f.put("MEMORY.md", "index");
+    f.put("topic.md", "fact");
+    log_start(f, &f.cfg(), CWD);
+
+    let config = tempfile::tempdir().unwrap();
+    let cfg = config.path().display().to_string();
+    let r = run(
+        &f.fs,
+        &f.store,
+        &SpawnMemory { uid: UID, provider: "claude", config_dir: Some(&cfg), cwd: CWD, overridden: false, history_stores: Some(&[]) },
+        Budget { deadline: Instant::now() + Duration::from_secs(10), files_left: None, pass: Pass::Locked },
+    );
+    assert_eq!(r.written, 0, "nothing is copied under the lock: {r:?}");
+    log_start(f, &cfg, CWD);
+    let new = Fixture::dir_for(&cfg);
+    (config, cfg, new)
+}
+
+/// The agent wrote before the copy was made: the rest still comes, and nothing it wrote is replaced.
+#[test]
+fn a_note_written_before_the_copy_does_not_stop_the_rest() {
+    let f = fixture();
+    let (_config, cfg, new) = shared_folder_marked(&f);
+    put_in(&new, "topic.md", "written since");
+
+    assert_eq!(f.run_in(&cfg).written, 1);
+    assert_eq!(std::fs::read_to_string(new.join("MEMORY.md")).unwrap(), "index");
+    assert_eq!(std::fs::read_to_string(new.join("topic.md")).unwrap(), "written since");
+    assert_eq!(f.run_in(&cfg).written, 0);
+}
+
+/// A copy cut off while it was handed over holds only what was not: a note handed over and removed stays removed.
+#[test]
+fn finishing_a_handover_does_not_bring_back_a_removed_note() {
+    let f = fixture();
+    let (_config, cfg, new) = shared_folder_marked(&f);
+    put_in(&new, "MEMORY.md", "index");
+    put_in(&new.with_file_name("memory.agentmux-ready-cut"), "later.md", "not yet handed over");
+
+    assert_eq!(f.run_in(&cfg).written, 1);
+    assert_eq!(std::fs::read_to_string(new.join("later.md")).unwrap(), "not yet handed over");
+    assert!(!new.join("topic.md").exists(), "handed over before, then removed");
+}
+
+/// The index written first can be older than the one in the folder used before. The agent's edit of it in between and
+/// the newer text there are both kept.
+#[test]
+fn an_edit_of_the_index_written_first_loses_no_text() {
+    let f = fixture();
+    f.put("MEMORY.md", "- first\n");
+    f.run();
+    log_start(&f, &f.cfg(), CWD);
+    f.put("MEMORY.md", "- first\n- from the old folder\n");
+    let config = tempfile::tempdir().unwrap();
+    let cfg = config.path().display().to_string();
+    let new = Fixture::dir_for(&cfg);
+    run(
+        &f.fs,
+        &f.store,
+        &SpawnMemory { uid: UID, provider: "claude", config_dir: Some(&cfg), cwd: CWD, overridden: false, history_stores: Some(&[]) },
+        Budget { deadline: Instant::now(), files_left: None, pass: Pass::Locked },
+    );
+    assert_eq!(std::fs::read_to_string(new.join("MEMORY.md")).unwrap(), "- first\n");
+    put_in(&new, "MEMORY.md", "- first\n- from the new folder\n");
+
+    f.run_in(&cfg);
+    let all: String = std::fs::read_dir(&new).unwrap().flatten().map(|e| std::fs::read_to_string(e.path()).unwrap()).collect();
+    assert!(all.contains("- from the old folder"), "{all}");
+    assert!(all.contains("- from the new folder"), "{all}");
 }
