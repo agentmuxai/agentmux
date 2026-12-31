@@ -764,22 +764,23 @@ $tool-bar-width: 3px;
     // Colours live in $tool-name-colors (top of file), shared with the peek popover.
     @each $tool, $color in $tool-name-colors {
         .agent-tool-block[data-tool="#{$tool}"] .agent-tool-name { color: $color; }
-        [data-theme-polarity="light"] .agent-tool-block[data-tool="#{$tool}"] .agent-tool-name {
+        [data-theme-polarity="light"] & .agent-tool-block[data-tool="#{$tool}"] .agent-tool-name {
             color: color-mix(in srgb, #{$color} var(--tool-hue-share), var(--main-text-color));
         }
     }
 
     // On a light pane the colours are too pale over the backdrop (under 4.5:1): the same hues, darkened with the text
     // colour. tool-row-contrast.test.ts holds these shares to that on every light theme.
-    [data-theme-polarity="light"] .agent-tool-block {
+    // `&` last: these attributes are on <html>, above the agent view this is nested in.
+    [data-theme-polarity="light"] & .agent-tool-block {
         --tool-hue-share: 30%;
         --tool-mark-share: 70%;
     }
     // Its palette is paler than the other light ones.
-    [data-theme="omarchy-rose-pine"] .agent-tool-block {
+    [data-theme="omarchy-rose-pine"] & .agent-tool-block {
         --tool-hue-share: 20%;
     }
-    [data-theme-polarity="light"] .agent-tool-block {
+    [data-theme-polarity="light"] & .agent-tool-block {
         @each $state, $color in ("success": success, "failed": error, "running": warning, "pending_approval": warning) {
             &.#{$state} .agent-tool-status-icon {
                 color: color-mix(in srgb, var(--#{$color}-text-color) var(--tool-mark-share), var(--main-text-color));
