@@ -417,6 +417,10 @@ fn close_ledger_run(
     one_step_spawn: bool,
 ) {
     let Some((ledger, ledger_id)) = ledger_run else { return };
+    // Its message is kept until the agent acts on it: the hold says how the run goes on (`jekt_queued`).
+    if ledger.keeps_message(ledger_id) {
+        return;
+    }
     // A one-step Spawn drone (a migrated spawn job) records its worker so closing the run reaps it unless keep_worker
     // is set, and follows the worker's turn before closing (as the old spawn action did), so it isn't reaped at once.
     // Other drones' Spawn steps leave their workers alone (the worker link is only for the old spawn job's lifecycle).

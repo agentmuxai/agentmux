@@ -395,6 +395,8 @@ impl RunLedger {
             FireOutcome::Missed { reason: MissReason::TargetMissing } => {
                 self.store.job_run_skip(run_id, reason::TARGET_MISSING, 1, now).map(drop)
             }
+            // Recorded when the message was kept, and it may have landed since.
+            FireOutcome::Held if self.keeps_message(run_id) => Ok(()),
             // Not over: no retry, which would send a second copy.
             FireOutcome::Held => self.record_held(run_id, now),
             // No retry, which would send a second copy.
@@ -433,6 +435,7 @@ impl RunLedger {
                 Ok(())
             }
             FireOutcome::Missed { .. } => self.wait_again(&run.id, now),
+            FireOutcome::Held if self.keeps_message(&run.id) => Ok(()),
             FireOutcome::Held => self.record_held(&run.id, now),
             FireOutcome::PassedOn => self.close_passed_on(&run.id, now),
             FireOutcome::Failed { error } if retry_later(error) => self.wait_again(&run.id, now),
@@ -814,6 +817,10 @@ impl RunLedger {
         let stale = ours.into_iter().chain(open(SOURCE_DRONE, &[state::RUNNING])).chain(followed_here).filter(|r| !is_resuming(r));
         let mut jobs = std::collections::BTreeSet::new();
         for run in stale {
+            if self.waits_for_kept(&run, now) {
+                jobs.insert(run.job_id);
+                continue;
+            }
             if self.store.job_run_finish(&run.id, infra::INTERRUPTED, None, "AgentMux restarted during this run", now).unwrap_or(false) {
                 closed += 1;
                 // It had started and said no cost: with a retry to follow, its cap counts toward the day.

@@ -50,7 +50,6 @@ fn may_keep(state: &AppState, req: &InjectionRequest) -> bool {
     proven
         && !super::jekt_hold::carries_service(req)
         && req.source_agent.as_deref() != Some("cron")
-        && !super::jekt_hold::is_one_step_message(state, req)
         && !(req.files.is_none() && req.files_delivery.is_some())
         && super::jekt_terms::refuse_hold_of_action(req).is_none()
 }
@@ -61,11 +60,16 @@ pub(super) fn keep(state: &AppState, req: &InjectionRequest, id: &str, uid: &str
         return;
     }
     let now = agentmux_common::time::now_ms();
+    // The run of a one-Message job: it waits with its message, and runs once the agent acts on it.
+    let job = super::jekt_hold::is_one_step_message(state, req) && req.drone_run.as_ref().is_some_and(|run| run.job_run_id == id);
+    let runs = state.cron_scheduler.runs().filter(|_| job);
+    // A row here already is one the replay is sending, from when it took it: read before the claim is renewed.
+    let replayed_at = runs.and_then(|_| state.mstore.jekt_held_unread_get(uid, id).ok().flatten()).map(|row| row.claimed_at_ms);
     // A replayed message has its row already, whatever it was held as.
     let mut kept = state.mstore.jekt_held_claim_queued(id, uid, now);
     if matches!(kept, Ok(false)) {
         // One the hold could not give back as it came has no copy, and that is no fault.
-        if !may_keep(state, req) {
+        if !may_keep(state, req) || runs.is_some_and(|runs| !runs.may_keep_message(id)) {
             return;
         }
         let mut row = super::jekt_hold::held_row(req, id.to_string(), now);
@@ -77,6 +81,9 @@ pub(super) fn keep(state: &AppState, req: &InjectionRequest, id: &str, uid: &str
     }
     match kept {
         Ok(true) => {
+            if let Some(runs) = runs {
+                runs.message_kept(id, replayed_at.filter(|at| *at > 0));
+            }
             if let Ok(Some(row)) = state.mstore.jekt_held_unread_get(uid, id) {
                 ticket.set_deadline(row.deadline_ms());
             }
@@ -159,6 +166,9 @@ pub(super) async fn settle(state: &AppState) {
                     // A stop is said by whoever keeps the copy: the controller only ended it.
                     if why == Undelivered::Stopped {
                         super::undelivered::row_note(state, &row, why);
+                        if let Some(runs) = state.cron_scheduler.runs() {
+                            runs.message_stopped(&id);
+                        }
                     }
                 }
                 state.mstore.jekt_held_delete(&id)

@@ -12,7 +12,7 @@ use crate::backend::blockcontroller::persistent::{PersistentSpawnConfig, Persist
 use crate::backend::blockcontroller::{deliver_agent_message_from, register_controller, AgentDelivery};
 use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
 use crate::backend::reactive::types::SenderDelivery;
-use crate::backend::storage::job_runs::{infra, state as run_state, JobRun};
+use crate::backend::storage::job_runs::{infra, reason, state as run_state, JobRun};
 
 /// Stands in for Claude Code: it logs each message it reads, and refuses it until `<log>.signed-in` exists. The first,
 /// which only starts it, is always answered.
@@ -133,40 +133,85 @@ async fn signed_out_agent() -> Option<Agent> {
     Some(agent)
 }
 
+const PROMPT: &str = "check the build";
+
+/// Fire a schedule that sends [`PROMPT`] to the signed-out agent, and see its turn refused. Answers the run's id.
+async fn refused(agent: &Agent) -> String {
+    let state = &agent.state;
+    let slug = agent.uid.trim_start_matches("uid-");
+    let extra = json!({ "prompt": PROMPT, "target": slug, "target_uid": agent.uid });
+    let id = create(state, &agent.owner, extra).await;
+    let job = state.mstore.cron_get(&id).unwrap().unwrap();
+    let slot = crate::backend::cron::Slot::Scheduled(agentmux_common::time::now_ms());
+    let run_id = state.cron_scheduler.fire(&job, slot).await.run_id.expect("a run id");
+    until("the prompt to reach the program", || heard(agent, PROMPT) == 1).await;
+    // The refused turn ends, and what follows from it is done.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    crate::server::jekt_queued::settle(state).await;
+    run_id
+}
+
+fn run_of(agent: &Agent, run_id: &str) -> JobRun {
+    agent.state.identity_store.job_run_get(run_id).unwrap().unwrap()
+}
+
+/// Sign the agent in and let the hold send what it has: the wait after a refusal is minutes, so it is ended as its
+/// time passing would end it. Until `done`.
+async fn signed_in_until(agent: &Agent, what: &str, mut done: impl FnMut() -> bool) {
+    std::fs::write(agent.log.with_file_name("log.signed-in"), "").unwrap();
+    crate::backend::reactive::start_wait::end_for_agent(&agent.uid);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !done() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        crate::server::jekt_held::replay_pass(&agent.state).await;
+        crate::server::jekt_queued::settle(&agent.state).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
 /// Refused at sign-in before any work, the schedule's message is kept; after signing in it arrives, once, and its run
 /// ends done.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_scheduled_message_refused_at_sign_in_arrives_once_after_it() {
     let Some(agent) = signed_out_agent().await else { return };
-    let state = &agent.state;
-    let slug = agent.uid.trim_start_matches("uid-");
-    let extra = json!({ "prompt": "check the build", "target": slug, "target_uid": agent.uid });
-    let id = create(state, &agent.owner, extra).await;
-    let job = state.mstore.cron_get(&id).unwrap().unwrap();
-    let slot = crate::backend::cron::Slot::Scheduled(agentmux_common::time::now_ms());
-    let fired = state.cron_scheduler.fire(&job, slot).await;
-    let run_id = fired.run_id.clone().expect("a run id");
-    let run = || -> JobRun { state.identity_store.job_run_get(&run_id).unwrap().unwrap() };
+    let run_id = refused(&agent).await;
+    let run = run_of(&agent, &run_id);
+    assert_eq!(run.ended_at_ms, None, "refused before any work, it is not over: {run:?}");
 
-    until("the prompt to reach the program", || heard(&agent, "check the build") == 1).await;
-    // The refused turn ends, and what follows from it is done.
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    crate::server::jekt_queued::settle(state).await;
-    assert_eq!(run().ended_at_ms, None, "refused before any work, it is not over: {:?}", run());
-
-    std::fs::write(agent.log.with_file_name("log.signed-in"), "").unwrap();
-    // The wait after a refusal is minutes; end it as its time passing would.
-    crate::backend::reactive::start_wait::end_for_agent(&agent.uid);
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while run().state != run_state::FINISHED {
-        assert!(Instant::now() < deadline, "never finished: {:?}", run());
-        crate::server::jekt_held::replay_pass(state).await;
-        crate::server::jekt_queued::settle(state).await;
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    assert_eq!(run().infra, infra::OK, "{:?}", run());
-    crate::server::jekt_held::replay_pass(state).await;
+    signed_in_until(&agent, "the run to finish", || run_of(&agent, &run_id).state == run_state::FINISHED).await;
+    assert_eq!(run_of(&agent, &run_id).infra, infra::OK);
+    crate::server::jekt_held::replay_pass(&agent.state).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(heard(&agent, "check the build"), 2, "once refused, once answered");
+    assert_eq!(heard(&agent, PROMPT), 2, "once refused, once answered");
+    let _ = agent.cli.stop_process(true);
+}
+
+/// AgentMux ending between keeping a message and recording its run: the run waits, it is not interrupted, so no retry
+/// sends a second copy.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_leaves_a_run_waiting_while_its_message_is_kept() {
+    let Some(agent) = signed_out_agent().await else { return };
+    let run_id = refused(&agent).await;
+    let now = agentmux_common::time::now_ms();
+    agent.state.identity_store.job_run_mark_running(&run_id, "", "", "", "", now).unwrap();
+
+    agent.state.cron_scheduler.runs().unwrap().recover_after_restart();
+    let run = run_of(&agent, &run_id);
+    assert_eq!((run.state.as_str(), run.reason.as_str(), run.ended_at_ms), (run_state::PENDING, reason::HELD, None));
+    let _ = agent.cli.stop_process(true);
+}
+
+/// The drone deleted while its message waits: nothing is sent, and the run says why.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kept_message_of_a_deleted_drone_is_not_sent() {
+    let Some(agent) = signed_out_agent().await else { return };
+    let run_id = refused(&agent).await;
+    let drone_run = run_of(&agent, &run_id).links["drone_run_id"].as_str().unwrap().to_string();
+    let drone_id = agent.state.mstore.drone_run_get(&drone_run).unwrap().unwrap().drone_id;
+    agent.state.id_store.drone_delete(&drone_id).unwrap();
+
+    signed_in_until(&agent, "the run to end", || run_of(&agent, &run_id).ended_at_ms.is_some()).await;
+    assert_eq!(run_of(&agent, &run_id).reason, reason::DRONE_CHANGED);
+    assert_eq!(heard(&agent, PROMPT), 1, "not sent again");
     let _ = agent.cli.stop_process(true);
 }

@@ -128,6 +128,10 @@ pub mod reason {
     /// The run's message is held for its agent, which can't take it now; the run stays `pending` until it lands or is
     /// dropped (`jobs::held`).
     pub const HELD: &str = "held";
+    /// A person stopped the turn the run's kept message was in.
+    pub const STOPPED: &str = "stopped";
+    /// The drone whose message the run keeps was deleted, is no longer one message, or has a new owner.
+    pub const DRONE_CHANGED: &str = "drone_changed";
     /// The message went to the computer its agent is on, which holds it; how it ends there isn't heard here. The run
     /// ends as a `pending` one does, with this reason: no failure, and no recovery of a failing job.
     pub const PASSED_ON: &str = "passed_on";

@@ -12,7 +12,7 @@ use std::sync::Mutex;
 
 use agentmux_common::time::{now_ms, now_secs};
 
-use super::RunLedger;
+use super::{RunLedger, SOURCE_CRON, TRIGGER_MANUAL};
 use crate::backend::storage::cron::CronJob;
 use crate::backend::storage::StoreError;
 
@@ -20,6 +20,9 @@ use crate::backend::storage::StoreError;
 pub const SENT_FROM_HOLD: &str = "sent_from_hold";
 use crate::backend::storage::jekt_seen::HeldFate;
 use crate::backend::storage::job_runs::{reason, state, JobRun};
+
+/// Set in a run's links while its message is kept until the agent acts on it: `since_ms`, when this send began.
+pub const KEPT: &str = "kept";
 
 /// How long before a landing is heard of its turn may have opened, when the delivery's start isn't known.
 const TURN_MAY_PRECEDE_MS: i64 = 2_000;
@@ -32,6 +35,63 @@ impl RunLedger {
     fn held_run(&self, run_id: &str) -> Option<JobRun> {
         let run = self.store.job_run_get(run_id).ok().flatten()?;
         (run.state == state::PENDING && run.reason == reason::HELD && run.ended_at_ms.is_none()).then_some(run)
+    }
+
+    /// Whether the message of run `run_id`, now written or queued for its agent, is to be kept: a job's run, and no
+    /// other run of the job waits with its message (a job keeps one copy).
+    pub fn may_keep_message(&self, run_id: &str) -> bool {
+        let Some(run) = self.store.job_run_get(run_id).ok().flatten() else { return false };
+        if run.job_source != SOURCE_CRON || !run.is_open() {
+            return false;
+        }
+        run.links.get(KEPT).is_some()
+            || run.trigger == TRIGGER_MANUAL
+            || !self.store.job_run_held_waiting(&run.job_id).unwrap_or(true)
+    }
+
+    /// Run `run_id`'s message is kept: the run waits, `pending` and `held`, until it lands or is dropped.
+    /// `replayed_at_ms`: when the hold took it to send it again; the first send began with the run.
+    pub fn message_kept(&self, run_id: &str, replayed_at_ms: Option<i64>) {
+        let _one_at_a_time = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(Some(run)) = self.store.job_run_get(run_id) else { return };
+        if run.job_source != SOURCE_CRON || !run.is_open() {
+            return;
+        }
+        let kept = serde_json::json!({ KEPT: { "since_ms": replayed_at_ms.unwrap_or(run.started_at_ms) } });
+        if let Err(e) = self.store.job_run_add_links(run_id, &kept) {
+            tracing::warn!(run_id, error = %e, "jobs: couldn't note a kept message");
+        }
+        if let Err(e) = self.store.job_run_set_undelivered(run_id, state::PENDING, reason::HELD, now_ms()) {
+            tracing::warn!(run_id, error = %e, "jobs: couldn't record a run as waiting for its kept message");
+        }
+        self.changed(&run.job_id);
+    }
+
+    /// Whether run `run_id`'s message was kept: what happens to it from then is the hold's to say.
+    pub fn keeps_message(&self, run_id: &str) -> bool {
+        self.store.job_run_get(run_id).ok().flatten().is_some_and(|run| run.links.get(KEPT).is_some())
+    }
+
+    /// A person stopped the turn run `run_id`'s kept message was in.
+    pub fn message_stopped(&self, run_id: &str) {
+        let _one_at_a_time = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(run) = self.held_run(run_id) else { return };
+        if let Err(e) = self.store.job_run_set_undelivered(run_id, state::MISSED, reason::STOPPED, now_ms()) {
+            tracing::warn!(run_id, error = %e, "jobs: couldn't record a stopped message");
+        }
+        self.changed(&run.job_id);
+    }
+
+    /// After a restart: a run whose message is still in the hold, which sends it, waits for that whatever it was doing.
+    pub(super) fn waits_for_kept(&self, run: &JobRun, now: i64) -> bool {
+        let fate = self.mstore.as_ref().map(|m| m.jekt_held_fate(&run.id, now_secs()));
+        if run.job_source != SOURCE_CRON || !matches!(fate, Some(Ok(HeldFate::Waiting))) {
+            return false;
+        }
+        if let Err(e) = self.store.job_run_set_undelivered(&run.id, state::PENDING, reason::HELD, now) {
+            tracing::warn!(run_id = %run.id, error = %e, "jobs: couldn't record a run as still waiting");
+        }
+        true
     }
 
     /// Record that run `run_id`'s message was held. A job keeps one copy waiting: while another of its runs waits,
@@ -75,7 +135,7 @@ impl RunLedger {
     }
 
     /// Take back the held message of run `run_id`: the run ends with `why`, neither sent nor counted as missed.
-    pub(crate) fn held_withdraw(&self, run_id: &str, why: &str) {
+    pub fn held_withdraw(&self, run_id: &str, why: &str) {
         if let Some(Err(e)) = self.mstore.as_ref().map(|m| m.jekt_held_delete_unread(run_id)) {
             tracing::warn!(run_id, error = %e, "jobs: couldn't withdraw a held message");
         }
@@ -97,7 +157,9 @@ impl RunLedger {
                 if let Err(e) = self.store.job_run_add_links(&run.id, &serde_json::json!({ SENT_FROM_HOLD: true })) {
                     tracing::warn!(run_id = %run.id, error = %e, "jobs: couldn't mark a run as sent from the hold");
                 }
-                let from = if delivery_started_ms > 0 { delivery_started_ms } else { now_ms() - TURN_MAY_PRECEDE_MS };
+                // A kept message's claim is renewed while it waits, so its run has the send's own start.
+                let sent_at = run.links[KEPT]["since_ms"].as_i64().unwrap_or(delivery_started_ms);
+                let from = if sent_at > 0 { sent_at } else { now_ms() - TURN_MAY_PRECEDE_MS };
                 self.mark_running(&run.id, &run.target_agent_uid, block_id, from);
             }
             None => {
