@@ -189,8 +189,10 @@ async fn run(
     mgr.detach_process(&session_id);
 }
 
-/// Readies the agent's container. The session's clock is restarted meanwhile: an image to get or a CLI to install must not
-/// use up the time the sign-in has.
+/// How long readying the container may take: as long as the pane waits.
+const READY_LIMIT: Duration = Duration::from_secs(30 * 60);
+
+/// Readies the agent's container, keeping the sign-in's session alive meanwhile.
 async fn ready_container(
     mgr: &AuthSessionManager,
     session_id: &str,
@@ -198,13 +200,28 @@ async fn ready_container(
     block_id: &str,
 ) -> Result<super::agent_handlers::container_turn::SignInTarget, String> {
     let ready = super::agent_handlers::container_turn::ready_for_sign_in(deps, block_id);
-    tokio::pin!(ready);
-    loop {
-        match tokio::time::timeout(Duration::from_secs(60), &mut ready).await {
-            Ok(target) => return target,
-            Err(_) => mgr.restart_clock(session_id),
+    keeping_the_session(mgr, session_id, READY_LIMIT, ready).await
+}
+
+/// Runs `work` while restarting the session's clock: an image to get or a CLI to install must not use up the time the
+/// sign-in has. It ends after `limit`, so that work which hangs can't leave a sign-in that every later one joins.
+async fn keeping_the_session<T>(
+    mgr: &AuthSessionManager,
+    session_id: &str,
+    limit: Duration,
+    work: impl std::future::Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    let kept = async {
+        tokio::pin!(work);
+        loop {
+            match tokio::time::timeout(Duration::from_secs(60), &mut work).await {
+                Ok(done) => return done,
+                Err(_) => mgr.restart_clock(session_id),
+            }
         }
-    }
+    };
+    let too_long = || Err("The agent's container took more than 30 minutes to get ready, so the sign-in didn't start. Try again.".to_string());
+    tokio::time::timeout(limit, kept).await.unwrap_or_else(|_| too_long())
 }
 
 /// The sign-in itself: `true` when the container is signed in, `false` when it was cancelled, else why it did not.

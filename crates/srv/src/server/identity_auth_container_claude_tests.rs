@@ -50,3 +50,12 @@ fn the_shared_login_is_replaced_only_by_a_new_one() {
     assert!(!shared.join(".oauth_refresh.lock").exists());
     assert!(!shared.join(".storage-write.lock").exists());
 }
+
+/// A hung image download or install must end the sign-in, or every later one of the account would join it.
+#[tokio::test]
+async fn readying_that_hangs_ends_the_sign_in() {
+    let mgr = AuthSessionManager::new();
+    let never = std::future::pending::<Result<(), String>>();
+    let why = keeping_the_session(&mgr, "auth-x", Duration::from_millis(20), never).await.unwrap_err();
+    assert!(why.contains("to get ready"), "{why}");
+}
