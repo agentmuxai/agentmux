@@ -186,6 +186,8 @@ async fn sign_in(
     let spec = AcpExecSpec { argv: claude(&["auth", "login"]), env: env.clone(), working_dir: CONTAINER_WORKSPACE_DIR.to_string() };
     let launched = acp_channel::launch(api.clone(), spec).await.map_err(|e| e.user_message())?;
     clean.process = Some(launched.process);
+    // Readying the container may have taken much of the session's time: the person's starts now.
+    mgr.restart_clock(session_id);
     tracing::info!(session_id = %session_id, container = %target.container, "container sign-in started");
 
     let last_line = Arc::new(Mutex::new(String::new()));

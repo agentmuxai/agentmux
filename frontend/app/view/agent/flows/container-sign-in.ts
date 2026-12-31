@@ -18,8 +18,8 @@ import type { ProviderDefinition } from "../providers";
 import type { LoginConfirmation } from "./login-and-confirm";
 import { openOAuthBrowserPane } from "./open-oauth-pane";
 
-/** srv gives the person ten minutes (`identity_auth_container_claude.rs`), after the container is ready. */
-const SIGN_IN_LIMIT_MS = 15 * 60_000;
+/** Longer than srv ever waits: a slow first start of the container, then the person's ten minutes. srv says when it is over. */
+const SIGN_IN_LIMIT_MS = 30 * 60_000;
 const POLL_MS = 500;
 
 export interface ContainerSignInParams {
@@ -32,7 +32,8 @@ export interface ContainerSignInParams {
     onWaiting: (deadlineMs: number) => void;
 }
 
-/** The session behind each link on screen: where a code pasted under that link goes. */
+/** The session behind each link: where a code pasted under that link goes. A link is one sign-in's alone, and panes that
+ *  share the sign-in share it, so an entry is never taken away under another pane. */
 const sessionsByUrl = new Map<string, string>();
 /** The sign-in each pane asked for last: an earlier one of the same pane stops. */
 const latest = new Map<string, symbol>();
@@ -61,30 +62,26 @@ export async function signInToContainer(p: ContainerSignInParams): Promise<Login
     });
     const deadlineMs = Date.now() + SIGN_IN_LIMIT_MS;
     let link: string | undefined;
-    try {
-        while (latest.get(p.blockId) === mine && !p.isCancelled() && Date.now() < deadlineMs) {
-            try {
-                const s = await RpcApi.AuthPollCommand(TabRpcClient, { sessionId });
-                if (s.status === "success") return { kind: "signed-in", email: null };
-                if (s.status === "failed") return { kind: "error", message: s.error };
-                if (s.status === "url-available" && link === undefined && !p.isCancelled()) {
-                    link = s.authUrl;
-                    sessionsByUrl.set(link, sessionId);
-                    p.setAuthUrl(link);
-                    p.onWaiting(deadlineMs);
-                    if (!(await openOAuthBrowserPane(link, undefined))) {
-                        p.log("auth", "could not open a browser; copy the link from the box and open it", "warn");
-                    }
+    while (latest.get(p.blockId) === mine && !p.isCancelled() && Date.now() < deadlineMs) {
+        try {
+            const s = await RpcApi.AuthPollCommand(TabRpcClient, { sessionId });
+            if (s.status === "success") return { kind: "signed-in", email: null };
+            if (s.status === "failed") return { kind: "error", message: s.error };
+            if (s.status === "url-available" && link === undefined && !p.isCancelled()) {
+                link = s.authUrl;
+                sessionsByUrl.set(link, sessionId);
+                p.setAuthUrl(link);
+                p.onWaiting(deadlineMs);
+                if ((await openOAuthBrowserPane(link, undefined)) === "failed") {
+                    p.log("auth", "could not open a browser; copy the link from the box and open it", "warn");
                 }
-            } catch {
-                // keep polling on transient RPC errors
             }
-            await new Promise<void>((resolve) => setTimeout(resolve, POLL_MS));
+        } catch {
+            // keep polling on transient RPC errors
         }
-        // Cancelled, or given up on: this pane leaves the sign-in, which srv ends when no other pane waits for it.
-        await RpcApi.AuthCancelCommand(TabRpcClient, { sessionId }).catch(() => {});
-        return { kind: "not-detected", stage: "inapp" };
-    } finally {
-        if (link !== undefined && latest.get(p.blockId) === mine) sessionsByUrl.delete(link);
+        await new Promise<void>((resolve) => setTimeout(resolve, POLL_MS));
     }
+    // Cancelled, or given up on: this pane leaves the sign-in, which srv ends when no other pane waits for it.
+    await RpcApi.AuthCancelCommand(TabRpcClient, { sessionId }).catch(() => {});
+    return { kind: "not-detected", stage: "inapp" };
 }

@@ -319,6 +319,14 @@ impl AuthSessionManager {
         (StartSessionResult { session_id, auth_url: None }, false)
     }
 
+    /// Starts the session's time limit again: for a sign-in whose CLI could only start after slower work (readying a
+    /// container), so the person has the whole of it.
+    pub fn restart_clock(&self, session_id: &str) {
+        if let Some(session) = self.sessions.lock().unwrap().get_mut(session_id) {
+            session.started_at = Instant::now();
+        }
+    }
+
     /// Feed a single line of CLI stdout/stderr into the session.
     /// Returns the pattern match (if any) so the handler can decide
     /// to forward the URL elsewhere (e.g. broker event).
