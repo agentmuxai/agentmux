@@ -226,11 +226,17 @@ pub(super) fn live_agents(handler: &ReactiveHandler) -> Vec<LiveAgent> {
 static SLEEPING: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Read that list again, off the async worker (it walks the block list).
-pub(super) async fn refresh_sleeping() -> Vec<String> {
+async fn refresh_sleeping() -> Vec<String> {
     if let Ok(Some(uids)) = tokio::task::spawn_blocking(|| crate::muxbus::server_hooks::hooks().sleeping_agents()).await {
         *SLEEPING.lock().unwrap() = uids;
     }
     SLEEPING.lock().unwrap().clone()
+}
+
+/// [`live_agents`] after reading the stopped ones again.
+pub(super) async fn live_agents_now(handler: &ReactiveHandler) -> Vec<LiveAgent> {
+    refresh_sleeping().await;
+    live_agents(handler)
 }
 
 /// Whether a running pane answers to `name`, by binding or through its agent.
@@ -375,8 +381,7 @@ pub(super) async fn registrations_changed() {
 /// the directory, for a session's registration wake and its lease tick.
 /// Returns the snapshot it used, for the tick's orphan check.
 pub(super) async fn subscribe_live(handler: &ReactiveHandler) -> (Vec<LiveAgent>, Arc<NameDirectory>) {
-    refresh_sleeping().await;
-    let live = live_agents(handler);
+    let live = live_agents_now(handler).await;
     let dir = directory().await;
     if let Some(sub) = super::get_global_subscriber() {
         subscribe_missing(sub, &live, &dir);
@@ -390,8 +395,7 @@ pub(super) async fn delivery_target(handler: &ReactiveHandler, name: &str) -> St
     if handler.has_live_name(name) {
         return name.to_string();
     }
-    refresh_sleeping().await;
-    let live = live_agents(handler);
+    let live = live_agents_now(handler).await;
     delivery_name(name, &live, &*directory().await)
 }
 

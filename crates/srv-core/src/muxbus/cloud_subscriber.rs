@@ -615,8 +615,7 @@ async fn connect_and_run(
 
     // Initial subscription: every registered agent, under every name it answers to.
     let handler = get_global_handler();
-    live_names::refresh_sleeping().await;
-    live_names::seed(&agents, &live_names::live_agents(handler), &*live_names::directory().await);
+    live_names::seed(&agents, &live_names::live_agents_now(handler).await, &*live_names::directory().await);
     let initial_agents: Vec<String> = agents.lock().unwrap().iter().cloned().collect();
     let sub_msg = serde_json::to_string(&ClientMsg::Subscribe { agents: initial_agents })
         .map_err(|e| format!("serialize subscribe: {e}"))?;
