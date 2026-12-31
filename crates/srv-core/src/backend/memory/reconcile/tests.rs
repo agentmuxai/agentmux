@@ -1538,11 +1538,13 @@ fn a_copy_cut_off_halfway_is_finished_at_the_next_start() {
     assert!(!cut_off.exists());
 }
 
-/// A start made under the reactive handler's lock keeps its budget: a longer one holds up every delivery.
+/// A start made under the reactive handler's lock keeps its budget, since a longer one holds up every delivery, and still
+/// gets the index before the rest.
 #[test]
-fn a_start_that_may_not_wait_gets_no_longer_budget() {
+fn a_start_that_may_not_wait_gets_the_index_and_no_longer_budget() {
     let f = fixture();
     f.put("MEMORY.md", "index");
+    f.put("topic.md", "fact");
     f.run();
     let new_config = tempfile::tempdir().unwrap();
     let cfg = new_config.path().display().to_string();
@@ -1552,6 +1554,34 @@ fn a_start_that_may_not_wait_gets_no_longer_budget() {
         &SpawnMemory { uid: UID, provider: "claude", config_dir: Some(&cfg), cwd: CWD, overridden: false, history_stores: Some(&[]) },
         Budget { deadline: Instant::now(), files_left: None, catch_up: false },
     );
+    assert!(r.deferred, "{r:?}");
+    assert_eq!(std::fs::read_to_string(Fixture::dir_for(&cfg).join("MEMORY.md")).unwrap(), "index");
+    assert!(!Fixture::dir_for(&cfg).join("topic.md").exists());
+}
+
+/// A pass that ran out of time before it knew the folder was shared leaves the copy to the next, though a start is
+/// logged there by then.
+#[test]
+fn a_shared_folder_given_up_on_is_brought_by_the_next_pass() {
+    let f = fixture();
+    let mut other = crate::backend::storage::agents::test_agent_def("other", "other", "claude", "agent", 1, "");
+    other.working_directory = format!("{CWD}/sub");
+    f.store.agent_def_insert(&mut other).unwrap();
+    f.put("MEMORY.md", "index");
+    f.put("topic.md", "fact");
+    log_start(&f, &f.cfg(), CWD);
+
+    let new_config = tempfile::tempdir().unwrap();
+    let cfg = new_config.path().display().to_string();
+    let r = run(
+        &f.fs,
+        &f.store,
+        &SpawnMemory { uid: UID, provider: "claude", config_dir: Some(&cfg), cwd: CWD, overridden: false, history_stores: Some(&[]) },
+        Budget { deadline: Instant::now(), files_left: None, catch_up: false },
+    );
     assert_eq!(r.written, 0, "{r:?}");
-    assert!(r.deferred || r.skipped.is_some(), "{r:?}");
+    log_start(&f, &cfg, CWD);
+
+    assert_eq!(f.run_in(&cfg).written, 2);
+    assert_eq!(std::fs::read_to_string(Fixture::dir_for(&cfg).join("topic.md")).unwrap(), "fact");
 }

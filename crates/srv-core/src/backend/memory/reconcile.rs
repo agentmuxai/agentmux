@@ -57,7 +57,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use crate::backend::memory::dir_claims::{self as claims, Exclusivity};
+use crate::backend::memory::dir_claims::{self as claims, Exclusivity, SharedReason};
 use crate::backend::memory::record::{self as record, AppendOutcome, Heads, NewVersion};
 use crate::backend::storage::error::StoreError;
 use crate::backend::storage::filestore::FileStore;
@@ -349,12 +349,20 @@ fn reconcile_inner(
     if budget.catch_up && lacks_notes(fs, m.uid, &dir).unwrap_or(false) {
         budget.deadline = budget.deadline.max(Instant::now() + CATCH_UP_BUDGET);
     }
-    if let Exclusivity::Shared(reason) = claims::check_and_claim(fs, mstore, m.uid, &dir, m.cwd, budget.deadline)? {
+    let verdict = claims::check_and_claim(fs, mstore, m.uid, &dir, m.cwd, budget.deadline)?;
+    earlier::log_left_behind(fs, m.uid, &dir);
+    if let Exclusivity::Shared(reason) = verdict {
         tracing::info!(uid = m.uid, dir = %dir.display(), ?reason, "memory reconcile: directory not exclusive; not reconciled");
         report.skipped = Some("shared directory");
-        report.written = earlier::bring_shared_folder(fs, m.uid, &dir, m.cwd, budget.deadline)?;
+        // Not proven in time: it may be the agent's own, which the record fills. The next pass decides.
+        if reason == SharedReason::Unproven {
+            earlier::mark_unfinished(fs, m.uid, &dir);
+        } else {
+            report.written = earlier::bring_shared_folder(fs, m.uid, &dir, m.cwd)?;
+        }
         return Ok(());
     }
+    earlier::discard_unfinished(&dir);
     let Some(lease) = take_pass_lease(fs, m.uid, budget.deadline)? else {
         tracing::info!(uid = m.uid, "memory reconcile: another pass for this agent is running; skipped");
         report.skipped = Some("another pass running");
@@ -423,6 +431,11 @@ fn reconcile_dir(
         }
         // Met, though it may hold nothing yet: what the agent writes here from now on is its own.
         record::mark_met(fs, uid, &dir_id)?;
+    }
+
+    // A start that may not wait still gets the index, ahead of the rest: the provider reads it as the session begins.
+    if !first && !budget.catch_up && !dir.join(INDEX_FILE).exists() && projected_version(&record::heads(fs, uid)?, &dir_id, INDEX_FILE).is_none() {
+        reconcile_file(fs, uid, dir, &dir_id, INDEX_FILE, report, &mut Vec::new(), &mut ShaCache::default(), true)?;
     }
 
     let brought = earlier::record_earlier_folders(fs, mstore, uid, &dir_id, budget.deadline, report)?;

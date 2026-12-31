@@ -453,6 +453,10 @@ exclusive.
 - **Under a new account:** the same directory's folder there starts empty, so
   at the agent's first start in it, if it holds no notes, those of the folder
   the agent used before for that directory are copied in, never over a file.
+  A folder not proven shared in time is not copied into; the next pass decides.
+- **What comes along:** the notes at the top of a folder, in a shared folder
+  and in the agent's own. Other files and folders stay, and the first start in
+  the new folder logs them.
 - **What it does get:** the Armory flags it as "Memory folder shared with
   <other agent>" (or "may be shared"), with a fix: give the agent its own
   working directory. The agents keep working exactly as today in the
@@ -495,8 +499,8 @@ starts** (`cmd.spawn()`, `:165`), within a **1 s budget**, and it never
 refuses a spawn. A folder that lacks notes the record has, or that no pass has
 met (a new account's), gets **30 s**: the spawn waits, rather than start the
 agent without its notes. A start that a message delivery is waiting on keeps
-the 1 s budget, since every other delivery waits with it; what is left is
-brought over beside the starting agent.
+the 1 s budget, since every other delivery waits with it. It writes the index
+first, and what is left is brought over beside the starting agent.
 - `spawn_process` is synchronous, and runs inline from `queue.rs:577`,
   `eager_resume.rs:234` and `resume_retry.rs:432`, while holding the
   resume-stripe mutex (`spawn.rs:111-121`).
