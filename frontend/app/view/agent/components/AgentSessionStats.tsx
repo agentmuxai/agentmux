@@ -27,6 +27,7 @@ import { createEffect, createSignal, For, onCleanup, Show, type Accessor, type J
 import { AnchoredPopover } from "@/app/element/anchored-popover";
 import { Button } from "@/app/element/ui/Button";
 import { t } from "@/app/i18n/i18n";
+import { Rich } from "@/app/i18n/rich";
 import { formatCompactNumber, formatExactNumber } from "@/util/format-count";
 import { formatDurationShort, formatTimeAgo } from "@/util/format-time";
 
@@ -270,13 +271,9 @@ function ContextDetails(props: { s: StatsState }): JSX.Element {
                             class="agent-session-stats-context-line"
                             classList={{ "agent-session-stats-context-line--quiet": line.quiet }}
                         >
-                            <For each={line.parts}>
-                                {(part) => (
-                                    <Show when={part.strong} fallback={part.text}>
-                                        <strong>{part.text}</strong>
-                                    </Show>
-                                )}
-                            </For>
+                            <Show when={line.k} fallback={line.text}>
+                                <Rich k={line.k!} params={line.params} />
+                            </Show>
                         </div>
                     )}
                 </For>

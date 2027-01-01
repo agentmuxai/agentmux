@@ -20,6 +20,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AgentComposerStrip } from "./AgentComposerStrip";
 import { HELD_ACCOUNT_MS } from "./composer-first-draw";
+import type { ContextCompactedNode } from "../../../agent-model/types";
 
 // AgentRuntimeDropup (rendered via showControls()) imports this — same mock
 // AgentRuntimeDropup.test.tsx uses; only exercised by the reagent P1
@@ -259,6 +260,42 @@ describe("AgentComposerStrip — zone-assignment identity stability (reagent P1 
         await screen.findByText(/120k/i);
 
         expect(screen.queryByText(/90k/i)).not.toBeInTheDocument();
+    });
+
+    it("updates the open details panel when context and compaction signals change", async () => {
+        const [contextTokens, setContextTokens] = createSignal(90_000);
+        const [lastCompaction, setLastCompaction] = createSignal<ContextCompactedNode | null>(null);
+        render(() => (
+            <AgentComposerStrip
+                {...baseProps}
+                contextTokens={contextTokens()}
+                contextWindow={200_000}
+                lastCompaction={lastCompaction()}
+                blockId="block-1"
+                blockAtom={() => undefined}
+            />
+        ));
+
+        await userEvent.click(screen.getByRole("button", { name: /90k \/ 200k/i }));
+        expect(screen.getByText(/90,000/)).toBeInTheDocument();
+
+        setContextTokens(120_000);
+        setLastCompaction({
+            type: "context_compacted",
+            id: "latest",
+            tokensBefore: 120_000,
+            tokensAfter: 8_000,
+            contextAfter: 8_000,
+            timestamp: Date.now(),
+            source: "real",
+            trigger: "auto",
+        });
+
+        const panel = await screen.findByRole("dialog", { name: /session stats/i });
+        expect(panel).toHaveTextContent("120,000");
+        expect(panel).toHaveTextContent("Last compaction");
+        expect(panel).toHaveTextContent("8,000");
+        expect(panel).not.toHaveTextContent("90,000 of");
     });
 });
 
@@ -804,12 +841,12 @@ describe("AgentComposerStrip — the context panel explains compactions", () => 
         const panel = await openDetails({ lastCompaction: real() });
         expect(panel).toHaveTextContent("Last compaction:");
         expect(panel).toHaveTextContent("auto-compaction");
-        expect(panel).toHaveTextContent("The context went from 267,000 to 44,000 tokens.");
+        expect(panel).toHaveTextContent("From 267,000 to 44,000 tokens.");
     });
 
     it("calls a manual compaction a /compact, with no hedging about the CLI", async () => {
         const panel = await openDetails({ lastCompaction: real({ trigger: "manual" }) });
-        expect(panel).toHaveTextContent("a /compact. The context went");
+        expect(panel).toHaveTextContent("a /compact. From");
     });
 
     it("gives the summary's size when the context's own size after it is not known yet", async () => {
@@ -820,7 +857,7 @@ describe("AgentComposerStrip — the context panel explains compactions", () => 
     it("reads an inferred compaction's sizes as the context before and after, with no trigger known", async () => {
         const panel = await openDetails({ lastCompaction: real({ source: "heuristic", trigger: undefined, contextAfter: undefined, tokensAfter: 41_000 }) });
         expect(panel).toHaveTextContent("found from a drop in the context size");
-        expect(panel).toHaveTextContent("went from 267,000 to 41,000 tokens");
+        expect(panel).toHaveTextContent("From 267,000 to 41,000 tokens");
     });
 
     it("says nothing about a last compaction when the conversation holds none", async () => {
@@ -837,7 +874,7 @@ describe("AgentComposerStrip — the context panel explains compactions", () => 
 
     it("names the one running now, beside the last one that finished", async () => {
         const panel = await openDetails({ lastCompaction: real(), compacting: { trigger: "manual", startedAt: NOON } });
-        expect(panel).toHaveTextContent("Compacting now (a /compact), started");
+        expect(panel).toHaveTextContent("Compaction: running now (a /compact), started");
         expect(panel).toHaveTextContent("Last compaction:");
     });
 
@@ -845,15 +882,17 @@ describe("AgentComposerStrip — the context panel explains compactions", () => 
         render(() => <AgentComposerStrip {...baseProps} contextTokens={210_000} contextWindow={1_000_000} />);
         await userEvent.click(screen.getByRole("button", { name: "210k / 1.0m" }));
         const panel = await screen.findByRole("dialog", { name: /session stats/i });
-        expect(panel).toHaveTextContent("The agent picks its own moment to compact once its context passes 400,000 tokens");
-        expect(panel).toHaveTextContent("If it does not choose one, compaction starts at 967,000 tokens");
+        expect(panel).toHaveTextContent(
+            "the agent picks its own moment between tasks once the context passes 400,000 tokens"
+        );
+        expect(panel).toHaveTextContent("If it does not, compaction starts by itself at 967,000 tokens");
     });
 
     it("leaves the agent's own choice out when the hint would come after the CLI's own point, or the agent gets no hint", async () => {
         // 267k is below the 400k hint size: the CLI compacts first, so the agent never gets to choose.
         const early = await openDetails({});
         expect(early).not.toHaveTextContent("picks its own moment");
-        expect(early).toHaveTextContent("Compaction starts at 267,000 tokens");
+        expect(early).toHaveTextContent("Compaction: starts at 267,000 tokens");
         cleanup();
         render(() => <AgentComposerStrip {...baseProps} providerId="gemini" contextTokens={210_000} contextWindow={1_000_000} />);
         await userEvent.click(screen.getByRole("button", { name: "210k / 1.0m" }));

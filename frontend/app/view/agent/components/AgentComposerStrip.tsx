@@ -488,20 +488,22 @@ function ctxSlot(props: AgentComposerStripProps, d: StripDerived): Slot {
                     </Button>
                 </Show>
             );
-            const history = compactionHistoryOf(props);
-            const details =
-                props.contextTokens != null
-                    ? contextDetails(
-                          props.contextTokens,
-                          props.contextWindow,
-                          props.contextNote,
-                          props.autoCompact,
-                          history,
-                          selfCompactSize(props.providerId),
-                      )
-                    : history
-                        ? compactionHistoryDetails(history)
-                        : undefined;
+            const history = createMemo(() => compactionHistoryOf(props));
+            const details = createMemo(() => {
+                const currentHistory = history();
+                if (props.contextTokens != null) {
+                    return contextDetails(
+                        props.contextTokens,
+                        props.contextWindow,
+                        props.contextNote,
+                        props.autoCompact,
+                        currentHistory,
+                        selfCompactSize(props.providerId),
+                    );
+                }
+                if (currentHistory) return compactionHistoryDetails(currentHistory);
+                return props.contextNote ? [{ text: props.contextNote, quiet: true }] : undefined;
+            });
             return (
                 <>
                     <AgentSessionStats
@@ -511,10 +513,10 @@ function ctxSlot(props: AgentComposerStripProps, d: StripDerived): Slot {
                         contextTokens={props.contextTokens}
                         contextWindow={props.contextWindow}
                         contextNote={props.contextNote}
-                        contextDetails={details}
+                        contextDetails={details()}
                         sessionTotals={props.sessionTotals}
                         ctxClass={d.ctxClass()}
-                        title={`${t("agent.sessionStats.contextHover")}${compact() && d.ctxCountdownText() ? ` ${d.ctxCountdownText()}` : ""}`}
+                        title={t("agent.sessionStats.contextHover")}
                         label={<CtxLabel text={d.ctxText()} short={compact()} />}
                     />
                     <Show when={!compact() && d.ctxCountdownText()}>

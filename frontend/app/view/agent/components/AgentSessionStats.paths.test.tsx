@@ -55,7 +55,7 @@ const mount = async (over: Partial<Props> = {}) => {
         (tokens != null && tokens > 0
             ? contextDetails(tokens, over.contextWindow, over.contextNote)
             : over.contextNote
-                ? [{ parts: [{ text: over.contextNote }], quiet: true }]
+                ? [{ text: over.contextNote, quiet: true }]
                 : undefined);
     render(() => <AgentSessionStats {...baseProps} {...over} contextDetails={details} />);
     return await openPanel();
@@ -165,13 +165,13 @@ describe("the panel", () => {
 describe("the context row", () => {
     it("reads tokens over window with the share, rounded to a whole percent and never over 100", async () => {
         let panel = await mount({ contextTokens: 104_400, contextWindow: 200_000 });
-        expect(rows(panel).Context).toBe("Context window: 104,400 / 200,000 (52.2%)");
+        expect(rows(panel).Context).toBe("Context window: 104,400 of 200,000 tokens (52.2%)");
         cleanup();
         panel = await mount({ contextTokens: 300_000, contextWindow: 200_000, label: "104k / 200k" });
-        expect(rows(panel).Context).toBe("Context window: 300,000 / 200,000 (100.0%)");
+        expect(rows(panel).Context).toBe("Context window: 300,000 of 200,000 tokens (100.0%)");
         cleanup();
         panel = await mount({ contextTokens: 1_000, contextWindow: 200_000 });
-        expect(rows(panel).Context).toBe("Context window: 1,000 / 200,000 (0.5%)");
+        expect(rows(panel).Context).toBe("Context window: 1,000 of 200,000 tokens (0.5%)");
     });
 
     it("shows the provenance note in the explanation", async () => {
@@ -216,9 +216,9 @@ describe("the context row", () => {
             />
         ));
         const panel = await openPanel();
-        expect(rows(panel).Context).toContain("Context window: 104,000 / 200,000 (52.0%)");
+        expect(rows(panel).Context).toContain("Context window: 104,000 of 200,000 tokens (52.0%)");
         setTokens(150_000);
-        expect(rows(panel).Context).toContain("Context window: 150,000 / 200,000 (75.0%)");
+        expect(rows(panel).Context).toContain("Context window: 150,000 of 200,000 tokens (75.0%)");
         setTokens(null);
         expect(panel.querySelector(".agent-session-stats-context-details")).toBeNull();
     });

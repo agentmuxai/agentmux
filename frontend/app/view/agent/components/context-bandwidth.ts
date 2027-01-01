@@ -8,7 +8,6 @@
 
 import { compactionThreshold } from "@/app/store/agent-pane-state/context-window";
 import type { AutoCompactPoint } from "@/app/store/agent-pane-state/auto-compact";
-import { t } from "@/app/i18n/i18n";
 import { formatCompactNumber, formatExactNumber } from "@/util/format-count";
 import { compactionHistoryDetails, type CompactionHistory, type ContextDetailLine } from "./compaction-hover";
 
@@ -31,7 +30,7 @@ export function ctxBand(tokens: number, contextWindow: number, point?: AutoCompa
     return "low";
 }
 
-/** What the hover says about compacting: the agent's own choice first (when it is offered one), then the point it compacts at on its own if it makes none. */
+/** The panel's compaction explanation: the agent's own choice first, then its automatic backstop. */
 function autoCompactDetails(
     p: { tokens: number; source: string },
     tokens: number,
@@ -41,35 +40,23 @@ function autoCompactDetails(
     if (selfCompactAt != null && selfCompactAt > 0 && selfCompactAt < p.tokens) {
         return [
             {
-                parts: [
-                    { text: t("composerStrip.ctxSelfCompactPrefix") },
-                    { text: formatExactNumber(selfCompactAt), strong: true },
-                    { text: t("composerStrip.ctxSelfCompactSuffix") },
-                ],
-                quiet: true,
+                k: "agent.sessionStats.contextSelfCompaction",
+                params: { hintAt: formatExactNumber(selfCompactAt) },
             },
             {
-                parts: [
-                    { text: t("composerStrip.ctxAutoCompactBackstopPrefix") },
-                    { text: formatExactNumber(p.tokens), strong: true },
-                    { text: t("composerStrip.ctxAutoCompactBackstopMiddle") },
-                    { text: left, strong: true },
-                    { text: t("composerStrip.ctxAutoCompactBackstopSuffix") },
-                ],
+                k: "agent.sessionStats.contextAutoCompactionBackstop",
+                params: { tokens: formatExactNumber(p.tokens), left },
+            },
+            {
+                k: "agent.sessionStats.contextSelfCompactionNote",
                 quiet: true,
             },
         ];
     }
     return [
         {
-            parts: [
-                { text: t(p.source === "reported" ? "composerStrip.ctxAutoCompactPrefix" : "composerStrip.ctxAutoCompactAroundPrefix") },
-                { text: formatExactNumber(p.tokens), strong: true },
-                { text: t(p.source === "reported" ? "composerStrip.ctxAutoCompactMiddle" : "composerStrip.ctxAutoCompactAroundMiddle") },
-                { text: left, strong: true },
-                { text: t("composerStrip.ctxAutoCompactSuffix") },
-            ],
-            quiet: true,
+            k: p.source === "reported" ? "agent.sessionStats.contextAutoCompaction" : "agent.sessionStats.contextAutoCompactionAbout",
+            params: { tokens: formatExactNumber(p.tokens), left },
         },
     ];
 }
@@ -83,34 +70,24 @@ export function contextDetails(
     selfCompactAt?: number | null,
 ): ContextDetailLine[] {
     const lines: ContextDetailLine[] = [];
-    if (contextWindow == null || contextWindow <= 0) {
+    if (tokens > 0 && (contextWindow == null || contextWindow <= 0)) {
         lines.push({
-            parts: [
-                { text: `${t("agent.sessionStats.context")}: ` },
-                { text: formatExactNumber(tokens), strong: true },
-                { text: t("agent.sessionStats.contextWindowUnknownSuffix") },
-            ],
+            k: "agent.sessionStats.contextUnknown",
+            params: { tokens: formatExactNumber(tokens) },
         });
-    } else {
+    } else if (tokens > 0) {
         const pct = Math.min(100, (tokens / contextWindow) * 100).toFixed(1);
         lines.push({
-            parts: [
-                { text: `${t("agent.sessionStats.contextWindow")}: ` },
-                { text: formatExactNumber(tokens), strong: true },
-                { text: t("agent.sessionStats.contextSeparator") },
-                { text: formatExactNumber(contextWindow), strong: true },
-                { text: t("agent.sessionStats.contextPercentOpen") },
-                { text: pct, strong: true },
-                { text: t("agent.sessionStats.contextPercentClose") },
-            ],
+            k: "agent.sessionStats.contextWindow",
+            params: { tokens: formatExactNumber(tokens), window: formatExactNumber(contextWindow), pct },
         });
-        lines.push({ parts: [{ text: t("composerStrip.ctxLatestCall") }], quiet: true });
+        lines.push({ k: "agent.sessionStats.contextLatestCall", quiet: true });
         const p = pointFor(contextWindow, point);
-        if (p.kind === "off") lines.push({ parts: [{ text: t("composerStrip.ctxCompactOff") }], quiet: true });
+        if (p.kind === "off") lines.push({ k: "agent.sessionStats.contextCompactionOff" });
         else if (p.kind !== "unknown") lines.push(...autoCompactDetails(p, tokens, selfCompactAt));
     }
     if (history) lines.push(...compactionHistoryDetails(history));
-    if (note) lines.push({ parts: [{ text: note }], quiet: true });
+    if (note) lines.push({ text: note, quiet: true });
     return lines;
 }
 

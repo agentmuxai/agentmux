@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * What the context reading's hover says about compactions: the latest one that happened (when, the sizes before and after, why)
- * and the one running now. The words are in en.json (`composerStrip.ctx*`).
+ * What the context details panel says about the latest finished compaction
+ * and the one running now. Each line is a translated sentence.
  */
 
 import { t } from "@/app/i18n/i18n";
+import type { Params } from "@/app/i18n/translate";
 import type { CompactionState } from "@/app/store/agent-pane-state/types";
 import { formatExactNumber } from "@/util/format-count";
 import { formatTimeOrDate } from "@/util/format-time";
@@ -28,13 +29,10 @@ export interface CompactionHistory {
     agentSentAt?: number | null;
 }
 
-export interface ContextDetailPart {
-    text: string;
-    strong?: boolean;
-}
-
 export interface ContextDetailLine {
-    parts: ContextDetailPart[];
+    k?: string;
+    params?: Params;
+    text?: string;
     quiet?: boolean;
 }
 
@@ -61,25 +59,23 @@ export function latestCompaction(nodes: ReadonlyArray<{ type: string }>): Contex
 /** Why a compaction at `atMs` happened: "manual" is the person's, unless srv sent the agent's own just before it. */
 function causeText(trigger: "manual" | "auto" | undefined, atMs: number, agentSentAt: number | null | undefined): string {
     if (trigger === "manual" && agentSentAt != null && atMs >= agentSentAt && atMs - agentSentAt <= AGENT_COMPACT_WINDOW_MS) {
-        return t("composerStrip.ctxCause.agent");
+        return t("agent.sessionStats.compactionCause.agent");
     }
-    if (trigger === "manual") return t("composerStrip.ctxCause.manual");
-    if (trigger === "auto") return t("composerStrip.ctxCause.auto");
-    return t("composerStrip.ctxCause.unknown");
+    if (trigger === "manual") return t("agent.sessionStats.compactionCause.manual");
+    if (trigger === "auto") return t("agent.sessionStats.compactionCause.auto");
+    return t("agent.sessionStats.compactionCause.unknown");
 }
 
-/** The compaction facts as renderable parts, keeping important values separate for emphasis. */
+/** The compaction facts as translated lines, with emphasis owned by each locale string. */
 export function compactionHistoryDetails(history: CompactionHistory): ContextDetailLine[] {
     const lines: ContextDetailLine[] = [];
     if (history.running) {
         lines.push({
-            parts: [
-                { text: t("composerStrip.ctxCompactingNowPrefix") },
-                { text: causeText(history.running.trigger, history.running.startedAt, history.agentSentAt) },
-                { text: t("composerStrip.ctxCompactingNowMiddle") },
-                { text: formatTimeOrDate(history.running.startedAt), strong: true },
-                { text: t("composerStrip.ctxCompactingNowSuffix") },
-            ],
+            k: "agent.sessionStats.contextCompactingNow",
+            params: {
+                cause: causeText(history.running.trigger, history.running.startedAt, history.agentSentAt),
+                when: formatTimeOrDate(history.running.startedAt),
+            },
         });
     }
     const last = history.last;
@@ -87,39 +83,16 @@ export function compactionHistoryDetails(history: CompactionHistory): ContextDet
     const when = formatTimeOrDate(last.timestamp);
     const cause = causeText(last.trigger, last.timestamp, history.agentSentAt);
     const before = formatExactNumber(last.tokensBefore);
+    // contextAfter is the next call's context; tokensAfter can be only the summary.
     if (last.contextAfter != null || last.source !== "real") {
         const after = formatExactNumber(last.contextAfter ?? last.tokensAfter);
-        lines.push({
-            parts: [
-                { text: t("composerStrip.ctxLastCompactionPrefix") },
-                { text: when, strong: true },
-                { text: t("composerStrip.ctxLastCompactionCause", { cause }) },
-                { text: t("composerStrip.ctxLastCompactionFrom") },
-                { text: before, strong: true },
-                { text: t("composerStrip.ctxLastCompactionTo") },
-                { text: after, strong: true },
-                { text: t("composerStrip.ctxLastCompactionSuffix") },
-            ],
-        });
+        lines.push({ k: "agent.sessionStats.contextLastCompaction", params: { when, cause, before, after } });
     } else {
         lines.push({
-            parts: [
-                { text: t("composerStrip.ctxLastCompactionPrefix") },
-                { text: when, strong: true },
-                { text: t("composerStrip.ctxLastCompactionCause", { cause }) },
-                { text: t("composerStrip.ctxLastCompactionSummaryTo") },
-                { text: before, strong: true },
-                { text: t("composerStrip.ctxLastCompactionSummaryMiddle") },
-                { text: formatExactNumber(last.tokensAfter), strong: true },
-                { text: t("composerStrip.ctxLastCompactionSummarySuffix") },
-            ],
+            k: "agent.sessionStats.contextLastCompactionSummary",
+            params: { when, cause, before, summary: formatExactNumber(last.tokensAfter) },
         });
     }
     return lines;
-}
-
-/** The hover's lines about compactions, in reading order: the running one, then the latest finished one (or that there is none). */
-export function compactionHistoryLines(history: CompactionHistory): string[] {
-    return compactionHistoryDetails(history).map((line) => line.parts.map((part) => part.text).join(""));
 }
 

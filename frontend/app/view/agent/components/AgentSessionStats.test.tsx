@@ -59,7 +59,7 @@ describe("AgentSessionStats", () => {
         render(() => <AgentSessionStats {...baseProps} contextTokens={104_000} contextWindow={200_000} />);
         expect(screen.queryByRole("dialog")).toBeNull();
         const panel = await openPanel();
-        expect(panel).toHaveTextContent("Context window: 104,000 / 200,000 (52.0%)");
+        expect(panel).toHaveTextContent("Context window: 104,000 of 200,000 tokens (52.0%)");
     });
 
     it("shows cumulative cost, turns and token totals with the cache share", async () => {
@@ -148,7 +148,7 @@ describe("AgentSessionStats", () => {
         const lead = panel.querySelectorAll(".agent-session-stats-context-line strong");
         expect(lead.length).toBeGreaterThan(2);
         expect(panel.querySelector(".agent-session-stats-context-line")).toHaveTextContent(
-            "Context window: 104,000 / 200,000 (52.0%)"
+            "Context window: 104,000 of 200,000 tokens (52.0%)"
         );
     });
 
@@ -164,7 +164,9 @@ describe("AgentSessionStats", () => {
         ));
         await userEvent.click(screen.getByRole("button", { name: /104k ctx/ }));
         const panel = await screen.findByRole("dialog", { name: /session stats/i });
-        expect(panel.querySelector(".agent-session-stats-context-line strong")).toHaveTextContent("104,000");
+        expect(panel.querySelector(".agent-session-stats-context-line")).toHaveTextContent(
+            "Context: 104,000 tokens (window unknown)"
+        );
     });
 
     it("renders an em dash, not $0, when the provider reports no cost", async () => {
@@ -212,7 +214,7 @@ describe("AgentSessionStats", () => {
         ));
         const panel = await openPanel();
         // The stats themselves still render — only the actions are gated.
-        expect(panel).toHaveTextContent("Context window: 104,000 / 200,000 (52.0%)");
+        expect(panel).toHaveTextContent("Context window: 104,000 of 200,000 tokens (52.0%)");
         expect(screen.queryByRole("button", { name: /Archive/ })).toBeNull();
         expect(screen.queryByRole("button", { name: /Export/ })).toBeNull();
     });
