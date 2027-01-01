@@ -11,7 +11,7 @@ import { DEEPLINKS, destinationLabel, openableViews } from "@/app/deeplinks/regi
 import type { DeepLinkPlace } from "@/app/deeplinks/registry-types";
 import type { AgentEntry, AgentIndex, PlaceIndex, TaskEntry, TaskIndex } from "./types";
 
-/** Names that are also ordinary words. Written alone, in any case, they are not linked (D3): only `Name@computer`, or an id that is more than the word. */
+/** Names that are also ordinary words. Written alone, in any case, they are not linked (D3). */
 const NEVER_ALONE_WORDS = ["will", "mark", "grace", "hope", "rose", "sage", "patch", "ace", "art", "wren", "may", "bill"];
 
 /**
@@ -82,7 +82,7 @@ export function buildAgentIndex(agents: AgentEntry[], options: AgentIndexOptions
             return names?.find((name) => text.startsWith(name, start) && !/^(?:\w|-\w)/.test(text.slice(start + name.length, start + name.length + 2)));
         },
         isNumberedFamily: (base) => families.has(base),
-        neverAlone: (written) => never.has(written.toLowerCase()),
+        neverAlone: (written) => never.has(written.toLowerCase()) || (written === written.toLowerCase() && !/\d/.test(written)),
         startsWith: (char) => firsts.has(char),
     };
 }

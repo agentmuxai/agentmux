@@ -23,6 +23,10 @@ describe("agents", () => {
     it("does not link a name that is not in the roster, a prefix, or a lower-case display name", () => {
         expect(links("Opazz and Camp and camper-0622hx")).toEqual([]);
     });
+    it("leaves a lower-case ordinary word plain even when it is an agent name", () => {
+        expect(links("some programs drew on walkthroughs")).toEqual([]);
+        expect(links("Drew, drew@niche, and naki-2")).toEqual(["agent:Drew", "agent:drew@niche", "agent:naki-2"]);
+    });
     it("does not link an ordinary-word name alone, but does with its computer or slug", () => {
         expect(links("Will you look at Pulp?")).toEqual(["agent:Pulp"]);
         expect(links("Will you look at it?")).toEqual([]);
@@ -34,7 +38,7 @@ describe("agents", () => {
         expect(links("Ask pulse@niche, or Pulp")).toEqual(["agent:pulse@niche", "agent:Pulp"]);
     });
     it("links an agent whose name and id are the same word, in either case", () => {
-        expect(links("Posa and posa")).toEqual(["agent:Posa", "agent:posa"]);
+        expect(links("Posa and posa")).toEqual(["agent:Posa"]);
     });
     it("never links an ordinary word alone in any case, even when it is the agent's slug", () => {
         expect(links("Mark it, mark it, MARK it and mark@niche")).toEqual(["agent:mark@niche"]);

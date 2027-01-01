@@ -70,7 +70,8 @@ export const agentKind: EntityKind = {
             }
             const agent = ctx.agents.find(name, computer !== undefined);
             if (!agent) continue;
-            if (computer !== undefined ? !onComputer(agent, computer, ctx) : ctx.agents.neverAlone(name)) continue;
+            const blockedAsPlainWord = ctx.agents.neverAlone(name) && text[end] !== "#";
+            if (computer !== undefined ? !onComputer(agent, computer, ctx) : blockedAsPlainWord) continue;
             if (followedByName(text, end)) continue;
             consumed = end;
             found.push({ kind: "agent", start: m.index, end, data: { id: agent.id, name: agent.name || agent.id, computer: computer ?? "" } });
