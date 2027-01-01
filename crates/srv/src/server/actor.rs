@@ -193,6 +193,7 @@ pub(crate) fn uid_owns_name(store: &Store, uid: &str, name: &str) -> bool {
 /// its token (`audit_source_uid` is the request's Caller). Far-side receivers
 /// have no Caller and keep checking the signature, which is still sent.
 pub(crate) fn jekt_sender_by_token(store: &Store, req: &crate::backend::reactive::InjectionRequest, claimed: &str) -> bool {
+    // TRUST-18: An agent's token never proves a message sent under another agent's name.
     // Rule ii keeps the slug exact here; `uid_owns_name` adds that no other
     // row folds to it, so a case-only alias can't claim the shared key.
     req.delivery_tier.as_deref() == Some("host")
@@ -253,7 +254,6 @@ pub(crate) async fn require_actor(
         return Ok(());
     };
     let (mstore, uid, name) = (state.mstore.clone(), uid.to_string(), actor.to_string());
-    // TRUST-18: An agent's token cannot send under another agent's name.
     let own = tokio::task::spawn_blocking(move || names_the_caller(&mstore, &uid, &name)).await.unwrap_or(true);
     if own {
         Ok(())

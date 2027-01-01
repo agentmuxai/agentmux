@@ -23,7 +23,7 @@ const good = {
 function problems(changes = {}) {
     const files = { ...good, ...changes };
     const has = (end) => Object.keys(files).filter((f) => files[f] !== null && f.endsWith(end));
-    return check({ read: (path) => files[path] ?? null, pages: [PAGE], naming: has(".rs"), specs: [SPEC] }).problems;
+    return check({ read: (path) => files[path] ?? null, pages: has("doors.md"), naming: has(".rs"), specs: [SPEC], areas: ["DOOR"] }).problems;
 }
 
 describe("check-rules", () => {
@@ -58,8 +58,13 @@ describe("check-rules", () => {
         expect(problems({ [PAGE]: good[PAGE].replace("- DOOR-2:", "- DOOR-1:") }).join()).toMatch(/DOOR-1 is retired, and it is still a rule/);
     });
 
+    it("fails when an area's page is gone, and when a page's area is not on the list", () => {
+        expect(problems({ [PAGE]: null }).join()).toMatch(/no page has a rule of DOOR.*door\.rs:3: DOOR-1 is on no page/);
+        expect(problems({ [PAGE]: good[PAGE].replace("## Retired", `${rule("GATE-1", "A gate shuts by itself.")}\n## Retired`) }).join()).toMatch(/GATE is not in AREAS/);
+    });
+
     it("names the rules whose test a change touches, also when it only removes a line", () => {
-        const { rules } = check({ read: (path) => good[path] ?? null, pages: [PAGE], naming: [] });
+        const { rules } = check({ read: (path) => good[path] ?? null, pages: [PAGE], naming: [], areas: ["DOOR"] });
         const diff = (hunk) => `diff --git a/${TESTS} b/${TESTS}\n--- a/${TESTS}\n+++ b/${TESTS}\n${hunk}\n`;
         const touched = (hunk) => evidenceTouched(rules, (path) => good[path] ?? null, diff(hunk));
         expect(touched("@@ -2,3 +2,2 @@")).toEqual(["DOOR-1"]);

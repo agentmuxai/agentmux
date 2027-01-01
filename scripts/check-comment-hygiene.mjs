@@ -569,7 +569,7 @@ export function parseDiff(diff) {
                 for (const n of range(m, 1)) removed.get(oldFile).add(n);
             }
             if (newFile) for (const n of range(m, 3)) added.get(newFile).add(n);
-            if (oldFile && newFile) hunks.push({ oldFile, newFile, removed: new Set(range(m, 1)), added: range(m, 3) });
+            if (oldFile && newFile) hunks.push({ oldFile, newFile, removed: new Set(range(m, 1)), added: range(m, 3), at: Number(m[3]) });
         }
     }
     return { added, removed, hunks };
@@ -694,7 +694,7 @@ export function longBlocks(info, added, before = [], opts = {}) {
  * The comment blocks over the limit in and above the functions of `text` that have a line in `changed`: old ones too, which
  * the gate leaves alone.
  */
-export function longInFunctions(path, text, changed) {
+export function longInFunctions(path, text, changed, cuts = []) {
     const lang = langOf(path);
     const info = lexSource(text, lang);
     const lineOf = (offset) => text.slice(0, offset).split("\n").length;
@@ -707,7 +707,7 @@ export function longInFunctions(path, text, changed) {
         const lines = text.split("\n");
         while (first > 1 && above({ ...info.lines[first - 2], attribute: /^\s*#\[/.test(lines[first - 2]) })) first--;
         const range = Array.from({ length: end - first + 1 }, (_, i) => first + i);
-        if (range.some((n) => changed.has(n))) for (const n of range) inside.add(n);
+        if (range.some((n) => changed.has(n)) || cuts.some((n) => n >= first && n < end)) for (const n of range) inside.add(n);
     }
     return commentBlocks(info)
         .filter((b) => !b.top && inside.has(b.rows[0].line))
@@ -1026,9 +1026,11 @@ function runLong() {
     const mb = mergeBaseWith(process.env.GITHUB_BASE_REF || "main");
     if (!mb) return 0;
     let found = 0;
-    for (const [file, lines] of parseAddedLines(git("diff", "-U0", "--no-color", "-M", mb, "--", "*.ts", "*.tsx", "*.rs"))) {
-        const text = isSourcePath(file) && lines.size ? readWorking(file) : null;
-        for (const b of text === null ? [] : longInFunctions(file, text, lines)) {
+    const { added, hunks } = parseDiff(git("diff", "-U0", "--no-color", "-M", mb, "--", "*.ts", "*.tsx", "*.rs"));
+    for (const [file, lines] of added) {
+        const cuts = hunks.filter((h) => h.newFile === file && !h.added.length).map((h) => h.at);
+        const text = isSourcePath(file) && (lines.size || cuts.length) ? readWorking(file) : null;
+        for (const b of text === null ? [] : longInFunctions(file, text, lines, cuts)) {
             console.log(`${file}:${b.line}: ${b.lines} lines, ${b.chars} characters`);
             found++;
         }

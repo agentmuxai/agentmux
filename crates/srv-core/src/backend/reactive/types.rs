@@ -976,7 +976,7 @@ impl WanCheck {
     /// A failed check, or a check that held for a revoked instance: the message is forced sensitive.
     pub fn forces_sensitive(self) -> bool {
         // TRUST-22: A message whose relay check failed is sensitive.
-        // TRUST-23: A message from an install its owner has revoked is sensitive.
+        // TRUST-23: A message from an install that AgentMux knows to be revoked is sensitive.
         self.failed() || (self.held() && self.revoked())
     }
 }

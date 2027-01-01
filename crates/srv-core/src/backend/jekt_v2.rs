@@ -568,7 +568,7 @@ fn due_of(id: &str, to: &str, value: &serde_json::Value) -> Option<Box<Due>> {
 /// not one the transport proves; the kind and the recipient are the entry's to allow. Nothing here takes a person's words or asks for a reply.
 fn open_service(wire: &serde_json::Value, name: &str, expect: &Expect<'_>, registry: &dyn super::jekt_services::Registry) -> Inbound {
     let Some(key_id) = wire["envelope"]["from"]["key"].as_str() else { return Inbound::Refused(Refusal::Malformed) };
-    // TRUST-30: A service gets its label only when its key is in this computer's list of services.
+    // TRUST-30: A signed service message gets its label only when its key is in this computer's list of services.
     let Some(key) = super::jekt_services::key_for(registry, name, key_id) else { return Inbound::Refused(Refusal::NotCertified) };
     let mut opts = VerifyOptions::new(expect.now);
     opts.window_secs = expect.window_secs;
@@ -903,6 +903,7 @@ pub fn outside_assistant_delivery(service: &str, kind: &str, wants_answer: bool)
         _ => return None,
     };
     let reply = if kind == "question" && wants_answer { "optional" } else { "none" };
+    // TRUST-44: A message from an outside assistant is labelled as a service and is always `info`.
     let admitted = jekt_core::service::Admitted { name: service.to_string(), tier: jekt_core::envelope::Tier::Info };
     Some(Delivery { chain: None, kind, reply, priority: "normal", expires: None, due: None, quote: None, order: None, service: Some(Box::new(admitted)) })
 }

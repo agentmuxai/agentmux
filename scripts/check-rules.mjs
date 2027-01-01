@@ -19,6 +19,8 @@ import { baseRef } from "./lib/branch-changes.mjs";
 import { isMain } from "./lib/is-main.mjs";
 
 export const PAGES = "docs/rules/";
+/** The areas that have a page. Named here, so that a page that is deleted or moved fails the check instead of emptying it. */
+export const AREAS = ["TRUST"];
 const SPECS = "docs/specs/";
 const MAX_SENTENCE = 160;
 const RETIRED = "Retired numbers";
@@ -100,7 +102,7 @@ const TEST_ATTRIBUTE = /#\[\s*(?:[\w:]+::)?(?:test|proof)\b/;
  * What is out of step, one message each. `read(path)` gives a file's text or null, `pages` are the paths of the rules pages,
  * `naming` the source files that may name a number, `specs` the specs that may.
  */
-export function check({ read, pages, naming, specs = [] }) {
+export function check({ read, pages, naming, specs = [], areas = AREAS }) {
     const problems = [];
     const rules = new Map();
     const retired = new Map();
@@ -124,8 +126,10 @@ export function check({ read, pages, naming, specs = [] }) {
         return lexed.get(path);
     };
 
-    const areas = [...new Set([...rules.values(), ...retired.values()].map((r) => r.id.split("-")[0]))];
-    const number = areas.length ? new RegExp(`\\b(?:${areas.join("|")})-[1-9]\\d*\\b(:?)`, "g") : null;
+    const onPages = new Set([...rules.keys()].map((id) => id.split("-")[0]));
+    for (const area of areas) if (!onPages.has(area)) problems.push(`${PAGES}: no page has a rule of ${area}`);
+    for (const area of onPages) if (!areas.includes(area)) problems.push(`${PAGES}: ${area} is not in AREAS in scripts/check-rules.mjs`);
+    const number = new RegExp(`\\b(?:${areas.join("|")})-[1-9]\\d*\\b(:?)`, "g");
     const unknown = (id, at) => {
         if (retired.has(id)) problems.push(`${at}: ${id} is retired (${retired.get(id).at})`);
         else if (!rules.has(id)) problems.push(`${at}: ${id} is on no page in ${PAGES}`);
@@ -133,7 +137,7 @@ export function check({ read, pages, naming, specs = [] }) {
 
     /** The lines on which a file states a rule in full, by number. */
     const stated = new Map();
-    for (const path of number ? naming : []) {
+    for (const path of naming) {
         const file = source(path);
         file?.info.lines.forEach((l, i) => {
             for (const m of l.text.matchAll(number)) {
@@ -171,7 +175,7 @@ export function check({ read, pages, naming, specs = [] }) {
         }
     }
 
-    for (const path of number ? specs : []) {
+    for (const path of specs) {
         (read(path) ?? "").split(/\r?\n/).slice(0, SPEC_HEAD_LINES).forEach((line, i) => {
             if (!line.startsWith("**Rule numbers:**")) return;
             const ids = [...line.matchAll(number)].map((m) => m[0].replace(/:$/, ""));
@@ -229,9 +233,8 @@ function main() {
     const read = (path) => (existsSync(join(root, path)) ? readFileSync(join(root, path), "utf8") : null);
     const tracked = git("ls-files", "-z").split("\0").filter((path) => existsSync(join(root, path)));
     const pages = tracked.filter((path) => path.startsWith(PAGES) && path.endsWith(".md"));
-    const areas = new Set(pages.flatMap((path) => parsePage(path, read(path)).rules.map((r) => r.area)));
     const own = /^scripts\/check-rules(\.test)?\.mjs$/;
-    const named = areas.size ? spawnSync("git", ["grep", "-lE", `(${[...areas].join("|")})-[1-9]`], { cwd: root, encoding: "utf8" }).stdout.split("\n") : [];
+    const named = spawnSync("git", ["grep", "-lE", `(${AREAS.join("|")})-[1-9]`], { cwd: root, encoding: "utf8" }).stdout.split("\n");
     const naming = named.filter((path) => isScanPath(path) && !own.test(path));
     const specs = tracked.filter((path) => path.startsWith(SPECS) && path.endsWith(".md"));
     const { problems, rules } = check({ read, pages, naming, specs });

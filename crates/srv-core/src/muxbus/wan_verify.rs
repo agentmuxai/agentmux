@@ -481,7 +481,7 @@ async fn check_agent_instance_pin(
         crate::backend::pin_seen::note("wan", agent, channel);
         return PinCheck::Allowed;
     }
-    // TRUST-17: Over the relay, a message from another install than the one a name is pinned to fails its check.
+    // TRUST-17: Over the relay, a message from an install that is neither this one nor the one the name is pinned to fails its check.
     let _ = wan.agent_instance_pin_note_conflict(agent, channel, &record.instance_id, hint, now);
     PinCheck::Mismatch(format!(
         "pinned to {}, this came from {}",

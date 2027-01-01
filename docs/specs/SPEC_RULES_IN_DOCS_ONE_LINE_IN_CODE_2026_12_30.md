@@ -1,9 +1,9 @@
 # SPEC: A rule lives in a doc with its test, and the code has one line for it
 
 **Date:** 2026-12-30
-**Author:** Cobo@narko
+**Author:** Cobo
 **Status:** active — approved 2026-12-31. The check and the page for message trust come with this document. Comments that are not needed at all: #11962. The comments of the trial (§4, second pull request) are not shortened yet.
-**Rule numbers:** TRUST-1 to TRUST-43
+**Rule numbers:** TRUST-1 to TRUST-44
 **Baseline:** `main` @ `9f468837ec`
 **Builds on:** [`SPEC_CODE_COMMENT_DENSITY_AND_CONDENSING_2026_09_30`](SPEC_CODE_COMMENT_DENSITY_AND_CONDENSING_2026_09_30.md) and "Comments" in [`CONTRIBUTING.md`](../../CONTRIBUTING.md). The length limit for new comments is a separate change.
 
@@ -51,11 +51,12 @@ So a reader knows the rule without opening the page, and opens it only for the r
 2. the sentence in the code differs from the one on the page. So whoever changes a rule is shown every place that states it;
 3. the place named on the page doesn't exist, or doesn't carry the rule's line;
 4. the named test or proof doesn't exist in the named file;
-5. a number is on the page twice, or in the retired list as well.
+5. a number is on the page twice, or in the retired list as well;
+6. an area that has rules has no page any more.
 
 **A rule that changes on purpose changes in one pull request:** the page, its line in the code and its test together, so the check never blocks half a change.
 
-**What it can't see:** whether a test still tests its rule. That takes a person or an agent who breaks the rule and watches the test fail. It is done once, when the rule goes onto the page.
+**What it can't see:** whether a test still tests its rule. That takes a person or an agent who breaks the rule and watches the test fail. Nor can it see whether the sentence is the whole truth: that takes a reading of every path to the same result, for a way round the rule or an exception. Both are done once, when the rule goes onto the page.
 
 It also reads the line `**Rule numbers:** TRUST-11` in the first lines of a spec, and names the rules whose test or proof a change touches.
 

@@ -1,7 +1,7 @@
 # SPEC: Comments, specs, docs, tests and proofs stay in step: one rule, and everything else points to it
 
 **Date:** 2026-12-31
-**Author:** Cobo@narko
+**Author:** Cobo
 **Status:** active — approved 2026-12-31. What §6 says for the first rules page comes with this document; #11962 is the step before it. The pull request in the docs repository follows.
 **Rule numbers:** TRUST-31
 **Builds on:** [`SPEC_RULES_IN_DOCS_ONE_LINE_IN_CODE_2026_12_30`](SPEC_RULES_IN_DOCS_ONE_LINE_IN_CODE_2026_12_30.md) (the rules pages and their check)

@@ -305,6 +305,14 @@ describe("longInFunctions", () => {
         expect(at(22)).toEqual([13]);
         expect(at(12), "a line between them").toEqual([]);
     });
+
+    it("counts a function that only loses lines, and not the one beside it", () => {
+        const cut = (after) => longInFunctions("a.rs", text, new Set(), [after]).map((b) => b.line);
+        expect(cut(10)).toEqual([2]);
+        expect(cut(11), "after the end of a()").toEqual([]);
+        const { hunks } = parseDiff("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -11,2 +10,0 @@\n-    x();\n-    y();\n");
+        expect(hunks.map((h) => [h.added.length, h.at])).toEqual([[0, 10]]);
+    });
 });
 
 describe("longBlocks", () => {

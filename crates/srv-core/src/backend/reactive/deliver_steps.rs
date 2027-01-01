@@ -145,7 +145,7 @@ fn service_tier(req: &InjectionRequest) -> Option<TierDecision> {
 pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
     // Checked first, so no keyword, transcript request or declared tier can raise it.
     if req.unproven {
-        // TRUST-27: A message from a local program without a token is always `info`.
+        // TRUST-27: A message sent with `agentmux jekt` and no token is always `info`.
         return TierDecision { effective_tier: "info", requires_stop: false };
     }
     // A message from a Chat conversation (spec 4.3): never above `info` and never `ESCALATE`, whatever its words or its
@@ -236,7 +236,7 @@ pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
     // Another person's agent never raises more than a coordination message (SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE section 7):
     // a request for the sensitive tier, a keyword or a transcript request arrives as `coord`, and never stops the agent.
     if req.person_other() {
-        // TRUST-29: A message from another person's agent is never above `coord`.
+        // TRUST-29: A message from an agent of a person you paired with is never above `coord`.
         return TierDecision { effective_tier: if effective_tier == "info" { "info" } else { "coord" }, requires_stop: false };
     }
     TierDecision { effective_tier, requires_stop }

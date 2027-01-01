@@ -48,7 +48,7 @@ A message from another person's agent is never labelled as coming from one of yo
 
 ### TRUST-5
 
-A message from another person's agent is refused unless that agent signed it.
+On the local network, a message from an agent of a person you paired with is refused unless that agent signed it.
 
 - **Why:** On a network, anyone can write any name.
 - **Without it:** Somebody else could speak in the name of a person you paired with.
@@ -111,7 +111,7 @@ A local network signature holds only for the receiver it was made for.
 
 ### TRUST-12
 
-A signature made on this computer more than 300 seconds ago fails.
+A signature made on this computer proves nothing once it is more than 300 seconds old.
 
 - **Why:** On one computer a signature is used at once.
 - **Without it:** Somebody who kept an old message could have it delivered as new.
@@ -129,7 +129,7 @@ A relay signature more than 2,100 seconds old proves nothing.
 
 ### TRUST-14
 
-A local network signature more than 600 seconds old fails.
+A local network signature proves nothing once it is more than 600 seconds old.
 
 - **Why:** As the limit on one computer, only longer.
 - **Without it:** Somebody who kept an old message could have it delivered as new.
@@ -147,16 +147,16 @@ A signature proves its sender for one delivery only.
 
 ### TRUST-16
 
-On the local network, a message signed with another key than the one pinned to that name fails its check.
+On the local network, a message signed with another key than the pinned one fails its check, unless a trusted install vouches for the new key.
 
-- **Why:** A new key is either a new install or somebody else. AgentMux can't tell which.
+- **Why:** A new key is either a new install or somebody else. Only the word of a trusted install tells them apart.
 - **Without it:** Somebody could take over a name by offering a key of their own.
 - **Place:** `crates/srv/src/server/reactive/lan_signer.rs::resolve_from`
-- **Evidence:** `crates/srv/src/server/tests/reactive/lan_v2_tests.rs::a_key_that_differs_from_the_pin_is_never_upgraded`
+- **Evidence:** `crates/srv/src/server/tests/reactive/lan_v2_tests.rs::a_key_that_differs_from_the_pin_is_never_upgraded`, `crates/srv/src/server/reactive/lan_continuity/tests.rs::a_jekt_from_a_vouched_new_key_verifies_and_one_from_an_impostor_does_not`
 
 ### TRUST-17
 
-Over the relay, a message from another install than the one a name is pinned to fails its check.
+Over the relay, a message from an install that is neither this one nor the one the name is pinned to fails its check.
 
 - **Why:** Within one account, too, a name belongs to one install.
 - **Without it:** Another install could speak in that name.
@@ -165,12 +165,12 @@ Over the relay, a message from another install than the one a name is pinned to 
 
 ### TRUST-18
 
-An agent's token cannot send under another agent's name.
+An agent's token never proves a message sent under another agent's name.
 
 - **Why:** The token says which agent asks.
 - **Without it:** An agent could use its own proof to speak as another one.
-- **Place:** `crates/srv/src/server/actor.rs::require_actor`
-- **Evidence:** `crates/srv/src/server/tests/sender_claims_tests.rs::a_token_cannot_send_as_another_agent`
+- **Place:** `crates/srv/src/server/actor.rs::jekt_sender_by_token`
+- **Evidence:** `crates/srv/src/server/tests/reactive/verify_jekt_signature_tests.rs::any_other_name_or_tier_keeps_the_hmac_check`
 
 ### TRUST-19
 
@@ -214,7 +214,7 @@ A message whose relay check failed is sensitive.
 
 ### TRUST-23
 
-A message from an install its owner has revoked is sensitive.
+A message from an install that AgentMux knows to be revoked is sensitive.
 
 - **Why:** By revoking an install, its owner says that they no longer trust it.
 - **Without it:** A lost computer could go on giving work to agents.
@@ -250,7 +250,7 @@ Lack of proof alone does not make a message sensitive.
 
 ### TRUST-27
 
-A message from a local program without a token is always `info`.
+A message sent with `agentmux jekt` and no token is always `info`.
 
 - **Why:** Its label already says that nobody proved who sent it.
 - **Without it:** Any script could make an agent stop and wait.
@@ -268,7 +268,7 @@ A message from a drone's own run is never above `coord`, whatever its words say.
 
 ### TRUST-29
 
-A message from another person's agent is never above `coord`.
+A message from an agent of a person you paired with is never above `coord`.
 
 - **Why:** Its words are information, so the agent has nothing to confirm.
 - **Without it:** Another person could make your agents stop, or have you asked to confirm.
@@ -277,12 +277,21 @@ A message from another person's agent is never above `coord`.
 
 ### TRUST-30
 
-A service gets its label only when its key is in this computer's list of services.
+A signed service message gets its label only when its key is in this computer's list of services.
 
 - **Why:** A service is a program outside AgentMux. Only the person can allow one.
 - **Without it:** Any program could call itself a service.
 - **Place:** `crates/srv-core/src/backend/jekt_v2.rs::open_service`
 - **Evidence:** `crates/srv-core/src/backend/jekt_v2_service_tests.rs::a_service_the_registry_does_not_hold_or_a_key_it_does_not_list_is_not_certified`
+
+### TRUST-44
+
+A message from an outside assistant is labelled as a service and is always `info`.
+
+- **Why:** Its words come from a vendor's model, which reads text that anyone may have written.
+- **Without it:** A lead could act on them as on a message from one of your own agents.
+- **Place:** `crates/srv-core/src/backend/jekt_v2.rs::outside_assistant_delivery`
+- **Evidence:** `crates/srv-core/src/backend/jekt_v2.rs::an_outside_assistant_may_send_four_kinds_at_info_and_only_a_question_may_ask_for_an_answer`
 
 ## When it stops
 
