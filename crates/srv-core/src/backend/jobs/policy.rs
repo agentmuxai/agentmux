@@ -39,6 +39,11 @@ pub fn starts_an_agent(job: &CronJob) -> bool {
     matches!(job.action_kind.as_str(), "" | "message" | "spawn" | "drone")
 }
 
+/// Whether a run made for `scheduled_for_ms` is for a time a one-time job no longer has: it was given another since.
+pub fn once_retimed(job: &CronJob, scheduled_for_ms: Option<i64>) -> bool {
+    job.trigger_kind == "once" && job.once_at_ms.zip(scheduled_for_ms).is_some_and(|(at, slot)| at != slot)
+}
+
 /// Who is running, as the ledger found it, for one job's next run.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Occupancy {
@@ -129,7 +134,9 @@ pub fn decide(job: &CronJob, occ: &Occupancy, waiting: bool) -> Decision {
 /// `failed`, one that hit its own timeout, and one that finished are never
 /// retried; they alert.
 pub fn infra_retryable(run: &JobRun) -> bool {
-    if run.outcome == "failed" {
+    // A refused turn may have done work before the limit came: never the whole run again, however the why is worded.
+    // Read from the links: an agent's report replaces the summary.
+    if run.outcome == "failed" || run.links.get("refused").is_some() {
         return false;
     }
     match run.infra.as_str() {
@@ -142,6 +149,9 @@ pub fn infra_retryable(run: &JobRun) -> bool {
         _ => false,
     }
 }
+
+/// How the summary begins of a run whose turn the harness refused.
+pub const NOT_FINISHED: &str = "not finished: ";
 
 /// Attempt `attempt`'s retry delay in ms (attempt 1 failed: wait 1 minute).
 pub fn retry_delay_ms(attempt: i64) -> i64 {

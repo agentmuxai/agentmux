@@ -156,8 +156,9 @@ pub async fn credentials_for<R: Runner>(
     let seconds = ask.seconds.unwrap_or(grant.default_seconds).clamp(super::policy::MIN_SECONDS, grant.max_seconds);
     let tag_value = tag.as_ref().map_or("", |(_, v)| v.as_str());
     let ctx = MintCtx { agent_slug: ask.agent_slug, grant, reason: &reason, tag: tag_value, seconds, now_ms: now.timestamp_millis() };
-    // A session is for one reason and one tag value: the same grant with another value is another session.
-    let variant = if tag_value.is_empty() { reason.clone() } else { format!("{reason}\u{1f}{tag_value}") };
+    // A session is for one reason, one tag value and the grant as it reads now: another value, or a grant whose profile,
+    // recipe or limits changed, is another session. The hourly cap stays per grant name.
+    let variant = format!("{reason}\u{1f}{tag_value}\u{1f}{}", grant.mint_settings());
     let got = sessions
         .get_or_mint(ask.agent_uid, &grant.name, &variant, grant.max_mints_per_hour, now, || mint::mint(runner, &ctx, now))
         .await;

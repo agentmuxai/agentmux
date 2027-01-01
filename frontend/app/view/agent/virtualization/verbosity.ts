@@ -12,6 +12,7 @@
  */
 
 import { cliNoticeText } from "../cli-notice";
+import { unproven } from "../components/jekt-trust-wording";
 import type { DocumentNode, HiddenKind, HiddenRunNode, ViewMode } from "../../../agent-model/types";
 
 /** How a switch treats its rows. `auto` is the row's own rule today (disclosure.ts). */
@@ -154,8 +155,8 @@ const RULES: { [T in StoredNode["type"]]: (node: Extract<StoredNode, { type: T }
         key: "jekts",
         kind: "jekt",
         // A sensitive jekt, or one whose sender nothing proved (anything but a *-verified trust), may be the
-        // operator's voice arriving by another route.
-        forced: n.tier === "sensitive" || !n.trust.endsWith("-verified"),
+        // operator's voice arriving by another route. One from a record nothing checked is history, not forced.
+        forced: n.tier === "sensitive" || unproven(n.trust),
     }),
     // A message with a signed origin other than AgentMux's own is a message from someone (a jekt's
     // switch), and one with no verified origin may be anything: neither hides quietly.

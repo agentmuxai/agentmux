@@ -5,6 +5,7 @@
 /** Connectors, Assistants: the rows, the confirm panel, the scope switches and the person's consent to widen. */
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AssistantList } from "@/types/rpc/AssistantList";
@@ -28,13 +29,18 @@ vi.mock("@/app/store/rpc-api", () => ({
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+const signInOffered = vi.hoisted(() => ({ now: true }));
+vi.mock("@/app/store/server-caps", () => ({ accountSignInOffered: () => signInOffered.now }));
 vi.mock("@/app/util/open-kanban-task", () => ({ openKanbanTask: openTask }));
+const sayIfNotOpened = vi.hoisted(() => vi.fn());
+vi.mock("@/app/element/link-failed", () => ({ sayIfNotOpened }));
 
-import { taskHref, taskNum } from "./assistants-activity";
+import { ACTIVITY_CACHE_MS, ACTIVITY_WINDOW, callTallies, taskHref, taskNum } from "./assistants-activity";
 import { ageOf, clockOf, permissionsLine, plainError, scopesWith } from "./assistants-model";
 import { AssistantsSection } from "./assistants-section";
+import { tokenExpiresOn } from "./assistants-token";
 import { resetUnshownTokens } from "./assistants-unshown";
-import { vendorName } from "./assistants-vendors";
+import { ASSISTANT_VENDORS, connectWay, vendorName } from "./assistants-vendors";
 
 const row = (over: Partial<AssistantRow> = {}): AssistantRow => ({
     id: "conn_AbCdEf123456",
@@ -45,15 +51,19 @@ const row = (over: Partial<AssistantRow> = {}): AssistantRow => ({
     created_at: 1_797_000_000,
     last_used_at: null,
     leader: null,
+    leaders: [],
     paused_for: null,
     paused_until: null,
     board: "assistant-ef123456",
     wanted: [],
     public_only: false,
     public: false,
+    expires_at: null,
+    answers: "here",
+    answers_on: "",
     ...over,
 });
-const answer = (rows: AssistantRow[]): AssistantList => ({ mcp_url: "https://cloud.example.test/api/assistant/mcp", assistants: rows, brief: { changed_at: null, served: true, why_not: null } });
+const answer = (rows: AssistantRow[], brief: AssistantList["brief"] = { changed_at: null, served: true, why_not: null }): AssistantList => ({ mcp_url: "https://cloud.example.test/api/assistant/mcp", assistants: rows, ended: [], brief });
 
 beforeEach(() => {
     resetUnshownTokens();
@@ -90,6 +100,24 @@ describe("the words and the arithmetic", () => {
         expect(clockOf(1_797_000_000)).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
     });
 
+    it("counts reads and changes per tool, and keeps the first spelling and the newest call that succeeded", () => {
+        const lines = callTallies([
+            { at: 1_800_000_000_000, tool: "Tasks", action: "claim", object: "14995", ok: false },
+            { at: 1_797_500_000_000, tool: "Tasks", action: "update", object: "", ok: true },
+            { at: 1_797_000_000_000, tool: "tasks", action: "LIST", object: "", ok: true },
+            { at: 1_796_000_000_000, tool: "Tasks", action: "get", object: "12", ok: true },
+            { at: 1_799_000_000_000, tool: "Memory", action: "read", object: "brief.md", ok: true },
+            { at: 1_798_000_000_000, tool: "Message", action: "send", object: "", ok: true },
+            { at: 1_795_000_000_000, tool: "Memory", action: "inbox", object: "", ok: true },
+            { at: 1_794_000_000_000, tool: "Presence", action: "get", object: "", ok: false },
+        ]);
+        expect(lines.map((line) => [line.tool, line.reads, line.changes, line.at])).toEqual([
+            ["Memory", 2, 0, 1_799_000_000_000],
+            ["Message", 0, 1, 1_798_000_000_000],
+            ["Tasks", 2, 1, 1_797_500_000_000],
+        ]);
+    });
+
     it("links a Tasks call that names a task number, and nothing else", () => {
         expect(taskNum({ tool: "Tasks", object: "14995" })).toBe(14995);
         expect(taskNum({ tool: "tasks", object: "12" })).toBe(12);
@@ -114,6 +142,7 @@ describe("the words and the arithmetic", () => {
     });
 
     it("lists what a connection can do, in the switch order, and an unknown scope as itself", () => {
+        expect(permissionsLine(["dreams:propose", "tasks"])).toBe("Allowed: See its tasks, Take memory passes");
         expect(permissionsLine(["status", "tasks"])).toBe("Allowed: See its tasks, Set its status line");
         expect(permissionsLine(["tasks", "later:thing"])).toBe("Allowed: See its tasks, later:thing");
         expect(permissionsLine([])).toBe("Nothing allowed yet");
@@ -130,7 +159,8 @@ describe("the section", () => {
         expect(screen.queryByText("Connected")).toBeNull();
         expect(screen.queryByText("Not used yet")).toBeNull();
         expect(screen.getByText("https://cloud.example.test/api/assistant/mcp")).toBeTruthy();
-        expect(activity).not.toHaveBeenCalled();
+        await waitFor(() => expect(activity).toHaveBeenCalledTimes(1));
+        expect(activity).toHaveBeenCalledWith({}, { id: "conn_AbCdEf123456" });
     });
 
     it("says what an assistant is when none is connected, and still shows the address", async () => {
@@ -150,6 +180,7 @@ describe("the section", () => {
         render(() => <AssistantsSection visible={() => false} />);
         await Promise.resolve();
         expect(list).not.toHaveBeenCalled();
+        expect(activity).not.toHaveBeenCalled();
     });
 
     it("pauses a connection, and a paused one is resumed", async () => {
@@ -216,6 +247,131 @@ describe("the section", () => {
         expect(screen.getByText(/keeps at least one thing/)).toBeTruthy();
     });
 
+    it("keeps the switches off until the list has been read again, so a second switch never sends the old list", async () => {
+        render(() => <AssistantsSection visible={() => true} />);
+        fireEvent.click(await screen.findByRole("button", { name: "What it can do" }));
+        let landed: (a: AssistantList) => void = () => {};
+        list.mockImplementation(() => new Promise<AssistantList>((resolve) => (landed = resolve)));
+        fireEvent.click(await screen.findByRole("switch", { name: "Work on its tasks" }));
+        await waitFor(() => expect(scopes).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(list).toHaveBeenCalled());
+        const other = screen.getByRole("switch", { name: "Take memory passes" }) as HTMLButtonElement;
+        expect(other.disabled).toBe(true);
+        fireEvent.click(other);
+        expect(scopes).toHaveBeenCalledTimes(1);
+        landed(answer([row({ scopes: ["tasks", "tasks:write", "status"] })]));
+        await waitFor(() => expect((screen.getByRole("switch", { name: "Take memory passes" }) as HTMLButtonElement).disabled).toBe(false));
+        fireEvent.click(screen.getByRole("switch", { name: "Take memory passes" }));
+        await waitFor(() => expect(scopes).toHaveBeenLastCalledWith({}, { id: "conn_AbCdEf123456", scopes: ["tasks", "tasks:write", "status", "dreams:propose"] }));
+    });
+
+    it("drops a list read that began before a change and lands after it", async () => {
+        vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+        try {
+            render(() => <AssistantsSection visible={() => true} />);
+            fireEvent.click(await screen.findByRole("button", { name: "What it can do" }));
+            const old = row();
+            let staleLanded: (a: AssistantList) => void = () => {};
+            list.mockImplementationOnce(() => new Promise<AssistantList>((resolve) => (staleLanded = resolve)));
+            await vi.advanceTimersByTimeAsync(20_000);
+            list.mockResolvedValue(answer([row({ scopes: ["tasks", "tasks:write", "status"] })]));
+            fireEvent.click(await screen.findByRole("switch", { name: "Work on its tasks" }));
+            await waitFor(() => expect((screen.getByRole("switch", { name: "Work on its tasks" }) as HTMLButtonElement).getAttribute("aria-checked")).toBe("true"));
+            staleLanded(answer([old]));
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(screen.getByRole("switch", { name: "Work on its tasks" }).getAttribute("aria-checked")).toBe("true");
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("does not poll the list while a change is running", async () => {
+        vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+        try {
+            render(() => <AssistantsSection visible={() => true} />);
+            fireEvent.click(await screen.findByRole("button", { name: "What it can do" }));
+            let finish: (v: unknown) => void = () => {};
+            scopes.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+            fireEvent.click(await screen.findByRole("switch", { name: "Work on its tasks" }));
+            await waitFor(() => expect(scopes).toHaveBeenCalledTimes(1));
+            const before = list.mock.calls.length;
+            await vi.advanceTimersByTimeAsync(40_000);
+            expect(list.mock.calls.length).toBe(before);
+            finish({ by: "operator" });
+            await waitFor(() => expect(list.mock.calls.length).toBe(before + 1));
+            await vi.advanceTimersByTimeAsync(20_000);
+            await waitFor(() => expect(list.mock.calls.length).toBe(before + 2));
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("keeps a row's switches off when the read after its change failed, until a read succeeds, and still lets the person stop it", async () => {
+        render(() => <AssistantsSection visible={() => true} />);
+        fireEvent.click(await screen.findByRole("button", { name: "What it can do" }));
+        list.mockRejectedValue(new Error("the list could not be read"));
+        fireEvent.click(await screen.findByRole("switch", { name: "Work on its tasks" }));
+        await waitFor(() => expect(scopes).toHaveBeenCalledTimes(1));
+        await screen.findByText("the list could not be read");
+        const other = () => screen.getByRole("switch", { name: "Take memory passes" }) as HTMLButtonElement;
+        expect(other().disabled).toBe(true);
+        fireEvent.click(other());
+        expect(scopes).toHaveBeenCalledTimes(1);
+        // The person can always stop an assistant, also while the list cannot be read.
+        expect((screen.getByRole("button", { name: "End connection" }) as HTMLButtonElement).disabled).toBe(false);
+        const pause = screen.getByRole("button", { name: "Pause" }) as HTMLButtonElement;
+        expect(pause.disabled).toBe(false);
+        fireEvent.click(pause);
+        await waitFor(() => expect(act).toHaveBeenCalledWith({}, { id: "conn_AbCdEf123456", action: "pause" }));
+        await waitFor(() => expect((screen.getByRole("button", { name: "Pause" }) as HTMLButtonElement).disabled).toBe(false));
+        expect(other().disabled).toBe(true);
+        list.mockResolvedValue(answer([row({ scopes: ["tasks", "tasks:write", "status"] })]));
+        fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+        await waitFor(() => expect(other().disabled).toBe(false));
+    });
+
+    it("lets the person choose the leader when this computer has more than one", async () => {
+        list.mockResolvedValue(answer([row({ leader: "agentx", leaders: ["agentx", "agenty"] })]));
+        render(() => <AssistantsSection visible={() => true} />);
+        const select = (await screen.findByRole("combobox", { name: "Leader" })) as HTMLSelectElement;
+        expect(select.value).toBe("agentx");
+        fireEvent.change(select, { target: { value: "agenty" } });
+        await waitFor(() => expect(act).toHaveBeenCalledWith({}, { id: "conn_AbCdEf123456", action: "leader", leader: "agenty" }));
+    });
+
+    it("shows a recorded leader that lost the leader seat, and lets the person pick the one that holds it", async () => {
+        list.mockResolvedValue(answer([row({ leader: "agentx", leaders: ["agenty"] })]));
+        render(() => <AssistantsSection visible={() => true} />);
+        const select = (await screen.findByRole("combobox", { name: "Leader" })) as HTMLSelectElement;
+        expect(select.value).toBe("agentx");
+        expect(select.selectedOptions[0].textContent).toBe("agentx (no longer a leader)");
+        fireEvent.change(select, { target: { value: "agenty" } });
+        await waitFor(() => expect(act).toHaveBeenCalledWith({}, { id: "conn_AbCdEf123456", action: "leader", leader: "agenty" }));
+    });
+
+    it("only names the leader when there is one to choose", async () => {
+        list.mockResolvedValue(answer([row({ leader: "agenty", leaders: ["agenty"] })]));
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText("Leader: agenty")).toBeTruthy();
+        expect(screen.queryByRole("combobox", { name: "Leader" })).toBeNull();
+    });
+
+    it("offers the memory-pass switch for Claude only, off until the person switches it on", async () => {
+        render(() => <AssistantsSection visible={() => true} />);
+        fireEvent.click(await screen.findByRole("button", { name: "What it can do" }));
+        const dreams = await screen.findByRole("switch", { name: "Take memory passes" });
+        expect(dreams.getAttribute("aria-checked")).toBe("false");
+        fireEvent.click(dreams);
+        await waitFor(() => expect(scopes).toHaveBeenCalledWith({}, { id: "conn_AbCdEf123456", scopes: ["tasks", "status", "dreams:propose"] }));
+        cleanup();
+        list.mockResolvedValue(answer([row({ name: "Grok", vendor: "grok", public_only: true, public: true })]));
+        render(() => <AssistantsSection visible={() => true} />);
+        fireEvent.click(await screen.findByRole("button", { name: "What it can do" }));
+        await screen.findByRole("switch", { name: "Set its status line" });
+        expect(screen.queryByRole("switch", { name: "Take memory passes" })).toBeNull();
+    });
+
     it("shows what an agent asked for and widens only when the person allows it", async () => {
         list.mockResolvedValue(answer([row({ wanted: ["tasks:write"] })]));
         render(() => <AssistantsSection visible={() => true} />);
@@ -255,24 +411,53 @@ describe("the section", () => {
         expect(await screen.findByText("Paused by AgentMux for repeated refused calls.")).toBeTruthy();
     });
 
-    it("reads Activity only when the person opens it, and a Tasks call opens that task", async () => {
+    it("reads the pause note from a refreshed row and shows it only while the row is paused", async () => {
+        const until = Math.floor(Date.now() / 1000) + 600;
+        const later = until + 300;
+        list.mockResolvedValue(answer([row({ status: "paused", paused_for: "abuse", paused_until: until, last_used_at: until })]));
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText(`Paused by AgentMux for repeated refused calls, until ${clockOf(until)}.`)).toBeTruthy();
+        list.mockResolvedValue(answer([row({ status: "paused", paused_for: "abuse", paused_until: later, last_used_at: later })]));
+        fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+        expect(await screen.findByText(`Paused by AgentMux for repeated refused calls, until ${clockOf(later)}.`)).toBeTruthy();
+        cleanup();
+
+        list.mockResolvedValue(answer([row({ status: "active", paused_for: "abuse", paused_until: until })]));
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText("Claude", { selector: ".assistants-name" })).toBeTruthy();
+        expect(screen.queryByText(/Paused by AgentMux/)).toBeNull();
+    });
+
+    it("counts reads and changes on the row, and a Tasks call in Activity opens that task", async () => {
         activity.mockResolvedValue({
             calls: [
                 { at: 1_800_000_000_000, tool: "Tasks", action: "claim", object: "14995", ok: false },
                 { at: 1_799_000_000_000, tool: "Memory", action: "read", object: "brief.md", ok: true },
                 { at: 1_798_000_000_000, tool: "Message", action: "send", object: "", ok: true },
+                { at: 1_797_000_000_000, tool: "Tasks", action: "list", object: "", ok: true },
             ],
         });
         render(() => <AssistantsSection visible={() => true} />);
-        const open = await screen.findByRole("button", { name: "Activity" });
-        expect(activity).not.toHaveBeenCalled();
-        fireEvent.click(open);
-        await waitFor(() => expect(activity).toHaveBeenCalledWith({}, { id: "conn_AbCdEf123456" }));
+        const tasksWhen = clockOf(Math.floor(1_797_000_000_000 / 1000));
+        expect(await screen.findByText(`Tasks: 1 read, 0 changes; last ${tasksWhen}`)).toBeTruthy();
+        expect(screen.queryByText(/newest 200/)).toBeNull();
+        expect(screen.getByText(`Memory: 1 read, 0 changes; last ${clockOf(Math.floor(1_799_000_000_000 / 1000))}`)).toBeTruthy();
+        expect(screen.getByText(`Message: 0 reads, 1 change; last ${clockOf(Math.floor(1_798_000_000_000 / 1000))}`)).toBeTruthy();
+        expect(screen.queryByText("brief.md")).toBeNull();
+        expect(screen.queryByText("14995")).toBeNull();
+        expect(activity).toHaveBeenCalledTimes(1);
+        fireEvent.click(screen.getByRole("button", { name: "Activity" }));
+        // Opening Activity shares the tally's read: the same list is not fetched a second time.
+        await waitFor(() => expect(screen.getByText("brief.md")).toBeTruthy());
+        expect(activity).toHaveBeenCalledTimes(1);
+        expect(activity).toHaveBeenCalledWith({}, { id: "conn_AbCdEf123456" });
         expect(await screen.findByText("Refused")).toBeTruthy();
         const link = screen.getByRole("link", { name: "Open task 14995" });
         expect(link.getAttribute("href")).toBe("agentmux://kanban/board/assistant-ef123456/task/14995");
         fireEvent.click(link);
         expect(openTask).toHaveBeenCalledWith({ number: 14995, board: "assistant-ef123456" }, { floating: false });
+        // Refused or not, what the open answers goes to the notice that says why.
+        expect(sayIfNotOpened).toHaveBeenCalledTimes(1);
         expect(screen.getByText("brief.md")).toBeTruthy();
         expect(screen.getByText("Message send")).toBeTruthy();
         expect(screen.queryByRole("link", { name: /brief/ })).toBeNull();
@@ -283,14 +468,111 @@ describe("the section", () => {
         expect(screen.getByText("Nothing matches")).toBeTruthy();
     });
 
+    it("says the counts are the newest calls when the list is full, and leaves a refused call out", async () => {
+        const calls = Array.from({ length: ACTIVITY_WINDOW }, (_, i) => ({
+            at: 1_800_000_000_000 - i * 1000,
+            tool: "Tasks",
+            action: i % 2 === 0 ? "list" : "claim",
+            object: "",
+            ok: true,
+        }));
+        calls.push({ at: 1_800_000_001_000, tool: "Tasks", action: "claim", object: "14995", ok: false });
+        activity.mockResolvedValue({ calls });
+        render(() => <AssistantsSection visible={() => true} />);
+        const when = clockOf(Math.floor(1_800_000_000_000 / 1000));
+        expect(await screen.findByText(`Tasks: 100 reads, 100 changes in the newest 200 calls; last ${when}`)).toBeTruthy();
+        expect(screen.queryByText("14995")).toBeNull();
+    });
+
+    it("reads the tally again when the section is shown again", async () => {
+        const [shown, setShown] = createSignal(true);
+        const at = (s: number) => ({ at: s * 1000, tool: "Tasks", action: "list", object: "", ok: true });
+        activity
+            .mockResolvedValueOnce({ calls: [at(1_797_000_000)] })
+            .mockResolvedValue({ calls: [at(1_798_000_000), at(1_797_000_000)] });
+        render(() => <AssistantsSection visible={shown} />);
+        expect(await screen.findByText(`Tasks: 1 read, 0 changes; last ${clockOf(1_797_000_000)}`)).toBeTruthy();
+        expect(activity).toHaveBeenCalledTimes(1);
+        setShown(false);
+        await waitFor(() => expect(activity).toHaveBeenCalledTimes(1));
+        setShown(true);
+        expect(await screen.findByText(`Tasks: 2 reads, 0 changes; last ${clockOf(1_798_000_000)}`)).toBeTruthy();
+        await waitFor(() => expect(activity).toHaveBeenCalledTimes(2));
+    });
+
+    it("reads the tally again when Refresh is pressed", async () => {
+        const read = { at: 1_797_000_000_000, tool: "Tasks", action: "list", object: "", ok: true };
+        const change = { at: 1_798_000_000_000, tool: "Tasks", action: "claim", object: "", ok: true };
+        activity.mockResolvedValueOnce({ calls: [read] }).mockResolvedValue({ calls: [change, read] });
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText(`Tasks: 1 read, 0 changes; last ${clockOf(1_797_000_000)}`)).toBeTruthy();
+        expect(activity).toHaveBeenCalledTimes(1);
+        fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+        expect(await screen.findByText(`Tasks: 1 read, 1 change; last ${clockOf(1_798_000_000)}`)).toBeTruthy();
+        await waitFor(() => expect(activity).toHaveBeenCalledTimes(2));
+    });
+
+    it("re-reads activity when the shared read has gone stale before Activity opens", async () => {
+        const oldCall = { at: 1_797_000_000_000, tool: "Tasks", action: "list", object: "old.md", ok: true };
+        const newCall = { at: 1_798_000_000_000, tool: "Tasks", action: "list", object: "new.md", ok: true };
+        activity.mockResolvedValueOnce({ calls: [oldCall] }).mockResolvedValue({ calls: [newCall, oldCall] });
+        vi.useFakeTimers({ toFake: ["Date"] });
+        try {
+            vi.setSystemTime(1_800_000_000_000);
+            render(() => <AssistantsSection visible={() => true} />);
+            expect(await screen.findByText(`Tasks: 1 read, 0 changes; last ${clockOf(1_797_000_000)}`)).toBeTruthy();
+            expect(activity).toHaveBeenCalledTimes(1);
+            vi.setSystemTime(Date.now() + ACTIVITY_CACHE_MS + 1);
+            fireEvent.click(screen.getByRole("button", { name: "Activity" }));
+            expect(await screen.findByText("new.md")).toBeTruthy();
+            expect(activity).toHaveBeenCalledTimes(2);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("updates an open Activity panel when Refresh is pressed", async () => {
+        const first = { at: 1_797_000_000_000, tool: "Tasks", action: "list", object: "first.md", ok: true };
+        const second = { at: 1_798_000_000_000, tool: "Tasks", action: "list", object: "second.md", ok: true };
+        activity.mockResolvedValueOnce({ calls: [first] }).mockResolvedValue({ calls: [second, first] });
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText(`Tasks: 1 read, 0 changes; last ${clockOf(1_797_000_000)}`)).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Activity" }));
+        expect(await screen.findByText("first.md")).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+        expect(await screen.findByText("second.md")).toBeTruthy();
+        await waitFor(() => expect(activity).toHaveBeenCalledTimes(2));
+    });
+
+    it("clears a failed refresh's warning when a later refresh succeeds", async () => {
+        const first = { at: 1_797_000_000_000, tool: "Tasks", action: "list", object: "first.md", ok: true };
+        const second = { at: 1_798_000_000_000, tool: "Tasks", action: "list", object: "second.md", ok: true };
+        activity.mockResolvedValueOnce({ calls: [first] }).mockRejectedValueOnce(new Error("srv unavailable")).mockResolvedValue({ calls: [second, first] });
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText(`Tasks: 1 read, 0 changes; last ${clockOf(1_797_000_000)}`)).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Activity" }));
+        expect(await screen.findByText("first.md")).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+        expect(await screen.findByText(/srv unavailable/)).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+        expect(await screen.findByText("second.md")).toBeTruthy();
+        await waitFor(() => expect(screen.queryByText(/srv unavailable/)).toBeNull());
+    });
+
     it("says when a connection has made no calls, and shows the reason a read failed", async () => {
         render(() => <AssistantsSection visible={() => true} />);
-        fireEvent.click(await screen.findByRole("button", { name: "Activity" }));
+        const open = await screen.findByRole("button", { name: "Activity" });
+        await waitFor(() => expect(activity).toHaveBeenCalledTimes(1));
+        expect(screen.queryByText("No calls yet")).toBeNull();
+        fireEvent.click(open);
         expect(await screen.findByText("No calls yet")).toBeTruthy();
         cleanup();
         activity.mockRejectedValue(new Error("UNAVAILABLE: sign in to AgentMux Cloud"));
         render(() => <AssistantsSection visible={() => true} />);
-        fireEvent.click(await screen.findByRole("button", { name: "Activity" }));
+        const again = await screen.findByRole("button", { name: "Activity" });
+        await waitFor(() => expect(activity).toHaveBeenCalled());
+        expect(screen.queryByText("sign in to AgentMux Cloud")).toBeNull();
+        fireEvent.click(again);
         expect(await screen.findByText("sign in to AgentMux Cloud")).toBeTruthy();
         expect(screen.queryByText("No calls yet")).toBeNull();
     });
@@ -304,21 +586,90 @@ describe("the section", () => {
     });
 });
 
+describe("in a workspace that gets its account from AgentMux Cloud", () => {
+    afterEach(() => {
+        signInOffered.now = true;
+    });
+
+    it("points to the desktop app, asks for no sign-in and reads no list", async () => {
+        signInOffered.now = false;
+        list.mockRejectedValue(new Error("UNAVAILABLE: sign in to AgentMux Cloud to see your connected assistants"));
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText("Connect assistants from the AgentMux desktop app")).toBeTruthy();
+        await Promise.resolve();
+        expect(document.body.textContent).not.toContain("sign in to AgentMux Cloud");
+        expect(screen.queryByRole("button", { name: "Connect an assistant" })).toBeNull();
+        expect(list).not.toHaveBeenCalled();
+    });
+});
+
 describe("connecting an assistant", () => {
     it("opens a card that names the steps, the marks and the address, and closes on Cancel", async () => {
         list.mockResolvedValue(answer([]));
         render(() => <AssistantsSection visible={() => true} />);
         fireEvent.click(await screen.findByRole("button", { name: "Connect an assistant" }));
         const card = await screen.findByRole("region", { name: "Connect an assistant" });
-        expect(card.textContent).toContain("In Claude, open Settings");
+        expect(card.textContent).toContain("In Claude, open Plugins");
+        // Each field of Claude's "Add custom connector" dialog is named, so a person can match it to what they see.
+        for (const field of ["Server URL", "Name:", "Sign-in method", "OAuth client", "Other options", "Confirm and add"]) expect(card.textContent).toContain(field);
         expect(card.textContent).toContain("May not work yet");
         expect(card.textContent).toContain("https://cloud.example.test/api/assistant/mcp");
-        // Another assistant: its own words, and the public-only mark for the ones whose terms are unread.
+        expect(card.textContent).toContain("Waiting for Claude to sign in");
+        // Another assistant: the public-only mark for the ones whose terms are unread.
         fireEvent.click(screen.getByRole("radio", { name: "Grok" }));
-        await waitFor(() => expect(card.textContent).toContain("In Grok on the web"));
-        expect(card.textContent).toContain("Public work only");
+        await waitFor(() => expect(card.textContent).toContain("Public work only"));
         fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
         await waitFor(() => expect(screen.queryByRole("region", { name: "Connect an assistant" })).toBeNull());
+    });
+
+    it("shows sign-in steps only for an assistant whose sign-in AgentMux accepts", async () => {
+        list.mockResolvedValue(answer([]));
+        render(() => <AssistantsSection visible={() => true} />);
+        fireEvent.click(await screen.findByRole("button", { name: "Connect an assistant" }));
+        const card = await screen.findByRole("region", { name: "Connect an assistant" });
+        for (const vendor of ASSISTANT_VENDORS) {
+            fireEvent.click(screen.getByRole("radio", { name: vendor.name() }));
+            await waitFor(() => expect(card.textContent?.includes(vendor.steps()), vendor.id).toBe(vendor.id === "claude"));
+            expect(card.textContent?.includes(`Waiting for ${vendor.name()} to sign in`), vendor.id).toBe(vendor.id === "claude");
+        }
+    });
+
+    it("says an assistant with no way in is not supported yet, with no address to paste", async () => {
+        list.mockResolvedValue(answer([]));
+        render(() => <AssistantsSection visible={() => true} />);
+        fireEvent.click(await screen.findByRole("button", { name: "Connect an assistant" }));
+        const card = await screen.findByRole("region", { name: "Connect an assistant" });
+        for (const [name, words] of [
+            ["ChatGPT", "ChatGPT can't connect to AgentMux yet."],
+            ["Gemini", "Gemini can't connect to AgentMux yet."],
+            ["Other", "Other assistants can't connect to AgentMux yet."],
+        ]) {
+            fireEvent.click(screen.getByRole("radio", { name }));
+            await waitFor(() => expect(card.textContent).toContain(words));
+            expect(card.textContent).toContain("Not supported yet");
+            expect(card.textContent).not.toContain("https://cloud.example.test");
+            expect(screen.queryByRole("button", { name: "Create a connection token" })).toBeNull();
+        }
+        expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+    });
+
+    it("keeps the connection token for Grok, and says its sign-in is not supported yet", async () => {
+        list.mockResolvedValue(answer([]));
+        render(() => <AssistantsSection visible={() => true} />);
+        fireEvent.click(await screen.findByRole("button", { name: "Connect an assistant" }));
+        const card = await screen.findByRole("region", { name: "Connect an assistant" });
+        fireEvent.click(screen.getByRole("radio", { name: "Grok" }));
+        expect(await screen.findByRole("button", { name: "Create a connection token" })).toBeTruthy();
+        expect(card.textContent).toContain("Sign-in not supported yet");
+        expect(card.textContent).toContain("https://cloud.example.test/api/assistant/mcp");
+        expect(ASSISTANT_VENDORS.map((v) => [v.id, connectWay(v)])).toEqual([
+            ["claude", "sign-in"],
+            ["chatgpt", "none"],
+            ["gemini", "none"],
+            ["grok", "token"],
+            ["muse", "token"],
+            ["other", "none"],
+        ]);
     });
 
     it("closes by itself when the assistant's sign-in arrives and its row shows", async () => {
@@ -468,5 +819,107 @@ describe("a change that fails", () => {
         fireEvent.click(Array.from(panel.querySelectorAll("button")).find((b) => b.textContent === "End connection")!);
         expect(await screen.findByText("AgentMux Cloud refused the change; nothing was changed")).toBeTruthy();
         expect(screen.getByRole("group", { name: "End the connection to Claude?" })).toBeTruthy();
+    });
+});
+
+describe("the assistant brief", () => {
+    const at = 1_797_000_000_000;
+    const when = () => clockOf(Math.floor(at / 1000));
+
+    it("says when the brief changed, and the reason it was not served, sentence-cased with a period, and nothing otherwise", async () => {
+        list.mockResolvedValue(answer([row()], { changed_at: at, served: true, why_not: "the brief body stays hidden" }));
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText(`The brief changed ${when()}.`)).toBeTruthy();
+        expect(screen.queryByText(/brief body/)).toBeNull();
+        cleanup();
+
+        list.mockResolvedValue(answer([row()], { changed_at: null, served: false, why_not: "the brief for outside assistants is not set up on this computer yet" }));
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText("The brief for outside assistants is not set up on this computer yet.")).toBeTruthy();
+        expect(screen.queryByText(/The brief changed/)).toBeNull();
+        cleanup();
+
+        list.mockResolvedValue(answer([row()], { changed_at: at, served: false, why_not: "the workspace was offline" }));
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText(`The brief changed ${when()}. The workspace was offline.`)).toBeTruthy();
+        cleanup();
+
+        list.mockResolvedValue(answer([row()], { changed_at: at, served: false, why_not: "The workspace was offline." }));
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText(`The brief changed ${when()}. The workspace was offline.`)).toBeTruthy();
+        cleanup();
+
+        list.mockResolvedValue(answer([row()]));
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText("Claude", { selector: ".assistants-name" })).toBeTruthy();
+        expect(screen.queryByText(/The brief changed/)).toBeNull();
+        expect(screen.queryByText("The workspace was offline.")).toBeNull();
+    });
+});
+
+describe("a connection made with a token", () => {
+    const day = 1_800_000_000;
+
+    it("says the day it ends", async () => {
+        list.mockResolvedValue(answer([row({ expires_at: day })]));
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText(`Ends on ${tokenExpiresOn(day)}.`)).toBeTruthy();
+    });
+
+    it("stays listed once it ran out, with no controls", async () => {
+        list.mockResolvedValue({ ...answer([]), ended: [{ id: "conn_Gone", name: "Grok on my phone", vendor: "grok", ended_at: day }] });
+        const { container } = render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText(`It ended on ${tokenExpiresOn(day)}. Connect it again to go on.`)).toBeTruthy();
+        expect(container.querySelector('[data-status="ended"] button')).toBeNull();
+    });
+});
+
+describe("which computer answers", () => {
+    const button = () => screen.queryByRole("button", { name: "Answer on this computer" });
+
+    it("says this computer does, and offers nothing to change", async () => {
+        render(() => <AssistantsSection visible={() => true} />);
+        await waitFor(() => expect(screen.getByText("Answers on this computer.")).toBeTruthy());
+        expect(button()).toBeNull();
+    });
+
+    it("names another computer, and the person can move the answering here", async () => {
+        list.mockResolvedValue(answer([row({ answers: "elsewhere", answers_on: "desk" })]));
+        render(() => <AssistantsSection visible={() => true} />);
+        await waitFor(() => expect(screen.getByText("Answers on desk.")).toBeTruthy());
+        fireEvent.click(button()!);
+        await waitFor(() => expect(act).toHaveBeenCalledWith({}, { id: "conn_AbCdEf123456", action: "answer_here" }));
+    });
+
+    it("says so when it is another AgentMux here, one with no name, or none yet", async () => {
+        for (const [over, line] of [
+            [{ answers: "this_computer" }, "Answers in another AgentMux on this computer."],
+            [{ answers: "elsewhere" }, "Answers on another computer."],
+            [{ answers: "none" }, "No computer answers it yet: the first one a call reaches will."],
+        ] as const) {
+            list.mockResolvedValue(answer([row(over)]));
+            render(() => <AssistantsSection visible={() => true} />);
+            await waitFor(() => expect(screen.getByText(line)).toBeTruthy());
+            expect(button()).toBeTruthy();
+            cleanup();
+        }
+    });
+
+    it("shows no line and no button when AgentMux Cloud says nothing about it", async () => {
+        list.mockResolvedValue(answer([row({ answers: "" })]));
+        render(() => <AssistantsSection visible={() => true} />);
+        await waitFor(() => expect(screen.getByText(/^Works from the board/)).toBeTruthy());
+        expect(document.querySelector("[data-answers]")).toBeNull();
+        expect(button()).toBeNull();
+    });
+});
+
+describe("the name the Claude steps give the connector", () => {
+    const claude = () => ASSISTANT_VENDORS.find((v) => v.id === "claude")!;
+
+    it("is AgentMux, and AgentMux Staging only for a staging address", () => {
+        expect(claude().steps("https://cloud.example.test/api/assistant/mcp")).toContain("Name: AgentMux. ");
+        expect(claude().steps("https://muxbus.staging.agentmux.ai/api/assistant/mcp")).toContain("Name: AgentMux Staging. ");
+        expect(claude().steps()).not.toContain("Staging");
     });
 });

@@ -19,9 +19,9 @@ pub mod handler;
 pub mod machine;
 #[cfg(windows)]
 mod mitigations;
+pub mod paths;
 #[cfg(windows)]
 mod pipe;
-pub mod paths;
 #[cfg(windows)]
 mod process;
 #[cfg(windows)]
@@ -30,3 +30,8 @@ mod register;
 pub mod service;
 pub mod store;
 pub mod wrap;
+
+// This test binary must hold this checkout's code, not another clone's from
+// a shared target directory (`agentmux_common::checkout`).
+#[cfg(test)]
+agentmux_common::checkout_guard!();

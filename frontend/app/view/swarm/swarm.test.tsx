@@ -34,7 +34,7 @@ describe("swarmPaneTab", () => {
     it("is native, full-bleed, and takes part in pane zoom", () => {
         expect(swarmPaneTab.view).toBe("swarm");
         expect(swarmPaneTab.create).toBeTypeOf("function");
-        expect(swarmPaneTab.capabilities).toEqual({ paneZoom: {}, noPadding: true });
+        expect(swarmPaneTab.capabilities).toEqual({ holdsDrafts: true, paneZoom: {}, noPadding: true });
     });
 
     it("declares the Supervisor and Broadcast sections, opening on the Supervisor", () => {
@@ -42,15 +42,15 @@ describe("swarmPaneTab", () => {
         expect(swarmPaneTab.sections?.items.map((s) => s.id)).toEqual(["supervisor", "broadcast"]);
     });
 
-    it("is named Swarm whichever sections are open", () => {
+    it("is named Fleet whichever sections are open", () => {
         const [meta, setMeta] = createSignal<Record<string, unknown>>({});
         createRoot((dispose) => {
             const inst = create({ blockId: "w1", meta } as any);
-            expect(inst.liveTitle!().text).toBe("Swarm");
+            expect(inst.liveTitle!().text).toBe("Fleet");
             setMeta({ "swarm:section": "broadcast" });
-            expect(inst.liveTitle!().text).toBe("Swarm");
+            expect(inst.liveTitle!().text).toBe("Fleet");
             setMeta({ "swarm:section": "nope" });
-            expect(inst.liveTitle!().text).toBe("Swarm");
+            expect(inst.liveTitle!().text).toBe("Fleet");
             dispose();
         });
     });

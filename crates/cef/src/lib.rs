@@ -37,6 +37,10 @@ mod launcher_ipc;
 // below — this module deliberately mixes OS-agnostic pure logic (unit tested on
 // any host) with target_os = "linux"-gated OS interaction (gated within the file). See its own doc comment.
 mod linux_sandbox;
+#[cfg(feature = "look-check")]
+pub mod look_check;
+#[cfg(target_os = "linux")]
+mod no_key_layout;
 mod startup_error;
 mod logging;
 mod parent_process;
@@ -1076,7 +1080,7 @@ pub fn run(windows_sandbox_info: *mut std::ffi::c_void) -> i32 {
         // sets it so only for alpha-capable windows).
         // Pair: WindowDelegate must return is_frameless=true (already does
         // for the main window).
-        // Spec: docs/research/cef-transparency-research-2026-05-10.md.
+        // Spec: cef-transparency-research-2026-05-10.
         background_color: 0x00000000,
         remote_debugging_port: debug_port as i32,
         root_cache_path: cache_dir,

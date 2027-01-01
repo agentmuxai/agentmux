@@ -74,12 +74,30 @@ export function mcpDisplayName(name: string): string | null {
     return `${rest.slice(0, sep)} · ${rest.slice(sep + 2)}`;
 }
 
-const pathOf = (p: Record<string, any>): string => p.file_path || p.path || "";
+/** A file tool's path, under whichever name its harness gives it. */
+export const pathOf = (p: Record<string, any>): string =>
+    p.file_path || p.notebook_path || p.absolute_path || p.AbsolutePath || p.TargetFile || p.DirectoryPath || p.path || "";
+
+/** The files of a patch (`changes: [{path, kind}]`). */
+export function changedPaths(params: Record<string, any>): string[] {
+    const changes: unknown[] = Array.isArray(params.changes) ? params.changes : [];
+    return changes.map((c) => (c as { path?: unknown } | null)?.path).filter((p): p is string => typeof p === "string" && p !== "");
+}
+
+/** A patch of one file shows its path; of several, their names. */
+export function changeName(path: string, count: number): string {
+    return count > 1 ? (path.split(/[\\/]/).pop() ?? path) : path;
+}
+
+const WRITE_NAMES = ["Write", "write", "write_file", "WriteFile", "write_to_file"];
+const EDIT_NAMES = ["Edit", "edit", "str_replace_editor", "multiedit", "MultiEdit", "NotebookEdit", "replace", "StrReplaceFile", "replace_file_content"];
+/** The calls that change a file: a failed one may be why its file isn't there. */
+export const CHANGES_FILES: ReadonlySet<string> = new Set([...WRITE_NAMES, ...EDIT_NAMES, "FileChange"]);
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 
 /** Last two segments: ".../x/a.ts". */
-const shortPath = (p: string): string => {
+export const shortPath = (p: string): string => {
     const parts = p.replace(/\\/g, "/").split("/");
     return parts.length <= 2 ? p : ".../" + parts.slice(-2).join("/");
 };
@@ -141,9 +159,9 @@ const webLabel = (name: string, detail: string): string | null => (detail ? null
 // (see resolveFact). The catch-all is last.
 export const TOOL_DESCRIPTORS: readonly ToolDescriptor[] = [
     // Documents: read from the top.
-    { names: ["Read", "read", "read_file"], icon: "📖", detail: pathOf, detailIsPath: true, scroll: "top" },
+    { names: ["Read", "read", "read_file", "ReadFile", "view_file"], icon: "📖", detail: pathOf, detailIsPath: true, scroll: "top" },
     {
-        names: ["Write", "write", "write_file"],
+        names: WRITE_NAMES,
         icon: "📝",
         detail: pathOf,
         detailIsPath: true,
@@ -154,7 +172,7 @@ export const TOOL_DESCRIPTORS: readonly ToolDescriptor[] = [
                 : { label: "written", variant: "written" },
     },
     {
-        names: ["Edit", "edit", "str_replace_editor", "multiedit"],
+        names: EDIT_NAMES,
         icon: "✏️",
         detail: pathOf,
         detailIsPath: true,
@@ -163,6 +181,17 @@ export const TOOL_DESCRIPTORS: readonly ToolDescriptor[] = [
             typeof r.linesChanged === "number"
                 ? { label: plural(r.linesChanged, "line"), variant: "edited" }
                 : { label: "edited", variant: "edited" },
+    },
+    { names: ["LS", "list_directory", "list_dir", "ReadFolder"], icon: "📁", detail: pathOf, detailIsPath: true },
+    // A patch: its files are in `changes`, not in one path field.
+    {
+        names: ["FileChange"],
+        icon: "✏️",
+        detail: (p) => {
+            const paths = changedPaths(p);
+            return paths.map((path) => changeName(path, paths.length)).join(", ");
+        },
+        detailIsPath: true,
     },
     {
         names: ["Bash", "bash"],

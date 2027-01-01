@@ -31,7 +31,7 @@ fn person_quote(typed_at: i64) -> Value {
 
 fn deliver_to_b(quote: Option<Value>) {
     let status = quote.is_some().then(|| "person-attested".to_string());
-    note(&["rx-b"], Delivered { msg: MSG_IN.to_string(), from: "rx-a".to_string(), digest: jekt_core::chain::text_digest("release 4.2 is ready"), trust: "lan-verified".to_string(), quote, quote_status: status, chain: None, chain_status: None, conflict: false, at: NOW - 60 });
+    note(&["rx-b"], Delivered { msg: MSG_IN.to_string(), from: "rx-a".to_string(), digest: jekt_core::chain::text_digest("release 4.2 is ready"), trust: "lan-verified".to_string(), quote, quote_status: status, chain: None, chain_status: None, conflict: false, at: NOW - 60, proof: None });
 }
 
 /// The wire text agent `rx-b` sends to `rx-c`, with the terms it names.
@@ -123,4 +123,13 @@ fn this_installs_own_key_attests_a_root_it_signed_and_knows_the_links_it_made() 
     let with = Ties::with(Some(QuoteTie { key: other, person: None }), Vec::new(), Some(own));
     assert_eq!(with.root_key(&quote).map(|k| k.to_bytes()), Some(own));
     assert!(with.knows(&instance_id()));
+}
+
+#[test]
+fn a_quote_sent_to_a_name_in_another_case_is_verified_at_the_next_hop() {
+    // The person's words went to "Rx-B", which is the agent rx-b: an agent id is compared ignoring case.
+    let source = QuoteSource { person: "mira", agent: "rx-a", at: NOW - 600, text: "looks good, ship it", nonce: &[9u8; NONCE_BYTES], msg: MSG_IN, to: "Rx-B", now: NOW };
+    deliver_to_b(Some(serde_json::to_value(quote::sign(&source, &instance_key()).unwrap()).unwrap()));
+    let got = chained(&sent(Terms { act_on: Some(MSG_IN), action: Some("release"), ..Default::default() })).expect("a chain");
+    assert_eq!(got.status, "verified");
 }

@@ -79,7 +79,7 @@ pub fn account_unusable(error_text: &str) -> Option<&'static str> {
     ACCOUNT_UNUSABLE.iter().find(|(needle, _)| lower.contains(needle)).map(|(_, why)| *why)
 }
 
-fn failed(reason: String) -> CallFailed {
+pub(super) fn failed(reason: String) -> CallFailed {
     match account_unusable(&reason) {
         Some(why) => CallFailed { reason: why.to_string(), spent: None, skip: true },
         None => CallFailed { reason, spent: None, skip: false },
@@ -117,7 +117,7 @@ type Finished = (std::process::ExitStatus, Vec<u8>, Vec<u8>);
 /// Spawn `cmd`, give it `prompt` on stdin, and wait for its output and its exit: all of it within one `limit`. A child
 /// that stalls before it reads its input (a prompt larger than the pipe), one that never ends its output, and one that
 /// closes its output but does not exit are all stopped at the limit, with its whole process group.
-async fn run_child(mut cmd: tokio::process::Command, prompt: &[u8], limit: Duration) -> Result<Finished, CallFailed> {
+pub(super) async fn run_child(mut cmd: tokio::process::Command, prompt: &[u8], limit: Duration) -> Result<Finished, CallFailed> {
     crate::backend::process_tracker::registry::own_process_group(&mut cmd);
     let mut child = agentmux_common::process::KillGroupOnDrop(
         cmd.stdin(std::process::Stdio::piped())
@@ -161,29 +161,18 @@ async fn run_child(mut cmd: tokio::process::Command, prompt: &[u8], limit: Durat
     }
 }
 
+/// How many tool calls the CLI's result shows: a call it was refused, and each turn after the first (a call with no tools
+/// is one turn).
+pub fn tool_calls(stdout: &str) -> u32 {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(stdout.trim()) else { return 0 };
+    let denied = v["permission_denials"].as_array().map_or(0, |d| d.len() as u32);
+    denied + (v["num_turns"].as_u64().unwrap_or(1).saturating_sub(1) as u32)
+}
+
 /// Run the CLI once on `prompt`.
 pub async fn invoke(route: &Route, prompt: &str) -> Result<ModelAnswer, CallFailed> {
-    // Not on an account whose first spawn is still refreshing its token (#6081).
-    let _gate = tokio::time::timeout(CALL_TIMEOUT, crate::identity::token_warmup::ambient_gate(route.config_dir.as_deref()))
-        .await
-        .map_err(|_| CallFailed::from("the account's first turn did not end in time".to_string()))?;
-    let mut cmd = crate::backend::pane_env::make_cli_cmd(&route.cli_path);
-    cmd.args(args(&route.model));
-    for (k, v) in envs(route.config_dir.as_deref()) {
-        cmd.env(k, v);
-    }
-    if let Some(dir) = crate::ambient::cli::ambient_call_cwd() {
-        cmd.current_dir(dir);
-    }
-    let (status, stdout, stderr) = run_child(cmd, prompt.as_bytes(), CALL_TIMEOUT).await?;
-    let stdout = String::from_utf8_lossy(&stdout);
-    // A failed CLI usually still printed its JSON result, with the reason in it.
-    if !status.success() && !stdout.trim_start().starts_with('{') {
-        let tail: String = String::from_utf8_lossy(&stderr).split_whitespace().collect::<Vec<_>>().join(" ");
-        let tail: String = tail.chars().rev().take(300).collect::<Vec<_>>().into_iter().rev().collect();
-        return Err(failed(format!("the CLI exited with {status}: {tail}")));
-    }
-    parse(&stdout, &route.model)
+    let call = super::dream_harness::Call { cli_path: route.cli_path.clone(), model: route.model.clone(), config_dir: route.config_dir.clone() };
+    super::dream_harness::invoke(&super::dream_harness::CLAUDE, &call, prompt).await.map(|called| called.answer)
 }
 
 #[cfg(test)]

@@ -78,7 +78,7 @@ async fn send_one(state: &AppState, out: &note::Outgoing) {
         return drop_once("this machine's sender key is unusable");
     };
     let route = PeerRoute { url: crate::backend::lan::discovery::peer_base_url(&peer.address, peer.port), auth_key: peer.auth_key.clone() };
-    if let Err(e) = lan::send(&state.http_client, &route, &req).await {
+    if let Err(e) = lan::send(&state.local_http_client, &route, &req).await {
         tracing::debug!(lead = %out.lead, error = %e, "quiet note not taken by the lead's machine");
     }
 }
@@ -132,7 +132,7 @@ pub(crate) async fn install_approved(state: &AppState, sender: &str) -> bool {
     super::lan_watch::during("install trust check", super::reactive::lan_continuity::instance_trust(state, &cert.instance_id)).await.is_ok()
 }
 
-/// Settles the claim on the note's message id: a note that was taken is counted, so a copy of it is not proven again;
+/// Settles the claim on the note's message id: a note that was taken is counted, so a copy of it is not taken again;
 /// one that was refused releases it, as any refused jekt does. Returns `answer` unchanged.
 fn finish(replay: &mut super::reactive::replay::Reservation, answer: Value) -> Value {
     if answer["success"] == true {

@@ -12,7 +12,7 @@
 import type { DocumentNode } from "@/app/agent-model/node-types";
 import { getBlockMetaKeyAtom } from "@/app/store/block-atom-cache";
 import { setBlockMeta } from "@/app/store/block-meta";
-import { createContext, createMemo, createSignal, getOwner, onCleanup, useContext, type Accessor } from "solid-js";
+import { createContext, createMemo, createSignal, getOwner, onCleanup, type Accessor } from "solid-js";
 
 const AGENT_MESSAGES_KEY = "agent:messages";
 
@@ -132,8 +132,6 @@ export function messagesHeaderButtons(blockId: string): ToggleIconButtonDecl[] {
 
 /** What the conversation's rows need from the panel: provided by the pane's layout, absent outside it. */
 export const MessagesPanelContext = createContext<MessagesPanelControls>();
-
-const useMessagesPanel = (): MessagesPanelControls | undefined => useContext(MessagesPanelContext);
 
 /** Turn the panel on or off for a pane from outside it (the command palette), keeping its other state. */
 export function setMessagesEnabled(blockId: string, enabled: boolean): void {

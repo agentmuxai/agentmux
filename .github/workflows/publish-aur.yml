@@ -74,6 +74,40 @@ jobs:
             scripts/release-manifest.mjs
             crates/common/update-keys.json
           sparse-checkout-cone-mode: false
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/aur-pkgbuild.mjs
+            scripts/release-manifest.mjs
+            crates/common/update-keys.json
+          sparse-checkout-cone-mode: false
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/aur-pkgbuild.mjs
+            scripts/release-manifest.mjs
+            crates/common/update-keys.json
+          sparse-checkout-cone-mode: false
+        if: steps.retry_checkout.outcome == 'failure'
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -135,7 +169,15 @@ jobs:
             echo "::error::aur.archlinux.org showed the host key $got, not the one pinned: not pushing"; exit 1
           fi
           export GIT_SSH_COMMAND="ssh -i $ssh_dir/id -o IdentitiesOnly=yes -o UserKnownHostsFile=$ssh_dir/known_hosts -o StrictHostKeyChecking=yes"
-          git clone --quiet "$AUR_REPO" repo
+          for attempt in 1 2 3; do
+            if git clone --quiet "$AUR_REPO" repo; then
+              cloned=true
+              break
+            fi
+            rm -rf repo
+            if [ "$attempt" != 3 ]; then sleep 10; fi
+          done
+          [ "${cloned:-false}" = true ] || { echo "::error::could not clone the AUR repository after 3 attempts"; exit 1; }
           cp aur/PKGBUILD aur/.SRCINFO repo/
           cd repo
           git config user.name "AgentMux Corp"

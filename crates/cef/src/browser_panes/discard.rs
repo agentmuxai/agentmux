@@ -67,7 +67,9 @@ impl BrowserPaneManager {
         if post_task(ThreadId::UI, Some(&mut task)) == 0 {
             return None;
         }
-        tokio::time::timeout(UI_WAIT, rx).await.ok().and_then(Result::ok).flatten()
+        let answer = tokio::time::timeout(UI_WAIT, rx).await.ok().and_then(Result::ok).flatten();
+        state.browser_api.after_discard_op(block_id, op, answer);
+        answer
     }
 }
 

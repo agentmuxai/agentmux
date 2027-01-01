@@ -9,7 +9,9 @@ import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import type { RecentSessionRow } from "@/types/rpc/RecentSessionRow";
+import { withoutErrorCode } from "@/app/util/error-code";
 import { batch, For, Match, Show, Switch, type JSX } from "solid-js";
+import { KeyringRefusalUnlock } from "../keyring-refusal-unlock";
 import { AgentBundlesTab } from "./AgentBundlesTab";
 import { AgentEnvPanel } from "./AgentEnvPanel";
 import { AgentMovePanel } from "./AgentMovePanel";
@@ -70,6 +72,9 @@ interface PanelState {
     openWhere: () => string;
     /** What the panel says about the agent before its choices: it is open in a pane, or runs with none. */
     note: () => "active" | "nopane" | undefined;
+    switchBusy: () => boolean;
+    switchError: () => string | null;
+    signedOut: () => boolean;
     naming: () => NamingState | null;
     toActions: () => void;
     /** Back to the Advanced view, the one the instruction sets are reached from. */
@@ -100,6 +105,9 @@ function createPanelState(props: PanelProps): PanelState {
         withoutPane,
         openWhere,
         note: (): "active" | "nopane" | undefined => (isActive() ? "active" : withoutPane() ? "nopane" : undefined),
+        switchBusy: () => props.panels.switchState?.(id)?.busy ?? false,
+        switchError: () => props.panels.switchState?.(id)?.error ?? null,
+        signedOut: () => props.panels.signedOut?.(id) ?? false,
         naming: () => {
             const fs = getForkState(id);
             return fs.kind === "naming" ? fs : null;
@@ -167,7 +175,7 @@ function PanelBody({ s }: { s: PanelState }) {
             </Match>
             <Match when={view() === "spend"}>
                 <div class="agent-row-panel-embed">
-                    <AgentSpendPanel agentId={id} agentName={name} onClose={toActions} />
+                    <AgentSpendPanel agentId={id} agentName={name} provider={s.row.provider} onClose={toActions} />
                 </div>
             </Match>
             <Match when={view() === "move"}>
@@ -183,7 +191,7 @@ function PanelBody({ s }: { s: PanelState }) {
 }
 
 function ActionsView({ s }: { s: PanelState }) {
-    const { name, row, note, isActive, withoutPane, openWhere } = s;
+    const { name, row, note, switchError, signedOut, isActive, withoutPane, openWhere } = s;
     const { rowActions } = s.props.panels;
     return (
         <div class="agent-row-panel-actions-view" data-testid="agent-row-actions">
@@ -191,6 +199,18 @@ function ActionsView({ s }: { s: PanelState }) {
                 {(kind) => (
                     <p class="agent-row-panel-note">
                         <Rich k={kind() === "active" ? "myAgentsRow.noteActive" : "myAgentsRow.noteNoPane"} params={{ name, where: openWhere() }} />
+                    </p>
+                )}
+            </Show>
+            <Show when={signedOut()}>
+                <p class="agent-row-panel-note agent-row-panel-error" role="status" data-testid="agent-signed-out-note">
+                    <Rich k="myAgentsRow.noteSignedOut" params={{ name }} />
+                </p>
+            </Show>
+            <Show when={switchError()}>
+                {(message) => (
+                    <p class="agent-row-panel-note agent-row-panel-error" role="alert" data-testid="agent-switch-error">
+                        {message()}
                     </p>
                 )}
             </Show>
@@ -216,30 +236,54 @@ function ActionsView({ s }: { s: PanelState }) {
 }
 
 function OpenButtons({ s }: { s: PanelState }) {
-    const { handleOpen, handleAttachNoPane, handleOpenNewSession, handleSwitchToExisting, handleOpenHere, canOpenHere } =
-        s.props.panels;
-    const { row, isActive, withoutPane } = s;
+    const {
+        handleOpen,
+        handleAttachNoPane,
+        handleOpenNewSession,
+        handleSwitchToExisting,
+        handleLogin,
+        handleOpenHere,
+        canOpenHere,
+    } = s.props.panels;
+    const { row, isActive, withoutPane, switchBusy, switchError, signedOut } = s;
+    const openHere = (title = t("agentPicker.openHereTip", { name: s.name })) => (
+        <Button
+            icon="arrow-right-to-bracket"
+            title={title}
+            data-testid="agent-open-here"
+            onClick={() => handleOpenHere(row)}
+        >
+            {t("agentPicker.openHere")}
+        </Button>
+    );
     return (
         <Switch>
             <Match when={isActive()}>
-                <Button
-                    tone="accent"
-                    icon="right-left"
-                    data-testid="agent-fork-switch"
-                    onClick={() => handleSwitchToExisting(row)}
+                <Show
+                    when={signedOut()}
+                    fallback={
+                        <Button
+                            tone="accent"
+                            icon="right-left"
+                            data-testid="agent-fork-switch"
+                            disabled={switchBusy()}
+                            onClick={() => handleSwitchToExisting(row)}
+                        >
+                            {t("myAgentsRow.switchExisting")}
+                        </Button>
+                    }
                 >
-                    {t("myAgentsRow.switchExisting")}
-                </Button>
-                <Show when={canOpenHere(row.definition_id)}>
                     <Button
-                        icon="arrow-right-to-bracket"
-                        title={t("agentPicker.openHereTip", { name: s.name })}
-                        data-testid="agent-open-here"
-                        onClick={() => handleOpenHere(row)}
+                        tone="accent"
+                        icon="right-to-bracket"
+                        data-testid="agent-login"
+                        disabled={switchBusy()}
+                        onClick={() => handleLogin(row)}
                     >
-                        {t("agentPicker.openHere")}
+                        {t("myAgentsRow.login")}
                     </Button>
                 </Show>
+                <Show when={canOpenHere(row.definition_id) || switchError() != null}>{openHere()}</Show>
                 <Button
                     icon="code-fork"
                     data-testid="agent-fork-open-new"
@@ -249,14 +293,30 @@ function OpenButtons({ s }: { s: PanelState }) {
                 </Button>
             </Match>
             <Match when={withoutPane()}>
-                <Button
-                    tone="accent"
-                    icon="arrow-right-to-bracket"
-                    data-testid="agent-fork-attach"
-                    onClick={() => handleAttachNoPane(row)}
+                <Show
+                    when={signedOut()}
+                    fallback={
+                        <Button
+                            tone="accent"
+                            icon="arrow-right-to-bracket"
+                            data-testid="agent-fork-attach"
+                            onClick={() => handleAttachNoPane(row)}
+                        >
+                            {t("myAgentsRow.openIt")}
+                        </Button>
+                    }
                 >
-                    {t("myAgentsRow.openIt")}
-                </Button>
+                    <Button
+                        tone="accent"
+                        icon="right-to-bracket"
+                        data-testid="agent-login"
+                        disabled={switchBusy()}
+                        onClick={() => handleLogin(row)}
+                    >
+                        {t("myAgentsRow.login")}
+                    </Button>
+                </Show>
+                <Show when={switchError() != null}>{openHere()}</Show>
                 <Button icon="code-fork" data-testid="agent-fork-fork" onClick={() => handleOpenNewSession(row)}>
                     {t("myAgentsRow.fork")}
                 </Button>
@@ -318,7 +378,7 @@ function ForkNameView({ s }: { s: PanelState }) {
                         placeholder={t("myAgentsRow.sessionName")}
                         value={ns().label}
                         loading={ns().loading}
-                        error={ns().error}
+                        error={ns().error && withoutErrorCode(ns().error!)}
                         submitLabel={t("myAgentsRow.start")}
                         inputTestid="agent-fork-name-input"
                         submitTestid="agent-fork-start"
@@ -339,6 +399,7 @@ function ForkNameView({ s }: { s: PanelState }) {
                             })
                         }
                     />
+                    <KeyringRefusalUnlock refusal={ns().error} />
                 </div>
             )}
         </Show>

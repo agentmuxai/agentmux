@@ -40,6 +40,7 @@ pub mod run;
 pub mod running;
 pub mod stamp;
 pub mod steps;
+mod steps_chat;
 pub mod steps_db;
 pub mod steps_files;
 pub mod verify;

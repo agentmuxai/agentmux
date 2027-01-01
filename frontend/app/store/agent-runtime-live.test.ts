@@ -178,14 +178,14 @@ describe("openAgentInActiveTab", () => {
             paneResult = async () => {
                 throw new Error("no tab");
             };
-            expect(await openAgentInActiveTab({ agent_id: "a1", name: "Ada" })).toBe(held);
+            expect(await openAgentInActiveTab({ agent_id: "a1", name: "Ada" })).toBe("Ada (host) and Aria (container) share a folder");
         });
 
         it("makes no pane for any other refusal", async () => {
             openResult = async () => {
                 throw new Error("AGENT_LIVE_ELSEWHERE: it runs in another AgentMux");
             };
-            expect(await openAgentInActiveTab({ agent_id: "a1", name: "Ada" })).toBe("AGENT_LIVE_ELSEWHERE: it runs in another AgentMux");
+            expect(await openAgentInActiveTab({ agent_id: "a1", name: "Ada" }), "the words, without srv's code").toBe("it runs in another AgentMux");
             expect(createBlock).not.toHaveBeenCalled();
         });
     });
@@ -203,7 +203,12 @@ describe("openAgentInActiveTab", () => {
             expect(why).toBeUndefined();
             // The tab is read again after the attach, so the reveal sees the block the attach put in it.
             expect(order).toEqual(["note:a1", "rpc:tab-old", "reload:tab-old", "reveal:blk-1"]);
-            expect(reveal).toHaveBeenCalledWith("blk-1", { tabId: "tab-old", source: "open", quiet: true });
+            expect(reveal).toHaveBeenCalledWith("blk-1", {
+                tabId: "tab-old",
+                source: "open",
+                quiet: true,
+                requireRaised: true,
+            });
         });
 
         it("is found even when this window has not loaded its block yet", async () => {
@@ -225,6 +230,20 @@ describe("openAgentInActiveTab", () => {
             blockMeta = { "agent:parked": true };
             await openAgentInActiveTab({ agent_id: "a1", name: "Ada" });
             expect(order).toEqual(["note:a1", "rpc:active"]);
+        });
+
+        // The other window showed the pane but the host could not bring it to the front: a switch there has not
+        // happened, so the caller says why instead of closing the panel as if it had.
+        it("reopened in another window whose raise is refused says its window could not be brought to the front", async () => {
+            revealResult = { ok: false, reason: "remote-failed", detail: "window-not-raised" };
+            const why = await openAgentInActiveTab({ agent_id: "a1", name: "Ada" });
+            expect(why).toBe("its window could not be brought to the front");
+            expect(reveal).toHaveBeenCalledWith("blk-1", {
+                tabId: "tab-old",
+                source: "open",
+                quiet: true,
+                requireRaised: true,
+            });
         });
 
         it("whose workspace cannot be shown says so, since the pane is back in it and the active tab can't take it", async () => {

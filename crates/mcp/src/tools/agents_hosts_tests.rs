@@ -35,6 +35,22 @@ fn host_all_asks_each_instance_once_and_nobody_without_a_name() {
 }
 
 #[test]
+fn host_all_asks_every_computer_though_all_on_one_release_have_the_same_instance_id() {
+    let peer = |host: &str, install_id: &str| json!({ "hostname": host, "channel": "stable", "instance_id": "v0.60.97", "install_id": install_id });
+    let local = json!({ "peers": [peer("linux-box", "a"), peer("mac-box", "b"), peer("win-box", "c"), peer("win-box", "d")] });
+    let names: Vec<String> = peers_of(&local).into_iter().map(|(n, _)| n).collect();
+    // Two installs that go by one name are both listed: asking by that name then says there are two.
+    assert_eq!(names, ["linux-box/stable", "mac-box/stable", "win-box/stable", "win-box/stable"]);
+}
+
+#[test]
+fn a_peer_that_has_not_said_its_name_is_listed_by_its_address() {
+    let local = json!({ "peers": [{ "hostname": "", "channel": "", "address": "192.0.2.7", "instance_id": "v0.60.97" }] });
+    let names: Vec<String> = peers_of(&local).into_iter().map(|(n, _)| n).collect();
+    assert_eq!(names, ["192.0.2.7"]);
+}
+
+#[test]
 fn an_answer_is_ok_or_says_whether_the_peer_is_too_old_not_trusting_or_out_of_reach() {
     let done = json!({ "status": "done", "result": { "version": "0.60.37", "as_of_ms": 5, "answer": { "agents": [] } } });
     let ok = reply_of("there", &done);
@@ -76,6 +92,43 @@ fn a_merged_list_says_which_machine_each_agent_is_on_and_lists_a_silent_peer_by_
     assert_eq!((hosts[1]["reachable"].clone(), hosts[1]["age_ms"].clone()), (json!(true), json!(1_500)));
     assert_eq!((hosts[2]["reachable"].clone(), hosts[2]["version"].as_str()), (json!(false), Some("0.60.30")));
     assert!(hosts[2]["error"].as_str().unwrap().contains("did not answer"));
+}
+
+fn partial_note() -> Value {
+    json!({ "missing": ["facts"], "reason": "the facts of this machine's agents were not read in time" })
+}
+
+#[test]
+fn a_peer_that_answered_without_its_facts_is_ok_and_partial_and_so_is_the_page() {
+    let local = json!({ "host": { "hostname": "here", "agents": [{ "name": "Loap" }], "page": { "total": 1 } } });
+    let slow = ok_reply("slow", json!({ "agents": [{ "name": "Wren" }], "page": { "total": 1, "partial": true }, "partial": partial_note() }));
+    let merged = merge_list(Some(local.clone()), &[(slow, Value::Null)], 2_500);
+    let hosts = merged["hosts"].as_array().unwrap();
+    assert_eq!((hosts[1]["state"].as_str(), hosts[1]["reachable"].clone()), (Some("ok"), json!(true)));
+    assert_eq!(hosts[1]["partial"], partial_note());
+    assert!(hosts[0].get("partial").is_none(), "a machine that read its facts is not partial");
+    assert_eq!(merged["host"]["page"]["partial"], true);
+    let whole = ok_reply("whole", json!({ "agents": [], "page": { "total": 0 } }));
+    let merged = merge_list(Some(local), &[(whole, Value::Null)], 2_500);
+    assert!(merged["host"]["page"].get("partial").is_none() && merged["hosts"][1].get("partial").is_none());
+}
+
+#[test]
+fn this_machines_own_partial_answer_is_in_its_hosts_entry() {
+    let local = json!({ "host": { "hostname": "here", "agents": [], "page": { "total": 0, "partial": true } }, "partial": partial_note() });
+    let merged = merge_list(Some(local), &[], 1_000);
+    assert_eq!(merged["hosts"][0]["partial"], partial_note());
+    assert!(merged.get("partial").is_none());
+    let status = merge_status(Some(json!({ "host": "here", "total": 0, "lines": [], "partial": partial_note() })), &[], 1_000);
+    assert_eq!(status["hosts"][0]["partial"], partial_note());
+}
+
+#[test]
+fn a_peers_partial_status_is_named_in_the_hosts_block() {
+    let slow = ok_reply("slow", json!({ "total": 1, "lines": ["Wren | idle"], "counts": { "by_state": { "idle": 1 } }, "partial": partial_note() }));
+    let merged = merge_status(None, &[(slow, Value::Null)], 1_000);
+    assert_eq!(merged["hosts"][0]["partial"], partial_note());
+    assert_eq!(merged["hosts"][0]["state"], "ok");
 }
 
 #[test]

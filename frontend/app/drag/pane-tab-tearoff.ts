@@ -18,6 +18,8 @@
  * SPEC_PANE_TAB_DRAG_AND_DROP_2026_09_19.md §3.5.
  */
 
+import { paneLeft } from "@/app/util/pane-gone-delay";
+import { askBeforeMoving } from "@/app/view/editor/editor-unsaved-reveal";
 import { WorkspaceService } from "@/app/store/services";
 import { removeMovedBlock } from "@/layout/lib/layoutMagnify";
 import { getLayoutModelForTabById } from "@/layout/lib/layoutModelHooks";
@@ -26,6 +28,7 @@ import { endTabTearOff } from "@/layout/lib/tabTearOff";
 import { effectiveStack } from "@/layout/lib/stackMembers";
 import { atoms, getApi } from "@/store/global";
 import { Logger } from "@/util/logger";
+import { returnAsTabWhenSourceClosed } from "./pane-tearoff";
 import { openFloatingPaneWindow } from "./floating-pane-open";
 import { endLiveFollow } from "./live-follow";
 import { floaterSizeFromRect, measureSourcePaneSize } from "./tear-off-pool-helper";
@@ -177,6 +180,7 @@ export async function tearOffPaneTab(
     // Any tab that stays behind in the pane — the rollback target.
     const survivor = members.find((m) => m !== blockId);
 
+    if (!(await askBeforeMoving([blockId]))) return "skipped";
     // Measure BEFORE TearOffBlock: the source DOM goes away with it.
     const { width, height } = payload.paneSize ? floaterSizeFromRect(payload.paneSize) : measureSourcePaneSize(blockId);
     // The pane's picture for the floater (Windows), taken before the drag;
@@ -204,6 +208,7 @@ export async function tearOffPaneTab(
         // The floater shows it now: drop it from the source pane, stack-safe.
         // A no-op if the backend's queued `delete` for this move already did.
         removeMovedBlock(model, blockId);
+        paneLeft([blockId]);
         Logger.info("dnd:cross", "pane-tab torn off into a floating pane", { blockId, newWsId, wasOnlyTab });
         return "torn-off";
     }
@@ -220,9 +225,8 @@ export async function tearOffPaneTab(
  * - The pane still has tabs → back as a TAB of it (`asTab`), active.
  * - The pane went with it → back as its own pane (plain insert). Its old
  *   position isn't recoverable, but nothing is lost.
- * If the source window tab was auto-closed (it held only this block), there's
- * nowhere to put it back; the block stays in the new workspace, reachable
- * from the workspace switcher, and this is logged.
+ * A source window tab that closed with the block is replaced by the torn-off
+ * one (`returnAsTabWhenSourceClosed`).
  */
 async function rollBackTearOff(
     blockId: string,
@@ -235,7 +239,9 @@ async function rollBackTearOff(
         const newWs = await WorkspaceService.GetWorkspace(newWsId);
         const floaterTabId = newWs?.tabids?.[0];
         if (!floaterTabId) throw new Error("the new workspace has no tab");
-        if (survivor) {
+        if (await returnAsTabWhenSourceClosed(newWsId, floaterTabId, sourceTabId, sourceWsId)) {
+            // The torn-off tab is back in the window; only the new workspace is left to delete.
+        } else if (survivor) {
             await WorkspaceService.RedockFloatingPane(blockId, floaterTabId, newWsId, sourceTabId, sourceWsId, survivor, null, true);
         } else {
             await WorkspaceService.RedockFloatingPane(blockId, floaterTabId, newWsId, sourceTabId, sourceWsId);

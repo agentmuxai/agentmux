@@ -6,19 +6,23 @@
  * a drawn text is linkified again only when its indexes moved, and a lookup is a map hit, never a scan of the roster.
  */
 
-import type { AgentEntry, AgentIndex, TaskEntry, TaskIndex } from "./types";
+import { formatLink } from "@/app/deeplinks/parse";
+import { DEEPLINKS, destinationLabel, openableViews } from "@/app/deeplinks/registry";
+import type { DeepLinkPlace } from "@/app/deeplinks/registry-types";
+import type { AgentEntry, AgentIndex, PlaceIndex, TaskEntry, TaskIndex } from "./types";
 
 /** Names that are also ordinary words. Written alone, in any case, they are not linked (D3): only `Name@computer`, or an id that is more than the word. */
 const NEVER_ALONE_WORDS = ["will", "mark", "grace", "hope", "rose", "sage", "patch", "ace", "art", "wren", "may", "bill"];
 
 /**
- * Whether an agent's slug or id, written `written`, is read as the agent when it stands alone in text. It is when it is
- * the display name's own word in another case (`opaz` for Opaz), or carries a digit (`naki-2`, `opaz-0909m`): more than
- * a word. An id that is another plain word (the slug `pulse` of the agent Pulp) is never the agent on its own: the
- * product "Pulse" is not a mention. It links only with its computer (`pulse@computer`).
+ * Whether an agent's slug or id, written `written`, is read as the agent when it stands alone in text. It is when it
+ * carries a digit (`naki-2`, `opaz-0909m`) or matches the display name with different casing (`Opaz` for opaz): more
+ * than a word. An id that is another plain word (the slug `pulse` of the agent Pulp) is never the agent on its own:
+ * the product "Pulse" is not a mention. It links only with its computer (`pulse@computer`).
  */
 function aliasStandsAlone(agent: AgentEntry, written: string): boolean {
-    return written.toLowerCase() === agent.name.trim().toLowerCase() || /\d/.test(written);
+    const lower = written.toLowerCase();
+    return /\d/.test(written) || (written !== lower && lower === agent.name.trim().toLowerCase());
 }
 
 export type AgentIndexOptions = { localComputer?: string; neverAlone?: string[]; version?: number };
@@ -96,5 +100,49 @@ export function buildTaskIndex(tasks: TaskEntry[], defaultBoard: string, version
         defaultBoard,
         hasBoard: (slug) => boards.has(slug),
         get: (board, number) => byId.get(`${board}#${number}`),
+    };
+}
+
+/** What fills a place's address: nothing for a fixed one, each of its values for a one-choice one. A place that needs a
+ *  number or a name (a task, a board) has no label of its own to recognise. */
+function fillsOf(place: DeepLinkPlace): Array<Record<string, string>> {
+    const open = place.segments.flatMap((s) => (typeof s === "string" ? [] : [s]));
+    if (open.length === 0) return [{}];
+    const [only, ...more] = open;
+    if (more.length > 0 || only.kind !== "enum") return [];
+    return (only.values ?? []).map((v) => ({ [only.var]: v.id }));
+}
+
+function literal(text: string): string {
+    return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function buildPlaceIndex(translate: (key: string) => string): PlaceIndex {
+    const byView = new Map<string, Map<string, string>>();
+    const between = ` ${DEEPLINKS.separator} `;
+    for (const view of openableViews()) {
+        for (const place of view.places) {
+            for (const values of fillsOf(place)) {
+                const parts = destinationLabel({ view: view.id, place: place.id, values }, translate).split(between);
+                if (parts.length !== 2) continue;
+                const places = byView.get(parts[0]) ?? new Map<string, string>();
+                places.set(parts[1], formatLink({ view: view.id, place: place.id, values }));
+                byView.set(parts[0], places);
+            }
+        }
+    }
+    const patterns = [...byView].map(([view, places]) => {
+        // The longest first, so a name that begins another is not read for it.
+        const names = [...places.keys()].sort((a, b) => b.length - a.length).map(literal);
+        const source = `(?<![\\p{L}\\p{N}_])${literal(view)} [>${DEEPLINKS.separator}] (${names.join("|")})(?![\\p{L}\\p{N}_])`;
+        return { places, pattern: new RegExp(source, "gu") };
+    });
+    return {
+        find(text) {
+            if (!text.includes(">") && !text.includes(DEEPLINKS.separator)) return [];
+            return patterns.flatMap(({ places, pattern }) =>
+                [...text.matchAll(pattern)].map((m) => ({ start: m.index, end: m.index + m[0].length, label: m[0], href: places.get(m[1]) as string }))
+            );
+        },
     };
 }

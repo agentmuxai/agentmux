@@ -131,8 +131,8 @@ fn launcher(tool: &Tool, found: Option<&Found>) -> String {
             tool.script
         ),
         None => format!(
-            "#!/bin/sh\necho \"{} is not installed on the computer this container runs on, so this container has the AWS CLI only; a person installs it there (npm i -g {}) and the container picks it up.\" >&2\nexit 127\n",
-            tool.command, tool.package
+            "#!/bin/sh\necho \"{} is not installed on the computer this container runs on, so this container has the AWS CLI only.\" >&2\nexit 127\n",
+            tool.command
         ),
     }
 }

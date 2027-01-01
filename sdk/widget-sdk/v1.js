@@ -17,6 +17,9 @@
 export const SDK_VERSION = "1.2.0";
 export const PROTOCOL = 1;
 
+// After `dispose`, calls still go through for this long (AgentMux keeps the port open as long).
+const DISPOSE_GRACE_MS = 1000;
+
 const ERROR_NAMES = {
     [-32700]: "parse_error",
     [-32600]: "invalid_request",
@@ -123,7 +126,7 @@ class Client {
             return;
         }
         if (msg.method && msg.id == null) {
-            if (msg.method === "dispose") this.closed = true;
+            if (msg.method === "dispose") setTimeout(() => (this.closed = true), DISPOSE_GRACE_MS);
             if (msg.method === "command" && !this.listeners.get("command")?.size) {
                 if (this.unheard.length < 20) this.unheard.push(msg.params ?? {});
                 return;
@@ -248,10 +251,18 @@ export async function connect(options = {}) {
         },
         agents: {
             list: async () => (await call("agents.list")).agents,
+            details: async () => (await call("agents.details")).agents,
             send: async (agent, text) => (await call("agents.send", { agent, text })).id,
         },
         tasks: {
             list: async () => (await call("tasks.list")).tasks,
+        },
+        waiting: {
+            list: async () => (await call("waiting.list")).waiting,
+            open: async (id) => void (await call("waiting.open", { id })),
+        },
+        drones: {
+            list: () => call("drones.list"),
         },
     };
 }

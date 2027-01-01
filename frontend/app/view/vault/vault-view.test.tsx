@@ -121,6 +121,22 @@ describe("the Vault pane", () => {
         vi.unstubAllGlobals();
     });
 
+    it("opens an entry's details in the pane they are asked in, with a second pane listing the same entry", async () => {
+        renderVault();
+        renderVault();
+        await waitFor(() => expect(screen.getAllByRole("button", { name: "Details of Alex" })).toHaveLength(2));
+        const [first, second] = screen.getAllByRole("button", { name: "Details of Alex" });
+        const open = () => [first, second].map((b) => b.getAttribute("aria-expanded"));
+
+        fireEvent.click(first);
+        expect(open()).toEqual(["true", "false"]);
+        expect(document.querySelectorAll(".vault-details")).toHaveLength(1);
+
+        fireEvent.click(second);
+        expect(open()).toEqual(["false", "true"]);
+        expect(document.querySelectorAll(".vault-details")).toHaveLength(1);
+    });
+
     it("lists an entry by label and last characters, and marks itself hidden from agents", async () => {
         const { container } = renderVault();
         await screen.findByText("Alex");
@@ -314,6 +330,39 @@ describe("the Vault pane", () => {
         expect(setMeta).not.toHaveBeenCalledWith(expect.objectContaining({ "vault:section": expect.anything() }));
     });
 
+    it("shows a linked entry from another Vault when this pane is narrowed to a different one", async () => {
+        entries = [ssn(), apiKey({ id: "api-key-new", link_id: "e_0123456789abcdef", vault_id: "work" })];
+        vaultInfos = [{ id: "personal", name: "Personal", agents: { mode: "all" }, entries: 1, label: "Personal", sharing: null }, { id: "work", name: "Work", agents: { mode: "all" }, entries: 1, label: "Work", sharing: null }];
+        setBlockMeta({ "vault:vault": "personal" });
+        const { container } = renderVault();
+        await screen.findByText("Alex");
+        // The store's vault list must have landed for the narrowing to be the personal Vault.
+        await waitFor(() => expect(screen.getByRole("combobox", { name: "Vault" })).toBeTruthy());
+        await waitFor(() => expect([...container.querySelectorAll("option")].some((o) => o.textContent?.includes("Work"))).toBe(true));
+        expect(container.querySelector('[data-entry="api-key-new"]')).toBeNull();
+        setBlockMeta((prev) => ({ ...prev, "vault:entry-link": "e_0123456789abcdef" }));
+        await waitFor(() => expect(setMeta).toHaveBeenCalledWith({ "vault:vault": "work" }), { timeout: 3000 });
+        await waitFor(() => {
+            const el = container.querySelector<HTMLElement>('[data-entry="api-key-new"]');
+            expect(el?.classList.contains("deeplink-place-mark")).toBe(true);
+        });
+    });
+
+    it("clears the list's filter for a linked entry its words would hide, and marks its row", async () => {
+        entries = [ssn(), apiKey({ id: "api-key-new", link_id: "e_0123456789abcdef" })];
+        const { container } = renderVault();
+        await screen.findByText("Payments test key");
+        const filter = screen.getByPlaceholderText("Filter the Vault") as HTMLInputElement;
+        fireEvent.input(filter, { target: { value: "no such words" } });
+        await waitFor(() => expect(container.querySelector('[data-entry="api-key-new"]')).toBeNull());
+        setBlockMeta({ "vault:entry-link": "e_0123456789abcdef" });
+        await waitFor(() => {
+            const el = container.querySelector<HTMLElement>('[data-entry="api-key-new"]');
+            expect(el?.classList.contains("deeplink-place-mark")).toBe(true);
+        });
+        expect(filter.value).toBe("");
+    });
+
     it("has Import, Export and the note in the body, in words in a wide pane and as icons in a narrow one", async () => {
         renderVault();
         await screen.findByText("Alex");
@@ -376,7 +425,7 @@ describe("the Vault pane", () => {
     });
 
     it("fills an agent's request with its id, on the request's kind", async () => {
-        requests = [{ id: "req-1", agent: "Agent1", kind: "api-key", label: "Stripe test key", why: "run the payment tests", requested_ms: Date.now(), block_id: "pane-1", pane: "pane-1", vault: "" }];
+        requests = [{ id: "req-1", agent: "Agent1", agent_uid: "", kind: "api-key", label: "Stripe test key", why: "run the payment tests", requested_ms: Date.now(), block_id: "pane-1", pane: "pane-1", vault: "" }];
         renderVault();
         await screen.findByText("Stripe test key");
         fireEvent.click(screen.getByRole("button", { name: "Fill in" }));
@@ -494,6 +543,14 @@ describe("the Vault pane", () => {
         await waitFor(() => expect(screen.queryByRole("note", { name: "What the Vault may ask you" })).toBeNull());
     });
 
+    it("puts a waiting request above the intro on what the Vault may ask", async () => {
+        requests = [{ id: "req-1", agent: "Agent1", agent_uid: "", kind: "api-key", label: "Stripe test key", why: "", requested_ms: Date.now(), block_id: "pane-1", pane: "pane-1", vault: "" }];
+        renderVault();
+        const asked = await screen.findByText("Stripe test key");
+        const note = screen.getByRole("note", { name: "What the Vault may ask you" });
+        expect(asked.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
     it("warns on macOS before the first save, which creates the key", async () => {
         setPlatform("darwin");
         entries = [];
@@ -569,7 +626,7 @@ describe("the Vault pane", () => {
     });
 
     it("dismisses an agent's request through the host", async () => {
-        requests = [{ id: "req-2", agent: "Agent1", kind: "ssn", label: "Their SSN", why: "", requested_ms: Date.now(), block_id: "pane-1", pane: "pane-1", vault: "" }];
+        requests = [{ id: "req-2", agent: "Agent1", agent_uid: "", kind: "ssn", label: "Their SSN", why: "", requested_ms: Date.now(), block_id: "pane-1", pane: "pane-1", vault: "" }];
         renderVault();
         await screen.findByText("Their SSN");
         fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));

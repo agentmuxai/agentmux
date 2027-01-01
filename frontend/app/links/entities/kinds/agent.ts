@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Agent names (spec §3, D3). A name links only when it is in the roster, written whole as the roster shows it (its
- * display name with the capital, or its slug or id when that is the name's own word or carries a digit; an id that is
- * another plain word links only with its computer), and not an ordinary word standing alone. `Name@computer` links
- * only when that agent is on that computer, so an email address is never a link.
+ * Agent names (spec §3, D3). A name links only when it is in the roster and written whole: a display name uses its
+ * roster spelling, while a slug or id needs a digit or a different-case display-name match; another plain-word id links
+ * only with its computer. Ordinary words standing alone do not link. `Name@computer` links only when that agent is on
+ * that computer, so an email address is never a link.
  */
 
 import { openAgentEntity } from "../openers";

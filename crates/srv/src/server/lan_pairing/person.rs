@@ -10,7 +10,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::{Extension, Json};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::{ip_of, new_sid, no, now, ok, peer_on_network, post, publish, refused, registry, wan, Me};
 use crate::backend::lan::pairing::code;
@@ -64,6 +64,7 @@ pub(crate) async fn act(state: &AppState, a: Action) -> Response {
     };
     match a.action.as_str() {
         "list" => list(state, &me).await,
+        "new_id" => new_id(state, &me).await,
         "people" => ok(json!({ "people": super::lists::people_now(state) })),
         "peers" => ok(json!({ "peers": super::lists::peers_now(state).await })),
         "legacy_mine" => super::legacy::confirm(state, &me, &a.install_id, Relation::Own).await,
@@ -87,33 +88,51 @@ pub(crate) async fn act(state: &AppState, a: Action) -> Response {
         "nickname" => nickname(state, &a.install_id, &a.nickname),
         "rename_me" => rename_me(state, &a.name),
         "share" => match super::ops::share(state, &me, &a.install_id, &a.agents).await {
-            Ok(shared) => ok(json!({ "shared": shared })),
+            Ok(done) => ok(json!({ "shared": done.shared, "not_shared": done.not_shared })),
             Err(why) => no(StatusCode::CONFLICT, &why),
         },
         other => no(StatusCode::BAD_REQUEST, &format!("unknown action {other:?}")),
     }
 }
 
-/// The sessions (open, and failed ones kept for a while), the pairings and this machine's own person.
-async fn list(state: &AppState, me: &Me) -> Response {
+/// The paired computers as the page lists them. `handle` is how a message is addressed to another person's agents
+/// (`name@handle`), which the name they go by may not be.
+pub(crate) fn pairings_listed(state: &AppState) -> Vec<Value> {
     let store = wan(state);
-    let pairings: Vec<_> = store
-        .as_ref()
-        .map(|w| w.lan_pairings_list().unwrap_or_default())
-        .unwrap_or_default()
-        .into_iter()
+    let all = store.as_ref().map(|w| w.lan_pairings_list().unwrap_or_default()).unwrap_or_default();
+    all.iter()
         .map(|p| {
             // What this machine shares with that person, and what that install shares with this one.
             let mine = store.as_ref().and_then(|w| w.lan_shares_get(&p.person_id, crate::server::lan_gate::people::SHARE_AGENT).ok()).unwrap_or_default();
             let theirs: Vec<String> = store.as_ref().and_then(|w| w.lan_person_agents_list(&p.install_id).ok()).unwrap_or_default().into_iter().map(|(name, _)| name).collect();
-            json!({ "install_id": p.install_id, "host": p.host_hint, "person_id": p.person_id, "name": p.person_name, "nickname": p.nickname, "relation": p.relation, "made": p.made.as_str(), "paired_at": p.paired_at, "last_seen_at": p.last_seen_at, "shared": mine, "shared_with_me": theirs })
+            let again = crate::server::lan_gate::people::unclear_shares(state, &p.person_id);
+            let handle = (p.relation == Relation::Other).then(|| crate::server::lan_gate::people::handle_for(state, p, &all));
+            json!({ "handle": handle, "choose_again": again, "install_id": p.install_id, "host": p.host_hint, "person_id": p.person_id, "name": p.person_name, "nickname": p.nickname, "relation": p.relation, "made": p.made.as_str(), "paired_at": p.paired_at, "last_seen_at": p.last_seen_at, "shared": mine, "shared_with_me": theirs })
         })
-        .collect();
+        .collect()
+}
+
+/// The sessions (open, and failed ones kept for a while), the pairings and this machine's own person.
+async fn list(state: &AppState, me: &Me) -> Response {
+    let pairings = pairings_listed(state);
     let sessions = {
         let mut r = registry();
         r.sweep(now());
         r.list(now())
     };
+    // At "whose computer is this": say when both go by one person id, and what keeps this computer from taking a new one.
+    let sessions: Vec<_> = sessions
+        .into_iter()
+        .map(|s| {
+            let shared = matches!(s.phase, Phase::Relation) && s.person_id == me.person_id;
+            let mut listed = json!(s);
+            if shared {
+                listed["shared_id"] = json!(true);
+                listed["new_id_blocked"] = json!(new_id_blocked(state, me));
+            }
+            listed
+        })
+        .collect();
     let refusals: Vec<_> = crate::server::lan_gate::refusals::list().into_iter().map(|r| json!({ "install_id": r.install_id, "count": r.count, "last_at": r.last_at, "reason": r.reason })).collect();
     let legacy = super::legacy::list(state).await;
     ok(json!({ "me": { "install_id": me.id, "person_id": me.person_id, "name": me.name }, "sessions": sessions, "pairings": pairings, "refusals": refusals, "legacy": legacy }))
@@ -137,6 +156,7 @@ async fn ask(state: &AppState, me: &Me, install_id: &str) -> Response {
         return no(StatusCode::BAD_GATEWAY, &why);
     }
     publish(state, install_id, "", "progress", "waiting for the other person to press Pair");
+    super::watch(state, me, &sid, install_id);
     ok(json!({ "sid": sid }))
 }
 
@@ -194,6 +214,82 @@ async fn abort(state: &AppState, install_id: &str, sid: &str, reason: &str) {
     let _ = post(state, &peer, "abort", &msg).await;
 }
 
+/// Why a computer that goes by this one's person id is not paired as another person's.
+pub(crate) const SHARED_ID: &str = "Both computers use the same person ID. This can happen when they were once paired as your own computers.";
+
+/// Why a pairing under way ended when this computer took a new id; the panel says it in its own words.
+pub(crate) const NEW_ID: &str = "this computer has a new person ID";
+
+/// Why this computer cannot take a new person id now. The panel words it from the reason and the names.
+#[derive(serde::Serialize)]
+#[serde(tag = "reason", rename_all = "snake_case")]
+enum Blocked {
+    SignedIn,
+    Unread,
+    Own { names: Vec<String> },
+}
+
+impl Blocked {
+    /// As the route's refusal says it.
+    fn said(&self) -> String {
+        match self {
+            Blocked::SignedIn => "this computer is signed in, so its person ID comes from the account".to_string(),
+            Blocked::Unread => "what is paired with this computer could not be read".to_string(),
+            Blocked::Own { names } => format!("unpair {} first", names.join(", ")),
+        }
+    }
+}
+
+fn new_id_blocked(state: &AppState, me: &Me) -> Option<Blocked> {
+    if me.account.is_some() {
+        return Some(Blocked::SignedIn);
+    }
+    let pairings = match wan(state).map(|w| w.lan_pairings_list()) {
+        Some(Ok(pairings)) => pairings,
+        _ => return Some(Blocked::Unread),
+    };
+    let names: Vec<String> = pairings
+        .iter()
+        .filter(|p| p.relation == Relation::Own)
+        .map(|p| [&p.nickname, &p.host_hint, &p.person_name].into_iter().find(|n| !n.is_empty()).cloned().unwrap_or_else(|| p.install_id.clone()))
+        .collect();
+    (!names.is_empty()).then_some(Blocked::Own { names })
+}
+
+/// A new person id for this computer, at the person's word. Computers already paired go on being told the id they know.
+async fn new_id(state: &AppState, me: &Me) -> Response {
+    if let Some(why) = new_id_blocked(state, me) {
+        return no(StatusCode::CONFLICT, &why.said());
+    }
+    let Some(wan) = wan(state) else { return no(StatusCode::SERVICE_UNAVAILABLE, "no identity store") };
+    let id = crate::backend::lan::pairing::person::new_local_person_id();
+    // The one left is the id another computer may go by too, whether this one took it or made it.
+    let kept = wan
+        .lan_person_taken_note(&me.person_id)
+        .and_then(|()| wan.lan_person_given_up_note(&me.person_id))
+        .and_then(|()| wan.lan_person_own_id(&id))
+        .and_then(|()| wan.lan_person_set(&id, &me.name));
+    if let Err(e) = kept {
+        return no(StatusCode::INTERNAL_SERVER_ERROR, &format!("the new ID could not be kept: {e}"));
+    }
+    let _ = wan.lan_person_before_clear();
+    // A pairing under way began under the old id: it starts again.
+    let listed: Vec<(String, String)> = {
+        let mut r = registry();
+        r.sweep(now());
+        r.list(now()).into_iter().map(|s| (s.sid.clone(), s.install_id.clone())).collect()
+    };
+    for (sid, install_id) in listed {
+        // Only one still under way: a pairing that finished or failed stays listed for a while.
+        if !registry().cancel(&sid, NEW_ID, now()) {
+            continue;
+        }
+        abort(state, &install_id, &sid, "cancelled by the other person").await;
+        publish(state, &install_id, "", "failed", NEW_ID);
+    }
+    ok(json!({}))
+}
+
 /// "My own machine" or "another person's". On the asked side the answer goes to the asking machine; on the asking side both answers are
 /// known, so the lower is the relation and the signed record goes with the answer.
 async fn answer(state: &AppState, me: &Me, a: &Action) -> Response {
@@ -207,10 +303,20 @@ async fn answer(state: &AppState, me: &Me, a: &Action) -> Response {
     let Some(view) = registry().get(&a.sid) else { return no(StatusCode::NOT_FOUND, "there is no such pairing") };
     let Some(peer) = registry().peer(&a.sid) else { return no(StatusCode::NOT_FOUND, "there is no such pairing") };
     let Some(on_net) = peer_on_network(state, &peer.install_id) else { return no(StatusCode::NOT_FOUND, "that machine is not on the network now") };
+    // Two computers that go by one person id cannot be two persons to each other: one takes a new id first.
+    let shared = peer.person_id == me.person_id;
+    if shared && relation == Relation::Other {
+        return no(StatusCode::CONFLICT, SHARED_ID);
+    }
     let lower = match registry().my_answer(&a.sid, relation, now()) {
         Ok(lower) => lower,
         Err(why) => return refused(&why),
     };
+    if shared && lower == Some(Relation::Other) {
+        registry().cancel(&a.sid, SHARED_ID, now());
+        abort(state, &peer.install_id, &a.sid, SHARED_ID).await;
+        return no(StatusCode::CONFLICT, SHARED_ID);
+    }
     registry().set_nickname(&a.sid, &nickname);
     let data = match (view.role, lower) {
         (Role::Asking, Some(lower)) => match super::ops::signed_record(me, &peer, lower) {
@@ -276,7 +382,7 @@ fn rename_me(state: &AppState, name: &str) -> Response {
         // Not made yet (signed in, or never paired): the name is kept with the id made the first time it is needed.
         None => {
             let id = crate::backend::lan::pairing::person::new_local_person_id();
-            match wan.lan_person_set(&id, &name) {
+            match wan.lan_person_own_id(&id).and_then(|()| wan.lan_person_set(&id, &name)) {
                 Ok(()) => ok(json!({})),
                 Err(e) => no(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
             }

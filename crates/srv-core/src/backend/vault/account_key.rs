@@ -38,6 +38,9 @@ pub fn create_by_agentmux(store: &Store, account_id: &str, provider: &str, name:
 }
 
 fn create_as(store: &Store, account_id: &str, provider: &str, name: &str, key: &str, actor: &str) -> Result<SecretRef, String> {
+    if let Some(why) = store.account_save_refusal() {
+        return Err(why.to_string());
+    }
     let fields = BTreeMap::from([
         ("service".to_string(), provider.to_string()),
         ("notes".to_string(), note(account_id)),
@@ -98,7 +101,7 @@ pub fn remove(store: &Store, account_id: &str, reference: &SecretRef) -> Result<
     };
     if store.vault_delete_bound(&row.id, Some(&link_id)).map_err(|_| "could not remove the account key entry")? {
         super::requests::requests().forget_entry(&row.id);
-        super::record(store, &row.id, &row.label, super::PERSON, "deleted", "", "done");
+        super::record(store, &row.id, &row.label, super::PERSON, super::tidy::DELETED, "", "done");
     }
     Ok(())
 }

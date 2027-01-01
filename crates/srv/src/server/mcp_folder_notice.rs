@@ -43,11 +43,12 @@ fn is_news(block_id: &str, what: &NotGiven) -> bool {
 /// for a folder the rule does not hold for. Reads the disk.
 fn not_given(meta: &crate::backend::obj::MetaMapType) -> Option<NotGiven> {
     let folder = crate::backend::mcp_folder_rule::folder_of(meta)?;
-    let ours = std::fs::read_to_string(crate::backend::mcp_config_file::host_config_path(&folder)).ok();
+    let agent = crate::backend::mcp_config_file::agent_of(meta);
+    let ours = std::fs::read_to_string(crate::backend::mcp_config_file::host_config_path(&folder, &agent)).ok();
     Some(NotGiven {
         servers: crate::backend::mcp_folder_rule::left_out(&folder, ours.as_deref()),
         folder: crate::backend::host_agent_files::left_out(&folder),
-        no_path: crate::backend::host_agent_files::dir_of(&folder).map(|dir| crate::backend::host_agent_files::servers_with_no_path(&dir)).unwrap_or_default(),
+        no_path: crate::backend::host_agent_files::dir_of(&folder, &agent).map(|dir| crate::backend::host_agent_files::servers_with_no_path(&dir)).unwrap_or_default(),
     })
 }
 
@@ -107,7 +108,7 @@ mod tests {
             let first = not_given(&pane("host")).unwrap();
             assert_eq!(first.servers, vec!["agentmux".to_string(), "theirs".to_string()], "no config of its own yet");
             assert_eq!(first.folder, LeftOut { settings: 1, instructions: 1, ..LeftOut::default() });
-            let own = crate::backend::mcp_config_file::host_config_path(&dir);
+            let own = crate::backend::mcp_config_file::host_config_path(&dir, "");
             assert!(!own.starts_with(folder.path()), "the agent's config is outside the folder");
             crate::backend::mcp_config_file::write_relocated(&own, r#"{"mcpServers":{"agentmux":{"command":"agentmux-mcp"}}}"#).unwrap();
             // A file just written can be unreadable for a moment on Windows (a scanner holds it): ask again.

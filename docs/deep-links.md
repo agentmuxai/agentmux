@@ -33,7 +33,7 @@ Agents: yes. Surfaces: desktop, web.
 | Link | Opens |
 |---|---|
 | `agentmux://vault` | Vault |
-| `agentmux://vault/<section>` | `personal` (Personal data), `cards` (Cards and banks), `api-keys` (API keys), `logins` (Logins), `notes` (Notes), `kept` (Kept by AgentMux), `activity` (Activity), `review` (To review) |
+| `agentmux://vault/<section>` | `personal` (Personal data), `cards` (Cards and banks), `api-keys` (API keys), `logins` (Logins), `notes` (Notes), `kept` (Kept by AgentMux), `activity` (Activity) |
 | `agentmux://vault/entry/<entry: opaque>` | Entry |
 | `agentmux://vault/request/<request: id>` | Request |
 | `agentmux://vault/waiting/<waiting: id>` | Waiting for you |
@@ -54,7 +54,7 @@ Agents: yes. Surfaces: desktop, web.
 | Link | Opens |
 |---|---|
 | `agentmux://memory` | Mind |
-| `agentmux://memory/<section>?agent=<id>` | `skills` (Skills), `global` (Workspace instructions), `personal` (Agent memory), `dreams` (Dreams), `pollination` (Pollination), `conversation-history` (Conversation history), `history` (Dreams: history dream), `metrics` (Dreams: metrics). An agent may name only itself |
+| `agentmux://memory/<section>?agent=<id>` | `global` (Workspace instructions), `personal` (Agent memory), `skills` (Skills), `dreams` (Dreams), `pollination` (Pollination), `conversation-history` (Conversation history), `history` (Dreams: history dream), `metrics` (Dreams: metrics). An agent may name only itself |
 
 ## Kanban (`kanban`)
 
@@ -67,14 +67,26 @@ Agents: yes. Surfaces: desktop, web.
 | `agentmux://kanban/board/<board: slug>` | Board |
 | `agentmux://kanban/pulls` | Open pull requests |
 | `agentmux://kanban/board/<board: slug>/task/<task: int>` | Task |
+| `agentmux://kanban/board/<board: slug>/stage/<stage: slug>` | Stage |
 
-## Swarm (`swarm`)
+## Factory (`factory`)
 
 Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
-| `agentmux://swarm` | Swarm |
+| `agentmux://factory` | Factory |
+| `agentmux://factory/board/<board: slug>` | Board |
+| `agentmux://factory/new` | New factory |
+| `agentmux://factory/setup` | Set up a factory |
+
+## Fleet (`swarm`)
+
+Agents: yes. Surfaces: desktop, web.
+
+| Link | Opens |
+|---|---|
+| `agentmux://swarm` | Fleet |
 | `agentmux://swarm/<section>` | `supervisor` (Supervisor), `broadcast` (Broadcast) |
 
 ## Audit (`audit`)
@@ -104,8 +116,8 @@ Agents: yes. Surfaces: desktop, web.
 | Link | Opens |
 |---|---|
 | `agentmux://drone` | Drone |
-| `agentmux://drone/<section>` | `jobs` (Jobs), `drones` (Drones) |
-| `agentmux://drone/job/<job: id>` | Job |
+| `agentmux://drone/<section>` | `drones` (Drones), `runs` (Runs) |
+| `agentmux://drone/run/<run: id>` | Run |
 | `agentmux://drone/graph/<drone: id>` | Graph |
 
 ## Toolchain (`toolchain`)
@@ -230,7 +242,3 @@ Agents: an approved package only. Surfaces: desktop. Not yet available: this vie
 | `agentmux://task/{task}` | `agentmux://kanban/task/{task}` |
 | `agentmux://reviews` | `agentmux://kanban/pulls` |
 | `agentmux://history` | `agentmux://audit/conversations` |
-| `agentmux://jobs` | `agentmux://drone/jobs` |
-| `agentmux://job/{job}` | `agentmux://drone/job/{job}` |
-| `agentmux://warden` | `agentmux://drone/jobs` |
-| `agentmux://warden/jobs` | `agentmux://drone/jobs` |

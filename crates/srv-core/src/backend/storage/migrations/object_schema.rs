@@ -210,6 +210,7 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
             description TEXT NOT NULL DEFAULT '',
             graph       TEXT NOT NULL DEFAULT '{\"nodes\":[],\"edges\":[]}',
             viewport    TEXT NOT NULL DEFAULT '{\"x\":0,\"y\":0,\"zoom\":1}',
+            triggers    TEXT NOT NULL DEFAULT '[]',
             created_at  INTEGER NOT NULL DEFAULT 0,
             updated_at  INTEGER NOT NULL DEFAULT 0
         );
@@ -252,6 +253,7 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
             version  INTEGER NOT NULL,
             graph    TEXT NOT NULL,
             hash     TEXT NOT NULL,
+            triggers TEXT NOT NULL DEFAULT '[]',
             saved_at INTEGER NOT NULL,
             saved_by TEXT NOT NULL,
             PRIMARY KEY (drone_id, version)
@@ -266,6 +268,14 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
             set_at   INTEGER NOT NULL,
             set_by   TEXT NOT NULL,
             PRIMARY KEY (drone_id, agent, kind)
+        );
+
+        -- Old job ids -> the trigger/drone they became (SPEC_DRONES_OWN_TRIGGERS_RUNS_2026_12_20.md §5.4).
+        CREATE TABLE IF NOT EXISTS db_drone_trigger_aliases (
+            old_job_id TEXT PRIMARY KEY,
+            trigger_id TEXT NOT NULL DEFAULT '',
+            drone_id   TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL DEFAULT 0
         );
 
         -- v10: Standalone skill and MCP server primitives (composable model).
@@ -735,6 +745,43 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
             last_seen_ms INTEGER NOT NULL DEFAULT 0
         );
 
+        -- AgentMux Away: the pairing ids this computer's own Pair a browser made (storage/away_offers.rs). Additive, applied on
+        -- every open, so no version bump.
+        CREATE TABLE IF NOT EXISTS db_away_offers (
+            pairing_id TEXT PRIMARY KEY,
+            created_ms INTEGER NOT NULL
+        );
+        -- The ones the person disconnected. Kept, not deleted: a Disconnect that the cloud did not take can be tried again.
+        CREATE TABLE IF NOT EXISTS db_away_ended (
+            pairing_id TEXT PRIMARY KEY,
+            ended_ms   INTEGER NOT NULL
+        );
+        -- The ones this computer ended because another key turned up. Kept until the person dismisses the row that says so.
+        CREATE TABLE IF NOT EXISTS db_away_stopped (
+            pairing_id TEXT PRIMARY KEY,
+            stopped_ms INTEGER NOT NULL
+        );
+        -- The browser key (its RFC 7638 thumbprint) the person confirmed at pairing by comparing the check code on both screens. A
+        -- browser is let in only with a grant bound to this key. Never changed once written: another browser is another pairing.
+        -- The confirmations of earlier versions (db_away_confirmed) are not carried over: such a browser pairs once more.
+        DROP TABLE IF EXISTS db_away_confirmed;
+        CREATE TABLE IF NOT EXISTS db_away_compared (
+            pairing_id   TEXT PRIMARY KEY,
+            jkt          TEXT NOT NULL,
+            confirmed_ms INTEGER NOT NULL
+        );
+        -- The nonce this computer committed to when it made an offer (storage/away_offers.rs), and the one browser key and nonce it
+        -- showed it to. Never sent before it is shown, shown once, and deleted when the offer is confirmed, disconnected or has
+        -- expired unclaimed.
+        CREATE TABLE IF NOT EXISTS db_away_commit (
+            pairing_id     TEXT PRIMARY KEY,
+            nonce          BLOB NOT NULL,
+            created_ms     INTEGER NOT NULL,
+            revealed_jkt   TEXT,
+            revealed_bnonce TEXT,
+            revealed_ms    INTEGER
+        );
+
         -- The bundles picked for an agent, in order; its own bundle
         -- (db_agents.default_memory_id) is not listed here
         -- (SPEC_RENAME_KNOWLEDGE_TO_MEMORY_2026_10_06.md §3.6). No FK: a
@@ -1034,11 +1081,15 @@ pub(super) fn add_agent_columns(conn: &Connection) -> Result<(), StoreError> {
         // A send from the local `agentmux jekt` endpoint with no token (the tmux support spec §7.2):
         // replayed with TIER=info and never sensitive, as it was accepted. No bump: an older build ignores it.
         "ALTER TABLE db_jekt_held ADD COLUMN unproven INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE db_jekt_held ADD COLUMN failed_note INTEGER NOT NULL DEFAULT 0", // 0 none, 1 note due, 2 heard; no bump
         "ALTER TABLE db_agent_native_memory ADD COLUMN last_seen_mtime_ms INTEGER NOT NULL DEFAULT 0", // a table made before this column
         // The agent identity token sealed with the Vault key (storage/agent_tokens.rs): the plaintext
         // `token` column is cleared once the boot migration has sealed and verified it. No bump: an
         // older build ignores the column and reads the plaintext rows a failed seal leaves behind.
         "ALTER TABLE db_agent_tokens ADD COLUMN sealed BLOB NOT NULL DEFAULT x''",
+        // The drone's "When to run" triggers, saved with the drone (no bump: an older build ignores the columns).
+        "ALTER TABLE db_drone_definitions ADD COLUMN triggers TEXT NOT NULL DEFAULT '[]'",
+        "ALTER TABLE db_drone_versions ADD COLUMN triggers TEXT NOT NULL DEFAULT '[]'",
     ])?;
     Ok(())
 }

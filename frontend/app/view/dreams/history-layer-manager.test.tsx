@@ -2,25 +2,41 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Memory → History: an agent's entries with the words they stand on and where they were said, the topic filter, the passes,
-// and the one place the person is asked whether conversations may be read. Opening it only reads.
+// and the one place the person is asked whether conversations may be read. Opening it only reads. Undo is the one write.
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const rpc = vi.hoisted(() => ({ HistoryLayerCommand: vi.fn(), SetConfigCommand: vi.fn() }));
+const rpc = vi.hoisted(() => ({
+    HistoryLayerCommand: vi.fn(),
+    HistoryUndoPassCommand: vi.fn(),
+    SetConfigCommand: vi.fn(),
+    HistoryEntryLocationCommand: vi.fn(),
+    DreamsListCommand: vi.fn(),
+    DreamAllPlanCommand: vi.fn(),
+}));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: rpc }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/view/agent/components/agent-definition-hooks", () => ({
     useAgentDefinitions: () => [
         () => [
-            { id: "b", name: "Birch", slug: "birch", is_seeded: 0 },
-            { id: "a", name: "Elm", slug: "elm", is_seeded: 0 },
-            { id: "t", name: "Template", slug: "template", is_seeded: 1 },
+            { id: "b", name: "Birch", slug: "birch", provider: "claude", is_seeded: 0 },
+            { id: "a", name: "Elm", slug: "elm", provider: "codex", is_seeded: 0 },
+            { id: "t", name: "Template", slug: "template", provider: "claude", is_seeded: 1 },
         ],
         () => false,
     ],
 }));
+const openHistory = vi.hoisted(() => vi.fn());
+vi.mock("@/app/view/agent/open-history-tab", () => ({
+    openOrFocusHistoryTab: (...args: unknown[]) => openHistory(...args),
+}));
 
+vi.mock("@/layout/index", () => ({ getLayoutModelForStaticTab: () => ({ getNodeByBlockId: (id: string) => ({ id: `pane of ${id}` }) }) }));
+
+import type { MemorySection } from "@/app/store/section-panes";
+import type { SectionPaneModel } from "@/app/view/section-pane/section-pane";
+import { DreamsManager } from "./dreams-manager";
 import { HistoryLayerManager } from "./history-layer-manager";
 
 function reply(over: Record<string, unknown> = {}) {
@@ -46,9 +62,18 @@ function reply(over: Record<string, unknown> = {}) {
     };
 }
 
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((r) => (resolve = r));
+    return { promise, resolve };
+}
+
 beforeEach(() => {
     rpc.HistoryLayerCommand.mockReset().mockResolvedValue(reply());
+    rpc.HistoryUndoPassCommand.mockReset().mockResolvedValue({ undone: 2 });
     rpc.SetConfigCommand.mockReset().mockResolvedValue(undefined);
+    rpc.HistoryEntryLocationCommand.mockReset().mockResolvedValue({ zone: "", at_byte: 321 });
+    openHistory.mockReset().mockResolvedValue(undefined);
 });
 afterEach(() => cleanup());
 
@@ -93,6 +118,78 @@ describe("Memory → History", () => {
         const line = texts(".history-pass")[0] ?? "";
         expect(line).toContain("2 of 3 parts read, 2 entries kept, 1 dropped");
         expect(line).toContain("1 failed");
+    });
+
+    it("undoes a pass only from the in-pane confirmation, then reads the layer again", async () => {
+        render(() => <HistoryLayerManager />);
+        fireEvent.click(await screen.findByText("Undo this pass"));
+        expect(rpc.HistoryUndoPassCommand).not.toHaveBeenCalled();
+        expect(screen.getByText("Undo this pass?")).toBeTruthy();
+        expect(screen.getByText(/Nothing is deleted/)).toBeTruthy();
+        const panel = document.querySelector(".ui-confirm-panel");
+        expect(panel?.getAttribute("role")).toBe("group");
+        expect(panel?.closest(".history-pass")).not.toBeNull();
+        expect(document.querySelector('[role="dialog"]')).toBeNull();
+        fireEvent.click(screen.getByText("Undo pass"));
+        await waitFor(() => expect(rpc.HistoryUndoPassCommand).toHaveBeenCalledWith({}, { agent_id: "b", pass_id: "p1" }));
+        await waitFor(() => expect(rpc.HistoryLayerCommand).toHaveBeenCalledTimes(2));
+        await waitFor(() => expect(document.querySelector(".ui-confirm-panel")).toBeNull());
+    });
+
+    it("keeps the undo question and its failure in the pass row, and Keep it cancels", async () => {
+        render(() => <HistoryLayerManager />);
+        fireEvent.click(await screen.findByText("Undo this pass"));
+        fireEvent.click(screen.getByText("Keep it"));
+        expect(document.querySelector(".ui-confirm-panel")).toBeNull();
+        expect(rpc.HistoryUndoPassCommand).not.toHaveBeenCalled();
+        rpc.HistoryUndoPassCommand.mockRejectedValue(new Error("history is locked"));
+        fireEvent.click(screen.getByText("Undo this pass"));
+        fireEvent.click(screen.getByText("Undo pass"));
+        expect(await screen.findByText(/Could not undo the pass: history is locked/)).toBeTruthy();
+        expect(document.querySelector(".ui-confirm-panel")).not.toBeNull();
+        expect(rpc.HistoryLayerCommand).toHaveBeenCalledTimes(1);
+    });
+
+
+    it("marks a pass the server already undid instead of offering undo again", async () => {
+        rpc.HistoryLayerCommand.mockResolvedValue(
+            reply({
+                passes: [
+                    {
+                        pass_id: "p1",
+                        at_ms: 1_700_000_000_002,
+                        chunks: 3,
+                        done: 2,
+                        failed: 0,
+                        held: 0,
+                        entries: 2,
+                        dropped: 0,
+                        input_tokens: 1,
+                        output_tokens: 1,
+                        sessions: [],
+                        undone: true,
+                    },
+                ],
+            })
+        );
+        render(() => <HistoryLayerManager />);
+        await screen.findByText("Undone");
+        expect(screen.queryByText("Undo this pass")).toBeNull();
+    });
+
+    it("does not reload the old agent's history after a new agent is picked", async () => {
+        const undo = deferred<{ undone: number }>();
+        rpc.HistoryUndoPassCommand.mockReturnValue(undo.promise);
+        render(() => <HistoryLayerManager />);
+        fireEvent.click(await screen.findByText("Undo this pass"));
+        fireEvent.click(screen.getByText("Undo pass"));
+        await waitFor(() => expect(rpc.HistoryUndoPassCommand).toHaveBeenCalledWith({}, { agent_id: "b", pass_id: "p1" }));
+        fireEvent.change(document.querySelector("select")!, { target: { value: "a" } });
+        await waitFor(() => expect(rpc.HistoryLayerCommand).toHaveBeenLastCalledWith({}, { agent_id: "a" }));
+        undo.resolve({ undone: 2 });
+        await waitFor(() => expect(document.querySelector(".ui-confirm-panel")).toBeNull());
+        expect(rpc.HistoryLayerCommand).toHaveBeenCalledTimes(2);
+        expect(rpc.HistoryLayerCommand).toHaveBeenLastCalledWith({}, { agent_id: "a" });
     });
 
     it("asks once, in the pane, when history is off, and turns it on without a window", async () => {
@@ -144,6 +241,130 @@ describe("Memory → History", () => {
         rpc.HistoryLayerCommand.mockRejectedValue(new Error("srv is away"));
         render(() => <HistoryLayerManager />);
         await screen.findByText(/Could not read the history/);
+    });
+
+    it("opens the entry's messages in the Agent History tab beside this pane", async () => {
+        render(() => <HistoryLayerManager paneBlockId="memory-pane-1" />);
+        const open = (await screen.findAllByRole("button", { name: "Open conversation" }))[0];
+        fireEvent.click(open);
+        await waitFor(() =>
+            expect(rpc.HistoryEntryLocationCommand).toHaveBeenCalledWith(
+                {},
+                { definition_id: "b", session_id: "abcdef1234567890", first_pos: 0, last_pos: 2 }
+            )
+        );
+        await waitFor(() =>
+            expect(openHistory).toHaveBeenCalledWith({
+                currentBlockId: "memory-pane-1",
+                agentId: "b",
+                provider: "claude",
+                agentName: "Birch",
+                at: expect.objectContaining({ at_byte: 321 }),
+            })
+        );
+        expect(openHistory.mock.calls[0][0].at.zone).toBeUndefined();
+    });
+
+    it("ends on the entry clicked last when the first one's place is found after it", async () => {
+        const found: ((at_byte: number) => void)[] = [];
+        rpc.HistoryEntryLocationCommand.mockImplementation(() => new Promise((resolve) => found.push((at_byte) => resolve({ zone: "", at_byte }))));
+        render(() => <HistoryLayerManager paneBlockId="memory-pane-1" />);
+        const buttons = await screen.findAllByRole("button", { name: "Open conversation" });
+        fireEvent.click(buttons[0]);
+        fireEvent.click(buttons[1]);
+        found[1](200);
+        await waitFor(() => expect(openHistory).toHaveBeenCalledTimes(1));
+        found[0](100);
+        await waitFor(() => expect(buttons[0]).toBeEnabled());
+        expect(openHistory.mock.calls.map((c) => c[0].at.at_byte)).toEqual([200]);
+    });
+
+    it("opens both entries when they are clicked in two panes", async () => {
+        const found: ((at_byte: number) => void)[] = [];
+        rpc.HistoryEntryLocationCommand.mockImplementation(() => new Promise((resolve) => found.push((at_byte) => resolve({ zone: "", at_byte }))));
+        render(() => ["memory-pane-1", "memory-pane-2"].map((pane) => <HistoryLayerManager paneBlockId={pane} />));
+        await waitFor(() => expect(screen.getAllByRole("button", { name: "Open conversation" })).toHaveLength(4));
+        const buttons = screen.getAllByRole("button", { name: "Open conversation" });
+        fireEvent.click(buttons[0]);
+        fireEvent.click(buttons[2]);
+        found[1](200);
+        await waitFor(() => expect(openHistory).toHaveBeenCalledTimes(1));
+        found[0](100);
+        await waitFor(() => expect(buttons[0]).toBeEnabled());
+        expect(openHistory.mock.calls.map((c) => [c[0].currentBlockId, c[0].at.at_byte])).toEqual([
+            ["memory-pane-2", 200],
+            ["memory-pane-1", 100],
+        ]);
+    });
+
+    it("opens an entry from an archived conversation in its archive, and says when it cannot", async () => {
+        rpc.HistoryEntryLocationCommand.mockResolvedValue({ zone: "agent:b:archive:1700000000000", at_byte: 42 });
+        const first = render(() => <HistoryLayerManager paneBlockId="memory-pane-1" />);
+        fireEvent.click((await screen.findAllByRole("button", { name: "Open conversation" }))[0]);
+        await waitFor(() =>
+            expect(openHistory).toHaveBeenCalledWith(expect.objectContaining({ at: expect.objectContaining({ at_byte: 42, zone: "agent:b:archive:1700000000000" }) }))
+        );
+        first.unmount();
+        rpc.HistoryEntryLocationCommand.mockRejectedValue(new Error("that message range is not in the agent's record"));
+        render(() => <HistoryLayerManager paneBlockId="memory-pane-1" />);
+        fireEvent.click((await screen.findAllByRole("button", { name: "Open conversation" }))[0]);
+        await screen.findByText(/Could not open the conversation/);
+        expect(openHistory).toHaveBeenCalledTimes(1);
+    });
+
+    // The entries on screen are the answered agent's: the picker may already name another one, whose answer is on its way or failed.
+    const elm = () => reply({ agent: { id: "a", name: "Elm" } });
+    const birchOpened = () => expect.objectContaining({ agentId: "b", agentName: "Birch", provider: "claude" });
+    const openFirst = async () => fireEvent.click((await screen.findAllByRole("button", { name: "Open conversation" }))[0]);
+    const pickElm = async () => {
+        fireEvent.change(document.querySelector("select")!, { target: { value: "a" } });
+        await waitFor(() => expect(rpc.HistoryLayerCommand).toHaveBeenLastCalledWith({}, { agent_id: "a" }));
+    };
+    const expectBirchOpened = async () => {
+        await waitFor(() => expect(openHistory).toHaveBeenCalledTimes(1));
+        expect(rpc.HistoryEntryLocationCommand).toHaveBeenCalledWith({}, expect.objectContaining({ definition_id: "b" }));
+        expect(openHistory).toHaveBeenCalledWith(birchOpened());
+    };
+
+    it("opens the conversation of the agent whose entries are shown while another agent's are still loading", async () => {
+        render(() => <HistoryLayerManager paneBlockId="memory-pane-1" />);
+        await screen.findAllByRole("button", { name: "Open conversation" });
+        rpc.HistoryLayerCommand.mockReturnValue(new Promise(() => {}));
+        await pickElm();
+        await openFirst();
+        await expectBirchOpened();
+    });
+
+    it("opens the conversation of the agent whose entries are shown after another agent's could not be read", async () => {
+        render(() => <HistoryLayerManager paneBlockId="memory-pane-1" />);
+        await screen.findAllByRole("button", { name: "Open conversation" });
+        rpc.HistoryLayerCommand.mockRejectedValue(new Error("srv is away"));
+        await pickElm();
+        await screen.findByText(/Could not read the history/);
+        await openFirst();
+        await expectBirchOpened();
+    });
+
+    it("keeps the agent that was clicked when another agent's entries arrive before the place is found", async () => {
+        const place = deferred<{ zone: string; at_byte: number }>();
+        rpc.HistoryEntryLocationCommand.mockReturnValue(place.promise);
+        render(() => <HistoryLayerManager paneBlockId="memory-pane-1" />);
+        await openFirst();
+        rpc.HistoryLayerCommand.mockResolvedValue(elm());
+        await pickElm();
+        await waitFor(() => expect((screen.getByRole("button", { name: "Refresh" }) as HTMLButtonElement).disabled).toBe(false));
+        place.resolve({ zone: "", at_byte: 7 });
+        await expectBirchOpened();
+    });
+
+    it("opens the picked agent's conversation once its own entries are shown", async () => {
+        render(() => <HistoryLayerManager paneBlockId="memory-pane-1" />);
+        await screen.findAllByRole("button", { name: "Open conversation" });
+        rpc.HistoryLayerCommand.mockResolvedValue(reply({ agent: { id: "a", name: "Elm" }, entries_total: 9 }));
+        await pickElm();
+        await waitFor(() => expect(document.querySelector(".history-header")?.textContent).toContain("9"));
+        await openFirst();
+        await waitFor(() => expect(openHistory).toHaveBeenCalledWith(expect.objectContaining({ agentId: "a", agentName: "Elm", provider: "codex" })));
     });
 
     it("reads again on Refresh", async () => {
@@ -200,5 +421,19 @@ describe("Memory → History: lessons", () => {
         expect(screen.queryByText("Write lessons into memory?")).toBeNull();
         fireEvent.click(screen.getByText("Turn on lessons…"));
         expect(await screen.findByText("Write lessons into memory?")).toBeTruthy();
+    });
+});
+
+describe("Memory → Dreams → History dream", () => {
+    it("offers Open conversation on its entries, and opens it beside the pane it is in", async () => {
+        rpc.DreamsListCommand.mockReset().mockResolvedValue({ dreams: [], second_model: false });
+        const pane = {
+            blockId: "memory-pane-1",
+            meta: () => ({ "memory:section": "dreams", "memory:dreamsGroup": "history" }),
+            setMeta: vi.fn(),
+        } as unknown as SectionPaneModel<MemorySection>;
+        render(() => <DreamsManager pane={pane} />);
+        fireEvent.click((await screen.findAllByRole("button", { name: "Open conversation" }))[0]);
+        await waitFor(() => expect(openHistory).toHaveBeenCalledWith(expect.objectContaining({ currentBlockId: "memory-pane-1", agentId: "b" })));
     });
 });

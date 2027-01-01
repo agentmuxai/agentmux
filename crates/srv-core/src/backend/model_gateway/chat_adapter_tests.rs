@@ -866,3 +866,80 @@ fn a_whole_answer_that_is_not_json_becomes_a_messages_error() {
         );
     }
 }
+
+// ---- a request from a harness that speaks Chat Completions ----
+
+fn chat_in(request: Value, rules: ChatRules) -> Result<(Value, bool), RequestError> {
+    let body = serde_json::to_vec(&request).expect("serialise");
+    chat_request_with(&body, "global.amazon.ergo", "Amazon Ergo", rules).map(|c| (serde_json::from_slice(&c.body).expect("chat body is JSON"), c.stream))
+}
+
+#[test]
+fn a_chat_request_keeps_its_messages_and_tools_and_names_the_upstream_model() {
+    let tools = json!([{"type": "function", "function": {"name": "read", "parameters": {"type": "object"}}}]);
+    let (sent, stream) = chat_in(
+        json!({"model": "amazon.ergo-1.0", "messages": [user("hi")], "tools": tools, "tool_choice": "auto", "temperature": 0.2, "stop": ["x"]}),
+        ChatRules::default(),
+    )
+    .unwrap();
+    assert!(!stream);
+    assert_eq!(sent["model"], "global.amazon.ergo");
+    assert_eq!(sent["messages"], json!([user("hi")]));
+    assert_eq!((sent["tools"].clone(), sent["tool_choice"].clone()), (tools, json!("auto")));
+    assert_eq!((sent["temperature"].clone(), sent["stop"].clone()), (json!(0.2), json!(["x"])));
+    assert_eq!(sent["stream"], false);
+    assert!(sent.get("stream_options").is_none());
+}
+
+#[test]
+fn a_chat_request_drops_the_fields_the_upstream_does_not_take() {
+    let (sent, _) = chat_in(
+        json!({"messages": [], "parallel_tool_calls": true, "user": "u", "n": 3, "logit_bias": {}, "store": true, "metadata": {}, "tools": [], "tool_choice": "auto"}),
+        ChatRules::default(),
+    )
+    .unwrap();
+    let keys: Vec<&str> = sent.as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(keys.iter().copied().collect::<std::collections::BTreeSet<_>>(), ["max_completion_tokens", "messages", "model", "reasoning_effort", "stream"].into_iter().collect());
+}
+
+#[test]
+fn a_streamed_chat_request_asks_for_its_usage() {
+    let (sent, stream) = chat_in(json!({"messages": [user("hi")], "stream": true, "stream_options": {"include_usage": false}}), ChatRules::default()).unwrap();
+    assert!(stream);
+    assert_eq!(sent["stream_options"], json!({"include_usage": true}));
+}
+
+#[test]
+fn a_chat_request_asks_for_an_output_within_the_models_rules() {
+    let rules = ChatRules::default();
+    let limit = |request: Value| chat_in(request, rules).unwrap().0["max_completion_tokens"].clone();
+    assert_eq!(limit(json!({"messages": []})), json!(rules.max_output));
+    assert_eq!(limit(json!({"messages": [], "max_tokens": 10})), json!(rules.min_output));
+    assert_eq!(limit(json!({"messages": [], "max_tokens": 10_000_000})), json!(rules.max_output));
+    assert_eq!(limit(json!({"messages": [], "max_completion_tokens": 9_000, "max_tokens": 20_000})), json!(9_000));
+}
+
+#[test]
+fn a_chat_request_asks_for_one_of_the_three_efforts_and_none_for_a_model_with_no_reasoning() {
+    let effort = |asked: Option<&str>| {
+        let mut request = json!({"messages": []});
+        if let Some(e) = asked {
+            request["reasoning_effort"] = json!(e);
+        }
+        chat_in(request, ChatRules::default()).unwrap().0["reasoning_effort"].clone()
+    };
+    assert_eq!(effort(None), json!("low"));
+    assert_eq!(effort(Some("none")), json!("low"), "Ergo is never asked with reasoning off");
+    assert_eq!(effort(Some("medium")), json!("medium"));
+    assert_eq!(effort(Some("xhigh")), json!("high"));
+    let plain = ChatRules { min_output: 1, max_output: 8_192, reasoning_effort: false };
+    assert!(chat_in(json!({"messages": [], "reasoning_effort": "high"}), plain).unwrap().0.get("reasoning_effort").is_none());
+}
+
+#[test]
+fn a_chat_request_with_an_image_is_refused_for_a_text_only_model() {
+    let message = json!({"role": "user", "content": [{"type": "text", "text": "see"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]});
+    let refused = chat_in(json!({"messages": [message]}), ChatRules::default()).unwrap_err();
+    assert_eq!(refused, RequestError::Images { count: 1, label: "Amazon Ergo".to_string() });
+    assert_eq!(chat_request_with(b"nope", "m", "M", ChatRules::default()).unwrap_err(), RequestError::NotJson);
+}

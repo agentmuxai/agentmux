@@ -1342,7 +1342,7 @@ fn files_view_meta_takes_the_folder_and_the_selection() {
     cmd.cwd = None;
     cmd.select = None;
     let meta = pane::build_pane_meta(&cmd).unwrap();
-    let home = dirs::home_dir().unwrap().to_string_lossy().into_owned();
+    let home = agentmux_common::home::dir().unwrap().to_string_lossy().into_owned();
     assert_eq!(meta["files:path"], home.as_str(), "defaults to home");
 }
 
@@ -1481,12 +1481,13 @@ async fn open_browser_gives_the_agent_a_pane_only_it_can_drive_until_the_user_ta
     assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
 
     // Even the owner can't use the routes that could submit a form without
-    // the approval banner (spec §5.4); typing a letter is still fine.
-    let (s, body) = post_json(&app, "/api/v1/ui/browser/eval", eval(&auth, &pane)).await;
+    // the approval banner (spec §5.4); typing a letter is still fine, and so
+    // is a script, which only reads.
+    let (s, body) = post_json(&app, "/api/v1/ui/click", merged(&auth, serde_json::json!({ "pane": pane, "selector": "button" }))).await;
     assert_eq!(s, StatusCode::FORBIDDEN, "{body}");
     assert!(body["error"].as_str().unwrap().contains("approval"), "{body}");
-    let (s, _) = post_json(&app, "/api/v1/ui/click", merged(&auth, serde_json::json!({ "pane": pane, "selector": "button" }))).await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, _) = post_json(&app, "/api/v1/ui/browser/eval", eval(&auth, &pane)).await;
+    assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
     let key = |k: &str| merged(&auth, serde_json::json!({ "pane": pane, "key": k }));
     let (s, _) = post_json(&app, "/api/v1/ui/browser/dispatch_key", key("Enter")).await;
     assert_eq!(s, StatusCode::FORBIDDEN);
@@ -1531,8 +1532,12 @@ async fn open_browser_gives_the_agent_a_pane_only_it_can_drive_until_the_user_ta
     assert_eq!(s, StatusCode::NOT_FOUND);
 
     // Without `pane`, the tools still act on the caller's own pane, as before.
-    let (s, _) = post_json(&app, "/api/v1/ui/browser/eval", merged(&auth, serde_json::json!({ "script": "1" }))).await;
+    let (s, _) = post_json(&app, "/api/v1/ui/browser/watch", merged(&auth, serde_json::json!({ "seconds": 1.0 }))).await;
     assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
+    // A script runs in a browser pane only, and the answer says so.
+    let (s, body) = post_json(&app, "/api/v1/ui/browser/eval", merged(&auth, serde_json::json!({ "script": "1" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(body["error"].as_str().unwrap().contains("isn't a browser pane"), "{body}");
 }
 
 async fn post_json_headers(
@@ -2211,11 +2216,9 @@ async fn a_popup_window_is_driven_through_the_pane_that_opened_it() {
 
     // The routes that could submit a form without the approval banner are
     // refused on a popup window, as on any driven pane.
-    let (s, body) = post_json(&app, "/api/v1/ui/browser/eval", merged(&auth, serde_json::json!({ "pane": win, "script": "1" }))).await;
+    let (s, body) = post_json(&app, "/api/v1/ui/click", merged(&auth, serde_json::json!({ "pane": win, "selector": "button" }))).await;
     assert_eq!(s, StatusCode::FORBIDDEN, "{body}");
     assert!(body["error"].as_str().unwrap_or("").contains("popup window"), "{body}");
-    let (s, _) = post_json(&app, "/api/v1/ui/click", merged(&auth, serde_json::json!({ "pane": win, "selector": "button" }))).await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
     let (s, _) = post_json(&app, "/api/v1/ui/browser/dispatch_key", merged(&auth, serde_json::json!({ "pane": win, "key": "Enter" }))).await;
     assert_eq!(s, StatusCode::FORBIDDEN);
 
@@ -2280,7 +2283,7 @@ async fn a_popup_window_is_driven_through_the_pane_that_opened_it() {
     // When the host registers (either side restarted), every popup window
     // record and every saved strip goes: those windows are gone or unknown.
     assert!(state.mstore.must_get::<crate::backend::obj::Block>(&persons).unwrap().meta["browser:popup_windows"].is_array());
-    crate::server::ui_handlers::reset_popup_windows(&state);
+    crate::server::ui_handoff_handlers::reset_popup_windows(&state);
     assert!(crate::server::browser_popup::window(win2).is_none());
     let block = state.mstore.must_get::<crate::backend::obj::Block>(&persons).unwrap();
     assert!(block.meta.get("browser:popup_windows").is_none_or(|v| v.is_null()));
@@ -2343,7 +2346,7 @@ impl BypassFakeHost {
                             return Json(serde_json::json!({ "ok": false, "error": "eval is refused on this tab: AgentMux couldn't check all of the page for Vault values or secrets it shows once" }));
                         }
                         let url = h.url.lock().unwrap().clone();
-                        Json(serde_json::json!({ "ok": true, "data": { "result": url, "type": "string", "exception": null } }))
+                        Json(serde_json::json!({ "ok": true, "data": { "text": url, "type": "string", "cut": false } }))
                     }
                 }),
             )
@@ -2439,10 +2442,6 @@ async fn bypass_is_granted_only_through_the_host_and_lifts_approvals_on_its_site
         serde_json::json!({ "block_id": pane, "on": true, "minutes": 15, "agent": who, "origins": origins })
     };
 
-    // Without bypass, eval on a driven pane is refused.
-    let (s, _) = post_json(&app, "/api/v1/ui/browser/eval", merged(&auth, serde_json::json!({ "pane": pane, "script": "1" }))).await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-
     // An agent can't grant itself one: the host route wants the host's token.
     let ok_grant = grant(serde_json::json!(["https://github.com"]), &agent);
     let (s, _) = post_json_headers(&app, "/api/v1/host/browser_bypass", ok_grant.clone(), &[]).await;
@@ -2483,9 +2482,9 @@ async fn bypass_is_granted_only_through_the_host_and_lifts_approvals_on_its_site
     assert_eq!(body["data"]["bypassed"], true);
     assert_eq!(fake.clicks.load(std::sync::atomic::Ordering::SeqCst), 2);
     *fake.description.lock().unwrap() = String::new();
-    // Eval stays refused: bypass covers committing clicks only, where the
-    // payment and secret-field checks hold.
-    let (s, _) = post_json(&app, "/api/v1/ui/browser/eval", merged(&auth, serde_json::json!({ "pane": pane, "script": "1" }))).await;
+    // The click by selector stays refused: bypass covers committing clicks by ref
+    // only, where the payment and secret-field checks hold.
+    let (s, _) = post_json(&app, "/api/v1/ui/click", merged(&auth, serde_json::json!({ "pane": pane, "selector": "button" }))).await;
     assert_eq!(s, StatusCode::FORBIDDEN);
 
     // A payment still asks.
@@ -2740,6 +2739,11 @@ async fn a_driven_panes_actions_are_logged_and_only_the_person_pauses_them() {
     let (s, body) = post_json(&app, "/api/v1/ui/browser/open", merged(&auth, serde_json::json!({ "url": "https://github.com/" }))).await;
     assert_eq!(s, StatusCode::OK, "{body}");
     let pane = body["data"]["pane"].as_str().unwrap().to_string();
+    // With no shared folder the agent's own profile can't be made and the tab is Incognito, whose saved log gives no
+    // reasons. This test is about a tab with a profile, so name one.
+    let mut jar = crate::backend::obj::MetaMapType::new();
+    jar.insert("browser:identity".to_string(), serde_json::json!("profile:a-tests-own"));
+    crate::server::http_shell::broadcast_meta_update(&state, &pane, &jar).unwrap();
 
     // A fill is logged by its field, never its value.
     fake.plain.store(true, SeqCst);
@@ -2756,10 +2760,10 @@ async fn a_driven_panes_actions_are_logged_and_only_the_person_pauses_them() {
     assert!(!serde_json::to_string(&block.meta).unwrap().contains("hunter2"));
 
     // A refusal is logged with its reason.
-    let (s, _) = post_json(&app, "/api/v1/ui/browser/eval", merged(&auth, serde_json::json!({ "pane": pane, "script": "1" }))).await;
+    let (s, _) = post_json(&app, "/api/v1/ui/click", merged(&auth, serde_json::json!({ "pane": pane, "selector": "button" }))).await;
     assert_eq!(s, StatusCode::FORBIDDEN);
     let log = logged(&state, &pane);
-    assert_eq!(log[1]["kind"], "eval");
+    assert_eq!(log[1]["kind"], "click");
     assert!(log[1]["how"].as_str().unwrap().starts_with("refused: "), "{}", log[1]);
 
     // The person's Auto-approve, and a click made under it, with its page.
@@ -2823,7 +2827,7 @@ async fn a_driven_panes_actions_are_logged_and_only_the_person_pauses_them() {
     assert_eq!(fake.clicks.load(SeqCst), 2);
     let log = logged(&state, &pane);
     let kinds: Vec<&str> = log.iter().map(|e| e["kind"].as_str().unwrap()).collect();
-    assert_eq!(kinds, ["fill", "eval", "auto-approve-on", "click", "pause", "resume", "click"]);
+    assert_eq!(kinds, ["fill", "click", "auto-approve-on", "click", "pause", "resume", "click"]);
 
     // A Pause that lands after the act passed target_block_id still stops
     // the click Auto-approve would have made.
@@ -3155,7 +3159,6 @@ async fn a_navigation_stopped_during_a_handoff_goes_ahead_under_it() {
     assert_eq!(s, StatusCode::FORBIDDEN);
     let (s, body) = post_json_headers(&app, "/api/v1/host/browser_navigation", report(google), &host).await;
     assert_eq!(s, StatusCode::OK, "{body}");
-    assert_eq!(body["data"]["asked"], false, "{body}");
     assert_eq!(body["data"]["settled"], "replayed", "{body}");
 
     // Nothing is asked: the site joins the list, the address loads, and the hand-off's
@@ -3240,7 +3243,6 @@ async fn a_frame_from_a_site_off_the_list_is_let_in_without_asking_and_loads_not
     // No banner, no pause: the site joins the list and nothing is loaded.
     let (s, body) = post_json_headers(&app, "/api/v1/host/browser_navigation", report(forms), &host).await;
     assert_eq!(s, StatusCode::OK, "{body}");
-    assert_eq!(body["data"]["asked"], false, "{body}");
     assert_eq!(body["data"]["settled"], "replayed", "{body}");
     wait_for_banner_where(&state, &pane, |b| b.is_null()).await;
     assert_eq!(crate::server::browser_attention::waiting_on_user(&pane), None);

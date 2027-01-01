@@ -53,9 +53,16 @@ export function omarchyDefaultNote(result: OmarchyDetectResult | undefined, entr
     return result.defaultAgent ? { kind: "unsupported", name: result.defaultAgent } : { kind: "none" };
 }
 
+/**
+ * The harnesses whose agent made from an Omarchy card uses the sign-in the person already has, switched in Omarchy's
+ * agents panel. Mirrors srv's `omarchy::signs_in_where_omarchy_does`.
+ */
+const SIGNS_IN_AT_HOME = new Set(["claude", "codex", "grok"]);
+
 /** The chips an Omarchy card carries: the default star, and whether Omarchy's record says it is signed in. */
 export function omarchyTags(agent: OmarchyAgent): TagSpec[] {
     const tags: TagSpec[] = [];
+    const atHome = SIGNS_IN_AT_HOME.has(agent.providerId);
     if (agent.isDefault) {
         tags.push({ id: "omarchy-default", label: t("agentPicker.omarchy.default"), tone: "accent", icon: "star", group: "plan" });
     }
@@ -67,14 +74,14 @@ export function omarchyTags(agent: OmarchyAgent): TagSpec[] {
                   tone: "ok",
                   icon: "circle-check",
                   group: "plan",
-                  title: t("agentPicker.omarchy.signedInTitle"),
+                  title: t(atHome ? "agentPicker.omarchy.signedInHomeTitle" : "agentPicker.omarchy.signedInTitle"),
               }
             : {
                   id: "omarchy-sign-in-needed",
                   label: t("agentPicker.omarchy.signInNeeded"),
                   tone: "warn",
                   group: "plan",
-                  title: t("agentPicker.omarchy.signInNeededTitle"),
+                  title: t(atHome ? "agentPicker.omarchy.signInNeededHomeTitle" : "agentPicker.omarchy.signInNeededTitle"),
               }
     );
     return tags;

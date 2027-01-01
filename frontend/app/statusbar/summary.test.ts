@@ -88,6 +88,12 @@ describe("summarize", () => {
         expect(s.parts.find((p) => p.id === "vault")!.rows[0].click).toMatchObject({ to: "pane" });
     });
 
+    it("names the agent's pane on the row of a request nobody waits on, so its click can go there", () => {
+        // After a restart: srv's list names the pane the agent runs in now, no call of the agent waits, and `block_id` is empty.
+        const s = summarize(input({ requests: [request("r1", { pane: "p" }), request("r2", { pane: "" })] }));
+        expect(s.parts.find((p) => p.id === "vault")!.rows.map((r) => r.click)).toEqual([{ to: "vault", id: "r1", pane: "p" }, { to: "vault", id: "r2" }]);
+    });
+
     it("gives a request that belongs to no pane a row", () => {
         const s = summarize(input({ apps: [app("k1", "consent"), app("k2", "widget", { what: "asks to install a widget" })] }));
         expect(counts(s).asks).toBe(2);

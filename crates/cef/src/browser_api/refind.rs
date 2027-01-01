@@ -103,8 +103,12 @@ pub(super) async fn refound_backend(cdp: &mut CdpSession, table: &RefTable, fram
     }
     let _ = call(cdp, "Accessibility.enable", json!({})).await;
     let tree = call(cdp, "Accessibility.getFullAXTree", ax_tree_params(frame)).await.ok()?;
-    let nodes = tree.get("nodes")?.as_array()?;
-    let mut candidates = snapshot::find_candidates(nodes, q).into_iter();
+    let mut nodes: Vec<Value> = tree.get("nodes")?.as_array()?.clone();
+    // Match against the prepared tree, as the snapshot path does (`visibility::apply` marks
+    // script-clickable nodes with the synthetic `clickable` role and name): the raw tree still
+    // carries the original role, so a stored `clickable` query could never match it.
+    super::visibility::apply(&mut nodes, &super::visibility::capture(cdp).await, false);
+    let mut candidates = snapshot::find_candidates(&nodes, q).into_iter();
     let only = candidates.next()?;
     if candidates.next().is_some() {
         return None;

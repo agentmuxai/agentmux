@@ -3,6 +3,7 @@
 
 mod bootstrap;
 mod config;
+mod dev_home;
 mod headless;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod malloc_arenas;
@@ -12,9 +13,11 @@ mod server;
 #[cfg(target_os = "windows")]
 mod srv_ipc;
 mod system_drive;
+mod tray_helper;
 mod drone;
 mod messaging;
 mod open_cli;
+mod pack_cli;
 mod channel_import_cli;
 mod vault_key_cli;
 mod account_cli;
@@ -41,6 +44,8 @@ mod data_env_tests;
 #[allow(dead_code)]
 #[path = "agentmux_cli/reach.rs"]
 mod reach_cli;
+#[cfg(test)]
+mod own_folder_test_init;
 #[cfg(test)]
 mod reach_rule_tests;
 #[cfg(test)]
@@ -71,6 +76,8 @@ fn main() {
         .expect("Failed building the Runtime");
     backend::thread_roles::settle(runtime.metrics().num_workers());
     runtime.block_on(app_main());
+    // Unlike the bare macro, the end does not wait for ever (bootstrap/runtime_end.rs).
+    bootstrap::end_runtime(runtime);
 }
 
 /// Runs the document-reading or file-icon child srv was started as, and exits; returns when
@@ -103,6 +110,7 @@ fn exit_if_helper_child() {
 
 /// Prepares the process for headless or launcher-owned running; true when headless.
 fn prepare_process_mode() -> bool {
+    dev_home::refuse_or_continue(); // a dev build by hand has no isolated home; before the first write (headless: its key file)
     // The kind is decided here, once, from how srv was launched; a request that contradicts itself is refused.
     let kind = match headless::launch_kind() {
         Ok(kind) => kind,
@@ -113,8 +121,8 @@ fn prepare_process_mode() -> bool {
     };
     agentmux_common::server_kind::set(kind);
     let headless = kind.is_hostless();
-    if agentmux_common::process_hardening::deny_memory_access() && cfg!(windows) {
-        agentmux_common::process_restrictions::apply();
+    if agentmux_common::process_hardening::deny_memory_access() && cfg!(windows) && !agentmux_common::process_restrictions::apply() {
+        eprintln!("agentmux-srv: Windows refused at least one process mitigation policy; the Vault key service reads these back and will not hand this process the key");
     }
     if headless {
         match headless::prepare_env() {
@@ -210,6 +218,7 @@ async fn app_main() {
     let state = bootstrap::build_app_state(&config, version.clone(), stores, bg, &net, &reducer);
 
     bootstrap::install_state_hooks(&state);
+    server::pack_handlers::settle_at_start(&state);
     bootstrap::start_job_ledger_and_cron(&state).await;
     bootstrap::resume_unresolved_sagas(&state).await;
     bootstrap::announce_ready(&state, &net, &reducer, &config, &version, &build_time);
@@ -218,7 +227,7 @@ async fn app_main() {
     bootstrap::spawn_state_services(&state);
     bootstrap::publish_instance_record(&state);
     // A headless srv that serves its own UI signs a browser in on its web port.
-    server::local_session_routes::enable(net.web_addr.port(), &config.instance_id);
+    server::local_session_routes::enable(net.web_addr.port());
     let routers = build_routers(state.clone());
     backend::container::listener::set_router(routers.container);
     let router = routers.full;
@@ -230,9 +239,9 @@ async fn app_main() {
     bootstrap::register_shutdown(&stdin_token, net.web_addr.port());
 
     bootstrap::spawn_serving_loops(&state, &stdin_token);
-
+    tray_helper::start_headless(net.web_addr.port(), &config, &version);
     bootstrap::serve_until_shutdown(net.web_listener, net.ws_listener, router, &stdin_token).await;
-
+    tray_helper::stop();
     bootstrap::shut_down(&state, &net.lan_discovery).await;
 }
 

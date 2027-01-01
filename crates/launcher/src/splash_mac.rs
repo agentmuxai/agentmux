@@ -144,6 +144,13 @@ const STATUS_ERR_R: f64 = 0xCC as f64 / 255.0;
 const STATUS_ERR_G: f64 = 0x44 as f64 / 255.0;
 const STATUS_ERR_B: f64 = 0x44 as f64 / 255.0;
 
+/// Where a row's right-aligned time sits, as x and width: the time column, or the whole row for a row with no label
+/// ("other: …", "total: …"), whose text the column is too narrow for. The right edge is the same either way.
+fn time_span(label: &str) -> (f64, f64) {
+    let x = if label.is_empty() { STAGE_MARGIN_L } else { SPLASH_W * STAGE_NAME_FRAC };
+    (x, SPLASH_W - STAGE_MARGIN_R - x)
+}
+
 /// One flattened display row: (indent, label, time_text, label_color,
 /// time_color) — computed fresh each tick from the current
 /// `[StageEntry]` (shared model, `splash_core`).
@@ -460,8 +467,8 @@ unsafe extern "C" fn should_handle_reopen(
 }
 
 /// `-(NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)sender`
-/// — type encoding `Q@:@`. AppKit asks this on every Quit Apple Event (Dock →
-/// Quit, logout, System Settings' "Quit & Reopen" after a permission grant).
+/// — type encoding `Q@:@`. AppKit asks this on every Quit Apple Event sent to this process (logout, restart,
+/// System Settings' "Quit & Reopen" after a permission grant; the Dock's Quit goes to the host, which owns the tile).
 /// Without it AppKit `exit()`ed the launcher on the spot, skipping the
 /// supervisor's teardown of the host and srv. Hand the quit to that teardown
 /// instead: SIGTERM ourselves (the supervisor's signal arm stops the host,
@@ -469,10 +476,44 @@ unsafe extern "C" fn should_handle_reopen(
 /// doesn't exit first. If the supervisor hasn't installed its handlers yet
 /// (very early in startup), SIGTERM's default action ends the process as
 /// before, and srv exits on its own when its parent is gone.
+///
+/// When the quit would lose unsaved work or stop working agents, the person is asked first, as for the menu bar
+/// icon's Quit: "keep running" answers AppKit no, which cancels a logout or restart, as does having no
+/// way to ask while files are unsaved.
 unsafe extern "C" fn should_terminate(_self: id, _cmd: SEL, _app: id) -> usize {
-    crate::log("quit-hook: AppKit asked to terminate; handing off to the supervisor's SIGTERM teardown");
-    libc::kill(libc::getpid(), libc::SIGTERM);
+    if let Some((endpoint, question)) = crate::quit_ask::system_question() {
+        crate::log("quit-hook: AppKit asked to terminate; asking first");
+        let unasked = question.clone();
+        let asking = std::thread::Builder::new().name("agentmux-quit-ask".into()).spawn(move || {
+            if crate::quit_ask::system_answer(&endpoint, &question) {
+                quit_by_sigterm();
+            } else {
+                unsafe { refuse_terminate() };
+            }
+        });
+        if asking.is_ok() {
+            return 2; // NSTerminateLater
+        }
+        if !crate::quit_ask::system_unasked(&unasked) {
+            return 0; // NSTerminateCancel
+        }
+    }
+    quit_by_sigterm();
     2 // NSTerminateLater
+}
+
+fn quit_by_sigterm() {
+    crate::log("quit-hook: AppKit asked to terminate; handing off to the supervisor's SIGTERM teardown");
+    unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
+}
+
+/// Answers a waiting `terminate:` with no, from any thread.
+unsafe fn refuse_terminate() {
+    let app = send(class(b"NSApplication\0"), sel(b"sharedApplication\0"));
+    let perform: extern "C" fn(id, SEL, SEL, id, u8) = std::mem::transmute(objc_msgSend as *const ());
+    // The argument is a BOOL: nil reads as NO.
+    let on_main = sel(b"performSelectorOnMainThread:withObject:waitUntilDone:\0");
+    perform(app, on_main, sel(b"replyToApplicationShouldTerminate:\0"), std::ptr::null_mut(), 0);
 }
 
 /// `-(void)application:(NSApplication*)sender openURLs:(NSArray<NSURL*>*)urls` — type encoding `v@:@@`. macOS hands
@@ -516,8 +557,13 @@ fn forward_link(link: String) {
             let sent = REOPEN_TARGET.get().map(|(data_dir, dir_hash)| {
                 crate::second_instance::forward_host_cmd_with_args(data_dir, dir_hash, "open_link", serde_json::json!({ "link": link }))
             });
-            if matches!(sent, Some(Ok(_))) {
-                return crate::log("open-urls: a link from another program, forwarded to the host");
+            match sent {
+                Some(Ok(_)) => return crate::log("open-urls: a link from another program, forwarded to the host"),
+                // The host has it and may still act on it: a second copy would open the link twice.
+                Some(Err(crate::second_instance::ForwardError::Unanswered(_))) => {
+                    return crate::log("open-urls: a link from another program, sent to a host that did not answer");
+                }
+                _ => {}
             }
             if Instant::now() >= until {
                 return crate::log("open-urls: a link from another program, not forwarded: the host did not answer");
@@ -669,7 +715,7 @@ impl Splash {
         // `run_until_dismissed` pumps for the process lifetime and ticks the
         // tray each iteration. Declared here, before `main` spawns the
         // supervisor thread, so the tray's `spawn` can rely on it.
-        crate::tray::macos::mark_main_pump_available();
+        agentmux_tray::macos::mark_main_pump_available();
         // Up: an "Updating to <version>" window of the upgrade that started this launcher has done its job.
         crate::updating_window::signal_new_splash();
         Splash {
@@ -747,6 +793,9 @@ impl Splash {
                     send_void_id(*name_field, sel(b"setTextColor:\0"), color(lr, lg, lb));
                     send_void_bool(*name_field, sel(b"setHidden:\0"), 0);
 
+                    let (time_x, time_w) = time_span(&row.label);
+                    let time_frame = CGRect { origin: CGPoint { x: time_x, y: cur.origin.y }, size: CGSize { width: time_w, height: cur.size.height } };
+                    send_void_rect(*time_field, sel(b"setFrame:\0"), time_frame);
                     send_void_id(*time_field, sel(b"setStringValue:\0"), nsstring(&row.time_text));
                     let (tr, tg, tb) = row.time_color;
                     send_void_id(*time_field, sel(b"setTextColor:\0"), color(tr, tg, tb));
@@ -809,7 +858,7 @@ impl Splash {
             // compute the hold duration once, via the same shared function
             // Windows/Linux now use too (`splash_core::hold_duration`).
             if ready_at.is_none()
-                && (self.ready_file.exists() || start.elapsed() > DISMISS_TIMEOUT)
+                && (self.ready_file.exists() || timeline.gave_up(start, Instant::now(), DISMISS_TIMEOUT))
             {
                 ready_at = Some(Instant::now());
                 let _ = std::fs::remove_file(&self.ready_file);
@@ -888,6 +937,25 @@ fn mark_time(t: f64) -> Option<f64> {
     (!mark_still()).then_some(t)
 }
 
+/// The mark's image keeps room around the mark for the corners that turn past it: the image's side and that room in
+/// pixels, and the side in points that leaves the mark `BRAIN_PX` across.
+fn mark_image() -> (usize, usize, f64) {
+    let pad = crate::logo_flip::margin_px(MARK_IMG_PX as f32) as usize;
+    let side = MARK_IMG_PX + 2 * pad;
+    (side, pad, BRAIN_PX * side as f64 / MARK_IMG_PX as f64)
+}
+
+/// Where the mark's image view sits: the mark itself `BRAIN_PX` across, above the stage panel and footer band (macOS Y
+/// is bottom-up, so a larger y sits higher), and the image's room around it.
+fn mark_rect() -> CGRect {
+    let (_, _, side) = mark_image();
+    let out = (side - BRAIN_PX) / 2.0;
+    CGRect {
+        origin: CGPoint { x: PAD_PX - out, y: FOOTER_BAND_H + STAGE_AREA_H + PAD_PX - out },
+        size: CGSize { width: side, height: side },
+    }
+}
+
 /// Draw the mark's frame `t` seconds into its flip (None: at rest) into `image_view`: `logo_flip` paints a pre-multiplied
 /// BGRA bitmap, CoreGraphics makes an image of it. Inside its own autorelease pool, like the tray tick.
 unsafe fn set_mark_frame(image_view: id, t: Option<f64>) {
@@ -905,11 +973,12 @@ unsafe fn set_mark_frame(image_view: id, t: Option<f64>) {
     }
     let pool = send(class(b"NSAutoreleasePool\0"), sel(b"alloc\0"));
     let pool = send(pool, sel(b"init\0"));
-    let mut buf = vec![0u8; MARK_IMG_PX * MARK_IMG_PX * 4];
-    crate::logo_flip::paint(&mut buf, MARK_IMG_PX as i32, MARK_IMG_PX as i32, 0.0, 0.0, MARK_IMG_PX as f32, t.unwrap_or(0.0) as f32, t.is_none());
+    let (side, pad, view_side) = mark_image();
+    let mut buf = vec![0u8; side * side * 4];
+    crate::logo_flip::paint(&mut buf, side as i32, side as i32, pad as f32, pad as f32, MARK_IMG_PX as f32, t.unwrap_or(0.0) as f32, t.is_none());
     let space = CGColorSpaceCreateDeviceRGB();
     // kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little: B, G, R, A in memory, as logo_flip paints it.
-    let context = CGBitmapContextCreate(buf.as_mut_ptr() as *mut std::ffi::c_void, MARK_IMG_PX, MARK_IMG_PX, 8, MARK_IMG_PX * 4, space, 2 | (2 << 12));
+    let context = CGBitmapContextCreate(buf.as_mut_ptr() as *mut std::ffi::c_void, side, side, 8, side * 4, space, 2 | (2 << 12));
     let image = if context.is_null() { std::ptr::null_mut() } else { CGBitmapContextCreateImage(context) };
     if !context.is_null() {
         CGContextRelease(context);
@@ -917,7 +986,7 @@ unsafe fn set_mark_frame(image_view: id, t: Option<f64>) {
     CGColorSpaceRelease(space);
     if !image.is_null() {
         let f: extern "C" fn(id, SEL, *mut std::ffi::c_void, CGSize) -> id = std::mem::transmute(objc_msgSend as *const ());
-        let ns_image = f(send(class(b"NSImage\0"), sel(b"alloc\0")), sel(b"initWithCGImage:size:\0"), image, CGSize { width: BRAIN_PX, height: BRAIN_PX });
+        let ns_image = f(send(class(b"NSImage\0"), sel(b"alloc\0")), sel(b"initWithCGImage:size:\0"), image, CGSize { width: view_side, height: view_side });
         CGImageRelease(image);
         send_void_id(image_view, sel(b"setImage:\0"), ns_image);
         send_void(ns_image, sel(b"release\0"));
@@ -925,15 +994,10 @@ unsafe fn set_mark_frame(image_view: id, t: Option<f64>) {
     send_void(pool, sel(b"drain\0"));
 }
 
-/// One tray iteration inside its own autorelease pool. The manual pump here
-/// (unlike a real `-[NSApplication run]`) establishes no per-iteration pool,
-/// and the tray's `set_tooltip`/`set_text` allocate autoreleased AppKit
-/// objects — same reason `update_stage_fields` wraps itself.
-unsafe fn tray_tick() {
-    let pool = send(class(b"NSAutoreleasePool\0"), sel(b"alloc\0"));
-    let pool = send(pool, sel(b"init\0"));
-    crate::tray::macos::pump_tick();
-    send_void(pool, sel(b"drain\0"));
+/// One tray iteration inside its own autorelease pool (the shared crate owns
+/// the pool and the tray tick).
+fn tray_tick() {
+    agentmux_tray::macos::tray_tick();
 }
 
 // -----------------------------------------------------------------------------
@@ -952,17 +1016,9 @@ unsafe fn tray_tick() {
 /// single tile), install the reopen delegate, and declare the pump. MUST run
 /// on the main thread, BEFORE the supervisor thread is spawned.
 pub fn prepare_headless_app() {
-    unsafe {
-        let pool = send(class(b"NSAutoreleasePool\0"), sel(b"alloc\0"));
-        let pool = send(pool, sel(b"init\0"));
-        let app = send(class(b"NSApplication\0"), sel(b"sharedApplication\0"));
-        // NSApplicationActivationPolicyAccessory == 1.
-        send_void_i64(app, sel(b"setActivationPolicy:\0"), 1);
-        install_reopen_handler();
-        send_void(app, sel(b"finishLaunching\0"));
-        send_void(pool, sel(b"drain\0"));
-    }
-    crate::tray::macos::mark_main_pump_available();
+    // The shared crate creates the accessory app and declares the pump; the
+    // launcher installs its reopen delegate before it finishes launching.
+    agentmux_tray::macos::prepare_accessory_app(|| unsafe { install_reopen_handler() });
     // No splash to wait for here: the app is up, so an "Updating to <version>" window can go.
     crate::updating_window::signal_new_splash();
     crate::log("headless AppKit pump prepared (menu-bar item on, splash disabled)");
@@ -971,13 +1027,7 @@ pub fn prepare_headless_app() {
 /// Pump `NSApplication` on the main thread until the supervisor thread exits
 /// the process. Same cadence as `run_until_dismissed`'s post-splash loop.
 pub fn pump_forever() -> ! {
-    loop {
-        unsafe {
-            pump_app_events(0.2);
-            tray_tick();
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    agentmux_tray::macos::pump_forever()
 }
 
 /// Pump the launcher's `NSApplication` event loop for up to `seconds` on the main
@@ -990,34 +1040,7 @@ pub fn pump_forever() -> ! {
 /// `nextEventMatchingMask:`, so we don't need the returned event for reopen — we
 /// still forward any returned UI event to keep the splash window responsive.
 unsafe fn pump_app_events(seconds: f64) {
-    let app = send(class(b"NSApplication\0"), sel(b"sharedApplication\0"));
-    if app.is_null() {
-        return;
-    }
-    let until: id = {
-        let f: extern "C" fn(id, SEL, f64) -> id =
-            std::mem::transmute(objc_msgSend as *const ());
-        f(
-            class(b"NSDate\0"),
-            sel(b"dateWithTimeIntervalSinceNow:\0"),
-            seconds,
-        )
-    };
-    // NSEventMaskAny == NSUIntegerMax; dequeue: YES. Blocks until an event or
-    // `until`; the AE port is serviced during that wait.
-    let next: extern "C" fn(id, SEL, u64, id, CFStringRef, u8) -> id =
-        std::mem::transmute(objc_msgSend as *const ());
-    let evt = next(
-        app,
-        sel(b"nextEventMatchingMask:untilDate:inMode:dequeue:\0"),
-        u64::MAX,
-        until,
-        kCFRunLoopDefaultMode,
-        1,
-    );
-    if !evt.is_null() {
-        send_void_id(app, sel(b"sendEvent:\0"), evt);
-    }
+    agentmux_tray::macos::pump_app_events(seconds);
 }
 
 /// Render `window`'s content view to a PNG at `path` (offscreen — no Screen
@@ -1172,22 +1195,11 @@ unsafe fn build_window_with(footer: Option<&[String]>, activate: bool) -> (id, i
     send_void_id(layer, sel(b"setBorderColor:\0"), border_cgcolor);
     send_void_f64(layer, sel(b"setBorderWidth:\0"), BORDER_WIDTH);
 
-    // Brain image view in the upper (brain) region, above the stage panel
-    // and footer band. macOS Y is bottom-up, so a larger y sits higher.
-    let brain_rect = CGRect {
-        origin: CGPoint {
-            x: PAD_PX,
-            y: FOOTER_BAND_H + STAGE_AREA_H + PAD_PX,
-        },
-        size: CGSize {
-            width: BRAIN_PX,
-            height: BRAIN_PX,
-        },
-    };
+    // Brain image view in the upper (brain) region.
     let image_view = {
         let iv = send(class(b"NSImageView\0"), sel(b"alloc\0"));
         let f: extern "C" fn(id, SEL, CGRect) -> id = std::mem::transmute(objc_msgSend as *const ());
-        f(iv, sel(b"initWithFrame:\0"), brain_rect)
+        f(iv, sel(b"initWithFrame:\0"), mark_rect())
     };
     {
         // NSImageScaleProportionallyUpOrDown == 3
@@ -1350,6 +1362,18 @@ mod tests {
         rows.iter()
             .find(|r| r.time_text.starts_with("total: "))
             .map(|r| r.time_text.as_str())
+    }
+
+    #[test]
+    fn every_time_text_fits_the_field_it_is_drawn_in() {
+        // The stage font is the 11 pt fixed-pitch one, about 6.6 pt a character, and a text field pads 2 pt a side.
+        let stages = vec![done_stage("prep", "Prep", 100), done_stage("migrations", "Migrations", 250)];
+        for total in [500, 9_999, 125_000] {
+            for row in flatten_rows(&stages, Some(total)).iter().filter(|r| !r.time_text.is_empty()) {
+                let needed = row.time_text.chars().count() as f64 * 6.6 + 4.0;
+                assert!(time_span(&row.label).1 >= needed, "{:?} is cut on the splash", row.time_text);
+            }
+        }
     }
 
     #[test]

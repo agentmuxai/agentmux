@@ -12,6 +12,7 @@ import { createViewing, type Viewer, type ViewingState } from "./viewing-state";
 
 /** The kind of a device, as the panel names it. */
 function kindLabel(kind: string): string {
+    if (kind === "away") return t("viewing.kind.away");
     return kind === "computer" ? t("viewing.kind.computer") : t("viewing.kind.phone");
 }
 

@@ -6,6 +6,7 @@ import { revealInFileManagerLabel } from "@/app/util/file-manager-label";
 import { MENU_ICON } from "@/app/util/menu-icons";
 import type { EditorViewModel } from "./editor-model";
 import { t } from "@/app/i18n/i18n";
+import { hostLacks } from "@/util/host-caps";
 
 /** The question asked before something is thrown away. */
 export interface ConfirmRequest {
@@ -56,7 +57,7 @@ export function buildTreeContextMenuItems(
             { type: "action", label: t("editorTreeMenu.newFolder"), icon: MENU_ICON.newFolder, onSelect: () => { void model.treeModel.expandFolder(path); actions.startNewEntry(path, "dir"); } },
             { type: "separator" },
             { type: "action", label: t("editorTreeMenu.openInTerminal"), icon: MENU_ICON.openTerminal, onSelect: () => void model.openInTerminal(path) },
-            { type: "action", label: revealInFileManagerLabel("folder"), icon: MENU_ICON.reveal, onSelect: () => void model.revealInExplorer(path) },
+            ...(hostLacks("nativeDialogs") ? [] : [{ type: "action" as const, label: revealInFileManagerLabel("folder"), icon: MENU_ICON.reveal, onSelect: () => void model.revealInExplorer(path) }]),
             { type: "action", label: t("editorTreeMenu.collapse"), onSelect: () => model.treeModel.collapseFolder(path) },
         ];
         if (!isRoot) {
@@ -89,8 +90,9 @@ export function buildTreeContextMenuItems(
             const rel = root ? path.slice(root.path.length).replace(/^[/\\]/, "") : path;
             void actions.copy(rel);
         }},
-        { type: "separator" },
-        { type: "action", label: revealInFileManagerLabel(), icon: MENU_ICON.reveal, onSelect: () => void model.revealInExplorer(path) },
+        ...(hostLacks("nativeDialogs")
+            ? []
+            : [{ type: "separator" as const }, { type: "action" as const, label: revealInFileManagerLabel(), icon: MENU_ICON.reveal, onSelect: () => void model.revealInExplorer(path) }]),
         { type: "separator" },
         { type: "action", label: t("editorTreeMenu.rename"), icon: MENU_ICON.rename, shortcut: "F2", onSelect: () => actions.startRename(path) },
         {

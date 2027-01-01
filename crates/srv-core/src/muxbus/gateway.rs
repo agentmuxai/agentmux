@@ -21,7 +21,7 @@
 //! addresses are production's: they are used only while production, or the environment variable, is the gateway
 //! ([`compiled_defaults_apply`]).
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::RwLock;
 
 use super::discovery::{PRODUCTION_HOSTS, STAGING_HOSTS};
@@ -53,7 +53,7 @@ impl Gateway {
             _ => {}
         }
         // The reason never repeats the text: it may hold a password someone pasted.
-        let url = url::Url::parse(text).map_err(|_| "a gateway is production, staging or an https address".to_string())?;
+        let url = url::Url::parse(text).map_err(|_| "a gateway is production or an https address".to_string())?;
         if url.scheme() != "https" {
             return Err("a gateway of your own must be an https address".to_string());
         }
@@ -150,6 +150,9 @@ struct State {
 static BOUND: AtomicBool = AtomicBool::new(false);
 /// Set at start when the channel's recorded gateway differs from the one in use ([`super::gateway_binding`]).
 static MISMATCH: RwLock<Option<super::gateway_binding::Mismatch>> = RwLock::new(None);
+/// Bumped when the binding is cleared, so a mismatch recomputed from the record that clear just removed is
+/// discarded instead of stored again.
+static MISMATCH_GEN: AtomicU64 = AtomicU64::new(0);
 
 static STATE: RwLock<State> = RwLock::new(State { active: Gateway::Production, from_setting: false, wanted: None, refused: None });
 
@@ -181,24 +184,69 @@ pub fn init(setting: Option<&str>) {
         }
     }
     s.wanted = wanted;
-    let active = s.active.label();
     drop(s);
-    let mismatch = crate::registry::resolve_state_root().and_then(|dir| super::gateway_binding::check_in(&dir, &active, env_override().is_some()));
+    let mismatch = compute_mismatch();
     if let Some(m) = &mismatch {
         tracing::warn!(bound = %m.bound, active = %m.active, "this channel's cloud state belongs to another gateway; it starts signed out of the cloud");
     }
     *MISMATCH.write().unwrap_or_else(|e| e.into_inner()) = mismatch;
 }
 
+/// The recorded-gateway mismatch against the gateway in use, read from the state root now.
+fn compute_mismatch() -> Option<super::gateway_binding::Mismatch> {
+    let active = active().label();
+    crate::registry::resolve_state_root().and_then(|dir| super::gateway_binding::check_in(&dir, &active, env_override().is_some()))
+}
+
+/// The mismatch [`init`] found, recomputed on demand while none is stored and the channel's record is not yet known
+/// ([`BOUND`]): `init` runs once, so a state root that resolves after it, or a record written after it, would otherwise
+/// leave the channel answering as signed in to another gateway's for the whole run.
+fn mismatch() -> Option<super::gateway_binding::Mismatch> {
+    {
+        let found = MISMATCH.read().unwrap_or_else(|e| e.into_inner()).clone();
+        if found.is_some() || BOUND.load(Ordering::Relaxed) {
+            return found;
+        }
+    }
+    let gen = MISMATCH_GEN.load(Ordering::Relaxed);
+    let Some(m) = compute_mismatch() else { return None };
+    let mut stored = MISMATCH.write().unwrap_or_else(|e| e.into_inner());
+    if stored.is_none() && MISMATCH_GEN.load(Ordering::Relaxed) == gen {
+        tracing::warn!(bound = %m.bound, active = %m.active, "this channel's cloud state belongs to another gateway; it starts signed out of the cloud");
+        *stored = Some(m);
+    }
+    stored.clone()
+}
+
 /// Why this channel is signed out of the cloud because `cloud:gateway` names another gateway than the one its cloud state
 /// belongs to, or `None` when it is not.
 pub fn signed_out_reason() -> Option<String> {
-    MISMATCH.read().unwrap_or_else(|e| e.into_inner()).as_ref().map(super::gateway_binding::Mismatch::message)
+    mismatch().map(|m| m.message())
 }
 
 /// Whether the channel starts signed out of the cloud for that reason: its stored sign-in is not read and none is begun.
 pub fn signed_out_by_binding() -> bool {
-    MISMATCH.read().unwrap_or_else(|e| e.into_inner()).is_some()
+    mismatch().is_some()
+}
+
+/// The gateway recorded in `cloud-gateway.json` when it differs from the gateway in use, as its label and the storage
+/// scope its sign-in lives under (`None` scope = production's ordinary names). A sign-out here must clear that
+/// gateway's sign-in as well as the gateway in use: clearing only the latter leaves the recorded gateway's sign-in
+/// to reconnect when the channel next starts on it.
+pub fn bound_mismatch() -> Option<(String, Option<String>)> {
+    let m = mismatch()?;
+    let scope = scope_of_label(&m.bound)?;
+    Some((m.bound, scope))
+}
+
+/// A recorded label's storage scope: production has none, every other label is its own scope. A label that parses
+/// neither way (a hand-edited record) has no scope to clear under: `None` here, so the bound clear is skipped
+/// rather than falling through to production's names.
+fn scope_of_label(label: &str) -> Option<Option<String>> {
+    match Gateway::parse(label) {
+        Ok(g) => Some(g.scope()),
+        Err(_) => Gateway::parse(&format!("https://{label}")).ok().map(|g| g.scope()),
+    }
 }
 
 /// Record the gateway in use as this channel's, when it has none yet (a sign-in was just read or made). Best effort: a channel
@@ -219,6 +267,7 @@ pub fn bind_if_unbound() {
 
 /// Forget the recorded gateway, when the person signs out here: the next sign-in binds to the gateway then in use.
 pub fn clear_binding() {
+    MISMATCH_GEN.fetch_add(1, Ordering::Relaxed);
     BOUND.store(false, Ordering::Relaxed);
     if let Some(dir) = crate::registry::resolve_state_root() {
         super::gateway_binding::clear_in(&dir);
@@ -267,6 +316,11 @@ fn env_override() -> Option<String> {
     std::env::var(ENV_VAR).ok().filter(|v| !v.is_empty())
 }
 
+/// Whether the environment override is set (a cloud of the developer's own).
+pub fn has_env_override() -> bool {
+    env_override().is_some()
+}
+
 /// The gateway srv is using, not counting the environment override.
 pub fn active() -> Gateway {
     state().active
@@ -297,14 +351,14 @@ pub fn scoped_prefix(prefix: String) -> String {
     scoped_prefix_in(prefix, sign_in_scope().as_deref())
 }
 
-fn scoped_in(name: String, scope: Option<&str>) -> String {
+pub(crate) fn scoped_in(name: String, scope: Option<&str>) -> String {
     match scope {
         Some(gateway) => format!("{name}@gateway:{gateway}"),
         None => name,
     }
 }
 
-fn scoped_prefix_in(prefix: String, scope: Option<&str>) -> String {
+pub(crate) fn scoped_prefix_in(prefix: String, scope: Option<&str>) -> String {
     match scope {
         Some(gateway) => format!("{prefix}gateway:{gateway}/"),
         None => prefix,
@@ -476,5 +530,60 @@ mod tests {
         assert!(defaults_apply(&custom("gateway.example.org"), true), "the override keeps the old behaviour");
         assert!(!defaults_apply(&Gateway::Staging, false));
         assert!(!defaults_apply(&custom("gateway.example.org"), false));
+    }
+
+    #[test]
+    fn a_record_written_after_init_is_found_when_the_status_is_asked() {
+        if crate::test_support::ran_in_own_process() {
+            return;
+        }
+        let _env = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let saved: Vec<(&str, Option<std::ffi::OsString>)> = ["AGENTMUX_STATE_DIR", "AGENTMUX_HOME_OVERRIDE", "AGENTMUX_SHARED_DIR", ENV_VAR]
+            .iter()
+            .map(|k| (*k, std::env::var_os(k)))
+            .collect();
+        std::env::set_var("AGENTMUX_STATE_DIR", dir.path());
+        std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
+        std::env::remove_var("AGENTMUX_SHARED_DIR");
+        std::env::remove_var(ENV_VAR);
+        BOUND.store(false, Ordering::Relaxed);
+
+        init(Some("staging"));
+        assert!(!signed_out_by_binding(), "nothing is recorded yet");
+
+        // The record arrives after init: a fresh home's setup finishes, or the file is written by hand.
+        super::super::gateway_binding::write_in(dir.path(), "production").unwrap();
+        assert!(signed_out_by_binding(), "the next ask recomputes the mismatch init found none of");
+        let reason = signed_out_reason().unwrap();
+        assert!(reason.contains("production") && reason.contains("staging"), "{reason}");
+
+        for (key, value) in saved {
+            match value {
+                Some(v) => std::env::set_var(key, v),
+                None => std::env::remove_var(key),
+            }
+        }
+        *STATE.write().unwrap_or_else(|e| e.into_inner()) = State { active: Gateway::Production, from_setting: false, wanted: None, refused: None };
+        *MISMATCH.write().unwrap_or_else(|e| e.into_inner()) = None;
+        BOUND.store(false, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn the_bound_mismatch_names_the_recorded_gateways_scope_and_skips_an_unparsable_record() {
+        if crate::test_support::ran_in_own_process() {
+            return;
+        }
+        let _env = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let set_bound = |bound: &str| {
+            *MISMATCH.write().unwrap_or_else(|e| e.into_inner()) = Some(super::super::gateway_binding::Mismatch { bound: bound.to_string(), active: "staging".to_string() });
+        };
+        set_bound("gateway.example.org");
+        assert_eq!(bound_mismatch(), Some(("gateway.example.org".to_string(), Some("gateway.example.org".to_string()))));
+        set_bound("production");
+        assert_eq!(bound_mismatch(), Some(("production".to_string(), None)), "production's scope is the ordinary names");
+        set_bound("https://user:pw@gateway.example.org");
+        assert_eq!(bound_mismatch(), None, "a hand-edited record with no scope is skipped, never production's names");
+        *MISMATCH.write().unwrap_or_else(|e| e.into_inner()) = None;
     }
 }

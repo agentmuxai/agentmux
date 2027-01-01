@@ -22,6 +22,11 @@ pub(super) const ACTS: &[Act] = &[
     Act { action: "read_bulletin", tool: "ReadBulletin", rename: &[] },
     Act { action: "quota_mode", tool: "QuotaMode", rename: &[] },
     Act { action: "receipt", tool: "MessageReceipt", rename: &[] },
+    Act { action: "cancel", tool: "MessageCancel", rename: &[] },
+    Act { action: "verify", tool: "MessageVerify", rename: &[] },
+    Act { action: "confirm", tool: "MessageConfirm", rename: &[] },
+    Act { action: "dismiss", tool: "MessageDismiss", rename: &[] },
+    Act { action: "raise", tool: "MessageRaise", rename: &[] },
 ];
 
 pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
@@ -33,7 +38,9 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
                 "SendMessage" if super::chat_tool::is_chat_target(&args) => super::chat_tool::send_to_chat(&args, cx).await,
                 "SendMessage" | "FleetBroadcast" => fleet::call(act.tool, &args, cx).await,
                 "MessageReceipt" => receipt(cx, &args).await,
+                "MessageCancel" => cancel(cx, &args).await,
                 "MessageInbox" | "MessagePeek" => inbox_tool::call(act.tool, &args, cx).await,
+                "MessageVerify" | "MessageConfirm" | "MessageDismiss" | "MessageRaise" => waiting(act.tool, cx, &args).await,
                 _ => overlap::call(act.tool, &args, cx).await,
             };
             relabeled("Message", ACTS, result)
@@ -60,6 +67,47 @@ async fn receipt(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
         anyhow::bail!("Message receipt: {}", body["error"].as_str().map(str::to_string).unwrap_or_else(|| format!("srv answered {status}: {body}")));
     }
     Ok(serde_json::to_string_pretty(&body)?)
+}
+
+/// `cancel`: stop sending a Jekt v2 message this agent sent that is kept for resending (`/api/v1/agent/message-cancel`). It answers `cancelled`, or
+/// where the message stands when there was nothing to cancel. A copy already on its way may still be delivered.
+async fn cancel(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
+    let Some(msgid) = args.get("msgid").and_then(Value::as_str).filter(|m| !m.trim().is_empty()) else {
+        anyhow::bail!("Message cancel needs msgid: the id Message send answered with");
+    };
+    let ToolCtx { local_url, auth_key, client, .. } = *cx;
+    if local_url.is_empty() || auth_key.is_empty() {
+        anyhow::bail!("AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. Is this agent pane opened via AgentMux?");
+    }
+    let url = format!("{}/api/v1/agent/message-cancel", local_url.trim_end_matches('/'));
+    let resp = client.post(&url).header(AUTH_KEY_HEADER, auth_key).json(&serde_json::json!({ "msgid": msgid.trim() })).send().await.map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
+    let status = resp.status();
+    let body: Value = resp.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        anyhow::bail!("Message cancel: {}", body["error"].as_str().map(str::to_string).unwrap_or_else(|| format!("srv answered {status}: {body}")));
+    }
+    Ok(serde_json::to_string_pretty(&body)?)
+}
+
+/// `verify`, `confirm`, `dismiss`, `raise`: the lead of an agent a message waits on (`TIER=sensitive`, `ESCALATE=required`, the sender not
+/// proven) reads srv's own record of it and answers it. srv checks the caller is that agent's lead by its seat data.
+async fn waiting(tool: &str, cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
+    let verb = tool.trim_start_matches("Message").to_lowercase();
+    let Some(msgid) = args.get("msgid").and_then(Value::as_str).filter(|m| !m.trim().is_empty()) else {
+        anyhow::bail!("Message {verb} needs msgid: the id the waiting message's marker showed (the note that told you of it names it)");
+    };
+    let ToolCtx { local_url, auth_key, client, .. } = *cx;
+    if local_url.is_empty() || auth_key.is_empty() {
+        anyhow::bail!("AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. Is this agent pane opened via AgentMux?");
+    }
+    let url = format!("{}/agentmux/reactive/waiting/{verb}", local_url.trim_end_matches('/'));
+    let resp = client.post(&url).header(AUTH_KEY_HEADER, auth_key).json(&serde_json::json!({ "msgid": msgid.trim() })).send().await.map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
+    let status = resp.status();
+    let body: Value = resp.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        anyhow::bail!("Message {verb}: {}", body["error"].as_str().map(str::to_string).unwrap_or_else(|| format!("srv answered {status}: {body}")));
+    }
+    Ok(body["text"].as_str().unwrap_or("done").to_string())
 }
 
 #[cfg(test)]

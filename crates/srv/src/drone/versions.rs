@@ -28,7 +28,7 @@ use rusqlite::{params, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::types::{DroneDefinition, DroneGraph};
+use super::types::{DroneDefinition, DroneGraph, DroneTrigger};
 use crate::backend::storage::error::StoreError;
 use crate::backend::storage::store::Store;
 
@@ -41,6 +41,9 @@ pub struct GraphVersion {
     pub graph: DroneGraph,
     /// [`graph_hash`] of `graph`.
     pub hash: String,
+    /// The drone's triggers as they were saved in this version.
+    #[serde(default)]
+    pub triggers: Vec<DroneTrigger>,
     pub saved_at: i64,
     /// Who saved it: an agent id, or `operator`.
     pub saved_by: String,
@@ -94,16 +97,32 @@ fn write_canonical(v: &serde_json::Value, out: &mut String) {
     }
 }
 
-/// A drone's revision: its graph's hash joined with its name and description, so any change to what an author wrote
-/// moves it, and two saves of the same content do not differ (docs/specs/SPEC_DRONE_AGENT_FIRST_2026_12_05.md §3.5).
-/// Sixteen hex characters: a name to compare, not a security boundary.
+/// A drone's revision: its graph's hash joined with its name, description and trigger definitions, so any change to what
+/// an author wrote moves it, and two saves of the same content do not differ (docs/specs/SPEC_DRONE_AGENT_FIRST_2026_12_05.md
+/// §3.5). The triggers' operational state (`enabled`, `paused_reason`) and authorship metadata are left out on purpose:
+/// pausing a trigger or saving the same trigger again is not a graph edit and does not move the revision. Sixteen hex
+/// characters: a name to compare, not a security boundary.
 pub fn revision(name: &str, description: &str, graph: &DroneGraph) -> String {
+    revision_with_triggers(name, description, graph, &[])
+}
+
+/// [`revision`] including the drone's triggers (their definitions, not their paused state).
+pub fn revision_with_triggers(name: &str, description: &str, graph: &DroneGraph, triggers: &[DroneTrigger]) -> String {
     let mut h = Sha256::new();
     for part in [name.as_bytes(), description.as_bytes(), graph_hash(graph).as_bytes()] {
         h.update((part.len() as u64).to_le_bytes());
         h.update(part);
     }
+    let mut canonical = String::new();
+    write_canonical(&serde_json::Value::Array(triggers.iter().map(DroneTrigger::revision_value).collect()), &mut canonical);
+    h.update((canonical.len() as u64).to_le_bytes());
+    h.update(canonical.as_bytes());
     hex::encode(h.finalize())[..16].to_string()
+}
+
+/// A drone's revision, from the definition as read.
+pub fn revision_of(drone: &DroneDefinition) -> String {
+    revision_with_triggers(&drone.name, &drone.description, &drone.graph, drone.triggers())
 }
 
 pub trait DroneVersionStore {
@@ -151,18 +170,20 @@ pub trait DroneVersionStore {
 /// so a parse failure is a store error, never a panic.
 fn version_from_row(row: &rusqlite::Row<'_>) -> Result<GraphVersion, StoreError> {
     let graph_text: String = row.get(2)?;
+    let triggers_text: String = row.get(4)?;
     Ok(GraphVersion {
         drone_id: row.get(0)?,
         version: row.get(1)?,
         graph: serde_json::from_str(&graph_text)?,
         hash: row.get(3)?,
-        saved_at: row.get(4)?,
-        saved_by: row.get(5)?,
+        triggers: serde_json::from_str(&triggers_text).unwrap_or_default(),
+        saved_at: row.get(5)?,
+        saved_by: row.get(6)?,
     })
 }
 
 /// The columns every read below selects, in [`version_from_row`]'s order.
-const SELECT: &str = "SELECT drone_id, version, graph, hash, saved_at, saved_by FROM db_drone_versions";
+const SELECT: &str = "SELECT drone_id, version, graph, hash, triggers, saved_at, saved_by FROM db_drone_versions";
 
 /// The next version of `drone_id` and its insert, on `conn` (a transaction the
 /// caller owns). A deferred transaction would let two connections read the same
@@ -171,10 +192,12 @@ fn insert_version(
     conn: &rusqlite::Connection,
     drone_id: &str,
     graph: &DroneGraph,
+    triggers: &[DroneTrigger],
     saved_by: &str,
     now_ms: i64,
 ) -> Result<GraphVersion, StoreError> {
     let graph_text = serde_json::to_string(graph)?;
+    let triggers_text = serde_json::to_string(triggers)?;
     let hash = graph_hash(graph);
     let next: i64 = conn.query_row(
         "SELECT COALESCE(MAX(version), 0) + 1 FROM db_drone_versions WHERE drone_id = ?1",
@@ -182,15 +205,16 @@ fn insert_version(
         |row| row.get(0),
     )?;
     conn.execute(
-        "INSERT INTO db_drone_versions (drone_id, version, graph, hash, saved_at, saved_by)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![drone_id, next, graph_text, hash, now_ms, saved_by],
+        "INSERT INTO db_drone_versions (drone_id, version, graph, hash, triggers, saved_at, saved_by)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![drone_id, next, graph_text, hash, triggers_text, now_ms, saved_by],
     )?;
     Ok(GraphVersion {
         drone_id: drone_id.to_string(),
         version: next,
         graph: graph.clone(),
         hash,
+        triggers: triggers.to_vec(),
         saved_at: now_ms,
         saved_by: saved_by.to_string(),
     })
@@ -202,7 +226,7 @@ impl DroneVersionStore for Store {
         // Immediate: the write lock is taken before the maximum is read, so a
         // second process waits instead of reading the same number.
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let saved = insert_version(&tx, drone_id, graph, saved_by, now_ms)?;
+        let saved = insert_version(&tx, drone_id, graph, &[], saved_by, now_ms)?;
         tx.commit()?;
         Ok(saved)
     }
@@ -218,7 +242,7 @@ impl DroneVersionStore for Store {
         // through the version insert, so another save cannot get between them.
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         super::storage::upsert_definition(&tx, definition)?;
-        match insert_version(&tx, &definition.id, &definition.graph, saved_by, now_ms) {
+        match insert_version(&tx, &definition.id, &definition.graph, definition.triggers(), saved_by, now_ms) {
             Ok(version) => {
                 tx.commit()?;
                 Ok(Ok(version))

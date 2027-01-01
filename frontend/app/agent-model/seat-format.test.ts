@@ -7,7 +7,9 @@ import { describe, expect, it } from "vitest";
 
 import type { SeatSummary } from "@/types/rpc/SeatSummary";
 import {
+    alsoReportsLine,
     leadName,
+    MAX_ALSO_LEADS,
     readSeatMeta,
     roleLabel,
     seatBadgeText,
@@ -33,7 +35,7 @@ describe("seat-format", () => {
     it("labels the role, with the qualifier after it", () => {
         expect(seatBadgeText(leader)).toBe("Leader · product");
         expect(seatBadgeText(worker)).toBe("Worker");
-        expect(roleLabel("platform_tester")).toBe("Platform tester");
+        expect(roleLabel("platform_tester")).toBe("Tester");
         expect(roleLabel("super")).toBe("Super agent");
         expect(roleLabel("captain")).toBe("captain");
     });
@@ -70,6 +72,19 @@ describe("seat-format", () => {
         expect(seatReportsLine({ lead: null, area: null })).toBe("reports to the operator");
         expect(seatTooltipLine(leader)).toBe("Leader · product — reports to the operator — agent pane, identity, …");
         expect(seatTooltipLine({ ...worker, area: null })).toBe("Worker — reports to Camper");
+    });
+
+    it("carries the steward duty into the tooltip, the block meta and the list", () => {
+        const steward: SeatSummary = { ...worker, area: null, steward: true };
+        expect(seatTooltipLine(steward)).toBe("Worker — Steward — reports to Camper");
+        expect(readSeatMeta({ "agent:seat": steward })?.steward).toBe(true);
+        expect(readSeatMeta({ "agent:seat": { role: "worker", steward: "yes" } })).not.toHaveProperty("steward");
+        const seats = seatsByAgent([
+            { id: "a", name: "A", steward: true, seat: { role: "worker", set_at_ms: 1 } },
+            { id: "b", name: "B", seat: { role: "worker", set_at_ms: 1 } },
+        ]);
+        expect(seats.get("a")?.steward).toBe(true);
+        expect(seats.get("b")).not.toHaveProperty("steward");
     });
 
     it("reads agent:seat from block meta, and nothing it can't trust", () => {
@@ -115,23 +130,68 @@ describe("seat-format", () => {
 
     it("names a lead on another machine as it was set", () => {
         const seats = seatsByAgent([
-            { id: "uid-w", name: "W", seat: { role: "worker", lead: "AgentY@narko", set_at_ms: 1 } },
-            { id: "uid-x", name: "X", seat: { role: "worker", lead: "AgentX@narko", set_at_ms: 1 } },
+            { id: "uid-w", name: "W", seat: { role: "worker", lead: "AgentY@niche", set_at_ms: 1 } },
+            { id: "uid-x", name: "X", seat: { role: "worker", lead: "AgentX@niche", set_at_ms: 1 } },
         ]);
-        expect(seats.get("uid-w")?.lead).toEqual({ id: "AgentY@narko", name: "AgentY@narko" });
-        expect(seats.get("uid-x")?.lead?.name).toBe("AgentX@narko");
+        expect(seats.get("uid-w")?.lead).toEqual({ id: "AgentY@niche", name: "AgentY@niche" });
+        expect(seats.get("uid-x")?.lead?.name).toBe("AgentX@niche");
+    });
+});
+
+describe("the roles", () => {
+    it("offers the foreman first, above the leaders", () => {
+        expect(SEAT_ROLES.slice(0, 2).map((r) => r.value)).toEqual(["foreman", "leader"]);
+        expect(roleLabel("foreman")).toBe("Foreman");
+    });
+
+    it("calls a platform_tester seat Tester, the word New agent uses", () => {
+        expect(roleLabel("platform_tester")).toBe("Tester");
     });
 });
 
 describe("seatHue", () => {
     it("gives every role its own hue, named for the role", () => {
         const hues = SEAT_ROLES.map((r) => seatHue(r.value));
-        expect(hues).toEqual(["seat-leader", "seat-worker", "seat-specialist", "seat-platform-tester", "seat-analyst", "seat-super"]);
+        expect(hues).toEqual(["seat-foreman", "seat-leader", "seat-worker", "seat-specialist", "seat-platform-tester", "seat-analyst", "seat-super"]);
         expect(new Set(hues).size).toBe(SEAT_ROLES.length);
     });
 
     it("gives a role this build does not know none, so its tag is neutral", () => {
         expect(seatHue("overseer")).toBeNull();
         expect(seatHue("")).toBeNull();
+    });
+});
+
+describe("further leads", () => {
+    const also: SeatSummary = {
+        ...worker,
+        also_leads: [
+            { id: "uid-masty", name: "Masty" },
+            { id: "AgentY@niche", name: "AgentY@niche" },
+            { id: "uid-gone", name: null },
+        ],
+    };
+
+    it("adds who else it reports to to the tooltip, after the lead", () => {
+        expect(seatTooltipLine(also)).toBe("Worker — reports to Camper — also reports to Masty, AgentY@niche, an agent on another machine — panes, layout, tabs");
+        expect(alsoReportsLine(worker)).toBeNull();
+        expect(seatTooltipLine(worker)).toBe("Worker — reports to Camper — panes, layout, tabs");
+    });
+
+    it("reads them from the pane's meta, at most four, and from the agent list by name", () => {
+        const many = Array.from({ length: 6 }, (_, i) => ({ id: `uid-${i}`, name: `N${i}` }));
+        expect(readSeatMeta({ "agent:seat": { ...worker, also_leads: many } })?.also_leads).toHaveLength(MAX_ALSO_LEADS);
+        expect(readSeatMeta({ "agent:seat": { ...worker, also_leads: [{ id: "", name: "x" }, 7, null] } })).toEqual(worker);
+        const seats = seatsByAgent([
+            { id: "w", name: "W", seat: { role: "worker", lead: "uid-camper", also_leads: ["uid-masty", "AgentY@niche", "uid-x"], set_at_ms: 1 } },
+            { id: "uid-masty", name: "Masty" },
+            { id: "uid-camper", name: "Camper" },
+        ]);
+        expect(seats.get("w")?.also_leads).toEqual([
+            { id: "uid-masty", name: "Masty" },
+            { id: "AgentY@niche", name: "AgentY@niche" },
+            { id: "uid-x", name: null },
+        ]);
+        expect(seatsByAgent([{ id: "p", name: "P", seat: { role: "worker", set_at_ms: 1 } }]).get("p")).not.toHaveProperty("also_leads");
     });
 });

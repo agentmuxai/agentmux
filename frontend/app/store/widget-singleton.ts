@@ -22,6 +22,7 @@ export const BUILTIN_SINGLETON_VIEWS: ReadonlySet<string> = new Set([
     "audit",
     "connectors",
     "drone",
+    "factory",
     "help",
     "kanban",
     "memory",

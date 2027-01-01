@@ -6,9 +6,9 @@
 **Status:** implemented — Phase 1 shipped in PR #3321 (first released in
 v0.56.4). Re-verified against `agentmux` @ `90aa773` on 2026-09-18:
 `SearchHistory` in `agentmux-mcp/src/tool_schemas.rs`, `SessionIndex::search_sessions`
-and `HistorySearchHit` in `agentmux-srv/src/backend/history/index.rs`. Phase 2
-(cross-agent search, §5) is deliberately out of scope here and still needs its
-own spec. Revised 2026-09-24: correctness fixes after a confident "no history"
+and `HistorySearchHit` in `agentmux-srv/src/backend/history/index.rs`. A general
+cross-agent search is still out of scope. A seat lead, or the holder of the
+super seat, may search one other agent on this machine, read-only (§5). Revised 2026-09-24: correctness fixes after a confident "no history"
 for sessions that existed (§8), owner-by-token enforced server-side (§5), and
 sessions attributed by the agent's own UID-keyed record, including sessions
 whose transcript is gone (§9).
@@ -199,34 +199,40 @@ them is answerable by the agent being asked.
 
 ---
 
-## 5. Scope: own history only (Phase 1)
+## 5. Scope: own history, plus a seat lead or the super seat
 
-**The `SearchHistory` tool exposes no `agent` parameter — it always sends the
-caller's own id.** Cross-agent search is deliberately excluded, and the reason
-is not effort:
+**Phase 1 searched only the caller's own history.** The tool sent the caller's
+id and the server ignored a name. A search any agent could point at any
+transcript would have been a second disclosure path around
+`conversation_visibility` and the `transcript_request` tier rules.
 
-Reading another agent's conversation is already a governed act. `muxspect`'s
-cross-tier visibility protocol and the `transcript_request` tier rules
-(live since PR #2764) exist precisely to decide whether one agent may see
-another's content — `conversation_visibility` of `private` / `trusted_peers` /
-`ask`, with `ESCALATE=required` never relaxed for an `ask`-mode responder even
-for a cryptographically verified requester. A search verb that read other
-agents' transcripts directly would be a **second, ungoverned disclosure path
-around that machinery** — worse than the gap it closes, because it would look
-like an ordinary read tool.
+**Who may search another agent.** The `agent` argument names another agent on
+this machine by id or slug. The server allows that search only when the caller
+is that agent's seat lead, or holds the super seat. Anyone else is refused
+(403) before any session is read. No `agent`, or a name that is the caller,
+still reads only the caller's row. A request with no token is still refused.
+The search is read-only and does not start the agent, so a stopped agent and
+an agent marked handed over stay searchable from the record on this machine.
+A search of another agent reads only that agent's own record. Sessions found
+only by working directory or account are left out, even when the record is
+empty and even when `include_inferred` is set. A general cross-agent search
+is still not this route.
 
-Phase 2 (separate spec) should route cross-agent search *through*
-`transcript_request` rather than beside it. Until then §1.1's failure #3 —
-checking another agent's older sessions — stays open, and this spec says so
-rather than implying otherwise.
+**This reach overrides `conversation_visibility`.** A seat lead oversees its
+workers, and `Agents transcript` already gives a lead the live tail, so the
+target's visibility setting does not close its recorded history to its lead or
+to the super seat. It does not apply to anyone else. The reach is not silent:
+every search of another agent is written to the Audit trail (who searched,
+whose history, when, and the query, cut to one line), and so is a refused one.
+It is a record, not an approval: nothing waits for an answer.
 
 **Enforcement (revised 2026-09-24).** When this was written the route was
 gated only by the instance-wide `auth_key` every local agent shares, so "own
 history only" was a client-side convention. Identity M1a gave every agent
 process its own token and M4c-2c made the owner the token's row. Since
 2026-09-24 the server also **refuses a request without a token (403)** rather
-than resolving the self-declared `agent` name (§8), so the boundary is now
-upheld server-side, as strongly as the per-agent token is kept secret.
+than resolving the self-declared `agent` name (§8). The seat-lead and super
+check above is the same kind of server check: the client does not decide.
 
 Also out of scope:
 
@@ -289,9 +295,12 @@ found more ways to answer confidently and wrongly.
 | `until` dropped a session by its first *dated* record, though an undated record before it may be in the window (Codex P2) | the index notes `starts_undated`; such a session isn't ruled out by its start |
 | A transcript record that couldn't be parsed was skipped in silence, so the session counted as fully read (Codex P1) | the parser counts it (`skipped_records`); the session is searched but listed in `sessions_partly_read`, and the answer is incomplete (`unreadable_records`). An unterminated last line is an append in progress, not counted |
 | The MCP parsed the body before the status (a non-JSON error lost its status) and reported every non-timeout transport failure as "error sending request" (#3473) | one helper, `srv_get_json`: status first, srv's own message kept, refused connection / timeout / 401 / 503 told apart |
+| Only the first argument of a tool call was searched, cut to 100 characters; the keys come sorted, so for `Message` that was `action`, and a search for who it went to found nothing and said `complete: true` | every argument is searched, whole, as text; the snippet is cut around the match; a value AgentMux holds secret is neither shown nor found, in a tool call or in a message |
+| Only Claude Code's conversations are read, yet an agent on another harness got `complete: true` too | the harnesses the agent runs or ran on in the window (its own row and the segment log) that aren't read are listed in `harnesses_not_read`, and the answer is incomplete (`harness_not_read`). The first message of a fresh session names `search_history` only on a harness it reads |
+| An answer that could not read every text could still say `complete: true` | it is incomplete (`texts_not_read`), whatever was asked and found, and `hint` says to ask again |
 
 Still open after §8: attribution by the agent's UID-keyed record rather than
-account links + working directory (§9), tool arguments beyond the first key,
+account links + working directory (§9), adapters for the other harnesses,
 tool results and subagent transcripts, and a content index.
 
 ## 9. Whose sessions: the agent's own record (2026-09-24)
@@ -325,7 +334,8 @@ far it was read; a zone that shrank is read again), dates lines from
 - Sessions found only by working directory or account are left out when the
   agent has a record, and counted (`inferred_sessions_excluded`);
   `include_inferred: true` searches them, labelled `attribution: "inferred"`.
-  An agent with no record keeps them — it has nothing better.
+  An agent with no record keeps them — it has nothing better. A search of
+  another agent never includes them, even then, and even with the flag set.
 - A session the segment log names that neither a transcript nor the record
   holds is reported unreadable, so the answer isn't `complete`.
 - New fields: `ledger_sessions`, `record_only_sessions`,

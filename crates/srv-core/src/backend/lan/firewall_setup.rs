@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Run the elevated firewall helper when the person asks for the setup (`docs/specs/SPEC_LAN_FIREWALL_SETUP_2026_10_01.md`
+//! Run the elevated firewall helper when the person asks for the setup (`SPEC_LAN_FIREWALL_SETUP_2026_10_01`
 //! 4.2, step 3). The helper is `agentmux.exe --configure-lan-firewall`, in the install folder above this program's own
 //! (`{app}\runtime\agentmux-srv-<version>.exe`, and the same in a portable folder). It reads the firewall without
 //! elevation and asks Windows for administrator permission itself, only when a change is needed, so this module never
@@ -10,8 +10,9 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use agentmux_common::lan_firewall_rules::{CONFIGURE_FLAG, EXIT_CANCELLED, EXIT_MANAGED, EXIT_OK, EXIT_UNVERIFIED};
+use agentmux_common::lan_firewall_rules::{CONFIGURE_FLAG, EXIT_CANCELLED, EXIT_MANAGED, EXIT_OK, EXIT_UNVERIFIED, TCP_PORTS_FLAG};
 
+use super::firewall::{read_snapshot, Snapshot};
 use crate::backend::rpc_types::{LanFirewallSetupResult, SetupOutcome};
 
 /// How long the helper may take: Windows' own prompt waits for the person, and a prompt left alone is not waited on forever.
@@ -19,11 +20,43 @@ use crate::backend::rpc_types::{LanFirewallSetupResult, SetupOutcome};
 /// this, so the answer is never cut off by the default five seconds.
 const HELPER_WAIT: Duration = Duration::from_secs(300);
 
+/// The ports the setup must name besides the range, set once by a server that listens outside it (AgentMux Headless).
+static SERVER_PORTS: std::sync::OnceLock<Vec<u16>> = std::sync::OnceLock::new();
+
+/// Say which ports this server serves on, so that the setup it runs, and the step it names, open them.
+pub fn set_server_ports(ports: &[u16]) {
+    let _ = SERVER_PORTS.set(outside_the_range(ports));
+}
+
+fn outside_the_range(ports: &[u16]) -> Vec<u16> {
+    ports.iter().copied().filter(|p| !super::ports::LAN_PORT_RANGE.contains(p)).collect()
+}
+
+/// The setup's arguments for this server's ports; none when the range already holds them.
+pub(crate) fn port_args(ports: &[u16]) -> Vec<String> {
+    let list = ports.iter().map(u16::to_string).collect::<Vec<_>>().join(",");
+    if list.is_empty() { Vec::new() } else { vec![TCP_PORTS_FLAG.to_string(), list] }
+}
+
+pub(crate) fn server_ports() -> &'static [u16] {
+    SERVER_PORTS.get().map_or(&[], Vec::as_slice)
+}
+
 /// The helper that goes with the program at `srv_exe`, if its folder has one: the launcher above the desktop install's
-/// `runtime` folder, else the `agentmux` command beside the server in AgentMux Headless' `bin` folder.
+/// `runtime` folder (or, in a `setup.exe` install with one folder per version, above `runtime\<version>`), else the
+/// `agentmux` command beside the server in AgentMux Headless' `bin` folder.
 pub fn helper_exe(srv_exe: &Path) -> Option<PathBuf> {
     let dir = srv_exe.parent()?;
-    [dir.parent()?.join("agentmux.exe"), dir.join("agentmux.exe")].into_iter().find(|exe| exe.is_file())
+    let parent = dir.parent()?;
+    let mut places = vec![parent.join("agentmux.exe")];
+    // Only through a folder named `runtime`, so no other layout reaches two levels up.
+    if parent.file_name().is_some_and(|n| n == "runtime") {
+        if let Some(grand) = parent.parent() {
+            places.push(grand.join("agentmux.exe"));
+        }
+    }
+    places.push(dir.join("agentmux.exe"));
+    places.into_iter().find(|exe| exe.is_file())
 }
 
 /// What the person is told for how the helper ended. `code` is its exit code (`None`: it was ended by something else),
@@ -54,6 +87,24 @@ pub fn result_for(code: Option<i32>, reason: &str) -> LanFirewallSetupResult {
     LanFirewallSetupResult { outcome, message }
 }
 
+/// The helper exits 0 once the rules are right, but "Block all incoming connections" overrides every one of them
+/// (`firewall::coverage_with`) and is the person's to clear. So a `done` is checked against the firewall as it reads
+/// after the run, and promises nothing when that read fails.
+fn after_the_run(mut result: LanFirewallSetupResult, read: Result<Snapshot, String>) -> LanFirewallSetupResult {
+    if result.outcome != SetupOutcome::Done {
+        return result;
+    }
+    let message = match read {
+        Ok(snapshot) if snapshot.profiles.private.enabled && snapshot.profiles.private.block_all_inbound => {
+            "The firewall rules are in place, but Windows still blocks all incoming connections on private networks. Turn off \"Block all incoming connections\" in Windows Security to let other computers in."
+        }
+        Ok(_) => return result,
+        Err(_) => "The firewall rules are in place.",
+    };
+    result.message = message.to_string();
+    result
+}
+
 /// Said when this copy has no helper to run.
 fn unavailable(why: &str) -> LanFirewallSetupResult {
     LanFirewallSetupResult { outcome: SetupOutcome::Unavailable, message: why.to_string() }
@@ -69,7 +120,7 @@ pub fn run_blocking() -> LanFirewallSetupResult {
             "This copy of AgentMux has no setup program next to it. Run \"Allow LAN access\" from the installer, or `agentmux.exe --configure-lan-firewall` from an installed copy, once.",
         );
     };
-    run_helper(&helper)
+    after_the_run(run_helper(&helper), read_snapshot())
 }
 
 fn run_helper(helper: &Path) -> LanFirewallSetupResult {
@@ -78,6 +129,7 @@ fn run_helper(helper: &Path) -> LanFirewallSetupResult {
     let spawned = std::process::Command::new(helper)
         .no_window()
         .arg(CONFIGURE_FLAG)
+        .args(port_args(server_ports()))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
@@ -132,6 +184,21 @@ mod tests {
     }
 
     #[test]
+    fn done_promises_no_way_in_that_block_all_incoming_still_closes() {
+        let done = result_for(Some(EXIT_OK), "");
+        let mut snapshot = Snapshot::default();
+        assert_eq!(after_the_run(done.clone(), Ok(snapshot.clone())), done);
+        snapshot.profiles.private.block_all_inbound = true;
+        let said = after_the_run(done.clone(), Ok(snapshot.clone())).message;
+        assert!(said.contains("Block all incoming connections") && !said.contains("now lets"), "{said}");
+        snapshot.profiles.private.enabled = false;
+        assert_eq!(after_the_run(done.clone(), Ok(snapshot)), done, "a firewall that is off blocks nothing");
+        assert!(!after_the_run(done, Err("no read".into())).message.contains("now lets"));
+        let cancelled = result_for(Some(EXIT_CANCELLED), "");
+        assert_eq!(after_the_run(cancelled.clone(), Err("no read".into())), cancelled);
+    }
+
+    #[test]
     fn a_failure_carries_the_helpers_own_reason_but_only_so_much_of_it() {
         let r = result_for(Some(EXIT_FAILED), "  asking Windows for permission: access denied  ");
         assert_eq!(r.message, "The setup did not finish: asking Windows for permission: access denied");
@@ -156,6 +223,14 @@ mod tests {
         assert_eq!(helper_exe(&headless_srv), None);
         std::fs::write(bin.join("agentmux.exe"), b"").unwrap();
         assert_eq!(helper_exe(&headless_srv), Some(bin.join("agentmux.exe")));
+        // A `setup.exe` install with one folder per version: the launcher is above `runtime\<version>`.
+        let versioned = dir.path().join("runtime").join("0.60.88");
+        std::fs::create_dir_all(&versioned).unwrap();
+        assert_eq!(helper_exe(&versioned.join("agentmux-srv-0.60.88-windows.x64.exe")), Some(dir.path().join("agentmux.exe")));
+        // Two levels up only through a folder named `runtime`.
+        let elsewhere = dir.path().join("elsewhere").join("0.60.88");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        assert_eq!(helper_exe(&elsewhere.join("srv.exe")), None);
         // A folder named like the launcher is not it.
         let other = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(other.path().join("agentmux.exe")).unwrap();

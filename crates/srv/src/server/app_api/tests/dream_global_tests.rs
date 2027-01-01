@@ -178,3 +178,30 @@ async fn an_add_of_an_entry_that_already_exists_or_has_a_name_that_is_not_an_id_
     assert!(dream_apply_impl(&state, "g1", "person", NOW).is_err());
     assert!(state.id_store.bundle_get("seed-x").unwrap().is_none());
 }
+
+#[tokio::test]
+async fn an_add_naming_an_entry_that_is_not_in_global_memory_does_not_promote_it() {
+    use crate::server::app_api::dream_target::{GlobalTarget, Target};
+    // A personal entry and an entry a person removed from Global Memory: neither is put there by an apply that names it.
+    for (id, name, text, over) in [
+        ("pers-1", "Personal", "Mine.", json!({ "is_global": false })),
+        ("gone-1", "Removed", "Was global.", json!({ "is_global": false })),
+    ] {
+        let state = state_with_entries();
+        put(&state, id, name, text, over);
+        let clash = DreamOp { new_text: render(name, "Replacement."), ..op_on("o1", op::ADD, &format!("{id}.md"), "", "") };
+        global_ready(&state, vec![clash]);
+        let err = dream_apply_impl(&state, "g1", "person", NOW).unwrap_err();
+        assert!(err.contains("not in Global Memory"), "{id}: {err}");
+        let entry = state.id_store.bundle_get(id).unwrap().unwrap();
+        assert!(!entry.is_global && entry.instructions == text, "{id} is unchanged and still not Global Memory");
+    }
+
+    // Bringing back an entry a dream removed is the one write that may put an existing entry there.
+    let state = state_with_entries();
+    put(&state, "gone-1", "Removed", "Was global.", json!({ "is_global": false }));
+    let target = GlobalTarget::new(&state);
+    assert!(target.write("gone-1.md", &render("Removed", "Was global."), "dream", "").is_err());
+    target.write("gone-1.md", &render("Removed", "Was global."), "revert", "").unwrap();
+    assert_eq!(instructions(&state, "gone-1").as_deref(), Some("Was global."));
+}

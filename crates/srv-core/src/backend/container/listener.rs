@@ -272,7 +272,8 @@ pub async fn ensure_bound(docker: &bollard::Docker) -> Option<String> {
             return url();
         }
         let router = ROUTER.get()?.clone();
-        let listener = match tokio::net::TcpListener::bind((gateway, 0)).await {
+        crate::backend::lan::reachable::opening("the container listener");
+        let listener = match crate::backend::sockets::bind_tcp((gateway, 0)) {
             Ok(l) => l,
             Err(e) => {
                 // Docker Desktop and rootless Docker keep the gateway out of this host's
@@ -459,7 +460,8 @@ mod tests {
         let foreign: ForeignUse = std::sync::Arc::new(move |grant, peer| sink.lock().unwrap().push((grant.agent.clone(), grant.account.clone(), peer)));
         let router = layer_reporting(inner, || Some(subnet()), foreign, |_| true);
         let own = ip(d("172_30_0_7"));
-        let bound = token::renew_for_account("kf-agent", "kf-def", KEY_ROUTE_ID, "kf-acct", Some(own));
+        // An id no other test uses: tokens are kept once per agent and route for the whole process, and a renewal ends the last one.
+        let bound = token::renew_for_account("kf-agent", "kf-listener-def", KEY_ROUTE_ID, "kf-acct", Some(own));
         let ask = |peer: String| {
             let router = router.clone();
             let bound = bound.clone();

@@ -1,0 +1,10 @@
+subscribe accountavailability
+subscribe workqueue:changed
+rpc KanbanList
+subscribe agents:changed
+board#1 mounted
+focus applied
+focused: "collapsed":["backlog","research","specd","progress","needs","merged","released"]
+widened: "collapsed":[]
+focus applied
+focused again: "collapsed":["backlog","research","specd","progress","needs","merged","released"]

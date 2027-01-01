@@ -16,7 +16,7 @@ const raw = {
         { id: "e2", topic_id: "t2", kind: "fact", text: "Other.", session_id: "s2", first_pos: 4, last_pos: 4, quote: "other", pass_id: "p1", created_at_ms: 8 },
     ],
     entries_total: 2,
-    passes: [{ pass_id: "p1", at_ms: 10, chunks: 3, done: 2, failed: 1, held: 0, entries: 2, dropped: 1, input_tokens: 100, output_tokens: 10, sessions: ["s1", "s2"] }],
+    passes: [{ pass_id: "p1", at_ms: 10, chunks: 3, done: 2, failed: 1, held: 0, entries: 2, dropped: 1, input_tokens: 100, output_tokens: 10, sessions: ["s1", "s2"], undone: true }],
 };
 
 describe("parseLayer", () => {
@@ -26,7 +26,7 @@ describe("parseLayer", () => {
         expect([a.history_on, a.lessons_on, a.dreams_on, a.route_ready, a.entries_total]).toEqual([true, true, true, true, 2]);
         expect(a.topics[0]).toMatchObject({ name: "Dreams", entries: 2 });
         expect(a.entries[0]).toMatchObject({ kind: "decision", first_pos: 0, last_pos: 2, quote: "skip it" });
-        expect(a.passes[0]).toMatchObject({ chunks: 3, failed: 1, sessions: ["s1", "s2"] });
+        expect(a.passes[0]).toMatchObject({ chunks: 3, failed: 1, sessions: ["s1", "s2"], undone: true });
     });
 
     it("reads a missing or wrong field as zero, false or empty, so a newer or older srv still draws", () => {
@@ -35,7 +35,7 @@ describe("parseLayer", () => {
         expect(a.topics).toEqual([]);
         expect(a.entries).toHaveLength(1);
         expect(a.entries[0]).toMatchObject({ id: "7", first_pos: 0, quote: "" });
-        expect(a.passes[0]).toMatchObject({ chunks: 0, sessions: [] });
+        expect(a.passes[0]).toMatchObject({ chunks: 0, sessions: [], undone: false });
         expect(a.agent).toEqual({ id: "", name: "" });
     });
 });

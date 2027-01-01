@@ -93,7 +93,7 @@ async fn two_chunks_of_one_pass_do_not_overwrite_each_other_and_undo_removes_bot
     assert_eq!(s.history_entries("a", None).unwrap().len(), 2);
     assert_eq!(s.history_topics("a").unwrap().len(), 2);
 
-    assert_eq!(s.history_undo_pass("p3", NOW + 2).unwrap(), 2);
+    assert_eq!(s.history_undo_pass("a", "p3", NOW + 2).unwrap(), 2);
     assert!(s.history_entries("a", None).unwrap().is_empty());
 }
 

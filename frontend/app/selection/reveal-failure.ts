@@ -14,6 +14,9 @@ export const WORKSPACE_CLOSED = "workspace-closed";
 /** `remote-failed`'s detail when the other window closed before it answered (srv's `WINDOW_CLOSED`). */
 const WINDOW_CLOSED = "window-closed";
 
+/** `remote-failed`'s detail when the other window showed the pane but could not be brought to the front. */
+export const WINDOW_NOT_RAISED = "window-not-raised";
+
 /** What the notice says for each reason a pane could not be shown. */
 const FAIL_TEXT: Record<string, string> = {
     "not-found": "it is no longer open",
@@ -31,6 +34,7 @@ export function failText(reason: string, detail?: string): string {
         return "it is in a workspace no window has open, and a window could not be opened on it";
     }
     if (reason === "remote-failed" && detail === WINDOW_CLOSED) return "the other window was closed";
+    if (reason === "remote-failed" && detail === WINDOW_NOT_RAISED) return "its window could not be brought to the front";
     return FAIL_TEXT[reason] ?? reason;
 }
 

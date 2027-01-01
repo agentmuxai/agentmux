@@ -73,9 +73,18 @@ fn letters(name: &str) -> String {
         .collect()
 }
 
+/// The reserved word `name` reads as when an agent is to have it, or `None`: a reserved word ([`word_in`]), or the name a computer signs
+/// its own messages with, as an agent called so would sign with the computer's key.
+pub fn check(name: &str) -> Option<&'static str> {
+    if crate::backend::lan::swarm_broadcast::is_sender_id(name) {
+        return Some("swarm");
+    }
+    word_in(name)
+}
+
 /// The reserved word `name` reads as, or `None`: the whole name, or that word with a counting number after
 /// it (`admin2`, `user-3`).
-pub fn check(name: &str) -> Option<&'static str> {
+pub fn word_in(name: &str) -> Option<&'static str> {
     // The name as typed, and without a counting number or separators after it.
     let counted = name.trim().trim_end_matches(|c: char| c.is_ascii_digit() || !c.is_alphanumeric());
     [letters(name), letters(counted)]
@@ -98,6 +107,22 @@ pub fn check_all(names: &[&str]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The registry's own check, whatever path brought a name there: an agent registers under no name that reads as
+/// the person or as AgentMux's own senders, display name or stable alias, so a marker's `FROM` or `EDITED_BY` with
+/// such a name can never be an agent's. `kept` holds the names the stored agent of this registration already has
+/// (see [`kept_names`]): an agent keeps a reserved name it had, and only a new one is refused. A pane with no
+/// stored agent, a plain shell, has none.
+pub fn check_registration(display: &str, stable: Option<&str>, kept: &[String]) -> Result<(), String> {
+    let new: Vec<&str> = [display, stable.unwrap_or_default()].into_iter().filter(|n| !kept.iter().any(|k| k.eq_ignore_ascii_case(n))).collect();
+    check_all(&new)
+}
+
+/// The names of one stored agent (its slug and name, as route names) that read as reserved: the ones it keeps.
+pub fn kept_names(slug: &str, name: &str) -> Vec<String> {
+    let routed = [slug, name].map(|n| agentmux_common::slug::agent_route_name(n));
+    routed.into_iter().filter(|n| check(n).is_some()).collect()
 }
 
 /// The names among `names` that read as reserved, for listing the agents that already have one.
@@ -129,6 +154,13 @@ mod tests {
     }
 
     #[test]
+    fn the_name_a_computer_signs_with_is_no_agents() {
+        for name in ["swarm-desk-0a1b2c3d", "Swarm Desk 0A1B2C3D"] {
+            assert_eq!(check(name), Some("swarm"), "{name}");
+        }
+    }
+
+    #[test]
     fn a_nickname_is_accepted() {
         for name in ["Wren", "Winny", "Pulp", "Clamk", "Loap-3", "Naki #2", "AgentY", "AgentX", "Opaz", "QTest", "Hostess", "Userland", "Administrate", "wren2", ""] {
             assert_eq!(check(name), None, "{name:?} refused");
@@ -140,6 +172,18 @@ mod tests {
         let e = check_all(&["fine", "Operator"]).unwrap_err();
         assert!(e.contains("reserved") && e.contains("nickname") && e.contains("\"Operator\""), "{e}");
         assert!(check_all(&["Wren", "wren"]).is_ok());
+    }
+
+    #[test]
+    fn a_stored_agent_keeps_the_reserved_names_it_has_and_a_new_one_is_refused() {
+        assert_eq!(kept_names("admin", "Admin"), vec!["admin".to_string(), "Admin".to_string()]);
+        assert_eq!(kept_names("wren", "Wren"), Vec::<String>::new());
+        let kept = kept_names("admin", "Admin");
+        assert!(check_registration("admin", None, &kept).is_ok());
+        assert!(check_registration("ADMIN", Some("admin"), &kept).is_ok());
+        assert!(check_registration("admin", None, &[]).is_err());
+        assert!(check_registration("wren", Some("operator"), &kept).is_err());
+        assert!(check_registration("wren", Some("wren-2"), &[]).is_ok());
     }
 
     #[test]

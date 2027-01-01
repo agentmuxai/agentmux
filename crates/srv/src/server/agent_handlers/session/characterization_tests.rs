@@ -137,6 +137,18 @@ async fn the_identity_filter_keeps_only_agents_bound_to_that_identity() {
 }
 
 #[tokio::test]
+async fn a_request_for_one_agent_answers_its_row_alone_whatever_the_limit() {
+    let (state, _r, _d) = state_with(&[
+        named("i-a", "def-a", "old", 100, None),
+        named("i-b", "def-b", "newest", 300, None),
+        named("i-c", "def-c", "middle", 200, None),
+    ]);
+    assert_eq!(names(&list(&state, serde_json::json!({ "limit": 1, "definition_id": "def-a" })).await), ["old"]);
+    assert!(list(&state, serde_json::json!({ "definition_id": "def-gone" })).await.rows.is_empty());
+    assert_eq!(list(&state, serde_json::json!({ "definition_id": " " })).await.rows.len(), 3, "a blank filter is no filter");
+}
+
+#[tokio::test]
 async fn a_local_row_replaces_its_registry_row_and_keeps_its_own_session_id() {
     let (state, _r, _d) = state_with(&[named("i-1", "def-a", "agent-a", 100, None)]);
     let mut def = local_def("def-a");

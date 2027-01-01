@@ -126,13 +126,13 @@ describe("host-keys.json", () => {
     it("forwards the app's chords: Ctrl+Shift+O then a letter, and the split chord", () => {
         const keys = hostKeys("other");
         const chord = (source: string) => keys.find((k) => k.source === source);
-        expect(chord("ctrl+shift+o l")).toBeUndefined(); // there is no "l" row; the letters are t f s k v h i c m
+        expect(chord("ctrl+shift+o l")).toBeUndefined(); // there is no "l" row; the letters are t f s k o v h i c m
         expect(chord("ctrl+shift+o t")).toEqual({
             command: "open:terminal", source: "ctrl+shift+o t", ctrl: true, shift: true, alt: false, meta: false, vk: 0x4f,
             second: { ctrl: false, shift: false, alt: false, meta: false, vk: 0x54 },
         });
         expect(chord("ctrl+shift+s ArrowDown")?.second?.vk).toBe(0x28);
-        expect(keys.filter((k) => k.source.startsWith("ctrl+shift+o ")).map((k) => k.command)).toHaveLength(9);
+        expect(keys.filter((k) => k.source.startsWith("ctrl+shift+o ")).map((k) => k.command)).toHaveLength(10);
         // On a Mac the open chord starts with the Command key.
         expect(hostKeys("mac").find((k) => k.source === "meta+shift+o t")).toMatchObject({ meta: true, shift: true, second: { vk: 0x54 } });
     });

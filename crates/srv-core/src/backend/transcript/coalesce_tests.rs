@@ -142,3 +142,16 @@ fn the_counts_say_what_a_pass_would_join() {
     assert_eq!(joinable(&lines), 2);
     assert_eq!(joinable(&[answer(1)]), 0);
 }
+
+#[test]
+fn a_withheld_value_split_across_pieces_is_masked_in_the_joined_line() {
+    let secret = "s3cret-split-across-chunks-7ab";
+    crate::backend::transcript::withhold::hold("coalesce-test", secret, None);
+    let lines = vec![msg(&format!("the key is {}", &secret[..10])), msg(&secret[10..])];
+    let (new, _) = compact_lines(&lines, WindowEnd::Final);
+    let checked = verify(&lines, &new);
+    crate::backend::transcript::withhold::release("coalesce-test");
+    assert_eq!(new.len(), 1);
+    assert!(!new[0].contains(secret) && new[0].contains(crate::backend::transcript::withhold::MARK), "{}", new[0]);
+    assert!(checked.is_ok(), "the masked line is what the check compares: {checked:?}");
+}

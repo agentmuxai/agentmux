@@ -3,18 +3,24 @@
 
 //! The old versions' files in a `setup.exe` install's `runtime\` folder.
 //!
-//! Each version's setup puts `agentmux-<ver>.exe`, `agentmux-<ver>.dll` and
-//! `agentmux-srv-<ver>-windows.<arch>.exe` beside the others (a running old
-//! version's files are never overwritten), and nothing took the old ones away:
-//! about 95 MB a version. Once this version has run for a while, the launcher
-//! removes all but the one previous version, which stays as the way back.
+//! A setup install keeps one **folder per version**, `runtime\<version>\` (the host, the
+//! server, the CEF files, `tools\` and `frontend\` of that version), so a running version's
+//! files are never replaced (`docs/specs/SPEC_RUNTIME_FOLDER_PER_VERSION_2026_12_19.md`). Once
+//! this version has run for a while, the launcher removes every older version's folder except
+//! the newest one, which stays as the way back.
 //!
-//! Only those three names, only older than the running version (compared as
-//! numbers, so 0.60.9 is older than 0.60.10), and only in an install with Inno
-//! Setup's uninstaller: a portable folder is a single version by design, and
-//! the CEF runtime files and the portable marker are never named here. A file
-//! still in use (an older srv that agents are still on) cannot be deleted
-//! while it runs; it is skipped and the next start tries again.
+//! An install made before that layout has the same files flat in `runtime\`:
+//! `agentmux-<ver>.exe`, `agentmux-<ver>.dll` and `agentmux-srv-<ver>-windows.<arch>.exe`, and
+//! the unversioned CEF files, `tools\` and `frontend\` beside them. Those are pruned by the
+//! same rule: the newest `keep` older versions are kept **across both layouts**, and once no
+//! flat versioned file is left and this version has its folder, the flat shared files go too
+//! (they were the migration's way back).
+//!
+//! Only version names, only older than the running version (compared as numbers, so 0.60.9 is
+//! older than 0.60.10), and only in an install with Inno Setup's uninstaller: a portable folder
+//! is a single version by design. A folder with a program of a running version in it (a program
+//! file that refuses a write open) is left whole and tried again at the next start; a free one is
+//! renamed aside and removed.
 
 use std::path::{Path, PathBuf};
 
@@ -46,26 +52,98 @@ fn version_in_name(name: &str) -> Option<Version> {
     parse_version(ver)
 }
 
-/// The files to remove from `runtime_dir`: those of every version older than `running`
-/// except the newest `keep` of them.
-pub fn stale_files(runtime_dir: &Path, running: &str, keep: usize) -> Vec<PathBuf> {
-    let Some(running) = parse_version(running) else { return Vec::new() };
-    let Ok(entries) = std::fs::read_dir(runtime_dir) else { return Vec::new() };
-    let mut found: Vec<(Version, PathBuf)> = entries
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-        .filter_map(|e| {
-            let version = version_in_name(&e.file_name().to_string_lossy())?;
-            (version < running).then(|| (version, e.path()))
-        })
-        .collect();
-    let mut versions: Vec<Version> = found.iter().map(|(v, _)| *v).collect();
+/// A version folder's name: `major.minor.patch` and nothing else.
+fn version_of_folder(name: &str) -> Option<Version> {
+    parse_version(name)
+}
+
+/// The older versions that `runtime_dir` holds: flat files and version folders.
+struct Older {
+    files: Vec<(Version, PathBuf)>,
+    folders: Vec<(Version, PathBuf)>,
+}
+
+fn older_than(runtime_dir: &Path, running: &str) -> Option<Older> {
+    let running = parse_version(running)?;
+    let entries = std::fs::read_dir(runtime_dir).ok()?;
+    let mut older = Older { files: Vec::new(), folders: Vec::new() };
+    for entry in entries.filter_map(|e| e.ok()) {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Ok(kind) = entry.file_type() else { continue };
+        if kind.is_file() {
+            if let Some(version) = version_in_name(&name).filter(|v| *v < running) {
+                older.files.push((version, entry.path()));
+            }
+        } else if kind.is_dir() {
+            if let Some(version) = version_of_folder(&name).filter(|v| *v < running) {
+                older.folders.push((version, entry.path()));
+            }
+        }
+    }
+    Some(older)
+}
+
+/// The newest `keep` older versions, across flat files and version folders: these stay.
+fn kept_versions(older: &Older, keep: usize) -> Vec<Version> {
+    let mut versions: Vec<Version> = older.files.iter().chain(older.folders.iter()).map(|(v, _)| *v).collect();
     versions.sort_unstable_by(|a, b| b.cmp(a));
     versions.dedup();
-    let kept: Vec<Version> = versions.into_iter().take(keep).collect();
-    found.retain(|(v, _)| !kept.contains(v));
-    found.into_iter().map(|(_, p)| p).collect()
+    versions.into_iter().take(keep).collect()
 }
+
+/// The flat files to remove from `runtime_dir`: those of every version older than `running`
+/// except the newest `keep` of them (counted across flat files and version folders).
+pub fn stale_files(runtime_dir: &Path, running: &str, keep: usize) -> Vec<PathBuf> {
+    let Some(older) = older_than(runtime_dir, running) else { return Vec::new() };
+    let kept = kept_versions(&older, keep);
+    older.files.into_iter().filter(|(v, _)| !kept.contains(v)).map(|(_, p)| p).collect()
+}
+
+/// The version folders to remove from `runtime_dir`: those of every version older than `running`
+/// except the newest `keep` of them (counted across flat files and version folders).
+pub fn stale_folders(runtime_dir: &Path, running: &str, keep: usize) -> Vec<PathBuf> {
+    let Some(older) = older_than(runtime_dir, running) else { return Vec::new() };
+    let kept = kept_versions(&older, keep);
+    older.folders.into_iter().filter(|(v, _)| !kept.contains(v)).map(|(_, p)| p).collect()
+}
+
+/// An install that moved to version folders still holds the flat layout's shared files (the CEF
+/// files, `tools\`, `frontend\`, the marker) until the flat layout's last versioned file is gone;
+/// these are what remains then: the entries of `runtime_dir` that this version's folder also has
+/// (the flat copies of what the version carries), and nothing else: an entry the version folder
+/// does not carry is not this layout's to remove.
+/// Nothing is named while this version has no folder of its own, or while a flat versioned file
+/// is left (a flat version may still be the way back or still running).
+pub fn legacy_shared(runtime_dir: &Path, running: &str) -> Vec<PathBuf> {
+    if parse_version(running).is_none() || !runtime_dir.join(running).is_dir() {
+        return Vec::new();
+    }
+    let Ok(entries) = std::fs::read_dir(runtime_dir) else { return Vec::new() };
+    let entries: Vec<_> = entries.filter_map(|e| e.ok()).collect();
+    // A flat versioned file whose version has its own folder is the transition link setup leaves for an old launcher's update check
+    // (a second name for the host in the folder): it is no flat version, so it does not hold the flat shared files back.
+    let flat_versioned = entries.iter().any(|e| {
+        e.file_type().is_ok_and(|t| t.is_file())
+            && version_in_name(&e.file_name().to_string_lossy())
+                .is_some_and(|(a, b, c)| !runtime_dir.join(format!("{a}.{b}.{c}")).is_dir())
+    });
+    if flat_versioned {
+        return Vec::new();
+    }
+    let own = runtime_dir.join(running);
+    entries
+        .into_iter()
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
+            !(is_dir && version_of_folder(&name).is_some()) && !name.ends_with(PRUNING_SUFFIX) && own.join(&name).exists()
+        })
+        .map(|e| e.path())
+        .collect()
+}
+
+/// The suffix a folder gets while it is being removed (`<version>.pruning`).
+const PRUNING_SUFFIX: &str = ".pruning";
 
 /// What a prune did.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -76,9 +154,65 @@ pub struct Pruned {
     pub skipped: usize,
 }
 
-/// Remove [`stale_files`] of `runtime_dir`.
+/// The size of everything under `path`, for the count of what a prune freed.
+fn tree_size(path: &Path) -> u64 {
+    let Ok(meta) = std::fs::symlink_metadata(path) else { return 0 };
+    if !meta.is_dir() {
+        return meta.len();
+    }
+    std::fs::read_dir(path).map(|rd| rd.filter_map(|e| e.ok()).map(|e| tree_size(&e.path())).sum()).unwrap_or(0)
+}
+
+/// Whether a program runs from `folder`: a running executable or loaded library cannot be opened for
+/// writing, so a program file of the folder that refuses a write open is in use. (Renaming the folder
+/// is no test: Windows lets a folder with a running program in it be renamed.)
+fn in_use(folder: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(folder) else { return false };
+    for entry in entries.filter_map(|e| e.ok()) {
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else { continue };
+        if kind.is_dir() {
+            if in_use(&path) {
+                return true;
+            }
+        } else if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe") || x.eq_ignore_ascii_case("dll"))
+            && std::fs::OpenOptions::new().write(true).open(&path).is_err()
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Remove a version folder, or leave it whole: a folder with a running version's program in it is
+/// never touched (a delete would take what it can and leave the rest); one that is not in use is
+/// renamed aside and removed. A folder whose removal stops halfway stays as `<name>.pruning` and is
+/// finished at the next prune.
+fn remove_folder(folder: &Path) -> Option<u64> {
+    if in_use(folder) {
+        return None;
+    }
+    let name = folder.file_name()?.to_string_lossy().into_owned();
+    let aside = folder.with_file_name(format!("{name}{PRUNING_SUFFIX}"));
+    let _ = std::fs::remove_dir_all(&aside);
+    std::fs::rename(folder, &aside).ok()?;
+    let size = tree_size(&aside);
+    let _ = std::fs::remove_dir_all(&aside);
+    Some(size)
+}
+
+/// Remove [`stale_files`], [`stale_folders`] and [`legacy_shared`] of `runtime_dir`, in that
+/// order (the shared files go last, after the flat versions that used them).
 pub fn prune(runtime_dir: &Path, running: &str, keep: usize) -> Pruned {
     let mut done = Pruned::default();
+    // What an earlier prune left half removed.
+    if let Ok(entries) = std::fs::read_dir(runtime_dir) {
+        for e in entries.filter_map(|e| e.ok()) {
+            if e.file_name().to_string_lossy().ends_with(PRUNING_SUFFIX) && e.file_type().is_ok_and(|t| t.is_dir()) {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    }
     for path in stale_files(runtime_dir, running, keep) {
         let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         match std::fs::remove_file(&path) {
@@ -89,7 +223,38 @@ pub fn prune(runtime_dir: &Path, running: &str, keep: usize) -> Pruned {
             Err(_) => done.skipped += 1,
         }
     }
+    for folder in stale_folders(runtime_dir, running, keep) {
+        match remove_folder(&folder) {
+            Some(size) => {
+                done.removed += 1;
+                done.bytes += size;
+            }
+            None => done.skipped += 1,
+        }
+    }
+    for path in legacy_shared(runtime_dir, running) {
+        let size = tree_size(&path);
+        let removed = if path.is_dir() { std::fs::remove_dir_all(&path).is_ok() } else { std::fs::remove_file(&path).is_ok() };
+        if removed {
+            done.removed += 1;
+            done.bytes += size;
+        } else {
+            done.skipped += 1;
+        }
+    }
     done
+}
+
+/// The root launchers that setup moved aside (`agentmux.exe.old-<version>`: a running executable cannot be overwritten, only
+/// renamed) and that no longer run: a running one cannot be deleted, so it is skipped and the next start tries again.
+/// Returns how many were removed.
+pub fn remove_old_launchers(exe_dir: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(exe_dir) else { return 0 };
+    entries
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().starts_with("agentmux.exe.old-") && e.file_type().is_ok_and(|t| t.is_file()))
+        .filter(|e| std::fs::remove_file(e.path()).is_ok())
+        .count()
 }
 
 /// What removing the installers did.
@@ -155,17 +320,22 @@ pub fn prune_installers(versions_root: &Path, running: &str, exe_dir: &Path) -> 
     done
 }
 
-/// Prune the install's `runtime\` and remove the installer of the upgrade, once this launcher has
-/// been up for [`HEALTHY_AFTER`], on its own thread. The runtime files are only an install made
-/// by `setup.exe`; the installer is removed wherever the version layout is the real one.
-pub fn prune_when_healthy(exe_dir: PathBuf, runtime_dir: PathBuf, running: &'static str, data_dir: Option<PathBuf>) {
+/// Prune the install's `runtime\` (`runtime_root`: the folder that holds the version folders, not
+/// this version's own) and remove the installer of the upgrade, once this launcher has been up for
+/// [`HEALTHY_AFTER`], on its own thread. The runtime files are only an install made by `setup.exe`;
+/// the installer is removed wherever the version layout is the real one.
+pub fn prune_when_healthy(exe_dir: PathBuf, runtime_root: PathBuf, running: &'static str, data_dir: Option<PathBuf>) {
     let _ = std::thread::Builder::new().name("old-versions".into()).spawn(move || {
         std::thread::sleep(HEALTHY_AFTER);
         if crate::upgrade_restart::has_uninstaller(&exe_dir) {
-            let done = prune(&runtime_dir, running, KEEP_PREVIOUS);
+            let launchers = remove_old_launchers(&exe_dir);
+            if launchers > 0 {
+                crate::logging::log(&format!("old versions: removed {launchers} launcher(s) that setup moved aside"));
+            }
+            let done = prune(&runtime_root, running, KEEP_PREVIOUS);
             if done.removed > 0 || done.skipped > 0 {
                 crate::logging::log(&format!(
-                    "old versions: removed {} files ({} MB), {} still in use",
+                    "old versions: removed {} files and folders ({} MB), {} still in use",
                     done.removed,
                     done.bytes / 1_000_000,
                     done.skipped
@@ -288,18 +458,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Runs a copy of a system program (it pings for 30 s) as `running_copy`, a stand-in for a running AgentMux program.
+    #[cfg(windows)]
+    fn run_stand_in(running_copy: &Path) -> std::process::Child {
+        std::fs::copy(Path::new(&std::env::var("SystemRoot").unwrap()).join("System32").join("PING.EXE"), running_copy).unwrap();
+        std::process::Command::new(&running_copy).args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap()
+    }
+
     /// An older srv that agents are still on keeps running after the upgrade: its file is skipped, not removed.
     #[cfg(windows)]
     #[test]
     fn a_file_still_running_is_skipped() {
         let dir = runtime_with(&["agentmux-0.60.28.exe", "agentmux-0.60.20.dll"]);
         let running_copy = dir.join("agentmux-srv-0.60.20-windows.x64.exe");
-        std::fs::copy(Path::new(&std::env::var("SystemRoot").unwrap()).join("System32").join("PING.EXE"), &running_copy).unwrap();
-        let mut child = std::process::Command::new(&running_copy)
-            .args(["-n", "30", "127.0.0.1"])
-            .stdout(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
+        let mut child = run_stand_in(&running_copy);
         let done = prune(&dir, "0.60.28", 0);
         let _ = child.kill();
         let _ = child.wait();
@@ -313,6 +485,121 @@ mod tests {
     fn keeping_none_removes_every_older_version() {
         let dir = runtime_with(&["agentmux-0.60.27.exe", "agentmux-0.60.28.exe"]);
         assert_eq!(names(stale_files(&dir, "0.60.28", 0)), ["agentmux-0.60.27.exe"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A runtime folder with flat files and version folders; each folder gets one program file.
+    fn install_with(files: &[&str], folders: &[&str]) -> PathBuf {
+        let dir = runtime_with(files);
+        for f in folders {
+            std::fs::create_dir_all(dir.join(f).join("frontend")).unwrap();
+            std::fs::write(dir.join(f).join(format!("agentmux-{f}.exe")), b"x").unwrap();
+            // What a version folder carries besides its programs: the CEF files, the marker, tools.
+            for shared in ["libcef.dll", "chrome_elf.dll", "resources.pak", "agentmux-portable.marker"] {
+                std::fs::write(dir.join(f).join(shared), b"x").unwrap();
+            }
+            std::fs::create_dir_all(dir.join(f).join("tools")).unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn version_folders_are_pruned_by_the_same_rule_as_files() {
+        let dir = install_with(&[], &["0.60.9", "0.60.10", "0.60.27", "0.60.28", "0.61.0"]);
+        let stale: Vec<String> = stale_folders(&dir, "0.60.28", 1).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        let mut stale = stale;
+        stale.sort();
+        // 0.60.27 stays (the way back), the running and newer folders stay, numbers not strings.
+        assert_eq!(stale, ["0.60.10", "0.60.9"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_way_back_is_counted_across_flat_files_and_folders() {
+        // A migrated install: the previous version is still flat, the one before it a folder.
+        let dir = install_with(&["agentmux-0.60.27.exe", "agentmux-srv-0.60.27-windows.x64.exe"], &["0.60.26", "0.60.28"]);
+        assert!(stale_files(&dir, "0.60.28", 1).is_empty(), "the flat 0.60.27 is the way back");
+        assert_eq!(stale_folders(&dir, "0.60.28", 1).len(), 1, "the folder of 0.60.26 goes");
+        // Once the previous version is a folder, the flat files are the stale ones.
+        let both = install_with(&["agentmux-0.60.26.exe"], &["0.60.27", "0.60.28"]);
+        assert_eq!(names(stale_files(&both, "0.60.28", 1)), ["agentmux-0.60.26.exe"]);
+        assert!(stale_folders(&both, "0.60.28", 1).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&both);
+    }
+
+    #[test]
+    fn prune_removes_stale_folders_and_counts_them() {
+        let dir = install_with(&[], &["0.60.20", "0.60.27", "0.60.28"]);
+        let done = prune(&dir, "0.60.28", 1);
+        assert_eq!((done.removed, done.skipped), (1, 0));
+        assert!(done.bytes >= 2);
+        assert!(!dir.join("0.60.20").exists() && !dir.join("0.60.20.pruning").exists());
+        assert!(dir.join("0.60.27").join("libcef.dll").is_file() && dir.join("0.60.28").join("libcef.dll").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_flat_shared_files_stay_until_no_flat_versioned_file_is_left() {
+        let shared = ["libcef.dll", "chrome_elf.dll", "agentmux-portable.marker", "resources.pak"];
+        // This version has its folder but a flat versioned file is left: nothing flat is named.
+        let dir = install_with(&["agentmux-0.60.27.exe", "libcef.dll", "resources.pak"], &["0.60.28"]);
+        assert!(legacy_shared(&dir, "0.60.28").is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+        // No flat versioned file left: every flat shared entry is named, the version folders are not.
+        let dir = install_with(&shared, &["0.60.27", "0.60.28"]);
+        std::fs::create_dir_all(dir.join("frontend")).unwrap();
+        std::fs::create_dir_all(dir.join("tools")).unwrap();
+        // An entry the version folder does not carry is not named, whatever it is.
+        std::fs::write(dir.join("notes.txt"), b"mine").unwrap();
+        assert_eq!(names(legacy_shared(&dir, "0.60.28")), ["agentmux-portable.marker", "chrome_elf.dll", "frontend", "libcef.dll", "resources.pak", "tools"]);
+        // The link setup leaves at the flat path for an old launcher's check (its version has a folder) holds nothing back.
+        std::fs::write(dir.join("agentmux-0.60.28.exe"), b"x").unwrap();
+        assert!(legacy_shared(&dir, "0.60.28").iter().any(|p| p.ends_with("libcef.dll")), "the transition link is not a flat version");
+        std::fs::remove_file(dir.join("agentmux-0.60.28.exe")).unwrap();
+        // This version has no folder yet (a flat install, or the setup is not done): nothing is named.
+        let flat = runtime_with(&["libcef.dll"]);
+        assert!(legacy_shared(&flat, "0.60.28").is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&flat);
+    }
+
+    #[test]
+    fn prune_finishes_the_migration_by_removing_the_flat_shared_files() {
+        let dir = install_with(&["libcef.dll", "agentmux-0.60.26.exe", "agentmux-portable.marker"], &["0.60.27", "0.60.28"]);
+        let done = prune(&dir, "0.60.28", 1);
+        assert_eq!(done.skipped, 0);
+        let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        assert_eq!(left, ["0.60.27", "0.60.28"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A folder that a running version uses cannot be renamed aside: it stays whole.
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_with_a_running_program_is_left_whole() {
+        let dir = install_with(&[], &["0.60.20", "0.60.28"]);
+        let running_copy = dir.join("0.60.20").join("agentmux-0.60.20.exe");
+        let mut child = run_stand_in(&running_copy);
+        let done = prune(&dir, "0.60.28", 0);
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!((done.removed, done.skipped), (0, 1));
+        assert!(dir.join("0.60.20").join("libcef.dll").is_file(), "a folder in use is not half removed");
+        assert!(running_copy.is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn launchers_set_aside_are_removed_and_nothing_else_is() {
+        let dir = runtime_with(&["agentmux.exe", "agentmux.exe.old-0.60.87", "agentmux.exe.old-0.60.85-1", "agentmux.ico", "unins000.exe"]);
+        std::fs::create_dir_all(dir.join("agentmux.exe.old-folder")).unwrap();
+        assert_eq!(remove_old_launchers(&dir), 2);
+        let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        assert_eq!(left, ["agentmux.exe", "agentmux.exe.old-folder", "agentmux.ico", "unins000.exe"]);
+        assert_eq!(remove_old_launchers(&dir.join("missing")), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -331,3 +331,38 @@ Junk,https://junk.example,d,pw4,,not base32 !\n";
     }
     assert!(i.skipped.iter().any(|(_, why)| why.contains("Steam")), "{:?}", i.skipped);
 }
+
+// ── A code key with no password ─────────────────────────────────────────────
+
+fn code_only<'a>(i: &'a Imported, label: &str) -> &'a Incoming {
+    let login = find(i, label);
+    assert_eq!(login.kind, "login", "{label}");
+    assert_eq!(login.parts.keys().collect::<Vec<_>>(), ["totp"], "{label}");
+    login
+}
+
+#[test]
+fn a_row_with_a_code_key_and_no_password_comes_in_as_a_login_with_that_key() {
+    let csv = "url,username,password,totp,extra,name,grouping,fav\n\
+https://example.com,alex,,JBSWY3DPEHPK3PXP,recovery: 1234,Codes,Work,0\n";
+    let i = read_ok(csv, "lastpass_export.csv");
+    let login = code_only(&i, "Codes");
+    assert_eq!((login.fields["site"].as_str(), login.fields["username"].as_str()), ("https://example.com", "alex"));
+    assert_eq!(find(&i, "Codes (notes)").parts["text"], "recovery: 1234");
+
+    let json = r#"{"encrypted":false,"folders":[],"items":[{"type":1,"name":"Codes","login":{"username":"alex","password":null,"totp":"JBSWY3DPEHPK3PXP","uris":[{"uri":"https://example.com"}]}}]}"#;
+    let i = read_ok(json, "bitwarden.json");
+    assert_eq!(code_only(&i, "Codes").fields["username"], "alex");
+}
+
+#[test]
+fn a_service_readers_row_with_a_code_key_and_no_password_keeps_the_key() {
+    let mut sink = shared::Sink::default();
+    sink.login("Codes", "alex", "", "https://example.com", "JBSWY3DPEHPK3PXP", "a note", "");
+    sink.login("Bad key", "alex", "", "https://example.com", "not a key!", "a note", "");
+    let i = sink.done(Source::KeePass).ok().expect("done");
+    code_only(&i, "Codes");
+    assert_eq!(find(&i, "Codes (notes)").parts["text"], "a note");
+    assert_eq!(find(&i, "Bad key").kind, "note");
+    assert!(i.skipped.iter().any(|(l, _)| l == "Bad key (its one-time code key)"), "{:?}", i.skipped);
+}

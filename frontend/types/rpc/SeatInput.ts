@@ -6,9 +6,9 @@
  */
 export type SeatInput = { 
 /**
- * One of `leader`, `worker`, `specialist`, `platform_tester`, `analyst`, `super`.
+ * One of `foreman`, `leader`, `worker`, `specialist`, `platform_tester`, `analyst`, `super`.
  */
-role: "leader" | "worker" | "specialist" | "platform_tester" | "analyst" | "super", 
+role: "foreman" | "leader" | "worker" | "specialist" | "platform_tester" | "analyst" | "super", 
 /**
  * At most 40 characters; blank means none.
  */
@@ -19,10 +19,20 @@ qualifier?: string,
  */
 lead?: string, 
 /**
+ * Further leads, at most 4: agents on this machine (by uid, or slug through `Agents set_seat`) or `Name@host`. Absent leaves
+ * the agent's list as it is, `[]` clears it, a list replaces it.
+ */
+also_leads?: Array<string>, 
+/**
  * One line, at most 120 characters; blank means none.
  */
 area?: string, 
 /**
  * Reserved for the organization's lanes; at most 40 characters.
  */
-lane?: string, };
+lane?: string, 
+/**
+ * The steward duty (this computer's disk space, updates and agents; one agent on a computer): `true` gives it, `false`
+ * takes it away. Absent leaves it as it is. Clearing the seat ends it.
+ */
+steward?: boolean, };

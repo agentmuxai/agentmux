@@ -27,6 +27,7 @@ impl SessionAgent for AcpController {
         AcpController::is_running(self)
     }
     fn ensure_started(&self, block_meta: crate::backend::obj::MetaMapType) -> Result<(), String> {
+        before_a_start(self, &block_meta);
         AcpController::ensure_started(self, block_meta)
     }
     fn send_message(&self, message: String, message_id: Option<&str>, record: Option<&RecordOrigin>) -> Result<SendOutcome, String> {
@@ -39,12 +40,21 @@ impl SessionAgent for MspController {
         MspController::is_running(self)
     }
     fn ensure_started(&self, block_meta: crate::backend::obj::MetaMapType) -> Result<(), String> {
+        before_a_start(self, &block_meta);
         MspController::ensure_started(self, block_meta)
     }
-    // Muse Code's own frames carry the user's message (`msp-translator.ts`), so there is no record to add.
-    fn send_message(&self, message: String, message_id: Option<&str>, _record: Option<&RecordOrigin>) -> Result<SendOutcome, String> {
-        MspController::send_message(self, message, message_id)?;
+    // Muse Code's own frames carry the user's message (`msp-translator.ts`): there is no record to add, and `record` is
+    // signed onto that frame when it comes.
+    fn send_message(&self, message: String, message_id: Option<&str>, record: Option<&RecordOrigin>) -> Result<SendOutcome, String> {
+        MspController::send_message(self, message, message_id, record)?;
         Ok(SendOutcome::Sent)
+    }
+}
+
+/// A message starts an agent that is not running with no resync, so its files are renewed here too.
+fn before_a_start(agent: &dyn SessionAgent, block_meta: &crate::backend::obj::MetaMapType) {
+    if !agent.is_running() {
+        crate::backend::agent_outside_files::before_a_start(block_meta);
     }
 }
 

@@ -23,8 +23,9 @@ vi.mock("@/app/view/vault/open-vault", () => ({ openVault: vi.fn(async () => {})
 
 let uses: UseRequest[] = [];
 let requests: VaultRequest[] = [];
+let accounts: Record<string, string> = {};
 const vault = vi.fn(async (op: string, _args?: Record<string, unknown>): Promise<unknown> => {
-    if (op === "list") return { entries: [], problem: null, requests, uses, backend: "keychain" };
+    if (op === "list") return { entries: [], problem: null, requests, uses, accounts, backend: "keychain" };
     return {};
 });
 vi.mock("@/util/app-api", () => ({ getApi: () => ({ approvals: { vault } }) }));
@@ -32,6 +33,7 @@ vi.mock("@/util/app-api", () => ({ getApi: () => ({ approvals: { vault } }) }));
 import { __resetPaneRequests, paneRequests } from "@/app/store/pane-requests";
 import { PaneRequestDock } from "@/app/view/agent/pane-requests/PaneRequestDock";
 import { refreshVault } from "@/app/view/vault/vault-store";
+import { VaultEntryForm } from "@/app/view/vault/vault-entry-form";
 import { VaultRequestsList } from "@/app/view/vault/vault-requests-list";
 import { SummaryStatus } from "@/app/statusbar/SummaryStatus";
 import { VaultRowAsks } from "./vault-row-asks";
@@ -41,6 +43,7 @@ const PANE = "agent-pane-1";
 const use = (over: Partial<UseRequest> = {}): UseRequest => ({
     id: "use-1",
     agent: "Builder",
+    agent_uid: "",
     block_id: PANE,
     pane: PANE,
     entry_id: "api-key-github",
@@ -74,6 +77,7 @@ const use = (over: Partial<UseRequest> = {}): UseRequest => ({
 const request = (over: Partial<VaultRequest> = {}): VaultRequest => ({
     id: "req-1",
     agent: "Builder",
+    agent_uid: "",
     kind: "api-key",
     label: "Postgres URL",
     why: "run the migrations",
@@ -94,6 +98,7 @@ describe("an agent's Vault requests as cards in its pane", () => {
         cleanup();
         uses = [];
         requests = [];
+        accounts = {};
         await refreshVault();
         __resetPaneRequests();
     });
@@ -120,6 +125,57 @@ describe("an agent's Vault requests as cards in its pane", () => {
         uses = [];
         await refreshVault();
         await waitFor(() => expect(screen.queryByTestId("pane-request-dock")).toBeNull());
+    });
+
+    it("says after a few seconds that a Deny has no answer, and takes another press", async () => {
+        uses = [use()];
+        await refreshVault();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        const deny = await screen.findByRole("button", { name: "Deny" });
+        // A server that hangs: the answer never comes.
+        vault.mockImplementationOnce(() => new Promise(() => {}));
+        vi.useFakeTimers();
+        try {
+            fireEvent.click(deny);
+            await vi.advanceTimersByTimeAsync(5_000);
+            // With the buttons, which stay on screen; the text above them scrolls.
+            const line = screen.getByText(/No answer to Deny yet, so it may still go ahead\./);
+            expect(line.closest(".vault-request-card-actions")).not.toBeNull();
+            fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+            await vi.advanceTimersByTimeAsync(0);
+            expect(calls("answer_use")).toHaveLength(2);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("does not say a use that waits for a yes may go ahead when its Deny has no answer", async () => {
+        uses = [use({ kind: "ssn", entry_label: "Alex", what: "Social Security number", goes_ahead: false, command: "", origin: "https://irs.gov", field: "SSN" })];
+        await refreshVault();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        const deny = await screen.findByRole("button", { name: "Deny" });
+        vault.mockImplementationOnce(() => new Promise(() => {}));
+        vi.useFakeTimers();
+        try {
+            fireEvent.click(deny);
+            await vi.advanceTimersByTimeAsync(5_000);
+            expect(screen.getByText("No answer to Deny yet. Press it again.")).toBeTruthy();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("says a Deny that failed at once did not go through, and to press again", async () => {
+        uses = [use()];
+        await refreshVault();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        const deny = await screen.findByRole("button", { name: "Deny" });
+        vault.mockImplementationOnce(async () => {
+            throw new Error("the server closed the connection");
+        });
+        fireEvent.click(deny);
+        const line = await screen.findByText("Deny didn't go through. Press it again. (the server closed the connection)");
+        expect(line.closest(".vault-request-card-actions")).not.toBeNull();
     });
 
     it("says an ID entry waits for a yes, with no countdown", async () => {
@@ -219,6 +275,41 @@ describe("an agent's Vault requests as cards in its pane", () => {
         expect(scss).toMatch(/ \.vault-request-card \{[^{}]* scrollbar-gutter: stable;[^{}]*\}/);
     });
 
+    // What the narrow-card rules take for a card with two yeses.
+    const TWO_YESES = ".vault-use-allow > .ui-button + .ui-button";
+
+    it.each([
+        ["Deny and one yes", false, false],
+        ["Deny and two yeses", true, true],
+    ])("takes a use card with %s for what it is", async (_name, offer_always, stacks) => {
+        uses = [use({ offer_always })];
+        await refreshVault();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        const deny = await screen.findByRole("button", { name: "Deny" });
+        expect(!!deny.closest(".vault-request-card-actions")!.querySelector(TWO_YESES)).toBe(stacks);
+    });
+
+    it("keeps two answers in a row in a narrow card, and one per line only where there are two yeses", () => {
+        // Stacked, two short answers took half of a short card from what it says. With Deny and two yeses, one per
+        // line is what keeps Always from beside Deny.
+        const scss = readFileSync(join(__dirname, "vault-request-card.scss"), "utf8").replace(/\s+/g, " ");
+        const narrow = scss.slice(scss.indexOf("@container (max-width: 280px) {"), scss.indexOf(".vault-request-card-deny-all"));
+        const two = `.vault-request-card-actions:has(${TWO_YESES})`;
+        const one = `.vault-request-card-actions:not(:has(${TWO_YESES}))`;
+        expect(narrow).toContain(`${two}, ${two} .vault-use-allow { flex-direction: column;`);
+        // Nothing gives the group of yeses a line of its own whatever it holds.
+        expect(narrow).not.toContain(".vault-request-card-actions .vault-use-allow {");
+        expect(narrow).toContain(`${one} > .ui-button, ${one} > .vault-use-allow, ${one} .vault-use-allow > .ui-button { flex: 1 1 auto; }`);
+    });
+
+    it("gives the line of a lost Deny the card's width, not a share of the stacked column's height", () => {
+        const scss = readFileSync(join(__dirname, "../../../vault/vault-view.scss"), "utf8").replace(/\s+/g, " ");
+        const rule = / \.vault-use-answer-error \{([^{}]*)\}/.exec(scss)?.[1];
+        expect(rule).toMatch(/width: 100%;/);
+        expect(rule).toMatch(/box-sizing: border-box;/);
+        expect(rule).not.toContain("flex-basis");
+    });
+
     it("draws a use as an Allow card, with its label", async () => {
         uses = [use()];
         await refreshVault();
@@ -226,6 +317,57 @@ describe("an agent's Vault requests as cards in its pane", () => {
         await screen.findByTestId("pane-request-dock");
         expect(document.querySelector(".vault-request-card")?.getAttribute("data-prompt-class")).toBe("allow");
         expect(document.querySelector(".prompt-frame__label")?.textContent).toBe("Allow?");
+    });
+
+    it("heads the question about saving a changed password with Save?, which its buttons answer", async () => {
+        uses = [use({ agent_typed: true, account: true, change: true, command: "", field: "", offer_always: false, origin: "https://shop.example" })];
+        await refreshVault();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        await screen.findByTestId("pane-request-dock");
+        expect(document.querySelector(".prompt-frame__label")?.textContent).toBe("Save?");
+    });
+
+    it.each([
+        ["has no answer", () => new Promise<never>(() => {}), "No answer to “Don't save” yet. Press it again."],
+        ["fails", async () => Promise.reject(new Error("the server closed the connection")), "“Don't save” didn't go through. Press it again. (the server closed the connection)"],
+    ])("names Don't save, the button there is, when that press %s", async (_what, answer, line) => {
+        uses = [use({ agent_typed: true, account: true, change: true, command: "", field: "", offer_always: false, goes_ahead: false, origin: "https://shop.example" })];
+        await refreshVault();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        const button = await screen.findByRole("button", { name: "Don't save" });
+        vault.mockImplementationOnce(answer);
+        vi.useFakeTimers();
+        try {
+            fireEvent.click(button);
+            await vi.advanceTimersByTimeAsync(5_000);
+            expect(screen.getByRole("alert").textContent).toBe(line);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("says what not saving costs once, above the question", async () => {
+        uses = [use({ agent_typed: true, account: true, change: true, command: "", field: "", offer_always: false, origin: "https://shop.example" })];
+        await refreshVault();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        await screen.findByTestId("pane-request-dock");
+        const warnings = screen.getAllByText("If you don't save it, the password in your Vault for this site may stop working.");
+        expect(warnings).toHaveLength(1);
+        const title = document.querySelector(".vault-request-card-title")!;
+        expect(warnings[0].compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it("names the account of a typed password only where agents can't read or picture it", async () => {
+        uses = [use({ agent_typed: true, account: true, change: true, command: "", field: "", offer_always: false, origin: "https://shop.example" })];
+        accounts = { "use-1": "ann@example.com" };
+        await refreshVault();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        await screen.findByTestId("pane-request-dock");
+        const name = screen.getByText("ann@example.com");
+        expect(name.matches("[data-operator-only][data-agent-hidden]")).toBe(true);
+        // Nowhere else: not in other text, a label or a tooltip.
+        name.remove();
+        expect(document.body.innerHTML).not.toContain("ann@example.com");
     });
 
     it("draws a request for a new entry as a Your turn card, because the person fills a form", async () => {
@@ -237,6 +379,52 @@ describe("an agent's Vault requests as cards in its pane", () => {
         expect(document.querySelector(".prompt-frame__label")?.textContent).toBe("Your turn");
     });
 
+    it("tells two requests with one name apart by the site and user name given, on the card and in the list", async () => {
+        const login = (id: string, username: string) => request({ id, kind: "login", label: "Shop login", fields: { site: "https://shop.example", username } });
+        requests = [login("req-1", "ann@example.com"), login("req-2", "bob@example.com")];
+        await refreshVault();
+        const list = render(() => <VaultRequestsList onFill={vi.fn()} focused={() => undefined} />);
+        const region = await screen.findByRole("region", { name: "Agents' requests" });
+        const rows = [...region.querySelectorAll("[data-request]")].map((e) => e.textContent ?? "");
+        expect(rows[0]).toContain("ann@example.com");
+        expect(rows[0]).toContain("https://shop.example");
+        expect(rows[1]).toContain("bob@example.com");
+        list.unmount();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        await screen.findByTestId("pane-request-dock");
+        expect(document.querySelector(".vault-request-card")?.textContent).toContain("ann@example.com");
+    });
+
+    const longHost = `${"sign-in.".repeat(14)}accounts.evil.example`;
+
+    it("keeps a long site's domain whole on the card, in the list and in the form, and says what is wrong with it", async () => {
+        const asked = request({ kind: "login", label: "Shop login", fields: { site: `https://shop.example@${longHost}/in`, username: "ann" } });
+        requests = [asked];
+        await refreshVault();
+        const whole = (at: Element) => {
+            expect(at.querySelector('[data-testid="vault-origin"]')?.textContent).toBe(`https://${longHost}/in`);
+            expect(at.querySelector('[data-warning="userinfo"]')).toBeTruthy();
+        };
+        const list = render(() => <VaultRequestsList onFill={vi.fn()} focused={() => undefined} />);
+        whole(await screen.findByRole("region", { name: "Agents' requests" }));
+        list.unmount();
+        const dock = render(() => <PaneRequestDock blockId={PANE} />);
+        await screen.findByTestId("pane-request-dock");
+        whole(document.querySelector(".vault-request-card")!);
+        dock.unmount();
+        render(() => <VaultEntryForm target={{ mode: "new", section: "logins", request: asked }} onClose={() => {}} />);
+        await waitFor(() => whole(document.querySelector(".vault-form-asked-site")!));
+    });
+
+    it("cuts a long site at its left on the Always button of a sign-in, never its domain", async () => {
+        uses = [use({ signin: true, offer_always: true, command: "", origin: `https://${longHost}`, field: "an***" })];
+        await refreshVault();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        const button = (await screen.findByRole("button", { name: /Always/ })).textContent!;
+        expect(button).toMatch(/ …sign-in\..*\.accounts\.evil\.example$/);
+        expect(button.length).toBeLessThan(140);
+    });
+
     it("denies all from an agent waiting on more than one, uses and asks for entries alike, whatever the agent's case", async () => {
         uses = [use(), use({ id: "use-2", entry_label: "Stripe key" })];
         requests = [request({ agent: "builder" })];
@@ -245,6 +433,32 @@ describe("an agent's Vault requests as cards in its pane", () => {
         fireEvent.click(await screen.findByRole("button", { name: /^Deny all 3 from builder$/i }));
         await waitFor(() => expect(calls("answer_use")).toEqual(expect.arrayContaining([{ id: "use-1", decision: "deny" }, { id: "use-2", decision: "deny" }])));
         await waitFor(() => expect(calls("decline_request")).toEqual([{ request_id: "req-1" }]));
+    });
+
+    it("denies all from one agent only, though another shares its name", async () => {
+        const [mine, theirs] = [{ agent_uid: "uid-builder" }, { agent_uid: "uid-twin", block_id: "other-pane", pane: "other-pane" }];
+        uses = [use(mine), use({ ...mine, id: "use-2", entry_label: "Stripe key" }), use({ ...theirs, id: "use-twin" })];
+        requests = [request({ ...theirs, id: "req-twin" })];
+        await refreshVault();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        fireEvent.click(await screen.findByRole("button", { name: /^Deny all 2 from builder$/i }));
+        await waitFor(() => expect(calls("answer_use")).toEqual([{ id: "use-1", decision: "deny" }, { id: "use-2", decision: "deny" }]));
+        expect(calls("decline_request")).toEqual([]);
+    });
+
+    it.each([
+        ["the pane's card", PANE],
+        ["the Vault pane's list", ""],
+    ])("says it needs a yes once srv stops letting an open request go ahead by itself: %s", async (_where, pane) => {
+        uses = [use({ block_id: pane, pane })];
+        await refreshVault();
+        render(() => (pane ? <PaneRequestDock blockId={PANE} /> : <VaultRequestsList onFill={vi.fn()} focused={() => undefined} />));
+        await screen.findByRole("timer");
+        // srv found it had stood still with too little of the agent's wait left for a new countdown.
+        uses = [use({ block_id: pane, pane, goes_ahead: false, deadline_ms: Date.now() + 5_000 })];
+        await refreshVault();
+        await waitFor(() => expect(screen.queryByRole("timer")).toBeNull());
+        expect(document.body.textContent).toContain("Waiting for you: nothing is done without a yes.");
     });
 
     it("asks a request with no pane on screen in the Vault pane's list, not in any pane", async () => {
@@ -282,6 +496,22 @@ describe("an agent's Vault requests as cards in its pane", () => {
         expect(screen.queryByText(/Parked token/)).toBeNull();
     });
 
+    it("moves a request's card to the pane its agent runs in after a restart", async () => {
+        // Before the agent runs again srv names no pane; then it names the new one.
+        requests = [request({ block_id: "", pane: "" })];
+        await refreshVault();
+        requests = [request()];
+        await refreshVault();
+        expect(paneRequests.of(PANE)).toHaveLength(1);
+        requests = [request({ block_id: "", pane: "agent-pane-2" })];
+        await refreshVault();
+        expect(paneRequests.of(PANE), "not in the pane it left").toHaveLength(0);
+        expect(paneRequests.of("agent-pane-2")).toHaveLength(1);
+        const [card] = paneRequests.of("agent-pane-2");
+        await refreshVault();
+        expect(paneRequests.of("agent-pane-2"), "one that stays is not drawn anew").toEqual([card]);
+    });
+
     it("keeps what the person typed in the Vault pane's list when srv's lists refresh", async () => {
         const typed = () => use({ block_id: "", needs_value: true, goes_ahead: false, command: "", origin: "https://irs.gov", field: "SSN", kind: "ssn" });
         uses = [typed()];
@@ -299,9 +529,10 @@ describe("an agent's Vault requests as cards in its pane", () => {
     });
 
     it("follows the countdown to the next parked request when the first is answered", async () => {
-        uses = [use({ block_id: "", deadline_ms: Date.now() + 5_000 }), use({ id: "use-2", block_id: "", entry_label: "Second", deadline_ms: Date.now() + 30_000 })];
+        const parked = { block_id: "", agent_uid: "uid-builder" };
+        uses = [use({ ...parked, deadline_ms: Date.now() + 5_000 }), use({ ...parked, id: "use-2", entry_label: "Second", deadline_ms: Date.now() + 30_000 })];
         await refreshVault();
-        render(() => <VaultRowAsks agent="builder" />);
+        render(() => <VaultRowAsks agent="uid-builder" />);
         const line = await screen.findByTestId("vault-row-asks");
         expect(line.textContent).toMatch(/goes ahead in 0:0[45]/);
         uses = [uses[1]];
@@ -310,11 +541,11 @@ describe("an agent's Vault requests as cards in its pane", () => {
     });
 
     it("shows a parked agent's request on its My agents row and counts every request in the status bar", async () => {
-        uses = [use({ block_id: "", entry_label: "Parked token" }), use({ id: "use-2" })];
+        uses = [use({ block_id: "", agent_uid: "uid-builder", entry_label: "Parked token" }), use({ id: "use-2", agent_uid: "uid-builder" })];
         await refreshVault();
         render(() => (
             <>
-                <VaultRowAsks agent="builder" />
+                <VaultRowAsks agent="uid-builder" />
                 <SummaryStatus rows={() => []} items={() => []} apps={() => []} tasks={() => 0} />
             </>
         ));

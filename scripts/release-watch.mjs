@@ -26,13 +26,19 @@ export function code(value, max = 60) {
     return "`" + (clean.length > max ? clean.slice(0, max - 1) + "…" : clean || "-") + "`";
 }
 
+/** How long the website demo may lag before the standing issue names it: it follows by itself, so a day-long lag means it stopped. */
+const DEMO_BOUND = 6 * 60 * MINUTE;
+
 /** The issue's body, or "" when nothing is behind for longer than `boundMs` since the release was published. */
 export function render({ tag, publishedAt, results, now, boundMs = 30 * MINUTE, runUrl = "" }) {
     const age = now - Date.parse(publishedAt);
-    const bad = failing(results);
-    if (bad.length === 0 || !(age > boundMs)) return "";
+    const bad = age > boundMs ? failing(results) : [];
+    const demo = results["website-demo"];
+    const lagging = demo?.advisory && age > DEMO_BOUND ? [["website-demo", demo]] : [];
+    if (bad.length === 0 && lagging.length === 0) return "";
     const lines = [`## ${code(tag, 24)} has not reached every channel`, "", `Published ${span(age)} ago. A channel gets ${span(boundMs)} to catch up.`, "", "| Channel | State |", "|---|---|"];
-    for (const [id, r] of bad) lines.push(`| ${code(id, 30)} | ${code(r.status, 20)}${r.detail ? ` ${code(r.detail, 100)}` : ""} |`);
+    for (const [id, r] of [...bad, ...lagging]) lines.push(`| ${code(id, 30)} | ${code(r.status, 20)}${r.detail ? ` ${code(r.detail, 100)}` : ""} |`);
+    if (lagging.length) lines.push("", "`website-demo` is advisory and stops nothing. It follows the release by itself, so a lag this long means it stopped: tell the website's owner (release skill, step 8).");
     lines.push("", "Run the republish for the channel named above (the workflow `release-channels.yml`, when it exists), or find why it stopped in the release run.");
     if (runUrl) lines.push("", `[This check](${runUrl})`);
     return lines.join("\n") + "\n";

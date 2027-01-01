@@ -48,8 +48,14 @@ pub struct Choice {
 
 /// The route and model of the agent definition `def_id`, if it has chosen one.
 pub fn choice_of(mstore: &Store, def_id: &str) -> Option<Choice> {
-    let content = mstore.agent_content_get(def_id, CONTENT_TYPE).ok()??;
-    serde_json::from_str(&content.content).ok()
+    saved_choice(mstore, def_id).ok().flatten()
+}
+
+/// [`choice_of`], telling a choice that is saved and can't be read (`Err`, saying why) from none (`Ok(None)`): a start
+/// refuses the first, as it must not go on without a route the person chose.
+pub fn saved_choice(mstore: &Store, def_id: &str) -> Result<Option<Choice>, String> {
+    let Some(content) = mstore.agent_content_get(def_id, CONTENT_TYPE).map_err(|e| e.to_string())? else { return Ok(None) };
+    serde_json::from_str(&content.content).map(Some).map_err(|e| e.to_string())
 }
 
 /// What a Codex agent that runs in a container is told when it is on a model route: its `-c` options carry the route's
@@ -63,9 +69,16 @@ pub fn container_route_refusal(harness: &str, in_container: bool, on_route: bool
     (harness == "codex" && in_container && on_route).then_some(CODEX_CONTAINER_ROUTE)
 }
 
-/// The route and model the agent has left but may still be running a turn on, if any.
-pub fn leaving(mstore: &Store, def_id: &str) -> Option<Choice> {
-    serde_json::from_str(&mstore.agent_content_get(def_id, LEAVING_TYPE).ok()??.content).ok()
+/// The routes (each with the model it was on) the agent has left but may still be running a turn on, oldest first.
+/// More than one when it changed route twice before its harness was relaunched.
+pub fn leaving(mstore: &Store, def_id: &str) -> Vec<Choice> {
+    let Some(content) = mstore.agent_content_get(def_id, LEAVING_TYPE).ok().flatten() else {
+        return Vec::new();
+    };
+    // A mark written by an earlier version holds one choice, not a list.
+    serde_json::from_str::<Vec<Choice>>(&content.content)
+        .or_else(|_| serde_json::from_str::<Choice>(&content.content).map(|one| vec![one]))
+        .unwrap_or_default()
 }
 
 /// The model the gateway sends the agent's requests for `route` to: its chosen one, or, on a route it has just left, the
@@ -73,7 +86,7 @@ pub fn leaving(mstore: &Store, def_id: &str) -> Option<Choice> {
 pub fn model_on_route(mstore: &Store, def_id: &str, route: &'static Route) -> Option<&'static Model> {
     let chosen = choice_of(mstore, def_id).filter(|c| c.route == route.id).and_then(|c| route.model(&c.model));
     // The model it was running, so what the rest of the turn costs is counted at that model's prices.
-    chosen.or_else(|| leaving(mstore, def_id).filter(|c| c.route == route.id).and_then(|c| route.model(&c.model)))
+    chosen.or_else(|| leaving(mstore, def_id).into_iter().find(|c| c.route == route.id).and_then(|c| route.model(&c.model)))
 }
 
 /// Saves the agent's route and model after the shared validation, with the model made explicit.
@@ -245,6 +258,11 @@ pub(crate) fn pane_on_route(meta: &crate::backend::obj::MetaMapType) -> bool {
     meta.get(BLOCK_META_KEY).is_some_and(|v| !v.is_null())
 }
 
+/// Whether `env` sends a Claude process's calls through the gateway: on a model route, or on an API key.
+pub(crate) fn through_the_gateway(env: &HashMap<String, String>) -> bool {
+    env.get("ANTHROPIC_BASE_URL").is_some_and(|url| url.contains(PATH_PREFIX))
+}
+
 /// Keeps the pane's `agent:route_model` as the launch has it. The next block update the start sends carries it.
 fn publish_to_block(mstore: &Store, block_id: &str, shown: Option<(&Route, &Model)>) {
     let mut update = crate::backend::obj::MetaMapType::new();
@@ -257,17 +275,26 @@ fn publish_to_block(mstore: &Store, block_id: &str, shown: Option<(&Route, &Mode
 /// Adds the gateway environment to the spawn of the agent on `block_id` when its definition has a route, and
 /// records the real model on the pane. Over whatever a persisted `cmd:env` carried: these are reserved names, set by
 /// srv at every spawn.
-pub fn carry_for_block(mstore: &Store, block_id: &str, env_vars: &mut HashMap<String, String>) {
+/// `id_store` names the harness of an agent that has none of its own (`resolve_effective_provider_id`).
+pub fn carry_for_block(mstore: &Store, id_store: &Store, block_id: &str, env_vars: &mut HashMap<String, String>) {
     let Ok(Some(instance)) = mstore.instance_get_active_for_block(block_id) else { return };
     let Ok(Some(def)) = mstore.agent_def_get(&instance.definition_id) else { return };
     // A relaunch is the end of a turn on a route the agent has left: its token stops working now.
     super::switch::finish_leaving_after_relaunch(mstore, &def.id, block_id, |b| super::switch::pane_in_a_turn(mstore, b));
-    let choice = choice_of(mstore, &def.id);
-    let validated = choice.as_ref().and_then(|c| catalog::validate(&def.provider, &c.route, &c.model).ok());
+    let saved = saved_choice(mstore, &def.id);
+    let none_saved = matches!(saved, Ok(None));
+    let choice = saved.ok().flatten();
+    let harness = id_store.resolve_effective_provider_id(&def);
+    let validated = choice.as_ref().and_then(|c| catalog::validate(&harness, &c.route, &c.model).ok());
     publish_to_block(mstore, block_id, validated);
     let Some((route, model)) = validated else {
+        if none_saved {
+            // Taken off its route (the own sign-in picked after a refusal, say): the route's refusal goes with it.
+            clear_failure(mstore, block_id, &[crate::agents::failure::FailureClass::RouteRefused]);
+        }
         if let Some(c) = choice {
-            tracing::warn!(agent = %def.slug, route = %c.route, "model route: the agent's saved route no longer validates; launching without it");
+            // The spawn gate has refused this agent's turns (`inject_steps::on_model_route`): no message reaches the process.
+            tracing::warn!(agent = %def.slug, route = %c.route, "model route: the agent's saved route no longer validates; no route environment is set");
         }
         return;
     };
@@ -276,7 +303,7 @@ pub fn carry_for_block(mstore: &Store, block_id: &str, env_vars: &mut HashMap<St
         return;
     };
     let token = token::token_for(&def.slug, &def.id, route.id);
-    match def.provider.as_str() {
+    match harness.as_str() {
         "hermes" => env_vars.extend(env_for_hermes(route, model, &token, &local_url)),
         "grok" => env_vars.extend(env_for_setup(route, model, &token, &local_url, "XAI_API_KEY")),
         "codex" => env_vars.extend(env_for_setup(route, model, &token, &local_url, "OPENAI_API_KEY")),
@@ -295,8 +322,13 @@ pub fn carry_for_block(mstore: &Store, block_id: &str, env_vars: &mut HashMap<St
 /// before `RouteRefused` filed a 403 under) is dropped too: the agent has no sign-in, so nothing could ever clear it.
 fn clear_refusal_on_launch(mstore: &Store, block_id: &str) {
     use crate::agents::failure::FailureClass;
+    clear_failure(mstore, block_id, &[FailureClass::RouteRefused, FailureClass::Auth]);
+}
+
+/// Takes the pane's stored failure off when it is one of `codes`.
+fn clear_failure(mstore: &Store, block_id: &str, codes: &[crate::agents::failure::FailureClass]) {
     let Ok(Some(block)) = mstore.get::<crate::backend::obj::Block>(block_id) else { return };
-    if !crate::backend::agent_state::failure_of_block(&block).is_some_and(|f| matches!(f.code, FailureClass::RouteRefused | FailureClass::Auth)) {
+    if !crate::backend::agent_state::failure_of_block(&block).is_some_and(|f| codes.contains(&f.code)) {
         return;
     }
     let mut update = crate::backend::obj::MetaMapType::new();
@@ -320,6 +352,15 @@ fn merge_route_env(env_vars: &mut HashMap<String, String>, route: &Route, model:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_model_route_and_an_api_key_go_through_the_gateway_and_a_plan_does_not() {
+        let key: HashMap<_, _> = env_for_key_route("t", "http://127.0.0.1:4000/").into_iter().collect();
+        assert!(through_the_gateway(&key));
+        let at = |url: &str| HashMap::from([("ANTHROPIC_BASE_URL".to_string(), url.to_string())]);
+        assert!(through_the_gateway(&at(&format!("http://127.0.0.1:4000{PATH_PREFIX}openrouter"))));
+        assert!(!through_the_gateway(&at("https://api.anthropic.com")) && !through_the_gateway(&HashMap::new()));
+    }
 
     #[test]
     fn pi_lists_the_routes_model_under_the_routes_provider_and_no_other_harness_needs_a_switch() {
@@ -464,13 +505,40 @@ mod tests {
     }
 
     #[test]
-    fn hermes_is_pointed_at_openrouters_chat_completions_with_the_token_and_no_other_key() {
+    fn an_agent_taken_off_its_route_starts_without_the_refusal_the_route_left() {
+        use crate::agents::failure::FailureClass;
+        use crate::backend::obj::{Block, MetaMapType};
+        const BLOCK: &str = "44444444-4444-4444-4444-444444444444";
+        let store = Store::open_in_memory().unwrap();
+        let mut def = crate::backend::storage::agents::test_agent_def("def-off", "Off", "claude", "host", 1, "");
+        store.agent_def_insert(&mut def).unwrap();
+        let failed = |code: FailureClass| {
+            let mut meta = MetaMapType::new();
+            meta.insert(crate::backend::blockcontroller::core::META_LAST_FAILURE.to_string(), serde_json::json!({ "code": code, "title": "t", "detail": "", "retryable": true }));
+            meta
+        };
+        let mut block = Block { oid: BLOCK.to_string(), parentoref: String::new(), version: 0, runtimeopts: None, stickers: None, meta: failed(FailureClass::RouteRefused), subblockids: None };
+        store.insert(&mut block).unwrap();
+        let instance = crate::backend::storage::agents::test_agent_instance("inst-off", "def-off", BLOCK, 0);
+        store.instance_create(&instance).unwrap();
+
+        carry_for_block(&store, &store, BLOCK, &mut HashMap::new());
+
+        let left = crate::backend::agent_state::failure_of_block(&store.get::<Block>(BLOCK).unwrap().unwrap());
+        assert!(left.is_none(), "{left:?}");
+    }
+
+    #[test]
+    fn hermes_is_pointed_at_the_gateways_chat_completions_with_the_token_and_no_other_key() {
         let (route, model) = catalog::validate("hermes", "openrouter", "").unwrap();
         let env: HashMap<_, _> = env_for_hermes(route, model, "amxg_t", "http://127.0.0.1:1234/").into_iter().collect();
         assert_eq!(env["OPENAI_BASE_URL"], format!("http://127.0.0.1:1234{PATH_PREFIX}openrouter/v1"));
         assert_eq!((env["OPENAI_API_KEY"].as_str(), env["HERMES_MODEL"].as_str()), ("amxg_t", model.id));
         assert_eq!(env["OPENROUTER_API_KEY"], "");
-        assert!(catalog::validate("hermes", "bedrock", "").unwrap_err().contains("serves claude"), "Bedrock has no Chat Completions path yet");
+        let (bedrock, ergo) = catalog::validate("hermes", "bedrock", "").unwrap();
+        let env: HashMap<_, _> = env_for_hermes(bedrock, ergo, "amxg_t", "http://127.0.0.1:1234/").into_iter().collect();
+        assert_eq!(env["OPENAI_BASE_URL"], "http://127.0.0.1:1234/api/v1/model/bedrock/v1");
+        assert_eq!((env["HERMES_MODEL"].as_str(), env["OPENAI_API_KEY"].as_str()), ("amazon.ergo-1.0", "amxg_t"));
     }
 
     #[test]
@@ -504,11 +572,11 @@ mod tests {
         let shown = |store: &Store| store.get::<Block>(BLOCK).unwrap().unwrap().meta.get(BLOCK_META_KEY).cloned().unwrap_or(serde_json::Value::Null);
 
         set_choice(&store, "def-pane", "claude", "openrouter", "deepseek/deepseek-v4-pro-0813").unwrap();
-        carry_for_block(&store, BLOCK, &mut HashMap::new());
+        carry_for_block(&store, &store, BLOCK, &mut HashMap::new());
         assert_eq!(shown(&store), serde_json::json!({ "route": "openrouter", "route_label": "OpenRouter", "model": "deepseek/deepseek-v4-pro-0813", "label": "DeepSeek V4 Pro" }));
 
         store.agent_content_delete("def-pane", CONTENT_TYPE).unwrap();
-        carry_for_block(&store, BLOCK, &mut HashMap::new());
+        carry_for_block(&store, &store, BLOCK, &mut HashMap::new());
         assert_eq!(shown(&store), serde_json::Value::Null, "back on the harness's own sign-in the pane shows its own model again");
     }
 }

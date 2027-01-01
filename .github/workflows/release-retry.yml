@@ -1,10 +1,11 @@
 # owner: platform (AgentY's seat)
 # Release retry: a release run that failed for a known infrastructure reason is tried again once.
 #
-# Every 15 minutes this looks at the newest Release run. When it failed, is its first attempt, is less than 12 hours old and EVERY
-# failed job's log matches a rule of scripts/release-retry-rules.json (the disk image tool busy, a registry's rate limit, a runner
-# that lost its connection, the compiler out of memory, a package download that failed on the network), it runs the failed jobs
-# again, once. A failure the list does not know stays red. The summary names jobs and rules, never log text.
+# Every 15 minutes this looks at the newest Release run. When it failed, is its first attempt, is less than 12 hours old, has not
+# made its release public and EVERY failed job's log matches a rule of scripts/release-retry-rules.json (the disk image tool busy,
+# a registry's rate limit, a runner that lost its connection, the compiler out of memory, a package download that failed on the
+# network), it runs the failed jobs again, once. A failure the list does not know stays red. The summary names jobs and rules,
+# never log text.
 # docs/specs/SPEC_ROBUST_CI_AND_RELEASE_2026_12_03.md item 4. The re-run is the one a person does with "Re-run failed jobs": the
 # gated jobs (the signing environments) ask for their approval again as they do then.
 name: Release retry
@@ -39,6 +40,40 @@ jobs:
             scripts/release-channels.mjs
             scripts/release-manifest.mjs
           sparse-checkout-cone-mode: false
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          sparse-checkout: |
+            scripts/release-retry.mjs
+            scripts/release-retry-rules.json
+            scripts/release-channels.mjs
+            scripts/release-manifest.mjs
+          sparse-checkout-cone-mode: false
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          sparse-checkout: |
+            scripts/release-retry.mjs
+            scripts/release-retry-rules.json
+            scripts/release-channels.mjs
+            scripts/release-manifest.mjs
+          sparse-checkout-cone-mode: false
+        if: steps.retry_checkout.outcome == 'failure'
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:

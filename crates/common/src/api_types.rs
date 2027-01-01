@@ -850,11 +850,8 @@ pub struct UiBrowserEvalRequest {
     /// against its owner map; absent = the caller's own pane, as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pane: Option<String>,
+    /// A script that only reads: it is stopped at the first thing that would change or send something.
     pub script: String,
-    /// If true and the script returns a Promise, wait for it to resolve
-    /// before returning.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub await_promise: Option<bool>,
 }
 
 /// `POST /api/v1/ui/browser/dispatch_key`
@@ -1117,6 +1114,9 @@ pub struct UiBrowserCloseRequest {
     pub auth: UiAutomationAuth,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pane: Option<String>,
+    /// Close although the pane holds the only signed-in session its profile has for a site.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub force: Option<bool>,
 }
 
 /// `POST /api/v1/ui/browser/actions` — backs Browser's `log`: what the agent

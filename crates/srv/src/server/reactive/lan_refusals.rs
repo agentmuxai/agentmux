@@ -20,6 +20,12 @@ pub(crate) struct Refusal {
     pub why: Option<String>,
     /// The name has no pin: this is a first key nobody vouched for, not a different key for a pinned name.
     pub first_contact: bool,
+    /// Which of the known reasons it was not vouched for (`lan_cause`).
+    pub cause: super::lan_cause::Cause,
+    /// What the install the pin is bound to says about the name, once it was asked.
+    pub host_says: Option<super::lan_cause::HostSays>,
+    /// When the install was last asked about this key, epoch seconds; 0 when it was not.
+    pub host_asked_at: i64,
 }
 
 /// First keys held at once; past it the one seen longest ago is dropped, so a peer that claims many names
@@ -86,14 +92,42 @@ fn note(
     let mut map = refusals();
     let entry = map
         .entry(agent.to_lowercase())
-        .or_insert_with(|| Refusal { key_b64: String::new(), last_seen_at: now, count: 0, cert: None, why: None, first_contact: false });
+        .or_insert_with(|| blank(String::new(), now));
     if entry.key_b64 != observed_key_b64 {
-        *entry = Refusal { key_b64: observed_key_b64.to_string(), last_seen_at: now, count: 0, cert: None, why: None, first_contact: false };
+        // A new key starts its own count, but the name keeps when its host was last asked: a peer that changes its key
+        // cannot make this computer ask the host again each time.
+        let asked = entry.host_asked_at;
+        *entry = blank(observed_key_b64.to_string(), now);
+        entry.host_asked_at = asked;
     }
     entry.count += 1;
     entry.last_seen_at = now;
+    entry.cause = super::lan_cause::Cause::of(why.as_deref(), cert.as_ref());
     entry.cert = cert;
     entry.why = why;
+}
+
+fn blank(key_b64: String, now: i64) -> Refusal {
+    Refusal { key_b64, last_seen_at: now, count: 0, cert: None, why: None, first_contact: false, cause: super::lan_cause::Cause::Other, host_says: None, host_asked_at: 0 }
+}
+
+/// Whether the install the pin is bound to is to be asked about this name now: it was not asked in the last `every_secs`, whatever
+/// key was shown then. Marks it as asked, so two refusals at once ask once. `false` when no key is held for the name or it is not this one.
+pub(crate) fn host_asked_due(agent: &str, key_b64: &str, now: i64, every_secs: i64) -> bool {
+    let mut map = refusals();
+    let Some(entry) = map.get_mut(&agent.to_lowercase()).filter(|r| r.key_b64 == key_b64) else { return false };
+    if entry.host_asked_at != 0 && now - entry.host_asked_at < every_secs {
+        return false;
+    }
+    entry.host_asked_at = now;
+    true
+}
+
+/// Keeps the install's answer with the refusal for `key_b64`, if that is still the key held for the name.
+pub(crate) fn set_host_says(agent: &str, key_b64: &str, says: super::lan_cause::HostSays) {
+    if let Some(entry) = refusals().get_mut(&agent.to_lowercase()).filter(|r| r.key_b64 == key_b64) {
+        entry.host_says = Some(says);
+    }
 }
 
 /// The last key refused for `agent`, if any since this srv started.
@@ -125,6 +159,27 @@ mod tests {
         // A different key for a pinned name is not counted against the cap.
         pin_mismatch("cap-pinned", "key");
         assert!(get("cap-pinned").is_some_and(|r| !r.first_contact));
+    }
+
+    #[test]
+    fn a_refusal_keeps_its_cause_and_the_hosts_answer_and_asks_the_host_once_an_hour() {
+        use super::super::lan_cause::{Cause, HostSays};
+        note("cause-a", "key-a", 100, None, Some("the certificate is not fresh".to_string()));
+        assert_eq!(get("cause-a").unwrap().cause, Cause::CertificateStale);
+        assert!(host_asked_due("cause-a", "key-a", 100, 3600), "the first refusal asks");
+        assert!(!host_asked_due("cause-a", "key-a", 200, 3600), "not again within the hour");
+        assert!(!host_asked_due("cause-a", "key-other", 200, 3600), "not for a key that is not the one held");
+        set_host_says("cause-a", "key-a", HostSays::NotHere);
+        assert_eq!(get("cause-a").unwrap().host_says, Some(HostSays::NotHere));
+        set_host_says("cause-a", "key-other", HostSays::NoAnswer);
+        assert_eq!(get("cause-a").unwrap().host_says, Some(HostSays::NotHere), "an answer about another key is not kept");
+        assert!(host_asked_due("cause-a", "key-a", 100 + 3600, 3600), "asked again after the hour");
+        note("cause-a", "key-b", 300, None, None);
+        let r = get("cause-a").unwrap();
+        assert_eq!((r.host_says, r.host_asked_at), (None, 100 + 3600), "a different key starts its own answer, but the name keeps when its host was asked");
+        assert!(!host_asked_due("cause-a", "key-b", 400 + 3600 - 1, 3600), "a changed key does not make the host be asked again within the hour");
+        assert!(host_asked_due("cause-a", "key-b", 100 + 3600 + 3600, 3600));
+        clear("cause-a");
     }
 
     #[test]

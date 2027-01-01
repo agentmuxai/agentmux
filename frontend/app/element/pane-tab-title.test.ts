@@ -38,8 +38,8 @@ describe("a restored tab that has not mounted", () => {
     it("names the other sectioned panes the way their mounted view does", () => {
         // The Vault is one list: its title is the same whichever section it was opened on.
         expect(describePaneTab(restored("vault", { "vault:section": "cards" })).label).toBe("Vault");
-        expect(describePaneTab(restored("swarm", { "swarm:section": "broadcast" })).label).toBe("Swarm");
-        expect(describePaneTab(restored("swarm", {})).label).toBe("Swarm");
+        expect(describePaneTab(restored("swarm", { "swarm:section": "broadcast" })).label).toBe("Fleet");
+        expect(describePaneTab(restored("swarm", {})).label).toBe("Fleet");
         expect(describePaneTab(restored("connectors", { "connectors:section": "mcp" })).label).toBe("Connectors · MCP servers");
         expect(describePaneTab(restored("memory", { "memory:section": "skills" })).label).toBe("Mind · Skills");
     });
@@ -51,9 +51,9 @@ describe("a restored tab that has not mounted", () => {
     });
 
     it("leaves a remote Tower to the name it last showed, which the meta does not hold", () => {
-        const meta = { "tower:connection": "peer:area54", "pane:label": "Tower · Area54" };
-        expect(describePaneTab(restored("tower", meta)).label).toBe("Tower · Area54");
-        expect(describePaneTab(restored("tower", { "tower:connection": "peer:area54" })).label).toBe("Tower");
+        const meta = { "tower:connection": "peer:atrium", "pane:label": "Tower · Atrium" };
+        expect(describePaneTab(restored("tower", meta)).label).toBe("Tower · Atrium");
+        expect(describePaneTab(restored("tower", { "tower:connection": "peer:atrium" })).label).toBe("Tower");
     });
 
     it("follows the meta over a name kept from before the section changed", () => {
@@ -72,8 +72,8 @@ describe("a restored tab that has not mounted", () => {
     });
 
     it("lets the mounted view refine it (a remote Tower's host), and the user's own title win", () => {
-        const live = { viewName: () => "Tower · Area54" } as unknown as ViewModel;
-        expect(describePaneTab(restored("tower", { "tower:view": "panes" }, { liveViewModel: live })).label).toBe("Tower · Area54");
+        const live = { viewName: () => "Tower · Atrium" } as unknown as ViewModel;
+        expect(describePaneTab(restored("tower", { "tower:view": "panes" }, { liveViewModel: live })).label).toBe("Tower · Atrium");
         expect(describePaneTab(restored("settings", { "settings:section": "devices", "frame:title": "Mine" })).label).toBe("Mine");
     });
 

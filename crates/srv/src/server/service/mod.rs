@@ -42,11 +42,14 @@ pub(crate) mod session_restore;
 pub(crate) mod session_other_builds;
 pub(crate) mod session_closed;
 pub(crate) mod session_slots;
+#[cfg(test)]
+mod floating_close_tests;
 pub(crate) mod session_windows;
-pub(crate) use session_windows::{forget_windows_left_by_quit, live_windows, open_workspace_ids};
+pub(crate) use session_windows::{forget_windows_left_by_quit, live_windows, open_workspace_ids, settle_floating_windows};
 pub(crate) mod user_workspace;
 pub(crate) mod user_workspace_files;
 mod user_workspace_switch;
+pub(crate) use user_workspace_switch::recover_cut_off_switch;
 mod tab_lifecycle;
 pub(crate) mod pin;
 mod tab_move;
@@ -79,11 +82,14 @@ pub(crate) use object_helpers::{schedule_agent_zoom_mirror, update_object_meta};
 pub(crate) use reducer_helpers::{create_block_in_tab, create_via_reducer, dispatch_to_reducer, publish_events};
 pub(crate) use tab_lifecycle::handle_create_tab;
 pub(crate) use tear_off::{handle_redock_floating_pane, handle_tear_off_block};
+#[cfg(test)]
+pub(crate) use tear_off::SOURCE_WINDOW_CLOSES;
 
 pub(super) async fn handle_service(
     State(state): State<AppState>,
     caller: Option<Extension<super::caller::Caller>>,
     credential: Option<Extension<super::window_credential::Credential>>,
+    mode: Option<Extension<super::dispatch_guard::Mode>>,
     body: axum::body::Bytes,
 ) -> Json<WebReturnType> {
     let call: WebCallType = match serde_json::from_slice(&body) {
@@ -96,7 +102,8 @@ pub(super) async fn handle_service(
         return Json(super::window_credential::handle_service(&call, credential));
     }
     // The service route is the window's: every other credential reaches the methods `channel_policy` lists for it.
-    if let Some(refusal) = super::channel_policy::refuse_service_call(credential, super::dispatch_guard::current_mode(), &call.service, &call.method) {
+    let mode = mode.map(|Extension(mode)| mode).unwrap_or_else(super::dispatch_guard::current_mode);
+    if let Some(refusal) = super::channel_policy::refuse_service_call(credential, mode, &call.service, &call.method) {
         let kind = match credential {
             Some(super::window_credential::Credential::Host) => "host",
             Some(super::window_credential::Credential::Client) => "client",

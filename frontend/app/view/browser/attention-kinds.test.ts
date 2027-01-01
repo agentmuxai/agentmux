@@ -10,7 +10,6 @@ const a = (over: Partial<BrowserAttention>): BrowserAttention => ({ id: "1", kin
 describe("attentionLook", () => {
     it("keeps each existing kind's buttons", () => {
         expect(attentionLook(a({ kind: "handoff" }))).toMatchObject({ yes: "Done", answer: "done", no: "Cancel" });
-        expect(attentionLook(a({ kind: "navigation" }))).toMatchObject({ yes: "Allow", no: "Block" });
         expect(attentionLook(a({ kind: "bypass" }))).toMatchObject({ yes: "Allow auto-approve", no: "No" });
         expect(attentionLook(a({ kind: "approval" }))).toMatchObject({ yes: "Approve", answer: "approve" });
     });
@@ -30,8 +29,8 @@ describe("attentionLook", () => {
         expect(attentionLook(a({ kind: "dialog", dialogKind: "confirm" }))).toMatchObject({ yes: "OK", no: "Cancel" });
     });
 
-    it("shows the address a navigation question is about", () => {
-        expect(attentionLook(a({ kind: "navigation" }))).toMatchObject({ showUrl: true, promptClass: "allow" });
+    it("shows the address a stopped navigation is about", () => {
+        expect(attentionLook(a({ kind: "notice", allow: true }))).toMatchObject({ showUrl: true, promptClass: "blocked" });
         expect(attentionLook(a({ kind: "handoff" })).showUrl).toBeFalsy();
     });
 
@@ -46,12 +45,11 @@ describe("attentionLook", () => {
         const cls = (over: Partial<BrowserAttention>) => attentionLook(a(over)).promptClass;
         expect(cls({ kind: "handoff" })).toBe("your-turn");
         expect(cls({ kind: "take" })).toBe("allow");
-        expect(cls({ kind: "navigation" })).toBe("allow");
         expect(cls({ kind: "dialog", dialogKind: "alert" })).toBe("allow");
         expect(cls({ kind: "bypass" })).toBe("confirm");
         expect(cls({ kind: "line" })).toBe("confirm");
         expect(cls({ kind: "approval" })).toBe("confirm");
-        const all = ["handoff", "take", "navigation", "dialog", "bypass", "line", "approval", "notice"] as const;
+        const all = ["handoff", "take", "dialog", "bypass", "line", "approval", "notice"] as const;
         for (const kind of all) expect(cls({ kind }) === "your-turn", kind).toBe(kind === "handoff");
     });
 

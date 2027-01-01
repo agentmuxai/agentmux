@@ -91,6 +91,30 @@ jobs:
         with:
           sparse-checkout: .github/actions
           persist-credentials: false
+        id: broker_client_from_main_never_the_pr
+        continue-on-error: true
+      - name: Wait before retrying Broker client (from main, never the PR)
+        if: steps.broker_client_from_main_never_the_pr.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Broker client (from main, never the PR)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: .github/actions
+          persist-credentials: false
+        id: retry_broker_client_from_main_never_the_pr
+        if: steps.broker_client_from_main_never_the_pr.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Broker client (from main, never the PR) attempt
+        if: steps.retry_broker_client_from_main_never_the_pr.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Broker client (from main, never the PR) attempt
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: .github/actions
+          persist-credentials: false
+        if: steps.retry_broker_client_from_main_never_the_pr.outcome == 'failure'
 
       # A PR opened by Dependabot or Renovate asks for `reagent-deps`: the broker verifies the account (login, id
       # and type) and grants no credential of any kind, and the reviewer job reviews it by rule without a model.

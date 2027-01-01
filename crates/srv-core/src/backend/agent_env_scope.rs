@@ -47,6 +47,7 @@ pub const AGENT_ENV: &[EnvSpec] = &[
     spec("AGENTMUX_AGENT_FORMER_NAMES", Everywhere, "the names the agent had before a rename"),
     spec("AGENTMUX_AGENT_FORMER_SLUGS", Everywhere, "the slugs the agent had before a rename"),
     spec("AGENTMUX_BLOCKID", Everywhere, "the pane the agent's tools speak for"),
+    spec("AGENTMUX_PER_TURN", Everywhere, "set on a turn that runs as its own process, so the agent's tools refuse a timer that would end with it"),
     spec("GIT_AUTHOR_NAME", Everywhere, "git identity: the agent's id"),
     spec("GIT_AUTHOR_EMAIL", Everywhere, "git identity: the agent's id"),
     spec("GIT_COMMITTER_NAME", Everywhere, "git identity: the agent's id"),
@@ -55,6 +56,7 @@ pub const AGENT_ENV: &[EnvSpec] = &[
     spec("CLAUDE_CODE_HARBOR_KITE", Everywhere, "cli_messaging's gate for the CLI"),
     spec("ENABLE_CLAUDEAI_MCP_SERVERS", Everywhere, "claudeai_connectors' switch for the CLI"),
     spec("CLAUDE_CODE_SUBAGENT_MODEL", Everywhere, "the model the CLI's subagents use"),
+    spec("CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG", Everywhere, "the CLI continues a session another account started"),
     // An agent on a model route (backend::model_gateway): its harness is pointed at srv, never at a key.
     spec("ANTHROPIC_BASE_URL", Rewrite, "the gateway on srv; a container is given the address it can reach, as for AGENTMUX_LOCAL_URL"),
     spec("ANTHROPIC_AUTH_TOKEN", Everywhere, "the agent's gateway token, the harness's only credential on a model route"),
@@ -99,6 +101,7 @@ pub const AGENT_ENV: &[EnvSpec] = &[
     spec("TMP", HostOnly, "a host temp folder"),
     spec("AGENTMUX_AGENT_WORKDIR", HostOnly, "the host path of the agent's workspace; srv sets it for host agents only"),
     spec("AGENTMUX_MCP_CONFIG", HostOnly, "the host path of the agent's MCP config; a container doctor uses the bind-mounted copy"),
+    spec("AGENTMUX_AGENT_ROOTS_FILE", HostOnly, "a host path; a container's processes are not the ones it names"),
     spec("CLAUDE_CODE_SHELL_PREFIX", HostOnly, "a host path; the image's own wrapper may predate prefix mode"),
     spec("CLAUDE_CODE_DISABLE_CRON", HostOnly, "set for a host agent in a folder a container agent can write, whose CLI's scheduler is off there"),
     spec("CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD", HostOnly, "set for a host agent in a folder a container agent can write, with the host path of its startup instructions"),

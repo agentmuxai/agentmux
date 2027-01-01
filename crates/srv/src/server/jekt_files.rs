@@ -17,7 +17,13 @@ use crate::backend::attachments::{self, prompt};
 use crate::backend::reactive::sanitize::quote_in_jekt;
 use crate::backend::reactive::types::{FilesDelivery, InjectionRequest};
 use super::agent_handlers::turn_steps::rehome_for_container;
+use super::lan_retry::{self, Reach};
 use std::sync::Arc;
+
+mod body;
+#[cfg(test)]
+use body::store_files;
+use body::{read_files_in_time, read_past_copy};
 
 /// Why a request's files can't be accepted at all, before anything is
 /// delivered: they're malformed, the msgid doesn't bind them, or they
@@ -55,7 +61,7 @@ fn check_manifest(req: &InjectionRequest) -> Result<(), String> {
 /// Why trust rules out delivering a jekt's files (§6.4), or `None`.
 pub(crate) fn withheld_reason(req: &InjectionRequest) -> Option<&'static str> {
     let wan = req.wan_check();
-    let failed = [req.sig_verified, req.reagent_verified, req.lan_verified, req.channel_verified].contains(&Some(false)) || wan.failed() || wan.revoked();
+    let failed = req.failed_checks().any() || wan.revoked();
     if failed {
         return Some("the sender's signature failed verification");
     }
@@ -325,19 +331,11 @@ pub(crate) fn settle(req: &InjectionRequest, delivered: bool) {
     }
 }
 
-/// Whether this jekt's sender is proven for this message, by the same rule
-/// that relaxes `ESCALATE` (`Handler::deliver_audited`): one check verified
-/// and none failed.
+/// Whether this jekt's sender is proven for this message, by the same rule that relaxes `ESCALATE`
+/// (`deliver_steps::is_cryptographically_verified`, which `decide_tier` asks too): one check verified, on a tier where it
+/// counts, and none failed.
 fn sender_verified(req: &InjectionRequest) -> bool {
-    let verdicts = [req.sig_verified, req.reagent_verified, req.lan_verified, req.channel_verified];
-    let wan = req.wan_check();
-    !verdicts.contains(&Some(false))
-        && !wan.failed()
-        && (req.sig_verified == Some(true)
-            || req.reagent_verified == Some(true)
-            || req.lan_verified == Some(true)
-            || req.channel_verified == Some(true)
-            || wan.proves_sender())
+    crate::backend::reactive::handler::deliver_steps::is_cryptographically_verified(req, req.delivery_tier.as_deref().unwrap_or("host"))
 }
 
 /// Whether a file received with this jekt may be read for a type, preview or
@@ -483,19 +481,22 @@ async fn transfer_parts(svc: &attachments::Service, req: &InjectionRequest) -> R
 }
 
 /// Whether the LAN peer at `url` takes files for `target`: its agent answer
-/// lists the feature (spec §3.4). `None` when the question went unanswered
+/// lists the feature (spec §3.4). `Err` when the question went unanswered
 /// (unreachable, an error status, a body that isn't JSON), which says
-/// nothing about the peer's build.
-pub(crate) async fn peer_accepts_files(client: &reqwest::Client, url: &str, auth_key: &str, target: &str) -> Option<bool> {
-    crate::backend::lan::envelope_send::may_send(url, crate::backend::lan::gate::Surface::Lookup).await.ok()?;
+/// nothing about the peer's build; it is `Gone` when nothing was taken there (`lan_retry`).
+pub(crate) async fn peer_accepts_files(client: &reqwest::Client, url: &str, auth_key: &str, target: &str) -> Result<bool, Reach> {
+    crate::backend::lan::envelope_send::may_send(url, crate::backend::lan::gate::Surface::Lookup).await.map_err(|_| Reach::Known)?;
     let mut get = client.get(format!("{url}/agentmux/reactive/agent")).query(&[("id", target)]);
     if !auth_key.is_empty() {
         get = get.header(agentmux_common::AUTH_KEY_HEADER, auth_key);
     }
     let get = crate::backend::lan::envelope_send::attach(get, url);
-    let resp = get.send().await.ok().filter(|r| r.status().is_success())?;
-    let body = resp.json::<serde_json::Value>().await.ok()?;
-    Some(
+    let resp = get.send().await.map_err(|e| lan_retry::reach_of_unanswered_question(&e))?;
+    if !resp.status().is_success() {
+        return Err(if resp.status() == reqwest::StatusCode::UNAUTHORIZED { Reach::Gone } else { Reach::Known });
+    }
+    let body = resp.json::<serde_json::Value>().await.map_err(|e| lan_retry::reach_of_unanswered_question(&e))?;
+    Ok(
         body.get("jekt_features")
             .and_then(|f| f.as_array())
             .is_some_and(|f| f.iter().any(|v| v.as_str() == Some(jekt_files::FEATURE))),
@@ -550,6 +551,11 @@ pub(super) async fn handle_reactive_inject_files(
     // What the sender's envelope signed is this request, not another one sent under the same envelope.
     if let Some(refused) = super::lan_gate::layer::check_head(bound.as_deref(), &head) { return refused; }
     req.lan_origin = origin.map(|axum::extract::Extension(o)| o.0).unwrap_or_default();
+    // An install the envelope proved is recorded for this jekt only when the first part (the request, with its words) was the one the
+    // envelope signed: checked just above. A request that no signed hash bound has no origin (a lead's confirm reads it).
+    if matches!(req.lan_origin, crate::backend::reactive::types::LanOrigin::Install(_)) && bound.is_none() {
+        req.lan_origin = crate::backend::reactive::types::LanOrigin::NoEnvelope;
+    }
     super::lan_watch::claimed(req.source_agent.as_deref().unwrap_or(""));
     super::lan_watch::stage("delivery");
     super::actor::check_actor(&state, caller.as_deref(), super::actor::ActorSite::Inject, req.source_agent.as_deref());
@@ -577,7 +583,7 @@ async fn read_request_with_head<R: tokio::io::AsyncRead + Unpin>(reader: &mut R)
     Ok((req, head))
 }
 
-async fn receive<R: tokio::io::AsyncRead + Unpin>(
+pub(super) async fn receive<R: tokio::io::AsyncRead + Unpin>(
     state: &super::AppState,
     auth_via: super::ReactiveAuthVia,
     caller_uid: &str,
@@ -594,8 +600,17 @@ async fn receive<R: tokio::io::AsyncRead + Unpin>(
     verify_reagent_signature(&mut req, agentmux_common::time::now_secs());
     verify_lan_signature(state, &mut req).await;
     if let Err(answer) = super::lan_gate::jekt::late(state, auth_via, &mut req).await { return answer; }
+    moved_sender::settle(state, auth_via, &mut req);
     verify_cross_channel_signature(state, &mut req);
-    let mut replay = replay::reserve(&mut req, agentmux_common::time::now_secs());
+    let mut replay = match Box::pin(replay::reserve_in_turn(&mut req)).await {
+        Ok(replay) => replay,
+        Err(answer) => return answer,
+    };
+    if replay.is_redelivery() {
+        // Sent again by a sender that did not hear how it ended: not delivered again.
+        read_past_copy(&req, reader).await;
+        return already_delivered(&req);
+    }
     req.route_unsigned_target();
     resolve_transcript_request_tier_fields(&state.mstore, &mut req);
 
@@ -616,16 +631,11 @@ async fn receive<R: tokio::io::AsyncRead + Unpin>(
         return serde_json::json!({ "success": false, "error": format!("agent not found: {target}") });
     }
     let withheld = withheld_reason(&req).is_some();
-    // Signed out or out of quota until a known reset (SPEC_UNRESPONSIVE_AGENTS_2026_10_23.md §5): a
-    // verified sender's message waits for it, files and all (they are read below, then both are held for
-    // up to 24 h); any other is refused before a byte is read, as `reactive::deliver` refuses it.
-    let mut waits_for = None;
-    if let Some(unavailable) = super::jekt_hold::local_target_unavailable(state, &target).await {
-        if !super::jekt_hold::peer_files_wait(&req, withheld) {
-            return super::jekt_hold::hold_for_unavailable(state, auth_via, &req, &unavailable, &mut replay).await;
-        }
-        waits_for = Some(unavailable);
-    }
+    // An agent that can't work now, or one the message is no reason to start: answered or held (`jekt_hold`).
+    let waits_for = match super::jekt_hold::before_files_are_read(state, auth_via, &req, withheld, &mut replay).await {
+        Ok(unavailable) => unavailable,
+        Err(answer) => return answer,
+    };
     // Files over the LAN come only from a verified sender (spec §4.3): refuse
     // the rest before reading a byte, rather than drain what anyone holding
     // the broadcast LAN key chose to upload.
@@ -639,22 +649,16 @@ async fn receive<R: tokio::io::AsyncRead + Unpin>(
         return refused(&req, "files refused: this message was already delivered");
     }
 
-    // A transfer that stalls gives its slot back: what arrived whole is kept.
-    let read = read_files(reader, &files, &tier, derives_on_receipt(&req), withheld);
-    match tokio::time::timeout(TRANSFER_TIMEOUT, read).await {
-        Err(_) => tracing::warn!(target = %target, "jekt files: transfer timed out"),
-        Ok(Err(why)) => {
-            if claimed {
-                release(&msgid);
-            }
-            return refused(&req, format!("files refused: {why}"));
-        }
-        Ok(Ok(())) => {}
+    let read = read_files_in_time(reader, &req, &files, &tier, withheld).await;
+    if claimed && read != Ok(true) {
+        release(&msgid);
     }
-    if let Some(unavailable) = waits_for {
-        // The files that arrived whole are in the store, which keeps them for the hold; the replay
-        // builds what the agent is given for them (`prepare`), and says so for any that didn't arrive.
-        let answer = super::jekt_hold::hold_for_unavailable(state, auth_via, &req, &unavailable, &mut replay).await;
+    match read {
+        Ok(true) => {}
+        Ok(false) => replay.came_in_part(), // sent again with all its files, it is not this one again
+        Err(why) => return refused(&req, format!("files refused: {why}")),
+    }
+    if let Some(answer) = super::jekt_hold::hold_received_files(state, auth_via, &req, waits_for.as_ref(), &mut replay).await {
         if claimed && answer.get("held").and_then(|h| h.as_bool()) != Some(true) {
             release(&msgid);
         }
@@ -669,124 +673,6 @@ async fn receive<R: tokio::io::AsyncRead + Unpin>(
         release(&msgid);
     }
     with_count(serde_json::to_value(&resp).unwrap_or_default(), &req)
-}
-
-/// Take the jekt's files off the body: into the store, or (`withheld`) read
-/// past unstored. `Err` says why the message is refused.
-async fn read_files<R: tokio::io::AsyncRead + Unpin>(
-    reader: &mut R,
-    files: &[jekt_files::JektFile],
-    tier: &str,
-    derive: bool,
-    withheld: bool,
-) -> Result<(), String> {
-    if withheld {
-        // Same machine, full key: read past the files unstored, so the
-        // sender gets this answer rather than a reset connection.
-        let total = files.iter().fold(0u64, |sum, f| sum.saturating_add(f.size));
-        let mut rest = tokio::io::AsyncReadExt::take(reader, total);
-        let _ = tokio::io::copy(&mut rest, &mut tokio::io::sink()).await;
-        return Ok(());
-    }
-    match attachments::get() {
-        Some(svc) => store_files(&svc, files, reader, tier, derive).await,
-        None => Ok(()),
-    }
-}
-
-/// A file in `incoming/` that is removed when dropped, unless taken.
-struct PartFile(Option<std::path::PathBuf>);
-
-impl Drop for PartFile {
-    fn drop(&mut self) {
-        if let Some(path) = self.0.take() {
-            let _ = std::fs::remove_file(path);
-        }
-    }
-}
-
-/// How long to wait for a byte after the last file before taking the body as ended.
-const TRAILING_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
-
-/// Stream each file into the store, keeping the ones whose bytes match
-/// their hash and size. A file that doesn't is dropped, and the list says it
-/// didn't arrive; a stream that ends early leaves the rest missing.
-///
-/// Held to the limits of `tier` here as well as by the caller's manifest
-/// check: nothing is created for a file whose declared size, or the running
-/// total of the message, is over them, and a body that goes on after the last
-/// file is refused. At most the declared bytes of a file are ever written, and
-/// a partial file is removed.
-///
-/// With `derive` unset (the sender is not proven) a file is stored as it
-/// arrived and nothing is read from it: no type sniffing, preview or text.
-async fn store_files<R: tokio::io::AsyncRead + Unpin>(
-    svc: &std::sync::Arc<attachments::Service>,
-    files: &[jekt_files::JektFile],
-    reader: &mut R,
-    tier: &str,
-    derive: bool,
-) -> Result<(), String> {
-    use sha2::Digest;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    jekt_files::check_tier_limits(files, tier)?;
-    let (per_file, per_jekt) = jekt_files::tier_limits(tier).unwrap_or((0, 0));
-    let mut stored = 0u64;
-    for f in files {
-        if f.size > per_file || f.size > per_jekt.saturating_sub(stored) {
-            return Err("more bytes than the limits allow were declared".to_string());
-        }
-        stored += f.size;
-        let tmp = svc.store().new_incoming_path();
-        // Removes the partial file even when the copy is dropped mid-read
-        // (the transfer's deadline); kept only once the store has it.
-        let mut guard = PartFile(Some(tmp.clone()));
-        let copied = async {
-            let mut out = tokio::fs::File::create(&tmp).await?;
-            let mut hasher = sha2::Sha256::new();
-            let mut left = f.size;
-            let mut buf = vec![0u8; 64 * 1024];
-            while left > 0 {
-                let want = buf.len().min(left as usize);
-                let n = reader.read(&mut buf[..want]).await?;
-                if n == 0 {
-                    return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "cut short"));
-                }
-                hasher.update(&buf[..n]);
-                out.write_all(&buf[..n]).await?;
-                left -= n as u64;
-            }
-            out.flush().await?;
-            Ok::<_, std::io::Error>(hex::encode(hasher.finalize()))
-        }
-        .await;
-        match copied {
-            Ok(sha) if sha == f.sha256 => {
-                let placed = if derive {
-                    svc.commit_upload(tmp.clone(), sha, f.name.clone()).await.map(|_| ())
-                } else {
-                    svc.store_undecoded(tmp.clone(), sha, f.name.clone()).await
-                };
-                match placed {
-                    Ok(()) => guard.0 = None,
-                    Err(e) => tracing::warn!(file = %f.name, error = %e.message, "jekt files: received file not stored"),
-                }
-            }
-            Ok(_) => tracing::warn!(file = %f.name, "jekt files: received bytes don't match their hash"),
-            Err(e) => {
-                tracing::warn!(file = %f.name, error = %e, "jekt files: transfer cut short");
-                return Ok(());
-            }
-        }
-    }
-    // The body ends with the last file: a byte after it was not declared.
-    let mut extra = [0u8; 1];
-    if let Ok(Ok(n)) = tokio::time::timeout(TRAILING_WAIT, reader.read(&mut extra)).await {
-        if n > 0 {
-            return Err("more bytes were sent than the message declared".to_string());
-        }
-    }
-    Ok(())
 }
 
 /// Whether a same-machine candidate can take this jekt: any can take a text
@@ -816,18 +702,20 @@ pub(crate) async fn lan_peer_takes(
     auth_key: &str,
     too_old: &mut bool,
     candidate_seen: &mut bool,
+    reach: &mut Reach,
 ) -> Result<bool, serde_json::Value> {
     let Some(files) = req.files.as_deref() else {
         return Ok(true);
     };
     match peer_accepts_files(client, url, auth_key, &req.target_agent).await {
-        Some(true) => {}
-        Some(false) => {
+        Ok(true) => {}
+        Ok(false) => {
             *too_old = true;
             return Ok(false);
         }
-        None => {
+        Err(why) => {
             *candidate_seen = true;
+            *reach = why;
             return Ok(false);
         }
     }
@@ -917,6 +805,14 @@ pub(crate) fn with_count(mut answer: serde_json::Value, req: &InjectionRequest) 
 mod wan_check_tests;
 
 #[cfg(test)]
+#[path = "jekt_files_start_tests.rs"]
+mod start_tests;
+
+#[cfg(test)]
+#[path = "jekt_files_after_start_tests.rs"]
+mod after_start_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::backend::reactive::types::WanInstanceStatus;
@@ -993,6 +889,13 @@ mod tests {
         let mut wan = req_with(f.clone(), &jekt_files::bind_msgid("m", &f), "wan");
         wan.wan_verified = Some(true);
         assert!(!sender_verified(&wan), "a verdict with no instance proves no install");
+        // A host signature counts on the host and channel tiers, where the marker's TRUST reads it, and not on a LAN or WAN
+        // delivery, where it reads `network-claimed`.
+        for (tier, counts) in [("host", true), ("channel", true), ("lan", false), ("wan", false)] {
+            let mut signed = req_with(f.clone(), &jekt_files::bind_msgid("m", &f), tier);
+            signed.sig_verified = Some(true);
+            assert_eq!(sender_verified(&signed), counts, "{tier}");
+        }
     }
 
     #[test]
@@ -1102,9 +1005,11 @@ mod tests {
         let body = framed(&req, &[b"hello", b"wor"]);
         let mut reader = &body[..];
         read_request(&mut reader).await.unwrap();
-        store_files(&receiver, &files, &mut reader, "lan", true).await.unwrap();
+        let whole = store_files(&receiver, &files, &mut reader, "lan", true).await;
+        assert_eq!(whole, Ok(false), "it says that some did not arrive");
         assert!(receiver.store().find_blob(&sha(b"hello")).is_some());
         assert!(receiver.store().find_blob(&sha(b"world")).is_none());
+        assert_eq!(store_files(&receiver, &files, &mut &b"helloworld"[..], "lan", true).await, Ok(true));
         let incoming = d.path().join("attachments").join("incoming");
         let left = std::fs::read_dir(&incoming).map(|r| r.count()).unwrap_or(0);
         assert_eq!(left, 0, "no partial file left behind");
@@ -1323,7 +1228,7 @@ mod tests {
         let req = req_with(f.clone(), &jekt_files::bind_msgid("m", &f), "host");
         let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(2)).build().unwrap();
         let (mut too_old, mut seen) = (false, false);
-        let takes = lan_peer_takes(&client, &req, "http://127.0.0.1:1", "", &mut too_old, &mut seen).await;
+        let takes = lan_peer_takes(&client, &req, "http://127.0.0.1:1", "", &mut too_old, &mut seen, &mut Reach::Known).await;
         assert_eq!(takes.ok(), Some(false));
         assert!(!too_old && seen, "a peer that didn't answer may still be up to date");
     }

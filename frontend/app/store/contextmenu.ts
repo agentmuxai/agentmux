@@ -34,7 +34,13 @@ class ContextMenuModelType {
 
     _convertAndRegisterMenu(menu: ContextMenuItem[]): NativeContextMenuItem[] {
         const nativeMenuItems: NativeContextMenuItem[] = [];
-        for (const item of menu) {
+        // A row of actions has no shape here: each action is a row of its own.
+        const rows = menu.flatMap((item): ContextMenuItem[] =>
+            item.actions
+                ? item.actions.map((a) => ({ label: a.label, icon: a.icon, sublabel: a.shortcut, click: a.click, enabled: a.enabled, visible: item.visible }))
+                : [item],
+        );
+        for (const item of rows) {
             const nativeItem: NativeContextMenuItem = {
                 role: item.role,
                 type: item.type,

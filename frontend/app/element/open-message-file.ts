@@ -14,19 +14,21 @@
 import { atoms, pushNotification } from "@/app/store/global";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { showOpenedPane } from "@/app/util/show-opened-pane";
 import { fireAndForget } from "@/util/util";
 import { t } from "@/app/i18n/i18n";
 
 const NOTICE_MS = 10_000;
 
-export function openMessageFile(path: string, blockId: string | undefined, opts: { floating?: boolean } = {}): void {
+export function openMessageFile(path: string, blockId: string | undefined, opts: { floating?: boolean; line?: number } = {}): void {
     if (!blockId) {
         notify(t("openMessageFile.noPane"));
         return;
     }
     fireAndForget(async () => {
         try {
-            await RpcApi.PaneOpenCommand(TabRpcClient, { view: "editor", file: path, message_of: blockId, tab_id: atoms.activeTabId(), ...(opts.floating ? { floating: true } : {}) }, {});
+            const opened = await RpcApi.PaneOpenCommand(TabRpcClient, { view: "editor", file: path, message_of: blockId, tab_id: atoms.activeTabId(), ...(opts.floating ? { floating: true } : {}), ...(opts.line ? { line: opts.line } : {}) }, {});
+            if (!opts.floating) await showOpenedPane(opened);
         } catch (err) {
             notify(err instanceof Error ? err.message : String(err));
         }

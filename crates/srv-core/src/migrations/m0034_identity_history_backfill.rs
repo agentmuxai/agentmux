@@ -11,12 +11,11 @@
 //! `ensure_history_link` already does the hard part — migrate a real,
 //! pre-existing directory's contents into the global target (never
 //! clobbering an existing entry) and replace it with a junction/symlink —
-//! but it only ever runs at `auth.start` and at ordinary agent spawn
-//! (`identity_auth_dirs::link_history_if_isolated`, called from
-//! `identity/resolver/inject.rs`). A channel that stopped being spawned
-//! into before the fix landed — retired, superseded by a newer dev
-//! branch, or simply abandoned — never spawns again, so that call site
-//! never re-runs for it. Its real `identities/<bundle>/<provider>/<subdir>/`
+//! but it only ever ran at `auth.start` and at ordinary agent spawn
+//! (`identity_auth_dirs::link_history_if_isolated`, since removed). A
+//! channel that stopped being spawned into before the fix landed —
+//! retired, superseded by a newer dev branch, or simply abandoned — never
+//! spawns again, so that call site never ran for it. Its real `identities/<bundle>/<provider>/<subdir>/`
 //! directory is left exactly as it was: live conversation history that
 //! `ClaudeHistoryAdapter`'s per-channel fallback scan can still find and
 //! read (so it isn't *lost*), but that will never be linked into the
@@ -63,10 +62,9 @@
 //! Does not create a link (or the target directory) for a bundle/provider
 //! combination that was never present, which `ensure_history_link` would
 //! otherwise happily do (it unconditionally `create_dir_all`s the
-//! target). Best-effort per entry, matching `link_history_if_isolated`'s
-//! own philosophy: one bundle's I/O error (e.g. a genuine name collision
-//! `ensure_history_link` refuses to resolve automatically) is logged and
-//! skipped, never aborts the sweep for every other bundle.
+//! target). Best-effort per entry: one bundle's I/O error (e.g. a genuine
+//! name collision `ensure_history_link` refuses to resolve automatically)
+//! is logged and skipped, never aborts the sweep for every other bundle.
 //!
 //! Shared store: additive, it links history directories into the shared identities tree; no store schema change.
 

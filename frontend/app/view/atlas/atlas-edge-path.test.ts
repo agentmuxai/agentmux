@@ -3,8 +3,8 @@
 
 import { describe, expect, it } from "vitest";
 import { buildAtlasGraph, type AtlasAgent, type AtlasMachine } from "./atlas-graph";
-import { edgePath, edgePoints, wrappedRoute, type Pt } from "./atlas-edge-path";
-import { GAP_X, GAP_Y, layoutAtlas, layoutBySeat, NODE_H, NODE_W, type PaneShape } from "./atlas-layout";
+import { edgePoints, type Pt } from "./atlas-edge-path";
+import { GAP_Y, fitMap, gapsAt, NODE_H, NODE_W, type PaneShape } from "./atlas-layout";
 
 const machine = (key: string): AtlasMachine => ({ key, title: key, badge: "LAN", platform: null, stale: false, seenAtMs: null });
 function agent(name: string, lead?: string): AtlasAgent {
@@ -25,36 +25,33 @@ function agent(name: string, lead?: string): AtlasAgent {
     } as unknown as AtlasAgent;
 }
 
-describe("wrappedRoute", () => {
+describe("a line to a report", () => {
     const lead: Pt = { x: 400, y: 0 };
+    const squareOnly = (pts: readonly Pt[]) => pts.slice(1).every((p, i) => p.x === pts[i].x || p.y === pts[i].y);
 
-    it("leaves a line the layout did not say is wrapped as the curve it always was, however far down the report stands", () => {
-        const under: Pt = { x: 300, y: NODE_H + GAP_Y };
-        // A report on another machine, or of another lead, can stand rows below: that line is still the curve.
-        const far: Pt = { x: 900, y: NODE_H + GAP_Y + 3 * (NODE_H + 24) };
-        expect(edgePath(lead, under)).toMatch(/^M\S+ C/);
-        expect(edgePath(lead, far)).toMatch(/^M\S+ C/);
-        expect(edgePath(lead, far, true)).not.toMatch(/ C/);
+    it("goes down, along the middle of the gap under the lead, and down to one on the next row", () => {
+        const pts = edgePoints(lead, { x: 100, y: NODE_H + GAP_Y });
+        expect(pts).toEqual([
+            { x: 400 + NODE_W / 2, y: NODE_H },
+            { x: 400 + NODE_W / 2, y: NODE_H + GAP_Y / 2 },
+            { x: 100 + NODE_W / 2, y: NODE_H + GAP_Y / 2 },
+            { x: 100 + NODE_W / 2, y: NODE_H + GAP_Y },
+        ]);
+        expect(edgePoints(lead, { x: 400, y: NODE_H + GAP_Y })).toHaveLength(2);
     });
 
-    it("runs a wrapped report's line along the gap above the first row, down the gap left of its column, into its left side", () => {
-        const wrapped: Pt = { x: 300, y: NODE_H + GAP_Y + NODE_H + 24 };
-        const route = wrappedRoute(lead, wrapped);
-        expect(route[0]).toEqual({ x: lead.x + NODE_W / 2, y: NODE_H });
-        expect(route.at(-1)).toEqual({ x: wrapped.x, y: wrapped.y + NODE_H / 2 });
-        // The vertical run is in the gap left of the column, 7 px from the card.
-        const rail = route.filter((p) => p.x === wrapped.x - GAP_X / 2);
-        expect(rail.length).toBe(2);
-        expect(edgePath(lead, wrapped, true)).toContain("Q");
-    });
-
-    it("has no sideways run when the gap left of the column is straight under the lead", () => {
-        const wrapped: Pt = { x: lead.x + NODE_W / 2 + GAP_X / 2, y: NODE_H + GAP_Y + NODE_H + 24 };
-        const route = wrappedRoute(lead, wrapped);
-        // Down from the lead, then the short stub into the card: no run along the top of the first row.
-        expect(route).toHaveLength(3);
-        expect(route[0].x).toBe(route[1].x);
-        expect(route[1].y).toBe(route[2].y);
+    // Outside the section's outline it would read as a line to another computer.
+    it("goes down beside the column of one on a later row, between the card and the section's outline", () => {
+        for (const spread of [1, 0.4, 2]) {
+            const gaps = gapsAt(spread);
+            const to: Pt = { x: 300, y: NODE_H + gaps.level + 3 * NODE_H };
+            const pts = edgePoints(lead, to, true, gaps);
+            expect(squareOnly(pts)).toBe(true);
+            expect(pts.at(-1)).toEqual({ x: to.x, y: to.y + NODE_H / 2 });
+            const rail = pts.at(-2)!.x;
+            expect(rail).toBeLessThan(to.x);
+            expect(rail).toBeGreaterThan(to.x - gaps.side);
+        }
     });
 });
 
@@ -70,11 +67,24 @@ function along(route: readonly Pt[]): Pt[] {
     return out;
 }
 
+describe("a line up in one column", () => {
+    it("runs up at the right of both cards, clear of the line down between them", () => {
+        const upper: Pt = { x: 100, y: 0 };
+        const lower: Pt = { x: 100, y: NODE_H + GAP_Y };
+        const route = edgePoints(lower, upper);
+        expect(route[0]).toEqual({ x: lower.x + NODE_W, y: lower.y + NODE_H / 2 });
+        expect(route.at(-1)).toEqual({ x: upper.x + NODE_W, y: upper.y + NODE_H / 2 });
+        for (const p of along(route)) expect(p.x).toBeGreaterThanOrEqual(upper.x + NODE_W);
+    });
+});
+
 describe("the lines of a wrapped fleet", () => {
     const wideLeaders = () => {
         const agents: AtlasAgent[] = [agent("agentx"), agent("agenty")];
         for (let i = 0; i < 5; i++) agents.push(agent(`x${i}`, "agentx"));
         for (let i = 0; i < 9; i++) agents.push(agent(`y${i}`, "agenty"));
+        // Some of the reports lead others, and one of those as well.
+        for (let i = 0; i < 4; i++) agents.push(agent(`z${i}`, `y${i % 2}`), agent(`q${i}`, "z1"));
         return buildAtlasGraph([machine("m")], agents);
     };
     const panes: PaneShape[] = [
@@ -85,29 +95,53 @@ describe("the lines of a wrapped fleet", () => {
 
     it("cross no card, in either layout, in any of the panes", () => {
         const g = wideLeaders();
-        for (const layout of [layoutAtlas, layoutBySeat]) {
+        for (const mode of ["machine", "seat"] as const) {
             for (const pane of panes) {
-                const l = layout(g, pane);
+                const l = fitMap(g, mode, pane).layout;
                 let wrappedSeen = 0;
+                const crossed = new Set<string>();
                 for (const e of g.edges) {
                     const from = l.nodes.get(e.from);
                     const to = l.nodes.get(e.to);
                     if (!from || !to) continue;
-                    if (l.wrapped.get(e.to) !== e.from) continue;
-                    const route = wrappedRoute(from, to);
-                    wrappedSeen++;
+                    const wrapped = l.wrapped.get(e.to) === e.from;
+                    const route = edgePoints(from, to, wrapped, l.gaps, wrapped && l.atRight.has(e.to));
+                    if (wrapped) wrappedSeen++;
                     for (const p of along(route)) {
                         for (const [key, n] of l.nodes) {
                             const inside = p.x > n.x + 1 && p.x < n.x + NODE_W - 1 && p.y > n.y + 1 && p.y < n.y + NODE_H - 1;
-                            expect(inside, `${e.from}→${e.to} crosses ${key}`).toBe(false);
+                            if (inside) crossed.add(`${e.from}→${e.to} crosses ${key}`);
                         }
                     }
                 }
+                expect([...crossed]).toEqual([]);
                 // The narrow panes do wrap, so this tests something.
                 if (pane.w === 640) expect(wrappedSeen).toBeGreaterThan(0);
             }
         }
     });
+});
+
+// On one upright the lower lead's line goes on into the other's, and that one's reports read as the lower lead's.
+it("never draws the lines of two leads down one upright, where a lead's reports stand over more of its own lead's", () => {
+    const agents = [agent("top")];
+    for (let i = 0; i < 9; i++) agents.push(agent(`t${i}`, "top"));
+    for (let i = 0; i < 12; i++) agents.push(agent(`r${i}`, `t${i % 3}`));
+    const g = buildAtlasGraph([machine("m")], agents);
+    let right = 0;
+    for (const mode of ["machine", "seat"] as const) {
+        for (const pane of [{ w: 430, h: 900 }, { w: 640, h: 900 }, { w: 900, h: 700 }]) {
+            const l = fitMap(g, mode, pane).layout;
+            right += l.atRight.size;
+            const uprights = g.edges.flatMap((e) => {
+                const pts = edgePoints(l.nodes.get(e.from)!, l.nodes.get(e.to)!, l.wrapped.get(e.to) === e.from, l.gaps, l.atRight.has(e.to));
+                return pts.slice(1).flatMap((p, i) => (p.x === pts[i].x ? [{ lead: e.from, x: p.x, y1: pts[i].y, y2: p.y }] : []));
+            });
+            const shared = uprights.filter((a) => uprights.some((b) => a.lead !== b.lead && a.x === b.x && a.y1 < b.y2 && b.y1 < a.y2));
+            expect(shared, `${mode} ${pane.w}`).toEqual([]);
+        }
+    }
+    expect(right).toBeGreaterThan(0);
 });
 
 describe("which reports the layout says it wrapped", () => {
@@ -118,7 +152,7 @@ describe("which reports the layout says it wrapped", () => {
     };
 
     it("names only reports on a later row than the one under their lead, with their lead", () => {
-        const l = layoutAtlas(g(), { w: 640, h: 1700 });
+        const l = fitMap(g(), "machine", { w: 340, h: 1700 }).layout;
         expect(l.wrapped.size).toBeGreaterThan(0);
         const lead = l.nodes.get("m/agenty")!;
         for (const [report, leadKey] of l.wrapped) {
@@ -128,22 +162,6 @@ describe("which reports the layout says it wrapped", () => {
     });
 
     it("is empty when every lead's reports stand in one row", () => {
-        expect(layoutAtlas(g(), { w: 4000, h: 1500 }).wrapped.size).toBe(0);
-        expect(layoutAtlas(g()).wrapped.size).toBe(0);
-    });
-});
-
-describe("edgePoints", () => {
-    it("runs from the lead's bottom to the report's top, as a curve through the gap between", () => {
-        const pts = edgePoints({ x: 0, y: 0 }, { x: 300, y: 100 });
-        expect(pts[0]).toEqual({ x: NODE_W / 2, y: NODE_H });
-        expect(pts.at(-1)).toEqual({ x: 300 + NODE_W / 2, y: 100 });
-        expect(pts.length).toBeGreaterThan(8);
-    });
-
-    it("is a wrapped report's own route when the layout says it wrapped", () => {
-        const from = { x: 0, y: 0 };
-        const to = { x: 300, y: 200 };
-        expect(edgePoints(from, to, true)).toEqual(wrappedRoute(from, to));
+        expect(fitMap(g(), "machine", { w: 4000, h: 1500 }).layout.wrapped.size).toBe(0);
     });
 });

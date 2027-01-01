@@ -21,7 +21,6 @@ type AttentionLook = {
     yes?: string;
     answer: "done" | "approve";
     no: string;
-    /** A Back button first: the way out of a navigation the pane stopped. */
     back?: boolean;
     /** Show the address the request is about. */
     showUrl?: boolean;
@@ -37,16 +36,6 @@ export function attentionLook(a: BrowserAttention): AttentionLook {
         // The person must do something an agent cannot (spec §4): one Done, and a Cancel.
         case "handoff":
             return { promptClass: cls("browser.handoff"), density: "comfortable", yes: "Done", answer: "done", no: "Cancel" };
-        // A page asking to leave the pane's sites: Block is the safe answer there.
-        case "navigation":
-            return {
-                promptClass: cls("browser.navigation"),
-                density: "compact",
-                yes: "Allow",
-                answer: "approve",
-                no: "Block",
-                showUrl: true,
-            };
         // Why a navigation didn't load; nothing waits on it
         // (REPORT_BROWSER_PANE_BLANK_AFTER_BLOCKED_SIGN_IN_REDIRECT_RCA_2026_10_16.md §6.2).
         case "notice":

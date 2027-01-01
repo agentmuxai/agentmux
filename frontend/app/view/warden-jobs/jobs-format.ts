@@ -112,13 +112,19 @@ const REASON_KEYS: Record<string, string> = {
     paused: "swarm.supervisor.action.paused",
     paused_all: "jobsFormat.reason.pauseAll",
     app_not_running: "jobsFormat.reason.appOff",
+    computer_asleep: "jobsFormat.reason.asleep",
     target_missing: "swarm.cron.noTarget",
     target_stopped: "swarm.cron.notRunning",
+    held: "drone.runs.waitingForAgent",
+    stopped: "jobsFormat.reason.stopped",
+    drone_changed: "jobsFormat.reason.droneChanged",
     superseded: "jobsFormat.reason.superseded",
+    passed_on: "jobsFormat.reason.passedOn",
     expired: "jobsFormat.reason.expired",
     overlap: "jobsFormat.reason.overlap",
     group_busy: "jobsFormat.reason.groupBusy",
     delay_wait: "jobsFormat.reason.delayWait",
+    max_fires: "jobsFormat.reason.maxRuns",
     rate: "jobsFormat.reason.rate",
     job_cap: "jobsFormat.reason.jobCap",
     account_cap: "jobsFormat.reason.accountCap",
@@ -186,6 +192,10 @@ function pendingBadge(run: JobRunRow, withWhy: (s: string) => string): RunBadge 
     if (run.failed) {
         const label = t("jobsFormat.run.missed");
         return { label, tone: "error", detail: withWhy(label), hollow: false };
+    }
+    if (run.ended_at_ms != null && run.reason === "passed_on") {
+        const label = t("jobsFormat.run.passedOn");
+        return { label, tone: "neutral", detail: withWhy(label), hollow: false };
     }
     if (run.ended_at_ms != null) {
         return { label: t("jobsFormat.run.replaced"), tone: "neutral", detail: withWhy(t("jobsFormat.run.notRun")), hollow: true };

@@ -11,7 +11,7 @@ use std::io::{Seek, Write};
 
 use serde_json::Value;
 
-use super::definition::{PortableDefinition, RouteChoice};
+use super::definition::{LeftOut, PortableDefinition, RouteChoice, MAX_INSTRUCTIONS_BYTES};
 use super::manifest::{AgentInfo, Manifest, Source};
 use super::writer::{ArchiveWriter, Signer};
 use super::{transcript_md, ArchiveError, Limits};
@@ -28,7 +28,13 @@ const MAX_TRANSCRIPT_BYTES: usize = 20 << 20;
 /// The least of a session that is worth carrying as its newest part; a smaller room is left unused.
 const MIN_TAIL_BYTES: i64 = 1 << 20;
 /// What the archive keeps free beyond the conversation: the readable file, the continuity state, the manifest.
-const HISTORY_RESERVE_BYTES: u64 = 64 << 20;
+pub const HISTORY_RESERVE_BYTES: u64 = 64 << 20;
+
+/// The room left for conversation after `already_written` bytes (the definition and memory files) and the
+/// reserve for the readable conversation, continuity state and manifest are set aside.
+pub fn conversation_room(limits: Limits, already_written: u64) -> i64 {
+    limits.max_total_bytes.saturating_sub(already_written).saturating_sub(HISTORY_RESERVE_BYTES) as i64
+}
 
 /// What to put in.
 #[derive(Debug, Clone)]
@@ -38,6 +44,9 @@ pub struct Options {
     /// Also withhold anything shaped like a key or token (a saved file; not a move, which would change tool output
     /// the agent may rely on).
     pub scrub_shape: bool,
+    /// A hand-over: the computer the agent is going to (`a file` when it goes by file). The file then carries the mark that says
+    /// the agent does not run where it was made; absent, it is a copy of an agent that may keep running.
+    pub hand_over_to: Option<String>,
     pub app_version: String,
     pub instance_id: String,
     pub host_hint: String,
@@ -88,7 +97,12 @@ pub(crate) fn build_in_pieces<W: Write + Seek>(
     let mut w = ArchiveWriter::new(out, limits);
     let mut warnings = Vec::new();
 
-    let route = crate::backend::model_gateway::launch::choice_of(inputs.mstore, &def.id).map(|c| RouteChoice { route: c.route, model: c.model });
+    // Export and move refuse a route that can't be read before they get here; a retirement still writes its file.
+    let saved = crate::backend::model_gateway::launch::saved_choice(inputs.mstore, &def.id).unwrap_or_else(|e| {
+        warnings.push(format!("the saved model route can't be read ({e}), so none is in the file"));
+        None
+    });
+    let route = saved.map(|c| RouteChoice { route: c.route, model: c.model });
     // The seat lives in the shared definition record, not in the row a channel's store returns.
     let mut stored = def.clone();
     if stored.seat.is_none() {
@@ -100,11 +114,23 @@ pub(crate) fn build_in_pieces<W: Write + Seek>(
     if inputs.mstore.agent_cli_source_get(&def.id) == AgentCliSource::System {
         portable.cli_source = Some(CLI_SOURCE_SYSTEM.to_string());
     }
+    let look = |content_type: &str| inputs.mstore.agent_content_get(&def.id, content_type).ok().flatten().map(|c| c.content.trim().to_string()).filter(|c| !c.is_empty());
+    portable.color = look("ui:color");
+    portable.backdrop = look(crate::backend::agent_backdrop::CONTENT_TYPE);
     // Text a person wrote into the definition is cleaned like memory and history: a held value or a key-shaped word in the
     // description does not leave in the file.
     portable.description = clean(&portable.description, opts);
     portable.branch_label = clean(&portable.branch_label, opts);
+    // An agent made from a template has the template as its parent. That is no fork or worker: nothing is left behind.
+    if inputs.mstore.agent_def_get(&portable.parent_id).ok().flatten().is_some_and(|parent| parent.is_seeded == 1) {
+        portable.parent_id.clear();
+    }
+    add_instructions(&mut portable, def, inputs, opts, &mut warnings);
     w.add_bytes("agent.json", &portable.to_json()?)?;
+    add_initiatives(&mut w, def, inputs, opts)?;
+    if let Some(to) = &opts.hand_over_to {
+        w.add_bytes(super::manifest::HANDOVER_PART, &serde_json::to_vec(&serde_json::json!({ "to": to })).map_err(|e| ArchiveError::Io(e.to_string()))?)?;
+    }
 
     let memory_files = if opts.memory { add_memory(&mut w, def, inputs, opts, &mut warnings)? } else { 0 };
     let sessions = if opts.history { add_history(&mut w, def, inputs, opts, (limits, piece), &mut warnings)? } else { 0 };
@@ -113,6 +139,50 @@ pub(crate) fn build_in_pieces<W: Write + Seek>(
     let source = Source { instance_id: opts.instance_id.clone(), host_hint: opts.host_hint.clone(), app_version: opts.app_version.clone(), os: std::env::consts::OS.to_string() };
     let (manifest, out) = w.finish(info, source, agentmux_common::time::now_ms(), signer)?;
     Ok((Report { manifest, warnings, memory_files, sessions }, out))
+}
+
+/// Its initiatives are the agent's, so they go with it, their words cleaned like the rest of what a person wrote.
+fn add_initiatives<W: Write + Seek>(w: &mut ArchiveWriter<W>, def: &AgentDefinition, inputs: &Inputs<'_>, opts: &Options) -> Result<(), ArchiveError> {
+    use crate::backend::supervisor::initiative;
+    let Some(mut carried) = initiative::carried(inputs.mstore, &def.id) else { return Ok(()) };
+    for one in &mut carried {
+        one.name = clean(&one.name, opts);
+        one.aim = clean(&one.aim, opts);
+        one.signs = clean(&one.signs, opts);
+    }
+    w.add_bytes(initiative::ARCHIVE_PART, &serde_json::to_vec(&carried).map_err(|e| ArchiveError::Io(e.to_string()))?)?;
+    Ok(())
+}
+
+/// Puts the agent's own instructions into its definition, and names what it has that the file does not carry: an
+/// agent that arrives without them no longer behaves as it did, and nobody would be told.
+fn add_instructions(portable: &mut PortableDefinition, def: &AgentDefinition, inputs: &Inputs<'_>, opts: &Options, warnings: &mut Vec<String>) {
+    match inputs.mstore.agent_content_get_all(&def.id) {
+        Err(e) => warnings.push(format!("its own instructions could not be read and are not carried: {e}")),
+        Ok(contents) => {
+            for content in contents.iter().filter(|c| !c.content.trim().is_empty()) {
+                let slot = match content.content_type.as_str() {
+                    "soul" => &mut portable.soul,
+                    "agentmd" => &mut portable.agentmd,
+                    _ => continue,
+                };
+                let text = clean(&content.content, opts);
+                if text.len() > MAX_INSTRUCTIONS_BYTES {
+                    warnings.push(format!("its {} instructions are larger than 256 KiB and are not carried", content.content_type));
+                } else {
+                    *slot = Some(text);
+                }
+            }
+        }
+    }
+    let left = LeftOut {
+        skills: inputs.mstore.agent_skill_list(&def.id).map_or(0, |s| s.len()),
+        instruction_sets: inputs.mstore.agent_bundle_ids(&def.id).map_or(0, |s| s.len()),
+    };
+    if let Some(what) = left.words() {
+        warnings.push(format!("not carried: its {what}; add them again where it arrives"));
+        portable.left_out = Some(left);
+    }
 }
 
 fn add_memory<W: Write + Seek>(w: &mut ArchiveWriter<W>, def: &AgentDefinition, inputs: &Inputs<'_>, opts: &Options, warnings: &mut Vec<String>) -> Result<usize, ArchiveError> {
@@ -153,7 +223,7 @@ fn add_history<W: Write + Seek>(w: &mut ArchiveWriter<W>, def: &AgentDefinition,
     let found = conversations(store, &def.id).map_err(io)?;
     // What the archive can still take, less what the readable file, the continuity state and the signature need. The whole
     // conversation goes in unless the archive's own ceiling stops it, and then the newest part does, said in the warnings.
-    let mut room = limits.max_total_bytes.saturating_sub(w.total_bytes()).saturating_sub(HISTORY_RESERVE_BYTES) as i64;
+    let mut room = conversation_room(limits, w.total_bytes());
     // One piece of a session is in memory at a time: it is rendered, written to the file and turned into its readable piece
     // (the newest piece only, for a long one), and dropped before the next is read.
     let mut pieces: Vec<String> = Vec::new();
@@ -245,7 +315,7 @@ fn add_history<W: Write + Seek>(w: &mut ArchiveWriter<W>, def: &AgentDefinition,
 fn clean(text: &str, opts: &Options) -> String {
     let text = withhold::text(text);
     if opts.scrub_shape {
-        agentmux_common::secret_shape::scrub(&text)
+        super::word_scrub::scrub(&text)
     } else {
         text.into_owned()
     }
@@ -261,7 +331,7 @@ pub fn scrub_lines(compact: String) -> String {
                 scrub_value(&mut v);
                 out.push_str(&v.to_string());
             }
-            Err(_) => out.push_str(&agentmux_common::secret_shape::scrub(line)),
+            Err(_) => out.push_str(&super::word_scrub::scrub(line)),
         }
         out.push_str("\n");
     }
@@ -305,7 +375,7 @@ pub(super) fn tail_of(piece: &str, max: usize) -> &str {
 fn scrub_value(v: &mut Value) {
     match v {
         Value::String(s) => {
-            let cleaned = agentmux_common::secret_shape::scrub(s);
+            let cleaned = super::word_scrub::scrub(s);
             if cleaned != *s {
                 *s = cleaned;
             }

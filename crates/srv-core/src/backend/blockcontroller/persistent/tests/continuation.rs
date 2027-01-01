@@ -441,6 +441,32 @@ fn an_archived_conversation_is_not_carried_into_a_fresh_session() {
     assert_eq!(packet_from(&local, zone.as_deref().map(|z| (&global, z))), None);
 }
 
+/// The weekly sweep archives an agent that was only left alone. Nobody ended its conversation, and the pane shows
+/// it again with the agent's next line: the next session is given the record.
+#[test]
+fn a_conversation_the_sweep_archived_is_carried_into_the_next_session() {
+    use super::super::resume_retry::global_prior_zone;
+    let mark_idle = |store: &crate::backend::storage::store::Store| {
+        let mut block: crate::backend::obj::Block = store.get("block").unwrap().unwrap();
+        block.meta.insert(crate::backend::session_archive::META_SESSION_ARCHIVED_IDLE.to_string(), serde_json::json!(true));
+        store.update(&mut block).unwrap();
+    };
+    let local = FileStore::open_in_memory().unwrap();
+    let global = FileStore::open_in_memory().unwrap();
+    write_agent_zone(&global, &stream(&[r#"{"type":"user","message":{"role":"user","content":"what we agreed last week"}}"#]));
+
+    let left_alone = store_with_block(Some("d76da857"), Some(1_790_000_000_000));
+    mark_idle(&left_alone);
+    let zone = global_prior_zone(Some(&left_alone), "block");
+    let packet = packet_from(&local, zone.as_deref().map(|z| (&global, z))).expect("the record is carried");
+    assert!(packet.contains("what we agreed last week"), "{packet}");
+
+    // A quick launch has no conversation of its own there: every pane of the provider writes to that zone.
+    let quick_launch = store_with_block(Some("claude"), Some(1_790_000_000_000));
+    mark_idle(&quick_launch);
+    assert_eq!(global_prior_zone(Some(&quick_launch), "block"), None);
+}
+
 /// A task the agent holds on the Kanban's own store (a build with a work store of its own keeps the
 /// queue's claims there, not in the identity store) is part of what the retried resume carries.
 #[test]

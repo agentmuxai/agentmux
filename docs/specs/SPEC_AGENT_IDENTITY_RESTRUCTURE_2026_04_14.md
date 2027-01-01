@@ -138,7 +138,7 @@ available for prompt templates via `AGENTMUX_AGENT_DISPLAY`.
 The claw host template (in the private claw repo) already
 uses `{{AGENT_DISPLAY}}` — this spec doesn't touch that, but once the
 AgentMux seed → claw bridge lands (see the sibling report
-[`docs/analysis/agentx-git-identity-2026-04-14.md`](../analysis/agentx-git-identity-2026-04-14.md)), claw can source
+`agentx-git-identity-2026-04-14.md`), claw can source
 `AGENT_DISPLAY` from `AGENTMUX_AGENT_DISPLAY` and stay stable through
 renames.
 
@@ -347,7 +347,7 @@ changes; step 4 is the external-identity coupling.
   from `AGENTMUX_AGENT_DISPLAY` instead of hardcoding the agent name.
   (Separate PR on the claw side — out of scope for AgentMux but
   tracked in the migration notes.)
-- Add a section to [`docs/analysis/agentx-git-identity-2026-04-14.md`](../analysis/agentx-git-identity-2026-04-14.md)
+- Add a section to `agentx-git-identity-2026-04-14.md`
   that cross-references this spec — once slug lands, claw can trust
   that `~/.agentmux/agents/<slug>/` never moves.
 - Write a short "How to rename an agent" note in the main README.
@@ -487,4 +487,4 @@ After all five steps land:
 
 **Docs:**
 - `README.md` — how to rename
-- [`docs/analysis/agentx-git-identity-2026-04-14.md`](../analysis/agentx-git-identity-2026-04-14.md) — cross-reference
+- `agentx-git-identity-2026-04-14.md` — cross-reference

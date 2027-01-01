@@ -1,5 +1,8 @@
+import { relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, mergeConfig, type UserConfig } from "vitest/config";
+import { BaseSequencer, type TestSpecification } from "vitest/node";
+import { dealShards, weightOf } from "./test/shard-balance";
 import { JSDOM_TS_TESTS } from "./test/jsdom-ts-tests";
 import viteConfig from "./vite.config";
 
@@ -37,6 +40,25 @@ const EXCLUDE = [
 // A file's own `// @vitest-environment` line still wins over its project.
 const JSDOM_INCLUDE = ["**/*.test.tsx", ...JSDOM_TS_TESTS];
 
+// The tests of scripts/ start processes (node, git, bash) and write large files: on a loaded runner one can take many
+// seconds, past vitest's 5.
+const SCRIPT_INCLUDE = ["scripts/**/*.{test,spec}.?(c|m)[jt]s"];
+
+// `--shard` deals the files by what they cost (test/shard-balance.ts) instead of by a hash of their path.
+class BalancedSequencer extends BaseSequencer {
+    override async shard(files: TestSpecification[]): Promise<TestSpecification[]> {
+        const { index, count } = this.ctx.config.shard!;
+        const path = (f: TestSpecification) => relative(this.ctx.config.root, f.moduleId).replaceAll("\\", "/");
+        const dealt = dealShards(
+            files,
+            count,
+            (f) => `${f.project.name}:${path(f)}`,
+            (f) => weightOf(path(f), f.project.name)
+        );
+        return dealt[index - 1];
+    }
+}
+
 export default mergeConfig(
     viteConfig as UserConfig,
     defineConfig({
@@ -45,6 +67,7 @@ export default mergeConfig(
         },
         test: {
             reporters: ["verbose", "junit"],
+            sequence: { sequencer: BalancedSequencer },
             outputFile: {
                 junit: "test-results.xml",
             },
@@ -54,7 +77,18 @@ export default mergeConfig(
                     test: {
                         name: "node",
                         environment: "node",
-                        exclude: [...EXCLUDE, ...JSDOM_INCLUDE],
+                        exclude: [...EXCLUDE, ...JSDOM_INCLUDE, ...SCRIPT_INCLUDE],
+                    },
+                },
+                {
+                    extends: true,
+                    test: {
+                        name: "scripts",
+                        environment: "node",
+                        include: SCRIPT_INCLUDE,
+                        exclude: EXCLUDE,
+                        testTimeout: 30_000,
+                        hookTimeout: 30_000,
                     },
                 },
                 {

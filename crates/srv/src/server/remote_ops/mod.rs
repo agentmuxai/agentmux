@@ -30,6 +30,8 @@ mod move_key_request;
 mod move_ops;
 mod moved_ops;
 pub(crate) mod op;
+pub(crate) mod peer_agents;
+pub(crate) mod peer_tasks;
 mod disk_cleanup_op;
 pub(crate) mod log_ops;
 pub(crate) mod receive;
@@ -44,10 +46,17 @@ mod sync_rewind;
 pub(crate) mod vault_share;
 
 /// An op that is read, from both sides, with no audit row: a read of the Audit, which asks again every few seconds while it
-/// is shown, and the question of what Vaults a machine offers (`sync.offers`), which a machine asks of each of the person's
+/// is shown; the tasks of a machine's agents (`tasks.by_agent`), which the Atlas map asks for as often while it is open; and
+/// the question of what Vaults a machine offers (`sync.offers`), which a machine asks of each of the person's
 /// others every few minutes and which changes nothing. The joins, membership changes and record pushes it leads to are audited.
 pub(super) fn leaves_no_audit_row(op: &str) -> bool {
-    op == crate::backend::audit_query::peers::QUERY_OP || op == "sync.offers"
+    op == crate::backend::audit_query::peers::QUERY_OP || op == peer_tasks::OP || op == "sync.offers"
+}
+
+/// [`leaves_no_audit_row`] on the machine that asks. The tasks of a machine's agents are left out only when the map asks: an agent
+/// that reads them itself leaves its row, as with any other read of a board (`tasks.list`).
+fn sent_with_no_audit_row(op: &str, by_agent: bool) -> bool {
+    leaves_no_audit_row(op) && !(by_agent && op == peer_tasks::OP)
 }
 mod sync_ops;
 pub(crate) mod tasks;
@@ -149,25 +158,33 @@ pub(crate) struct Op {
     /// and the receiver both read it from here, the receiver before it verifies anything, so the
     /// unsigned op name only bounds the work.
     pub max_params: usize,
+    /// Running it a second time changes nothing, so no answer is kept for a repeat: it takes no room in the receiver's
+    /// table of answers. A move's chunk is one, stored by its index.
+    pub safe_to_repeat: bool,
 }
 
 impl Op {
     pub(crate) const fn read(run: OpFn) -> Self {
-        Self { run, changes_state: false, needs_approved_install: false, max_params: crate::server::remote_ops::op::MAX_PARAMS_BYTES }
+        Self { run, changes_state: false, needs_approved_install: false, max_params: crate::server::remote_ops::op::MAX_PARAMS_BYTES, safe_to_repeat: false }
     }
 
     /// A read that returns personal data: refused (`needs_certificate`, `install_not_trusted`) to
     /// a peer that is only first-seen, as a write is.
     pub(crate) const fn read_personal(run: OpFn) -> Self {
-        Self { run, changes_state: false, needs_approved_install: true, max_params: crate::server::remote_ops::op::MAX_PARAMS_BYTES }
+        Self { run, changes_state: false, needs_approved_install: true, max_params: crate::server::remote_ops::op::MAX_PARAMS_BYTES, safe_to_repeat: false }
     }
 
     pub(crate) const fn write(run: OpFn) -> Self {
-        Self { run, changes_state: true, needs_approved_install: true, max_params: crate::server::remote_ops::op::MAX_PARAMS_BYTES }
+        Self { run, changes_state: true, needs_approved_install: true, max_params: crate::server::remote_ops::op::MAX_PARAMS_BYTES, safe_to_repeat: false }
     }
 
     pub(crate) const fn with_max_params(mut self, max_params: usize) -> Self {
         self.max_params = max_params;
+        self
+    }
+
+    pub(crate) const fn safe_to_repeat(mut self) -> Self {
+        self.safe_to_repeat = true;
         self
     }
 }
@@ -187,6 +204,8 @@ pub(crate) fn lookup(op: &str) -> Option<Op> {
         // So does reading it: a task's text and result are the workspace's own, and a first-seen pin is thin.
         "tasks.enqueue" => Op::write(|state, caller, params| Box::pin(tasks::enqueue(state, caller, params))),
         "tasks.list" => Op::read_personal(|state, caller, params| Box::pin(tasks::list(state, caller, params))),
+        // The same trust for the few words of each task the Atlas map shows (`peer_tasks::OP`).
+        "tasks.by_agent" => Op::read_personal(|state, caller, params| Box::pin(peer_tasks::by_agent(state, caller, params))),
         // The signed-in accounts here with quota, and moving an agent to one. The listing has account
         // emails and a switch changes state: both need a certificate from an approved install.
         "identity.accounts" => Op::read_personal(|state, caller, params| Box::pin(identity_ops::accounts(state, caller, params))),
@@ -222,7 +241,7 @@ pub(crate) fn lookup(op: &str) -> Option<Op> {
         // collection named. A push and a membership offer carry a batch, so they take more params than the default.
         "agent.move.preflight" => Op::write(|state, caller, params| Box::pin(move_ops::preflight(state, caller, params))),
         "agent.move.offer" => Op::write(|state, caller, params| Box::pin(move_ops::offer(state, caller, params))),
-        "agent.move.chunk" => Op::write(|state, caller, params| Box::pin(move_ops::chunk(state, caller, params))).with_max_params(move_ops::MAX_CHUNK_PARAMS),
+        "agent.move.chunk" => Op::write(|state, caller, params| Box::pin(move_ops::chunk(state, caller, params))).with_max_params(move_ops::MAX_CHUNK_PARAMS).safe_to_repeat(),
         "agent.moved" => Op::write(|state, caller, params| Box::pin(moved_ops::moved(state, caller, params))),
         "agent.move.commit" => Op::write(|state, caller, params| Box::pin(move_ops::commit(state, caller, params))),
         "agent.move.status" => Op::write(|state, caller, params| Box::pin(move_ops::status(state, caller, params))),
@@ -272,5 +291,7 @@ pub(crate) fn enabled(state: &AppState) -> bool {
     state.config_watcher.get_settings().network_remote_ops != Some(false)
 }
 
+#[cfg(test)]
+mod receive_limits_tests;
 #[cfg(test)]
 mod tests;

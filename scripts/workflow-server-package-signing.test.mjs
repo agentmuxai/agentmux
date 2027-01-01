@@ -130,7 +130,7 @@ describe("build-server-package.yml: the hand-offs are bound", () => {
         expect(check).toBeLessThan(pack.findIndex((x) => /^Pack/.test(x)));
         const step = stepsOf("pack-macos")[check];
         expect(step).toContain("TEAM: ${{ vars.APPLE_TEAM_ID }}");
-        expect(step).toMatch(/\[ "\$\(find signed -mindepth 1 \| wc -l \| tr -d ' '\)" = 4 \]/);
+        expect(step).toMatch(/\[ "\$\(find signed -mindepth 1 \| wc -l \| tr -d ' '\)" = 5 \]/);
         expect(step).toContain("certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] =");
         expect(step).toContain("identifier \"ai.agentmux.srv\" and ");
         expect(step).toMatch(/codesign --verify --strict -R "=\$req" "\$f"/);
@@ -147,12 +147,12 @@ describe("build-server-package.yml: the hand-offs are bound", () => {
 describe("build-server-package.yml: what a signing run builds", () => {
     it("the plan names the commit of the run for a run that signs, and the checkouts take it from the plan", () => {
         const plan = stepsOf("plan").find((s) => /id: sign/.test(s));
-        expect(plan).toMatch(/if \[ "\$allowed" = true \]; then build_ref="\$RUN_SHA"; else build_ref="\$\{BUILD_REF:-\$RUN_SHA\}"; fi/);
-        expect(plan).toMatch(/echo "build_ref=\$build_ref" >> "\$GITHUB_OUTPUT"/);
-        expect(jobText("plan")).toMatch(/build_ref: \$\{\{ steps\.sign\.outputs\.build_ref \}\}/);
+        expect(plan).toMatch(/if \[ "\$allowed" = true \]; then build_target="\$RUN_SHA"; else build_target="\$\{BUILD_REF:-\$RUN_SHA\}"; fi/);
+        expect(plan).toMatch(/echo "build_target=\$build_target" >> "\$GITHUB_OUTPUT"/);
+        expect(jobText("plan")).toMatch(/build_target: \$\{\{ steps\.sign\.outputs\.build_target \}\}/);
         for (const job of ["package", "pack-macos"]) {
             const checkout = stepsOf(job).find((s) => /actions\/checkout/.test(s));
-            expect(checkout, job).toMatch(/ref: \$\{\{ needs\.plan\.outputs\.build_ref \}\}/);
+            expect(checkout, job).toMatch(/ref: \$\{\{ needs\.plan\.outputs\.build_target \}\}/);
         }
         expect(code(source)).not.toMatch(/ref: \$\{\{ inputs\.ref/);
     });
@@ -223,7 +223,7 @@ describe("build-server-package.yml: the packed programs must read as notarized",
         stub("sleep", "true");
         stub("spctl", spctlBody);
         mkdirSync(join(dir, "unpacked/pkg/bin"), { recursive: true });
-        for (const p of ["agentmux", "agentmux-srv", "agentmux-mcp", "agentmux-bashwrap"]) writeFileSync(join(dir, "unpacked/pkg/bin", p), "x");
+        for (const p of ["agentmux", "agentmux-srv", "agentmux-mcp", "agentmux-bashwrap", "agentmux-tray"]) writeFileSync(join(dir, "unpacked/pkg/bin", p), "x");
         const r = spawnSync("bash", ["-c", script], { cwd: dir, env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, COUNT_DIR: dir }, encoding: "utf8" });
         return { status: r.status, out: `${r.stdout}${r.stderr}` };
     }
@@ -244,7 +244,7 @@ describe("build-server-package.yml: the packed programs must read as notarized",
         expect(r.out).toMatch(/::error::Gatekeeper did not report agentmux as a notarized Developer ID program after five tries/);
     });
 
-    it("fails when only one of the four is not notarized", () => {
+    it("fails when only one of the five is not notarized", () => {
         const r = run(`case "$*" in *agentmux-mcp) echo "rejected" >&2; exit 3 ;; *) echo "source=Notarized Developer ID" ;; esac`);
         expect(r.status, r.out).toBe(1);
         expect(r.out).toMatch(/agentmux-mcp as a notarized/);
@@ -295,14 +295,17 @@ describe("build-server-package.yml: the Windows signing job", () => {
         expect(text).not.toMatch(/\.event_name/);
     });
 
-    it("runs only scripts of the workflow's own revision: the one checkout is of the revision in the token, and nothing of the built ref runs", () => {
+    it("runs only scripts of the workflow's own revision: each retry checkout is of the revision in the token, and nothing of the built ref runs", () => {
         const checkouts = stepsOf("sign-windows").filter((s) => /actions\/checkout/.test(s));
-        expect(checkouts).toHaveLength(1);
-        expect(checkouts[0]).toContain("ref: ${{ steps.identity.outputs.sha }}");
-        expect(checkouts[0]).toContain("path: .ci-helper");
-        expect(checkouts[0]).toMatch(/sparse-checkout: \|\n\s+scripts\/windows-signing\.ps1\n\s+scripts\/zip-deterministic\.mjs\n/);
+        expect(checkouts).toHaveLength(3);
+        for (const checkout of checkouts) {
+            expect(checkout).toContain("ref: ${{ steps.identity.outputs.sha }}");
+            expect(checkout).toContain("path: .ci-helper");
+            expect(checkout).toMatch(/sparse-checkout: \|\n\s+scripts\/windows-signing\.ps1\n\s+scripts\/zip-deterministic\.mjs\n/);
+        }
+        expect(code(jobText("sign-windows")).match(/run: sleep 60/g)).toHaveLength(2);
         const text = code(job);
-        expect(text).not.toMatch(/inputs\.ref|build_ref/);
+        expect(text).not.toMatch(/inputs\.ref|build_target/);
         expect(text).not.toMatch(/\bnpm\b|\bcargo\b|\bbash scripts\/|\bnode scripts\//);
         for (const s of stepsOf("sign-windows")) {
             for (const m of code(s).matchAll(/\bnode "[^"]*"|& "[^"]*"/g)) expect(m[0], m[0]).toContain(".ci-helper");

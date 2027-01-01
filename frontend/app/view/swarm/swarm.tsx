@@ -12,12 +12,14 @@ import { SWARM_SECTIONS, SWARM_TITLE } from "./swarm-section";
 export const swarmPaneTab = lazyPaneTab({
     apiVersion: 1,
     view: "swarm",
-    label: "Swarm",
+    // The name the pane is being renamed to opens it already (a saved pane, a widget entry, a panes.open call).
+    aliases: ["fleet"],
+    label: "Fleet",
     title: () => SWARM_TITLE,
     icon: "diagram-project",
     defaultColor: "red",
     // Applies `term:zoom` as CSS zoom; fills the pane edge to edge.
-    capabilities: { paneZoom: {}, noPadding: true },
+    capabilities: { holdsDrafts: true, paneZoom: {}, noPadding: true },
     sections: SWARM_SECTIONS,
     members: ["liveTitle", "search"],
     load: () => import("./swarm-instance"),

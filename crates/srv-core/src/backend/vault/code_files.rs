@@ -18,11 +18,21 @@ use super::{code_backup, qr_read, totp};
 /// Why a password protected backup is not read here.
 pub const PROTECTED: &str = "this backup is password protected: the person opens it in the Vault pane, where they type its password";
 
+/// Listed for a code in a picture that could not be read.
+const UNREAD_CODE: &str = "a QR code in the picture could not be read";
+/// Listed for a text file that holds more than its links.
+const OTHER_TEXT: &str = "the file has text besides its otpauth links, which was not read";
+/// Why several bare keys are not read from one file: written together they would be taken for one.
+const SEVERAL_LINES: &str = "that file has no otpauth link and more than one line or value: give one bare key in a file, or otpauth links";
+
 /// The accounts in `bytes`, whichever of the formats above it is. A backup that is password protected is refused.
+/// Whatever in the file is not read is listed as skipped, so a file that holds more than what was saved is not taken for spent.
 pub fn read(bytes: &[u8]) -> Result<Vec<Parsed>, String> {
     if qr_read::looks_like_image(bytes) {
-        let found = qr_read::read(bytes)?;
-        return code_import::parse_texts(&found);
+        let found = qr_read::read_all(bytes)?;
+        let mut out = code_import::parse_texts(&found.texts)?;
+        out.extend((0..found.unread).map(|_| Parsed::skipped("", "", UNREAD_CODE)));
+        return Ok(out);
     }
     if bytes.len() > MOST_TEXT {
         return Err(format!("that file is over {} KB: add the keys in smaller files", MOST_TEXT / 1024));
@@ -32,8 +42,17 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Parsed>, String> {
     if text.starts_with('{') {
         return read_json(text, None);
     }
+    let linked = text.to_ascii_lowercase().contains("otpauth");
+    if !linked && (text.contains(',') || text.lines().filter(|l| !l.trim().is_empty()).count() > 1) {
+        return Err(SEVERAL_LINES.to_string());
+    }
     // Ente writes its links separated by commas as well as lines.
-    code_import::parse_texts(&[text.replace(',', " ")])
+    let spaced = Zeroizing::new(text.replace(',', " "));
+    let mut out = code_import::parse_texts(&[spaced.as_str()])?;
+    if linked && spaced.split_whitespace().any(|w| !w.to_ascii_lowercase().starts_with("otpauth")) {
+        out.push(Parsed::skipped("", "", OTHER_TEXT));
+    }
+    Ok(out)
 }
 
 /// The accounts in the texts the Vault pane read from what the person gave it: backups as JSON (opened with `password` when

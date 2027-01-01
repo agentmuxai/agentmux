@@ -14,10 +14,12 @@ import type { AgentDefinition } from "@/app/store/rpc-api";
 import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import { MENU_ICON } from "@/app/util/menu-icons";
-import { onMount, Show, type JSX } from "solid-js";
-import { isWindows } from "@/util/platformutil";
+import { writeText as clipboardWriteText } from "@/util/clipboard";
+import { For, onMount, Show, type JSX } from "solid-js";
+import { srvOnWindows } from "@/app/store/srv-info";
 import { museSandboxSetupNeeded, refreshMuseSandbox } from "../defaults/muse-sandbox-store";
 import { isAgentInstalling } from "../install-sessions";
+import { FirstStartLink } from "../../start/FirstStartLink";
 import { AgentCard } from "./AgentCard";
 import { AgentCardFilters } from "./AgentCardFilters";
 import { AgentCreatePanel } from "./AgentCreatePanel";
@@ -27,16 +29,97 @@ import { HiddenTemplatesSection } from "./HiddenTemplatesSection";
 import { RetiredAgentsSection } from "./RetiredAgentsSection";
 import { MyAgentsList } from "./MyAgentsList";
 import { omarchyTags, type OmarchyDefaultNote, type OmarchyEntry } from "./agent-picker-omarchy";
+import { outsideLines } from "./agent-picker-outside";
 import { createComputerChipName } from "./my-agents-computer-live";
 import type { AgentPickerProps, AgentPickerState } from "./agent-picker-state";
 
-/** The note under the harness list (SPEC_AGENT_CLI_ISOLATION_NOTE_2026_10_18.md §4.1): AgentMux
- * installs every agent CLI itself, so it has no exceptions to list
- * (SPEC_ISOLATED_INSTALL_FOR_NON_NPM_CLIS_2026_11_05.md §4). */
-const ManagedCliNote = (): JSX.Element => (
-    <p class="agent-picker-templates-hint" data-testid="agent-templates-managed-note">
-        {t("agentPicker.templates.managedNote")}
-    </p>
+/** The intro above the harness cards. The words are the operator-approved draft: short
+ * paragraphs and lists, with the important words in bold. What AgentMux does outside its
+ * folders is listed per system (agent-picker-outside.ts). */
+const TemplatesIntro = (): JSX.Element => (
+    <div class="agent-picker-templates-intro">
+        <div data-testid="agent-templates-hint">
+            <p>
+                <Rich k="agentPicker.templates.intro.factory" />
+            </p>
+            <ul>
+                <li>
+                    <Rich k="agentPicker.templates.intro.harness" />
+                </li>
+                <li>
+                    <Rich k="agentPicker.templates.intro.model" />
+                </li>
+            </ul>
+        </div>
+        <div data-testid="agent-templates-roles">
+            <p>
+                <Rich k="agentPicker.templates.intro.operator" />
+            </p>
+            <ul>
+                <li>
+                    <Rich k="agentPicker.templates.intro.foreman" />
+                </li>
+                <li>
+                    <Rich k="agentPicker.templates.intro.leader" />
+                </li>
+                <li>
+                    <Rich k="agentPicker.templates.intro.worker" />
+                </li>
+                <li>
+                    <Rich k="agentPicker.templates.intro.specialist" />
+                </li>
+                <li>
+                    <Rich k="agentPicker.templates.intro.tester" />
+                </li>
+                <li>
+                    <Rich k="agentPicker.templates.intro.steward" />
+                </li>
+            </ul>
+            <p>
+                <Rich k="agentPicker.templates.intro.askForeman" />
+            </p>
+            <p>
+                <Rich k="agentPicker.templates.intro.direct" />
+            </p>
+        </div>
+        <div data-testid="agent-templates-managed-note">
+            <p>
+                <Rich k="agentPicker.templates.intro.ownCopy" />
+            </p>
+            <p>
+                <Rich k="agentPicker.templates.intro.login" />
+            </p>
+            <p>
+                <Rich k="agentPicker.templates.intro.files" />
+                <Show when={outsideLines().length > 0}>
+                    {" "}
+                    <Rich k="agentPicker.templates.intro.filesOutside" />
+                </Show>
+            </p>
+            <Show when={outsideLines().length > 0}>
+                <ul data-testid="agent-templates-outside">
+                    <For each={outsideLines()}>
+                        {(k) => (
+                            <li>
+                                <Rich k={k} />
+                            </li>
+                        )}
+                    </For>
+                </ul>
+            </Show>
+            <p>
+                <Rich k="agentPicker.templates.intro.agents" />
+            </p>
+            <ul>
+                <li>
+                    <Rich k="agentPicker.templates.intro.native" />
+                </li>
+                <li>
+                    <Rich k="agentPicker.templates.intro.container" />
+                </li>
+            </ul>
+        </div>
+    </div>
 );
 
 /** Shared between both branches (fallback and real content) — see agent-picker-readiness.ts for why a single
@@ -114,10 +197,7 @@ function TemplatesTier(part: { s: AgentPickerState; props: AgentPickerProps }): 
             <div class="agent-picker-templates-header" data-testid="agent-templates-header">
                 <span>{t("agentPicker.templates.header")}</span>
             </div>
-            <p class="agent-picker-templates-hint" data-testid="agent-templates-hint">
-                <Rich k="agentPicker.templates.hint" />
-            </p>
-            <ManagedCliNote />
+            <TemplatesIntro />
             <AgentCardFilters
                 cards={templates.filterableCards()}
                 selected={templates.cardFilters()}
@@ -163,7 +243,7 @@ function TemplateGrid(part: {
     const museSetupNeeded = (agent: AgentDefinition) =>
         agent.provider === "muse" && install.installState()[agent.id] === true && museSandboxSetupNeeded();
     onMount(() => {
-        if (isWindows() && part.items.some((agent) => agent.provider === "muse")) void refreshMuseSandbox();
+        if (srvOnWindows() && part.items.some((agent) => agent.provider === "muse")) void refreshMuseSandbox();
     });
     return (
         <CardGrid
@@ -347,6 +427,9 @@ function TemplateMenu(part: { s: AgentPickerState }): JSX.Element {
                     anchor={{ x: m.x, y: m.y }}
                     aria-label={t("agentPicker.menu.label")}
                     items={[
+                        ...(m.selected.trim()
+                            ? [{ label: t("blockFrame.copy"), icon: MENU_ICON.copy, onSelect: () => void clipboardWriteText(m.selected) }]
+                            : []),
                         {
                             label: t("agentPicker.menu.hide", { name: m.agent.name || m.agent.slug || m.agent.id }),
                             icon: MENU_ICON.hide,
@@ -366,6 +449,7 @@ export function PickerContent(part: { s: AgentPickerState; props: AgentPickerPro
     return (
         <div class="agent-view" style={{ zoom: s.zoomFactor() }}>
             <div class="agent-picker">
+                <FirstStartLink blockId={part.props.model.blockId} agents={s.agents()} />
                 <MyAgentsTier s={s} props={part.props} />
                 {/* Lost agents sit right under My Agents: a countdown asks for a look, so it is not left below the template cards. */}
                 <RetiredAgentsSection />

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { assert, describe, test } from "vitest";
-import { readActivitySummary, readSwarmSummary } from "./activitySummary";
+import { readActivitySummary, readSwarmSummary, TITLE_SHOWN_MAX_MS } from "./activitySummary";
 
 describe("readActivitySummary", () => {
     test("prefers term:ambient_summary over term:osc_title when both present", () => {
@@ -57,5 +57,26 @@ describe("readSwarmSummary", () => {
         assert.equal(readSwarmSummary({ "term:ambient_summary": "(none yet)" }), null);
         assert.equal(readSwarmSummary({}), null);
         assert.equal(readSwarmSummary(undefined), null);
+    });
+});
+
+describe("a title that was last judged long ago", () => {
+    const now = 2_000_000_000_000;
+    const stamped = (agoMs: number, extra: Record<string, unknown> = {}) => ({
+        "term:ambient_summary": "Cut release 0.60.72",
+        "term:ambient_summary_at": now - agoMs,
+        ...extra,
+    });
+
+    test("is not shown after a day, and falls through to the OSC title", () => {
+        assert.equal(readActivitySummary(stamped(TITLE_SHOWN_MAX_MS + 1), now), undefined);
+        assert.equal(readActivitySummary(stamped(8 * 24 * 3_600_000, { "term:osc_title": "claude - release" }), now), "claude - release");
+        assert.equal(readSwarmSummary(stamped(8 * 24 * 3_600_000), now), null);
+    });
+
+    test("is shown up to a day, with no stamp, and with the zero stamp a compaction writes", () => {
+        assert.equal(readActivitySummary(stamped(TITLE_SHOWN_MAX_MS), now), "Cut release 0.60.72");
+        assert.equal(readActivitySummary({ "term:ambient_summary": "Cut release 0.60.72" }, now), "Cut release 0.60.72");
+        assert.equal(readActivitySummary({ "term:ambient_summary": "Cut release 0.60.72", "term:ambient_summary_at": 0 }, now), "Cut release 0.60.72");
     });
 });

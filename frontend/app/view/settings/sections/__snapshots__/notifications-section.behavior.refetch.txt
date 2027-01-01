@@ -188,7 +188,7 @@ getAutostartStatus
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "A job"
+                "A drone"
                 <span class="ui-field-label-tail">
                   "failed"
                   <button type="button" class="ui-field-info" aria-hidden="true">
@@ -198,7 +198,7 @@ getAutostartStatus
                 <span data-cb="onChange">
                   "toggle"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
-          "Once when a scheduled job starts failing, not for every failed run; the job's Kanban task collects the rest"
+          "Once when a drone starts failing, not for every failed run; its Kanban task collects the rest."
     <div class="setting-row setting-row--indent" id="setting-notifications.os_vault_expiring">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
@@ -249,7 +249,7 @@ getAutostartStatus
                 <span data-cb="onChange">
                   "toggle"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
-          "Show a dot on AgentMux's taskbar button, and flash it once, while an agent needs you (Windows)"
+          "Show a dot on AgentMux's taskbar button, and flash it once, while an agent needs you"
     <div class="setting-row setting-row--indent" id="setting-notifications.quiet_hours">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
@@ -319,7 +319,7 @@ getAutostartStatus
               <span data-stand="Button" data-cb="onClick">
                 "Send"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
-          "Check that notifications reach your desktop (Windows Focus / Do Not Disturb may hold it in the notification center)."
+          "Check that notifications reach your desktop (Focus / Do Not Disturb may hold it in the notification center)."
     <div class="settings-subheader">
       "Notification history and review"
     <div class="setting-row" id="setting-notifications.history">
@@ -391,7 +391,7 @@ getAutostartStatus
                 <span data-cb="onChange">
                   "toggle"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
-          "Show an AgentMux icon in the system tray (the menu bar on macOS) while AgentMux is running. Always shown while “Keep running after all windows are closed” is on. Applies at the next launch. On Windows 11 new tray icons start in the overflow (^) area — drag it onto the taskbar to keep it visible."
+          "Show an AgentMux icon in the system tray while AgentMux is running. Always shown while “Keep running after all windows are closed” is on. Applies at the next launch. On Windows 11 new tray icons start in the overflow (^) area — drag it onto the taskbar to keep it visible."
     <div class="setting-row" id="setting-notifications.run_in_background">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
@@ -615,7 +615,7 @@ getAutostartStatus
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "A job"
+                "A drone"
                 <span class="ui-field-label-tail">
                   "failed"
                   <button type="button" class="ui-field-info" aria-hidden="true">
@@ -625,7 +625,7 @@ getAutostartStatus
                 <span data-cb="onChange">
                   "toggle"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
-          "Once when a scheduled job starts failing, not for every failed run; the job's Kanban task collects the rest"
+          "Once when a drone starts failing, not for every failed run; its Kanban task collects the rest."
     <div class="setting-row setting-row--indent" id="setting-notifications.os_vault_expiring">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
@@ -676,7 +676,7 @@ getAutostartStatus
                 <span data-cb="onChange">
                   "toggle"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
-          "Show a dot on AgentMux's taskbar button, and flash it once, while an agent needs you (Windows)"
+          "Show a dot on AgentMux's taskbar button, and flash it once, while an agent needs you"
     <div class="setting-row setting-row--indent" id="setting-notifications.quiet_hours">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
@@ -746,7 +746,7 @@ getAutostartStatus
               <span data-stand="Button" data-cb="onClick">
                 "Send"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
-          "Check that notifications reach your desktop (Windows Focus / Do Not Disturb may hold it in the notification center)."
+          "Check that notifications reach your desktop (Focus / Do Not Disturb may hold it in the notification center)."
     <div class="settings-subheader">
       "Notification history and review"
     <div class="setting-row" id="setting-notifications.history">
@@ -818,7 +818,7 @@ getAutostartStatus
                 <span data-cb="onChange">
                   "toggle"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
-          "Show an AgentMux icon in the system tray (the menu bar on macOS) while AgentMux is running. Always shown while “Keep running after all windows are closed” is on. Applies at the next launch. On Windows 11 new tray icons start in the overflow (^) area — drag it onto the taskbar to keep it visible."
+          "Show an AgentMux icon in the system tray while AgentMux is running. Always shown while “Keep running after all windows are closed” is on. Applies at the next launch. On Windows 11 new tray icons start in the overflow (^) area — drag it onto the taskbar to keep it visible."
     <div class="setting-row" id="setting-notifications.run_in_background">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">

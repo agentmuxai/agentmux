@@ -31,6 +31,8 @@ use serde::{Deserialize, Serialize};
 
 /// File name, in srv's data dir next to `srv.lock`.
 pub const FILE_NAME: &str = "agent-roots.json";
+/// Names the file to an agent's CLI and what it starts, so the wrapper of a command finds the CLI it runs for.
+pub const FILE_ENV: &str = "AGENTMUX_AGENT_ROOTS_FILE";
 
 /// What srv writes.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,7 +72,11 @@ pub fn write(data_dir: &Path, roots: &AgentRoots) -> io::Result<()> {
 }
 
 pub fn read(data_dir: &Path) -> Option<AgentRoots> {
-    serde_json::from_slice(&std::fs::read(path(data_dir)).ok()?).ok()
+    read_file(&path(data_dir))
+}
+
+pub fn read_file(file: &Path) -> Option<AgentRoots> {
+    serde_json::from_slice(&std::fs::read(file).ok()?).ok()
 }
 
 /// Delete the file (srv's clean exit). Already gone is fine.

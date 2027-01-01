@@ -21,8 +21,10 @@ import { createEffect, createSignal, For, Show, type JSX } from "solid-js";
 import { AnchoredPopover, type PopoverAnchor } from "@/app/element/anchored-popover";
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
+import { unlockMuxBusKeyring } from "@/app/view/accounts/muxbus-keyring-unlock";
 import { cancelUpgrade, releaseDownload, releaseNotesUrl, stagedRelease, upgradeAndRestart, viaPackage } from "@/store/app-update";
 import { openLink } from "@/store/global";
+import { UpgradeNoticePanel } from "./UpgradeNoticePanel";
 import { restartingLine, updateWait } from "./update-wait";
 
 interface RestartToUpdatePopoverProps {
@@ -79,6 +81,17 @@ export const RestartToUpdatePopover = (props: RestartToUpdatePopoverProps): JSX.
             <Show when={wait()}>
                 <For each={wait()!.lines}>{(line) => <div class="update-popover-wait">{line}</div>}</For>
                 <div class="update-popover-note">{t("restartPopover.thenNote", { interrupts: wait()!.interrupts })}</div>
+                <Show when={wait()!.keyring}>
+                    <div class="update-popover-actions">
+                        <Button density="compact" tone="accent" onClick={() => run(async () => void (await unlockMuxBusKeyring()))}>
+                            {t("muxbusDelivery.unlock")}
+                        </Button>
+                    </div>
+                </Show>
+                <Show when={wait()!.terminal && staged()!.stopping.length > 0}>
+                    <div class="update-popover-note">{t("maintenanceRows.alsoStops")}</div>
+                    <For each={staged()!.stopping}>{(line) => <div class="update-popover-wait">{line}</div>}</For>
+                </Show>
             </Show>
             <Show when={restarting()}>
                 <div class="update-popover-wait">{restartingLine(staged()?.version, viaPackage())}</div>
@@ -86,6 +99,7 @@ export const RestartToUpdatePopover = (props: RestartToUpdatePopoverProps): JSX.
             <Show when={error()}>
                 <div class="update-popover-error">{error()}</div>
             </Show>
+            <UpgradeNoticePanel />
             <div class="update-popover-actions">
                 <Button density="compact" onClick={() => void openLink(releaseNotesUrl(staged()?.version))}>
                     {t("restartPopover.whatsNew")}
@@ -107,7 +121,8 @@ export const RestartToUpdatePopover = (props: RestartToUpdatePopoverProps): JSX.
                         <Button density="compact" onClick={() => run(cancelUpgrade)}>
                             {t("restartPopover.cancel")}
                         </Button>
-                        <Button density="compact" tone="accent" onClick={() => run(() => upgradeAndRestart(true))}>
+                        {/* Not highlighted when going ahead loses unsaved changes, stops a command or leaves the keyring locked. */}
+                        <Button density="compact" tone={wait()?.unsaved || wait()?.terminal || wait()?.keyring ? undefined : "accent"} onClick={() => run(() => upgradeAndRestart(true))}>
                             {t("restartPopover.restartAnyway")}
                         </Button>
                     </Show>

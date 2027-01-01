@@ -12,7 +12,7 @@ import { For } from "solid-js";
 import type { JSX } from "solid-js";
 
 import { ConfirmModal } from "@/app/element/confirm-modal";
-import { openPaneModal, paneRequests, type PaneRequestProps } from "@/app/store/pane-requests";
+import { openPaneModal, type PaneRequestProps } from "@/app/store/pane-requests";
 import { describeBusyMember, type BusyMember } from "@/app/tab/pane-close-guard";
 import { getLayoutModelForTabById } from "@/layout/lib/layoutModelHooks";
 
@@ -81,13 +81,4 @@ export function askInPane<P extends object>(
     }).finally(() => asking.delete(key));
     asking.set(key, answered);
     return answered;
-}
-
-/** Tests only: forget every open question and its request. */
-function __resetPaneCloseConfirms(): void {
-    for (const key of asking.keys()) {
-        const host = key.split(":")[0];
-        for (const r of paneRequests.of(host)) paneRequests.close(r.id);
-    }
-    asking.clear();
 }

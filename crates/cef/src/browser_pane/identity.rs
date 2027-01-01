@@ -32,6 +32,8 @@ use cef::*;
 struct Registry {
     /// Block → its identity, as the frontend last said when creating it.
     by_block: HashMap<String, String>,
+    /// Every block that has had an Incognito pane, kept after its jar goes: what a log may name is asked about late events too.
+    incognito_blocks: HashSet<String>,
     /// srv's last list of the identities blocks use (`retain_jars`), so a
     /// closed tab's jar doesn't count toward the cap until the next push.
     live: Option<HashSet<String>>,
@@ -118,6 +120,9 @@ pub fn profile_id(identity: &str) -> Option<&str> {
 /// path for the block (a fresh pane, one replayed after a close) finds it.
 pub fn set_for_block(block: &str, identity: Option<&str>) {
     let mut r = registry();
+    if identity.is_some_and(is_incognito) {
+        r.incognito_blocks.insert(block.to_string());
+    }
     match identity.filter(|i| is_incognito(i) || profile_id(i).is_some()) {
         Some(i) => {
             r.by_block.insert(block.to_string(), i.to_string());
@@ -126,6 +131,17 @@ pub fn set_for_block(block: &str, identity: Option<&str>) {
             r.by_block.remove(block);
         }
     }
+}
+
+/// Whether the pane of `block` has browsed in an Incognito jar, so a log names nothing of where it is.
+pub fn is_incognito_block(block: &str) -> bool {
+    registry().incognito_blocks.contains(block)
+}
+
+/// What a log may hold of an address the pane of `block` is at, or asks for: scheme and host, and for an Incognito pane
+/// nothing of it. `block` is empty for an address no pane is known for.
+pub fn address_for_log(block: &str, url: &str) -> String {
+    agentmux_common::log_address::log_address(url, is_incognito_block(block))
 }
 
 /// Drop the jars no tab uses any more, by srv's last list, past their grace.
@@ -255,8 +271,8 @@ pub fn wait_once_more(label: &str) -> bool {
     true
 }
 
-/// Whether pane `label` has waited for its profile: a creation run now is a
-/// retry.
+/// Whether pane `label` has waited for its profile.
+#[cfg(test)]
 pub fn is_waiting(label: &str) -> bool {
     registry().waits.contains_key(label)
 }
@@ -278,16 +294,16 @@ pub enum PaneJarStep {
 
 /// The jar step for pane `label` of `block`, shared by both creation paths
 /// (`creation.rs`): resolves the jar ([`context_for_block`]) and counts the
-/// waits for a profile that is still opening. `still_wanted` is asked only
-/// on a retry: a tab closed or re-created while it waited isn't created.
+/// waits for a profile that is still opening. `still_wanted` is asked on
+/// every run: a tab closed or re-created before this one isn't created.
 pub fn pane_jar_step(
     block: &str,
     label: &str,
     cache_root: Option<&str>,
     still_wanted: impl FnOnce() -> bool,
 ) -> PaneJarStep {
-    if is_waiting(label) && !still_wanted() {
-        tracing::info!(block, "[browser-identity] pane closed while its profile opened; not creating it");
+    if !still_wanted() {
+        tracing::info!(block, "[browser-identity] pane closed before it was made; not creating it");
         done_waiting(label);
         return PaneJarStep::Abort;
     }
@@ -521,6 +537,13 @@ mod tests {
         assert!(!is_waiting("idt-wait"));
     }
 
+    // A tab closed before its creation task ran: the first run asks too, not only a retry.
+    #[test]
+    fn a_pane_nothing_wants_any_more_is_not_created() {
+        let step = pane_jar_step("idt-gone", "browser-pane-idt-gone-1", None, || false);
+        assert!(matches!(step, PaneJarStep::Abort));
+    }
+
     #[test]
     fn a_deleted_profiles_folder_is_removed_and_others_kept() {
         let dir = tempfile::tempdir().unwrap();
@@ -542,5 +565,15 @@ mod tests {
         retain_jars(&HashSet::new());
         assert_eq!(registry().by_block.get("idt-c").map(String::as_str), Some("incognito:0f0e2d1c-cccc"));
         set_for_block("idt-c", None);
+    }
+
+    #[test]
+    fn an_incognito_panes_address_is_never_named_even_after_its_identity_is_dropped() {
+        set_for_block("idt-log", Some("incognito:0f0e2d1c-dddd"));
+        set_for_block("idt-log", None);
+        assert_eq!(address_for_log("idt-log", "https://example.com/a?code=s3cret"), "incognito");
+        set_for_block("idt-log-p", Some("profile:p-work1"));
+        assert_eq!(address_for_log("idt-log-p", "https://example.com/a?code=s3cret"), "https://example.com");
+        assert_eq!(address_for_log("", "https://someone:s3cret@example.com/a"), "https://example.com");
     }
 }

@@ -11,7 +11,8 @@ use rusqlite::{params, OptionalExtension};
 use super::chat::{conversation_of, has_remote_people, home_of, insert_member, message_by_id, role_in};
 use super::store::Store;
 use crate::backend::chat::rules::{clean_line, MAX_MEMBERS, MAX_NAME_CHARS, MAX_TOPIC_CHARS};
-use crate::backend::chat::{ChatConversation, ChatConversationKind, ChatError, ChatMessage, ChatMessageState, ChatPrincipal, ChatPrincipalKind, ChatRole};
+use crate::backend::chat::wire::WireOp;
+use crate::backend::chat::{local_person, ChatConversation, ChatConversationKind, ChatError, ChatMessage, ChatMessageState, ChatPrincipal, ChatPrincipalKind, ChatRole};
 
 /// The most things waiting in the outbox for one peer; the oldest go first when it is full.
 pub const MAX_OUTBOX_PER_INSTALL: i64 = 500;
@@ -59,13 +60,41 @@ impl Store {
         conversation_of(&conn, conversation, &ChatPrincipal { kind, id, name: String::new() })
     }
 
-    /// The id of the newest message of a conversation that the home has (one that is `delivered`: not one of this machine's own still waiting for the
-    /// home, or that failed), for a copy that asks its home for what came after it.
-    pub fn chat_last_message_id(&self, conversation: &str) -> Result<Option<String>, ChatError> {
+    /// Where a copy's next sync starts from: after the last message a sync answer reached; None, from the start, for a copy no sync has
+    /// answered. A message the home told of as it was written does not move this: one that came after a gap would put the gap behind it.
+    pub fn chat_sync_after(&self, conversation: &str) -> Result<Option<String>, ChatError> {
         let conn = self.conn().lock().unwrap();
-        Ok(conn
-            .query_row("SELECT id FROM chat_message WHERE conversation = ?1 AND state = 'delivered' ORDER BY seq DESC LIMIT 1", params![conversation], |r| r.get(0))
-            .optional()?)
+        Ok(conn.query_row("SELECT after_id FROM chat_sync_cursor WHERE conversation = ?1", params![conversation], |r| r.get(0)).optional()?)
+    }
+
+    /// A page of a sync for the member `who`: up to `limit` messages after `after`, oldest first, and whether there are more. From where
+    /// they joined when there is no `after`, or the conversation does not have it (a home rolled back).
+    pub fn chat_sync_page(&self, conversation: &str, who: &ChatPrincipal, after: Option<&str>, limit: u32) -> Result<(Vec<ChatMessage>, bool), ChatError> {
+        let conn = self.conn().lock().unwrap();
+        let joined: i64 = conn
+            .query_row("SELECT join_seq FROM chat_member WHERE conversation = ?1 AND kind = ?2 AND id = ?3", params![conversation, who.kind.as_str(), who.id], |r| r.get(0))
+            .optional()?
+            .ok_or(ChatError::NotMember)?;
+        let from: i64 = match after {
+            Some(id) => conn.query_row("SELECT seq FROM chat_message WHERE id = ?1 AND conversation = ?2", params![id, conversation], |r| r.get(0)).optional()?.unwrap_or(0),
+            None => 0,
+        };
+        let mut stmt = conn.prepare("SELECT id FROM chat_message WHERE conversation = ?1 AND seq > ?2 ORDER BY seq ASC LIMIT ?3")?;
+        let mut ids = stmt.query_map(params![conversation, from.max(joined), i64::from(limit) + 1], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+        let more = ids.len() > limit as usize;
+        ids.truncate(limit as usize);
+        let messages = ids.iter().map(|id| message_by_id(&conn, id)).collect::<Result<Vec<_>, _>>()?;
+        Ok((messages, more))
+    }
+
+    /// A sync answer was taken up to the message `id`.
+    pub fn chat_sync_reached(&self, conversation: &str, id: &str) -> Result<(), ChatError> {
+        let conn = self.conn().lock().unwrap();
+        conn.execute(
+            "INSERT INTO chat_sync_cursor (conversation, after_id) VALUES (?1, ?2) ON CONFLICT(conversation) DO UPDATE SET after_id = excluded.after_id",
+            params![conversation, id],
+        )?;
+        Ok(())
     }
 
     /// The copies this machine keeps: each conversation and the install that is its home.
@@ -99,6 +128,10 @@ impl Store {
         }
         if mirror.kind == ChatConversationKind::System {
             return Err(ChatError::Forbidden("a system conversation is made by AgentMux".to_string()));
+        }
+        // Each side keeps its own direct message (`chat_lan.rs` `dm_received`): no other machine is ever its home.
+        if mirror.kind == ChatConversationKind::Dm {
+            return Err(ChatError::Forbidden("a direct message is not copied from another machine".to_string()));
         }
         if mirror.members.len() > MAX_MEMBERS {
             return Err(ChatError::Invalid(format!("a conversation has at most {MAX_MEMBERS} members")));
@@ -155,14 +188,21 @@ impl Store {
     }
 
     /// Whether `who` may read the file `hash`: it is attached to a message of a conversation they are in, after the point they joined at (the rule reads and syncs use), and not deleted.
-    pub fn chat_file_visible(&self, hash: &str, who: &ChatPrincipal) -> Result<bool, ChatError> {
+    /// For a person of another machine the message must also be one they did not write, and in a conversation another machine keeps, one written here.
+    /// A file in a conversation another machine keeps is read only from that machine: `asking` is the install that asks.
+    pub fn chat_file_visible(&self, hash: &str, who: &ChatPrincipal, asking: &str) -> Result<bool, ChatError> {
+        let me = local_person();
         let conn = self.conn().lock().unwrap();
         Ok(conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM chat_attachment a
                               JOIN chat_message m ON m.id = a.message
+                              JOIN chat_conversation c ON c.id = m.conversation
                               JOIN chat_member cm ON cm.conversation = m.conversation
-                             WHERE a.hash = ?1 AND cm.kind = ?2 AND cm.id = ?3 AND m.seq > cm.join_seq)",
-            params![hash, who.kind.as_str(), who.id],
+                             WHERE a.hash = ?1 AND cm.kind = ?2 AND cm.id = ?3 AND m.seq > cm.join_seq
+                               AND (c.home_instance = '' OR c.home_instance = ?7)
+                               AND (?4 OR (NOT (m.author_kind = ?2 AND m.author_id = ?3)
+                                           AND (c.home_instance = '' OR (m.author_kind = ?5 AND m.author_id = ?6)))))",
+            params![hash, who.kind.as_str(), who.id, who.key() == me.key(), me.kind.as_str(), me.id, asking],
             |r| r.get::<_, bool>(0),
         )?)
     }
@@ -237,12 +277,22 @@ impl Store {
     }
 
     /// What has waited longer than [`OUTBOX_KEEP_MS`] goes; the messages it carried are returned (to be marked failed).
+    /// A change to a message (an edit, a delete, a reaction) stays until it is taken or the peer is unpaired: no sync reads
+    /// an old message again, so nothing else would ever tell that machine.
     pub fn chat_outbox_expire(&self, now_ms: i64) -> Result<Vec<String>, ChatError> {
         let conn = self.conn().lock().unwrap();
-        let mut stmt = conn.prepare("SELECT message FROM chat_outbox WHERE created < ?1 AND message IS NOT NULL")?;
-        let messages = stmt.query_map(params![now_ms - OUTBOX_KEEP_MS], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?;
+        let mut stmt = conn.prepare("SELECT id, payload, message FROM chat_outbox WHERE created < ?1")?;
+        let old: Vec<(i64, String, Option<String>)> =
+            stmt.query_map(params![now_ms - OUTBOX_KEEP_MS], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
         drop(stmt);
-        conn.execute("DELETE FROM chat_outbox WHERE created < ?1", params![now_ms - OUTBOX_KEEP_MS])?;
+        let mut messages = Vec::new();
+        for (id, payload, message) in old {
+            if is_change(&payload) {
+                continue;
+            }
+            conn.execute("DELETE FROM chat_outbox WHERE id = ?1", params![id])?;
+            messages.extend(message);
+        }
         Ok(messages)
     }
 
@@ -251,6 +301,11 @@ impl Store {
         let conn = self.conn().lock().unwrap();
         role_in(&conn, conversation, who)
     }
+}
+
+/// Whether a queued payload changes a message that is already there.
+fn is_change(payload: &str) -> bool {
+    matches!(serde_json::from_str::<WireOp>(payload), Ok(WireOp::Change { .. } | WireOp::Changed { .. } | WireOp::DmChange { .. }))
 }
 
 fn outbox_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<OutboxRow> {

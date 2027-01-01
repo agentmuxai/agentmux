@@ -19,13 +19,13 @@ pub(crate) async fn cron_set_enabled(
         .map_err(|e| anyhow::anyhow!("cron {action} request failed: {e}"))?;
     let status = resp.status();
     if status.as_u16() == 404 {
-        return Ok(format!("Job '{id}' not found"));
+        return Ok(format!("Trigger '{id}' not found"));
     }
     if !status.is_success() {
         let text = resp.text().await.unwrap_or_default();
         anyhow::bail!("Cron{} failed: HTTP {status} — {text}", if action == "pause" { "Pause" } else { "Resume" });
     }
-    Ok(format!("Cron job {id} {}", if action == "pause" { "paused" } else { "resumed" }))
+    Ok(format!("Trigger {id} {}", if action == "pause" { "paused" } else { "resumed" }))
 }
 
 /// Parse a loop interval string into a `Duration`. Accepts a number with an
@@ -228,8 +228,8 @@ pub(crate) fn pending_windows(pending: &[Value], fallback_deadline_ms: Option<i6
 /// outlive it.
 pub(crate) fn close_pane_pending(block: &str, body: &Value, now_ms: i64) -> String {
     let entry = json!({ "block_id": block, "request_id": body["request_id"], "deadline_ms": body["deadline_ms"] });
-    // A browser pane's window is shorter than the 30 s of the rest: say what srv set.
-    let secs = body["deadline_ms"].as_i64().map_or(30, |d| ((d - now_ms).max(0) as u64).div_ceil(1000));
+    // Say what srv set.
+    let secs = body["deadline_ms"].as_i64().map_or(agentmux_common::stop_window::STOP_OVERRIDE_SECS, |d| ((d - now_ms).max(0) as u64).div_ceil(1000));
     let mut note = pending_note(secs);
     note.push_str(pane_goes_note(body["pane_closes"].as_bool()));
     if let Some(via) = body["via"].as_str().filter(|v| !matches!(*v, "ClosePane" | "Browser close")).map(public_stop) {
@@ -303,19 +303,36 @@ pub(crate) const HELD_IDLE: &str = "idle";
 /// `held_reason` of a routine message kept back by quota mode (srv's `cold_hold::REASON_QUOTA`).
 pub(crate) const HELD_QUOTA: &str = "quota";
 
-/// Which of the two "kept until the agent is next active" holds srv's answer names, for a send to
-/// many: a held message is not a failed one.
-pub(crate) fn held_until_active(result: &Value) -> Option<&'static str> {
-    match result.get("held_reason").and_then(|v| v.as_str()) {
-        Some(HELD_IDLE) => Some(HELD_IDLE),
-        Some(HELD_QUOTA) => Some(HELD_QUOTA),
-        _ => None,
+/// `held_reason` of a status waiting in the receiver's digest (srv's `message_digest::REASON_DIGEST`).
+pub(crate) const HELD_DIGEST: &str = "digest";
+
+/// Why srv kept the message rather than delivering it (`held: true`), for a send to many: a kept message is not a failed
+/// one, and sent again it arrives twice. `None` when the answer is not a hold. An agent that is not running is held with
+/// no reason of its own.
+pub(crate) fn held_for(result: &Value) -> Option<String> {
+    if result.get("held").and_then(|v| v.as_bool()) != Some(true) {
+        return None;
     }
+    let reason = shown_reason(result).filter(|r| !r.is_empty());
+    Some(reason.unwrap_or("not_running").to_string())
+}
+
+/// `held_reason` as a sender is told it. srv holds a message for an agent whose saved model route can't be used as it
+/// holds one for a sign-in (`needs_login`), and says which in its words (`MODEL_ROUTE_UNUSABLE_MARK`); what releases
+/// that one is a model picked for the agent.
+fn shown_reason(result: &Value) -> Option<&str> {
+    let reason = result.get("held_reason").and_then(|v| v.as_str());
+    let route = result.get("error").and_then(|v| v.as_str()).is_some_and(|e| e.contains("model route can't be used"));
+    if reason == Some("needs_login") && route {
+        return Some("model_route");
+    }
+    reason
 }
 
 /// How long a send waits for srv's answer. srv's own tiers for an agent it does not run (a LAN peer, the cloud
-/// relay, then the hold) can add up to more than the client's default 10 s, and srv finishes the delivery anyway.
-pub(crate) const INJECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);
+/// relay, then the hold) can add up to more than the client's default 10 s, and srv finishes the delivery anyway. Two
+/// LAN machines that answer their polls and not the message take 20 s each before the relay is asked.
+pub(crate) const INJECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// What a send tells the sender when srv's answer did not arrive, in place of the transport's own words
 /// ("error sending request for url ..."), which say nothing about whether the message was kept.
@@ -349,19 +366,48 @@ pub(crate) fn send_message_outcome(to: &str, result: &Value) -> Result<String> {
         let why = result.get("error").and_then(|v| v.as_str()).unwrap_or("Not sent.");
         return Ok(format!("NOT SENT to {to} — {why}"));
     }
+    // The sender's own deadline, when srv says it ends before the 24 hours a held message is kept.
+    let kept = |text: String| match result.get("held_for_s").and_then(|v| v.as_u64()) {
+        Some(secs) => text.replace("24 hours", &agentmux_common::jekt_windows::held_window_words(secs)),
+        None => text,
+    };
     if result.get("success").and_then(|v| v.as_bool()) == Some(true) {
-        return sent_text(to, result, &id);
+        return sent_text(to, result, &id).map(|text| kept(text) + &reminder_line(result));
     }
     if result.get("held").and_then(|v| v.as_bool()) == Some(true) {
-        return held_text(to, result, &id);
+        return held_text(to, result, &id).map(|text| kept(text) + resend_line(result) + quote_note(result) + act_on_note(result) + &reminder_line(result));
     }
     delivery_failure(to, result)
+}
+
+/// What to add when srv held nothing new: the same message was already waiting (`duplicate_of`), and the id is that one's.
+fn resend_line(result: &Value) -> &'static str {
+    if result.get("duplicate_of").and_then(|v| v.as_str()).is_some() {
+        "\nYou sent this before: it was already held, and this copy was not stored. The id above is the held one's."
+    } else {
+        ""
+    }
+}
+
+/// The factory rules' reminder srv put on an answer, as its own line; empty when there is none.
+pub(crate) fn reminder_line(result: &Value) -> String {
+    let line = |key: &str| result.get(key).and_then(|v| v.as_str()).map(|line| format!("\n{line}")).unwrap_or_default();
+    format!("{}{}", line("route_note"), line("reminder"))
 }
 
 /// What to add when srv left the `quote_of` off a message: the peer did not take it as a Jekt v2 envelope, which is the only way a quote travels.
 fn quote_note(result: &Value) -> &'static str {
     if result.get("quote_left_off").and_then(|v| v.as_bool()) == Some(true) {
-        " Your quote_of did NOT travel: that machine took the message as version 1, so the words reach it only as your own claim (QUOTE=unattested), never as your person's."
+        " Your quote_of did NOT travel: the message went on as version 1, so the words reach the agent only as your own claim (QUOTE=unattested), never as your person's."
+    } else {
+        ""
+    }
+}
+
+/// What to add when srv left the `act_on` off a message sent to `name@handle`.
+fn act_on_note(result: &Value) -> &'static str {
+    if result.get("act_on_left_off").and_then(|v| v.as_bool()) == Some(true) {
+        " Your act_on was left off: a message written to name@handle carries no link to the one you act on."
     } else {
         ""
     }
@@ -383,27 +429,32 @@ fn sent_text(to: &str, result: &Value, id: &str) -> Result<String> {
     // `block_id` to the receiving block on local/host delivery
     // (backend/reactive/handler.rs), while the cloud-relay path leaves it
     // `None` because no receiver has seen the message yet
-    // (server/reactive.rs, `try_cloud_relay` — "Queued is not delivered").
+    // (server/reactive.rs, `cloud_relay_verdict` — "Queued is not delivered").
     if result.get("block_id").and_then(|v| v.as_str()).is_some() {
         // srv queues a message while the target's process is starting
         // up, restarting or stopping (SPEC_JEKT_IMMEDIATE_DELIVERY_2026_09_28.md
         // §2.1) and says so with `deferred`; "injected" would be untrue.
         if result.get("deferred").and_then(|v| v.as_bool()) == Some(true) {
-            return Ok(format!("{}{id}", deferred_delivery_text(to)));
+            return Ok(format!("{}{}{}{id}", deferred_delivery_text(to), quote_note(result), act_on_note(result)));
         }
-        return Ok(format!("Delivered to {to} — injected into their running conversation.{}{id}", quote_note(result)));
+        return Ok(format!("Delivered to {to} — injected into their running conversation.{}{}{id}", quote_note(result), act_on_note(result)));
     }
     // The relay accepts any name; it says when the target is not one of
     // the sender's own account's agents. An agent
     // counts once it has run while signed in, so one of the sender's own
     // that hasn't yet still gets `false` and can still receive it (Codex
     // P2 on #4249): a hint, never "only another account".
+    // The window the relay declared for this message, when its answer carries one: what the
+    // promise below says. An older relay declares none, and the standing 30 minutes applies.
+    let window = relay_window_words(result);
     let not_yours = if result.get("target_in_account").and_then(|v| v.as_bool()) == Some(false) {
-        " No agent of that name has signed in from your account yet, so check the spelling. \
-         It is still delivered if one of your agents with that name signs in within 30 \
-         minutes, or if another account has an agent with that name."
+        format!(
+            " No agent of that name has signed in from your account yet, so check the spelling. \
+             It is still delivered if one of your agents with that name signs in within {window}, \
+             or if another account has an agent with that name."
+        )
     } else {
-        ""
+        String::new()
     };
     // What srv could see when it queued the message: the target runs on no LAN peer (or it would
     // have been delivered there), so only an install of the sender's elsewhere can pick it up.
@@ -418,10 +469,19 @@ fn sent_text(to: &str, result: &Value, id: &str) -> Result<String> {
         }
         None => String::new(),
     };
-    // A copy also kept on this AgentMux for a LAN peer that is not answering: said, so the sender knows both paths are open.
+    // When to send again. Never while a copy is held here: how that one ends is told, and a second send is a second message.
+    let again = if result.get("held_copy_host").and_then(|v| v.as_str()).is_some() {
+        "Do not send it again: you are told how the held copy ends.".to_string()
+    } else {
+        format!(
+            "If {to} has not written to you by then, you get a note that it was never confirmed, and that is the time to \
+             send it again."
+        )
+    };
+    // A copy also kept on this AgentMux for a LAN peer that did not take it: said, so the sender knows both paths are open.
     let kept = match result.get("held_copy_host").and_then(|v| v.as_str()) {
         Some(host) => format!(
-            " A copy is also held on this AgentMux for up to 24 hours and sent when {host} answers again; if the relay copy arrived too, the late one says it was sent earlier."
+            " A copy is also held on this AgentMux for up to 24 hours and sent over the LAN when {host} can be reached and lists {to}; if the relay copy arrived too, the late one says it was sent earlier."
         ),
         None => String::new(),
     };
@@ -433,15 +493,65 @@ fn sent_text(to: &str, result: &Value, id: &str) -> Result<String> {
         many => format!(" Did you mean one of: {}? They are agents on this machine.", many.iter().map(|i| format!("\"{i}\"")).collect::<Vec<_>>().join(", ")),
     };
     Ok(format!(
-        "QUEUED for {to} via the cloud relay (unconfirmed, expires in 30 min) — not confirmed \
+        "QUEUED for {to} via the cloud relay (unconfirmed, expires in {window}) — not confirmed \
          yet, and it may already have arrived: do not send it again now. The relay accepted \
-         it; their AgentMux picks it up when it next syncs, and the relay drops it after 30 \
-         minutes if nothing does (which is what happens if that instance stays offline). If {to} has not written \
-         to you by then, you get a note that it was never confirmed, and that is the time to \
-         send it again. You get this same result for an agent name that \
+         it; their AgentMux picks it up when it next syncs, and the relay drops it after {window} \
+         if nothing does (which is what happens if that instance stays offline). When their AgentMux \
+         has it, it answers with a receipt: Message receipt with this message's id says if it \
+         arrived, so look there before sending it again. {again} \
+         You get this same result for an agent name that \
          does not exist anywhere, so check the spelling against Agents list if you \
          expected local delivery.{kept}{meant}{nowhere_near}{not_yours}{id}"
     ))
+}
+
+/// How long the relay keeps a queued message, in the words the queued answer promises: the
+/// answer's declared `delivery_ttl_seconds` when it carries one (whole hours said as hours,
+/// anything else rounded up to minutes), else the standing 30 minutes.
+pub(crate) fn relay_window_words(result: &Value) -> String {
+    match result.get("delivery_ttl_seconds").and_then(|v| v.as_i64()).filter(|s| *s > 0) {
+        Some(secs) if secs >= 3600 && secs % 3600 == 0 => format!("{} h", secs / 3600),
+        Some(secs) => format!("{} min", (secs + 59) / 60),
+        None => "30 min".to_string(),
+    }
+}
+
+/// The answer for a message kept for an agent that is running and will take it with its next turn: its session is cold,
+/// quota mode is tight, or it goes in the agent's digest.
+fn waits_for_a_turn_text(to: &str, result: &Value, id: &str) -> Option<String> {
+    if result.get("held_reason").and_then(|v| v.as_str()) == Some(HELD_IDLE) {
+        return Some(format!(
+            "HELD for {to} (idle) — not delivered yet. {to}'s session has been idle for about an \
+             hour, so waking it costs a full restart of its context; this AgentMux instance \
+             (channel) keeps the message and delivers it when {to} is next active, for up to 24 \
+             hours. If it is work for {to} or cannot wait, pass urgent: true (send it again) \
+             to wake it now; the held copy is dropped. Otherwise do not resend it.{id}"
+        ));
+    }
+    if result.get("held_reason").and_then(|v| v.as_str()) == Some(HELD_QUOTA) {
+        return Some(format!(
+            "HELD for {to} (quota) — not delivered yet. Quota mode is tight and {to} has no turn in \
+             flight, so this routine message would start one; this AgentMux instance (channel) keeps \
+             it and delivers it when {to} is next active or the mode is off, for up to 24 hours. If it \
+             is work for {to} or cannot wait, pass urgent: true (send it again) to deliver it now; the \
+             held copy is dropped. Otherwise do not resend it.{id}"
+        ));
+    }
+    if result.get("held_reason").and_then(|v| v.as_str()) == Some(HELD_DIGEST) {
+        let by = result
+            .get("deliver_by_ms")
+            .and_then(|v| v.as_i64())
+            .map(|ms| ms / 1000)
+            .map(|secs| format!(", at {:02}:{:02} UTC at the latest", (secs / 3600) % 24, (secs / 60) % 60))
+            .unwrap_or_default();
+        return Some(format!(
+            "HELD for {to} (digest) — not delivered yet. {to} takes statuses in a digest: this AgentMux instance \
+             (channel) keeps the message and delivers it with the others{by}. If it is a failure, a stop or a \
+             changed head, or cannot wait, pass urgent: true (send it again) to deliver it now; the held copy is \
+             dropped. Otherwise do not resend it.{id}"
+        ));
+    }
+    None
 }
 
 /// The reply to `held: true`: srv kept the message and says why and until when.
@@ -464,22 +574,14 @@ fn held_text(to: &str, result: &Value, id: &str) -> Result<String> {
              resend it.{id}"
         ));
     }
-    if result.get("held_reason").and_then(|v| v.as_str()) == Some(HELD_IDLE) {
-        return Ok(format!(
-            "HELD for {to} (idle) — not delivered yet. {to}'s session has been idle for about an \
-             hour, so waking it costs a full restart of its context; this AgentMux instance \
-             (channel) keeps the message and delivers it when {to} is next active, for up to 24 \
-             hours. If it is work for {to} or cannot wait, pass urgent: true (send it again) \
-             to wake it now; the held copy is dropped. Otherwise do not resend it.{id}"
-        ));
+    if let Some(text) = waits_for_a_turn_text(to, result, id) {
+        return Ok(text);
     }
-    if result.get("held_reason").and_then(|v| v.as_str()) == Some(HELD_QUOTA) {
+    if shown_reason(result) == Some("model_route") {
         return Ok(format!(
-            "HELD for {to} (quota) — not delivered yet. Quota mode is tight and {to} has no turn in \
-             flight, so this routine message would start one; this AgentMux instance (channel) keeps \
-             it and delivers it when {to} is next active or the mode is off, for up to 24 hours. If it \
-             is work for {to} or cannot wait, pass urgent: true (send it again) to deliver it now; the \
-             held copy is dropped. Otherwise do not resend it.{id}"
+            "HELD for {to} (model_route) — not delivered yet. {to}'s saved model route can't be \
+             used; this AgentMux instance (channel) keeps the message and delivers it once a usable \
+             model is picked for {to}, for up to 24 hours. Do not resend it.{id}"
         ));
     }
     if result.get("held_reason").and_then(|v| v.as_str()) == Some("needs_login") {
@@ -492,11 +594,19 @@ fn held_text(to: &str, result: &Value, id: &str) -> Result<String> {
     }
     if result.get("held_reason").and_then(|v| v.as_str()) == Some("peer_offline") {
         let host = result.get("held_host").and_then(|v| v.as_str()).map_or_else(|| "its machine".to_string(), str::to_string);
+        let cloud = result.get("cloud_note").and_then(|v| v.as_str()).map_or_else(String::new, |why| format!(" No copy went through the cloud: {why}"));
+        if result.get("peer_answers").and_then(|v| v.as_bool()) == Some(true) {
+            return Ok(format!(
+                "HELD for {to} (peer_offline) — not delivered yet. {to} was last on {host}, which answers on the LAN but does not \
+                 list {to} yet (a computer just back, or an agent removed there); this AgentMux instance (channel) keeps the \
+                 message and delivers it when {host} lists {to}, for up to 24 hours. Do not resend it.{cloud}{id}"
+            ));
+        }
         return Ok(format!(
             "HELD for {to} (peer_offline) — not delivered yet. {to} runs on {host}, which is not \
              answering on the LAN; this AgentMux instance (channel) keeps the message and \
              delivers it when {host} is seen again, for up to 24 hours (the cloud relay would drop \
-             it after 30 minutes). Do not resend it.{id}"
+             it after 30 minutes). Do not resend it.{cloud}{id}"
         ));
     }
     if let Some(why) = result.get("start_blocked").and_then(|v| v.as_str()) {

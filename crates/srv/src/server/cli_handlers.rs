@@ -53,8 +53,13 @@ pub fn register_cli_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     // and apply its isolation guarantees, exactly as agent open does; returns
     // the path for the launch env (e.g. CLAUDE_CONFIG_DIR). Replaces the CEF
     // host's `ensure_auth_dir`, which only created the dir.
-    engine.register_typed(COMMAND_ENSURE_PROVIDER_AUTH_DIR, |req: EnsureProviderAuthDirReq, _ctx| {
-        ensure_provider_auth_dir(req)
+    let mstore_auth_dir = state.mstore.clone();
+    engine.register_typed(COMMAND_ENSURE_PROVIDER_AUTH_DIR, move |req: EnsureProviderAuthDirReq, _ctx| {
+        let at_home = req
+            .agent_id
+            .as_deref()
+            .is_some_and(|a| crate::backend::omarchy::agent_signs_in_at_home(&mstore_auth_dir, a, &req.provider_id));
+        ensure_provider_auth_dir(req, at_home)
     });
 
     // runclilogin → spawn CLI login flow, extract OAuth URL from output, return immediately
@@ -179,7 +184,8 @@ async fn resolve_cli(
     let provider = crate::server::install_handlers::installable_provider(&cmd.provider_id)
         .map_err(|e| format!("resolvecli: {e}"))?;
     if crate::backend::cli_download::is_managed_install(provider.id) {
-        return resolve_by_download(&notices, &broker, &paths, &cmd, provider.id, &pinned_version).await;
+        let download = resolve_by_download(notices, broker, paths, cmd.block_id, provider.id, pinned_version);
+        return outliving_the_caller(download).await;
     }
     tracing::info!(
         provider = %provider.id,
@@ -450,6 +456,10 @@ async fn check_cli_auth(cmd: CommandCheckCliAuthData) -> Result<CheckCliAuthResu
     if crate::backend::agy_signin::is_agy_cli(&cmd.cli_path) {
         return Ok(agy_auth_result(&cmd).await);
     }
+    // Gemini CLI has no sign-in command: words given to it are a prompt for the model. What is there is looked at instead.
+    if crate::backend::gemini_signin::is_gemini_cli(&cmd.cli_path) {
+        return gemini_auth_result(&cmd);
+    }
 
     let (authenticated, email, auth_method, raw_output) =
         run_auth_check(&cmd.cli_path, &cmd.auth_check_args, &cmd.auth_env).await?;
@@ -468,7 +478,7 @@ async fn check_cli_auth(cmd: CommandCheckCliAuthData) -> Result<CheckCliAuthResu
     // removed above, just a different trigger, so removing only that
     // one would have left this per-channel-isolation bypass wide
     // open. See
-    // `docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md`
+    // `ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31`
     // (#5).
     //
     // The real failure it was papering over (a global re-login
@@ -482,6 +492,7 @@ async fn check_cli_auth(cmd: CommandCheckCliAuthData) -> Result<CheckCliAuthResu
         auth_method,
         raw_output,
         store_problem: None,
+        sign_in_stamp: None,
     })
 }
 
@@ -494,11 +505,31 @@ async fn agy_auth_result(cmd: &CommandCheckCliAuthData) -> CheckCliAuthResult {
         let signed_in = crate::identity::resolver::probe_oauth_status("agy", dir, agentmux_common::time::now_ms())
             .is_some_and(|s| s == crate::identity::resolver::OAuthProbeStatus::Valid);
         let email = signed_in.then(|| crate::backend::agy_signin::account_email(std::path::Path::new(dir))).flatten();
-        return CheckCliAuthResult { authenticated: signed_in, email, auth_method: signed_in.then(|| "Google account".to_string()), ..CheckCliAuthResult::signed_out("") };
+        let sign_in_stamp = crate::backend::agy_signin::sign_in_stamp(std::path::Path::new(dir));
+        return CheckCliAuthResult {
+            authenticated: signed_in,
+            email,
+            auth_method: signed_in.then(|| "Google account".to_string()),
+            sign_in_stamp,
+            ..CheckCliAuthResult::signed_out("")
+        };
     }
     let by_hand = crate::backend::agy_signin::chosen_by_hand(&cmd.auth_env);
     let label = if by_hand { Some("set in the agent's environment".to_string()) } else { crate::backend::agy_signin::resolve(&cmd.cli_path).await.label() };
     CheckCliAuthResult { authenticated: label.is_some(), auth_method: label, ..CheckCliAuthResult::signed_out("") }
+}
+
+/// Gemini CLI's check (`gemini_signin`). An error is "can't tell": the pane then starts the agent as it would otherwise.
+fn gemini_auth_result(cmd: &CommandCheckCliAuthData) -> Result<CheckCliAuthResult, String> {
+    use agentmux_common::sign_in::SignIn;
+    match crate::backend::gemini_signin::check(&cmd.auth_env) {
+        (SignIn::Unknown, _) => Err("can't tell whether Gemini CLI has a way to sign in".to_string()),
+        (found, how) => Ok(CheckCliAuthResult {
+            authenticated: found == SignIn::SignedIn,
+            auth_method: how.map(str::to_string),
+            ..CheckCliAuthResult::signed_out("")
+        }),
+    }
 }
 
 /// Phase 1 of the Claude auth check: `Some(result)` answers "signed out" without
@@ -518,7 +549,7 @@ async fn claude_credentials_gate(cmd: &CommandCheckCliAuthData) -> Option<CheckC
     // channel silently acquired the operator's personal
     // credential. That is the most direct of the four
     // per-channel-isolation bypasses catalogued in
-    // `docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md`
+    // `ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31`
     // (#4), and the most likely answer to the reported "agents
     // operate with no account" (it also explains why the
     // symptom varied by machine — it depended on whether
@@ -617,7 +648,11 @@ fn claude_tokens_exist(creds_path: &str) -> bool {
     }
 }
 
-async fn ensure_provider_auth_dir(req: EnsureProviderAuthDirReq) -> Result<EnsureProviderAuthDirResult, String> {
+/// `at_home`: the agent signs in where Omarchy does, so it gets no folder (an empty path).
+async fn ensure_provider_auth_dir(req: EnsureProviderAuthDirReq, at_home: bool) -> Result<EnsureProviderAuthDirResult, String> {
+    if at_home {
+        return Ok(EnsureProviderAuthDirResult { path: String::new() });
+    }
     let provider = crate::backend::providers::get_provider(&req.provider_id)
         .ok_or_else(|| format!("provider.ensureauthdir: unknown provider {:?}", req.provider_id))?;
     let path = crate::backend::providers::default_auth_dir(provider)?;
@@ -682,10 +717,7 @@ async fn widget_health(data: serde_json::Value) -> Result<WidgetHealthResult, St
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
     let url = format!("http://127.0.0.1:{}{}", port, path);
-    let client = crate::http_client::builder()
-        .timeout(std::time::Duration::from_secs(3))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = crate::http_client::local_client_with(|b| b.timeout(std::time::Duration::from_secs(3)));
     match client.get(&url).send().await {
         Ok(resp) => {
             let status = resp.status().as_u16();
@@ -741,11 +773,9 @@ async fn widget_api(data: serde_json::Value) -> Result<WidgetApiResult, String> 
     let headers_obj = data.get("headers").and_then(|v| v.as_object()).cloned();
 
     let url = format!("http://127.0.0.1:{}{}", port, path);
-    let client = crate::http_client::builder()
-        .timeout(std::time::Duration::from_secs(30))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = crate::http_client::local_client_with(|b| {
+        b.timeout(std::time::Duration::from_secs(30)).redirect(reqwest::redirect::Policy::none())
+    });
 
     let mut req = match method.as_str() {
         "POST" => client.post(&url),
@@ -946,7 +976,7 @@ async fn run_auth_check(
 // Deleted rather than left unused on purpose: a helper whose entire job is
 // copying the operator's personal credential into an isolated dir is exactly
 // the thing that gets quietly rewired back in later. There is now nothing to
-// call. See `docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md`
+// call. See `ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31`
 // (#5) for the full reasoning.
 //
 // The real condition it recovered from (the "Pozl 401" — a global re-login
@@ -984,19 +1014,18 @@ pub(crate) struct LocatedCli {
 /// package: the pinned file, its hash checked, unpacked under the install lock
 /// and marked complete (`backend::cli_download`).
 async fn resolve_by_download(
-    notices: &CliNotices,
-    broker: &Arc<crate::backend::mps::Broker>,
-    paths: &agentmux_common::DataPaths,
-    cmd: &CommandResolveCliData,
-    provider_id: &str,
-    pinned_version: &str,
+    notices: CliNotices,
+    broker: Arc<crate::backend::mps::Broker>,
+    paths: agentmux_common::DataPaths,
+    block_id: String,
+    provider_id: &'static str,
+    pinned_version: String,
 ) -> Result<ResolveCliResult, String> {
     use crate::backend::cli_install::InstallOutcome;
     use crate::backend::cli_notice::InstallState;
     let install_id = format!("{provider_id}-{pinned_version}-{}", agentmux_common::time::now_ms());
     let started = std::time::Instant::now();
-    notices.install(&install_id, pinned_version, InstallState::Installing, None, None);
-    let (block_id, broker) = (cmd.block_id.clone(), broker.clone());
+    notices.install(&install_id, &pinned_version, InstallState::Installing, None, None);
     let on_line = move |_: &'static str, line: &str| {
         tracing::info!(line = %line, "download output");
         if !block_id.is_empty() {
@@ -1004,10 +1033,10 @@ async fn resolve_by_download(
         }
     };
     let stop = std::sync::atomic::AtomicBool::new(false);
-    let outcome = crate::backend::cli_download::install_managed_cli(paths, provider_id, &on_line, &stop).await;
+    let outcome = crate::backend::cli_download::install_managed_cli(&paths, provider_id, &on_line, &stop).await;
     match &outcome {
-        Ok(_) => notices.install(&install_id, pinned_version, InstallState::Installed, Some(started.elapsed().as_secs_f64()), None),
-        Err(e) => notices.install(&install_id, pinned_version, InstallState::Failed, None, Some(&e.to_string())),
+        Ok(_) => notices.install(&install_id, &pinned_version, InstallState::Installed, Some(started.elapsed().as_secs_f64()), None),
+        Err(e) => notices.install(&install_id, &pinned_version, InstallState::Failed, None, Some(&e.to_string())),
     }
     let (bin, source) = match outcome.map_err(|e| e.to_string())? {
         InstallOutcome::Installed(bin) => (bin, "installed"),
@@ -1018,6 +1047,14 @@ async fn resolve_by_download(
     tracing::info!(path = %bin, version = %version, source, "CLI installed (download)");
     notices.observe_version(&version);
     Ok(ResolveCliResult { cli_path: bin, version, source: source.to_string() })
+}
+
+/// Run `work` in a task of its own and wait for it. `resolvecli` has a time limit, and running out of it drops this
+/// wait, not the work: a long download still finishes and says how it went, and the next open finds it.
+async fn outliving_the_caller<T: Send + 'static>(
+    work: impl std::future::Future<Output = Result<T, String>> + Send + 'static,
+) -> Result<T, String> {
+    tokio::spawn(work).await.map_err(|e| format!("resolvecli: {e}"))?
 }
 
 /// The CLI a launch of `provider_id` would run, without installing anything:
@@ -1043,6 +1080,10 @@ pub(crate) fn locate_for_ambient(provider_id: &str) -> std::pin::Pin<Box<dyn std
 /// (`AgentCliSource::System`). Never AgentMux's own, whatever `cli:usepath` says. `None` for an unknown provider.
 pub(crate) async fn locate_system_cli(provider_id: &str) -> Option<LocatedCli> {
     let provider = crate::backend::providers::get_provider(provider_id)?;
+    // On Omarchy, Claude Code, Codex and Grok start through the command its agents panel keeps for the chosen account.
+    if let Some(dispatcher) = crate::backend::omarchy::account_dispatcher(&crate::backend::omarchy::Roots::here(), provider.cli_command) {
+        return Some(LocatedCli { path: dispatcher.to_string_lossy().into_owned(), source: CliSource::SystemPath });
+    }
     let path = resolve_provider_cli_on_path(provider.id, provider.cli_command).await?;
     if !super::cli_stub::is_the_cli(provider.id, &path).await {
         return None;

@@ -83,6 +83,7 @@ import {
     stagedUrgency,
 } from "@/app/store/app-update";
 import { notifications, setNotifications } from "@/app/store/flash-notifications";
+import { noteSrvConnectionOpened, onSrvInfo, UI_VERSION } from "@/app/store/srv-info";
 import { MaintenanceSection } from "./MaintenanceSection";
 import { UpdateStatus } from "./UpdateStatus";
 import { restartingLine } from "./update-wait";
@@ -273,6 +274,48 @@ describe("UpdateStatus chip, once srv has staged the release by itself", () => {
         expect(screen.getByText("The restart starts by itself then. Restart anyway interrupts their turns.")).toBeTruthy();
     });
 
+    it("asks about unsaved files in the panel that was clicked, with their number, and goes on without them only on Restart anyway", async () => {
+        updateStatus.mockResolvedValue(download("ready", { folder: "C:/apps/x" }));
+        const files = { agent: "", why: "unsaved_files", files: 2 };
+        upgradeRestart.mockResolvedValue(download("waiting", { folder: "C:/apps/x", waiting_for: 1, waiting_on: [files] }));
+        render(() => <UpdateStatus />);
+        fireEvent.click(await screen.findByText("Restart to update"));
+        fireEvent.click(await screen.findByRole("button", { name: "Restart now" }));
+        expect(await screen.findByText("2 items have unsaved changes. Save or discard them first.")).toBeTruthy();
+        expect(screen.getByText("The restart starts by itself then. Restart anyway loses unsaved changes.")).toBeTruthy();
+        expect(screen.queryByText(/Waiting for/)).toBeNull();
+        expect(upgradeRestart).toHaveBeenCalledTimes(1);
+        expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Restart anyway" }));
+        expect(upgradeRestart).toHaveBeenLastCalledWith(true);
+    });
+
+    it("asks about a command that still runs in a terminal: names what will stop, with Cancel and Restart anyway", async () => {
+        const command = { agent: "", why: "terminal_work" };
+        await openOn("waiting", { waiting_for: 1, waiting_on: [command], stopping: ['Terminal "Night job": `sleep 900`, running 2 min'] });
+        expect(screen.getByText("Waiting for a command in a terminal to end.")).toBeTruthy();
+        expect(screen.getByText("The restart starts by itself then. Restart anyway stops what runs in your terminals.")).toBeTruthy();
+        expect(screen.getByText("The restart also stops what still runs:")).toBeTruthy();
+        expect(screen.getByText('Terminal "Night job": `sleep 900`, running 2 min')).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Restart anyway" }));
+        expect(upgradeRestart).toHaveBeenLastCalledWith(true);
+    });
+
+    it("names what will stop when files are unsaved too", async () => {
+        const waitingOn = [{ agent: "", why: "unsaved_files", files: 1 }, { agent: "", why: "terminal_work" }];
+        await openOn("waiting", { waiting_for: 2, waiting_on: waitingOn, stopping: ['Terminal "Night job": `sleep 900`, running 2 min'] });
+        expect(screen.getByText("Waiting for a command in a terminal to end.")).toBeTruthy();
+        expect(screen.getByText("The restart also stops what still runs:")).toBeTruthy();
+        expect(screen.getByText('Terminal "Night job": `sleep 900`, running 2 min')).toBeTruthy();
+    });
+
+    it("says three losses in one sentence", async () => {
+        const waitingOn = [{ agent: "", why: "unsaved_files", files: 1 }, { agent: "", why: "terminal_work" }, ...on("Vmer")];
+        await openOn("waiting", { waiting_for: 3, waiting_on: waitingOn });
+        expect(screen.getByText("The restart starts by itself then. Restart anyway loses unsaved changes, stops what runs in your terminals, and interrupts Vmer.")).toBeTruthy();
+    });
+
     it("an agent whose request is being retried is named with what holds it up", async () => {
         await openOn("waiting", { waiting_for: 2, waiting_on: [...on("Deke"), { agent: "Vmer", why: "network_retry" }] });
         expect(screen.getByText("Waiting for Deke to finish its turn.")).toBeTruthy();
@@ -375,7 +418,7 @@ describe("UpdateStatus chip, once srv has staged the release by itself", () => {
 
 describe("staged release helpers", () => {
     it("stagedRelease is the release once it is ready, waiting or restarting, never before", () => {
-        expect(stagedRelease(download("ready") as never)).toEqual({ version: "0.59.27", state: "ready", waitingFor: 0, waitingOn: [] });
+        expect(stagedRelease(download("ready") as never)).toEqual({ version: "0.59.27", state: "ready", waitingFor: 0, waitingOn: [], stopping: [] });
         const vmer = [{ agent: "Vmer", why: "turn" }];
         expect(stagedRelease(download("waiting", { waiting_for: 1, waiting_on: vmer }) as never)?.waitingOn).toEqual(vmer);
         expect(stagedRelease(download("waiting", { waiting_for: 3 }) as never)?.waitingFor).toBe(3);
@@ -513,18 +556,30 @@ describe("Maintenance: Upgrade & restart", () => {
         expect(installAppUpdate).not.toHaveBeenCalled();
     });
 
+    it("asks about unsaved files in the panel, with who else it waits for", async () => {
+        const waiting_on = [{ agent: "", why: "unsaved_files", files: 1 }, { agent: "Vmer", why: "turn" }];
+        updateStatus.mockResolvedValue(download("waiting", { ...FOLDER, waiting_for: 2, waiting_on }));
+        upgradeRestart.mockResolvedValue(download("restarting", FOLDER));
+        render(() => <MaintenanceSection />);
+        const said = "1 item has unsaved changes. Save or discard it first. Waiting for Vmer to finish its turn. The restart starts by itself then. Restart anyway loses unsaved changes and interrupts Vmer.";
+        expect(await screen.findByText(said)).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Restart anyway" }));
+        expect(upgradeRestart).toHaveBeenLastCalledWith(true);
+    });
+
     it("says what agents left running that the restart stops", async () => {
         const stopping = ["Korp: an AgentMux instance (`task dev TITLE=KorpForms`), running 9 h", "Naki-2: `node server.js`"];
         updateStatus.mockResolvedValue(download("waiting", { ...FOLDER, waiting_for: 1, stopping }));
         render(() => <MaintenanceSection />);
-        expect(await screen.findByText("The restart also stops what agents left running:")).toBeTruthy();
+        expect(await screen.findByText("The restart also stops what still runs:")).toBeTruthy();
         for (const line of stopping) expect(screen.getByText(line)).toBeTruthy();
         cleanup();
         // Nothing left running: nothing said.
         updateStatus.mockResolvedValue(download("waiting", { ...FOLDER, waiting_for: 1, stopping: [] }));
         render(() => <MaintenanceSection />);
         expect(await screen.findByText("Waiting for 1 agent to finish…")).toBeTruthy();
-        expect(screen.queryByText("The restart also stops what agents left running:")).toBeNull();
+        expect(screen.queryByText("The restart also stops what still runs:")).toBeNull();
     });
 
     it("an install older than the release upgrades from gets the floor version first", async () => {
@@ -1106,5 +1161,67 @@ describe("the update controls take input from the person only", () => {
     it("a control that is not the person's stays within reach", () => {
         render(() => <button class="plain">ok</button>);
         expect(agentReach().allowed(document.querySelector(".plain")!)).toBe(true);
+    });
+});
+
+const CLOUD_LINE = "Updated by AgentMux Cloud: restart your workspace to get the newest";
+
+describe("a server the cloud updates", () => {
+    afterEach(() => noteSrvConnectionOpened());
+
+    function asWho(who: string): void {
+        onSrvInfo({ version: UI_VERSION, caps: { "update.who": who } });
+    }
+
+    it("hides the chip and the upgrade buttons, and names no installer", async () => {
+        asWho("cloud");
+        updateStatus.mockResolvedValue(AVAILABLE);
+        render(() => (
+            <>
+                <UpdateStatus />
+                <MaintenanceSection />
+            </>
+        ));
+        expect(await screen.findByText(CLOUD_LINE)).toBeTruthy();
+        expect(screen.queryByText("Update to 0.59.27")).toBeNull();
+        expect(screen.queryByText("Update available")).toBeNull();
+        expect(screen.queryByText("Restart to update")).toBeNull();
+        expect(screen.queryByRole("button", { name: "Upgrade & restart" })).toBeNull();
+        expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
+        expect(screen.queryByRole("button", { name: "What's new" })).toBeNull();
+        expect(screen.queryByRole("button", { name: "Open the download page" })).toBeNull();
+        cleanup();
+
+        updateStatus.mockResolvedValue(download("ready", { folder: "C:/apps/x", installer: "C:/apps/x/setup.exe" }));
+        render(() => (
+            <>
+                <UpdateStatus />
+                <MaintenanceSection />
+            </>
+        ));
+        expect(await screen.findByText(CLOUD_LINE)).toBeTruthy();
+        expect(screen.queryByText("Restart to update")).toBeNull();
+        expect(screen.queryByRole("button", { name: "Upgrade & restart" })).toBeNull();
+        expect(screen.queryByRole("button", { name: "Show installer" })).toBeNull();
+        expect(screen.queryByRole("button", { name: "Show folder" })).toBeNull();
+        expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
+        expect(screen.queryByText("C:/apps/x/setup.exe")).toBeNull();
+        expect(screen.queryByText("C:/apps/x")).toBeNull();
+    });
+
+    it("still shows the chip and Upgrade & restart when the app or the person updates this server", async () => {
+        for (const who of ["app", "person"]) {
+            asWho(who);
+            updateStatus.mockResolvedValue(download("ready", { folder: "C:/apps/x", installer: "C:/apps/x/setup.exe" }));
+            render(() => (
+                <>
+                    <UpdateStatus />
+                    <MaintenanceSection />
+                </>
+            ));
+            expect(await screen.findByText("Restart to update")).toBeTruthy();
+            expect(screen.getByRole("button", { name: "Upgrade & restart" })).toBeTruthy();
+            cleanup();
+        }
     });
 });

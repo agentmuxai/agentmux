@@ -14,6 +14,15 @@ pub struct TierDecision {
     pub requires_stop: bool,
 }
 
+/// Why a message is refused before its target is looked up: too many at once, or a contact request, which is for the person
+/// and never for an agent, however it was carried (`backend::contact_requests`).
+pub(super) fn refused_outright(limiter: &mut crate::backend::reactive::rate_limiter::RateLimiter, message: &str) -> Option<String> {
+    if !limiter.check() {
+        return Some("rate limit exceeded".to_string());
+    }
+    crate::backend::contact_requests::is_contact_request(message).then(|| jekt_core::Refusal::UnknownRecipient.code().to_string())
+}
+
 /// A refusal made before the tier is known: no tier fields on the response.
 pub(super) fn early_refusal(request_id: String, block_id: Option<String>, error: String, now: u64) -> InjectionResponse {
     InjectionResponse {
@@ -106,7 +115,7 @@ fn service_tier(req: &InjectionRequest) -> Option<TierDecision> {
 //      SENSITIVE by delivery tier alone. As of the 2026-08-15
 //      narrowing this is NOT a distinct check anymore — it's simply
 //      rule 1 not matching (`Some(true)` isn't `Some(false)`).
-//      `Some(true)` only ever means the trusted `reagent-v1` key:
+//      `Some(true)` only ever means a trusted key:
 //      the verifiers use `verify_trusted_reagent_jekt`, and
 //      `deliver_audited` downgrades any other key to `Some(false)`.
 //      Rules 3/4 below still apply on top: a verified reagent
@@ -144,6 +153,12 @@ pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
     // declared tier say. A message in Chat is not an approval of anything, so it can't ask for one either.
     if req.chat.is_some() {
         return TierDecision { effective_tier: "info", requires_stop: false };
+    }
+    // A message of a drone's run in this AgentMux (proven by `prove_drone`): never above `coord` and never `ESCALATE`, whatever its
+    // words say. The drone's graph is the person's own, so its words are not a stranger's; the tier cap keeps a quoted value in it
+    // from raising the message.
+    if req.drone_run.is_some() {
+        return TierDecision { effective_tier: if matches!(req.jekt_tier, Some(crate::backend::reactive::types::JektTier::Info)) { "info" } else { "coord" }, requires_stop: false };
     }
     if let Some(decision) = service_tier(req) {
         return decision;
@@ -222,8 +237,9 @@ pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
     TierDecision { effective_tier, requires_stop }
 }
 
-/// Whether this message's sender is verified on some tier, with no failed verdict anywhere.
-pub(in crate::backend::reactive) fn is_cryptographically_verified(req: &InjectionRequest, delivery_tier: &str) -> bool {
+/// Whether this message's sender is verified on some tier, with no failed verdict anywhere. The one reading of it: the stop rule
+/// (`decide_tier`) and the files rule (`srv` `jekt_files::sender_verified`) both ask this.
+pub fn is_cryptographically_verified(req: &InjectionRequest, delivery_tier: &str) -> bool {
     // Whether TIER=sensitive should actually STOP the receiving agent and
     // require human confirmation, vs. just carry the tag for visual
     // indication (SPEC_JEKT_SENSITIVE_TIER_VERIFIED_SENDER_NO_STOP_2026_08_17.md,
@@ -240,15 +256,19 @@ pub(in crate::backend::reactive) fn is_cryptographically_verified(req: &Injectio
     // ruled out, whatever made the message sensitive (a declared tier, or
     // a keyword in content a verified sender may legitimately discuss).
     //
-    // Any failed verdict vetoes the relaxation (`any_failed`), so it never
+    // Any failed verdict vetoes the relaxation (`failed_checks`), so it never
     // covers an active-forgery case and another tier's success can't
     // cancel a failure. A failed `channel_verified` is not a forcing rule
     // above, but it still blocks the relaxation. A revoked install is
     // forcing, above; a WAN verdict with no instance relaxes nothing.
     // (see https://docs.agentmux.ai/internals/jekt-protocol/)
-    let any_failed = [req.sig_verified, req.reagent_verified, req.lan_verified, req.channel_verified].contains(&Some(false)) || req.wan_check().failed();
+    let any_failed = req.failed_checks().any();
+    // A host-tier signature proves the sender only where `jekt_trust` reads it: on the host and channel tiers. On a LAN or WAN
+    // delivery the label ignores it (`network-claimed`), so the stop rule must too, or the marker says nothing was checked
+    // while `ESCALATE=none` says the sender is proven.
+    let host_signature_counts = matches!(delivery_tier, "host" | "channel");
     !any_failed
-        && (req.sig_verified == Some(true)
+        && ((host_signature_counts && req.sig_verified == Some(true))
         || req.reagent_verified == Some(true)
         || req.lan_verified == Some(true)
         || req.channel_verified == Some(true)
@@ -267,6 +287,7 @@ impl Handler {
         downgrade_untrusted_reagent(req);
         req.prove_scheduler_fire(); // the scheduler's own in-process fire: proven (`types.rs`)
         req.prove_chat(); // the chat bridge's own in-process delivery: proven (`types.rs`)
+        req.prove_drone(); // a drone run's own in-process message: proven, at most coord (`types.rs`)
 
         self.refuse_former_slug_sender(req); // never speaks, on any path (`former_slug.rs`)
         // Generate request ID if missing
@@ -468,9 +489,17 @@ impl Handler {
         // PTY-based shell/term agents report back so we fall through to keystrokes.
         if let Some(ref deliver) = self.message_sender {
             let joins_turn = crate::backend::reactive::turn_audit::turn_in_flight(&d.block_id);
-            match deliver(&d.block_id, final_msg, d.req.files_delivery.as_ref().map_or(&[][..], |f| &f.inline), &crate::backend::reactive::sanitize::jekt_origin(d.req, d.effective_tier, d.delivery_tier, &d.request_id, d.now as i64), d.req.expires_at_ms) {
+            let (copy, ticket) = crate::backend::reactive::queued_copy::QueuedCopy::new();
+            let mut origin = crate::backend::reactive::sanitize::jekt_origin(d.req, d.effective_tier, d.delivery_tier, &d.request_id, d.now as i64);
+            origin.copy = copy;
+            match deliver(&d.block_id, final_msg, d.req.files_delivery.as_ref().map_or(&[][..], |f| &f.inline), &origin, d.req.expires_at_ms) {
                 Ok(outcome @ (SenderDelivery::Delivered | SenderDelivery::Deferred)) => {
                     let deferred = outcome == SenderDelivery::Deferred;
+                    if ticket.is_queued() {
+                        if let (Some(keep), Some(uid)) = (&self.copy_keeper, self.block_to_uid.get(&d.block_id)) {
+                            keep(d.req, &d.request_id, uid, ticket);
+                        }
+                    }
                     self.delivery_turn = Some(if joins_turn && !deferred { "joined" } else { "started" });
                     tracing::info!(
                         target_agent = %d.req.target_agent,

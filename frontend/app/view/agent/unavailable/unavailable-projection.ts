@@ -29,11 +29,19 @@ interface UnavailableProjection {
 }
 
 export function projectUnavailable(u: AgentUnavailable, now: number): UnavailableProjection {
+    if (u.reason === "signed_out" && u.key) {
+        return {
+            chip: t("unavailable.chip.keyRejected"),
+            line: t("unavailable.line.replaceKey"),
+            tooltip: t("unavailable.tooltip.keyRejected", { provider: u.key }),
+            tone: "error",
+        };
+    }
     if (u.reason === "signed_out") {
         return {
             chip: t("unavailable.chip.signedOut"),
             line: t("unavailable.line.signIn"),
-            tooltip: t("unavailable.tooltip.signedOut"),
+            tooltip: t(u.notSignedIn ? "unavailable.tooltip.notSignedIn" : "unavailable.tooltip.signedOut"),
             tone: "error",
         };
     }
@@ -42,6 +50,23 @@ export function projectUnavailable(u: AgentUnavailable, now: number): Unavailabl
             chip: t("unavailable.chip.routeCredits"),
             line: t("unavailable.line.routeCredits"),
             tooltip: t("unavailable.tooltip.routeCredits"),
+            tone: "warn",
+        };
+    }
+    if (u.providerBusy) {
+        if (u.resetsAtMs != null) {
+            const time = formatResetTime(u.resetsAtMs, now);
+            return {
+                chip: t("unavailable.chip.providerBusy", { time }),
+                line: t("unavailable.line.providerBusy", { time }),
+                tooltip: t("unavailable.tooltip.providerBusy", { time, in: inLabel(u.resetsAtMs, now) }),
+                tone: "warn",
+            };
+        }
+        return {
+            chip: t("unavailable.chip.providerBusyNoReset"),
+            line: t("unavailable.line.providerBusyNoReset"),
+            tooltip: t("unavailable.tooltip.providerBusyNoReset"),
             tone: "warn",
         };
     }

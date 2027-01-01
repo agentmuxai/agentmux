@@ -13,7 +13,7 @@
  * and rendering markdown on the SAME main thread as the pane you are typing
  * into. Work scales with the number of streaming panes, not with how many you
  * can actually see. See
- * `docs/analysis/ANALYSIS_AGENT_PANE_TYPING_UNDER_LOAD_2026_09_22.md` §4.
+ * `ANALYSIS_AGENT_PANE_TYPING_UNDER_LOAD_2026_09_22` §4.
  *
  * `isBlockDormant(blockId)` (`store/block-component-registry.ts`) already
  * carries exactly this signal — `pane-leaf-chrome.tsx` sets it, and

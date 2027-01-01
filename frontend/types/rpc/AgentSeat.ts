@@ -7,7 +7,7 @@
  * `role` is optional, and `role` is kept as text, so a seat written by a
  * newer build with a role this one doesn't know still loads.
  */
-export type AgentSeat = { role: "leader" | "worker" | "specialist" | "platform_tester" | "analyst" | "super", 
+export type AgentSeat = { role: "foreman" | "leader" | "worker" | "specialist" | "platform_tester" | "analyst" | "super", 
 /**
  * Shown after the role, e.g. "product".
  */
@@ -16,6 +16,12 @@ qualifier?: string,
  * The lead's agent uid; absent means the agent reports to the operator.
  */
 lead?: string, 
+/**
+ * Further leads (at most 4): each a local agent's uid, or `Name@host` for an agent on another machine. They assign and
+ * unblock the agent's work and show in the Atlas; only `lead` (the primary lead) has a lead's powers over the seat
+ * (`SPEC_AGENTS_WITH_MORE_THAN_ONE_LEAD_2026_12_20.md`). Left out when empty, so an older record reads as it did.
+ */
+also_leads?: Array<string>, 
 /**
  * One line: what the agent owns.
  */

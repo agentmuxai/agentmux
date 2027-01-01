@@ -21,6 +21,7 @@
 #   server-package-linux-*    agentmux-headless-*.tar.gz
 #   server-package-macos-*    agentmux-headless-*.tar.gz
 #   server-package-windows-*  agentmux-headless-*-windows-x64.zip
+#   landing-demo              agentmux-demo-*.tar.gz
 # The macOS DMG is not handled here (release-core.yml takes it from `macos-dmg` and checks its digest).
 #
 # Exit: 0 collected; 1 a package file in an artifact that does not make it (each is named), or bad arguments.
@@ -45,11 +46,12 @@ linux-arch *.pkg.tar.zst
 linux-tarball *.tar.xz
 server-package-linux-* agentmux-headless-*.tar.gz
 server-package-macos-* agentmux-headless-*.tar.gz
-server-package-windows-* agentmux-headless-*-windows-x64.zip'
+server-package-windows-* agentmux-headless-*-windows-x64.zip
+landing-demo agentmux-demo-*.tar.gz'
 
 # Every name a package file can have, anywhere.
 ANY=(-name '*.7z' -o -name '*.exe' -o -name '*.msix' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' -o -name '*.tar.xz'
-     -o -name 'agentmux-headless-*.tar.gz' -o -name 'agentmux-headless-*-windows-x64.zip')
+     -o -name 'agentmux-headless-*.tar.gz' -o -name 'agentmux-headless-*-windows-x64.zip' -o -name 'agentmux-demo-*.tar.gz')
 
 TAKEN="$(mktemp "${TMPDIR:-/tmp}/agentmux-collect.XXXXXX")"
 trap 'rm -f "$TAKEN"' EXIT

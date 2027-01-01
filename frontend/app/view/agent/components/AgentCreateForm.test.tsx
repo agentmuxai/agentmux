@@ -432,6 +432,30 @@ describe("AgentCreateForm", () => {
         expect(nameInput().value).toBe("Reviewer");
     });
 
+    it("says a name another agent still answers to in words", async () => {
+        vi.mocked(RpcApi.AgentDefCreateFromTemplateCommand).mockRejectedValue(
+            new Error('agentdefcreatefromtemplate: "test-agent" still addresses another agent'),
+        );
+        renderForm();
+        await settle();
+        fireEvent.input(nameInput(), { target: { value: "test-agent" } });
+        fireEvent.click(submitButton());
+        const err = await screen.findByTestId("create-from-template-error");
+        expect(err.textContent).toBe("Another agent still answers to test-agent. Choose another name.");
+    });
+
+    it("shows any other refusal without the server's method name", async () => {
+        vi.mocked(RpcApi.AgentDefCreateFromTemplateCommand).mockRejectedValue(
+            new Error("agentdefcreatefromtemplate: name must be ≤200 characters"),
+        );
+        renderForm({ name: "Reviewer" });
+        await settle();
+        fireEvent.click(submitButton());
+        const err = await screen.findByTestId("create-from-template-error");
+        expect(err.textContent).not.toContain("agentdefcreatefromtemplate");
+        expect(err.textContent).toContain("name must be ≤200 characters");
+    });
+
     it("trims whitespace and rejects empty names", async () => {
         renderForm();
         await settle();
@@ -525,12 +549,15 @@ describe("AgentCreateForm", () => {
         const { unmount } = renderForm({ tpl: { ...template, provider: "agy", name: "Antigravity CLI" } as AgentDefinition });
         await settle();
         expect(screen.getByTestId("create-agy-routes")).toBeTruthy();
-        expect(screen.getByTestId("create-agy-route-google").textContent).toContain("agy acp --login");
+        expect(screen.getByTestId("create-agy-routes").textContent).toContain("Choose the mode whose quota and billing owner you understand");
+        expect(screen.getByTestId("create-agy-route-google").textContent).toContain("Sign in with a Google account");
+        expect(screen.getByTestId("create-agy-route-google").textContent).toContain("starts agy's login flow");
+        expect(screen.getByTestId("create-agy-route-key").textContent).toContain("Use a Gemini API key");
+        expect(screen.getByTestId("create-agy-route-key").textContent).toContain("AI Studio");
         expect(screen.getByTestId("create-agy-route-key").textContent).toContain("GEMINI_API_KEY=vault:");
-        expect(screen.getByTestId("create-agy-route-key").textContent).toContain("prepaid credits");
         const cloud = screen.getByTestId("create-agy-route-cloud").textContent ?? "";
-        expect(cloud).toContain("you set no variable");
-        expect(cloud).toContain("every agent on this computer shares");
+        expect(cloud).toContain("Use a Vertex AI project");
+        expect(cloud).toContain("automatically selects Google Cloud credentials");
         unmount();
         renderForm({ tpl: { ...template, provider: "codex" } as AgentDefinition });
         await settle();

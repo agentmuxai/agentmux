@@ -20,6 +20,12 @@ impl Scheduler<'_> {
         (self.real_effect_of_node(node, kind) != Effect::ReadOnly).then(|| replay.said(&node.id))
     }
 
+    /// Whether `id` is an Approval this replay is asking again (`drone::replay::ask_approvals_again`). A
+    /// no to it ends the run: the blocks behind it may already be ready.
+    pub(super) fn asking_again(&self, id: &str) -> bool {
+        self.replay.as_ref().is_some_and(|r| r.fork.real) && self.scope.outputs.get(id) == Some(&crate::drone::replay::asked_again())
+    }
+
     /// A stubbed block's output is as tainted as it was in the run replayed.
     pub(super) fn keep_stub_bits(&mut self, id: &str) {
         if let Some(bits) = self.replay.as_ref().and_then(|r| r.bits.get(id).copied()) {

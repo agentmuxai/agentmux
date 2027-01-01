@@ -5,9 +5,13 @@
 //! them to the process: the human path's queue around a spawn
 //! ([`QueuedMessage`]) and the deliveries waiting for the process to take a
 //! write ([`Deferred`]). Each carries where the message came from, for the
-//! record written when it is delivered.
+//! record written when it is delivered. [`QueueDrainClaim`] says who may empty the first.
 
+use super::PersistentInner;
+use crate::backend::blockcontroller::waiting_typed::{text_of_line, typed_words_of_line};
+use crate::backend::cli_native::sent::Unread;
 use crate::backend::message_origin::RecordOrigin;
+use crate::backend::reactive::queued_copy::Undelivered;
 
 /// A single entry in `pending_send_messages`: the formatted stdin JSON
 /// payload plus whether it's already been persisted to the blockfile.
@@ -29,13 +33,15 @@ pub(super) struct QueuedMessage {
     pub(super) json_str: String,
     pub(super) already_persisted: bool,
     /// Where the message came from, for the record written when it is
-    /// delivered. `None` only for an `already_persisted` entry, whose record
-    /// was written on its first attempt.
+    /// delivered. `None` only for an `already_persisted` entry a failed resume
+    /// had, whose record was written on its first attempt.
     pub(super) record: Option<RecordOrigin>,
 }
 
 impl QueuedMessage {
     pub(super) fn fresh(seq: u64, json_str: String, record: RecordOrigin) -> Self {
+        // A queue holds it from here: without saying so, no disk copy is made of a message that starts a program.
+        record.origin.copy.queued();
         Self { seq, json_str, already_persisted: false, record: Some(record) }
     }
 
@@ -99,6 +105,116 @@ impl From<String> for Deferred {
             ),
             expires_at_ms: None,
             notes: Vec::new(),
+        }
+    }
+}
+
+/// Which exclusivity claim a queue-drain task runs under — the spawn
+/// claim (`spawning_in_progress`, the post-spawn drain) or the retry
+/// flush claim (`drain_claim`, issue #2367). The task must release
+/// exactly the claim its initiator took, and nothing else.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum QueueDrainClaim {
+    SpawnClaim,
+    RetryFlush,
+}
+
+/// The pane had a turn open, also one the program started itself: what was just written joined it or waits behind it.
+pub(super) fn mark_behind(written: &[Deferred], was_active: bool) {
+    if was_active {
+        written.iter().for_each(|queued| queued.record.origin.copy.own_turn(false));
+    }
+}
+
+impl PersistentInner {
+    /// The person pressed Stop. While the program starts, what waits for that start ends as stopped too.
+    pub(super) fn stopped_by_signal(&mut self) {
+        if self.spawning_in_progress || !self.sent.has_begun_a_turn() {
+            let queued = self.pending_send_messages.iter().filter_map(|m| m.record.as_ref());
+            let all = queued.chain(self.deferred_deliveries.iter().map(|d| &d.record));
+            all.for_each(|record| record.origin.copy.undelivered(Undelivered::Stopped));
+        }
+        self.sent.stopped();
+    }
+
+    /// Whether anything waits in the deferred queue. What does, says when it is written (`reactive::queued_copy`).
+    pub(super) fn still_queued(&self) -> bool {
+        // The newest is what was just added, or was told already.
+        self.deferred_deliveries.back().inspect(|newest| newest.record.origin.copy.queued()).is_some()
+    }
+
+    /// The first queued message that still counts: one given up, or past its time, while it waited is the hold's from here.
+    pub(super) fn next_queued(&mut self) -> Option<QueuedMessage> {
+        let over = |m: &QueuedMessage| m.record.as_ref().is_some_and(|r| r.origin.copy.is_over());
+        std::iter::from_fn(|| self.pending_send_messages.pop_front()).find(|m| !over(m))
+    }
+
+    /// Before a new process takes the place of one: what that one was given and never began with goes in front of the queue, as it
+    /// was sent before what waits there. Not after a stop, which ends it. Not again what is queued already: the same message (a
+    /// resume that failed is tried again with all it had), or the person's Retry of it.
+    pub(super) fn give_unread_again(&mut self) {
+        if self.stop_watch.stopped_since_install() {
+            return;
+        }
+        let words = |line: &str, record: &RecordOrigin| typed_words_of_line(line, &record.notes, Some(&record.origin)).or_else(|| text_of_line(line));
+        let mut unread: Vec<Unread> = Vec::new();
+        self.sent.take_unread(&mut unread, |u| Some(u.clone()));
+        let now_ms = agentmux_common::time::now_ms();
+        unread.retain(|u| u.expires_at_ms.is_none_or(|at| at > now_ms));
+        for queued in &mut self.pending_send_messages {
+            // A resume that failed queued it again without saying whose it is, and without that it is not kept as it goes.
+            if queued.record.is_none() {
+                queued.record = unread.iter().find(|u| u.seq == queued.seq).map(|u| u.record.clone());
+            }
+            unread.retain(|u| u.seq != queued.seq);
+            let Some(record) = queued.record.as_ref().filter(|record| record.resend) else { continue };
+            let again = words(&queued.json_str, record);
+            if let Some(at) = unread.iter().rposition(|u| words(&u.line, &u.record) == again) {
+                unread.remove(at);
+            }
+        }
+        // Once: a message that ends every process that reads it would otherwise come back with every start. A process ended for
+        // a restart did not end on its message: what it held neither uses that once up nor is stopped by it.
+        if !self.sent.ended_for_restart() {
+            unread.retain(|u| self.sent.give_again_once(u.seq));
+        }
+        for u in unread.into_iter().rev() {
+            let again = QueuedMessage { seq: u.seq, json_str: u.line, already_persisted: true, record: Some(u.record) };
+            self.pending_send_messages.push_front(again);
+        }
+    }
+
+    /// The process is ending because it was asked to: what was queued when a stop asked goes with it, and so does the claim it was
+    /// started under. What was sent since waits for the next start (a restart ends no queue), and a claim on that start is not
+    /// this process's to release.
+    pub(super) fn end_queue_with_process(&mut self) {
+        let last = self.stop_watch.last_before_stop;
+        self.pending_send_messages.retain(|m| m.seq > last);
+        if !self.stop_watch.next_start_claimed() {
+            self.spawning_in_progress = false;
+        }
+    }
+}
+
+impl QueueDrainClaim {
+    /// The drain that began when `starts` starts had been claimed is over, with messages `left` and no process to give them to, or
+    /// none. Whether its caller has something to do about those: with `respawns` it starts a process for them and keeps the
+    /// claim. Nothing, when a message has claimed the next start or a restart is due: that one delivers them.
+    pub(super) fn end(self, inner: &mut PersistentInner, starts: u64, respawns: bool, left: bool) -> bool {
+        if self == QueueDrainClaim::SpawnClaim && inner.stop_watch.starts != starts {
+            return false;
+        }
+        let left = left && inner.config_restart_generation.is_none();
+        if !(left && respawns) {
+            self.release(inner);
+        }
+        left
+    }
+
+    pub(super) fn release(self, inner: &mut PersistentInner) {
+        match self {
+            QueueDrainClaim::SpawnClaim => inner.spawning_in_progress = false,
+            QueueDrainClaim::RetryFlush => inner.drain_claim = false,
         }
     }
 }

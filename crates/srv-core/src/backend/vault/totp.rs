@@ -37,6 +37,25 @@ const DEFAULT_DIGITS: u32 = 6;
 const DEFAULT_PERIOD: u64 = 30;
 const MAX_PERIOD: u64 = 300;
 
+/// `bytes` in base32 (RFC 4648, no padding), the form a code key is kept in.
+pub(super) fn base32_of(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let mut out = String::with_capacity(bytes.len().div_ceil(5) * 8);
+    let (mut bits, mut have) = (0u32, 0u32);
+    for byte in bytes {
+        bits = ((bits << 8) | u32::from(*byte)) & 0xfff;
+        have += 8;
+        while have >= 5 {
+            have -= 5;
+            out.push(char::from(ALPHABET[((bits >> have) & 0x1f) as usize]));
+        }
+    }
+    if have > 0 {
+        out.push(char::from(ALPHABET[((bits << (5 - have)) & 0x1f) as usize]));
+    }
+    out
+}
+
 /// The seed's bytes from base32 (RFC 4648): upper or lower case, with spaces, dashes and padding ignored.
 fn base32(text: &str) -> Result<Zeroizing<Vec<u8>>, String> {
     let mut out = Zeroizing::new(Vec::new());

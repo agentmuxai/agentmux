@@ -320,9 +320,18 @@ fn dispatch_launcher_line(
             apply_event_to_shadow(state, &event);
         }
         Ok(HostFrame::Command(Command::ProbeUiThread { nonce })) => {
+            // SPEC_LAUNCHER_TEARDOWN_BACKSTOP Phase 1 — NOT a saga command
+            // (no saga_id, no idempotency LRU: duplicate probes are harmless,
+            // replies are at-most-once per posted task). The reply MUST come
+            // from the UI thread — replying from here (the tokio reader) would
+            // prove nothing about the thread the backstop actually cares about.
+            // If the UI thread isn't pumping (wedged, or the pre-ready
+            // post_task silent drop), the posted task never executes and no
+            // reply is sent — silence IS the signal.
             crate::ui_tasks::post_probe_ui_thread_reply(nonce);
         }
         Ok(HostFrame::Command(Command::QuitApp)) => {
+            // The tray's Quit / the agreed upgrade restart. Not a saga command.
             let state = std::sync::Arc::clone(state);
             tokio::task::spawn_blocking(move || {
                 if let Err(e) = crate::commands::window::quit_app(&state) {
@@ -330,7 +339,17 @@ fn dispatch_launcher_line(
                 }
             });
         }
+        Ok(HostFrame::Command(Command::QuitHeld)) => {
+            // Files are unsaved and the launcher had no dialog: the windows holding them say why it stayed open.
+            crate::events::emit_event_to_top_level_windows(
+                state,
+                "quit:held",
+                &serde_json::json!({}),
+            );
+        }
         Ok(HostFrame::Command(Command::NotifySrvLatency { level, avg_ms })) => {
+            // Not a saga command: a display-only signal the launcher derives
+            // from its srv health probes (analysis §8.2).
             crate::ui_tasks::post_srv_latency(state, &level, avg_ms);
         }
         Ok(HostFrame::Command(cmd)) => {
@@ -344,6 +363,9 @@ fn dispatch_launcher_line(
             tracing::debug!("[launcher-ipc] saga command outcome: {:?}", outcome);
         }
         Err(_envelope_err) => match serde_json::from_str::<Event>(line) {
+            // Backward-compat fallback: pre-CPD-2 launchers emit bare `Event`
+            // JSON without the `HostFrame` wrapper. Parse as raw `Event`; on
+            // failure log and skip.
             Ok(event) => {
                 tracing::info!(
                     "[launcher-ipc] received event (legacy bare-Event): {:?}",
@@ -409,7 +431,8 @@ pub(crate) fn apply_shadow_projection(state: &std::sync::Arc<crate::state::AppSt
                 .lock()
                 .insert(label.clone(), *num);
         }
-        Event::WindowOpened { label, kind, parent_label, .. } => {
+        // A floating pane's kind is only the launcher's: the host's own record says how its window was made.
+        Event::WindowOpened { label, kind, parent_label, .. } if *kind != crate::state::WindowKind::FloatingPane => {
             // Phase B.5 (window_meta step b) — shadow projection
             // + drift compare. The wire `WindowKind` IS the host's
             // `crate::state::WindowKind` (a re-export, `state/window_meta.rs`),
@@ -482,6 +505,11 @@ pub(crate) fn apply_shadow_projection(state: &std::sync::Arc<crate::state::AppSt
 fn apply_event_to_shadow(state: &std::sync::Arc<crate::state::AppState>, event: &Event) {
     apply_shadow_projection(state, event);
     match event {
+        // The window's row exists now: keep the place it is at, which is otherwise written only when it moves.
+        #[cfg(target_os = "windows")]
+        Event::BackendWindowIdRegistered { label, .. } => {
+            crate::commands::window::position_persist::report_initial_position(state, label);
+        }
         Event::CorrectiveWindowMove { hwnd, target_rect, reason, .. } => {
             // Phase B.9.2 — pure-reducer self-heal. Reducer detected
             // an off-monitor / sentinel-parked window that the user
@@ -549,20 +577,8 @@ fn apply_event_to_shadow(state: &std::sync::Arc<crate::state::AppState>, event: 
                     .collect::<Vec<_>>(),
                 "[reproject] launcher snapshot received"
             );
-            // This event can arrive (and this arm can run) before CEF's
-            // UI-thread message loop has started pumping — the launcher-ipc
-            // reader task runs on its own tokio runtime, independent of
-            // `run_message_loop()`. Posting `CreateWindowTask` via
-            // `post_task(ThreadId::UI, ...)` before that point is a silent
-            // no-op — verified live: the task's `execute()` never runs and
-            // the window is never created, even though every reducer-side
-            // bookkeeping call still succeeds. Stash and let `"main"`'s own
-            // registration (proof the UI thread is alive) drain and replay.
-            //
-            // The decision and the stash happen under ONE lock acquisition
-            // (`ui_thread_gate`), not a load-then-separate-lock pair — see
-            // `UiThreadGate::on_snapshot`'s doc comment for the TOCTOU this
-            // closes, and for what each outcome means.
+            // Kept until "main" has registered the saved window it holds (`UiThreadGate`). The decision and the
+            // stash happen under ONE lock acquisition, so "main" can't register between them.
             let action = {
                 let mut gate = state.ui_thread_gate.lock();
                 let action = gate.on_snapshot();
@@ -572,32 +588,7 @@ fn apply_event_to_shadow(state: &std::sync::Arc<crate::state::AppState>, event: 
                 }
                 action
             };
-            match action {
-                crate::state::SnapshotAction::Stash => {
-                    tracing::info!(
-                        target: "reproject",
-                        "[reproject] UI thread not ready yet — stashing snapshot for replay after \"main\" registers"
-                    );
-                }
-                crate::state::SnapshotAction::RunFastPath => {
-                    tracing::info!(
-                        target: "reproject",
-                        window_count = windows.len(),
-                        "[reproject] fast-path snapshot arrived while slow path was pending — using it instead"
-                    );
-                    crate::commands::window::reproject_from_snapshot_and_stage_closures(
-                        state,
-                        windows,
-                        backend_window_ids,
-                    );
-                }
-                crate::state::SnapshotAction::Skip => {
-                    tracing::info!(
-                        target: "reproject",
-                        "[reproject] snapshot arrived after reproject already ran — skipping"
-                    );
-                }
-            }
+            tracing::info!(target: "reproject", ?action, "[reproject] launcher snapshot");
             return;
         }
         _ => {}
@@ -820,5 +811,63 @@ mod shadow_projection_tests {
             Some(&7),
             "projection failed to mutate shadow_instance_registry"
         );
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod initial_place_tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_POPUP};
+
+    /// A window nobody moves must still have its place in its row: it is written when the window registers, so the
+    /// next start (or an upgrade's quit record) can reopen it there.
+    #[test]
+    fn a_window_that_is_never_moved_has_its_place_written_when_it_registers() {
+        let srv = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        srv.set_nonblocking(true).unwrap();
+        let state = Arc::new(crate::state::AppState::default());
+        state.backend_endpoints.lock().web_endpoint = format!("http://{}", srv.local_addr().unwrap());
+
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        let hwnd = unsafe {
+            CreateWindowExW(0, class.as_ptr(), std::ptr::null(), WS_POPUP, 120, 90, 640, 480,
+                std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null())
+        };
+        assert!(!hwnd.is_null(), "no test window");
+        state.bind_window_hwnd("window-unmoved", hwnd as isize);
+
+        apply_event_to_shadow(&state, &Event::BackendWindowIdRegistered {
+            label: "window-unmoved".into(),
+            window_id: "row-1".into(),
+            version: 1,
+        });
+
+        let until = Instant::now() + Duration::from_secs(10);
+        let mut conn = loop {
+            match srv.accept() {
+                Ok((conn, _)) => break conn,
+                Err(_) if Instant::now() < until => std::thread::sleep(Duration::from_millis(20)),
+                Err(e) => panic!("no place was written for the unmoved window: {e}"),
+            }
+        };
+        conn.set_nonblocking(false).unwrap();
+        conn.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut request = Vec::new();
+        let mut chunk = [0u8; 4096];
+        while !String::from_utf8_lossy(&request).contains("\"height\"") {
+            let n = conn.read(&mut chunk).expect("the request");
+            assert!(n > 0, "the request ended early: {}", String::from_utf8_lossy(&request));
+            request.extend_from_slice(&chunk[..n]);
+        }
+        let _ = conn.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+        unsafe { DestroyWindow(hwnd) };
+
+        let request = String::from_utf8_lossy(&request).into_owned();
+        for part in ["SetWindowPosAndSize", "row-1", "\"x\":120", "\"y\":90", "\"width\":640", "\"height\":480"] {
+            assert!(request.contains(part), "{part} is missing from {request}");
+        }
     }
 }

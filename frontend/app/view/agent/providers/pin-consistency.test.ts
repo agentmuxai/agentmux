@@ -1,18 +1,8 @@
-// Drift guard for CLI version pins duplicated across registries.
-// (Every other field the two registries share is in catalog-parity.test.ts, which also
-// compares the pin of every provider, not only these three.)
+// Drift guard for CLI version pins.
 //
-// The pinned CLI version for each npm-installed provider lives in TWO
-// places that must agree (the follow-up SPEC_AGENT_MODEL_DROPDOWN_CLI_PIN_LOG
-// §"Single-source-of-truth" recommended and this test implements). Until
-// 2026-10-07 the container image build carried two more copies (a workflow
-// input and a Dockerfile ARG); the image no longer contains the CLI, so those
-// are gone and the tests below check they stay gone:
-//
-//   1. frontend/app/view/agent/providers/catalog.ts `pinnedVersion`
-//      (re-exported as PROVIDERS via ./index)
-//   2. crates/srv-core/src/backend/providers/<id>.rs   `pinned_version`
-//      (also what container agents install on first start)
+// The pins are written once, in crates/srv-core/src/backend/toolchain/baseline.json; the Rust and TypeScript constants are
+// generated from it (scripts/gen-toolchain-baseline.mjs). scripts/gen-toolchain-baseline.test.mjs fails when they were not
+// regenerated. The image tests keep the old extra copies (a workflow input and a Dockerfile ARG) from coming back.
 //
 // History: the 2026-07-02 pin bump (2.1.185 → 2.1.198) updated the frontend
 // and srv pins but missed the (since removed) CEF host installer and the
@@ -29,15 +19,6 @@
 import { describe, expect, it } from "vitest";
 import { PROVIDERS } from "./index";
 import { read, readSrvProviders } from "./srv-source";
-
-/** Extract `pinned_version: "X"` from a named `static NAME: ProviderConfig` block. */
-function srvPin(source: string, staticName: string): string {
-    const m = source.match(
-        new RegExp(`static ${staticName}: ProviderConfig = ProviderConfig \\{[\\s\\S]*?pinned_version: "([^"]*)"`)
-    );
-    if (!m) throw new Error(`pinned_version not found for static ${staticName} in agentmux-srv providers.rs`);
-    return m[1];
-}
 
 /**
  * The string literals of `field: &[ … ]` or `field: Some(&[ … ])` in a named
@@ -65,14 +46,6 @@ describe("CLI pin consistency across registries", () => {
         ["codex", "CODEX"],
         ["gemini", "GEMINI"],
     ];
-
-    for (const [key, srvStatic] of registries) {
-        it(`${key}: frontend and srv installer pins agree`, () => {
-            const tsPin = PROVIDERS[key]?.pinnedVersion;
-            expect(tsPin, `PROVIDERS.${key}.pinnedVersion missing`).toBeTruthy();
-            expect(srvPin(srvSource, srvStatic), `srv pin for ${key}`).toBe(tsPin);
-        });
-    }
 
     // The container image is the public base image: it must not carry Claude
     // Code (proprietary license, redistribution not cleared), and so has no pin

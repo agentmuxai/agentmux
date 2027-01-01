@@ -31,15 +31,15 @@
     "window-scope": 1
   },
   "window/window-close-confirm.tsx": {
-    "default-scope": 2
+    "default-scope": 1
   },
   "window/window-close.ts": {
-    "open-modal": 2
+    "open-modal": 1
   },
   "window/workspace-modals.tsx": {
-    "default-scope": 3
+    "default-scope": 2
   },
   "window/workspaces.ts": {
-    "open-modal": 6
+    "open-modal": 3
   }
 }

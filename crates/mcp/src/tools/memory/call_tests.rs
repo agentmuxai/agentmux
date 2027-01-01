@@ -23,6 +23,22 @@ fn cases() -> Vec<Case> {
     vec![
         c("MemoryList", json!({}), json!({ "files": ["a.md"] }), "/api/v1/agent/memory/list?agent_id=tester", json!({}), &["\"files\"", "\"a.md\""]),
         c(
+            "MemoryList",
+            json!({ "query": "notes", "changed_since": 1_797_000_000_000_i64 }),
+            json!({ "files": [] }),
+            "/api/v1/agent/memory/list?agent_id=tester&query=notes&changed_since=1797000000000",
+            json!({}),
+            &["\"files\""],
+        ),
+        c(
+            "MemoryList",
+            json!({ "since": 1_797_000_000_000_i64 }),
+            json!({ "files": [] }),
+            "/api/v1/agent/memory/list?agent_id=tester&changed_since=1797000000000",
+            json!({}),
+            &["\"files\""],
+        ),
+        c(
             "MemoryRead",
             json!({ "filename": "a.md" }),
             json!({ "content": "hello" }),
@@ -61,6 +77,22 @@ fn cases() -> Vec<Case> {
             "/api/v1/agent/memory/history?agent_id=tester&filename=a.md",
             json!({}),
             &["\"versions\"", "\"v1\""],
+        ),
+        c(
+            "MemoryHistorySearch",
+            json!({ "query": "release", "kind": "decision", "topic": "t1", "limit": 5 }),
+            json!({ "query": "release", "entries": ["e1"], "total": 1 }),
+            "/api/v1/agent/memory/history/search?agent_id=tester&query=release&kind=decision&topic=t1&limit=5",
+            json!({}),
+            &["\"entries\"", "\"e1\"", "\"total\": 1"],
+        ),
+        c(
+            "MemoryHistorySearch",
+            json!({ "query": "release" }),
+            json!({ "entries": [] }),
+            "/api/v1/agent/memory/history/search?agent_id=tester&query=release",
+            json!({}),
+            &["\"entries\""],
         ),
         c(
             "MemoryDiff",
@@ -136,6 +168,8 @@ async fn a_tool_missing_what_it_needs_refuses_before_it_asks_srv() {
         ("MemoryWrite", json!({}), "missing required parameter: filename"),
         ("MemoryWrite", json!({ "filename": "a.md" }), "missing required parameter: content"),
         ("MemoryHistory", json!({}), "missing required parameter: filename"),
+        ("MemoryHistorySearch", json!({}), "missing required parameter: query"),
+        ("MemoryHistorySearch", json!({ "query": "   " }), "missing required parameter: query"),
         ("MemoryDiff", json!({}), "missing required parameter: from_version_id"),
         ("MemoryDiff", json!({ "from_version_id": "v1" }), "missing required parameter: to_version_id"),
         ("MemoryRevert", json!({}), "missing required parameter: filename"),
@@ -157,6 +191,7 @@ async fn a_refusal_from_srv_names_the_endpoint_and_the_status() {
         ("MemoryRead", json!({ "filename": "a.md" }), "memory/read"),
         ("MemoryWrite", json!({ "filename": "a.md", "content": "x" }), "memory/write"),
         ("MemoryHistory", json!({ "filename": "a.md" }), "memory/history"),
+        ("MemoryHistorySearch", json!({ "query": "x" }), "memory/history/search"),
         ("MemoryDiff", json!({ "from_version_id": "v1", "to_version_id": "v2" }), "memory/diff"),
         ("MemoryRevert", json!({ "filename": "a.md", "target_version_id": "v1" }), "memory/revert"),
     ];

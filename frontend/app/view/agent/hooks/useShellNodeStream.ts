@@ -17,6 +17,7 @@
 
 import { onCleanup } from "solid-js";
 import { onMuxEvent } from "@/app/store/mps";
+import { withoutResent } from "@/app/store/mps-resent";
 import { WpsEvent } from "@/app/store/mps-events";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -81,6 +82,16 @@ export function shellStatusCorrection(
     };
 }
 
+/** Follows one shell's own events, taking each once (a reconnect has srv send the kept ones again). The teardown. */
+function followShell(shellId: string, handler: (d: ShellChunkEvent) => void): () => void {
+    const fresh = withoutResent(handler);
+    const unsub = onMuxEvent(WpsEvent.ShellChunk, fresh.handle, `shell:${shellId}`);
+    return () => {
+        fresh.dispose();
+        unsub();
+    };
+}
+
 export function useShellNodeStream(opts: UseShellNodeStreamOptions): void {
     // Shell ids whose REAL terminal event (from the per-shell shell:<id>
     // ring — handleShellChunk's exit branch below) has already landed. The
@@ -122,7 +133,7 @@ export function useShellNodeStream(opts: UseShellNodeStreamOptions): void {
         }
         opts.queue.pushShellChunk(shellId, {
             kind: d.kind,
-            content: d.content,
+            content: `${d.content}\n`, // one line, sent without its break; the preview joins chunks as a stream
             timestamp: d.timestamp,
         });
         opts.queue.scheduleFlush();
@@ -143,8 +154,7 @@ export function useShellNodeStream(opts: UseShellNodeStreamOptions): void {
     const perShellUnsubs = new Map<string, () => void>();
     const subscribeShellScope = (shellId: string) => {
         if (perShellUnsubs.has(shellId)) return;
-        const unsub = onMuxEvent(WpsEvent.ShellChunk, handleShellChunk, `shell:${shellId}`);
-        perShellUnsubs.set(shellId, unsub);
+        perShellUnsubs.set(shellId, followShell(shellId, handleShellChunk));
     };
     onCleanup(() => {
         for (const unsub of perShellUnsubs.values()) {

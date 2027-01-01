@@ -9,6 +9,14 @@
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::backend::jobs::definition::{
+    Action, Check, EventTrigger, JOB_VERSION, Policy, RunOn, SecretRef, TemplateRef, Trigger,
+    DEFAULT_EVENT_RATE_PER_HOUR,
+};
+use crate::backend::jobs::definition::{action_kind, trigger_kind};
+use crate::backend::storage::cron::CronJob;
 
 /// Block (node) kinds for Phase 1. Phase 2 adds Function, Loop, Parallel,
 /// Router, Subdrone. Stored as `kind` field on `FlowNode.data`.
@@ -166,8 +174,347 @@ impl Default for DroneViewport {
     }
 }
 
+/// A drone's "When to run": a trigger saved with the drone
+/// (docs/specs/SPEC_DRONES_OWN_TRIGGERS_RUNS_2026_12_20.md §3.1). The same trigger kinds, policy, caps and authorship
+/// the job definition carried, but owned by the drone that runs. Internally the scheduler still keeps one `db_jobs`
+/// row per trigger (the row's id is the trigger id), reconciled from this list on every save.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct DroneTrigger {
+    /// Stable and globally unique: a migrated job keeps its job id as the trigger id.
+    #[serde(default)]
+    pub id: String,
+    /// Defaults to the drone's name and kind; editable.
+    #[serde(default)]
+    pub name: String,
+    #[serde(default = "trigger_yes")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub paused_reason: String,
+    /// `cron`, `every`, `once`, `manual` or `event`.
+    #[serde(default = "trigger_kind_default")]
+    pub kind: String,
+    #[serde(default)]
+    pub cron: String,
+    #[serde(default = "trigger_tz_default")]
+    pub tz: String,
+    #[serde(default)]
+    #[ts(optional, type = "number")]
+    pub seconds: Option<i64>,
+    #[serde(default)]
+    #[ts(optional, type = "number")]
+    pub at: Option<i64>,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    #[ts(type = "Record<string, unknown>")]
+    pub filter: Map<String, Value>,
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub delay: u32,
+    #[serde(default = "trigger_rate_default")]
+    #[ts(type = "number")]
+    pub max_per_hour: u32,
+    #[serde(default)]
+    pub policy: Policy,
+    #[serde(default)]
+    #[ts(optional, type = "number")]
+    pub max_fires: Option<i64>,
+    #[serde(default)]
+    #[ts(optional, type = "number")]
+    pub max_age_secs: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub run_on: Option<RunOn>,
+    #[serde(default)]
+    pub owner: String,
+    #[serde(default)]
+    pub created_by: String,
+    #[serde(default)]
+    pub created_by_uid: String,
+    #[serde(default)]
+    pub last_written_by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub template: Option<TemplateRef>,
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    #[ts(type = "Record<string, unknown>")]
+    pub params: Map<String, Value>,
+    #[serde(default)]
+    pub outputs: Vec<String>,
+    #[serde(default)]
+    pub secrets: Vec<SecretRef>,
+}
+
+fn trigger_yes() -> bool {
+    true
+}
+fn trigger_kind_default() -> String {
+    trigger_kind::CRON.to_string()
+}
+fn trigger_tz_default() -> String {
+    "UTC".to_string()
+}
+fn trigger_rate_default() -> u32 {
+    DEFAULT_EVENT_RATE_PER_HOUR
+}
+
+impl Default for DroneTrigger {
+    fn default() -> Self {
+        DroneTrigger {
+            id: String::new(),
+            name: String::new(),
+            enabled: true,
+            paused_reason: String::new(),
+            kind: trigger_kind::CRON.to_string(),
+            cron: String::new(),
+            tz: trigger_tz_default(),
+            seconds: None,
+            at: None,
+            source: String::new(),
+            filter: Map::new(),
+            delay: 0,
+            max_per_hour: DEFAULT_EVENT_RATE_PER_HOUR,
+            policy: Policy::default(),
+            max_fires: None,
+            max_age_secs: None,
+            run_on: None,
+            owner: String::new(),
+            created_by: String::new(),
+            created_by_uid: String::new(),
+            last_written_by: String::new(),
+            template: None,
+            params: Map::new(),
+            outputs: Vec::new(),
+            secrets: Vec::new(),
+        }
+    }
+}
+
+impl DroneTrigger {
+    /// A new trigger id, the same generator style saved event ids use.
+    pub fn new_id() -> String {
+        format!("trg-{}", uuid::Uuid::new_v4().simple())
+    }
+
+    /// The job-definition trigger this stands for.
+    pub fn trigger(&self) -> Result<Trigger, String> {
+        match self.kind.as_str() {
+            trigger_kind::CRON => Ok(Trigger::Cron {
+                cron: self.cron.trim().to_string(),
+                tz: if self.tz.trim().is_empty() { "UTC".to_string() } else { self.tz.trim().to_string() },
+            }),
+            trigger_kind::EVERY => Ok(Trigger::Every { seconds: self.seconds.unwrap_or(0) }),
+            trigger_kind::ONCE => Ok(Trigger::Once { at: self.at.unwrap_or(0) }),
+            trigger_kind::MANUAL => Ok(Trigger::Manual),
+            trigger_kind::EVENT => Ok(Trigger::Event(self.event_trigger())),
+            other => Err(format!("kind {other:?} is not one of cron, every, once, manual, event")),
+        }
+    }
+
+    fn event_trigger(&self) -> EventTrigger {
+        EventTrigger {
+            source: self.source.trim().to_string(),
+            filter: self.filter.clone(),
+            delay: self.delay,
+            max_per_hour: if self.max_per_hour == 0 { DEFAULT_EVENT_RATE_PER_HOUR } else { self.max_per_hour },
+        }
+    }
+
+    /// The event source, when this is an event trigger.
+    pub fn event_source(&self) -> Option<&str> {
+        (self.kind == trigger_kind::EVENT).then_some(self.source.as_str())
+    }
+
+    /// A manual trigger that carries a constraint a plain By hand does not: kept stored, not folded into By hand.
+    pub fn is_constrained_manual(&self) -> bool {
+        self.kind == trigger_kind::MANUAL
+            && (self.policy != Policy::default()
+                || self.max_fires.is_some()
+                || self.max_age_secs.is_some()
+                || self.run_on.is_some()
+                || !self.outputs.is_empty()
+                || !self.secrets.is_empty()
+                || self.template.is_some()
+                || !self.params.is_empty())
+    }
+
+    /// Check the trigger with the job-definition rules, naming the trigger and field in the answer.
+    pub fn validate(&self, drone_id: &str, fresh: bool, now_ms: i64) -> Result<(), String> {
+        let label = if self.name.trim().is_empty() { self.id.as_str() } else { self.name.trim() };
+        let at = |e: String| {
+            if e.starts_with("trigger:") {
+                format!("trigger {label:?}: {}", e.trim_start_matches("trigger:").trim())
+            } else {
+                format!("trigger {label:?}: {e}")
+            }
+        };
+        if self.id.trim().is_empty() {
+            return Err("trigger: id is required".to_string());
+        }
+        if self.id.chars().count() > 200 {
+            return Err("trigger: id is at most 200 characters".to_string());
+        }
+        if self.name.trim().is_empty() || self.name.chars().count() > 200 {
+            return Err("trigger: name is required, at most 200 characters".to_string());
+        }
+        // A kind we don't know is refused here, not silently read as By hand by to_job_definition.
+        self.trigger().map_err(at)?;
+        let def = self.to_job_definition(drone_id);
+        def.validate(Check { fresh, now_ms }).map_err(at)
+    }
+
+    /// The job definition this trigger stands for, for the checks that take one (validation, turn-on rules).
+    pub fn to_job_definition(&self, drone_id: &str) -> crate::backend::jobs::definition::JobDefinition {
+        let label = if self.name.trim().is_empty() { self.id.as_str() } else { self.name.trim() };
+        crate::backend::jobs::definition::JobDefinition {
+            job_version: JOB_VERSION,
+            id: self.id.clone(),
+            name: label.to_string(),
+            owner: if self.owner.trim().is_empty() { self.created_by_uid.clone() } else { self.owner.clone() },
+            created_by: self.created_by.clone(),
+            template: self.template.clone(),
+            params: self.params.clone(),
+            trigger: self.trigger().unwrap_or(Trigger::Manual),
+            action: Action::Drone { drone_id: drone_id.to_string(), run_on: self.run_on.clone() },
+            policy: self.policy.clone(),
+            outputs: self.outputs.clone(),
+            secrets: self.secrets.clone(),
+            enabled: self.enabled,
+        }
+    }
+
+    /// A stored job row as the trigger it is.
+    pub fn from_job(job: &CronJob) -> DroneTrigger {
+        let kind = if job.trigger_kind.is_empty() { trigger_kind::CRON } else { job.trigger_kind.as_str() };
+        let mut policy = job.policy.clone();
+        policy.catch_up = crate::backend::jobs::definition::CatchUp::from_column(&job.catch_up);
+        // A trigger's action is a Drone now, and a Drone action has no retries; old message/task/spawn jobs may carry them.
+        policy.retries = 0;
+        let event = if kind == trigger_kind::EVENT {
+            serde_json::from_value::<EventTrigger>(job.trigger_event.clone()).unwrap_or(EventTrigger {
+                source: String::new(),
+                filter: Map::new(),
+                delay: 0,
+                max_per_hour: DEFAULT_EVENT_RATE_PER_HOUR,
+            })
+        } else {
+            EventTrigger { source: String::new(), filter: Map::new(), delay: 0, max_per_hour: DEFAULT_EVENT_RATE_PER_HOUR }
+        };
+        let run_on = if job.action_kind == action_kind::DRONE || job.action_kind.is_empty() {
+            match serde_json::from_value::<Action>(job.action.clone()) {
+                Ok(Action::Drone { run_on, .. }) => run_on,
+                _ => None,
+            }
+        } else {
+            None
+        };
+        DroneTrigger {
+            id: job.id.clone(),
+            name: job.name.clone(),
+            enabled: job.enabled,
+            paused_reason: job.paused_reason.clone(),
+            kind: kind.to_string(),
+            cron: job.expression.clone(),
+            tz: if job.tz.trim().is_empty() { "UTC".to_string() } else { job.tz.clone() },
+            seconds: job.every_secs,
+            at: job.once_at_ms,
+            source: event.source.clone(),
+            filter: event.filter.clone(),
+            delay: event.delay,
+            max_per_hour: event.max_per_hour,
+            policy,
+            max_fires: job.max_fires,
+            max_age_secs: job.max_age_secs,
+            run_on,
+            owner: job.owner.clone(),
+            created_by: job.created_by.clone(),
+            created_by_uid: job.created_by_uid.clone(),
+            last_written_by: job.last_written_by.clone(),
+            template: job.template.clone(),
+            params: job.params.clone(),
+            outputs: job.outputs.clone(),
+            secrets: job.secrets.clone(),
+        }
+    }
+
+    /// The scheduler row (`db_jobs`) this trigger runs as, keeping the row's runtime state when there is one.
+    pub fn to_cron_job(&self, drone_id: &str, existing: Option<&CronJob>, now_ms: i64) -> CronJob {
+        let mut job = existing.cloned().unwrap_or_default();
+        job.id = self.id.clone();
+        job.name = self.name.clone();
+        job.owner = self.owner.clone();
+        job.enabled = self.enabled;
+        job.paused_reason = self.paused_reason.clone();
+        if job.created_by.is_empty() {
+            job.created_by = self.created_by.clone();
+        }
+        if job.created_by_uid.is_empty() {
+            job.created_by_uid = self.created_by_uid.clone();
+        }
+        if job.last_written_by.is_empty() {
+            job.last_written_by = self.last_written_by.clone();
+        }
+        if job.created_at == 0 {
+            job.created_at = now_ms / 1000;
+        }
+        job.max_fires = self.max_fires;
+        job.max_age_secs = self.max_age_secs;
+        job.catch_up = self.policy.catch_up.as_str().to_string();
+        job.policy = self.policy.clone();
+        job.template = self.template.clone();
+        job.params = self.params.clone();
+        job.outputs = self.outputs.clone();
+        job.secrets = self.secrets.clone();
+        job.action_kind = action_kind::DRONE.to_string();
+        job.action = serde_json::to_value(Action::Drone { drone_id: drone_id.to_string(), run_on: self.run_on.clone() })
+            .unwrap_or(Value::Null);
+        let (expression, tz, every_secs, once_at_ms, trigger_event) = match self.kind.as_str() {
+            trigger_kind::CRON => (
+                self.cron.trim().to_string(),
+                if self.tz.trim().is_empty() { "UTC".to_string() } else { self.tz.trim().to_string() },
+                None,
+                None,
+                Value::Null,
+            ),
+            trigger_kind::EVERY => (String::new(), String::new(), self.seconds, None, Value::Null),
+            trigger_kind::ONCE => (String::new(), String::new(), None, self.at, Value::Null),
+            trigger_kind::EVENT => (
+                String::new(),
+                String::new(),
+                None,
+                None,
+                serde_json::to_value(self.event_trigger()).unwrap_or(Value::Null),
+            ),
+            _ => (String::new(), String::new(), None, None, Value::Null),
+        };
+        job.expression = expression;
+        job.tz = tz;
+        job.every_secs = every_secs;
+        job.once_at_ms = once_at_ms;
+        job.trigger_event = trigger_event;
+        job.trigger_kind = if self.kind.is_empty() { trigger_kind::CRON.to_string() } else { self.kind.clone() };
+        job
+    }
+
+    /// This trigger as it counts in the drone's revision: the operational state (`enabled`, `paused_reason`) is not
+    /// part of it, so pausing or resuming a trigger does not move the graph revision.
+    pub fn revision_value(&self) -> Value {
+        let mut copy = self.clone();
+        // Operational state and authorship metadata are not the trigger's definition: pausing, resuming, or the same
+        // trigger being saved again must not move the revision or make it look like a fresh trigger to validation.
+        copy.enabled = true;
+        copy.paused_reason.clear();
+        copy.owner.clear();
+        copy.created_by.clear();
+        copy.created_by_uid.clear();
+        copy.last_written_by.clear();
+        serde_json::to_value(copy).unwrap_or(Value::Null)
+    }
+}
+
 /// Wstore row shape. Matches `db_drone_definitions` schema.
-#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct DroneDefinition {
     pub id: String,
@@ -178,10 +525,105 @@ pub struct DroneDefinition {
     pub graph: DroneGraph,
     #[serde(default)]
     pub viewport: DroneViewport,
+    /// The drone's "When to run". `None` on an update that did not send the list, so the stored triggers are kept;
+    /// `Some(list)` replaces them. On every stored definition it is `Some` (`[]` when the drone has none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub triggers: Option<Vec<DroneTrigger>>,
     #[ts(type = "number")]
     pub created_at: i64,
     #[ts(type = "number")]
     pub updated_at: i64,
+}
+
+impl DroneDefinition {
+    /// The triggers as a list: empty for a definition that never had the field.
+    pub fn triggers(&self) -> &[DroneTrigger] {
+        self.triggers.as_deref().unwrap_or(&[])
+    }
+}
+
+/// The one-step graph of a job that only did one thing (a message, a task, a worker): its action as the single step,
+/// followed by the Response that gives the run its result
+/// (docs/specs/SPEC_DRONES_OWN_TRIGGERS_RUNS_2026_12_20.md §3.3). A prompt job's step is a Message block addressed to
+/// the agent it messaged (the normal delivery path, as the old job did), because the Agent block's runner does not
+/// resolve a named agent's account/bundle yet; a task or spawn job uses the Task/Spawn block.
+pub fn one_step_graph(job: &CronJob) -> DroneGraph {
+    let action = serde_json::from_value::<Action>(job.action.clone()).ok();
+    match action {
+        Some(Action::Task { title, payload, target }) => {
+            let act = FlowNode {
+                id: "act".into(),
+                position: NodePosition { x: 0.0, y: 0.0 },
+                data: serde_json::json!({
+                    "kind": "task",
+                    "title": title,
+                    "body": payload,
+                    "target": target,
+                }),
+                node_type: None,
+            };
+            graph_with_step(act, "{{act.task}}")
+        }
+        Some(Action::Spawn { leader, brief, model, account, keep_worker }) => {
+            let act = FlowNode {
+                id: "act".into(),
+                position: NodePosition { x: 0.0, y: 0.0 },
+                data: serde_json::json!({
+                    "kind": "spawn",
+                    "leader": leader,
+                    "brief": brief,
+                    "model": model,
+                    "account": account,
+                    "keep_worker": keep_worker,
+                }),
+                node_type: None,
+            };
+            graph_with_step(act, "{{act.block_id}}")
+        }
+        Some(Action::Message { to, brief }) => {
+            let target = if job.target_uid.is_empty() { to } else { job.target_uid.clone() };
+            message_one_step_graph(&target, &brief)
+        }
+        _ => {
+            let target = if job.target_uid.is_empty() { job.target.clone() } else { job.target_uid.clone() };
+            message_one_step_graph(&target, &job.prompt)
+        }
+    }
+}
+
+fn message_one_step_graph(target: &str, prompt: &str) -> DroneGraph {
+    let act = FlowNode {
+        id: "act".into(),
+        position: NodePosition { x: 0.0, y: 0.0 },
+        data: serde_json::json!({
+            "kind": "message",
+            "to": target,
+            "body": prompt,
+            "reply": "ok",
+        }),
+        node_type: None,
+    };
+    graph_with_step(act, "{{act.id}}")
+}
+
+fn graph_with_step(act: FlowNode, response_template: &str) -> DroneGraph {
+    let out = FlowNode {
+        id: "out".into(),
+        position: NodePosition { x: 280.0, y: 0.0 },
+        data: serde_json::json!({ "kind": "response", "template": response_template }),
+        node_type: None,
+    };
+    DroneGraph {
+        nodes: vec![act, out],
+        edges: vec![FlowEdge {
+            id: "e1".into(),
+            source: "act".into(),
+            target: "out".into(),
+            source_handle: None,
+            target_handle: None,
+        }],
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]

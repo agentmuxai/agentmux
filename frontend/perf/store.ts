@@ -48,6 +48,11 @@ class PerfStore {
         this.ipcAgg.record(command, duration);
     }
 
+    /** The `n` slowest IPC commands by p95 (the HUD takes 5; an attached agent reads more). */
+    ipcTop(n: number): Array<{ key: string; q: QuantileSnapshot }> {
+        return this.ipcAgg.topByP95(n);
+    }
+
     snapshot(): {
         longTasks: QuantileSnapshot;
         longTasksLast5s: number;

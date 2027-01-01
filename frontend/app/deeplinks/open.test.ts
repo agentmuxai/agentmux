@@ -347,7 +347,7 @@ describe("person opens", () => {
         const ex = new Executor(w.deps);
         const out = await ex.open("agentmux://drone/job/j-9", { source: PERSON, target: { kind: "pane", blockId: "drone-2" } });
         expect(out).toMatchObject({ outcome: "reused", blockId: "drone-2" });
-        expect(w.calls.setMeta).toContainEqual(["drone-2", expect.objectContaining({ "drone:section": "jobs", "drone:job": "j-9" })]);
+        expect(w.calls.setMeta).toContainEqual(["drone-2", expect.objectContaining({ "drone:section": "runs", "drone:job": "j-9" })]);
         expect(w.calls.setMeta.some(([id]) => id === "drone-1")).toBe(false);
         expect(w.panes.get("drone-1")?.meta["drone:job"]).toBeUndefined();
     });

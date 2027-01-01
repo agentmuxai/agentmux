@@ -99,11 +99,20 @@ pub(super) fn listed_models(result: &Value) -> Vec<ListedModel> {
         .collect()
 }
 
+fn pane_error_line(message: String) -> String {
+    json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32603, "message": message } }).to_string()
+}
+
 /// An error line for the pane when the host did not open the session on the model AgentMux asked for: the session is asked for
 /// again on the host's own default.
 pub(super) fn model_refused_notice(model: &str) -> String {
-    let message = format!("Muse Code did not open the session on the model {model}, so it runs the model Muse chooses. If that model is not on your plan, choose one Muse lists for it.");
-    json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32603, "message": message } }).to_string()
+    pane_error_line(format!("Muse Code did not open the session on the model {model}, so it runs the model Muse chooses. If that model is not on your plan, choose one Muse lists for it."))
+}
+
+/// The same refusal line when the session is asked for again on a newer model chosen while the refused request was in
+/// flight: the choice is honored if the retry opens, so it must not claim a fallback to the host's default.
+pub(super) fn model_refused_retry_notice(refused: &str, retry: &str) -> String {
+    pane_error_line(format!("Muse Code did not open the session on the model {refused}, so it asks again on the model {retry}."))
 }
 
 /// `turn/start` with the user's text. A message sent while a turn runs joins

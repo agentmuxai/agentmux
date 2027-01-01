@@ -25,6 +25,8 @@
 //      saga's lifecycle reflects the recovery outcome for the next
 //      `--diag sagas` query.
 //
+// **A pane close that was cut off is finished, not undone** (`cut_off_close`).
+//
 // **Limitation: not every forward command has a derivable inverse.**
 // Recovery encodes only the inverses we can construct purely from the
 // recorded `cmd_json` + a small piece of state (e.g. the new id
@@ -44,6 +46,7 @@
 
 use agentmux_common::ipc::{Command, Event};
 
+use crate::sagas::cut_off_close;
 use crate::sagas::log::{command_discriminant_name, SagaOutcome, UnresolvedSaga, UnresolvedStep};
 use crate::server::AppState;
 
@@ -70,7 +73,14 @@ pub async fn compensate_unresolved(state: &AppState) -> Result<usize, String> {
     );
 
     let mut resumed = 0usize;
+    let closes_until = tokio::time::Instant::now() + cut_off_close::START_WAITS;
     for saga in &unresolved {
+        // Nothing of it is undone: what the person closed stays closed.
+        if let Some(close) = cut_off_close::cut_off_close(saga) {
+            cut_off_close::finish(state, saga.saga_id, close, closes_until).await;
+            resumed += 1;
+            continue;
+        }
         match recover_saga(state, saga).await {
             Ok(()) => {
                 resumed += 1;

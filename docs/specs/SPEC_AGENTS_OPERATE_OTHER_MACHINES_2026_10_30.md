@@ -107,6 +107,7 @@ Version 1. "Local rule" means: whatever the same call does on the agent's own ma
 | `agents.stop` | Stop an agent there | the 15 s keep-running window, as locally | P3 |
 | `agents.set_seat`, `agents.env_get`, `agents.env_set` | As locally | no | P3 |
 | `tasks.enqueue`, `tasks.list` | File a task on that machine's board for one of its agents; read its board | no | P3 |
+| `tasks.by_agent` | The first tasks of each of its agents, in a few words, for the Atlas map (SPEC_ATLAS_AGENT_MAP_2026_11_13.md §6.3) | no | after P3 |
 | `memory.global.put`, `memory.global.remove`, `memory.global.list` | Global Memory on that machine (and the fleet sync of 4.6 uses these) | no | P4 |
 | `skills.import`, `skills.bind` | As locally | no | P4 |
 | `app.version`, `app.health` | Version, build, channel, uptime, MuxBus per channel, LAN peers, disk free, last errors (the upgrade spec's health report, on demand) | no | P1 |
@@ -131,7 +132,7 @@ Not in this spec: running commands, reading or writing arbitrary files, `UI` cli
 
 ### 4.6 One Global Memory for the fleet
 
-A Global Memory entry gets a scope: **fleet** (the default for new entries, D5) or **this machine**. A fleet entry written on any machine is pushed with `memory.global.put` to every proven same-account machine; each keeps its own history (Memory's history and revert already exist), and the last write wins. A machine that was offline catches up on its next contact, newest first. Seats follow the same path, so "set the seat on the agent's own machine; the steward does it" becomes one call.
+A Global Memory entry gets a scope: **fleet** (the default for new entries, D5) or **this machine**. A fleet entry written on any machine is pushed with `memory.global.put` to every proven same-account machine; each keeps its own history (Memory's history and revert already exist), and the last write wins. A write is weighed against the entry and lands only while the entry is still that; when it changed in between, it is weighed again. A delete also takes what an earlier removal left on another machine; what a later removal kept there stays. A machine that was offline catches up on its next contact, newest first. Seats follow the same path, so "set the seat on the agent's own machine; the steward does it" becomes one call.
 
 A machine keeps an entry whose **this machine** scope its owner chose: a push for it is answered `skipped / machine_scope` and changes nothing. The entries that existed when the scope table was first made are **this machine** only by default, and that default is lifted by a newer fleet write: the entry takes the new text, follows the fleet from then on, the text it held is kept in its history (a baseline version if it had none), and the push is answered `adopted`. The machine logs which entry it replaced and lists it in its sync state. The sender reads each answer: only applied entries count as sent, and the Memory list's `sync` field shows, per peer, when it was last synced, why it could not be, and which entries it did not apply and why. Memory list also shows `replaced_here`, the entries this machine replaced this way since it started.
 

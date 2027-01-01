@@ -77,27 +77,14 @@ pub enum AgentError {
     CommitPressure { avail_gb: f64, reserve_gb: f64 },
 }
 
-/// Minimum free system commit (GB) required to admit a new agent spawn. Below
-/// this, launching another `claude.exe` risks pushing the system commit charge
-/// to its limit, where a failed allocation aborts the CEF host (Chromium OOM).
-///
-/// SPEC_WIN10_PAGEFILE_OOM_CRASH_2026_06_29's original P0 called for
-/// re-deriving this reserve from real per-agent `PrivateUsage`, not
-/// `VirtualMemorySize64` — the 6/26 estimate (`SPEC_MEMORY_ANALYSIS_2026_06_26`)
-/// had mistakenly attributed ~10.5 GB of commit to each `claude.exe`, read off
-/// `VirtualMemorySize64` (reserved address space, not commit charge). That
-/// number was never wired into this constant — this file has measured
-/// `2.0 GB` since Pillar 3 shipped (#1853) — but the measurement trail behind
-/// it is worth stating explicitly now that it exists:
-/// `SPEC_MEMORY_COMMIT_ATTRIBUTION_CORRECTION_2026_07_02.md` re-measured a
-/// live `claude.exe`'s actual `PrivateUsage` (Windows' real per-process commit
-/// counter) at ~1.05 GB, corroborated independently by
-/// Resource-Exhaustion-Detector telemetry (0.49–0.67 GB) in the 6/29 spec.
-/// `2.0` GB is ~2x that per-agent figure, a reasonable safety margin for one
-/// additional spawn — no VirtualMemorySize64-derived inflation to correct.
-/// Overridable via `AGENTMUX_AGENT_COMMIT_RESERVE_GB` (e.g. 0 disables the
-/// gate on a host with a huge page file; higher on a constrained box).
-const DEFAULT_AGENT_COMMIT_RESERVE_GB: f64 = 2.0;
+/// Minimum free system commit (GB) to admit a new agent: under it another `claude.exe` risks the commit limit, where a
+/// failed allocation aborts the CEF host. Well above [`MEASURED_AGENT_COMMIT_GB`], to protect AgentMux's own windows
+/// too. `AGENTMUX_AGENT_COMMIT_RESERVE_GB` overrides it (0 disables the gate).
+const DEFAULT_AGENT_COMMIT_RESERVE_GB: f64 = 1.0;
+
+/// What one running agent holds, in GB of commit (`claude.exe`, its helpers and MCP server), measured as private
+/// bytes on Windows with Claude Code 2.1.354. What its commands use, a build above all, is not in it.
+pub const MEASURED_AGENT_COMMIT_GB: f64 = 0.25;
 
 pub(crate) fn agent_commit_reserve_gb() -> f64 {
     std::env::var("AGENTMUX_AGENT_COMMIT_RESERVE_GB")
@@ -423,7 +410,7 @@ fn trim_to_tail(buf: &mut Vec<u8>, cap: usize) {
 ///
 /// Pure async helper — no subprocess, no broker. Unit-tested with
 /// `tokio::io::duplex` in-memory pipes.
-pub(crate) async fn drain_async_reader<R: tokio::io::AsyncBufRead + Unpin>(
+pub async fn drain_async_reader<R: tokio::io::AsyncBufRead + Unpin>(
     mut reader: R,
     tx: &mpsc::UnboundedSender<AgentEvent>,
 ) -> Result<AgentRunResult, String> {
@@ -502,7 +489,7 @@ mod tests {
 "#
         ));
         s.push_str(&format!(
-            r#"{{"type":"result","cost_usd":{cost},"usage":{{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}},"result":"{prompt_reply}"}}
+            r#"{{"type":"result","total_cost_usd":{cost},"usage":{{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}},"result":"{prompt_reply}"}}
 "#
         ));
         s.into_bytes()
@@ -538,8 +525,7 @@ mod tests {
     fn agent_commit_reserve_defaults_when_env_absent_or_invalid() {
         // Not asserting on the env var (tests share a process); just verify the
         // default is the documented conservative floor and is non-negative.
-        assert_eq!(DEFAULT_AGENT_COMMIT_RESERVE_GB, 2.0);
-        assert!(DEFAULT_AGENT_COMMIT_RESERVE_GB >= 0.0);
+        assert_eq!(DEFAULT_AGENT_COMMIT_RESERVE_GB, 1.0);
     }
 
     #[tokio::test]
@@ -557,7 +543,7 @@ mod tests {
             .expect("drain ok");
 
         assert_eq!(result.response, "hello");
-        assert_eq!(result.cost_usd, 0.001);
+        assert_eq!(result.cost_usd, Some(0.001));
         assert_eq!(result.tokens.input, 10);
         assert_eq!(result.tokens.output, 5);
         // Transcript contains the assistant turn.
@@ -615,7 +601,7 @@ mod tests {
         // the "no Done event" as an error since it depends on
         // exit status semantics.
         assert!(result.response.is_empty());
-        assert_eq!(result.cost_usd, 0.0);
+        assert_eq!(result.cost_usd, None);
     }
 
     #[tokio::test]
@@ -688,7 +674,7 @@ mod tests {
             .expect("oneshot ok")
             .expect("agent run ok");
         assert!(result.response.contains('4'), "got: {}", result.response);
-        assert!(result.cost_usd > 0.0);
+        assert!(result.cost_usd.is_some_and(|usd| usd > 0.0));
     }
 
     #[tokio::test]
@@ -1146,7 +1132,7 @@ mod tests {
     fn agent_run_result_has_sensible_defaults() {
         let r = AgentRunResult::default();
         assert_eq!(r.response, "");
-        assert_eq!(r.cost_usd, 0.0);
+        assert_eq!(r.cost_usd, None);
         assert!(r.transcript.is_empty());
         let _ = json!(r); // serializes without panic
     }

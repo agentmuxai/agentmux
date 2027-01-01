@@ -45,17 +45,17 @@ export const InAppLoginPanel = (p: InAppLoginPanelProps): JSX.Element => {
             <div class="in-app-login-hint">
                 {p.subject?.keyOnly ? t("login.keyOnlyHint", { provider: who() }) : phaseText(p.phase, who())}
             </div>
+            <Show when={p.subject?.note}>
+                <div class="in-app-login-hint">{p.subject?.note}</div>
+            </Show>
             {/* reagent P1 on PR #2410: gate on phase too, not just authUrl's
                 presence. "Use terminal instead" kills the tier-1 login child
                 (cancelCliLogin) and moves phase to "fallback"/"terminal-
                 polling" WITHOUT clearing the now-dead authUrl — without this
                 gate, the URL/paste box stayed visible for a session that no
-                longer exists. Pasting a code at that point would call
-                setProviderAuth, whose host handler falls through to the
-                non-CLI config-file branch (cli_login_stdin already cleared)
-                and silently writes the code as a plain auth_token while
-                showing "Code sent…", misleading the user while the real
-                login runs in the separately-opened terminal instead. */}
+                longer exists. A code pasted there would be refused
+                (no sign-in is waiting for it) while the real login runs
+                in the separately-opened terminal instead. */}
             <Show
                 when={
                     !p.subject?.keyOnly && (p.phase === "starting" || p.phase === "waiting-authorize")

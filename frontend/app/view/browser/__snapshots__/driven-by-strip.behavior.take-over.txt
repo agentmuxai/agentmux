@@ -9,6 +9,8 @@ model.takeOver
           "Driven by"
           <strong>
             "Naki"
+        <span class="browser-bypass-strip-error" role="alert">
+          "Couldn't take over: no"
     <div class="browser-driven-by-actions">
       <button title="What Naki did in this pane" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-actions-log-button" aria-pressed="false">
         "Log (0)"

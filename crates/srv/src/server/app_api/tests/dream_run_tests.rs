@@ -94,7 +94,8 @@ async fn a_queued_sweep_over_an_unchanged_memory_is_held_and_nothing_is_sent() {
     let (_tmp, state) = seeded();
     let id = queue_dream(&state, AGENT, trigger::NIGHTLY, NOW).unwrap();
     state.id_store.dream_insert(&Dream::queued("past", memory_kind::PERSONAL, AGENT, trigger::PERSON, 1)).unwrap();
-    assert!(state.id_store.dream_move("past", dstate::QUEUED, dstate::RUNNING, "", "", 1).unwrap());
+    // The pass read the memory when it started, so it started after the note was written.
+    assert!(state.id_store.dream_move("past", dstate::QUEUED, dstate::RUNNING, "", "", i64::MAX / 2).unwrap());
     assert!(state.id_store.dream_move("past", dstate::RUNNING, dstate::READY, "", "", i64::MAX / 2).unwrap());
     let got = run_next(&state, &on(), NOW, own(&state), must_not_be_called).await.unwrap();
     assert!(got.is_none(), "no pass ran");
@@ -140,6 +141,13 @@ async fn a_queued_dream_reads_the_memory_and_ends_ready_for_review() {
     assert_eq!(state.id_store.dream_ops(&id).unwrap().len(), 1);
     // The memory itself is untouched until the person applies it.
     assert!(crate::server::app_api::memory_read_impl(&state, AGENT, "tests__conflict_ab12.md").is_ok());
+    // The proposer's attempt is on record: whose login ran it, what it used and how it ended.
+    let runs = state.id_store.dream_runs_of(&id).unwrap();
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    let r = &runs[0];
+    assert_eq!((r.role.as_str(), r.kind.as_str(), r.harness.as_str(), r.credential_kind.as_str()), ("proposer", "harness", "claude", "own"));
+    assert_eq!((r.outcome.as_str(), r.model.as_str(), r.input_tokens, r.output_tokens, r.cost_known), ("ok", DEFAULT_MODEL, 900, 80, false));
+    assert_eq!((r.privacy_level.as_str(), r.maker.as_str(), r.attempt), ("trusted", "anthropic", 1));
 }
 
 #[tokio::test]
@@ -172,6 +180,37 @@ async fn a_pass_left_running_by_a_srv_that_quit_does_not_block_later_dreams() {
     let next = state.id_store.dream_list(None, Some(AGENT), None, 10).unwrap().into_iter().find(|d| d.state == "queued").unwrap();
     assert!(state.id_store.dream_move(&next.id, dstate::QUEUED, dstate::RUNNING, "", "", NOW).unwrap());
     assert_eq!(sweep_interrupted(&state, NOW, 0), 1, "at startup every running dream is ended");
+}
+
+#[tokio::test]
+async fn a_pass_in_an_assistants_hands_is_not_swept_for_its_age_but_is_at_startup() {
+    use crate::server::assistant::dream_inflight::{end_pass, note_pass};
+    let (_tmp, state) = seeded();
+    let id = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
+    assert!(state.id_store.dream_move(&id, dstate::QUEUED, dstate::RUNNING, "", "", NOW).unwrap());
+    note_pass(&id);
+    // Hours old, waiting for an assistant that has not claimed its task: left alone by the round's sweep.
+    assert_eq!(sweep_interrupted(&state, NOW + 6 * 60 * 60 * 1000, STALE_AFTER_MS), 0);
+    assert_eq!(state.id_store.dream_get(&id).unwrap().unwrap().state, "running");
+    // At startup the last srv's pass is over whatever it waited for.
+    assert_eq!(sweep_interrupted(&state, NOW, 0), 1);
+    end_pass(&id);
+}
+
+#[tokio::test]
+async fn a_pass_that_only_waits_for_its_assistant_does_not_hold_back_the_other_agents_dreams() {
+    use crate::server::assistant::dream_inflight::{end_pass, note_pass, wait_for_claim};
+    let (_tmp, state) = seeded();
+    let id = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
+    assert!(state.id_store.dream_move(&id, dstate::QUEUED, dstate::RUNNING, "", "", NOW).unwrap());
+    let all = || state.id_store.dream_list(None, None, None, 10).unwrap();
+    assert!(pass_running(&all()), "a running pass holds the next one back");
+    note_pass(&id);
+    let waiting = wait_for_claim(&id);
+    assert!(!pass_running(&all()), "while it waits for a claim it is not busy");
+    drop(waiting);
+    assert!(pass_running(&all()), "once the assistant has claimed the task it is");
+    end_pass(&id);
 }
 
 #[test]
@@ -390,6 +429,10 @@ async fn a_checking_dream_left_by_a_srv_that_quit_is_ended_or_handed_to_a_person
     };
     stuck("c-none");
     stuck("c-begun");
+    // An apply that quit after its first write but before any operation was noted as applied: only its marker says so.
+    stuck("c-marked");
+    assert!(state.id_store.dream_mark_applying("c-marked").unwrap());
+    assert!(!state.id_store.dream_mark_applying("c-none-such").unwrap(), "a dream that is not there takes no marker");
     let op = crate::backend::storage::dreams::DreamOp {
         id: "o1".into(),
         dream_id: "c-begun".into(),
@@ -408,8 +451,10 @@ async fn a_checking_dream_left_by_a_srv_that_quit_is_ended_or_handed_to_a_person
     };
     state.id_store.dream_ops_insert("c-begun", std::slice::from_ref(&op)).unwrap();
     assert!(state.id_store.dream_op_set_applied("o1", "v1").unwrap());
-    assert_eq!(sweep_interrupted(&state, NOW + 10_000_000, 0), 2);
+    assert_eq!(sweep_interrupted(&state, NOW + 10_000_000, 0), 3);
     assert_eq!(state.id_store.dream_get("c-none").unwrap().unwrap().state, "failed");
+    let marked = state.id_store.dream_get("c-marked").unwrap().unwrap();
+    assert_eq!((marked.state.as_str(), marked.hold_reason.as_str()), ("ready", "applying"), "handed to a person, still marked");
     let begun = state.id_store.dream_get("c-begun").unwrap().unwrap();
     assert_eq!(begun.state, "ready", "files were written: a person finishes or reverts it");
     assert!(begun.caps_hit.contains("interrupted"), "{}", begun.caps_hit);
@@ -446,6 +491,14 @@ fn an_unchosen_mode_is_autonomous_only_where_a_second_model_can_check() {
     assert_eq!(mode(&[(SETTING_MODE, json!("autonomous"))], false), Some(Mode::Autonomous), "chosen: its check fails and holds the pass if no model answers");
 }
 
+/// The switch's own text says so, as it is the one a person reads before turning Dreams on.
+#[test]
+fn the_text_of_the_switch_says_when_a_dream_is_applied_on_its_own() {
+    let schema: serde_json::Value = serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schema/settings.json"))).unwrap();
+    let found = schema.pointer("/$defs/SettingsType/properties/dreams:enabled/description").and_then(|d| d.as_str()).unwrap_or_default();
+    assert!(found.contains("applied on its own") && found.contains(SETTING_MODE), "{found}");
+}
+
 #[tokio::test]
 async fn a_second_model_is_ready_only_when_the_private_routes_key_is_in_the_vault() {
     let state = crate::server::tests::test_state();
@@ -473,6 +526,7 @@ fn scoped_scope(private: bool) -> crate::backend::move_in::dream::Scope {
             session_id: "s1".into(),
             zone: "move-in:claude_code".into(),
             name: "import/s1/abcd1234/transcript.jsonl".into(),
+            bytes: 0,
         }],
         before_source: None,
     }
@@ -490,6 +544,7 @@ const MOVE_IN_SESSION: &str = concat!(
 #[tokio::test]
 async fn a_move_in_pass_reads_only_trusted_session_text_and_cites_session_and_line() {
     use crate::backend::transcript::provider_end::{FsZone, Zone};
+    let _records = open_records();
     let tmp = tempfile::tempdir().unwrap();
     let state = crate::server::tests::test_state();
     add_agent(&state, AGENT, tmp.path());
@@ -546,6 +601,130 @@ async fn a_private_domains_move_in_pass_is_held_and_nothing_is_sent() {
     assert!(dream.hold_reason.contains("private"), "{}", dream.hold_reason);
 }
 
+/// A domain of the plan `scoped_scope` names, holding the session it reads or not.
+fn marked_domain(id: &str, holds_it: bool, private: bool, skipped: bool) -> crate::backend::move_in::domains::Domain {
+    use crate::backend::move_in::domains::{Confidence, Domain, SessionRef};
+    let session = SessionRef {
+        tool: "claude_code".into(),
+        session_id: "s1".into(),
+        path: "/h/s1.jsonl".into(),
+        cwd: Some("/w/site".into()),
+        started_ms: Some(1),
+        ended_ms: Some(2),
+        messages: 2,
+    };
+    Domain {
+        id: id.into(),
+        name: "Site".into(),
+        key: "/w/site".into(),
+        folders: vec!["/w/site".into()],
+        sessions: if holds_it { vec![session] } else { Vec::new() },
+        first_ms: Some(1),
+        last_ms: Some(2),
+        confidence: Confidence::Clear,
+        private,
+        skipped,
+    }
+}
+
+/// A data folder of the test's own, held for as long as the test runs.
+fn own_data() -> (crate::data_env_tests::DataEnv, std::sync::MutexGuard<'static, ()>) {
+    let lock = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    (crate::data_env_tests::DataEnv::new(), lock)
+}
+
+fn write_map(domains: Vec<crate::backend::move_in::domains::Domain>) {
+    let map = crate::backend::move_in::domains::DomainState { version: 1, plan_id: "1-2".into(), updated_ms: 2, domains, privacy: Default::default() };
+    crate::backend::move_in::plan::write_domains(&crate::backend::base::get_mux_data_dir(), &map).unwrap();
+}
+
+/// The records of the plan `scoped_scope` names, with its work still open: a pass is sent only when the map says so.
+fn open_records() -> (crate::data_env_tests::DataEnv, std::sync::MutexGuard<'static, ()>) {
+    let data = own_data();
+    write_map(vec![marked_domain("d-1", true, false, false)]);
+    data
+}
+
+/// Queue a Move in pass for an open domain, then leave the map as `domains` (or none) and run it: how it ended, and
+/// how many times a model was called.
+async fn run_after_marking(domains: Option<Vec<crate::backend::move_in::domains::Domain>>) -> (End, usize) {
+    use crate::backend::transcript::provider_end::{FsZone, Zone};
+    let _data = own_data();
+    let tmp = tempfile::tempdir().unwrap();
+    let state = crate::server::tests::test_state();
+    add_agent(&state, AGENT, tmp.path());
+    FsZone { fs: &state.filestore, zone: "move-in:claude_code" }
+        .append("import/s1/abcd1234/transcript.jsonl", MOVE_IN_SESSION.as_bytes())
+        .unwrap();
+    let scope = serde_json::to_string(&scoped_scope(false)).unwrap();
+    queue_dream_scoped(&state, AGENT, trigger::PERSON, &scope, NOW).unwrap();
+    if let Some(domains) = domains {
+        write_map(domains);
+    }
+    let calls = AtomicUsize::new(0);
+    let got = run_next(&state, &on(), NOW, own(&state), |_c, _p| {
+        calls.fetch_add(1, Ordering::SeqCst);
+        async { Ok(answer(json!({ "ops": [] }).to_string())) }
+    })
+    .await
+    .unwrap();
+    (got.expect("the queued pass was taken").1, calls.load(Ordering::SeqCst))
+}
+
+fn assert_not_sent((end, calls): (End, usize)) {
+    assert!(matches!(&end, End::Held(why) if why.contains("private or skipped")), "{end:?}");
+    assert_eq!(calls, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queued_pass_is_not_sent_once_its_work_is_marked_private() {
+    assert_not_sent(run_after_marking(Some(vec![marked_domain("d-1", true, true, false)])).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queued_pass_is_not_sent_once_its_work_is_marked_skipped() {
+    assert_not_sent(run_after_marking(Some(vec![marked_domain("d-1", true, false, true)])).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queued_pass_is_not_sent_once_its_domain_is_merged_into_a_private_one() {
+    assert_not_sent(run_after_marking(Some(vec![marked_domain("d-2", true, true, false)])).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queued_pass_is_not_sent_when_the_plans_map_is_missing() {
+    let (end, calls) = run_after_marking(None).await;
+    assert!(matches!(&end, End::Held(why) if why.contains("domain map is missing")), "{end:?}");
+    assert_eq!(calls, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queued_pass_for_work_still_open_is_sent() {
+    let (end, calls) = run_after_marking(Some(vec![marked_domain("d-1", true, false, false)])).await;
+    assert!(!matches!(end, End::Held(_)), "{end:?}");
+    assert_eq!(calls, 1);
+}
+
+#[tokio::test]
+async fn every_waiting_pass_for_marked_work_is_held_in_one_go_not_each_at_its_turn() {
+    let _records = open_records();
+    let tmp = tempfile::tempdir().unwrap();
+    let state = crate::server::tests::test_state();
+    let scope = serde_json::to_string(&scoped_scope(false)).unwrap();
+    let ids = [AGENT, "agent-dream-next"].map(|agent| {
+        add_agent(&state, agent, &tmp.path().join(agent));
+        queue_dream_scoped(&state, agent, trigger::PERSON, &scope, NOW).unwrap()
+    });
+    let states = || ids.each_ref().map(|id| state.id_store.dream_get(id).unwrap().unwrap().state);
+
+    hold_marked_move_in(&state, NOW);
+    assert_eq!(states(), ["queued", "queued"], "open work waits its turn");
+
+    write_map(vec![marked_domain("d-1", true, false, true)]);
+    hold_marked_move_in(&state, NOW);
+    assert_eq!(states(), ["held", "held"], "the second one does not wait for the first one's turn");
+}
+
 #[tokio::test]
 async fn a_move_in_pass_whose_agent_is_gone_is_held_and_the_drain_moves_on() {
     let state = crate::server::tests::test_state();
@@ -561,6 +740,7 @@ async fn a_move_in_pass_whose_agent_is_gone_is_held_and_the_drain_moves_on() {
 
 #[tokio::test]
 async fn a_move_in_pass_held_by_the_daily_cap_is_marked_held_so_the_person_can_retry() {
+    let _records = open_records();
     let tmp = tempfile::tempdir().unwrap();
     let state = crate::server::tests::test_state();
     add_agent(&state, AGENT, tmp.path());
@@ -791,4 +971,35 @@ mod offers {
         let odd = [(SETTING_POLLINATION.to_string(), json!("yes"))].into_iter().collect();
         assert!(!settings_from_extra(&odd).pollination);
     }
+}
+
+#[test]
+fn the_second_check_is_priced_and_bounded_as_its_call_is_made() {
+    use crate::backend::model_gateway::bedrock::Profile;
+    // Chat Completions models answer no more than their own limit, and take no profile price.
+    let deepseek = checker_price("deepseek.v3.2", Profile::Us).unwrap();
+    assert_eq!(deepseek.max_output_tokens, 8_192);
+    let listed = bedrock_price("deepseek.v3.2").unwrap();
+    assert_eq!((deepseek.input_per_million, deepseek.output_per_million), (listed.input_per_million, listed.output_per_million));
+    // A model asked for under the person's profile costs what that profile charges.
+    let (global, us) = (checker_price(BEDROCK_PROPOSER, Profile::Global).unwrap(), checker_price(BEDROCK_PROPOSER, Profile::Us).unwrap());
+    assert_eq!(global.max_output_tokens, u64::from(MAX_OUTPUT_TOKENS));
+    assert!((us.output_per_million - global.output_per_million * 1.1).abs() < 1e-9);
+    assert!((us.input_per_million - global.input_per_million * 1.1).abs() < 1e-9);
+}
+
+#[tokio::test]
+async fn a_queued_automatic_dream_is_held_when_its_agent_has_left_the_scope_since() {
+    let (_tmp, state) = seeded();
+    let id = queue_dream(&state, AGENT, trigger::NIGHTLY, NOW).unwrap();
+    state.config_watcher.update_settings(serde_json::from_value(serde_json::json!({ "dreams:never": [AGENT] })).unwrap());
+    let got = run_next(&state, &on(), NOW, own(&state), must_not_be_called).await.unwrap();
+    assert!(got.is_none(), "no pass ran");
+    let held = state.id_store.dream_get(&id).unwrap().unwrap();
+    assert_eq!(held.state, dstate::HELD);
+    assert!(held.hold_reason.contains("never to dream"), "{}", held.hold_reason);
+    // One the person asked for is theirs.
+    let asked = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
+    let got = run_next(&state, &on(), NOW, own(&state), |_, _| async { Ok(answer(remove_conflict_copy())) }).await.unwrap();
+    assert_eq!(got.map(|(id, _)| id), Some(asked));
 }

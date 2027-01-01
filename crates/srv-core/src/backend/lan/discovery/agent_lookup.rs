@@ -49,12 +49,46 @@ impl LanDiscoveryController {
         self.find_agent_on_peers(agent_id, http).await
     }
 
+    /// The address and LAN key of every peer that announces itself as install `install_id` (one install can be announced at more than one
+    /// address), none when no peer does or the install is empty. A peer with no address or key is left out. An announced id is an
+    /// identifier, never proof: this only says where to send what a request that already proved the install is owed.
+    pub fn peers_of_install(&self, install_id: &str) -> Vec<(String, String)> {
+        if install_id.is_empty() {
+            return Vec::new();
+        }
+        self.peers_to_ask().into_iter().filter(|p| p.install_id == install_id && !p.address.is_empty() && !p.auth_key.is_empty()).map(|p| (peer_base_url(&p.address, p.port), p.auth_key)).collect()
+    }
+
+    /// Whether the peers on `hostname` give no response at all about `agent_id` now: it can't be reached, whatever its last poll
+    /// said. `false` when one of them answers, yes, no or an error, and when there is none of that name to ask.
+    pub async fn host_gives_no_answer(&self, hostname: &str, agent_id: &str, http: &reqwest::Client) -> bool {
+        use futures_util::StreamExt as _;
+        let on_host: Vec<LanInstance> = self.peers_to_ask().into_iter().filter(|p| p.hostname.eq_ignore_ascii_case(hostname)).collect();
+        let on_host = super::super::envelope_send::permitted(&on_host, super::super::gate::Surface::Lookup).await;
+        let mut inflight = query_peers_concurrently(&on_host, agent_id, http);
+        let mut asked = false;
+        while let Some((_, _, result)) = inflight.next().await {
+            if result.is_ok() {
+                return false;
+            }
+            asked = true;
+        }
+        asked
+    }
+
     /// The peers that run `agent_id`, asked afresh (the cache was checked by the caller), and what was learned remembered.
     pub(super) async fn find_agent_on_peers(&self, agent_id: &str, http: &reqwest::Client) -> Vec<(String, String)> {
         let peers = self.peers_to_ask();
         let mut asked = ask_peers(&peers, agent_id, http).await;
         if asked == (Asked::Unheard { timed_out: false }) {
             asked = ask_peers(&peers, agent_id, http).await;
+        }
+        // The host that last listed this agent may have stopped announcing
+        // while still running: its entry went stale and dropped out of `peers`.
+        // Probe its last-known address once; a reply refreshes the entry, and
+        // the peers are asked again with it back among them.
+        if !matches!(asked, Asked::Found(_)) && self.probe_last_known_for_agent(agent_id).await {
+            asked = ask_peers(&self.peers_to_ask(), agent_id, http).await;
         }
         let streak_before = self.agent_cache.read().ok().and_then(|c| c.get(agent_id).map(|e| e.unheard_streak)).unwrap_or(0);
         let (found, remember_secs, unheard_streak) = match asked {
@@ -84,7 +118,7 @@ impl LanDiscoveryController {
 
 /// How long after the first peer that has the agent the others are still waited for: a second copy on the same machine answers
 /// within a few milliseconds of the first, and a peer that is slow or down must not delay the message.
-const ALSO_FOUND_GRACE: std::time::Duration = std::time::Duration::from_millis(300);
+pub(super) const ALSO_FOUND_GRACE: std::time::Duration = std::time::Duration::from_millis(300);
 
 /// `GET /agentmux/reactive/agent?id=…` against every eligible peer at once: a 2xx is a peer that has the agent (the first to
 /// answer and any that answer within [`ALSO_FOUND_GRACE`] of it; dropping the stream cancels the rest), a 404 is a peer saying

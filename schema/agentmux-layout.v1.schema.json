@@ -38,6 +38,7 @@
       "required": ["panes"],
       "properties": {
         "name": { "type": "string" },
+        "color": { "type": "string", "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$", "description": "The tab's colour." },
         "focused": { "type": "string" },
         "magnified": { "type": "string" },
         "root": { "$ref": "#/$defs/node" },

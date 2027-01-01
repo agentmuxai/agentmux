@@ -57,17 +57,25 @@ function GrantRow(props: { s: AgentSiteGrantsState; d: Grants; row: BrowserGrant
                                 checked={p.on}
                                 disabled={s.busy()}
                                 aria-label={t("settingsGrants.powerFor", { power: POWER_LABELS[p.power] ?? p.power, agent: s.nameOfSlug(row.agent), sites: sitesLabel(row.origins) })}
-                                onChange={(e) =>
-                                    void s.run(`change ${s.nameOfSlug(row.agent)}'s powers`, () =>
-                                        RpcApi.BrowserGrantsPowersCommand(TabRpcClient, {
-                                            id: row.id,
-                                            powers: powerChecklist(d().powers, row.powers)
-                                                .map((q) => (q.power === p.power ? { ...q, on: e.currentTarget.checked } : q))
-                                                .filter((q) => q.on)
-                                                .map((q) => q.power),
-                                        })
-                                    )
-                                }
+                                onChange={(e) => {
+                                    const box = e.currentTarget;
+                                    const want = box.checked;
+                                    void s
+                                        .run(`change ${s.nameOfSlug(row.agent)}'s powers`, () =>
+                                            RpcApi.BrowserGrantsPowersCommand(TabRpcClient, {
+                                                id: row.id,
+                                                powers: powerChecklist(d().powers, row.powers)
+                                                    .map((q) => (q.power === p.power ? { ...q, on: want } : q))
+                                                    .filter((q) => q.on)
+                                                    .map((q) => q.power),
+                                            })
+                                        )
+                                        // Refused: the stored row did not change, so nothing re-renders the box; put it
+                                        // back, so the row shows the power the agent still holds.
+                                        .then((ok) => {
+                                            if (!ok) box.checked = !want;
+                                        });
+                                }}
                             />
                             <span>{POWER_LABELS[p.power] ?? p.power}</span>
                         </label>

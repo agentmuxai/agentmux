@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { Show, type JSX } from "solid-js";
+import { onCleanup, Show, type JSX } from "solid-js";
 import { paneCommandFor } from "@/app/keybindings";
 import { browserStartPageAtom } from "@/store/config-signals";
 import { DEFAULT_BROWSER_URL } from "./browser-model";
@@ -14,6 +14,7 @@ import { useBookmarkList, useBookmarkMenuItems, useStartPage } from "./browser-b
 import { useAddressBarState, useAddressNavigation, type BrowserNavBarProps } from "./browser-nav-address";
 import { useBrowserPaneShortcuts } from "./browser-nav-shortcuts";
 import { AddressInput, BookmarksButton, LoadMark, NavButtons } from "./browser-nav-parts";
+import { toolbarOrderBinding } from "./browser-nav-order";
 
 /**
  * Address bar + nav buttons (back/forward/reload/go). Owns the address-bar
@@ -43,6 +44,10 @@ export function BrowserNavBar(props: BrowserNavBarProps): JSX.Element {
     const startPage = useStartPage(model);
     const bookmarkMenuItems = useBookmarkMenuItems(model, list, startPage, nav.navigateTo);
 
+    // Re-armed each time the bar is created (controls can be hidden and shown).
+    const toolbarOrder = toolbarOrderBinding();
+    onCleanup(toolbarOrder.release);
+
     return (
         <Show when={model.showControlsAtom()}>
             <div
@@ -65,14 +70,16 @@ export function BrowserNavBar(props: BrowserNavBarProps): JSX.Element {
                     e.stopPropagation();
                 }}
             >
-                {/* One row in a wide pane, two in a thin one (buttons, a line, then the
-                    address bar): only the grid's areas change (browser-view.scss), never
-                    the DOM, so a resize while typing keeps focus, the IME and the
-                    suggestions. Bookmarks is its own cell, just left of Profile at the right
-                    end at every width.
+                {/* One row in a wide pane. In a thin one the address bar, with Bookmarks
+                    at its right, is the first row and the control buttons are the row
+                    below. The grid areas do the visual move (browser-view.scss). The
+                    child order is moved to match, except the child that holds focus, so
+                    Tab starts at the address field while wrapped and a resize keeps the
+                    caret, the IME and the suggestions. Bookmarks is its own cell, just left of Profile at the right
+                    end of a wide bar.
                     SPEC_BROWSER_PANE_NAV_BAR_RESPONSIVE_AND_CHROME_ZOOM_2026_10_14.md §3,
                     SPEC_BROWSER_PANE_THIN_BAR_AND_MENUS_IN_PANE_2026_10_18.md §3-§4. */}
-                <div class="browser-nav-bar-grid">
+                <div class="browser-nav-bar-grid" ref={toolbarOrder.bind}>
                     <NavButtons
                         model={model}
                         home={home}

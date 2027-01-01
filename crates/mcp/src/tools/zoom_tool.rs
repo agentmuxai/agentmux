@@ -122,7 +122,7 @@ mod tests {
 
     #[test]
     fn a_call_over_host_carries_the_window_and_tab_but_not_the_caller() {
-        let args = json!({ "action": "set", "host": "charlie", "target": "pane", "block": "b1", "value": 0.8, "window": "w1", "tab": "t1" });
+        let args = json!({ "action": "set", "host": "chamber", "target": "pane", "block": "b1", "value": 0.8, "window": "w1", "tab": "t1" });
         let local = body_of("loap", &args).unwrap();
         assert!(local.get("window").is_none(), "a local call does not carry them");
         let body = remote_body(local, &args);

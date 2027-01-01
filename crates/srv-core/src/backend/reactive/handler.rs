@@ -31,7 +31,9 @@ pub struct Handler {
     /// (a respawn). Empty for blocks the server has no row for (quick-launch
     /// panes, PTY shells), which are then reachable by name only.
     uid_to_block: HashMap<String, String>,
-    block_to_uid: HashMap<String, String>,
+    pub(super) block_to_uid: HashMap<String, String>,
+    /// A stored agent's UID → the reserved names it had when srv started, which it keeps (`reserved_names::kept_names`).
+    pub(super) reserved_kept: HashMap<String, Vec<String>>,
     /// Lowercased name → every block bound to it. A name may hold several
     /// blocks for the first time: two agents whose names collide both stay
     /// registered (today one silently evicts the other), and delivery to
@@ -47,6 +49,7 @@ pub struct Handler {
     /// When set, it is tried before the PTY keystroke path so messages reach (and
     /// steer) agents that have no terminal. See `set_message_sender`.
     pub(super) message_sender: Option<MessageSender>,
+    pub(super) copy_keeper: Option<super::queued_copy::CopyKeeper>,
     /// Queries a resolved delivery target's own live identity before
     /// delivering, as a check independent of this handler's own
     /// `uid_to_block` / `name_to_blocks` registry. See
@@ -85,14 +88,13 @@ pub struct Handler {
     /// Tries an unbound name as a display name's route or a former name (`former_slug.rs`).
     alias_resolvers: former_slug::AliasResolvers,
     pub(super) audit_log: Vec<AuditLogEntry>,
-    /// The UID of the delivery in flight
-    /// (`InjectionRequest::audit_source_uid`), copied onto every audit entry
-    /// it writes. Set and restored around one `inject_message_inner` call,
-    /// under this handler's mutex, so no other delivery can see it.
+    pub(super) heard: super::heard::Heard,
+    /// The UID of the delivery in flight (`InjectionRequest::audit_source_uid`),
+    /// copied onto every audit entry it writes. Set and restored around one
+    /// `inject_message_inner` call, under this handler's mutex, so no other delivery can see it.
     pub(super) delivery_source_uid: String,
-    /// The WAN verdict of the delivery in flight (W3-S audit), copied onto
-    /// its audit entries. Same set-and-restore discipline as
-    /// `delivery_source_uid`.
+    /// The WAN verdict of the delivery in flight (W3-S audit), copied onto its
+    /// audit entries. Same set-and-restore discipline as `delivery_source_uid`.
     pub(super) delivery_wan: Option<super::types::WanAudit>,
     /// The LAN-claimed UID of the delivery in flight (identity M4d-6), same
     /// set-and-restore discipline.
@@ -170,11 +172,13 @@ impl Handler {
         Self {
             uid_to_block: HashMap::new(),
             block_to_uid: HashMap::new(),
+            reserved_kept: HashMap::new(),
             name_to_blocks: HashMap::new(),
             block_names: HashMap::new(),
             agent_info: HashMap::new(),
             input_sender: None,
             message_sender: None,
+            copy_keeper: None,
             agent_identity_confirmer: None,
             stable_agent_identity_confirmer: None,
             display_identity_confirmer: None,
@@ -182,6 +186,7 @@ impl Handler {
             block_liveness: None,
             alias_resolvers: Default::default(),
             audit_log: Vec::with_capacity(AUDIT_LOG_MAX),
+            heard: Default::default(),
             delivery_source_uid: String::new(),
             delivery_wan: None,
             delivery_lan_claimed_uid: String::new(),
@@ -319,10 +324,9 @@ impl Handler {
     ) -> Result<(), String> {
         // A display name that isn't a valid id ("Loap #3") binds by route name.
         let display = &super::sanitize::registrable_id(display).ok_or_else(|| format!("invalid agent ID: {display}"))?;
+        crate::backend::reserved_names::check_registration(display, stable, uid.and_then(|u| self.reserved_kept.get(u)).map_or(&[], Vec::as_slice))?;
         let stable = stable.filter(|s| validate_agent_id(s));
-        let uid = uid
-            .map(str::trim)
-            .filter(|u| !u.is_empty() && validate_agent_id(u));
+        let uid = uid.map(str::trim).filter(|u| !u.is_empty() && validate_agent_id(u));
 
         let mut evicted_block: Option<String> = None;
         let mut evicted_agent: Option<String> = None;
@@ -408,9 +412,7 @@ impl Handler {
         }
 
         // 4. Replace the display binding; set or keep the stable one.
-        let stable_final: Option<String> = stable
-            .map(str::to_string)
-            .or_else(|| prev.as_ref().and_then(|p| p.stable.clone()));
+        let stable_final: Option<String> = stable.map(str::to_string).or_else(|| prev.as_ref().and_then(|p| p.stable.clone()));
         if let Some(prev) = &prev {
             for key in prev.keys() {
                 self.unbind_name(&key, block_id);
@@ -430,6 +432,7 @@ impl Handler {
         if let Some(u) = &effective_uid {
             self.uid_to_block.insert(u.clone(), block_id.to_string());
             self.block_to_uid.insert(block_id.to_string(), u.clone());
+            super::held_notes::adopt_waiting(u, block_id);
         }
 
         let now = now_unix_millis();
@@ -772,6 +775,15 @@ impl Handler {
         self.inject_message_inner(req, Some("held_delivered"), Some("held_retry"))
     }
 
+    /// [`Self::inject_held`] for a row that goes ahead of a message being sent now: neither limited nor counted, so that
+    /// one has what it would have had. Such rows were taken in earlier, and each send brings only a few.
+    pub fn inject_held_ahead(&mut self, req: InjectionRequest) -> InjectionResponse {
+        let kept = std::mem::replace(&mut self.rate_limiter, RateLimiter::new(RATE_LIMIT_MAX));
+        let response = self.inject_held(req);
+        self.rate_limiter = kept;
+        response
+    }
+
     /// Get agent registration by block ID.
     #[allow(dead_code)]
     pub fn get_agent_by_block(&self, block_id: &str) -> Option<&AgentRegistration> {
@@ -844,9 +856,9 @@ impl Handler {
 
         let request_id = self.prepare_request(&mut req);
 
-        // Rate limit check
-        if !self.rate_limiter.check() {
-            return deliver_steps::early_refusal(request_id, None, "rate limit exceeded".to_string(), now);
+        // Too many at once, or something no agent is ever given.
+        if let Some(why) = deliver_steps::refused_outright(&mut self.rate_limiter, &req.message) {
+            return deliver_steps::early_refusal(request_id, None, why, now);
         }
 
         // Validate agent ID; a display name as the target means its route name.
@@ -890,7 +902,7 @@ impl Handler {
         // checked," e.g. a Slack-bridge message) from `Some(true)`
         // ("actually verified") rather than collapsing both to the same
         // label — see `wrap_jekt_message`'s doc comment.
-        let body = super::sanitize::with_wan_pin_note(&sanitized, delivery_tier, &req);
+        let body = super::sanitize::with_body_notes(&sanitized, delivery_tier, &req);
         let sender = crate::backend::turn_gate_send::Sender::of(self, &self.delivery_source_uid); // a sender that needs the person says so in its marker
         let wrapped = sender.wrap(Marker::from_request(&req, &body, effective_tier, requires_stop, &request_id).wrap());
 
@@ -912,11 +924,12 @@ impl Handler {
             outcome_on_success,
             outcome_on_failure,
         };
+        let expected = if requires_stop { crate::backend::leader_waiting::expect(&delivery.block_id, &delivery.request_id) } else { None }; // announced before the message is visible
         let response = self.deliver_structured(&delivery, &final_msg).unwrap_or_else(|| self.deliver_to_pty(&delivery, &final_msg));
-        if response.success && requires_stop {
-            // The mark is set by the decision that rendered the marker, so the two cannot differ (`turn_gate`).
+        if response.success && requires_stop { // the mark is set by the decision that rendered the marker, so the two cannot differ (`turn_gate`)
             let trust = Marker::from_request(&req, &body, effective_tier, requires_stop, &delivery.request_id).trust();
             crate::backend::turn_gate::mark(&delivery.block_id, req.source_agent.as_deref().unwrap_or("unknown"), trust.label(), &delivery.request_id, now);
+            crate::backend::leader_waiting::arrived_for(&req, &sanitized, &delivery.block_id, trust.label(), &delivery.request_id, expected);
         }
         if response.success {
             sender.delivered(&req, &delivery.block_id, &delivery.request_id, now);
@@ -930,38 +943,13 @@ impl Handler {
         response
     }
 
-    /// Deliver one of srv's own `[AgentMux]` system notes to `target_agent`
-    /// now, which starts a turn if none is running; an informational note
-    /// waits for the next one instead (`held_notes`). Not a jekt: no marker
-    /// block, tier or trust label, because nothing but srv wrote the text,
-    /// and no jekt or forwarded text can carry the marker
-    /// (`sanitize::neutralize_markers`).
-    /// Routed like a jekt: the controller's structured channel, else
-    /// keystrokes. Audited as `system_note` from `agentmux`.
-    pub fn deliver_system_note(&mut self, target_agent: &str, text: &str) -> Result<(), String> {
-        let block_id = self.note_target(target_agent)?;
-        let result = self.send_to_block(&block_id, text);
-        let request_id = uuid::Uuid::new_v4().to_string();
-        self.log_audit(
-            Some("agentmux"),
-            target_agent,
-            &block_id,
-            text,
-            result.is_ok(),
-            result.as_ref().err().map(String::as_str),
-            &request_id,
-            Some("system_note"),
-            None,
-        );
-        result
-    }
-
     /// `text` to `block_id` the way a jekt goes: structured when the
-    /// controller takes it, else typed and submitted.
-    fn send_to_block(&self, block_id: &str, text: &str) -> Result<(), String> {
+    /// controller takes it, else typed and submitted. `false` when the controller holds it for later.
+    pub(super) fn send_to_block(&self, block_id: &str, text: &str) -> Result<bool, String> {
         if let Some(deliver) = &self.message_sender {
             match deliver(block_id, text, &[], &crate::backend::message_origin::MessageOrigin::system(), None)? {
-                SenderDelivery::Delivered | SenderDelivery::Deferred => return Ok(()),
+                SenderDelivery::Delivered => return Ok(true),
+                SenderDelivery::Deferred => return Ok(false),
                 SenderDelivery::Pty => {}
             }
         }
@@ -977,7 +965,7 @@ impl Handler {
                 }
             });
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Get audit log entries, most recent first.
@@ -1101,6 +1089,11 @@ impl ReactiveHandler {
         self.inner.lock().set_message_sender(sender);
     }
 
+    /// Who keeps the disk copy of a queued message.
+    pub fn set_copy_keeper(&self, keeper: super::queued_copy::CopyKeeper) {
+        self.inner.lock().copy_keeper = Some(keeper);
+    }
+
     pub fn set_agent_identity_confirmer(&self, confirmer: AgentIdentityConfirmer) {
         self.inner
             .lock()
@@ -1124,6 +1117,11 @@ impl ReactiveHandler {
     /// See the inner [`Handler::set_block_liveness`] (identity M2).
     pub fn set_block_liveness(&self, probe: BlockLivenessProbe) {
         self.inner.lock().set_block_liveness(probe);
+    }
+
+    /// The reserved names stored agents keep, by UID, as found when srv starts.
+    pub fn set_reserved_kept(&self, kept: HashMap<String, Vec<String>>) {
+        self.inner.lock().reserved_kept = kept;
     }
 
     /// See the inner [`Handler::register_agent_full`] (identity M2).
@@ -1430,6 +1428,13 @@ impl ReactiveHandler {
         resp
     }
 
+    /// See [`Handler::inject_held_ahead`].
+    pub fn inject_held_ahead(&self, req: InjectionRequest) -> InjectionResponse {
+        let resp = self.inner.lock().inject_held_ahead(req);
+        self.after_delivery(&resp);
+        resp
+    }
+
     /// See [`Handler::has_uid_registration`].
     pub fn has_uid_registration(&self, uid: &str) -> bool {
         self.inner.lock().has_uid_registration(uid)
@@ -1488,5 +1493,5 @@ pub fn get_global_handler() -> &'static ReactiveHandler {
 }
 
 #[cfg(test)]
-#[path = "handler_needs_review_tests.rs"]
-mod needs_review_hook_tests;
+#[path = "handler_needs_review_tests.rs"] mod needs_review_hook_tests;
+#[path = "handler_if_absent.rs"] pub mod if_absent;

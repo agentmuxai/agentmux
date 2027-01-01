@@ -22,6 +22,7 @@ mod browser;
 mod browser_account;
 mod browser_key_text;
 mod browser_locate;
+mod browser_look;
 mod browser_open;
 mod browser_tool;
 mod browser_waiting;
@@ -34,6 +35,7 @@ mod chat_tool;
 mod cron;
 mod desktop;
 mod drone_tool;
+mod factory_tool;
 mod family;
 mod fleet;
 mod global_memory;
@@ -46,6 +48,8 @@ mod memory;
 mod memory_tool;
 mod message_tool;
 mod move_in_tool;
+/// How long the `MoveIn` tool waits for srv; the loop's own deadline has to be longer.
+pub(crate) const MOVE_IN_WAIT: std::time::Duration = move_in_tool::WAIT;
 mod notify_tool;
 mod supervisor_tool;
 mod clone_behind;
@@ -72,7 +76,9 @@ mod vault_tool;
 mod widget_tool;
 mod widgets;
 mod work;
+mod work_epics;
 mod zoom_tool;
+mod debug_tool;
 
 #[cfg(test)]
 mod test_stub;
@@ -183,6 +189,7 @@ const REPLACED: &[(&str, &str)] = &[
     ("BrowserRequestStatus", "Browser with action \"request_status\""),
     ("BrowserCancelRequest", "Browser with action \"cancel_request\""),
     ("BrowserEval", "Browser with action \"eval\""),
+    ("BrowserWatch", "Browser with action \"watch\""),
     ("BrowserDispatchKey", "Browser with action \"key\""),
     ("BrowserFocusElement", "Browser with action \"focus\""),
     ("BrowserFocusInfo", "Browser with action \"focus_info\""),
@@ -201,6 +208,8 @@ const REPLACED: &[(&str, &str)] = &[
     ("MemoryRead", "Memory with action \"read\""),
     ("MemoryWrite", "Memory with action \"write\""),
     ("MemoryHistory", "Memory with action \"history\""),
+    ("MemoryHistorySearch", "Memory with action \"history_search\""),
+    ("MemoryDreamAll", "Memory with action \"dream_all\""),
     ("MemoryDiff", "Memory with action \"diff\""),
     ("MemoryRevert", "Memory with action \"revert\" (version_id)"),
     ("GlobalMemoryList", "Memory with action \"list\" and scope \"global\""),
@@ -331,10 +340,12 @@ pub(crate) async fn call(name: &str, arguments: &Value, client_name: &str, cx: &
         desktop,
         sensitive_tool,
         drone_tool,
+        factory_tool,
         chat_tool,
         assistants_tool,
         google_tool,
         zoom_tool,
+        debug_tool,
         notify_tool,
         move_in_tool,
         supervisor_tool
@@ -358,6 +369,7 @@ mod tests {
         ("chat_tool", include_str!("chat_tool.rs")),
         ("desktop", include_str!("desktop.rs")),
         ("drone_tool", include_str!("drone_tool.rs")),
+        ("factory_tool", include_str!("factory_tool.rs")),
         ("google_tool", include_str!("google_tool.rs")),
         ("identity_tool", include_str!("identity_tool.rs")),
         ("memory_tool", include_str!("memory_tool.rs")),
@@ -377,6 +389,7 @@ mod tests {
         ("vault_tool", include_str!("vault_tool.rs")),
         ("widget_tool", include_str!("widget_tool.rs")),
         ("zoom_tool", include_str!("zoom_tool.rs")),
+        ("debug_tool", include_str!("debug_tool.rs")),
     ];
 
     /// Families a family tool calls into, never routed to: their names are

@@ -80,6 +80,8 @@ export interface KanbanCardPr {
     updated_at: number;
     /** Where the link came from: `holder`, `hand_in`, `event`, `read` or `person`. */
     source: string;
+    /** The id of the agent who linked it, while holding the task or handing it in. Absent when that was not recorded. */
+    linked_by?: string;
     /** Taken off the card by the holder or a person (srv keeps it so no event puts it back). */
     unlinked?: boolean;
     /** Whether srv follows it (false: a private repository with no GitHub connection). */
@@ -175,7 +177,38 @@ export interface KanbanCardFields {
     doc?: string;
     /** The files it carries and the UI-change flag (absent from an older srv). */
     media?: KanbanMediaSummary;
+    /** Its "done means" points and where they stand; absent for a card without any. */
+    done?: KanbanCardDone | null;
 }
+
+/** One "done means" point (`CardPoint` in crates/srv-core/src/backend/storage/work_done.rs). */
+export interface KanbanDonePoint {
+    id: number;
+    /** `evidence` is the holder's to show; `merged` and `checks` AgentMux reads itself. */
+    kind: "evidence" | "merged" | "checks";
+    text: string;
+    standing: "met" | "unanswered" | "failed" | "waiting";
+    /** What was said for it, and by whom; empty when nothing was. */
+    evidence: string;
+    by: string;
+}
+
+/** A card's points (`CardDone`). */
+export interface KanbanCardDone {
+    points: KanbanDonePoint[];
+    met: number;
+    /** Handed in, in Review only until a check turns true. */
+    waiting: boolean;
+    /** Handed in by a caller that said nothing about the points. */
+    unanswered: boolean;
+    holder_changed: boolean;
+    /** The most often one point was sent back, and what was said the last time. */
+    rounds: number;
+    sent_back: string;
+}
+
+/** A point as it is filed: a sentence, or a check AgentMux makes itself. */
+export type KanbanDoneWhen = string | { check: "merged" | "checks" };
 
 /** A thumbnail on the card (`MediaPreview` in crates/srv-core/src/backend/storage/work_media.rs). */
 export interface KanbanMediaPreview {
@@ -231,10 +264,31 @@ export interface KanbanAgent {
     color?: string | null;
     /** When it went quiet (unix ms): it holds work and has done nothing for the quiet time. Absent when it is not. */
     quiet_since_ms?: number | null;
+    /** Why it can't work (out of quota, signed out), when it can't. */
+    unavailable?: KanbanUnavailable | null;
+}
+
+/** One part of a task's time: where it was from `at` until the next row's `at` (`work_steps.rs`). */
+export interface KanbanTaskStep {
+    /** The display name of `who`, when AgentMux knows it. */
+    who_name?: string;
+    at: number;
+    /** A board source (`progress`, `needs`, …), or `cancelled` or `failed`. */
+    step: string;
+    waiting: boolean;
+    /** The task ended here: no time runs after it. */
+    ended: boolean;
+    who: string;
+    /** Rebuilt from the task's history, not saved as it happened. */
+    rebuilt: boolean;
 }
 
 export interface KanbanTask {
     id: string;
+    /** The steps it went through, oldest first: on `kanban.task`, and on a list asked for them (absent from an older srv). */
+    steps?: KanbanTaskStep[];
+    /** Why its factory has not started it, in words; absent when nothing is in the way. */
+    start_why?: string;
     /** The row's version: it differs when anything the list sends of the task differs (absent from an older srv). */
     v?: string;
     title: string;
@@ -261,7 +315,9 @@ export interface KanbanTask {
     holder: KanbanAgent | null;
     /** Why that agent can't work, when it can't. */
     holder_unavailable?: KanbanUnavailable | null;
-    /** Set on a Done task an agent accepted, in the last 7 days (the operator can reopen it). */
+    /** Set on a Done task accepted in the last 7 days, whoever accepted it: it can be reopened. */
+    reopen_by?: { name: string; you: boolean } | null;
+    /** Set on a Done task an agent accepted, in the last 7 days. */
     accepted_by?: KanbanAcceptedBy | null;
 }
 
@@ -273,6 +329,29 @@ export interface KanbanAcceptedBy {
     at: number;
 }
 
+/** An epic with how its tasks stand (`EpicSummary` in crates/srv-core/src/backend/storage/work_epics.rs). */
+export interface KanbanEpic {
+    num: number;
+    /** "E3". */
+    epic_ref: string;
+    name: string;
+    goal: string;
+    done_when: string[];
+    owner: string;
+    owner_uid: string;
+    /** The owner's stored colour, when it has one. */
+    owner_color?: string;
+    state: "open" | "closed";
+    done: number;
+    doing: number;
+    todo: number;
+    /** Tasks that wait on a person. */
+    waiting: number;
+    added_recently: number;
+    /** Cancelled ones too, which no count includes. */
+    task_ids: string[];
+}
+
 /** One board in the picker (`board_json` in crates/srv/src/server/work_boards.rs). */
 export interface KanbanBoardInfo {
     id: string;
@@ -282,10 +361,14 @@ export interface KanbanBoardInfo {
     /** `local` (this machine); `lan` and `cloud` come with sync. */
     tier: string;
     readable: boolean;
-    /** The agents that see it; empty means all. */
+    /** The agents that see it; empty means all. Each is a UID, or a name kept as written. */
     agents: string[];
+    /** The display names of the entries that are UIDs, absent from an older srv. */
+    agent_names?: Record<string, string>;
     default: boolean;
     archived: boolean;
+    /** Has a factory record; only in a `boards_only` answer, and absent from an older srv. */
+    factory?: boolean;
     /** Tasks not finished, and all tasks. */
     open: number;
     total: number;
@@ -341,6 +424,29 @@ export interface KanbanBoard {
     names?: Record<string, string> | null;
 }
 
+/** One unavailable-holder group in a `counts_only` answer. */
+export interface KanbanNeedsGroup {
+    block_id?: string;
+    uid?: string;
+    claimed_by_uid?: string;
+    counts?: Record<string, number>;
+    count?: number;
+}
+
+/** The counts-only payload: per-board Needs-you counts beyond unavailable holders, and those holder groups. */
+export interface KanbanNeedsCounts {
+    needs_by_board?: Record<string, number>;
+    unavailable?: KanbanNeedsGroup[];
+}
+
+/** Answer of `kanban.list` with `counts_only: true`. */
+export interface KanbanCountsAnswer {
+    counts?: KanbanNeedsCounts;
+    /** The counted tasks, when asked for with `needs_tasks`; absent from an older srv. */
+    tasks?: KanbanTask[];
+    now?: number;
+}
+
 export interface KanbanEvent {
     id: number;
     work_id: string;
@@ -390,6 +496,14 @@ export interface KanbanTaskDetail {
     media?: KanbanMediaItem[];
     /** Where the task's tokens went (absent from an older srv, or for a task with no spend counted). */
     tokens_detail?: KanbanTokensDetail;
+    /** The task's current gate marks, newest first (absent with none, or from an older srv). */
+    gate_marks?: KanbanTaskGateMark[];
+}
+
+/** One of a task's gate marks, with its gate's id and name (`kanban.task`). */
+export interface KanbanTaskGateMark extends KanbanGateMark {
+    gate: string;
+    label: string;
 }
 
 /** A set of task totals as a median and a 90th percentile (`kanban.tokens`). */
@@ -422,6 +536,82 @@ export interface KanbanTokensRollup {
     top: Array<{ ref: string; title: string; total: number }>;
 }
 
+/** One stage source's counts (`kanban.stage-counts`): a source is a column id's work, before a board's
+ *  stage set groups sources into stages. */
+export interface KanbanStageCount {
+    /** The source: `backlog`, `research`, `specd`, `progress`, `needs`, `review`, `merged` or `released`. */
+    stage: string;
+    count: number;
+    /** Of `count`, the tasks on hold. */
+    held: number;
+    /** When the longest-unchanged task there last changed (ms), or null when empty. */
+    oldest_updated_at: number | null;
+    /** The median task tally there, or null when no task there has counted spend. */
+    median_tokens: number | null;
+}
+
+/** `kanban.stage-counts`: per source counts for one board (or `all`), without reading the whole board. */
+export interface KanbanStageCounts {
+    /** The board's slug, or `all`. */
+    board: string;
+    now: number;
+    stages: KanbanStageCount[];
+    /** How many tasks wait at each tracked gate (absent from an older srv). */
+    gates?: KanbanGateCount[];
+    /** The factory graph as data (absent from an older srv). */
+    graph?: KanbanFactoryGraph;
+}
+
+/** What a gate's mark is worth now: `passed` counts; the others are shown as what they are and do not. */
+export type KanbanGateMarkEffect = "passed" | "passed_unattested" | "passed_stale" | "reset" | "failed";
+
+/** One agent's mark of one task at a gate (the Factory MuxAPI spec 2.1). */
+export interface KanbanGateMark {
+    /** The task's ref on its board (`#12`, `work#12`). */
+    task: string;
+    state: "passed" | "failed";
+    effect: KanbanGateMarkEffect;
+    /** The agent that marked it, never the person. */
+    by: string;
+    at: number;
+    note?: string;
+    /** A person's own words, only as this machine heard them. */
+    quote?: { person: string; text: string; at: number };
+}
+
+/** One tracked gate's waiting count (`kanban.stage-counts`). A gate that needs marks is tracked once it has one (`source: "marked"`). */
+export interface KanbanGateCount {
+    id: string;
+    /** Tasks at the gate's stage that have not passed it (waiting and failing). */
+    count: number;
+    /** Present for a marked gate. */
+    tracked?: boolean;
+    source?: "marked";
+    waiting?: number;
+    failing?: number;
+    passed_recent?: number;
+    /** The newest marks, newest first. */
+    recent?: KanbanGateMark[];
+}
+
+/** The stage graph as data (SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md §3): nodes are stage sources. */
+export interface KanbanFactoryGraph {
+    /** `drone` names the Drone that automates the stage, where the graph definition has one (step 3). */
+    nodes: Array<{ id: string; stage: string; drone?: string }>;
+    edges: Array<{ from: string; to: string; kind: string }>;
+    gates: Array<{
+        id: string;
+        after: string;
+        tracked: boolean;
+        /** The gate's own name, for a gate the app has no words for; a stored factory also carries who/needs/resets_on. */
+        label?: string;
+        /** Who may mark it: the app computes it, any agent, or it needs a person's own quoted words. */
+        who?: "computed" | "agent" | "person";
+        resets_on?: "new_head" | "none";
+        needs?: "computed" | "marks";
+    }>;
+}
+
 /** `kanban.act`'s request: one of the operator's moves. */
 export interface KanbanActRequest {
     action:
@@ -450,7 +640,9 @@ export interface KanbanActRequest {
         | "board_unarchive"
         | "board_default"
         | "board_delete"
-        | "board_cancel_delete";
+        | "board_cancel_delete"
+        | "epic_create"
+        | "epic_take_out";
     id?: string;
     title?: string;
     payload?: string;
@@ -478,6 +670,8 @@ export interface KanbanActRequest {
     number?: number;
     /** ui_change: whether the task changes the UI. */
     ui_change?: boolean;
+    /** create, edit: the "done means" points. */
+    done_when?: KanbanDoneWhen[];
     /** create: the board to file on; move: the board to move the task to; board_*: the board acted on (name or slug). */
     board?: string;
     /** move to a board: remove the dependencies the task has, which stay inside one board. */

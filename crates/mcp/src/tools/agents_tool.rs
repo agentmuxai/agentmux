@@ -72,14 +72,6 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
     match name {
         "Agents" => {
             let (act, args) = pick("Agents", ACTS, arguments)?;
-            // Your own history only (see AGENTS_TOOL): another agent's goes
-            // through the transcript_request rules, never through a search.
-            if act.action == "search_history" && args.get("agent").is_some() {
-                anyhow::bail!(
-                    "Agents search_history searches only your own history and takes no agent; \
-                     another agent's conversation is shared through its own visibility setting"
-                );
-            }
             // For `move` the host is where the agent goes, not where the action runs: it is srv's to ask that computer.
             if act.action == "open" && wants_view(&args) && remote_op::host_arg(&args).is_none() {
                 anyhow::bail!("Agents open: view shows another computer's agent, so it needs host (the computer's name as Agents list shows it)");
@@ -207,7 +199,7 @@ async fn remote_agents(cx: &ToolCtx<'_>, action: &str, args: &Value, host: &str)
 /// pane (srv's `agent_notice`), then an `agent.open` that may
 /// install the worker's CLI (150 s), with room to spare. A wait that ran out
 /// while srv carried on would launch a worker that never gets its brief.
-const SPAWN_WAIT: std::time::Duration = std::time::Duration::from_secs(360);
+pub(super) const SPAWN_WAIT: std::time::Duration = std::time::Duration::from_secs(360);
 
 /// `spawn`: srv builds a worker from this agent's definition and opens it next to it
 /// (`/api/v1/agent/spawn`), then the brief goes to the worker as this
@@ -661,8 +653,8 @@ async fn ask_go_ahead(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
     Ok(serde_json::to_string_pretty(&body)?)
 }
 
-/// `ask_pin_change`: asks the person to move or forget one pin (`/api/v1/agent/pin-ask`); srv builds the card from its own record of
-/// the pin, shows it in this agent's pane, and answers where the ask stands.
+/// `ask_pin_change`: asks to move or forget one pin (`/api/v1/agent/pin-ask`); srv builds the request from its own record of
+/// the pin, files it for the super agent's review and the person's countdown, and answers where it stands.
 async fn ask_pin_change(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
     require_agent_env(cx.local_url, cx.auth_key, cx.block_id)?;
     let (Some(change), Some(kind), Some(agent_id)) = (str_arg(args, "pin_change"), str_arg(args, "pin_kind"), str_arg(args, "pin_agent")) else {
@@ -811,12 +803,12 @@ async fn move_action(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
         }
     }
     let url = format!("{}/api/v1/agent/move", cx.local_url.trim_end_matches('/'));
-    // The destination's person decides while this waits: longer than a short request.
+    // The destination's person decides while this waits, and a very large history takes most of an hour to send.
     let resp = cx
         .client
         .post(&url)
         .header(AUTH_KEY_HEADER, cx.auth_key)
-        .timeout(std::time::Duration::from_secs(60 * 30))
+        .timeout(std::time::Duration::from_secs(60 * 90))
         .json(&Value::Object(body))
         .send()
         .await
@@ -916,7 +908,7 @@ async fn import_agent(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
 
 /// The fields `update` may change (`/api/v1/agent/update`); the name, provider, environment, accounts and
 /// seat have their own actions.
-const DEFINITION_FIELDS: &[&str] = &["description", "icon", "auto_start", "restart_on_crash", "idle_timeout_minutes", "route", "model", "effort", "spend_cap_usd", "reset_spend_today", "fresh", "handoff"];
+const DEFINITION_FIELDS: &[&str] = &["description", "icon", "auto_start", "restart_on_crash", "idle_timeout_minutes", "route", "model", "effort", "spend_cap_usd", "reset_spend_today", "fresh", "handoff", "message_digest", "compact_at"];
 /// What decides what an agent runs, where its traffic goes or which project files it reads: the operator's to set in
 /// My Agents, as `env_set` refuses the same.
 const OPERATOR_FIELDS: &[&str] = &["shell", "provider_flags", "working_directory", "model_vendor_base_url"];
@@ -979,14 +971,12 @@ async fn lifecycle(cx: &ToolCtx<'_>, action: &str, args: &Value) -> Result<Strin
     require_agent_env(cx.local_url, cx.auth_key, cx.block_id)?;
     let agent = str_arg(args, "agent").ok_or_else(|| anyhow::anyhow!("missing required parameter: agent"))?;
     let url = format!("{}/api/v1/agent/{action}", cx.local_url.trim_end_matches('/'));
-    let resp = cx
-        .client
-        .post(&url)
-        .header(AUTH_KEY_HEADER, cx.auth_key)
-        .json(&json!({ "agent": agent }))
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
+    let mut request = cx.client.post(&url).header(AUTH_KEY_HEADER, cx.auth_key).json(&json!({ "agent": agent }));
+    if action == "start" {
+        // srv may first install the agent's CLI.
+        request = request.timeout(SPAWN_WAIT);
+    }
+    let resp = request.send().await.map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
     let status = resp.status();
     let body: Value = resp.json().await.unwrap_or(Value::Null);
     if !status.is_success() {
@@ -1091,6 +1081,15 @@ async fn message_stats(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tools::test_stub::{stub_srv_after, Fixture};
+
+    #[tokio::test]
+    async fn a_start_outwaits_the_clients_own_limit() {
+        let wait = std::time::Duration::from_millis(600);
+        let srv = stub_srv_after(wait, "200 OK", json!({ "block_id": "b1" }).to_string());
+        let fx = Fixture::impatient(&srv, wait / 3);
+        lifecycle(&fx.cx(), "start", &json!({ "agent": "x" })).await.unwrap();
+    }
 
     #[test]
     fn every_action_is_in_the_schema() {
@@ -1161,7 +1160,7 @@ mod tests {
             let e = call("Agents", &json!({ "action": "update", "agent": "pulse", field: "x" }), &cx).await.unwrap_err().to_string();
             assert!(e.contains(&format!("does not take {field}")), "{field}: {e}");
             // Over host too: it is refused here, not dropped on its way to the other machine.
-            let e = call("Agents", &json!({ "action": "update", "agent": "pulse", "host": "narko", "model": "sonnet", field: "x" }), &cx).await.unwrap_err().to_string();
+            let e = call("Agents", &json!({ "action": "update", "agent": "pulse", "host": "niche", "model": "sonnet", field: "x" }), &cx).await.unwrap_err().to_string();
             assert!(e.contains(&format!("does not take {field}")), "host {field}: {e}");
         }
     }
@@ -1233,7 +1232,7 @@ mod tests {
         let counter = std::sync::atomic::AtomicU64::new(0);
         let cx = ToolCtx { local_url: "", auth_key: "", block_id: "", client: &client, loops: &loops, loop_counter: &counter };
         for action in ["spawn", "detach", "watch", "rotate_token"] {
-            let e = call("Agents", &json!({ "action": action, "host": "narko" }), &cx).await.unwrap_err().to_string();
+            let e = call("Agents", &json!({ "action": action, "host": "niche" }), &cx).await.unwrap_err().to_string();
             assert!(e.contains("host applies to start, open, stop, set_seat, rename, update (model and effort), env_get and env_set"), "{action}: {e}");
         }
     }
@@ -1333,19 +1332,12 @@ mod tests {
         assert_eq!(args, json!({ "name": "Loap-4", "model": "sonnet", "brief": "b" }));
     }
 
-    /// The search reaches only the caller's own history: an agent is refused
-    /// before anything is sent.
-    #[tokio::test]
-    async fn search_history_takes_no_agent() {
-        let client = reqwest::Client::new();
-        let loops = LoopRegistry::default();
-        let counter = std::sync::atomic::AtomicU64::new(0);
-        let cx = ToolCtx { local_url: "", auth_key: "", block_id: "", client: &client, loops: &loops, loop_counter: &counter };
-        let e = call("Agents", &json!({ "action": "search_history", "query": "x", "agent": "Korp" }), &cx)
-            .await
-            .unwrap_err()
-            .to_string();
-        assert!(e.starts_with("Agents search_history searches only your own history"), "{e}");
+    /// The server decides who may read the named agent. The argument is kept and sent.
+    #[test]
+    fn search_history_keeps_the_agent_it_is_asked_to_read() {
+        let (act, args) = pick("Agents", ACTS, &json!({ "action": "search_history", "query": "x", "agent": "Korp" })).unwrap();
+        assert_eq!(act.tool, "SearchHistory");
+        assert_eq!(args, json!({ "query": "x", "agent": "Korp" }));
     }
 
     #[test]

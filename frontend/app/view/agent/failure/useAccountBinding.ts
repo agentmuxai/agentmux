@@ -23,8 +23,11 @@ import { accountsCanAddAnother, providerHasAccounts } from "../providers/add-ano
 import { lastLinkedAccountId } from "../providers/provider-id-aliases";
 import { accountPickerItems, planBind, type BindMode } from "./account-picker";
 import { AnotherAccountLogin } from "./AnotherAccountLogin";
+import { useAddressControl } from "./useAddressControl";
+import type { AddressControl } from "../components/typed-address";
+import type { RunIdentity } from "../components/run-identity";
 import { computeAccountBindCandidates } from "./bind-account-candidates";
-import { boundLabel, chipLabel, currentAccountId, menuChoices, menuRow } from "./key-accounts";
+import { boundLabel, boundUser, chipLabel, currentAccountId, menuChoices, menuRow } from "./key-accounts";
 import { usePrepWindow, type PrepMeta } from "./prep-window";
 import { switchNotice } from "./switch-notice";
 import { t } from "@/app/i18n/i18n";
@@ -71,6 +74,10 @@ const defaultDeps: AccountBindingDeps = {
 interface AccountBinding {
     /** The bound account's login email, for the composer's sign-in chip. */
     authEmail: Accessor<string | undefined>;
+    /** The linked account takes a typed address (it reports none). */
+    address: Accessor<AddressControl | undefined>;
+    /** The user name the linked account reports in place of an address. */
+    userName: Accessor<string | undefined>;
     /** The account linked for this agent's provider, if any. */
     currentAccount: Accessor<Account | undefined>;
     /** Other signed-in accounts this agent could switch to, outside an open limit episode. */
@@ -116,6 +123,12 @@ interface AccountBindingOptions {
     /** The agent is signed out: its chip menu offers "Log in" (`onLogin`) next to the accounts. */
     signedOut?: Accessor<boolean>;
     onLogin?: () => void;
+    /** The pane is working (a turn is active): "Sign in again" is offered disabled, because its
+     *  successful login restarts the controller at once, which would kill the turn. Account
+     *  switches stay offered: srv queues them until the turn ends. */
+    busy?: Accessor<boolean>;
+    /** The run signed in with something other than the linked account: its chip has no address field to open. */
+    runIdentity?: Accessor<RunIdentity | undefined>;
     /** The route the agent runs on when the person chose one by hand (agy's Google Cloud or API key): the menu says so and that signing in another account leaves it. */
     route?: Accessor<"vertex" | "key" | undefined>;
     deps?: Partial<AccountBindingDeps>;
@@ -185,16 +198,30 @@ function accountSwitching(args: {
 
 /** A provider with accounts always has the menu (even with one account, it is the way to sign in again or add another).
  *  The sign-in rows at the foot of the chip menu: Log in (signed out) or Sign in again (signed in), then another account. */
-function menuActions(have: { logIn?: () => void; signInAgain?: () => void; signInAnother?: () => void; route?: "vertex" | "key" }): ContextMenuItem[] {
+function menuActions(have: { logIn?: () => void; signInAgain?: () => void; signInAgainBusy?: boolean; signInAnother?: () => void; route?: "vertex" | "key"; address?: AddressControl }): ContextMenuItem[] {
     const out: ContextMenuItem[] = [];
     if (have.logIn) out.push({ label: t("failureRow.logIn"), click: () => have.logIn?.() });
     // Signed in: a way back in when the sign-in was refused or has run out before the agent noticed.
-    if (have.signInAgain) out.push({ label: t("accountBinding.signInAgain"), click: () => have.signInAgain?.() });
+    // While a turn runs the row is disabled with the reason: signing in restarts the controller
+    // the moment it succeeds, mid-turn.
+    if (have.signInAgain) {
+        out.push(have.signInAgainBusy
+            ? { label: t("accountBinding.signInAgain"), sublabel: t("accountBinding.signInAgainBusy"), enabled: false }
+            : { label: t("accountBinding.signInAgain"), click: () => have.signInAgain?.() });
+    }
     if (have.route) out.unshift({ label: t(have.route === "vertex" ? "accountBinding.routeVertex" : "accountBinding.routeKey"), enabled: false });
     if (have.signInAnother) {
         out.push({ label: t("accountBinding.signInAnother"), sublabel: have.route ? t("accountBinding.routeKept") : undefined, click: () => have.signInAnother?.() });
     }
+    // A typed address is changed from here; with none, the chip's click opens its field itself.
+    if (have.address && !have.address.missing) out.push({ label: t("composerStrip.addressChange"), click: have.address.openPanel });
     return out;
+}
+
+/** The account rows, then the rows below them, in one menu; nothing when there is neither. */
+function showAccountMenu(rows: ContextMenuItem[], actions: ContextMenuItem[], show: AccountBindingDeps["showPicker"], e: MouseEvent): void {
+    const items: ContextMenuItem[] = rows.length > 0 && actions.length > 0 ? [...rows, { type: "separator" }, ...actions] : [...rows, ...actions];
+    if (items.length > 0) show(items, e);
 }
 
 export function useAccountBinding(opts: AccountBindingOptions): AccountBinding {
@@ -316,19 +343,18 @@ export function useAccountBinding(opts: AccountBindingOptions): AccountBinding {
         refreshLinked: refreshLinkedAccountId,
         canSignInAnother,
     });
+    const address = useAddressControl(accountCache, linkedAccountId);
     const onSwitchAccount = (e: MouseEvent) => {
         const current = linkedAccountId();
-        const items: ContextMenuItem[] = switchChoices().map((a) => menuRow(a, accountCache(), current, quotaNote(a.id), () => void switchTo(a)));
+        const rows = switchChoices().map((a) => menuRow(a, accountCache(), current, quotaNote(a.id), () => void switchTo(a)));
         const [logIn, signInAgain] = [canLogIn(), canSignInAgain()].map((on) => (on ? opts.onLogin : undefined));
-        const actions = menuActions({ logIn, signInAgain, signInAnother: canSignInAnother() ? signInAnother : undefined, route: opts.route?.() });
-        if (items.length > 0 && actions.length > 0) items.push({ type: "separator" });
-        items.push(...actions);
-        if (items.length === 0) return;
-        deps.showPicker(items, e);
+        const actions = menuActions({ logIn, signInAgain, signInAgainBusy: opts.busy?.(), signInAnother: canSignInAnother() ? signInAnother : undefined, route: opts.route?.(), address: opts.runIdentity?.() ? undefined : address() });
+        showAccountMenu(rows, actions, deps.showPicker, e);
     };
 
     return {
         authEmail,
+        address, userName: () => boundUser(accountCache(), linkedAccountId()),
         currentAccount,
         switchCandidates,
         switchToAccount: (account: Account) => void switchTo(account),

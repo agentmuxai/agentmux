@@ -44,11 +44,11 @@ describe("where the four-block mark turns", () => {
         // The generated mixin and keyframes, and the one stylesheet that includes the mixin.
         expect(using.sort()).toEqual(["_keyframes.scss", "element/BrainSpinner.scss", "element/_logo-flip.scss"]);
         const spinner = readFileSync(join(APP, "element/BrainSpinner.scss"), "utf8");
-        expect(spinner).toMatch(/&\.is-flipping svg\s*\{[^}]*@include logo-flip\.logo-flip-rects/);
+        expect(spinner).toMatch(/&\.is-flipping\s*\{[^}]*@include logo-flip\.logo-flip-boxes/);
     });
 
     it("turns the splash's mark in index.html", () => {
         const html = readFileSync(join(ROOT, "index.html"), "utf8");
-        expect(html).toMatch(/#startup-loading svg rect:nth-of-type\(1\)\s*\{\s*animation-name:\s*logo-flip-1/);
+        expect(html).toMatch(/#startup-loading \.logo-box:nth-child\(1\)\s*\{[^}]*animation-name:\s*logo-flip-1/);
     });
 });

@@ -11,14 +11,18 @@ use std::time::{Duration, Instant};
 
 use std::collections::HashSet;
 
+use super::live_names;
 use super::supervisor::beat;
 use super::{shared_token_now, CLIENT_PING_INTERVAL_SECS};
 use crate::backend::storage::store::Store;
 
+/// The longest a request with no limit of its own may take. A file transfer sets a longer one.
+const REQUEST_WITHIN: Duration = Duration::from_secs(60);
+
 /// The client of the subscriber's REST calls and token refreshes. A connection that
 /// cannot be made in 10 s is a failure to retry, not a wait.
 pub(super) fn http_client() -> reqwest::Client {
-    crate::http_client::client_with(|b| b.user_agent(crate::muxbus::relay::USER_AGENT).connect_timeout(Duration::from_secs(10)))
+    crate::http_client::client_with(|b| b.user_agent(crate::muxbus::relay::USER_AGENT).connect_timeout(Duration::from_secs(10)).timeout(REQUEST_WITHIN))
 }
 
 /// How long a connection may take to open, and how long it may be silent.
@@ -80,11 +84,29 @@ impl Watchdog {
 }
 
 /// An agent went away here: let another instance have it, once the release has a fresh token.
-pub(super) fn release_in_background(id: String, base: String, token: String, http: reqwest::Client, mstore: Arc<Store>, agents: Arc<Mutex<HashSet<String>>>) {
+pub(super) fn release_in_background(id: String, base: String, token: String, http: reqwest::Client, shared_store: Arc<Store>, agents: Arc<Mutex<HashSet<String>>>) {
     tokio::spawn(async move {
-        let token = shared_token_now(&mstore, &token).await;
+        let token = shared_token_now(&shared_store, &token).await;
         // Skip if it was subscribed again meanwhile: its fresh claim must not be released (#3897).
         let still_gone = || !agents.lock().unwrap().contains(&id);
-        crate::muxbus::wan_lease::release(&base, &id, &token, &http, still_gone).await
+        crate::muxbus::wan_lease::release(&base, &id, &token, &http, still_gone).await;
+        // An agent AgentMux stopped still holds its names: subscribe them again now, not at the next lease tick. After the
+        // release, which a name back in the subscription would skip.
+        live_names::registration_changed();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fails if a stopped agent's names stay unsubscribed until the next lease tick.
+    #[tokio::test]
+    async fn an_unsubscribe_has_the_names_looked_at_again() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let woken = |ms| tokio::time::timeout(Duration::from_millis(ms), live_names::registrations_changed());
+        let _ = woken(50).await; // a wake left over from another test in this process
+        release_in_background("nobody".into(), "http://127.0.0.1:9".into(), "token".into(), reqwest::Client::new(), store, Arc::new(Mutex::new(HashSet::new())));
+        assert!(woken(5_000).await.is_ok(), "nothing asked for another look");
+    }
 }

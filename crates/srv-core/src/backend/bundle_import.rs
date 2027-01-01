@@ -925,6 +925,30 @@ fn check_entry_size(
     Ok(true)
 }
 
+/// Where an export with history puts the agent's conversations (`bundle_conversation`).
+const HISTORY_DIR: &str = "history/";
+
+/// The conversations an import leaves out. An import doesn't read them, so they are never unpacked and take none of the
+/// size limits, which are for what it does read: an agent's history alone can be ten times those (#51445).
+#[derive(Default)]
+struct SkippedHistory(usize);
+
+impl SkippedHistory {
+    /// Whether `path` is a conversation; counted if so.
+    fn takes(&mut self, path: &str) -> bool {
+        let taken = path.starts_with(HISTORY_DIR);
+        self.0 += usize::from(taken);
+        taken
+    }
+
+    /// Say it once, however many there were.
+    fn tell(&self, warnings: &mut WarningSink) {
+        if self.0 > 0 {
+            warnings.push(format!("history: {} conversation(s) in the file were not imported; everything else was read", self.0));
+        }
+    }
+}
+
 /// Applies [`check_entry_size`]'s caps (plus [`MAX_ENTRY_COUNT`]) to the
 /// raw `files` RPC intake path — the path `unzip_bundle_import` never
 /// covers (reagent P1, PR #2379 round 5). Unlike zip entries, a raw
@@ -951,12 +975,17 @@ pub fn enforce_raw_files_caps_with_budget(
     let mut warnings = WarningSink::new(budget);
     let mut total_uncompressed: u64 = 0;
     let mut out = Vec::new();
+    let mut history = SkippedHistory::default();
     for f in files {
+        if history.takes(&f.path) {
+            continue;
+        }
         let keep = check_entry_size(&f.path, f.content.len() as u64, &mut total_uncompressed, &mut warnings)?;
         if keep {
             out.push(f);
         }
     }
+    history.tell(&mut warnings);
     Ok((out, warnings.into_vec()))
 }
 
@@ -981,23 +1010,49 @@ pub fn unzip_bundle_import(zip_bytes: &[u8]) -> Result<(Vec<BundleImportFile>, V
     unzip_bundle_import_with_budget(zip_bytes, WarningBudget::unbounded())
 }
 
-/// Same as [`unzip_bundle_import`], but with an explicit [`WarningBudget`]
-/// (Phase 3 spec §3.1, round 11).
-pub fn unzip_bundle_import_with_budget(
-    zip_bytes: &[u8],
-    budget: WarningBudget,
-) -> Result<(Vec<BundleImportFile>, Vec<String>), String> {
-    use std::io::Read;
-    let cursor = std::io::Cursor::new(zip_bytes);
-    let mut archive = zip::ZipArchive::new(cursor).map_err(|e| format!("not a valid zip archive: {e}"))?;
-
+/// The archive, unless it has more entries than an import reads.
+fn open_archive<R: std::io::Read + std::io::Seek>(input: R) -> Result<zip::ZipArchive<R>, String> {
+    let archive = zip::ZipArchive::new(input).map_err(|e| format!("not a valid zip archive: {e}"))?;
     if archive.len() > MAX_ENTRY_COUNT {
         return Err(format!(
             "zip archive: {} entries exceeds the limit ({MAX_ENTRY_COUNT}) — rejecting the whole import",
             archive.len()
         ));
     }
+    Ok(archive)
+}
 
+/// An archive too large to read whole, without the conversations that make it so (#51445): every other entry as it is,
+/// still compressed, and each conversation by its name alone, so [`unzip_bundle_import`] still counts it. Refused when
+/// what is left takes more than `limit` bytes. The same input always gives the same bytes: a digest is made of them.
+pub fn without_history<R: std::io::Read + std::io::Seek>(input: R, limit: u64) -> Result<Vec<u8>, String> {
+    let mut archive = open_archive(input)?;
+    let strip_len = wrapper_len(&mut archive)?.unwrap_or(0);
+    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let name_only = zip::write::SimpleFileOptions::default().last_modified_time(zip::DateTime::default());
+    let mut kept: u64 = 0;
+    for i in 0..archive.len() {
+        let failed = |e: zip::result::ZipError| format!("zip archive: failed to read entry {i}: {e}");
+        let entry = archive.by_index_raw(i).map_err(failed)?;
+        if entry.is_dir() {
+            continue;
+        }
+        let name = entry.name().map_err(failed)?.into_owned();
+        if name.get(strip_len..).is_some_and(|n| n.starts_with(HISTORY_DIR)) {
+            out.start_file(name, name_only).map_err(failed)?;
+            continue;
+        }
+        kept = kept.saturating_add(entry.compressed_size());
+        if kept > limit {
+            return Err(format!("what the file holds besides conversations exceeds the limit ({limit} bytes)"));
+        }
+        out.raw_copy_file(entry).map_err(failed)?;
+    }
+    Ok(out.finish().map_err(|e| format!("zip archive: {e}"))?.into_inner())
+}
+
+/// How much of every entry's name is the one folder the whole archive is wrapped in, or `None` without one.
+fn wrapper_len<R: std::io::Read + std::io::Seek>(archive: &mut zip::ZipArchive<R>) -> Result<Option<usize>, String> {
     // First pass: collect every non-dir entry's raw name, to DETECT
     // whether every single one shares one common wrapping directory
     // (`zip_bundle_export`'s convention: `<root_slug>/bundle.json`, etc.)
@@ -1030,11 +1085,23 @@ pub fn unzip_bundle_import_with_budget(
             .all(|n| n.split_once('/').map(|(root, _)| root == candidate).unwrap_or(false))
             .then_some(candidate)
     });
-    let strip_len: Option<usize> = common_wrapper.map(|w| w.len() + 1); // +1 for the '/'
+    Ok(common_wrapper.map(|w| w.len() + 1)) // +1 for the '/'
+}
+
+/// Same as [`unzip_bundle_import`], but with an explicit [`WarningBudget`]
+/// (Phase 3 spec §3.1, round 11).
+pub fn unzip_bundle_import_with_budget(
+    zip_bytes: &[u8],
+    budget: WarningBudget,
+) -> Result<(Vec<BundleImportFile>, Vec<String>), String> {
+    use std::io::Read;
+    let mut archive = open_archive(std::io::Cursor::new(zip_bytes))?;
+    let strip_len = wrapper_len(&mut archive)?;
 
     let mut out = Vec::new();
     let mut warnings = WarningSink::new(budget);
     let mut seen: HashSet<String> = HashSet::new();
+    let mut history = SkippedHistory::default();
     let mut total_uncompressed: u64 = 0;
     for i in 0..archive.len() {
         let mut entry = archive
@@ -1054,6 +1121,9 @@ pub fn unzip_bundle_import_with_budget(
         };
         if !seen.insert(safe_name.clone()) {
             warnings.push(format!("{safe_name}: duplicate entry in archive; first occurrence kept"));
+            continue;
+        }
+        if history.takes(&safe_name) {
             continue;
         }
 
@@ -1111,6 +1181,7 @@ pub fn unzip_bundle_import_with_budget(
         };
         out.push(BundleImportFile { path: safe_name, content });
     }
+    history.tell(&mut warnings);
     Ok((out, warnings.into_vec()))
 }
 

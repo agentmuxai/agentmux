@@ -56,9 +56,11 @@
 pub mod completion;
 pub mod events;
 pub mod jsonl;
+pub mod live_end;
 pub mod parse;
 pub mod query;
 pub mod reconcile_steps;
+pub mod replay;
 pub mod scan;
 pub mod types;
 
@@ -67,7 +69,7 @@ mod tests;
 
 #[allow(unused_imports)]
 pub use parse::{
-    derive_claude_config_dir, resolve_claude_config_dir,
+    derive_claude_config_dir, resolve_claude_config_dir, resolve_run_config_dir,
     spawn_block_prune_subscriber,
 };
 pub(crate) use parse::read_task_prompt;
@@ -437,7 +439,7 @@ impl SubagentWatcher {
                 &block_id,
             );
             crate::identity::foreign_dir::heal_block_config_dir_env(&self.mstore, Some(&block), bound_dir.as_deref());
-            let new_dir = resolve_claude_config_dir(&block.meta, &agent_id, bound_dir);
+            let new_dir = resolve_run_config_dir(&self.mstore, &block_id, &block.meta, &agent_id, bound_dir);
             if let Some(new_dir) = new_dir {
                 self.recheck_config_dir(&agent_id, new_dir);
             }

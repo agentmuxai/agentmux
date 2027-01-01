@@ -2,7 +2,7 @@
   "templateVersion": 1,
   "id": "agentmux.check-and-file-task",
   "name": "Check and file a task",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "drone",
   "description": "On a schedule, an agent checks something and answers OK or describes the problem. Only a problem files a Kanban task, and a problem that is still there on the next check adds a line to the same task instead of filing another. Change what to check first.",
   "params": {

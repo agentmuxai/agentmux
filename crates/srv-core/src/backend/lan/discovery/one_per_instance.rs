@@ -27,12 +27,31 @@ impl LanDiscovery {
     /// targets peers reads `get_instances` (each instance once) instead.
     pub fn get_all_instances(&self) -> Vec<LanInstance> {
         let now = agentmux_common::time::now_secs_u64();
-        self.instances
-            .read()
-            .values()
-            .filter(|inst| now.saturating_sub(inst.last_seen) <= peer_staleness_window_secs(inst.other_ttl_secs))
-            .cloned()
-            .collect()
+        let entries: Vec<(String, LanInstance)> =
+            self.instances.read().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let mut fresh = Vec::new();
+        let mut newly_stale: Vec<(String, String, u64, u64)> = Vec::new();
+        {
+            let mut logged = self.probe_state.stale_logged.lock();
+            logged.retain(|key| entries.iter().any(|(k, _)| k == key));
+            for (key, inst) in &entries {
+                let age = now.saturating_sub(inst.last_seen);
+                let window = peer_staleness_window_secs(inst.other_ttl_secs);
+                if age <= window {
+                    logged.remove(key);
+                    fresh.push(inst.clone());
+                } else if logged.insert(key.clone()) {
+                    newly_stale.push((inst.hostname.clone(), inst.address.clone(), age, window));
+                }
+            }
+        }
+        for (hostname, address, age_secs, window_secs) in newly_stale {
+            tracing::info!(
+                hostname, address, age_secs, window_secs,
+                "LAN peer went stale: no announcement within its TTL"
+            );
+        }
+        fresh
     }
 }
 
@@ -52,6 +71,19 @@ impl LanDiscoveryController {
             }
         }
         self.slot.read().as_ref().map(|d| d.get_all_instances()).unwrap_or_default()
+    }
+
+    /// Read the current peer list, each instance once. Returns empty when the daemon is not
+    /// running (discovery disabled or start failed).
+    pub fn get_instances(&self) -> Vec<LanInstance> {
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            let seeded = self.peers_for_test.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if !seeded.is_empty() {
+                return one_per_instance(seeded);
+            }
+        }
+        self.slot.read().as_ref().map(|d| d.get_instances()).unwrap_or_default()
     }
 }
 
@@ -111,7 +143,7 @@ fn same_instance(a: &LanInstance, b: &LanInstance) -> bool {
 /// stays in the table until its record expires, next to the new release's, under another port and key: they are one
 /// instance, and the newer release is the one that is running. An entry that does not advertise an `install_id` (a peer
 /// from before it was advertised) says nothing about which install it is, so it is never merged this way.
-fn same_install(a: &LanInstance, b: &LanInstance) -> bool {
+pub(super) fn same_install(a: &LanInstance, b: &LanInstance) -> bool {
     !a.install_id.is_empty()
         && a.install_id == b.install_id
         && a.hostname.trim().eq_ignore_ascii_case(b.hostname.trim())
@@ -124,13 +156,15 @@ fn version_numbers(version: &str) -> Vec<u64> {
 }
 
 /// Which of two entries of one install is the newer release: the later version, then, for two ports of one version,
-/// the one first heard from later. `Equal` when neither is, or when both are one release at two addresses.
+/// the one heard from later, and of two heard from as late, the one first heard from later. (Not the first of these
+/// alone: a peer can go back to a port it used before, whose entry is still here with its old first hearing.)
+/// `Equal` when neither is, or when both are one release at two addresses.
 fn newer_release(a: &LanInstance, b: &LanInstance) -> std::cmp::Ordering {
     let by_version = version_numbers(&a.version).cmp(&version_numbers(&b.version));
     if by_version.is_ne() || a.port == b.port {
         return by_version;
     }
-    a.first_seen.cmp(&b.first_seen)
+    (a.last_seen, a.first_seen).cmp(&(b.last_seen, b.first_seen))
 }
 
 fn same_endpoint(a: &LanInstance, b: &LanInstance) -> bool {
@@ -232,7 +266,7 @@ mod tests {
     fn peer(address: &str, polled: u64, seen: u64) -> LanInstance {
         LanInstance {
             instance_id: "v0.60.9".into(),
-            hostname: "charlie".into(),
+            hostname: "chamber".into(),
             version: "0.60.9".into(),
             channel: "local-main-aaaaaa-00000000".into(),
             os: "linux".into(),
@@ -240,7 +274,7 @@ mod tests {
             build: String::new(),
             address: address.into(),
             port: 29700,
-            auth_key: "charlie-key".into(),
+            auth_key: "chamber-key".into(),
             agents: Vec::new(),
             agent_status: Default::default(),
             agent_lines: Default::default(),
@@ -257,10 +291,10 @@ mod tests {
         }
     }
 
-    /// A `LanDiscovery` with an idle mDNS daemon and no tasks, holding the given peers.
+    /// A `LanDiscovery` with no mDNS daemon and no tasks, holding the given peers.
     fn discovery_with(peers: Vec<(&str, LanInstance)>) -> LanDiscovery {
         let discovery = LanDiscovery {
-            daemon: mdns_sd::ServiceDaemon::new().expect("daemon construction (no register/browse)"),
+            daemon: None,
             instances: std::sync::Arc::new(parking_lot::RwLock::new(std::collections::HashMap::new())),
             instance_id: "self-id".to_string(),
             event_bus: std::sync::Arc::new(crate::backend::eventbus::EventBus::new()),
@@ -278,6 +312,7 @@ mod tests {
             announced_v4: std::sync::Arc::new(parking_lot::Mutex::new(std::collections::BTreeSet::new())),
             monitored: true,
             started_at: std::time::Instant::now(),
+            probe_state: std::sync::Arc::new(super::super::udp_peers::ProbeState::default()),
         };
         for (name, peer) in peers {
             discovery.instances.write().insert(name.to_string(), peer);
@@ -309,6 +344,28 @@ mod tests {
 
     const V4: &str = "198.51.100.25";
     const LINK_LOCAL_V6: &str = "fe80::1";
+
+    #[test]
+    fn a_peer_is_logged_stale_once_per_crossing_and_again_after_it_is_heard_from() {
+        let now = agentmux_common::time::now_secs_u64();
+        let key = "host-v4._agentmux._tcp.local.";
+        let discovery = discovery_with(vec![(key, peer(V4, now, now - 5000))]);
+        // Past its 4500s window: not listed, and the crossing is recorded once.
+        assert!(discovery.get_all_instances().is_empty());
+        assert!(discovery.get_all_instances().is_empty());
+        {
+            let logged = discovery.probe_state.stale_logged.lock();
+            assert_eq!(logged.len(), 1, "one crossing, one record: {logged:?}");
+            assert!(logged.contains(key));
+        }
+        // Heard from again: the record clears, so the next crossing records (and logs) again.
+        discovery.instances.write().get_mut(key).unwrap().last_seen = now;
+        assert_eq!(discovery.get_all_instances().len(), 1);
+        assert!(discovery.probe_state.stale_logged.lock().is_empty());
+        discovery.instances.write().get_mut(key).unwrap().last_seen = now - 5000;
+        assert!(discovery.get_all_instances().is_empty());
+        assert_eq!(discovery.probe_state.stale_logged.lock().len(), 1);
+    }
 
     #[test]
     fn one_machine_found_at_an_ipv4_and_a_link_local_address_is_listed_once_at_the_ipv4_one() {
@@ -396,6 +453,24 @@ mod tests {
     }
 
     #[test]
+    fn a_peer_back_on_a_port_it_used_before_is_listed_there() {
+        let entry = |port, first_seen, last_seen| {
+            let mut p = peer(V4, last_seen, last_seen);
+            p.install_id = "inst-1".into();
+            p.port = port;
+            p.first_seen = first_seen;
+            p
+        };
+        // It was on 29700, then on 29701 for a while, and is on 29700 again: that entry was heard from last.
+        let (back, between) = (entry(29700, 100, 1_000), entry(29701, 500, 900));
+        for order in [vec![back.clone(), between.clone()], vec![between, back]] {
+            let listed = one_per_instance(order);
+            assert_eq!(listed.len(), 1, "{listed:?}");
+            assert_eq!(listed[0].port, 29700);
+        }
+    }
+
+    #[test]
     fn different_channels_ports_keys_or_hosts_are_different_instances() {
         // An address and port serve one instance, so each of these is somewhere else.
         let mut other_channel = peer("198.51.100.25", 1, 1);
@@ -403,10 +478,10 @@ mod tests {
         other_channel.port = 29702;
         let mut other_port = peer("198.51.100.25", 1, 1);
         other_port.port = 29701;
-        let mut other_key = peer("198.51.100.26", 1, 1);
+        let mut other_key = peer("198.51.100.23", 1, 1);
         other_key.auth_key = "another-key".into();
-        let mut other_host = peer("198.51.100.27", 1, 1);
-        other_host.hostname = "starpower".into();
+        let mut other_host = peer("198.51.100.24", 1, 1);
+        other_host.hostname = "stockroom".into();
         let listed = one_per_instance(vec![peer(V4, 1, 1), other_channel, other_port, other_key, other_host]);
         assert_eq!(listed.len(), 5);
     }
@@ -439,13 +514,13 @@ mod tests {
         let mut other_port = peer(V4, 5, 5);
         other_port.port = 29701;
         let mut table = std::collections::HashMap::new();
-        table.insert("agentmux-charlie-29700._agentmux._tcp.local.".to_string(), old);
+        table.insert("agentmux-chamber-29700._agentmux._tcp.local.".to_string(), old);
         table.insert("udp:198.51.100.25:29700".to_string(), new);
-        table.insert("agentmux-charlie-29701._agentmux._tcp.local.".to_string(), other_port);
+        table.insert("agentmux-chamber-29701._agentmux._tcp.local.".to_string(), other_port);
         assert!(drop_superseded(&mut table));
         assert_eq!(table.len(), 2);
         assert_eq!(table["udp:198.51.100.25:29700"].version, "0.60.41");
-        assert!(table.contains_key("agentmux-charlie-29701._agentmux._tcp.local."), "another port is another instance");
+        assert!(table.contains_key("agentmux-chamber-29701._agentmux._tcp.local."), "another port is another instance");
         assert!(!drop_superseded(&mut table), "nothing left to remove");
     }
 
@@ -484,7 +559,7 @@ mod tests {
             let listed = one_per_instance(order);
             assert_eq!(listed.len(), 1, "{listed:?}");
             assert_eq!(listed[0].last_polled_ok, 900, "the entry this machine can reach is the one shown");
-            assert_eq!((listed[0].hostname.as_str(), listed[0].channel.as_str(), listed[0].os.as_str()), ("charlie", "local-main-aaaaaa-00000000", "linux"));
+            assert_eq!((listed[0].hostname.as_str(), listed[0].channel.as_str(), listed[0].os.as_str()), ("chamber", "local-main-aaaaaa-00000000", "linux"));
             assert_eq!(listed[0].version, "", "a release's version is not carried across: blank is the peer's word");
             assert_eq!(listed[0].auth_key, "new-key", "nor is its key");
         }
@@ -498,7 +573,7 @@ mod tests {
         table.insert("blank".to_string(), blank);
         assert!(drop_superseded(&mut table));
         assert_eq!(table.keys().collect::<Vec<_>>(), ["blank"]);
-        assert_eq!(table["blank"].hostname, "charlie", "a host named in a remote operation still resolves");
+        assert_eq!(table["blank"].hostname, "chamber", "a host named in a remote operation still resolves");
         assert_eq!((table["blank"].channel.as_str(), table["blank"].os.as_str()), ("local-main-aaaaaa-00000000", "linux"));
         assert_eq!(table["blank"].version, "");
     }
@@ -534,7 +609,7 @@ mod tests {
     #[test]
     fn host_names_match_without_regard_to_case_or_padding() {
         let mut padded = peer(LINK_LOCAL_V6, 0, 1);
-        padded.hostname = " Charlie ".into();
+        padded.hostname = " Chamber ".into();
         assert_eq!(one_per_instance(vec![peer(V4, 1, 1), padded]).len(), 1);
     }
 

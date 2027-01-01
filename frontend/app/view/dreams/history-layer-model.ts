@@ -40,6 +40,8 @@ export interface HistoryPass {
     input_tokens: number;
     output_tokens: number;
     sessions: string[];
+    /** Every entry version this pass wrote is marked undone, so Undo is no longer offered. */
+    undone: boolean;
 }
 
 export interface HistoryAnswer {
@@ -118,6 +120,7 @@ export function parseLayer(raw: Record<string, unknown>): HistoryAnswer {
             input_tokens: num(p.input_tokens),
             output_tokens: num(p.output_tokens),
             sessions: Array.isArray(p.sessions) ? p.sessions.map(String) : [],
+            undone: p.undone === true,
         })),
     };
 }

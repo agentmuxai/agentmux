@@ -168,6 +168,9 @@ struct WsConn {
     /// A window connection's liveness and watchdog (None for agent/other connections).
     window: Option<super::ws_stall::WindowWatch>,
     liveness: Option<Arc<super::ws_stall::WindowLiveness>>,
+    /// The confirmed browser session this connection was upgraded with (None for a connection using the key). Only
+    /// this id can be kept alive by this socket; a ping/keepalive frame carries no session of its own.
+    session: Option<super::local_session::SessionId>,
 }
 
 /// The next message of the agent bus, or never when this connection is not registered as an agent.
@@ -198,12 +201,23 @@ impl WsConn {
         match msg {
             Some(Ok(Message::Close(_))) | None | Some(Err(_)) => true,
             Some(Ok(Message::Ping(data))) => {
+                self.note_session_use();
                 // A control frame is still a write: a peer that pings and then stops reading must not
                 // hold the loop either. A failed Pong ends the connection like any other failed write.
                 !send_message(&mut self.socket, Message::Pong(data), &self.conn_id, self.liveness.as_deref()).await
             }
             Some(Ok(Message::Text(text))) => {
-                match handle_incoming_text(&text, &self.engine, &self.state, &mut self.socket, &self.conn_id, self.liveness.as_deref()).await {
+                match handle_incoming_text(
+                    &text,
+                    &self.engine,
+                    &self.state,
+                    &mut self.socket,
+                    &self.conn_id,
+                    self.liveness.as_deref(),
+                    self.session,
+                )
+                .await
+                {
                     Err(true) => true,
                     Ok(Some((new_rx, agent_id))) => {
                         // bus:register returned a new receiver
@@ -243,7 +257,7 @@ impl WsConn {
     /// immediately-available events and round-robining them by pane (see
     /// `fair_drain_priority`) bounds that delay to one "round" per distinct
     /// active pane instead of the length of the noisy pane's backlog. See
-    /// docs/analysis/ANALYSIS_CROSS_PANE_INPUT_DELAY_UNDER_OUTPUT_LOAD_2026_09_04.md.
+    /// ANALYSIS_CROSS_PANE_INPUT_DELAY_UNDER_OUTPUT_LOAD_2026_09_04.
     ///
     /// Only called when `pending_priority` is empty: while it is still being flushed (one per
     /// iteration), the lane stays unread so we don't pull more out of `priority_rx` than we have
@@ -253,14 +267,14 @@ impl WsConn {
         // `fair` always has >= 1 element (it contains at least `event`).
         let first = fair.remove(0);
         self.pending_priority.extend(fair);
-        forward_event(&mut self.socket, first, &self.conn_id, self.liveness.as_deref()).await || self.report_drops().await
+        forward_event(&mut self.socket, push_filter::as_this_connection_may_see(&self.engine, first), &self.conn_id, self.liveness.as_deref()).await || self.report_drops().await
     }
 
     /// Flush one fairly-ordered priority event per iteration: a branch guarded on
     /// `pending_priority` being non-empty, see its declaration for why it is not a loop.
     async fn flush_one_priority(&mut self) -> bool {
         let ev = self.pending_priority.pop_front().expect("guarded non-empty");
-        forward_event(&mut self.socket, ev, &self.conn_id, self.liveness.as_deref()).await || self.report_drops().await
+        forward_event(&mut self.socket, push_filter::as_this_connection_may_see(&self.engine, ev), &self.conn_id, self.liveness.as_deref()).await || self.report_drops().await
     }
 
     /// Background event lane → WebSocket. Droppable perf telemetry
@@ -298,8 +312,16 @@ impl WsConn {
         self.send_json(&json!({ "type": "ping", "stime": agentmux_common::time::now_ms() })).await
     }
 
+    /// This connection's own sign-in is in use: refresh its last use. Only the session captured when the socket was
+    /// upgraded is touched, so a keepalive can never renew another session (and an agent-key connection has none).
+    fn note_session_use(&self) {
+        if let Some(id) = self.session {
+            super::local_session_routes::note_session_use(id);
+        }
+    }
+
     /// Release everything the connection registered.
-    fn close(self) {
+    async fn close(self) {
         if let Some(window) = self.window {
             window.stop();
         }
@@ -313,6 +335,8 @@ impl WsConn {
         if let Some(ref agent_id) = self.bus_agent_id {
             self.state.messagebus.unregister(agent_id);
         }
+        // Last, so killing a language server (and waiting for it to end) does not hold up the other releases.
+        self.state.lsp_supervisor.release_connection(&self.conn_id).await;
     }
 }
 
@@ -418,7 +442,9 @@ async fn handle_ws_connection(mut socket: WebSocket, state: AppState, session: O
         bus_agent_id: None,
         window,
         liveness,
+        session,
     };
+    conn.note_session_use();
     loop {
         // The other branches' futures are dropped before the winner's handler runs, so a handler
         // may borrow `conn` whole.
@@ -443,7 +469,7 @@ async fn handle_ws_connection(mut socket: WebSocket, state: AppState, session: O
             break;
         }
     }
-    conn.close();
+    conn.close().await;
 }
 
 /// Forward a queued event-bus value to the WebSocket. Returns `true` if the
@@ -669,6 +695,7 @@ async fn handle_incoming_text(
     socket: &mut WebSocket,
     conn_id: &str,
     liveness: Option<&super::ws_stall::WindowLiveness>,
+    session: Option<super::local_session::SessionId>,
 ) -> Result<Option<Registered>, bool> {
     let incoming: WSIncoming = match serde_json::from_str(text) {
         Ok(v) => v,
@@ -678,7 +705,13 @@ async fn handle_incoming_text(
         }
     };
 
-    // A window's frontend pings every 5 s from its main thread; this is the liveness heartbeat.
+    // A window's frontend pings every 5 s from its main thread; this is the liveness heartbeat. A signed-in
+    // browser's own ping/pong keeps its session in use; the frame names no session, only this connection's.
+    if matches!(incoming.msg_type.as_deref(), Some("ping") | Some("pong")) {
+        if let Some(id) = session {
+            super::local_session_routes::note_session_use(id);
+        }
+    }
     if incoming.msg_type.as_deref() == Some("ping") {
         if let Some(l) = liveness {
             l.note_ping(agentmux_common::time::now_ms_u64());
@@ -798,6 +831,7 @@ async fn bus_inject(incoming: &WSIncoming, state: &AppState, socket: &mut WebSoc
                     reagent_verified: None,
                     lan_verified: None,
                     channel_verified: None,
+                    person: None,
                 },
                 incoming.priority.as_deref().unwrap_or("normal"),
             );
@@ -931,11 +965,7 @@ pub(super) fn with_question_controller<T>(
         .downcast_ref::<blockcontroller::persistent::PersistentSubprocessController>()
     {
         Some(persistent_ctrl) => f(persistent_ctrl),
-        None => Err(format!(
-            "{command}: UNSUPPORTED_CONTROLLER: {action} AskUserQuestion \
-             requires a persistent (host) agent; container/one-shot agents are \
-             not yet supported (Phase 2)"
-        )),
+        None => Err(one_shot::refusal(command, action, block_id)),
     }
 }
 
@@ -1451,6 +1481,11 @@ mod tests {
         assert!(ev["data"]["data"]["data"].is_array());
     }
 }
+
+#[path = "websocket_push_filter.rs"]
+mod push_filter;
+#[path = "websocket_one_shot.rs"]
+mod one_shot;
 
 #[cfg(test)]
 #[path = "websocket_stall_tests.rs"]

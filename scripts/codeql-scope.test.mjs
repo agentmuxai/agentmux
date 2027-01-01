@@ -41,7 +41,7 @@ describe("code scanning scope", () => {
             "crates/srv-core/src/backend/storage/filestore/tests_deltas.rs",
             "crates/mcp/src/tests/terminal_tests.rs",
             "frontend/app/view/agent/memory-reinjection.test.ts",
-            "scripts/perf/type-into-pane.mjs",
+            "scripts/perf/minimize-click-lab.mjs",
             "scripts/ui-screenshots/lib/session.mjs",
             "scripts/verify-shortcuts-l3-linux.mjs",
             "scripts/linux-upgrade-harness/mirror/mirror.py",
@@ -84,11 +84,47 @@ describe("code scanning workflow", () => {
         expect(on).toMatch(/\n {2}push:\n {4}branches: \[main\]\n/);
     });
 
-    it("skips the Rust analysis in the merge queue only, in every step", () => {
-        const steps = workflow.slice(workflow.indexOf("\n    steps:")).split(/\n {6}- name: /).slice(1);
-        expect(steps).toHaveLength(3);
-        for (const step of steps) {
-            expect(step).toContain("if: github.event_name != 'merge_group' || matrix.language != 'rust'");
+    const steps = workflow.slice(workflow.indexOf("\n    steps:")).split(/\n {6}- name: /).slice(1);
+    const step = (name) => steps.find((s) => s.startsWith(`${name}\n`)) ?? "";
+
+    it("skips the Rust checkout and analysis in the merge queue", () => {
+        const codeqlSteps = steps.filter((s) => /uses: (actions\/checkout|github\/codeql-action\/(init|analyze))/.test(s));
+        expect(codeqlSteps).toHaveLength(5);
+        for (const step of codeqlSteps) {
+            expect(step).toContain("github.event_name != 'merge_group' || matrix.language != 'rust'");
         }
+        // The checkout retries wait only after a failed attempt, which cannot happen when the checkout was skipped.
+        expect(steps.filter((step) => /run: sleep 60/.test(step))).toHaveLength(2);
+    });
+
+    it("scans Rust on no pull request: each takes main's result", () => {
+        expect(step("Fetch main's Rust scan result")).toContain(
+            "if: github.event_name == 'pull_request' && matrix.language == 'rust'"
+        );
+        expect(step("Upload main's Rust result for this pull request")).toContain(
+            "if: steps.main_result.outcome == 'success'"
+        );
+    });
+
+    it("turns red on main while a Rust finding is open", () => {
+        const fail = step("Fail on an open Rust finding on main");
+        expect(fail).toContain("matrix.language == 'rust' && github.ref == 'refs/heads/main'");
+        expect(fail).toContain("node scripts/release-scan-gate.mjs main");
+        expect(fail).not.toContain("continue-on-error");
+    });
+
+    it("scans whenever main's result was not uploaded", () => {
+        for (const name of ["Initialize CodeQL", "Analyze"]) {
+            expect(step(name)).toContain("&& steps.reuse.outcome != 'success'");
+        }
+        // Each of the two may fail without failing the job, so the scan can still run.
+        for (const name of [
+            "Fetch main's Rust scan result",
+            "Upload main's Rust result for this pull request",
+        ]) {
+            expect(step(name)).toContain("continue-on-error: true");
+        }
+        // A failed upload leaves the action's "category already used" mark, which would fail the scan's own upload.
+        expect(step("Clear the failed upload's mark, so the scan can upload")).toContain("if: steps.reuse.outcome == 'failure'");
     });
 });

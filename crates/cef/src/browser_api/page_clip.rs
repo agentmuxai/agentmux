@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 use super::canvas_clip::Expected;
 use super::cdp::CdpSession;
 use super::page_state::SecretBoxes;
+use super::put_back::PutBack;
 use super::types::{ScreenshotData, ScreenshotRegion, ScreenshotReq};
 use crate::state::AppState;
 
@@ -281,9 +282,20 @@ pub async fn capture_expecting(state: &Arc<AppState>, cdp: &mut CdpSession, req:
     }
     let own = metrics(cdp).await?;
     let (scroll, own_height) = (own.scroll, own.client.1);
+    // A caller that hangs up drops this part way: the view goes back even so.
+    let mut later = cdp.in_session(None);
+    let back = PutBack::if_dropped(move || {
+        tokio::spawn(async move { own_view(&mut later, own_height, scroll).await });
+    });
     let result = captured(state, cdp, req, canvas.map(|(backend, _, name)| (backend, name)), expect).await;
-    // Whatever came of it, the view is the pane's own again, scrolled where it was. The page takes a moment to show
-    // its own size once the emulation is cleared, and a scroll before that is held to the taller view.
+    own_view(cdp, own_height, scroll).await;
+    back.done();
+    result
+}
+
+/// Whatever came of a capture, the view is the pane's own again, scrolled where it was. The page takes a moment to
+/// show its own size once the emulation is cleared, and a scroll before that is held to the taller view.
+async fn own_view(cdp: &mut CdpSession, own_height: f64, scroll: (f64, f64)) {
     let _ = cdp.call("Emulation.clearDeviceMetricsOverride", json!({})).await;
     for _ in 0..SETTLE_POLLS {
         if metrics(cdp).await.is_ok_and(|m| (m.client.1 - own_height).abs() < 1.0) {
@@ -292,7 +304,6 @@ pub async fn capture_expecting(state: &Arc<AppState>, cdp: &mut CdpSession, req:
         tokio::time::sleep(SETTLE_POLL).await;
     }
     let _ = cdp.call("Runtime.evaluate", json!({ "expression": scroll_to(scroll.0, scroll.1), "returnByValue": true })).await;
-    result
 }
 
 #[cfg(test)]

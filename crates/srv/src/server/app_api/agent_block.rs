@@ -9,6 +9,7 @@
 use crate::backend::blockcontroller;
 use crate::backend::obj::{self, Block, Tab, Window, Workspace};
 use crate::backend::storage::store::Store;
+use crate::server::AppState;
 
 use super::{resolve_tab_id, resolve_tab_id_for_block};
 
@@ -25,10 +26,11 @@ fn is_agent_block_of(mstore: &Store, block: &Block, agent_uid: &str) -> bool {
     !obj::is_history_reader(&block.meta)
         && (["agentId", "agent:id"].iter().any(|key| obj::meta_get_string(&block.meta, key, "") == agent_uid)
             || (obj::meta_get_string(&block.meta, "view", "") == "agent"
+                && !obj::is_empty_agent_pane(&block.meta)
                 && mstore.instance_get_by_block_id(&block.oid).ok().flatten().is_some_and(|i| i.id == agent_uid)))
 }
 
-fn is_parked(block: &Block) -> bool {
+pub(crate) fn is_parked(block: &Block) -> bool {
     obj::meta_get_bool(&block.meta, crate::persist_subscriber::parked::PARKED_META_KEY, false)
 }
 
@@ -36,6 +38,27 @@ fn is_parked(block: &Block) -> bool {
 /// (`open_in_other_pane`): it is not the one that holds the conversation.
 fn lost_the_conversation(block: &Block) -> bool {
     block.meta.get(blockcontroller::core::META_LAST_FAILURE).and_then(|f| f.get("code")).and_then(|c| c.as_str()) == Some("open_in_other_pane")
+}
+
+/// Whether the block's agent stays when its pane's view goes: the block is in no tab (`Command::ParkBlock`: detached, or
+/// kept when its pane closed) or a close would park it (`park_agents::keeps_block`), it has a controller, and its agent
+/// was not stopped, and what is registered on it is the agent it belongs to now (a pane that went to another agent
+/// unregisters the first). The pane's × takes the view away before srv parks the block, so "parked" alone comes too late. A
+/// controller that runs one process per turn (every container agent) reads as done between turns, so the process says
+/// nothing here: a stop is what `agent:desired` records. False for an empty or unknown id.
+pub(crate) fn stays_without_its_view(state: &AppState, block_id: &str) -> bool {
+    use super::agent_attach::{desired_of, DESIRED_STOPPED};
+    if block_id.is_empty() || blockcontroller::get_controller(block_id).is_none() {
+        return false;
+    }
+    let Some(registered) = state.reactive_handler.get_agent_by_block(block_id).and_then(|r| r.uid) else {
+        return false;
+    };
+    state.mstore.get::<Block>(block_id).ok().flatten().is_some_and(|b| {
+        desired_of(&b).as_deref() != Some(DESIRED_STOPPED)
+            && (is_parked(&b) || crate::sagas::park_agents::keeps_block(state, block_id))
+            && crate::sagas::park_agents::agent_now(state, block_id).as_deref() == Some(registered.as_str())
+    })
 }
 
 /// Whether the block runs its agent now: a controller that has not ended. A stopped one stays
@@ -78,8 +101,7 @@ pub(crate) fn agent_blocks_by_uid(mstore: &Store, agent_uid: &str) -> Result<Vec
     found.retain(|b| is_parked(b) || tab_of(b).is_some());
     let last_launched = mstore.instance_get(agent_uid).ok().flatten().map(|i| i.block_id).unwrap_or_default();
     let shown = shown_tabs(mstore);
-    let hidden = |b: &Block| tab_of(b).is_some_and(|t| !shown.contains(&t));
-    found.sort_by_key(|b| (lost_the_conversation(b), !controller_is_live(&b.oid), tab_of(b).is_none(), hidden(b), b.oid != last_launched, b.oid.clone()));
+    found.sort_by_cached_key(|b| keeper_rank(b, tab_of(b).as_deref(), &shown, &last_launched));
     Ok(found
         .into_iter()
         .map(|block| {
@@ -87,6 +109,39 @@ pub(crate) fn agent_blocks_by_uid(mstore: &Store, agent_uid: &str) -> Result<Vec
             AgentBlock { block, tab_id }
         })
         .collect())
+}
+
+/// The order of [`agent_blocks_by_uid`]: the block that keeps the agent sorts first.
+fn keeper_rank(block: &Block, tab: Option<&str>, shown: &std::collections::HashSet<String>, last_launched: &str) -> (bool, bool, bool, bool, bool, String) {
+    let hidden = tab.is_some_and(|t| !shown.contains(t));
+    (lost_the_conversation(block), !controller_is_live(&block.oid), tab.is_none(), hidden, block.oid != last_launched, block.oid.clone())
+}
+
+/// [`find_agent_block_by_uid`] for each of `uids`, over one list already read ([`blocks_in_tabs_or_parked`]): what each
+/// block names is looked up once, however many agents are asked about. `uids` without a block are left out.
+pub(crate) fn keepers_among<'a>(mstore: &Store, blocks: &'a [(Block, Option<String>)], uids: &[String]) -> Vec<(String, &'a Block)> {
+    let named: Vec<[String; 3]> = blocks.iter().map(|(block, _)| agent_ids_of(mstore, block)).collect();
+    let shown = shown_tabs(mstore);
+    uids.iter()
+        .filter_map(|uid| {
+            let last_launched = mstore.instance_get(uid).ok().flatten().map(|i| i.block_id).unwrap_or_default();
+            blocks
+                .iter()
+                .zip(&named)
+                .filter(|(_, ids)| ids.contains(uid))
+                .min_by_key(|((block, tab), _)| keeper_rank(block, tab.as_deref(), &shown, &last_launched))
+                .map(|((block, _), _)| (uid.clone(), block))
+        })
+        .collect()
+}
+
+/// The ids [`is_agent_block_of`] matches `block` by.
+fn agent_ids_of(mstore: &Store, block: &Block) -> [String; 3] {
+    let meta = |key: &str| obj::meta_get_string(&block.meta, key, "");
+    let bound = (meta("view") == "agent" && !obj::is_empty_agent_pane(&block.meta))
+        .then(|| mstore.instance_get_by_block_id(&block.oid).ok().flatten().map(|i| i.id))
+        .flatten();
+    [meta("agentId"), meta("agent:id"), bound.unwrap_or_default()]
 }
 
 /// The tabs windows show now (and those restored windows have waiting to open). A tab of a workspace no

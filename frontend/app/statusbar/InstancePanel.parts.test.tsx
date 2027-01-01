@@ -131,8 +131,8 @@ const getObject = (oref: string) => {
     if (oref.startsWith("workspace:")) return h.workspaces[oref.slice("workspace:".length)] ?? null;
     return null;
 };
-vi.mock("@/store/mos", () => ({ getObjectValue: (o: string) => getObject(o), getMuxObjectAtom: (o: string) => () => getObject(o), makeORef: (t: string, id: string) => `${t}:${id}` }));
-vi.mock("@/app/store/mos", () => ({ getObjectValue: (o: string) => getObject(o), getMuxObjectAtom: (o: string) => () => getObject(o), makeORef: (t: string, id: string) => `${t}:${id}` }));
+vi.mock("@/store/mos", () => ({ getMuxObjectLoadingAtom: () => () => null, getObjectValue: (o: string) => getObject(o), getMuxObjectAtom: (o: string) => () => getObject(o), makeORef: (t: string, id: string) => `${t}:${id}` }));
+vi.mock("@/app/store/mos", () => ({ getMuxObjectLoadingAtom: () => () => null, getObjectValue: (o: string) => getObject(o), getMuxObjectAtom: (o: string) => () => getObject(o), makeORef: (t: string, id: string) => `${t}:${id}` }));
 vi.mock("@/store/services", () => services());
 vi.mock("@/app/store/services", () => services());
 vi.mock("@/app/window/window-close", () => ({
@@ -141,7 +141,7 @@ vi.mock("@/app/window/window-close", () => ({
         onRemoving?.();
     },
     reopenClosedWindow: async (ws: string) => void log(`reopenClosedWindow ${ws}`),
-    removeClosedWindow: async (ws: string) => void log(`removeClosedWindow ${ws}`),
+    requestRemoveClosedWindow: async (w: { workspaceid: string }) => void log(`removeClosedWindow ${w.workspaceid}`),
 }));
 vi.mock("@/app/element/ui/open-menu-at", async (original) => ({
     ...(await original<typeof import("@/app/element/ui/open-menu-at")>()),
@@ -551,8 +551,9 @@ describe("the floating panes", () => {
         const slider = paneRows()[0].querySelector<HTMLInputElement>(".instance-panel-opacity-slider")!;
         h.log.push(`value ${slider.value}, shown ${paneRows()[0].querySelector(".instance-panel-opacity-value")!.textContent}`);
         h.log.push(`a pane with no live value: ${paneRows()[1].querySelector<HTMLInputElement>(".instance-panel-opacity-slider")!.value}, shown ${paneRows()[1].querySelector(".instance-panel-opacity-value")!.textContent}`);
-        fireEvent.input(slider, { target: { value: "0.5" } });
-        fireEvent.change(slider, { target: { value: "0.7" } });
+        // The thumb moves over the steps of window-opacity/steps.ts: place 0 is 50%, place 4 is 70%.
+        fireEvent.input(slider, { target: { value: "0" } });
+        fireEvent.change(slider, { target: { value: "4" } });
         fireEvent.click(slider);
         fireEvent.keyDown(slider, { key: "Enter" });
         h.log.push("a click and a key on the slider do not focus the pane");

@@ -1,6 +1,9 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { parseLink } from "@/app/deeplinks/parse";
+import { classifyHref } from "@/app/element/link-target";
+import { hrefOf } from "../entity-href";
 import { describe, expect, it } from "vitest";
 import { buildAgentIndex, buildTaskIndex } from "./indexes";
 import { explainLinks, linkify } from "./linkify";
@@ -20,6 +23,13 @@ describe("agents", () => {
     it("does not link a name that is not in the roster, a prefix, or a lower-case display name", () => {
         expect(links("Opazz and Camp and camper-0622hx")).toEqual([]);
     });
+    it("leaves a lower-case ordinary word plain even when it is an agent name", () => {
+        expect(links("some programs drew on walkthroughs")).toEqual([]);
+        expect(links("Drew, drew@niche, and naki-2")).toEqual(["agent:Drew", "agent:drew@niche", "agent:naki-2"]);
+    });
+    it("links a lower-case display name from the roster", () => {
+        expect(links("builder is on it")).toEqual(["agent:builder"]);
+    });
     it("does not link an ordinary-word name alone, but does with its computer or slug", () => {
         expect(links("Will you look at Pulp?")).toEqual(["agent:Pulp"]);
         expect(links("Will you look at it?")).toEqual([]);
@@ -28,17 +38,17 @@ describe("agents", () => {
     it("links an agent by its display name, never the plain word that is only its id (Pulp, id pulse)", () => {
         expect(links("Pulp ran the Pulse QA and the Pulse group.")).toEqual(["agent:Pulp"]);
         expect(links("pulse, PULSE and Pulse's cache, pulse-admin, https://example.com/pulse")).toEqual(["address:https://example.com/pulse"]);
-        expect(links("Ask pulse@narko, or Pulp")).toEqual(["agent:pulse@narko", "agent:Pulp"]);
+        expect(links("Ask pulse@niche, or Pulp")).toEqual(["agent:pulse@niche", "agent:Pulp"]);
     });
-    it("links an agent whose name and id are the same word, in either case", () => {
-        expect(links("Posa and posa")).toEqual(["agent:Posa", "agent:posa"]);
+    it("does not link a lower-case alias when the name and id are the same word", () => {
+        expect(links("Posa and posa")).toEqual(["agent:Posa"]);
     });
     it("never links an ordinary word alone in any case, even when it is the agent's slug", () => {
-        expect(links("Mark it, mark it, MARK it and mark@narko")).toEqual(["agent:mark@narko"]);
+        expect(links("Mark it, mark it, MARK it and mark@niche")).toEqual(["agent:mark@niche"]);
     });
     it("links Name@computer only when the agent is on that computer", () => {
-        expect(links("Clare@starpower and Opaz@narko")).toEqual(["agent:Clare@starpower", "agent:Opaz@narko"]);
-        expect(links("Clare@charlie, Opaz@elsewhere")).toEqual([]);
+        expect(links("Clare@stockroom and Opaz@niche")).toEqual(["agent:Clare@stockroom", "agent:Opaz@niche"]);
+        expect(links("Clare@chamber, Opaz@elsewhere")).toEqual([]);
     });
     it("never links an email address, a file name or a path segment", () => {
         expect(links("opaz@example.com")).toEqual([]);
@@ -62,6 +72,18 @@ describe("tasks and pull requests: the order of §3.1", () => {
         expect(links("#12", { board: "work" })).toEqual(["task:#12"]);
         const [seg] = linkify("work#12", testContext());
         expect(seg).toMatchObject({ destination: { kind: "task", number: 12, board: "work" } });
+    });
+    it("writes the board into a task's address, and reads it back", () => {
+        const [seg] = linkify("work#12", testContext());
+        const dest = (seg as { destination: Parameters<typeof hrefOf>[0] }).destination;
+        expect(hrefOf(dest)).toBe("agentmux://kanban/board/work/task/12");
+        // What the app writes is what a pasted or OS-opened link is read with.
+        expect(parseLink(hrefOf(dest)).ok).toBe(true);
+        expect(classifyHref(hrefOf(dest))).toEqual({ kind: "task", num: 12, board: "work" });
+        const again = linkify(hrefOf(dest), testContext());
+        // The whole address is one link, the board with it.
+        expect(again).toHaveLength(1);
+        expect(again[0]).toMatchObject({ destination: { kind: "task", number: 12, board: "work" }, name: "Open task work#12" });
     });
     it("does not link a task that is not on a board the viewer sees", () => {
         expect(links("task 999999 and work#99 and nowhere#12")).toEqual([]);
@@ -146,7 +168,7 @@ describe("fidelity and idempotence", () => {
     const samples = [
         "I asked Opaz to send #48247 (https://example.com/x), see PR 7022.",
         "  leading and trailing   \n\n  lines  ",
-        "Naki-2@narko wrote `#48247`: Camper's turn.",
+        "Naki-2@niche wrote `#48247`: Camper's turn.",
         "",
     ];
     it.each(samples)("keeps the text byte for byte: %j", (text) => {
@@ -233,8 +255,9 @@ describe("budget", () => {
 });
 
 describe("a name or a number that does not resolve does not hide the rest", () => {
-    it("links the agent in opaz#48247 (an unknown board) and in agent@host with no such host", () => {
-        expect(links("opaz#48247")).toEqual(["agent:opaz"]);
+    it("links a capitalized agent before an unknown board, but keeps a fixed word plain", () => {
+        expect(links("Opaz#48247")).toEqual(["agent:Opaz"]);
+        expect(links("mark#12")).toEqual([]);
     });
 });
 

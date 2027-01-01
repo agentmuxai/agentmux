@@ -10,8 +10,10 @@
 import { appUpdate, releaseNotesUrl, storeProgress, storeProgressLine, storeClosesLine, storeDownloadedLine, storeRestartAsk, storeStayed, storeStayedLine, storeTargetVersion, upgradeUnderWay, viaPackage, viaStore } from "@/store/app-update";
 import { openLink } from "@/store/global";
 import type { MaintenanceState } from "./maintenance-state";
-import { restartingLine } from "./update-wait";
+import { restartingLine, updateWait } from "./update-wait";
+import { serverCapIs } from "@/app/store/server-caps";
 import { t } from "@/app/i18n/i18n";
+import { hostLacks } from "@/util/host-caps";
 
 /** What to do with a Store install older than the release's upgrade floor. */
 const STORE_MOVE_OFF_URL = "https://docs.agentmux.ai/installation/#moving-off-the-microsoft-store-build";
@@ -74,9 +76,11 @@ const staged = (m: MaintenanceState): RowSpec[] => {
     const d = m.download();
     if (!(d?.state === "ready" && (d.folder || d.installer))) return none;
     const actions: RowAction[] = [];
-    if (d.folder) actions.push({ label: t("settings.widgets.showFolder"), onClick: () => void m.reveal(d.folder!) });
+    // AgentMux Web has no file manager to show either in.
+    const shows = !hostLacks("nativeDialogs");
+    if (shows && d.folder) actions.push({ label: t("settings.widgets.showFolder"), onClick: () => void m.reveal(d.folder!) });
     // An installer (or an AppImage's next version) is shown in its folder, never opened: that would run it.
-    if (d.installer) actions.push({ label: appUpdate()?.install === "linux-appimage" ? t("maintenanceRows.showFile") : t("maintenanceRows.showInstaller"), onClick: () => void m.reveal(d.installer!) });
+    if (shows && d.installer) actions.push({ label: appUpdate()?.install === "linux-appimage" ? t("maintenanceRows.showFile") : t("maintenanceRows.showInstaller"), onClick: () => void m.reveal(d.installer!) });
     actions.push({ label: t("maintenanceRows.upgradeRestart"), onClick: () => m.runUpgrade(false), primary: true });
     return one({ icon: { glyph: "↑", tone: "update" }, text: t("maintenanceRows.isReady", { version: String(m.updaterVersion()) }), tip: d.folder ?? d.installer, actions });
 };
@@ -84,12 +88,16 @@ const staged = (m: MaintenanceState): RowSpec[] => {
 const waiting = (m: MaintenanceState): RowSpec[] => {
     const d = m.download();
     if (d?.state !== "waiting") return none;
+    const wait = updateWait(d.waiting_on, d.waiting_for);
+    // Something the person has to decide, not only agents to wait for.
+    const asks = wait?.unsaved || wait?.terminal || wait?.keyring;
     return one({
         icon: { glyph: "↑", tone: "working" },
-        tone: "dim",
-        text: d.waiting_for > 0 ? t("maintenanceRows.waitingFor", { count: d.waiting_for }) : t("maintenanceRows.restartingSoon"),
+        tone: asks ? "warn" : "dim",
+        text: asks && wait ? [...wait.lines, t("restartPopover.thenNote", { interrupts: wait.interrupts })].join(" ") : d.waiting_for > 0 ? t("maintenanceRows.waitingFor", { count: d.waiting_for }) : t("maintenanceRows.restartingSoon"),
         actions: [
-            { label: t("restartPopover.restartNow"), onClick: () => m.runUpgrade(true) },
+            ...(wait?.keyring ? [{ label: t("muxbusDelivery.unlock"), onClick: () => void m.unlockKeyring(), primary: true }] : []),
+            { label: asks ? t("restartPopover.restartAnyway") : t("restartPopover.restartNow"), onClick: () => m.runUpgrade(true) },
             { label: t("restartPopover.cancel"), onClick: () => void m.cancelRestart() },
         ],
     });
@@ -147,11 +155,21 @@ export const UPDATE_ROWS: RowDef[] = [
     { id: "restarting", rows: restarting },
     { id: "host-ready", rows: hostReady },
     { id: "failed", rows: failed },
-].map((def) => ({ ...def, rows: (m: MaintenanceState) => (updateShown(m) ? def.rows(m) : none) }));
+].map((def) => ({
+    ...def,
+    rows: (m: MaintenanceState) => {
+        // No installer and no upgrade buttons. One sentence, on the first row only, so the others do not repeat it.
+        if (serverCapIs("update.who", "cloud")) {
+            if (def.id !== "available" || !updateShown(m)) return none;
+            return one({ tone: "dim", text: t("maintenanceRows.updatedByCloud"), actions: [] });
+        }
+        return updateShown(m) ? def.rows(m) : none;
+    },
+}));
 
 // ── The lines under the update row ──────────────────────────────────────────────────────────────
 
-/** What agents left running that the restart stops (srv's background_work): a heading, then a line each. */
+/** What agents left running and what runs in terminals that the restart stops (srv's `update::restart`): a heading, then a line each. */
 const stopping = (m: MaintenanceState): RowSpec[] => {
     const d = m.download();
     const lines = d?.stopping ?? [];
@@ -193,8 +211,15 @@ const downloadBlocked = (m: MaintenanceState): RowSpec[] => (m.downloadBlocked()
 
 const startError = (m: MaintenanceState): RowSpec[] => (m.startError() ? one({ tone: "error", text: m.startError()!, actions: [] }) : none);
 
+/** An upgrade that did not finish: what happened, with Try again (or the installer's download link) and Dismiss. */
+const upgradeNoticeRow = (m: MaintenanceState): RowSpec[] => {
+    const view = m.upgradeNotice();
+    return view ? one({ tone: "warn", text: view.text, actions: view.actions }) : none;
+};
+
 /** Why the update can't go ahead, a failed action, what a restart does. */
 export const NOTICE_ROWS: RowDef[] = [
+    { id: "upgrade-notice", rows: upgradeNoticeRow },
     { id: "stopping", rows: stopping },
     { id: "ready-error", rows: readyError },
     { id: "install-first", rows: installFirst },

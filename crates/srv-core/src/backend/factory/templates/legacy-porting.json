@@ -1,0 +1,110 @@
+{
+  "schemaVersion": "0.1",
+  "id": "legacy-porting",
+  "version": 1,
+  "type": "Legacy porting",
+  "preview": true,
+  "name": "Legacy porting",
+  "description": "Preview: an old system is inventoried, characterised, ported and checked for the same behaviour before cutover. Listed and usable as a plan; staffing is off.",
+  "stages": [
+    {
+      "id": "inventory",
+      "name": "Inventory",
+      "colour": "muted",
+      "takes": [
+        "backlog",
+        "research"
+      ],
+      "seat": "analyst"
+    },
+    {
+      "id": "characterize",
+      "name": "Characterize",
+      "colour": "info",
+      "takes": [
+        "specd"
+      ],
+      "seat": "analyst"
+    },
+    {
+      "id": "porting",
+      "name": "Porting",
+      "colour": "active",
+      "takes": [
+        "progress"
+      ],
+      "seat": "porter"
+    },
+    {
+      "id": "needs",
+      "name": "Needs a person",
+      "colour": "attention",
+      "takes": [
+        "needs"
+      ]
+    },
+    {
+      "id": "parity",
+      "name": "Parity check",
+      "colour": "review",
+      "takes": [
+        "review"
+      ],
+      "seat": "checker"
+    },
+    {
+      "id": "cutover",
+      "name": "Cutover",
+      "colour": "done",
+      "takes": [
+        "merged"
+      ]
+    },
+    {
+      "id": "retired",
+      "name": "Retired",
+      "colour": "shipped",
+      "takes": [
+        "released"
+      ]
+    }
+  ],
+  "gates": [
+    {
+      "id": "checks",
+      "label": "Behaviour parity",
+      "after": "review",
+      "who": "computed",
+      "needs": "computed",
+      "resets_on": "new_head"
+    },
+    {
+      "id": "cutover-word",
+      "label": "Cutover word",
+      "after": "merged",
+      "who": "person",
+      "needs": "marks",
+      "resets_on": "none"
+    }
+  ],
+  "workers": [
+    {
+      "seat": "analyst",
+      "harness": "claude",
+      "suggested_model": "strong reasoning",
+      "instructions": "You inventory the old system and write down what it does."
+    },
+    {
+      "seat": "porter",
+      "harness": "claude",
+      "suggested_model": "mid-size",
+      "instructions": "You port one piece at a time and keep the old behaviour."
+    },
+    {
+      "seat": "checker",
+      "harness": "claude",
+      "suggested_model": "strong",
+      "instructions": "You check that the port behaves the same as the original."
+    }
+  ]
+}

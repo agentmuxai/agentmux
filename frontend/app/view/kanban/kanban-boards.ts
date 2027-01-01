@@ -64,7 +64,12 @@ export function needsByBoard(raw: KanbanBoard | null, episodes: Parameters<typeo
     const bySlug = new Map<string, KanbanTask[]>();
     for (const t of raw.tasks) {
         const slug = boardSlugOf(t, def);
-        bySlug.set(slug, [...(bySlug.get(slug) ?? []), t]);
+        let list = bySlug.get(slug);
+        if (!list) {
+            list = [];
+            bySlug.set(slug, list);
+        }
+        list.push(t);
     }
     for (const [slug, tasks] of bySlug) out[slug] = needsCountOf(tasks, episodes);
     return out;
@@ -84,7 +89,7 @@ export function refOf(t: KanbanTask): string {
 }
 
 /** A task that is on a board other than the default one shows its full ref. */
-function isOffDefault(t: KanbanTask): boolean {
+export function isOffDefault(t: KanbanTask): boolean {
     return !!t.card.task_ref && !t.card.task_ref.startsWith("#");
 }
 

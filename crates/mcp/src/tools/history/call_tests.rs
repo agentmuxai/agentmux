@@ -26,16 +26,18 @@ fn cases() -> Vec<Case> {
                 "max_sessions": 3, "limit": 4, "include_inferred": true
             }),
             json!({ "hits": ["h1"] }),
-            "/agentmux/reactive/history/search?query=needle&agent=tester&tool=Bash&role=user&since=1&until=2&max_sessions=3&limit=4&include_inferred=true",
+            "/agentmux/reactive/history/search?query=needle&actor=tester&tool=Bash&role=user&since=1&until=2&max_sessions=3&limit=4&include_inferred=true",
             &["\"hits\"", "\"h1\""],
         ),
-        c("SearchHistory", json!({ "query": "x" }), json!({}), "/agentmux/reactive/history/search?query=x&agent=tester", &["{}"]),
+        c("SearchHistory", json!({ "query": "x" }), json!({}), "/agentmux/reactive/history/search?query=x&actor=tester", &["{}"]),
+        // A named agent is whose history. The caller's own slug stays on `actor`, for the counters.
+        c("SearchHistory", json!({ "query": "x", "agent": "korp" }), json!({}), "/agentmux/reactive/history/search?query=x&agent=korp&actor=tester", &["{}"]),
         // A tool filter stands in for the query; a flag that is not true, or not a number, sends nothing.
         c(
             "SearchHistory",
             json!({ "tool": "Bash", "include_inferred": false, "limit": "ten" }),
             json!({}),
-            "/agentmux/reactive/history/search?query=&agent=tester&tool=Bash",
+            "/agentmux/reactive/history/search?query=&actor=tester&tool=Bash",
             &["{}"],
         ),
         c(

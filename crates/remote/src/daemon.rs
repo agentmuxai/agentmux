@@ -11,8 +11,12 @@
 //! - `AMR <protocol> ATTACH <session> <offset> <cols> <rows>`: attach to the
 //!   session (created with a login shell if it does not exist), replaying its
 //!   output from `offset`, then live. One client at a time: a new attach takes
-//!   the session over and the old connection is closed.
+//!   the session over; the old client is sent `Frame::TakenOver`, so it doesn't
+//!   take the session straight back, and its connection is closed.
 //! - `AMR <protocol> END <session>`: end it. Answered `ok` or `none`.
+//! - `AMR <protocol> END-DETACHED <session>`: end it unless a client is
+//!   attached. Answered `ok`, `attached` (left running) or `none`. A daemon
+//!   older than this answers it as a bad request, and ends nothing.
 //! - `AMR <protocol> LIST`: one line per session, `id end exited`.
 //! - `AMR <protocol> STOP`: end every session, then the daemon itself
 //!   (Remotes' Remove helper). Answered `ok`. A daemon older than this
@@ -29,6 +33,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -50,10 +55,20 @@ const DETACHED_LIMIT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// A client that cannot take a frame for this long is dropped: a stalled link
 /// must not hold the session's lock (and so every reattach) behind it.
 const CLIENT_WRITE_TIMEOUT: Duration = Duration::from_secs(3);
+/// The same for the last word to a client another one replaces. Short: its link is often the dead one the new client
+/// comes to replace, and the session waits.
+const TAKEN_OVER_WRITE: Duration = Duration::from_millis(200);
+/// How long an attach waits before it looks again for a session that is being ended.
+const ENDING_POLL: Duration = Duration::from_millis(5);
 
 /// A session whose shell exited with no client attached keeps its last output
 /// this long for a reattach to replay, then goes.
 const EXITED_TTL: Duration = Duration::from_secs(10 * 60);
+
+/// Once the shell has ended, the exit is sent when its output has been quiet this long, and at the latest after
+/// `EXIT_DRAIN`. A job left in the background can hold the terminal open for good, so its end can't be waited for.
+const EXIT_QUIET: Duration = Duration::from_millis(200);
+const EXIT_DRAIN: Duration = Duration::from_secs(2);
 
 /// `<base>/run`, the daemon's private directory, and its socket.
 pub fn run_dir(base: &Path) -> PathBuf {
@@ -81,6 +96,8 @@ struct Inner {
     exited: Option<i32>,
     /// Since when no client has been attached (for the detached limit).
     detached_since: Option<Instant>,
+    /// Decided to end ([`claim_end`]), and about to leave the map: no client attaches to it any more.
+    ending: bool,
 }
 
 struct Session {
@@ -143,12 +160,13 @@ pub fn run(base: &Path) -> io::Result<()> {
                 let abandoned: Vec<Arc<Session>> = all
                     .into_iter()
                     .filter(|s| {
-                        let inner = s.inner.lock().unwrap();
-                        inner.exited.is_none()
-                            && inner.client.is_none()
-                            && inner
-                                .detached_since
-                                .is_some_and(|t| t.elapsed() >= DETACHED_LIMIT)
+                        claim_end(s, |inner| {
+                            inner.exited.is_none()
+                                && inner.client.is_none()
+                                && inner
+                                    .detached_since
+                                    .is_some_and(|t| t.elapsed() >= DETACHED_LIMIT)
+                        })
                     })
                     .collect();
                 for s in abandoned {
@@ -199,6 +217,7 @@ fn handle(stream: UnixStream, sessions: &Sessions, sock: &Path) -> io::Result<()
                 let found = end_session(sessions, id, None);
                 out.write_all(if found { b"ok\n" } else { b"none\n" })
             }
+            ["END-DETACHED", id] => out.write_all(end_detached(sessions, id)),
             ["PID", id] => {
                 // An exited session stays listed for a while, but its shell
                 // is gone and its PID may already be another process's.
@@ -296,6 +315,59 @@ fn end_session(sessions: &Sessions, id: &str, only: Option<&Arc<Session>>) -> bo
     true
 }
 
+/// Decide to end `session`, if `may` allows it. The look and the decision are one step under the lock a client attaches
+/// under, so nobody attaches in between and loses the session: from here on, an attach gets a new one. Whoever is told true
+/// calls [`end_session`] next.
+fn claim_end(session: &Session, may: impl FnOnce(&Inner) -> bool) -> bool {
+    let mut inner = session.inner.lock().unwrap();
+    let claimed = may(&inner);
+    inner.ending |= claimed;
+    claimed
+}
+
+/// End the session `id` unless a client is attached to it: whoever asks is not that client, so somebody is using the session.
+fn end_detached(sessions: &Sessions, id: &str) -> &'static [u8] {
+    let Some(session) = sessions.lock().unwrap().get(id).cloned() else { return b"none\n" };
+    if !claim_end(&session, |inner| inner.client.is_none()) {
+        return b"attached\n";
+    }
+    if end_session(sessions, id, Some(&session)) { b"ok\n" } else { b"none\n" }
+}
+
+/// End the client another one has replaced, and say why, so it doesn't take the session straight back.
+fn replaced(mut old: UnixStream) {
+    let _ = old.set_write_timeout(Some(TAKEN_OVER_WRITE));
+    let _ = old.write_all(&Frame::TakenOver.encode());
+    let _ = old.shutdown(std::net::Shutdown::Both);
+}
+
+/// The session `id`, and whether it was started just now; what to tell the client when there is none.
+fn find_or_start(sessions: &Sessions, id: &str, cols: u16, rows: u16) -> Result<(Arc<Session>, bool), Frame> {
+    let mut map = sessions.lock().unwrap();
+    if STOPPING.load(Ordering::SeqCst) {
+        return Err(Frame::Error("the helper is stopping".into()));
+    }
+    if let Some(s) = map.get(id) {
+        return Ok((s.clone(), false));
+    }
+    let p = pty::spawn_login_shell(cols, rows).map_err(|e| Frame::Error(format!("could not start a shell: {e}")))?;
+    let s = Arc::new(Session {
+        id: id.to_string(),
+        master: p.master,
+        pid: p.child.id(),
+        inner: Mutex::new(Inner {
+            ring: Ring::new(DEFAULT_CAPACITY),
+            client: None,
+            exited: None,
+            detached_since: Some(Instant::now()),
+            ending: false,
+        }),
+    });
+    start_reader(s.clone(), p.child, sessions.clone());
+    map.insert(id.to_string(), s.clone());
+    Ok((s, true))
+}
+
 fn attach(
     stream: UnixStream,
     mut reader: BufReader<UnixStream>,
@@ -305,40 +377,9 @@ fn attach(
     cols: u16,
     rows: u16,
 ) -> io::Result<()> {
-    let (session, created) = {
-        let mut map = sessions.lock().unwrap();
-        if STOPPING.load(Ordering::SeqCst) {
-            let mut out = stream;
-            return out.write_all(&Frame::Error("the helper is stopping".into()).encode());
-        }
-        match map.get(id) {
-            Some(s) => (s.clone(), false),
-            None => {
-                let p = match pty::spawn_login_shell(cols, rows) {
-                    Ok(p) => p,
-                    Err(e) => {
-                        let mut out = stream;
-                        return out.write_all(
-                            &Frame::Error(format!("could not start a shell: {e}")).encode(),
-                        );
-                    }
-                };
-                let s = Arc::new(Session {
-                    id: id.to_string(),
-                    master: p.master,
-                    pid: p.child.id(),
-                    inner: Mutex::new(Inner {
-                        ring: Ring::new(DEFAULT_CAPACITY),
-                        client: None,
-                        exited: None,
-                        detached_since: Some(Instant::now()),
-                    }),
-                });
-                start_reader(s.clone(), p.child, sessions.clone());
-                map.insert(id.to_string(), s.clone());
-                (s, true)
-            }
-        }
+    let (session, created) = match find_or_start(sessions, id, cols, rows) {
+        Ok(found) => found,
+        Err(why) => return (&stream).write_all(&why.encode()),
     };
     if !created {
         pty::resize(&session.master, cols, rows);
@@ -350,6 +391,12 @@ fn attach(
     stream.set_write_timeout(Some(CLIENT_WRITE_TIMEOUT))?;
     {
         let mut inner = session.inner.lock().unwrap();
+        if inner.ending {
+            // It leaves the map in a moment; then this id is a new session.
+            drop(inner);
+            std::thread::sleep(ENDING_POLL);
+            return attach(stream, reader, sessions, id, offset, cols, rows);
+        }
         let mut out = stream.try_clone()?;
         out.write_all(
             &Frame::Hello {
@@ -382,7 +429,7 @@ fn attach(
             return Ok(());
         }
         if let Some((_, old)) = inner.client.replace((generation, out)) {
-            let _ = old.shutdown(std::net::Shutdown::Both);
+            replaced(old);
         }
         inner.detached_since = None;
     }
@@ -430,7 +477,10 @@ fn attach(
                     return Ok(());
                 }
                 Frame::End => {
-                    end_session(sessions, id, Some(&session));
+                    let mine = |inner: &Inner| inner.client.as_ref().is_some_and(|(g, _)| *g == generation);
+                    if claim_end(&session, mine) {
+                        end_session(sessions, id, Some(&session));
+                    }
                     return Ok(());
                 }
                 _ => {}
@@ -460,10 +510,15 @@ fn release(session: &Session, generation: u64) {
     }
 }
 
-/// Read the session's terminal into its ring and to its client, until the
-/// shell exits.
+/// Read the session's terminal into its ring and to its client, and report the
+/// shell's exit, which a job left holding the terminal open must not delay.
 fn start_reader(session: Arc<Session>, mut child: std::process::Child, sessions: Sessions) {
+    // Dropped when the reading ends.
+    let (reading_done, done) = mpsc::channel::<()>();
+    let reading = session.clone();
     std::thread::spawn(move || {
+        let _reading_done = reading_done;
+        let session = reading;
         let mut master = match session.master.try_clone() {
             Ok(m) => m,
             Err(_) => return,
@@ -489,7 +544,10 @@ fn start_reader(session: Arc<Session>, mut child: std::process::Child, sessions:
                 }
             }
         }
+    });
+    std::thread::spawn(move || {
         let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
+        wait_for_last_output(&session, &done);
         let mut inner = session.inner.lock().unwrap();
         inner.exited = Some(code);
         // Tell an attached client, but keep the session (its last output and
@@ -513,4 +571,105 @@ fn start_reader(session: Arc<Session>, mut child: std::process::Child, sessions:
         std::thread::sleep(EXITED_TTL);
         remove_if_same(&sessions, &session);
     });
+}
+
+/// Returns when the output of an ended shell is in: the terminal closed, or nothing more has come for a moment.
+fn wait_for_last_output(session: &Session, reading_done: &mpsc::Receiver<()>) {
+    let started = Instant::now();
+    let mut seen = None;
+    while started.elapsed() < EXIT_DRAIN {
+        let end = session.inner.lock().unwrap().ring.end();
+        if seen.replace(end) == Some(end) {
+            return;
+        }
+        if reading_done.recv_timeout(EXIT_QUIET) != Err(mpsc::RecvTimeoutError::Timeout) {
+            return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Attach to `id` on a thread of its own, as a connection does: the client's end, once the session has answered, and
+    /// whether the session was new.
+    fn attached(sessions: &Sessions, id: &'static str) -> (UnixStream, bool) {
+        let (mut client, server) = UnixStream::pair().unwrap();
+        let sessions = sessions.clone();
+        std::thread::spawn(move || {
+            let reader = BufReader::new(server.try_clone().unwrap());
+            let _ = attach(server, reader, &sessions, id, 0, 80, 24);
+        });
+        client.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let (mut decoder, mut buf) = (Decoder::new(), [0u8; 4096]);
+        loop {
+            let n = client.read(&mut buf).expect("the session answers");
+            assert!(n > 0, "the session answers");
+            for frame in decoder.push(&buf[..n]).unwrap() {
+                if let Frame::Hello { created, .. } = frame {
+                    return (client, created);
+                }
+            }
+        }
+    }
+
+    /// Drop the client, and wait until the session has noticed.
+    fn left(sessions: &Sessions, id: &str, client: UnixStream) -> Arc<Session> {
+        drop(client);
+        let session = sessions.lock().unwrap().get(id).cloned().expect("the session stays");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while session.inner.lock().unwrap().client.is_some() {
+            assert!(Instant::now() < deadline, "the dropped client is noticed");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        session
+    }
+
+    /// Somebody attaches after it was decided to end a session nobody had open, and before it is gone. They got the session
+    /// that was about to be killed.
+    #[test]
+    fn an_attach_does_not_get_a_session_that_is_being_ended() {
+        let sessions: Sessions = Arc::default();
+        let (client, created) = attached(&sessions, "t1");
+        assert!(created);
+        let old = left(&sessions, "t1", client);
+        assert!(claim_end(&old, |inner| inner.client.is_none()));
+        let late = {
+            let sessions = sessions.clone();
+            std::thread::spawn(move || attached(&sessions, "t1"))
+        };
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!late.is_finished(), "it waits for the old session to go");
+        assert!(end_session(&sessions, "t1", Some(&old)));
+        let (_client, created) = late.join().unwrap();
+        assert!(created, "and gets a new one");
+        assert_eq!(end_detached(&sessions, "t1"), b"attached\n");
+        assert!(end_session(&sessions, "t1", None));
+    }
+
+    /// One computer leaves a session while another opens it: either the session is in use and stays, or it is ended and the
+    /// other computer has a new one.
+    #[test]
+    fn a_session_opened_while_it_is_ended_is_never_taken_from_who_opened_it() {
+        let sessions: Sessions = Arc::default();
+        for round in 0..40 {
+            let (client, _) = attached(&sessions, "t2");
+            left(&sessions, "t2", client);
+            let start = Arc::new(std::sync::Barrier::new(2));
+            let leaves = {
+                let (sessions, start) = (sessions.clone(), start.clone());
+                std::thread::spawn(move || {
+                    start.wait();
+                    std::thread::sleep(Duration::from_micros(round * 5));
+                    end_detached(&sessions, "t2")
+                })
+            };
+            start.wait();
+            let (_client, created) = attached(&sessions, "t2");
+            let ended = leaves.join().unwrap() == b"ok\n";
+            assert_eq!(ended, created, "round {round}: the session was ended, and who opened it has a new one");
+            assert!(end_session(&sessions, "t2", None), "round {round}: who opened it still has it");
+        }
+    }
 }

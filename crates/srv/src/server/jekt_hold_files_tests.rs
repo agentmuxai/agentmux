@@ -221,3 +221,50 @@ async fn an_unproven_relay_message_to_a_limited_agent_is_given_back_not_held_and
     assert!(!give_back_for_unavailable(&t.state.mstore, t.state.reactive_handler, &unproven));
     crate::backend::blockcontroller::delete_controller(&t.block.oid);
 }
+
+/// As an install has them: the agent's records in one store, what all channels share in another.
+#[tokio::test]
+async fn a_proven_relay_message_waits_for_an_agent_out_of_quota_and_comes_once_when_it_can_work() {
+    use crate::muxbus::server_hooks::ServerHooks;
+    let mut t = limited_agent();
+    let (state, _tmp) = crate::server::muxbus_hooks::tests::with_a_shared_store(t.state.clone());
+    let (hooks, handler) = (crate::server::muxbus_hooks::Hooks { state }, t.state.reactive_handler);
+    let (proven, unproven) = (relayed(&t.slug, "req-waits", true), relayed(&t.slug, "req-left", false));
+    assert!(hooks.agent_unavailable(handler, &t.slug));
+    assert!(hooks.hold_wan_for_unavailable(handler, &proven));
+    assert!(!hooks.hold_wan_for_unavailable(handler, &unproven) && hooks.give_back_for_unavailable(handler, &unproven));
+    let waits: Vec<String> = t.state.mstore.jekt_held_for_target(&t.uid, 10).unwrap().into_iter().map(|row| row.request_id).collect();
+    assert_eq!(waits, ["req-waits"]);
+
+    t.recovers();
+    assert!(!hooks.agent_unavailable(handler, &t.slug));
+    crate::server::jekt_held::replay_pass(&t.state).await;
+    crate::server::jekt_held::replay_pass(&t.state).await;
+    assert_eq!(t.deliveries.lock().unwrap().iter().filter(|text| text.contains("MSGID=req-waits")).count(), 1);
+    crate::backend::blockcontroller::delete_controller(&t.block.oid);
+}
+
+#[tokio::test]
+async fn a_relayed_request_for_a_sensitive_action_is_given_back_not_kept() {
+    let t = limited_agent();
+    let (store, handler) = (&t.state.mstore, t.state.reactive_handler);
+    let chain = crate::backend::jekt_v2::Chained { status: "verified", path: "mira>sender".into(), raw: serde_json::json!({}), root: None, action: Some("deploy") };
+    let asking = InjectionRequest {
+        v2: Some(crate::backend::jekt_v2::Delivery {
+            chain: Some(Box::new(chain)),
+            kind: "work",
+            reply: "optional",
+            priority: "normal",
+            expires: None,
+            due: None,
+            quote: None,
+            order: None,
+            service: None,
+        }),
+        ..relayed(&t.slug, "req-deploy", true)
+    };
+    assert!(!hold_wan_for_unavailable(store, handler, &asking), "kept, it would arrive as plain words");
+    assert!(give_back_for_unavailable(store, handler, &asking), "so it goes back to the relay");
+    assert!(store.jekt_held_for_target(&t.uid, 10).unwrap().is_empty());
+    crate::backend::blockcontroller::delete_controller(&t.block.oid);
+}

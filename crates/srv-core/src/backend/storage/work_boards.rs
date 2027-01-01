@@ -135,10 +135,11 @@ pub struct Board {
 }
 
 impl Board {
-    /// Whether an agent sees this board: no list means all agents.
+    /// Whether an agent sees this board: no list means all agents. An entry is a UID, or a name in any letter case
+    /// (an agent's route name and its slug can differ only in that).
     pub fn visible_to(&self, agent_id: &str, agent_uid: &str) -> bool {
         self.agents.is_empty()
-            || self.agents.iter().any(|a| a == agent_id)
+            || self.agents.iter().any(|a| a.eq_ignore_ascii_case(agent_id))
             || (!agent_uid.is_empty() && self.agents.iter().any(|a| a == agent_uid))
     }
 
@@ -385,8 +386,9 @@ pub struct BoardEvent {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum Deletion {
     Deleted,
-    /// A board with tasks waits out a visible countdown, with a veto; it goes at this time (ms).
-    Pending(i64),
+    /// A board with tasks waits out a visible countdown, with a veto: it goes at `at` (ms) with its `tasks`,
+    /// among them the numbers of those an agent holds now.
+    Pending { at: i64, tasks: i64, in_progress: Vec<i64> },
 }
 
 /// The stages text and revision a board edit leaves: unchanged unless it sets or resets them. A
@@ -429,6 +431,22 @@ fn next_stages(board: &Board, edit: &BoardEdit) -> Result<(String, i64), BoardEr
     Ok((text, board.stages_rev + 1))
 }
 
+/// One board's size: how many of its tasks are not finished, and how many it holds in all.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardSize {
+    pub is_default: bool,
+    pub archived: bool,
+    pub open: i64,
+    pub total: i64,
+}
+
+/// The sizes of every board, and how many tasks are on no board yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardSizes {
+    pub boards: Vec<BoardSize>,
+    pub unboarded: i64,
+}
+
 fn check_tier(tier: &str) -> Result<String, BoardError> {
     match tier.trim() {
         "" | "local" => Ok("local".into()),
@@ -438,9 +456,9 @@ fn check_tier(tier: &str) -> Result<String, BoardError> {
 }
 
 impl Store {
-    /// The boards, default first, with how many tasks each holds. Archived ones only when asked.
-    pub fn work_boards_list(&self, include_archived: bool, now_ms: i64) -> Result<Vec<Board>, StoreError> {
-        let _ = self.work_boards_finish_deletes(now_ms);
+    /// The boards, default first, with how many tasks each holds. Archived ones only when asked. A read: a delete
+    /// whose countdown is over is carried out by [`Self::work_boards_finish_deletes`], never here.
+    pub fn work_boards_list(&self, include_archived: bool, _now_ms: i64) -> Result<Vec<Board>, StoreError> {
         let conn = self.conn().lock().unwrap();
         number_unboarded(&conn)?;
         let sql = format!(
@@ -463,6 +481,35 @@ impl Store {
             Ok(b)
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// The size of each board, as counts only and without changing anything (no pending delete is finished, no task is
+    /// numbered): default first, as `work_boards_list` orders them. Read by Debug attach's `state` group.
+    pub fn work_boards_sizes(&self) -> Result<BoardSizes, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let sql = format!(
+            "SELECT b.is_default, b.archived,
+                    (SELECT COUNT(*) FROM db_work_cards c JOIN db_work_queue q ON q.id = c.work_id
+                      WHERE c.board_id = b.id AND q.state NOT IN ('{done}', '{cancelled}', '{failed}')),
+                    (SELECT COUNT(*) FROM db_work_cards c WHERE c.board_id = b.id)
+               FROM db_boards b
+              ORDER BY b.is_default DESC, b.created_at ASC, b.slug ASC",
+            done = work_state::DONE,
+            cancelled = work_state::CANCELLED,
+            failed = work_state::FAILED,
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let boards = stmt
+            .query_map([], |r| Ok(BoardSize { is_default: r.get(0)?, archived: r.get(1)?, open: r.get(2)?, total: r.get(3)? }))?
+            .collect::<Result<Vec<_>, _>>()?;
+        // A task on no board: with no card, or with a card an older build wrote without a board (`board_id` empty or not a board).
+        let unboarded: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM db_work_queue q
+              WHERE NOT EXISTS (SELECT 1 FROM db_work_cards c JOIN db_boards b ON b.id = c.board_id WHERE c.work_id = q.id)",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(BoardSizes { boards, unboarded })
     }
 
     /// Tasks in `state` (all when empty) on the boards `board_ids`, newest-updated first.
@@ -507,7 +554,7 @@ impl Store {
               WHERE q.state = 'open' AND b.archived = 0 AND b.id <> ?1
                 AND ((q.target_agent_uid <> '' AND q.target_agent_uid = ?3)
                      OR (q.target_agent_uid = '' AND q.target_agent <> '' AND q.target_agent = ?2))
-                AND (b.agents = '' OR instr(b.agents, '\"' || ?2 || '\"') > 0
+                AND (b.agents = '' OR instr(lower(b.agents), lower('\"' || ?2 || '\"')) > 0
                      OR (?3 <> '' AND instr(b.agents, '\"' || ?3 || '\"') > 0))
               GROUP BY b.id ORDER BY b.created_at, b.slug",
         )?;
@@ -643,7 +690,13 @@ impl Store {
         if board.archived {
             return refused("an archived board can't be the default; unarchive it first");
         }
+        let old = default_board_id(&conn)?;
         conn.execute("UPDATE db_boards SET is_default = (id = ?1), updated_at = ?2 WHERE is_default = 1 OR id = ?1", params![board.id, now_ms])?;
+        if old != board.id {
+            // A card caches how its number is written (`#12` on the default board, else `work#12`), so both boards'
+            // cards are marked changed for the incremental Kanban delta. Not the queue's timestamp, as for a rename.
+            conn.execute("UPDATE db_work_cards SET updated_at = MAX(updated_at, ?3) WHERE board_id IN (?1, ?2)", params![old, board.id, now_ms])?;
+        }
         Ok(find(&conn, &board.id, now_ms)?.ok_or(StoreError::NotFound)?)
     }
 
@@ -694,7 +747,12 @@ impl Store {
         }
         let at = now_ms + DELETE_COUNTDOWN_MS;
         conn.execute("UPDATE db_boards SET pending_delete_at = ?2, updated_at = ?3 WHERE id = ?1", params![board.id, at, now_ms])?;
-        Ok(Deletion::Pending(at))
+        let mut stmt = conn.prepare(
+            "SELECT c.board_num FROM db_work_cards c JOIN db_work_queue q ON q.id = c.work_id
+              WHERE c.board_id = ?1 AND q.state IN (?2, ?3) ORDER BY c.board_num",
+        )?;
+        let in_progress = stmt.query_map(params![board.id, work_state::CLAIMED, work_state::BLOCKED], |r| r.get(0))?.collect::<Result<Vec<i64>, _>>()?;
+        Ok(Deletion::Pending { at, tasks, in_progress })
     }
 
     /// Veto a delete that is counting down.
@@ -812,6 +870,7 @@ impl Store {
             moved_item.target_agent_uid.clear();
         }
         insert_item(&tx, &moved_item)?;
+        super::work_autostart::add(&tx, &new_id, &target.id)?;
         let num = alloc_num(&tx, &target.id)?;
         tx.execute(
             "INSERT INTO db_work_cards
@@ -827,8 +886,23 @@ impl Store {
             "INSERT OR IGNORE INTO db_work_ui (work_id, ui_change, updated_at) SELECT ?2, ui_change, ?3 FROM db_work_ui WHERE work_id = ?1",
             params![item.id, new_id, now_ms],
         )?;
-        tx.execute("UPDATE db_work_media SET work_id = ?2 WHERE work_id = ?1", params![item.id, new_id])?;
+        // What was recorded on the task goes with it: its pull requests, its token tally and whether that is final, and its history, a hand-back
+        // among it, which would also be pruned with the closed card. Before the "moved" lines, so that card keeps its own.
+        for table in ["db_work_media", "db_work_events", "db_work_prs", "db_work_card_prs", "db_work_spend", "db_work_rounds", "db_work_weight", "db_work_waste", "db_work_closed", "db_work_steps", "db_work_card_epics"] {
+            tx.execute(&format!("UPDATE {table} SET work_id = ?2 WHERE work_id = ?1"), params![item.id, new_id])?;
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO db_work_done (work_id, id, position, kind, text, rounds)
+             SELECT ?2, id, position, kind, text, rounds FROM db_work_done WHERE work_id = ?1",
+            params![item.id, new_id],
+        )?;
+        tx.execute(
+            "INSERT OR IGNORE INTO db_work_done_cards (work_id, next_id, waiting, unanswered, holder_changed, sent_back, told_closed)
+             SELECT ?2, next_id, waiting, unanswered, holder_changed, sent_back, told_closed FROM db_work_done_cards WHERE work_id = ?1",
+            params![item.id, new_id],
+        )?;
         let to_ref = target.task_ref(num);
+        move_job_incidents(&tx, &item.id, &new_id, (to_ref == format!("#{num}")).then_some(num))?;
         let (opened, closed) = (format!("moved from {from_ref} by {actor}"), format!("moved to {to_ref} by {actor}"));
         for (work_id, kind, from, to, body) in [
             (&new_id, "moved", "", moved_item.state.as_str(), opened.as_str()),
@@ -897,15 +971,24 @@ fn edges_of(conn: &Connection, work_id: &str) -> Result<Vec<String>, StoreError>
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
+/// A job's incident reads its task's state and writes to its history, so it follows a moved task to `new_id`.
+/// `num` is the task's short number, which only names a task of the default board.
+fn move_job_incidents(conn: &Connection, old_id: &str, new_id: &str, num: Option<i64>) -> Result<(), StoreError> {
+    conn.execute("UPDATE db_job_incidents SET work_id = ?2, task_num = ?3 WHERE work_id = ?1", params![old_id, new_id, num])?;
+    Ok(())
+}
+
 /// Remove a task and everything kept for it.
 fn purge_task(conn: &Connection, work_id: &str) -> Result<(), StoreError> {
     for sql in [
         "DELETE FROM db_work_deps WHERE work_id = ?1 OR after_id = ?1",
         "DELETE FROM db_work_events WHERE work_id = ?1",
+        "DELETE FROM db_work_steps WHERE work_id = ?1",
         "DELETE FROM db_work_prs WHERE work_id = ?1",
         "DELETE FROM db_work_docs WHERE work_id = ?1",
         "DELETE FROM db_work_media WHERE work_id = ?1",
         "DELETE FROM db_work_ui WHERE work_id = ?1",
+        "DELETE FROM db_work_card_epics WHERE work_id = ?1",
         "DELETE FROM db_work_cards WHERE work_id = ?1",
         "DELETE FROM db_work_queue WHERE id = ?1",
     ] {
@@ -940,7 +1023,7 @@ pub(crate) fn card_visible_to_agent(id: &str, uid: &str) -> String {
             SELECT 1 FROM db_boards b
              WHERE b.id = COALESCE(NULLIF(c.board_id, ''), (SELECT id FROM db_boards WHERE is_default = 1 LIMIT 1))
                AND b.archived = 0
-               AND (b.agents = '' OR instr(b.agents, '\"' || {id} || '\"') > 0
+               AND (b.agents = '' OR instr(lower(b.agents), lower('\"' || {id} || '\"')) > 0
                     OR ({uid} <> '' AND instr(b.agents, '\"' || {uid} || '\"') > 0)))
          OR (COALESCE(c.board_id, '') = '' AND NOT EXISTS (SELECT 1 FROM db_boards WHERE is_default = 1)))"
     )

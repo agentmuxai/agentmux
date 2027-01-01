@@ -118,6 +118,8 @@ pub(super) fn spawn_input_task(
     tokio::spawn(async move {
         let mut writer = writer;
         let mut input_rx = input_rx;
+        // The pane is closing (its input channel closed) unless a signal ended the loop.
+        let mut closing = true;
         while let Some(input) = input_rx.recv().await {
             if let Some(data) = input.input_data {
                 use std::io::Write;
@@ -139,9 +141,36 @@ pub(super) fn spawn_input_task(
             }
             if input.sig_name.is_some() {
                 // Drop writer + master to close PTY, which terminates the child
+                closing = false;
                 break;
             }
         }
-        // writer and master drop here → PTY closes → child gets EOF/terminates
+        // Dropping a pty writer types a newline and the terminal's end-of-file character into the shell
+        // (portable-pty does, so that an EOF is seen). For a pane that is closing, that ran whatever the person
+        // had typed but not entered; with the end-of-file character switched off first, nothing is typed, and
+        // the shell is ended by the hang-up `stop()` sends.
+        #[cfg(unix)]
+        if closing {
+            type_nothing_on_drop(master.as_ref());
+        }
+        #[cfg(not(unix))]
+        let _ = closing;
+        drop(writer);
+        drop(master);
     });
+}
+
+/// Switches the pty's end-of-file character off, so dropping its writer types nothing: portable-pty's writer types a
+/// newline and that character on drop only when the character is set.
+#[cfg(unix)]
+fn type_nothing_on_drop(master: &dyn portable_pty::MasterPty) {
+    let Some(fd) = master.as_raw_fd() else { return };
+    // SAFETY: tcgetattr and tcsetattr on the pty's own descriptor, with a termios the call fills.
+    unsafe {
+        let mut t: libc::termios = std::mem::zeroed();
+        if libc::tcgetattr(fd, &mut t) == 0 {
+            t.c_cc[libc::VEOF] = 0;
+            libc::tcsetattr(fd, libc::TCSANOW, &t);
+        }
+    }
 }

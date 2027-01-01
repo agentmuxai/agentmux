@@ -118,6 +118,20 @@ export function planUndo(
     return { restore, left };
 }
 
+/**
+ * A later call's changes joined to the ones a notice still shows, so its Undo goes back to what each target was before
+ * the first. A value the person set between the two calls is theirs: Undo goes back to that, not past it.
+ */
+export function mergeChanges(up: ZoomChange[], next: ZoomChange[]): ZoomChange[] {
+    const out = [...up];
+    for (const c of next) {
+        const i = out.findIndex((o) => o.target === c.target && o.block === c.block);
+        if (i < 0) out.push(c);
+        else out[i] = Math.abs(out[i].after - c.before) < 0.005 ? { ...c, before: out[i].before } : c;
+    }
+    return out;
+}
+
 const pct = (v: number): string => `${Math.round(v * 100)}%`;
 
 /** The notice the person reads: who changed what, from what to what. `name` says what a pane is called. */

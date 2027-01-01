@@ -50,6 +50,9 @@ interface State {
 
 const states = new WeakMap<LayoutModel, State>();
 
+/** The layout that last showed a released tear-off. */
+let released: LayoutModel | undefined;
+
 /**
  * The pane whose tear-off `model`'s layout shows now, or none. Made in the model's reactive owner, once per
  * model.
@@ -173,4 +176,15 @@ export function commitTearOff(model: LayoutModel, nodeId: string): void {
     }, TEAR_OFF_COMMIT_WAIT_MS);
     state.rest = rest;
     state.setShown(nodeId);
+    released = model;
+}
+
+/**
+ * A released tear-off hides its pane until the tree lets the pane go. Takes that off, for a pane that is asked about
+ * before it moves: the question is in the pane.
+ */
+export function showReleasedPane(): void {
+    const model = released;
+    released = undefined;
+    if (model && states.get(model)?.rest?.committed) returnToWindow(model);
 }

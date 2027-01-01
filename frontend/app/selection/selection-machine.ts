@@ -24,6 +24,8 @@ export interface Intent {
     localOnly: boolean;
     /** No failure notice: whoever handed the request over tells the user. */
     quiet: boolean;
+    /** Another window's reveal counts only when that window was actually brought to the front (My Agents). */
+    requireRaised?: boolean;
 }
 
 /** Why a pane could not be shown, in the words of the notice (selection-trace and notice text map them). */
@@ -92,7 +94,7 @@ export type SelectionEffect =
     | { type: "show"; intentId: number; tabId: string; blockId: string }
     | { type: "focus"; intentId: number; tabId: string; blockId: string; caret: boolean }
     | { type: "verify"; intentId: number; tabId: string; blockId: string; caret: boolean }
-    | { type: "handoff"; intentId: number; blockId: string }
+    | { type: "handoff"; intentId: number; blockId: string; requireRaised?: boolean }
     | { type: "arm"; intentId: number; step: number; ms: number }
     /** A step ran past its time: the request goes on, and the person is told what it waits for. */
     | { type: "stillWaiting"; intent: Intent; on: string }
@@ -190,7 +192,7 @@ export function transition(state: SelectionState, event: SelectionEvent): Transi
             if (event.where === "none") return fail(state, intent, "not-found");
             if (event.where === "other") {
                 if (intent.localOnly) return fail(state, intent, "not-found");
-                return enter(state, intent, { kind: "handoff" }, [{ type: "handoff", intentId: intent.id, blockId }]);
+                return enter(state, intent, { kind: "handoff" }, [handoffEffect(intent, blockId)]);
             }
             return event.active
                 ? enter(state, intent, { kind: "awaitingLayout", tabId: event.tabId }, [
@@ -267,6 +269,13 @@ export function transition(state: SelectionState, event: SelectionEvent): Transi
             }
         }
     }
+}
+
+/** Hand this request to the window that shows the block; only My Agents asks for the raise to be verified. */
+function handoffEffect(intent: Intent, blockId: string): SelectionEffect {
+    return intent.requireRaised
+        ? { type: "handoff", intentId: intent.id, blockId, requireRaised: true }
+        : { type: "handoff", intentId: intent.id, blockId };
 }
 
 /** What was read back disagrees with the intent: show it once more, then say so. */

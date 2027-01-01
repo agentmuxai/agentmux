@@ -152,6 +152,16 @@ impl PendingCalls {
 
 static PENDING: LazyLock<Mutex<PendingCalls>> = LazyLock::new(|| Mutex::new(PendingCalls::default()));
 
+/// Takes a call out of the pending map when it goes out of scope, so a call whose future is dropped (a caller's own shorter timeout
+/// cancelled it) leaves nothing behind for a page that never answers.
+struct ForgetOnDrop(i32);
+
+impl Drop for ForgetOnDrop {
+    fn drop(&mut self) {
+        PENDING.lock().forget(self.0);
+    }
+}
+
 // ── Frames running in their own process ─────────────────────────────────────
 
 /// How many levels of frame-inside-frame are followed: auto-attach is not
@@ -482,7 +492,13 @@ pub struct CdpSession {
     label: String,
     /// Calls go to this attached frame's session; `None`: the page's own.
     session: Option<String>,
+    /// Answers every call in place of a page.
+    #[cfg(test)]
+    scripted: Option<Scripted>,
 }
+
+#[cfg(test)]
+type Scripted = Arc<Mutex<dyn FnMut(&str, &Value) -> Result<Value, CdpError> + Send>>;
 
 impl CdpSession {
     /// A session against the browser registered under `label` in host state.
@@ -493,7 +509,15 @@ impl CdpSession {
             state: state.clone(),
             label: label.to_string(),
             session: None,
+            #[cfg(test)]
+            scripted: None,
         }
+    }
+
+    /// A session with no browser: `answer` gives the reply to each call, by its method and params.
+    #[cfg(test)]
+    pub(super) fn scripted(answer: impl FnMut(&str, &Value) -> Result<Value, CdpError> + Send + 'static) -> Self {
+        Self { scripted: Some(Arc::new(Mutex::new(answer))), ..Self::attach(&Arc::new(AppState::default()), "scripted") }
     }
 
     /// The host-state label of the browser this session addresses.
@@ -508,7 +532,14 @@ impl CdpSession {
             state: self.state.clone(),
             label: self.label.clone(),
             session: session.map(str::to_string),
+            #[cfg(test)]
+            scripted: self.scripted.clone(),
         }
+    }
+
+    /// Whether the calls go to a frame that runs in its own process: what it answers says nothing of the page around it.
+    pub(super) fn is_in_frame(&self) -> bool {
+        self.session.is_some()
     }
 
     pub(crate) fn browser_id(&self) -> Option<i32> {
@@ -559,6 +590,10 @@ impl CdpSession {
 
     /// Send `{id, method, params}` and wait for the reply with the same id.
     pub async fn call(&mut self, method: &str, params: Value) -> Result<Value, CdpError> {
+        #[cfg(test)]
+        if let Some(answer) = &self.scripted {
+            return (answer.lock())(method, &params);
+        }
         // `Browser` is an FFI handle and not Send: read the id and let it go
         // before the first await.
         let browser_id = {
@@ -575,7 +610,11 @@ impl CdpSession {
         }
         // An agent clicking or typing: the saved sign-ins' list stays shut while it does (§P2.4 item 1).
         let _agent_input = crate::browser_pane::agent_input::is_input(method).then(|| crate::browser_pane::agent_input::begin(browser_id));
+        if method == "Page.navigate" {
+            crate::browser_pane::agent_input::navigated(browser_id);
+        }
         let (id, rx) = PENDING.lock().register(browser_id, method);
+        let _forget = ForgetOnDrop(id);
         let mut message = json!({ "id": id, "method": method, "params": params });
         if let Some(session) = &self.session {
             message["sessionId"] = json!(session);
@@ -611,6 +650,15 @@ mod tests {
 
     fn reply(id: i32, body: &str) -> Vec<u8> {
         format!(r#"{{"id":{id},{body}}}"#).into_bytes()
+    }
+
+    #[test]
+    fn a_call_whose_future_is_dropped_leaves_nothing_pending() {
+        // The process-wide map, under a browser id no other test uses.
+        let browser = i32::MAX - 7;
+        let (id, _rx) = PENDING.lock().register(browser, "Runtime.evaluate");
+        drop(ForgetOnDrop(id));
+        assert!(!PENDING.lock().deliver(browser, &reply(id, r#""result":{}"#)), "a late reply finds no call");
     }
 
     #[test]

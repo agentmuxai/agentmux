@@ -1,0 +1,45 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// The sign-in code field (muxbus-code-entry.tsx).
+
+.muxbus-code-entry {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--space-2);
+    max-width: 420px;
+    margin-top: var(--space-2);
+}
+
+// Three classes: a Settings row aligns a field's control to the right and pads a compact field, which here would set the
+// box off from the button above it and the button beside it off its line.
+.muxbus-code-entry .ui-field.muxbus-code-field {
+    // Room for the ghost text; a narrower form puts the button under the box.
+    flex: 1 1 18em;
+    min-width: 0;
+    padding: 0;
+
+    // The heading is only the box's ghost text. A Settings row still lays it out, which moved the box to the right.
+    .ui-field-compact-row > .ui-field-heading--ghosted {
+        position: absolute;
+    }
+
+    .ui-field-control {
+        flex: 1 1 auto;
+        align-items: stretch;
+    }
+
+    input {
+        font-family: var(--font-mono);
+    }
+}
+
+// A sentence, not a button's label: it wraps in a narrow popover or pane.
+.ui-button.muxbus-code-instead {
+    align-self: flex-start;
+    max-width: 100%;
+    height: auto;
+    white-space: normal;
+    text-align: left;
+}

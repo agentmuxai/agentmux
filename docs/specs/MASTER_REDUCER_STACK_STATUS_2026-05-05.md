@@ -379,7 +379,7 @@ These are docs whose status content is now captured here. **They retain value as
 
 | Doc | Why superseded |
 |---|---|
-| [`multi-reducer-status-2026-04-29.md`](../retro/multi-reducer-status-2026-04-29.md) | Cross-layer status table replaced by §2–§7 here |
+| `multi-reducer-status-2026-04-29.md` | Cross-layer status table replaced by §2–§7 here |
 | [`phase-e-status-2026-04-30.md`](../retro/phase-e-status-2026-04-30.md) | Pre-E.2c snapshot, already superseded by 2026-05-01 |
 | [`phase-e-tear-off-and-remaining-2026-04-30.md`](../retro/phase-e-tear-off-and-remaining-2026-04-30.md) | Folded into phase-e-status §3.3 |
 | [`next-steps-2026-04-29.md`](../retro/next-steps-2026-04-29.md) | Earlier ordering snapshot, replaced by 2026-05-02 |

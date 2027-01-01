@@ -6,17 +6,22 @@
  * Black and White, each an exact-colour square), and the same row behaviour: a pick applies at once and the menu stays
  * open, so backdrops can be tried one after another. A pane that already has a custom colour or a fixed polarity keeps
  * it (the menu does not offer to make one; None clears the record), and a pick keeps the polarity the pane has.
+ * On an agent's pane a pick, None included, is also kept with the agent, for the panes it opens next.
  */
 
-import { setBlockMeta } from "@/app/store/block-meta";
+import { pickBlockMeta } from "@/app/store/block-meta";
+import { RpcApi } from "@/app/store/rpc-api";
+import { TabRpcClient } from "@/app/store/rpc-util";
 import { MOS } from "@/app/store/global";
 import { MENU_ICON } from "@/app/util/menu-icons";
 import { openMenuAt } from "@/app/element/ui/open-menu-at";
 import { slotById } from "@/app/theme/palette";
 import { isLightThemeActive } from "../block/pane-identity";
 import { t } from "@/app/i18n/i18n";
-import { parseBackdrop } from "./meta";
+import { AGENT_BACKDROP_CONTENT, storedBackdrop } from "./agent-backdrop";
+import { parseBackdrop, type BackdropMeta } from "./meta";
 import { builtinOptions, builtinRecord, schemeFor } from "./picker-model";
+import { forgetSavedBackdrop, noteSavedBackdrop } from "./saved-backdrop";
 import { backdropOffReason, type BackdropOffReason } from "./usePaneBackdrop";
 
 type LiveBlock = () => Block | undefined;
@@ -39,6 +44,18 @@ function offNotice(): ContextMenuItem[] {
     return [{ label: t(keys.label), description: t(keys.hint), icon: "circle-info", enabled: false }, { type: "separator" }];
 }
 
+/** A pick on the pane, kept too with the agent the pane is of: its new panes are born with it. */
+function pick(block: Block, record: BackdropMeta | null): void {
+    void pickBlockMeta(block.oid, { backdrop: record } as never);
+    const agentId = block.meta?.agentId;
+    if (block.meta?.view !== "agent" || !agentId) return;
+    const content = storedBackdrop(record);
+    noteSavedBackdrop(agentId, content);
+    void Promise.resolve(RpcApi.SetAgentContentCommand(TabRpcClient, { agent_id: agentId, content_type: AGENT_BACKDROP_CONTENT, content })).catch(() =>
+        forgetSavedBackdrop(agentId)
+    );
+}
+
 /** The backdrop rows: None, the 12 hues, a divider, Black and White; the checked row follows the pane while the menu is open. */
 export function backdropMenuItems(blockData: Block, live?: LiveBlock): ContextMenuItem[] {
     const now = () => live?.() ?? blockData;
@@ -51,7 +68,7 @@ export function backdropMenuItems(blockData: Block, live?: LiveBlock): ContextMe
         checked: pickedId(blockData) === option.value,
         live: () => ({ checked: pickedId(now()) === option.value }),
         keepOpen: true,
-        click: () => void setBlockMeta(blockData.oid, { backdrop: builtinRecord(option.value, record(now())?.polarity ?? "follow") } as never),
+        click: () => pick(now(), builtinRecord(option.value, record(now())?.polarity ?? "follow")),
     });
     const options = builtinOptions(scheme);
     const neutral = (o: { value: string }) => !!slotById(o.value)?.neutral;
@@ -62,7 +79,7 @@ export function backdropMenuItems(blockData: Block, live?: LiveBlock): ContextMe
             checked: !record(blockData),
             live: () => ({ checked: !record(now()) }),
             keepOpen: true,
-            click: () => void setBlockMeta(blockData.oid, { backdrop: null } as never),
+            click: () => pick(now(), null),
         },
         { type: "separator" },
         ...options.filter((o) => !neutral(o)).map(swatch),

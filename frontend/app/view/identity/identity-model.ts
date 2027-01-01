@@ -11,6 +11,7 @@ import { BlockNodeModel } from "@/app/block/blocktypes";
 import { createSignal, type Accessor, type Setter } from "solid-js";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { onReconnectRefresh } from "@/app/store/domain-store";
 import { onMuxEvent } from "@/app/store/mps";
 import { t } from "@/app/i18n/i18n";
 import { Logger } from "@/util/logger";
@@ -53,6 +54,11 @@ export interface AccountContext {
      * to show" stays distinguishable from "signed in as ''".
      */
     email?: string;
+    /**
+     * An address typed for an account whose sign-in reports none, with the agent that added it (null: the person).
+     * Nothing checked it. Set with `identity.account.set_address`; a reported `email` replaces it.
+     */
+    typed_email?: { address: string; by?: string | null } | null;
     /**
      * The organisation this login belongs to, filled in by srv only while two accounts of one provider
      * share the email (a personal and a Team sign-in): shown as `email (Organisation)`. There is one
@@ -416,6 +422,11 @@ function accountToBackend(a: Account): Partial<IdentityAccount> {
     };
 }
 
+/** Store the address typed for an account; "" takes it off. */
+export async function saveTypedAddress(accountId: string, email: string): Promise<void> {
+    await RpcApi.IdentityAccountSetAddressCommand(TabRpcClient, { account_id: accountId, email: email.trim() });
+}
+
 /** Pull the latest account list from the DB and update the cache.
  *
  * Latest-call-wins: two rapid `identityaccounts:changed` broadcasts (or a
@@ -465,22 +476,49 @@ export function primeAccountCache(): void {
     if (!_liveSyncInstalled) {
         _liveSyncInstalled = true;
         onMuxEvent(WpsEvent.IdentityAccountsChanged, () => void refreshAccountCache());
+        // A broadcast sent while the socket was down is lost.
+        onReconnectRefresh(() => void refreshAccountCache());
     }
 }
 
 // ── ViewModel ────────────────────────────────────────────────────────────────
 
 /**
- * What an account is called in Connectors: its login email when the provider
- * recorded one, else its generic name (`claude-oauth`) — the email is what
- * tells two accounts on one provider apart
+ * The address an account is known by: the one its provider reports, else the one typed for it (`typed`, with the
+ * agent that added it, or null for the person). A user name standing in `email` (Copilot's) is not an address.
+ */
+export function accountAddress(a: Pick<Account, "context">): { email: string; typed: boolean; by?: string | null } | undefined {
+    const reported = a.context?.email?.trim();
+    if (reported?.includes("@")) return { email: reported, typed: false };
+    const typed = a.context?.typed_email;
+    return typed?.address ? { email: typed.address, typed: true, by: typed.by ?? null } : undefined;
+}
+
+/** An API key: called by the name the person gave it, never by an address. A GitHub token is shown as its account. */
+export function isApiKey(a: Partial<Pick<Account, "kind" | "provider">>): boolean {
+    return a.kind === "api_key" && a.provider !== "github";
+}
+
+/** A key's name; one saved before names were required goes by its provider and the masked end of the key. */
+export function keyName(a: Pick<Account, "name" | "context"> & Partial<Pick<Account, "provider" | "display_name">>): string {
+    const given = a.display_name?.trim() || a.name?.trim();
+    if (given) return given;
+    const provider = a.provider ? (PROVIDER_LABELS[a.provider] ?? a.provider) : "";
+    return `${provider} ${a.context?.masked_tail ?? ""}`.trim();
+}
+
+/**
+ * What an account is called in Connectors: its address (`accountAddress`), else
+ * the user name its provider reports, else its generic name (`claude-oauth`) — the
+ * address is what tells two accounts on one provider apart
  * (SPEC_ACCOUNT_EMAIL_IN_ARMORY_2026_09_23.md §3).
  */
 export function accountLabel(
-    a: Pick<Account, "name" | "context"> & Partial<Pick<Account, "provider">>,
+    a: Pick<Account, "name" | "context"> & Partial<Pick<Account, "provider" | "kind" | "display_name">>,
     all?: readonly (Pick<Account, "context"> & Partial<Pick<Account, "provider">>)[]
 ): string {
-    const base = a.context?.email || a.name;
+    if (isApiKey(a)) return keyName(a);
+    const base = accountAddress(a)?.email || a.context?.email || a.name;
     return all ? sharedEmailLabel(a, base, all) : base;
 }
 
@@ -490,11 +528,11 @@ export function sharedEmailLabel(
     label: string,
     all: readonly (Pick<Account, "context"> & Partial<Pick<Account, "provider">>)[]
 ): string {
-    const email = a.context?.email?.trim().toLowerCase();
+    const email = accountAddress(a)?.email.toLowerCase();
     const organization = a.context?.organization?.trim();
     if (!email || !organization) return label;
     const shared = all.filter(
-        (o) => o.context?.email?.trim().toLowerCase() === email && (!a.provider || !o.provider || o.provider === a.provider)
+        (o) => accountAddress(o)?.email.toLowerCase() === email && (!a.provider || !o.provider || o.provider === a.provider)
     );
     return shared.length >= 2 ? `${label} (${organization})` : label;
 }
@@ -507,53 +545,8 @@ export function boundAccountEmail(
 ): string | undefined {
     if (!linkedAccountId) return undefined;
     const a = accounts.find((x) => x.id === linkedAccountId);
-    if (!a?.context?.email) return undefined;
+    if (!a || !accountAddress(a)) return undefined;
     return accountLabel(a, accounts);
-}
-
-/** Keep `s`'s first `head` characters and its last `tail`, joined by "…". */
-function ellipsizeMiddle(s: string, head: number, tail: number): string {
-    if (head + 1 + tail >= s.length) return s;
-    return `${s.slice(0, head)}…${s.slice(s.length - tail)}`;
-}
-
-/**
- * An email shortened to at most `max` characters for tight UI — the agent
- * composer's sign-in chip — with the full address kept for its tooltip.
- *
- * The part before the @ shortens first, in the middle, down to its first
- * character + last two (the tail is what tells `…one@` from `…two@`). Only
- * when that minimum still doesn't fit does the domain shorten the same way,
- * keeping its TLD. E.g. at the default 22, `jonathan.ross@anthropic.com` →
- * `jonat…ss@anthropic.com`; at 12, `alice@example.com` → `a…ce@e…e.com`.
- * A part already at or below its minimum is never shortened, so a
- * pathological address can still exceed `max` rather than lose its shape.
- */
-export function shortenEmail(email: string, max = 22): string {
-    // A trailing ` (Organisation)` (two accounts sharing an email) is kept whole.
-    const withOrganization = /^(.*?)( \(.+\))$/.exec(email);
-    if (withOrganization) return shortenEmail(withOrganization[1], max) + withOrganization[2];
-    if (email.length <= max) return email;
-    const at = email.lastIndexOf("@");
-    if (at <= 0) {
-        const keep = max - 1;
-        return ellipsizeMiddle(email, Math.ceil(keep / 2), Math.floor(keep / 2));
-    }
-    const local = email.slice(0, at);
-    const domain = email.slice(at + 1);
-
-    const localTail = Math.min(2, Math.max(0, local.length - 2));
-    const localBudget = max - 1 - domain.length;
-    if (localBudget >= 1 + 1 + localTail) {
-        return `${ellipsizeMiddle(local, localBudget - 1 - localTail, localTail)}@${domain}`;
-    }
-
-    const shortLocal = ellipsizeMiddle(local, 1, localTail);
-    const dot = domain.lastIndexOf(".");
-    // The TLD plus the character before it (`l.com`), else the last two characters.
-    const domainTail = dot > 0 ? domain.length - dot + 1 : 2;
-    const domainHead = Math.max(1, max - 1 - shortLocal.length - 1 - domainTail);
-    return `${shortLocal}@${ellipsizeMiddle(domain, domainHead, domainTail)}`;
 }
 
 export class IdentityViewModel implements ViewModel {
@@ -779,7 +772,8 @@ export class IdentityViewModel implements ViewModel {
                 requireRevoke: revokesOnDelete(account),
             });
         } finally {
-            this.setPendingDelete(null);
+            // Only this account's question: another may have been asked while this delete ran.
+            this.setPendingDelete((asked) => (asked?.id === account.id ? null : asked));
         }
     };
 

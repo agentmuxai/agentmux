@@ -285,11 +285,13 @@ export function createChunkWindow(maxLines: number = MAX_TOOL_OUTPUT_LINES) {
     let openKind = "";
     let counted = 0;
     let anchor: OutputChunk | undefined;
+    /** The last chunk counted: another one in its place means a line was taken out, so count again. */
+    let lastCounted: OutputChunk | undefined;
     return function window(
         stream: readonly OutputChunk[],
         isWhole: (c: OutputChunk) => boolean
     ): { chunks: OutputChunk[]; total: number; whole: Set<OutputChunk> } {
-        if (stream.length < counted || stream[0] !== anchor) {
+        if (stream.length < counted || stream[0] !== anchor || (counted > 0 && stream[counted - 1] !== lastCounted)) {
             total = 0;
             open = false;
             counted = 0;
@@ -306,6 +308,7 @@ export function createChunkWindow(maxLines: number = MAX_TOOL_OUTPUT_LINES) {
             open = !whole && !ends;
             openKind = c.kind;
         }
+        lastCounted = stream[counted - 1];
         let start = stream.length;
         let lineEnds = 0;
         let chars = 0;

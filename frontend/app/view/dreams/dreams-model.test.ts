@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import english from "@/app/i18n/locales/en.json";
 import {
+    allDropped,
     appendPage,
     costOf,
     decisionsFor,
@@ -110,6 +111,11 @@ describe("what the person can decide about a dream", () => {
     it("is apply or reject for a ready personal dream, revert for an applied one", () => {
         expect(decisionsFor({ state: "ready", memory_kind: "personal" })).toEqual(["apply", "reject"]);
         expect(decisionsFor({ state: "applied", memory_kind: "personal" })).toEqual(["revert"]);
+        // An apply that stopped part way: the mark, or an operation noted as applied.
+        const stopped = { state: "ready", memory_kind: "personal" };
+        expect(decisionsFor({ ...stopped, hold_reason: "applying" })).toEqual(["apply", "revert"]);
+        expect(decisionsFor(stopped, [{ applied_version_id: "" }, { applied_version_id: "v1" }])).toEqual(["apply", "revert"]);
+        expect(decisionsFor(stopped, [{ applied_version_id: "" }])).toEqual(["apply", "reject"]);
     });
 
     it("is the same for a Global Memory dream: apply or reject when ready, revert once applied", () => {
@@ -221,5 +227,22 @@ describe("the agents on review first", () => {
         expect(withReviewFirst(["a", "b"], "a", true)).toEqual(["b", "a"]);
         expect(withReviewFirst(["a", "b", "c"], "b", false)).toEqual(["a", "c"]);
         expect(withReviewFirst(["a"], "z", false)).toEqual(["a"]);
+    });
+});
+
+describe("a pass whose every change was dropped", () => {
+    it("is told from one that proposed nothing by srv's own note", () => {
+        expect(allDropped(JSON.stringify(["operation 0 dropped: x", "every proposed change was dropped"]))).toBe(true);
+        expect(allDropped("[]")).toBe(false);
+        expect(allDropped("not json")).toBe(false);
+    });
+});
+
+describe("reverting a pass that changed nothing", () => {
+    it("is not offered", () => {
+        const applied = { state: "applied", memory_kind: "personal" };
+        expect(decisionsFor(applied, [])).toEqual([]);
+        expect(decisionsFor(applied, [{ applied_version_id: "v1" }])).toEqual(["revert"]);
+        expect(decisionsFor(applied)).toEqual(["revert"]);
     });
 });

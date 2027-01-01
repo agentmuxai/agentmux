@@ -9,13 +9,14 @@ import { existsSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { WidgetPackageInfo } from "@/app/store/rpc-api/widgets";
 import { BridgeError, bridgeTheme, ERR, handleBridgeRequest, originMatches, permissionFor, type BridgeHost, type BridgeState } from "./widget-bridge";
+import { MessageTooLargeError } from "@/app/store/message-too-large";
 import { registerPaneTab } from "@/app/store/pane-tab-registry";
 import { themeTokens } from "@/app/themes/theme-tokens";
 
 // Two sectioned panes, as their manifests declare them (pane-sections.ts).
 const unregister: (() => void)[] = [];
 beforeAll(() => {
-    for (const [view, ids] of [["drone", ["jobs", "drones"]], ["vault", ["cards", "logins"]], ["swarm", ["supervisor", "broadcast"]], ["memory", ["global", "skills"]]] as const) {
+    for (const [view, ids] of [["drone", ["drones", "runs"]], ["vault", ["cards", "logins"]], ["swarm", ["supervisor", "broadcast"]], ["memory", ["global", "skills"]]] as const) {
         unregister.push(
             registerPaneTab({
                 apiVersion: 1,
@@ -61,6 +62,7 @@ function pkg(over: Partial<WidgetPackageInfo> = {}): WidgetPackageInfo {
         files_url: "/agentmux/widget-files/acme.notes/h/k/",
         implied: false,
         folder: "",
+        pack: null,
         ...over,
     };
 }
@@ -89,7 +91,7 @@ function host(p = pkg(), meta: Record<string, unknown> = {}) {
         openUrl: vi.fn(async () => {}),
         openPane: vi.fn(async () => "b2"),
         agentmuxVersion: () => "0.60.0",
-        hostName: () => "narko",
+        hostName: () => "niche",
         currentMeta: () => current,
     };
     return h as typeof h & BridgeHost;
@@ -182,7 +184,7 @@ describe("the handshake", () => {
         const r = (await handleBridgeRequest(h, state, "hello", { protocol: 1 })) as { result: Record<string, any> };
         expect(r.result.protocol).toBe(1);
         expect(r.result.widget).toEqual({ id: "acme.notes", version: "1.0.0", pane: "main" });
-        expect(r.result.agentmux).toEqual({ version: "0.60.0", host: "narko" });
+        expect(r.result.agentmux).toEqual({ version: "0.60.0", host: "niche" });
         expect(r.result.permissions).toEqual(["storage"]);
         // Its own keys only, without the prefix.
         expect(r.result.meta).toEqual({ filter: "open" });
@@ -309,7 +311,7 @@ describe("permissions", () => {
         const h = host(pkg({ granted: ["panes"] }));
         const state = await ready(h);
         await handleBridgeRequest(h, state, "panes.open", { view: "warden", meta: { "warden:section": "jobs", cmd: "x" } });
-        expect(h.openPane).toHaveBeenLastCalledWith("drone", { "drone:section": "jobs" }, "right");
+        expect(h.openPane).toHaveBeenLastCalledWith("drone", { "drone:section": "drones" }, "right");
         await handleBridgeRequest(h, state, "panes.open", { view: "swarm", meta: { "swarm:section": "broadcast", cmd: "x" } });
         expect(h.openPane).toHaveBeenLastCalledWith("swarm", { "swarm:section": "broadcast" }, "right");
         // The Kanban moved from Warden to the Swarm and then out of it: either old call opens the Kanban pane (MOVED_SECTIONS).
@@ -333,13 +335,13 @@ describe("permissions", () => {
         const gone = await handleBridgeRequest(h, state, "panes.open", { view: "warden", meta: { "warden:section": "lan" } });
         expect(JSON.stringify(gone)).toMatch(/that section is gone: LAN peers are in the status bar/);
         await handleBridgeRequest(h, state, "panes.open", { view: "warden", meta: { "vault:section": "nope", "vault:request": "r1" } });
-        expect(h.openPane).toHaveBeenLastCalledWith("drone", { "drone:section": "jobs" }, "right");
+        expect(h.openPane).toHaveBeenLastCalledWith("drone", { "drone:section": "drones" }, "right");
         // Through an old view name, the section would land under a key the pane doesn't read: dropped.
         await handleBridgeRequest(h, state, "panes.open", { view: "old-memory", meta: { "old-memory:section": "skills", "memory:section": "skills" } });
         expect(h.openPane).toHaveBeenLastCalledWith("old-memory", {}, "right");
         // A section the pane doesn't declare is dropped.
         await handleBridgeRequest(h, state, "panes.open", { view: "warden", meta: { "warden:section": "nope" } });
-        expect(h.openPane).toHaveBeenLastCalledWith("drone", { "drone:section": "jobs" }, "right");
+        expect(h.openPane).toHaveBeenLastCalledWith("drone", { "drone:section": "drones" }, "right");
         // Another pane's section key does nothing on this one.
         await handleBridgeRequest(h, state, "panes.open", { view: "memory", meta: { "warden:section": "jobs" } });
         expect(h.openPane).toHaveBeenLastCalledWith("memory", {}, "right");
@@ -381,8 +383,12 @@ describe("permissions", () => {
             ["clipboard.writeText", "clipboard:write"],
             ["ui.openUrl", "links:open"],
             ["agents.list", "agents:read"],
+            ["agents.details", "agents:details"],
             ["agents.send", "agents:send"],
             ["tasks.list", "tasks:read"],
+            ["waiting.list", "waiting:read"],
+            ["waiting.open", "waiting:read"],
+            ["drones.list", "drones:read"],
         ];
         for (const [method, permission] of cases) {
             const e = errorOf(await handleBridgeRequest(h, state, method, { key: "k", text: "t", agent: "a" }));
@@ -391,6 +397,35 @@ describe("permissions", () => {
         }
         const e = errorOf(await handleBridgeRequest(h, state, "net.fetch", { url: "https://api.github.com/user" }));
         expect(e.data).toEqual({ permission: "net:https://api.github.com" });
+    });
+
+    it("says an address isn't absolute before it speaks of a permission, and asks the permission of every absolute one", async () => {
+        const h = host(pkg({ granted: ["net:https://api.github.com"] }));
+        h.srv = vi.fn(async () => ({}));
+        const state = await ready(h);
+        const fetchError = async (params: Record<string, unknown>) => errorOf(await handleBridgeRequest(h, state, "net.fetch", params));
+        for (const url of ["/user", "user", "//api.github.com/user", "api.github.com/user", "https://", "", undefined, null]) {
+            const e = await fetchError({ url });
+            expect(e.code, String(url)).toBe(ERR.INVALID_PARAMS);
+            expect(e.message).toContain("absolute");
+        }
+        expect((await fetchError({})).code).toBe(ERR.INVALID_PARAMS);
+        const denied: [string, string][] = [
+            ["http://api.github.com/user", "net:http://api.github.com"],
+            ["https://api.github.com:8443/user", "net:https://api.github.com:8443"],
+            ["https://api.github.com@evil.example/user", "net:https://evil.example"],
+            ["http://127.0.0.1/", "net:http://127.0.0.1"],
+            ["file:///etc/hosts", "net:null"],
+            ["data:text/plain,hi", "net:null"],
+            ["javascript:1", "net:null"],
+        ];
+        for (const [url, permission] of denied) {
+            const e = await fetchError({ url });
+            expect(e.code, url).toBe(ERR.PERMISSION_DENIED);
+            expect(e.data).toEqual({ permission });
+        }
+        expect(h.srv).not.toHaveBeenCalled();
+        expect(await handleBridgeRequest(h, state, "net.fetch", { url: "https://api.github.com/user" })).toEqual({ result: {} });
     });
 
     it("matches net origins exactly, subdomains only under *., ports included", () => {
@@ -468,11 +503,51 @@ describe("the calls W3 adds", () => {
         expect(h.writeClipboard).toHaveBeenCalledWith("copied");
     });
 
+    it("names the clipboard's limit, and keeps invalid-params for what isn't text", async () => {
+        const h = host(pkg({ granted }));
+        h.writeClipboard = vi.fn(async () => {});
+        const state = await ready(h);
+        const copy = (text?: unknown) => handleBridgeRequest(h, state, "clipboard.writeText", { text });
+        const big = errorOf(await copy("x".repeat(1024 * 1024 + 1)));
+        expect(big.code).toBe(ERR.LIMIT_EXCEEDED);
+        expect(big.data).toEqual({ limit: "clipboard" });
+        for (const wrong of [undefined, null, 5, ["a"], { length: 1024 * 1024 + 1 }]) expect(errorOf(await copy(wrong)).code).toBe(ERR.INVALID_PARAMS);
+        expect(h.writeClipboard).not.toHaveBeenCalled();
+        expect(await copy("x".repeat(1024 * 1024))).toEqual({ result: {} });
+    });
+
     it("says unavailable where this host can't do it", async () => {
         const h = host(pkg({ granted }));
         const state = await ready(h);
         expect(errorOf(await handleBridgeRequest(h, state, "files.pick", {})).code).toBe(ERR.UNAVAILABLE);
         expect(errorOf(await handleBridgeRequest(h, state, "net.fetch", { url: "https://api.github.com/user" })).code).toBe(ERR.UNAVAILABLE);
+    });
+});
+
+describe("a request that is too big", () => {
+    const origin = "https://api.github.com";
+    const tooBig = 10 * 1024 * 1024 + 1;
+
+    it("is refused before it is sent, as bytes and as text", async () => {
+        const h = host(pkg({ granted: [`net:${origin}`] }));
+        h.srv = vi.fn(async () => ({}));
+        const state = await ready(h);
+        const base64Of = (bytes: number) => "A".repeat(Math.ceil((bytes * 4) / 3));
+        for (const body of [{ bodyBase64: base64Of(tooBig) }, { body: "é".repeat(tooBig / 2 + 1) }]) {
+            const e = errorOf(await handleBridgeRequest(h, state, "net.fetch", { url: origin, method: "POST", ...body }));
+            expect(e).toMatchObject({ code: ERR.LIMIT_EXCEEDED, data: { limit: "requestBody" } });
+        }
+        expect(h.srv).not.toHaveBeenCalled();
+        await handleBridgeRequest(h, state, "net.fetch", { url: origin, method: "POST", bodyBase64: base64Of(tooBig - 1) });
+        expect(h.srv).toHaveBeenCalledTimes(1);
+    });
+
+    it("is an error with a code when the window's socket won't take it", async () => {
+        const h = host(pkg({ granted: ["storage"] }));
+        h.srv = vi.fn(async () => {
+            throw new Error(MessageTooLargeError);
+        });
+        expect(errorOf(await handleBridgeRequest(h, await ready(h), "storage.set", { key: "k", value: 1 }))).toMatchObject({ code: ERR.LIMIT_EXCEEDED });
     });
 });
 

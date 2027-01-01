@@ -19,7 +19,7 @@
 import { giveBlockFocus } from "@/app/store/focusManager";
 import { createEffect, createRoot } from "solid-js";
 import { createRequestedTabs, createSelectionRunner, type SelectionDeps } from "@/app/selection/selection-effects";
-import { failText, stillWaitingText, WORKSPACE_CLOSED } from "@/app/selection/reveal-failure";
+import { failText, stillWaitingText, WINDOW_NOT_RAISED, WORKSPACE_CLOSED } from "@/app/selection/reveal-failure";
 import { isFailure, type Intent, type RemoteOutcome, type SelectionResult } from "@/app/selection/selection-machine";
 import { createSelectionTrace } from "@/app/selection/selection-trace";
 import { atoms, getApi, MOS, pushNotification, workspace } from "@/app/store/global";
@@ -32,6 +32,7 @@ import { ClientService, WorkspaceService } from "@/app/store/services";
 import { LayoutTreeActionType, newLayoutNode, setActiveBlockInStack, type LayoutTreeInsertNodeAction } from "@/layout/index";
 import { isParkedMeta } from "@/app/store/agent-parked";
 import type { LayoutModel } from "@/layout/lib/layoutModel";
+import { unmaximizeToShow } from "@/layout/lib/layoutRestoreCover";
 import { getLayoutModelForTabById } from "@/layout/lib/layoutModelHooks";
 import type { LayoutNode } from "@/layout/lib/types";
 import { withoutTrail } from "@/app/store/trail-hooks";
@@ -51,6 +52,8 @@ interface RevealOptions {
     localOnly?: boolean;
     /** No failure notice: whoever handed this request over tells the user. */
     quiet?: boolean;
+    /** Another window's reveal counts only when that window was actually brought to the front. */
+    requireRaised?: boolean;
 }
 
 /** The tab in THIS window's workspace whose `blockids` include `blockId`.
@@ -62,11 +65,26 @@ export async function findTabHolding(blockId: string, hint?: string): Promise<st
     const tabIds = [...(ws.pinnedtabids ?? []), ...(ws.tabids ?? [])];
     const candidates = hint && tabIds.includes(hint) ? [hint, ...tabIds.filter((t) => t !== hint)] : tabIds;
     for (const tabId of candidates) {
-        const oref = MOS.makeORef("tab", tabId);
-        const tab = MOS.getObjectValue<Tab>(oref) ?? (await MOS.reloadMuxObject<Tab>(oref));
+        const tab = await loadObject<Tab>("tab", tabId);
         if (tab?.blockids?.includes(blockId)) return tabId;
     }
     return null;
+}
+
+/**
+ * Whether a window shows the agent pane `blockId`: this one, in any of its tabs, or another. Not a parked agent's, which has
+ * no pane, nor one whose workspace is open in no window. It only looks: `revealBlock` opens a window on such a workspace, so a
+ * caller with another place to go asks this first. No when srv can't say.
+ */
+export async function isInAWindow(blockId: string): Promise<boolean> {
+    if (isParkedMeta((await loadObject<Block>("block", blockId))?.meta)) return false;
+    if (await findTabHolding(blockId)) return true;
+    try {
+        const { panes } = await RpcApi.AgentOpenPanesCommand(TabRpcClient, {});
+        return panes.some((p) => p.block_id === blockId && p.window_ids.length > 0);
+    } catch {
+        return false;
+    }
 }
 
 /**
@@ -94,11 +112,9 @@ export async function findOpenBlockByView(view: string, identity?: string, opts:
     const shown = atoms.activeTabId();
     const ordered = opts.shownTabOnly ? (tabIds.includes(shown) ? [shown] : []) : tabIds.includes(shown) ? [shown, ...tabIds.filter((t) => t !== shown)] : tabIds;
     for (const tabId of ordered) {
-        const tabRef = MOS.makeORef("tab", tabId);
-        const tab = MOS.getObjectValue<Tab>(tabRef) ?? (await MOS.reloadMuxObject<Tab>(tabRef));
+        const tab = await loadObject<Tab>("tab", tabId);
         for (const blockId of tab?.blockids ?? []) {
-            const blockRef = MOS.makeORef("block", blockId);
-            const block = MOS.getObjectValue<Block>(blockRef) ?? (await MOS.reloadMuxObject<Block>(blockRef));
+            const block = await loadObject<Block>("block", blockId);
             const stored = block?.meta?.["view"];
             if (block == null || typeof stored !== "string" || resolvePaneTabView(stored) !== resolvePaneTabView(view)) continue;
             if (identity == null || paneIdentity(view, block.meta) === identity) return blockId;
@@ -123,7 +139,7 @@ export function showBlockInPane(model: LayoutModel, node: LayoutNode, blockId: s
     // Another pane magnified would keep the target hidden behind it. A plain
     // toggle requests node focus once committed; this one must not.
     const magnified = model.magnifiedNodeId;
-    if (magnified && magnified !== node.id) model.magnifyNodeToggle(magnified, true, false);
+    if (magnified && magnified !== node.id) unmaximizeToShow(model, magnified);
 
     // A no-op for a single-block pane or the already-active tab.
     setActiveBlockInStack(model, node.id, blockId);
@@ -264,7 +280,7 @@ const liveDeps: SelectionDeps = {
         if (model.treeState.focusedNodeId !== node.id) return { ok: false, detail: "the pane is not the focused one" };
         return { ok: true };
     },
-    handoff: (blockId) => revealInOtherWindow(blockId),
+    handoff: (blockId, requireRaised) => revealInOtherWindow(blockId, requireRaised === true),
     flash: (blockId) => emitPaneLocate(blockId),
     notify(intent: Intent, reason: string, detail?: string) {
         // A block that is not in this window, asked for in this window only, is not a failure to tell the
@@ -313,6 +329,12 @@ export function tellRevealFailure(blockId: string, failure: { reason: string; de
 
 const selectionTrace = createSelectionTrace();
 const selection = createSelectionRunner(liveDeps, selectionTrace);
+let selectionEpochValue = 0;
+/** A counter that advances when a newer selection starts in this window (a reveal request, or the user moving), not
+ *  when an older request makes progress; a delayed follow-up compares it to see whether it was replaced since it began. */
+export function selectionEpoch(): number {
+    return selectionEpochValue;
+}
 (globalThis as { __selectionTrace?: () => string[] }).__selectionTrace = () =>
     selectionTrace.entries().map((e) => `${new Date(e.at).toISOString()} ${e.line}`);
 
@@ -328,7 +350,10 @@ function watchUserMoves(): void {
             const active = atoms.activeTabId();
             const state = selection.state();
             // A tab this runner asked for (an earlier request's, committed late) is not the user moving.
-            if ("tabId" in state && state.tabId !== active && !requestedTabs.isOurs(active)) selection.userMoved();
+            if ("tabId" in state && state.tabId !== active && !requestedTabs.isOurs(active)) {
+                selectionEpochValue += 1;
+                selection.userMoved();
+            }
         });
     });
 }
@@ -355,6 +380,7 @@ const NOT_THE_PERSON: ReadonlySet<string> = new Set(["api", "remote-window", "op
 async function revealBlockNow(blockId: string, opts: RevealOptions): Promise<SelectionResult> {
     watchUserMoves();
     const done = selectTrace.revealStarted(opts.source ?? "unknown", blockId);
+    selectionEpochValue += 1;
     const result = await selection.select({
         blockId,
         source: opts.source,
@@ -362,6 +388,7 @@ async function revealBlockNow(blockId: string, opts: RevealOptions): Promise<Sel
         focusCaret: opts.focusCaret,
         localOnly: opts.localOnly,
         quiet: opts.quiet,
+        requireRaised: opts.requireRaised,
     });
     done(!isFailure(result) || result.reason === "superseded", isFailure(result) ? result.reason : undefined);
     return result;
@@ -372,14 +399,26 @@ async function revealBlockNow(blockId: string, opts: RevealOptions): Promise<Sel
  * it showed the pane, could not, or its window closed first. srv waits for as long as that window is open, so the
  * call has a day, not the usual few seconds.
  */
-export async function revealInOtherWindow(blockId: string): Promise<{ outcome: RemoteOutcome; reason?: string; raise?: FocusWindowResult }> {
+export async function revealInOtherWindow(
+    blockId: string,
+    requireRaised = false
+): Promise<{ outcome: RemoteOutcome; reason?: string; raise?: FocusWindowResult }> {
     let closedWorkspace: string | undefined;
     try {
         const r = await RpcApi.BlockRevealCommand(TabRpcClient, { block_id: blockId, await_ack: true, open_if_closed: true });
         closedWorkspace = r?.workspace_id;
         if (r?.found && r.window_id) {
             const raise = await raiseWindowById(r.window_id);
-            if (r.revealed === true) return { outcome: "revealed", raise };
+            if (r.revealed === true) {
+                if (requireRaised) {
+                    const notRaised =
+                        raise &&
+                        typeof raise === "object" &&
+                        (!raise.found || !raise.raised || raise.foreground === false || raise.timed_out === true);
+                    if (notRaised) return { outcome: "failed", reason: WINDOW_NOT_RAISED, raise };
+                }
+                return { outcome: "revealed", raise };
+            }
             if (r.revealed === false) return { outcome: "failed", reason: r.reason, raise };
             return { outcome: "timeout", raise };
         }
@@ -422,7 +461,7 @@ async function raiseWindowById(windowId: string): Promise<FocusWindowResult | un
 }
 
 /** The object at `oref`, cached or fetched; `null` when srv has no such row
- *  (`Client.windowids` can hold stale ids), so one bad id doesn't end a scan. */
+ *  (`Client.windowids` and a tab's `blockids` can hold stale ids), so one bad id doesn't end a scan. */
 export async function loadObject<T extends MuxObj>(otype: string, oid: string): Promise<T | null> {
     const oref = MOS.makeORef(otype, oid);
     try {

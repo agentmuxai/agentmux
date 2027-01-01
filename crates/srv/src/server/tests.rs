@@ -14,13 +14,16 @@ use crate::backend::wconfig;
 mod agent_move_here_tests;
 mod container_listener_tests;
 mod listener_itest;
+mod memory_history_search_tests;
 mod tower_peers_tests;
 mod turn_itest;
+mod two_people_send_tests;
 pub(crate) mod two_srv;
 mod two_srv_attachment_tests;
 mod two_srv_audit_tests;
 mod two_srv_canary_tests;
 mod two_srv_computer_tests;
+mod two_srv_list_tests;
 mod two_srv_history_tests;
 mod two_srv_identity_tests;
 mod two_srv_pending_tests;
@@ -168,6 +171,7 @@ pub(crate) fn test_state() -> AppState {
         identity_store: mstore.clone(),
         work_store: mstore.clone(),
         cron_store: None,
+        jobs_are_the_hosts: false,
         filestore,
         global_transcript_store: None,
         event_bus: event_bus.clone(),
@@ -177,6 +181,7 @@ pub(crate) fn test_state() -> AppState {
         config_watcher,
         messagebus: Arc::new(crate::backend::messagebus::MessageBus::new()),
         http_client: reqwest::Client::new(),
+        local_http_client: crate::http_client::local_client_with(|b| b),
         host_ipc: Arc::new(tokio::sync::Mutex::new(None)),
         host_reg_secret: Some("test-host-reg-secret".to_string()),
         local_web_url: String::new(),
@@ -1302,7 +1307,7 @@ async fn ui_browser_navigate_surfaces_the_host_side_shared_target_rejection() {
 async fn ui_browser_eval_returns_host_result() {
     let state = test_state();
     let port = spawn_fake_browser_api(
-        r#"{"ok":true,"data":{"result":"hello","type":"string","exception":null}}"#,
+        r#"{"ok":true,"data":{"text":"hello","type":"string","cut":false,"frames":[]}}"#,
         "tok-abc",
     )
     .await;
@@ -1310,7 +1315,11 @@ async fn ui_browser_eval_returns_host_result() {
         port,
         token: "tok-abc".to_string(),
     });
-    let (_agent_id, auth) = signed_ui_auth(&state, "b1");
+    let (agent_id, auth) = signed_ui_auth(&state, "b1");
+    let mut pane = crate::backend::obj::Block { oid: agent_id.replacen("test-agent", "b1", 1), ..Default::default() };
+    pane.meta.insert("view".into(), serde_json::json!("browser"));
+    pane.meta.insert("browser:identity".into(), serde_json::json!("incognito:3f0c1a2b"));
+    state.mstore.insert(&mut pane).unwrap();
     let mut body = auth;
     body["script"] = serde_json::json!("document.title");
     let app = build_router(state);
@@ -1328,7 +1337,7 @@ async fn ui_browser_eval_returns_host_result() {
         .await
         .unwrap();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(json["data"]["result"], "hello");
+    assert_eq!(json["data"]["text"], "hello");
 }
 
 #[tokio::test]
@@ -1808,6 +1817,36 @@ async fn a_defined_agent_that_is_not_running_is_found_by_a_lan_peers_lookup() {
             assert_eq!(body["stopped"], true, "{body}");
         }
     }
+}
+
+/// The same lookup, by the name the agent signs with, carries its public key: a copy it left in its outbox verifies while it is
+/// stopped. Only that name, only while the agent is defined, and never the private half.
+#[tokio::test]
+async fn a_lan_peers_lookup_of_a_stopped_agent_by_its_signing_name_carries_its_key() {
+    let state = test_state();
+    let mut def = crate::backend::storage::agents::test_agent_def("stopped-key-ag", "Stoppy Key", "claude", "host", 1, "");
+    def.slug = "stoppy-key".into();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let pair = state.mstore.agent_lan_key_ensure("stoppy-key").unwrap();
+    let app = build_router(state.clone());
+    let ask = |id: &'static str| {
+        let (app, state) = (app.clone(), state.clone());
+        async move {
+            let uri = format!("/agentmux/reactive/agent?id={id}");
+            let req = Request::builder().method(Method::GET).uri(&uri).header("X-AuthKey", "test-lan-key").lan_signed(&state, "GET", &uri, b"").body(Body::empty()).unwrap();
+            let resp = app.oneshot(req).await.unwrap();
+            let status = resp.status();
+            (status, serde_json::from_slice::<serde_json::Value>(&axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap()).unwrap())
+        }
+    };
+    let (status, body) = ask("stoppy-key").await;
+    assert_eq!((status, &body["stopped"], &body["lan_public_key"]), (StatusCode::OK, &serde_json::json!(true), &serde_json::json!(pair.public_key)), "{body}");
+    assert!(!body.to_string().contains(&pair.private_key));
+    let (_, by_display_name) = ask("Stoppy%20Key").await;
+    assert!(by_display_name.get("lan_public_key").is_none(), "{by_display_name}");
+    assert!(state.mstore.agent_def_delete("stopped-key-ag").unwrap());
+    let (status, gone) = ask("stoppy-key").await;
+    assert!(gone.get("lan_public_key").is_none(), "{status} {gone}");
 }
 
 #[tokio::test]
@@ -2395,7 +2434,7 @@ async fn layout_seeders_route_through_reducer_coherently() {
     // asserts on, not reducer-assigned) — required since
     // prune_dangling_block_refs (added alongside LayoutSetTree/the
     // reducer-routed seeders — see
-    // docs/investigations/INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08.md)
+    // INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08)
     // now prunes any seeded leaf whose block_id isn't live.
     for bid in ["b-agent", "b-swarm", "b-sysinfo"] {
         srv_state.lock().await.blocks.insert(
@@ -2571,7 +2610,7 @@ async fn layout_stays_coherent_across_full_mutation_lifecycle() {
     // asserts on throughout, not reducer-assigned) — required since
     // prune_dangling_block_refs (added alongside every reducer-routed
     // layout-tree write in this lifecycle — see
-    // docs/investigations/INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08.md)
+    // INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08)
     // now prunes any leaf whose block_id isn't live.
     for bid in ["b1", "b3", "b-fe"] {
         srv_state.lock().await.blocks.insert(
@@ -5195,20 +5234,19 @@ async fn a_running_ptyshell_on_another_connection_is_refused_and_left_running() 
 }
 
 /// pane.open over HTTP (the agents' path) on an SSH host: refused without
-/// the agent's signed identity, whether the host is the `connection` field or
-/// sits in a caller's `meta`; this computer and WSL open as before.
+/// the agent's signed identity when the host is the `connection` field, and
+/// refused outright in a caller's `meta`; this computer and WSL open as before.
 #[tokio::test]
 async fn http_pane_open_on_an_ssh_host_needs_the_agents_identity() {
     let state = test_state();
     let app = build_router(state.clone());
-    for body in [
-        serde_json::json!({ "view": "editor", "file": "/home/u/a.txt", "connection": "user@pane-open-test" }),
-        serde_json::json!({ "view": "files", "meta": { "view": "files", "files:path": "~", "connection": "user@pane-open-test" } }),
-    ] {
-        let (status, json) = post_json(&app, "/api/v1/pane/open", body).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{json:?}");
-        assert!(json["error"].as_str().unwrap_or("").contains("signed identity"), "{json:?}");
-    }
+    let body = serde_json::json!({ "view": "editor", "file": "/home/u/a.txt", "connection": "user@pane-open-test" });
+    let (status, json) = post_json(&app, "/api/v1/pane/open", body).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{json:?}");
+    assert!(json["error"].as_str().unwrap_or("").contains("signed identity"), "{json:?}");
+    let body = serde_json::json!({ "view": "files", "meta": { "view": "files", "files:path": "~", "connection": "user@pane-open-test" } });
+    let (status, json) = post_json(&app, "/api/v1/pane/open", body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json:?}");
     let (status, json) = post_json(
         &app,
         "/api/v1/pane/open",
@@ -5238,7 +5276,7 @@ async fn askpass_answers_only_a_live_secret_and_only_through_the_user() {
     let secret = askpass::grant(askpass::AskpassGrant {
         agent_block_id: "askpass-no-such-block".into(),
         agent: "korp".into(),
-        connection: "area54".into(),
+        connection: "atrium".into(),
         user_pane: false,
     });
     let (status, json) = post_json(
@@ -6230,6 +6268,12 @@ fn m4a2_actor_requests(actor: &str) -> Vec<(&'static str, Method, String, serde_
             "memory_history",
             Method::GET,
             q("/api/v1/agent/memory/history", "&filename=..%2Fm4a2"),
+            json!(null),
+        ),
+        (
+            "memory_history_search",
+            Method::GET,
+            q("/api/v1/agent/memory/history/search", "&query=m4a2"),
             json!(null),
         ),
         (
@@ -7723,6 +7767,8 @@ async fn a_routine_message_to_a_cold_claude_session_waits_until_it_is_next_activ
     register_quiet(&block.oid, 1000);
     let outcomes = crate::server::jekt_held::replay_pass(&state).await;
     assert!(outcomes.iter().any(|(r, _)| r == "req-cold-4"), "delivered once warm: {outcomes:?}");
+    // Nothing delivers here, so that try failed and a new message would wait behind it until the agent is at work.
+    crate::backend::reactive::start_wait::end_for_agent(&uid);
 
     // A warm session gets a routine message straight away.
     let v = send("req-cold-5".into(), "and one more", None).await;
@@ -7743,7 +7789,7 @@ fn a_peers_unavailable_refusal_is_its_answer_not_a_stale_route() {
     assert!(!peer_refused(&refused("rate limit exceeded")));
 }
 
-/// PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02.md §5: an agent defined in this
+/// PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02 §5: an agent defined in this
 /// channel that no tier found live is held here by default, so messaging
 /// works without the relay. A `test_state()` has no muxbus login, which is
 /// exactly the no-relay case. The relay keeps it only for a name that is

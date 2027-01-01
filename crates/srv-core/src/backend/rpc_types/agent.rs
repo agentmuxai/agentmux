@@ -44,7 +44,7 @@ pub struct CommandAgentStopApiData {
     pub block_id: String,
     #[ts(optional)]
     pub signal: Option<String>,
-    /// Also stop the agent's `run_in_background` tasks? Absent: the user's
+    /// Also stop everything the agent left running? Absent: the user's
     /// `agent:stopkeepsbackground` setting (default keep).
     #[serde(default)]
     #[ts(optional)]
@@ -323,6 +323,21 @@ pub struct AgentProcessListResult {
 #[serde(rename_all = "snake_case")]
 pub struct AgentTrackedBlocksResult {
     pub block_ids: Vec<String>,
+    /// Of those, the agents that are stopped, and those without a pane that left something running.
+    pub left_running: Vec<AgentLeftRunning>,
+}
+
+/// What runs of an agent that is stopped or has no pane, and is in no other list of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct AgentLeftRunning {
+    pub block_id: String,
+    /// The agent was stopped: what runs is only what it left.
+    pub stopped: bool,
+    /// The programs it left running that are no background call of its own, by name.
+    pub programs: Vec<String>,
+    /// It is stopped and its container runs.
+    pub container: bool,
 }
 
 /// One agent pane open anywhere in this instance — any tab, any window,
@@ -482,6 +497,10 @@ pub struct CommandAgentDefCreateFromTemplateData {
     #[serde(default)]
     #[ts(optional)]
     pub cli_source: Option<String>,
+    /// First start's foreman: AgentMux has drawn its first words, so it gets no introduction and no turn of its own.
+    #[serde(default)]
+    #[ts(optional)]
+    pub greeted: Option<bool>,
 }
 
 /// Response for `agentdefcreatefromtemplate`. The frontend uses
@@ -517,8 +536,8 @@ pub struct CommandAgentSetSeatData {
 #[derive(Debug, Clone, Default, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct SeatInput {
-    /// One of `leader`, `worker`, `specialist`, `platform_tester`, `analyst`, `super`.
-    #[ts(type = r#""leader" | "worker" | "specialist" | "platform_tester" | "analyst" | "super""#)]
+    /// One of `foreman`, `leader`, `worker`, `specialist`, `platform_tester`, `analyst`, `super`.
+    #[ts(type = r#""foreman" | "leader" | "worker" | "specialist" | "platform_tester" | "analyst" | "super""#)]
     pub role: String,
     /// At most 40 characters; blank means none.
     #[serde(default)]
@@ -529,6 +548,11 @@ pub struct SeatInput {
     #[serde(default)]
     #[ts(optional)]
     pub lead: Option<String>,
+    /// Further leads, at most 4: agents on this machine (by uid, or slug through `Agents set_seat`) or `Name@host`. Absent leaves
+    /// the agent's list as it is, `[]` clears it, a list replaces it.
+    #[serde(default)]
+    #[ts(optional)]
+    pub also_leads: Option<Vec<String>>,
     /// One line, at most 120 characters; blank means none.
     #[serde(default)]
     #[ts(optional)]
@@ -537,6 +561,11 @@ pub struct SeatInput {
     #[serde(default)]
     #[ts(optional)]
     pub lane: Option<String>,
+    /// The steward duty (this computer's disk space, updates and agents; one agent on a computer): `true` gives it, `false`
+    /// takes it away. Absent leaves it as it is. Clearing the seat ends it.
+    #[serde(default)]
+    #[ts(optional)]
+    pub steward: Option<bool>,
 }
 
 /// Request for `agent.pane.unregister`: forget a pane's registration, by
@@ -548,6 +577,11 @@ pub struct CommandAgentPaneUnregisterData {
     pub agent_id: String,
     #[serde(default)]
     pub block_id: String,
+    // Set by a person's own "stop receiving" action. Without it the block of a detached agent that was not stopped
+    // keeps its registration.
+    #[serde(default)]
+    #[ts(optional)]
+    pub explicit: Option<bool>,
 }
 
 /// Response for `agent.pane.unregister`.
@@ -662,12 +696,20 @@ pub struct AgentSetSeatResult {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct SeatSummary {
-    #[ts(type = r#""leader" | "worker" | "specialist" | "platform_tester" | "analyst" | "super""#)]
+    #[ts(type = r#""foreman" | "leader" | "worker" | "specialist" | "platform_tester" | "analyst" | "super""#)]
     pub role: String,
     pub qualifier: Option<String>,
     /// `null`: the agent reports to the operator.
     pub lead: Option<SeatLead>,
+    /// The further leads, in the order they were set; left out when there are none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub also_leads: Option<Vec<SeatLead>>,
     pub area: Option<String>,
+    /// `true`: the agent holds its computer's steward duty; left out otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub steward: Option<bool>,
 }
 
 /// A seat's lead: its uid, and its name when this machine knows it (`null`
@@ -818,6 +860,11 @@ pub struct CommandSetAgentContentData {
     pub agent_id: String,
     pub content_type: String,
     pub content: String,
+    /// A default the app gives on its own, not someone's choice: added to the agent's shared definition only where it
+    /// has none of this type, with nothing else in it touched. The answer holds the content in force.
+    #[serde(default)]
+    #[ts(optional)]
+    pub only_if_missing: Option<bool>,
 }
 
 /// Input for undoagentendpoint
@@ -1062,6 +1109,12 @@ pub struct CommandForkAgentDefinitionData {
     #[serde(default)]
     #[ts(optional)]
     pub provider: Option<String>,
+    /// Set when the fork is to carry its source's conversation, so its history is copied into it afterwards
+    /// (`copyforkhistory`). That copy needs the history key: while a locked keyring keeps it, the fork is refused
+    /// before anything is made.
+    #[serde(default)]
+    #[ts(optional)]
+    pub carries_history: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]

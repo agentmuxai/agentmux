@@ -25,10 +25,16 @@ export function paneToRevealFor(
     return blockId;
 }
 
-/** "Open it" for an agent that runs: reveal its pane if it has one, else open it in the active tab and say why if srv refuses. */
-export async function attachRunningAgent(row: RecentSessionRow, runtime: { block_id?: string } | undefined): Promise<void> {
-    const meta = runtime?.block_id ? MOS.getMuxObjectAtom<Block>(MOS.makeORef("block", runtime.block_id))()?.meta : undefined;
-    const blockId = paneToRevealFor(runtime, meta);
+/** "Open it" for an agent that runs: reveal its pane if it has one, else open it in the active tab and say why if srv refuses.
+ *  A signed-out agent is never handled as a reveal alone: opening it starts/revives its controller, so its pane shows
+ *  the sign-in panel instead of leaving a dead pane (or nothing visible). */
+export async function attachRunningAgent(
+    row: RecentSessionRow,
+    runtime: { block_id?: string; state?: string } | undefined
+): Promise<void> {
+    const signedOut = runtime?.state === "signed_out";
+    const meta = !signedOut && runtime?.block_id ? MOS.getMuxObjectAtom<Block>(MOS.makeORef("block", runtime.block_id))()?.meta : undefined;
+    const blockId = signedOut ? null : paneToRevealFor(runtime, meta);
     if (blockId && (await revealBlock(blockId, { source: "picker" })).ok) return;
     const name = row.instance_name || row.definition_name;
     const why = await openAgentInActiveTab({ agent_id: row.definition_id, name });

@@ -5,13 +5,15 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { RERUN_CONCLUSIONS, decide, failureWindow, loadRules, summary } from "./release-retry.mjs";
+import { PUBLISH_JOB, RERUN_CONCLUSIONS, decide, failureWindow, loadRules, summary } from "./release-retry.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const rules = loadRules();
 const NOW = Date.parse("2026-12-04T12:00:00Z");
 const run = (extra = {}) => ({ id: 1, status: "completed", conclusion: "failure", run_attempt: 1, created_at: "2026-12-04T08:00:00Z", html_url: "https://example/run/1", ...extra });
-const ask = (failed, extra = {}) => decide({ run: run(extra), failed, rules, now: NOW });
+const publishJob = (conclusion) => ({ name: "Release / Publish release", conclusion });
+// Unless a case says otherwise, the run stopped before its release was public.
+const ask = (failed, extra = {}, all = [publishJob("skipped")]) => decide({ run: run(extra), all, failed, rules, now: NOW });
 
 // One real-looking line for every rule: the test below fails when a rule has none, so a rule is never added without its case.
 const SAMPLES = {
@@ -104,6 +106,42 @@ describe("release retry decision", () => {
         expect(text).toContain("trying the failed jobs again (once)");
         expect(text).not.toContain("abc123");
         expect(text).not.toContain("Resource busy");
+    });
+});
+
+describe("a release that is already public", () => {
+    const demo = [{ name: "Release / Build — landing demo bundle", log: SAMPLES["runner-lost"] }];
+
+    it("is left alone when the demo's job lost its runner: a re-run would sign again and `Publish release` would fail", () => {
+        const d = ask(demo, {}, [publishJob("success")]);
+        expect(d.action).toBe("leave");
+        expect(d.reason).toBe("the release is already public");
+    });
+
+    it("is not the same as that failure in a run that did not publish, which is still tried again", () => {
+        for (const conclusion of ["skipped", "failure"]) expect(ask(demo, {}, [publishJob(conclusion)]).action, conclusion).toBe("retry");
+    });
+
+    it("is left alone when a job after the publish fails, the shared image tags' too", () => {
+        const d = ask([{ name: "Release / Move the shared image tags", log: SAMPLES["registry-rate-limit"] }], {}, [publishJob("success")]);
+        expect(d.action).toBe("leave");
+        expect(d.reason).toBe("the release is already public");
+    });
+
+    it("is left alone when the run's publish job cannot be found", () => {
+        for (const all of [[], [{ name: "Release / Publish the AUR package", conclusion: "success" }]]) {
+            const d = ask(demo, {}, all);
+            expect(d.action).toBe("leave");
+            expect(d.reason).toContain("publish job was not found");
+        }
+    });
+
+    it("finds the publish job by the name release-core.yml gives it", () => {
+        const core = readFileSync(join(ROOT, ".github/workflows/release-core.yml"), "utf8").replace(/\r\n/g, "\n");
+        const name = /^  publish:\n    name: (.+)$/m.exec(core)?.[1];
+        expect(name).toBeTruthy();
+        expect(PUBLISH_JOB.test(`Release / ${name}`)).toBe(true);
+        expect(PUBLISH_JOB.test(name)).toBe(true);
     });
 });
 

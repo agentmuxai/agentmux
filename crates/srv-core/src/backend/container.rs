@@ -21,7 +21,7 @@ pub mod drift;
 pub mod limits;
 pub mod oom;
 pub mod keychain_credentials;
-mod login_owner;
+pub mod own_login;
 pub mod mount_source;
 pub mod mounts;
 pub mod oneshot;
@@ -46,6 +46,8 @@ pub mod credential;
 pub mod image;
 mod image_tools;
 mod agent_caps;
+mod kept;
+mod podman_caps;
 pub mod gateway_fwd;
 pub mod key_route;
 pub mod runtime_socket;
@@ -103,21 +105,14 @@ pub const AGENTMUX_DOCKER_NETWORK: &str = "agentmux-agents";
 /// `docs/reports/REPORT_CONTAINER_AGENT_CREDENTIALS_AND_WORKSPACE_2026_09_02.md`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ContainerMountSpec {
-    /// The folder holding the container's own copy of the bound account's login: its `.credentials.json` is
-    /// bind-mounted into the container, so the CLI there signs in and refreshes from it (see [`agent_home_mounts`]
-    /// for why it is that one file and not the whole dir). It is never the account's own folder: a container that
-    /// holds the account's own file could empty it for every other container and every host CLI on the account.
-    /// Filled by the start of the container from [`Self::staged_login_config_dir`] (see [`keychain_credentials`]).
+    /// The folder holding the bound account's container login ([`own_login`]): its `.credentials.json` is
+    /// bind-mounted into the container, so the CLI there signs in and refreshes it (see [`agent_home_mounts`] for why it
+    /// is that one file and not the whole dir). It is never the account's own folder on the host, and the host's login
+    /// is never copied into it: a container that held the host's refresh token spent it for the host.
     ///
     /// `None` keeps the old behavior (an empty per-agent named volume), which is correct only for an agent with
     /// no bound oauth account.
     pub claude_config_host_dir: Option<String>,
-    /// The bound account's own resolved Claude config dir on the host: whatever `CLAUDE_CONFIG_DIR` the identity
-    /// resolver produced for this agent, never the operator's global `~/.claude`. The start of the container stages
-    /// the account's login (from its file, or on macOS from the Keychain) as a copy for this container alone, and
-    /// fills [`Self::claude_config_host_dir`] with the staging folder. `None` for an agent with no bound account
-    /// login, and for one on an API key.
-    pub staged_login_config_dir: Option<String>,
     /// The agent's working directory on the host, bind-mounted at
     /// [`CONTAINER_WORKSPACE_DIR`]. `None`/empty leaves `/workspace` empty, which
     /// is what shipped before this existed.
@@ -150,45 +145,15 @@ fn normalize_host_path(path: &str) -> String {
 /// The credentials file inside the account's config dir, and inside the image.
 pub const CLAUDE_CREDENTIALS_FILE: &str = ".credentials.json";
 
-/// The account config dir to hand to [`ContainerMountSpec::claude_config_host_dir`],
-/// or `None` when this account has no file-backed credential to mount.
-///
-/// The existence check is load-bearing, not defensive tidiness (codex P1 on PR
-/// #2933). **On macOS Claude Code keeps OAuth credentials in the encrypted
-/// Keychain and never writes this file at all** — see
-/// `identity/resolver/oauth_probe.rs` and
-/// `docs/retro/retro-macos-keychain-credential-isolation-gap-2026-08-17.md`.
-/// Binding a source that does not exist makes Docker reject `create_container`
-/// outright, so an unguarded bind would turn "container agents cannot
-/// authenticate on macOS" into "container agents cannot START on macOS" — a
-/// strictly worse failure than the one this fix exists to remove.
-///
-/// Returning `None` degrades to an empty per-agent volume and logs why. On macOS the
-/// container's start then stages the account's Keychain login instead (see
-/// [`ContainerMountSpec::staged_login_config_dir`] and `keychain_credentials`).
-pub fn credentials_dir_if_file_backed(claude_config_host_dir: &str) -> Option<String> {
-    if claude_config_host_dir.is_empty() {
-        return None;
+/// The environment a new container is made with: the caller's, and for a bound account the variable that points Claude Code's
+/// secure storage at the account's shared login folder, so every exec in the container (a turn, the Shell drawer's
+/// `claude auth login`) finds the one login and the one refresh lock there.
+fn container_env(env_vars: &[(String, String)], spec: &ContainerMountSpec) -> Vec<String> {
+    let mut env: Vec<String> = env_vars.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    if spec.claude_config_host_dir.as_deref().is_some_and(|d| !d.is_empty()) {
+        env.push(format!("{}={}", own_login::STORAGE_DIR_ENV, own_login::CONTAINER_LOGIN_DIR));
     }
-    let creds = std::path::Path::new(claude_config_host_dir).join(CLAUDE_CREDENTIALS_FILE);
-    if creds.is_file() {
-        return Some(claude_config_host_dir.to_string());
-    }
-    if cfg!(target_os = "macos") {
-        // Claude Code keeps this login in the Keychain; the container's start stages it (or stops with a message).
-        tracing::info!(
-            dir = %claude_config_host_dir,
-            "container agent: no {CLAUDE_CREDENTIALS_FILE} in the bound account's config dir — \
-             its Keychain login is staged for the container at start instead"
-        );
-    } else {
-        tracing::warn!(
-            dir = %claude_config_host_dir,
-            "container agent: no {CLAUDE_CREDENTIALS_FILE} in the bound account's config dir — \
-             not mounting credentials. The agent will start but will not be authenticated."
-        );
-    }
-    None
+    env
 }
 
 /// Rewrite a host-loopback `AGENTMUX_LOCAL_URL` (e.g. `http://127.0.0.1:PORT`)
@@ -223,6 +188,8 @@ struct ContainerManagerInner {
     /// The runtime in use, for the pane: `Podman at unix:///…`. `None` for a connection made
     /// without detection ([`ContainerManager::connect`]).
     runtime: Option<String>,
+    /// Where that connection goes, for the question the Docker API has no call for (`podman_caps`). `None` with `runtime`.
+    endpoint: Option<runtime::Endpoint>,
     /// Per-container serialization lock: prevents concurrent ensure_running calls
     /// for the same container from both seeing "not found" in Docker and both
     /// attempting create_container (which would fail with a 409 name-conflict
@@ -320,7 +287,7 @@ pub enum ContainerError {
     /// A `container_volumes` entry whose source is a CLI session folder or a container runtime's socket or folder.
     #[error("the volume source {path} is one a container may not mount")]
     VolumeRefused { path: String },
-    /// The macOS Keychain login couldn't be given to the container (plain reason); raised before the image is pulled.
+    /// The container has no Claude sign-in, or its login folder would be visible to it (plain reason, with what to do).
     #[error("no login for the container: {0}")]
     NoLogin(String),
     /// The image lacks what an AgentMux agent needs to talk to AgentMux (`agentmux-bashwrap`, `agentmux-mcp`): a
@@ -330,6 +297,9 @@ pub enum ContainerError {
     /// The agent's API-key account can't be used from this container (plain reason, with what to do instead).
     #[error("{0}")]
     KeyRoute(String),
+    /// The container mounts a login the agent no longer has, and could not be set aside (`kept`): it must not run.
+    #[error("the old container mounts a login the agent no longer has and could not be set aside")]
+    OldLoginMounted,
 }
 
 impl ContainerError {
@@ -350,7 +320,7 @@ impl ContainerError {
             Self::NoRuntime(message) => message.clone(),
             Self::NoId { .. } => docker_error_message("the container was created without an id"),
             Self::CliInstall { command, detail } => cli_install_failure_message(command, detail),
-            Self::NoLogin(reason) => keychain_credentials::no_login_message(reason),
+            Self::NoLogin(reason) => reason.clone(),
             Self::ImageIncomplete { image, missing } => format!(
                 "This agent's container image ({image}) has no {}, so the agent could not reach its tools or its startup \
                  memory, or message anyone. Set its image to one AgentMux ships (`Agents update_container` with \
@@ -358,6 +328,9 @@ impl ContainerError {
                 missing.join(" or ")
             ),
             Self::KeyRoute(reason) => reason.clone(),
+            Self::OldLoginMounted => "This agent's account was removed or changed, and its old container, which still has the old sign-in, \
+                 could not be set aside, so the agent was not started. Nothing was removed. It is tried again at the next message."
+                .to_string(),
             Self::VolumeRefused { path } => format!(
                 "This agent's workspace or volumes list {path}, which a container may not mount (a container runtime's socket or pipe or a folder holding one, a folder the CLI keeps its sessions in, or the AgentMux folders or a folder that holds them, such as a home folder): remove it from the agent's volumes, or give the agent a folder of its own as its workspace. An agent that needs to run containers has to run on this machine, not in a container."
             ),
@@ -385,7 +358,7 @@ impl ContainerManager {
             Ok(found) => {
                 let label = found.label();
                 tracing::info!(runtime = %label, "container runtime found");
-                Ok(Self::with_docker(found.docker, Some(label)))
+                Ok(Self::with_docker(found.docker, Some(label)).at(found.endpoint))
             }
             Err(missing) => Err(ContainerError::NoRuntime(missing.message())),
         }
@@ -396,6 +369,7 @@ impl ContainerManager {
             inner: Arc::new(ContainerManagerInner {
                 docker,
                 runtime,
+                endpoint: None,
                 ensure_locks: Mutex::new(HashMap::new()),
                 exec_identities: Mutex::new(HashMap::new()),
                 cli_ready: Mutex::new(std::collections::HashSet::new()),
@@ -403,6 +377,14 @@ impl ContainerManager {
                 dev_proxy: std::sync::OnceLock::new(),
             }),
         }
+    }
+
+    /// The same connection, knowing where it goes. Only on a manager not yet shared.
+    pub(crate) fn at(mut self, endpoint: runtime::Endpoint) -> Self {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.endpoint = Some(endpoint);
+        }
+        self
     }
 
     /// Which runtime this connection is to, e.g. `Podman at unix:///run/user/1000/podman/podman.sock`.
@@ -529,13 +511,21 @@ impl ContainerManager {
         // that has ever run. Recreate on drift; the per-agent named volume
         // carries session/project state across the swap.
         let existing = match existing {
-            Some(status) => match self.container_drift(container_name, image, spec).await {
+            Some(status) => match self.container_drift(container_name, image, spec, status == "running").await {
                 Some(reason) => {
                     tracing::info!(container = container_name, reason, "container spec drift detected — recreating");
-                    let _ = self.stop(container_name, 10).await;
-                    self.remove(container_name, true).await?;
-                    self.restage_login(container_name, spec).await;
-                    None
+                    // The image first: if it can't be had (no network), the agent keeps the container it has.
+                    self.pull_with_fallback(image, observe).await?;
+                    match self.keep_aside(container_name).await {
+                        Some(_) => {
+                            observe(StartEvent::Rebuilding);
+                            None
+                        }
+                        // Nothing is removed. A login that was unbound must not run again, so then the start is refused; else
+                        // it is started as it is, and replaced at a later start.
+                        None if self.holds_an_unbound_login(container_name, spec).await => return Err(ContainerError::OldLoginMounted),
+                        None => self.find_container(container_name).await?,
+                    }
                 }
                 None => Some(status),
             },
@@ -1047,8 +1037,6 @@ impl ContainerManager {
     pub async fn remove(&self, container_name: &str, force: bool) -> Result<(), ContainerError> {
         use bollard::container::RemoveContainerOptions;
         key_route::revoke_container_tokens(container_name);
-        // A login the container refreshed goes back to the Keychain while the container is still there to ask.
-        self.write_back_login(container_name).await;
         self.inner.docker
             .remove_container(container_name, Some(RemoveContainerOptions {
                 force,
@@ -1056,7 +1044,6 @@ impl ContainerManager {
             }))
             .await?;
         tracing::info!(container = container_name, "removed container");
-        self.drop_staged_login(container_name).await;
         self.forget_cli_ready(container_name).await;
         self.cleanup_dev_proxy_routes(container_name).await;
         Ok(())
@@ -1078,7 +1065,7 @@ impl ContainerManager {
 
     // ---- private helpers ----
 
-    fn owned_mount_targets() -> [String; 7] {
+    fn owned_mount_targets() -> [String; 8] {
         mounts::owned_mount_targets()
     }
 
@@ -1108,7 +1095,7 @@ impl ContainerManager {
     /// recreate kills a live agent and loses its container-local state,
     /// which is worse than one more restart on stale state we couldn't
     /// even confirm).
-    async fn container_drift(&self, container_name: &str, image: &str, spec: &ContainerMountSpec) -> Option<&'static str> {
+    async fn container_drift(&self, container_name: &str, image: &str, spec: &ContainerMountSpec, running: bool) -> Option<&'static str> {
         let Ok(details) = self.inner.docker.inspect_container(container_name, None).await else {
             return None;
         };
@@ -1121,8 +1108,12 @@ impl ContainerManager {
         if !Self::extra_hosts_match(&details) {
             return Some("extra_hosts missing host.docker.internal:host-gateway");
         }
-        if !agent_caps::drops_net_raw(&details) {
+        if !self.lacks_net_raw(&details).await {
             return Some("NET_RAW not dropped");
+        }
+        // Only a container that is stopped: one that is running keeps its work, and is replaced when it is started again.
+        if !running && !agent_caps::keeps_no_new_privileges(&details) {
+            return Some("no-new-privileges not set");
         }
         None
     }
@@ -1255,9 +1246,7 @@ impl ContainerManager {
         self.inner.exec_identities.lock().await.remove(container_name);
         self.forget_cli_ready(container_name).await;
 
-        let env: Vec<String> = env_vars.iter()
-            .map(|(k, v)| format!("{k}={v}"))
-            .collect();
+        let env = container_env(env_vars, spec);
         let hostname = host_name_for_new_container();
 
         let mounts: Vec<Mount> = volumes.iter().filter_map(|spec| {
@@ -1309,7 +1298,7 @@ impl ContainerManager {
             // `docker exec`, not as the PID-1 process.
             tty: Some(false),
             open_stdin: Some(true),
-            labels: status_source::agent_labels(container_name),
+            labels: agent_caps::agent_container_labels(container_name),
             host_config: Some(agent_caps::agent_host_config(all_mounts)),
             ..Default::default()
         };

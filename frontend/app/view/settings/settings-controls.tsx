@@ -1,13 +1,14 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { nearestStep } from "@/app/store/window-opacity/steps";
 import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
 
 import { Button, CloseButton, Field, IconButton, NumberInput, Switch, TextInput, useField } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { reportSave, saveResult } from "./settings-saved";
+import { saveResult, trackSave } from "./settings-saved";
 import { DESCRIPTION_KEYS } from "./settings-model";
 import { placeText } from "@/app/deeplinks/place-markup";
 import { PlaceText } from "@/app/element/PlaceLink";
@@ -19,18 +20,24 @@ import { hasSettingMarkup, plainSettingText, SettingText } from "./settings-mark
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-/** Write one setting. The result goes to settings-saved.ts, which the rows that name their setting show. */
-export function set(key: string, value: unknown): void {
+/** Write several settings in one command; the result goes to settings-saved.ts for each row that names one of them. */
+export function setMany(values: Record<string, unknown>): Promise<boolean> {
     let write: Promise<unknown>;
     try {
-        write = Promise.resolve(RpcApi.SetConfigCommand(TabRpcClient, { [key]: value } as any));
+        write = Promise.resolve(RpcApi.SetConfigCommand(TabRpcClient, values as any));
     } catch (err) {
         write = Promise.reject(err);
     }
-    void write.then(
-        () => reportSave(key, true),
-        () => reportSave(key, false)
+    trackSave(Object.keys(values), write);
+    return write.then(
+        () => true,
+        () => false,
     );
+}
+
+/** Write one setting. The result goes to settings-saved.ts, which the rows that name their setting show. */
+export function set(key: string, value: unknown): Promise<boolean> {
+    return setMany({ [key]: value });
 }
 
 /** "Saved", on a row's label line, for the moment after its setting was written; announced politely, then gone. */
@@ -48,7 +55,7 @@ function SavedFlag(p: { settingKey: string }): JSX.Element {
 
 /** A setting's own description with its place links drawn (R17), when it is the one its index entry gives. */
 function linkedDescription(id: string | undefined, description: string | undefined): JSX.Element | undefined {
-    const key = id ? DESCRIPTION_KEYS.get(id) : undefined;
+    const key = id ? DESCRIPTION_KEYS.get(id)?.() : undefined;
     if (!key || description === undefined) return description;
     // Its marked values and cautions (settings-markup.tsx), drawn as such; the plain text is what the index holds.
     if (hasSettingMarkup(t(key))) return description === plainSettingText(placeText(key)) ? <SettingText text={t(key)} /> : description;
@@ -69,6 +76,8 @@ export function SettingRow(p: {
     stacked?: boolean;
     /** The setting the control writes: the row then shows "Saved" after a write, or that it was not saved. */
     settingKey?: string;
+    /** An inline error from the control, or why a row that isn't a setting had its last change refused; shown instead of the save failure. */
+    error?: string;
 }): JSX.Element {
     const failed = () => (p.settingKey ? saveResult(p.settingKey)?.kind === "error" : false);
     return (
@@ -79,7 +88,7 @@ export function SettingRow(p: {
                 layout={p.stacked ? "stacked" : "compact"}
                 info="heading"
                 adornment={p.settingKey ? <SavedFlag settingKey={p.settingKey} /> : undefined}
-                error={failed() ? t("settings.saveFailed") : undefined}
+                error={p.error ?? (failed() ? t("settings.saveFailed") : undefined)}
             >
                 {p.control}
             </Field>
@@ -96,9 +105,13 @@ export function ToggleControl(p: { checked: boolean; onChange: (v: boolean) => v
 }
 
 export function SliderControl(p: {
-    min: number;
-    max: number;
-    step: number;
+    min?: number;
+    max?: number;
+    step?: number;
+    /** The only values offered, ascending, evenly spaced or not. Takes the place of `min`, `max` and `step`. */
+    stops?: readonly number[];
+    /** How the value is written beside the slider and read out; the number itself without it. */
+    format?: (v: number) => string;
     value: number;
     onChange: (v: number) => void;
     /** See NumberInput: show `value` again, in place, when it did not change (a dragged value that was corrected). */
@@ -106,20 +119,35 @@ export function SliderControl(p: {
 }): JSX.Element {
     const field = useField();
     const [local, setLocal] = createSignal(p.value);
-    createEffect(() => setLocal(p.value));
+    // A write comes back late: while the slider is being moved, it must not pull the thumb back.
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let settling: ReturnType<typeof setTimeout> | null = null;
+    createEffect(on(() => p.value, (v) => { if (timer == null && settling == null) setLocal(v); }));
+    const stopTimers = () => {
+        if (timer != null) clearTimeout(timer);
+        if (settling != null) clearTimeout(settling);
+        timer = settling = null;
+    };
+    onCleanup(stopTimers);
+    const commit = (v: number) => {
+        timer = null;
+        settling = setTimeout(() => { settling = null; setLocal(p.value); }, 1000);
+        p.onChange(v);
+    };
+    // Where the thumb sits for a value: with `stops`, at the nearest one.
+    const at = (v: number) => (p.stops ? p.stops.indexOf(nearestStep(v, p.stops)) : v);
+    const shown = () => p.format?.(local()) ?? String(Math.round(local() * 100) / 100);
     let input: HTMLInputElement | undefined;
     createEffect(
         on(
             () => p.resyncKey,
             () => {
                 setLocal(p.value);
-                if (input) input.value = String(p.value);
+                if (input) input.value = String(at(p.value));
             },
             { defer: true }
         )
     );
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    onCleanup(() => { if (timer != null) clearTimeout(timer); });
     return (
         <div class="setting-slider">
             <input
@@ -127,16 +155,18 @@ export function SliderControl(p: {
                 id={field?.id}
                 aria-describedby={field?.describedBy()}
                 type="range"
-                min={p.min} max={p.max} step={p.step}
-                value={local()}
+                min={p.stops ? 0 : p.min} max={p.stops ? p.stops.length - 1 : p.max} step={p.stops ? 1 : p.step}
+                value={at(local())}
+                aria-valuetext={p.stops ? shown() : undefined}
                 onInput={(e) => {
-                    const v = parseFloat(e.currentTarget.value);
+                    const raw = parseFloat(e.currentTarget.value);
+                    const v = p.stops ? p.stops[raw] : raw;
                     setLocal(v);
-                    if (timer != null) clearTimeout(timer);
-                    timer = setTimeout(() => { timer = null; p.onChange(v); }, 180);
+                    stopTimers();
+                    timer = setTimeout(() => commit(v), 180);
                 }}
             />
-            <span class="setting-slider-val">{Math.round(local() * 100) / 100}</span>
+            <span class="setting-slider-val">{shown()}</span>
         </div>
     );
 }
@@ -288,23 +318,106 @@ export function MaskedKeyField(p: {
     );
 }
 
-export function KeyValueEditor(p: { value: Record<string, string>; onChange: (v: Record<string, string>) => void }): JSX.Element {
-    const keys = () => Object.keys(p.value ?? {});
+function sameEnvMap(a: Record<string, string>, b: Record<string, string>): boolean {
+    const keys = Object.keys(a);
+    if (keys.length !== Object.keys(b).length) return false;
+    return keys.every((key) => Object.prototype.hasOwnProperty.call(b, key) && a[key] === b[key]);
+}
+
+/** A failed write (false or rejected) clears `sent` only when no newer write has been sent since. */
+function watchEnvWrite(write: unknown, seq: { current: number }, writeId: number, failed: () => void): void {
+    if (typeof (write as Promise<unknown> | undefined)?.then !== "function") return;
+    Promise.resolve(write).then(
+        (ok) => {
+            if (ok === false && seq.current === writeId) failed();
+        },
+        () => {
+            if (seq.current === writeId) failed();
+        },
+    );
+}
+
+function ownEntry(map: Record<string, string>, key: string): string | undefined {
+    return Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined;
+}
+
+function withoutDraft(drafts: Record<string, string>, key: string): Record<string, string> {
+    if (!Object.prototype.hasOwnProperty.call(drafts, key)) return drafts;
+    const next = { ...drafts };
+    delete next[key];
+    return next;
+}
+
+/** Match a server map against writes still in flight; an older echo drops only itself and older maps. */
+function syncEnvServer(
+    server: Record<string, string>,
+    mine: Record<string, string>[],
+    lastServer: Record<string, string>,
+): { mine: Record<string, string>[]; lastServer: Record<string, string>; forget: boolean } {
+    for (let i = mine.length - 1; i >= 0; i--) {
+        if (!sameEnvMap(mine[i], server)) continue;
+        const latest = i === mine.length - 1;
+        return { mine: latest ? [] : mine.slice(i + 1), lastServer: { ...server }, forget: latest };
+    }
+    if (sameEnvMap(lastServer, server)) return { mine, lastServer, forget: false };
+    return { mine: [], lastServer: { ...server }, forget: true };
+}
+
+export function KeyValueEditor(p: {
+    value: Record<string, string>;
+    onChange: (v: Record<string, string>) => void | Promise<unknown>;
+}): JSX.Element {
+    const [sent, setSent] = createSignal<Record<string, string> | null>(null);
+    const [drafts, setDrafts] = createSignal<Record<string, string>>({});
     const [newKey, setNewKey] = createSignal("");
     const [newVal, setNewVal] = createSignal("");
+    const seq = { current: 0 };
+    let mine: Record<string, string>[] = [];
+    let lastServer: Record<string, string> = { ...(p.value ?? {}) };
+    const forget = () => {
+        mine = [];
+        setSent(null);
+    };
 
-    const updateEntry = (key: string, val: string) => p.onChange({ ...p.value, [key]: val });
+    createEffect(
+        on(
+            () => p.value,
+            (nextValue) => {
+                const synced = syncEnvServer(nextValue ?? {}, mine, lastServer);
+                mine = synced.mine;
+                lastServer = synced.lastServer;
+                if (synced.forget) forget();
+            },
+            { defer: true },
+        ),
+    );
+
+    const base = () => sent() ?? p.value ?? {};
+    const keys = () => Object.keys(base());
+    const clearDraft = (key: string) => setDrafts((prev) => withoutDraft(prev, key));
+    const send = (next: Record<string, string>) => {
+        mine.push(next);
+        setSent(next);
+        const writeId = ++seq.current;
+        watchEnvWrite(p.onChange(next), seq, writeId, forget);
+    };
+    const finishEdit = (key: string, val: string) => {
+        clearDraft(key);
+        send({ ...base(), [key]: val });
+    };
     const removeEntry = (key: string) => {
-        const next = { ...p.value };
+        clearDraft(key);
+        const next = { ...base() };
         delete next[key];
-        p.onChange(next);
+        send(next);
     };
     const addEntry = () => {
         const k = newKey().trim();
         if (!k) return;
-        p.onChange({ ...p.value, [k]: newVal() });
+        const next = { ...base(), [k]: newVal() };
         setNewKey("");
         setNewVal("");
+        send(next);
     };
 
     return (
@@ -317,8 +430,9 @@ export function KeyValueEditor(p: { value: Record<string, string>; onChange: (v:
                             detached
                             class="setting-kv-val"
                             aria-label={t("settingsControls.envValueOf", { name: k })}
-                            value={p.value[k] ?? ""}
-                            onBlur={(e) => updateEntry(k, e.currentTarget.value)}
+                            value={ownEntry(drafts(), k) ?? ownEntry(base(), k) ?? ""}
+                            onInput={(e) => setDrafts((prev) => ({ ...prev, [k]: e.currentTarget.value }))}
+                            onBlur={(e) => finishEdit(k, e.currentTarget.value)}
                         />
                         <CloseButton label={t("settingsControls.envRemove", { name: k })} tooltip={false} onClick={() => removeEntry(k)} />
                     </div>

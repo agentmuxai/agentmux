@@ -1,0 +1,11 @@
+# The tools that pack the Linux release, at the versions scripts/ci-install-linux-packagers.sh installs.
+# To move to newer releases: change the version, then the hash of its file (the "sha256" GitHub shows for the
+# asset on the release page). Never a tag that moves (continuous, latest).
+#   appimagetool: https://github.com/AppImage/appimagetool/releases
+#   runtime:      https://github.com/AppImage/type2-runtime/releases (the program at the front of every AppImage)
+#   fpm:          https://rubygems.org/gems/fpm (builds the .deb and the .rpm)
+appimagetool 1.9.1
+runtime 20251108
+fpm 1.18.0
+ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool-x86_64.AppImage
+2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  runtime-x86_64

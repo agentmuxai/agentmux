@@ -22,6 +22,7 @@ use super::vault_import::{asker, credentials, Who};
 use super::AppState;
 use crate::backend::rpc::action_record::{ActionRecord, Target};
 use crate::backend::rpc::actor::Actor;
+use crate::backend::vault::agent_off;
 use crate::backend::vault::aws_import::Via;
 use crate::backend::vault::github_secret::Place;
 use crate::backend::vault::linked::place_text;
@@ -71,7 +72,7 @@ async fn could_not_read(state: &AppState, plan: CheckPlan, why: String) -> Check
 async fn approved(state: &AppState, plan: &CheckPlan, who: &Who) -> bool {
     let (store, id, agent) = (state.identity_store.clone(), plan.entry_id.clone(), who.agent.clone());
     let key = super::shell_secrets::grant_key(&who.agent, plan.part);
-    let asked = move || store.vault_grant_check(&id, &key).unwrap_or(false) && vaults::entry_usable(&store, &id, Some(&agent)).unwrap_or(false);
+    let asked = move || agent_off::yes_stands(&store, &agent, &id, &key) && vaults::entry_usable(&store, &id, Some(&agent)).unwrap_or(false);
     tokio::task::spawn_blocking(asked).await.unwrap_or(false)
 }
 

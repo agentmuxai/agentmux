@@ -48,3 +48,38 @@ export function keepFocusOutOfHiddenTab(event: FocusEvent): void {
           shown[shown.length - 1]);
     next.focus();
 }
+
+const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock"]);
+
+/** Drops the wait of the tab swapped in before this one. */
+let dropCaretWait = (): void => {};
+
+/**
+ * A tab just swapped in takes the caret a frame later: `focus()` on a tab just shown reads layout, which would be paid
+ * before the frame. The tab left has already lost the caret, so a key typed in between would go nowhere: the first one
+ * takes it at once, in its own `keydown`, and what it types lands in the pane.
+ */
+export function takeCaretAfterPaint(focus: () => void): void {
+    dropCaretWait();
+    let waiting = true;
+    const drop = () => {
+        waiting = false;
+        window.removeEventListener("keydown", onKey, true);
+    };
+    function onKey(event: KeyboardEvent): void {
+        if (MODIFIER_KEYS.has(event.key)) return;
+        if (document.activeElement != null && document.activeElement !== document.body) return;
+        drop();
+        focus();
+    }
+    dropCaretWait = drop;
+    window.addEventListener("keydown", onKey, true);
+    requestAnimationFrame(() =>
+        setTimeout(() => {
+            // A newer swap took over, or a key took the caret already: asking again finds it there.
+            if (dropCaretWait !== drop) return;
+            if (waiting) drop();
+            focus();
+        }, 0)
+    );
+}

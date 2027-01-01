@@ -55,7 +55,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
 /// silently hiding every standalone/Memory → Skills skill from the actual
 /// launch flow (reagent P0 on PR #2322).
 pub(crate) fn list_agent_skills(state: &AppState, cmd: CommandListAgentSkillsData) -> Result<Vec<AgentSkill>, String> {
-    Ok(state.mstore.effective_skills(&state.identity_store, &cmd.agent_id))
+    Ok(state.mstore.effective_skills(&state.identity_store, &state.id_store, &cmd.agent_id))
 }
 
 /// createagentskill → insert new skill, broadcast agentskills:changed

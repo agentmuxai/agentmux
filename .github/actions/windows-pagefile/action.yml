@@ -1,0 +1,20 @@
+# Copyright 2026, AgentMux Corp
+# SPDX-License-Identifier: Apache-2.0
+name: Windows page file
+description: Adds page file space on a hosted Windows runner before a build that needs more memory than it has, or reports the peak after it. Fails only when no drive has the room.
+
+inputs:
+  mode:
+    description: "enlarge (default) or report"
+    required: false
+    default: enlarge
+
+runs:
+  using: composite
+  steps:
+    - shell: pwsh
+      env:
+        MODE: ${{ inputs.mode }}
+      run: |
+        if ($env:MODE -eq 'report') { & "$env:GITHUB_ACTION_PATH/pagefile.ps1" -Report }
+        else { & "$env:GITHUB_ACTION_PATH/pagefile.ps1" }

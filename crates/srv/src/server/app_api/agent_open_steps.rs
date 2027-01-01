@@ -5,18 +5,48 @@
 //! the code is moved from it unchanged.
 
 use super::*;
-use super::agent_open::{record_agent_open_launch, require_local_agent_row, resolve_cli_args, resolve_vendor_env_override, select_openable_agent, write_agent_config_files, AGENT_OPEN_INSTALL_WAIT_SECS};
+use super::agent_open::{and_list, record_agent_open_launch, require_local_agent_row, resolve_cli_args, resolve_vendor_env_override, select_openable_agent, write_agent_config_files, AGENT_OPEN_INSTALL_WAIT_SECS};
 
-/// Step 1: the definition to open, by id or name, with its provider settled.
-pub(super) fn pick_openable_agent(state: &AppState, agent_ref: &str) -> Result<AgentDefinition, String> {
+/// The agent `agent_ref` names (`select_openable_agent`), or why it is not opened here.
+pub(super) fn find_openable_agent(state: &AppState, agent_ref: &str) -> Result<AgentDefinition, String> {
     let agents = state.mstore.agent_def_list()
         .map_err(|e| format!("agent.open: {e}"))?;
-    // An agent whose record this build cannot read has no row here to select: it is found by its id or name and refused with why,
-    // not reported as not found.
-    let mut agent = match select_openable_agent(&agents, agent_ref) {
-        Ok(found) => found.clone(),
-        Err(not_found) => return Err(unreadable_refusal(state, agent_ref).unwrap_or(not_found)),
-    };
+    match select_openable_agent(&agents, agent_ref) {
+        Ok(found) => Ok(found.clone()),
+        // An agent whose record this build cannot read has no row here to select: it is found by its id or name and refused with
+        // why, not reported as not found. Nor is one that runs on another computer.
+        Err(refused) => Err(unreadable_refusal(state, agent_ref)
+            .or_else(|| refused.starts_with("AGENT_NOT_FOUND").then(|| elsewhere_refusal(state, agent_ref)).flatten())
+            .unwrap_or(refused)),
+    }
+}
+
+/// The refusal for an agent that is not on this computer and that another one on the network lists, naming that computer.
+fn elsewhere_refusal(state: &AppState, agent_ref: &str) -> Option<String> {
+    let wanted = agent_ref.trim();
+    // A computer lists an agent by its route name: `Zed Bot` is `Zed-Bot` there.
+    let route = agentmux_common::slug::agent_route_name(wanted);
+    let mut listed_as = None;
+    let mut computers = std::collections::BTreeSet::new();
+    for peer in state.lan_discovery.listed_instances() {
+        if let Some(name) = peer.agents.iter().find(|a| a.eq_ignore_ascii_case(wanted) || a.eq_ignore_ascii_case(&route)) {
+            listed_as.get_or_insert_with(|| name.clone());
+            computers.insert(peer.hostname.trim().to_string());
+        }
+    }
+    let name = listed_as?;
+    let here = |c: &&String| c.eq_ignore_ascii_case(state.hostname.trim());
+    let others: Vec<&str> = computers.iter().filter(|c| !here(c) && !c.is_empty()).map(String::as_str).collect();
+    Some(match others.as_slice() {
+        [] if computers.iter().any(|c| here(&c)) => format!("AGENT_ELSEWHERE: {name} runs in another AgentMux on this computer"),
+        [] => format!("AGENT_ELSEWHERE: {name} runs on another computer"),
+        _ => format!("AGENT_ELSEWHERE: {name} runs on {}", and_list(&others)),
+    })
+}
+
+/// Step 1: the definition to open, by id, name or slug, with its provider settled.
+pub(super) fn pick_openable_agent(state: &AppState, agent_ref: &str) -> Result<AgentDefinition, String> {
+    let mut agent = find_openable_agent(state, agent_ref)?;
     // A definition a newer AgentMux wrote (or a damaged one) is not started from the older copy this channel may still hold: the
     // agent is kept as its record has it, and the reason is what the person is told.
     if let Some(why) = state.mstore.agent_def_unreadable_reason(&agent.id) {
@@ -72,7 +102,11 @@ pub(super) async fn admit_open(state: &AppState, agent: &AgentDefinition) -> Res
         &state.boot_id,
     )
     .await
-    .map_err(|refusal| format!("AGENT_LIVE_ELSEWHERE: {refusal}"))?;
+    // This server's own clean-up of the agent's files, when it lasts, is not the agent running elsewhere.
+    .map_err(|refusal| match crate::backend::agent_admission::is_admission_refusal(&refusal) {
+        true => format!("AGENT_LIVE_ELSEWHERE: {refusal}"),
+        false => refusal,
+    })?;
 
     // Identity M4b-4 (spec §6.5.8): a user agent known only from
     // the shared registry (another channel's) gets its local row
@@ -97,9 +131,18 @@ pub(super) async fn resolve_cli_path(mstore: &Store, agent_id: &str, provider: &
         });
     }
     // The one lookup the picker and the Toolchain pane use too: AgentMux's install, else the user's own copy for a
-    // provider AgentMux doesn't install (agy). A harness AgentMux installs nothing of is answered here, before any
-    // install folder is looked at.
+    // provider AgentMux doesn't install (agy).
     let located = crate::server::cli_handlers::locate_provider_cli(provider.id).await.map(|l| l.path);
+    cli_path_from_lookup(provider, located).await
+}
+
+/// The CLI to run given what the lookup found (`located`): that copy, or else AgentMux's own, installed when missing.
+pub(super) async fn cli_path_from_lookup(provider: &providers::ProviderConfig, located: Option<String>) -> Result<String, String> {
+    // A copy that is there needs no install folder.
+    if let Some(path) = located.as_ref().filter(|path| std::path::Path::new(path).exists()) {
+        return Ok(path.clone());
+    }
+    // A harness AgentMux installs nothing of is answered here, before any install folder is looked at.
     if located.is_none() && crate::backend::cli_download::is_person_installed(provider.id) {
         return Err(person_installed_missing(provider));
     }
@@ -226,6 +269,12 @@ pub(super) fn seed_harness_choice(meta: &mut MetaMapType, mstore: &Store, agent:
     }
 }
 
+/// Whether this agent runs Omarchy's own copy of a harness whose sign-in Omarchy keeps (Claude Code, Codex, Grok), and so
+/// gets no config folder of AgentMux's: the login the person has is the one it uses.
+pub(super) fn signs_in_at_home(mstore: &Store, agent: &AgentDefinition, provider: &providers::ProviderConfig) -> bool {
+    crate::backend::omarchy::agent_signs_in_at_home(mstore, &agent.id, provider.id)
+}
+
 /// The provider's default auth directory, created with the isolation it needs before a CLI is pointed at it.
 pub(super) fn prepare_auth_dir(provider: &providers::ProviderConfig) -> Result<String, String> {
     // Auth dir — the DEFAULT provider auth lives in the shared,
@@ -271,7 +320,8 @@ pub(super) fn launch_env(
     for key in provider.unset_env {
         env_vars.insert(key.to_string(), json!(""));
     }
-    if !provider.auth_config_dir_env_var.is_empty() { env_vars.insert(provider.auth_config_dir_env_var.to_string(), json!(auth_dir)); }
+    // An empty `auth_dir` is an agent that signs in at home (`signs_in_at_home`): it sets no config folder.
+    if !provider.auth_config_dir_env_var.is_empty() && !auth_dir.is_empty() { env_vars.insert(provider.auth_config_dir_env_var.to_string(), json!(auth_dir)); }
     for (k, v) in provider.auth_extra_env {
         env_vars.insert(k.to_string(), json!(v));
     }
@@ -291,7 +341,7 @@ pub(super) fn launch_env(
     // An environment that can't be read (sealed with a Vault key this AgentMux does not have) stops the launch: an agent
     // started without it would run against the provider's defaults instead of the endpoint and keys it was given.
     let env_blob = mstore.agent_content_get(&agent.id, "env").map_err(|e| {
-        format!("{}'s environment can't be read: {e}. The agent is not started without it; restore the Vault key and open it again", agent.name)
+        format!("{}'s environment can't be read: {e}. The agent is not started without it; {}", agent.name, crate::identity::linux_keyring::vault_key_fix())
     })?;
     if let Some(env_blob) = env_blob {
         // Read the way the My Agents editor shows it (`backend::agent_env`): comments
@@ -391,17 +441,29 @@ pub(super) async fn resume_session_for(mstore: &Store, agent: &AgentDefinition) 
     let resume_session_id: Option<String> = if agent_live_elsewhere {
         None
     } else {
-        mstore.shared_agent_registry()
-            .and_then(|reg| reg.list_active().ok())
-            .and_then(|records| {
-                records.into_iter()
-                    .filter(|r| r.data.definition_id == agent.id)
-                    .filter(|r| r.data.session_id.as_deref().map_or(false, |s| !s.is_empty()))
-                    .max_by_key(|r| r.data.last_launched_at_ms)
-            })
-            .and_then(|r| r.data.session_id)
+        newest_session(mstore, &agent.id)
     };
     resume_session_id
+}
+
+/// The agent's newest provider session. The shared registry holds only agents with a name of their own there; the session of
+/// any other (one that was moved, imported or spawned) is in the agent's own row alone.
+pub(crate) fn newest_session(mstore: &Store, definition_id: &str) -> Option<String> {
+    mstore.shared_agent_registry()
+        .and_then(|reg| reg.list_active().ok())
+        .and_then(|records| {
+            records.into_iter()
+                .filter(|r| r.data.definition_id == definition_id)
+                // "" (cleared on purpose) stays in the running: the newest record decides, so an
+                // older record's session is not brought back. No id at all says nothing.
+                .filter(|r| r.data.session_id.is_some())
+                .max_by_key(|r| r.data.last_launched_at_ms)
+        })
+        .and_then(|r| r.data.session_id)
+        // Asked only when the registry says nothing. Its "" is an answer: that session was ended on purpose, so what the row
+        // still says is not brought back either.
+        .or_else(|| mstore.instance_get(definition_id).ok().flatten().map(|row| row.session_id))
+        .filter(|s| !s.is_empty())
 }
 
 /// The pane meta that says which agent this is: its zoom, colour, seat, icon and container settings.
@@ -421,38 +483,22 @@ pub(super) fn pane_identity_meta(mstore: &Store, agent: &AgentDefinition, provid
         }
     }
     // Per-agent color (SPEC_AGENT_COLOR_2026_08_08.md): seed the new block's frame border
-    // colors from the agent's stored ui:color so the existing pane-frame rendering shows
+    // colors from the agent's ui:color so the existing pane-frame rendering shows
     // it (frame:activebordercolor; the unfocused border is the same hue's own tone, drawn
-    // by pane-color-scheme.ts, so nothing dimmed is stored). Assign-if-missing write-through covers defs
+    // by pane-color-scheme.ts, so nothing dimmed is stored). Assign-if-missing covers defs
     // created by paths the createagent handler doesn't own (forks, imports) and any def
     // that predates migration m0020 on this channel. Strict #rrggbb validation so a
     // corrupt row can't inject arbitrary CSS.
     {
-        use crate::backend::agent_color::{color_for_new_agent, is_valid_agent_color};
-        let stored = mstore
-            .agent_content_get(&agent.id, "ui:color")
-            .ok()
-            .flatten()
-            .map(|c| c.content.trim().to_string())
-            .filter(|c| is_valid_agent_color(c));
-        let color = match stored {
-            Some(c) => c,
-            None => {
-                let picked = color_for_new_agent(&mstore, &agent.id);
-                let now_ms = agentmux_common::time::now_ms();
-                // Best-effort: a store error here shouldn't block
-                // opening the agent — the pane just stays uncolored
-                // this session and we retry next open.
-                let _ = mstore.agent_content_set(&crate::backend::storage::store::AgentContent {
-                    agent_id: agent.id.clone(),
-                    content_type: "ui:color".to_string(),
-                    content: picked.clone(),
-                    updated_at: now_ms,
-                });
-                picked
-            }
-        };
+        let color = crate::backend::agent_color::for_new_pane(mstore, &agent.id);
         meta.insert("frame:activebordercolor".to_string(), json!(&color));
+        // The agent's backdrop, saved the first time it has none; a terminal takes none.
+        if provider.controller_type != providers::ControllerType::Terminal {
+            use crate::backend::agent_backdrop::{for_new_pane, META_KEY};
+            if let Some(record) = for_new_pane(mstore, &agent.id, agent.is_seeded != 0, &color) {
+                meta.insert(META_KEY.to_string(), record);
+            }
+        }
     }
     meta.insert("agentProvider".to_string(), json!(&agent.provider));
     meta.insert("agentName".to_string(), json!(&agent.name));
@@ -519,18 +565,32 @@ pub(super) async fn fill_existing_pane(state: &AppState, target: &str, meta_val:
     // `layout.open` and Import…: the pane already exists and sits
     // in the rebuilt tree — give it the agent's meta through
     // the reducer (like `pane.open`'s editor reuse) and skip
-    // the layout insert (`create_agent_block`'s job).
-    let target_block = mstore
-        .get::<Block>(target)
-        .map_err(|e| format!("agent.open: read target pane: {e}"))?
-        .ok_or_else(|| format!("agent.open: no such pane: {target}"))?;
-    if obj::meta_get_string(&target_block.meta, "view", "") != "agent"
-        || !obj::meta_get_string(&target_block.meta, "agentId", "").is_empty()
-    {
-        return Err("agent.open: the target pane is not an empty agent pane".to_string());
-    }
+    // the layout insert (`start_then_show`'s job).
+    let empty_pane = || -> Result<Block, String> {
+        let block = mstore
+            .get::<Block>(target)
+            .map_err(|e| format!("agent.open: read target pane: {e}"))?
+            .ok_or_else(|| format!("agent.open: no such pane: {target}"))?;
+        if obj::meta_get_string(&block.meta, "view", "") != "agent" || !obj::meta_get_string(&block.meta, "agentId", "").is_empty() {
+            return Err("agent.open: the target pane is not an empty agent pane".to_string());
+        }
+        Ok(block)
+    };
+    empty_pane()?;
+    // An agent that left the pane was stopped, but its controller stayed: it is not the arriving agent's.
+    // Its process has ended before this pane says anything about the arriving one.
+    crate::sagas::agent_teardown::end_left_behind(target).await;
+    // Read again: the pane may have been given an agent during that wait.
+    let target_block = empty_pane()?;
     let mut patch = meta_val.clone();
     if let Some(p) = patch.as_object_mut() {
+        // Meta is merged: a backdrop left by an agent that was here before has to be cleared by name.
+        p.entry(crate::backend::agent_backdrop::META_KEY).or_insert(serde_json::Value::Null);
+        // A border pick of the pane's own stays, and the backdrop goes with the border.
+        crate::backend::agent_backdrop::follow_own_pick(mstore, &target_block.meta, p);
+        // The pane may hold the Supervisor's settings of an agent that left it: they are not another agent's.
+        let arriving: MetaMapType = p.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        p.extend(crate::backend::supervisor::control::carried_settings(&target_block.meta, &arriving));
         // The layout's "which agent goes here" hint is spent.
         p.insert(crate::backend::layout_file::META_LAYOUT_AGENT.to_string(), serde_json::Value::Null);
     }
@@ -554,51 +614,73 @@ pub(super) async fn fill_existing_pane(state: &AppState, target: &str, meta_val:
     Ok(target.to_string())
 }
 
-/// Step 7 for a new pane: create the block through the reducer, then place it in the layout (or park it for a start).
+/// Step 7: the block the agent runs in, the pane named by `into_block` or a new one.
+pub(super) async fn agent_block(state: &AppState, tab_id: &str, meta: &MetaMapType, into_block: Option<&str>, headless: bool) -> Result<String, String> {
+    let meta_val = serde_json::to_value(meta).map_err(|e| format!("agent.open: meta serialize: {e}"))?;
+    match into_block {
+        Some(target) => fill_existing_pane(state, target, meta_val).await,
+        None => create_agent_block(state, tab_id, meta_val, headless).await,
+    }
+}
+
+/// Step 7 for a new pane: create the block through the reducer (parked for a start). It has no place in the layout
+/// until [`start_then_show`] gives it one.
 ///
 /// Through the reducer (#1681), not wcore-direct: a store-only block is invisible to the reducer-canonical
 /// `state.blocks` (only hydrated from SQLite at bootstrap), so tearing this agent pane off later was rejected
 /// "block not found". `BlockCreated` carries meta, and `apply_block_created` writes the mstore Block, which the
 /// controller resync reloads by id.
-pub(super) async fn create_agent_block(
-    state: &AppState,
-    tab_id: &str,
-    meta_val: serde_json::Value,
-    headless: bool,
-    cmd: &CommandAgentOpenData,
-) -> Result<String, String> {
+pub(super) async fn create_agent_block(state: &AppState, tab_id: &str, meta_val: serde_json::Value, headless: bool) -> Result<String, String> {
     let block_id = crate::server::service::create_block_in_tab(state, tab_id, meta_val, "agent.open").await?;
-
-    // Place it: srv's tree, then the queued `insert` for the
-    // window. Best-effort: a failure leaves the block unplaced,
-    // for the orphan reaper. `focus` defaults to true, as the UI
-    // flow does (#3032). A split of a named pane, as `pane.open`.
     if headless {
-        super::agent_attach::park_new(state, &tab_id, &block_id).await?; // a start: parked, no pane
-    } else {
-        let placement = super::pane::resolve_placement(cmd.split_direction.as_deref(), cmd.split_reference_block_id.as_deref(), cmd.focus.unwrap_or(true));
-        if let Err(e) = crate::server::service::layout_intents::place_block(state, &tab_id, &block_id, placement).await {
-            tracing::warn!("agent.open: placing the pane failed: {e}");
-        }
+        super::agent_attach::park_new(state, tab_id, &block_id).await?; // a start: parked, no pane
     }
     Ok(block_id)
 }
 
+/// Runs `start`, then, with `show`, places the new pane in the layout: srv's tree, then the queued `insert` for the
+/// window. Placing is best-effort: a failure leaves the block unplaced, for the orphan reaper. `focus` defaults to
+/// true, as the UI flow does (#3032). A split of a named pane, as `pane.open`.
+///
+/// In that order: a window that can see the pane starts its agent itself, and a forced start after that would kill
+/// the process at once and run another. The pane is placed also when `start` fails, which its error is returned for.
+pub(super) async fn start_then_show(
+    state: &AppState,
+    tab_id: &str,
+    block_id: &str,
+    show: bool,
+    cmd: &CommandAgentOpenData,
+    start: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let started = start();
+    if show {
+        let placement = super::pane::resolve_placement(cmd.split_direction.as_deref(), cmd.split_reference_block_id.as_deref(), cmd.focus.unwrap_or(true));
+        if let Err(e) = crate::server::service::layout_intents::place_block(state, tab_id, block_id, placement).await {
+            tracing::warn!("agent.open: placing the pane failed: {e}");
+        }
+    }
+    started
+}
+
 /// Step 9: register the block's controller (not for a terminal-tier CLI: its term view starts it once attached).
-pub(super) fn start_controller(state: &AppState, provider: &providers::ProviderConfig, tab_id: &str, block_id: &str, headless: bool) -> Result<(), String> {
+///
+/// `on_screen`: the pane was in the window before it was given this agent, so the window may have started it
+/// already. A forced start would kill that process and run another: whichever start came first stays.
+pub(super) fn start_controller(state: &AppState, provider: &providers::ProviderConfig, tab_id: &str, block_id: &str, headless: bool, on_screen: bool) -> Result<(), String> {
     let mstore = state.mstore.clone();
     let broker = state.broker.clone();
     let event_bus = state.event_bus.clone();
     let filestore = state.filestore.clone();
     let app_state = state;
+    // Recorded before the block is read: an unforced start leaves an agent recorded as stopped alone.
+    super::agent_attach::set_desired(state, block_id, super::agent_attach::DESIRED_RUNNING);
     let block_for_resync = mstore.must_get::<Block>(block_id)
         .map_err(|e| format!("agent.open: reload block: {e}"))?;
-    super::agent_attach::set_desired(&mstore, block_id, super::agent_attach::DESIRED_RUNNING);
     if provider.controller_type != providers::ControllerType::Terminal { blockcontroller::resync_controller(
         &block_for_resync,
         if headless { "" } else { tab_id },
         None,
-        true,
+        !on_screen,
         true,
         Some(broker.clone()),
         Some(event_bus.clone()),
@@ -623,10 +705,11 @@ pub(super) fn open_controller_type(agent: &AgentDefinition, provider: &providers
     if runtime.kind().is_container() && controller_type == "acp" && crate::backend::container::acp_start::runs_in_container(provider.id) {
         return Ok("acp");
     }
-    // An ACP harness with no container copy (Antigravity, Gemini, Copilot, the DeepSeek Harness) has nothing to run in the
-    // container: the per-turn exec below runs Claude Code's command, which the image has and the harness's is not, so the
-    // agent failed at once with "claude: command not found" and no way to sign in. Say where it runs instead.
-    if runtime.kind().is_container() && controller_type == "acp" {
+    // A harness with no container build (Antigravity, Gemini, Copilot, Codex, ...) has nothing to run in the container: the
+    // per-turn exec below runs Claude Code's command, which the image has and the harness's is not, so the agent failed at once
+    // with "claude: command not found" (or, for Codex, took a first message into a signed-out card and a Working timer that never
+    // ended) and no way to sign in. Say where it runs instead, here, once, for every such harness.
+    if runtime.kind().is_container() && !crate::backend::container::acp_start::has_container_build(provider.id) {
         return Err(format!("{} runs on this computer, not in a container. Set this agent's runtime to Native to run it.", provider.id));
     }
     // Container agents use per-turn docker exec; the subprocess controller
@@ -654,6 +737,17 @@ pub(super) fn routing_id(agent: &AgentDefinition) -> String {
     if agent.slug.is_empty() { agentmux_common::slug::path_slug(&agent.name) } else { agent.slug.clone() }
 }
 
+/// [`record_agent_open_launch`]. At an agent's first run the open lists are told: until they read it again, its row says that
+/// it never ran.
+pub(super) fn record_launch_and_tell(state: &AppState, agent_id: &str, block_id: &str, work_dir: &str) -> Result<(), String> {
+    let has_run = state.mstore.instance_get(agent_id).ok().flatten().is_some_and(|row| !row.block_id.is_empty());
+    record_agent_open_launch(&state.mstore, agent_id, block_id, work_dir)?;
+    if !has_run {
+        state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
+    }
+    Ok(())
+}
+
 /// Step 8: write the agent's config files, then record the launch and stamp the block before the resync.
 pub(super) fn write_files_and_record_launch(state: &AppState, agent: &AgentDefinition, routing_id: &str, work_dir: &str, block_id: &str) -> Result<(), String> {
     // No collision resolution in this path — the function creates the dir if
@@ -662,7 +756,7 @@ pub(super) fn write_files_and_record_launch(state: &AppState, agent: &AgentDefin
     write_agent_config_files(&state.mstore, &state.id_store, &state.identity_store, agent, routing_id, work_dir)?;
     // Identity M4b-4: a controller can report its session id during the
     // resync, and that capture finds the row by block (#3584).
-    record_agent_open_launch(&state.mstore, &agent.id, block_id)
+    record_launch_and_tell(state, &agent.id, block_id, work_dir)
 }
 
 /// The status of the pane's controller, or `init` when it has none yet. A pane seeded with a registry-derived

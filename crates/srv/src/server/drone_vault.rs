@@ -243,8 +243,8 @@ pub(crate) async fn resolve_for_command(state: &AppState, drone_id: &str, entry:
 }
 
 /// The card that asks the person for a first use. Only Allow once is offered for a key saved for another site.
-fn use_request(who: &str, target: &FillTarget, purpose: &Purpose<'_>, mismatch: Option<&str>) -> UseRequest {
-    UseRequest {
+fn use_request(who: &str, target: &FillTarget, purpose: &Purpose<'_>, mismatch: Option<&str>, key: &str) -> UseRequest {
+    let mut request = UseRequest {
         id: uuid::Uuid::new_v4().to_string(),
         agent: who.to_string(),
         entry_id: target.id.clone(),
@@ -257,7 +257,11 @@ fn use_request(who: &str, target: &FillTarget, purpose: &Purpose<'_>, mismatch: 
         kind: target.kind.to_string(),
         requested_ms: agentmux_common::time::now_ms_u64(),
         ..Default::default()
+    };
+    if request.offer_always {
+        request.standing.push(super::vault_ask::grant(&target.id, &target.label, key, target.created_at, target.updated_at));
     }
+    request
 }
 
 async fn resolve_for(state: &AppState, drone_id: &str, entry: &str, purpose: &Purpose<'_>, asking: Asking) -> Result<Resolved, String> {
@@ -288,15 +292,15 @@ async fn resolve_for(state: &AppState, drone_id: &str, entry: &str, purpose: &Pu
     let granted = if mismatch.is_some() {
         false
     } else {
-        let (store, id, k) = (state.identity_store.clone(), target.id.clone(), key.clone());
-        tokio::task::spawn_blocking(move || store.vault_grant_check(&id, &k).unwrap_or(false)).await.unwrap_or(false)
+        let (store, id, k, who) = (state.identity_store.clone(), target.id.clone(), key.clone(), actor(drone_id));
+        tokio::task::spawn_blocking(move || vault::agent_off::yes_stands(&store, &who, &id, &k)).await.unwrap_or(false)
     };
     if !granted && asking == Asking::Never {
         // Nothing is asked and nothing is written to the Activity: a poll that runs every few minutes would fill it.
         return Err(poll_cannot_ask(mismatch.as_deref(), drone_id, &target.label, origin));
     }
     if !granted {
-        let request = use_request(&who, &target, purpose, mismatch.as_deref());
+        let request = use_request(&who, &target, purpose, mismatch.as_deref(), &key);
         let headline = format!("{}{}", purpose.headline, target.what);
         // No pane of its own to answer in: asked in every window.
         let (ended, _) = super::vault_ask::ask(state, "", request, ANSWER_WAIT, &headline).await;
@@ -310,8 +314,8 @@ async fn resolve_for(state: &AppState, drone_id: &str, entry: &str, purpose: &Pu
             return Err(ended.refusal(purpose.not_done));
         }
         if ended == Ended::Always && mismatch.is_none() {
-            let (store, id, k, created) = (state.identity_store.clone(), target.id.clone(), key, target.created_at);
-            let _ = tokio::task::spawn_blocking(move || store.vault_grant_add(&id, &k, agentmux_common::time::now_ms(), created)).await;
+            let (store, id, k, created, updated) = (state.identity_store.clone(), target.id.clone(), key, target.created_at, target.updated_at);
+            let _ = tokio::task::spawn_blocking(move || store.vault_grant_add_unchanged(&id, &k, agentmux_common::time::now_ms(), created, updated)).await;
         }
     }
 

@@ -1,6 +1,23 @@
 // Copyright 2025-2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+/// The folder this launcher's version runs from. A `setup.exe` install keeps one folder per version, `runtime\<version>\`
+/// (`docs/specs/SPEC_RUNTIME_FOLDER_PER_VERSION_2026_12_19.md`): that folder, when it exists, is this version's own, never the
+/// newest one found, so a launcher that was running before an upgrade keeps using the folder the upgrade did not touch. Else the
+/// flat `runtime\` (a portable folder, or an install made before the per-version layout), else the exe's own folder (the flat
+/// dev layout, with no `runtime\`).
+pub(crate) fn runtime_dir_for(exe_dir: &std::path::Path, version: &str) -> std::path::PathBuf {
+    let rt = exe_dir.join("runtime");
+    let versioned = rt.join(version);
+    if versioned.is_dir() {
+        versioned
+    } else if rt.is_dir() {
+        rt
+    } else {
+        exe_dir.to_path_buf()
+    }
+}
+
 /// Find the CEF host binary in the runtime directory.
 /// Tries versioned name first (agentmux-X.Y.Z.exe), then any other
 /// agentmux-<digit>... name (an older versioned host), then the old
@@ -57,6 +74,35 @@ pub(crate) fn find_cef_binary(runtime_dir: &std::path::Path) -> std::path::PathB
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_runtime_folder_is_this_versions_own_then_the_flat_one_then_the_exe_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        // The flat dev layout: no runtime/ at all.
+        assert_eq!(runtime_dir_for(dir.path(), "0.60.88"), dir.path());
+        // A portable folder or an install from before the per-version layout: runtime/ with the files in it.
+        std::fs::create_dir_all(dir.path().join("runtime")).unwrap();
+        assert_eq!(runtime_dir_for(dir.path(), "0.60.88"), dir.path().join("runtime"));
+        // The per-version layout: this version's folder, whatever other versions are beside it, newer ones included.
+        for v in ["0.60.87", "0.60.88", "0.60.89"] {
+            std::fs::create_dir_all(dir.path().join("runtime").join(v)).unwrap();
+        }
+        assert_eq!(runtime_dir_for(dir.path(), "0.60.88"), dir.path().join("runtime").join("0.60.88"));
+        assert_eq!(runtime_dir_for(dir.path(), "0.60.87"), dir.path().join("runtime").join("0.60.87"));
+        // A version with no folder falls back to the flat layout, never to a sibling's folder.
+        assert_eq!(runtime_dir_for(dir.path(), "0.60.90"), dir.path().join("runtime"));
+    }
+
+    #[test]
+    fn a_host_in_a_version_folder_is_its_own_versions_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("runtime").join(env!("CARGO_PKG_VERSION"));
+        std::fs::create_dir_all(&folder).unwrap();
+        let ext = if cfg!(target_os = "windows") { ".exe" } else { "" };
+        let host = folder.join(format!("agentmux-{}{ext}", env!("CARGO_PKG_VERSION")));
+        std::fs::write(&host, b"").unwrap();
+        assert_eq!(find_cef_binary(&runtime_dir_for(dir.path(), env!("CARGO_PKG_VERSION"))), host);
+    }
 
     fn touch(dir: &std::path::Path, name: &str) {
         std::fs::write(dir.join(name), b"").unwrap();

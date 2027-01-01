@@ -5,8 +5,9 @@
 // popover's "Pair a mobile device"), when it paired and was last seen, whether it may
 // send messages to agents as you (off until turned on here; agentmux-mobile's
 // SPEC_SEND_FROM_THE_PHONE_2026_10_13 §4), and Revoke, which stops its token
-// working and closes what it is watching. Another computer pairs the same way, as a computer, while "Allow other
-// computers to watch agents here" is on; its grant is Can drive (devices-section-parts.tsx). Below it,
+// working and closes what it is watching. Another computer pairs the same way, as a computer, while "Allow computers
+// paired by link to watch agents here" is on; its grant is Can drive (devices-section-parts.tsx). "Block every
+// computer" refuses them all, and the computers ticked in the network panel. Below it,
 // MuxBus sign-in (muxbus-sign-in.tsx) and Cloud presence (cloud-presence.tsx).
 // agentmux-mobile's SPEC_AGENT_STATUS_AND_LIVE_PANE_FEED_2026_10_07 §4.1.
 
@@ -18,6 +19,9 @@ import { DiskEncryptionNotice } from "@/app/element/disk-encryption-notice";
 import { LanFirewallNotice } from "@/app/statusbar/LanFirewallNotice";
 import { LanLocalNetworkNotice } from "@/app/statusbar/LanLocalNetworkNotice";
 import { lanDiscoverabilityAtom, settingsAtom } from "@/app/store/global";
+import { serverCapIs } from "@/app/store/server-caps";
+import { Notice } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { settingEntry, type SettingsIndexEntry } from "../settings-model";
 import { SectionHeader, set, SettingRow, ToggleControl } from "../settings-controls";
 import { CLOUD_GATEWAY_SETTING, CloudGateway } from "./cloud-gateway";
@@ -63,7 +67,15 @@ export const DEVICES_SETTINGS = {
         descriptionKey: "settings.devices.allowComputers.description",
         section: "devices",
         groupKey: "settings.devices.group.pairedDevices",
-        keywords: ["computer", "remote", "remote pane", "watch", "drive", "pair", "viewer", "viewer:allowcomputers"],
+        keywords: ["computer", "remote", "remote pane", "watch", "drive", "pair", "link", "viewer", "viewer:allowcomputers"],
+    }),
+    blockComputers: settingEntry({
+        id: "devices.block_computers",
+        labelKey: "settings.devices.blockComputers.label",
+        descriptionKey: "settings.devices.blockComputers.description",
+        section: "devices",
+        groupKey: "settings.devices.group.pairedDevices",
+        keywords: ["computer", "block", "stop", "watch", "drive", "viewer", "viewer:blockcomputers"],
     }),
     shareTerminals: settingEntry({
         id: "devices.share_terminals",
@@ -111,6 +123,21 @@ export const DEVICES_SETTINGS = {
     }),
 } satisfies Record<string, SettingsIndexEntry>;
 
+/** "Share what my agents are working on": off when turned off under today's name or the Fleet one.
+ *  srv reads it the same way (`agent_line::sharing_on`). */
+function sharesSummaries(settings: object | null | undefined): boolean {
+    const held = (settings ?? {}) as Record<string, unknown>;
+    return held["swarm:sharesummaries"] !== false && held["fleet:sharesummaries"] !== false;
+}
+
+/** The person's choice, under today's name. Turning it on also removes an "off" held under the Fleet
+ *  name, which would otherwise keep the switch off. */
+function setSharesSummaries(on: boolean): void {
+    set("swarm:sharesummaries", on);
+    const held = (settingsAtom() ?? {}) as Record<string, unknown>;
+    if (on && held["fleet:sharesummaries"] === false) set("fleet:sharesummaries", null);
+}
+
 /** Paired machines, with its header, only where there is a host to pair through. */
 function PairedMachinesBlock(): JSX.Element {
     return (
@@ -118,6 +145,62 @@ function PairedMachinesBlock(): JSX.Element {
             <SectionHeader label={DEVICES_SETTINGS.pairedMachines.label} />
             <PairedMachines />
         </Show>
+    );
+}
+
+/** Whether a program on this machine may message an agent without a token. */
+function TokenlessJektsRow(): JSX.Element {
+    return (
+        <SettingRow
+            settingKey="jekt:tokenless_sends"
+            id={DEVICES_SETTINGS.tokenlessJekts.id}
+            label={DEVICES_SETTINGS.tokenlessJekts.label}
+            description={DEVICES_SETTINGS.tokenlessJekts.description}
+            control={
+                <ToggleControl
+                    checked={settingsAtom()?.["jekt:tokenless_sends"] !== false}
+                    // On is the absent key, not true: on by default (the tmux tool's use is why it exists).
+                    onChange={(v) => set("jekt:tokenless_sends", v ? null : false)}
+                />
+            }
+        />
+    );
+}
+
+/** Refuses every other computer, however it was let in, and keeps what was ticked and paired. */
+function BlockComputersRow(): JSX.Element {
+    return (
+        <SettingRow
+            settingKey="viewer:blockcomputers"
+            id={DEVICES_SETTINGS.blockComputers.id}
+            label={DEVICES_SETTINGS.blockComputers.label}
+            description={DEVICES_SETTINGS.blockComputers.description}
+            control={
+                <ToggleControl
+                    checked={!!settingsAtom()?.["viewer:blockcomputers"]}
+                    // Off is the absent key, not false: off by default.
+                    onChange={(v) => set("viewer:blockcomputers", v ? true : null)}
+                />
+            }
+        />
+    );
+}
+
+/** Whether the status bar shows AgentMux Cloud. */
+function StatusbarCloudRow(): JSX.Element {
+    return (
+        <SettingRow
+            settingKey="statusbar:showmuxbuscloud"
+            id={DEVICES_SETTINGS.statusbarMuxbusCloud.id}
+            label={DEVICES_SETTINGS.statusbarMuxbusCloud.label}
+            description={DEVICES_SETTINGS.statusbarMuxbusCloud.description}
+            control={
+                <ToggleControl
+                    checked={settingsAtom()?.["statusbar:showmuxbuscloud"] !== false}
+                    onChange={(v) => set("statusbar:showmuxbuscloud", v)}
+                />
+            }
+        />
     );
 }
 
@@ -144,28 +227,18 @@ function CloudToggles(): JSX.Element {
                 description={DEVICES_SETTINGS.shareSummaries.description}
                 control={
                     <ToggleControl
-                        checked={settingsAtom()?.["swarm:sharesummaries"] !== false}
-                        onChange={(v) => set("swarm:sharesummaries", v)}
+                        checked={sharesSummaries(settingsAtom())}
+                        onChange={setSharesSummaries}
                     />
                 }
             />
-            <SettingRow
-                settingKey="statusbar:showmuxbuscloud"
-                id={DEVICES_SETTINGS.statusbarMuxbusCloud.id}
-                label={DEVICES_SETTINGS.statusbarMuxbusCloud.label}
-                description={DEVICES_SETTINGS.statusbarMuxbusCloud.description}
-                control={
-                    <ToggleControl
-                        checked={settingsAtom()?.["statusbar:showmuxbuscloud"] !== false}
-                        onChange={(v) => set("statusbar:showmuxbuscloud", v)}
-                    />
-                }
-            />
+            <StatusbarCloudRow />
         </>
     );
 }
 
-export function DevicesSection(): JSX.Element {
+/** Every setting of a machine that phones and other computers can reach. */
+function ReachableDevices(): JSX.Element {
     const s = createDevices();
 
     return (
@@ -198,6 +271,7 @@ export function DevicesSection(): JSX.Element {
                     />
                 }
             />
+            <BlockComputersRow />
             <SectionHeader label={DEVICES_SETTINGS.watchedComputers.label} />
             <WatchedComputersList id={DEVICES_SETTINGS.watchedComputers.id} description={DEVICES_SETTINGS.watchedComputers.description} />
             <SettingRow
@@ -213,19 +287,7 @@ export function DevicesSection(): JSX.Element {
                     />
                 }
             />
-            <SettingRow
-                settingKey="jekt:tokenless_sends"
-                id={DEVICES_SETTINGS.tokenlessJekts.id}
-                label={DEVICES_SETTINGS.tokenlessJekts.label}
-                description={DEVICES_SETTINGS.tokenlessJekts.description}
-                control={
-                    <ToggleControl
-                        checked={settingsAtom()?.["jekt:tokenless_sends"] !== false}
-                        // On is the absent key, not true: on by default (the tmux tool's use is why it exists).
-                        onChange={(v) => set("jekt:tokenless_sends", v ? null : false)}
-                    />
-                }
-            />
+            <TokenlessJektsRow />
             <SectionHeader label={DEVICES_SETTINGS.hiddenAgents.label} />
             <HiddenAgents />
             <SectionHeader label={DEVICES_SETTINGS.muxbus.label} />
@@ -241,5 +303,26 @@ export function DevicesSection(): JSX.Element {
             <JektInstallCard />
             <CloudToggles />
         </div>
+    );
+}
+
+/** A cloud workspace: nothing can connect to it, so it says that once and shows only the settings that do something there. */
+function WorkspaceDevices(): JSX.Element {
+    return (
+        <div class="settings-section-body settings-section-body--single">
+            <Notice tone="accent">{t("settings.devices.workspaceUnreachable")}</Notice>
+            <TokenlessJektsRow />
+            <SectionHeader label={DEVICES_SETTINGS.muxbus.label} />
+            <MuxBusSignIn />
+            <StatusbarCloudRow />
+        </div>
+    );
+}
+
+export function DevicesSection(): JSX.Element {
+    return (
+        <Show when={!serverCapIs("lan.discovery", "never")} fallback={<WorkspaceDevices />}>
+            <ReachableDevices />
+        </Show>
     );
 }

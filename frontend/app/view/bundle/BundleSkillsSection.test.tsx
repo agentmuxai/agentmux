@@ -28,6 +28,7 @@ vi.mock("@/app/store/rpc-api", () => ({
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
 import { RpcApi } from "@/app/store/rpc-api";
+import { unsavedBlocks } from "@/app/view/editor/editor-unsaved";
 import { BundleSkillsSection } from "./BundleSkillsSection";
 
 afterEach(() => cleanup());
@@ -77,5 +78,23 @@ describe("BundleSkillsSection — add-private form", () => {
 
         await vi.waitFor(() => expect(name.value).toBe(""));
         expect(content.value).toBe("");
+    });
+});
+
+describe("BundleSkillsSection — a private skill half typed", () => {
+    test("is unsaved text of its pane, until it is cleared", async () => {
+        render(() => (
+            <div data-blockid="pane-private">
+                <BundleSkillsSection bundleId="bundle-1" />
+            </div>
+        ));
+        const user = userEvent.setup();
+        const { content } = getInputs();
+        await Promise.resolve();
+        expect(unsavedBlocks()).toEqual([]);
+        await user.type(content, "Do the thing");
+        expect(unsavedBlocks()).toEqual(["pane-private"]);
+        await user.clear(content);
+        expect(unsavedBlocks()).toEqual([]);
     });
 });

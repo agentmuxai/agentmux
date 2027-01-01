@@ -10,18 +10,18 @@ import { t } from "@/app/i18n/i18n";
 import { createEffect, createMemo, createSignal } from "solid-js";
 
 import type { SelectOption } from "@/app/element/ui";
-import { RpcApi } from "@/app/store/rpc-api";
+import { RpcApi, type AgentDefinition } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { AgentSeat } from "@/types/rpc/AgentSeat";
 import { SEAT_ROLES, type SeatRole } from "../../../agent-model/seat-format";
 import { sortByLastUsed } from "../agent-recency";
 import { useAgentList } from "../use-agent-list";
+import { seatErrorText } from "../seat-roster";
 
 /** Shown when srv refuses a channel-local agent (§2): it has no shared definition to hold a seat. */
 export const noSharedDefinitionNote = (): string =>
     t("agentSeatPanel.noSharedDefinition");
 
-const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /**
  * What the seat form holds. A panel that gets its own from the list keeps its edits when the list rebuilds it
@@ -31,7 +31,10 @@ export const createSeatForm = () => {
     const [role, setRole] = createSignal<SeatRole | "">("");
     const [qualifier, setQualifier] = createSignal("");
     const [lead, setLead] = createSignal("");
+    // The further leads, one picker each ("" is a row not yet chosen).
+    const [alsoLeads, setAlsoLeads] = createSignal<string[]>([]);
     const [area, setArea] = createSignal("");
+    const [steward, setSteward] = createSignal(false);
     const [busy, setBusy] = createSignal<"save" | "clear" | null>(null);
     const [error, setError] = createSignal<string | null>(null);
     const [saved, setSaved] = createSignal<string | null>(null);
@@ -44,8 +47,12 @@ export const createSeatForm = () => {
         setQualifier,
         lead,
         setLead,
+        alsoLeads,
+        setAlsoLeads,
         area,
         setArea,
+        steward,
+        setSteward,
         busy,
         setBusy,
         error,
@@ -59,6 +66,29 @@ export const createSeatForm = () => {
     };
 };
 export type SeatForm = ReturnType<typeof createSeatForm>;
+
+/** The further leads' rows: what each picker offers, and the edits of the list (a row is `""` until an agent is chosen). */
+function createAlsoLeads(form: SeatForm, agentId: string, people: () => AgentDefinition[]) {
+    const { lead, alsoLeads, setAlsoLeads } = form;
+    /** The picker for the further lead in row `index`: the other agents, not itself, the primary lead or a row above or below. */
+    const alsoOptions = (index: number): SelectOption[] => {
+        const mine = alsoLeads()[index] ?? "";
+        const taken = new Set([agentId, lead(), ...alsoLeads().filter((_, i) => i !== index)]);
+        const options = sortByLastUsed(
+            people().filter((a) => !taken.has(a.id)),
+            (a) => a.name
+        ).map((a) => ({ value: a.id, label: a.name }));
+        if (mine && !options.some((o) => o.value === mine)) {
+            // Not an agent of this machine: one on another machine is named as it was set ("Name@host").
+            options.unshift({ value: mine, label: mine.includes("@") ? mine : t("agentSeatPanel.leadElsewhere") });
+        }
+        return [{ value: "", label: t("seatPanel.alsoChoose") }, ...options];
+    };
+    const setAlsoLead = (index: number, id: string) => setAlsoLeads(alsoLeads().map((v, i) => (i === index ? id : v)));
+    const addAlsoLead = () => setAlsoLeads([...alsoLeads(), ""]);
+    const removeAlsoLead = (index: number) => setAlsoLeads(alsoLeads().filter((_, i) => i !== index));
+    return { alsoOptions, setAlsoLead, addAlsoLead, removeAlsoLead };
+}
 
 export interface AgentSeatPanelProps {
     agentId: string;
@@ -79,8 +109,8 @@ export function createAgentSeat(props: AgentSeatPanelProps) {
     const seat = createMemo<AgentSeat | undefined>(() => self()?.seat);
 
     const form = props.form ?? createSeatForm();
-    const { role, setRole, qualifier, setQualifier, lead, setLead, area, setArea } = form;
-    const { setBusy, setError, setSaved, filledFrom, setFilledFrom } = form;
+    const { role, setRole, qualifier, setQualifier, lead, setLead, alsoLeads, setAlsoLeads, area, setArea } = form;
+    const { steward, setSteward, setBusy, setError, setSaved, filledFrom, setFilledFrom } = form;
     const [importing, setImporting] = createSignal(false);
 
     // Fill the form from the seat as listed, and again whenever that seat
@@ -88,13 +118,16 @@ export function createAgentSeat(props: AgentSeatPanelProps) {
     createEffect(() => {
         if (agents() === undefined) return;
         const s = seat();
-        const key = JSON.stringify(s ?? null);
+        const held = self()?.steward === true;
+        const key = JSON.stringify([s ?? null, held]);
         if (key === filledFrom()) return;
         setFilledFrom(key);
         setRole(s?.role ?? "");
         setQualifier(s?.qualifier ?? "");
         setLead(s?.lead ?? "");
+        setAlsoLeads(s?.also_leads ?? []);
         setArea(s?.area ?? "");
+        setSteward(held);
     });
 
     const roleOptions = (): SelectOption[] => [
@@ -113,20 +146,34 @@ export function createAgentSeat(props: AgentSeatPanelProps) {
         return [{ value: "", label: t("agentSeatPanel.operator") }, ...options];
     });
 
+    const also = createAlsoLeads(form, props.agentId, people);
+
     const run = async (kind: "save" | "clear"): Promise<void> => {
         setError(null);
         setSaved(null);
         setBusy(kind);
         try {
             const r = role();
+            // The list goes only when it changed: absent leaves it as it is, so an edit of another field never touches it.
+            const also = alsoLeads().filter((id) => id !== "" && id !== lead());
+            const alsoChanged = JSON.stringify(also) !== JSON.stringify(seat()?.also_leads ?? []);
+            // The duty too: an edit of another field must not give it or take it.
+            const stewardChanged = steward() !== (self()?.steward === true);
             const input =
                 kind === "clear" || r === ""
                     ? null
-                    : { role: r, qualifier: qualifier().trim(), lead: lead(), area: area().trim() };
+                    : {
+                          role: r,
+                          qualifier: qualifier().trim(),
+                          lead: lead(),
+                          area: area().trim(),
+                          ...(alsoChanged ? { also_leads: also } : {}),
+                          ...(stewardChanged ? { steward: steward() } : {}),
+                      };
             await RpcApi.AgentSetSeatCommand(TabRpcClient, { agent_id: props.agentId, seat: input });
             setSaved(kind === "save" ? t("agentSeatPanel.saved") : t("agentSeatPanel.cleared"));
         } catch (e) {
-            const text = errorText(e);
+            const text = seatErrorText(e);
             setError(/no shared definition/.test(text) ? noSharedDefinitionNote() : text);
         } finally {
             setBusy(null);
@@ -144,6 +191,7 @@ export function createAgentSeat(props: AgentSeatPanelProps) {
         setImporting,
         roleOptions,
         leadOptions,
+        ...also,
         run,
     };
 }

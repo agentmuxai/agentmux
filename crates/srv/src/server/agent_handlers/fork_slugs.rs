@@ -4,7 +4,7 @@
 //! `agents.migrateForkSlugs`: the Settings › Agents card's way into the fork
 //! slug migration (`backend::slug_migration`). `plan`, `apply`, `rollback`
 //! and `restore` run on the disk, off the async workers; `stop` asks each
-//! running affected pane to stop, through the same 30 s user override an
+//! running affected pane to stop, through the same 10 s user override an
 //! agent's stop request waits for (`fleet_stop_keep_pane_with_override`).
 
 use std::sync::Arc;
@@ -66,7 +66,10 @@ async fn stop(state: &AppState, home: Home, choices: Vec<ForkSlugChoice>, stoppe
     let (now, pending) = crate::server::app_api::fleet::fleet_stop_keep_pane_with_override(state, stopped_by, blocks, None, None).await;
     let pending: Vec<ForkSlugStopPending> =
         pending.into_iter().map(|p| ForkSlugStopPending { block_id: p.block_id, request_id: p.request_id }).collect();
-    let wait_ms = if pending.is_empty() { 0 } else { crate::sagas::pending_shutdown::OVERRIDE_WINDOW.as_millis() as u64 };
+    // The window and the margin after its 0:00: the card looks again when the panes have been told to stop, not before.
+    let window = crate::sagas::pending_shutdown::OVERRIDE_WINDOW;
+    let until_decided = window + crate::backend::countdown::margin_for(window);
+    let wait_ms = if pending.is_empty() { 0 } else { until_decided.as_millis() as u64 };
     let mut summary = format!("Asked {asked} pane(s) to stop: {} waiting for their override, {} stopped.", pending.len(), now.succeeded.len());
     for f in &now.failed {
         summary.push_str(&format!(" {} didn't stop: {}.", f.id, f.error));

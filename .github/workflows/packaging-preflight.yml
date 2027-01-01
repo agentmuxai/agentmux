@@ -42,7 +42,8 @@ jobs:
   preflight:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # The Windows leg took 0.2 min; 5 leaves room for checkout retries.
+    timeout-minutes: 5
     strategy:
       fail-fast: false
       matrix:
@@ -59,6 +60,30 @@ jobs:
         with:
           sparse-checkout: scripts
           sparse-checkout-cone-mode: true
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: scripts
+          sparse-checkout-cone-mode: true
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: scripts
+          sparse-checkout-cone-mode: true
+        if: steps.retry_checkout.outcome == 'failure'
 
       - name: The runner image
         run: |

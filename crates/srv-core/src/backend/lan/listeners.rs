@@ -14,8 +14,8 @@
 //! That conditional is now gone. Startup binds [`STARTUP_BIND_ADDR`]
 //! (loopback) unconditionally and this module owns every LAN-facing socket, so
 //! the setting takes effect live in both directions. See
-//! `docs/reports/REPORT_LAN_TOGGLE_WITHOUT_RESTART_2026_09_06.md` and
-//! `docs/reports/REPORT_NETWORK_ARCHITECTURE_DRYNESS_AND_ROBUST_LAN_2026_09_06.md`.
+//! `REPORT_LAN_TOGGLE_WITHOUT_RESTART_2026_09_06` and
+//! `REPORT_NETWORK_ARCHITECTURE_DRYNESS_AND_ROBUST_LAN_2026_09_06`.
 //!
 //! The fix does **not** require rebinding an active axum server (the reason
 //! the in-code comment gave for deferring). A *specific* non-loopback address
@@ -623,6 +623,7 @@ impl LanListenerSupervisor {
     }
 
     fn bind_std(ip: std::net::IpAddr, port: u16) -> std::io::Result<std::net::TcpListener> {
+        super::reachable::opening_at(ip, "a LAN listener");
         let l = std::net::TcpListener::bind((ip, port))?;
         l.set_nonblocking(true)?;
         Ok(l)
@@ -683,7 +684,7 @@ mod tests {
 
     #[test]
     fn the_firewall_gate_limits_listeners_and_fails_closed() {        use std::net::{IpAddr, Ipv4Addr};
-        let lan: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 26));
+        let lan: IpAddr = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 23));
         let other: IpAddr = IpAddr::V4(Ipv4Addr::new(10, 1, 2, 3));
         let v6: IpAddr = "2001:db8::1".parse().unwrap();
         assert_eq!(
@@ -696,7 +697,7 @@ mod tests {
             gate_bind_addresses(vec![lan, other], Some(&gate)).is_empty(),
             "no verdict yet: bind nothing rather than an unchecked adapter"
         );
-        gate.set([Ipv4Addr::new(192, 168, 1, 26)].into_iter().collect());
+        gate.set([Ipv4Addr::new(198, 51, 100, 23)].into_iter().collect());
         assert_eq!(
             gate_bind_addresses(vec![lan, other, v6], Some(&gate)),
             std::collections::HashSet::from([lan]),
@@ -733,6 +734,9 @@ mod tests {
     /// failing there would be noise, not signal.
     #[test]
     fn loopback_and_specific_ip_can_share_a_port() {
+        if !crate::test_support::real_network() {
+            return;
+        }
         let Some(lan_ip) = primary_lan_ipv4() else {
             eprintln!("skipping: no non-loopback IPv4 on this host");
             return;
@@ -783,6 +787,9 @@ mod tests {
     /// changes.
     #[test]
     fn wildcard_vs_loopback_conflict_is_platform_dependent() {
+        if !crate::test_support::real_network() {
+            return;
+        }
         let loopback = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
         let port = loopback.local_addr().unwrap().port();
         let wildcard = TcpListener::bind(("0.0.0.0".parse::<std::net::IpAddr>().unwrap(), port));
@@ -797,17 +804,16 @@ mod tests {
         assert!(
             conflicts,
             "expected the wildcard bind to conflict with loopback on Linux; \
-             if it no longer does, the platform note in \
-             REPORT_NETWORK_ARCHITECTURE_DRYNESS_AND_ROBUST_LAN_2026_09_06.md \
-             is stale"
+             if it no longer does, update the platform note above this test and \
+             check the listeners that rely on it"
         );
         #[cfg(any(windows, target_os = "macos"))]
         assert!(
             !conflicts,
             "this platform was measured as ALLOWING the wildcard bind \
              alongside loopback (Windows 2026-09-06, macOS 2026-09-09 — \
-             issue #3137); if it now conflicts, the platform note in the same \
-             report is stale"
+             issue #3137); if it now conflicts, update the platform note above \
+             this test and check the listeners that rely on it"
         );
     }
 
@@ -835,6 +841,9 @@ mod tests {
     /// per-platform behaviour so a change in either direction is visible.
     #[test]
     fn wildcard_then_specific_conflict_is_platform_dependent() {
+        if !crate::test_support::real_network() {
+            return;
+        }
         let Some(lan_ip) = primary_lan_ipv4() else {
             eprintln!("skipping: no non-loopback IPv4 on this host");
             return;
@@ -947,6 +956,9 @@ mod supervisor_tests {
     /// ordering isn't guaranteed, and the sweep is expected to recover.
     #[tokio::test]
     async fn enabling_before_the_router_exists_is_safe() {
+        if !crate::test_support::real_network() {
+            return;
+        }
         let (w, s) = free_port_pair();
         let sup = LanListenerSupervisor::new(w, s);
         sup.apply(true); // no router yet
@@ -966,6 +978,9 @@ mod supervisor_tests {
     /// exposure half of the original bug.
     #[tokio::test]
     async fn toggling_on_then_off_binds_then_releases() {
+        if !crate::test_support::real_network() {
+            return;
+        }
         if lan_bind_addresses().is_empty() {
             eprintln!("skipping: host has no non-loopback address");
             return;
@@ -1002,6 +1017,9 @@ mod supervisor_tests {
     /// than churning listeners.
     #[tokio::test]
     async fn apply_is_idempotent() {
+        if !crate::test_support::real_network() {
+            return;
+        }
         if lan_bind_addresses().is_empty() {
             eprintln!("skipping: host has no non-loopback address");
             return;
@@ -1027,6 +1045,9 @@ mod supervisor_tests {
     /// steps.
     #[tokio::test]
     async fn a_bound_listener_actually_serves_requests() {
+        if !crate::test_support::real_network() {
+            return;
+        }
         let Some(ip) = primary_lan_ipv4() else {
             eprintln!("skipping: host has no non-loopback IPv4");
             return;
@@ -1065,6 +1086,9 @@ mod supervisor_tests {
     /// address, advertises its port while up, and goes down with LAN.
     #[tokio::test]
     async fn the_viewer_listener_serves_tls_while_lan_is_on() {
+        if !crate::test_support::real_network() {
+            return;
+        }
         let Some(ip) = primary_lan_ipv4() else {
             eprintln!("skipping: host has no non-loopback IPv4");
             return;

@@ -5,24 +5,28 @@
 // pane, forking one, opening a history tab, and launching the agent a template's form created. Split out of
 // AgentPicker.tsx (#13044 S6).
 
+import { refusalWords } from "@/app/notification/action-failed";
 import { noteOpenedByPerson } from "@/app/store/agent-open-note";
 import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
 import type { AgentDefinition } from "@/app/store/rpc-api";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { revealBlock } from "@/app/util/reveal-block";
 import { refreshAccountCache } from "@/app/view/identity/identity-model";
 import type { RecentSessionRow } from "@/types/rpc/RecentSessionRow";
 import { createEffect, createSignal, type Accessor } from "solid-js";
 import { resolveEffectiveLaunchProvider } from "../agent-launch-env";
 import type { AgentViewModel } from "../agent-model";
+import { pathSlug } from "../agent-slug";
 import { realAccountIdOrEmpty } from "../identity-carry-over";
 import { openOrFocusHistoryTab } from "../open-history-tab";
 import { beginAgentOpen, finishAgentOpen } from "../open-trace";
 import { getProvider } from "../providers";
-import { copyForkHistory } from "../quick-fork";
+import { copyForkHistory, forkCarriesHistory, noteForkPane } from "../quick-fork";
 import type { CreatedAgent } from "./AgentCreateForm";
+import type { SwitchToExistingResult } from "./MyAgentsList";
+import { switchToExistingAgent } from "./agent-switch";
 import { createdAgentStub } from "./created-agent-stub";
+import { t } from "@/app/i18n/i18n";
 import { isContainerAgentType } from "@/util/runtime-kind";
 import { attachRunningAgent } from "./attach-target";
 import type { HeldLaunch } from "../agent-model";
@@ -34,6 +38,69 @@ import {
     sharedFolderOverlaps,
     type SharedFolderAsk,
 } from "../shared-folder-ask";
+
+/** What srv names in `degraded` when it could not read whether an agent has run, or the agent itself. */
+const RUN_SOURCES = ["registry", "local_instances", "transcript", "snapshot_stat", "agent_defs"];
+
+/**
+ * The agent of a clicked My agents row, and its row, as srv has them now. The list can be older than the agent's last run
+ * (another agent may have started it since), and the row's folder and session decide where its work goes on. Throws, in words
+ * for the person, when they can't be read: a new folder must never stand in for one that wasn't found.
+ */
+async function readForReattach(clicked: RecentSessionRow): Promise<{ row: RecentSessionRow; def: AgentDefinition }> {
+    const agent = clicked.instance_name || clicked.definition_name;
+    const unread = (reason: string) => new Error(t("agentPicker.notices.reopenUnread", { agent, reason }));
+    const [listed, defs] = await Promise.all([
+        RpcApi.ListRecentSessionsCommand(TabRpcClient, { definition_id: clicked.definition_id }),
+        RpcApi.ListAgentDefinitionsCommand(TabRpcClient),
+    ]).catch((e) => {
+        throw unread(e instanceof Error ? e.message : String(e));
+    });
+    const rows = listed.rows.filter((r) => r.definition_id === clicked.definition_id);
+    const row = rows.find((r) => r.instance_id === clicked.instance_id) ?? rows[0];
+    const def = defs.find((a) => a.id === clicked.definition_id);
+    const missed = listed.degraded.filter((source) => RUN_SOURCES.includes(source));
+    if (!row || !def) throw missed.length > 0 ? unread(missed.join(", ")) : new Error(t("agentPicker.notices.reopenGone", { agent }));
+    // "Never ran" is believed only when nothing that could say otherwise is missing.
+    if (!row.working_directory?.trim() && !hasRun(row) && missed.length > 0) throw unread(missed.join(", "));
+    return { row, def };
+}
+
+function hasRun(row: RecentSessionRow): boolean {
+    return !!row.block_id_hint || !!row.session_id || row.has_snapshot;
+}
+
+/**
+ * The folder a My agents row opens in: its saved one, else srv's default. A row with none that has run was only ever opened
+ * by agents (`agent.open`), there, and would otherwise start in a new, empty folder. One that never ran has no folder yet:
+ * `undefined` lets the launch give it a free one, not what a deleted agent of the same name left in the default.
+ */
+function reattachFolder(row: RecentSessionRow, def: AgentDefinition): string | undefined {
+    const saved = row.working_directory?.trim();
+    if (saved) return saved;
+    return hasRun(row) ? `~/.agentmux/agents/${pathSlug(def.name)}` : undefined;
+}
+
+/** The fork of a row's agent. One that is to carry the row's conversation says so before anything is made: srv makes
+ *  nothing when a locked keyring would leave its history behind. */
+async function forkFromRow(def: AgentDefinition, row: RecentSessionRow, branchLabel: string) {
+    const providerId = row.session_id ? (getProvider(await resolveEffectiveLaunchProvider(def))?.id ?? "") : "";
+    return RpcApi.ForkAgentDefinitionCommand(TabRpcClient, {
+        source_id: row.definition_id,
+        branch_label: branchLabel,
+        ...(forkCarriesHistory(row.session_id ?? "", providerId) ? { carries_history: true } : {}),
+    });
+}
+
+/**
+ * Copies the row's history into its fork, when it has one, and writes on the pane why not. That is done before the
+ * launch, which may be held for the person (`shared-folder-ask.ts`): the note shows once the pane holds the fork.
+ */
+async function copyRowHistory(blockId: string, forkedDef: AgentDefinition, row: RecentSessionRow): Promise<void> {
+    if (!row.session_id) return;
+    const providerId = getProvider(await resolveEffectiveLaunchProvider(forkedDef))?.id ?? "";
+    await noteForkPane(blockId, forkedDef.id, await copyForkHistory(forkedDef.id, row.definition_id, row.session_id, providerId));
+}
 
 /**
  * What a launch leaves in the picker: why it aborted (identity M4b-3: its row could not be recorded), and a launch held
@@ -71,7 +138,7 @@ function createLaunchNotices(model: AgentViewModel, setLaunching: (id: string | 
             await model.launchAgentDefinition(agent, overrides, targetBlockId, targetTabId);
             take();
         } catch (e) {
-            setLaunchError(e instanceof Error ? e.message : String(e));
+            setLaunchError(refusalWords(e instanceof Error ? e.message : String(e)));
         } finally {
             setLaunching(null);
         }
@@ -128,25 +195,25 @@ export function createPickerLaunch(
     // launchAgentDefinition directly with `continueOfInstanceId +
     // workDirOverride`. That keeps the continuation path single-sourced:
     // same backend RPCs, same CreateAgentInstance lineage, same env
-    // injection. If the row's definition no longer exists (rare, but
-    // possible if the user deleted it), it logs and does nothing.
+    // injection. The agent and its row are read again first; when they
+    // can't be, or the agent is gone, the picker says so and starts nothing.
     // See: MyAgentsList.tsx file header for the full mechanism
     // discussion.
-    const handleReattach = async (row: RecentSessionRow) => {
-        const def = agents().find((a) => a.id === row.definition_id);
-        if (!def) {
-            // Definition gone — log + no-op rather than spawn into a
-            // missing definition. The frontend logger forwards to the
-            // sidecar so this shows up in muxlog. Surfacing a toast is
-            // a UX polish follow-up; for the cascade-recovery flow,
-            // not crashing the picker is the priority.
-            // eslint-disable-next-line no-console
-            console.warn(`recent-session reattach: definition ${row.definition_id} not found`);
+    const handleReattach = async (clicked: RecentSessionRow) => {
+        setLaunching(clicked.definition_id);
+        const openBlockId = props.model.blockId;
+        beginAgentOpen(openBlockId, clicked.definition_name, "my-agents");
+        const fresh = await readForReattach(clicked).catch((e: Error) => {
+            props.model.launchError = e.message;
+            return null;
+        });
+        if (!fresh) {
+            finishAgentOpen(openBlockId, "failed");
+            takeLaunchError();
+            setLaunching(null);
             return;
         }
-        setLaunching(def.id);
-        const openBlockId = props.model.blockId;
-        beginAgentOpen(openBlockId, def.name, "my-agents");
+        const { row, def } = fresh;
         // The person opened it from My Agents: the resumed agent opens with its update.
         noteOpenedByPerson(def.id);
         try {
@@ -173,7 +240,7 @@ export function createPickerLaunch(
                 ),
                 bundleId: row.memory_id,
                 continueOfInstanceId: row.instance_id,
-                workDirOverride: row.working_directory,
+                workDirOverride: reattachFolder(row, def),
                 // Carry the CLI-emitted session id forward so the new
                 // block's spawn sees `--resume <sid>` on the FIRST
                 // turn — otherwise the CLI starts a fresh session
@@ -201,19 +268,13 @@ export function createPickerLaunch(
         if (!def) return;
         setLaunching(row.definition_id);
         try {
-            const forkedDef = await RpcApi.ForkAgentDefinitionCommand(TabRpcClient, {
-                source_id: row.definition_id,
-                branch_label: branchLabel,
-            });
+            const forkedDef = await forkFromRow(def, row, branchLabel);
             // refreshOpenDefinitions after fork so the new def won't
             // also show as "active" before it's actually launched.
             refreshOpenDefinitions();
             // A fork is an exact copy: its pane opens with the parent's
             // history, when it continues the parent's conversation.
-            if (row.session_id) {
-                const providerId = getProvider(await resolveEffectiveLaunchProvider(forkedDef))?.id ?? "";
-                await copyForkHistory(forkedDef.id, row.definition_id, row.session_id, providerId);
-            }
+            await copyRowHistory(props.model.blockId, forkedDef, row);
             await props.model.launchAgentDefinition(forkedDef, {
                 instanceName: branchLabel,
                 agentType: (forkedDef.agent_type as "host" | "container") || "host",
@@ -251,11 +312,9 @@ export function createPickerLaunch(
         }
     };
 
-    // The agent may be in another window tab, or a background tab of a
-    // multi-tab pane: revealBlock switches to it (SPEC_REVEAL_BLOCK_ONE_PATH_2026_09_27.md).
-    const handleSwitchToExisting = (blockId: string): void => {
-        void revealBlock(blockId, { source: "picker" });
-    };
+    // The agent may be in another window tab, a background tab of a multi-tab pane, or parked: see agent-switch.ts.
+    const handleSwitchToExisting = (blockId: string): Promise<SwitchToExistingResult> =>
+        switchToExistingAgent(blockId);
 
     // My Agents row menu → View History (docs/specs/SPEC_AGENT_DELETE_2026_09_16.md
     // §4.3). openOrFocusHistoryTab needs a "current pane" to push the

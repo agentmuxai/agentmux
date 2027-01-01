@@ -105,6 +105,48 @@ jobs:
           # GITHUB_TOKEN (read-only per this job's `permissions:` block)
           # and fail every run.
           persist-credentials: false
+        id: checkout_main_full_history
+        continue-on-error: true
+      - name: Wait before retrying Checkout main (full history)
+        if: steps.checkout_main_full_history.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Checkout main (full history)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          # actions/checkout otherwise leaves a git-config extraheader
+          # (Authorization: token <GITHUB_TOKEN>) for github.com that
+          # silently overrides the URL-embedded TAG_TOKEN credential
+          # used by the push step below — a well-known checkout gotcha for
+          # any job that needs to push with a different identity than the
+          # default token. Without this, the push would authenticate as
+          # GITHUB_TOKEN (read-only per this job's `permissions:` block)
+          # and fail every run.
+          persist-credentials: false
+        id: retry_checkout_main_full_history
+        if: steps.checkout_main_full_history.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Checkout main (full history) attempt
+        if: steps.retry_checkout_main_full_history.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Checkout main (full history) attempt
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          # actions/checkout otherwise leaves a git-config extraheader
+          # (Authorization: token <GITHUB_TOKEN>) for github.com that
+          # silently overrides the URL-embedded TAG_TOKEN credential
+          # used by the push step below — a well-known checkout gotcha for
+          # any job that needs to push with a different identity than the
+          # default token. Without this, the push would authenticate as
+          # GITHUB_TOKEN (read-only per this job's `permissions:` block)
+          # and fail every run.
+          persist-credentials: false
+        if: steps.retry_checkout_main_full_history.outcome == 'failure'
 
       - name: Find latest pending release commit and tag it if needed
         env:

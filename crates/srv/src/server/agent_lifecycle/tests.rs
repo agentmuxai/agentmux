@@ -230,6 +230,38 @@ async fn the_sweep_stops_nothing_with_the_setting_off_and_nothing_that_is_not_ye
     blockcontroller::delete_controller(&block);
 }
 
+/// A worker that ended its turn on a long background command is not stopped as idle: it would never be woken when the
+/// command ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_sweep_keeps_an_agent_that_waits_on_its_background_command() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let block = parked_running(&state, &tabs[0], "ag-background").await;
+    set_limits(&state, 12);
+    let mut row = state.mstore.get::<obj::Block>(&block).unwrap().unwrap();
+    row.meta.insert(META_IDLE_STOP_MINUTES.to_string(), serde_json::json!(0.000001));
+    state.mstore.update(&mut row).unwrap();
+    let now = agentmux_common::time::now_ms();
+    // Past the 30 minutes a row with no pid is shown for, inside the time it keeps its agent.
+    state.mstore.background_task_observe("call-1", &block, "cargo build", now - 45 * 60_000, now).unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+
+    assert_eq!(sweep_once(&state).await, 0, "it waits on the command");
+    assert!(!was_stopped(&state, &block));
+    blockcontroller::delete_controller(&block);
+}
+
+/// A dev server left running does not keep its agent for good.
+#[tokio::test]
+async fn a_background_command_keeps_its_agent_only_so_long() {
+    let state = test_state();
+    let now = agentmux_common::time::now_ms();
+    let mut agent = live(true, AgentState::Idle, 0);
+    agent.block_id = "block-server".into();
+    state.mstore.background_task_observe("call-2", "block-server", "npm run dev", now - 5 * 60 * 60_000, now).unwrap();
+    assert_eq!(exempt(&state, &agent), None);
+}
+
 /// Starts admitted a moment apart count each other until the first is seen running, so a burst cannot
 /// each see room that the others are already using.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -263,11 +295,12 @@ async fn over_the_commit_limit_one_agent_is_stopped_not_every_idle_one() {
     }
 }
 
-/// One stop frees about 1 GB of commit: a shortfall past that is not worth an agent's process.
+/// One stop frees about 0.25 GB of commit: a shortfall past that is not worth an agent's process.
 #[test]
 fn one_stop_is_enough_only_when_the_shortfall_is_within_what_it_frees() {
     assert_eq!(one_stop_brings_commit_down(86.0, 85.0, None), Ok(()), "no total, no way to tell: the stop goes ahead");
-    assert_eq!(one_stop_brings_commit_down(86.0, 85.0, Some(50.0)), Ok(()), "0.5 GB short");
+    assert_eq!(one_stop_brings_commit_down(86.0, 85.0, Some(20.0)), Ok(()), "0.2 GB short");
+    assert!(one_stop_brings_commit_down(86.0, 85.0, Some(50.0)).is_err(), "0.5 GB short is past what one stop frees");
     let err = one_stop_brings_commit_down(89.0, 85.0, Some(90.0)).unwrap_err();
     assert!(err.starts_with("capacity: memory commit is at 89% (the limit is 85%)"), "{err}");
     assert!(err.contains("about 3.6 GB has to be freed") && err.contains("no agent was stopped"), "{err}");
@@ -288,7 +321,7 @@ fn the_note_to_a_leader_names_the_agent_why_and_what_it_was_doing() {
     assert!(!stop_note("Loap", "QTest", "why", Some("   ")).contains("working on"));
 }
 
-/// The operator's case on narko (commit 86-89% against 85%): an idle agent was stopped for a start that
+/// The operator's case on niche (commit 86-89% against 85%): an idle agent was stopped for a start that
 /// still did not happen. With the shortfall past what one stop frees, nobody is stopped.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stop_that_cannot_free_enough_is_not_made() {
@@ -314,7 +347,7 @@ async fn a_stop_that_can_free_enough_is_made() {
     let blocks = [parked_running(&state, &tabs[0], "ag-enough-1").await, parked_running(&state, &tabs[0], "ag-enough-2").await];
     set_limits(&state, 99);
 
-    let err = admit_start_with_total(&state, "ag-enough-new", || Some(86.0), || Some(50.0)).await.unwrap_err();
+    let err = admit_start_with_total(&state, "ag-enough-new", || Some(86.0), || Some(20.0)).await.unwrap_err();
 
     assert!(err.contains("did not bring it down"), "the figure stayed up, so it stops there: {err}");
     assert_eq!(blocks.iter().filter(|b| was_stopped(&state, b)).count(), 1);
@@ -355,7 +388,7 @@ async fn the_start_check_says_why_and_stops_nobody() {
 
     let why = start_blocked_with(&state, "ag-check-new", || Some(89.0), || Some(96.0)).expect("a stop of one cannot free 3.8 GB");
     assert!(why.starts_with("capacity: memory commit is at 89%") && why.contains("no agent was stopped"), "{why}");
-    assert_eq!(start_blocked_with(&state, "ag-check-new", || Some(86.0), || Some(50.0)), None, "one stop covers 0.5 GB");
+    assert_eq!(start_blocked_with(&state, "ag-check-new", || Some(86.0), || Some(20.0)), None, "one stop covers 0.2 GB");
     assert_eq!(start_blocked_with(&state, "ag-check-new", || Some(40.0), || Some(96.0)), None, "under the limit");
     assert!(blocks.iter().all(|b| !was_stopped(&state, b)), "the check stopped an agent");
     admit_start_with(&state, "ag-check-new", || None).await.expect("and it claimed no room: the real start is admitted");
@@ -517,4 +550,44 @@ async fn a_batch_is_refused_whole_over_the_commit_limit_and_off_it_is_admitted()
     assert!(err.starts_with("capacity: memory commit is at 99%") && err.contains("none of the 2 asked would start"), "{err}");
     admit_batch_with(&state, &wanted(&["c1", "c2"]), true, || Some(10.0)).await.expect("under the limit");
     release_batch(&state, &wanted(&["c1", "c2"]));
+}
+
+#[test]
+fn a_definitions_idle_timeout_is_never_its_own_minutes_or_the_hosts_window() {
+    assert_eq!(definition_idle_override(-1), Some(None), "-1 never stops it");
+    assert_eq!(definition_idle_override(0), None, "0 is every definition's default: the host's window decides");
+    assert_eq!(definition_idle_override(30), Some(Some(1_800_000)), "its own 30 minutes");
+    let now = 10_000_000_u64;
+    let mut never = live(true, AgentState::Idle, 0);
+    never.idle_override = definition_idle_override(-1);
+    assert!(!never.evictable() && !never.idle_expired(now, Some(3_600_000)), "a never-stop agent is not stopped by the host window");
+    let mut own = live(true, AgentState::Idle, now - 1_800_000);
+    own.idle_override = definition_idle_override(30);
+    assert!(own.idle_expired(now, Some(7_200_000)), "its 30 minutes, not the host's two hours");
+}
+
+/// The lead of a worker the sweep stops is told, in a note that waits for the lead's next turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_lead_of_a_worker_stopped_as_idle_is_told() {
+    use crate::registry::{AgentSeat, DefinitionStore};
+    let state = test_state();
+    let definitions = tempfile::tempdir().unwrap();
+    let registry = DefinitionStore::open(definitions.path().join("definitions")).unwrap();
+    state.mstore.set_def_registry(std::sync::Arc::new(registry));
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let (lead, worker) = (uuid::Uuid::new_v4().to_string(), uuid::Uuid::new_v4().to_string());
+    let lead_block = seed_agent_block(&state, &tabs[0], &lead).await;
+    let block = parked_running(&state, &tabs[0], &worker).await;
+    let seat = AgentSeat { role: "worker".into(), lead: Some(lead.clone()), ..AgentSeat::default() };
+    state.mstore.agent_seat_set(&worker, Some(&seat)).unwrap();
+    set_limits(&state, 12);
+    let mut row = state.mstore.get::<obj::Block>(&block).unwrap().unwrap();
+    row.meta.insert(META_IDLE_STOP_MINUTES.to_string(), serde_json::json!(0.000001));
+    state.mstore.update(&mut row).unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+
+    assert_eq!(sweep_once(&state).await, 1);
+    let key = format!("idle-stop:{worker}");
+    assert!(crate::backend::reactive::held_notes::holds(&lead_block, &key), "held for the lead's next turn");
+    blockcontroller::delete_controller(&block);
 }

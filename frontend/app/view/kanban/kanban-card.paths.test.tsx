@@ -38,8 +38,13 @@ vi.mock("@/app/agent-model/seat-format", () => ({
 }));
 vi.mock("@/app/store/global", () => ({
     MOS: { getMuxObjectAtom: (id: string) => () => blocks[id.replace(/^block:/, "")] },
+    lanInstancesAtom: () => [],
 }));
 
+import { deriveBuiltin } from "@/app/backdrop/builtins";
+import type { ResolvedBackdrop } from "@/app/backdrop/meta";
+import { PaneBackdropContext } from "@/app/backdrop/pane-fit";
+import { contrastRatio } from "@/app/block/pane-color-scheme";
 import { kanbanCardItemType } from "@/app/drag/drag-types";
 import { AgentChip, agentStateWords, agentTone, KanbanCard, UntrackedCard } from "./kanban-card";
 import type { KanbanAgent, KanbanAgentState, KanbanCardFields, KanbanTask } from "./kanban-types";
@@ -169,6 +174,19 @@ describe("agent state words and tones", () => {
 });
 
 describe("KanbanCard: the card", () => {
+    it("moves its agent's edge to read on the pane's backdrop", () => {
+        colorOf.mockReturnValue("#fde047");
+        const derived = deriveBuiltin("yellow", "light")!;
+        const claimed = task(5, "claimed", { claimed_by: "Naki-2" });
+        const { container } = render(() => (
+            <PaneBackdropContext.Provider value={() => ({ id: "yellow", derived }) as unknown as ResolvedBackdrop}>
+                <KanbanCard task={claimed} now={NOW} agents={[]} onOpen={() => {}} />
+            </PaneBackdropContext.Provider>
+        ));
+        const edge = container.querySelector<HTMLElement>(".kanban-card")!.style.getPropertyValue("--kanban-agent-color");
+        for (const layer of Object.values(derived.surfaces)) expect(contrastRatio(edge, layer)).toBeGreaterThanOrEqual(4.5);
+    });
+
     it("is a button named for its task, with its number and title", () => {
         const { card } = mount(task(5, "open"));
         expect(card.getAttribute("role")).toBe("button");
@@ -678,23 +696,23 @@ describe("KanbanCard: its pills", () => {
 });
 
 describe("KanbanCard: the foot", () => {
-    it("says who asked for it and how long since it moved", () => {
+    it("says how long since it moved, and nothing of who asked when that was you", () => {
         const { container } = mount(task(5, "open", {}, { requested_by_kind: "operator" }), { now: NOW });
-        const foot = container.querySelector(".kanban-card__foot") as HTMLElement;
-        expect(foot.children[0]).toHaveTextContent(/^from you$/);
-        expect(foot.children[1]).toHaveTextContent(/^5m$/);
-        expect(foot.children[1].getAttribute("data-hover-tip")).toMatch(/^Last moved 5 minutes ago, .*\d/);
+        const age = container.querySelector(".kanban-card__age") as HTMLElement;
+        expect(container.querySelector(".kanban-card__foot")).toBeNull();
+        expect(age).toHaveTextContent(/^5m$/);
+        expect(age.getAttribute("data-hover-tip")).toMatch(/^Last moved 5 minutes ago, .*\d/);
     });
 
     it("counts a card moved days or weeks ago in days or weeks, and the tooltip says so in words", () => {
         const DAY = 24 * 3_600_000;
         const days = mount(task(5, "open", { updated_at: NOW - 8 * DAY - 6 * 3_600_000 }), { now: NOW });
-        const dayAge = days.container.querySelectorAll(".kanban-card__foot span")[1] as HTMLElement;
+        const dayAge = days.container.querySelector(".kanban-card__age") as HTMLElement;
         expect(dayAge).toHaveTextContent(/^8d$/);
         expect(dayAge.getAttribute("data-hover-tip")).toMatch(/^Last moved 8 days ago, /);
         cleanup();
         const weeks = mount(task(6, "open", { updated_at: NOW - 51 * DAY }), { now: NOW });
-        const weekAge = weeks.container.querySelectorAll(".kanban-card__foot span")[1] as HTMLElement;
+        const weekAge = weeks.container.querySelector(".kanban-card__age") as HTMLElement;
         expect(weekAge).toHaveTextContent(/^7w$/);
         expect(weekAge.getAttribute("data-hover-tip")).toMatch(/^Last moved 7 weeks ago, /);
         expect(weekAge).toHaveClass("kanban-card__age");
@@ -702,27 +720,27 @@ describe("KanbanCard: the foot", () => {
 
     it("says an agent asked, by name", () => {
         const { container } = mount(task(5, "open", {}, { requested_by_kind: "agent", requested_by: "Amy" }));
-        expect(container.querySelector(".kanban-card__foot span")).toHaveTextContent(/^from Amy$/);
+        expect(container.querySelector(".kanban-card__foot")).toHaveTextContent(/^from Amy$/);
     });
 
     it("counts the age from now, and never below nothing", () => {
         const fresh = mount(task(5, "open", { updated_at: NOW + 5 * MIN }), { now: NOW });
-        expect(fresh.container.querySelectorAll(".kanban-card__foot span")[1]).toHaveTextContent(/^0s$/);
+        expect(fresh.container.querySelector(".kanban-card__age") as HTMLElement).toHaveTextContent(/^0s$/);
         cleanup();
         const old = mount(task(6, "open", { updated_at: NOW - 3 * 3_600_000 }), { now: NOW });
-        expect(old.container.querySelectorAll(".kanban-card__foot span")[1]).toHaveTextContent(/^3h$/);
+        expect(old.container.querySelector(".kanban-card__age") as HTMLElement).toHaveTextContent(/^3h$/);
     });
 
     it("counts the age from when it last moved, not from when it was made", () => {
         const { container } = mount(task(5, "open", { created_at: NOW - 5 * 3_600_000, updated_at: NOW - 2 * MIN }), {
             now: NOW,
         });
-        expect(container.querySelectorAll(".kanban-card__foot span")[1]).toHaveTextContent(/^2m$/);
+        expect(container.querySelector(".kanban-card__age") as HTMLElement).toHaveTextContent(/^2m$/);
     });
 
     it("follows the clock it is given", () => {
         const { container } = mount(task(5, "open", { updated_at: 1000 }), { now: 1000 + 42_000 });
-        expect(container.querySelectorAll(".kanban-card__foot span")[1]).toHaveTextContent(/^42s$/);
+        expect(container.querySelector(".kanban-card__age") as HTMLElement).toHaveTextContent(/^42s$/);
     });
 });
 

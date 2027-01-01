@@ -49,7 +49,7 @@ export interface SelectionDeps {
     /** Read the state back and compare it with the intent. */
     verify(tabId: string, blockId: string, caret: boolean): VerifyOutcome;
     /** Ask another window to show it, and say how that went. */
-    handoff(blockId: string): Promise<{ outcome: RemoteOutcome; reason?: string }>;
+    handoff(blockId: string, requireRaised?: boolean): Promise<{ outcome: RemoteOutcome; reason?: string }>;
     /** The locate flash. */
     flash(blockId: string): void;
     /** The quiet notice for a pane that could not be shown. */
@@ -99,6 +99,8 @@ interface SelectionRequest {
     localOnly?: boolean;
     /** No failure notice (the window that handed the request over tells the user). */
     quiet?: boolean;
+    /** Another window's reveal counts only when that window was actually brought to the front. */
+    requireRaised?: boolean;
 }
 
 interface SelectionRunner {
@@ -130,6 +132,19 @@ function layoutWatch(deps: SelectionDeps, tabId: string, blockId: string, end: (
         inserted = !!deps.adoptUnplaced?.(tabId, blockId);
         if (!inserted && deps.cannotBePlaced?.(tabId, blockId)) return ended({ type: "blockGone", unplaced: true });
         return inserted && deps.layoutHas(tabId, blockId) && ended({ type: "layoutReady" });
+    };
+}
+
+function intentOf(req: SelectionRequest, id: number): Intent {
+    return {
+        id,
+        blockId: req.blockId,
+        source: req.source ?? "unknown",
+        tabHint: req.tabHint,
+        focusCaret: req.focusCaret !== false,
+        localOnly: req.localOnly === true,
+        quiet: req.quiet === true,
+        ...(req.requireRaised ? { requireRaised: true } : {}),
     };
 }
 
@@ -257,8 +272,14 @@ export function createSelectionRunner(deps: SelectionDeps, trace: SelectionTrace
                 );
                 return;
             case "handoff":
-                deps.handoff(effect.blockId).then(
-                    (done) => dispatch({ type: "remoteDone", intentId: effect.intentId, ...done }),
+                deps.handoff(effect.blockId, effect.requireRaised).then(
+                    (done) =>
+                        dispatch({
+                            type: "remoteDone",
+                            intentId: effect.intentId,
+                            outcome: done.outcome,
+                            reason: done.reason,
+                        }),
                     (e) => dispatch({ type: "effectFailed", intentId: effect.intentId, detail: String(e) })
                 );
                 return;
@@ -286,15 +307,7 @@ export function createSelectionRunner(deps: SelectionDeps, trace: SelectionTrace
 
     return {
         select(req) {
-            const intent: Intent = {
-                id: ++nextId,
-                blockId: req.blockId,
-                source: req.source ?? "unknown",
-                tabHint: req.tabHint,
-                focusCaret: req.focusCaret !== false,
-                localOnly: req.localOnly === true,
-                quiet: req.quiet === true,
-            };
+            const intent: Intent = intentOf(req, ++nextId);
             startedAt.set(intent.id, deps.now());
             const result = new Promise<SelectionResult>((resolve) => waiting.set(intent.id, resolve));
             dispatch({ type: "select", intent });

@@ -410,6 +410,24 @@ fn a_new_status_line_is_something_the_agent_did() {
 }
 
 #[test]
+fn an_idle_holder_is_listed_unless_its_line_says_what_it_waits_for() {
+    const HOUR: u64 = 60 * MIN;
+    let line = |state: &str, at: u64| live_phrase::declared_of(&status_meta(live_phrase::set_meta("A line", Some(state), live_phrase::SRC_AGENT, at as i64)));
+    let now = T0 + 30 * HOUR;
+    let quiet = idle(now - 3 * HOUR);
+    assert_eq!(idle_unexplained(&quiet, None, now, 2 * HOUR), Some(3 * HOUR));
+    assert_eq!(idle_unexplained(&quiet, line("working", now - 3 * HOUR).as_ref(), now, 2 * HOUR), Some(3 * HOUR), "a working line explains nothing");
+    assert_eq!(idle_unexplained(&quiet, line("waiting", now - 3 * HOUR).as_ref(), now, 2 * HOUR), None);
+    assert_eq!(idle_unexplained(&quiet, line("blocked", now - 25 * HOUR).as_ref(), now, 2 * HOUR), Some(3 * HOUR), "a day-old line no longer counts");
+    assert_eq!(idle_unexplained(&idle(now - HOUR), None, now, 2 * HOUR), None, "not idle long enough");
+    assert_eq!(idle_unexplained(&running(now - 3 * HOUR), None, now, 2 * HOUR), None, "a turn is running");
+    assert_eq!(idle_unexplained(&idle(0), None, now, 2 * HOUR), None, "nothing is known of it");
+    let building = |since: u64| Reading { background: true, ..idle(now - since) };
+    assert_eq!(idle_unexplained(&building(3 * HOUR), None, now, 2 * HOUR), None, "its own command is still running");
+    assert_eq!(idle_unexplained(&building(9 * HOUR), None, now, 2 * HOUR), Some(9 * HOUR));
+}
+
+#[test]
 fn a_waiting_line_with_a_time_stops_the_clock_and_it_runs_again_from_the_end() {
     let line = status_meta(live_phrase::set_meta_waiting("Waiting for the build", live_phrase::SRC_AGENT, T0 as i64, 40));
     let (mut w, l) = (Watch::default(), lim());
@@ -647,4 +665,30 @@ fn a_lead_on_another_machine_is_sent_a_note_only_at_the_sweep_that_tells() {
     assert_eq!(sent.get(), 1);
     assert!(told_both(false, || panic!("nobody here watches"), || sent.set(sent.get() + 1)), "no watcher here, only the remote lead");
     assert_eq!(sent.get(), 2);
+}
+
+#[test]
+fn time_the_computer_slept_is_not_an_agents_silence() {
+    const HOUR: u64 = 60 * 60_000;
+    let mut watch = Watch::default();
+    watch.look(HOUR);
+    assert_eq!(watch.step("a", running(HOUR), &lim(), HOUR), None);
+    watch.look(HOUR + 30_000);
+    // The lid is closed for eight hours, and the sweep runs before the agent writes again.
+    let woke = 9 * HOUR;
+    watch.look(woke);
+    assert_eq!(watch.step("a", running(HOUR), &lim(), woke), None);
+    assert_eq!(watch.quiet_since("a", true, false, &lim(), woke), None);
+    // Silence after the wake still counts.
+    let later = woke + lim().running_ms + lim().escalate_ms;
+    assert!(matches!(watch.step("a", running(HOUR), &lim(), later), Some(Action::Tell { running: true, .. })));
+}
+
+#[test]
+fn a_sweep_on_time_or_a_little_late_is_not_a_sleep() {
+    let every = std::time::Duration::from_secs(30);
+    assert_eq!(time_asleep(None, 5_000_000, every), 0);
+    assert_eq!(time_asleep(Some(1_000_000), 1_030_000, every), 0);
+    assert_eq!(time_asleep(Some(1_000_000), 1_150_000, every), 0);
+    assert_eq!(time_asleep(Some(1_000_000), 1_630_000, every), 600_000);
 }

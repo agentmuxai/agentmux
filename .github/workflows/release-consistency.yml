@@ -39,6 +39,24 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying Checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Checkout
+        uses: actions/checkout@v4
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout.outcome == 'failure'
 
       - name: Setup Node
         uses: actions/setup-node@v4

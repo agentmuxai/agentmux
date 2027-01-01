@@ -91,6 +91,14 @@ export const ADVANCED_SETTINGS = {
         groupKey: "settings.advanced.group.agentPanes",
         keywords: ["spend", "cap", "budget", "dollars", "anthropic", "api key", "key account", "stopped", "402", "model:spend_cap_usd:anthropic"],
     }),
+    agyVertexSpend: settingEntry({
+        id: "advanced.agy_vertex_spend",
+        labelKey: "settings.advanced.agyVertexSpend.label",
+        descriptionKey: "settings.advanced.agyVertexSpend.description",
+        section: "advanced",
+        groupKey: "settings.advanced.group.agentPanes",
+        keywords: ["agy", "antigravity", "vertex", "google cloud", "billing", "project", "owner", "spend", "cap", "budget"],
+    }),
     previewSkidNotches: settingEntry({
         id: "advanced.preview_skid_notches",
         labelKey: "settings.advanced.previewSkidNotches.label",
@@ -98,6 +106,14 @@ export const ADVANCED_SETTINGS = {
         section: "advanced",
         groupKey: "settings.advanced.group.agentPanes",
         keywords: ["scroll", "wheel", "notches", "tool preview", "edge", "agent:previewskidnotches"],
+    }),
+    toolRowLineHeight: settingEntry({
+        id: "advanced.tool_row_line_height",
+        labelKey: "settings.advanced.toolRowLineHeight.label",
+        descriptionKey: "settings.advanced.toolRowLineHeight.description",
+        section: "advanced",
+        groupKey: "settings.advanced.group.agentPanes",
+        keywords: ["line height", "tool call", "tool rows", "density", "compact", "spacing", "agent:toolrowlineheight"],
     }),
     containerMemory: settingEntry({
         id: "advanced.container_memory",
@@ -211,6 +227,14 @@ export const ADVANCED_SETTINGS = {
         groupKey: "settings.advanced.group.history",
         keywords: ["history", "storage", "disk space", "retention", "conversations", "audit", "how long", "delete history"],
         opens: openHistoryStorage,
+    }),
+    sentFiles: settingEntry({
+        id: "advanced.sent_files",
+        labelKey: "settings.advanced.sentFiles.label",
+        descriptionKey: "settings.advanced.sentFiles.description",
+        section: "advanced",
+        groupKey: "settings.advanced.group.history",
+        keywords: ["sent files", "attachments", "disk space", "storage", "clean up", "free space", "images", "documents"],
     }),
     moveIn: settingEntry({
         id: "advanced.move_in",

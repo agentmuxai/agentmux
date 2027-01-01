@@ -111,6 +111,11 @@ pub(crate) fn create_agent_instance(
             cmd.definition_id
         ));
     }
+    // A window that still shows a deleted instruction set may launch with it: as with one that never was, none is bound.
+    let memory_id = match state.id_store.bundle_is_deleted(&cmd.memory_id) {
+        Ok(true) => String::new(),
+        _ => cmd.memory_id,
+    };
     let now = agentmux_common::time::now_ms();
     let inst = AgentInstance {
         id: uuid::Uuid::new_v4().to_string(),
@@ -128,7 +133,7 @@ pub(crate) fn create_agent_instance(
         // singleton (no override; the resolver returns
         // immediately on either "" or "blank").
         identity_id: cmd.identity_id,
-        memory_id: cmd.memory_id,
+        memory_id,
         // v8: named-agent continuation. instance_name +
         // working_directory come from the launch
         // overrides via CommandCreateAgentInstanceData
@@ -212,22 +217,23 @@ pub(crate) async fn delete_agent_instance(
     state: &AppState,
     cmd: CommandDeleteAgentInstanceData,
 ) -> Result<DeleteAgentInstanceResult, String> {
-    // An agent's delete also deletes its parked block, and stops it (as `deleteagent` does).
-    crate::sagas::park_agents::delete_parked_blocks_of(state, &cmd.id).await;
-    // Read the row first so we can emit a scoped event after.
-    let definition_id = state
-        .mstore
-        .instance_get(&cmd.id)
-        .map_err(|e| format!("deleteagentinstance: {e}"))?
-        .map(|i| i.definition_id);
+    // Read the row first so block teardown only runs for a local instance, and so we can emit a scoped event after.
+    let instance = state.mstore.instance_get(&cmd.id).map_err(|e| format!("deleteagentinstance: {e}"))?;
+    let definition_id = instance.as_ref().map(|i| i.definition_id.clone());
     let slug = state.mstore.agent_def_get(&cmd.id).ok().flatten().map(|d| d.slug).unwrap_or_default();
+    if instance.is_some() {
+        // Close every block of it (a visible pane or a parked block) and drop its registrations.
+        crate::sagas::park_agents::delete_blocks_of_agent(state, &cmd.id).await?;
+    }
+    // Unconditional: `instance_delete` also retires a cross-channel definition with no local row and
+    // sweeps leftover registry/dependent data, so a cross-channel or retried delete must still converge.
     let deleted = state
         .mstore
         .instance_delete(&cmd.id)
         .map_err(|e| format!("deleteagentinstance: {e}"))?;
     // The same delete as `deleteagent`, so the same follow-up: an agent that is gone leaves no job running.
     if deleted {
-        crate::server::cron_authority::pause_jobs_of(state, &cmd.id, &slug);
+        crate::server::cron_authority::pause_jobs_of(state, &cmd.id, &slug, "owner deleted");
     }
     // Unconditional, matching the sibling `deleteagent` handler
     // (ReAgent P1 round 2 on PR #3262). Gating on `deleted`
@@ -567,6 +573,19 @@ mod tests {
         assert!(create_agent_instance(&state, cont).is_ok());
     }
 
+    /// The launch goes on without the set, whose window still showed it.
+    #[tokio::test]
+    async fn create_agent_instance_binds_no_deleted_bundle() {
+        let state = test_state();
+        insert_agent(&state, "inst-m", 0);
+        let rules = serde_json::from_value(serde_json::json!({ "id": "g1", "name": "Rules", "is_global": true })).unwrap();
+        state.id_store.bundle_upsert_with_version(&rules, "armory-ui", "", "human", "{}").unwrap();
+        let launch_with = || create_agent_instance(&state, serde_json::from_value(serde_json::json!({ "definition_id": "inst-m", "memory_id": "g1" })).unwrap()).unwrap().memory_id;
+        assert_eq!(launch_with(), "g1");
+        assert!(state.id_store.bundle_delete("g1").unwrap());
+        assert_eq!(launch_with(), "");
+    }
+
     /// Only the fields the command names change; an unknown id is an error.
     #[tokio::test]
     async fn update_agent_instance_writes_only_the_named_fields() {
@@ -609,5 +628,80 @@ mod tests {
         assert!(del(&inst.id).await.unwrap().deleted);
         assert!(state.mstore.instance_get(&inst.id).unwrap().is_none());
         assert!(!del(&inst.id).await.unwrap().deleted);
+    }
+
+    /// A cross-channel definition has no local `db_agents` row, so the handler must not skip
+    /// `instance_delete` on it: that method retires the shared definition or the overlay keeps serving it.
+    #[tokio::test]
+    async fn delete_agent_instance_retires_a_cross_channel_definition_with_no_local_row() {
+        let state = test_state();
+        let defs = tempfile::tempdir().unwrap();
+        let store = crate::registry::DefinitionStore::open(defs.path().join("definitions")).unwrap();
+        store
+            .upsert(&crate::registry::DefinitionRecord {
+                schema_version: crate::registry::DEF_MAX_SUPPORTED_SCHEMA,
+                data: crate::registry::DefinitionRecordV1 {
+                    id: "cross-agent".to_string(),
+                    name: "Cross".to_string(),
+                    provider: "claude".to_string(),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        state.mstore.set_def_registry(std::sync::Arc::new(store));
+        assert!(state.mstore.instance_get("cross-agent").unwrap().is_none(), "no local row");
+
+        let out = delete_agent_instance(
+            &state,
+            serde_json::from_value(serde_json::json!({ "id": "cross-agent" })).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert!(out.deleted, "retiring the shared definition counts as a delete");
+        assert!(
+            !state.mstore.shared_def_registry().unwrap().exists("cross-agent"),
+            "the global definition must be tombstoned, or the overlay serves it forever"
+        );
+    }
+
+    /// A previous attempt may have removed the local row before cleanup failed; the retry must still
+    /// sweep leftover named-agent registry records instead of returning early.
+    #[tokio::test]
+    async fn delete_agent_instance_sweeps_the_registry_when_the_local_row_is_already_gone() {
+        let state = test_state();
+        let dir = tempfile::tempdir().unwrap();
+        let reg = std::sync::Arc::new(crate::registry::Registry::open(dir.path().join("registry")).unwrap());
+        reg.upsert(&crate::registry::NamedAgentRecord {
+            schema_version: crate::registry::MAX_SUPPORTED_SCHEMA,
+            data: crate::registry::NamedAgentRecordV1 {
+                instance_id: "stale-launch".to_string(),
+                instance_name: "Ghost".to_string(),
+                definition_id: "already-deleted".to_string(),
+                identity_id: None,
+                memory_id: None,
+                session_id: None,
+                working_dir: "ghost".to_string(),
+                source_agents_base: None,
+                created_at_ms: 1,
+                last_launched_at_ms: 1,
+                created_by_version: "0.56.1".to_string(),
+                last_launched_by_version: "0.56.1".to_string(),
+            },
+        })
+        .unwrap();
+        state.mstore.set_registry(reg.clone());
+        assert!(state.mstore.instance_get("already-deleted").unwrap().is_none(), "row already gone");
+
+        let out = delete_agent_instance(
+            &state,
+            serde_json::from_value(serde_json::json!({ "id": "already-deleted" })).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert!(!out.deleted, "nothing local or global was left to delete");
+        assert!(
+            reg.list_active().unwrap().is_empty(),
+            "a retried delete through this RPC must still clear the ghost record"
+        );
     }
 }

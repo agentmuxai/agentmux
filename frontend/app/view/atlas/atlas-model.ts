@@ -11,17 +11,19 @@
 import { readSeatMeta } from "@/app/agent-model/seat-format";
 import { unavailableOfMeta } from "@/app/store/agent-unavailable";
 import { sharedContainerStatus } from "@/app/store/container-status-live";
-import { MOS } from "@/app/store/global";
+import { lanInstancesAtom, MOS } from "@/app/store/global";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
+import { knownSrvPlatform, UI_VERSION } from "@/app/store/srv-info";
 import { awaitsBrowserAnswer, isAwaitingUser } from "@/app/store/swarm-line";
+import { shallowEqual } from "@/app/util/by-key";
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
-import type { SharedAtlas } from "@/types/rpc/SharedAtlas";
+import type { LanInstance } from "@/types/rpc/LanInstance";
 import { parseRuntimeKind, runtimeKindOfBlockMeta } from "@/util/runtime-kind";
 import { createMemo, type Accessor } from "solid-js";
+import { createPacedMemo } from "../agent/typing-pace";
 import { containerRuntimeNote, containersByAgent, orphanContainers } from "./atlas-containers";
 import type { AtlasFlow } from "./atlas-flow";
 import { useAtlasFlows } from "./atlas-flow-store";
-import { redactAtlasGraph, sameSharedAtlas } from "./atlas-share";
 import {
     buildAtlasGraph,
     type AtlasAgent,
@@ -34,7 +36,7 @@ import { useSwarmAgents, type SwarmAgents } from "../swarm/swarm-agent-list";
 import { phaseToDisplayStatus } from "../swarm/swarm-display-status";
 import { remoteAgentKey } from "../swarm/swarm-fleet-targets";
 import type { AgentTreeNode, SwarmViewModel } from "../swarm/swarm-model";
-import { remoteSections, type RemoteAgentState, type RemoteRow } from "../swarm/swarm-remote";
+import { platformLabel, remoteSections, shownVersion, type RemoteAgentState, type RemoteRow } from "../swarm/swarm-remote";
 import { useSwarmSeats } from "../swarm/swarm-seats";
 import { chipStatus } from "../swarm/swarm-status-chip";
 import { t } from "@/app/i18n/i18n";
@@ -176,10 +178,22 @@ function remoteAgent(row: RemoteRow, key: string, agentId: string | null, seat: 
     };
 }
 
+const OS_OF: Record<string, string> = { win32: "windows", darwin: "macos", linux: "linux" };
+
+const versionKey = (host: string, channel: string) => `${host.toLowerCase()}/${channel}`;
+
+/** The AgentMux version each computer on the LAN says it runs, by its name and channel; none where two share both and differ. */
+function lanVersions(peers: readonly LanInstance[]): Record<string, string | undefined> {
+    const out: Record<string, string | undefined> = {};
+    for (const p of peers) {
+        const [key, version] = [versionKey(p.hostname, p.channel), shownVersion(p.version)];
+        out[key] = key in out && out[key] !== version ? undefined : version;
+    }
+    return out;
+}
+
 export interface AtlasData {
     graph: Accessor<AtlasGraph>;
-    /** The map as it is shared with another person (atlas-share.ts). */
-    shared: Accessor<SharedAtlas>;
     /** The Swarm's model: its selection and fleet actions are the map's too. */
     model: SwarmViewModel;
     /** The Swarm's list, for its filter bar. */
@@ -198,13 +212,16 @@ export function useAtlasData(model: SwarmViewModel, ctx: PaneTabHostContext): At
     const swarm = useSwarmAgents(model, ctx);
     const seats = useSwarmSeats(ctx, swarm.keyedRows, swarm.remoteByKey);
 
+    // By itself, and the same for as long as no version changes: a computer on the LAN is heard from every few seconds.
+    const versions = createMemo(() => lanVersions(lanInstancesAtom()), undefined, { equals: shallowEqual });
     const machines = createMemo<AtlasMachine[]>(() => {
         const other = model.otherInstancesAtom();
         const local: AtlasMachine = {
             key: LOCAL_MACHINE,
             title: other?.hostname || t("statusBar.hostPanel.thisComputer"),
             badge: t("atlasModel.thisMachine"),
-            platform: null,
+            platform: platformLabel(OS_OF[knownSrvPlatform() ?? ""]),
+            version: UI_VERSION,
             stale: false,
             seenAtMs: null,
             unnamed: !other?.hostname,
@@ -215,6 +232,7 @@ export function useAtlasData(model: SwarmViewModel, ctx: PaneTabHostContext): At
             badge: s.badge,
             cloud: s.tier === "cloud",
             platform: s.platform,
+            version: s.tier === "lan" ? versions()[versionKey(s.host, s.key.slice(s.key.lastIndexOf("/") + 1))] : undefined,
             stale: s.stale,
             seenAtMs: s.seenAtMs,
         }));
@@ -244,25 +262,30 @@ export function useAtlasData(model: SwarmViewModel, ctx: PaneTabHostContext): At
         }
         return out;
     };
-    const agentList = createMemo<AtlasAgent[]>(() => collectAgents(swarm.filter.shown()));
-
-    // This machine, with what is wrong with its container runtime, if anything.
-    const notedMachines = createMemo(() => {
-        const note = containerRuntimeNote(containerStatus.runtime(), agentList(), containerStatus.containers());
-        return note ? machines().map((m) => (m.key === LOCAL_MACHINE ? { ...m, note } : m)) : machines();
-    });
-    // A container no agent uses matches no filter: with one on, the map is the agents that match.
-    const orphans = createMemo(() => (swarm.filter.shown() ? [] : orphanContainers(containerStatus.containers(), LOCAL_MACHINE)));
+    // The agents and their graph, made again outside the event that changed them and after a pause in typing
+    // (agent/typing-pace.ts): a change to any one agent makes the whole graph, and its layout follows. The filter's
+    // words and the pane coming into view are the person's own, and are applied at once.
+    const drawn = createPacedMemo(
+        () => {
+            const list = collectAgents(swarm.filter.shown());
+            // This machine, with what is wrong with its container runtime, if anything.
+            const note = containerRuntimeNote(containerStatus.runtime(), list, containerStatus.containers());
+            const noted = note ? machines().map((m) => (m.key === LOCAL_MACHINE ? { ...m, note } : m)) : machines();
+            // A container no agent uses matches no filter: with one on, the map is the agents that match.
+            const orphans = swarm.filter.shown() ? [] : orphanContainers(containerStatus.containers(), LOCAL_MACHINE);
+            return { list, graph: buildAtlasGraph(noted, list, { orphans }) };
+        },
+        () => {
+            swarm.filter.query();
+            ctx.visibility();
+        }
+    );
 
     const live = useAtlasFlows();
 
-    const graph = createMemo(() => buildAtlasGraph(notedMachines(), agentList(), { orphans: orphans() }));
-    // What another person is shown: every agent, whatever this pane's Swarm filter hides, and no more than names, states and lines.
-    const shared = createMemo(() => redactAtlasGraph(swarm.filter.shown() ? buildAtlasGraph(notedMachines(), collectAgents(null)) : graph()), undefined, {
-        equals: sameSharedAtlas,
-    });
-    const agents = createMemo(() => new Map(agentList().map((a) => [a.key, a] as const)));
+    const graph = () => drawn().graph;
+    const agents = createMemo(() => new Map(drawn().list.map((a) => [a.key, a] as const)));
     const machineMap = createMemo(() => new Map(machines().map((m) => [m.key, m] as const)));
     const cloudUnavailable = () => model.otherInstancesAtom()?.cloud === "unavailable";
-    return { graph, shared, model, swarm, agents, machines: machineMap, flows: live.flows, cloudUnavailable };
+    return { graph, model, swarm, agents, machines: machineMap, flows: live.flows, cloudUnavailable };
 }

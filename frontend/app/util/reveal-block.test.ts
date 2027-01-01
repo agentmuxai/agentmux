@@ -14,6 +14,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const calls: string[] = [];
+/** What focus_window answers, when a test needs to say the raise did not bring the window to the front. */
+let focusWindowResult: FocusWindowResult | undefined;
 let ws: { oid: string; pinnedtabids: string[]; tabids: string[] } | null;
 let tabs: Record<string, { blockids: string[] }>;
 let models: Record<string, any>;
@@ -28,6 +30,8 @@ let blockReveal: (d: { block_id: string; await_ack?: boolean; open_if_closed?: b
 /** Opening a window on a workspace no window shows: made to fail by a test. */
 let openWorkspaceInNewWindow: (workspaceId: string) => Promise<string>;
 let otherWorkspaces: any[];
+/** srv's list of the agents' panes, with the windows that show each. */
+let openPanes: () => Promise<{ panes: { block_id: string; window_ids: string[] }[] }> = async () => ({ panes: [] });
 /** The window tab the window shows, and the notices the selection machine pushed. */
 const win = vi.hoisted(() => ({ activeTab: "t1", commitDelayMs: 0 }));
 const notices: { title: string; message: string }[] = [];
@@ -43,7 +47,7 @@ vi.mock("@/app/store/global", () => ({
         getObjectValue: (id: string) => tabs[id],
         // Tabs, workspaces and windows share one id space here (makeORef returns the id).
         reloadMuxObject: async (id: string) => {
-            if (id === "win-stale") throw new Error("not found: window win-stale");
+            if (id === "win-stale" || id === "gone") throw new Error(`not found: ${id}`);
             return (
                 tabs[id] ??
             otherWorkspaces.find((w) => w.workspacedata.oid === id)?.workspacedata ??
@@ -55,7 +59,10 @@ vi.mock("@/app/store/global", () => ({
     pushNotification: (n: { title: string; message: string }) => notices.push(n),
     getApi: () => ({
         listWindowInstances: async () => windowInstances,
-        focusWindow: async (label: string) => calls.push(`focusWindow:${label}`),
+        focusWindow: async (label: string) => {
+            calls.push(`focusWindow:${label}`);
+            return focusWindowResult;
+        },
         openWorkspaceInNewWindow: (workspaceId: string) => openWorkspaceInNewWindow(workspaceId),
     }),
 }));
@@ -90,6 +97,7 @@ vi.mock("@/app/store/rpc-api", () => ({
             calls.push(`block.reveal:${d.block_id}`);
             return blockReveal(d);
         },
+        AgentOpenPanesCommand: async () => openPanes(),
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
@@ -107,7 +115,7 @@ vi.mock("@/app/store/services", () => ({
 import { isWorkspaceClosedFailure } from "@/app/selection/reveal-failure";
 import { registerPaneTab } from "@/app/store/pane-tab-registry";
 import { installTrailRunners } from "@/app/store/trail-hooks";
-import { findOpenBlockByView, revealBlock, showBlockInPane, showBlockWithoutFocus, tellRevealFailure } from "./reveal-block";
+import { findOpenBlockByView, isInAWindow, revealBlock, showBlockInPane, showBlockWithoutFocus, tellRevealFailure } from "./reveal-block";
 
 /** A layout model whose one pane holds `members` as tabs. */
 function modelWithPane(nodeId: string, members: string[], magnified?: string, minimized = false) {
@@ -149,6 +157,7 @@ function modelMissingAPane() {
 
 beforeEach(() => {
     calls.length = 0;
+    focusWindowResult = undefined;
     located.length = 0;
     locateOpts.length = 0;
     notices.length = 0;
@@ -316,6 +325,14 @@ describe("findOpenBlockByView — an open pane the component registry does not l
         expect(await findOpenBlockByView("memory")).toBe("m1");
     });
 
+    it("passes over a pane and a window tab that are listed but gone", async () => {
+        ws!.tabids = ["gone", ...ws!.tabids];
+        tabs.t1 = { blockids: ["gone", "m1"] };
+        expect(await findOpenBlockByView("memory")).toBe("m1");
+        expect(await findOpenBlockByView("settings")).toBeNull();
+        expect(await isInAWindow("m1")).toBe(true);
+    });
+
     it("prefers the shown window tab, then looks in the others", async () => {
         win.activeTab = "t2";
         expect(await findOpenBlockByView("memory")).toBe("m2");
@@ -422,6 +439,23 @@ describe("revealBlock — a block in another window (spec §4.3)", () => {
     it("asks srv to reveal it there, then raises the window srv named", async () => {
         blockReveal = async () => ({ found: true, window_id: "win-other", revealed: true });
         expect(await revealBlock("remote")).toEqual({ ok: true });
+        expect(calls).toEqual(["block.reveal:remote", "focusWindow:second"]);
+    });
+
+    it("reports a window that showed the pane but could not be brought to the front, instead of pretending it was raised", async () => {
+        blockReveal = async () => ({ found: true, window_id: "win-other", revealed: true });
+        focusWindowResult = { found: true, raised: true, restored: false, moved: false, foreground: false };
+        const result = await revealBlock("remote", { source: "picker", quiet: true, requireRaised: true });
+        expect(result).toMatchObject({ ok: false, reason: "remote-failed", detail: "window-not-raised" });
+        expect(calls).toEqual(["block.reveal:remote", "focusWindow:second"]);
+        expect(notices).toEqual([]);
+    });
+
+    it("does not turn a refused raise into a failure for callers that do not require it", async () => {
+        blockReveal = async () => ({ found: true, window_id: "win-other", revealed: true });
+        focusWindowResult = { found: true, raised: true, restored: false, moved: false, foreground: false };
+        const result = await revealBlock("remote");
+        expect(result).toEqual({ ok: true });
         expect(calls).toEqual(["block.reveal:remote", "focusWindow:second"]);
     });
 
@@ -567,6 +601,36 @@ describe("revealBlock — a block in another window (spec §4.3)", () => {
         expect(await revealBlock("remote", { tabId: "t1", localOnly: true, quiet: true })).toEqual({ ok: true });
         expect(await first).toEqual({ ok: false, reason: "superseded" });
         answer({ found: false }); // the late answer finds no one waiting
+    });
+});
+
+describe("isInAWindow", () => {
+    const parked = { meta: { view: "agent", "agent:parked": true } };
+
+    it("finds a pane of any tab of this window without asking srv", async () => {
+        openPanes = async () => Promise.reject(new Error("not asked"));
+        tabs = { t1: { blockids: ["a"] }, t2: { blockids: ["b"] } };
+        expect(await isInAWindow("b")).toBe(true);
+    });
+
+    it("finds a pane another window shows, and not one whose workspace is open in none", async () => {
+        openPanes = async () => ({ panes: [{ block_id: "there", window_ids: ["win-other"] }, { block_id: "closed", window_ids: [] }] });
+        expect(await isInAWindow("there")).toBe(true);
+        expect(await isInAWindow("closed")).toBe(false);
+        expect(await isInAWindow("gone")).toBe(false);
+    });
+
+    it("a parked agent is in none, though its tab still lists it", async () => {
+        openPanes = async () => ({ panes: [{ block_id: "orphan", window_ids: ["win-here"] }] });
+        tabs = { t1: { blockids: ["a", "orphan"] }, orphan: parked } as unknown as typeof tabs;
+        expect(await isInAWindow("orphan")).toBe(false);
+    });
+
+    it("says no when srv can't say, and shows, opens and raises nothing", async () => {
+        openPanes = async () => Promise.reject(new Error("older srv"));
+        expect(await isInAWindow("there")).toBe(false);
+        expect(calls).toEqual([]);
+        expect(notices).toEqual([]);
     });
 });
 

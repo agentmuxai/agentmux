@@ -16,15 +16,25 @@ pub fn is_locked_down(sddl: &str) -> bool {
 }
 
 fn owner_is_trusted(sddl: &str) -> bool {
-    let Some(rest) = sddl.strip_prefix("O:") else { return false };
-    let end = ["G:", "D:", "S:"].iter().filter_map(|m| rest.find(m)).min().unwrap_or(rest.len());
+    let Some(rest) = sddl.strip_prefix("O:") else {
+        return false;
+    };
+    let end = ["G:", "D:", "S:"]
+        .iter()
+        .filter_map(|m| rest.find(m))
+        .min()
+        .unwrap_or(rest.len());
     ALLOWED.contains(&&rest[..end])
 }
 
 fn dacl_is_locked_down(sddl: &str) -> bool {
-    let Some(dacl) = sddl.find("D:").map(|i| &sddl[i + 2..]) else { return false };
+    let Some(dacl) = sddl.find("D:").map(|i| &sddl[i + 2..]) else {
+        return false;
+    };
     let dacl = dacl.split("S:").next().unwrap_or("");
-    let Some(open) = dacl.find('(') else { return false };
+    let Some(open) = dacl.find('(') else {
+        return false;
+    };
     let (flags, aces) = dacl.split_at(open);
     if !flags.contains('P') {
         return false;
@@ -32,7 +42,9 @@ fn dacl_is_locked_down(sddl: &str) -> bool {
     let mut system = false;
     let mut count = 0;
     for ace in aces.split('(').skip(1) {
-        let Some(body) = ace.strip_suffix(')') else { return false };
+        let Some(body) = ace.strip_suffix(')') else {
+            return false;
+        };
         let fields: Vec<&str> = body.split(';').collect();
         if fields.len() != 6 || fields[0] != "A" || !ALLOWED.contains(&fields[5]) {
             return false;
@@ -51,7 +63,9 @@ mod tests {
     fn the_system_and_administrators_only_passes() {
         assert!(ok("O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"));
         assert!(ok("O:SYD:P(A;OICI;FA;;;S-1-5-18)"));
-        assert!(ok("O:S-1-5-32-544G:SYD:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)"));
+        assert!(ok(
+            "O:S-1-5-32-544G:SYD:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)"
+        ));
     }
 
     #[test]

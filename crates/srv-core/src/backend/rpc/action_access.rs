@@ -23,6 +23,7 @@ pub const OPEN: &[&str] = &[
     "getwaveairatelimit",
     "jobs.list",
     "kanban.list",
+    "kanban.stage-counts",
     "notify.ack",
     "operator.challenge",
     "presence.status",

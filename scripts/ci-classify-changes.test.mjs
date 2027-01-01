@@ -10,7 +10,7 @@
 // check on code nobody compiled. So each rule gets its own adversarial cases,
 // and every case that should RUN is written as the assertion, not implied.
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -19,6 +19,7 @@ import {
     classifyChanges,
     classifyPullFiles,
     classifyQueueEntry,
+    isTextOnlyPath,
     isCefInput,
     isDependencyInput,
     isDocsOnlyPath,
@@ -322,7 +323,7 @@ describe("R7 — version-only release PRs", () => {
         expect(versionOnlyChange(release())).toEqual({ ok: true, from: "0.59.15", to: "0.59.16" });
         expect(classifyPullFiles(release())).toMatchObject({
             rust: false,
-            frontend: false,
+            frontend_build: false,
             docs_index: false,
             docs_only: false,
             // The release moves the version in Cargo.toml and Cargo.lock, which the agentmux-cef crate is built from (R10).
@@ -331,6 +332,21 @@ describe("R7 — version-only release PRs", () => {
         });
         // ... but a release that also changes a crate's code does run it.
         expect(classifyPullFiles([...release(), { filename: "crates/cef/src/ipc.rs", patch: "@@ -1 +1 @@\n-a\n+b" }]).cef).toBe(true);
+    });
+
+    // A test can depend on the version number. The merge queue runs vitest with the new one, so the PR does too.
+    it("still runs the frontend tests, which may depend on the version number", () => {
+        expect(classifyPullFiles(release())).toMatchObject({ frontend: true, version_only: true });
+        // The queue's entry for the same files runs them as well.
+        expect(classifyQueueEntry(release().map((e) => e.filename))).toMatchObject({ frontend: true });
+    });
+
+    it("leaves the demo job out of a release PR, and keeps it in the required gate otherwise", () => {
+        const workflow = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../.github/workflows/ci-pr.yml"), "utf8");
+        const condition = (job) => new RegExp(`\\n  ${job}:\\n(?:    .*\\n|\\n)*?    if: (.*)\\n`).exec(workflow.replace(/\r\n/g, "\n"))?.[1];
+        expect(condition("frontend")).toBe("${{ !cancelled() && needs.changes.outputs.frontend != 'false' }}");
+        // An empty output (the classifier failed) is not 'true', so the job runs.
+        expect(condition("demo")).toContain("needs.changes.outputs.version_only != 'true' && ");
     });
 
     it("runs everything when the release also changes code or CI", () => {
@@ -451,12 +467,100 @@ describe("R8 — a PR that only touches the frontend skips the Rust legs", () =>
     it("still skips both for documentation alone, and keeps the version-only rule", () => {
         expect(classifyChanges(["docs/specs/SPEC_X.md"])).toMatchObject({ rust: false, frontend: false, docs_only: true });
         const entries = [{ filename: "package.json", patch: '@@ -1,3 +1,3 @@\n-  "version": "0.60.14",\n+  "version": "0.60.15",' }];
-        expect(classifyPullFiles(entries)).toMatchObject({ rust: false, frontend: false, version_only: true });
+        expect(classifyPullFiles(entries)).toMatchObject({ rust: false, frontend: true, frontend_build: false, version_only: true });
     });
 
     it("classifies a frontend-only PR from the PR files API too", () => {
         const r = classifyPullFiles([{ filename: "frontend/app/a.ts", patch: "@@ -1 +1 @@\n-a\n+b" }]);
         expect(r).toMatchObject({ rust: false, frontend: true, version_only: false });
+    });
+});
+
+describe("R8 — a README under scripts/ needs no Rust leg", () => {
+    it("skips Rust and keeps the frontend legs, in a PR and in the merge queue", () => {
+        const files = ["README.md", "scripts/ui-screenshots/README.md", ".changesets/1798112641-x.md"];
+        expect(classifyChanges(files)).toMatchObject({ rust: false, frontend: true, docs_only: false });
+        expect(classifyQueueEntry(files).rust).toBe(false);
+        expect(classifyChanges(["scripts/README.md"]).rust).toBe(false);
+    });
+
+    it("still runs Rust for the script beside it, and when a crate changes too", () => {
+        expect(classifyChanges(["scripts/ui-screenshots/capture.mjs"]).rust).toBe(true);
+        expect(classifyChanges(["scripts/ui-screenshots/README.md", "crates/srv/src/lib.rs"]).rust).toBe(true);
+        expect(classifyChanges(["tools/muxlog/README.md"]).rust).toBe(true);
+    });
+
+    it("is true while no crate names a README under scripts/", () => {
+        const root = join(dirname(fileURLToPath(import.meta.url)), "..", "crates");
+        const rustFiles = (dir) =>
+            readdirSync(dir).flatMap((name) => {
+                const full = join(dir, name);
+                if (name === "target" || name === "node_modules") return [];
+                return statSync(full).isDirectory() ? rustFiles(full) : name.endsWith(".rs") ? [full] : [];
+            });
+        const reads = rustFiles(root).filter((f) => /(?:\.\.\/)+scripts\/[^"'`\s)]*README\.md/.test(readFileSync(f, "utf8")));
+        expect(reads, "a crate reads it: take it out of SCRIPT_READMES in scripts/ci-classify-changes.mjs").toEqual([]);
+    });
+});
+
+describe("R8 in the merge queue — an entry of text only runs no vitest, build or Rust job", () => {
+    it("skips them all for READMEs, specs, reports and changesets", () => {
+        const files = ["README.md", "scripts/ui-screenshots/README.md", "docs/specs/SPEC_X.md", "docs/reports/REPORT_X.md", ".changesets/1798112641-x.md"];
+        expect(classifyQueueEntry(files)).toMatchObject({ rust: false, frontend: false, cef: false });
+    });
+
+    it("keeps the frontend legs for anything that is not text, or that a build compiles in", () => {
+        for (const other of [
+            "frontend/app/app.tsx",
+            "scripts/ui-screenshots/capture.mjs",
+            "docs/specs/fixtures/redaction-vectors.json",
+            "docs/images/a.png",
+            "sdk/widget-sdk/README.md",
+            "templates/drones/agentmux.x/README.md",
+            ".github/workflows/ci-pr.yml",
+            "scripts/notes.md",
+            "docs/keybindings.md",
+            "docs/deep-links.md",
+            "docs/a-page-added-later.md",
+            "VERSION_HISTORY.md",
+            "LICENSE",
+            "NOTICE",
+            ".claude/skills/release/SKILL.md",
+            "frontend/app/NOTES.md",
+        ]) {
+            expect(classifyQueueEntry(["README.md", other]).frontend, other).toBe(true);
+        }
+    });
+
+    // A test that reads a page under docs/ must still run when only that page changes. This finds the paths a test builds
+    // from its own place with join() or resolve(); one put together at run time is not seen, and the list above is the
+    // guard for it: a path not on it runs the jobs.
+    it("skips nothing that a frontend or script test reads under docs/", () => {
+        const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+        const tests = ["frontend", "scripts"].flatMap((top) =>
+            readdirSync(join(root, top), { recursive: true })
+                .map((f) => `${top}/${String(f).replace(/\\/g, "/")}`)
+                .filter((f) => !f.includes("node_modules/") && /\.(test|spec)\.(ts|tsx|mjs|js|cjs)$/.test(f)));
+        const read = new Set();
+        for (const file of tests) {
+            const source = readFileSync(join(root, file), "utf8");
+            for (const [, args] of source.matchAll(/\b(?:join|resolve)\(\s*(?:__dirname|here|HERE)\s*,([^()]*)\)/g)) {
+                const parts = [...args.matchAll(/["'`]([^"'`]*)["'`]/g)].map((m) => m[1]);
+                const path = parts.join("/").split("/").filter((s) => s !== ".." && s !== ".").join("/");
+                if (!path.startsWith("docs/")) continue;
+                // A folder stands for any page in it.
+                if (/\.mdx?$/i.test(path)) read.add(path);
+                else if (!/\.[a-z0-9]+$/i.test(path)) read.add(`${path}/any.md`);
+            }
+        }
+        expect([...read]).toContain("docs/keybindings.md");
+        for (const path of read) expect(isTextOnlyPath(path), path).toBe(false);
+    });
+
+    it("runs everything without a usable file list (R2)", () => {
+        for (const files of [[], undefined, ["README.md", ""], ["README.md", 7]]) {
+            expect(classifyQueueEntry(files)).toMatchObject({ rust: true, frontend: true, cef: true });
+        }
     });
 });
 
@@ -570,17 +674,20 @@ describe("R8 in the merge queue — an entry that changes only documentation and
     describe("the command the workflow calls", () => {
         const run = (input) => spawnSync(process.execPath, [join(repo, "scripts", "ci-classify-changes.mjs"), "--queue"], { encoding: "utf8", input });
 
-        it("prints one rust= line and exits 0", () => {
+        it("prints rust=, frontend=, cef= and proofs= lines and exits 0", () => {
             const skip = run("frontend/app/a.ts\nfrontend/app/b.ts\n");
             expect(skip.status).toBe(0);
-            expect(skip.stdout).toBe("rust=false\n");
+            expect(skip.stdout).toBe("rust=false\nfrontend=true\ncef=false\nproofs=false\n");
             const keep = run("frontend/app/a.ts\ncrates/srv/src/lib.rs\n");
-            expect(keep.stdout).toBe("rust=true\n");
+            expect(keep.stdout).toBe("rust=true\nfrontend=true\ncef=false\nproofs=false\n");
+            const cef = run("frontend/app/a.ts\ncrates/cef/src/ipc.rs\n");
+            expect(cef.stdout).toBe("rust=true\nfrontend=true\ncef=true\nproofs=false\n");
+            expect(run("README.md\n").stdout).toBe("rust=false\nfrontend=false\ncef=false\nproofs=false\n");
         });
 
-        it("runs the Rust job on empty input", () => {
-            expect(run("").stdout).toBe("rust=true\n");
-            expect(run("\n\n").stdout).toBe("rust=true\n");
+        it("runs every job on empty input", () => {
+            expect(run("").stdout).toBe("rust=true\nfrontend=true\ncef=true\nproofs=true\n");
+            expect(run("\n\n").stdout).toBe("rust=true\nfrontend=true\ncef=true\nproofs=true\n");
         });
     });
 
@@ -589,25 +696,34 @@ describe("R8 in the merge queue — an entry that changes only documentation and
         const start = yml.indexOf('if [ "${{ github.event_name }}" = "merge_group" ]; then');
         const block = yml.slice(start, yml.indexOf("exit 0", start));
 
-        it("starts from rust=true and lowers it only when the classifier says rust=false", () => {
+        it("starts from rust, frontend and cef true and lowers each only when the classifier says false", () => {
             expect(start).toBeGreaterThan(0);
             expect(block).toContain("QUEUE_RUST=true");
-            expect(block).toMatch(/\[ "\$VERDICT" = "rust=false" \]/);
+            expect(block).toContain("QUEUE_CEF=true");
+            expect(block).toContain("QUEUE_FRONTEND=true");
+            expect(block).toContain("grep -qx 'frontend=false'");
+            expect([...block.matchAll(/QUEUE_FRONTEND=false/g)]).toHaveLength(1);
+            expect(block).toContain("grep -qx 'rust=false'");
+            expect(block).toContain("grep -qx 'cef=false'");
             expect([...block.matchAll(/QUEUE_RUST=false/g)]).toHaveLength(1);
+            expect([...block.matchAll(/QUEUE_CEF=false/g)]).toHaveLength(1);
         });
 
-        it("needs both shas and a clean fetch, diff and classifier run, or it leaves the Rust job on", () => {
+        it("needs both shas and a clean fetch, diff and classifier run, or it leaves the Rust and CEF jobs on", () => {
             expect(block).toContain('[ -n "$MG_BASE_SHA" ] && [ -n "$MG_HEAD_SHA" ]');
             expect(block).toMatch(/git fetch [^\n]*"\$MG_BASE_SHA" "\$MG_HEAD_SHA"/);
             expect(block).toContain('git diff --name-only --no-renames "$MG_BASE_SHA" "$MG_HEAD_SHA"');
             expect(block).toContain("ci-classify-changes.mjs --queue");
-            expect(block).toMatch(/else.*the Rust job runs [(]R2[)]/s);
+            expect(block).toMatch(/else.*the Rust, frontend and agentmux-cef Windows checks run [(]R2[)]/s);
         });
 
         it("writes the outputs once, after the decision, and keeps everything else the queue set", () => {
             expect([...block.matchAll(/>> "\$GITHUB_OUTPUT"/g)]).toHaveLength(2);
             expect(block).toContain("rust=%s");
-            for (const kept of ["frontend=true", "frontend_build=true", "docs_index=true", "cef=false", "deps=false", "queue=true", 'rust_os=["ubuntu-latest"]']) {
+            expect(block).toContain("cef=%s");
+            expect(block).toContain('"$QUEUE_CEF"');
+            expect(block).toContain('"$QUEUE_FRONTEND" "$QUEUE_FRONTEND"');
+            for (const kept of ["frontend=%s", "frontend_build=%s", "docs_index=true", "deps=false", "queue=true", 'rust_os=["ubuntu-latest"]']) {
                 expect(block, kept).toContain(kept);
             }
         });
@@ -745,11 +861,13 @@ describe("R9 — the production frontend build runs unless only Rust files chang
     it("holds: nothing the build bundles is read out of crates/", () => {
         // The promise BUILD_NEVER_READS makes. What the build bundles: index.html, the frontend's sources and
         // styles (not its tests, which vitest runs and which do read files of crates/), and the vite config.
+        // Not frontend/demo-host: the production build does not bundle it. It reads the widget list from crates/,
+        // and the `demo` job, which does build it, runs on Rust-only changes too.
         const repo = join(dirname(fileURLToPath(import.meta.url)), "..");
         const bundled = (dir) =>
             readdirSync(dir).flatMap((name) => {
                 const full = join(dir, name);
-                if (name === "node_modules") return [];
+                if (name === "node_modules" || name === "demo-host") return [];
                 if (statSync(full).isDirectory()) return bundled(full);
                 return /\.(tsx?|s?css|html)$/.test(name) && !/\.test\./.test(name) ? [full] : [];
             });
@@ -815,6 +933,60 @@ describe("R11 — the known-vulnerability check runs when a lock file, a manifes
         const run = (...files) => spawnSync(process.execPath, [join(repo, "scripts", "ci-classify-changes.mjs"), ...files], { encoding: "utf8" }).stdout;
         expect(run("Cargo.lock")).toContain("deps=true\n");
         expect(run("crates/srv/src/lib.rs")).toContain("deps=false\n");
+    });
+});
+
+describe("R13 — Browser watch and eval run in the real browser when the runtime or their code changes", () => {
+    const repo = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+    it("runs for the CEF runtime's pin, the crate's version, the code of the two and the check itself", () => {
+        for (const p of [
+            "scripts/cef-build/cef-runtime-pins.sh",
+            "scripts/resolve-cef-runtime.sh",
+            "scripts/browser-look-check.sh",
+            "Cargo.lock",
+            "crates/cef/Cargo.toml",
+            "crates/cef/examples/look_check.rs",
+            "crates/cef/src/look_check/cases.rs",
+            "crates/cef/src/browser_api/read_script.rs",
+            "crates/cef/src/browser_api/watch.rs",
+            "crates/cef/src/browser_api/secret.rs",
+            "crates/cef/src/browser_api/vault_slots.rs",
+            "crates/cef/src/browser_api/devtools.rs",
+            "crates/cef/src/browser_api/whole_page.rs",
+            "crates/cef/src/browser_api/drawn.rs",
+            "crates/cef/src/browser_api/shown_once.rs",
+            "crates/cef/src/browser_api/hidden_secrets.rs",
+            "crates/cef/src/browser_api/visibility.rs",
+            "crates/common/src/shown_once.rs",
+            "crates/common/src/secret_shape.rs",
+            "crates/common/src/redact.rs",
+            "crates/cef/src/browser_api/scripts/read_guard.js",
+            "crates/cef/src/browser_api/scripts/watch_trace.js",
+            ".github/workflows/ci-pr.yml",
+        ]) {
+            expect(classifyChanges([p]).look, p).toBe(true);
+            // A renamed file can't drop out unseen.
+            expect(existsSync(join(repo, p)), p).toBe(true);
+        }
+    });
+
+    it("does not run for another change to the crate, a source change, a doc or a release that only moves the version", () => {
+        for (const p of ["crates/cef/src/ipc.rs", "crates/srv/src/lib.rs", "frontend/app/App.tsx", "docs/specs/A.md"]) {
+            expect(classifyChanges([p]).look, p).toBe(false);
+        }
+        const release = classifyPullFiles([
+            { filename: "package.json", patch: '@@ -1,3 +1,3 @@\n {\n-    "version": "0.1.0",\n+    "version": "0.1.1",\n }' },
+            { filename: "Cargo.lock", patch: '@@ -1,3 +1,3 @@\n [[package]]\n-version = "0.1.0"\n+version = "0.1.1"' },
+        ]);
+        expect(release).toMatchObject({ version_only: true, look: false });
+    });
+
+    it("runs on anything unrecognised, and prints the output the workflow reads", () => {
+        for (const files of [[], undefined, ["docs/a.md", 7]]) expect(classifyChanges(files).look).toBe(true);
+        const run = (...files) => spawnSync(process.execPath, [join(repo, "scripts", "ci-classify-changes.mjs"), ...files], { encoding: "utf8" }).stdout;
+        expect(run("Cargo.lock")).toContain("look=true\n");
+        expect(run("crates/srv/src/lib.rs")).toContain("look=false\n");
     });
 });
 
@@ -888,6 +1060,15 @@ describe("R10 — the agentmux-cef crate's tests run when what it is built from 
         expect(none.stdout).toContain("cef=false\n");
     });
 
+    it("classifies cef for a merge queue entry with the same path filter (R10 in the queue)", () => {
+        expect(classifyQueueEntry(["crates/cef/src/ipc.rs"]).cef).toBe(true);
+        expect(classifyQueueEntry(["frontend/app/a.ts", "crates/cef/src/ipc.rs"]).cef).toBe(true);
+        expect(classifyQueueEntry(["frontend/app/a.ts"]).cef).toBe(false);
+        expect(classifyQueueEntry(["docs/specs/SPEC_X.md"]).cef).toBe(false);
+        expect(classifyQueueEntry([]).cef).toBe(true);
+        expect(classifyQueueEntry([null, "frontend/app/a.ts"]).cef).toBe(true);
+    });
+
     it("lists every file outside the crate that its sources include at compile time", () => {
         const crate = join(repo, "crates", "cef");
         const sources = (dir) =>
@@ -925,61 +1106,5 @@ describe("R10 — the agentmux-cef crate's tests run when what it is built from 
         expect([...wanted.keys()].sort()).toEqual(expect.arrayContaining(["common", "procstats"]));
         const unlisted = [...wanted].filter(([crate]) => !isCefInput(`crates/${crate}/src/lib.rs`)).map(([crate, from]) => `${crate} (from ${from})`);
         expect(unlisted, "add these crates to CEF_BUILT_FROM in scripts/ci-classify-changes.mjs").toEqual([]);
-    });
-});
-
-describe("R12 — the srv binary's tests also run in one process when a srv crate changes", () => {
-    it("runs for a file of either srv crate and for the step's own files", () => {
-        for (const p of [
-            "crates/srv/src/server/tests.rs",
-            "crates/srv/Cargo.toml",
-            "crates/srv-core/src/backend/mod.rs",
-            ".github/workflows/ci-pr.yml",
-            "scripts/ci-srv-single-process.sh",
-            "scripts/ci-srv-single-process.test.sh",
-            "scripts/ci-classify-changes.mjs",
-        ]) {
-            expect(classifyChanges([p]).srv, p).toBe(true);
-        }
-    });
-
-    it("does not run for a PR that touches no srv crate", () => {
-        for (const p of [
-            "frontend/app/app.tsx",
-            "docs/a.md",
-            "crates/cef/src/ipc.rs",
-            "crates/common/src/lib.rs",
-            "crates/mcp/src/main.rs",
-            "crates/srvx/src/lib.rs",
-            "Cargo.lock",
-            "scripts/ci-nextest-run.sh",
-        ]) {
-            expect(classifyChanges([p]).srv, p).toBe(false);
-        }
-    });
-
-    it("runs when one changed file among others is a srv file, and when a path uses backslashes", () => {
-        expect(classifyChanges(["frontend/app/app.tsx", "docs/a.md", "crates/srv/src/x.rs"]).srv).toBe(true);
-        expect(classifyChanges(["crates\\srv\\src\\x.rs"]).srv).toBe(true);
-    });
-
-    it("runs on anything unrecognised (R2)", () => {
-        expect(classifyChanges([]).srv).toBe(true);
-        expect(classifyChanges(undefined).srv).toBe(true);
-        expect(classifyChanges(["frontend/app/app.tsx", 7]).srv).toBe(true);
-        expect(classifyPullFiles([{ filename: "docs/a.md" }, { nothing: true }]).srv).toBe(true);
-    });
-
-    it("counts the old name of a renamed file", () => {
-        const moved = classifyPullFiles([{ filename: "crates/cef/src/x.rs", previous_filename: "crates/srv/src/x.rs", patch: "" }]);
-        expect(moved.srv).toBe(true);
-    });
-
-    it("prints srv= for the workflow", () => {
-        const repo = join(dirname(fileURLToPath(import.meta.url)), "..");
-        const out = spawnSync(process.execPath, [join(repo, "scripts", "ci-classify-changes.mjs"), "crates/srv/src/x.rs"], { encoding: "utf8" });
-        expect(out.stdout).toContain("srv=true\n");
-        const none = spawnSync(process.execPath, [join(repo, "scripts", "ci-classify-changes.mjs"), "docs/a.md"], { encoding: "utf8" });
-        expect(none.stdout).toContain("srv=false\n");
     });
 });

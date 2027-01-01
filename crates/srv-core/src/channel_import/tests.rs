@@ -38,11 +38,16 @@ fn key(n: u8) -> Key {
 struct Fake {
     source: BTreeMap<String, String>,
     put: RefCell<BTreeMap<String, String>>,
+    delete_error: bool,
 }
 
 impl Fake {
     fn new(source: &[(&str, &str)]) -> Self {
-        Self { source: source.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), put: RefCell::default() }
+        Self {
+            source: source.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            put: RefCell::default(),
+            delete_error: false,
+        }
     }
 }
 
@@ -50,8 +55,17 @@ impl Secrets for Fake {
     fn source_secret(&self, id: &str) -> Result<Option<Zeroizing<String>>, String> {
         Ok(self.source.get(id).map(|s| Zeroizing::new(s.clone())))
     }
-    fn dest_put(&self, id: &str, secret: &str) -> Result<(), String> {
-        self.put.borrow_mut().insert(id.to_string(), secret.to_string());
+    fn dest_put(&self, id: &str, secret: &str) -> Result<bool, String> {
+        let mut put = self.put.borrow_mut();
+        let new = !put.contains_key(id);
+        put.insert(id.to_string(), secret.to_string());
+        Ok(new)
+    }
+    fn dest_delete(&self, id: &str) -> Result<(), String> {
+        if self.delete_error {
+            return Err("delete failed".into());
+        }
+        self.put.borrow_mut().remove(id);
         Ok(())
     }
     fn source_vault_key(&self) -> Result<Key, String> {
@@ -60,6 +74,35 @@ impl Secrets for Fake {
     fn dest_vault_key(&self) -> Result<Key, String> {
         Ok(key(2))
     }
+}
+
+#[test]
+fn a_failed_savepoint_release_rolls_back_the_row() {
+    let connection = Connection::open_in_memory().unwrap();
+    connection.execute("CREATE TABLE copied (id TEXT PRIMARY KEY)", []).unwrap();
+    connection.execute_batch("BEGIN").unwrap();
+    let result = super::rows::atomically(&connection, || {
+        connection.execute("INSERT INTO copied (id) VALUES ('a1')", []).unwrap();
+        connection.execute_batch("RELEASE channel_import_row").unwrap();
+        Ok(())
+    });
+    assert!(result.is_err());
+    assert_eq!(count(&connection, "SELECT COUNT(*) FROM copied"), 0);
+}
+
+#[test]
+fn copied_key_cleanup_only_removes_a_key_this_import_wrote() {
+    let secrets = Fake::new(&[]);
+    secrets.put.borrow_mut().insert("a1".into(), "secret".into());
+    assert!(accounts::cleanup_written_key(&secrets, Some(("a1", Zeroizing::new("secret".into()))), false).is_none());
+    assert_eq!(secrets.put.borrow().get("a1").map(String::as_str), Some("secret"));
+
+    assert!(accounts::cleanup_written_key(&secrets, Some(("a1", Zeroizing::new("secret".into()))), true).is_none());
+    assert!(secrets.put.borrow().get("a1").is_none());
+
+    let failing = Fake { delete_error: true, ..Fake::new(&[]) };
+    let error = accounts::cleanup_written_key(&failing, Some(("a1", Zeroizing::new("secret".into()))), true);
+    assert_eq!(error.as_deref(), Some("delete failed"));
 }
 
 fn plan<'a>(src: &'a Side, dst: &'a Side) -> Plan<'a> {
@@ -220,6 +263,20 @@ fn an_agent_definition_is_copied_without_its_launch_state_and_its_own_built_ins_
         .query_row("SELECT session_id, status, agent_bus_id, started_at FROM db_agents WHERE id = 'ag1'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
         .unwrap();
     assert_eq!((session.as_str(), status.as_str(), bus.as_str(), started), ("", "", "", 0));
+}
+
+/// An imported agent has the original's id, and so the name of the original's container and volumes: whatever removes them
+/// must be able to tell the copy, and leave them alone.
+#[test]
+fn an_imported_agent_is_told_from_one_made_in_this_channel() {
+    let (src, dst) = (Side::new(), Side::new());
+    src.objects.execute_batch("INSERT INTO db_agents (id, name, provider) VALUES ('ag1', 'Theirs', 'claude');").unwrap();
+    dst.objects.execute_batch("INSERT INTO db_agents (id, name, provider) VALUES ('own1', 'Own', 'claude');").unwrap();
+    assert!(!agent_was_imported(&dst.objects, "own1"), "no import ever ran here");
+    run(&plan(&src, &dst), &Fake::new(&[]), &Options { agents: true, ..Options::default() });
+    assert!(agent_was_imported(&dst.objects, "ag1"));
+    assert!(!agent_was_imported(&dst.objects, "own1"));
+    assert!(!agent_was_imported(&src.objects, "ag1"), "the original is its own channel's");
 }
 
 #[test]

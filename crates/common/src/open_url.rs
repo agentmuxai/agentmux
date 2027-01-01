@@ -143,20 +143,25 @@ pub fn open_with(launchers: &[Launcher], url: &str, wait: Duration, prepare: Pre
 /// [`open_url`] on a thread of its own, for a caller that must not wait (the UI thread's popup routing). Only the log says how
 /// it ended; a caller that can show the person the reason uses [`open_url`] from a blocking task instead.
 pub fn open_url_in_background(url: &str, prepare: Prepare) {
+    open_url_in_background_as(url, link_for_log(url), prepare);
+}
+
+/// [`open_url_in_background`] for a caller that says what the log may hold of the link.
+pub fn open_url_in_background_as(url: &str, shown: String, prepare: Prepare) {
     let url = url.to_string();
-    let shown = link_for_log(&url);
     let started = std::thread::Builder::new().name("open-url".to_string()).spawn(move || match open_url(&url, DEFAULT_WAIT, prepare) {
         Ok(program) => tracing::info!(link = %shown, %program, "open link: opened"),
-        Err(failure) => tracing::warn!(link = %shown, error = %failure, "open link: could not open the link"),
+        // A launcher can print the link it was given.
+        Err(failure) => tracing::warn!(link = %shown, error = %failure.to_string().replace(&url, &shown), "open link: could not open the link"),
     });
     if let Err(e) = started {
         tracing::warn!(error = %e, "open link: could not start a thread to open the link");
     }
 }
 
-/// A link for the log: scheme, host and path, never the query or fragment (a sign-in link's query carries its state).
+/// A link for the log: scheme, host and port ([`crate::log_address`]).
 pub fn link_for_log(url: &str) -> String {
-    url.split(['?', '#']).next().unwrap_or_default().to_string()
+    crate::log_address::log_address(url, false)
 }
 
 /// Start one launcher and say how it ended within `wait`.
@@ -333,7 +338,7 @@ mod tests {
 
     #[test]
     fn the_log_keeps_a_link_without_its_query() {
-        assert_eq!(link_for_log("https://auth.example.com/authorize?state=secret&x=1#frag"), "https://auth.example.com/authorize");
-        assert_eq!(link_for_log("https://example.com/a/b"), "https://example.com/a/b");
+        assert_eq!(link_for_log("https://auth.example.com/authorize?state=secret&x=1#frag"), "https://auth.example.com");
+        assert_eq!(link_for_log("https://example.com/a/b"), "https://example.com");
     }
 }

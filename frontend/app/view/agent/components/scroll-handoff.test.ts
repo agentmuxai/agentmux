@@ -194,6 +194,21 @@ describe("attachScrollHandoff", () => {
         expect(s.pane()).toBe(1240);
     });
 
+    it("a new notched gesture over the same preview after a pause skids at its edge again", () => {
+        const s = setup(midway);
+        s.toEdge(120);
+        s.skid(s.box, 120); // clock 16 (toEdge), 32 and 48
+        expect(s.wheel(s.box, 120, { at: 64 })).toBe(true); // still one gesture: spent forwards
+        expect(s.pane()).toBe(1120);
+        const again = 64 + SKID_GESTURE_IDLE_MS;
+        expect(s.wheel(s.box, 120, { at: again })).toBe(false);
+        expect(s.pane()).toBe(1120);
+        expect(s.wheel(s.box, 120, { at: again + 16 })).toBe(false);
+        expect(s.pane()).toBe(1120);
+        expect(s.wheel(s.box, 120, { at: again + 32 })).toBe(true);
+        expect(s.pane()).toBe(1240);
+    });
+
     it("at the top the wheel scrolled it to, the first notches up skid and the next goes to the pane", () => {
         const s = setup(midway);
         s.toEdge(-120);
@@ -216,25 +231,49 @@ describe("attachScrollHandoff", () => {
 
     // The dead spots of #47733: the pane scrolls with the pointer at rest, previews slide under it, and each
     // one that was at its edge that way used to swallow the skid's notches before the pane moved again.
-    it("a box the wheel finds already at its edge hands every notch straight on", () => {
+    it("a new gesture over a preview at its edge skids before handing on", () => {
         const down = setup(atBottom);
+        expect(down.wheel(down.box, 120, { at: 1000 })).toBe(false);
+        expect(down.wheel(down.box, 120)).toBe(false);
         expect(down.wheel(down.box, 120)).toBe(true);
-        expect(down.wheel(down.box, 120)).toBe(true);
-        expect(down.pane()).toBe(1240);
-        expect(down.box.classList.contains("scroll-handoff-skid--bottom")).toBe(false);
+        expect(down.pane()).toBe(1120);
         const up = setup(atTop);
+        expect(up.wheel(up.box, -120, { at: 1000 })).toBe(false);
+        expect(up.wheel(up.box, -120)).toBe(false);
         expect(up.wheel(up.box, -120)).toBe(true);
         expect(up.pane()).toBe(880);
     });
 
-    it("a box whose content fits hands every notch straight on, in both directions", () => {
+    it("a new gesture over a preview whose content fits skids before handing on", () => {
         const s = setup(fitting);
+        expect(s.wheel(s.box, 120, { at: 1000 })).toBe(true);
+        expect(s.wheel(s.box, 120)).toBe(true);
+        expect(s.wheel(s.box, 120)).toBe(true);
+        expect(s.pane()).toBe(1120);
+        expect(s.wheel(s.box, -120, { at: 5000 })).toBe(true);
+        expect(s.wheel(s.box, -120)).toBe(true);
+        expect(s.wheel(s.box, -120)).toBe(true);
+        expect(s.pane()).toBe(1000);
+        expect(s.box.classList.contains("scroll-handoff-skid--top")).toBe(true);
+    });
+
+    it("a preview sliding under the pointer during a gesture hands every notch straight on", () => {
+        const s = setup(atBottom);
+        expect(s.wheel(s.row, 120, { at: 1000 })).toBe(false);
         expect(s.wheel(s.box, 120)).toBe(true);
         expect(s.wheel(s.box, 120)).toBe(true);
         expect(s.pane()).toBe(1240);
-        expect(s.wheel(s.box, -120)).toBe(true);
-        expect(s.pane()).toBe(1120);
-        expect(s.box.className).toBe("scroll-handoff-box");
+        expect(s.box.classList.contains("scroll-handoff-skid--bottom")).toBe(false);
+    });
+
+    it("a new gesture over the same preview skids after a prior pass-over", () => {
+        const s = setup(atBottom);
+        expect(s.wheel(s.row, 120, { at: 1000 })).toBe(false);
+        expect(s.wheel(s.box, 120)).toBe(true);
+        expect(s.wheel(s.box, 120, { at: 5000 })).toBe(false);
+        expect(s.wheel(s.box, 120)).toBe(false);
+        expect(s.wheel(s.box, 120)).toBe(true);
+        expect(s.pane()).toBe(1240);
     });
 
     it("a notch left to a box that did not move it is no scroll: the browser kept the gesture for the pane", () => {
@@ -247,6 +286,7 @@ describe("attachScrollHandoff", () => {
 
     it("a log that follows its output is not scrolled by the wheel, so its bottom does not hold it", () => {
         const s = setup(atBottom);
+        s.wheel(s.row, 120);
         expect(s.wheel(s.box, 120)).toBe(true);
         s.geo.scrollHeight = 600; // output arrived; the log pinned itself to its new bottom
         s.geo.scrollTop = 400;
@@ -265,9 +305,10 @@ describe("attachScrollHandoff", () => {
         expect(s.pane()).toBe(1120);
     });
 
-    it("a box that grows from fitting to overflowing still hands the wheel on until the wheel scrolls it", () => {
+    it("a box that grows from fitting to overflowing still hands the active gesture on until the wheel scrolls it", () => {
         const s = setup(fitting);
-        s.wheel(s.box, 120); // fits: handed on
+        s.wheel(s.row, 120); // start outside the preview, so a fitting preview found mid-gesture hands on
+        s.wheel(s.box, 120);
         expect(s.pane()).toBe(1120);
         s.geo.scrollHeight = 500; // output grew; the preview pins itself to its bottom
         s.geo.scrollTop = 300;
@@ -282,6 +323,7 @@ describe("attachScrollHandoff", () => {
         // 299.5 and 299 of 300 are the bottom; 298.5 still has room.
         for (const scrollTop of [299.5, 299]) {
             const s = setup({ scrollTop, clientHeight: 200, scrollHeight: 500 });
+            s.wheel(s.row, 120);
             expect(s.wheel(s.box, 120)).toBe(true);
             expect(s.pane()).toBe(1120);
         }
@@ -340,7 +382,9 @@ describe("attachScrollHandoff", () => {
         };
         expect(box.classList.contains("scroll-handoff-box")).toBe(true);
         notch(box);
-        expect(paneTop).toBe(1120); // it fits: handed straight on
+        notch(box);
+        notch(box);
+        expect(paneTop).toBe(1120); // the new gesture skids, then hands on
         dispose();
         expect(box.classList.contains("scroll-handoff-box")).toBe(false);
         notch(box);
@@ -410,6 +454,16 @@ describe("attachScrollHandoff", () => {
         s.wheel(s.box, 30, { notch: false, at: 1200 }); // momentum, still under the idle gap
         expect(s.pane()).toBe(1000);
         s.wheel(s.box, 30, { notch: false, at: 1200 + SKID_GESTURE_IDLE_MS }); // a new swipe
+        expect(s.pane()).toBe(1030);
+    });
+
+    it("a continuous bottom-edge gesture always ends in a skid and then moves the pane", () => {
+        const s = setup(midway);
+        s.toEdge(30, 0, { notch: false });
+        expect(s.wheel(s.box, 30, { notch: false, at: 1000 })).toBe(false);
+        expect(s.wheel(s.box, 30, { notch: false, at: 1016 })).toBe(false);
+        expect(s.wheel(s.box, 30, { notch: false, at: 1200 })).toBe(false);
+        expect(s.wheel(s.box, 30, { notch: false, at: 1200 + SKID_GESTURE_IDLE_MS })).toBe(true);
         expect(s.pane()).toBe(1030);
     });
 
@@ -575,6 +629,7 @@ describe("nextSkid", () => {
         limit: N,
         notches: 1,
         timeStamp: 0,
+        gestureStart: true,
         ...o,
     });
     let s: WheelSkid;
@@ -596,9 +651,58 @@ describe("nextSkid", () => {
         expect(step()).toEqual({ kind: "forward", deltaY: 100 });
     });
 
-    it("an edge the wheel found the box at: forward at once, and keep forwarding", () => {
-        for (let i = 0; i <= N; i++) expect(step()).toEqual({ kind: "forward", deltaY: 100 });
-        expect(step({ dir: -1, deltaY: -100, scrollTop: 0 })).toEqual({ kind: "forward", deltaY: -100 });
+    it("a notched gesture after the idle gap re-arms the skid, while one gesture keeps forwarding", () => {
+        scrollToEdge({ timeStamp: 0 });
+        for (let i = 0; i < N; i++) expect(step({ timeStamp: 16 * (i + 1) })).toEqual({ kind: "absorb" });
+        expect(step({ timeStamp: 16 * (N + 1) })).toEqual({ kind: "forward", deltaY: 100 });
+        expect(step({ timeStamp: 16 * (N + 2) })).toEqual({ kind: "forward", deltaY: 100 });
+        const again = 16 * (N + 2) + SKID_GESTURE_IDLE_MS;
+        for (let i = 0; i < N; i++) expect(step({ timeStamp: again + 16 * i })).toEqual({ kind: "absorb" });
+        expect(step({ timeStamp: again + 16 * N })).toEqual({ kind: "forward", deltaY: 100 });
+    });
+
+    it("a pause while the notched skid is still skidding does not reset the absorbed count", () => {
+        scrollToEdge({ timeStamp: 0 });
+        expect(step({ timeStamp: 16 })).toEqual({ kind: "absorb" });
+        expect(step({ timeStamp: 16 + SKID_GESTURE_IDLE_MS })).toEqual({ kind: "absorb" });
+        expect(step({ timeStamp: 32 + SKID_GESTURE_IDLE_MS })).toEqual({ kind: "forward", deltaY: 100 });
+    });
+
+    it("a slow notch-by-notch spin gets past a spent skid, then a later new gesture skids again", () => {
+        scrollToEdge({ timeStamp: 0 });
+        expect(step({ timeStamp: 16 })).toEqual({ kind: "absorb" });
+        expect(step({ timeStamp: 16 + SKID_GESTURE_IDLE_MS })).toEqual({ kind: "absorb" });
+        // Spent and not yet forwarded: the next slow notch goes to the pane instead of re-arming.
+        expect(step({ timeStamp: 32 + 2 * SKID_GESTURE_IDLE_MS })).toEqual({ kind: "forward", deltaY: 100 });
+        // Now it has forwarded; a later gesture over the preview skids again.
+        const again = 32 + 3 * SKID_GESTURE_IDLE_MS;
+        expect(step({ timeStamp: again })).toEqual({ kind: "absorb" });
+        expect(step({ timeStamp: again + 16 })).toEqual({ kind: "absorb" });
+        expect(step({ timeStamp: again + 32 })).toEqual({ kind: "forward", deltaY: 100 });
+    });
+
+    it("counts a forwarded upward coalesced notch as forwarded too", () => {
+        s = SKID_IDLE;
+        expect(step({ dir: -1, deltaY: -100, scrollTop: 100, atEdge: false, timeStamp: 0 })).toEqual({ kind: "native" });
+        expect(step({ dir: -1, deltaY: -300, notches: 3, scrollTop: 0, timeStamp: 16 })).toEqual({
+            kind: "forward",
+            deltaY: -100,
+            absorbed: true,
+        });
+        expect(s.forwarded).toBe(true);
+        expect(step({ dir: -1, deltaY: -100, scrollTop: 0, timeStamp: 16 + SKID_GESTURE_IDLE_MS })).toEqual({ kind: "absorb" });
+    });
+
+    it("a new gesture starting at an edge absorbs before forwarding", () => {
+        for (let i = 0; i < N; i++) expect(step({ timeStamp: 1000 + i * 16 })).toEqual({ kind: "absorb" });
+        expect(step({ timeStamp: 1000 + N * 16 })).toEqual({ kind: "forward", deltaY: 100 });
+        expect(s.scrolled).toBe(false);
+    });
+
+    it("an edge found after a gesture started elsewhere forwards at once", () => {
+        s = { ...SKID_IDLE, gesture: true, lastAt: 1000 };
+        expect(step({ timeStamp: 1016 })).toEqual({ kind: "forward", deltaY: 100 });
+        expect(step({ timeStamp: 1032 })).toEqual({ kind: "forward", deltaY: 100 });
         expect(s.scrolled).toBe(false);
     });
 
@@ -611,6 +715,7 @@ describe("nextSkid", () => {
     });
 
     it("a box that moved with no notch left to it was not scrolled by the wheel (a log following its output)", () => {
+        s = { ...SKID_IDLE, gesture: true, lastAt: 0 };
         expect(step()).toEqual({ kind: "forward", deltaY: 100 });
         expect(step({ scrollTop: 400 })).toEqual({ kind: "forward", deltaY: 100 });
         expect(s.scrolled).toBe(false);
@@ -630,6 +735,15 @@ describe("nextSkid", () => {
         expect(step({ box: other })).toEqual({ kind: "forward", deltaY: 100 });
         expect(step()).toEqual({ kind: "forward", deltaY: 100 });
         expect(s.scrolled).toBe(false);
+    });
+
+    it("a new gesture over another box starts a fresh skid phase", () => {
+        scrollToEdge();
+        for (let i = 0; i <= N; i++) step();
+        expect(s.phase).toBe("spent");
+        expect(step({ box: other, timeStamp: 5000 })).toEqual({ kind: "absorb" });
+        for (let i = 1; i < N; i++) expect(step({ box: other })).toEqual({ kind: "absorb" });
+        expect(step({ box: other })).toEqual({ kind: "forward", deltaY: 100 });
     });
 
     it("turning the wheel round in a box it scrolled skids again at the other edge", () => {

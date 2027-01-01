@@ -15,7 +15,7 @@ use crate::backend::rpc_types::{AgentDefCreateFromTemplateResult, CommandAgentDe
 use crate::backend::storage::store::{IdentityAccount, Store};
 use crate::backend::storage::AgentDefinition;
 
-use super::template::{former_name_of_another, name_taken};
+use super::template::{former_name_of_another, name_taken, refuse_too_close};
 
 /// Link a new agent to the account it is created with, for its own provider: `chosen` (the account the caller
 /// picked) when it is one of this channel's accounts for that provider, else the provider's only account.
@@ -106,6 +106,7 @@ pub(crate) fn create_from_template_linked(
             name
         ));
     }
+    refuse_too_close(&all, &name).map_err(|e| format!("agentdefcreatefromtemplate: {e}"))?;
     if former_name_of_another(&mstore, &name, "") {
         return Err(format!("agentdefcreatefromtemplate: {name:?} still addresses another agent"));
     }
@@ -137,9 +138,11 @@ pub(crate) fn create_from_template_linked(
 
     // The account first: the stub carries it, because a My Agents list filtered to an account matches on the row's
     // `identity_id`, and a stub without it is left out of that list until the agent's first launch.
+    // None for Omarchy's own copy: its account is the one chosen in Omarchy, and a linked one would replace it.
+    let at_home = crate::backend::omarchy::agent_signs_in_at_home(mstore, &new_def.id, &new_def.provider);
     let account = match link {
-        AccountLink::Auto => link_new_agent_account(id_store, identity_store, broker, &new_def, cmd.identity_id.as_deref().unwrap_or("")),
-        AccountLink::SignedOut => None,
+        AccountLink::Auto if !at_home => link_new_agent_account(id_store, identity_store, broker, &new_def, cmd.identity_id.as_deref().unwrap_or("")),
+        AccountLink::Auto | AccountLink::SignedOut => None,
     };
 
     // The stub instance that makes the agent visible in My Agents (`make_stub_for_account`, as `agent.define` writes
@@ -156,17 +159,15 @@ pub(crate) fn create_from_template_linked(
         tracing::warn!(agent = %new_def.id, error = %e, "agentdefcreatefromtemplate: the stub instance failed; the agent appears at its first launch");
     }
 
-    // A new agent has not introduced itself: its first message from the person carries the introduction (`backend::agent_intro`).
-    // Best-effort: without the row the agent only skips its introduction.
-    if let Err(e) = mstore.agent_intro_set_pending(&new_def.id, agentmux_common::time::now_ms()) {
-        tracing::warn!(agent = %new_def.id, error = %e, "agentdefcreatefromtemplate: couldn't list the new agent for its introduction");
+    if !cmd.greeted.unwrap_or(false) {
+        list_for_introduction(mstore, &new_def.id);
     }
 
     broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
 
     let resp = AgentDefCreateFromTemplateResult {
         definition_id: new_def.id.clone(),
-        identity_id: cmd.identity_id.unwrap_or_default(),
+        identity_id: cmd.identity_id.filter(|_| !at_home).unwrap_or_default(),
         memory_id: cmd.memory_id.unwrap_or_default(),
         slug: new_def.slug.clone(),
     };
@@ -177,6 +178,14 @@ pub(crate) fn create_from_template_linked(
         "agentdefcreatefromtemplate: cloned template into user agent"
     );
     Ok(resp)
+}
+
+/// A new agent has not introduced itself: its first turn carries the introduction (`backend::agent_intro`).
+/// Best-effort: without the row the agent only skips it.
+fn list_for_introduction(mstore: &Store, agent_id: &str) {
+    if let Err(e) = mstore.agent_intro_set_pending(agent_id, agentmux_common::time::now_ms()) {
+        tracing::warn!(agent = %agent_id, error = %e, "agentdefcreatefromtemplate: couldn't list the new agent for its introduction");
+    }
 }
 
 /// The name as stored: trimmed, non-empty, at most 200 characters.
@@ -302,6 +311,7 @@ fn cloned_definition(
         // (opt-in settings reset on a fresh clone, not carried
         // over).
         seat: None,
+        steward: None,
         conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
     })
 }

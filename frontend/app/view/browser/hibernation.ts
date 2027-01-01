@@ -287,6 +287,8 @@ export interface PaneFacts {
     lastAgentActionAt?: number;
     /** Its page is capturing camera, microphone or screen. */
     capturing: boolean;
+    /** A download from its page is still running. */
+    downloading?: boolean;
     /** Its title or icon took a new value while it was hidden: the page is doing something (`createPageActivity`). */
     activeWhileHidden: boolean;
 }
@@ -365,6 +367,7 @@ export function awakeReason(f: PaneFacts, now: number, keepAwakeSites?: unknown)
     if (f.popupWindows) return "popup windows open";
     if (f.lastAgentActionAt != null && now - f.lastAgentActionAt < AGENT_RECENT_MS) return "an agent used it recently";
     if (f.capturing) return "capturing media";
+    if (f.downloading) return "a download is running";
     if (f.activeWhileHidden) return "active while hidden";
     return null;
 }

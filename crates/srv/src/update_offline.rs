@@ -6,6 +6,9 @@
 //! written. The switch itself is the helper's (`agentmux upgrade-apply`), which the `agentmux` program that ran this carries out
 //! when this ends with [`OFFLINE_STAGED_EXIT`]: no agent is running, so nothing waits and nothing is handed over.
 //!
+//! On Linux only the person's own run gets that far, as with a server running (`confirm_peer::own_run`); `--check` is open to
+//! every run.
+//!
 //! Exit codes are those of [`crate::update_cli`], with [`OFFLINE_STAGED_EXIT`] for "staged; switch now".
 
 use std::path::PathBuf;
@@ -28,6 +31,10 @@ pub(crate) trait Machine {
     fn staged_exit(&self) -> i32 {
         OFFLINE_STAGED_EXIT
     }
+    /// Why this run may not switch, when nothing shows that the person started it.
+    fn refusal(&self) -> Option<String> {
+        None
+    }
     /// What the switch will be like, a line.
     fn switch_line(&self) -> &'static str {
         NO_SERVER_LINE
@@ -38,6 +45,11 @@ const NO_SERVER_LINE: &str = "  No server is running, so nothing waits: it switc
 const SERVICE_LINE: &str = "  The release is staged in your own folder, then `agentmux service update` replaces the service's program and starts it again: Windows asks for administrator approval, and the service goes back to this version if the new one does not answer.";
 
 pub(crate) async fn run<M: Machine, T: Terminal>(machine: &M, terminal: &mut T, options: &Options) -> i32 {
+    // Looking is open to every run, as it is with a server running.
+    if let Some(why) = (!options.check).then(|| machine.refusal()).flatten() {
+        terminal.say(&format!("agentmux update: {why}"));
+        return 1;
+    }
     if options.rollback {
         return run_rollback(machine, terminal, options).await;
     }
@@ -164,6 +176,11 @@ impl Machine for Local {
             return crate::backend::update::offline::leave_staged_for_service(to);
         }
         crate::backend::update::offline::write_plan_for(to, self.web_port, self.home.clone(), rollback)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn refusal(&self) -> Option<String> {
+        crate::server::confirm_peer::own_run::refusal()
     }
 
     fn staged_exit(&self) -> i32 {

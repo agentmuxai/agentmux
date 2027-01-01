@@ -82,33 +82,59 @@ fn status_of(quote: &Quoted) -> QuoteStatus {
 /// `quote` is what this machine made of the envelope's own `quote`. A chain that is too long or malformed is delivered without,
 /// unless the message asks for an action; nothing is checked for a message with neither a chain nor an action.
 pub fn check(env: &Envelope, quote: Option<&Quoted>, expect: &Expect<'_>) -> Result<Option<Box<Chained>>, Refusal> {
-    let action = env.action.as_deref().and_then(Action::from_code);
-    if env.chain.is_none() && action.is_none() {
+    let ids = Ids { msg_id: &env.id, to_agent: &env.to.agent, from_agent: &env.from.agent, from_instance: &env.from.instance };
+    check_parts(env.chain.as_ref(), env.action.as_deref(), &ids, quote, expect.now, || Ties::load(expect.quote_tie))
+}
+
+/// The chain of a message made on this machine for an agent on it (`jekt_local`), checked as an envelope's is, against the ties this
+/// machine has (its own install among them).
+pub fn check_local(chain: Option<&Value>, action: Option<&str>, ids: &Ids<'_>, quote: Option<&Quoted>, now: i64) -> Result<Option<Box<Chained>>, Refusal> {
+    check_parts(chain, action, ids, quote, now, || Ties::load(None))
+}
+
+/// Who a message is from and for, as the chain's links name them.
+pub struct Ids<'a> {
+    pub msg_id: &'a str,
+    pub to_agent: &'a str,
+    pub from_agent: &'a str,
+    pub from_instance: &'a str,
+}
+
+fn check_parts(
+    chain_value: Option<&Value>,
+    action: Option<&str>,
+    ids: &Ids<'_>,
+    quote: Option<&Quoted>,
+    now: i64,
+    ties: impl FnOnce() -> Ties,
+) -> Result<Option<Box<Chained>>, Refusal> {
+    let action = action.and_then(Action::from_code);
+    if chain_value.is_none() && action.is_none() {
         return Ok(None);
     }
-    let ties = Ties::load(expect.quote_tie);
+    let ties = ties();
     let known = |instance: &str| ties.knows(instance);
-    let root_key = env.chain.as_ref().and_then(|c| c.get("root")).and_then(|root| ties.root_key(root));
+    let root_key = chain_value.and_then(|c| c.get("root")).and_then(|root| ties.root_key(root));
     let ctx = ChainContext {
-        msg_id: &env.id,
-        to_agent: &env.to.agent,
-        from_agent: &env.from.agent,
-        from_instance: &env.from.instance,
-        now: expect.now,
+        msg_id: ids.msg_id,
+        to_agent: ids.to_agent,
+        from_agent: ids.from_agent,
+        from_instance: ids.from_instance,
+        now,
         skew_secs: agentmux_common::jekt_windows::QUOTE_SKEW_SECS,
         root_key: root_key.as_ref(),
         knows_instance: &known,
     };
-    let checked = env.chain.as_ref().map(|c| chain::check(c, &ctx));
+    let checked = chain_value.map(|c| chain::check(c, &ctx));
     chain::required(action, checked.as_ref(), quote.map(status_of))?;
-    let (Some(Ok(got)), Some(raw)) = (checked, env.chain.as_ref()) else { return Ok(None) };
+    let (Some(Ok(got)), Some(raw)) = (checked, chain_value) else { return Ok(None) };
     let path = got.path_text();
     let root = got.root_words.zip(got.root_status).zip(got.person).map(|((text, status), person)| {
         let quote = raw.get("root");
         let agent = quote.and_then(|q| q.get("agent")).and_then(Value::as_str).unwrap_or_default().to_string();
         ChainRoot { person, agent, at: quote.and_then(|q| q.get("at")).and_then(Value::as_i64).unwrap_or_default(), text, status: status.as_str() }
     });
-    Ok(Some(Box::new(Chained { status: got.status.as_str(), path, raw: raw.clone(), root })))
+    Ok(Some(Box::new(Chained { status: got.status.as_str(), path, raw: raw.clone(), root, action: action.map(|a| a.code()) })))
 }
 
 /// Whether a chain's status says the person's words are behind it as far as the machine could prove (section 5.2).

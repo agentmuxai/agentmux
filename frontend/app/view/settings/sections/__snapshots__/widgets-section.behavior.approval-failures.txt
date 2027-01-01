@@ -1,4 +1,4 @@
-decideWidget ["acme.notes","abc123",true,"99:99"]
+decideWidget ["acme.notes","abc123",true,"99:99",{"kind":"sandboxed","permissions":["storage","net:https://api.github.com","agents:send"]}]
 -- decision in flight
 <div>
   <div class="settings-section-body settings-section-body--single widgets-section">
@@ -123,7 +123,7 @@ decideWidget ["acme.notes","abc123",true,"99:99"]
               "Show folder"
             <button type="button" class="ui-button ui-tone-danger">
               "Uninstall"
-decideWidget ["acme.notes","abc123",false,"99:99"]
+decideWidget ["acme.notes","abc123",false,"99:99",{"kind":"sandboxed","permissions":["storage","net:https://api.github.com","agents:send"]}]
 -- cancelled
 <div>
   <div class="settings-section-body settings-section-body--single widgets-section">
@@ -174,7 +174,7 @@ decideWidget ["acme.notes","abc123",false,"99:99"]
               "Show folder"
             <button type="button" class="ui-button ui-tone-danger">
               "Uninstall"
-decideWidget ["acme.notes","abc123",false,"99:99"]
+decideWidget ["acme.notes","abc123",false,"99:99",{"kind":"sandboxed","permissions":["storage","net:https://api.github.com","agents:send"]}]
 -- cancel that failed
 <div>
   <div class="settings-section-body settings-section-body--single widgets-section">

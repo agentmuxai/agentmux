@@ -272,7 +272,7 @@ async fn stop_agents_returns_at_once_and_a_kept_agent_is_one_note_to_the_caller(
     let started = std::time::Instant::now();
     let (_, pending, _) =
         super::fleet::fleet_close_agents_with_override(&state, &caller.0, None, vec![visible.clone(), background.clone()]).await;
-    assert!(started.elapsed() < std::time::Duration::from_secs(1), "no wait for the 30 s window");
+    assert!(started.elapsed() < std::time::Duration::from_secs(1), "no wait for the window");
     let id = pending[0].request_id.clone();
     assert!(pending.iter().all(|p| p.request_id == id), "several closes, one window");
     assert_eq!(crate::sagas::pending_shutdown::keep(&state, &visible, &id), "kept_by_user");
@@ -309,7 +309,7 @@ async fn stop_pane_returns_at_once_and_a_kept_pane_is_a_note_to_the_caller() {
     let (_, plain) = seed(&state).await;
     let started = std::time::Instant::now();
     let (code, body) = close_pane_as(&state, &caller.0, &plain, None, "ClosePane").await;
-    assert!(started.elapsed() < std::time::Duration::from_secs(1), "no wait for the 30 s window");
+    assert!(started.elapsed() < std::time::Duration::from_secs(1), "no wait for the window");
     assert_eq!(code, axum::http::StatusCode::ACCEPTED);
     let id = body["request_id"].as_str().unwrap().to_string();
     assert_eq!(crate::sagas::pending_shutdown::keep(&state, &plain, &id), "kept_by_user");

@@ -78,7 +78,8 @@ describe("BrowserNavBar layout structure", () => {
         const grid = bar.querySelector(":scope > .browser-nav-bar-grid")!;
         expect(grid).toBeTruthy();
         const children = [...grid.children].map((c) => c.classList[c.classList.length - 1]);
-        // In this order, which is also the Tab order in both layouts.
+        // Source order, the Tab order of a wide bar. jsdom gives the bar no width, so the
+        // reorder waits. A thin bar moves the address field first (browser-nav-order.ts).
         expect(children).toEqual([
             "browser-nav-group--nav",
             "browser-nav-group--bookmarks",
@@ -213,13 +214,16 @@ describe("the toolbar's grid areas", () => {
         expect(wide).toEqual(["nav", "address", "bookmarks", "profile"]);
         const thinAreas = scss.match(/@container[^{]*\{[\s\S]*?grid-template-areas:([^;]+);/)![1];
         const rows = [...thinAreas.matchAll(/"([^"]+)"/g)].map((m) => m[1].split(/\s+/));
-        // Buttons and Profile on top (Profile over the last two columns, so the last one is only as wide as
-        // Bookmarks), a line, then the address bar with Bookmarks last on its row.
+        // The address bar with Bookmarks on its row, a line, then the buttons (Profile over the last two
+        // columns, so the last one is only as wide as Bookmarks, above Profile's right edge).
         expect(rows).toEqual([
-            ["nav", ".", "profile", "profile"],
-            ["break", "break", "break", "break"],
             ["address", "address", "address", "bookmarks"],
+            ["break", "break", "break", "break"],
+            ["nav", ".", "profile", "profile"],
         ]);
+        const thin = scss.split("@container browser-nav")[1];
+        expect(thin).toMatch(/reading-flow:\s*grid-rows/);
+        expect(scss.split("@container browser-nav")[0]).not.toMatch(/reading-flow/);
     });
 
     it("takes the grid gap back at the address bar's right, so it meets Bookmarks in both layouts", () => {

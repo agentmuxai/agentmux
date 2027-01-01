@@ -1,0 +1,162 @@
+{
+  "schemaVersion": "0.1",
+  "id": "software",
+  "version": 1,
+  "type": "Software",
+  "name": "Software",
+  "description": "Ideas become reviewed, merged and released changes: a spec you approve, a build, checks, a review, a merge and a release.",
+  "stages": [
+    {
+      "id": "backlog",
+      "name": "Backlog",
+      "colour": "muted",
+      "takes": [
+        "backlog"
+      ]
+    },
+    {
+      "id": "research",
+      "name": "Research",
+      "colour": "research",
+      "takes": [
+        "research"
+      ],
+      "seat": "owner"
+    },
+    {
+      "id": "specd",
+      "name": "Spec approved",
+      "colour": "info",
+      "takes": [
+        "specd"
+      ]
+    },
+    {
+      "id": "progress",
+      "name": "Building",
+      "colour": "active",
+      "takes": [
+        "progress"
+      ],
+      "seat": "builder"
+    },
+    {
+      "id": "needs",
+      "name": "Needs a person",
+      "colour": "attention",
+      "takes": [
+        "needs"
+      ]
+    },
+    {
+      "id": "review",
+      "name": "Review",
+      "colour": "review",
+      "takes": [
+        "review"
+      ],
+      "seat": "reviewer"
+    },
+    {
+      "id": "merged",
+      "name": "Merged",
+      "colour": "done",
+      "takes": [
+        "merged"
+      ]
+    },
+    {
+      "id": "released",
+      "name": "Released",
+      "colour": "shipped",
+      "takes": [
+        "released"
+      ],
+      "seat": "release"
+    }
+  ],
+  "gates": [
+    {
+      "id": "spec-approval",
+      "label": "Spec approval",
+      "after": "specd",
+      "who": "computed",
+      "needs": "computed",
+      "resets_on": "none"
+    },
+    {
+      "id": "checks",
+      "label": "Checks",
+      "after": "progress",
+      "who": "computed",
+      "needs": "computed",
+      "resets_on": "new_head"
+    },
+    {
+      "id": "review",
+      "label": "Review",
+      "after": "progress",
+      "who": "computed",
+      "needs": "computed",
+      "resets_on": "new_head"
+    },
+    {
+      "id": "merge-queue",
+      "label": "Merge queue",
+      "after": "review",
+      "who": "computed",
+      "needs": "computed",
+      "resets_on": "none"
+    },
+    {
+      "id": "look-check",
+      "label": "Look check",
+      "after": "merged",
+      "who": "agent",
+      "needs": "marks",
+      "resets_on": "new_head"
+    },
+    {
+      "id": "operator-word",
+      "label": "Release word",
+      "after": "merged",
+      "who": "person",
+      "needs": "marks",
+      "resets_on": "none"
+    },
+    {
+      "id": "risky-second-check",
+      "label": "Second check on risky paths",
+      "after": "review",
+      "who": "agent",
+      "needs": "marks",
+      "resets_on": "new_head"
+    }
+  ],
+  "workers": [
+    {
+      "seat": "owner",
+      "harness": "claude",
+      "suggested_model": "strongest available",
+      "instructions": "You own the spec: write it, get it approved, hand it to the builder."
+    },
+    {
+      "seat": "builder",
+      "harness": "claude",
+      "suggested_model": "fast, lower cost",
+      "instructions": "You build what the approved spec says, in small pull requests, and open each one for review."
+    },
+    {
+      "seat": "reviewer",
+      "harness": "claude",
+      "suggested_model": "strongest available",
+      "instructions": "You review each pull request against its spec and say what must change."
+    },
+    {
+      "seat": "release",
+      "harness": "claude",
+      "suggested_model": "mid-size",
+      "instructions": "You prepare releases of what has merged and record what shipped."
+    }
+  ]
+}

@@ -45,6 +45,8 @@ interface TagProps {
     detail?: JSX.Element;
     /** A native tooltip, for a chip with no `detail` (kept from `Pill`). */
     title?: string;
+    /** The accessible name, when the words are not shown (an icon-only ribbon). */
+    "aria-label"?: string;
     class?: string;
     children: JSX.Element;
 }
@@ -81,7 +83,14 @@ export function Tag(props: TagProps): JSX.Element {
         </>
     );
     return (
-        <Show when={hasDetail()} fallback={<span class={classes()} title={props.title}>{body()}</span>}>
+        <Show
+            when={hasDetail()}
+            fallback={
+                <span class={classes()} title={props.title} aria-label={props["aria-label"]}>
+                    {body()}
+                </span>
+            }
+        >
             <DetailedChip class={classes()} detail={props.detail}>
                 {body()}
             </DetailedChip>
@@ -182,6 +191,8 @@ interface TagListProps {
     max?: number;
     size?: "sm" | "xs";
     class?: string;
+    /** A ribbon shows its icon only. Its words stay as the tooltip and the accessible name. */
+    ribbonIcon?: boolean;
 }
 
 /** A tag's rank: its group's, or `fact` (last) when it names none. */
@@ -210,11 +221,26 @@ export function TagList(props: TagListProps): JSX.Element {
     return (
         <>
             <ByKeyOf each={ribbons()} keyOf={(t) => t.id} same={shallowEqual}>
-                {(t) => (
-                    <Tag kind="ribbon" tone={t().tone} icon={t().icon} size={props.size === "sm" ? "sm" : undefined}>
-                        {t().label}
-                    </Tag>
-                )}
+                {(t) => {
+                    // The words, when the card is too narrow to show them. A label that is not
+                    // text (none today) stays visible.
+                    const words = (): string | undefined => {
+                        const label = t().label;
+                        return props.ribbonIcon && typeof label === "string" ? label : undefined;
+                    };
+                    return (
+                        <Tag
+                            kind="ribbon"
+                            tone={t().tone}
+                            icon={t().icon}
+                            size={props.size === "sm" ? "sm" : undefined}
+                            title={words()}
+                            aria-label={words()}
+                        >
+                            {words() ? null : t().label}
+                        </Tag>
+                    );
+                }}
             </ByKeyOf>
             <Show when={chips().length > 0}>
                 <span class={clsx("ui-tag-list", props.class)}>

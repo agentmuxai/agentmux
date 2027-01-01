@@ -87,7 +87,7 @@ pub struct FormerSlug {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct AgentSeat {
     #[serde(default)]
-    #[ts(type = r#""leader" | "worker" | "specialist" | "platform_tester" | "analyst" | "super""#)]
+    #[ts(type = r#""foreman" | "leader" | "worker" | "specialist" | "platform_tester" | "analyst" | "super""#)]
     pub role: String,
     /// Shown after the role, e.g. "product".
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -97,6 +97,12 @@ pub struct AgentSeat {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub lead: Option<String>,
+    /// Further leads (at most 4): each a local agent's uid, or `Name@host` for an agent on another machine. They assign and
+    /// unblock the agent's work and show in the Atlas; only `lead` (the primary lead) has a lead's powers over the seat
+    /// (`SPEC_AGENTS_WITH_MORE_THAN_ONE_LEAD_2026_12_20.md`). Left out when empty, so an older record reads as it did.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub also_leads: Vec<String>,
     /// One line: what the agent owns.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -254,6 +260,12 @@ pub struct DefinitionRecordV1 {
     /// the mirror writes leave it out, so `merge_for_write` keeps the file's copy, as it does for the seat.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_handover")]
     pub handover: Option<Handover>,
+    /// Set when the agent is this computer's steward: a duty beside its role, at most one on a computer
+    /// (`backend::agent_seat::steward_holder`). Only `DefinitionStore::set_steward` writes or removes it, and the mirror
+    /// writes leave it out, as for the seat. Beside `seat`, not in it: a build that does not know the field keeps it when it
+    /// writes the seat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steward: Option<bool>,
     /// System-prompt / mcp / env / soul / startup blobs (db_agent_content),
     /// embedded so a cross-channel agent launches with its instructions.
     #[serde(default)]
@@ -365,6 +377,7 @@ mod tests {
             role: "leader".into(),
             qualifier: Some("product".into()),
             lead: None,
+            also_leads: vec!["lead-2".into()],
             area: Some("agent pane".into()),
             lane: None,
             prior_role: None,
@@ -373,6 +386,7 @@ mod tests {
         let written = serde_json::to_value(&r).unwrap();
         assert_eq!(written.pointer("/data/seat/role"), Some(&serde_json::json!("leader")));
         assert!(written.pointer("/data/seat/lead").is_none(), "an absent lead is not written");
+        assert_eq!(written.pointer("/data/seat/also_leads"), Some(&serde_json::json!(["lead-2"])));
         let back: DefinitionRecord = serde_json::from_value(written).unwrap();
         assert_eq!(back, r);
 

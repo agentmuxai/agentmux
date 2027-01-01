@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use agentmux_common::DataPaths;
 
 use crate::state::ServerState;
-use crate::{account, browsers, process, reach, running, service_here, state, winsvc_cli, START_WAIT, VERSION};
+use crate::{account, browsers, logout_note, process, reach, running, service_here, state, winsvc_cli, START_WAIT, VERSION};
 
 pub fn cmd_status(paths: &DataPaths, json: bool) -> i32 {
     let record = running(paths);
@@ -57,6 +57,9 @@ pub fn cmd_status(paths: &DataPaths, json: bool) -> i32 {
         if let Some(a) = &account {
             println!("  account: {}", account::line(a));
         }
+        if let Some(line) = logout_note::if_it_stops(paths, s.pid) {
+            tell!("  {line}");
+        }
         if s.version != VERSION {
             tell!("  installed version is {VERSION}: `agentmux restart` runs it");
         }
@@ -94,10 +97,13 @@ pub fn wait_for_server(paths: &DataPaths, mut child: Option<std::process::Child>
             Some(c) => s.pid == c.id() || s.supervisor == Some(c.id()),
             None => process::is_server(s.pid),
         });
-        if let Some(s) = mine {
+        // Asked before the port: once the server started here has ended, whatever answers there is another server.
+        let ended = child.as_mut().and_then(|c| c.try_wait().ok().flatten());
+        if let Some(s) = mine.filter(|_| ended.is_none()) {
             if process::health_ok(s.web_port) {
                 println!("AgentMux is running: {}", s.url());
                 tell!("Open it in your browser with: `agentmux open`");
+                logout_note::say(paths, s.pid);
                 return 0;
             }
         }
@@ -105,7 +111,7 @@ pub fn wait_for_server(paths: &DataPaths, mut child: Option<std::process::Child>
             warn!("{}", blocked.sentence());
             return 3;
         }
-        if let Some(Ok(Some(status))) = child.as_mut().map(std::process::Child::try_wait) {
+        if let Some(status) = ended {
             warn!("AgentMux Headless stopped while starting ({status}). The end of its log:");
             show_log_tail(paths, 15);
             if log_mentions(paths, "Address already in use") {

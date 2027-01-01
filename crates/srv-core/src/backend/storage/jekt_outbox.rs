@@ -66,6 +66,15 @@ impl Store {
         Ok(rows.filter_map(Result::ok).collect())
     }
 
+    /// Whether `msg_id` has a live row: kept, and not ended. An ended row is still kept for a day (so its state can be
+    /// asked for), but it occupies no live slot and reusing it would put register past the live limit.
+    pub fn jekt_outbox_has_live(&self, msg_id: &str) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute_batch(SCHEMA)?;
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM db_jekt_outbox WHERE msg_id = ?1 AND ended_at IS NULL", params![msg_id], |r| r.get(0))?;
+        Ok(n > 0)
+    }
+
     /// How many live rows there are.
     pub fn jekt_outbox_live(&self) -> Result<usize, StoreError> {
         let conn = self.conn.lock().unwrap();
@@ -93,6 +102,17 @@ mod tests {
         s.jekt_outbox_put("m-1", None, Some(1_010), "{\"a\":1,\"ended\":true}", 1_010).unwrap();
         assert_eq!(s.jekt_outbox_live().unwrap(), 1);
         assert_eq!(s.jekt_outbox_due(1_100, 10).unwrap(), vec!["{\"a\":2}".to_string()], "an ended row is never due");
+    }
+
+    #[test]
+    fn only_a_live_row_of_the_same_id_counts_as_having_an_entry() {
+        let s = Store::open_in_memory().unwrap();
+        assert!(!s.jekt_outbox_has_live("m-1").unwrap(), "no row at all");
+        s.jekt_outbox_put("m-1", Some(1_005), None, "{}", 1_000).unwrap();
+        assert!(s.jekt_outbox_has_live("m-1").unwrap(), "a live row");
+        s.jekt_outbox_put("m-1", None, Some(1_010), "{}", 1_010).unwrap();
+        assert!(!s.jekt_outbox_has_live("m-1").unwrap(), "the same row ended: kept, but no longer live");
+        assert!(s.jekt_outbox_get("m-1").unwrap().is_some(), "the ended row is still there to be asked for");
     }
 
     #[test]

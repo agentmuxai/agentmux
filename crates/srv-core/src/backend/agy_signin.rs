@@ -9,7 +9,8 @@
 //!    when not.
 //! 2. Google Cloud's Application Default Credentials on this machine, with a project AgentMux can read from gcloud's own
 //!    configuration: the launch gets the variables agy needs for that route (`cloud_env`) from AgentMux, never from the
-//!    person's environment list. Only that those credentials exist is checked, never what is in them.
+//!    person's environment list. Picking the route checks only that those credentials exist; the address their file names, if
+//!    it names one, is read for the account chip (`run_identity`), and nothing else of the file.
 //! 3. Neither: the sign-in panel (`agy acp --login`), and the agent starts once it succeeds.
 //!
 //! A person who chose a route by hand (a Gemini API key, `AGY_ADC_AUTH`, or `GOOGLE_CLOUD_PROJECT` in the agent's environment)
@@ -35,15 +36,27 @@ pub fn has_own_account(env: &HashMap<String, String>) -> bool {
 /// The file agy keeps an account's sign-in in, inside the account's folder (with [`FILE_STORAGE_VAR`] set).
 const TOKEN_FILE: [&str; 2] = ["antigravity-cli", "antigravity-oauth-token"];
 
+/// When agy last wrote the sign-in in an account's folder, and how long that file is. A rejected sign-in's file is still
+/// there, so only a different answer shows that a reconnect wrote a new one. `None` when the folder holds none.
+pub fn sign_in_stamp(dir: &Path) -> Option<String> {
+    let file = std::fs::metadata(dir.join(TOKEN_FILE[0]).join(TOKEN_FILE[1])).ok()?;
+    let written = file.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(format!("{}:{}", written.as_nanos(), file.len()))
+}
+
 /// An agy agent whose account folder (`AGENTMUX_AGY_HOME`) holds a sign-in runs on it: the launch sets [`FILE_STORAGE_VAR`] (the
 /// sign-in wrote its token to a file because it was made with the switch, and agy reads that file only with it) so
 /// [`has_own_account`] holds and `agy_home` names the folder as agy's home. Without this a launch on an agent whose own
 /// environment lacked the switch started agy on the machine's `~/.gemini`, which has no token: "You are not logged into
-/// Antigravity", though the person had just signed in. An agent with a Gemini API key keeps its own folder (`agy_home`), and an
-/// account folder with no sign-in in it changes nothing: the agent runs on the machine's own sign-in as before.
+/// Antigravity", though the person had just signed in. An agent on a route chosen by hand (a Gemini API key, `AGY_ADC_AUTH`, a
+/// Google Cloud project, a Vertex service account) keeps its own folder (`agy_home`), and an account folder with no sign-in in it
+/// changes nothing: the agent runs on the machine's own sign-in as before.
 pub fn claim_signed_in_account(provider: &str, env: &mut HashMap<String, String>) {
     let named = |env: &HashMap<String, String>, key: &str| env.get(key).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
-    if provider != "agy" || has_own_account(env) || named(env, "GEMINI_API_KEY").is_some() {
+    // A route chosen by hand is launched as chosen, exactly as `apply_to_launch` has it: claiming the folder's
+    // sign-in here would also switch agy to the folder (`agy_home`), including for an agent the Vertex launch step
+    // has just put on its route (`GOOGLE_CLOUD_PROJECT`, `AGY_ADC_AUTH` in env by now).
+    if provider != "agy" || has_own_account(env) || chosen_by_hand(env) {
         return;
     }
     let Some(folder) = named(env, ACCOUNT_DIR_VAR) else { return };
@@ -89,7 +102,7 @@ pub fn signed_in_address(env: &HashMap<String, String>) -> Option<String> {
     if has_own_account(env) {
         return account_email(Path::new(env.get(ACCOUNT_DIR_VAR)?.trim()));
     }
-    account_email(&dirs::home_dir()?.join(".gemini"))
+    account_email(&agentmux_common::home::dir()?.join(".gemini"))
 }
 
 /// How long `agy usage` may take to answer.
@@ -146,14 +159,14 @@ pub struct Gcloud {
 }
 
 /// gcloud's configuration folder: `CLOUDSDK_CONFIG`, else `%APPDATA%\gcloud` on Windows and `~/.config/gcloud` elsewhere.
-fn config_dir(var: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
+pub(crate) fn config_dir(var: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
     if let Some(dir) = var("CLOUDSDK_CONFIG") {
         return Some(PathBuf::from(dir));
     }
     if cfg!(windows) {
         var("APPDATA").map(|a| PathBuf::from(a).join("gcloud"))
     } else {
-        dirs::home_dir().map(|h| h.join(".config").join("gcloud"))
+        agentmux_common::home::dir().map(|h| h.join(".config").join("gcloud"))
     }
 }
 
@@ -265,6 +278,19 @@ mod tests {
         pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
     }
 
+    #[test]
+    fn the_sign_in_stamp_changes_only_when_the_file_is_written_again() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(sign_in_stamp(dir.path()), None, "no sign-in yet");
+        std::fs::create_dir_all(dir.path().join(TOKEN_FILE[0])).unwrap();
+        let token = dir.path().join(TOKEN_FILE[0]).join(TOKEN_FILE[1]);
+        std::fs::write(&token, "old").unwrap();
+        let old = sign_in_stamp(dir.path()).expect("a sign-in");
+        assert_eq!(sign_in_stamp(dir.path()).as_deref(), Some(old.as_str()), "read again, unchanged");
+        std::fs::write(&token, "a new one").unwrap();
+        assert_ne!(sign_in_stamp(dir.path()), Some(old));
+    }
+
     fn gcloud_folder(active: Option<&str>, config: &str, config_text: &str, adc: bool) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("configurations")).unwrap();
@@ -303,6 +329,14 @@ mod tests {
         let mut keyed = env(&[(ACCOUNT_DIR_VAR, &folder), ("GEMINI_API_KEY", "k")]);
         claim_signed_in_account("agy", &mut keyed);
         assert!(!has_own_account(&keyed), "a Gemini API key keeps its own folder");
+
+        // Every route chosen by hand, not only the API key: the Vertex launch step has already put its variables
+        // in env by the time this runs, and claiming the folder would switch the launch to the folder's sign-in.
+        for route in [("GOOGLE_CLOUD_PROJECT", "p"), ("AGY_ADC_AUTH", "true"), ("AGY_VERTEX_CREDENTIALS_ENTRY", "vault:e")] {
+            let mut chosen = env(&[(ACCOUNT_DIR_VAR, &folder), route]);
+            claim_signed_in_account("agy", &mut chosen);
+            assert!(!has_own_account(&chosen), "a route chosen by hand ({}) is launched as chosen", route.0);
+        }
 
         let mut other = only_folder.clone();
         claim_signed_in_account("claude", &mut other);

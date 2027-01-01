@@ -47,6 +47,24 @@ afterEach(() => {
     seen.props = undefined;
 });
 
+describe("the jump mark", () => {
+    it("borders only the message the jump currently marks", () => {
+        const [mark, setMark] = createSignal<string | null>("other");
+        const node = { type: "user_message", id: "n1", message: "hi", timestamp: 1 };
+        const fns = { onToggleCollapse: vi.fn(), onTogglePin: vi.fn(), onHoldNodeOpen: vi.fn() };
+        const [n] = createSignal(node as unknown as DocumentNode);
+        const [s] = createSignal(state());
+        const [m] = createSignal(new Map<string, AgentDispatch>());
+        render(() => <DocumentRow node={n} documentState={s} dispatchMatches={m} jumpTargetId={mark} {...fns} />);
+        const row = document.querySelector(".agent-document-row")!;
+        expect(row.classList.contains("agent-jump-target")).toBe(false);
+        setMark("n1");
+        expect(row.classList.contains("agent-jump-target")).toBe(true);
+        setMark(null);
+        expect(row.classList.contains("agent-jump-target")).toBe(false);
+    });
+});
+
 describe("a jekt's row in the conversation", () => {
     it("opens in place: its click and the e key flip the row", () => {
         const fns = mount(jekt, state({ pinnedNodes: new Set(["n1"]) }));

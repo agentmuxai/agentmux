@@ -36,8 +36,6 @@ const CALLS_DIR_OVERRIDE_ENV: &str = "AGENTMUX_BASHWRAP_CALLS_DIR";
 /// Records older than this are deleted on each claim: a call the CLI never
 /// ran (denied, interrupted) leaves its record behind.
 const RECORD_MAX_AGE: Duration = Duration::from_secs(3600);
-/// The subcommands, which a lone argument must not be mistaken for.
-const SUBCOMMANDS: &[&str] = &["exec", "hook", "precompact", "sessionstart", "git-credential", "github-token", "github-owner-tag", "github-text-guard", "git-hook", "git-env", "help"];
 
 /// One Bash call, as the hook saw it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,6 +45,9 @@ pub struct CallRecord {
     #[serde(default)]
     pub run_in_background: bool,
     pub created_ms: u64,
+    /// How long the agent waits for the call (`bash_timeout::waited_for`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waited_for_ms: Option<u64>,
     /// What the model said the call does: Tower labels the process that ran
     /// it with this (`report_call`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -104,8 +105,16 @@ pub fn prefix_script(args: &[OsString]) -> Option<String> {
         return None;
     }
     let script = args[1].to_str()?;
-    let looks_like_cli_arg = script.starts_with('-') || SUBCOMMANDS.contains(&script);
+    let looks_like_cli_arg = script.starts_with('-') || is_subcommand(script);
     (!looks_like_cli_arg && !script.trim().is_empty()).then(|| script.to_string())
+}
+
+/// Whether `word` is one of this program's subcommands, which a lone argument
+/// must not be mistaken for. Asked of the parser itself, so a new subcommand
+/// can't be left out.
+fn is_subcommand(word: &str) -> bool {
+    use clap::CommandFactory;
+    word == "help" || crate::Cli::command().get_subcommands().any(|c| c.get_name() == word || c.get_all_aliases().any(|a| a == word))
 }
 
 /// Whether this process runs under a CLI whose shell prefix is AgentMux's
@@ -126,10 +135,16 @@ fn is_bashwrap_path(path: &Path) -> bool {
 /// The model's command inside the CLI's script, and where its quoted form
 /// sits in the script: the shell word after the CLI's `eval `, which the CLI
 /// quotes with single quotes (an embedded `'` becomes `'"'"'`). `None` when
-/// the script doesn't have one, e.g. after a change to the CLI's format.
+/// the script doesn't have one, e.g. after a change to the CLI's format. Some
+/// CLIs wrap it in braces: `&& { eval '...'; } && ...`.
 pub fn extract_command(script: &str) -> Option<(String, Range<usize>)> {
-    // The CLI's own `eval` comes before the command, which is inside it.
-    let at = script.find("&& eval '")? + "&& eval ".len();
+    // The CLI's own `eval` comes before the command, which is inside it: the first of the two forms, so an `eval`
+    // the command itself runs is not taken for it.
+    let at = ["&& eval '", "&& { eval '"]
+        .iter()
+        .filter_map(|mark| script.find(mark).map(|i| (i, i + mark.len() - 1)))
+        .min_by_key(|(i, _)| *i)?
+        .1;
     let (command, end) = read_shell_word(script, at)?;
     Some((command, at..end))
 }
@@ -171,7 +186,8 @@ fn read_shell_word(s: &str, start: usize) -> Option<(String, usize)> {
                 out.push(ch);
                 i += 1 + ch.len_utf8();
             }
-            c if c.is_ascii_whitespace() => break,
+            // `;` ends the word in the brace form: `{ eval '...'; }`.
+            c if c.is_ascii_whitespace() || c == b';' => break,
             _ => {
                 let ch = s[i..].chars().next()?;
                 out.push(ch);
@@ -196,7 +212,7 @@ fn calls_root() -> Option<PathBuf> {
     if let Some(over) = std::env::var_os(CALLS_DIR_OVERRIDE_ENV).filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(over));
     }
-    Some(dirs::home_dir()?.join(".agentmux").join("state").join("bashwrap-calls"))
+    Some(agentmux_common::home::dir()?.join(".agentmux").join("state").join("bashwrap-calls"))
 }
 
 fn session_dir(session_id: &str) -> Option<PathBuf> {
@@ -357,6 +373,9 @@ pub async fn run(script: String) -> Result<i32> {
     // record: in the PTY, a hook's answer or a server's JSON-RPC would be
     // garbled, and the call it took would lose its live output.
     let Some((command, range)) = extract_command(&script) else {
+        if script.contains("eval '") {
+            tracing::warn!(target: "bashwrap", "prefix: a script with an eval that can't be read; the CLI's format may have changed");
+        }
         tracing::info!(target: "bashwrap", "prefix: not a Bash call; running it as it is");
         return run_passthrough(&script);
     };
@@ -390,9 +409,12 @@ pub async fn run(script: String) -> Result<i32> {
         );
     }
     let background = args.declared_background;
-    let result = crate::bash_wrap::run_command(args, script).await;
+    crate::hold::agent_waits_for(record.waited_for_ms, background || args.agent_unknown);
+    let result = crate::bash_wrap::run_call(args, script).await;
     // After the output, where the model reads it: a job started with `&` ended with the call.
-    print!("{}", crate::background_hint::for_call(&command, background));
+    if crate::hold::jobs_end_with_the_call() {
+        print!("{}", crate::background_hint::for_call(&command, background));
+    }
     if let Some(task) = report {
         // Bounded past the publish's own timeout; main exits right after.
         let _ = tokio::time::timeout(Duration::from_secs(6), task).await;
@@ -543,6 +565,7 @@ pub fn new_record(tool_use_id: &str, command: &str, run_in_background: bool) -> 
         command: command.to_string(),
         run_in_background,
         created_ms: now_ms(),
+        waited_for_ms: None,
         description: None,
         agent_id: None,
         agent_ambiguous: false,
@@ -578,6 +601,16 @@ mod tests {
             vec!["bw", "  "],
         ] {
             assert_eq!(prefix_script(&os(&args)), None, "{args:?}");
+        }
+    }
+
+    #[test]
+    fn no_subcommand_alone_is_a_script() {
+        use clap::CommandFactory;
+        let names: Vec<String> = crate::Cli::command().get_subcommands().map(|c| c.get_name().to_string()).collect();
+        assert!(names.iter().any(|n| n == "gate"));
+        for name in names.iter().map(String::as_str).chain(["help"]) {
+            assert_eq!(prefix_script(&os(&["bw", name])), None, "{name}");
         }
     }
 
@@ -685,6 +718,15 @@ mod tests {
         assert_eq!(command, r#"echo 'it''s' "q" && echo two > out.txt; cat out.txt"#);
         assert!(CLI_SCRIPT[range.end..].starts_with(" < /dev/null && pwd -P"));
         assert!(CLI_SCRIPT[..range.start].ends_with("&& eval "));
+    }
+
+    /// The brace form some CLIs write (seen on Windows).
+    #[test]
+    fn takes_the_command_out_of_braces() {
+        let script = "source x || true && { eval 'echo hi'; } && pwd -P >| '/tmp/x'";
+        let (command, range) = extract_command(script).unwrap();
+        assert_eq!(command, "echo hi");
+        assert!(script[range.end..].starts_with("; } && pwd -P"));
     }
 
     #[test]

@@ -19,6 +19,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { connectPage, evaluate, sleep, startBrowser, waitForDrawnPage, waitForResult, type Send } from "./layout-browser-cdp";
+import { stopBrowserTree } from "./layout-browser-process";
 
 /** What browser lookup can see; the real machine by default, a fake in tests. */
 export interface BrowserLookup {
@@ -100,36 +101,48 @@ function findHeadlessShell(l: BrowserLookup): string | null {
     return null;
 }
 
+/** Why layout tests skip: the run did not ask for them, or the machine has no usable browser. */
+export const NO_BROWSER_HINT =
+    "layout tests skipped: they start a headless browser only when asked (AGENTMUX_LAYOUT_TESTS=1; CI does). " +
+    "If you asked, there is no headless browser: install Chrome's headless shell with " +
+    "`npx @puppeteer/browsers install chrome-headless-shell@stable --path ~/.cache/puppeteer`, or set AGENTMUX_TEST_BROWSER.";
+
 /**
- * The browser layout tests run in, or null (they then skip). In order:
- * `AGENTMUX_TEST_BROWSER`; Chrome's headless shell, which has no app bundle and
+ * The browser layout tests run in, or null (they then skip). Null unless the run asked for them, with
+ * `AGENTMUX_LAYOUT_TESTS=1` or by being CI: an ordinary test run starts no browser on the machine it is on.
+ * Asked, it looks in order for: `AGENTMUX_TEST_BROWSER`; Chrome's headless shell, which has no app bundle and
  * so never gets a Dock tile; then, anywhere but macOS, an installed Chrome or
  * Edge. On macOS the Chrome app is never launched: a direct launch with its
  * own profile gets a Dock tile and is kept in the Dock's recent apps
- * (docs/specs/SPEC_LAYOUT_TESTS_HEADLESS_SHELL_2026_10_09.md).
+ * (docs/specs/SPEC_LAYOUT_TESTS_HEADLESS_SHELL_2026_10_09.md). In CI
+ * (`CI=true`) a missing browser throws instead of returning null: the layout
+ * tests must not quietly pass or skip in CI.
  */
 export function findBrowser(lookup: BrowserLookup = realLookup()): string | null {
+    if (lookup.env.CI !== "true" && lookup.env.AGENTMUX_LAYOUT_TESTS !== "1") return null;
     const forced = lookup.env.AGENTMUX_TEST_BROWSER;
     if (forced && lookup.exists(forced)) return forced;
     const shell = findHeadlessShell(lookup);
     if (shell) return shell;
-    if (lookup.platform === "darwin") return null;
-    const apps = [
-        "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-        "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
-        "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-        "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-        "/usr/bin/google-chrome",
-        "/usr/bin/chromium",
-        "/usr/bin/chromium-browser",
-    ];
-    return apps.find((c) => lookup.exists(c)) ?? null;
+    if (lookup.platform !== "darwin") {
+        const apps = [
+            "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+            "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+            "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+            "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+            "/usr/bin/google-chrome",
+            "/usr/bin/google-chrome-stable",
+            "/usr/bin/chromium",
+            "/usr/bin/chromium-browser",
+        ];
+        const found = apps.find((c) => lookup.exists(c));
+        if (found) return found;
+    }
+    if (lookup.env.CI === "true") {
+        throw new Error(`${NO_BROWSER_HINT} In CI, a missing browser is a failure, not a skip.`);
+    }
+    return null;
 }
-
-/** Why layout tests skip on a machine with no usable browser. */
-export const NO_BROWSER_HINT =
-    "layout tests skipped: no headless browser. Install Chrome's headless shell with " +
-    "`npx @puppeteer/browsers install chrome-headless-shell@stable --path ~/.cache/puppeteer`, or set AGENTMUX_TEST_BROWSER.";
 
 /** What a failed measurement can say: what the browser did, its stderr, and the page it did not measure. */
 async function failureReason(send: Send | undefined, child: ChildProcess, stderr: () => string): Promise<string> {
@@ -168,19 +181,25 @@ async function withTimeout<T>(p: Promise<T>, ms: number, reason: () => Promise<s
 }
 
 /**
+ * How long one launch may take to print its DevTools port. It is not drawn from
+ * a measurement's `timeoutMs`: a test that wants a short limit on the page must
+ * not cut off a browser that is only slow to start on a busy runner.
+ */
+const START_MS = 25_000;
+
+/**
  * Load `html` (a whole document whose script fills `<pre id="result">`) in
  * `browser` and return the parsed result, waiting for the page to write it.
- * `timeoutMs` is one budget for reading the page: the browser's start, the
- * page's readiness and its answer all draw on it, so a fixture that blocks its
- * renderer fails by this deadline (and the `finally` below still stops the
- * browser) instead of leaving the test runner to give up on its own.
+ * `timeoutMs` is one budget for reading the page, counted from when the browser
+ * listens: the page's readiness and its answer both draw on it, so a fixture
+ * that blocks its renderer fails by this deadline (and the `finally` below still
+ * stops the browser) instead of leaving the test runner to give up on its own.
  *
- * A browser that does not start listening within its startup share of the
- * budget is stopped and started once more on a fresh profile: two layout tests
- * in one shard can start a browser each, and under that contention Chrome has
- * been seen to hang before printing its DevTools port (the CI shard-2 flake,
- * Kanban #49705). A browser that exits is not retried: what it printed is the
- * answer, once.
+ * A browser that does not start listening within `START_MS` is stopped and
+ * started once more on a fresh profile: two layout tests in one shard can start
+ * a browser each, and under that contention Chrome has been seen to hang before
+ * printing its DevTools port (the CI shard-2 flake, Kanban #49705). A browser
+ * that exits is not retried: what it printed is the answer, once.
  */
 export async function measureInBrowser<T>(
     browser: string,
@@ -191,10 +210,6 @@ export async function measureInBrowser<T>(
     const file = join(dir, "fixture.html");
     writeFileSync(file, html);
     const timeoutMs = opts.timeoutMs ?? 60_000;
-    const deadline = Date.now() + timeoutMs;
-    const remaining = () => Math.max(1, deadline - Date.now());
-    // Startup alone, so a hung launch fails fast enough to leave the page its budget for a second try.
-    const startBudget = Math.min(25_000, Math.max(3_000, Math.round(timeoutMs * 0.4)));
     let child!: ChildProcess;
     let stderr!: () => string;
     let devtoolsPort = 0;
@@ -204,7 +219,7 @@ export async function measureInBrowser<T>(
             file,
             join(dir, `attempt-${attempt}`),
             opts,
-            Math.min(startBudget, remaining()),
+            START_MS,
             ["--hide-scrollbars"]
         );
         try {
@@ -213,14 +228,16 @@ export async function measureInBrowser<T>(
             stderr = handle.stderr;
             break;
         } catch (e) {
-            handle.child.kill("SIGKILL");
+            await stopBrowserTree(handle.child);
             const hung = /did not start listening/.test((e as Error).message);
-            if (!hung || attempt >= 2 || remaining() < 1_500) {
+            if (!hung || attempt >= 2) {
                 throw new Error(`could not start measuring the page: ${(e as Error).message}\n${await failureReason(undefined, handle.child, handle.stderr)}`);
             }
             await sleep(250);
         }
     }
+    const deadline = Date.now() + timeoutMs;
+    const remaining = () => Math.max(1, deadline - Date.now());
     let close: (() => void) | undefined;
     try {
         let conn;
@@ -249,11 +266,14 @@ export async function measureInBrowser<T>(
         }
     } finally {
         close?.();
-        if (child.exitCode === null) child.kill("SIGKILL");
         try {
-            rmSync(dir, { recursive: true, force: true });
-        } catch {
-            // the profile can still be locked for a moment on Windows
+            await stopBrowserTree(child);
+        } finally {
+            try {
+                rmSync(dir, { recursive: true, force: true });
+            } catch {
+                // the profile can still be locked for a moment on Windows
+            }
         }
     }
 }

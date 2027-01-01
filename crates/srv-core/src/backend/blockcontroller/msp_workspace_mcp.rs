@@ -49,7 +49,23 @@ pub(super) fn with_env_references(content: &str, names: &[String]) -> Option<Str
 /// Write the references into `<cwd>/.mcp.json`. The caller has found the server in it to be AgentMux's own. Best effort: a
 /// failure is logged and the start goes on, as it did before.
 pub(super) fn carry_env_by_reference(cwd: &str, agent_env: &HashMap<String, String>) {
-    let path = Path::new(cwd).join(".mcp.json");
+    let Ok(wd) = crate::backend::workdir_fs::Workdir::open(Path::new(cwd)) else { return };
+    let Ok(path) = wd.resolve(".mcp.json") else { return };
+    // Held from the read to the rewrite, the same lock the launch writes this file with
+    // (`agent_config::write_mcp_json_respecting_user_servers`, `mcp_json_identity`): without it a
+    // concurrent Connectors update or launch can be overwritten by this older snapshot, leaving a
+    // new ownership manifest beside old servers. Without the lock, no rewrite: the next launch
+    // tries again.
+    let _lock = match wd
+        .open_lock_file(crate::backend::agent_config::MCP_JSON_WRITE_LOCK)
+        .and_then(|f| f.lock().map(|()| f))
+    {
+        Ok(lock) => lock,
+        Err(e) => {
+            tracing::warn!(cwd, error = %e, "[msp] the workspace .mcp.json lock is unavailable; the agent's variables are not carried by reference this start");
+            return;
+        }
+    };
     let Ok(content) = std::fs::read_to_string(&path) else { return };
     let names = names_to_reference(agent_env, std::env::var("AGENTMUX_LOCAL_URL").is_ok_and(|u| !u.is_empty()));
     let Some(body) = with_env_references(&content, &names) else { return };
@@ -124,6 +140,55 @@ mod tests {
         assert!(first.contains("${AGENTMUX_AUTH_KEY}") && !first.contains("the-secret-key"));
         carry_env_by_reference(dir.to_str().unwrap(), &vars);
         assert_eq!(std::fs::read_to_string(dir.join(".mcp.json")).unwrap(), first);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Holds the folder's write lock, as a launch writing the file would.
+    fn hold_write_lock(dir: &std::path::Path) -> std::fs::File {
+        let wd = crate::backend::workdir_fs::Workdir::open(dir).unwrap();
+        let f = wd.open_lock_file(crate::backend::agent_config::MCP_JSON_WRITE_LOCK).unwrap();
+        f.lock().unwrap();
+        f
+    }
+
+    /// The rewrite waits for the folder's lock and reads the file as it stands once the lock is
+    /// its: a server another writer added meanwhile is kept, not overwritten by the older snapshot
+    /// this launch first saw.
+    #[test]
+    fn a_rewrite_waits_for_the_lock_and_follows_a_file_changed_meanwhile() {
+        let dir = std::env::temp_dir().join(format!("amux-msp-ws-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(".mcp.json"), file()).unwrap();
+        let vars = env(&[("AGENTMUX_AUTH_KEY", "the-secret-key")]);
+        let held = hold_write_lock(&dir);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (cwd, thread_vars) = (dir.to_string_lossy().into_owned(), vars.clone());
+        std::thread::spawn(move || {
+            carry_env_by_reference(&cwd, &thread_vars);
+            let _ = tx.send(());
+        });
+        assert!(rx.recv_timeout(std::time::Duration::from_millis(300)).is_err(), "the rewrite did not wait for the folder's lock");
+        // Another writer, holding the lock now, adds its server.
+        let other = json!({"mcpServers": {"agentmux": {"type": "stdio", "command": "agentmux-mcp", "args": [], "env": {"AGENTMUX_AGENT_ID": "manko"}}, "other": {"command": "x"}}}).to_string();
+        std::fs::write(dir.join(".mcp.json"), &other).unwrap();
+        drop(held);
+        rx.recv_timeout(std::time::Duration::from_secs(10)).expect("the rewrite finished once the lock was free");
+        let after = std::fs::read_to_string(dir.join(".mcp.json")).unwrap();
+        assert!(after.contains("\"other\""), "the server added meanwhile is kept: {after}");
+        assert!(after.contains("${AGENTMUX_AUTH_KEY}") && !after.contains("the-secret-key"), "the references are carried: {after}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// No lock, no rewrite: a `.claude` that is a file makes the lock unopenable, and the file
+    /// stays for the next launch.
+    #[test]
+    fn no_rewrite_without_the_lock() {
+        let dir = std::env::temp_dir().join(format!("amux-msp-ws-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(".mcp.json"), file()).unwrap();
+        std::fs::write(dir.join(".claude"), "not a folder").unwrap();
+        carry_env_by_reference(dir.to_str().unwrap(), &env(&[("AGENTMUX_AUTH_KEY", "the-secret-key")]));
+        assert_eq!(std::fs::read_to_string(dir.join(".mcp.json")).unwrap(), file());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

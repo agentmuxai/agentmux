@@ -44,6 +44,8 @@ interface DocumentRowProps {
     node: Accessor<DocumentNode>;
     documentState: Accessor<DocumentState>;
     highlightNodeId?: Accessor<string | null>;
+    /** The person message the jump currently marks, drawn with a yellow border. */
+    jumpTargetId?: Accessor<string | null>;
     onToggleCollapse: (id: string) => void;
     onTogglePin: (id: string) => void;
     /** Hold a tool expanded after it completes live on screen (ToolBlock calls
@@ -194,6 +196,7 @@ function DocumentRowBody(props: DocumentRowProps): JSX.Element {
             class="agent-document-row"
             classList={{
                 "agent-node-search-match": isSearchMatch(),
+                "agent-jump-target": props.jumpTargetId?.() === props.node().id,
             }}
             aria-current={isSearchMatch() ? "location" : undefined}
             data-search-match={isMatch ? String(isMatch()) : undefined}
@@ -274,7 +277,7 @@ function createNodeBodyState(props: DocumentNodeBodyProps): NodeBodyState {
     // previews that meant a full markdown parse plus an OverlayScrollbars
     // construction — 46% + 38% of `flushPendingNodes` under 4-pane load.
     // A memo compares the resolved value (`===`), so identity churn on the
-    // Map stops here. See ANALYSIS_AGENT_PANE_FLUSH_REMOUNT_CHURN_2026_09_23.md §2.
+    // Map stops here. See ANALYSIS_AGENT_PANE_FLUSH_REMOUNT_CHURN_2026_09_23 §2.
     const dispatchMatch = createMemo<AgentDispatch | undefined>(() => {
         const n = props.node();
         return n ? props.dispatchMatches?.().get(n.id) : undefined;

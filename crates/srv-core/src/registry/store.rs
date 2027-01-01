@@ -111,13 +111,65 @@ impl Registry {
     }
 
     /// [`Self::upsert`], except a `session_id` the record already holds
-    /// wins over `rec`'s. For a mirror that didn't capture a session — a
+    /// (also "", one cleared on purpose) wins over `rec`'s. For a mirror that didn't capture a session — a
     /// launch — whose local row may carry an older session id than the one
     /// another channel has since written here (#3586). A record without a
     /// session id still takes `rec`'s.
     pub fn upsert_keeping_session(&self, rec: &NamedAgentRecord) -> Result<(), RegistryError> {
         let _g = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.upsert_unlocked(rec, SessionWrite::KeepExisting)
+    }
+
+    /// Update a record's launch fields in place: the last launch (never moved back to an earlier one) and, when
+    /// `wrote_session`, the session id (otherwise only where none is held, as [`Self::upsert_keeping_session`]).
+    /// The name, account, memory and folder stay as they are, and so does the tree it is in: a launch or a status
+    /// write is no reason to bring back an old name or a retired agent (#51513). `false` when there is no record.
+    pub fn note_launch(&self, rec: &NamedAgentRecord, wrote_session: bool) -> Result<bool, RegistryError> {
+        self.patch_in_place(&rec.data.instance_id, |data| {
+            let held = data.get("last_launched_at_ms").and_then(Value::as_i64).unwrap_or(i64::MIN);
+            if rec.data.last_launched_at_ms >= held {
+                data.insert("last_launched_at_ms".into(), rec.data.last_launched_at_ms.into());
+                data.insert("last_launched_by_version".into(), rec.data.last_launched_by_version.clone().into());
+            }
+            let has_session = data.get("session_id").is_some_and(Value::is_string);
+            if let Some(session) = rec.data.session_id.as_ref().filter(|_| wrote_session || !has_session) {
+                data.insert("session_id".into(), session.clone().into());
+            }
+            // A session id is a v2 field.
+            if data.get("session_id").is_some_and(Value::is_string) { 2 } else { 1 }
+        })
+    }
+
+    /// Point a record at another folder, in place. `false` when there is no record.
+    pub fn note_folder(&self, rec: &NamedAgentRecord) -> Result<bool, RegistryError> {
+        self.patch_in_place(&rec.data.instance_id, |data| {
+            data.insert("working_dir".into(), rec.data.working_dir.clone().into());
+            if let Some(base) = &rec.data.source_agents_base {
+                data.insert("source_agents_base".into(), base.clone().into());
+            }
+            rec.schema_version
+        })
+    }
+
+    /// Edit the `data` of a record where it is, active or retired. `edit` answers the lowest schema its fields need.
+    /// A file this build must not write (see [`Self::upsert`]) is left alone and counts as there.
+    fn patch_in_place(
+        &self,
+        instance_id: &str,
+        edit: impl FnOnce(&mut serde_json::Map<String, Value>) -> u32,
+    ) -> Result<bool, RegistryError> {
+        let _g = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(path) = [self.active_path(instance_id), self.retired_path(instance_id)].into_iter().find(|p| p.exists()) else {
+            return Ok(false);
+        };
+        let Some((mut held, version)) = writable(&std::fs::read(&path)?) else { return Ok(true) };
+        let Some(data) = held.get_mut("data").and_then(Value::as_object_mut) else { return Ok(true) };
+        let needs = edit(data);
+        held["schema_version"] = version.max(needs).into();
+        let mut bytes = serde_json::to_vec_pretty(&held)?;
+        bytes.push(b'\n');
+        write_atomic(&path, &bytes)?;
+        Ok(true)
     }
 
     /// [`Self::upsert`] without taking `write_lock`, for callers already
@@ -472,6 +524,46 @@ fn to_pretty(rec: &NamedAgentRecord) -> Result<Vec<u8>, serde_json::Error> {
     Ok(bytes)
 }
 
+/// An on-disk file's JSON and its schema version, or `None` when this build must leave the file alone (corrupt JSON,
+/// no `schema_version`, or one above `MAX_SUPPORTED_SCHEMA`).
+fn writable(existing: &[u8]) -> Option<(Value, u32)> {
+    let on_disk: Value = match serde_json::from_slice(existing) {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                "registry: existing file is unparseable JSON — refusing to overwrite (may be a newer schema)"
+            );
+            return None;
+        }
+    };
+    // Use `try_from` so any number above `u32::MAX` is treated as
+    // unparseable rather than wrapping into the supported range. A
+    // wrap would let an oversized envelope downgrade-bypass the
+    // forward-compat guard below.
+    let on_disk_version = on_disk
+        .get("schema_version")
+        .and_then(|v| v.as_u64())
+        .and_then(|v| u32::try_from(v).ok());
+    match on_disk_version {
+        Some(v) if v > MAX_SUPPORTED_SCHEMA => {
+            tracing::warn!(
+                on_disk = v,
+                writer_max = MAX_SUPPORTED_SCHEMA,
+                "registry: on-disk schema_version > writer max — refusing downgrade"
+            );
+            return None;
+        }
+        Some(v) => Some((on_disk, v)),
+        None => {
+            tracing::warn!(
+                "registry: existing file lacks schema_version — refusing to overwrite"
+            );
+            None
+        }
+    }
+}
+
 /// Merge an in-memory record into an on-disk file's raw JSON,
 /// preserving fields beyond this binary's struct shape.
 ///
@@ -491,47 +583,12 @@ fn merge_for_write(
     rec: &NamedAgentRecord,
     session: SessionWrite,
 ) -> Result<Option<Vec<u8>>, RegistryError> {
-    let on_disk: Value = match serde_json::from_slice(existing) {
-        Ok(v) => v,
-        Err(e) => {
-            tracing::warn!(
-                error = %e,
-                "registry: existing file is unparseable JSON — refusing to overwrite (may be a newer schema)"
-            );
-            return Ok(None);
-        }
-    };
-    // Use `try_from` so any number above `u32::MAX` is treated as
-    // unparseable rather than wrapping into the supported range. A
-    // wrap would let an oversized envelope downgrade-bypass the
-    // forward-compat guard below.
-    let on_disk_version = on_disk
-        .get("schema_version")
-        .and_then(|v| v.as_u64())
-        .and_then(|v| u32::try_from(v).ok());
-    match on_disk_version {
-        Some(v) if v > MAX_SUPPORTED_SCHEMA => {
-            tracing::warn!(
-                on_disk = v,
-                writer_max = MAX_SUPPORTED_SCHEMA,
-                "registry: on-disk schema_version > writer max — refusing downgrade"
-            );
-            return Ok(None);
-        }
-        Some(_) => {}
-        None => {
-            tracing::warn!(
-                "registry: existing file lacks schema_version — refusing to overwrite"
-            );
-            return Ok(None);
-        }
-    }
+    let Some((on_disk, _)) = writable(existing) else { return Ok(None) };
     let mut updates = serde_json::to_value(rec)?;
     let held_session = on_disk
         .get("data")
         .and_then(|d| d.get("session_id"))
-        .and_then(Value::as_str)
-        .is_some_and(|s| !s.is_empty());
+        .is_some_and(Value::is_string);
     if session == SessionWrite::KeepExisting && held_session {
         if let Some(data) = updates.get_mut("data").and_then(Value::as_object_mut) {
             data.remove("session_id");

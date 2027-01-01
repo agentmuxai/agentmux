@@ -19,8 +19,6 @@ import type { LayoutModel } from "./layoutModel";
 import type { LayoutNode } from "./types";
 import { getObjectValue, makeORef } from "@/app/store/mos";
 import { markEnd, markStart } from "@/perf";
-import { MinNodeSizePx } from "./layoutConstants";
-export { MinNodeSizePx } from "./layoutConstants";
 
 export interface ResizeContext {
     handleId: string;
@@ -102,6 +100,7 @@ export const DefaultGapSizePx = 3;
 // whichever parent's pixelToSizeRatio is active (see onResizeMove below).
 // Exported for the Shift+window-edge resize path (windowEdgeResize.ts), which
 // applies the same floor directly in CSS px.
+export const MinNodeSizePx = 128;
 // A browser pane is no narrower than this when a splitter is dragged: its bar
 // (back, forward, reload, home, bookmarks, profile) and a readable page need
 // it (SPEC_BROWSER_PANE_THIN_BAR_AND_MENUS_IN_PANE_2026_10_18.md §5.5).
@@ -112,7 +111,7 @@ export const MinBrowserPaneWidthPx = 250;
  * began with. A side that is already under its floor (a group whose smallest member is, `minExtentPx`) may not shrink
  * further but may grow: refusing every size under the floor made a border beside such a group move not at all, in
  * either direction, until the pointer had gone far enough to clear the floor on its own
- * (RCA_PANE_RESIZE_STUCK_IN_ONE_TAB_2026_12_07.md).
+ * (RCA_PANE_RESIZE_STUCK_IN_ONE_TAB_2026_12_07).
  */
 export function sideStaysUsable(size: number, floor: number, startSize: number): boolean {
     return size >= Math.min(floor, startSize);

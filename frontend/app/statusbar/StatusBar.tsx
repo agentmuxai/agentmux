@@ -9,9 +9,11 @@ import { BackendStatus } from "./BackendStatus";
 import { ChatStatus } from "./ChatStatus";
 import { ConfigStatus } from "./ConfigStatus";
 import { DreamsStatus } from "./DreamsStatus";
+import { FactoryStatus } from "./FactoryStatus";
 import { dreamsPulse } from "./dreams-pulse";
 import { ConnectivityIndicator } from "./ConnectivityIndicator";
 import { BrowserPauseAllStatus } from "./BrowserPauseAllStatus";
+import { DebugAttachStatus } from "./DebugAttachStatus";
 import { FloaterStatus } from "./FloaterStatus";
 import { GpuStatus } from "./GpuStatus";
 import { HostPopover } from "./HostPopover";
@@ -21,10 +23,10 @@ import { SummaryPartStatus, type BarPart } from "./SummaryStatus";
 import { LastSoundStatus } from "./LastSoundStatus";
 import { WaitingLedStatus } from "./WaitingLedStatus";
 import { WorkspaceStopStatus } from "./WorkspaceStopStatus";
-import { useSummary } from "./use-summary";
 import { sharedUiBusyAlert } from "./ui-busy";
 import { ambientFailingCount } from "@/app/store/ambient-health";
 import { barOverrun, FIT_TIERS, NOTIFICATIONS_ID, slotDropAt, type DropAt } from "./status-bar-fit";
+import { DROP_AT } from "./status-bar-drop-at";
 import { openNotices } from "@/app/notification/notices";
 import { historyBadge } from "./notification-history-view";
 import { NotificationsStatus } from "./NotificationsStatus";
@@ -34,6 +36,7 @@ import { MuxBusIndicator } from "./MuxBusIndicator";
 import { registerStatusBarItem, statusBarItems, type StatusBarItem } from "./status-bar-registry";
 import { StatusBarTip } from "./StatusBarTip";
 import { SystemStats } from "./SystemStats";
+import { VersionText } from "./StatusTint";
 import { HistoryUsageIndicator } from "./HistoryUsageIndicator";
 import { TokenUsageIndicator } from "./TokenUsageIndicator";
 import { UpdateStatus } from "./UpdateStatus";
@@ -73,7 +76,7 @@ const VersionChip = (): JSX.Element => {
                             data-tip={t("statusVersion.offline")}
                             aria-label={t("statusVersion.offline")}
                         >
-                            {t("versionTag.v", { version })}
+                            <VersionText version={version} />
                             <Show when={isDev()}>
                                 <span class="status-version-dev">{t("versionTag.dev")}</span>
                             </Show>
@@ -90,7 +93,7 @@ const VersionChip = (): JSX.Element => {
                         aria-haspopup="dialog"
                         aria-expanded={panelOpen()}
                     >
-                        {t("versionTag.v", { version })}
+                        <VersionText version={version} />
                         <Show when={isDev()}>
                             <span class="status-version-dev">{t("versionTag.dev")}</span>
                         </Show>
@@ -109,33 +112,32 @@ const VersionChip = (): JSX.Element => {
 
 let builtinsRegistered = false;
 
-/** Which fit tier hides each of AgentMux's items in a bar too narrow even for its rows (the rest stay: the backend dot,
- *  update and version notices). The bar wraps onto a second row, and a third, before any of these goes. Higher tiers
- *  hide more; before it goes, system-stats sheds its readouts in StatusBar.scss. */
-const DROP_AT: Record<string, DropAt | undefined> = {
-    gpu: 2,
-    "history-usage": 2,
-    "token-usage": 2,
-    // The first to go, at a tier of its own: it comes and goes on its own, so it never takes another readout with it.
-    "last-sound": 0,
-    "browser-pause-all": 3,
-    // A count that asks for the person: kept longer than the readouts, shed before the network indicators.
-    chat: 3,
-    // Quiet unless a dream runs or a retirement counts down; while one counts down it is kept (slotDropAt), as a countdown has a veto.
-    dreams: 3,
-    "multi-input": 3,
-    config: 3,
-    host: 3,
-    // One icon for each floating pane: past the readouts that matter more, before the network indicators go.
-    floaters: 3,
-    connectivity: 4,
-    muxbus: 4,
-    "system-stats": 4,
-};
-
-
 /** A widget's item goes before AgentMux's own readouts do. */
 const WIDGET_DROP_AT = 2;
+
+/** The nine summary part items, at explicit orders 300–380 (not nine steps of 100, which would push chat off 400). */
+function registerSummaryPartSlots(): void {
+    const slots: { id: string; part: BarPart; order: number; dropAt?: DropAt }[] = [
+        { id: "summary-agents", part: "agents", order: 300, dropAt: 2 },
+        { id: "summary-asks", part: "asks", order: 310 },
+        { id: "summary-browser", part: "browser", order: 320 },
+        { id: "summary-vault", part: "vault", order: 330 },
+        { id: "summary-signedout", part: "signedout", order: 340 },
+        { id: "summary-quota", part: "quota", order: 350 },
+        { id: "summary-held", part: "held", order: 360 },
+        { id: "summary-tasks", part: "tasks", order: 370 },
+        { id: "summary-ended", part: "ended", order: 380, dropAt: 2 },
+    ];
+    for (const slot of slots) {
+        registerStatusBarItem({
+            id: `agentmux:${slot.id}`,
+            side: "right",
+            order: slot.order,
+            render: () => <SummaryPartStatus part={slot.part} />,
+            dropAt: slot.dropAt,
+        });
+    }
+}
 
 /** AgentMux's own items, in the status bar registry. Widgets add theirs
  *  there too (`widget-contributions.tsx`). */
@@ -149,12 +151,14 @@ function registerBuiltinStatusBarItems(): void {
         ["last-sound", "right", () => <LastSoundStatus />],
         // The LED of the waiting chime: no drop tier, so a narrow bar keeps it while it shows (it shows only while something waits).
         ["waiting-led", "right", () => <WaitingLedStatus />],
-        // One item per part, registered below at orders 300–380. Chat stays at 400. Order 290 is free for the notifications bell.
-        ["summary", "right", () => null as unknown as JSX.Element],
+        // Chat stays at 400, after the summary part items at orders 300–380.
         ["chat", "right", () => <ChatStatus />],
+        ["factory", "right", () => <FactoryStatus />],
         ["dreams", "right", () => <DreamsStatus />],
         ["workspace-stop", "right", () => <WorkspaceStopStatus />],
         ["browser-pause-all", "right", () => <BrowserPauseAllStatus />],
+        // An agent attached read-only to read this instance's timings: shown only while one is, with the person's Stop.
+        ["debug-attach", "right", () => <DebugAttachStatus />],
         ["multi-input", "right", () => <MultiInputStatus />],
         ["history-usage", "right", () => <HistoryUsageIndicator />],
         ["token-usage", "right", () => <TokenUsageIndicator />],
@@ -172,33 +176,11 @@ function registerBuiltinStatusBarItems(): void {
     ];
     // The bell sits before the agents item (order 300) of the summary, so the two groups read as what happened, then what waits.
     registerStatusBarItem({ id: NOTIFICATIONS_ID, side: "right", order: 290, render: () => <NotificationsStatus />, dropAt: 3 });
+    registerSummaryPartSlots();
     const next = { left: 0, right: 0 };
     for (const [id, side, render] of builtins) {
-        if (id === "summary") {
-            // Explicit orders, not nine steps of 100: that would push chat off 400. The bell takes 290, before these.
-            const slots: { id: string; part: BarPart; order: number; dropAt?: DropAt }[] = [
-                { id: "summary-agents", part: "agents", order: 300, dropAt: 2 },
-                { id: "summary-asks", part: "asks", order: 310 },
-                { id: "summary-browser", part: "browser", order: 320 },
-                { id: "summary-vault", part: "vault", order: 330 },
-                { id: "summary-signedout", part: "signedout", order: 340 },
-                { id: "summary-quota", part: "quota", order: 350 },
-                { id: "summary-held", part: "held", order: 360 },
-                { id: "summary-tasks", part: "tasks", order: 370 },
-                { id: "summary-ended", part: "ended", order: 380, dropAt: 2 },
-            ];
-            for (const slot of slots) {
-                registerStatusBarItem({
-                    id: `agentmux:${slot.id}`,
-                    side: "right",
-                    order: slot.order,
-                    render: () => <SummaryPartStatus part={slot.part} />,
-                    dropAt: slot.dropAt,
-                });
-            }
-            next.right = 300;
-            continue;
-        }
+        // The summary part items occupy orders 300–380 on the right; the right items after them resume at 400.
+        if (side === "right" && next.right === 200) next.right = 300;
         next[side] += 100;
         registerStatusBarItem({ id: `agentmux:${id}`, side, order: next[side], render, dropAt: DROP_AT[id] });
     }
@@ -206,8 +188,6 @@ function registerBuiltinStatusBarItems(): void {
 
 const StatusBar = (): JSX.Element => {
     registerBuiltinStatusBarItems();
-    // Whether something waits is passed on. A wait item is missing at count zero, so the flag no longer keeps one slot.
-    const summary = useSummary({});
     // The Graphics item is kept while this window's page is busy: its red colour is the only place that says so.
     const busyAlert = sharedUiBusyAlert();
     let barRef: HTMLDivElement | undefined;
@@ -223,7 +203,6 @@ const StatusBar = (): JSX.Element => {
             data-drop-at={slotDropAt(
                 item.id,
                 item.dropAt ?? (item.id.startsWith("agentmux:") ? undefined : WIDGET_DROP_AT),
-                summary().waiting > 0,
                 ambientFailingCount() > 0,
                 busyAlert(),
                 dreamsPulse().retiring > 0,

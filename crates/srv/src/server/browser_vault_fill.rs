@@ -168,16 +168,27 @@ fn record(state: &AppState, block_id: &str, target: &FillTarget, agent: &str, wh
 pub(super) struct Waiting {
     id: String,
     state: AppState,
+    keep_until_answer: bool,
 }
 
 impl Waiting {
     pub(super) fn new(id: String, state: AppState) -> Self {
-        Self { id, state }
+        Self { id, state, keep_until_answer: false }
+    }
+
+    /// Keep the card visible after the HTTP caller's wait ends. A detached
+    /// watcher owns the answer and removes the card when the person answers
+    /// or the request's own deadline resolves it.
+    pub(super) fn keep_until_answer(&mut self) {
+        self.keep_until_answer = true;
     }
 }
 
 impl Drop for Waiting {
     fn drop(&mut self) {
+        if self.keep_until_answer {
+            return;
+        }
         uses::uses().forget(&self.id);
         super::vault_handlers::publish(&self.state);
     }
@@ -340,14 +351,28 @@ async fn login_user_name_fits(state: &AppState, target: &FillTarget, field: &Fie
     }
 }
 
+/// The grant an in-time "Always" saves, attached so a late one saves it too.
+fn remember_fill(request: &mut UseRequest, fill: &Fill<'_>, uid: Option<&str>) {
+    if !request.offer_always {
+        return;
+    }
+    let site = fill.field.grant_key();
+    let mut grant = super::vault_ask::grant(&fill.target.id, &fill.target.label, &site, fill.target.created_at, fill.target.updated_at);
+    if let Some(uid) = uid {
+        grant.key = vault::agent_grants::key(uid, vault::agent_grants::FILL, &site);
+        grant.agent = Some(uses::StandingAgent { uid: uid.to_string(), name: fill.agent.to_string(), what: vault::agent_grants::FILL, scope: site });
+    }
+    request.standing.push(grant);
+}
+
 /// The person's "Always": the agent's own standing grant for this site when it may have one, else the site's, as before.
 async fn keep_always(fill: &Fill<'_>, agent_uid: Option<&str>) {
     let (state, target, site) = (fill.state, fill.target, fill.field.grant_key());
     match agent_uid {
-        Some(uid) => vault_agent_grant::give(state, &vault_agent_grant::Entry { id: &target.id, label: &target.label, created_at: target.created_at }, (uid, fill.agent), vault::agent_grants::FILL, &site).await,
+        Some(uid) => vault_agent_grant::give(state, &vault_agent_grant::Entry { id: &target.id, label: &target.label, created_at: target.created_at, updated_at: target.updated_at }, (uid, fill.agent), vault::agent_grants::FILL, &site).await,
         None => {
-            let (store, entry, created) = (state.identity_store.clone(), target.id.clone(), target.created_at);
-            let _ = tokio::task::spawn_blocking(move || store.vault_grant_add(&entry, &site, agentmux_common::time::now_ms(), created)).await;
+            let (store, entry, created, updated) = (state.identity_store.clone(), target.id.clone(), target.created_at, target.updated_at);
+            let _ = tokio::task::spawn_blocking(move || store.vault_grant_add_unchanged(&entry, &site, agentmux_common::time::now_ms(), created, updated)).await;
         }
     }
 }
@@ -380,19 +405,19 @@ async fn field_of(state: &AppState, block_id: &str, ref_: &str) -> Result<Field,
 /// Whether the field is refused, filled on a standing grant, or the person is asked, and what they answered.
 async fn approve(fill: &Fill<'_>, caller: Option<&crate::server::caller::Caller>, auth: &UiAutomationAuth) -> Result<Approval, Response> {
     let (state, target, field) = (fill.state, fill.target, fill.field);
-    let store = state.identity_store.clone();
-    let (entry, origin) = (target.id.clone(), field.grant_key());
-    let site_granted = !target.typed && tokio::task::spawn_blocking(move || store.vault_grant_check(&entry, &origin).unwrap_or(false)).await.unwrap_or(false);
+    let (store, entry, origin, who) = (state.identity_store.clone(), target.id.clone(), field.grant_key(), fill.agent.to_string());
+    let stored = move || (vault::agent_off::yes_stands(&store, &who, &entry, &origin), vault::agent_off::may_skip_card(&store, &who, &entry));
+    let (site_granted, may_skip) = if target.typed { (false, false) } else { tokio::task::spawn_blocking(stored).await.unwrap_or((false, false)) };
     // The agent's own standing grant, for this site: another agent, or a new site, doesn't have it.
     let agent_uid = vault_agent_grant::uid_for(state, fill.agent, target.kind).filter(|_| !target.typed);
     let standing = match &agent_uid {
-        Some(uid) => vault_agent_grant::held(state, &target.id, uid, vault::agent_grants::FILL, &field.grant_key()).await,
+        Some(uid) => vault_agent_grant::held(state, &target.id, (fill.agent, uid), vault::agent_grants::FILL, &field.grant_key()).await,
         None => false,
     };
     // An Auto-approve grant on this pane covers a login's fill into the granted site's own page: a login is the one
     // kind whose entry is checked against the site it is typed into (`login_user_name_fits`), so the person has
     // already said it is for this site. An API key or a note carries no such site, so it keeps asking.
-    let by_auto_approve = !target.typed
+    let by_auto_approve = may_skip
         && covered_by_auto_approve(target.kind)
         && crate::server::browser_bypass_routes::covers_vault_fill(fill.block_id, fill.agent, &field.origin, &field.page_origin);
     let granted = site_granted || standing || by_auto_approve;
@@ -417,6 +442,7 @@ async fn approve(fill: &Fill<'_>, caller: Option<&crate::server::caller::Caller>
             let offer_always = offer_always && (agent_uid.is_some() || !vault::agent_grants::allowed_kind(target.kind));
             let mut request = fill_request(fill.agent, super::vault_ask::agent_pane(state, caller, auth), target, field, (offer_always, reason), fill.reason_given);
             request.agent_grant = offer_always && agent_uid.is_some();
+            remember_fill(&mut request, fill, agent_uid.as_deref());
             let headline = format!("{} wants to fill your {} on {}", fill.agent, target.what, field.origin);
             let (ended, answer) = super::vault_ask::ask(state, fill.block_id, request, ANSWER_WAIT, &headline).await;
             if !ended.allowed() {

@@ -14,6 +14,8 @@
 //! §5.2), which the scheduler delivers when the agent is back.
 
 pub mod admission;
+pub mod agent_capacity;
+mod answer;
 pub mod app_events;
 pub mod cap_alert;
 pub mod caps;
@@ -24,6 +26,7 @@ pub mod expect;
 pub mod file_watch;
 pub mod follower;
 pub mod from_template;
+pub mod held;
 pub mod incidents;
 pub mod paused;
 pub mod peer_presence;
@@ -179,25 +182,31 @@ pub struct RunLedger {
     incidents: std::sync::OnceLock<Arc<incidents::Incidents>>,
     /// Where jobs are, for policy (`admission.rs`).
     jobs: std::sync::OnceLock<Arc<Store>>,
-    /// Held while a run's place is decided and its row written.
-    admission: std::sync::Mutex<()>,
     /// Pending fires that were told to start and are being delivered: run id to
     /// job id. A pending row doesn't occupy a place in the ledger, so until the
     /// delivery lands these count as running.
     pending_claims: std::sync::Mutex<std::collections::HashMap<String, String>>,
     interrupt: std::sync::OnceLock<BlockHook>,
+    /// Takes back a run's kept message, by run id, before it has landed (`install_call_back`).
+    call_back: std::sync::OnceLock<BlockHook>,
     worker_stop: std::sync::OnceLock<BlockHook>,
     /// How to ask another channel's instance to stop a run it follows (`remote.rs`).
     remote_stop: std::sync::OnceLock<remote::RemoteStopHook>,
     /// Spending caps: Settings' figures and where a run would go
     /// (`reservation.rs`).
     caps: std::sync::OnceLock<reservation::CapSources>,
+    /// Agent slots held by Drone runs' Agent and Spawn blocks, shared across
+    /// runs so the fleet limit counts other jobs and these together (`agent_capacity.rs`).
+    agent_capacity: Arc<agent_capacity::AgentCapacity>,
     /// Tests: the start of the day, as a fixed clock gives it.
     #[cfg(any(test, feature = "test-support"))]
     day_start: std::sync::Mutex<Option<Arc<dyn Fn(i64) -> i64 + Send + Sync>>>,
     /// Tests: the cap alerts raised, as `(job id, reason)`.
     #[cfg(any(test, feature = "test-support"))]
     cap_alerts: std::sync::Mutex<Vec<(String, String)>>,
+    /// Tests: the runs that asked for an answer, as `(run id, the notification's text)`.
+    #[cfg(any(test, feature = "test-support"))]
+    asked: std::sync::Mutex<Vec<(String, String)>>,
 }
 
 impl RunLedger {
@@ -213,30 +222,46 @@ impl RunLedger {
         if let Err(e) = store.job_runs_ensure_schema() {
             tracing::warn!(error = %e, "jobs: couldn't create the run ledger table");
         }
-        Arc::new_cyclic(|weak: &std::sync::Weak<RunLedger>| RunLedger {
-            store: store.clone(),
-            mstore,
-            channel: channel.to_string(),
-            recorded_by: format!("{channel}@{}", env!("CARGO_PKG_VERSION")),
-            follower: follower::Follower::start(weak.clone(), broker.clone()),
-            broker,
-            incidents: std::sync::OnceLock::new(),
-            jobs: std::sync::OnceLock::new(),
-            admission: std::sync::Mutex::new(()),
-            pending_claims: std::sync::Mutex::default(),
-            interrupt: std::sync::OnceLock::new(),
-            worker_stop: std::sync::OnceLock::new(),
-            remote_stop: std::sync::OnceLock::new(),
-            caps: std::sync::OnceLock::new(),
-            #[cfg(any(test, feature = "test-support"))]
-            day_start: std::sync::Mutex::new(None),
-            #[cfg(any(test, feature = "test-support"))]
-            cap_alerts: std::sync::Mutex::new(Vec::new()),
+        Arc::new_cyclic(|weak: &std::sync::Weak<RunLedger>| {
+            let weak_for_capacity = weak.clone();
+            let occupied: agent_capacity::Occupied = Arc::new(move |held| {
+                weak_for_capacity
+                    .upgrade()
+                    .map_or(0, |ledger| ledger.agents_running_given(held))
+            });
+            RunLedger {
+                store: store.clone(),
+                mstore,
+                channel: channel.to_string(),
+                recorded_by: format!("{channel}@{}", env!("CARGO_PKG_VERSION")),
+                follower: follower::Follower::start(weak.clone(), broker.clone()),
+                broker,
+                incidents: std::sync::OnceLock::new(),
+                jobs: std::sync::OnceLock::new(),
+                pending_claims: std::sync::Mutex::default(),
+                interrupt: std::sync::OnceLock::new(),
+                call_back: std::sync::OnceLock::new(),
+                worker_stop: std::sync::OnceLock::new(),
+                remote_stop: std::sync::OnceLock::new(),
+                caps: std::sync::OnceLock::new(),
+                agent_capacity: agent_capacity::AgentCapacity::new(policy::GLOBAL_LIMIT, occupied),
+                #[cfg(any(test, feature = "test-support"))]
+                day_start: std::sync::Mutex::new(None),
+                #[cfg(any(test, feature = "test-support"))]
+                cap_alerts: std::sync::Mutex::new(Vec::new()),
+                #[cfg(any(test, feature = "test-support"))]
+                asked: std::sync::Mutex::new(Vec::new()),
+            }
         })
     }
 
     pub fn store(&self) -> &Arc<Store> {
         &self.store
+    }
+
+    /// The shared agent capacity Drone runs reserve from, counting this ledger's other jobs.
+    pub fn agent_capacity(&self) -> Arc<agent_capacity::AgentCapacity> {
+        self.agent_capacity.clone()
     }
 
     /// Open an incident when a job fails, from now on (§3.4). `jobs` is
@@ -255,6 +280,8 @@ impl RunLedger {
     /// for a change to every job. A job's change is also looked at for an
     /// incident.
     pub fn changed(&self, job_id: &str) {
+        // A Drone run waiting for an agent slot may now get one (a run started or ended).
+        self.agent_capacity.wake();
         let event = crate::backend::mps_events::JobsChangedEvent { job_id: job_id.to_string() };
         self.broker.publish_event::<crate::backend::mps_events::JobsChanged>(&event, vec![], 0);
         if !job_id.is_empty() {
@@ -357,8 +384,12 @@ impl RunLedger {
         delivery_started_ms: i64,
     ) {
         let now = now_ms();
-        let latest = job.catch_up == CATCH_UP_LATEST;
+        // A one-time job has no later slot to make up for one its agent was away for: it waits, as `latest` does.
+        let latest = job.catch_up == CATCH_UP_LATEST || job.trigger_kind == definition::trigger_kind::ONCE;
         let result = match outcome {
+            // Its message is kept: only the hold says how it goes, whatever the delivery answered. It was recorded as
+            // waiting when it was kept, and it may have landed since.
+            _ if self.keeps_message(run_id) => Ok(()),
             FireOutcome::Delivered { block_id } => {
                 self.mark_running(run_id, &job.target_uid, block_id.as_deref().unwrap_or(""), delivery_started_ms);
                 Ok(())
@@ -370,6 +401,10 @@ impl RunLedger {
             FireOutcome::Missed { reason: MissReason::TargetMissing } => {
                 self.store.job_run_skip(run_id, reason::TARGET_MISSING, 1, now).map(drop)
             }
+            // Not over: no retry, which would send a second copy.
+            FireOutcome::Held => self.record_held(run_id, now),
+            // No retry, which would send a second copy.
+            FireOutcome::PassedOn => self.close_passed_on(run_id, now),
             FireOutcome::Failed { error } => {
                 let finished = self.store.job_run_finish(run_id, infra::ERROR, None, error, now);
                 self.maybe_retry(run_id);
@@ -399,18 +434,36 @@ impl RunLedger {
     pub fn record_pending_delivery(&self, run: &JobRun, outcome: &FireOutcome, delivery_started_ms: i64) {
         let now = now_ms();
         let result = match outcome {
+            _ if self.keeps_message(&run.id) => Ok(()),
             FireOutcome::Delivered { block_id } => {
                 self.mark_running(&run.id, &run.target_agent_uid, block_id.as_deref().unwrap_or(""), delivery_started_ms);
                 Ok(())
             }
-            FireOutcome::Missed { .. } => Ok(()),
-            FireOutcome::Failed { error } if retry_later(error) => Ok(()),
+            FireOutcome::Missed { .. } => self.wait_again(&run.id, now),
+            FireOutcome::Held => self.record_held(&run.id, now),
+            FireOutcome::PassedOn => self.close_passed_on(&run.id, now),
+            FireOutcome::Failed { error } if retry_later(error) => self.wait_again(&run.id, now),
             FireOutcome::Failed { error } => self.store.job_run_finish(&run.id, infra::ERROR, None, error, now).map(drop),
         };
         if let Err(e) = result {
             tracing::warn!(run_id = %run.id, error = %e, "jobs: couldn't record a pending fire's delivery");
         }
         self.changed(&run.job_id);
+    }
+
+    /// End a run whose message another computer holds ([`reason::PASSED_ON`]).
+    fn close_passed_on(&self, run_id: &str, now: i64) -> Result<(), crate::backend::storage::StoreError> {
+        self.store.job_run_set_undelivered(run_id, state::PENDING, reason::PASSED_ON, now)?;
+        self.store.job_run_end_one_pending(run_id, reason::PASSED_ON, now).map(drop)
+    }
+
+    /// Put a retried pending fire that reached no one back to waiting: a `drone` retry marks its row running when the
+    /// drone run attaches.
+    fn wait_again(&self, run_id: &str, now: i64) -> Result<(), crate::backend::storage::StoreError> {
+        if self.store.job_run_get(run_id)?.is_some_and(|r| r.state != state::PENDING) {
+            self.store.job_run_set_undelivered(run_id, state::PENDING, reason::TARGET_STOPPED, now)?;
+        }
+        Ok(())
     }
 
     /// End a pending fire whose next fire time passed, or whose job is gone.
@@ -497,19 +550,26 @@ impl RunLedger {
         Pane { found: true, agent_uid, account, provider }
     }
 
-    /// Write the collapsed skip for slots missed while AgentMux was off
-    /// (`app_not_running`, §3.2): `count` slots from `first_slot_ms`.
-    pub fn record_missed_while_off(&self, job: &crate::backend::storage::cron::CronJob, first_slot_ms: i64, count: i64) {
+    /// Write the collapsed skip for slots missed while AgentMux was off or the
+    /// computer slept (`why`, §3.2): `count` slots from `first_slot_ms`.
+    pub fn record_missed(&self, job: &crate::backend::storage::cron::CronJob, first_slot_ms: i64, count: i64, why: &str) {
         if count <= 0 {
             return;
         }
         let Begin::Run(id) = self.begin_cron(job, TRIGGER_SCHEDULE, Some(first_slot_ms), BY_SCHEDULER) else {
             return;
         };
-        if let Err(e) = self.store.job_run_skip(&id, reason::APP_NOT_RUNNING, count, now_ms()) {
+        if let Err(e) = self.store.job_run_skip(&id, why, count, now_ms()) {
             tracing::warn!(job_id = %job.id, error = %e, "jobs: couldn't record missed slots");
         }
         self.changed(&job.id);
+    }
+
+    /// The followed turn was refused for `why`: said on the run before it is closed.
+    pub fn turn_refused(&self, run_id: &str, why: &str) {
+        if let Err(e) = self.store.job_run_note_refused(run_id, why, &format!("{}{why}", policy::NOT_FINISHED)) {
+            tracing::warn!(run_id, error = %e, "jobs: couldn't record a refused turn");
+        }
     }
 
     /// The followed turn ended (or never showed up).
@@ -545,11 +605,27 @@ impl RunLedger {
                     }
                 }
             }
-            Ok(false) => {}
+            // Closed already (a stop): the money was spent all the same, and the daily caps count it.
+            Ok(false) => self.late_cost(run_id, cost),
             Err(e) => tracing::warn!(run_id, error = %e, "jobs: couldn't close a run"),
         }
         self.run_changed(run_id);
         pending_wake().notify_one();
+    }
+
+    fn late_cost(&self, run_id: &str, cost: Option<RunCost>) {
+        let Some(cost) = cost else { return };
+        if let Err(e) = self.store.job_run_late_cost(run_id, cost) {
+            tracing::warn!(run_id, error = %e, "jobs: couldn't record a stopped run's cost");
+        }
+    }
+
+    /// A Drone run ended and no step of it could have spent anything.
+    pub fn drone_spent_nothing(&self, run_id: &str) {
+        if let Err(e) = self.store.job_run_cost_is_nothing(run_id) {
+            tracing::warn!(run_id, error = %e, "jobs: couldn't record that a run cost nothing");
+        }
+        self.run_changed(run_id);
     }
 
     pub(crate) fn turn_bound(&self, run_id: &str, turn_id: i64, partial: bool) {
@@ -621,6 +697,26 @@ impl RunLedger {
         self.run_changed(run_id);
     }
 
+    /// A one-step Message drone delivered to a pane: follow the receiver's turn to finish the job's ledger row, as the
+    /// old message action did, recording the receiver so it can report the run and counting the turn's cost on it.
+    pub fn follow_message_delivery(&self, run_id: &str, target_uid: &str, block_id: &str, now: i64) {
+        self.mark_running(run_id, target_uid, block_id, now);
+        self.run_changed(run_id);
+    }
+
+    /// Note the worker a Drone run's Spawn step opened, so closing the run reaps it unless it is kept.
+    pub fn note_worker(&self, run_id: &str, block_id: &str, def_id: &str, keep: bool) {
+        if block_id.is_empty() {
+            return;
+        }
+        if let Err(e) = self.store.job_run_add_links(
+            run_id,
+            &json!({ "worker": { "block_id": block_id, "def_id": def_id, "keep": keep } }),
+        ) {
+            tracing::warn!(run_id, error = %e, "jobs: couldn't note a Drone run's worker");
+        }
+    }
+
     /// A job's `drone` action with `run_on` started a run on another machine: the job's row runs from `now` (so its timeout
     /// applies) and links to the remote run. The row is closed by whoever follows that run.
     pub fn run_on_attached(&self, run_id: &str, host: &str, remote_run: &str, now: i64) {
@@ -687,6 +783,14 @@ impl RunLedger {
             .map(|r| r.id)
     }
 
+    /// The ledger row of Drone run `drone_run_id` when it has ended, whichever version of AgentMux ended it.
+    pub fn ended_run_of_drone(&self, drone_run_id: &str) -> Option<JobRun> {
+        self.store.job_run_ended_for_drone(drone_run_id).unwrap_or_else(|e| {
+            tracing::warn!(drone_run_id, error = %e, "jobs: couldn't ask whether a Drone run ended");
+            None
+        })
+    }
+
     /// [`recover_after_restart`](Self::recover_after_restart), except that the
     /// Drone runs in `resuming` (by Drone run id) are being taken up again from
     /// their checkpoints: their rows stay open, in the ledger and in
@@ -717,8 +821,18 @@ impl RunLedger {
         let stale = ours.into_iter().chain(open(SOURCE_DRONE, &[state::RUNNING])).chain(followed_here).filter(|r| !is_resuming(r));
         let mut jobs = std::collections::BTreeSet::new();
         for run in stale {
+            if self.waits_for_kept(&run, now) {
+                jobs.insert(run.job_id);
+                continue;
+            }
             if self.store.job_run_finish(&run.id, infra::INTERRUPTED, None, "AgentMux restarted during this run", now).unwrap_or(false) {
                 closed += 1;
+                // It had started and said no cost: with a retry to follow, its cap counts toward the day.
+                if run.state == state::RUNNING {
+                    let _ = self.store.job_run_add_links(&run.id, &json!({ "cut_by_restart": true }));
+                }
+                // A crash is the infrastructure's failure, which is what a job's retries are for.
+                self.maybe_retry(&run.id);
                 jobs.insert(run.job_id);
             }
         }
@@ -732,6 +846,8 @@ impl RunLedger {
         }
         if closed > 0 {
             tracing::info!(count = closed, "jobs: closed runs left open by the restart");
+        }
+        if !jobs.is_empty() {
             self.changed("");
             for job_id in jobs {
                 self.changed(&job_id);
@@ -748,6 +864,7 @@ impl RunLedger {
 fn retry_later(error: &str) -> bool {
     crate::backend::reactive::is_transient_delivery_error(error)
         || crate::backend::reactive::is_spawn_gate_refusal(error)
+        || error.contains(crate::identity::resolver::MODEL_ROUTE_UNUSABLE_MARK)
         || crate::backend::reactive::is_unavailable_refusal(error)
         || error.contains("out of quota")
         || error.contains("usage limit")
@@ -770,16 +887,29 @@ fn add_trigger_digest(links: &mut Value, trigger: &Value) {
 /// at least one block reported a cost.
 pub fn drone_cost(block_states: &std::collections::HashMap<String, crate::backend::storage::drone_types::BlockState>) -> RunCost {
     let mut cost = RunCost::default();
+    let mut unknown = false;
     for b in block_states.values() {
         let Some(out) = &b.output else { continue };
-        if let Some(c) = out.get("cost_usd").and_then(|v| v.as_f64()) {
-            cost.cost_usd += c;
+        match out.get("cost_usd") {
+            Some(said) if said.is_null() => unknown = true,
+            Some(said) => {
+                if let Some(usd) = said.as_f64() {
+                    cost.cost_usd += usd;
+                    cost.cost_known = true;
+                }
+            }
+            None => {}
+        }
+        // What the block's earlier runs in this run cost (a loop, a for-each): its state holds the last one.
+        if let Some(usd) = out.get("earlier_cost_usd").and_then(|v| v.as_f64()) {
+            cost.cost_usd += usd;
             cost.cost_known = true;
         }
         if let Some(t) = out.pointer("/tokens/output").and_then(|v| v.as_i64()) {
             cost.output_tokens += t;
         }
     }
+    cost.cost_known &= !unknown;
     cost
 }
 

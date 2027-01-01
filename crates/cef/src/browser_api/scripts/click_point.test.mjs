@@ -89,6 +89,22 @@ function page({ vw = 800, vh = 600, topmost } = {}) {
 }
 
 describe("click_point: where the click goes", () => {
+    it("tells the click watch what the measured point hit, or what stands for the element", () => {
+        const direct = page();
+        const b = direct.el("button", rect(100, 100, 200, 140));
+        direct.win.__amxClickWatch = {};
+        clickPoint.call(b);
+        expect(direct.win.__amxClickWatch).toEqual({ within: null, exact: b });
+
+        const drawn = page();
+        const label = drawn.el("label", rect(10, 10, 50, 30));
+        const box = drawn.el("input", rect(0, 0, 0, 0), { noBox: true, labels: [label] });
+        box.type = "checkbox";
+        drawn.win.__amxClickWatch = {};
+        clickPoint.call(box);
+        expect(drawn.win.__amxClickWatch).toEqual({ within: label, exact: null });
+    });
+
     it("clicks the centre of an element that is in view", () => {
         const { el } = page();
         const b = el("button", rect(100, 100, 200, 140));

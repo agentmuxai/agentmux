@@ -36,8 +36,12 @@ const openSwarm = () => void openDestination({ view: "swarm" }, { source: { kind
 /** Longest channel shown on the line; a longer one (the channel a local build made for its data) is cut in the middle. */
 const CHANNEL_MAX_CHARS = 18;
 
-/** Which peer a row is, across the fresh objects each `laninstances` event brings. */
-const peerKey = (peer: LanInstance): string => peer.instance_id || `${peer.address}:${peer.port}`;
+/**
+ * Which peer a row is, across the fresh objects each `laninstances` event brings. Never by `instance_id`, which is the
+ * release: every computer on one release has the same.
+ */
+const peerKey = (peer: LanInstance): string =>
+    [peer.install_id || `${peer.address}:${peer.port}`, peer.hostname, peer.channel].join("|");
 
 /** The chips after a peer's name and version: its channel and install (when its host runs several), and no agents. */
 function PeerChips(props: { peer: LanInstance; showChannel?: boolean }): JSX.Element {

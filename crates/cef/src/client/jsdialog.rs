@@ -11,6 +11,7 @@
 //! handed to the person, keep CEF's own dialog. A page's "Leave site?" is not
 //! one of these: it is answered Leave in every pane, never shown.
 
+use crate::browser_pane::identity::address_for_log;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -168,6 +169,7 @@ pub(super) fn notify(state: &Arc<crate::state::AppState>, body: serde_json::Valu
 /// answers, and ask srv.
 fn park(
     state: &Arc<crate::state::AppState>,
+    pane: &str,
     target: &str,
     kind: &str,
     message: &str,
@@ -185,7 +187,7 @@ fn park(
             }
         });
     }
-    tracing::info!(target = %target, kind = %kind, origin = %origin, "browser pane: a page dialog in an agent-driven pane, asking srv");
+    tracing::info!(target = %target, kind = %kind, origin = %address_for_log(pane, origin), "browser pane: a page dialog in an agent-driven pane, asking srv");
     let body = serde_json::json!({ "id": id, "target": target, "kind": kind, "message": message, "origin": origin });
     report(state, id, body, kind == "alert");
 }
@@ -207,7 +209,7 @@ wrap_jsdialog_handler! {
             suppress_message: Option<&mut ::std::os::raw::c_int>,
         ) -> ::std::os::raw::c_int {
             let (Some(browser), Some(callback)) = (browser, callback) else { return 0 };
-            let Some((_pane, target)) = driven(&self.state, browser) else { return 0 };
+            let Some((pane, target)) = driven(&self.state, browser) else { return 0 };
             let kind = if dialog_type == JsdialogType::ALERT {
                 "alert"
             } else if dialog_type == JsdialogType::CONFIRM {
@@ -231,7 +233,7 @@ wrap_jsdialog_handler! {
                 }
                 return 0;
             }
-            park(&self.state, &target, kind, &message, &origin, callback);
+            park(&self.state, &pane, &target, kind, &message, &origin, callback);
             1
         }
 
@@ -250,9 +252,9 @@ wrap_jsdialog_handler! {
             if let Some((pane, closed_by)) =
                 crate::browser_pane::leaving::leave_answer(browser.identifier(), self.state.is_quitting())
             {
-                tracing::info!(pane = %pane, origin = %origin, closed_by, "browser pane: the page's \"Leave site?\" was answered Leave: it is being closed");
-            } else if let Some((_pane, target)) = driven(&self.state, browser) {
-                tracing::info!(target = %target, origin = %origin, "browser pane: the page's \"Leave site?\" was answered Leave");
+                tracing::info!(pane = %pane, origin = %address_for_log(&pane, &origin), closed_by, "browser pane: the page's \"Leave site?\" was answered Leave: it is being closed");
+            } else if let Some((pane, target)) = driven(&self.state, browser) {
+                tracing::info!(target = %target, origin = %address_for_log(&pane, &origin), "browser pane: the page's \"Leave site?\" was answered Leave");
                 notify(&self.state, serde_json::json!({ "target": target, "kind": "beforeunload", "origin": origin, "left": true }));
             }
             callback.cont(1, None);

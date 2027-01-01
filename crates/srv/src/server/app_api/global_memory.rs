@@ -5,6 +5,7 @@
 //! (SPEC_LARGE_FILE_MODULE_ANALYSIS_2026_09_30.md item 9).
 
 use super::*;
+use crate::backend::memory::fleet::local_stamp;
 use crate::server::api_error::ApiError;
 use crate::backend::storage::bundle_scope::{SCOPE_FLEET, SCOPE_MACHINE};
 
@@ -95,7 +96,7 @@ pub(crate) fn global_memory_write_inner(
         before_write(&bundle.id)?;
     }
     state.id_store
-        .bundle_upsert_with_version(&bundle, agent_id, written_by_uid, source, source_detail)
+        .bundle_upsert_with_version_based(&bundle, agent_id, written_by_uid, source, source_detail, None)
         .map_err(|e| format!("globalmemory.write: {e}"))?;
 
     // New entries sort LAST, matching Memory → Global's own "+ New section"
@@ -146,7 +147,7 @@ fn edited_entry(state: &AppState, existing_id: &str, name: &str, content: &str, 
     existing.name = name.to_string();
     existing.instructions = content.to_string();
     existing.is_global = true;
-    existing.updated_at = now;
+    existing.updated_at = local_stamp(existing.updated_at, now);
     Ok(existing)
 }
 
@@ -215,9 +216,11 @@ pub(crate) fn removed_global_entries(store: &Store) -> Result<Vec<crate::backend
     for b in bundles {
         // The query selected on the newest version being a removal, so there is one.
         let Some(v) = store.bundle_version_latest(&b.id).map_err(|e| format!("removed Global Memory entries: {e}"))? else { continue };
+        // The name it had: a deleted entry's row holds another, which leaves its own free.
+        let held = store.bundle_version_get(&v.id).map_err(|e| format!("removed Global Memory entries: {e}"))?;
         out.push(crate::backend::rpc_types::GlobalMemoryRemovedEntry {
             id: b.id,
-            name: b.name,
+            name: held.map_or(b.name, |full| full.name),
             version_id: v.id,
             removed_at: v.created_at,
             removed_by: v.written_by,
@@ -239,11 +242,15 @@ pub(crate) struct GlobalListFilter<'a> {
     pub query: Option<&'a str>,
     /// Only entries changed after this unix time in milliseconds (the unit `updated_at` uses in the answer).
     pub since: Option<i64>,
-    /// At most this many entries.
+    /// At most this many non-system entries; system rows are always listed and do not spend the limit.
     pub limit: Option<usize>,
+    /// Also return `removed` (entries taken out of Global Memory and not restored).
+    pub include_removed: bool,
+    /// Also return `sync` (what fleet sync did with each peer).
+    pub include_sync: bool,
 }
 
-/// Every Global Memory entry Memory → Global shows — id/name/updated_at/system,
+/// Every Global Memory entry Memory → Global shows — id/name/size_bytes/updated_at/system,
 /// no content (mirrors `memory_list_impl`'s summary shape), system rows first
 /// as `bundle_list_global` orders them. System-tier rows are listed so an empty
 /// result means "nothing" and not "nothing you may touch" (the pane lists them
@@ -251,7 +258,10 @@ pub(crate) struct GlobalListFilter<'a> {
 /// stays structural is that read, write and remove refuse a system id. `removed`
 /// lists the entries taken out of Global Memory and not restored, most recent
 /// first, with when and by whom: each one's id works with `history`, `diff` and
-/// `revert`. The `filter` narrows `entries` only (the removed list is kept whole). Backs the `GlobalMemoryList` MCP tool.
+/// `revert`; it is returned only when `include_removed` is asked for. `sync` is
+/// returned only when `include_sync` is asked for. The `filter` narrows `entries`
+/// only (the removed list is kept whole), and `limit` caps the non-system entries
+/// so a small limit is never spent on system rows the caller already has in context. Backs the `GlobalMemoryList` MCP tool.
 /// docs/specs/SPEC_GLOBAL_MEMORY_LIST_SYSTEM_ROWS_2026_10_02.md
 pub(crate) fn global_memory_list_impl(state: &AppState, filter: &GlobalListFilter<'_>) -> Result<serde_json::Value, ApiError> {
     let machine_only = state.id_store.bundle_scope_machine_ids().map_err(|e| format!("globalmemory.list: {e}"))?;
@@ -263,20 +273,36 @@ pub(crate) fn global_memory_list_impl(state: &AppState, filter: &GlobalListFilte
         bundles.retain(|b| b.updated_at > since);
     }
     if let Some(limit) = filter.limit {
-        bundles.truncate(limit);
+        let mut ordinary_left = limit;
+        bundles.retain(|b| {
+            if b.is_system {
+                true
+            } else if ordinary_left > 0 {
+                ordinary_left -= 1;
+                true
+            } else {
+                false
+            }
+        });
     }
     let entries: Vec<_> = bundles
         .into_iter()
-        .map(|b| json!({ "id": b.id, "name": b.name, "updated_at": b.updated_at, "system": b.is_system, "reach": reach_of(&b, &machine_only) }))
+        .map(|b| json!({ "id": b.id, "name": b.name, "size_bytes": b.instructions.len() as u64, "updated_at": b.updated_at, "system": b.is_system, "reach": reach_of(&b, &machine_only) }))
         .collect();
-    let removed: Vec<_> = removed_global_entries(&state.id_store)
-        .map_err(|e| format!("globalmemory.list: {e}"))?
-        .into_iter()
-        .map(|r| json!({ "id": r.id, "name": r.name, "removed_at": r.removed_at, "removed_by": r.removed_by }))
-        .collect();
-    // What the fleet sync did with each peer, and what a newer write from the fleet replaced here.
-    let sync = crate::server::remote_ops::fleet_sync::status::global().snapshot();
-    Ok(json!({ "entries": entries, "removed": removed, "sync": sync }))
+    let mut out = json!({ "entries": entries });
+    if filter.include_removed {
+        let removed: Vec<_> = removed_global_entries(&state.id_store)
+            .map_err(|e| format!("globalmemory.list: {e}"))?
+            .into_iter()
+            .map(|r| json!({ "id": r.id, "name": r.name, "removed_at": r.removed_at, "removed_by": r.removed_by }))
+            .collect();
+        out["removed"] = json!(removed);
+    }
+    if filter.include_sync {
+        // What the fleet sync did with each peer, and what a newer write from the fleet replaced here.
+        out["sync"] = crate::server::remote_ops::fleet_sync::status::global().snapshot();
+    }
+    Ok(out)
 }
 
 /// Every Global Memory entry's reach, for the Memory pane. Backs `globalmemory:reach_list`.
@@ -423,7 +449,7 @@ pub(crate) fn global_memory_remove_impl(
         return Err(ApiError::not_found(format!("globalmemory.remove: id={id} is not a Global Memory entry")));
     }
     bundle.is_global = false;
-    bundle.updated_at = agentmux_common::time::now_ms();
+    bundle.updated_at = local_stamp(bundle.updated_at, agentmux_common::time::now_ms());
     let tombstone = state.id_store
         .bundle_upsert_with_version(&bundle, agent_id, written_by_uid, crate::backend::storage::bundles::REMOVE_SOURCE, "{}")
         .map_err(|e| format!("globalmemory.remove: {e}"))?
@@ -538,6 +564,18 @@ pub(crate) fn bundle_version_diff(
     diff
 }
 
+/// Why a save over `id` is refused, in words for the person: the entry was deleted while they edited it. Only a restore, or a
+/// newer write from another machine, brings a deleted entry back; saved over, it would come back without anyone asking for it.
+pub(crate) fn deleted_since(store: &Store, id: &str) -> Result<Option<String>, crate::backend::storage::error::StoreError> {
+    Ok(store.bundle_is_deleted(id)?.then(|| crate::backend::storage::error::StoreError::Deleted.to_string()))
+}
+
+/// Why `id` can't have `name` back, in words for the person: names are unique, and another entry has it by now.
+pub(crate) fn name_taken(store: &Store, id: &str, name: &str) -> Result<Option<String>, crate::backend::storage::error::StoreError> {
+    let holder = store.bundle_get_by_name(name)?.filter(|b| b.id != id);
+    Ok(holder.map(|_| format!("Another entry or instruction set is named \"{name}\". Rename it, then try again.")))
+}
+
 /// Restores a Global Memory entry's live `name`/`instructions` to a prior
 /// recorded version — same "revert never rewrites history, it records a new
 /// version" semantics as `memory_revert_impl` (`source: "revert"`, chained
@@ -569,10 +607,13 @@ pub(crate) fn global_memory_revert_impl(
 
     // A removed entry comes back as Global Memory, last in the order.
     let restoring = !bundle.is_global;
+    if let Some(taken) = name_taken(&state.id_store, id, &target.name).map_err(|e| format!("globalmemory.revert: {e}"))? {
+        return Err(ApiError::conflict(taken));
+    }
     bundle.is_global = true;
     bundle.name = target.name.clone();
     bundle.instructions = target.instructions.clone();
-    bundle.updated_at = agentmux_common::time::now_ms();
+    bundle.updated_at = local_stamp(bundle.updated_at, agentmux_common::time::now_ms());
 
     let detail = json!({ "reverted_to": version_id }).to_string();
     let new_version = state.id_store

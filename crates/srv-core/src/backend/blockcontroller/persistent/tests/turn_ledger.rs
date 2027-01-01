@@ -25,7 +25,8 @@ function pass(text, after) {
   out({ type: "system", subtype: "init", session_id: "stub-session" });
   out({ type: "assistant", message: { content: [{ type: "text", text: "on it: " + text }] }, session_id: "stub-session" });
   setTimeout(() => {
-    out({ type: "result", subtype: "success", is_error: false, num_turns: 2, duration_api_ms: 900,
+    out({ type: "result", subtype: "success", is_error: text.includes("FAIL") || text.includes("SIGNIN"), num_turns: 2, duration_api_ms: 900,
+          ...(text.includes("SIGNIN") ? { api_error_status: 401, result: "Not logged in · Please run /login" } : {}),
           total_cost_usd: 0.01, usage: { input_tokens: 10, output_tokens: 100 }, session_id: "stub-session" });
     running = false;
     // Input that arrived mid-pass: answered in a pass of its own, at once.
@@ -162,6 +163,48 @@ async fn a_jekt_answered_in_its_own_pass_joins_the_turn() {
     assert_eq!(turn.origin, Some(TurnOrigin::User));
     assert_eq!(ended_turns(&seen).len(), 1, "one turn, not two");
 
+    let _ = c.shutdown(std::time::Instant::now() + std::time::Duration::from_secs(5)).await;
+    let _ = std::fs::remove_file(stub);
+}
+
+/// An error result marks the pane before its turn is published as ended.
+#[tokio::test]
+async fn a_failed_turn_is_marked_before_its_end_is_published() {
+    let Some(stub) = stub_path() else { return };
+    let (c, _) = start("blk-ledger-failed", &stub, "FAIL this one");
+    // In place of the recorder, well before the stub answers.
+    let marked = crate::backend::turn_failed::marks_at_end(&c.health_monitor, "blk-ledger-failed");
+    wait_until("the turn to end", || !marked.lock().unwrap().is_empty()).await;
+    assert_eq!(*marked.lock().unwrap(), [true]);
+
+    let _ = c.shutdown(std::time::Instant::now() + std::time::Duration::from_secs(5)).await;
+    let _ = std::fs::remove_file(stub);
+}
+
+/// A turn refused for the sign-in says so on its record, for whoever waits on it.
+#[tokio::test]
+async fn a_refused_turn_says_why_on_its_record() {
+    let Some(stub) = stub_path() else { return };
+    let (c, seen) = start("blk-ledger-refused", &stub, "SIGNIN this one");
+    wait_until("the turn to end", || !ended_turns(&seen).is_empty()).await;
+    assert!(ended_turns(&seen)[0].refused.is_some(), "{:?}", ended_turns(&seen));
+
+    let _ = c.shutdown(std::time::Instant::now() + std::time::Duration::from_secs(5)).await;
+    let _ = std::fs::remove_file(stub);
+}
+
+/// A refusal that a replaced process reports late is not its replacement's turn.
+#[tokio::test]
+async fn a_late_refusal_from_a_replaced_process_leaves_the_turn_clean() {
+    let Some(stub) = stub_path() else { return };
+    let (c, _) = start("blk-ledger-late", &stub, "SIGNIN this one");
+    // The process is replaced before it answers.
+    c.inner.lock().unwrap().spawn_generation += 1;
+    tokio::time::sleep(std::time::Duration::from_millis(2000)).await;
+    let turn = c.health_monitor.ledger().expect("the turn's record");
+    assert_eq!(turn.refused, None, "{turn:?}");
+
+    c.inner.lock().unwrap().spawn_generation -= 1;
     let _ = c.shutdown(std::time::Instant::now() + std::time::Duration::from_secs(5)).await;
     let _ = std::fs::remove_file(stub);
 }

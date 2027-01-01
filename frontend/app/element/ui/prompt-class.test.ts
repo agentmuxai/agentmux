@@ -9,7 +9,6 @@ import { classifyAsk, PROMPT_CARDS, PROMPT_CLASS_LOOK, PROMPT_CLASSES, promptCla
 const INVENTORY: Record<string, PromptClass> = {
     "browser.handoff": "your-turn",
     "browser.take": "allow",
-    "browser.navigation": "allow",
     "browser.notice": "notice",
     "browser.notice.blocked": "blocked",
     "browser.notice.chooser": "blocked",
@@ -42,7 +41,6 @@ const INVENTORY: Record<string, PromptClass> = {
     "agent.decision.high-risk": "confirm",
     "confirm.destructive": "confirm",
     "confirm.window": "confirm",
-    "input.countdown": "your-turn",
     "pane.media-permission": "allow",
     "notice.status": "notice",
     "agent.endpoint-notice": "notice",

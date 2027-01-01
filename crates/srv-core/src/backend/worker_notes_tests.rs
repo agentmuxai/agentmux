@@ -273,6 +273,44 @@ async fn a_workers_credits_failure_adds_no_note_of_its_own() {
     assert_eq!(note_for(&state.mstore, None, &state.filestore, &failed(crate::agents::failure::ROUTE_CREDITS_TITLE)), None);
 }
 
+/// A worker that can't start is not news once somebody stopped it: each failed start would otherwise note its leader
+/// again. One that is wanted running, or that AgentMux stopped by itself, still does.
+#[tokio::test]
+async fn a_stopped_workers_start_failure_notes_no_one() {
+    use crate::backend::blockcontroller::core::{DESIRED_STOPPED, META_DESIRED, META_STOPPED_BY_AGENTMUX};
+    let state = crate::test_support::core_parts();
+    let tab = tab(&state).await;
+    let id = uuid::Uuid::new_v4().to_string();
+    let (lead_id, worker_id) = (format!("lead-{id}"), format!("worker-{id}"));
+    let mut lead = test_agent_def(&lead_id, &format!("Lead {}", &id[..8]), "claude", "host", 1, "");
+    let mut worker = test_agent_def(&worker_id, &format!("Helper {}", &id[..8]), "claude", "container", 1, "");
+    state.mstore.agent_def_insert(&mut lead).unwrap();
+    state.mstore.agent_def_insert(&mut worker).unwrap();
+    mark_worker(&state, &worker_id, &lead);
+    pane(&state, &tab, &lead_id).await;
+    let worker_pane = pane(&state, &tab, &worker_id).await;
+    let failed = WorkerEvent::Failed { block_id: worker_pane.clone(), title: "Docker or Podman isn't running".into() };
+    let desire = |patch: serde_json::Value| dispatch_apply(&state, Command::UpdateBlockMeta { block_id: worker_pane.clone(), meta_patch: patch });
+
+    desire(json!({ (META_DESIRED): "running" })).await;
+    assert!(note_for(&state.mstore, None, &state.filestore, &failed).is_some(), "wanted running: the leader is told");
+
+    GAPS.lock().by_worker.remove(&worker_id);
+    desire(json!({ (META_DESIRED): DESIRED_STOPPED })).await;
+    assert_eq!(note_for(&state.mstore, None, &state.filestore, &failed), None, "somebody stopped it");
+    assert!(!already_tells(&state.mstore, None, &worker_pane, &lead_id), "the leader was told nothing this time");
+
+    // Asked for a turn since the stop: that start's failure is news, and the next stop ends it again.
+    crate::backend::worker_failure_note::note_turn_asked(&worker_pane);
+    assert!(note_for(&state.mstore, None, &state.filestore, &failed).is_some(), "asked since the stop");
+    GAPS.lock().by_worker.remove(&worker_id);
+    crate::backend::worker_failure_note::note_stopped(&worker_pane);
+    assert_eq!(note_for(&state.mstore, None, &state.filestore, &failed), None, "stopped again");
+
+    desire(json!({ (META_STOPPED_BY_AGENTMUX): "idle with no view" })).await;
+    assert!(note_for(&state.mstore, None, &state.filestore, &failed).is_some(), "nobody chose that stop: a failed start is news");
+}
+
 /// A worker's turn that died of a rate limit: its failure's note names the class, that it is transient, and
 /// who retries it (#2617); an exit with a failure stored by an earlier turn still says it stopped.
 #[tokio::test]
@@ -378,4 +416,23 @@ async fn a_note_does_not_quote_a_transcript_written_before_the_turn() {
         LastWords::default(),
         "the turn began after the file was last written: those words are an older session's"
     );
+}
+
+/// A check AgentMux starts to see whether a limit was lifted early fails for as long as the limit holds: that is
+/// nothing to tell a leader every half hour.
+#[test]
+fn a_check_that_finds_the_limit_still_there_is_not_the_worker_stopping() {
+    let store = crate::backend::storage::store::Store::open_in_memory().unwrap();
+    let block = "worker-notes-check-pane";
+    let scopes = vec![format!("block:{block}")];
+    let failed = |code: &str| {
+        let data = serde_json::json!({"code": code, "title": "x"});
+        parse_event(crate::backend::mps::EVENT_AGENT_FAILURE, &scopes, Some(&data)).is_some()
+    };
+    assert!(failed("usage_limit"), "a turn of the worker's own is reported");
+    crate::backend::limit_evidence::check_started(block, &store);
+    assert!(!failed("usage_limit"));
+    assert!(failed("auth"), "another failure still is");
+    crate::backend::limit_evidence::check_over(block);
+    assert!(failed("usage_limit"));
 }

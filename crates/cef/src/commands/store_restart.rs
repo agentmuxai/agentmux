@@ -6,7 +6,7 @@
 //! again by itself, so a Store install:
 //!
 //! - is registered for an application restart by the launcher (`agentmux.exe`, the package's
-//!   entry point: `crates/launcher/src/store_restart.rs`); on the first real run (Area54, 2026-11-12) that
+//!   entry point: `crates/launcher/src/store_restart.rs`); on the first real run (Atrium, 2026-11-12) that
 //!   did not fire after the Store's servicing, so `store_reopen` arranges the reopen as well;
 //! - writes a small marker just before asking the Store to install, so the next start can say
 //!   whether it came back updated or on the same version (the install failed after closing it), and

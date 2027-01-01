@@ -93,8 +93,7 @@ impl BrowserPaneManager {
         // ids are not reused in practice — but if one ever were, a stale entry
         // would silently hand a new pane the previous occupant's camera grant.
         // SPEC_BROWSER_PANE_CAMERA_ACCESS_2026_09_01.md §3.2.
-        state.media_grants.lock().clear_pane(block_id);
-        crate::browser_panes::media_prompt::cancel_pane_any_thread(block_id);
+        crate::browser_panes::media_capture::forget_pane(state, block_id);
         crate::client::downloads::forget_pane(block_id);
         // The page is going: its references (and a Vault fill's, which rides on them) end with it.
         state.browser_api.forget_pane(block_id);
@@ -107,7 +106,7 @@ impl BrowserPaneManager {
             // Destroying the pane's native HWND doesn't hand Win32 focus back:
             // the input owner does, if the pane had it (and checks that some
             // window still has the keyboard, for a redock out of a floating
-            // window). ANALYSIS_BROWSER_PANE_REDOCK_BLACK_TYPING_LOCK_2026_06_15.md §1.
+            // window). ANALYSIS_BROWSER_PANE_REDOCK_BLACK_TYPING_LOCK_2026_06_15 §1.
             crate::input_owner::windows::pane_gone(state, block_id);
         }
         // macOS/Linux: the input owner hands the keyboard on if the pane had it,
@@ -159,6 +158,21 @@ impl BrowserPaneManager {
         crate::commands::window_pool::spawn_pool_window(state);
     }
 
+    /// Close the browser panes open in window `window_label`, which is closing. Windows keeps a closed window hidden, for
+    /// the next new one or for good, so its panes don't end by themselves. Call it before the window's own close is
+    /// posted: each pane's native window is destroyed by a task of its own, which must come first.
+    #[cfg(target_os = "windows")]
+    pub(crate) fn close_with_window(&self, state: &Arc<AppState>, window_label: &str) {
+        let blocks = state.host_state.lock().panes_closing_with(window_label);
+        for block_id in blocks {
+            // Not a pane that moved to another window since the list was made.
+            if state.browser_pane_window_label(&block_id).as_deref() == Some(window_label) {
+                tracing::info!(block_id = %block_id, window = window_label, "browser pane goes with its window");
+                self.close(&block_id, state);
+            }
+        }
+    }
+
     /// The testable side-effect body of `close()`. Given a pane's `label`,
     /// remove its Browser handle and destroy its HWND. The state-machine
     /// transition (Live→Closing) and the entry removal (CompleteBrowserPaneClose)
@@ -200,6 +214,10 @@ impl BrowserPaneManager {
             crate::browser_pane::wrapper::destroy_wrapper_hwnd(wrapper_hwnd as *mut std::ffi::c_void);
         }
 
+        // Again here for a pane that no `close()` detached (its window closed, or its page did): the
+        // pane's window is gone or about to be.
+        crate::ui_tasks::clear_pane_swizzle_statics(label);
+
         let out = state.host_dispatch(
             crate::reducer::HostCommand::DrainBrowserPaneByLabel {
                 label: label.to_string(),
@@ -219,8 +237,7 @@ impl BrowserPaneManager {
             // the SAME block id — handing the new pane the previous occupant's
             // camera/mic access with no prompt. Hence: before the replay, not
             // after (codex P2 on PR #2897).
-            state.media_grants.lock().clear_pane(&block_id);
-            crate::browser_panes::media_prompt::cancel_pane_any_thread(&block_id);
+            crate::browser_panes::media_capture::forget_pane(state, &block_id);
             crate::client::downloads::forget_pane(&block_id);
             state.browser_api.forget_pane(&block_id);
             // As in close(): the async on_before_close drain also destroys the pane HWND.
@@ -266,6 +283,17 @@ impl BrowserPaneManager {
             if let Err(e) = self.create(state, &block_id, &p.url, rect, &p.window_label) {
                 tracing::warn!(block_id, error = %e, "deferred browser pane create replay failed");
             }
+        }
+    }
+}
+
+/// Destroy pane `label`'s window, if it still has one, on the UI thread after what is running now.
+#[cfg(target_os = "windows")]
+pub(crate) fn destroy_window_of(label: &str) {
+    if let Some(hwnd) = crate::browser_pane::wrapper::take_wrapper_hwnd(label) {
+        let mut task = DestroyPaneWrapperTask::new(hwnd);
+        if cef::post_task(cef::ThreadId::UI, Some(&mut task)) == 0 {
+            tracing::error!(hwnd, "[pane-wrapper] post_task(destroy) failed — wrapper + CEF browser will leak");
         }
     }
 }
@@ -384,6 +412,15 @@ mod tests {
 
         assert_eq!(ops.taken_labels(), vec!["browser-pane-b1-1"]);
         assert_eq!(ops.destroyed_hwnds(), vec![0xABCD]);
+    }
+
+    // The browser registers a while after its window is made: a close in between still takes the window.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_pane_closed_before_its_browser_registered_still_gives_up_its_window() {
+        let state = Arc::new(AppState::default());
+        crate::browser_pane::wrapper::cache_wrapper_hwnd("browser-pane-unregistered-1", 0xBEEF);
+        assert_eq!(AppStateCloseOps(&state).take_browser_hwnd("browser-pane-unregistered-1"), Some(0xBEEF));
     }
 
     #[test]

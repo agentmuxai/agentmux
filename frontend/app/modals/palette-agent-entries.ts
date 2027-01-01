@@ -9,10 +9,12 @@
  */
 
 import type { CommandEntry } from "@/app/store/command-registry";
-import { seatBadgeText } from "@/app/agent-model/seat-format";
+import { readSeatMeta, SEAT_META_KEY, seatBadgeText } from "@/app/agent-model/seat-format";
+import type { RemoteRow } from "@/app/view/swarm/swarm-remote";
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
 import type { AgentRuntimeState } from "@/types/rpc/AgentRuntimeState";
 import type { AgentSeat } from "@/types/rpc/AgentSeat";
+import { makeIconClass } from "@/util/util";
 
 const AGENT_CATEGORY = "Agent";
 
@@ -38,8 +40,8 @@ export function seatText(seat: Pick<AgentSeat, "role" | "qualifier" | "area"> | 
     return area ? `${badge} · ${area}` : badge;
 }
 
-/** An icon-font name ("robot", "shield"), as against a text glyph a provider's definition carries ("✖", "X", "✦"). */
-const isIconName = (icon: string | undefined): icon is string => !!icon && /^[a-z0-9-]+$/i.test(icon) && icon.length > 1;
+/** An icon name makeIconClass draws (plain or solid@/regular@/brands@/custom@), as against a text glyph ("✖", "X", "✦"). */
+const isIconName = (icon: string | undefined): icon is string => !!icon && icon.length > 1 && makeIconClass(icon, false) !== null;
 
 /** What the palette shows after an agent's name: its seat and area, then its state. */
 export function agentDetail(row: Pick<AgentRuntime, "state">, seat: AgentSeat | undefined): string {
@@ -71,6 +73,27 @@ export function agentEntries(
             detail: agentDetail(row, seat),
             keywords: [seatText(seat), row.provider, stateText(row.state)].filter(Boolean).join(" "),
             execute: () => go({ agent_id: row.agent_id, name: row.name }),
+        };
+    });
+}
+
+/** Another computer's agents, the computer first in the detail line so it is never the part cut off. */
+export function remoteAgentEntries(rows: readonly RemoteRow[], go: (row: RemoteRow) => void | Promise<unknown>): CommandEntry[] {
+    return rows.map((row) => {
+        const { agent, section } = row;
+        const seat = seatText(readSeatMeta({ [SEAT_META_KEY]: agent.seat }) ?? undefined);
+        // The state is that computer's own word: one this build does not know is left out.
+        const state = agent.status && STATE_TEXT[agent.status === "waiting" ? "waiting_on_user" : agent.status];
+        return {
+            id: `agent:remote:${section.key}/${agent.name}`,
+            label: agent.name,
+            category: AGENT_CATEGORY,
+            elsewhere: true,
+            icon: agent.provider ? undefined : "robot",
+            provider: agent.provider || undefined,
+            detail: [section.title, seat, state].filter(Boolean).join(" · "),
+            keywords: [section.title, seat, agent.provider, state].filter(Boolean).join(" "),
+            execute: () => go(row),
         };
     });
 }

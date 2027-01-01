@@ -1,26 +1,70 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-// BrowserAuthModal — modal-panel chrome lives in the canonical
-// `frontend/app/element/modal.scss`; this file only styles the form
-// body. SPEC_BROWSER_PANE_HTTP_BASIC_AUTH_2026_05_18.md.
+// BrowserAuthModal — the form, and the fit of this one card.
+// Shared modal chrome stays in `frontend/app/element/modal.scss`.
+// SPEC_BROWSER_PANE_HTTP_BASIC_AUTH_2026_05_18.md.
+//
+// The card is a fit-sized panel inside a grid that centres it. A callback
+// address is one long word, so the panel's automatic minimum is that word:
+// `max-width: 100%` loses, the card grows past the pane, and the address
+// never has to wrap.
 
+.modal-panel.modal-panel--browser-auth[data-size] {
+    // `zoom` on this panel already lays a percentage out in the zoomed box, so
+    // dividing by --zoomfactor here would leave the card at half the pane.
+    // min-width: 0 is what lets the long address stop being the card's minimum.
+    min-width: 0;
+    width: min(480px, 100%);
+    max-width: 100%;
+    overflow: auto;
+    // An error line this card does not draw today still wraps: descendants inherit.
+    overflow-wrap: anywhere;
+}
+
+.modal-panel.modal-panel--browser-auth :where(*) {
+    overflow-wrap: inherit;
+}
+
+.modal-panel.modal-panel--browser-auth .modal-layer-content,
+.modal-panel.modal-panel--browser-auth .modal-panel-header,
+.modal-panel.modal-panel--browser-auth .modal-panel-description,
+.modal-panel.modal-panel--browser-auth .modal-panel-footer {
+    min-width: 0;
+    max-width: 100%;
+}
+
+// The footer is not a direct child of the panel (the layer wraps it), so the
+// shared pin does not apply. Wrap the buttons so a narrow card keeps them inside.
+.modal-panel.modal-panel--browser-auth .modal-panel-footer {
+    flex-wrap: wrap;
+}
+
+// The address is the long unbroken callback. Wrap it anywhere, on this card only.
+.browser-auth-modal-address,
+.browser-auth-modal-realm {
+    overflow-wrap: anywhere;
+    min-width: 0;
+}
+
+// The body used to floor itself at 380px and cap itself at 480px. The floor is
+// wider than a narrow pane, and the cap never bound the header, where the
+// address sits. The panel width is the cap; this body fills the card.
 .browser-auth-modal-body {
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
-    min-width: 380px;
-    max-width: 480px;
-
-    // Compact-variant min-width: 0 was here; superseded by the
-    // universal `.modal-panel-body > * { min-width: 0 }` cascade in
-    // modal.scss (Layer C of MODAL_COMPACT_VARIANT_ARCHITECTURE_2026_05_26).
+    min-width: 0;
+    width: 100%;
+    max-width: 100%;
 }
 
 .browser-auth-modal-field {
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
+    min-width: 0;
+    max-width: 100%;
     font-size: var(--text-sm);
     color: var(--secondary-text-color);
 
@@ -29,6 +73,8 @@
 
 .browser-auth-modal-input {
     width: 100%;
+    min-width: 0;
+    max-width: 100%;
     padding: var(--space-1) var(--space-1-5);
     font-size: var(--text-sm);
     color: var(--main-text-color);
@@ -46,8 +92,11 @@
 .browser-auth-modal-save-field {
     display: flex;
     flex-direction: row;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-1-5);
+    min-width: 0;
+    max-width: 100%;
     font-size: var(--text-sm);
     color: var(--secondary-text-color);
     cursor: pointer;

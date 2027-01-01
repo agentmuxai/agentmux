@@ -12,12 +12,11 @@
 
 import { notifyPaneReflow } from "@/app/platform/pane-anim";
 import clsx from "clsx";
-import { createSignal } from "solid-js";
+import { createSignal, onCleanup } from "solid-js";
 import type { JSX } from "solid-js";
 import { debounce, throttle } from "throttle-debounce";
 import { isInResizeHandleZone } from "./layoutGeometry";
 import { createTileLayout, type ResizeHandleComponentProps, type TileLayoutPlatform } from "./TileLayout.core";
-
 
 const ResizeHandle = (props: ResizeHandleComponentProps) => {
     let resizeHandleRef: HTMLDivElement | undefined;
@@ -43,9 +42,16 @@ const ResizeHandle = (props: ResizeHandleComponentProps) => {
         setTrackingPointer(event.pointerId);
     }
 
-    const onPointerRelease = debounce(30, (event: PointerEvent) => {
+    const onPointerRelease = debounce(30, () => {
         setTrackingPointer(undefined);
         props.layoutModel.onResizeEnd();
+    });
+
+    // A handle goes with its pane: one removed while it holds the pointer gets no lostpointercapture, so the
+    // drag is ended from here.
+    onCleanup(() => {
+        handlePointerMove.cancel();
+        if (trackingPointer() !== undefined) onPointerRelease();
     });
 
     return (

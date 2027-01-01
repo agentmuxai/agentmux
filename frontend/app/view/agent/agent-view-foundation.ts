@@ -18,6 +18,7 @@ import { useContextReading } from "./hooks/useContextReading";
 import { usePaneRegistration } from "./hooks/usePaneRegistration";
 import { useShellDrawerLifecycle } from "./hooks/useShellDrawerLifecycle";
 import { useShellLogBridge } from "./hooks/useShellLogBridge";
+import { useRunningTurnReport } from "./hooks/useRunningTurnReport";
 import { useTurnLedger } from "./hooks/useTurnLedger";
 import { paneMeta } from "./pane-meta";
 import { getProvider } from "./providers";
@@ -58,6 +59,7 @@ export function usePaneFoundation(model: AgentViewModel, agentId: string, agentD
     const context = useContextReading(model.blockId, paneModel, block);
     // srv's turn ledger, so the working row covers the whole turn (hooks/useTurnLedger.ts).
     useTurnLedger(model.blockId, paneModel);
+    useRunningTurnReport(paneModel);
 
     // The shell drawer's log bridge: which log lines reach the shell terminal, and the backlog replayed when it mounts.
     const shell = useShellLogBridge(model.blockId);

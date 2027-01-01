@@ -5,15 +5,15 @@ import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_KEYBINDINGS } from "./defaults";
 import { formatKey, matchKey, parseKey, type KeyEventLike } from "./keys";
 import { helpSections } from "./help";
-import { _rowsForTests, commandForKey, findConflicts, formatCommand, keybindingsVersion, matchPaneKey, resolveKey, setUserKeybindings, whenDisjoint, type KeyContext } from "./registry";
+import { _rowsForTests, chordLeaderOf, commandForKey, entryIssue, findConflicts, formatCommand, keybindingsVersion, matchPaneKey, resolveKey, setUserKeybindings, validEntries, whenDisjoint, type KeyContext } from "./registry";
 
 function ev(key: string, code: string, mods: Partial<KeyEventLike> = {}): KeyEventLike {
     return { key, code, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, ...mods };
 }
 
-const NONE: KeyContext = { textInputFocus: false, textInputFilled: false, terminalFocus: false, viewType: "term", docTabsHost: false };
-const TERM: KeyContext = { textInputFocus: false, textInputFilled: false, terminalFocus: true, viewType: "term", docTabsHost: false };
-const TYPING: KeyContext = { textInputFocus: true, textInputFilled: true, terminalFocus: false, viewType: "agent", docTabsHost: false };
+const NONE: KeyContext = { textInputFocus: false, textInputFilled: false, terminalFocus: false, viewType: "term", docTabsHost: false, agentMessageUp: false, agentMessageDown: false };
+const TERM: KeyContext = { textInputFocus: false, textInputFilled: false, terminalFocus: true, viewType: "term", docTabsHost: false, agentMessageUp: false, agentMessageDown: false };
+const TYPING: KeyContext = { textInputFocus: true, textInputFilled: true, terminalFocus: false, viewType: "agent", docTabsHost: false, agentMessageUp: false, agentMessageDown: false };
 
 describe("key syntax", () => {
     it("formats per platform", () => {
@@ -47,6 +47,38 @@ describe("key syntax", () => {
 
     it("requires the exact modifiers", () => {
         expect(matchKey(ev("t", "KeyT", { ctrlKey: true }), parseKey("ctrl+shift+t", "other"))).toBe(false);
+    });
+});
+
+describe("agent person-message keys", () => {
+    const AGENT: KeyContext = { ...NONE, viewType: "agent", agentMessageUp: true, agentMessageDown: true };
+    const AGENT_UP: KeyContext = { ...AGENT, textInputFocus: true, textInputFilled: true, agentMessageUp: true, agentMessageDown: false };
+    const AGENT_DOWN: KeyContext = { ...AGENT, textInputFocus: true, textInputFilled: true, agentMessageUp: false, agentMessageDown: true };
+    const AGENT_BOTH: KeyContext = { ...AGENT_UP, agentMessageDown: true };
+
+    it("binds Alt+Up and Alt+Down once on both platforms, with no skipShell", () => {
+        for (const platform of ["mac", "other"] as const) {
+            const rows = _rowsForTests(platform).filter((c) => c.row.command.startsWith("agent:message:"));
+            expect(rows).toHaveLength(2);
+            expect(rows.every((c) => !c.row.skipShell)).toBe(true);
+            expect(rows.find((c) => c.row.command === "agent:message:previous")!.steps[0]).toMatchObject({ alt: true, named: "ArrowUp" });
+            expect(rows.find((c) => c.row.command === "agent:message:next")!.steps[0]).toMatchObject({ alt: true, named: "ArrowDown" });
+        }
+    });
+
+    it("runs in the transcript and only where the composer flag allows", () => {
+        for (const platform of ["mac", "other"] as const) {
+            expect(resolveKey(ev("ArrowUp", "ArrowUp", { altKey: true }), AGENT, platform)?.row.command).toBe("agent:message:previous");
+            expect(resolveKey(ev("ArrowDown", "ArrowDown", { altKey: true }), AGENT, platform)?.row.command).toBe("agent:message:next");
+            expect(resolveKey(ev("ArrowUp", "ArrowUp", { altKey: true }), AGENT_UP, platform)?.row.command).toBe("agent:message:previous");
+            expect(resolveKey(ev("ArrowDown", "ArrowDown", { altKey: true }), AGENT_UP, platform)).toBeNull();
+            expect(resolveKey(ev("ArrowUp", "ArrowUp", { altKey: true }), AGENT_DOWN, platform)).toBeNull();
+            expect(resolveKey(ev("ArrowDown", "ArrowDown", { altKey: true }), AGENT_DOWN, platform)?.row.command).toBe("agent:message:next");
+            expect(resolveKey(ev("ArrowUp", "ArrowUp", { altKey: true }), AGENT_BOTH, platform)?.row.command).toBe("agent:message:previous");
+            expect(resolveKey(ev("ArrowDown", "ArrowDown", { altKey: true }), AGENT_BOTH, platform)?.row.command).toBe("agent:message:next");
+            expect(resolveKey(ev("ArrowUp", "ArrowUp", { altKey: true }), TYPING, platform)).toBeNull();
+            expect(resolveKey(ev("ArrowUp", "ArrowUp", { altKey: true }), TERM, platform)).toBeNull();
+        }
     });
 });
 
@@ -95,6 +127,31 @@ describe("resolveKey", () => {
         // Plain Ctrl+V pastes in a terminal too (Windows/Linux): left unbound, xterm sends a literal ^V byte to the shell.
         expect(resolveKey(ev("v", "KeyV", { ctrlKey: true }), TERM, "other")?.row.command).toBe("term:paste");
         expect(resolveKey(ev("v", "KeyV", { ctrlKey: true }), TERM, "mac")).toBeNull();
+    });
+
+    it("matches a chord's first key by the keys pressed, not by how a binding wrote them", () => {
+        // Settings writes ctrl, alt, shift, meta; the defaults write meta first.
+        setUserKeybindings([{ key: "shift+meta+o n", command: "open:terminal" }]);
+        try {
+            const lead = ev("O", "KeyO", { metaKey: true, shiftKey: true });
+            const leader = chordLeaderOf(lead, "mac")!;
+            expect(resolveKey(ev("f", "KeyF"), NONE, "mac", leader)?.row.command).toBe("open:files");
+            expect(resolveKey(ev("n", "KeyN"), NONE, "mac", leader)?.row.command).toBe("open:terminal");
+        } finally {
+            setUserKeybindings([]);
+        }
+    });
+
+    it("keeps the default chords when a binding spells their first key another way", () => {
+        // As an agent's entry is stored: as typed, with the "mod" the docs teach.
+        setUserKeybindings([{ key: "mod+shift+o x", command: "open:terminal" }]);
+        try {
+            const lead = ev("O", "KeyO", { ctrlKey: true, shiftKey: true });
+            const leader = chordLeaderOf(lead, "other")!;
+            expect(resolveKey(ev("f", "KeyF"), NONE, "other", leader)?.row.command).toBe("open:files");
+        } finally {
+            setUserKeybindings([]);
+        }
     });
 
     it("keeps Ctrl+P for the palette outside a terminal", () => {
@@ -182,8 +239,8 @@ describe("pane keys in a text field", () => {
 });
 
 describe("pane rows", () => {
-    const FILES: KeyContext = { textInputFocus: false, textInputFilled: false, terminalFocus: false, viewType: "files", docTabsHost: false };
-    const EDITOR: KeyContext = { textInputFocus: true, textInputFilled: true, terminalFocus: false, viewType: "editor", docTabsHost: true };
+    const FILES: KeyContext = { textInputFocus: false, textInputFilled: false, terminalFocus: false, viewType: "files", docTabsHost: false, agentMessageUp: false, agentMessageDown: false };
+    const EDITOR: KeyContext = { textInputFocus: true, textInputFilled: true, terminalFocus: false, viewType: "editor", docTabsHost: true, agentMessageUp: false, agentMessageDown: false };
 
     it("a pane matches only its own rows", () => {
         expect(matchPaneKey(ev("N", "KeyN", { ctrlKey: true, shiftKey: true }), "files", "other")).toBe("files:newFolder");
@@ -215,6 +272,14 @@ describe("pane rows", () => {
 
 describe("the keybindings setting", () => {
     afterEach(() => setUserKeybindings([]));
+
+    it("takes a command by the name it is being renamed to", () => {
+        const known = (id: string) => id === "open:swarm";
+        expect(setUserKeybindings([{ key: "ctrl+shift+e", command: "open:fleet" }], known)).toEqual([]);
+        expect(validEntries([{ key: "ctrl+shift+e", command: "-open:fleet" }])).toEqual([{ key: "ctrl+shift+e", command: "-open:swarm" }]);
+        // A list not saved yet (an import) is judged the same way.
+        expect(entryIssue({ key: "ctrl+shift+e", command: "open:fleet" })).toBeNull();
+    });
     const CSE = ev("E", "KeyE", { ctrlKey: true, shiftKey: true });
     const CST = ev("T", "KeyT", { ctrlKey: true, shiftKey: true });
 

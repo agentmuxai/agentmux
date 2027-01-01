@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { destinationLabel, openableViews, paneViewOf } from "@/app/deeplinks/registry";
 import type { DeepLinkPlace } from "@/app/deeplinks/registry-types";
 import { t } from "@/app/i18n/i18n";
+import { OPEN_COMMAND_FOR_VIEW } from "@/app/store/palette-open-commands";
 import { destinationEntries } from "./palette-destinations";
 
 const h = vi.hoisted(() => ({
@@ -89,15 +90,21 @@ describe("destination entries", () => {
     });
 
     it("reaches every place-requiring view by an entry or a hand command (the coverage guard)", () => {
-        // The views that need a place and name places a list must supply are opened
-        // by their hand `open:<view>` commands; when one is listed, no view-level
-        // destination entry duplicates it.
+        // A place-requiring view is reachable when it has an expandable place entry, or
+        // when the palette has a real hand command that opens it. Use the production
+        // open-command table, not a command invented for every view, so a newly added
+        // place-requiring view with no enum place and no opener fails here.
         const placeViews = openableViews().filter((v) => !v.prefix && v.requiresPlace);
-        h.commands = placeViews.map((v) => ({ id: `open:${v.id}` }));
+        const handIds = new Set<string>([
+            ...Object.values(OPEN_COMMAND_FOR_VIEW),
+            ...openableViews().flatMap((v) => (v.command ? [v.command] : [])),
+        ]);
+        h.commands = [...handIds].map((id) => ({ id }));
         const listed = ids();
         for (const view of placeViews) {
             const byEntry = listed.some((id) => id.startsWith(`dest:${view.id}:`) && !id.endsWith("::"));
-            const byCommand = listed.includes(`dest:${view.id}::`) === false;
+            const opener = view.command ?? OPEN_COMMAND_FOR_VIEW[view.id] ?? `open:${view.id}`;
+            const byCommand = handIds.has(opener);
             expect(byEntry || byCommand, `${view.id} is unreachable`).toBe(true);
         }
     });

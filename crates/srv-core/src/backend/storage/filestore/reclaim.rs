@@ -29,6 +29,8 @@ const MAX_FAILURES: u32 = 2;
 const RETRY_EVERY_MS: u64 = 24 * 60 * 60 * 1000;
 /// How long an srv opening the store waits for a reclaim in progress.
 const GATE_WAIT: Duration = Duration::from_secs(120);
+/// How long it waits before it tells a supervisor so.
+const SAY_AFTER: Duration = Duration::from_secs(1);
 /// Free disk the rewrite needs beyond the live data: ×1.2 + 1 GB (spec §4.2).
 const DISK_SLACK_BYTES: u64 = 1 << 30;
 /// Below these the incremental step does nothing (spec §5).
@@ -189,14 +191,52 @@ pub(super) fn remove_with_sidecars(path: &Path) {
     super::erase::erase_database(path);
 }
 
+/// Move the store in use aside: its file first, then its `-wal` and `-shm`. Stopped in between, there is no store in use,
+/// so `recover` puts the file back beside what stayed. The other way round a store would be left in use without the last
+/// messages, which are often only in the `-wal`.
+pub(super) fn move_aside(db: &Path, to: &Path) -> std::io::Result<()> {
+    move_all(db, to, ["", "-wal", "-shm"])
+}
+
+/// Move a store that is aside, back into use or to where it is kept: its file last, because `recover` looks for that file to
+/// find out that the move is still to do.
 pub(super) fn rename_with_sidecars(from: &Path, to: &Path) -> std::io::Result<()> {
-    for ext in ["-wal", "-shm"] {
-        let f = sidecar(from, ext);
-        if f.exists() {
-            std::fs::rename(&f, sidecar(to, ext))?;
+    move_all(from, to, ["-wal", "-shm", ""])
+}
+
+/// Renames the files of a store in this order, or none of them: when one can't be moved, those before it go back.
+fn move_all(from: &Path, to: &Path, order: [&str; 3]) -> std::io::Result<()> {
+    let mut moved = Vec::new();
+    for ext in order {
+        let file = sidecar(from, ext);
+        if !ext.is_empty() && !file.exists() {
+            continue;
         }
+        if let Err(e) = std::fs::rename(&file, sidecar(to, ext)) {
+            for ext in moved.into_iter().rev() {
+                std::fs::rename(sidecar(to, ext), sidecar(from, ext))
+                    .map_err(|back| std::io::Error::other(format!("{e}; the store's {ext:?} file could not be moved back: {back}")))?;
+            }
+            return Err(e);
+        }
+        moved.push(ext);
     }
-    std::fs::rename(from, to)
+    Ok(())
+}
+
+/// Whether the store is not in its place because a rewrite or a repair moved it aside and could not move it back: opened
+/// now, an empty one would take its place.
+pub(super) fn is_aside(db: &Path) -> bool {
+    !db.exists() && (sidecar(db, ".pre-reclaim").exists() || sidecar(db, ".pre-repair").exists())
+}
+
+/// What a failed rewrite or repair left of the original.
+pub(super) fn original_state(db: &Path) -> &'static str {
+    if is_aside(db) {
+        "the original store is still aside, and the next start tries to put it back"
+    } else {
+        "the original store is in its place"
+    }
 }
 
 /// Whether `path` opens as an SQLite store and its file table reads.
@@ -292,11 +332,20 @@ pub fn recover_if_alone(paths: &Paths) -> Recovered {
 /// open goes ahead (a running reclaim then sees this srv and gives up).
 pub fn gate_shared(db: &Path) -> Option<File> {
     let file = open_gate(&Paths::for_db(db)).ok()?;
-    let deadline = Instant::now() + GATE_WAIT;
+    let started = Instant::now();
+    let mut said = false;
     loop {
         match file.try_lock_shared() {
             Ok(()) => return Some(file),
-            Err(TryLockError::WouldBlock) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(250)),
+            Err(TryLockError::WouldBlock) if started.elapsed() < GATE_WAIT => {
+                // Another srv's reclaim takes longer than a supervisor waits for ESTART; its look at the store does not.
+                if !said && started.elapsed() >= SAY_AFTER {
+                    said = true;
+                    let who = crate::backend::transcript::framer::other_srv().unwrap_or_else(|| "another AgentMux".to_string());
+                    eprintln!("{}", agentmux_common::srv_stderr::migrating_line("waiting-for-the-history", who));
+                }
+                std::thread::sleep(Duration::from_millis(250));
+            }
             Err(_) => {
                 tracing::warn!("history reclaim: the store's gate stayed locked; opening anyway");
                 return None;
@@ -413,7 +462,7 @@ pub fn run_at_start(db: &Path, others: impl Fn() -> Option<String>, now_ms: u64)
             marker.failures += 1;
             marker.last_error = Some(e.clone());
             marker.waiting_for = None;
-            tracing::warn!(error = %e, failures = marker.failures, "history reclaim: failed; the original store is unchanged");
+            tracing::warn!(error = %e, failures = marker.failures, "history reclaim: failed; {}", original_state(&paths.db));
             if marker.failures >= MAX_FAILURES {
                 write_json(&paths.last, &Last { at_ms: now_ms, error: Some(e.clone()), ..Default::default() }).ok();
                 cancel(db).ok();
@@ -485,7 +534,7 @@ fn rewrite_and_swap(paths: &Paths, others: &impl Fn() -> Option<String>) -> Resu
         return Err(Step::Wait(who));
     }
     drop(src);
-    rename_with_sidecars(&paths.db, &paths.pre).map_err(fail("moving the original aside"))?;
+    move_aside(&paths.db, &paths.pre).map_err(fail("moving the original aside"))?;
     if let Err(e) = std::fs::rename(&paths.new, &paths.db) {
         let _ = rename_with_sidecars(&paths.pre, &paths.db);
         return Err(Step::Fail(format!("moving the rewritten store in: {e}")));
@@ -493,7 +542,7 @@ fn rewrite_and_swap(paths: &Paths, others: &impl Fn() -> Option<String>) -> Resu
     if !opens(&paths.db) {
         remove_with_sidecars(&paths.db);
         let _ = rename_with_sidecars(&paths.pre, &paths.db);
-        return Err(Step::Fail("the rewritten store didn't open; the original is back".to_string()));
+        return Err(Step::Fail(format!("the rewritten store didn't open; {}", original_state(&paths.db))));
     }
     erase_original_after_swap(paths);
     let after_bytes = std::fs::metadata(&paths.db).map(|m| m.len()).unwrap_or(0);

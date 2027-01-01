@@ -113,7 +113,7 @@ pub(crate) async fn post_to_host_awake(
     if !block_id.is_empty() {
         note_call(state, &block_id);
     }
-    let resp = super::host_http::post_to_host(&state.http_client, host, route, body, timeout).await?;
+    let resp = super::host_http::post_to_host(&state.local_http_client, host, route, body, timeout).await?;
     Ok(if woke { mark_woken(resp) } else { resp })
 }
 

@@ -4,14 +4,18 @@
 /** Three regions of the agent pane's layout: the transcript, the view-mode popover and the composer with its slash panels. */
 
 import { Show, type Accessor, type ComponentProps, type JSX } from "solid-js";
+import { t } from "@/app/i18n/i18n";
+import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import type { AgentViewModel } from "../agent-model";
 import type { createAgentViewControls } from "../agent-view-controls";
+import type { JumpPhase } from "../hooks/walk-back";
 import type { useAgentCommands } from "../hooks/useAgentCommands";
 import type { useOfflineInput } from "../offline/useOfflineInput";
 import { AgentDocumentView } from "./AgentDocumentView";
 import { AgentFooter } from "./AgentFooter";
 import { AgentViewPopover } from "./AgentViewPopover";
-import { HistoryLoadingRow } from "./HistoryLoadingRow";
+import { EarlierMessagesStatus } from "./EarlierMessagesStatus";
+import { HistoryLoadingRow, historyStillLoading } from "./HistoryLoadingRow";
 import { NewActivityPill } from "./NewActivityPill";
 import { SlashCommandPicker } from "./SlashCommandPicker";
 import { SlashHelpPanel } from "./SlashHelpPanel";
@@ -35,7 +39,9 @@ export function AgentTranscriptRegion(
         | "newActivityRef"
         | "scrollCommand"
         | "scrollToBottomRef"
+        | "pageOlderRef"
         | "highlightNodeId"
+        | "jumpTargetId"
         | "registerHistoryReadyCallback"
         | "zoomFactor"
         | "blockId"
@@ -44,11 +50,16 @@ export function AgentTranscriptRegion(
         readiness: ComponentProps<typeof HistoryLoadingRow>["readiness"];
         newActivityVisible: Accessor<boolean>;
         onJumpToNewActivity: () => void;
+        /** What the last Up is waiting for or stopped at (hooks/walk-back.ts). */
+        jumpPhase: Accessor<JumpPhase>;
+        /** Drawn over the conversation (the foreman's greeting while it is empty). */
+        overlay?: JSX.Element;
     },
 ): JSX.Element {
     return (
         <div class="agent-document-scroll-region">
             <HistoryLoadingRow readiness={props.readiness} />
+            {props.overlay}
             <AgentDocumentView
                 documentNodes={props.documentNodes}
                 documentStateAtom={props.documentStateAtom}
@@ -62,13 +73,23 @@ export function AgentTranscriptRegion(
                 newActivityRef={props.newActivityRef}
                 scrollCommand={props.scrollCommand}
                 scrollToBottomRef={props.scrollToBottomRef}
+                pageOlderRef={props.pageOlderRef}
                 highlightNodeId={props.highlightNodeId}
+                jumpTargetId={props.jumpTargetId}
                 registerHistoryReadyCallback={props.registerHistoryReadyCallback}
                 zoomFactor={props.zoomFactor}
                 blockId={props.blockId}
                 layoutView={props.layoutView}
             />
-            <NewActivityPill visible={props.newActivityVisible} onJump={props.onJumpToNewActivity} />
+            <div class="agent-transcript-actions">
+                {/* One at a time: what Up waits for goes first. The loading row above already says it for the first read. */}
+                <Show
+                    when={props.jumpPhase() !== "idle" && !historyStillLoading(props.readiness)}
+                    fallback={<NewActivityPill visible={props.newActivityVisible} onJump={props.onJumpToNewActivity} />}
+                >
+                    <EarlierMessagesStatus phase={props.jumpPhase} />
+                </Show>
+            </div>
         </div>
     );
 }
@@ -98,7 +119,16 @@ export function AgentComposerRegion(props: {
     isComposerEmptyRef: (fn: () => boolean) => void;
     /** A pane over another computer's agent: it has its own composer (RemoteComposer.tsx). */
     remote?: RemotePaneSource;
+    /** The API key that stops the agent: the composer then keeps what is typed and sends nothing but commands. */
+    rejectedKey?: () => { name: string; service: string } | null;
 }): JSX.Element {
+    // What would go to an agent that can't take it stays in the box. What the pane runs itself (`/login`) goes through.
+    const sendHeld = (message: string, attachments: AttachmentRef[]) => {
+        if (props.commands.runsInPane(message, attachments)) return undefined;
+        const key = props.rejectedKey?.();
+        if (key) return t("composerActions.keyRejected", { provider: key.service });
+        return props.commands.signedOut() ? t("composerActions.signedOut") : undefined;
+    };
     return (
         <div class="agent-composer-region" data-toast-avoid>
             <Show when={props.commands.helpVisible()}>
@@ -128,6 +158,7 @@ export function AgentComposerRegion(props: {
                     <AgentFooter
                         agentName={props.agentName()}
                         onSendMessage={props.offline.submit}
+                        sendHeld={sendHeld}
                         onTyping={props.onTyping}
                         onStopAgent={props.commands.escapeOnEmptyComposer}
                         onRecallLatestQueued={props.commands.recallLatestQueued}
@@ -143,6 +174,9 @@ export function AgentComposerRegion(props: {
                         host={remote().hostname}
                         agent={() => remote().target.agent}
                         live={() => remote().connection().state === "live"}
+                        ended={() => remote().connection().state === "ended"}
+                        // Only a view on hold reconnects with a message of its own.
+                        held={() => (remote().connection().state === "reconnecting" ? remote().connection().message : undefined)}
                     />
                 )}
             </Show>

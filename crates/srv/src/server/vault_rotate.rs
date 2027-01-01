@@ -162,18 +162,19 @@ fn check_rotation(state: &AppState, caller: Option<&super::caller::Caller>, body
 async fn approve_rotation(state: &AppState, c: &Checked, cwd: Option<&str>) -> Result<bool, Response> {
     let key = grant_key(&c.agent, &c.set, &c.verify);
     let (store, id) = (state.identity_store.clone(), c.row.id.clone());
-    let k = key.clone();
-    let granted = tokio::task::spawn_blocking(move || store.vault_grant_check(&id, &k).unwrap_or(false)).await.unwrap_or(false);
+    let (k, who) = (key.clone(), c.agent.clone());
+    let granted = tokio::task::spawn_blocking(move || vault::agent_off::yes_stands(&store, &who, &id, &k)).await.unwrap_or(false);
     if granted {
         return Ok(false);
     }
-    let request = rotation_request(&c.agent, &c.row, shown_commands(&c.set, &c.verify), cwd.unwrap_or_default().to_string(), &c.reason);
+    let mut request = rotation_request(&c.agent, &c.row, shown_commands(&c.set, &c.verify), cwd.unwrap_or_default().to_string(), &c.reason);
+    request.standing.push(super::vault_ask::grant(&c.row.id, &c.row.label, &key, c.row.created_at, c.row.updated_at));
     match super::shell_secrets::ask(state, &c.block_id, request, &format!("{} wants to rotate {}", c.agent, c.row.label)).await {
         Ended::Once => Ok(false),
         Ended::WentAhead => Ok(true),
         Ended::Always => {
-            let (store, id, created) = (state.identity_store.clone(), c.row.id.clone(), c.row.created_at);
-            let _ = tokio::task::spawn_blocking(move || store.vault_grant_add(&id, &key, agentmux_common::time::now_ms(), created)).await;
+            let (store, id, created, updated) = (state.identity_store.clone(), c.row.id.clone(), c.row.created_at, c.row.updated_at);
+            let _ = tokio::task::spawn_blocking(move || store.vault_grant_add_unchanged(&id, &key, agentmux_common::time::now_ms(), created, updated)).await;
             Ok(false)
         }
         ended => {

@@ -186,7 +186,6 @@ export const VAULT_SECTIONS: PaneSections<VaultPaneSection> = {
         { id: "notes", get label() { return SECTION_LABELS.notes; }, icon: "note-sticky" },
         { id: "kept", get label() { return SECTION_LABELS.kept; }, icon: "box-archive" },
         { id: "activity", get label() { return SECTION_LABELS.activity; }, icon: "list-check" },
-        { id: "review", get label() { return SECTION_LABELS.review; }, icon: "clipboard-check" },
     ],
 };
 

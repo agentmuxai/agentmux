@@ -98,6 +98,8 @@ pub async fn start_ipc_server(state: Arc<AppState>) -> u16 {
     // srv asks the user about an agent's SSH access, or an agent's ssh asks
     // its own prompt (`ssh_approval`). Token auth inside the handler, as above.
     app = crate::ssh_approval::register_routes(app);
+    // A widget's Save: the dialog and the write (`save_file`). Token auth inside the handler, as above.
+    app = crate::commands::save_file::register_routes(app);
     let mut app = app
         .layer(CorsLayer::permissive())
         .with_state(state);
@@ -134,6 +136,23 @@ async fn health() -> Json<HealthResponse> {
     })
 }
 
+/// The commands whose arguments the debug log carries: where a window is and what is done with it. Any other command is
+/// logged by name only, since an argument can be a password, a passphrase, a key or a page's address.
+const LOGGED_WITH_ARGS: [&str; 16] = [
+    "minimize_window", "maximize_window", "close_window", "focus_window", "close_window_by_label", "open_new_window",
+    "toggle_floating_maximize", "set_zoom_factor", "get_window_rect", "set_window_rect", "get_window_position",
+    "set_window_position", "move_window_by", "is_window_maximized", "set_window_transparency", "set_window_opacity",
+];
+
+/// The debug log's line for a request.
+fn request_line(cmd: &str, args: &serde_json::Value) -> String {
+    if LOGGED_WITH_ARGS.contains(&cmd) {
+        format!("IPC request: cmd={cmd} args={args}")
+    } else {
+        format!("IPC request: cmd={cmd}")
+    }
+}
+
 /// Main IPC handler — routes commands to the appropriate handler.
 ///
 /// Requires `Authorization: Bearer {ipc_token}` header to prevent
@@ -160,13 +179,7 @@ async fn handle_ipc(
         );
     }
 
-    // An SSH approval's answer can be a password, and a Vault operation can
-    // carry an entry's secret parts: never logged.
-    if req.cmd == "ssh_approval_decide" || req.cmd == "vault_op" {
-        tracing::debug!("IPC request: cmd={} args=<redacted>", req.cmd);
-    } else {
-        tracing::debug!("IPC request: cmd={} args={}", req.cmd, req.args);
-    }
+    tracing::debug!("{}", request_line(&req.cmd, &req.args));
 
     let result = route_command(&state, &req.cmd, &req.args).await;
     let timing = Some(clock.finish(&req.cmd));
@@ -206,6 +219,73 @@ async fn relay_popup_take_back(state: &Arc<AppState>, id: &str) -> Result<(), St
     })
     .await
     .map_err(|e| format!("browser_popup_take_back: {e}"))?
+}
+
+/// The body `browser_attention_resolve` relays to srv: the banner's pane, id
+/// and decision, plus — on a hand-off's `done` only — how Done was given
+/// (seconds since the card appeared, whether the page had changed), when the
+/// frontend sent them (SPEC_PROMPT_CARDS_COLOURED_BY_TYPE_2026_12_15.md §4).
+/// Numbers and a flag only; anything else is dropped here.
+fn browser_attention_body(args: &serde_json::Value) -> serde_json::Value {
+    let mut body = serde_json::json!({
+        "block_id": args.get("block_id").and_then(|v| v.as_str()).unwrap_or(""),
+        "id": args.get("id").and_then(|v| v.as_str()).unwrap_or(""),
+        "decision": args.get("decision").and_then(|v| v.as_str()).unwrap_or(""),
+        "handoff_seconds": args.get("handoff_seconds").and_then(|v| v.as_u64()),
+        "handoff_changed": args.get("handoff_changed").and_then(|v| v.as_bool()),
+    });
+    if body["decision"] != "done" {
+        let object = body.as_object_mut().expect("object literal");
+        object.remove("handoff_seconds");
+        object.remove("handoff_changed");
+    }
+    body
+}
+
+/// The body `widget_approval_decide` relays to srv as the host: the user's Install/Cancel on a widget's install prompt. No
+/// agent can approve a widget itself (SPEC_USER_WIDGETS_AND_WIDGET_API_2026_10_09.md §8.3).
+fn widget_approval_body(args: &serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "id": args.get("id").and_then(|v| v.as_str()).unwrap_or(""),
+        "hash": args.get("hash").and_then(|v| v.as_str()).unwrap_or(""),
+        "decision": args.get("decision").and_then(|v| v.as_str()).unwrap_or(""),
+        // The signing key's fingerprint the prompt showed ("" for unsigned): srv approves only if it still signs
+        // the package.
+        "signer": args.get("signer").and_then(|v| v.as_str()).unwrap_or(""),
+        // The kind and permissions the prompt showed: srv refuses a version that asks for something else.
+        "kind": args.get("kind"),
+        "permissions": args.get("permissions"),
+    })
+}
+
+/// The body `pack_approval_decide` relays to srv as the host: the person's answer about a pack
+/// (SPEC_PACK_FILE_2026_12_23.md §6).
+fn pack_approval_body(args: &serde_json::Value) -> serde_json::Value {
+    let text = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or("");
+    serde_json::json!({
+        "id": text("id"),
+        "question": text("question"),
+        "hash": text("hash"),
+        "signer": text("signer"),
+        "decision": text("decision"),
+        "deleteData": args.get("deleteData"),
+    })
+}
+
+/// Relays the person's answer about a widget or a pack to srv, as the host.
+async fn relay_approval(state: &Arc<AppState>, cmd: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let pack = cmd == "pack_approval_decide";
+    let body = if pack { pack_approval_body(args) } else { widget_approval_body(args) };
+    let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
+    let auth_key = state.auth_key.lock().clone();
+    let ipc_token = state.ipc_token.clone();
+    tracing::info!("[ipc] {cmd} id={} decision={}", body["id"], body["decision"]);
+    let send = if pack { crate::client::backend_pack_approval } else { crate::client::backend_widget_approval };
+    let relayed: Result<(), String> = tokio::task::spawn_blocking(move || send(&web_endpoint, &auth_key, &ipc_token, &body))
+        .await
+        .map_err(|e| format!("{cmd}: {e}"))?;
+    relayed?;
+    Ok(serde_json::json!(true))
 }
 
 /// Route a command to the appropriate handler.
@@ -248,7 +328,7 @@ async fn route_command(
         "get_backend_info" => Ok(commands::backend::get_backend_info(state)),
         "get_health_signals" => Ok(crate::health_signals::snapshot(state)),
         "restart_backend" => commands::backend::restart_backend(state.clone()).await,
-        "close_window" | "close_request_seen" => commands::window::close_command(cmd, state, args),
+        "close_window" | "close_request_seen" | "hide_floater" => commands::window::close_command(cmd, state, args),
         // Stalled-frontend acceptance hook (env-gated; client/frontend_stalled.rs).
         "debug_freeze_renderer" => crate::client::frontend_stalled::debug_freeze_renderer(state, args).await,
         // Tray "Quit AgentMux": explicit, user-initiated, bypasses the background-service gate (#2977).
@@ -276,6 +356,7 @@ async fn route_command(
         "toggle_floating_maximize" => commands::window::toggle_floating_maximize(state, args),
         "set_floating_always_on_top" => commands::window::set_floating_always_on_top(state, args),
         "set_modal_open" => commands::window::set_modal_open(args),
+        "set_tab_areas" => commands::window::set_tab_areas(state, args),
         "set_zoom_factor" => commands::window::set_zoom_factor(state, args),
         "is_main_window" => Ok(commands::window::is_main_window(args)),
         "get_window_label" => Ok(commands::window::get_window_label(args)),
@@ -357,10 +438,10 @@ async fn route_command(
         "register_backend_window" => Ok(commands::window::register_backend_window(state, args)),
         "get_env" => Ok(commands::platform::get_env(args)),
         "open_external" => commands::platform::open_external_blocking(args).await,
-        "reveal_in_file_explorer" => commands::platform::reveal_in_file_explorer(args),
+        "reveal_in_file_explorer" | "allow_foreground" => commands::platform::file_manager(cmd, args),
         "show_open_file_dialog" => commands::platform::show_open_file_dialog(args).await,
         "show_open_bundle_dialog" => commands::platform::show_open_bundle_dialog(args).await,
-        "show_save_layout_dialog" => commands::platform::show_save_layout_dialog(args).await,
+        "show_save_file_dialog" | "show_save_layout_dialog" => commands::platform::show_save_dialog(cmd, args).await,
         "show_open_layout_dialog" => commands::platform::show_open_layout_dialog(args).await,
         "set_window_transparency" => commands::window::set_window_transparency(state, args),
         "set_window_opacity" => commands::window::set_window_opacity(state, args),
@@ -459,6 +540,8 @@ async fn route_command(
         "pool_window_ready" => commands::drag::pool_window_ready(state, args),
         "start_tab_drag_tracking" => commands::drag::start_tab_drag_tracking_blocking(state, args).await,
         "stop_tab_drag_tracking" => commands::drag::stop_tab_drag_tracking_blocking().await,
+        "answer_tab_drop" => commands::drag::answer_tab_drop(args),
+        "tab_drop_taken" => commands::drag::tab_drop_taken_blocking(args).await,
         "live_follow_begin" | "live_follow_end" | "live_follow_resize" | "live_follow_capture" | "live_follow_quiet" | "live_follow_fade" | "capture_pane_picture" | "cut_pane_picture" | "debug_native_window_picture" => commands::live_follow::route(cmd, state, args).await,
         "pane_pool_window_ready" => commands::drag::pane_pool_window_ready(state, args),
         "tear_off_sc_move_handshake" => {
@@ -505,7 +588,7 @@ async fn route_command(
         // ---- Tier 3: Provider/CLI management ----
         "set_provider_auth" => commands::providers::set_provider_auth(state, args).await,
         "run_cli_login" => commands::cli_login::run_cli_login(state.clone(), args).await,
-        "cancel_cli_login" => commands::cli_login::cancel_cli_login(state),
+        "cancel_cli_login" => commands::cli_login::cancel_cli_login(state, args),
         "get_cli_login_status" => commands::cli_login::get_cli_login_status(state),
         "ensure_settings_file" => commands::platform::ensure_settings_file(state),
         "open_in_editor" => commands::platform::open_in_editor(args),
@@ -738,11 +821,9 @@ async fn route_command(
             // The user's Done/Approve/Cancel on an agent's browser-pane
             // banner. Relayed to srv as the host, so no agent can answer its
             // own request (SPEC_AGENT_DRIVEN_BROWSER_PANES_2026_10_07.md §5.2, §5.4).
-            let body = serde_json::json!({
-                "block_id": args.get("block_id").and_then(|v| v.as_str()).unwrap_or(""),
-                "id": args.get("id").and_then(|v| v.as_str()).unwrap_or(""),
-                "decision": args.get("decision").and_then(|v| v.as_str()).unwrap_or(""),
-            });
+            // A hand-off's Done also carries how it was given (see
+            // `browser_attention_body`).
+            let body = browser_attention_body(args);
             let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
             let auth_key = state.auth_key.lock().clone();
             let ipc_token = state.ipc_token.clone();
@@ -796,30 +877,7 @@ async fn route_command(
             .await
             .map_err(|e| format!("browser_pause_set: {e}"))?
         }
-        "widget_approval_decide" => {
-            // The user's Install/Cancel on a widget's install prompt, relayed
-            // to srv as the host: no agent can approve a widget itself
-            // (SPEC_USER_WIDGETS_AND_WIDGET_API_2026_10_09.md §8.3).
-            let body = serde_json::json!({
-                "id": args.get("id").and_then(|v| v.as_str()).unwrap_or(""),
-                "hash": args.get("hash").and_then(|v| v.as_str()).unwrap_or(""),
-                "decision": args.get("decision").and_then(|v| v.as_str()).unwrap_or(""),
-                // The signing key's fingerprint the prompt showed ("" for
-                // unsigned): srv approves only if it still signs the package.
-                "signer": args.get("signer").and_then(|v| v.as_str()).unwrap_or(""),
-            });
-            let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
-            let auth_key = state.auth_key.lock().clone();
-            let ipc_token = state.ipc_token.clone();
-            tracing::info!("[ipc] widget_approval_decide id={} decision={}", body["id"], body["decision"]);
-            let relayed: Result<(), String> = tokio::task::spawn_blocking(move || {
-                crate::client::backend_widget_approval(&web_endpoint, &auth_key, &ipc_token, &body)
-            })
-            .await
-            .map_err(|e| format!("widget_approval_decide: {e}"))?;
-            relayed?;
-            Ok(serde_json::json!(true))
-        }
+        "widget_approval_decide" | "pack_approval_decide" => relay_approval(state, cmd, args).await,
         "vault_op" => {
             // Everything the Vault pane does (list, save, change, delete,
             // answer an agent's request), relayed to srv as the host: srv
@@ -984,35 +1042,9 @@ async fn route_command(
             else { relay_popup_take_back(state, &id).await?; }
             Ok(serde_json::json!(true))
         }
-        "browser_pane_auth_submit" => {
-            // Renderer collected credentials from the modal. Resolve the
-            // CEF AuthCallback parked under request_id and continue.
-            // Phase α of SPEC_BROWSER_PANE_HTTP_BASIC_AUTH_2026_05_18.md.
-            let request_id = args.get("request_id").and_then(|v| v.as_str()).unwrap_or("");
-            let username = args.get("username").and_then(|v| v.as_str()).unwrap_or("");
-            let password = args.get("password").and_then(|v| v.as_str()).unwrap_or("");
-            // Don't log username/password length — host logs are
-            // retained 7 days per CLAUDE.md and the length is sensitive
-            // metadata that could narrow a brute-force window.
-            // request_id alone is enough to trace flow.
-            tracing::info!(
-                "[browser-pane-auth] submit request_id={}",
-                request_id,
-            );
-            if let Some(cb) = crate::browser_pane::auth::take(request_id) {
-                use cef::ImplAuthCallback;
-                let u = cef::CefString::from(username);
-                let p = cef::CefString::from(password);
-                cb.cont(Some(&u), Some(&p));
-                Ok(serde_json::json!(true))
-            } else {
-                tracing::warn!(
-                    "[browser-pane-auth] submit for unknown request_id {} — already resolved?",
-                    request_id
-                );
-                Ok(serde_json::json!(false))
-            }
-        }
+        // Renderer collected credentials from the modal: continue the parked CEF AuthCallback.
+        // Phase α of SPEC_BROWSER_PANE_HTTP_BASIC_AUTH_2026_05_18.md.
+        "browser_pane_auth_submit" => Ok(serde_json::json!(crate::credential_broker::submit_from_box(state, args))),
         "browser_pane_auth_cancel" => {
             let request_id = args.get("request_id").and_then(|v| v.as_str()).unwrap_or("");
             tracing::info!("[browser-pane-auth] cancel request_id={}", request_id);
@@ -1039,70 +1071,20 @@ async fn route_command(
         "credential_approval_pending" => Ok(crate::credential_broker::pending(args)),
         "browser_panes_set_overlay_clip" => Ok(set_overlay_clip(state, args)),
         "pane_media_revoke" => {
-            // User-facing revoke. Two steps, and BOTH are required:
-            //
-            // 1. drop the grant, so the page cannot silently re-acquire; and
-            // 2. reload the pane, which is the ONLY guaranteed way to stop a
-            //    capture already in flight. CEF exposes no media-capture
-            //    termination API (verified against the headers), and asking the
-            //    page to stop its own tracks would make a security control
-            //    depend on the page's cooperation.
-            //
-            // Grant first, then reload — the reverse order lets the reloaded
-            // page re-request and be auto-allowed by the grant that is about to
-            // be removed.
-            //
-            // SPEC_BROWSER_PANE_CAMERA_ACCESS_2026_09_01.md §3.7.
-            let block_id = args
-                .get("blockId")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            if block_id.is_empty() {
-                return Ok(serde_json::json!(false));
-            }
-            state.media_grants.lock().clear_pane(&block_id);
-            crate::browser_panes::media_prompt::cancel_pane_any_thread(&block_id);
-            crate::client::downloads::forget_pane(&block_id);
-            tracing::info!(
-                target: "pane-media",
-                %block_id,
-                "revoking media access — grants cleared, reloading pane to stop any live capture"
-            );
-            state.browser_panes.reload(&block_id, state);
-            Ok(serde_json::json!(true))
+            let block_id = args.get("blockId").and_then(|v| v.as_str()).unwrap_or("");
+            Ok(crate::browser_panes::media_capture::revoke(state, block_id).await)
         }
-        "pane_media_permission_respond" => {
-            // The user's answer to a prompt raised by the browser-pane media
-            // permission handler. `allow` records a grant for
-            // (pane, origin, exactly the bits requested) and continues the
-            // page's getUserMedia; anything else denies.
-            //
-            // Hops to the CEF UI thread because the parked callback lives in a
-            // UI-thread-only registry (CefMediaAccessCallback is neither Send
-            // nor Sync). Unknown/duplicate ids resolve to a no-op there — an
-            // answer racing the timeout is ordinary, not an error.
-            //
-            // SPEC_BROWSER_PANE_CAMERA_ACCESS_2026_09_01.md §3.4.
-            let request_id = args
-                .get("requestId")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0);
-            let allow = args
-                .get("allow")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            if request_id == 0 {
-                return Ok(serde_json::json!(false));
-            }
-            let mut task = crate::browser_panes::media_prompt::RespondTask::new(
-                request_id,
-                allow,
-                state.clone(),
-            );
-            cef::post_task(cef::ThreadId::UI, Some(&mut task));
-            Ok(serde_json::json!(true))
+        // What the calling window's panes capture now: for a window that just loaded, or that saw a pane go.
+        "pane_media_captures" => {
+            let window_label = args.get("window_label").and_then(|v| v.as_str()).unwrap_or("main");
+            Ok(serde_json::json!(state.media_captures.lock().in_window(window_label)))
         }
+        // What the calling window's panes still ask: for a window that just began to listen.
+        "pane_media_questions" => {
+            let window_label = args.get("window_label").and_then(|v| v.as_str()).unwrap_or("main");
+            Ok(serde_json::json!(crate::browser_panes::media_prompt::open_in_window(state, window_label).await?))
+        }
+        "pane_media_permission_respond" => Ok(respond_media_permission(state, args)),
         "main_window_focus" => {
             // The app's own content in the window that sent it takes the keyboard.
             // Older frontends and other callers; the frontend sends `input_select`.
@@ -1157,6 +1139,23 @@ async fn lan_pairing_op(state: &Arc<AppState>, args: &serde_json::Value) -> Resu
     tokio::task::spawn_blocking(move || crate::client::backend_lan_pairing(&web_endpoint, &auth_key, &ipc_token, &body))
         .await
         .map_err(|e| format!("lan_pairing_op: {e}"))
+}
+
+/// The user's answer to a prompt raised by the browser-pane media permission handler. `allow` records a grant for (pane,
+/// origin, exactly the bits requested) and continues the page's getUserMedia; anything else denies.
+///
+/// Hops to the CEF UI thread because the parked callback lives in a UI-thread-only registry (CefMediaAccessCallback is
+/// neither Send nor Sync). Unknown/duplicate ids resolve to a no-op there: an answer racing the timeout is ordinary, not
+/// an error. SPEC_BROWSER_PANE_CAMERA_ACCESS_2026_09_01.md §3.4.
+fn respond_media_permission(state: &Arc<AppState>, args: &serde_json::Value) -> serde_json::Value {
+    let request_id = args.get("requestId").and_then(|v| v.as_u64()).unwrap_or(0);
+    let allow = args.get("allow").and_then(|v| v.as_bool()).unwrap_or(false);
+    if request_id == 0 {
+        return serde_json::json!(false);
+    }
+    let mut task = crate::browser_panes::media_prompt::RespondTask::new(request_id, allow, state.clone());
+    cef::post_task(cef::ThreadId::UI, Some(&mut task));
+    serde_json::json!(true)
 }
 
 fn set_overlay_clip(state: &Arc<AppState>, args: &serde_json::Value) -> serde_json::Value {
@@ -1220,6 +1219,15 @@ mod access_tests {
         for cmd in ["vault_op", "desktop_request", "upgrade_request", "ssh_approval_decide", "ssh_approval_pending", "credential_remembered"] {
             assert_eq!(status_of(Some(forward), cmd).await, StatusCode::UNAUTHORIZED, "{cmd}");
         }
+    }
+
+    #[test]
+    fn the_log_carries_the_arguments_of_window_commands_only() {
+        let args = serde_json::json!({ "passphrase": "correct horse battery", "password": "hunter2" });
+        for cmd in ["vault_key_backup", "vault_export", "vault_confirm_passphrase", "browser_pane_auth_submit", "vault_op", "set_provider_auth", "ssh_approval_decide", "no_such_command"] {
+            assert_eq!(request_line(cmd, &args), format!("IPC request: cmd={cmd}"));
+        }
+        assert_eq!(request_line("set_zoom_factor", &serde_json::json!({ "factor": 1.5 })), r#"IPC request: cmd=set_zoom_factor args={"factor":1.5}"#);
     }
 
     #[tokio::test]

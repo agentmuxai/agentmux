@@ -21,7 +21,7 @@ function fixture() {
     const web = join(dir, "web");
     mkdirSync(bin);
     mkdirSync(join(web, "assets"), { recursive: true });
-    for (const p of ["agentmux", "agentmux-srv", "agentmux-mcp", "agentmux-bashwrap"]) writeFileSync(join(bin, p), "x");
+    for (const p of ["agentmux", "agentmux-srv", "agentmux-mcp", "agentmux-bashwrap", "agentmux-tray"]) writeFileSync(join(bin, p), "x");
     writeFileSync(join(web, "index.html"), "<html>");
     writeFileSync(join(web, "assets", "index-abc.js"), "//# sourceMappingURL=index-abc.js.map\n");
     writeFileSync(join(web, "assets", "index-abc.js.map"), "{}");

@@ -11,7 +11,7 @@
 
 import { execFileSync } from "node:child_process";
 import { createPublicKey, verify } from "node:crypto";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -31,6 +31,18 @@ describe("agentmux-widget", () => {
         expect(signPackage(FIXTURE, SEED)).toBe(readFileSync(join(FIXTURE, "widget.sig"), "utf8"));
         expect(verifyPackage(FIXTURE)).toBe("72AS-YEXT-VNGO-NLC5");
         expect(fingerprint(keyFromSeed(SEED).publicKey)).toBe("72AS-YEXT-VNGO-NLC5");
+    });
+
+    it("leaves out the files Finder adds (.DS_Store, ._ files, __MACOSX), as AgentMux does", () => {
+        const dir = join(mkdtempSync(join(tmpdir(), "widget-sign-")), "acme.fixture");
+        cpSync(FIXTURE, dir, { recursive: true });
+        writeFileSync(join(dir, ".DS_Store"), "finder");
+        writeFileSync(join(dir, "sub", ".DS_Store"), "finder");
+        writeFileSync(join(dir, "._index.html"), "resource fork");
+        mkdirSync(join(dir, "__MACOSX", "sub"), { recursive: true });
+        writeFileSync(join(dir, "__MACOSX", "sub", "._app.js"), "resource fork");
+        expect(packageHash(dir)).toBe(packageHash(FIXTURE));
+        expect(verifyPackage(dir)).toBe("72AS-YEXT-VNGO-NLC5");
     });
 
     it("refuses a package edited after it was signed", () => {

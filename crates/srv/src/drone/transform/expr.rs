@@ -625,7 +625,8 @@ impl<'a> Eval<'a> {
             .split_first()
             .ok_or_else(|| self.fail("an empty path"))?;
         let start = match root.as_str() {
-            "item" => self.item.clone(),
+            // Walk the item by reference; lookup_path clones only the selected value.
+            "item" => return Ok(lookup_path(self.item, rest)),
             "index" => Value::Number(Number::from(self.index as u64)),
             other => return Err(self.fail(format!("unknown name {other:?}"))),
         };

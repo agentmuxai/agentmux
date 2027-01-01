@@ -17,6 +17,7 @@
     padding-inline: 0;
     color: var(--secondary-text-color);
     font-size: var(--text-sm);
+    overflow-wrap: anywhere;
 }
 
 .dreams-group {
@@ -38,6 +39,11 @@
 
 .dreams-group-label {
     font-weight: 600;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    // The kit's button keeps its words on one line; a group's name wraps rather than widen a narrow page.
+    white-space: normal;
+    text-align: start;
 }
 
 .dreams-group-count {
@@ -91,6 +97,41 @@
     gap: var(--space-2);
 }
 
+// What "All agents" would do, and how far it got: in the pane, under the row that starts it.
+.dreams-all-plan,
+.dreams-all-progress {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    min-width: 0;
+
+    font-size: var(--text-sm);
+
+    p {
+        margin: 0;
+        overflow-wrap: anywhere;
+    }
+}
+
+.dreams-all-lead {
+    font-weight: 600;
+}
+
+// A bar of the theme's own colours: the browser's progress element keeps its own.
+.dreams-all-bar {
+    width: 100%;
+    max-width: 320px;
+    height: 6px;
+    overflow: hidden;
+    border-radius: var(--radius-sm);
+    background: var(--border-color);
+}
+
+.dreams-all-bar-fill {
+    height: 100%;
+    background: var(--accent-color);
+}
+
 .dreams-list {
     list-style: none;
     margin: 0;
@@ -111,25 +152,39 @@
     align-items: center;
     gap: var(--space-2);
     padding: var(--space-1-5);
+
+    // The state pill (and the check pills in an open detail) keeps its whole words: it does not shrink, and its
+    // text wraps inside the pill instead of being clipped at the pill's edge at 200% zoom. Dreams rows only;
+    // the shared pill keeps its one-line look elsewhere.
+    .ui-pill {
+        flex: none;
+        white-space: normal;
+        overflow: visible;
+        overflow-wrap: anywhere;
+    }
 }
 
 .dreams-row-when {
     font-variant-numeric: tabular-nums;
     color: var(--secondary-text-color);
+    overflow-wrap: anywhere;
 }
 
 .dreams-row-whose {
     font-weight: 600;
+    overflow-wrap: anywhere;
 }
 
 .dreams-row-trigger,
 .dreams-row-cost {
     color: var(--secondary-text-color);
     font-size: var(--text-sm);
+    overflow-wrap: anywhere;
 }
 
 .dreams-row-cost {
     display: inline-flex;
+    flex-wrap: wrap;
     gap: var(--space-2);
     margin-left: auto;
     font-variant-numeric: tabular-nums;
@@ -139,6 +194,8 @@
     padding: 0 var(--space-2) var(--space-1-5);
     color: var(--warning-text-color);
     font-size: var(--text-sm);
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .dreams-detail {
@@ -163,6 +220,8 @@
 
 .dreams-op {
     border: 1px solid var(--border-color);
+    // Let the card shrink to the pane instead of being widened by a long unbroken word inside it.
+    min-width: 0;
 }
 
 .dreams-op-head {
@@ -196,6 +255,9 @@
     margin: 0;
     padding: var(--space-1-5) var(--space-2) 0;
     font-size: var(--text-sm);
+    // Break a long unbroken string inside the card instead of running out of it in a narrow pane;
+    // normal words still wrap at spaces.
+    overflow-wrap: anywhere;
 }
 
 .dreams-op-merged {
@@ -215,6 +277,7 @@
 
 .dreams-decisions {
     display: flex;
+    flex-wrap: wrap;
     gap: var(--space-2);
     margin: 0 0 var(--space-2);
 }
@@ -239,15 +302,28 @@
         max-width: 100%;
         min-width: 0;
     }
+
+    // At 200% zoom in a pane of a few hundred pixels the row's buttons (Refresh, Dream now, …) are nowrap and wider
+    // than the row: let their words wrap inside the button instead of the button sticking out. Rows only; the shared
+    // button keeps its one-line look everywhere else.
+    > .ui-button {
+        max-width: 100%;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        text-align: center;
+    }
 }
 
 .dreams-control-label {
     font-weight: 600;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .dreams-control-note {
     color: var(--secondary-text-color);
     font-size: var(--text-sm);
+    overflow-wrap: anywhere;
 }
 
 // What the checks said of one operation, and the controls for it. The pane's own tokens; no new colours.
@@ -294,4 +370,84 @@
 .dreams-op > .dreams-decisions,
 .dreams-restore {
     padding: var(--space-1-5) var(--space-2) 0;
+}
+
+.dream-groups {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+
+    // Refresh keeps its own width; the column would otherwise stretch it across the pane.
+    > .ui-button {
+        align-self: flex-start;
+    }
+}
+
+.dream-group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+}
+
+.dream-group-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.dream-group .ui-pill {
+    flex-shrink: 0;
+}
+
+.dream-group-name {
+    font-weight: 600;
+}
+
+.dream-group-agents,
+.dream-group-note {
+    margin: 0;
+    color: var(--secondary-text-color);
+    font-size: var(--text-sm);
+}
+
+/* The agents that dream under the group read at full strength; one that does not is muted and says where it is. It is
+   italic too: in a light theme the two text colours are too close to tell apart on their own. */
+.dream-group-agent:not(.is-away) {
+    color: var(--main-text-color);
+}
+
+.dream-group-agent.is-away {
+    font-style: italic;
+}
+
+.dream-group-runners {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: var(--text-sm);
+
+    ol {
+        margin: 0;
+        padding-left: 18px;
+    }
+
+    li {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+    }
+}
+
+.dream-group-runners-title {
+    color: var(--secondary-text-color);
+}
+
+.dreams-restore-file p {
+    font-size: var(--text-xs);
+    margin: var(--space-1-5) 0 var(--space-1);
 }

@@ -53,7 +53,6 @@ export const PROMPT_ICON_PCT = 70;
 export const PROMPT_CARDS = {
     "browser.handoff": "your-turn",
     "browser.take": "allow",
-    "browser.navigation": "allow",
     "browser.notice": "notice",
     "browser.notice.frame": "notice",
     "browser.notice.blocked": "blocked",
@@ -86,6 +85,8 @@ export const PROMPT_CARDS = {
     "pane.service": "allow",
     "pane.service.key-changed": "confirm",
     "jekt.needs-you": "confirm",
+    // A sensitive message waits for the agent's leader first: the person is told, and asked nothing.
+    "jekt.waiting-leader": "notice",
     "ssh.approval": "allow",
     "ssh.approval.secret": "your-turn",
     "agent.question": "question",
@@ -93,7 +94,6 @@ export const PROMPT_CARDS = {
     "agent.decision.high-risk": "confirm",
     "confirm.destructive": "confirm",
     "confirm.window": "confirm",
-    "input.countdown": "your-turn",
     "pane.media-permission": "allow",
     "notice.status": "notice",
 } as const satisfies Record<string, PromptClass>;

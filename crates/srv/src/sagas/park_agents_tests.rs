@@ -50,6 +50,12 @@ pub(crate) async fn seed_block(state: &AppState, tab_id: &str, meta: serde_json:
 /// An existing agent `id` with a pane block in `tab_id`.
 pub(crate) async fn seed_agent_block(state: &AppState, tab_id: &str, id: &str) -> String {
     let block = seed_block(state, tab_id, serde_json::json!({ "view": "agent", "agentId": id })).await;
+    bind_agent(state, id, &block);
+    block
+}
+
+/// The agent `id`, created, with `block` as the pane its latest launch ran in.
+pub(crate) fn bind_agent(state: &AppState, id: &str, block: &str) {
     let mut def: crate::backend::storage::AgentDefinition = serde_json::from_value(serde_json::json!({
         "id": id, "slug": id, "name": id, "icon": "robot", "provider": "claude", "description": "", "created_at": 1,
     }))
@@ -59,10 +65,9 @@ pub(crate) async fn seed_agent_block(state: &AppState, tab_id: &str, id: &str) -
         .mstore
         .instance_create(&AgentInstance {
             session_id: "sess".to_string(),
-            ..crate::backend::storage::agents::test_agent_instance(id, id, &block, 1000)
+            ..crate::backend::storage::agents::test_agent_instance(id, id, block, 1000)
         })
         .unwrap();
-    block
 }
 
 /// The one folder every srv test keeps the person's shared-folder choices in. The folder is process-wide, so two test
@@ -235,7 +240,7 @@ async fn a_deleted_workspace_keeps_its_agents_blocks_with_the_setting_on() {
 }
 
 #[tokio::test]
-async fn deleting_the_agent_deletes_its_parked_block_and_only_that() {
+async fn delete_blocks_of_agent_deletes_its_parked_and_visible_blocks_and_leaves_others() {
     let state = test_state();
     let (_ws, tabs) = seed_workspace(&state, 1).await;
     set_always_available(&state, true);
@@ -244,12 +249,14 @@ async fn deleting_the_agent_deletes_its_parked_block_and_only_that() {
     crate::sagas::close_pane::run(&state, vec![parked.clone()]).await.unwrap();
     assert_eq!(in_tab(&state, &parked).await.as_deref(), Some(""));
 
-    assert_eq!(delete_parked_blocks_of(&state, "ag-shown").await, 0, "a block shown in a tab is not parked");
-    assert_eq!(delete_parked_blocks_of(&state, "ag-del").await, 1);
+    assert_eq!(delete_blocks_of_agent(&state, "ag-shown").await.unwrap(), 1, "a block shown in a tab goes too");
+    assert_eq!(in_tab(&state, &shown).await, None);
+    assert!(state.mstore.get::<crate::backend::obj::Block>(&shown).unwrap().is_none());
+    assert_eq!(in_tab(&state, &parked).await.as_deref(), Some(""), "another agent's parked block stays");
 
+    assert_eq!(delete_blocks_of_agent(&state, "ag-del").await.unwrap(), 1);
     assert_eq!(in_tab(&state, &parked).await, None);
     assert!(state.mstore.get::<crate::backend::obj::Block>(&parked).unwrap().is_none());
-    assert_eq!(in_tab(&state, &shown).await.as_deref(), Some(tabs[0].as_str()));
 }
 
 /// Deleting a template must not take the parked blocks of the agents launched from it: they keep the
@@ -280,9 +287,9 @@ async fn deleting_a_template_leaves_the_parked_blocks_of_agents_launched_from_it
     crate::sagas::close_pane::run(&state, vec![block.clone()]).await.unwrap();
     assert_eq!(in_tab(&state, &block).await.as_deref(), Some(""), "parked");
 
-    assert_eq!(delete_parked_blocks_of(&state, "tmpl-2").await, 0, "the template's id does not name the agent");
+    assert_eq!(delete_blocks_of_agent(&state, "tmpl-2").await.unwrap(), 0, "the template's id does not name the agent");
     assert_eq!(in_tab(&state, &block).await.as_deref(), Some(""));
-    assert_eq!(delete_parked_blocks_of(&state, "inst-2").await, 1);
+    assert_eq!(delete_blocks_of_agent(&state, "inst-2").await.unwrap(), 1);
     assert_eq!(in_tab(&state, &block).await, None);
 }
 
@@ -396,4 +403,28 @@ async fn closing_both_blocks_of_an_agent_in_one_go_parks_one() {
     let parked = park_agent_blocks(&ctx, &[first.clone(), second.clone()], false).await;
 
     assert_eq!(parked.len(), 1, "one block of the agent survives the close: {parked:?}");
+}
+
+/// New session and Back to My Agents clear the pane's `agentId`; the launch record still names the pane.
+#[tokio::test]
+async fn a_pane_its_agent_left_is_no_longer_that_agents() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let block = seed_block(&state, &tabs[0], serde_json::json!({ "view": "agent" })).await;
+    let mut def: crate::backend::storage::AgentDefinition = serde_json::from_value(serde_json::json!({
+        "id": "ag-left", "slug": "ag-left", "name": "ag-left", "icon": "robot", "provider": "claude", "description": "", "created_at": 1,
+    }))
+    .unwrap();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    state
+        .mstore
+        .instance_create(&AgentInstance {
+            session_id: "sess".to_string(),
+            ..crate::backend::storage::agents::test_agent_instance("ag-left", "ag-left", &block, 1000)
+        })
+        .unwrap();
+
+    assert!(!is_parkable(&state, &block), "closing it deletes it, with nothing kept for later");
+    let found = crate::server::app_api::agent_block::find_agent_block_by_uid(&state.mstore, "ag-left").unwrap();
+    assert!(found.is_none(), "opening the agent does not hand the empty pane back");
 }

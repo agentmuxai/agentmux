@@ -24,6 +24,7 @@ import { peekMuxObject, makeORef } from "@/store/mos";
 import { createSlowInteractionLogger, type SlowInteraction } from "./slow-interactions";
 import { stallWrites, startStallWrites } from "./stall-writes";
 import { startTypingProbe } from "./typing-probe";
+import { startAttachApi } from "./attach";
 import { perfStore } from "./store";
 
 const PERF_LOG_PREFIX = "[perf]";
@@ -123,7 +124,7 @@ function startFrameSamplerObserver(): (() => void) | null {
  * tears these down.
  */
 export function startAllObservers(): () => void {
-    const stops = [startFlightRecorder(), subscribeLongFrames((f) => flightRecorder()?.frame(f)), subscribeLongFrames(createSlowJsonLogger()), startLongTaskObserver(), startLongFrameObserver(), startEventObserver(), startFrameSamplerObserver(), startTypingProbe(), startCensus(), startStallWrites()].filter(
+    const stops = [startFlightRecorder(), subscribeLongFrames((f) => flightRecorder()?.frame(f)), subscribeLongFrames(createSlowJsonLogger()), startLongTaskObserver(), startLongFrameObserver(), startEventObserver(), startFrameSamplerObserver(), startTypingProbe(), startCensus(), startStallWrites(), startAttachApi()].filter(
         (f): f is () => void => f != null,
     );
     return () => {

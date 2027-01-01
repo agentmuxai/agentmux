@@ -63,6 +63,13 @@ describe("buildResumePreflightNode", () => {
         expect(buildResumePreflightNode([], result("fresh"), false)).toBeNull();
     });
 
+    it("says nothing when the pane holds only its own notices, as a new agent that must sign in does", () => {
+        const notice = md("system_notification_sign_in");
+        expect(buildResumePreflightNode([notice], result("fresh"), false)).toBeNull();
+        expect(buildResumePreflightNode([notice], null, true)).toBeNull();
+        expect(buildResumePreflightNode([notice, md("a")], result("fresh"), false)).not.toBeNull();
+    });
+
     // The prediction must never sit next to the retrospective fact: once a real
     // session_outcome exists the spawn has happened and reported for itself.
     it("stands down once a real session_outcome divider is present", () => {

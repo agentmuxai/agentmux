@@ -19,6 +19,7 @@
 import { t } from "@/app/i18n/i18n";
 import { pushNotification } from "@/app/store/flash-notifications";
 import { clearUpgradeStarted, noteUpgradeStarted } from "@/app/store/headless-upgrade";
+import { isOperatorProofSettled, operatorProofReady } from "@/app/store/operator-proof";
 import { serverCapIs } from "@/app/store/server-caps";
 import { createEffect, createSignal, onCleanup } from "solid-js";
 
@@ -30,6 +31,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { AppUpdateStatus } from "@/types/rpc/AppUpdateStatus";
 import type { DownloadStatus } from "@/types/rpc/DownloadStatus";
+import type { UpgradeNotice } from "@/types/rpc/UpgradeNotice";
 import type { WaitingOn } from "@/types/rpc/WaitingOn";
 
 export type { AppUpdateStatus } from "@/types/rpc/AppUpdateStatus";
@@ -84,21 +86,33 @@ export async function checkForUpdate(): Promise<void> {
 /**
  * Whether the person's Check for update, having found a release, goes on to download it: one click for "find it and
  * fetch it"; the restart that installs it stays a click of its own. Only this window's click chains into the
- * download: srv's check command stays read-only, so an agent asking for a check starts nothing. Not for a Store
- * install (the Store downloads), an install that can't download itself or must install an earlier version first, a
- * release that already has a download (running, staged or failed: the panel's Retry stays the way back), or when the
- * person turned `update:autodownload` off, which keeps the Download button as the second step.
+ * download: srv's check command stays read-only, so an agent asking for a check starts nothing. Not when the cloud
+ * updates this server (this page has no installer), not for a Store install (the Store downloads), an install that
+ * can't download itself or must install an earlier version first, a release that already has a download (running,
+ * staged or failed: the panel's Retry stays the way back), or when the person turned `update:autodownload` off,
+ * which keeps the Download button as the second step.
  */
 export function downloadFollowsCheck(
     s: AppUpdateStatus | null = appUpdate(),
     autodownload: boolean = getSettingsKeyAtom("update:autodownload")() !== false,
 ): boolean {
+    if (serverCapIs("update.who", "cloud")) return false;
     if (!autodownload || viaStore(s) || !s?.can_download || s.install_first) return false;
     return availableRelease(s) !== null && releaseDownload(s) === null;
 }
 
+/**
+ * Drop a "restarting" download state left from the previous connection: once a fresh connection has answered, the
+ * old server that was restarting is gone, so the chip must not stay on "Restarting…" if the new status request fails.
+ */
+export function clearStaleRestarting(): void {
+    if (releaseDownload(appUpdate())?.state === "restarting") setAppUpdate(null);
+}
+
 /** Ask srv for the status now (a window opened after the last event). */
 export async function loadAppUpdate(): Promise<void> {
+    // srv tells only the proven window what a restart stops, so an answer asked for before the proof would leave it out.
+    if (!isOperatorProofSettled()) await operatorProofReady();
     try {
         acceptAppUpdate(await RpcApi.AppUpdateStatusCommand(TabRpcClient));
     } catch {
@@ -470,10 +484,10 @@ export function releaseNotesUrl(version: string | null | undefined): string {
  */
 export function stagedRelease(
     s: AppUpdateStatus | null = appUpdate(),
-): { version: string; state: "ready" | "waiting" | "restarting"; waitingFor: number; waitingOn: WaitingOn[] } | null {
+): { version: string; state: "ready" | "waiting" | "restarting"; waitingFor: number; waitingOn: WaitingOn[]; stopping: string[] } | null {
     const d = availableRelease(s) ? releaseDownload(s) : null;
     if (!d || (d.state !== "ready" && d.state !== "waiting" && d.state !== "restarting")) return null;
-    return { version: d.version, state: d.state, waitingFor: d.waiting_for ?? 0, waitingOn: d.waiting_on ?? [] };
+    return { version: d.version, state: d.state, waitingFor: d.waiting_for ?? 0, waitingOn: d.waiting_on ?? [], stopping: d.stopping ?? [] };
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -494,7 +508,7 @@ export function stagedUrgency(s: AppUpdateStatus | null = appUpdate(), nowMs: nu
  * A click in the version panel, through the host: srv takes these only from
  * it, so an agent holding the instance key can't make them.
  */
-async function hostAction(action: "download" | "restart" | "cancel", now?: boolean): Promise<void> {
+async function hostAction(action: "download" | "restart" | "cancel" | "dismiss_notice", now?: boolean): Promise<void> {
     const relay = getApi()?.approvals?.appUpdate;
     if (typeof relay !== "function") throw new Error(t("storeUpdate.windowCant"));
     acceptAppUpdate(await relay(action, now));
@@ -524,6 +538,16 @@ export async function upgradeAndRestart(now: boolean): Promise<void> {
 /** Stop waiting to restart. */
 export async function cancelUpgrade(): Promise<void> {
     await hostAction("cancel");
+}
+
+/** Take away the notice of an upgrade that did not finish (and the record behind it, so it does not come back at the next start). */
+export async function dismissUpgradeNotice(): Promise<void> {
+    await hostAction("dismiss_notice");
+}
+
+/** The notice of an upgrade that did not finish, when there is one: shown until dismissed or an upgrade to that version or a newer one has worked. */
+export function upgradeNotice(s: AppUpdateStatus | null = appUpdate()): UpgradeNotice | null {
+    return s?.upgrade_notice ?? null;
 }
 
 /** Open the version panel, where the Maintenance section shows the release. */

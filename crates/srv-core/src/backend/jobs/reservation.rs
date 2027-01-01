@@ -10,7 +10,8 @@
 //! per-run cap fits the job's daily cap, and the same for its account. The
 //! spend counts the runs that ended, and, for each run still going, its
 //! whole per-run cap: so the day's total can't pass a daily cap even if every
-//! run spends all of its own.
+//! run spends all of its own. A stopped run counts its cap too until it says
+//! what it cost: an interrupted turn may never say.
 //!
 //! **The stop.** The turn ledger's cost is the sum of the `result` frames of
 //! the passes that ended (`blockcontroller::health`), so the follower sees a
@@ -39,11 +40,13 @@ pub type LimitsSource = Arc<dyn Fn() -> Limits + Send + Sync>;
 /// pane, the account a spawn picks).
 pub type TargetOf = Arc<dyn Fn(&CronJob) -> Target + Send + Sync>;
 
-/// The account and provider a run would use. Empty when not known.
+/// The account and provider a run would use, empty when not known, and whether it messages another agent.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Target {
     pub account: String,
     pub provider: String,
+    /// The run messages an agent other than the job's own, which the job's row alone doesn't show for a drone.
+    pub sends_to_another: bool,
 }
 
 pub struct CapSources {
@@ -114,7 +117,7 @@ impl RunLedger {
 
     /// What `job` has spent since `day_start`, and what its runs still going
     /// may yet spend, for the job and for `account`.
-    fn spend(&self, job: &CronJob, account: &str, day_start: i64) -> Spend {
+    fn spend(&self, job: &CronJob, account: &str, day_start: i64, sends: bool) -> Spend {
         let limits = self.limits();
         let (mut job_usd, _) = self.store.job_runs_cost_since(&job.id, day_start).unwrap_or_default();
         let mut account_usd = (!account.is_empty()).then(|| self.store.account_runs_cost_since(account, day_start).unwrap_or(0.0));
@@ -126,8 +129,11 @@ impl RunLedger {
         };
         let claimed_rows: Vec<_> = claimed.iter().filter_map(|id| self.store.job_run_get(id).ok().flatten()).collect();
         let claimed_here = claimed_rows.iter().filter(|r| r.job_id == job.id).count();
-        for r in occupying.into_iter().chain(claimed_rows) {
+        let unpriced = self.store.job_runs_stopped_unpriced_since(day_start).unwrap_or_default();
+        let unpriced_rows = unpriced.iter().filter_map(|id| self.store.job_run_get(id).ok().flatten());
+        for r in occupying.into_iter().chain(claimed_rows).chain(unpriced_rows) {
             let Some(other) = self.job(&r.job_id).filter(policy::starts_an_agent) else { continue };
+            // No provider on the row (a drone's run of several steps) counts: what its steps run on isn't known here.
             if !caps::reports_cost(&r.provider) {
                 continue;
             }
@@ -139,7 +145,7 @@ impl RunLedger {
                 *a += held;
             }
         }
-        let messages = if caps::sends_to_another(job) {
+        let messages = if sends {
             // A pending fire being delivered is a message the day already owes.
             self.store.job_runs_delivered_since(&job.id, day_start).unwrap_or(0) + claimed_here as i64
         } else {
@@ -159,8 +165,9 @@ impl RunLedger {
         if !caps::reports_cost(&target.provider) {
             eff.run_usd = 0.0;
         }
-        let spend = self.spend(job, &target.account, self.day_start(now_ms()));
-        Gate { refusal: caps::check(&eff, &limits, &spend, caps::sends_to_another(job)), account: target.account }
+        let sends = caps::sends_to_another(job) || target.sends_to_another;
+        let spend = self.spend(job, &target.account, self.day_start(now_ms()), sends);
+        Gate { refusal: caps::check(&eff, &limits, &spend, sends), account: target.account }
     }
 
     /// The cap `job` is over today, for the Jobs tab ("over cap today"): its
@@ -172,12 +179,14 @@ impl RunLedger {
         }
         let limits = self.limits();
         let mut eff = caps::effective(job.policy.caps.as_ref(), &limits);
-        if !caps::reports_cost(&self.target(job).provider) {
+        let target = self.target(job);
+        if !caps::reports_cost(&target.provider) {
             eff.run_usd = 0.0;
         }
         let day_start = self.day_start(now_ms());
-        let spend = self.spend(job, "", day_start);
-        if let Some(over) = caps::check(&eff, &limits, &spend, caps::sends_to_another(job)) {
+        let sends = caps::sends_to_another(job) || target.sends_to_another;
+        let spend = self.spend(job, "", day_start, sends);
+        if let Some(over) = caps::check(&eff, &limits, &spend, sends) {
             return Some(over.reason());
         }
         let skipped = self.store.job_cap_skips_since(&job.id, day_start).unwrap_or_default();
@@ -225,7 +234,12 @@ impl RunLedger {
                 self.run_changed(run_id);
                 super::pending_wake().notify_one();
             }
-            Ok(false) => {}
+            // Stopped by something else while its turn goes on: keep what it has spent.
+            Ok(false) => {
+                if let Err(e) = self.store.job_run_late_cost(run_id, cost) {
+                    tracing::warn!(run_id, error = %e, "jobs: couldn't record a stopped run's cost");
+                }
+            }
             Err(e) => tracing::warn!(run_id, error = %e, "jobs: couldn't stop an over-budget run"),
         }
     }

@@ -511,7 +511,7 @@
 /// properties those states change rather than `all`: `all` also animates the
 /// inherited `visibility` that hides window and pane tabs, so the control
 /// would pop in a frame late when shown
-/// (docs/analysis/ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30.md §3;
+/// (ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30 §3;
 /// scripts/check-no-transition-all.sh rejects `all`).
 ///
 /// Hover and focus colour fades are decorative motion (§5.4 of the motion

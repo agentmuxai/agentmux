@@ -8,6 +8,7 @@
 
 import { createSignal, type Accessor } from "solid-js";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
+import { onReconnectRefresh } from "@/app/store/domain-store";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -84,6 +85,7 @@ export class RemotesViewModel {
                 onMuxEvent(WpsEvent.Config, () => this.scheduleRefresh()),
                 onMuxEvent(WpsEvent.ConnChange, () => this.scheduleRefresh()),
                 onMuxEvent(WpsEvent.RemotesChange, () => this.scheduleRefresh()),
+                onReconnectRefresh(() => this.scheduleRefresh()),
             ];
             this.unsubscribe = () => unsubs.forEach((unsub) => unsub());
             void this.refresh();

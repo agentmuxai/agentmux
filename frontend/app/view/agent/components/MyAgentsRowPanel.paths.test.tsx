@@ -87,6 +87,8 @@ interface Setup {
     noPane?: boolean;
     locations?: Map<string, { label: string }>;
     busy?: boolean;
+    switchState?: { busy: boolean; error: string | null };
+    signedOut?: boolean;
     sub?: { id: string; kind: SubView } | null;
     rename?: RenameState | null;
     fork?: ForkState;
@@ -132,6 +134,9 @@ function mount(opts: Setup = {}) {
         handleAttachNoPane: vi.fn(),
         handleOpenNewSession: vi.fn(() => Promise.resolve()),
         handleSwitchToExisting: vi.fn(() => Promise.resolve()),
+        switchState: vi.fn(() => opts.switchState ?? { busy: false, error: null }),
+        signedOut: vi.fn(() => opts.signedOut ?? false),
+        handleLogin: vi.fn(() => Promise.resolve()),
         handleOpenHere: vi.fn(() => Promise.resolve()),
         canOpenHere: vi.fn(() => false),
         handleForkStart: vi.fn(() => Promise.resolve()),
@@ -309,6 +314,59 @@ describe("MyAgentsRowPanel: the actions", () => {
         expect(document.querySelector(".agent-row-panel-note")).toHaveTextContent(
             "Nickname is already open in another pane."
         );
+    });
+
+    it("says in the panel why Switch did not switch, and offers Open here", () => {
+        const { panels, row } = mount({
+            open: true,
+            switchState: { busy: false, error: "Couldn't switch to its pane: it is no longer open." },
+        });
+        expect(screen.getByTestId("agent-switch-error")).toHaveTextContent(
+            "Couldn't switch to its pane: it is no longer open."
+        );
+        expect(screen.getByRole("alert")).toHaveTextContent("it is no longer open");
+        const openHere = screen.getByTestId("agent-open-here");
+        expect(openHere).toHaveTextContent("Open here");
+        fireEvent.click(openHere);
+        expect(panels.handleOpenHere).toHaveBeenCalledWith(row);
+    });
+
+    it("locks Switch while the switch is in flight", () => {
+        const { panels } = mount({ open: true, switchState: { busy: true, error: null } });
+        const switchTo = screen.getByTestId("agent-fork-switch");
+        expect(switchTo).toBeDisabled();
+        fireEvent.click(switchTo);
+        expect(panels.handleSwitchToExisting).not.toHaveBeenCalled();
+    });
+
+    it("says a signed-out agent needs a sign-in and offers Login instead of Switch", () => {
+        const { panels, row } = mount({ open: true, signedOut: true });
+        expect(screen.getByTestId("agent-signed-out-note")).toHaveTextContent(
+            "Nickname is signed out and needs you to sign in again."
+        );
+        expect(screen.queryByTestId("agent-fork-switch")).toBeNull();
+        const login = screen.getByTestId("agent-login");
+        expect(login).toHaveTextContent("Login");
+        fireEvent.click(login);
+        expect(panels.handleLogin).toHaveBeenCalledWith(row);
+        expect(panels.handleSwitchToExisting).not.toHaveBeenCalled();
+    });
+
+    it("offers Login for a signed-out agent running with no pane, and shows Open here if Login fails", () => {
+        const { panels, row } = mount({
+            noPane: true,
+            signedOut: true,
+            switchState: { busy: false, error: "its window could not be brought to the front" },
+        });
+        expect(screen.getByTestId("agent-signed-out-note")).toHaveTextContent("signed out");
+        expect(screen.queryByTestId("agent-fork-attach")).toBeNull();
+        expect(screen.getByTestId("agent-switch-error")).toHaveTextContent("could not be brought to the front");
+        const login = screen.getByTestId("agent-login");
+        fireEvent.click(login);
+        expect(panels.handleLogin).toHaveBeenCalledWith(row);
+        const openHere = screen.getByTestId("agent-open-here");
+        fireEvent.click(openHere);
+        expect(panels.handleOpenHere).toHaveBeenCalledWith(row);
     });
 
     it("offers Open it and Fork for an agent running with no pane", () => {

@@ -117,6 +117,32 @@ pub(super) fn message_of(body: &str) -> String {
     said.filter(|m| !m.trim().is_empty()).unwrap_or_else(|| body.trim().chars().take(300).collect())
 }
 
+/// Where a request on the Bedrock route goes. The model that goes upstream is the one the request names when the route serves it,
+/// and it is the one that is counted: Bedrock reports no charge, so what an agent's cap sees is this model's price. A harness that
+/// speaks Chat Completions (Hermes) is sent on as it is, to a model that answers on that wire. A Messages harness is sent to a model
+/// that does not speak Messages through the adapter. `Err` is the finished answer; `Ok` is the body and model of a request that goes
+/// on to Bedrock's Messages path.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn dispatch(
+    grant: &token::Grant,
+    route: &'static catalog::Route,
+    chosen: &'static catalog::Model,
+    tail: &str,
+    profile: bedrock::Profile,
+    region: &str,
+    key: &str,
+    request: &[u8],
+) -> Result<(Vec<u8>, &'static catalog::Model), Response> {
+    let (served, forwarded) = served(route, chosen, request);
+    if tail == crate::backend::model_gateway::request::CHAT_PATH {
+        return Err(forward_chat(grant, route, forwarded, profile, region, key, request).await);
+    }
+    if bedrock::wire_of(forwarded) == bedrock::Wire::Chat {
+        return Err(forward(grant, route, forwarded, profile, region, key, request).await);
+    }
+    Ok((bedrock::with_profile_model(&served, profile), forwarded))
+}
+
 /// A request to a model that speaks Chat Completions, for the harness that speaks Messages.
 pub(super) async fn forward(
     grant: &token::Grant,
@@ -132,6 +158,56 @@ pub(super) async fn forward(
         Ok(chat) => chat,
         Err(e) => return refuse(StatusCode::BAD_REQUEST, "invalid_request_error", &e.to_string()),
     };
+    let stream = chat.stream;
+    let response = match send_chat(grant, route, model, profile, region, key, chat).await {
+        Ok(response) => response,
+        Err(refused) => return refused,
+    };
+    let factor = bedrock::price_factor(profile, model);
+    if stream {
+        streamed(response, grant, model, factor, request.len())
+    } else {
+        whole(response, grant, model, factor, request.len()).await
+    }
+}
+
+/// A request from a harness that speaks Chat Completions itself (Hermes): made safe for the model, sent, and the answer passed on as
+/// it is, through the meter. A model that answers only on Bedrock's Messages path (a Claude model) is refused: nothing translates
+/// from Chat Completions to Messages.
+pub(super) async fn forward_chat(
+    grant: &token::Grant,
+    route: &'static catalog::Route,
+    model: &'static catalog::Model,
+    profile: bedrock::Profile,
+    region: &str,
+    key: &str,
+    request: &[u8],
+) -> Response {
+    if bedrock::wire_of(model) != bedrock::Wire::Chat {
+        return refuse(StatusCode::BAD_REQUEST, "invalid_request_error", &format!("{} answers only on Bedrock's Messages path, which this harness does not speak", model.label));
+    }
+    let upstream_model = bedrock::profile_model(profile, model.id);
+    let chat = match chat_adapter::chat_request_with(request, &upstream_model, model.label, bedrock::chat_rules(model.id)) {
+        Ok(chat) => chat,
+        Err(e) => return refuse(StatusCode::BAD_REQUEST, "invalid_request_error", &e.to_string()),
+    };
+    match send_chat(grant, route, model, profile, region, key, chat).await {
+        Ok(response) => super::model_gateway_handlers::relay(response, grant, model, bedrock::price_factor(profile, model), request.len()),
+        Err(refused) => refused,
+    }
+}
+
+/// A Chat Completions body sent to Bedrock with the route's key: its answer when it served the request, else the sentence for the
+/// refusal, in the shape the harness shows.
+async fn send_chat(
+    grant: &token::Grant,
+    route: &'static catalog::Route,
+    model: &'static catalog::Model,
+    profile: bedrock::Profile,
+    region: &str,
+    key: &str,
+    chat: chat_adapter::ChatRequest,
+) -> Result<reqwest::Response, Response> {
     let accept = if chat.stream { "text/event-stream" } else { "application/json" };
     let sent = gateway_client()
         .post(bedrock::chat_url(route, region))
@@ -146,31 +222,26 @@ pub(super) async fn forward(
         Ok(response) => response,
         Err(e) => {
             tracing::warn!(agent = %grant.agent, route = route.id, error = %e.without_url(), "model gateway: upstream unreachable");
-            return refuse(StatusCode::BAD_GATEWAY, "api_error", &format!("{} could not be reached", route.label));
+            return Err(refuse(StatusCode::BAD_GATEWAY, "api_error", &format!("{} could not be reached", route.label)));
         }
     };
-    if !response.status().is_success() {
-        let failure = failed(response).await;
-        return named(&failure, model, profile, region).unwrap_or_else(|| refuse(failure.status, "api_error", &message_of(&failure.body)));
+    if response.status().is_success() {
+        return Ok(response);
     }
-    let factor = bedrock::price_factor(profile, model);
-    if chat.stream {
-        streamed(response, grant, model, factor)
-    } else {
-        whole(response, grant, model, factor).await
-    }
+    let failure = failed(response).await;
+    Err(named(&failure, model, profile, region).unwrap_or_else(|| refuse(failure.status, "api_error", &message_of(&failure.body))))
 }
 
 /// The answer as a Messages stream, made as the upstream's arrives.
-fn streamed(response: reqwest::Response, grant: &token::Grant, model: &'static catalog::Model, price_factor: f64) -> Response {
+fn streamed(response: reqwest::Response, grant: &token::Grant, model: &'static catalog::Model, price_factor: f64, sent: usize) -> Response {
     let mut headers = HeaderMap::new();
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
     let inner = Translated { inner: Box::pin(response.bytes_stream()), translator: chat_adapter::StreamTranslator::new(model.id), ended: false };
-    relay_body(StatusCode::OK, headers, Box::pin(inner), true, grant, model, price_factor)
+    relay_body(StatusCode::OK, headers, Box::pin(inner), true, grant, model, price_factor, sent)
 }
 
 /// The answer as one Messages body, for a caller that did not ask for a stream.
-async fn whole(response: reqwest::Response, grant: &token::Grant, model: &'static catalog::Model, price_factor: f64) -> Response {
+async fn whole(response: reqwest::Response, grant: &token::Grant, model: &'static catalog::Model, price_factor: f64, sent: usize) -> Response {
     let Ok(bytes) = response.bytes().await else {
         return refuse(StatusCode::BAD_GATEWAY, "api_error", "Bedrock's answer could not be read");
     };
@@ -180,7 +251,7 @@ async fn whole(response: reqwest::Response, grant: &token::Grant, model: &'stati
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
     let status = if is_error { StatusCode::BAD_GATEWAY } else { StatusCode::OK };
     let once = futures_util::stream::once(async move { Ok::<Bytes, reqwest::Error>(Bytes::from(body)) });
-    relay_body(status, headers, Box::pin(once), false, grant, model, price_factor)
+    relay_body(status, headers, Box::pin(once), false, grant, model, price_factor, sent)
 }
 
 /// The upstream's bytes, translated from Chat Completions events to Messages events as they pass. At the end of the upstream

@@ -17,7 +17,7 @@
 //! Every request, and every refusal, is recorded in the audit log under the one who asked.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -94,8 +94,8 @@ async fn run(state: &AppState, caller: Option<&Caller>, req: RetireRequest) -> R
 
 fn audit(state: &AppState, actor: &Actor, target: &str, ok: bool, error: Option<&str>, note: &str) {
     let request_id = uuid::Uuid::new_v4().to_string();
-    let reason = format!("{} (uid {}): {note}", actor.slug(), actor.uid());
-    state.reactive_handler.log_fleet_action_audit(Some(actor.slug()), target, "", AUDIT_ACTION, ok, error, &request_id, Some(&reason));
+    let reason = actor.audit_note(note);
+    state.reactive_handler.log_fleet_action_audit(Some(actor.audit_source()), target, "", AUDIT_ACTION, ok, error, &request_id, Some(&reason));
 }
 
 fn internal(e: impl std::fmt::Display) -> Refusal {
@@ -137,10 +137,19 @@ fn act(state: &AppState, actor: &Actor, req: RetireRequest) -> Result<Value, Ref
 
 /// What is counting down and what is retired.
 fn list(state: &AppState) -> Result<Value, Refusal> {
-    Ok(json!({
-        "retiring": state.id_store.retirements_in(record::state::PROPOSED).map_err(internal)?,
-        "retired": state.id_store.retirements_in(record::state::RETIRED).map_err(internal)?,
-    }))
+    let dir = retired_dir();
+    let retired: Vec<Retirement> = state.id_store.retirements_in(record::state::RETIRED).map_err(internal)?.into_iter().map(|r| in_this_store(r, &dir)).collect();
+    Ok(json!({ "retiring": state.id_store.retirements_in(record::state::PROPOSED).map_err(internal)?, "retired": retired }))
+}
+
+/// A retirement as it is told. The record keeps the path the archive was written at, under the data folder of the version
+/// that retired the agent; an update carries the archive into the new version's store, `dir`, and that copy is the one to
+/// name. With no copy there, the path is told as recorded.
+pub(crate) fn in_this_store(mut r: Retirement, dir: &Path) -> Retirement {
+    if let Some(here) = Path::new(&r.archive_path).file_name().map(|name| dir.join(name)).filter(|p| p.is_file()) {
+        r.archive_path = here.to_string_lossy().replace('\\', "/");
+    }
+    r
 }
 
 fn proposal_json(p: Proposal) -> Value {
@@ -148,20 +157,19 @@ fn proposal_json(p: Proposal) -> Value {
         Proposal::Created(r) => json!({ "proposed": true, "retirement": r, "note": "a 24 hour countdown started; anyone can keep it with Agents retire_keep" }),
         Proposal::AlreadyOpen(r) => json!({ "proposed": false, "retirement": r, "note": "a countdown is already running" }),
         Proposal::KeptUntil { until_ms } => json!({ "proposed": false, "kept_until_ms": until_ms, "note": "someone kept it lately, so it is not proposed again yet" }),
-        Proposal::AlreadyRetired(r) => json!({ "proposed": false, "retirement": r, "note": "it is retired already; Agents retire_restore brings it back" }),
+        Proposal::AlreadyRetired(r) => json!({ "proposed": false, "retirement": in_this_store(r, &retired_dir()), "note": "it is retired already; Agents retire_restore brings it back" }),
     }
 }
 
-/// The agent's lead, a leader or the super agent, or a person at this computer.
+/// The agent's lead, a leader, the foreman or the super agent, or a person at this computer.
 fn may_retire_now(state: &AppState, actor: &Actor, target: &AgentDefinition) -> bool {
     if actor.is_person() {
         return true;
     }
-    let lead = crate::backend::agent_seat::effective_seat_by_id(&state.mstore, &target.id).and_then(|s| s.lead);
-    if lead.as_deref() == Some(actor.uid()) {
+    if crate::backend::agent_seat::lead_relation(&state.mstore, actor.uid(), &target.id).is_primary() {
         return true;
     }
-    crate::backend::agent_seat::effective_seat_by_id(&state.mstore, actor.uid()).is_some_and(|s| s.role == "leader" || s.role == crate::backend::agent_seat::SUPER_ROLE)
+    crate::backend::agent_seat::effective_seat_by_id(&state.mstore, actor.uid()).is_some_and(|s| crate::backend::agent_seat::leads_the_roster(&s.role))
 }
 
 /// What is true of each agent now, for the rules. Reads the roster, the seats, the tasks and the history; asks no model.
@@ -175,7 +183,8 @@ pub(crate) fn facts_of(state: &AppState, defs: &[AgentDefinition], now_ms: i64) 
         .unwrap_or_default();
     let all = state.mstore.agent_def_list().unwrap_or_default();
     let seats: HashMap<String, crate::registry::AgentSeat> = all.iter().filter_map(|d| crate::backend::agent_seat::effective_seat_by_id(&state.mstore, &d.id).map(|s| (d.id.clone(), s))).collect();
-    let leads: HashSet<String> = seats.values().filter_map(|s| s.lead.clone()).collect();
+    // Anyone's lead, primary or further, is kept from an idle retire.
+    let leads: HashSet<String> = seats.values().flat_map(crate::backend::agent_seat::all_leads).map(str::to_string).collect();
     defs.iter()
         .map(|d| {
             let seat = seats.get(&d.id);
@@ -295,6 +304,9 @@ async fn execute_one(state: &AppState, dir: &std::path::Path, r: &Retirement, no
             if let Err(e) = state.mstore.agent_handover_set(&def.id, Some(&mark)) {
                 tracing::warn!(agent = %def.id, error = %e, "retire: the retired mark could not be saved; the agent is hidden but not barred from starting");
             }
+            // Retired: stop its scheduled jobs from firing into an agent nobody can wake, leaving them paused so a
+            // restore or a leader can hand one on or resume it.
+            crate::server::cron_authority::pause_jobs_of(state, &def.id, &def.slug, "owner retired");
             Ok(true)
         }
         // Not retired (kept meanwhile, or it failed): the mark it had before goes back.
@@ -310,12 +322,17 @@ async fn execute_one(state: &AppState, dir: &std::path::Path, r: &Retirement, no
 async fn archive_and_hide(state: &AppState, dir: &std::path::Path, r: &Retirement, def: &AgentDefinition, now_ms: i64) -> Result<Option<String>, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
     let file = dir.join(format!("{}-{now_ms}.abf", def.slug));
-    let (report, _bytes) = super::agent_export::write_archive_file(state, def, &file, (true, true, true)).await.map_err(|r| r.message)?;
+    let (report, _bytes) = super::agent_export::write_archive_file(state, def, &file, (true, true, true), None).await.map_err(|r| r.message)?;
+    // What the file left out, such as a saved model route that can't be read: the file is what a retired agent leaves behind,
+    // so this is logged and kept on the retirement's row.
+    for warning in &report.warnings {
+        tracing::warn!(agent = %def.id, "retire: {warning}");
+    }
     let hash = crate::backend::memory::record::sha256_hex(&report.manifest.signed_bytes());
     let by = if r.accelerated_by.is_empty() { r.proposed_by.clone() } else { r.accelerated_by.clone() };
     set_hidden(state, &def.id, true).map_err(|e| format!("the archive is written but the agent could not be hidden: {e}"))?;
     let place = file.to_string_lossy().replace('\\', "/");
-    if !state.id_store.retirement_retired(&r.id, &by, &place, &hash, &[], now_ms).map_err(|e| e.to_string())? {
+    if !state.id_store.retirement_retired(&r.id, &by, &place, &hash, &report.warnings, now_ms).map_err(|e| e.to_string())? {
         // Not retired by this call. Shown again only when someone kept it meanwhile: a retirement another channel finished
         // stays finished.
         if state.id_store.retirement_get(&r.id).map_err(|e| e.to_string())?.is_some_and(|row| row.state == record::state::KEPT) {
@@ -344,7 +361,20 @@ fn restore(state: &AppState, def: &AgentDefinition, by: &str, now_ms: i64) -> Re
         state.mstore.agent_handover_set(&def.id, None).map_err(internal)?;
     }
     let back = state.id_store.retirement_restored(&def.id, by, now_ms).map_err(internal)?;
-    Ok(json!({ "restored": true, "retirement": back.unwrap_or(latest), "note": "it is in My Agents again; its archive stays where it was written" }))
+    let paused = crate::server::cron_authority::paused_jobs_of(state, &def.id, &def.slug);
+    let paused_json: Vec<Value> = paused.iter().map(|(id, name, reason)| json!({ "id": id, "name": name, "reason": reason })).collect();
+    let paused_note = if paused.is_empty() {
+        String::new()
+    } else {
+        let jobs: Vec<String> = paused.iter().map(|(id, name, reason)| format!("{name} [{id}]: {reason}")).collect();
+        format!("; {} scheduled job(s) stay paused ({}); resume them with Schedule resume", paused.len(), jobs.join(", "))
+    };
+    Ok(json!({
+        "restored": true,
+        "retirement": in_this_store(back.unwrap_or(latest), &retired_dir()),
+        "paused_jobs": paused_json,
+        "note": format!("it is in My Agents again; its archive stays where it was written{paused_note}"),
+    }))
 }
 
 /// Starts the loop once: every minute the countdowns that ran out are carried out, and every few hours the rules look at the roster

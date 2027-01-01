@@ -42,6 +42,37 @@ fn signed(name_private: &[u8; 32], v2: Option<(&str, &[u8; 32])>) -> InjectionRe
     req
 }
 
+/// A LAN jekt from `korp` to `lark`, signed `age` seconds ago, with nothing else wrong.
+fn signed_ago(name_private: &[u8; 32], age: i64) -> InjectionRequest {
+    let ts = now() - age;
+    let lan_sig = sign_lan_jekt(name_private, "req-lan-v2", "korp", "lark", ts, "hello");
+    InjectionRequest { ts_secs: Some(ts), lan_sig, ..signed(name_private, None) }
+}
+
+#[tokio::test]
+async fn a_lan_signature_older_than_600_seconds_fails() {
+    let state = test_state();
+    let (name_public, name_private) = generate_lan_keypair([1u8; 32]);
+    seed_pinned(&state, "korp", name_public.to_vec(), None);
+    // 20 seconds on either side of the limit, for a slow test machine.
+    for (age, holds) in [(0, true), (580, true), (620, false), (86_400, false)] {
+        let mut req = signed_ago(&name_private, age);
+        verify_lan_signature(&state, &mut req).await;
+        assert_eq!(req.lan_verified, Some(holds), "signed {age} seconds ago");
+    }
+}
+
+#[tokio::test]
+async fn a_lan_signature_made_for_another_receiver_fails() {
+    let state = test_state();
+    let (name_public, name_private) = generate_lan_keypair([1u8; 32]);
+    seed_pinned(&state, "korp", name_public.to_vec(), None);
+    let mut req = signed(&name_private, None);
+    req.target_agent = "someoneelse".into();
+    verify_lan_signature(&state, &mut req).await;
+    assert_eq!(req.lan_verified, Some(false), "signed for lark, delivered to someone else");
+}
+
 #[tokio::test]
 async fn a_valid_v2_from_the_answering_peers_uid_is_recorded_as_claimed_only() {
     let state = test_state();
@@ -257,6 +288,16 @@ mod origin {
         assert!(receipt_note(&lan(None, Some("korp"), None)).unwrap().contains("no signature came with it"));
         assert!(receipt_note(&lan(Some("s"), None, None)).unwrap().contains("names no sender"));
         assert!(receipt_note(&lan(Some("s"), Some("korp"), None)).unwrap().contains("no key for the sender"));
+        // Another person's agent: the gate checked its signature before it marked the message as theirs.
+        let person = crate::backend::reactive::types::LanPerson {
+            id: "loc:bbbbbbbbbbbbbbbb".into(),
+            name: "Bea".into(),
+            handle: "bea".into(),
+            relation: crate::backend::message_origin::OriginRelation::Other,
+            paired: true,
+        };
+        let theirs = InjectionRequest { lan_person: Some(person), ..lan(Some("s"), Some("korp@bea"), None) };
+        assert_eq!(receipt_note(&theirs), Some("signature verified, another person's agent"));
     }
 
     #[test]
@@ -499,6 +540,10 @@ mod refetch {
 /// A LAN jekt from `korp` whose text is an envelope signed with `envelope_seed`, and whose LAN signature (made over that text) is
 /// signed with `name_private`.
 fn enveloped(name_private: &[u8; 32], envelope_seed: &[u8; 32]) -> InjectionRequest {
+    enveloped_expiring(name_private, envelope_seed, None)
+}
+
+fn enveloped_expiring(name_private: &[u8; 32], envelope_seed: &[u8; 32], expires_in: Option<u64>) -> InjectionRequest {
     let ts = now();
     let outgoing = crate::backend::jekt_v2::Outgoing {
         msgid: "req-lan-v2",
@@ -508,7 +553,7 @@ fn enveloped(name_private: &[u8; 32], envelope_seed: &[u8; 32]) -> InjectionRequ
         created: ts,
         text: "the words",
         priority: Some("urgent"),
-        terms: crate::backend::jekt_v2::Terms { reply: Some("none"), ..Default::default() },
+        terms: crate::backend::jekt_v2::Terms { reply: Some("none"), expires_in, ..Default::default() },
         in_reply_to: None,
     };
     let text = crate::backend::jekt_v2::wrap(&outgoing, envelope_seed).unwrap();
@@ -539,6 +584,19 @@ async fn an_envelope_signed_by_the_key_the_lan_signature_proved_is_opened_and_ma
     assert_eq!(req.reply.as_deref(), Some("none"));
     let delivery = req.v2.as_ref().expect("a checked envelope");
     assert_eq!((delivery.kind, delivery.reply, delivery.priority), ("info", "none", "urgent"));
+}
+
+#[tokio::test]
+async fn an_envelopes_expiry_is_the_deadline_of_a_lan_message_kept_for_later() {
+    let state = test_state();
+    let (name_public, name_private) = generate_lan_keypair([1u8; 32]);
+    seed_pinned(&state, "korp", name_public.to_vec(), None);
+    let mut req = enveloped_expiring(&name_private, &name_private, Some(600));
+    let sent = req.ts_secs.unwrap();
+    verify_lan_signature(&state, &mut req).await;
+    super::super::open_envelope(&mut req).unwrap();
+    let row = crate::server::jekt_hold::held_row(&req, "req-lan-v2".into(), sent * 1000);
+    assert_eq!(row.sender_expires_at_ms, Some((sent + 600) * 1000));
 }
 
 #[tokio::test]
@@ -579,11 +637,117 @@ fn a_message_that_is_not_an_envelope_is_left_alone() {
 fn a_receipt_is_taken_and_never_delivered_whether_or_not_it_counts() {
     let text = format!("{}{{\"receipt\":{{\"msg\":\"never-sent-here\"}},\"sig\":{{}}}}", crate::backend::jekt_receipts::PREFIX);
     let req = InjectionRequest { target_agent: "lark".into(), source_agent: Some("someone".into()), message: text, ..Default::default() };
-    let answer = super::super::take_receipt(&req).unwrap_err();
+    let answer = super::super::take_receipt(&req, false).unwrap_err();
     assert_eq!(answer["success"], true);
     assert_eq!(answer["receipt"], true);
     let plain = InjectionRequest { target_agent: "lark".into(), message: "plain".into(), ..Default::default() };
-    assert!(super::super::take_receipt(&plain).is_ok(), "a message that is not a receipt goes on");
+    assert!(super::super::take_receipt(&plain, false).is_ok(), "a message that is not a receipt goes on");
+}
+
+/// A receipt srv made for the sender of a message it delivered is for that sender's machine: this machine does not take it, it sends it on.
+/// What an agent here, or a peer, sends with the same text is taken, as before. And one whose sender is an agent of this machine (a
+/// name a peer's sender shares) is this machine's own: taken here, never delivered to a pane.
+#[tokio::test]
+async fn a_receipt_this_machine_made_goes_on_to_its_peer_and_is_not_taken_here() {
+    use crate::server::ReactiveAuthVia::{FullAuthKey, LanKey};
+    let line = format!("{}{{\"receipt\":{{\"msg\":\"sent-from-the-peer\"}},\"sig\":{{}}}}", crate::backend::jekt_receipts::PREFIX);
+    let made = crate::backend::jekt_receipts::request("lark", "korp", line.clone());
+    assert!(super::super::made_here(FullAuthKey, "", &made));
+    assert!(super::super::take_receipt(&made, true).is_ok(), "it goes on");
+    let state = test_state();
+    let answer = crate::server::reactive::deliver(&state, FullAuthKey, "", made.clone()).await;
+    assert_ne!(answer["receipt"], true, "it was swallowed here: {answer}");
+    // An agent's own token, a peer on the LAN, or a LAN tier claim: not made here.
+    assert!(!super::super::made_here(FullAuthKey, "agent-uid", &made));
+    assert!(!super::super::made_here(LanKey, "", &made));
+    let lan = InjectionRequest { delivery_tier: Some("lan".into()), ..made.clone() };
+    assert!(!super::super::made_here(FullAuthKey, "", &lan));
+    let forwarded = InjectionRequest { forward_hops: 1, ..made };
+    assert!(!super::super::made_here(FullAuthKey, "", &forwarded));
+}
+
+#[tokio::test]
+async fn a_receipt_this_machine_made_for_an_agent_here_is_taken_and_never_delivered_to_its_pane() {
+    use crate::server::ReactiveAuthVia::FullAuthKey;
+    let state = test_state();
+    let mut def = crate::backend::storage::agents::test_agent_def("uid-korp", "korp", "claude", "agent", 1, "");
+    def.slug = "korp".to_string();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let line = format!("{}{{\"receipt\":{{\"msg\":\"sent-from-the-peer\"}},\"sig\":{{}}}}", crate::backend::jekt_receipts::PREFIX);
+    let made = crate::backend::jekt_receipts::request("lark", "korp", line);
+    let answer = crate::server::reactive::deliver(&state, FullAuthKey, "", made).await;
+    assert_eq!(answer["receipt"], true, "taken here: {answer}");
+    assert_eq!(answer["success"], true);
+}
+
+/// A peer announcement at `address` with the install id it advertises.
+fn announced_install(address: &str, install_id: &str) -> crate::backend::lan::discovery::LanInstance {
+    serde_json::from_value(serde_json::json!({
+        "instance_id": "v0", "hostname": "somewhere", "version": "0.60.7", "address": address, "port": 29700, "auth_key": "k",
+        "agents": [], "first_seen": 0, "last_seen": 0, "other_ttl_secs": 4500, "install_id": install_id
+    }))
+    .unwrap()
+}
+
+#[test]
+fn the_install_a_message_came_from_is_kept_for_its_receipt_and_never_set_by_a_body() {
+    use crate::backend::reactive::types::LanOrigin;
+    let mut req = InjectionRequest {
+        target_agent: "lark".into(),
+        source_agent: Some("korp".into()),
+        message: "hello".into(),
+        v2: Some(crate::backend::jekt_v2::Delivery {
+            chain: None, kind: "work", reply: "optional", priority: "normal", expires: None, quote: None, order: None, service: None,
+            due: Some(Box::new(crate::backend::jekt_v2::Due { msg: "msg-1".into(), env: "hash".into(), digest: "d".into(), to: "lark".into() })),
+        }),
+        ..Default::default()
+    };
+    assert_eq!(crate::backend::jekt_receipts::Owed::of(&req).unwrap().install, "", "no envelope held: none");
+    req.lan_origin = LanOrigin::Install("install-of-the-sender".into());
+    let owed = crate::backend::jekt_receipts::Owed::of(&req).unwrap();
+    assert_eq!(owed.install, "install-of-the-sender");
+    assert_eq!(crate::backend::jekt_receipts::request_to("lark", "korp", &owed.install, "line".into()).route_install.as_deref(), Some("install-of-the-sender"));
+    assert_eq!(crate::backend::jekt_receipts::request("lark", "korp", "line".into()).route_install, None);
+    // A request body cannot say where a receipt goes.
+    let body = serde_json::json!({ "target_agent": "korp", "message": "x", "route_install": "install-of-the-sender" });
+    assert_eq!(serde_json::from_value::<InjectionRequest>(body).unwrap().route_install, None);
+}
+
+#[tokio::test]
+async fn an_install_is_found_by_what_its_peer_announces_and_only_with_an_address_and_a_key() {
+    let state = test_state();
+    let mut keyless = announced_install("192.0.2.9", "install-keyless");
+    keyless.auth_key = String::new();
+    state.lan_discovery.seed_peers_for_test(vec![announced_install("192.0.2.7", "install-a"), announced_install("192.0.2.8", "install-b"), announced_install("192.0.2.18", "install-b"), keyless]);
+    let both = state.lan_discovery.peers_of_install("install-b");
+    assert_eq!(both, vec![("http://192.0.2.8:29700".to_string(), "k".to_string()), ("http://192.0.2.18:29700".to_string(), "k".to_string())], "every address it is announced at");
+    assert!(state.lan_discovery.peers_of_install("install-keyless").is_empty());
+    assert!(state.lan_discovery.peers_of_install("install-nobody").is_empty());
+    assert!(state.lan_discovery.peers_of_install("").is_empty(), "no install named: nothing is found by it");
+}
+
+/// A name a peer's sender shares with an agent defined here: its receipt goes to the install the message came from, and is neither
+/// put in the pane of the agent here nor taken here as one for it.
+#[tokio::test]
+async fn a_receipt_for_a_peers_sender_that_shares_a_name_with_an_agent_here_goes_to_that_install() {
+    use crate::server::ReactiveAuthVia::FullAuthKey;
+    let state = test_state();
+    let mut def = crate::backend::storage::agents::test_agent_def("uid-korp", "korp", "claude", "agent", 1, "");
+    def.slug = "korp".to_string();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let line = format!("{}{{\"receipt\":{{\"msg\":\"sent-from-the-peer\"}},\"sig\":{{}}}}", crate::backend::jekt_receipts::PREFIX);
+    let made = crate::backend::jekt_receipts::request_to("lark", "korp", "install-of-the-sender", line);
+    assert!(super::super::made_here(FullAuthKey, "", &made));
+    // The install is not on the LAN now: nothing is delivered here and nothing is taken as a receipt for the agent here.
+    let answer = crate::server::reactive::deliver(&state, FullAuthKey, "", made.clone()).await;
+    assert_eq!(answer["success"], false, "{answer}");
+    assert_ne!(answer["receipt"], true, "taken here: {answer}");
+    assert!(answer["error"].as_str().is_some_and(|e| e.contains("not on the LAN")), "{answer}");
+    // The install is announced: it is sent there (this machine is not paired with it, so its own gate says so), not swallowed.
+    state.lan_discovery.seed_peers_for_test(vec![announced_install("192.0.2.7", "install-of-the-sender")]);
+    let answer = crate::server::reactive::deliver(&state, FullAuthKey, "", made).await;
+    assert_ne!(answer["receipt"], true, "taken here: {answer}");
+    assert_eq!(answer["refused_reason"], "not_paired", "it went to the peer's path: {answer}");
 }
 
 // A message that arrives changed, or too old, is refused with the code that says why (draft part 2, section 1.3). The text
@@ -675,4 +839,127 @@ async fn an_old_message_is_refused_as_too_old_and_one_past_its_expiry_as_expired
     assert_eq!(arrives(&made(&korp_seed(), 30, Some(5), None)).await, Err("jekt_v2_expired".into()));
     // The same, not yet past it.
     assert_eq!(arrives(&made(&korp_seed(), 30, Some(600), None)).await, Ok("the words".to_string()));
+}
+
+/// [`held_for`] a day.
+async fn held_a_day(wire: &str, reason: &str) -> (Option<i64>, usize, usize) {
+    held_for(24, wire, reason).await
+}
+
+/// `wire`, from a peer this machine has pinned, held for `reason`: the deadline the row keeps, and `hours` (a day or more) later how many
+/// the sweep drops and how many the replay then delivers.
+async fn held_for(hours: i64, wire: &str, reason: &str) -> (Option<i64>, usize, usize) {
+    let state = test_state();
+    let (name_public, name_private) = generate_lan_keypair([1u8; 32]);
+    seed_pinned(&state, "korp", name_public.to_vec(), None);
+    let mut req = carrying(&name_private, wire);
+    verify_lan_signature(&state, &mut req).await;
+    super::super::open_envelope(&mut req).unwrap();
+    let mut row = crate::server::jekt_hold::held_row(&req, "req-lan-v2".into(), now() * 1000);
+    row.target_uid = "uid-quiet".into();
+    row.hold_reason = reason.into();
+    state.mstore.jekt_held_insert(&row).unwrap();
+    let then = row.expires_at_ms + (hours - 24) * 3_600_000;
+    let dropped = state.mstore.jekt_held_delete_expired(then).unwrap();
+    (row.sender_expires_at_ms, dropped, state.mstore.jekt_held_ready("uid-quiet", 10, false, then).unwrap().len())
+}
+
+/// The day a sending machine puts on a message whose sender asked for no expiry (`lan_v2::wrap`).
+const OUTBOX_DAY: Option<u64> = Some(crate::backend::jekt_outbox::LIFETIME_SECS);
+
+/// The hold for a quiet agent, and quota mode's, deliver at 24 hours (SPEC_JEKT_HOLD_FOR_COLD_SESSIONS_2026_10_25.md §5).
+#[tokio::test]
+async fn a_lan_message_whose_sender_asked_for_no_expiry_reaches_an_agent_quiet_for_a_day() {
+    use crate::backend::cold_hold::{REASON_IDLE, REASON_QUOTA};
+    for reason in [REASON_IDLE, REASON_QUOTA] {
+        for on_the_way in [0, 7, 300] {
+            let wire = made(&korp_seed(), on_the_way, OUTBOX_DAY, None);
+            assert_eq!(held_a_day(&wire, reason).await, (None, 0, 1), "{reason}, {on_the_way} s on the way");
+        }
+    }
+    // An agent that is not running: dropped after AgentMux's own day, as a message with no expiry is.
+    assert_eq!(held_a_day(&made(&korp_seed(), 7, OUTBOX_DAY, None), "").await, (None, 1, 0));
+}
+
+/// Sent again three hours after the first attempt, it still ends when the first said: 21 hours from now.
+#[tokio::test]
+async fn a_lan_message_sent_again_hours_later_is_not_dropped_for_its_outboxs_day() {
+    let first = made(&korp_seed(), 3 * 3_600, OUTBOX_DAY, None);
+    let outgoing = crate::backend::jekt_v2::Outgoing {
+        msgid: "req-lan-v2",
+        source: "korp",
+        target: "lark",
+        instance_id: "abcdefghijklmnopqrstuvwxyz",
+        created: now(),
+        text: "the words",
+        priority: None,
+        terms: crate::backend::jekt_v2::Terms { reply: Some("none"), ..Default::default() },
+        in_reply_to: None,
+    };
+    let again = crate::backend::jekt_v2::pinned_by(&first).unwrap();
+    let wire = crate::backend::jekt_v2::wrap_again(&outgoing, &korp_seed(), &again).unwrap();
+    assert_eq!(held_a_day(&wire, crate::backend::cold_hold::REASON_IDLE).await, (None, 0, 1));
+}
+
+#[tokio::test]
+async fn a_shorter_deadline_its_sender_asked_for_still_drops_a_held_lan_message() {
+    use crate::backend::cold_hold::{REASON_IDLE, REASON_QUOTA};
+    for reason in [REASON_IDLE, REASON_QUOTA, ""] {
+        for asked in [600, 23 * 3_600] {
+            let (deadline, dropped, delivered) = held_a_day(&made(&korp_seed(), 7, Some(asked), None), reason).await;
+            let left = deadline.expect("the sender's deadline") / 1000 - now();
+            assert!((asked as i64 - 10..=asked as i64 - 7).contains(&left), "{reason}: {left} s left of {asked}");
+            assert_eq!((dropped, delivered), (1, 0), "{reason}, {asked} s asked");
+        }
+    }
+}
+
+/// A message for a quiet agent that can't be reached at 24 hours waits up to a day more: a deadline in that second day counts too.
+#[tokio::test]
+async fn a_deadline_of_more_than_a_day_drops_a_lan_message_that_waits_that_long() {
+    use crate::backend::cold_hold::{REASON_IDLE, REASON_QUOTA};
+    let asked = made(&korp_seed(), 7, Some(36 * 3_600), None);
+    let unasked = made(&korp_seed(), 7, OUTBOX_DAY, None);
+    for reason in [REASON_IDLE, REASON_QUOTA] {
+        let at = |(deadline, dropped, delivered): (Option<i64>, usize, usize)| (deadline.is_some(), dropped, delivered);
+        assert_eq!(at(held_for(35, &asked, reason).await), (true, 0, 1), "{reason}, before its deadline");
+        assert_eq!(at(held_for(37, &asked, reason).await), (true, 1, 0), "{reason}, after it");
+        assert_eq!(at(held_for(37, &unasked, reason).await), (false, 0, 1), "{reason}, none asked");
+    }
+}
+
+#[tokio::test]
+async fn an_envelope_passed_to_another_channel_is_checked_there_as_it_arrived() {
+    let (name_public, name_private) = generate_lan_keypair([1u8; 32]);
+    let first = test_state();
+    seed_pinned(&first, "korp", name_public.to_vec(), None);
+    let mut req = enveloped(&name_private, &name_private);
+    verify_lan_signature(&first, &mut req).await;
+    super::super::open_envelope(&mut req).unwrap();
+    super::super::lan_v2_open::as_it_can_be_checked(&mut req);
+    // The other channel gets it as a body: nothing this one concluded travels with it.
+    let mut on: InjectionRequest = serde_json::from_value(serde_json::to_value(&req).unwrap()).unwrap();
+    let second = test_state();
+    seed_pinned(&second, "korp", name_public.to_vec(), None);
+    verify_lan_signature(&second, &mut on).await;
+    assert_eq!(on.lan_verified, Some(true), "the signature was made over what it arrived as");
+    super::super::open_envelope(&mut on).unwrap();
+    assert_eq!(on.message, "the words");
+    assert!(on.v2.is_some(), "and the envelope is checked there too");
+}
+
+#[test]
+fn a_sealed_envelope_goes_on_as_its_words_with_no_signature_to_fail() {
+    let sealed = format!("{}{}", crate::backend::jekt_v2::PREFIX, r#"{"envelope":{"body":{"sealed":{"ct":"x"}}},"sig":"x"}"#);
+    let mut req = InjectionRequest { delivery_tier: Some("lan".into()), message: "the words".into(), lan_sig: Some("sig".into()), arrived_as: Some(sealed.into()), ..Default::default() };
+    assert!(super::super::lan_v2_open::as_it_can_be_checked(&mut req));
+    assert_eq!((req.message.as_str(), req.lan_sig.as_deref(), req.arrived_as.is_none()), ("the words", None, true));
+}
+
+#[test]
+fn a_sealed_envelope_that_did_not_check_out_stays_here() {
+    let sealed = format!("{}{}", crate::backend::jekt_v2::PREFIX, r#"{"envelope":{"body":{"sealed":{"ct":"x"}}},"sig":"x"}"#);
+    let mut req = InjectionRequest { delivery_tier: Some("lan".into()), lan_verified: Some(false), lan_sig: Some("sig".into()), arrived_as: Some(sealed.into()), ..Default::default() };
+    assert!(!super::super::lan_v2_open::as_it_can_be_checked(&mut req));
+    assert_eq!(req.lan_sig.as_deref(), Some("sig"));
 }

@@ -15,6 +15,9 @@ import { Logger } from "@/util/logger";
 import type { AgentRuntimeConfig } from "../../agent-model/types";
 import { ENV_CONTENT_TYPE, parseEnvText } from "./agent-env";
 import { isValidAgentColor, pickAgentColor } from "./agent-color";
+import { AGENT_BACKDROP_CONTENT, agentBackdrop, FOLLOW_BORDER } from "@/app/backdrop/agent-backdrop";
+import type { BackdropMeta } from "@/app/backdrop/meta";
+import { slotOf } from "@/app/theme/palette";
 import { agentmuxHome, ensureProviderAuthDir } from "./agent-launch-env";
 import { parseSeedZoom } from "./agent-zoom-seed";
 import { CONTAINER_META_CLEARED_BY_A_HOST_LAUNCH } from "./leave-pane-agent";
@@ -29,13 +32,14 @@ import { isContainerAgentMode } from "@/util/runtime-kind";
 import type { LaunchOverrides } from "./launch-overrides";
 import type { ProviderDefinition } from "./providers/types";
 
-/** The agent's saved content (soul, agentmd, mcp, env, color, zoom) by content type. A failed load is logged and leaves it empty. */
-export async function loadAgentContent(agentId: string): Promise<Record<string, string>> {
-    let contents: AgentContent[] = [];
+/** The agent's saved content (soul, agentmd, mcp, env, color, zoom) by content type. A failed load is logged and null: not "nothing saved". */
+export async function loadAgentContent(agentId: string): Promise<Record<string, string> | null> {
+    let contents: AgentContent[];
     try {
         contents = (await RpcApi.GetAllAgentContentCommand(TabRpcClient, { agent_id: agentId })) ?? [];
     } catch (e: any) {
         Logger.error("agent", "Failed to load agent content", { error: String(e) });
+        return null;
     }
     const contentMap: Record<string, string> = {};
     for (const c of contents) {
@@ -96,7 +100,8 @@ export async function buildLaunchEnv(opts: {
     // Provider auth lives in the account-wide shared dir (~/.agentmux/shared/providers/<provider>/),
     // so one login serves every instance, channel and version. Skipped for a provider with no isolated auth dir.
     if (provider.authConfigDirEnvVar) {
-        envVars[provider.authConfigDirEnvVar] = await ensureProviderAuthDir(provider.id);
+        const authDir = await ensureProviderAuthDir(provider.id, agent.id);
+        if (authDir) envVars[provider.authConfigDirEnvVar] = authDir;
     }
     if (provider.authExtraEnv) {
         Object.assign(envVars, provider.authExtraEnv);
@@ -152,22 +157,58 @@ export async function allocateLaunchWorkDir(opts: {
     return writeResult?.working_dir || writeWorkDir;
 }
 
+/** How long a launch waits to hear the color in force. The save goes on past it. */
+const COLOR_SAVE_WAIT_MS = 1500;
+
 /**
- * The agent's border color: its saved `ui:color`, else one picked from its id and saved
- * (assign-if-missing, for an agent that predates the color migration).
+ * The agent's border color: its saved `ui:color`, else one picked from its id (an agent that predates the color
+ * migration). The pick is saved as a default: srv adds only the color, and answers with the one the agent's shared
+ * definition already has, if any, which is then the one shown. After a failed load (`saved` null) nothing is saved.
+ * A slow save does not hold the launch: the pick is shown, and the next open reads what was saved.
  */
-export function launchAgentColor(agent: AgentDefinition, contentMap: Record<string, string>): string {
-    const rawColor = contentMap["ui:color"]?.trim();
+export async function launchAgentColor(agent: AgentDefinition, saved: Record<string, string> | null): Promise<string> {
+    const rawColor = saved?.["ui:color"]?.trim();
     if (isValidAgentColor(rawColor)) return rawColor;
-    const agentColor = pickAgentColor(agent.id);
-    RpcApi.SetAgentContentCommand(TabRpcClient, {
-        agent_id: agent.id,
-        content_type: "ui:color",
-        content: agentColor,
-    }).catch((e: any) => {
-        Logger.warn("agent", "Failed to persist assigned agent color", { error: String(e) });
-    });
-    return agentColor;
+    const picked = pickAgentColor(agent.id);
+    if (saved == null) return picked;
+    const save = async () =>
+        (
+            await RpcApi.SetAgentContentCommand(TabRpcClient, {
+                agent_id: agent.id,
+                content_type: "ui:color",
+                content: picked,
+                only_if_missing: true,
+            })
+        )?.content?.trim();
+    const inForce = await Promise.race([
+        save().catch((e: any) => {
+            Logger.warn("agent", "Failed to persist assigned agent color", { error: String(e) });
+            return undefined;
+        }),
+        new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), COLOR_SAVE_WAIT_MS)),
+    ]);
+    return isValidAgentColor(inForce) ? inForce : picked;
+}
+
+/**
+ * The backdrop the pane is born with: the agent's saved one, else one that follows the border. That default is not saved
+ * here: a content write rewrites the agent's shared definition from this data folder, which may be older, and may not
+ * show a choice the definition already has. Templates get none. Undefined leaves the pane as it is: this agent's own pane, launched
+ * again, keeps the backdrop it has, or its None. A pane only named for the agent (a quick fork, an open by
+ * link) has had no launch yet: a launch is what writes `controller`.
+ */
+export function launchAgentBackdrop(
+    agent: AgentDefinition,
+    contentMap: Record<string, string>,
+    agentColor: string,
+    paneMeta: MetaType | undefined,
+): BackdropMeta | null | undefined {
+    if (agent.is_seeded === 1) return null;
+    if (paneMeta?.agentId === agent.id && paneMeta.controller) return undefined;
+    const stored = contentMap[AGENT_BACKDROP_CONTENT]?.trim() || FOLLOW_BORDER;
+    // The hue of the border the pane shows: its own pick, which a launch leaves in place, else the agent's color.
+    const picked = slotOf((paneMeta?.["frame:color"] ?? paneMeta?.["frame:hue"]) as string | number | undefined);
+    return agentBackdrop(stored, picked?.hex ?? agentColor);
 }
 
 /**
@@ -218,6 +259,8 @@ export function buildLaunchMeta(opts: {
     continueSid: string;
     contentMap: Record<string, string>;
     agentColor: string;
+    /** From `launchAgentBackdrop`: undefined leaves the pane's own alone. */
+    backdrop?: BackdropMeta | null;
 }): Record<string, unknown> {
     const { agent, provider, overrides, agentMode, instanceName } = opts;
     return {
@@ -259,8 +302,10 @@ export function buildLaunchMeta(opts: {
         // Seeded from the agent's saved zoom, unconditionally (parseSeedZoom's null, not an omitted key).
         "term:zoom": parseSeedZoom(opts.contentMap["ui:zoom"]),
         "frame:activebordercolor": opts.agentColor,
+        ...(opts.backdrop === undefined ? {} : { backdrop: opts.backdrop }),
         // A terminal-tier harness: this pane becomes a terminal running the CLI's own UI, in the agent's folder.
-        ...(provider.controllerType === "terminal" ? { ...TERMINAL_PANE_META, "frame:title": instanceName } : {}),
+        // A terminal takes no backdrop.
+        ...(provider.controllerType === "terminal" ? { ...TERMINAL_PANE_META, "frame:title": instanceName, backdrop: null } : {}),
     };
 }
 

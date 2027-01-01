@@ -103,7 +103,7 @@ async fn create(state: &AppState, caller: Option<&crate::server::caller::Caller>
     let account = match (&picked, signed_out) {
         (Some(_), _) if req.account.is_some() => return Err(refuse(StatusCode::BAD_REQUEST, "INVALID_ARG: an agent on a model route has no account; leave account out")),
         (Some(_), _) | (None, true) => None,
-        (None, false) => match choose_account(state, &leader, &provider, req.account.as_deref()) {
+        (None, false) => match choose_account_for(state, &leader, &provider, req.account.as_deref(), placement.is_container(&template)) {
             Ok(account) => Some(account),
             Err(e) if req.account.is_some() => return Err(e),
             Err(_) => None,
@@ -170,6 +170,7 @@ pub(super) async fn make(
         model_vendor_base_url: None,
         container_image: None,
         cli_source: None,
+        greeted: None,
     };
     let made = crate::server::agent_handlers::create_from_template_linked(&state.mstore, &state.id_store, &state.identity_store, &state.broker, cmd, link).map_err(|e| {
         let status = if e.contains("already exists") || e.contains("still addresses") { StatusCode::CONFLICT } else { StatusCode::INTERNAL_SERVER_ERROR };

@@ -31,6 +31,7 @@ import {
     startWaitingForYou,
     type UserAttention,
     waitingApps,
+    waitingElsewhere,
     waitingPanes,
 } from "./waiting-for-you";
 
@@ -100,6 +101,29 @@ describe("waiting for you", () => {
         await Promise.resolve();
         expect(events.at(-1)).toEqual(["b4", expect.objectContaining({ type: "waiting-ended", reason: "closed" })]);
         expect(isWaitingForYou("b4")).toBe(false);
+    });
+
+    it("says of a countdown that it goes ahead unless stopped, and that it has an OS notification of its own", () => {
+        const a: UserAttention = { key: "c9", block_id: "b9", kind: "countdown", text: "x", window_ids: [], since_ms: 0, active: true };
+        applyUserAttention(a, "w1");
+        expect(events[0][1]).toMatchObject({ type: "waiting-for-input", ownNotice: true });
+        expect(waitingPanes()).toMatchObject([{ blockId: "b9", what: "will go ahead unless you stop it", kinds: ["countdown"] }]);
+        applyUserAttention({ ...a, active: false }, "w1");
+        expect(isWaitingForYou("b9")).toBe(false);
+    });
+
+    it("announces a question asked during a countdown, and says the question is what the pane waits on", () => {
+        const a: UserAttention = { key: "c8", block_id: "b8", kind: "countdown", text: "x", window_ids: [], since_ms: 0, active: true };
+        applyUserAttention(a, "w1");
+        startWaitingForYou("b8", "question", "Which branch?");
+        expect(types()).toEqual(["b8:waiting-for-input", "b8:waiting-for-input"]);
+        expect(events[1][1]).toMatchObject({ question: "Which branch?" });
+        expect(events[1][1]).not.toHaveProperty("ownNotice");
+        expect(waitingPanes()).toMatchObject([{ blockId: "b8", what: "asks you a question", kinds: ["countdown", "own"] }]);
+        // The same question again, and one more ask beside it, say nothing new.
+        startWaitingForYou("b8", "question", "Which branch?");
+        startWaitingForYou("b8", "permission", "Allow Bash?");
+        expect(events).toHaveLength(2);
     });
 
     it("counts a Vault ask as the agent's own wait, for its tab's and the Swarm's Waiting for you", async () => {
@@ -214,5 +238,65 @@ describe("the end of a pane's last wait", () => {
         expect(ended).toMatchObject([{ kind: "consent", reason: "submitted" }]);
         expect(ended[0].blockId).toContain("k9");
         stop();
+    });
+});
+
+describe("a wait for a pane that another window shows", () => {
+    const a: UserAttention = { key: "f1", block_id: "bf", kind: "browser", text: "Korp needs you: passkey", window_ids: ["floating-1"], since_ms: 0, active: true };
+
+    it("is listed for the status bar, with no pane event and so no tone, in a window it does not name", () => {
+        applyUserAttention(a, "main");
+        expect(waitingElsewhere()).toMatchObject([{ blockId: "bf", kind: "browser", what: expect.any(String) }]);
+        expect(waitingPanes(), "this window's registry does not hold it").toEqual([]);
+        expect(types(), "nothing fires the tone").toEqual([]);
+    });
+
+    it("ends with srv's end, and keeps its first-heard time while it is announced again", () => {
+        applyUserAttention(a, "main");
+        const since = waitingElsewhere()[0].since;
+        applyUserAttention({ ...a, text: "again" }, "main");
+        expect(waitingElsewhere()[0].since).toBe(since);
+        applyUserAttention({ ...a, active: false }, "main");
+        expect(waitingElsewhere()).toEqual([]);
+    });
+
+    it("moves into the registry when srv then names this window", () => {
+        applyUserAttention(a, "main");
+        applyUserAttention({ ...a, window_ids: ["main"] }, "main");
+        expect(waitingElsewhere()).toEqual([]);
+        expect(waitingPanes().map((p) => p.blockId)).toEqual(["bf"]);
+        expect(types()).toEqual(["bf:waiting-for-input"]);
+    });
+
+    it("leaves a Browser wait out when Browser waits are switched off, and lists any other kind", () => {
+        settings["notify:waiting:browser"] = false;
+        applyUserAttention(a, "main");
+        expect(waitingElsewhere()).toEqual([]);
+        applyUserAttention({ ...a, key: "f2", kind: "consent", window_ids: ["window-2"] }, "main");
+        expect(waitingElsewhere().map((w) => w.kind)).toEqual(["consent"]);
+        delete settings["notify:waiting:browser"];
+    });
+});
+
+describe("the log of waits", () => {
+    it("writes one line when a wait starts and one when it ends, with the window, the pane and the kind", () => {
+        const info = vi.spyOn(console, "info").mockImplementation(() => {});
+        startWaitingForYou("b1", "srv:k1", "Allow?", { what: "asks you to confirm", kind: "confirm" });
+        endWaitingForYou("b1", "srv:k1", "closed");
+        const lines = info.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith("[waiting]"));
+        info.mockRestore();
+        expect(lines).toHaveLength(2);
+        expect(lines[0]).toMatch(/^\[waiting\] start window=\S* key=b1 source=srv:k1 kind=confirm first=true$/);
+        expect(lines[1]).toMatch(/^\[waiting\] end window=\S* key=b1 source=srv:k1 kind=confirm reason=closed left=0$/);
+    });
+});
+
+describe("what a Vault question is said to be", () => {
+    it("says a changed password is waiting to be saved, not that a secret is wanted", () => {
+        const a = { kind: "vault", text: "x", window_ids: [] as string[], since_ms: 0, active: true };
+        applyUserAttention({ ...a, key: "s1", block_id: "b-secret" }, "w1");
+        applyUserAttention({ ...a, key: "c1", block_id: "b-changed", about: "changed-password" }, "w1");
+        const said = Object.fromEntries(waitingPanes().map((w) => [w.blockId, w.what]));
+        expect(said).toEqual({ "b-secret": "needs a secret from you", "b-changed": "asks to save a changed password" });
     });
 });

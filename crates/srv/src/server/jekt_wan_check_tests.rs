@@ -41,9 +41,10 @@ fn files_are_withheld_for_the_same_wan_verdicts() {
 
 #[test]
 fn the_sender_is_proven_for_a_message_by_the_same_wan_verdicts() {
-    every_case(|_, verified, status, req| {
-        let earlier = verified != Some(false) && verified == Some(true) && matches!(status, Some(WanInstanceStatus::Approved | WanInstanceStatus::New));
-        assert_eq!(sender_verified(req), earlier, "{verified:?} {status:?}");
+    every_case(|tier, verified, status, req| {
+        // A WAN verdict proves the sender on the WAN tier only, as the stop rule reads it (`is_cryptographically_verified`).
+        let earlier = tier == "wan" && verified == Some(true) && matches!(status, Some(WanInstanceStatus::Approved | WanInstanceStatus::New));
+        assert_eq!(sender_verified(req), earlier, "{tier} {verified:?} {status:?}");
     });
 }
 
@@ -69,4 +70,18 @@ fn a_wan_message_is_held_for_the_same_wan_verdicts() {
         };
         assert_eq!(super::super::jekt_hold::verified_peer(req), earlier, "{tier} {verified:?} {status:?}");
     });
+}
+
+#[test]
+fn another_computers_own_sender_name_beside_files_is_not_marked() {
+    let sender = crate::backend::lan::swarm_broadcast::instance_sender_id("atrium", "stable");
+    for (name, shown) in [(sender.as_str(), sender.as_str()), ("cron", "?cron"), ("swarm-2", "?swarm-2")] {
+        let req = InjectionRequest {
+            source_agent: Some(name.into()),
+            delivery_tier: Some("lan".into()),
+            lan_verified: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(quoted_sender(&req), shown);
+    }
 }

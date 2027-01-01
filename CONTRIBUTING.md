@@ -28,9 +28,9 @@ A comment says why the code is the way it is. The code says what it does. Commen
 
 1. **No review history.** Don't name a reviewer or bot, a severity tag (`P1`), a round or re-review count, or an "earlier version did X" story. That belongs in the PR thread. CI fails a PR that adds such a line (`node scripts/check-comment-hygiene.mjs`); a comment that only moves, because the same PR removes it elsewhere, doesn't count as added.
 2. **Cite once.** Put the PR or issue next to the constraint it justifies, as `(#NNNN)`. Cite a spec as `SPEC_NAME.md §N`.
-3. **Constraint and consequence, in about 3 lines.** State the rule and what breaks if it's violated. Interface docs (`///`, `/** */`) may be longer, but start with a one-sentence summary.
+3. **Constraint and consequence, in about 3 lines.** State the rule and what breaks if it's violated.
 4. **Say a rule once**, where it is enforced. Other sites get one line pointing there.
-5. **Over about 8 lines, it's a design note.** Put it in [`docs/`](docs) and leave a one-line pointer.
+5. **No long paragraphs.** A long explanation is usually a sign the code needs work: a clearer name, a smaller function, a type that rules the case out. Try that first. Really needed? Put it in a doc under [`docs/`](docs) and leave one line here that links to it. CI fails a new comment block over 7 lines or 700 characters (14 lines or 1,400 characters at the top of a file), doc comments included; blank lines and licence lines don't count. A block your PR makes longer counts as new; one that only moves doesn't. `comment-hygiene: allow <reason>` in the block is only for text that must stand in the file, not for a long reason.
 6. **Don't restate the code or the types.** `// Create the channel` and `@param node The node` add nothing.
 7. **Keep paths and symbols current.** A comment that names a file or function must still resolve; update it in the PR that moves the code. CI fails a new comment naming a doc or repo path that doesn't exist, and fails any comment still naming a file your PR deletes or renames away (a bare name like `foo.rs` only warns). `node scripts/check-comment-hygiene.mjs --dead-refs` lists every dead reference in the tree.
 8. **Never remove** `// SAFETY:` comments, `TODO`/`FIXME`, lint or compiler directives (`eslint-disable`, `@ts-expect-error`, `/// <reference`), or doctest fences when trimming comments.
@@ -75,6 +75,8 @@ Run `node scripts/preflight.mjs` from the repository root before the push. It ru
 ### When code scanning flags your PR
 
 A pull request that introduces a high or critical alert, or an error, from CodeQL cannot merge. Open the alert from the PR's checks, and fix the code it points at; most alerts go away with a small change, which belongs in the same PR. If you are sure the alert is a false positive, say why in the PR and ask a maintainer for a dismissal with that reason. Never dismiss an alert on your own PR. A path that holds only tests or developer-only tooling is left out of scanning in `.github/codeql/codeql-config.yml`; change that list only when a path truly holds nothing that ships, and say why in the PR.
+
+Rust is the exception: its scan takes too long to hold up a pull request, so it runs on `main` after the merge, and a pull request shows no new Rust alert. While a Rust alert is open, "Analyze (rust)" stays red on `main`, and a release is refused for a Rust alert the previous release did not have until it is fixed or dismissed.
 
 ## Project Structure
 

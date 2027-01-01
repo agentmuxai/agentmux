@@ -198,14 +198,29 @@ async fn run_install(run: InstallRun, job: InstallJob, mut cancel_rx: tokio::syn
         }
         _ = &mut cancel_rx => {
             tracing::info!(session_id = %run.session_id, "install.cancel: killing child");
-            let _ = child.kill().await;
-            let _ = stdout_task.await;
-            let _ = stderr_task.await;
+            stop_npm(&mut child, [stdout_task, stderr_task]).await;
             remove_partial_install(&run, &provider_dir);
             run.emit_done(false, Some("cancelled".into()));
         }
     }
     run.end();
+}
+
+/// How long a cancel waits for a stopped npm's output to close.
+const PIPE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// End a cancelled npm and read out what it said. On Windows npm is `npm.cmd`: killing that `cmd.exe` alone leaves
+/// node.exe running and holding the pipes, so the whole tree goes. The wait for the pipes is bounded all the same.
+async fn stop_npm(child: &mut tokio::process::Child, output: [JoinHandle<()>; 2]) {
+    let _ = agentmux_common::process::kill_child_and_group(child).await;
+    let closed = async {
+        for reader in output {
+            let _ = reader.await;
+        }
+    };
+    if tokio::time::timeout(PIPE_WAIT, closed).await.is_err() {
+        tracing::warn!("install.cancel: npm's output did not close");
+    }
 }
 
 /// The shared dir is written by every AgentMux instance on this
@@ -409,6 +424,27 @@ fn push_tail(tail: &Mutex<std::collections::VecDeque<String>>, line: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `npm.cmd` is a `cmd.exe` with node.exe under it, which holds the pipes after the `cmd.exe` is gone.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn cancel_ends_what_npm_started_and_does_not_wait_for_it() {
+        use std::process::Stdio;
+        use tokio::io::AsyncReadExt;
+        let mut command = tokio::process::Command::new("cmd");
+        command.args(["/C", "ping -n 60 127.0.0.1"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = command.spawn().unwrap();
+        let (mut out, mut err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+        let output = [
+            tokio::spawn(async move { let _ = out.read_to_end(&mut Vec::new()).await; }),
+            tokio::spawn(async move { let _ = err.read_to_end(&mut Vec::new()).await; }),
+        ];
+        // Long enough for cmd to have started its child.
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        let started = std::time::Instant::now();
+        stop_npm(&mut child, output).await;
+        assert!(started.elapsed() < PIPE_WAIT / 2, "waited for a child that should be gone: {:?}", started.elapsed());
+    }
 
     #[test]
     fn the_log_keeps_only_the_last_lines_of_npm_output() {

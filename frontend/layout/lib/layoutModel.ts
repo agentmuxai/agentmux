@@ -16,7 +16,7 @@ import { createLiveReflow, type ReflowEntry } from "./liveReflow";
 import { createSettlingPass, type SettlingPass } from "./settlingPass";
 import { getLayoutStateAtomFromTab } from "./layoutAtom";
 import { findNode, withDerivedNodeIds } from "./layoutNode";
-import { computeMoveNode } from "./layoutTree";
+import { computeMoveNode, resizeRefused } from "./layoutTree";
 import { placementRefused } from "./layoutDuplicates";
 import { applyLayoutAction, intentForAction, isIntentAction } from "./layoutIntentActions";
 import { flushLayoutOutbox, type LayoutOutboxItem } from "./layoutIntents";
@@ -55,14 +55,12 @@ import {
     switchNodeFocusByBlockNum as switchNodeFocusByBlockNumImpl,
     focusNode as focusNodeImpl,
     focusFirstNode as focusFirstNodeImpl,
-    getFirstBlockId as getFirstBlockIdImpl,
 } from "./layoutFocus";
 import {
     getNodeModel as getNodeModelImpl,
     cleanupNodeModels as cleanupNodeModelsImpl,
     getNodeByBlockId as getNodeByBlockIdImpl,
     getNodeAdditionalPropertiesById as getNodeAdditionalPropertiesByIdImpl,
-    getNodeTransformById as getNodeTransformByIdImpl,
     getNodeRectById as getNodeRectByIdImpl,
     disposeNodeModel as disposeNodeModelImpl,
 } from "./layoutNodeModels";
@@ -79,7 +77,6 @@ import {
     minimizeNodeToggle as minimizeNodeToggleImpl,
     collapseMaximizedNode as collapseMaximizedNodeImpl,
     restoreMaximizedNode as restoreMaximizedNodeImpl,
-    rebuildMinimizedSet as rebuildMinimizedSetImpl,
 } from "./layoutMinimize";
 import {
     initializeFromMuxObject as initializeFromMuxObjectImpl,
@@ -638,6 +635,20 @@ export class LayoutModel {
         }
     }
 
+    /** Apply the staged action and unstage it, also when applying it throws: a staged resize reads as "still resizing". */
+    private commitPendingAction(): void {
+        const pendingAction = this.pendingTreeAction.currentValueAtom();
+        if (!pendingAction) {
+            console.error("unable to commit pending action, does not exist");
+            return;
+        }
+        try {
+            this.treeReducer(pendingAction);
+        } finally {
+            this.pendingTreeAction.throttledValueAtom._set(undefined);
+        }
+    }
+
     /**
      * Perform an action against the layout tree state.
      * @param action The action to perform.
@@ -666,7 +677,7 @@ export class LayoutModel {
         if (isIntentAction(action.type)) {
             const actionId = opts?.actionId ?? crypto.randomUUID();
             // A placement of a block the layout holds adds nothing, so srv is told nothing either (layoutDuplicates.ts).
-            const intent = placementRefused(this.treeState, action as { type: string; node?: LayoutNode }) ? null : intentForAction(action);
+            const intent = placementRefused(this.treeState, action as { type: string; node?: LayoutNode }) || resizeRefused(this.treeState, action) ? null : intentForAction(action);
             withDerivedNodeIds(actionId, () => applyLayoutAction(this.treeState, action));
             // A queued backend action being mirrored is srv's own edit.
             const local = opts?.local || this.processingBackendActions;
@@ -703,16 +714,9 @@ export class LayoutModel {
             // The drop that leaves the pane where it was, committed (placementPreview.ts `showStay`): nothing to do.
             case LayoutTreeActionType.Stay:
                 break;
-            case LayoutTreeActionType.CommitPendingAction: {
-                const pendingAction = this.pendingTreeAction.currentValueAtom();
-                if (!pendingAction) {
-                    console.error("unable to commit pending action, does not exist");
-                    break;
-                }
-                this.treeReducer(pendingAction);
-                this.pendingTreeAction.throttledValueAtom._set(undefined);
+            case LayoutTreeActionType.CommitPendingAction:
+                this.commitPendingAction();
                 break;
-            }
             default:
                 console.error("Invalid reducer action", this.treeState, action);
         }
@@ -779,7 +783,7 @@ export class LayoutModel {
      * `onContainerResize` runs. `getBoundingRect` returns it instead of calling
      * `getBoundingClientRect()`, which after another window tab's layout writes
      * in the same callback batch forced a full-document layout per tab per
-     * frame (ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06.md §3.2).
+     * frame (ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06 §3.2).
      */
     private observedContainerSize: Dimensions | undefined = undefined;
 

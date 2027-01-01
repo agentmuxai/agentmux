@@ -29,7 +29,6 @@ export const ALLOWED = new Set([
  */
 export const ALLOWED_SITES = new Map([
     ["crates/launcher/src/second_instance.rs::channel-name", "a `dev-` channel is a `task dev` build: its own instance, never joined to a release's"],
-    ["crates/srv-core/src/adoption.rs::channel-name", "a `local-` channel is a local package build: which build's data folder a copy is adopted from"],
     ["crates/srv-core/src/backend/update/check.rs::channel-name", "a `dev-` channel runs from source and never upgrades itself: a fact of the build"],
     ["crates/srv-core/src/muxbus/wan_presence/policy.rs::channel-name", "a `dev-` channel does not publish presence by default: a fact of the build"],
     ["crates/srv/src/agentmux_cli/reach.rs::channel-name", "a `dev-` channel does not reach out by default: a fact of the build"],

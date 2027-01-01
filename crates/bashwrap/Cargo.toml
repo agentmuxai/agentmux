@@ -50,13 +50,23 @@ chrono = "0.4"
 portable-pty = "0.9"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-dirs = "5"
 
 [target.'cfg(unix)'.dependencies]
 # setsid() for declared-background invocations — see bash_wrap.rs's
 # `detach_declared_background_session` and
 # docs/specs/SPEC_BACKGROUND_TASK_TEARDOWN_SURVIVAL_2026_08_20.md.
 libc = "0.2"
+
+# The process that keeps a call's terminal open (hold/process.rs): starting it with two handles and no others, and the job
+# object that tells what is left running.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }
 
 # Windows icon + version info (build.rs).
 [target.'cfg(windows)'.build-dependencies]

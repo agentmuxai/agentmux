@@ -32,7 +32,7 @@ pub(super) fn keychain_namespace() -> String {
     crate::muxbus::gateway::scoped(namespace_for(std::env::var("AGENTMUX_CHANNEL").ok().as_deref()))
 }
 
-fn namespace_for(channel: Option<&str>) -> String {
+pub(super) fn namespace_for(channel: Option<&str>) -> String {
     match sign_in_channel(channel) {
         Some(ch) => format!("muxbus:channel:{ch}"),
         None => GLOBAL_KEYCHAIN_NS.to_string(),
@@ -42,7 +42,7 @@ fn namespace_for(channel: Option<&str>) -> String {
 /// Whether the store this process reads is already this channel's own file
 /// (a channel with state of its own: `registry::paths::resolve_shared_store_path`),
 /// where the channel needs no per-row scoping.
-fn store_is_channel_local() -> bool {
+pub(super) fn store_is_channel_local() -> bool {
     agentmux_common::channel_state_is_own()
 }
 
@@ -63,7 +63,7 @@ pub(super) fn current_row_id() -> String {
 /// Prefix for this channel's rows in `db_agent_credentials`, which is keyed by
 /// agent id alone: empty for `stable` and for the channel's own store. An agent
 /// id is `[A-Za-z0-9_-]`, so the `/` can't collide with one.
-fn agent_credential_prefix_for(channel: Option<&str>, own_store: bool) -> String {
+pub(super) fn agent_credential_prefix_for(channel: Option<&str>, own_store: bool) -> String {
     match sign_in_channel(channel) {
         Some(ch) if !own_store => format!("{ch}/"),
         _ => String::new(),
@@ -866,46 +866,14 @@ impl Store {
         //     `muxbus_clear`'s writes, which already take the same lock.
         let _migration_guard = lock_keychain(&self.muxbus_save_lock, LOCAL_LOCK_WAIT)?;
         let _xproc = lock_namespace(&keychain_namespace())?;
-        let row_id = current_row_id();
-        let row = {
-            let conn = self.conn.lock().unwrap();
-            let mut stmt = conn.prepare(
-                "SELECT cognito_domain, client_id, access_token, refresh_token, id_token,
-                        expires_at, user_email, user_sub
-                 FROM db_muxbus_credentials WHERE id = ?1",
-            )?;
-            match stmt.query_row(params![row_id], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?, // legacy plaintext access_token (pre-keychain rows)
-                    row.get::<_, String>(3)?, // legacy plaintext refresh_token
-                    row.get::<_, String>(4)?, // legacy plaintext id_token
-                    row.get::<_, i64>(5)?,
-                    row.get::<_, String>(6)?,
-                    row.get::<_, String>(7)?,
-                ))
-            }) {
-                Ok(r) => r,
-                Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
-                Err(e) => return Err(e.into()),
-            }
-        };
-        let (cognito_domain, client_id, legacy_access, legacy_refresh, legacy_id, expires_at, user_email, user_sub) = row;
+        self.muxbus_read_stored(allow_migration, true)
+    }
 
-        let tokens = self.muxbus_load_tokens(allow_migration, &legacy_access, &legacy_refresh, &legacy_id, &user_sub)?;
-        crate::backend::transcript::withhold_sources::cloud_sign_in(&tokens.access_token, &tokens.refresh_token, &tokens.id_token, expires_at);
-
-        Ok(Some(MuxBusCredentials {
-            cognito_domain,
-            client_id,
-            access_token: tokens.access_token,
-            refresh_token: tokens.refresh_token,
-            id_token: tokens.id_token,
-            expires_at,
-            user_email,
-            user_sub,
-        }))
+    /// The stored sign-in as a load reads it, for a caller that already holds the save lock and the channel's
+    /// cross-process lock. `None` with no row. Always tries: the check before a refreshed sign-in is saved may not be
+    /// answered with an earlier failure.
+    pub(super) fn muxbus_read_locked(&self, allow_migration: bool) -> Result<Option<MuxBusCredentials>, StoreError> {
+        self.muxbus_read_stored(allow_migration, false)
     }
 
     /// One process at a time refreshes this channel's sign-in; the others
@@ -917,6 +885,12 @@ impl Store {
     }
 
     pub fn muxbus_save(&self, creds: &MuxBusCredentials) -> Result<(), StoreError> {
+        self.muxbus_save_if(creds, self.muxbus_sign_out_mark(), &|| Ok(true)).map(|_| ())
+    }
+
+    /// Save `creds` unless the person signed out after `mark` was taken, or `wanted`, asked under the save locks, says no.
+    /// `Ok(false)`: nothing of `creds` is stored.
+    pub(super) fn muxbus_save_if(&self, creds: &MuxBusCredentials, mark: u64, wanted: &dyn Fn() -> Result<bool, StoreError>) -> Result<bool, StoreError> {
         // Held for the ENTIRE keychain-read/write + SQL-write + rollback
         // sequence below, not just the SQL portion `self.conn`'s own lock
         // covers — reagent P1 on #2260: `muxbus.login` and the broker's
@@ -927,6 +901,9 @@ impl Store {
         let _save_guard = lock_keychain(&self.muxbus_save_lock, SAVE_LOCK_WAIT)?;
         let ns = keychain_namespace();
         let _xproc = lock_namespace(&ns)?;
+        if self.muxbus_sign_out_mark() != mark || !wanted()? {
+            return Ok(false);
+        }
 
         // Read the outgoing account's user_sub now, before it's overwritten
         // below, so a genuine account switch (vs. a same-account token
@@ -994,61 +971,43 @@ impl Store {
             return Err(e.into());
         }
 
-        // Account switch (not a same-account token refresh): the previous
-        // account's per-agent M2M credentials must not silently keep
-        // authenticating this different account's requests. A first-ever
-        // login (previous_user_sub is None/empty) has nothing to clear.
-        // reagentx P0 on PR #2342.
-        if let Some(prev) = previous_user_sub {
-            if !prev.is_empty() && prev != creds.user_sub {
-                if let Err(e) = self.agent_credentials_clear_all() {
-                    tracing::warn!(
-                        error = %e,
-                        "muxbus_save: failed to clear stale per-agent credentials after account switch",
-                    );
-                }
+        self.forget_agent_credentials_on_switch(previous_user_sub, &creds.user_sub);
+
+        // A sign-out that could not wait for a slow write still wins.
+        if self.muxbus_sign_out_mark() != mark {
+            self.muxbus_delete_scoped(crate::muxbus::gateway::sign_in_scope().as_deref(), &ns)?;
+            return Ok(false);
+        }
+        self.sign_in_reads.readable();
+        Ok(true)
+    }
+
+    /// Account switch (not a same-account token refresh): the previous account's per-agent M2M credentials must not
+    /// silently keep authenticating this different account's requests. A first-ever login (no previous `user_sub`) has
+    /// nothing to clear (#2342).
+    fn forget_agent_credentials_on_switch(&self, previous_user_sub: Option<String>, user_sub: &str) {
+        if previous_user_sub.is_some_and(|prev| !prev.is_empty() && prev != user_sub) {
+            if let Err(e) = self.agent_credentials_clear_all() {
+                tracing::warn!(error = %e, "muxbus_save: failed to clear stale per-agent credentials after account switch");
             }
         }
-
-        Ok(())
     }
 
     pub fn muxbus_clear(&self) -> Result<(), StoreError> {
-        // reagent P1 on #2260: without this lock, a concurrent muxbus_save
-        // (broker refresh or muxbus.login) can commit its keychain + SQL
-        // write after this function's own delete runs, silently
-        // resurrecting a credential right after the user disconnected —
-        // same race class muxbus_save/muxbus_load_impl already serialize
-        // against each other for.
-        let _clear_guard = lock_keychain(&self.muxbus_save_lock, LOCAL_LOCK_WAIT)?;
-        let ns = keychain_namespace();
-        let _xproc = lock_namespace(&ns)?;
-        // Best-effort — a missing/inaccessible keychain entry must not block
-        // clearing the (still-useful) SQL row. Clears every chunk + count/gen
-        // entry the Windows-only chunked layout could have written (harmless
-        // no-ops on macOS/Linux, which never write it, but a pre-fix install
-        // there may still have some left over — see `delete_split_tokens`),
-        // plus the single combined-blob key every platform's CURRENT write
-        // path (`write_single_blob` on macOS/Linux) or legacy migration
-        // source (Windows) uses.
-        delete_split_tokens(&ns);
-        let _ = secret_store::delete(&blob_key(&ns));
-        {
-            let conn = self.conn.lock().unwrap();
-            conn.execute("DELETE FROM db_muxbus_credentials WHERE id = ?1", params![current_row_id()])?;
-        }
-        // Logging out invalidates any per-agent credentials provisioned
-        // under this account too. reagentx P0 on PR #2342.
-        if let Err(e) = self.agent_credentials_clear_all() {
-            tracing::warn!(error = %e, "muxbus_clear: failed to clear per-agent credentials");
-        }
-        Ok(())
+        // Counted before the locks are asked for: a save that holds them now sees it too.
+        self.muxbus_sign_outs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.muxbus_clear_scoped(crate::muxbus::gateway::sign_in_scope().as_deref())
+            .inspect(|_| self.sign_in_reads.readable())
     }
 }
 
 #[cfg(all(test, not(windows)))]
 #[path = "muxbus_load_tests.rs"]
 mod load_tests;
+
+#[cfg(test)]
+#[path = "muxbus_clear_tests.rs"]
+mod clear_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1184,12 +1143,13 @@ mod tests {
 
     /// Exercises the REAL OS keychain, so it's ignored in CI (no keychain
     /// there). Run on a dev machine:
-    /// `cargo test -p agentmux-srv-core --lib per_channel_keychain_live -- --ignored`.
+    /// `AGENTMUX_SECRET_STORE=keychain cargo test -p agentmux-srv-core --lib per_channel_keychain_live -- --ignored`.
     /// Uses throwaway namespaces and cleans up after itself; never touches
     /// `muxbus:global`.
     #[test]
     #[ignore]
     fn per_channel_keychain_live() {
+        secret_store::stand_in::only_with_the_real_keychain();
         let run = new_generation();
         let ns_a = format!("muxbus:channel:test-{run}-a");
         let ns_b = format!("muxbus:channel:test-{run}-b");
@@ -1370,10 +1330,11 @@ mod tests {
     /// A torn set keeps its refresh token when that field is whole (so a
     /// refresh can repair it), and not when the refresh field itself was
     /// caught mid-write. Real keychain, Windows (the split layout):
-    /// `cargo test -p agentmux-srv-core --lib a_torn_set_keeps -- --ignored`.
+    /// `AGENTMUX_SECRET_STORE=keychain cargo test -p agentmux-srv-core --lib a_torn_set_keeps -- --ignored`.
     #[test]
     #[ignore]
     fn a_torn_set_keeps_a_whole_refresh_token_live() {
+        secret_store::stand_in::only_with_the_real_keychain();
         if !cfg!(target_os = "windows") {
             return;
         }
@@ -1444,10 +1405,11 @@ mod tests {
     /// The bug behind the retro, against the REAL OS keychain: several
     /// processes saving and reading one sign-in at once. Without the lock it
     /// usually tears (printed, not asserted: it's a race); with it, never.
-    /// `cargo test -p agentmux-srv-core --lib concurrent_processes_never_tear -- --ignored --nocapture`
+    /// `AGENTMUX_SECRET_STORE=keychain cargo test -p agentmux-srv-core --lib concurrent_processes_never_tear -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn concurrent_processes_never_tear_a_live_sign_in() {
+        secret_store::stand_in::only_with_the_real_keychain();
         if let Ok(ns) = std::env::var(HAMMER_NS) {
             let lock = std::env::var(HAMMER_LOCK).ok().filter(|p| !p.is_empty());
             println!("HAMMER torn={}", hammer(&ns, lock.as_deref().map(std::path::Path::new)));

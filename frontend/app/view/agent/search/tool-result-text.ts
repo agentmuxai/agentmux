@@ -30,6 +30,10 @@ const SKIP_KEYS = new Set([
     "media_type",
 ]);
 
+/** Scalars that are metadata only when numeric/boolean (match positions, terminal status); a string under one of these
+ *  names is still visible text, for example `{line: "error: foo"}` in a record table. */
+const METADATA_SCALAR_KEYS = new Set(["exitCode", "interrupted", "line"]);
+
 /** The longest JSON nesting searched inside a result (real results are two or three levels deep). */
 const MAX_DEPTH = 6;
 
@@ -54,9 +58,10 @@ function terminalDisplayText(value: string, room: number): string {
 
 /**
  * The words of `result`, at most `limit` characters, joined in field order and separated by a newline so a query
- * never matches across two unrelated fields. Numbers, booleans and null carry no output text. With `terminal`
- * (default true for a direct call; `searchableText` turns it off for panels that draw their text raw), every string
- * is decoded as the terminal preview shows it. Pure.
+ * never matches across two unrelated fields. Strings carry their text; numbers and booleans render as their text
+ * the way RecordTable's cells and CompactResult's JSON show them. Null and undefined carry no output text. With
+ * `terminal` (default true for a direct call; `searchableText` turns it off for panels that draw their text raw),
+ * every string is decoded as the terminal preview shows it. Pure.
  */
 export function toolResultText(result: unknown, limit: number, terminal: boolean = true): string {
     if (result == null || limit <= 0) return "";
@@ -79,6 +84,10 @@ export function toolResultText(result: unknown, limit: number, terminal: boolean
             append(value);
             return;
         }
+        if (typeof value === "number" || typeof value === "boolean") {
+            append(String(value));
+            return;
+        }
         if (Array.isArray(value)) {
             for (const item of value) {
                 if (used >= limit) break;
@@ -89,6 +98,7 @@ export function toolResultText(result: unknown, limit: number, terminal: boolean
         if (typeof value !== "object") return;
         for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
             if (SKIP_KEYS.has(key)) continue;
+            if (METADATA_SCALAR_KEYS.has(key) && (typeof item === "number" || typeof item === "boolean")) continue;
             walk(item, depth + 1);
             if (used >= limit) break;
         }

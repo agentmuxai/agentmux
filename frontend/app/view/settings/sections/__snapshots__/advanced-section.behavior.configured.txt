@@ -146,6 +146,43 @@
                   "US"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Which cross-region inference profile the Bedrock route asks for. Global may use any commercial region and has no premium; US stays in US regions and costs about 10 percent more per token. Takes effect at the next request"
+    <div class="settings-subheader">
+      "Google Cloud billing"
+    <div class="setting-row" id="setting-advanced.agy_vertex_spend">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Antigravity Vertex monthly"
+                <span class="ui-field-label-tail">
+                  "cap"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div>
+                <div>
+                  <strong>
+                    "Project"
+                  <span>
+                    "No Vertex project connected"
+                <div>
+                  <strong>
+                    "Service account"
+                  <span>
+                    "Not available"
+                <div>
+                  <strong>
+                    "Monthly cap for each project (USD)"
+                <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number setting-number--wide\\\"\",\"min\":\"0\",\"step\":\"1\",\"value\":\"150\"}">
+                  <span data-cb="onChange">
+                    "change"
+                <div>
+                  "Resets at the start of each UTC month. The owner must confirm before the first billed request, for each new project, and again after a cap change."
+                <button type="button" class="ui-button ui-tone-neutral" disabled="">
+                  "Confirm billing guardrails"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "Local estimate for the Google Cloud project used by Antigravity Vertex. The monthly cap applies to each project on its own: a request is stopped before it is sent when its project's cap for the UTC month would be exceeded. The estimate cannot see usage from outside AgentMux."
     <div class="setting-row" id="setting-advanced.preview_skid_notches">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
@@ -163,6 +200,23 @@
                   "change"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Wheel notches a tool preview absorbs at its top or bottom edge, once the wheel has scrolled it there, before the scroll passes to the pane, so its end is not overshot. A preview the wheel only passes over never holds it. 0 passes it on at once. Applies to open panes"
+    <div class="setting-row" id="setting-advanced.tool_row_line_height">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Tool row line"
+                <span class="ui-field-label-tail">
+                  "height"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number\\\"\",\"max\":\"2\",\"min\":\"1\",\"step\":\"0.05\",\"value\":\"1.5\"}">
+                <span data-cb="onChange">
+                  "change"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How tall the tool-call rows in an agent pane are, as a multiple of the text size: 1 is the tightest, 2 the roomiest. It follows the pane font and the zoom. Before this setting the rows took 1.35. Applies to open panes"
     <div class="setting-row" id="setting-advanced.container_memory">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
@@ -729,6 +783,21 @@
                 "Open Storage"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "How much disk the recorded conversations, what you typed and the event history use, where they are kept and for how long. Opens Mind's Conversation history tab"
+    <div class="setting-row" id="setting-advanced.sent_files">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Files sent to"
+                <span class="ui-field-label-tail">
+                  "agents"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+            <div class="ui-field-control">
+              <button type="button" class="ui-button ui-tone-neutral">
+                "See how much they take"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "AgentMux keeps every file you send an agent for as long as a conversation shows it, and gives the agent a second copy of a file that is not an image. See how much disk they take, and remove what nothing needs any more"
     <div class="setting-row" id="setting-advanced.move_in">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">

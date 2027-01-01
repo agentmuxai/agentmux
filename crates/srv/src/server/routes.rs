@@ -270,10 +270,16 @@ declared_routes! {
     POST "/agentmux/lan/pair/answer", Handler => super::lan_pairing::peer::handle_answer;
     POST "/agentmux/lan/pair/seal", Handler => super::lan_pairing::peer::handle_seal;
     POST "/agentmux/lan/pair/abort", Handler => super::lan_pairing::peer::handle_abort;
+    POST "/agentmux/lan/pair/status", Handler => super::lan_pairing::peer::handle_status;
     POST "/agentmux/lan/pair/unpair", Handler => super::lan_pairing::peer::handle_unpair;
     POST "/agentmux/lan/pair/share", Handler => super::lan_pairing::peer::handle_share;
     // A conversation shared with a person of another machine (SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07.md 3.4.4): one sealed message from a paired machine.
     POST "/agentmux/chat/lan", Handler => super::chat_lan::handle_chat_lan;
+    // One of my computers offers to be watched, or withdraws it (SPEC_ONE_LAN_PAIRING_WITH_A_FEATURE_LIST_2026_12_26.md section 5),
+    // signed by its install key.
+    POST "/agentmux/lan/viewer-offer", Handler => super::lan_viewer_offer::handle_viewer_offer;
+    // A computer of mine asks for that offer again; it is given only what this computer's list already says.
+    POST "/agentmux/lan/viewer-offer/ask", Handler => super::lan_viewer_offer::handle_viewer_ask;
 }
 
 /// The routes an LAN peer actually calls when forwarding a jekt or
@@ -336,12 +342,13 @@ declared_routes! {
     POST "/agentmux/reactive/poller/config", Always => reactive::handle_reactive_poller_config;
     GET "/agentmux/reactive/poller/status" => reactive::handle_reactive_poller_status;
     GET "/agentmux/reactive/transcript" => reactive::handle_reactive_transcript;
-    // SPEC_AGENT_HISTORY_SEARCH_2026_09_17.md — search an agent's own past
-    // conversations on disk. Distinct from `/transcript`, which is the LIVE
-    // session's tail only. Full-auth route (not in the LAN-scoped set):
-    // this reads conversation content, which is exactly what the LAN key
+    // SPEC_AGENT_HISTORY_SEARCH_2026_09_17.md — search recorded conversations
+    // on disk. The caller reads its own. A seat lead, or the super seat, may
+    // name another agent on this machine. Distinct from `/transcript`, which
+    // is the live session's tail only. Full-auth route (not in the LAN-scoped
+    // set): this reads conversation content, which is exactly what the LAN key
     // must not reach.
-    GET "/agentmux/reactive/history/search" => reactive::handle_reactive_history_search;
+    GET "/agentmux/reactive/history/search" => history_search::handle_reactive_history_search;
 }
 
 declared_routes! {
@@ -351,6 +358,11 @@ declared_routes! {
     // `inbox` reads unread messages and marks nothing; `ack` marks what the reader has.
     POST "/agentmux/reactive/inbox", Always => jekt_inbox::handle_inbox;
     POST "/agentmux/reactive/inbox/ack", Always => jekt_inbox::handle_ack;
+    // The lead of an agent a message waits on answers it (SPEC_SENSITIVE_CONFIRM_TO_LEADER): srv's own record, then confirm, dismiss or raise.
+    POST "/agentmux/reactive/waiting/verify", Always => jekt_waiting_route::handle_verify;
+    POST "/agentmux/reactive/waiting/confirm", Always => jekt_waiting_route::handle_confirm;
+    POST "/agentmux/reactive/waiting/dismiss", Always => jekt_waiting_route::handle_dismiss;
+    POST "/agentmux/reactive/waiting/raise", Always => jekt_waiting_route::handle_raise;
     POST "/agentmux/jobs", Always => cron::handle_cron_create;
     DELETE "/agentmux/jobs/:id", Always => cron::handle_cron_delete;
     PATCH "/agentmux/jobs/:id", Always => cron::handle_cron_patch;
@@ -379,6 +391,9 @@ declared_routes! {
     // The Drone tool: an agent lists and reads the drones here, fires one with a payload and reads its
     // runs; a fire is recorded as that agent (SPEC_DRONE_REAL_WORLD_JOBS_2026_11_11.md §6.5).
     POST "/api/v1/drone/:action", Always => drone_agent::handle_drone;
+    // The Factory tool: an agent marks and clears the gates of the Factory's flow and watches them, as the agent its token names
+    // (the Factory MuxAPI spec). `factory_agent.rs`.
+    POST "/api/v1/factory/:action", Always => factory_agent::handle_factory;
     // The Chat tool: an agent lists, reads, posts to and reacts in the conversations it is a member of, as the agent its token
     // names (SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07.md 4.2). `chat_agent.rs`.
     POST "/api/v1/chat/:action", Always => chat_agent::handle_chat;
@@ -387,6 +402,11 @@ declared_routes! {
     POST "/api/v1/assistants/:action", Always => assistant_agent::handle_assistants;
     // The Zoom tool: an agent reads and sets zoom in its own tab and window (SPEC_MUXAPI_ZOOM_2026_11_24.md).
     POST "/api/v1/ui/zoom/:action", Always => zoom::handle_zoom;
+    // The Debug tool: an agent attaches read-only to this instance and reads its timings, re-run counts, stalls and load; the person's
+    // chip reads the state and its Stop ends every attach (SPEC_ATTACH_TO_LIVE_INSTANCE_2026_12_19.md). `debug_attach.rs`.
+    POST "/api/v1/debug/:action", Always => debug_attach::handle_debug;
+    GET "/api/v1/debug-attach/state" => debug_attach::handle_state;
+    POST "/api/v1/debug-attach/stop", Always => debug_attach::handle_stop;
     // The Notify tool: an agent sends a note to the person's phone, sealed to it (`muxbus::push_notify`).
     POST "/agentmux/notify", Always => agent_notify::handle_notify;
     // Presence claims and posts to a repository's coordination channel
@@ -440,7 +460,7 @@ declared_routes! {
 fn authed_routes(state: &AppState) -> Router<AppState> {
     Router::new()
         .merge(service_shell_and_vault_routes())
-        .merge(super::move_in_routes::move_in_routes())
+        .merge(super::move_in_routes::move_in_routes().route_layer(middleware::from_fn(super::move_in_routes::panel_only)))
         .merge(streamed_browser_routes())
         .merge(agent_api_routes())
         .merge(muxspect_routes())
@@ -451,6 +471,7 @@ fn authed_routes(state: &AppState) -> Router<AppState> {
         .merge(bus_routes())
         .merge(os_link_routes())
         .merge(agent_routes(state))
+        .merge(widget_call_routes())
         .merge(reactive_routes())
         // Inside `caller_middleware`: a call of an agent that a message needing the person marked, to a dangerous route (`turn_gate`).
         .route_layer(middleware::from_fn_with_state(state.clone(), super::turn_gate_layer::gate))
@@ -701,6 +722,9 @@ declared_routes! {
     GET "/api/v1/containers" => containers_handler::handle_containers;
     // The recent task filings and hand-overs on the boards the caller sees, names and numbers only (`backend::task_flow`). Read-only.
     GET "/api/v1/task-flow" => task_flow_handler::handle_task_flow;
+    // The tasks of the agents on the person's other computers, numbers, titles and columns only, for the Atlas map while it is
+    // open (`remote_ops::peer_tasks`). The app's own windows only. Read-only.
+    GET "/api/v1/peer-tasks" => super::remote_ops::peer_tasks::handle;
     // The recent reviews, check results and merges of agents' PRs, ids, states and times only, for the Atlas map's review bot and
     // CI nodes on open (`backend::pr_flow`). Read-only.
     GET "/api/v1/pr-flow" => pr_flow_handler::handle_pr_flow;
@@ -762,6 +786,8 @@ declared_routes! {
     GET "/api/v1/agent/memory/read" => handle_agent_memory_read;
     POST "/api/v1/agent/memory/write", Always => handle_agent_memory_write;
     GET "/api/v1/agent/memory/history" => handle_agent_memory_history;
+    GET "/api/v1/agent/memory/history/search" => handle_agent_memory_history_search;
+    POST "/api/v1/agent/memory/dream-all", Always => handle_agent_memory_dream_all;
     GET "/api/v1/agent/memory/diff" => handle_agent_memory_diff;
     POST "/api/v1/agent/memory/revert", Always => handle_agent_memory_revert;
     // Global Memory (agent-facing) — SPEC_AGENT_FACING_GLOBAL_MEMORY_
@@ -852,7 +878,7 @@ declared_routes! {
     POST "/api/v1/ui/browser/act", Always => ui_handlers::handle_ui_browser_act;
     POST "/api/v1/ui/browser/set_files", Always => ui_handlers::handle_ui_browser_set_files;
     POST "/api/v1/ui/browser/wait_for", Never => ui_handlers::handle_ui_browser_wait_for;
-    POST "/api/v1/host/browser_attention", Plumbing => ui_handlers::handle_host_browser_attention;
+    POST "/api/v1/host/browser_attention", Plumbing => ui_handoff_handlers::handle_host_browser_attention;
     POST "/api/v1/ui/browser/request_bypass", Always => crate::server::browser_bypass_routes::handle_ui_browser_request_bypass;
     POST "/api/v1/ui/browser/end_bypass", Always => crate::server::browser_bypass_routes::handle_ui_browser_end_bypass;
     POST "/api/v1/ui/browser/close", Always => crate::server::browser_close_route::handle_ui_browser_close;
@@ -862,6 +888,7 @@ declared_routes! {
     POST "/api/v1/ui/browser/actions", Never => crate::server::browser_actions::handle_ui_browser_actions;
     POST "/api/v1/host/browser_pause", Plumbing => crate::server::browser_actions::handle_host_browser_pause;
     POST "/api/v1/host/widget_approval", Plumbing => super::widget_handlers::handle_host_widget_approval;
+    POST "/api/v1/host/pack_approval", Plumbing => super::pack_handlers::handle_host_pack_approval;
     POST "/api/v1/host/job_templates", Plumbing => super::job_template_handlers::handle_host_job_templates;
     POST "/api/v1/host/jobs", Plumbing => super::cron::handle_host_jobs;
     // Everything the Vault pane does, relayed by the host.
@@ -899,12 +926,13 @@ declared_routes! {
     POST "/api/v1/ui/browser/show", Always => crate::server::browser_sessions::handle_ui_browser_show;
     POST "/api/v1/ui/browser/hide", Always => crate::server::browser_sessions::handle_ui_browser_hide;
     POST "/api/v1/host/browser_popup", Plumbing => ui_popup_handlers::handle_host_browser_popup;
-    POST "/api/v1/host/browser_popup_window", Plumbing => ui_handlers::handle_host_browser_popup_window;
+    POST "/api/v1/host/browser_popup_window", Plumbing => ui_handoff_handlers::handle_host_browser_popup_window;
     POST "/api/v1/ui/browser/navigate", Always => ui_handlers::handle_ui_browser_navigate;
     POST "/api/v1/ui/browser/back", Always => ui_handlers::handle_ui_browser_back;
     POST "/api/v1/ui/browser/forward", Always => ui_handlers::handle_ui_browser_forward;
     POST "/api/v1/ui/browser/reload", Always => ui_handlers::handle_ui_browser_reload;
-    POST "/api/v1/ui/browser/eval", Always => ui_handlers::handle_ui_browser_eval;
+    POST "/api/v1/ui/browser/eval", Always => crate::server::browser_look::handle_ui_browser_eval;
+    POST "/api/v1/ui/browser/watch", Always => crate::server::browser_look::handle_ui_browser_watch;
     POST "/api/v1/ui/browser/dispatch_key", Always => ui_handlers::handle_ui_browser_dispatch_key;
     POST "/api/v1/ui/browser/focus_element", Always => ui_handlers::handle_ui_browser_focus_element;
     POST "/api/v1/ui/browser/focus_info", Never => ui_handlers::handle_ui_browser_focus_info;
@@ -1038,7 +1066,7 @@ declared_routes! {
     // Not recorded: an instance asking another whether it sent a forwarded broadcast; the forward itself is recorded.
     POST "/agentmux/agent/broadcast/confirm", Never => handle_agent_broadcast_confirm;
     // The same forward, for an agent's FleetBulkStop: this instance's
-    // user gets the 30 s override window (SPEC_AGENT_SELF_QUIT §6.5).
+    // user gets the 10 s override window (SPEC_AGENT_SELF_QUIT §6.5).
     POST "/agentmux/agent/stop-pending", Always => handle_agent_stop_pending_forward;
     GET "/api/messaging/status" => messaging_handlers::handle_status;
     POST "/api/messaging/discord/send", Always => messaging_handlers::handle_discord_send;
@@ -1072,6 +1100,13 @@ declared_routes! {
 }
 
 declared_routes! {
+    /// A widget's call that is too big for the window's socket. The widget's session says whose it is, and the handler refuses a
+    /// request without one. Full router only, never the LAN.
+    fn widget_call_routes, WIDGET_CALL_ROUTES;
+    POST "/agentmux/widget/call", Always => super::widget_access_handlers::handle_widget_call, layer(axum::extract::DefaultBodyLimit::max(super::widget_access_handlers::MAX_CALL_BODY));
+}
+
+declared_routes! {
     /// An approved widget's files and the SDK. Full router only, never the LAN.
     fn widget_files_routes, WIDGET_FILES_ROUTES;
     GET "/agentmux/widget-files/:id/:hash/:key/*path" => super::widget_handlers::handle_widget_file;
@@ -1081,7 +1116,7 @@ declared_routes! {
 declared_routes! {
     /// Who drives a browser pane: the hand-off to the person, what became of it, and taking back a pane the person took over.
     fn browser_control_routes, BROWSER_CONTROL_ROUTES;
-    POST "/api/v1/ui/browser/handoff", Always => ui_handlers::handle_ui_browser_handoff;
+    POST "/api/v1/ui/browser/handoff", Always => ui_handoff_handlers::handle_ui_browser_handoff;
     POST "/api/v1/ui/browser/handoff_status", Never => crate::server::browser_retake::handle_ui_browser_handoff_status;
     POST "/api/v1/ui/browser/request", Never => crate::server::browser_waiting::handle_ui_browser_request;
     POST "/api/v1/ui/browser/retake", Always => crate::server::browser_retake::handle_ui_browser_retake;
@@ -1098,6 +1133,7 @@ declared_routes! {
     POST "/api/v1/agent/pin-ask", Handler => app_api::pin_ask::handle_pin_ask;
     POST "/api/v1/agent/service-ask", Handler => app_api::service_ask::handle_service_ask;
     GET "/api/v1/agent/message-receipt" => app_api::message_receipt::handle_message_receipt;
+    POST "/api/v1/agent/message-cancel", Always => app_api::message_receipt::handle_message_cancel;
     // What this machine has pinned to agent names, read-only (the `Agents pins` action): fingerprints and refused values,
     // never a key. An agent's token is required; it is the list an agent's own connection may read over RPC.
     GET "/api/v1/agent/pins" => app_api::pins::handle_pins_list;

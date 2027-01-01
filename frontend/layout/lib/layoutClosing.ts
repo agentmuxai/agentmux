@@ -148,3 +148,13 @@ export async function askBeforeClose(
     else if (!probed) trace.mark("probes");
     return proceed;
 }
+
+/**
+ * Hold the fade of a closed pane's ghost to the clock its delay was read on (`madeAt`, `performance.now()`). A CSS
+ * animation's own clock starts at the first frame drawn after it is made, while the pane's fade, on the compositor,
+ * has gone on: after a late frame the ghost showed the pane brighter than it was last drawn, one flash on the way
+ * out. Called in a frame callback, before that frame is drawn.
+ */
+export function pinFadeStart(el: Element, madeAt: number): void {
+    for (const animation of el.getAnimations?.() ?? []) animation.startTime = madeAt;
+}

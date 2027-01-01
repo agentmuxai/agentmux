@@ -11,8 +11,10 @@
  * refused window (a pane still closing, or any other error) would leave the pane with no node and no window.
  */
 
+import { askBeforeMoving } from "@/app/view/editor/editor-unsaved-reveal";
 import { WorkspaceService } from "@/app/store/services";
 import { getLayoutModelForStaticTab } from "@/layout/lib/layoutModelHooks";
+import { paneLeft } from "@/app/util/pane-gone-delay";
 import { Logger } from "@/util/logger";
 import { openFloatingPaneWindow } from "./floating-pane-open";
 import { removeTornOffPane, rollBackPaneTearOff, type PaneTearOff } from "./pane-tearoff";
@@ -38,6 +40,7 @@ type PaneTearOffResult = "torn-off" | "rolled-back" | "failed";
 
 export async function tearOffPane(req: PaneTearOffRequest): Promise<PaneTearOffResult> {
     const { pane, sourceTabId, sourceWsId } = req;
+    if (!(await askBeforeMoving(pane.members))) return "failed"; // nothing moved
     // Measured BEFORE TearOffBlock: that move takes the pane's element out of the page.
     const { width, height } = measureSourcePaneSize(pane.blockId);
     const snapshotTaken = req.takeSnapshot?.();
@@ -74,5 +77,6 @@ export async function tearOffPane(req: PaneTearOffRequest): Promise<PaneTearOffR
     // pane left with it, so each goes (stack-safe, the pane with the last).
     const layoutModel = getLayoutModelForStaticTab();
     if (layoutModel) removeTornOffPane(layoutModel, pane.members);
+    paneLeft(pane.members);
     return "torn-off";
 }

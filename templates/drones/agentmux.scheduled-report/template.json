@@ -2,7 +2,7 @@
   "templateVersion": 1,
   "id": "agentmux.scheduled-report",
   "name": "Scheduled report",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "drone",
   "description": "On a schedule, one agent looks into something and writes a short report, and the report is sent to an agent of yours as a message. Change the question first; change the schedule when the first report is not wanted on Monday morning.",
   "params": {

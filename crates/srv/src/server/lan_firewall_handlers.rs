@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! `lan:firewall:setup`: the AgentMux window's button that runs the Windows Firewall setup
-//! (`docs/specs/SPEC_LAN_FIREWALL_SETUP_2026_10_01.md` 4.2).
+//! (`SPEC_LAN_FIREWALL_SETUP_2026_10_01` 4.2).
 //!
 //! **Window-only.** Windows asks the person for administrator permission, and that prompt should follow the person's own
 //! click, never an agent's call. Started only by this command: nothing starts it on its own, and a cancel is not retried.

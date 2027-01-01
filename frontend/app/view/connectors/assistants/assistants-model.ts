@@ -20,14 +20,21 @@ const ASSISTANTS_REFRESH_MS = 20_000;
 const ASSISTANTS_WATCH_MS = 3_000;
 
 /** The things a connection can be allowed to do, in the order they are shown, with the words for each. */
-export const ASSISTANT_SCOPES: readonly { id: string; label: () => string; tip: () => string }[] = [
+export const ASSISTANT_SCOPES: readonly { id: string; label: () => string; tip: () => string; only?: readonly string[] }[] = [
     { id: "tasks", label: () => t("connectors.assistants.scope.tasks"), tip: () => t("connectors.assistants.scope.tasks.tip") },
     { id: "tasks:write", label: () => t("connectors.assistants.scope.tasksWrite"), tip: () => t("connectors.assistants.scope.tasksWrite.tip") },
     { id: "memory:own", label: () => t("connectors.assistants.scope.memoryOwn"), tip: () => t("connectors.assistants.scope.memoryOwn.tip") },
     { id: "memory:brief", label: () => t("connectors.assistants.scope.memoryBrief"), tip: () => t("connectors.assistants.scope.memoryBrief.tip") },
     { id: "message:leader", label: () => t("connectors.assistants.scope.messageLeader"), tip: () => t("connectors.assistants.scope.messageLeader.tip") },
     { id: "status", label: () => t("connectors.assistants.scope.status"), tip: () => t("connectors.assistants.scope.status.tip") },
+    // Off until the person switches it on; offered only for the vendors whose terms were checked for it (the same rule AgentMux Cloud applies).
+    { id: "dreams:propose", label: () => t("connectors.assistants.scope.dreams"), tip: () => t("connectors.assistants.scope.dreams.tip"), only: ["claude"] },
 ];
+
+/** The switches a connection of this vendor is offered. */
+export function scopesOfferedTo(vendor: string): typeof ASSISTANT_SCOPES {
+    return ASSISTANT_SCOPES.filter((s) => !s.only || s.only.includes(vendor));
+}
 
 /** The words for a scope id; an id this build does not know is shown as it is. */
 export function scopeLabel(id: string): string {
@@ -61,6 +68,24 @@ export function ageOf(sinceSec: number, nowMs: number): string {
     return `${Math.floor(s / 86400)}d`;
 }
 
+/** The one line about the assistant brief. Nothing when it has not changed and it was served.
+ *  Never the brief's content. `changed_at` is milliseconds. */
+export function briefStatus(brief: { changed_at: number | null; served: boolean; why_not: string | null }): string | null {
+    const parts: string[] = [];
+    if (brief.changed_at != null) {
+        parts.push(t("connectors.assistants.briefChanged", { when: clockOf(Math.floor(brief.changed_at / 1000)) }));
+    }
+    if (!brief.served && brief.why_not) {
+        const text = brief.why_not.trim();
+        if (text) {
+            const sentence = text.charAt(0).toLocaleUpperCase() + text.slice(1);
+            const ended = sentence.endsWith(".") || sentence.endsWith("!") || sentence.endsWith("?");
+            parts.push(ended ? sentence : `${sentence}.`);
+        }
+    }
+    return parts.length ? parts.join(" ") : null;
+}
+
 /** A local clock time ("2026-12-17 14:05"), from the seconds since 1970 Cloud gives. */
 export function clockOf(sinceSec: number): string {
     const d = new Date(sinceSec * 1000);
@@ -71,6 +96,16 @@ export function clockOf(sinceSec: number): string {
 /** Connected, and the assistant has never called: the vendor has not finished, so the row says it is waiting. */
 export function waitingForAssistant(row: { status: string; last_used_at: number | null }): boolean {
     return row.status === "active" && row.last_used_at == null;
+}
+
+/** Which computer answers the connection's calls. */
+export function answersLine(row: { answers: string; answers_on: string }): string {
+    if (row.answers === "here") return t("connectors.assistants.answers.here");
+    if (row.answers === "this_computer") return t("connectors.assistants.answers.thisComputer");
+    if (row.answers === "none") return t("connectors.assistants.answers.none");
+    return row.answers_on
+        ? t("connectors.assistants.answers.elsewhere", { name: row.answers_on })
+        : t("connectors.assistants.answers.unnamed");
 }
 
 /** What srv answered, without its code ("UNAVAILABLE: sign in to ..." reads "sign in to ..."). */
@@ -84,15 +119,23 @@ export interface AssistantsModel {
     error: Accessor<string>;
     /** The connection being changed now, or empty. */
     busy: Accessor<string>;
+    /** Whether a connection's controls are off: it is being changed, or the list read after its change has not come back. */
+    held: (id: string) => boolean;
+    /** Bump when the person presses Refresh, so what hangs off a row (the tally) reads again too. Timer and shown-again reads do not bump it. */
+    refreshEpoch: Accessor<number>;
     refresh: () => Promise<void>;
     /** Each change answers whether it was made; when it was not, `error()` says why and stays until the next change. */
     pause: (id: string) => Promise<boolean>;
     resume: (id: string) => Promise<boolean>;
     revoke: (id: string) => Promise<boolean>;
     dismiss: (id: string) => Promise<boolean>;
+    /** Makes this computer the one that answers the connection's calls. */
+    answerHere: (id: string) => Promise<boolean>;
     setScopes: (id: string, scopes: string[]) => Promise<boolean>;
     /** Marks the board of a public-only assistant as holding public work only (the person's), or takes the mark away. */
     setPublic: (id: string, on: boolean) => Promise<boolean>;
+    /** Chooses which of this computer's leader agents receives its messages and may answer it. */
+    setLeader: (id: string, leader: string) => Promise<boolean>;
 }
 
 /**
@@ -105,37 +148,58 @@ export function createAssistantsModel(visible: () => boolean, watching: () => bo
     const [shown, setShown] = createStore<{ list: AssistantList | null }>({ list: null });
     const [error, setError] = createSignal("");
     const [busy, setBusy] = createSignal("");
+    // The rows whose change went through but whose list could not be read after it: what is on screen for them is the
+    // list as it was, so their controls stay off until a read succeeds.
+    const [unread, setUnread] = createSignal<string[]>([]);
+    const [refreshEpoch, setRefreshEpoch] = createSignal(0);
 
-    const read = async (wake: boolean) => {
+    // Only the read that started last may show its answer: one that began before a change and lands after it holds the
+    // list as it was, and would put the old scopes back on screen. A read answers its number: the list on screen is at least
+    // as new as it once `shownRead` has reached that number.
+    let latestRead = 0;
+    let shownRead = 0;
+    const read = async (wake: boolean): Promise<number> => {
+        const mine = ++latestRead;
         try {
-            setShown("list", reconcile(await RpcApi.ListAssistantsCommand(TabRpcClient, wake ? { refresh: true } : null), { key: "id" }));
+            const next = await RpcApi.ListAssistantsCommand(TabRpcClient, wake ? { refresh: true } : null);
+            if (mine !== latestRead) return mine;
+            shownRead = mine;
+            setShown("list", reconcile(next, { key: "id" }));
+            setUnread([]);
             setError("");
         } catch (e) {
-            setError(plainError(e));
+            if (mine === latestRead) setError(plainError(e));
         }
+        return mine;
     };
 
     createEffect(() => {
         if (!visible()) return;
         void read(false);
-        const timer = window.setInterval(() => void read(false), watching() ? ASSISTANTS_WATCH_MS : ASSISTANTS_REFRESH_MS);
+        // A change reads the list itself when it is done: a poll that began inside it would land on the list as it was.
+        const timer = window.setInterval(() => { if (busy() === "") void read(false); }, watching() ? ASSISTANTS_WATCH_MS : ASSISTANTS_REFRESH_MS);
         onCleanup(() => window.clearInterval(timer));
     });
 
-    // A change, then the list again with a wake, so the computer's gate holds what the person just set. The reason a change
-    // failed is shown after that read: a read that succeeds clears the error, and must not clear this one.
+    // A change, then the list again with a wake, so the computer's gate holds what the person just set. The row stays busy
+    // until that read has landed: a switch built from the row on screen must not be sent while the row still shows the
+    // list as it was. The reason a change failed is shown after that read: a read that succeeds clears the error, and
+    // must not clear this one.
     const change = async (id: string, run: () => Promise<unknown>): Promise<boolean> => {
         setBusy(id);
         setError("");
         let failure = "";
         try {
-            await run();
-        } catch (e) {
-            failure = plainError(e);
+            try {
+                await run();
+            } catch (e) {
+                failure = plainError(e);
+            }
+            const mine = await read(true);
+            if (shownRead < mine) setUnread((rows) => [...rows, id]);
         } finally {
             setBusy("");
         }
-        await read(true);
         if (failure) setError(failure);
         return !failure;
     };
@@ -145,12 +209,19 @@ export function createAssistantsModel(visible: () => boolean, watching: () => bo
         list: () => shown.list,
         error,
         busy,
-        refresh: () => read(true),
+        held: (id) => busy() === id || unread().includes(id),
+        refreshEpoch,
+        refresh: () => {
+            setRefreshEpoch((n) => n + 1);
+            return read(true).then(() => {});
+        },
         pause: act("pause"),
         resume: act("resume"),
         revoke: act("revoke"),
         dismiss: act("dismiss"),
+        answerHere: act("answer_here"),
         setPublic: (id, on) => act(on ? "public" : "private")(id),
+        setLeader: (id, leader) => change(id, () => RpcApi.AssistantActCommand(TabRpcClient, { id, action: "leader", leader })),
         setScopes: (id, scopes) => change(id, () => RpcApi.AssistantScopesCommand(TabRpcClient, { id, scopes })),
     };
 }

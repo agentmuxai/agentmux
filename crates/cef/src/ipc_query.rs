@@ -8,7 +8,7 @@
 //! connections to the host. The browser panes' rect batch
 //! (`browser_panes_set_rects`: one per window per frame while a pane border or
 //! the window is dragged) paid it on every frame, so a pane's body trailed the
-//! chrome drawn around it (ANALYSIS_BROWSER_PANE_RESIZE_ARCHITECTURE_2026_10_06.md
+//! chrome drawn around it (ANALYSIS_BROWSER_PANE_RESIZE_ARCHITECTURE_2026_10_06
 //! §5.1, "Transport"; task #46447).
 //!
 //! This module runs that command over cef-rs's message router instead. The

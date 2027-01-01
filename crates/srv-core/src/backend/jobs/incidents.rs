@@ -484,8 +484,11 @@ impl Incidents {
 
     /// The run's `links.kanban_task`: the incident's task.
     fn link_run(&self, run_id: &str, incident: &JobIncident) {
-        let Some(num) = incident.task_num else { return };
-        let link = json!({ "kanban_task": { "id": incident.work_id, "num": num } });
+        if incident.work_id.is_empty() {
+            return;
+        }
+        // No number for a task moved to another board.
+        let link = json!({ "kanban_task": { "id": incident.work_id, "num": incident.task_num } });
         if let Err(e) = self.store.job_run_add_links(run_id, &link) {
             tracing::warn!(run_id, error = %e, "jobs: couldn't link a run to its incident");
         }
@@ -557,7 +560,7 @@ pub fn owning_leader(mstore: Option<&Arc<Store>>, job: &CronJob) -> Option<Leade
     }
     let mstore = mstore?;
     let name_of = |uid: &str| mstore.agent_def_get(uid).ok().flatten().map(|d| d.name);
-    let lead = crate::backend::agent_seat::effective_seat_by_id(mstore, owner).and_then(|s| s.lead);
+    let lead = crate::backend::agent_seat::primary_lead_of(mstore, owner);
     let uid = lead.filter(|l| name_of(l).is_some()).unwrap_or_else(|| owner.to_string());
     let name = name_of(&uid)?;
     Some(Leader { uid, name })
@@ -616,7 +619,7 @@ pub fn failure_words(run: &JobRun) -> String {
 
 /// The task's title: the job's name and how it failed.
 pub fn task_title(run: &JobRun) -> String {
-    format!("Job failed: {} ({})", one_line(&run.job_name), failure_words(run))
+    format!("Drone failed: {} ({})", one_line(&run.job_name), failure_words(run))
 }
 
 fn one_line(text: &str) -> String {
@@ -659,7 +662,7 @@ pub fn task_body(run: &JobRun) -> String {
     }
     lines.push(String::new());
     lines.push(format!(
-        "Every run of the job is in Warden > Jobs > {}. While the job keeps failing, each failure is added to this \
+        "Every run of the job is in Drone > Runs, under {}. While the job keeps failing, each failure is added to this \
          task's history; its next success adds \"recovered\", and the task stays open for you to finish.",
         one_line(&run.job_name)
     ));
@@ -671,7 +674,7 @@ pub fn task_body(run: &JobRun) -> String {
 pub fn note_text(run: &JobRun, task_num: Option<i64>) -> String {
     let task = task_num.map(|n| format!(" Kanban #{n} is yours to look into.")).unwrap_or_default();
     format!(
-        "[AgentMux] Job \"{}\" failed at {} ({}).{task} Its runs are in Warden > Jobs.",
+        "[AgentMux] Job \"{}\" failed at {} ({}).{task} Its runs are in Drone > Runs.",
         quote_in_system_note(&run.job_name),
         clock(failed_at(run)),
         failure_words(run)

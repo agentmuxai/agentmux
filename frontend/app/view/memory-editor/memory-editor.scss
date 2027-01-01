@@ -58,6 +58,13 @@
     align-items: center;
     flex-wrap: wrap;
     gap: var(--space-1-5);
+
+    // A pane narrower than an option ("Every host on the network") wraps its words instead of letting it run past
+    // the edge.
+    .ui-segmented-option {
+        white-space: normal;
+        text-align: center;
+    }
 }
 
 // A switch with its words, in the actions row: "Share with limited providers (2 of 7 shared)".

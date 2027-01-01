@@ -22,6 +22,7 @@ import { sameMachine } from "./same-machine";
 import { StatusChip } from "./StatusChip";
 import { HostFacts, HostIdentity, LanRows, MuxBusCloud, PortRows, ProcessRows } from "./host-popover-parts";
 import { NetworkSettingsLink, PublishPresenceRow, ThisComputerRows } from "./host-popover-network";
+import { AwayRows } from "./host-popover-away";
 import { serverCapIs } from "@/app/store/server-caps";
 import { createHostPanel, setNetworkSetting, type HostInfo, type HostPopoverPanelProps } from "./host-popover-state";
 import { t as tr } from "@/app/i18n/i18n";
@@ -77,7 +78,10 @@ const HostPopoverPanel = (props: HostPopoverPanelProps): JSX.Element => {
                 lanDiscoveryEnabled={props.lanDiscoveryEnabled}
             />
 
-            <PublishPresenceRow p={props} />
+            <Show when={!serverCapIs("relay.connect", "no")}>
+                <PublishPresenceRow p={props} />
+            </Show>
+            <AwayRows />
             <MuxBusCloud p={props} t={t} />
             <NetworkSettingsLink p={props} />
 
@@ -160,8 +164,8 @@ const HostPopover = (): JSX.Element => {
                 aria-expanded={popoverOpen()}
                 onClick={handleClick}
             >
-                <span class="status-hostname">
-                    {getHostName()}
+                <span class="status-hostname sb" data-field="host">
+                    <span class="sb-l">{getHostName()}</span>
                 </span>
                 {/* Always one of several states (ConnectIndicators.tsx). */}
                 <LanDiamond indicator={lanIndicator()} />

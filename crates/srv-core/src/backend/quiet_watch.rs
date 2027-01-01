@@ -111,14 +111,39 @@ struct Episode {
     told_at: Option<u64>,
 }
 
+/// How much later than its time a sweep must come to mean the computer slept.
+const SLEPT_AFTER: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// How long this computer slept between a sweep at `last_ms` and one at `now_ms`, when sweeps come `every` so often: 0
+/// for one that was on time, or for the first.
+pub fn time_asleep(last_ms: Option<u64>, now_ms: u64, every: std::time::Duration) -> u64 {
+    let gap = last_ms.map_or(0, |last| now_ms.saturating_sub(last));
+    let every = every.as_millis() as u64;
+    if gap > every + SLEPT_AFTER.as_millis() as u64 {
+        gap - every
+    } else {
+        0
+    }
+}
+
 /// The quiet episodes of the agents that owe work, by agent.
 #[derive(Debug, Default)]
 pub struct Watch {
     episodes: HashMap<String, Episode>,
     last_nudge: HashMap<String, u64>,
+    looked_at: Option<u64>,
 }
 
 impl Watch {
+    /// A sweep starts at `now_ms`. Time the computer slept is not the agents' silence, so every clock is moved past it.
+    pub fn look(&mut self, now_ms: u64) {
+        let asleep = time_asleep(self.looked_at.replace(now_ms), now_ms, SWEEP_EVERY);
+        for ep in self.episodes.values_mut() {
+            ep.activity_at += asleep;
+            ep.nudged_at = ep.nudged_at.map(|at| at + asleep);
+        }
+    }
+
     /// The next step for the agent `key` at `now_ms`, or `None`. Call it once a sweep for each agent that owes
     /// work and can be called quiet (see [`callable`]).
     pub fn step(&mut self, key: &str, reading: Reading, lim: &Limits, now_ms: u64) -> Option<Action> {
@@ -263,8 +288,8 @@ fn mute_for_clock(def_id: &str, now_ms: u64) -> Option<Mute> {
 /// Whether `caller` leads `target` (both agent uids): it is the lead of the target's seat, which for a spawned worker is
 /// the agent that spawned it. Only a lead may mute.
 pub fn leads(mstore: &Store, caller: &str, target: &str) -> bool {
-    let seat_lead = crate::backend::agent_seat::effective_seat_by_id(mstore, target).and_then(|seat| seat.lead);
-    seat_lead.as_deref() == Some(caller) || crate::backend::agent_seat::worker_of(mstore, target).as_deref() == Some(caller)
+    // Only the primary lead mutes.
+    crate::backend::agent_seat::lead_relation(mstore, caller, target).is_primary() || crate::backend::agent_seat::worker_of(mstore, target).as_deref() == Some(caller)
 }
 
 /// When the newest of the tasks the agent holds moved (unix ms; 0 for none). An urgent message sent to it is not
@@ -522,6 +547,7 @@ fn with_asked(mut held: Vec<OwedTask>, asked: Vec<OwedTask>) -> Vec<OwedTask> {
 
 /// One look at every agent that owes work.
 pub fn sweep(watch: &mut Watch, mstore: &Store, work: &Store, filestore: &FileStore, config: &ConfigState, now_ms: u64) {
+    watch.look(now_ms);
     let Some(lim) = limits_from(&config.get_settings().extra) else {
         watch.retain(&HashSet::new());
         QUIET.lock().clear();
@@ -600,8 +626,17 @@ fn turn_was_cancelled(block_id: &str) -> bool {
     crate::backend::blockcontroller::get_controller(block_id).and_then(|c| c.turn_tracker()).and_then(|t| t.last_end()) == Some(TurnEnd::Cancelled)
 }
 
+/// When each agent was last nudged (unix ms), by definition id, for whoever else would send it a note.
+static NUDGED: std::sync::LazyLock<parking_lot::Mutex<HashMap<String, u64>>> = std::sync::LazyLock::new(Default::default);
+
+/// When the sweep last nudged the agent `def_id`, if it has.
+pub fn nudged_ms(def_id: &str) -> Option<u64> {
+    NUDGED.lock().get(def_id).copied()
+}
+
 fn nudge(def_id: &str, block_id: &str, tasks: &[OwedTask], quiet_minutes: u64) {
     let Some(target) = notes::note_target(block_id) else { return };
+    NUDGED.lock().insert(def_id.to_string(), agentmux_common::time::now_ms_u64());
     let text = format!("[AgentMux] {}", crate::backend::reactive::sanitize::quote_in_system_note(&nudge_text(tasks, quiet_minutes)));
     match crate::backend::reactive::get_global_handler().deliver_system_note(&target, &text) {
         Ok(()) => tracing::info!(def_id, "quiet agent nudged"),
@@ -625,7 +660,7 @@ fn background_label(block_id: &str, now_ms: u64) -> String {
 fn tell(mstore: &Store, filestore: &FileStore, config: &ConfigState, def: &AgentDefinition, block_id: &str, tasks: &[OwedTask], running: bool, cancelled: bool, idle_minutes: u64, now_ms: u64) -> bool {
     let filers: Vec<String> = tasks.iter().map(|t| t.filer_uid.clone()).collect();
     let watchers = watcher_panes(mstore, &def.id, &filers);
-    let remote_lead = crate::backend::agent_seat::effective_seat_by_id(mstore, &def.id).and_then(|seat| seat.lead).filter(|lead| crate::backend::agent_seat::is_remote_lead(lead));
+    let remote_lead = crate::backend::agent_seat::primary_lead_of(mstore, &def.id).filter(|lead| crate::backend::agent_seat::is_remote_lead(lead));
     if watchers.is_empty() && remote_lead.is_none() {
         return false;
     }
@@ -641,6 +676,8 @@ fn tell(mstore: &Store, filestore: &FileStore, config: &ConfigState, def: &Agent
             agent: def.id.clone(),
             text: crate::backend::reactive::sanitize::quote_in_system_note(&body),
             held_key: Some(format!("quiet:{}", def.id)),
+            about: None,
+            closing: false,
         };
         super::note_outbox::queue(mstore, config, &watchers, &line, now_ms);
         true
@@ -664,6 +701,53 @@ fn told_both(has_local: bool, local: impl FnOnce() -> bool, remote: impl FnOnce(
     }
     remote();
     true
+}
+
+/// How long a `waiting` or `blocked` status line counts as saying what the agent waits for.
+const LINE_SAYS_WHY_MS: u64 = 24 * 60 * 60_000;
+
+/// An agent that holds a claimed task, has done nothing for a while, and does not say what it waits for.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct IdleHolder {
+    pub agent: String,
+    pub idle_minutes: u64,
+    /// The numbers of the tasks it holds.
+    pub tasks: Vec<i64>,
+}
+
+/// How long the agent has been idle, when that is past `min_ms`, no turn is running and its line does not say why.
+/// With a command of its own still running it gets the quiet watch's longer time.
+pub fn idle_unexplained(reading: &Reading, line: Option<&live_phrase::Declared>, now_ms: u64, min_ms: u64) -> Option<u64> {
+    let says_why = line.is_some_and(|l| {
+        l.src == live_phrase::SRC_AGENT && matches!(l.state.as_deref(), Some("waiting" | "blocked")) && now_ms.saturating_sub(l.at_ms) <= LINE_SAYS_WHY_MS
+    });
+    let min_ms = if reading.background { min_ms.saturating_mul(BACKGROUND_FACTOR) } else { min_ms };
+    let idle = now_ms.saturating_sub(reading.activity_ms);
+    (!says_why && !reading.turn_active && reading.activity_ms > 0 && idle > min_ms).then_some(idle)
+}
+
+/// Every open agent that holds a claimed task and is [`idle_unexplained`]. A failed read is an error, never an
+/// empty list. Blocking reads.
+pub fn idle_holders(mstore: &Store, work: &Store, now_ms: u64, min_ms: u64) -> Result<Vec<IdleHolder>, String> {
+    let claimed = work.work_claimed_list(now_ms as i64).map_err(|e| format!("couldn't read the claimed tasks: {e}"))?;
+    let claimed = claimed_by_holder(&claimed);
+    let defs = mstore.agent_def_list().map_err(|e| format!("couldn't read the agents: {e}"))?;
+    let panes = first_pane_by_def(mstore);
+    let held = defs.iter().filter_map(|def| {
+        let block_id = panes.get(&def.id)?;
+        let tasks = owed_by(&claimed, def);
+        if tasks.is_empty() {
+            return None;
+        }
+        let state = crate::backend::agent_state::current_state(mstore, block_id);
+        let reading = read(mstore, block_id, def, &tasks, state, now_ms, false)?;
+        let status = mstore.get::<crate::backend::obj::Block>(block_id).ok().flatten().map(|b| b.meta).unwrap_or_default();
+        let idle = idle_unexplained(&reading, live_phrase::declared_of(&status).as_ref(), now_ms, min_ms)?;
+        let mut nums: Vec<i64> = tasks.iter().map(|t| t.num).collect();
+        nums.dedup();
+        Some(IdleHolder { agent: def.name.clone(), idle_minutes: idle / 60_000, tasks: nums })
+    });
+    Ok(held.collect())
 }
 
 #[cfg(test)]

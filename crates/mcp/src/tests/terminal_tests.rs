@@ -248,6 +248,15 @@ fn a_prompt_is_recognised_per_shell() {
     assert!(at_prompt("user@host:~/x$ ", ShellFamily::Posix));
     assert!(at_prompt("# ", ShellFamily::Posix));
     assert!(at_prompt("~/x ❯", ShellFamily::Posix));
+    assert!(at_prompt("out\n➜  agentmux", ShellFamily::Posix));
+    assert!(at_prompt("➜  agentmux git:(main)", ShellFamily::Posix));
+    assert!(at_prompt("➜  ~ ", ShellFamily::Posix));
+    assert!(at_prompt("➜  agentmux git:(main) ✗", ShellFamily::Posix));
+    // A command typed at that prompt and still running is not a prompt.
+    assert!(!at_prompt("➜  agentmux sleep 10", ShellFamily::Posix));
+    assert!(!at_prompt("➜  agentmux ./build.sh", ShellFamily::Posix));
+    assert!(!at_prompt("➜  agentmux git:(main) make", ShellFamily::Posix));
+    assert!(!at_prompt("➜ ", ShellFamily::Posix));
     assert!(!at_prompt("Compiling crate", ShellFamily::Posix));
     assert!(!at_prompt("", ShellFamily::Posix));
 }
@@ -439,6 +448,7 @@ async fn a_background_run_starts_a_job_and_says_how_to_wait_for_it() {
     )
     .unwrap();
     assert_eq!((said["terminal"].as_str(), said["kind"].as_str()), (Some("sh-bg-1"), Some("background")));
+    assert_eq!(said["shell"].as_str(), Some("the remote host's login shell"), "{said}");
     assert!(said["note"].as_str().unwrap().starts_with("Runs as a background job; its output streams into a shell row in this conversation. wait with until \"exit\""), "{said}");
     let seen = srv.seen.lock().unwrap().clone();
     assert_eq!(seen.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(), ["/api/v1/shell/create"]);
@@ -485,9 +495,40 @@ fn only_the_forms_a_shell_does_not_expand_are_flagged() {
         ["$env:TOKEN".to_string(), "%TOKEN%".to_string()]
     );
     // A form a child shell the command starts would expand is not flagged:
-    // PowerShell reads $env:NAME under any outer shell, bash reads $NAME under cmd.exe.
+    // PowerShell reads $env:NAME (quoting permitting, below), bash reads $NAME under cmd.exe.
     assert!(unexpanded_forms("pwsh -Command \"deploy $env:API_KEY\"", &names, JobShell::Cmd).is_empty());
-    assert!(unexpanded_forms("pwsh -Command \"deploy $env:API_KEY\"", &names, JobShell::Posix).is_empty());
+    // Under a POSIX outer shell, double-quoted $env: is expanded by sh itself ($env
+    // goes empty, PowerShell sees `:API_KEY`), so it is flagged; single-quoted it
+    // reaches PowerShell intact and is exempt.
+    assert_eq!(
+        unexpanded_forms("pwsh -Command \"deploy $env:API_KEY\"", &names, JobShell::Posix),
+        ["$env:API_KEY".to_string()]
+    );
+    // A backslash-escaped dollar survives the POSIX outer shell, including
+    // inside double quotes, so PowerShell receives the expression intact.
+    assert!(unexpanded_forms("pwsh -Command \"deploy \\$env:API_KEY\"", &names, JobShell::Posix).is_empty());
+    assert_eq!(
+        unexpanded_forms("pwsh -Command \"deploy \\\\$env:API_KEY\"", &names, JobShell::Posix),
+        ["$env:API_KEY".to_string()]
+    );
+    assert!(unexpanded_forms("pwsh -Command 'deploy $env:API_KEY'", &names, JobShell::Posix).is_empty());
+    // Single quotes inside a double-quoted argument are literal there, not quoting:
+    // sh still expands $env inside the double quotes, so the reference is flagged.
+    assert_eq!(
+        unexpanded_forms("pwsh -Command \"Write-Host '$env:API_KEY'\"", &names, JobShell::Posix),
+        ["$env:API_KEY".to_string()]
+    );
+    // A real single-quoted span after a double-quoted one is still a span.
+    assert!(unexpanded_forms("pwsh -Command \"x\" 'deploy $env:API_KEY'", &names, JobShell::Posix).is_empty());
+    assert_eq!(
+        unexpanded_forms("pwsh -Command deploy $env:API_KEY", &names, JobShell::Posix),
+        ["$env:API_KEY".to_string()]
+    );
+    // One protected and one unprotected occurrence: still flagged.
+    assert_eq!(
+        unexpanded_forms("pwsh -Command 'deploy $env:API_KEY' \"$env:API_KEY\"", &names, JobShell::Posix),
+        ["$env:API_KEY".to_string()]
+    );
     assert!(unexpanded_forms("bash -c \"deploy $API_KEY\"", &names, JobShell::Cmd).is_empty());
     assert!(unexpanded_forms("cmd /c \"deploy %API_KEY%\"", &names, JobShell::Posix).is_empty());
     // Only a shell in command position counts: a shell name as an argument or path starts nothing.
@@ -500,6 +541,36 @@ fn only_the_forms_a_shell_does_not_expand_are_flagged() {
         ["$API_KEY".to_string()]
     );
     assert!(unexpanded_forms("make && pwsh -Command \"deploy $env:API_KEY\"", &names, JobShell::Cmd).is_empty());
+    // A child shell exempts only its own step: placeholders in other steps run
+    // under the outer shell, which never hands them to that child.
+    assert_eq!(
+        unexpanded_forms("bash -c \"echo ready\" && deploy $API_KEY", &names, JobShell::Cmd),
+        ["$API_KEY".to_string()]
+    );
+    assert_eq!(
+        unexpanded_forms("deploy $API_KEY && bash -c \"echo $API_KEY\"", &names, JobShell::Cmd),
+        ["$API_KEY".to_string()]
+    );
+    assert!(unexpanded_forms("deploy stamped && bash -c \"echo $API_KEY\"", &names, JobShell::Cmd).is_empty());
+    // A separator inside the child shell's own quoted script does not end its step.
+    assert!(unexpanded_forms("bash -c \"cd app && deploy $API_KEY\"", &names, JobShell::Cmd).is_empty());
+    assert!(unexpanded_forms("pwsh -Command \"Get-Date; Write-Host $env:API_KEY\"", &names, JobShell::Cmd).is_empty());
+    assert!(unexpanded_forms("pwsh -Command 'cd app; deploy $env:API_KEY'", &names, JobShell::Posix).is_empty());
+    // The scan follows the outer shell's quoting: under cmd.exe an apostrophe is
+    // ordinary text, so the && after it still separates steps and the bash step
+    // keeps its exemption; a placeholder in the echo step stays flagged.
+    assert!(unexpanded_forms("echo don't && bash -c \"deploy $API_KEY\"", &names, JobShell::Cmd).is_empty());
+    assert_eq!(
+        unexpanded_forms("echo don't && deploy $API_KEY", &names, JobShell::Cmd),
+        ["$API_KEY".to_string()]
+    );
+    // An unbalanced quote makes the rest of the line one step under that quote:
+    // flagged where the outer shell expands it, exempt where the child still gets it.
+    assert_eq!(
+        unexpanded_forms("pwsh -Command \"deploy $env:API_KEY", &names, JobShell::Posix),
+        ["$env:API_KEY".to_string()]
+    );
+    assert!(unexpanded_forms("bash -c \"deploy $API_KEY", &names, JobShell::Cmd).is_empty());
     // ...but the child only rescues its own forms: pwsh does not read a bare $NAME from the environment.
     assert_eq!(
         unexpanded_forms("pwsh -Command \"deploy $API_KEY\"", &names, JobShell::Cmd),
@@ -511,6 +582,19 @@ fn only_the_forms_a_shell_does_not_expand_are_flagged() {
         unexpanded_forms("deploy $API_KEY_2 $API_KEY", &names, JobShell::Cmd),
         ["$API_KEY".to_string()]
     );
+    // A form starting right after another $ is no placeholder: the second $ starts no reference, so the name after it is literal.
+    assert!(unexpanded_forms("echo $$API_KEY $${TOKEN}", &names, JobShell::Cmd).is_empty());
+    assert_eq!(
+        unexpanded_forms("echo $$API_KEY $API_KEY", &names, JobShell::Cmd),
+        ["$API_KEY".to_string()]
+    );
+    // Parity decides which dollar of a run a pair consumes: in $$$NAME the first $$ is the pair and the
+    // third $ starts the reference; in $$$$NAME the form's $ is the second half of the second pair.
+    assert_eq!(unexpanded_forms("echo $$$API_KEY", &names, JobShell::Cmd), ["$API_KEY".to_string()]);
+    assert_eq!(unexpanded_forms("echo $$$env:API_KEY", &names, JobShell::Cmd), ["$env:API_KEY".to_string()]);
+    assert!(unexpanded_forms("echo $$$$API_KEY", &names, JobShell::Cmd).is_empty());
+    // An escaped first dollar pairs with nothing, so the form at the second dollar is a reference.
+    assert_eq!(unexpanded_forms("echo \\$$API_KEY", &names, JobShell::Cmd), ["$API_KEY".to_string()]);
     // The right form for the shell, and names nobody was given, are not flagged.
     assert!(unexpanded_forms("deploy $API_KEY ${TOKEN}", &names, JobShell::Posix).is_empty());
     assert!(unexpanded_forms("deploy %API_KEY%", &names, JobShell::Cmd).is_empty());

@@ -13,12 +13,14 @@ const h = vi.hoisted(() => ({
     openVault: vi.fn(),
     openExternal: vi.fn(),
     openAgent: vi.fn(),
+    pushNotification: vi.fn(),
 }));
 vi.mock("@/app/util/reveal-block", () => ({ revealBlock: (...a: unknown[]) => h.revealBlock(...a) }));
 vi.mock("@/app/view/settings/open-settings", () => ({ openSettingsAt: (...a: unknown[]) => h.openSettingsAt(...a) }));
 vi.mock("@/app/view/vault/open-vault", () => ({ openVault: (...a: unknown[]) => h.openVault(...a) }));
 vi.mock("@/util/app-api", () => ({ getApi: () => ({ openExternal: (...a: unknown[]) => h.openExternal(...a) }) }));
 vi.mock("@/app/store/agent-runtime-live", () => ({ openAgentInActiveTab: (...a: unknown[]) => h.openAgent(...a) }));
+vi.mock("@/app/store/flash-notifications", () => ({ pushNotification: (...a: unknown[]) => h.pushNotification(...a) }));
 
 import { durableActionJson, durableLabelKey, parseDurableAction, runDurableAction, targetExists, type DurableAction } from "./durable-action";
 
@@ -98,6 +100,15 @@ describe("runDurableAction", () => {
         expect(h.openAgent).toHaveBeenCalledWith({ agent_id: "ann", name: "Ann" });
         await runDurableAction({ kind: "go-to-agent", agentId: "bob" });
         expect(h.openAgent).toHaveBeenLastCalledWith({ agent_id: "bob", name: "bob" });
+        expect(h.pushNotification).not.toHaveBeenCalled();
+    });
+
+    it("says why in a toast when srv refuses to open the agent", async () => {
+        h.openAgent.mockResolvedValue("the agent is not running");
+        await runDurableAction({ kind: "go-to-agent", agentId: "ann", name: "Ann" });
+        expect(h.pushNotification).toHaveBeenCalledWith(
+            expect.objectContaining({ type: "error", title: "Couldn't open Ann", message: "the agent is not running" }),
+        );
     });
 
     it("opens the version panel for the update", async () => {

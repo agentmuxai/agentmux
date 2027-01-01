@@ -45,6 +45,15 @@
     }
   },
   {
+    "event": "agent-words-returned",
+    "payloadTs": {
+      "imports": [
+        "WordsReturnedEvent"
+      ],
+      "name": "WordsReturnedEvent"
+    }
+  },
+  {
     "event": "agent:endpoint-notice",
     "payloadTs": {
       "imports": [
@@ -549,6 +558,13 @@
     }
   },
   {
+    "event": "debug:attach:changed",
+    "payloadTs": {
+      "imports": [],
+      "name": "null"
+    }
+  },
+  {
     "event": "deeplink:open",
     "payloadTs": {
       "imports": [
@@ -615,6 +631,24 @@
         "PathChangedEvent"
       ],
       "name": "PathChangedEvent"
+    }
+  },
+  {
+    "event": "factory:gate",
+    "payloadTs": {
+      "imports": [
+        "FactoryGateEvent"
+      ],
+      "name": "FactoryGateEvent"
+    }
+  },
+  {
+    "event": "factory:limit",
+    "payloadTs": {
+      "imports": [
+        "FactoryLimitEvent"
+      ],
+      "name": "FactoryLimitEvent"
     }
   },
   {
@@ -728,6 +762,15 @@
         "InstallProgressEvent"
       ],
       "name": "InstallProgressEvent"
+    }
+  },
+  {
+    "event": "jekt:waiting",
+    "payloadTs": {
+      "imports": [
+        "JektWaitView"
+      ],
+      "name": "JektWaitView"
     }
   },
   {
@@ -941,6 +984,15 @@
     }
   },
   {
+    "event": "packs:changed",
+    "payloadTs": {
+      "imports": [
+        "PacksChangedEvent"
+      ],
+      "name": "PacksChangedEvent"
+    }
+  },
+  {
     "event": "pane:agentopened",
     "payloadTs": {
       "imports": [
@@ -965,15 +1017,6 @@
         "PeopleChangedEvent"
       ],
       "name": "PeopleChangedEvent"
-    }
-  },
-  {
-    "event": "pinasks",
-    "payloadTs": {
-      "imports": [
-        "PinAsksEvent"
-      ],
-      "name": "PinAsksEvent"
     }
   },
   {
@@ -1059,6 +1102,15 @@
         "SensitiveView"
       ],
       "name": "SensitiveView"
+    }
+  },
+  {
+    "event": "sensitive:unknown",
+    "payloadTs": {
+      "imports": [
+        "SensitiveUnknownEvent"
+      ],
+      "name": "SensitiveUnknownEvent"
     }
   },
   {

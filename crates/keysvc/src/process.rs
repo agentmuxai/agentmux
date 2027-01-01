@@ -8,23 +8,30 @@ use crate::handle::Owned;
 use agentmux_common::keysvc::registry::Identity;
 use windows_sys::Win32::Foundation::{FILETIME, WAIT_TIMEOUT};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, Thread32First, Thread32Next, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
-    TH32CS_SNAPTHREAD, THREADENTRY32,
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, Thread32First, Thread32Next,
+    PROCESSENTRY32W, TH32CS_SNAPPROCESS, TH32CS_SNAPTHREAD, THREADENTRY32,
 };
 use windows_sys::Win32::System::Threading::{
-    GetProcessTimes, OpenProcess, OpenThread, ResumeThread, SuspendThread, WaitForSingleObject, INFINITE, PROCESS_QUERY_LIMITED_INFORMATION,
-    THREAD_SUSPEND_RESUME,
+    GetProcessTimes, OpenProcess, OpenThread, ResumeThread, SuspendThread, WaitForSingleObject,
+    INFINITE, PROCESS_QUERY_LIMITED_INFORMATION, THREAD_SUSPEND_RESUME,
 };
 
 /// Which process `process` is, by its id and the time it was created.
 pub fn identity(pid: u32, process: &Owned) -> Option<Identity> {
-    let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+    let zero = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
     let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
     // SAFETY: the four times are live for the call, and `process` is open.
-    if unsafe { GetProcessTimes(process.0, &mut created, &mut exited, &mut kernel, &mut user) } == 0 {
+    if unsafe { GetProcessTimes(process.0, &mut created, &mut exited, &mut kernel, &mut user) } == 0
+    {
         return None;
     }
-    Some(Identity { pid, started: (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime) })
+    Some(Identity {
+        pid,
+        started: (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime),
+    })
 }
 
 /// The identity of process `pid`, if it can be opened for a query.
@@ -66,7 +73,9 @@ pub fn parent_pid(pid: u32) -> Option<u32> {
 /// Whether `pid` has not yet run: it has one thread and that thread is suspended. A thread is suspended when asking to
 /// suspend it again says its count was already above zero; the extra suspend is undone at once.
 pub fn is_suspended(pid: u32) -> bool {
-    let Some(all) = snapshot(TH32CS_SNAPTHREAD) else { return false };
+    let Some(all) = snapshot(TH32CS_SNAPTHREAD) else {
+        return false;
+    };
     // SAFETY: an all-zero entry with its size set is what the calls ask for.
     let mut entry: THREADENTRY32 = unsafe { std::mem::zeroed() };
     entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
@@ -82,7 +91,9 @@ pub fn is_suspended(pid: u32) -> bool {
     }
     let [thread] = threads[..] else { return false };
     // SAFETY: opens the one thread to suspend and resume it; the handle is closed by `Owned`.
-    let Some(thread) = Owned::valid(unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, thread) }) else { return false };
+    let Some(thread) = Owned::valid(unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, thread) }) else {
+        return false;
+    };
     // SAFETY: the thread is open with the right to suspend and resume it.
     let before = unsafe { SuspendThread(thread.0) };
     if before == u32::MAX {
@@ -101,7 +112,10 @@ mod tests {
     const CREATE_SUSPENDED: u32 = 0x4;
 
     fn cmd() -> String {
-        format!("{}\\System32\\cmd.exe", std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into()))
+        format!(
+            "{}\\System32\\cmd.exe",
+            std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into())
+        )
     }
 
     #[test]
@@ -117,7 +131,11 @@ mod tests {
 
     #[test]
     fn a_child_started_suspended_is_suspended_until_it_is_resumed_and_its_parent_is_this_process() {
-        let mut child = std::process::Command::new(cmd()).args(["/c", "exit"]).creation_flags(CREATE_SUSPENDED).spawn().unwrap();
+        let mut child = std::process::Command::new(cmd())
+            .args(["/c", "exit"])
+            .creation_flags(CREATE_SUSPENDED)
+            .spawn()
+            .unwrap();
         assert_eq!(parent_pid(child.id()), Some(std::process::id()));
         assert!(is_suspended(child.id()));
         assert!(is_suspended(child.id()), "asking does not change it");

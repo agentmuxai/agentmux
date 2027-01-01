@@ -21,6 +21,7 @@ fn row(msg: &str) -> Row {
         pin_chain: None,
         pin_action: None,
         told: false,
+        tell: None,
     }
 }
 
@@ -132,4 +133,39 @@ fn a_full_outbox_still_takes_a_message_that_already_has_its_entry() {
     assert!(!room_for(Some(&store), "msg-new-0001"), "full, and no entry yet: refused");
     assert!(room_for(Some(&store), "msg-fill-0"), "tried on another candidate: the entry it already has is reused");
     assert!(room_for(None, "msg-new-0001"), "no store attached: nothing is kept, so nothing refuses");
+    // The same row ended (kept for asking, no longer live): it no longer counts as an entry the message already has, and
+    // ending it frees its slot, which a new message takes. With the outbox full again, the ended row's message is refused
+    // while a still-live row's message keeps its entry.
+    store.jekt_outbox_put("msg-fill-0", None, Some(T0 + 1), "{}", T0 + 1).unwrap();
+    assert!(room_for(Some(&store), "msg-new-0001"), "the ended row's slot is free again");
+    store.jekt_outbox_put("msg-new-0001", Some(T0), None, "{}", T0 + 2).unwrap();
+    assert!(!room_for(Some(&store), "msg-fill-0"), "an ended row is not a live entry to reuse");
+    assert!(room_for(Some(&store), "msg-new-0001"), "the new live entry is reused");
+}
+
+#[test]
+fn a_row_whose_sender_is_still_to_be_told_stays_due_after_its_verdict() {
+    let store = Store::open_in_memory().unwrap();
+    sent("msg-owed-0001", true);
+    let kept = row("msg-owed-0001");
+    assert!(keep_in(&store, &kept, T0));
+    assert!(jekt_receipts::refused_here("msg-owed-0001", Some("not_paired"), T0 + 1));
+    assert!(owed_in(&store, kept, "refused", T0 + 1));
+    assert!(store.jekt_outbox_due(T0 + 1 + TELL_AGAIN_SECS - 1, 10).unwrap().is_empty());
+    let due = store.jekt_outbox_due(T0 + 1 + TELL_AGAIN_SECS, 10).unwrap();
+    let back: Row = serde_json::from_str(&due[0]).unwrap();
+    assert_eq!((back.tell.as_deref(), back.told), (Some("refused"), false));
+}
+
+#[test]
+fn a_message_still_in_the_outbox_is_sent_again_after_a_restart() {
+    sent("msg-before-0001", true);
+    let mut row = row("msg-before-0001");
+    // As a new process finds it: in the store, and not in the ledger.
+    row.state.msg = "msg-after-restart-0001".into();
+    let store = Store::open_in_memory().unwrap();
+    store.jekt_outbox_put("msg-after-restart-0001", Some(T0 + 6), None, &serde_json::to_string(&row).unwrap(), T0).unwrap();
+    assert_eq!(step("msg-after-restart-0001", T0 + 60), Step::Done, "unknown until restored");
+    restore_all(&store);
+    assert_eq!(step("msg-after-restart-0001", T0 + 60), Step::Send);
 }

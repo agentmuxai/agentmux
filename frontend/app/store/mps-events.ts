@@ -44,6 +44,8 @@ export const WpsEvent = {
     AgentMessageAccepted: "agent-message-accepted",
     // A message reached srv while the agent's process is alive, so it waits for it to end. Payload MessageQueuedEvent.
     AgentMessageQueued: "agent-message-queued",
+    // An agent left a pane: what the person had typed there and nothing had run is in its message box. Payload WordsReturnedEvent.
+    AgentWordsReturned: "agent-words-returned",
     // One message between two agents handled by an srv: ids and times only (Atlas pulses). Payload MessageFlowEvent.
     MessageFlow: "message-flow",
     // A task filed, reassigned, started or handed back: names and numbers only (Atlas lines). Payload TaskFlowEvent.
@@ -162,6 +164,8 @@ export const WpsEvent = {
     AgentReactiveUnregistered: "agent:reactive-unregistered",
     AgentsChanged: "agents:changed",
     DreamsChanged: "dreams:changed",
+    /** A Debug attach began or ended; the status bar's chip reads who is attached again (crates/srv/src/server/debug_attach.rs). */
+    DebugAttachChanged: "debug:attach:changed",
     /** The history of toasts changed; the payload is the unread count (crates/srv/src/server/notifications_handlers.rs). */
     NotificationsChanged: "notifications:changed",
     /** An Audit row was written; the Audit asks `audit.query` for the newest rows (crates/srv-core/src/backend/audit_live.rs). */
@@ -180,10 +184,9 @@ export const WpsEvent = {
     WidgetStorage: "widgetstorage",
     /** Agents' widget install requests waiting for the user: `{ requests }`. */
     WidgetRequests: "widgetrequests",
+    PacksChanged: "packs:changed",
     /** Agents' asks for the go-ahead with a host agent that shares a folder with a container agent: `{ asks }`. */
     FolderOverlapAsks: "folderoverlapasks",
-    /** Agents' asks to move or forget a pin, waiting for the person: `{ asks }`. */
-    PinAsks: "pinasks",
     /** Agents' proposals to add a service to the Jekt registry, waiting for the person: `{ asks }`. */
     ServiceAsks: "serviceasks",
     /** The Vault changed, or agents' requests for entries did: `{ requests, changed_ms }`. */
@@ -226,6 +229,10 @@ export const WpsEvent = {
     DronesChanged: "drones:changed",
     NamedAgentsChanged: "namedagents:changed",
     WorkQueueChanged: "workqueue:changed",
+    /** A factory gate's mark changed (the Factory pane recounts). */
+    FactoryGate: "factory:gate",
+    /** A factory stage crossed its limit or came back under it. */
+    FactoryLimit: "factory:limit",
     // Typed in srv; nothing subscribes to these yet.
     ProcessBrokerStatusChanged: "processbroker:status-changed",
     IdentityNoDirectLinks: "identity:no-direct-links",
@@ -265,10 +272,14 @@ export const WpsEvent = {
     /** A sensitive request's countdown for the person to veto, and its end (crates/srv/src/sagas/sensitive_window.rs). */
     SensitivePending: "sensitive:pending",
     SensitiveCleared: "sensitive:cleared",
+    /** A request that may have happened or not, for the person to look at, and the end of that (crates/srv-core/src/backend/sensitive_restart.rs). */
+    SensitiveUnknown: "sensitive:unknown",
     /** An agent's start of an agent (or another act the person may stop): a one-line notice or a countdown card, and its end (crates/srv/src/sagas/agent_notice.rs). */
     AgentNotice: "agent:notice",
     /** A question srv asks the person in a pane, as a modal over that pane, and its end (crates/srv/src/sagas/pane_confirm.rs). */
     PaneConfirm: "pane:confirm",
+    /** What a pane says about the messages in its agent's lead's hands, and its end (crates/srv-core/src/backend/jekt_wait_panel.rs). */
+    JektWaiting: "jekt:waiting",
     /** An agent that needs the person and the calls of it that wait for an answer, and its end (crates/srv-core/src/backend/turn_gate_panel.rs). */
     TurnGate: "turn:gate",
     /** An agent's deep-link open, handed to the window that carries it out; it answers with deeplink.open.done (crates/srv/src/sagas/deeplink_open.rs). */

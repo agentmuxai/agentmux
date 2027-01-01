@@ -16,6 +16,10 @@ name: Container Agent Image
 # job pushed, as <version>-developer in the same package: a tag in an existing public package needs no new
 # visibility step. docs/specs/SPEC_CONTAINER_AGENT_DEVELOPER_IMAGE_2026_10_29.md section 3.
 
+# Which tags a release run pushes: the version's own (`X.Y.Z`, `X.Y.Z-developer`) and no other. `latest`,
+# `developer` and the `X.Y` tags move after the release is published, in release-core.yml's promote-image-tags job
+# (scripts/promote-image-tags.mjs), so a release that is held, fails or is cancelled leaves them where they were.
+#
 # When it runs: as a job of release-core.yml, after the release gate, for each release;
 # and by hand from main. It used to run on any pushed `v*` tag with the tag's own copy of
 # this file, so a stray or forged tag published the image (and :latest). Now the tag trigger
@@ -49,7 +53,7 @@ on:
   workflow_dispatch:
     inputs:
       tag_latest:
-        description: 'Also publish :latest (a release does so on its own). Run from main.'
+        description: 'Also publish :latest (a release moves it on its own, once published). Run from main.'
         type: boolean
         required: false
         default: false
@@ -81,6 +85,32 @@ jobs:
           ref: main
           sparse-checkout: scripts/release-gate.mjs
           sparse-checkout-cone-mode: false
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          sparse-checkout: scripts/release-gate.mjs
+          sparse-checkout-cone-mode: false
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          sparse-checkout: scripts/release-gate.mjs
+          sparse-checkout-cone-mode: false
+        if: steps.retry_checkout.outcome == 'failure'
 
       - uses: actions/setup-node@v4
         with:
@@ -115,6 +145,32 @@ jobs:
           # The commit the run was created for (the gated release commit; main's tip for a
           # manual run), never the tag name.
           ref: ${{ github.sha }}
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying Checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Checkout
+        uses: actions/checkout@v4
+        with:
+          # The commit the run was created for (the gated release commit; main's tip for a
+          # manual run), never the tag name.
+          ref: ${{ github.sha }}
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Checkout attempt
+        uses: actions/checkout@v4
+        with:
+          # The commit the run was created for (the gated release commit; main's tip for a
+          # manual run), never the tag name.
+          ref: ${{ github.sha }}
+        if: steps.retry_checkout.outcome == 'failure'
 
       - name: Set up QEMU (arm64 cross-compilation)
         uses: docker/setup-qemu-action@v3
@@ -127,11 +183,6 @@ jobs:
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
-          # Was A5AF_PACKAGES_TOKEN, which is the shared a5af admin PAT (21
-          # scopes, no expiry, includes delete_repo). Pushing this repo's own
-          # image to its own org's registry needs none of that: the job
-          # already declares `permissions: packages: write` above, so the
-          # built-in GITHUB_TOKEN is sufficient and expires with the job.
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Image tags
@@ -145,8 +196,6 @@ jobs:
             echo "list<<EOF"
             if [ -n "$VERSION" ]; then
               echo "${REGISTRY}/${IMAGE_NAME}:${VERSION}"
-              echo "${REGISTRY}/${IMAGE_NAME}:${VERSION%.*}"
-              echo "${REGISTRY}/${IMAGE_NAME}:latest"
             else
               echo "${REGISTRY}/${IMAGE_NAME}:dispatch-${SHA::7}"
               if [ "$TAG_LATEST" = "true" ]; then echo "${REGISTRY}/${IMAGE_NAME}:latest"; fi
@@ -157,8 +206,9 @@ jobs:
       # The base images are pulled anonymously from a public registry that limits how often one address may pull, and
       # the runners share addresses: a release's build failed in half a minute on that limit. A build that fails before
       # it could have compiled anything is a pull that was refused, so it is tried once more after a pause; a build
-      # that fails later is a real failure and is not repeated (it would cost another half hour). The base stays
-      # pinned by digest in the Dockerfile, and no credential is added.
+      # that fails later is a real failure and is not repeated (it would cost another half hour). The second attempt
+      # takes the base images from another registry: a limit on the data one has served does not lift in a minute. The
+      # base stays pinned by digest in the Dockerfile, and no credential is added.
       - name: Note the time
         id: began
         run: echo "at=$(date +%s)" >> "$GITHUB_OUTPUT"
@@ -200,12 +250,26 @@ jobs:
             echo "the build failed after ${elapsed}s: a real failure, not tried again"
           fi
 
+      # The same images by the same digests, from Google's mirror of Docker Hub. A Dockerfile that names none from
+      # Amazon's registry gives nothing here, and the second attempt then asks where the first did.
+      - name: Take the base images from another registry
+        id: elsewhere
+        if: steps.retry.outputs.again == 'true'
+        shell: bash
+        run: |
+          {
+            echo 'args<<EOF'
+            sed -nE 's#^ARG (RUST_IMAGE|NODE_IMAGE)=public\.ecr\.aws/docker/#\1=mirror.gcr.io/#p' docker/Dockerfile.agent-agentmux
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
       - name: Build and push (second attempt)
         id: build_again
         if: steps.retry.outputs.again == 'true'
         continue-on-error: true
         uses: docker/build-push-action@v5
         with:
+          build-args: ${{ steps.elsewhere.outputs.args }}
           # Repo root, not docker/ — the mcp-builder stage in
           # Dockerfile.agent-agentmux needs the whole Cargo workspace to
           # build agentmux-mcp/agentmux-bashwrap (#2939 workstream 1). The
@@ -235,7 +299,7 @@ jobs:
         env:
           DIGEST: ${{ steps.build_again.outputs.digest || steps.build.outputs.digest }}
         run: |
-          if ! printf '%s' "$DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+          if ! grep -Eq '^sha256:[0-9a-f]{64}$' <<< "$DIGEST"; then
             echo "::error::the push did not report an image digest ('$DIGEST')"
             exit 1
           fi
@@ -276,6 +340,32 @@ jobs:
           ref: ${{ github.sha }}
           sparse-checkout: docker/Dockerfile.agent-developer
           sparse-checkout-cone-mode: false
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: docker/Dockerfile.agent-developer
+          sparse-checkout-cone-mode: false
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: docker/Dockerfile.agent-developer
+          sparse-checkout-cone-mode: false
+        if: steps.retry_checkout.outcome == 'failure'
       - name: Is there a developer Dockerfile at this commit
         id: check
         run: |
@@ -311,6 +401,28 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying Checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Checkout attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        if: steps.retry_checkout.outcome == 'failure'
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -352,7 +464,7 @@ jobs:
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: |
-          if ! printf '%s' "$DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+          if ! grep -Eq '^sha256:[0-9a-f]{64}$' <<< "$DIGEST"; then
             echo "::error::the push did not report an image digest ('$DIGEST')"
             exit 1
           fi
@@ -360,7 +472,22 @@ jobs:
           touch "/tmp/digests/${DIGEST#sha256:}"
 
       - uses: actions/upload-artifact@v4
+        id: upload_developer_digest
+        continue-on-error: true
         with:
+          name: developer-digest-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+      - name: Wait before retrying uploading developer-digest-${{ matrix.arch }}
+        if: steps.upload_developer_digest.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading developer-digest-${{ matrix.arch }}
+        uses: actions/upload-artifact@v4
+        if: steps.upload_developer_digest.outcome == 'failure'
+        with:
+          overwrite: true
           name: developer-digest-${{ matrix.arch }}
           path: /tmp/digests/*
           if-no-files-found: error
@@ -385,6 +512,32 @@ jobs:
           ref: ${{ github.sha }}
           sparse-checkout: scripts/check-anonymous-pull.sh
           sparse-checkout-cone-mode: false
+        id: checkout_for_the_anonymous_pull_script
+        continue-on-error: true
+      - name: Wait before retrying Checkout (for the anonymous-pull script)
+        if: steps.checkout_for_the_anonymous_pull_script.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Checkout (for the anonymous-pull script)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts/check-anonymous-pull.sh
+          sparse-checkout-cone-mode: false
+        id: retry_checkout_for_the_anonymous_pull_script
+        if: steps.checkout_for_the_anonymous_pull_script.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Checkout (for the anonymous-pull script) attempt
+        if: steps.retry_checkout_for_the_anonymous_pull_script.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Checkout (for the anonymous-pull script) attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts/check-anonymous-pull.sh
+          sparse-checkout-cone-mode: false
+        if: steps.retry_checkout_for_the_anonymous_pull_script.outcome == 'failure'
 
       - uses: actions/download-artifact@v4
         with:
@@ -413,8 +566,6 @@ jobs:
             echo "list<<EOF"
             if [ -n "$VERSION" ]; then
               echo "${REGISTRY}/${IMAGE_NAME}:${VERSION}-developer"
-              echo "${REGISTRY}/${IMAGE_NAME}:${VERSION%.*}-developer"
-              echo "${REGISTRY}/${IMAGE_NAME}:developer"
             else
               echo "${REGISTRY}/${IMAGE_NAME}:dispatch-${SHA::7}-developer"
               if [ "$TAG_LATEST" = "true" ]; then echo "${REGISTRY}/${IMAGE_NAME}:developer"; fi
@@ -444,7 +595,7 @@ jobs:
         run: |
           first="$(printf '%s\n' "$TAGS" | head -n 1)"
           digest="$(docker buildx imagetools inspect "$first" --format '{{json .Manifest}}' | jq -r .digest)"
-          if ! printf '%s' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+          if ! grep -Eq '^sha256:[0-9a-f]{64}$' <<< "$digest"; then
             echo "::error::no index digest for $first ('$digest')"
             exit 1
           fi

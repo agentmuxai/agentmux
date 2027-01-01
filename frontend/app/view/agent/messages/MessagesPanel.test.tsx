@@ -21,6 +21,7 @@ vi.mock("@/app/view/audit/open-audit", () => ({ openAuditAtMessage: openAudit })
 import type { DocumentNode, JektMessageNode } from "@/app/agent-model/node-types";
 import { messagesUnreadFor, resetMessagesUnread } from "@/app/store/messages-unread";
 import { DeclIconButton } from "@/app/element/ui/DeclIconButton";
+import { setKeepAliveBlockDormant } from "@/app/store/block-component-registry";
 import {
     DEFAULT_MESSAGES_STATE,
     messagesHeaderButtons,
@@ -406,10 +407,35 @@ describe("MessagesPanel", () => {
         expect(controls.state().seen).toBeGreaterThan(0);
     });
 
+    it("counts nothing as seen while the pane is not on screen, and counts it once the pane is shown", () => {
+        vi.useFakeTimers();
+        vi.spyOn(document, "hasFocus").mockReturnValue(true);
+        setKeepAliveBlockDormant("p1", true);
+        const { controls } = mount([jekt()]);
+        vi.advanceTimersByTime(SEEN_AFTER_MS + 100);
+        expect(controls.state().seen).toBe(0);
+        setKeepAliveBlockDormant("p1", false);
+        vi.advanceTimersByTime(SEEN_AFTER_MS + 100);
+        expect(controls.state().seen).toBeGreaterThan(0);
+    });
+
     it("follows new messages into the list", () => {
         const first = jekt({ from: "agent5" });
         const { setDoc, view } = mount([first]);
         setDoc([first, jekt({ from: "agent6" })]);
         expect(senders(view)).toEqual(["agent5", "agent6"]);
+    });
+});
+
+// A pane moved to another tab mounts there before the old one is disposed, both under one block id.
+describe("MessagesPanel, two panes of one block", () => {
+    it("keeps the header button and the unread count after the older one goes", () => {
+        const older = mount([jekt()]);
+        mount([jekt()]);
+
+        older.view.unmount();
+
+        expect(messagesHeaderButtons("p1")).toHaveLength(1);
+        expect(messagesUnreadFor("p1")).toBeTruthy();
     });
 });

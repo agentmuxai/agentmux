@@ -151,7 +151,7 @@ async fn approved(state: &AppState, a: &Ask<'_>, t: &Target) -> Result<bool, Res
 /// Whether the login holds a seed that makes codes, without making one.
 async fn seed_usable(state: &AppState, t: &Target) -> Result<(), String> {
     let (store, entry, created) = (state.identity_store.clone(), t.entry.clone(), t.created);
-    tokio::task::spawn_blocking(move || vault::value_for_fill(&store, &entry, created, "totp").map_err(|_| "this login has no one-time code seed saved, so no code was typed".to_string()).and_then(|part| totp::Totp::parse(&part).map(|_| ())))
+    tokio::task::spawn_blocking(move || vault::value_for_fill(&store, &entry, created, "totp").map_err(vault::no_code_seed).and_then(|part| totp::Totp::parse(&part).map(|_| ())))
         .await
         .unwrap_or_else(|e| Err(e.to_string()))
 }

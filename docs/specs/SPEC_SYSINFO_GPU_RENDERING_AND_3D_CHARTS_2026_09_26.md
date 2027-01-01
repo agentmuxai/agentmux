@@ -18,7 +18,7 @@ decisions needed before anyone starts.
   small multiples are the base layout and combined/dual-axis charts were
   rejected — this spec's 3D proposal follows the same "opt-in alternate
   view, never a replacement" pattern that report recommended.
-- [`docs/analysis/sysinfo-architecture-assessment-2026-05-03.md`](../analysis/sysinfo-architecture-assessment-2026-05-03.md) and
+- `sysinfo-architecture-assessment-2026-05-03.md` and
   [`docs/specs/sysinfo-continuous-monitor-animation-2026-05-03.md`](sysinfo-continuous-monitor-animation-2026-05-03.md): the
   prior "canvas/WebGL renderer for the existing 2D charts" assessment
   (rejected as out of proportion) — §4 revisits it with 2026 data and

@@ -23,6 +23,7 @@ import {
 } from "solid-js";
 
 import type { DocumentNode, JektMessageNode } from "@/app/agent-model/node-types";
+import { usePaneTabVisibility } from "@/app/block/pane-tab-visibility";
 import { Button } from "@/app/element/ui/Button";
 import { t } from "@/app/i18n/i18n";
 import { Select } from "@/app/element/ui/inputs";
@@ -38,6 +39,7 @@ import { deliveredAt } from "../jekts-awaiting-you";
 import { proseDoc, rawDoc } from "../preview-text/docs";
 import { scrollMessagesTo } from "../scroll/one-way-flow";
 import { publishHeaderButton } from "./messages-header";
+import { claimForBlock } from "@/util/pane-claim";
 import "./messages-panel.scss";
 import {
     applyFilter,
@@ -105,8 +107,9 @@ function MessagesDock(props: MessagesPanelProps): JSX.Element {
     };
     publishHeaderButton(props.blockId, controls, model.unread, () => model.waiting().length > 0);
     // The Swarm row shows the same count (MessagesUnreadChip); it reads it from here.
+    const countIsMine = claimForBlock("messages-unread", props.blockId);
     createEffect(() => publishMessagesUnread(props.blockId, { unread: model.unread(), needsYou: model.waiting().length > 0 }));
-    onCleanup(() => publishMessagesUnread(props.blockId, null));
+    onCleanup(() => countIsMine() && publishMessagesUnread(props.blockId, null));
     // Opened, the panel takes the keyboard: Esc then shuts it instead of reaching the pane. Not from under a text
     // field: a search that finds its match in a held message opens the panel while the person is still typing.
     // Keyed on the boolean: `state()` is a new object whenever the stored meta changes (`seen` moves while it is open).
@@ -147,12 +150,15 @@ function MessagesDock(props: MessagesPanelProps): JSX.Element {
 type Model = ReturnType<typeof createMessagesModel>;
 
 /**
- * The panel counts as read once it has been open on a focused window for a moment. Messages that need the person
- * are tracked apart (the waiting set) and stay lit whatever is seen. Returns "Mark all read".
+ * The panel counts as read once it has been open on screen, in a focused window, for a moment. Messages that need the
+ * person are tracked apart (the waiting set) and stay lit whatever is seen. Returns "Mark all read".
  */
-function markSeenWhenRead(model: Model, controls: MessagesPanelControls): () => void {
+function markSeenWhenRead(blockId: string, model: Model, controls: MessagesPanelControls): () => void {
+    // A pane behind another tab, in a window tab not shown, or under a maximized pane stays mounted and reads nothing.
+    const visibility = usePaneTabVisibility(blockId);
+    const onScreen = createMemo(() => visibility() === "active");
     createEffect(() => {
-        if (model.unread() === 0) return;
+        if (model.unread() === 0 || !onScreen()) return;
         let timer: ReturnType<typeof setTimeout> | undefined;
         // An unfocused window waits for its focus, then counts the moment again.
         const arm = () => {
@@ -247,7 +253,7 @@ function MessagesColumn(props: MessagesPanelProps & { model: Model; onClose: () 
             return next;
         });
 
-    const markAllRead = markSeenWhenRead(model, controls);
+    const markAllRead = markSeenWhenRead(props.blockId, model, controls);
     const moves = createListBehaviour(
         () => list,
         () => model.messages().length,

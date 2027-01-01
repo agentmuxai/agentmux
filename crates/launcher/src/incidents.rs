@@ -95,6 +95,43 @@ pub fn host_restarted_low_memory() -> Incident {
     i
 }
 
+/// A system update installed `version` over the running app, its background service then stopped, and the launcher
+/// started the installed version.
+#[cfg(target_os = "linux")]
+pub fn restarted_after_system_update(version: &str) -> Incident {
+    let mut i = Incident::new("restarted_after_system_update", "AgentMux restarted into the version your system installed", "launcher");
+    i.cause = Some(format!("Your system updated AgentMux to {version} while it was running, and its background service then stopped."));
+    i.did = vec![format!("AgentMux started again as {version}, with your windows, tabs and panes.")];
+    i.lost = vec!["An agent's turn that was under way may have been cut off; its conversation is saved.".to_string()];
+    i
+}
+
+/// Where a notice waits for the next launcher, in the channel's folder: each installed version keeps its own data
+/// folder, so one written in this version's would never be shown.
+#[cfg(target_os = "linux")]
+const LEFT_FOR_NEXT: &str = "incident-for-next-start.jsonl";
+
+/// Leave `incident` for the launcher that starts next on this channel (`instance_dir`).
+#[cfg(target_os = "linux")]
+pub fn leave_for_next(instance_dir: &std::path::Path, incident: &Incident) {
+    crate::logging::log(&format!("[incident] {}: {}", incident.kind, incident.what));
+    if let Err(e) = agentmux_common::incidents::append(&instance_dir.join(LEFT_FOR_NEXT), incident) {
+        crate::logging::log(&format!("[incident] couldn't leave it for the next start: {e}"));
+    }
+}
+
+/// Record in this version's `data_dir` what an earlier launcher left.
+#[cfg(target_os = "linux")]
+pub fn take_left(instance_dir: &std::path::Path, data_dir: &std::path::Path) {
+    let left = instance_dir.join(LEFT_FOR_NEXT);
+    for incident in agentmux_common::incidents::read(&left, 10) {
+        if let Err(e) = agentmux_common::incidents::append(&data_dir.join(agentmux_common::incidents::FILE_NAME), &incident) {
+            return crate::logging::log(&format!("[incident] couldn't record a notice left for this start: {e}"));
+        }
+    }
+    let _ = std::fs::remove_file(left);
+}
+
 /// Why srv stopped before the launcher started it again.
 #[derive(Debug, Clone, Copy)]
 pub enum SrvStop {
@@ -186,6 +223,20 @@ mod tests {
         assert_eq!(safe.kind, "host_restarted_safe_mode");
         assert!(safe.cause.as_deref().unwrap().starts_with("Its window process stopped, either the same way twice"));
         assert!(safe.did.last().unwrap().contains("after a graphics driver or AgentMux update"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_notice_left_for_the_next_start_is_recorded_in_that_versions_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let (channel, data) = (dir.path().join("channel"), dir.path().join("channel/versions/999.0.0/data"));
+        std::fs::create_dir_all(&data).unwrap();
+        leave_for_next(&channel, &restarted_after_system_update("999.0.0"));
+        take_left(&channel, &data);
+        take_left(&channel, &data);
+        let shown = agentmux_common::incidents::read(&data.join(agentmux_common::incidents::FILE_NAME), 10);
+        assert_eq!(shown.len(), 1, "once");
+        assert_eq!(shown[0].kind, "restarted_after_system_update");
     }
 
     #[test]

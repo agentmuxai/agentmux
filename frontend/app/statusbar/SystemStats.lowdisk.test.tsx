@@ -8,6 +8,7 @@
  */
 
 import { makeTestHostApi } from "@/app/host/test-host";
+import { noteSrvConnectionOpened, noteSrvInfoMessage, onSrvInfo, UI_VERSION } from "@/app/store/srv-info";
 import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -21,11 +22,12 @@ vi.mock("@/app/store/mps", () => ({
 }));
 vi.mock("@/app/store/mps-events", () => ({ WpsEvent: { SysInfo: "sysinfo" } }));
 vi.mock("./LowDiskNotice", () => ({
-    LowDiskNotice: (p: { notice: { level: string; label?: string; reading: { freeGb: number } }; onDismiss: () => void }) => (
+    LowDiskNotice: (p: { notice: { level: string; label?: string; onDataVolume?: boolean; reading: { freeGb: number } }; onDismiss: () => void }) => (
         <div
             data-stand="LowDiskNotice"
             data-level={p.notice.level}
             data-label={p.notice.label}
+            data-on-data={String(p.notice.onDataVolume)}
             data-free={p.notice.reading.freeGb}
             onClick={p.onDismiss}
         />
@@ -38,7 +40,7 @@ const realApi = window.api;
 let host: HTMLElement;
 
 /** A system-info event for a 100 GB volume mounted at "/" with `freeGb` free. */
-const send = (freeGb: number) =>
+const send = (freeGb: number, extra: Record<string, number> = {}) =>
     h.emit({
         values: {
             "disk:watch:free_gb": freeGb,
@@ -47,6 +49,7 @@ const send = (freeGb: number) =>
             "disk:vol:/:free_gb": freeGb,
             "disk:vol:/:total_gb": 100,
             "disk:vol:/:watch": 1,
+            ...extra,
         },
     });
 const panel = () => host.querySelector<HTMLElement>("[data-stand='LowDiskNotice']");
@@ -58,6 +61,9 @@ function mount() {
 beforeEach(() => {
     h.emit = null;
     window.api = makeTestHostApi();
+    // A connected server with no `disk.warn` row: the free-space lines.
+    noteSrvConnectionOpened();
+    onSrvInfo({ version: UI_VERSION });
 });
 afterEach(() => {
     cleanup();
@@ -95,6 +101,15 @@ describe("the low-disk panel on the Disk readout", () => {
         expect(panel()?.dataset.free).toBe("8");
     });
 
+    it("says the volume holds the data only when the backend marks the watched one as it", () => {
+        mount();
+        send(9);
+        expect(panel()?.dataset.onData).toBe("false");
+        send(60);
+        send(9, { "disk:vol:/:data": 1 });
+        expect(panel()?.dataset.onData).toBe("true");
+    });
+
     it("opens again for critical, after a warning was dismissed", () => {
         mount();
         send(9);
@@ -119,6 +134,35 @@ describe("the low-disk panel on the Disk readout", () => {
         send(9);
         send(2);
         expect(panel()).toBeNull();
+    });
+
+    /** A 20 GB volume half full: under the free-space lines, far from the share-used ones. */
+    const halfFull = { "disk:watch:total_gb": 20, "disk:watch:free_pct": 47.5 };
+
+    it("judges no reading until the server has said what the warning goes by", () => {
+        noteSrvConnectionOpened();
+        mount();
+        send(9.5, halfFull);
+        expect(panel()).toBeNull();
+        onSrvInfo({ version: UI_VERSION, serverKind: "web", caps: { "disk.warn": "share-used" } });
+        send(9.5, halfFull);
+        expect(panel()).toBeNull();
+        send(3, { "disk:watch:total_gb": 20, "disk:watch:free_pct": 15 });
+        expect(panel()?.dataset.level).toBe("warn");
+    });
+
+    it("keeps the free-space lines for a server whose table has no disk.warn", () => {
+        mount();
+        send(9.5, halfFull);
+        expect(panel()?.dataset.level).toBe("warn");
+    });
+
+    it("keeps the free-space lines for a server too old to say anything about itself", () => {
+        noteSrvConnectionOpened();
+        noteSrvInfoMessage({ resid: "first-answer" });
+        mount();
+        send(9.5, halfFull);
+        expect(panel()?.dataset.level).toBe("warn");
     });
 
     it("ignores a reading with no total, rather than guessing", () => {

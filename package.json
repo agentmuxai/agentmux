@@ -6,7 +6,7 @@
     "productName": "AgentMux",
     "description": "A software factory for people and agents.",
     "license": "Apache-2.0",
-    "version": "0.60.86",
+    "version": "0.60.105",
     "homepage": "https://github.com/agentmuxai/agentmux",
     "build": {
         "appId": "ai.agentmux.app"
@@ -36,6 +36,7 @@
         "@emnapi/wasi-threads": "^1.2.2",
         "@eslint/js": "^10.0.1",
         "@solidjs/testing-library": "^0.8.10",
+        "@tailwindcss/node": "^4.3.3",
         "@tailwindcss/vite": "^4.1.18",
         "@testing-library/jest-dom": "^6.9.1",
         "@testing-library/user-event": "^14.6.1",
@@ -73,7 +74,7 @@
         "vite-plugin-svgr": "^5.2.0",
         "vite-tsconfig-paths": "^6.1.1",
         "vitest": "5.0.3",
-        "ws": "^8.23.1"
+        "ws": "^8.23.2"
     },
     "dependencies": {
         "@atlaskit/pragmatic-drag-and-drop": "^1.7.9",
@@ -103,6 +104,7 @@
         "clsx": "^2.1.1",
         "codemirror": "^6.0.2",
         "css-tree": "^3.1.0",
+        "elkjs": "0.12.2",
         "fuse.js": "^7.5.0",
         "hast-util-to-jsx-runtime": "^2.3.6",
         "html-to-image": "^1.11.13",
@@ -137,13 +139,16 @@
     "overrides": {
         "brace-expansion@5.x": "^5.0.8",
         "@typescript-eslint/typescript-estree": {
-            "minimatch": "^11.0.10"
+            "minimatch": "^11.0.12"
         },
         "tsconfck": {
             "typescript": "$typescript"
         },
         "mermaid": {
             "katex": "^0.19.1"
+        },
+        "babel-plugin-jsx-dom-expressions": {
+            "parse5": "^8.1.1"
         }
     }
 }

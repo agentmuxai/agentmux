@@ -102,8 +102,15 @@ pub(super) fn atomically<T>(dst: &Connection, body: impl FnOnce() -> Result<T, S
     dst.execute_batch("SAVEPOINT channel_import_row").map_err(|e| e.to_string())?;
     match body() {
         Ok(v) => {
-            dst.execute_batch("RELEASE channel_import_row").map_err(|e| e.to_string())?;
-            Ok(v)
+            match dst.execute_batch("RELEASE channel_import_row") {
+                Ok(()) => Ok(v),
+                Err(e) => {
+                    if dst.execute_batch("ROLLBACK TO channel_import_row; RELEASE channel_import_row").is_err() {
+                        let _ = dst.execute_batch("ROLLBACK");
+                    }
+                    Err(e.to_string())
+                }
+            }
         }
         Err(e) => {
             let _ = dst.execute_batch("ROLLBACK TO channel_import_row; RELEASE channel_import_row");
@@ -119,6 +126,27 @@ const LEDGER: &str = "CREATE TABLE IF NOT EXISTS db_channel_imports (
     at_ms        INTEGER NOT NULL,
     PRIMARY KEY (kind, row_id, from_channel)
 )";
+
+/// Whether the agent `id` was copied into this `objects.db` from another channel. It keeps its id, so what is named after the
+/// id outside the database (its container and volumes, one Docker per machine) is also the original agent's. A ledger that
+/// can't be read counts as yes: keeping storage loses nothing.
+pub fn agent_was_imported(objects: &Connection, id: &str) -> bool {
+    let has_ledger = objects
+        .query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'db_channel_imports'", [], |r| r.get::<_, i64>(0));
+    match has_ledger {
+        Ok(0) => false,
+        Ok(_) => objects
+            .query_row("SELECT COUNT(*) FROM db_channel_imports WHERE kind = 'agent' AND row_id = ?1", [id], |r| r.get::<_, i64>(0))
+            .map_or(true, |n| n > 0),
+        Err(_) => true,
+    }
+}
+
+/// Test-only: notes the agent `id` as copied here from `from`, as an import does.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn record_agent_import(dst: &Connection, id: &str, from: &str) -> Result<(), String> {
+    record_import(dst, "agent", id, from, 0)
+}
 
 /// Record that a copied row came from `from`: the row itself is not changed, and the two sides stay independent.
 pub(super) fn record_import(dst: &Connection, kind: &str, row_id: &str, from: &str, at_ms: i64) -> Result<(), String> {

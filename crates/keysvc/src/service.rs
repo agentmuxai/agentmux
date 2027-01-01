@@ -13,8 +13,12 @@ use std::ffi::OsString;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use windows_service::service::{ServiceControl, ServiceControlAccept, ServiceExitCode, ServiceState, ServiceStatus, ServiceType};
-use windows_service::service_control_handler::{self, ServiceControlHandlerResult, ServiceStatusHandle};
+use windows_service::service::{
+    ServiceControl, ServiceControlAccept, ServiceExitCode, ServiceState, ServiceStatus, ServiceType,
+};
+use windows_service::service_control_handler::{
+    self, ServiceControlHandlerResult, ServiceStatusHandle,
+};
 use windows_service::{define_windows_service, service_dispatcher};
 
 pub const NAME: &str = "AgentMuxKeyService";
@@ -41,7 +45,11 @@ fn status(state: ServiceState, exit: u32) -> ServiceStatus {
     ServiceStatus {
         service_type: ServiceType::OWN_PROCESS,
         current_state: state,
-        controls_accepted: if running { ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN } else { ServiceControlAccept::empty() },
+        controls_accepted: if running {
+            ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN
+        } else {
+            ServiceControlAccept::empty()
+        },
         exit_code: ServiceExitCode::Win32(exit),
         checkpoint: 0,
         wait_hint: Duration::default(),
@@ -84,8 +92,17 @@ fn run_service() -> Result<(), windows_service::Error> {
     };
     handle.set_service_status(status(ServiceState::Running, 0))?;
     let version = Version::parse(env!("CARGO_PKG_VERSION")).unwrap_or(Version([0, 0, 0, 0]));
-    let handler = Arc::new(Handler::new(ServiceDpapi, FileStore::new(dir), version, Version([0, 0, 0, 0])));
-    let rules = Arc::new(Rules { publisher: PUBLISHER.into(), product: PRODUCT.into(), floor: Version([0, 0, 0, 0]) });
+    let handler = Arc::new(Handler::new(
+        ServiceDpapi,
+        FileStore::new(dir),
+        version,
+        Version([0, 0, 0, 0]),
+    ));
+    let rules = Arc::new(Rules {
+        publisher: PUBLISHER.into(),
+        product: PRODUCT.into(),
+        floor: Version([0, 0, 0, 0]),
+    });
     let served = pipe::serve(handler, rules, stop);
     exited.store(true, Ordering::SeqCst);
     handle.set_service_status(status(ServiceState::Stopped, u32::from(served.is_err())))

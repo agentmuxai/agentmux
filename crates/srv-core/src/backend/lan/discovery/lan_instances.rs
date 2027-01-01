@@ -480,7 +480,7 @@ mod tests {
 
     #[test]
     fn siblings_stop_at_the_byte_budget() {
-        let mut response = probe_response_json("v0.59.7", "narko", "0.59.7", 29704, "k");
+        let mut response = probe_response_json("v0.59.7", "niche", "0.59.7", 29704, "k");
         let many: Vec<_> = (0..MAX_SIBLINGS)
             .map(|i| sibling_json(&record(&format!("local-main-channel-{i:02}"), 1, NOW)))
             .collect();
@@ -490,23 +490,22 @@ mod tests {
         assert!(size <= MAX_REPLY_BYTES, "reply is {size} bytes");
         assert!(kept > 0 && kept < MAX_SIBLINGS, "kept {kept}");
 
-        let mut response = probe_response_json("v0.59.7", "narko", "0.59.7", 29704, "k");
+        let mut response = probe_response_json("v0.59.7", "niche", "0.59.7", 29704, "k");
         attach_siblings(&mut response, &[], MAX_REPLY_BYTES);
         assert_eq!(response["siblings"], json!([]));
     }
 
-    // -- On a `LanDiscovery` (idle mDNS daemon, none of `start()`'s tasks) --
+    // -- On a `LanDiscovery` (no mDNS daemon, none of `start()`'s tasks) --
 
     fn discovery(dir: Option<PathBuf>) -> Arc<LanDiscovery> {
         Arc::new(LanDiscovery {
-            daemon: mdns_sd::ServiceDaemon::new()
-                .expect("daemon construction (no register/browse)"),
+            daemon: None,
             instances: Arc::new(RwLock::new(HashMap::new())),
             instance_id: "v0.59.7".to_string(),
             event_bus: Arc::new(crate::backend::eventbus::EventBus::new()),
             service_fullname: String::new(),
             auth_key: "own-lan-key".to_string(),
-            hostname: "narko".to_string(),
+            hostname: "niche".to_string(),
             version: "0.59.7".to_string(),
             port: 29704,
             udp_cancel: Mutex::new(None),
@@ -518,6 +517,7 @@ mod tests {
             announced_v4: Arc::new(Mutex::new(BTreeSet::new())),
             monitored: true,
             started_at: std::time::Instant::now(),
+            probe_state: Arc::new(super::udp_peers::ProbeState::default()),
         })
     }
 
@@ -654,12 +654,12 @@ mod tests {
 
     #[tokio::test]
     async fn the_responder_takes_over_the_port_once_its_holder_lets_go() {
-        let holder = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+        let holder = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         let port = holder.local_addr().unwrap().port();
         let d = discovery(None);
         let (cancel_tx, cancel_rx) = oneshot::channel();
         let task = tokio::spawn(d.clone().udp_responder_loop_on(
-            port,
+            (Ipv4Addr::LOCALHOST, port),
             std::time::Duration::from_millis(50),
             cancel_rx,
         ));
@@ -694,11 +694,11 @@ mod tests {
 
     #[tokio::test]
     async fn the_responder_stops_while_still_waiting_for_the_port() {
-        let holder = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+        let holder = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         let port = holder.local_addr().unwrap().port();
         let (cancel_tx, cancel_rx) = oneshot::channel();
         let task = tokio::spawn(discovery(None).udp_responder_loop_on(
-            port,
+            (Ipv4Addr::LOCALHOST, port),
             std::time::Duration::from_secs(3600),
             cancel_rx,
         ));

@@ -146,6 +146,7 @@ fn open_row(row: super::VaultRow) -> Result<CardTarget, String> {
             slot: None,
             what: "card".to_string(),
             created_at: row.created_at,
+            updated_at: row.updated_at,
             version: None,
         },
     })
@@ -184,7 +185,7 @@ mod tests {
     fn target(brand: &'static str, last_four: &str, expiry: Option<(u32, i32)>, expired: bool) -> CardTarget {
         let kind = kinds::kind(card::KIND).expect("card kind");
         CardTarget {
-            fill: FillTarget { id: "card-a".into(), kind: kind.name, typed: false, kind_info: kind, label: "A".into(), part: "number", slot: None, what: "card".into(), created_at: 1, version: None },
+            fill: FillTarget { id: "card-a".into(), kind: kind.name, typed: false, kind_info: kind, label: "A".into(), part: "number", slot: None, what: "card".into(), created_at: 1, updated_at: 1, version: None },
             brand,
             last_four: last_four.into(),
             expiry,

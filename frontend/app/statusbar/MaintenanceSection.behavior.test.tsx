@@ -12,6 +12,7 @@
 
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CEF_HOST_CAPS, NO_HOST_CAPS } from "@/util/host-caps";
 
 const h = vi.hoisted(() => ({
     updaterStatus: "up-to-date" as string,
@@ -145,7 +146,11 @@ const downloading = (state: string, extra: Record<string, unknown> = {}, base: R
 });
 const STORE = { ...AVAILABLE, install: "windows-store" };
 
+/** The host this renders under: the desktop's, or a browser tab's (AgentMux Web), where "this computer" is srv's, out of sight. */
+const onHost = (caps: Readonly<HostCaps>) => ((window as unknown as { api: unknown }).api = { getHostCaps: () => caps });
+
 beforeEach(() => {
+    onHost(CEF_HOST_CAPS);
     h.log.length = 0;
     h.updaterStatus = "up-to-date";
     h.updaterVersion = null;
@@ -229,6 +234,14 @@ describe("a release srv found", () => {
             view.unmount();
         }
         await snapshot("release-downloading");
+    });
+
+    it("a staged release in AgentMux Web: nothing to show on srv's machine, the upgrade stays", async () => {
+        onHost(NO_HOST_CAPS);
+        feed(downloading("ready", { folder: "C:/AgentMux/next", installer: "C:/Downloads/setup.exe" }));
+        await mount();
+        expect(screen.queryByRole("button", { name: /^Show / })).toBeNull();
+        expect(screen.getByRole("button", { name: /Upgrade/ })).toBeTruthy();
     });
 
     it("a staged release: show the folder or the installer, upgrade and restart, and a failed reveal", async () => {

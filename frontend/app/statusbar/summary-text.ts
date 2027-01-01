@@ -7,7 +7,7 @@
  */
 
 import type { EndedAsk } from "@/app/notification/ended-asks";
-import type { Summary, SummaryClick } from "./summary";
+import type { SummaryClick } from "./summary";
 import type { PartId } from "./summary-kinds";
 import { t } from "@/app/i18n/i18n";
 
@@ -23,9 +23,9 @@ export const PART_ICON: Record<PartId, string> = {
 };
 
 export const SUMMARY_TEXT = {
-    get title() { return t("summaryText.title"); },
-    get empty() { return t("summaryText.empty"); },
     get swarm() { return t("summaryText.openSwarm"); },
+    get openKanban() { return t("summaryText.openKanban"); },
+    get needYou() { return t("summaryText.needYou"); },
     section: {
         get asks() { return t("summaryText.section.asks"); },
         get browser() { return t("deeplinks.views.browser"); },
@@ -65,15 +65,6 @@ export function partTip(id: PartId, n: number): string {
 /** The asks that already ended, in words. */
 export function endedTip(n: number): string {
     return t("summaryText.endedTip", { count: n });
-}
-
-/** The whole sentence, for the item's label and the narrow bar's badge. */
-export function summaryTip(s: Summary): string {
-    const shown = s.parts.filter((p) => p.count > 0);
-    const text = shown.map((p) => partTip(p.id, p.count)).join(", ");
-    if (s.waiting > 0) return t("summaryText.clickWho", { text });
-    if (s.ended.length > 0) return t("summaryText.clickThem", { text: [text, endedTip(s.ended.length)].filter(Boolean).join(", ") });
-    return t("summaryText.clickSwarm", { text });
 }
 
 const clock = (ms: number): string => {

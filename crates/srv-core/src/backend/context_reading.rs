@@ -43,6 +43,9 @@ pub const HINT_NOTE_KEY: &str = "compact-hint";
 /// what stops a compact, catch-up, compact loop.
 pub const MIN_CALLS_BETWEEN: u64 = 50;
 pub const MIN_MS_BETWEEN: u64 = 10 * 60 * 1000;
+/// The least an ACP context must hold for a fall to less than half of it to be read as the harness's own compaction:
+/// a short conversation's figure can halve for other reasons.
+const OWN_COMPACTION_FROM: u64 = 50_000;
 
 /// One pane's reading.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -122,6 +125,8 @@ static CONFIG: OnceLock<Arc<crate::backend::wconfig::ConfigState>> = OnceLock::n
 /// Attach the live settings (bootstrap), so the hint's settings can be read.
 pub fn install_config(config: Arc<crate::backend::wconfig::ConfigState>) {
     // The account usage notices read their thresholds from the same live settings.
+    crate::backend::agy_vertex::install_config(Arc::clone(&config));
+    crate::backend::agy_vertex::spend::install_config(Arc::clone(&config));
     crate::backend::account_usage::install_config(Arc::clone(&config));
     let _ = CONFIG.set(config);
 }
@@ -173,6 +178,17 @@ pub fn get(block_id: &str) -> Option<ContextReading> {
 /// or a note about one cost can be counted from the logs.
 pub fn tokens_now(block_id: &str) -> u64 {
     BY_BLOCK.lock().get(block_id).and_then(|r| r.tokens).unwrap_or(0)
+}
+
+/// A harness was asked for a new conversation in this pane: what the old one held says nothing about it, so its first,
+/// small reading is not taken for a compaction.
+pub fn new_session(block_id: &str) {
+    if let Some(r) = BY_BLOCK.lock().get_mut(block_id) {
+        r.tokens = None;
+        r.hinted = false;
+        r.acp_auto_sent = false;
+    }
+    crate::backend::reactive::held_notes::forget_key(block_id, HINT_NOTE_KEY);
 }
 
 /// A process was started on `model`: a reply from another model, seen before it, says nothing about it. Its model is dropped
@@ -551,7 +567,9 @@ pub fn observe_acp_model(block_id: &str, model: &str) {
 /// An ACP harness's `usage_update`: `used` tokens in the conversation of a `window`-token context. Each one is a call.
 /// The first one after a compaction's turn is the size the compaction left, and says so in a note for the agent.
 pub fn observe_acp(block_id: &str, used: u64, window: Option<u64>) {
-    let note = with(block_id, |r| {
+    let (note, own) = with(block_id, |r| {
+        // With none of ours in progress, a context that fell to under half is one the harness compacted by itself.
+        let own = r.acp_compaction.is_none() && r.tokens.is_some_and(|before| before >= OWN_COMPACTION_FROM && used < before / 2);
         r.calls_since_compaction += 1;
         r.from_acp = true;
         r.tokens = Some(used);
@@ -560,8 +578,17 @@ pub fn observe_acp(block_id: &str, used: u64, window: Option<u64>) {
         if used < window_scaled(r.window, hint_at(), fresh_hint_at()).2 {
             r.hinted = false;
         }
-        finish_acp_compaction(r)
+        if own {
+            r.compactions += 1;
+            r.last_compaction_ms = r.observed_ms;
+            r.calls_since_compaction = 0;
+        }
+        (finish_acp_compaction(r), own)
     });
+    if own {
+        // A held hint about the old size is stale now.
+        crate::backend::reactive::held_notes::forget_key(block_id, HINT_NOTE_KEY);
+    }
     if let Some(note) = note {
         crate::backend::reactive::held_notes::forget_key(block_id, HINT_NOTE_KEY);
         crate::backend::reactive::held_notes::hold(block_id, COMPACTION_NOTE_KEY, &note);
@@ -981,7 +1008,7 @@ mod tests {
         let note = take_hint_for_kind(&b, HintFor::acp(true)).expect("over 40%");
         assert!(note.starts_with("[AgentMux] Your context is 110K of 256K tokens.") && note.contains("Agents compact"), "{note}");
         assert_eq!(take_hint_for_kind(&b, HintFor::acp(true)), None, "once per crossing");
-        observe_acp(&b, 20_000, Some(256_000));
+        observe_acp(&b, 60_000, Some(256_000));
         observe_acp(&b, 120_000, Some(256_000));
         assert!(take_hint_for_kind(&b, HintFor::acp(true)).is_some(), "again after dropping below 25% of the window");
         forget(&b);
@@ -997,6 +1024,44 @@ mod tests {
         observe_acp(&b, 300_000, Some(1_000_000));
         let fresh = take_hint_for_kind(&b, HintFor::acp(false)).expect("a finished task at 300K");
         assert!(fresh.contains("Agents fresh") && !fresh.contains("Agents compact"), "{fresh}");
+        forget(&b);
+    }
+
+    #[test]
+    fn a_compaction_the_acp_harness_makes_by_itself_counts() {
+        let b = block();
+        observe_acp(&b, 250_000, Some(1_000_000));
+        observe_acp(&b, 260_624, Some(1_000_000));
+        observe_acp(&b, 21_514, Some(1_000_000));
+        let r = get(&b).unwrap();
+        assert_eq!((r.compactions, r.calls_since_compaction, r.tokens), (1, 0, Some(21_514)));
+        assert!(r.last_compaction_ms.is_some());
+        observe_acp(&b, 30_000, Some(1_000_000));
+        let r = get(&b).unwrap();
+        assert_eq!((r.compactions, r.calls_since_compaction), (1, 1));
+        forget(&b);
+    }
+
+    #[test]
+    fn a_new_sessions_first_reading_is_no_compaction() {
+        let b = block();
+        observe_acp(&b, 200_000, Some(1_000_000));
+        new_session(&b);
+        assert_eq!(get(&b).unwrap().tokens, None);
+        observe_acp(&b, 20_000, Some(1_000_000));
+        assert_eq!(get(&b).unwrap().compactions, 0);
+        forget(&b);
+    }
+
+    #[test]
+    fn a_small_fall_or_a_small_context_is_no_compaction() {
+        let b = block();
+        observe_acp(&b, 200_000, Some(1_000_000));
+        observe_acp(&b, 100_000, Some(1_000_000));
+        observe_acp(&b, 40_000, Some(1_000_000));
+        assert_eq!(get(&b).unwrap().compactions, 1, "half is not under half; 100K to 40K is");
+        observe_acp(&b, 2_000, Some(1_000_000));
+        assert_eq!(get(&b).unwrap().compactions, 1, "a context under 50K can halve for other reasons");
         forget(&b);
     }
 

@@ -20,6 +20,26 @@
     align-items: center;
     gap: var(--space-2);
     padding-bottom: var(--space-1-5);
+
+    // The toolbar's buttons (Refresh, …) are nowrap: at 200% zoom in a narrow pane let their words wrap inside
+    // the button instead of the button sticking out of the pane. Toolbar only.
+    > .ui-button {
+        max-width: 100%;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        text-align: center;
+    }
+
+    // The window segmented control (7/30/90 days): in a narrow pane an option's words wrap inside it.
+    > .ui-segmented {
+        max-width: 100%;
+        min-width: 0;
+
+        > .ui-segmented-option {
+            min-width: 0;
+            overflow-wrap: anywhere;
+        }
+    }
 }
 
 .metrics-scroll {
@@ -32,6 +52,7 @@
     padding-block: var(--space-1);
     color: var(--secondary-text-color);
     font-size: var(--text-sm);
+    overflow-wrap: anywhere;
 }
 
 .metrics-table {
@@ -134,8 +155,10 @@
 
 .metrics-links {
     display: inline-flex;
+    flex-wrap: wrap;
     gap: var(--space-1);
     justify-content: flex-end;
+    min-width: 0;
 }
 
 .metrics-spark {

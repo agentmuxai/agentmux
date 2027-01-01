@@ -12,6 +12,7 @@
  * node; and a container of this machine that no agent uses, as a node in its region.
  */
 
+import type { SeatLead } from "@/types/rpc/SeatLead";
 import type { SeatSummary } from "@/types/rpc/SeatSummary";
 import type { RuntimeKind } from "@/util/runtime-kind";
 
@@ -91,6 +92,8 @@ export interface AtlasMachine {
     /** Found through the account and not on the LAN: one of the account's other machines. Drawn after the others. */
     cloud?: boolean;
     platform: string | null;
+    /** The AgentMux version it runs. */
+    version?: string;
     stale: boolean;
     seenAtMs: number | null;
     /** This computer, before its host name is known: its title is a placeholder, not a name. */
@@ -103,8 +106,11 @@ export interface AtlasMachine {
 export interface AtlasEdge {
     from: string;
     to: string;
-    /** "spawned": a worker its lead started, rather than one given a seat. */
-    kind: "lead" | "spawned";
+    /**
+     * "spawned": a worker its lead started, rather than one given a seat. "also_lead": one of the agent's further leads
+     * (a seat's `also_leads`), drawn as a long dash; those are never in `AtlasGraph.edges`, so they place nothing.
+     */
+    kind: "lead" | "spawned" | "also_lead";
 }
 
 export interface AtlasRegion extends AtlasMachine {
@@ -118,7 +124,10 @@ export interface AtlasRegion extends AtlasMachine {
 
 export interface AtlasGraph {
     regions: AtlasRegion[];
+    /** The primary lead's line to each agent, and a spawned worker's: the tree the layout is built from, so no cycle. */
     edges: AtlasEdge[];
+    /** A line from each further lead to the agent it also leads. Drawn behind the nodes; no node moves for one. */
+    alsoEdges: AtlasEdge[];
 }
 
 /** What is on the map and is not an agent. */
@@ -127,7 +136,7 @@ export interface AtlasExtras {
 }
 
 /** A lead written `Name@host`: its name and the machine it is on. */
-function splitLeadName(name: string): { name: string; host: string | null } {
+export function leadRef(name: string): { name: string; host: string | null } {
     const at = name.lastIndexOf("@");
     if (at <= 0 || at === name.length - 1) return { name: name.trim(), host: null };
     return { name: name.slice(0, at).trim(), host: name.slice(at + 1).trim() };
@@ -135,7 +144,7 @@ function splitLeadName(name: string): { name: string; host: string | null } {
 
 const same = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base" }) === 0;
 
-/** The computer a machine is, lowercased ("narko" for "narko", and for "narko · dev", one of its channels); null when not known. */
+/** The computer a machine is, lowercased ("niche" for "niche", and for "niche · dev", one of its channels); null when not known. */
 export function machineHost(machine: AtlasMachine | undefined): string | null {
     if (!machine || machine.unnamed) return null;
     return machine.title.split("·")[0].trim().toLowerCase() || null;
@@ -154,11 +163,20 @@ function onHost(machine: AtlasMachine | undefined, host: string): boolean {
  * cannot find, or cannot tell from another, is no line, never a wrong one.
  */
 function resolveLead(agent: AtlasAgent, shown: readonly AtlasAgent[], machines: ReadonlyMap<string, AtlasMachine>): AtlasAgent | null {
-    const lead = agent.seat?.lead;
+    return resolveRef(agent, agent.seat?.lead, shown, machines);
+}
+
+/** [`resolveLead`] for any lead of the agent: the primary one or one of its further leads. */
+function resolveRef(
+    agent: AtlasAgent,
+    lead: SeatLead | null | undefined,
+    shown: readonly AtlasAgent[],
+    machines: ReadonlyMap<string, AtlasMachine>
+): AtlasAgent | null {
     if (!lead) return null;
     const byId = shown.find((a) => a !== agent && a.agentId !== null && a.agentId === lead.id);
     if (byId) return byId;
-    const named = lead.name ? splitLeadName(lead.name) : null;
+    const named = lead.name ? leadRef(lead.name) : null;
     if (!named?.name) return null;
     const candidates = shown.filter((a) => a !== agent && same(a.name, named.name));
     if (named.host) {
@@ -195,10 +213,16 @@ export function buildAtlasGraph(
     }
     const shown = regions.flatMap((r) => r.shown);
     const edges: AtlasEdge[] = [];
+    const alsoEdges: AtlasEdge[] = [];
     for (const agent of shown) {
         const lead = resolveLead(agent, shown, byKey);
-        if (!lead) continue;
-        edges.push({ from: lead.key, to: agent.key, kind: agent.seat?.qualifier === "spawned" ? "spawned" : "lead" });
+        if (lead) edges.push({ from: lead.key, to: agent.key, kind: agent.seat?.qualifier === "spawned" ? "spawned" : "lead" });
+        for (const ref of agent.seat?.also_leads ?? []) {
+            const also = resolveRef(agent, ref, shown, byKey);
+            // The same agent named twice, or already the primary lead, is one line.
+            if (!also || also.key === lead?.key || alsoEdges.some((e) => e.from === also.key && e.to === agent.key)) continue;
+            alsoEdges.push({ from: also.key, to: agent.key, kind: "also_lead" });
+        }
     }
-    return { regions, edges };
+    return { regions, edges, alsoEdges };
 }

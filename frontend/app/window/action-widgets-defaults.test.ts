@@ -35,7 +35,7 @@ afterEach(() => {
 
 describe("the default widget bar", () => {
     // SPEC_WORKSPACES_2026_10_23.md §3.1.
-    it("pins eight widgets, in the operator's order", () => {
+    it("pins nine widgets, in the operator's order", () => {
         expect(getPinnedKeys({}, wmap)).toEqual([
             "agent",
             "swarm",
@@ -45,6 +45,7 @@ describe("the default widget bar", () => {
             "browser",
             "settings",
             "help",
+            "factory",
         ]);
     });
 
@@ -85,13 +86,13 @@ describe("the singleton flag in the default widget config", () => {
 
     it("marks the management panes", () => {
         expect(keys(flagged)).toEqual(
-            ["atlas", "audit", "connectors", "drone", "help", "kanban", "memory", "settings", "swarm", "toolchain", "tower", "vault"].sort()
+            ["atlas", "audit", "connectors", "drone", "factory", "help", "kanban", "memory", "settings", "swarm", "toolchain", "tower", "vault"].sort()
         );
     });
 
-    it("opens the Drone pane on Jobs when it is already open (a Drone widget names no section)", async () => {
+    it("opens the Drone pane on Drones when it is already open (a Drone widget names no section)", async () => {
         await openWidget(wmap["defwidget@drone"]);
-        expect(store.openOrFocusPaneByView).toHaveBeenCalledWith("drone", wmap["defwidget@drone"].blockdef, { "drone:section": "jobs" });
+        expect(store.openOrFocusPaneByView).toHaveBeenCalledWith("drone", wmap["defwidget@drone"].blockdef, { "drone:section": "drones" });
     });
 
     it("the built-in policy list is the views those flags open", () => {

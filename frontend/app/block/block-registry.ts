@@ -22,6 +22,7 @@ import { atlasPaneTab } from "@/app/view/atlas/atlas";
 import { swarmPaneTab } from "@/app/view/swarm/swarm";
 import { peoplePaneTab } from "@/app/view/people/people";
 import { kanbanPaneTab } from "@/app/view/kanban/kanban";
+import { factoryPaneTab } from "@/app/view/factory/factory";
 import { sysinfoPaneTab } from "@/app/view/sysinfo/sysinfo";
 import { toolchainPaneTab } from "@/app/view/toolchain/toolchain";
 import { towerPaneTab } from "@/app/view/tower/tower";
@@ -54,6 +55,7 @@ const builtins = [
     shortcutsPaneTab, // native — Phase 2c (no header)
     swarmPaneTab, // native — Phase 2c
     kanbanPaneTab, // native — out of the Swarm (#9670)
+    factoryPaneTab, // native — the factory as one read-only live graph
     peoplePaneTab, // native: the persons and Chat's conversations (not a singleton)
     atlasPaneTab, // native — the Swarm's agents as a map
     identityPaneTab, // native — Phase 2c

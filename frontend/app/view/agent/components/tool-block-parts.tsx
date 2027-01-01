@@ -13,8 +13,9 @@ import { IconButton } from "@/app/element/ui";
 import { tip } from "@/app/element/tip";
 import { useTick } from "@/app/hook/useTick";
 import clsx from "clsx";
-import { Show, createMemo, onCleanup, type Accessor, type JSX } from "solid-js";
+import { Show, createMemo, onCleanup, untrack, type Accessor, type JSX } from "solid-js";
 import { OpenInEditorButton } from "../agent-open-in-editor";
+import { ToolDetail } from "./tool-file-link";
 import { takeBodyHeight } from "../body-height-cache";
 import type { AgentDispatch } from "../../swarm/swarm-model";
 import type { ToolNode } from "../../../agent-model/types";
@@ -107,7 +108,7 @@ function liveTail(node: ToolNode): JSX.Element {
 }
 
 /** The tool's name in the row: its icon, label, line range and argument, or an authored summary. */
-function ToolNameText(props: { node: ToolNode; header: Accessor<ToolHeaderParts> }): JSX.Element {
+function ToolNameText(props: { node: ToolNode; header: Accessor<ToolHeaderParts>; onOpenFile: () => void }): JSX.Element {
     const header = props.header;
     const authoredSummary = () => hasAuthoredSummary(props.node);
     // A path or a command is cut from the left in the row, keeping its end in view.
@@ -135,13 +136,19 @@ function ToolNameText(props: { node: ToolNode; header: Accessor<ToolHeaderParts>
                             fallback={
                                 <Show
                                     when={header().detailIsPath}
-                                    fallback={<span class="agent-tool-detail">{header().detail}</span>}
+                                    fallback={
+                                        <span class="agent-tool-detail">
+                                            <ToolDetail node={props.node} detail={header().detail} onOpen={props.onOpenFile} />
+                                        </span>
+                                    }
                                 >
                                     {/* Cut from the left so the file name stays: the span runs
                                         right-to-left for the ellipsis, the <bdi> keeps the path
                                         itself reading left to right. */}
                                     <span class="agent-tool-detail agent-tool-detail--cut-start">
-                                        <bdi>{header().detail}</bdi>
+                                        <bdi>
+                                            <ToolDetail node={props.node} detail={header().detail} onOpen={props.onOpenFile} />
+                                        </bdi>
                                     </span>
                                 </Show>
                             }
@@ -188,7 +195,7 @@ export function ToolSummary(props: ToolSummaryProps): JSX.Element {
             onMouseLeave={props.peek.node.handlePeekLeave}
         >
             <span class="agent-tool-status-icon">{statusIcon()}</span>
-            <ToolNameText node={props.node} header={props.header} />
+            <ToolNameText node={props.node} header={props.header} onOpenFile={props.peek.node.handlePeekLeave} />
             {/* Composed headers only: an authored summary already
                 carries the note (the muxspect force-cancel writes
                 both, for any tool — AskUserQuestion included). */}
@@ -284,11 +291,17 @@ function ToolPanelActions(props: { node: ToolNode; view: ToolDisclosure }): JSX.
  * going away (scrolled out, rolled off) needs no height. The unload pass reads every open body's
  * height first (body-height-cache.ts), so this is not a layout per row; reading here is for an
  * unload that did not go through it. A plain function for the same reason as `liveTail`.
+ *
+ * The cleanup reads nothing reactive: `unloading` is a plain flag and the id is read once. Reading the node while the
+ * row itself is going away makes Solid bring a stale value up to date mid-disposal, which disposes the tree a second
+ * time ("Cannot read properties of null") and leaves the pane on the old conversation.
  */
-function loadedResultBody(props: ToolPanelProps, panelEl: () => HTMLElement | undefined): JSX.Element {
+function loadedResultBody(props: ToolPanelProps, panelEl: () => HTMLElement | undefined, unloading: () => boolean): JSX.Element {
+    // Untracked: a subscription here would rebuild the body on every change to the node.
+    const nodeId = untrack(() => props.node.id);
     onCleanup(() => {
-        if (!props.node.resultUnloaded) return;
-        const known = takeBodyHeight(props.node.id);
+        if (!unloading()) return;
+        const known = takeBodyHeight(nodeId);
         if (known !== undefined) {
             props.unloaded.bodyPx.value = known;
             return;
@@ -315,6 +328,9 @@ function loadedResultBody(props: ToolPanelProps, panelEl: () => HTMLElement | un
 export function ToolPanel(props: ToolPanelProps): JSX.Element {
     let panelEl: HTMLDivElement | undefined;
     const panelMode = (): "hidden" | "flow" => (props.view.expanded() ? "flow" : "hidden");
+    // Set by the `<Show>` below as it decides, which is before it disposes the body (see `loadedResultBody`).
+    let resultLeft = false;
+    const loaded = () => !(resultLeft = !!props.node.resultUnloaded);
     return (
         <div
             ref={panelEl}
@@ -334,7 +350,7 @@ export function ToolPanel(props: ToolPanelProps): JSX.Element {
             <Show when={props.view.bodyMounted()}>
                 <ToolPanelActions node={props.node} view={props.view} />
                 <Show
-                    when={!props.node.resultUnloaded}
+                    when={loaded()}
                     fallback={
                         // As tall as the body it stands in for, so a held row whose text left
                         // memory in a hidden pane doesn't shrink and move the rows below it
@@ -349,7 +365,7 @@ export function ToolPanel(props: ToolPanelProps): JSX.Element {
                         </div>
                     }
                 >
-                    {loadedResultBody(props, () => panelEl)}
+                    {loadedResultBody(props, () => panelEl, () => resultLeft)}
                 </Show>
             </Show>
         </div>

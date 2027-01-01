@@ -66,15 +66,22 @@ pub(crate) struct Status {
 
 /// What the Log and the answer say of how a hand-off ended: who answered, and how long the banner was up.
 /// An answer within seconds is worth an agent's doubt (it can't tell an early Done from a request that closed
-/// itself), so the time is always in it.
+/// itself), so the time is always in it. A Done that carried how it was given (seconds since the card
+/// appeared, whether the page had changed) says so too; srv's own open time stays the fallback.
 pub(crate) fn ended_words(settled: crate::server::browser_attention::Settled, open: Duration) -> String {
-    use crate::server::browser_attention::Answer;
+    use crate::server::browser_attention::{Answer, HandoffFacts};
     let span = agentmux_common::time::span_words(open.as_secs());
     if settled.by_agent {
         return format!("the agent took it back after {span}");
     }
     match settled.answer {
-        Answer::Yes | Answer::YesAlways | Answer::YesAsking => format!("the person clicked Done after {span}"),
+        Answer::Yes | Answer::YesAlways | Answer::YesAsking => match settled.handoff {
+            Some(HandoffFacts { seconds, changed }) => {
+                let page = if changed { "page changed" } else { "page unchanged" };
+                format!("the person pressed Done after {}, {page}", agentmux_common::time::span_words(seconds))
+            }
+            None => format!("the person clicked Done after {span}"),
+        },
         Answer::Cancelled => format!("the person clicked Cancel after {span}"),
         Answer::TimedOut => format!("nobody answered in {span}"),
     }
@@ -188,8 +195,21 @@ mod tests {
         assert_eq!(words(Answer::Cancelled, 40), "the person clicked Cancel after 40 s");
         assert_eq!(words(Answer::TimedOut, 15 * 60), "nobody answered in 15 min");
         // An agent that took its own request back is not the person's Cancel.
-        let taken_back = crate::server::browser_attention::Settled { answer: Answer::Cancelled, by_agent: true };
+        let taken_back = crate::server::browser_attention::Settled { answer: Answer::Cancelled, by_agent: true, handoff: None };
         assert_eq!(ended_words(taken_back, Duration::from_secs(12)), "the agent took it back after 12 s");
+        // A Done that carried how it was given says so, instead of srv's own open time.
+        let pressed = crate::server::browser_attention::Settled {
+            answer: Answer::Yes,
+            by_agent: false,
+            handoff: Some(crate::server::browser_attention::HandoffFacts { seconds: 4, changed: false }),
+        };
+        assert_eq!(ended_words(pressed, Duration::from_secs(900)), "the person pressed Done after 4 s, page unchanged");
+        let pressed_changed = crate::server::browser_attention::Settled {
+            answer: Answer::Yes,
+            by_agent: false,
+            handoff: Some(crate::server::browser_attention::HandoffFacts { seconds: 31, changed: true }),
+        };
+        assert_eq!(ended_words(pressed_changed, Duration::from_secs(31)), "the person pressed Done after 31 s, page changed");
     }
 
     #[test]

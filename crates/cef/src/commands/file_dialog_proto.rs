@@ -32,6 +32,8 @@ pub(crate) enum Kind {
     #[default]
     Save,
     Open,
+    /// Choose a folder.
+    Folder,
 }
 
 /// One filter of the dialog: a label and the extensions it offers, without the dot (`*` for any).
@@ -51,6 +53,9 @@ pub(crate) struct DialogSpec {
     /// The folder the dialog starts in.
     pub dir: Option<PathBuf>,
     pub filters: Vec<Filter>,
+    /// The window the dialog belongs to, so that it stays in front of it: its HWND on Windows, its X11 id on Linux.
+    /// None on macOS, and on native Wayland, where only the program that owns a window can name it to another.
+    pub owner: Option<isize>,
 }
 
 impl DialogSpec {
@@ -73,17 +78,30 @@ impl DialogSpec {
         self
     }
 
+    pub(crate) fn owner(mut self, window: Option<isize>) -> Self {
+        self.owner = window;
+        self
+    }
+
     /// The helper's argument list: the flag, then one `--key=value` per field. Built from typed fields, so a value
     /// can hold any character and never changes what the other arguments mean.
     pub(crate) fn to_args(&self) -> Vec<String> {
         let mut args = vec![HELPER_FLAG.to_string()];
-        args.push(format!("--kind={}", if self.kind == Kind::Open { "open" } else { "save" }));
+        let kind = match self.kind {
+            Kind::Save => "save",
+            Kind::Open => "open",
+            Kind::Folder => "folder",
+        };
+        args.push(format!("--kind={kind}"));
         args.push(format!("--title={}", self.title));
         if let Some(name) = &self.file_name {
             args.push(format!("--name={name}"));
         }
         if let Some(dir) = &self.dir {
             args.push(format!("--dir={}", dir.to_string_lossy()));
+        }
+        if let Some(owner) = self.owner {
+            args.push(format!("--owner={owner}"));
         }
         for f in &self.filters {
             args.push(format!("--filter={}{FILTER_SEP}{}", f.label, f.extensions.join(",")));
@@ -108,6 +126,7 @@ impl DialogSpec {
                     spec.kind = match value {
                         "save" => Kind::Save,
                         "open" => Kind::Open,
+                        "folder" => Kind::Folder,
                         _ => return Err("an unknown kind".into()),
                     };
                     saw_kind = true;
@@ -115,6 +134,7 @@ impl DialogSpec {
                 "title" => spec.title = value.to_string(),
                 "name" => spec.file_name = Some(value.to_string()),
                 "dir" => spec.dir = Some(PathBuf::from(value)),
+                "owner" => spec.owner = Some(value.parse().map_err(|_| "an owner that is not a window's number")?),
                 "filter" => {
                     let (label, exts) = value.split_once(FILTER_SEP).ok_or("a filter with no extensions part")?;
                     let extensions = exts.split(',').filter(|e| !e.is_empty()).map(str::to_string).collect();
@@ -170,11 +190,14 @@ mod tests {
         let spec = DialogSpec::new(Kind::Save, "Save as")
             .file_name("a b=c --d.txt")
             .dir(abs("My Folder"))
+            .owner(Some(0x0260_0003))
             .filter("Vault, \"files\"", &["vault", "kdbx"])
             .filter("All files", &["*"]);
         let back = DialogSpec::from_args(spec.to_args()).unwrap();
         assert_eq!(back, spec);
         // An open dialog with nothing else set.
+        let folder = DialogSpec::new(Kind::Folder, "Choose a pack");
+        assert_eq!(DialogSpec::from_args(folder.to_args()).unwrap().kind, Kind::Folder);
         let open = DialogSpec::new(Kind::Open, "");
         assert_eq!(DialogSpec::from_args(open.to_args()).unwrap(), open);
     }
@@ -194,6 +217,7 @@ mod tests {
         assert!(DialogSpec::from_args(["--kind=save".to_string(), "--bogus=1".to_string()]).is_err());
         assert!(DialogSpec::from_args(["--kind=sideways".to_string()]).is_err());
         assert!(DialogSpec::from_args(["--kind=save".to_string(), "loose".to_string()]).is_err());
+        assert!(DialogSpec::from_args(["--kind=save".to_string(), "--owner=0x12".to_string()]).is_err());
         assert!(DialogSpec::from_args(["--kind=save".to_string(), "--filter=no-separator".to_string()]).is_err());
     }
 

@@ -13,10 +13,13 @@
 
 import { cleanup, render, screen } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AgentComposerStrip } from "./AgentComposerStrip";
+import { HELD_ACCOUNT_MS } from "./composer-first-draw";
 
 // AgentRuntimeDropup (rendered via showControls()) imports this — same mock
 // AgentRuntimeDropup.test.tsx uses; only exercised by the reagent P1
@@ -265,14 +268,16 @@ describe("AgentComposerStrip — interactive elements flush against the row edge
     // b must FOLLOW a in document order.
     const precedes = (a: Element, b: Element) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 
-    it("renders the Compact button BEFORE the ctx text when the ctx slot sits on the left side", () => {
-        const { container } = render(() => (
-            <AgentComposerStrip {...baseProps} onCompact={() => {}} contextTokens={40_000} contextWindow={200_000} />
-        ));
-        const compact = screen.getByRole("button", { name: "Compact" });
-        const ctxText = container.querySelector(".agent-composer-strip-ctx")!;
-        expect(compact.closest(".agent-composer-strip-row-left")).not.toBeNull();
-        expect(precedes(compact, ctxText)).toBe(true);
+    // A button takes the outer end of whichever side its item is on. The item is moved between sides, not redrawn,
+    // so the stylesheet orders it.
+    it("orders the buttons to the outer end of their side", () => {
+        const styles = readFileSync(join(__dirname, "../styles/_composer-strip.scss"), "utf8").replace(/\r\n/g, "\n");
+        for (const [side, order] of [["left", "-1"], ["right", "1"]]) {
+            const rule = new RegExp(
+                `\\.agent-composer-strip-row-${side}\\s+\\.agent-composer-strip-slot-measure\\s+> :is\\([^)]*compact-btn, \\.agent-composer-strip-log-btn\\) \\{\\s+order: ${order};`,
+            );
+            expect(styles).toMatch(rule);
+        }
     });
 
     it("orders a passive slot INSIDE an interactive one on the left side (auth inward of the runtime trigger)", () => {
@@ -331,26 +336,19 @@ describe("AgentComposerStrip — interactive elements flush against the row edge
         expect(precedes(compact, shell)).toBe(true);
     });
 
-    it("mirrors the hostShell slot's internal order when it lands on the LEFT (degenerate one-slot case): Shell outermost-left, NATIVE badge inward", () => {
-        // Minimal pool: no controls (no blockAtom), no auth, no badge, no
-        // ctx — hostShell alone falls back to the left side (the "left
-        // must never be completely empty" fallback), putting it on the
-        // line's LEFT edge, where Shell must flip to the outer (first)
-        // position.
-        const { container } = render(() => (
-            <AgentComposerStrip logOpen={false} onToggleLog={() => {}} agentMode="host" />
-        ));
+    it("keeps Shell on the right when it is all there is", () => {
+        // No controls, no auth, no context: hostShell alone.
+        render(() => <AgentComposerStrip logOpen={false} onToggleLog={() => {}} agentMode="host" />);
         const shell = screen.getByRole("button", { name: /Shell/i });
-        const hostBadge = container.querySelector(".agent-composer-strip .runtime-badge")!;
-        expect(shell.closest(".agent-composer-strip-row-left")).not.toBeNull();
-        expect(precedes(shell, hostBadge)).toBe(true);
+        expect(shell.closest(".agent-composer-strip-row-right")).not.toBeNull();
     });
+
 });
 
 /**
  * The sign-in chip names the account: its email, shortened to 22 characters
- * (identity-model's shortenEmail), full address in the tooltip. The green dot
- * stays; without a recorded email it keeps saying "Logged in".
+ * (composer-forms' middleTruncate), full address in the tooltip. The green dot
+ * stays; without a recorded email it says the account is there and its email unknown.
  */
 describe("AgentComposerStrip — sign-in chip shows the account email", () => {
     const chip = (container: HTMLElement) => container.querySelector(".agent-composer-strip-auth")!;
@@ -373,10 +371,37 @@ describe("AgentComposerStrip — sign-in chip shows the account email", () => {
         expect(chip(container)).toHaveTextContent("alice@example.com");
     });
 
-    it("keeps 'Logged in' when no email is known", () => {
-        const { container } = render(() => <AgentComposerStrip {...baseProps} authStatus="authenticated" />);
-        expect(chip(container)).toHaveTextContent("Logged in");
+    it("says the email is unknown when none is recorded and the provider is not known", () => {
+        const { container } = render(() => <AgentComposerStrip {...{ ...baseProps, providerId: undefined }} authStatus="authenticated" />);
+        expect(chip(container)).toHaveTextContent("Account (email unknown)");
+        expect(chip(container)).not.toHaveTextContent("Logged in");
         expect(chip(container).getAttribute("data-hover-tip")).toBe("Signed in to this agent's provider");
+    });
+
+    const key = { source: "cloud_key" as const, email: "sa@proj-a.iam.example.com", project: "proj-a" };
+
+    it("shows the key's address for a run on a Google Cloud key, not the linked account's", () => {
+        const { container } = render(() => (
+            <AgentComposerStrip {...baseProps} providerId="agy" authStatus="authenticated" authEmail="linked@example.com" runIdentity={key} />
+        ));
+        expect(chip(container)).not.toHaveTextContent("linked@");
+        expect(chip(container).getAttribute("data-hover-tip")).toBe("Signed in as sa@proj-a.iam.example.com (Google Cloud key, project proj-a)");
+    });
+
+    it("never stands a linked account's address in for a run whose address is unknown", () => {
+        const { container } = render(() => (
+            <AgentComposerStrip
+                {...baseProps}
+                providerId="agy"
+                authStatus="authenticated"
+                authEmail="linked@example.com"
+                runIdentity={{ source: "cloud_sign_in", project: "proj-a" }}
+            />
+        ));
+        expect(chip(container)).toHaveTextContent("Antigravity account (email unknown)");
+        expect(chip(container).getAttribute("data-hover-tip")).toBe(
+            "Runs on a Google Cloud sign-in, project proj-a. AgentMux could not read which address it is for."
+        );
     });
 
     it("says 'Muse account (email unknown)' and why, for a provider whose address AgentMux reads but did not get", () => {
@@ -457,7 +482,7 @@ describe("AgentComposerStrip — sign-in chip switches account", () => {
                 onSwitchAccount={() => {}}
             />
         ));
-        expect(link(container)).toHaveTextContent("Logged in");
+        expect(link(container)).toHaveTextContent("Claude account (email unknown)");
     });
 
     it("a container agent's chip shows its account and switches it although the sign-in is checked later", async () => {
@@ -707,6 +732,48 @@ describe("AgentComposerStrip — the View eye (SPEC_AGENT_PANE_VERBOSITY_MODES_2
     });
 });
 
+describe("AgentComposerStrip — jump to the last message", () => {
+    it("sits in the strip and runs the same action, and is absent when there is nothing to jump to", async () => {
+        const onJumpPrevious = vi.fn();
+        const shown = render(() => (
+            <AgentComposerStrip {...baseProps} onOpenView={() => {}} showJumpPrevious={() => true} onJumpPrevious={onJumpPrevious} />
+        ));
+        const jump = shown.container.querySelector("button.agent-jump-last-message")!;
+        const eye = shown.container.querySelector("[data-agent-view-chip]")!;
+        expect(jump).not.toBeNull();
+        expect(jump.getAttribute("aria-label")).toBe("Jump to your last message");
+        expect(jump.compareDocumentPosition(eye) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        await userEvent.click(jump);
+        expect(onJumpPrevious).toHaveBeenCalledTimes(1);
+        shown.unmount();
+
+        const hidden = render(() => (
+            <AgentComposerStrip {...baseProps} onOpenView={() => {}} showJumpPrevious={() => false} onJumpPrevious={onJumpPrevious} />
+        ));
+        expect(hidden.container.querySelector("button.agent-jump-last-message")).toBeNull();
+        expect(hidden.container.querySelector("[data-agent-view-chip]")).not.toBeNull();
+    });
+
+    it("stays, disabled, when the marked message is already the oldest", () => {
+        const onJumpPrevious = vi.fn();
+        const shown = render(() => (
+            <AgentComposerStrip
+                {...baseProps}
+                onOpenView={() => {}}
+                showJumpPrevious={() => true}
+                jumpAtOldest={() => true}
+                onJumpPrevious={onJumpPrevious}
+            />
+        ));
+        const jump = shown.container.querySelector("button.agent-jump-last-message") as HTMLButtonElement;
+        const eye = shown.container.querySelector("[data-agent-view-chip]")!;
+        expect(jump.getAttribute("aria-disabled")).toBe("true");
+        expect(jump.getAttribute("aria-label")).toBe("No earlier message");
+        expect(jump.compareDocumentPosition(eye) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(eye.isConnected).toBe(true);
+    });
+});
+
 describe("AgentComposerStrip — the reading's hover reports compactions", () => {
     const NOON = new Date(2026, 11, 5, 12, 5).getTime();
     const real = (over: Record<string, unknown> = {}) =>
@@ -848,5 +915,96 @@ describe("AgentComposerStrip — the hover names the agent as the cause of a com
 
     it("calls it a /compact when the pane carries no mark", () => {
         expect(hover({})).toContain("a /compact.");
+    });
+});
+
+describe("AgentComposerStrip — the account's place in the first frame after a reload", () => {
+    const remember = (value: unknown, ageMs = 1000) =>
+        sessionStorage.setItem("reload-memory:signin:held-block", JSON.stringify({ at: Date.now() - ageMs, value }));
+    const chip = (container: HTMLElement) => container.querySelector(".agent-composer-strip-auth");
+    const unseen = (container: HTMLElement) => chip(container)?.closest(".agent-composer-strip-slot-measure--unseen") != null;
+    afterEach(() => sessionStorage.clear());
+
+    it("keeps the room, unseen, while the sign-in check has not answered, and shows it when it has", () => {
+        remember({ status: "authenticated", email: "alice@example.com" });
+        const [status, setStatus] = createSignal<"unknown" | "authenticated">("unknown");
+        const [email, setEmail] = createSignal<string | undefined>(undefined);
+        const { container } = render(() => <AgentComposerStrip {...baseProps} blockId="held-block" authStatus={status()} authEmail={email()} />);
+        expect(chip(container)).toHaveTextContent("alice@example.com");
+        expect(unseen(container)).toBe(true);
+        // The check has answered and the address is not in yet: the room is still kept, unseen.
+        setStatus("authenticated");
+        expect(unseen(container)).toBe(true);
+        setEmail("alice@example.com");
+        expect(chip(container)).toHaveTextContent("alice@example.com");
+        expect(unseen(container)).toBe(false);
+    });
+
+    it("never shows the remembered address when the check answers otherwise, or another account is signed in", () => {
+        remember({ status: "authenticated", email: "alice@example.com" });
+        const [status, setStatus] = createSignal<"unknown" | "authenticated" | "unauthenticated">("unknown");
+        const [email, setEmail] = createSignal<string | undefined>(undefined);
+        const { container } = render(() => <AgentComposerStrip {...baseProps} blockId="held-block" authStatus={status()} authEmail={email()} />);
+        setStatus("unauthenticated");
+        expect(unseen(container)).toBe(false);
+        expect(chip(container)?.textContent).toContain("Not logged in");
+        expect(container.textContent).not.toContain("alice@example.com");
+        setStatus("authenticated");
+        setEmail("bob@example.com");
+        expect(chip(container)).toHaveTextContent("bob@example.com");
+        expect(container.textContent).not.toContain("alice@example.com");
+    });
+
+    it("keeps no room with nothing remembered, or something too old", () => {
+        const fresh = render(() => <AgentComposerStrip {...baseProps} blockId="held-block" authStatus="unknown" />);
+        expect(chip(fresh.container)).toBeNull();
+        cleanup();
+        remember({ status: "authenticated", email: null }, 60_000);
+        const old = render(() => <AgentComposerStrip {...baseProps} blockId="held-block" authStatus="unknown" />);
+        expect(chip(old.container)).toBeNull();
+    });
+
+    it("gives the room up when the check never answers", () => {
+        vi.useFakeTimers();
+        try {
+            remember({ status: "authenticated", email: null });
+            const { container } = render(() => <AgentComposerStrip {...baseProps} blockId="held-block" authStatus="unknown" />);
+            expect(chip(container)).not.toBeNull();
+            vi.advanceTimersByTime(HELD_ACCOUNT_MS + 1);
+            expect(chip(container)).toBeNull();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});
+
+describe("AgentComposerStrip — the agent's role", () => {
+    const blockWith = (meta: Record<string, unknown>) => () => ({ meta }) as unknown as Block;
+
+    it("shows the role the pane's seat names, with its area", () => {
+        const { container } = render(() => (
+            <AgentComposerStrip {...baseProps} blockAtom={blockWith({ "agent:seat": { role: "leader", qualifier: "product" } })} />
+        ));
+        const tag = container.querySelector(".agent-composer-strip-seat");
+        expect(tag?.textContent).toContain("Leader · product");
+    });
+
+    it("shows nothing for an agent with no seat", () => {
+        const { container } = render(() => <AgentComposerStrip {...baseProps} blockAtom={blockWith({})} />);
+        expect(container.querySelector(".agent-composer-strip-seat")).toBeNull();
+    });
+
+    it("follows the seat when it is set or cleared while the pane is open", () => {
+        const [meta, setMeta] = createSignal<Record<string, unknown>>({});
+        const { container } = render(() => (
+            <AgentComposerStrip {...baseProps} blockAtom={() => ({ meta: meta() }) as unknown as Block} />
+        ));
+        const tag = () => container.querySelector(".agent-composer-strip-seat");
+        setMeta({ "agent:seat": { role: "worker" } });
+        expect(tag()?.textContent).toContain("Worker");
+        setMeta({ "agent:seat": { role: "specialist", qualifier: "releases" } });
+        expect(tag()?.textContent).toContain("Specialist · releases");
+        setMeta({});
+        expect(tag()).toBeNull();
     });
 });

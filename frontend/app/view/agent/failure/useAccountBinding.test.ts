@@ -32,6 +32,7 @@ function mount(opts: {
     quota?: Record<string, string>;
     provider?: string;
     signedOut?: boolean;
+    busy?: boolean;
     route?: "vertex" | "key";
 }) {
     const switchAccount = vi.fn(async () => opts.switchResult ?? { status: "switched", account_label: "", failed: [] });
@@ -67,6 +68,7 @@ function mount(opts: {
             bindExistingAccount: bind,
             pendingAccountId: () => opts.pending,
             signedOut: () => !!opts.signedOut,
+            busy: () => !!opts.busy,
             onLogin,
             route: () => opts.route,
             deps,
@@ -232,6 +234,29 @@ describe("useAccountBinding", () => {
         items.find((i) => i.label === "Sign in again")!.click!();
         expect(m.onLogin).toHaveBeenCalledTimes(1);
         expect(m.signInAnother).not.toHaveBeenCalled();
+        m.dispose();
+    });
+
+    it("while the pane is working, Sign in again is disabled until the turn ends; account switches stay offered", async () => {
+        const m = mount({
+            accounts: [oauth("acc-a", "a@x"), oauth("acc-b", "b@x")],
+            links: [{ provider: "claude", account_id: "acc-a" }],
+            busy: true,
+        });
+        await flush();
+        m.onSwitchAccount(new MouseEvent("click"));
+        const items = m.showPicker.mock.calls[0][0] as ContextMenuItem[];
+        const again = items.find((i) => i.label === "Sign in again")!;
+        expect(again.enabled).toBe(false);
+        expect(again.sublabel).toBe("when this turn ends");
+        expect(again.click).toBeUndefined();
+        expect(m.onLogin).not.toHaveBeenCalled();
+        // Switching accounts is srv's to queue until the turn ends, so its row stays live.
+        const other = items.find((i) => i.label === "b@x")!;
+        expect(other.enabled).not.toBe(false);
+        other.click!();
+        await flush();
+        expect(m.switchAccount).toHaveBeenCalledWith("agent-1", "acc-b");
         m.dispose();
     });
 

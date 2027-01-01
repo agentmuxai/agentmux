@@ -7,6 +7,8 @@
 
 use super::*;
 
+mod kill_cli;
+
 /// What the process waiter task captures from `spawn_process`.
 pub(super) struct ProcessWaiterCtx {
     pub(super) child: tokio::process::Child,
@@ -59,6 +61,8 @@ struct ExitRecord {
     is_current_generation: bool,
     effects: Vec<persistent_resume::ResumeEffect>,
     respawn_after_restart: bool,
+    /// The process left a turn unfinished, and nobody asked it to stop.
+    turn_cut_off: bool,
 }
 
 impl PersistentSubprocessController {
@@ -123,7 +127,7 @@ impl ProcessWaiter {
         stderr_reader_handle: Option<tokio::task::JoinHandle<()>>,
         stdout_reader_handle: tokio::task::JoinHandle<()>,
     ) {
-        let exit_code = status.map(|s| s.code().unwrap_or(-1)).unwrap_or(-1);
+        let (exit_code, signal) = status.map(|s| (s.code().unwrap_or(-1), core::exit_signal(&s))).unwrap_or((-1, None));
         super::segments::record_segment_end(
             &self.segment,
             crate::backend::continuity_segments::exit_reason(exit_code),
@@ -132,6 +136,7 @@ impl ProcessWaiter {
         tracing::info!(
             block_id = %self.block_id,
             exit_code = exit_code,
+            signal = signal,
             "persistent process exited"
         );
 
@@ -141,6 +146,9 @@ impl ProcessWaiter {
         let record = self.record_exit(exit_code);
         self.publish_process_gone(record.is_current_generation);
 
+        // Before the turn's end is published: whoever reacts to that end reads the block's failure.
+        self.surface_cut_off_turn(&record, exit_code, signal);
+
         if record.is_current_generation {
             // The process is gone — nothing is waiting on the user
             // any more (Phase 5 notifications).
@@ -149,6 +157,7 @@ impl ProcessWaiter {
             }
             // Notify health monitor so Stalled/Dead watchdog stops.
             self.health.set_exited(exit_code);
+            self.end_background_subagents();
 
             self.deregister_from_muxbus();
 
@@ -156,9 +165,41 @@ impl ProcessWaiter {
             self.clear_active_pid();
         }
 
+        self.give_back_to_hold(&record);
+
         self.apply_exit_effects(exit_code, record.effects);
 
         self.respawn_if_due(record.respawn_after_restart);
+    }
+
+    /// With no resume retry, restart or respawn for queued messages to follow, a message this process never began with
+    /// would wait for some later start, its job's run open all along: the hold sends it instead.
+    fn give_back_to_hold(&self, record: &ExitRecord) {
+        let retried = record.effects.iter().any(|effect| matches!(effect, persistent_resume::ResumeEffect::FireRetry { .. }));
+        if !record.is_current_generation || record.respawn_after_restart || retried {
+            return;
+        }
+        let inner = self.inner.lock().unwrap();
+        // A replacement may have started since the exit was recorded: the tracker is then its own.
+        let replaced = inner.spawn_generation != self.generation;
+        if !replaced && !inner.spawning_in_progress && !inner.drain_claim && inner.pending_send_messages.is_empty() {
+            inner.sent.give_unbegun_to_hold();
+        }
+    }
+
+    /// The failure of a turn its process left unfinished. An error line this exit still flushes says more, when it is one that is
+    /// surfaced; a prompt that is sent again (`FireRetry`) has not failed.
+    fn surface_cut_off_turn(&self, record: &ExitRecord, exit_code: i32, signal: Option<i32>) {
+        use persistent_resume::ResumeEffect::{FireRetry, FlushErrorLine, PersistImmediately};
+        let spoken_for = record.effects.iter().any(|effect| match effect {
+            FireRetry { .. } => true,
+            FlushErrorLine(line) | PersistImmediately(line) => classify_exit_line(Some(exit_code), line).is_some(),
+            _ => false,
+        });
+        if record.turn_cut_off && !spoken_for {
+            let failure = crate::agents::failure::classify_cut_off(exit_code, signal, "");
+            surface_failure(&self.block_id, &failure, self.broker.as_deref(), &self.mstore, &self.event_bus);
+        }
     }
 
     /// Give the stderr and stdout readers their bounded chance to finish after the process exited.
@@ -292,8 +333,13 @@ impl ProcessWaiter {
         // muxbus/registry/session-recovery registration while
         // it kept running.
         let is_current_generation = inner.spawn_generation == self.generation;
+        let turn_cut_off = is_current_generation && !inner.stop_pending && self.health.is_active_turn();
         if is_current_generation {
             self.release_process(&mut inner, exit_code);
+            // A Stop that sent no kill, or lost to this exit: what was queued when it asked goes with the process.
+            if inner.stop_watch.stopped_since_install() {
+                inner.end_queue_with_process();
+            }
         }
         // One event resolves the ENTIRE retry/error-line
         // decision — including any earlier `StopRequested`
@@ -318,7 +364,7 @@ impl ProcessWaiter {
         // `on_kill`; a stale-resume retry spawning first supersedes it.
         let respawn_after_restart = PersistentSubprocessController::config_restart_due_locked(&inner, self.generation);
         drop(inner);
-        ExitRecord { is_current_generation, effects, respawn_after_restart }
+        ExitRecord { is_current_generation, effects, respawn_after_restart, turn_cut_off }
     }
 
     /// This generation's process is gone: drop the handles and the lease the exit or the kill made
@@ -326,6 +372,7 @@ impl ProcessWaiter {
     fn release_process(&self, inner: &mut PersistentInner, exit_code: i32) {
         crate::identity::token_warmup::release(&self.block_id);
         inner.proc_exit_code = exit_code;
+        inner.sent.process_gone();
         if let Some(ended) = inner.current_pid.take() {
             crate::backend::cli_native::pids::clear(&self.block_id, ended);
         }
@@ -334,6 +381,20 @@ impl ProcessWaiter {
         // This process no longer drives the agent: release
         // its single-live-instance lease (on the last `Arc`).
         inner.agent_lease = None;
+    }
+
+    /// A subagent the gone process ran in the background ended with it (`subagent_watcher`). Call it once
+    /// the turn is recorded as over: the pass leaves alone a session whose turn is running.
+    fn end_background_subagents(&self) {
+        let session_id = {
+            let inner = self.inner.lock().unwrap();
+            // A fresh session has taken the id; the one it ended is kept as poisoned.
+            inner.session_id.clone().or_else(|| inner.resume_poisoned.clone())
+        };
+        if let (Some(sid), Some(watcher)) = (session_id, crate::backend::subagent_watcher::global()) {
+            let block_id = self.block_id.clone();
+            tokio::task::spawn_blocking(move || watcher.reconcile_stale_subagents(&block_id, &sid));
+        }
     }
 
     /// The process is gone: say so, whatever else the arm publishes.
@@ -551,6 +612,19 @@ impl ProcessWaiter {
         }
     }
 
+    /// A stop ended the process and nothing replaces it: say that no turn runs any more. The status heartbeat only covers a
+    /// stop inside a turn; output of a background subagent can have put a pane back to working after its turn ended.
+    /// Not once another controller has the block: the status is that one's by then.
+    fn publish_stopped(&self) {
+        let replaced = super::super::get_controller(&self.block_id).is_some_and(|current| {
+            let current = current.as_any().downcast_ref::<PersistentSubprocessController>();
+            !current.is_some_and(|c| Arc::ptr_eq(&c.inner, &self.inner))
+        });
+        if !replaced {
+            self.publish_done(-1);
+        }
+    }
+
     /// Finish a committed config restart whose old process is gone.
     fn respawn_if_due(&self, respawn_after_restart: bool) {
         if respawn_after_restart {
@@ -560,6 +634,7 @@ impl ProcessWaiter {
         }
     }
 
+    #[track_caller]
     fn append_output_line(&self, line: &str) {
         if let Some(ref broker) = self.broker {
             super::super::shell::handle_append_block_file(
@@ -662,6 +737,10 @@ impl ProcessWaiter {
             // generations, gated the same way as in
             // `on_exited`.
             self.health.set_exited(-1);
+            self.end_background_subagents();
+            if !record.respawn_after_restart {
+                self.publish_stopped();
+            }
             self.deregister_from_muxbus();
 
             // Clear active pid — user-initiated stop, no recovery needed.
@@ -679,9 +758,7 @@ impl ProcessWaiter {
             {
                 let mut inner = self.inner.lock().unwrap();
                 inner.stdin_tx = None; // drops the sender → stdin writer exits → stdin closes
-                // reagentx P0 on PR #2360 (sixth review pass,
-                // round 10): must clear pending_send_messages/
-                // spawning_in_progress in this SAME lock
+                // The queue and the process's claim end in this SAME lock
                 // acquisition as stdin_tx, not only later
                 // (after child.wait()/the 5s timeout below).
                 // During that window,
@@ -699,8 +776,7 @@ impl ProcessWaiter {
                 // resolves), only this graceful one, since it
                 // specifically needs stdin_tx gone early to
                 // trigger EOF.
-                inner.pending_send_messages.clear();
-                inner.spawning_in_progress = false;
+                inner.end_queue_with_process();
             }
             // Wait until the caller's deadline (a close shares
             // one deadline across every agent it stops — spec
@@ -709,13 +785,13 @@ impl ProcessWaiter {
                 _ = child.wait() => false,
                 _ = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => {
                     // With its process group: its MCP servers go too.
-                    let _ = agentmux_common::process::kill_child_and_group(child).await;
+                    kill_cli::kill_cli(child).await;
                     true
                 }
             };
             self.inner.lock().unwrap().stop_exit = Some((self.generation, killed));
         } else {
-            let _ = agentmux_common::process::kill_child_and_group(child).await;
+            kill_cli::kill_cli(child).await;
             self.inner.lock().unwrap().stop_exit = Some((self.generation, true));
         }
     }
@@ -773,15 +849,17 @@ impl ProcessWaiter {
         // still queued, treat that as a stall, and hand off to
         // `respawn_once_for_leftover_queue` — silently
         // reviving the agent moments after the user explicitly
-        // stopped it. Clearing the queue AND releasing the
+        // stopped it. Ending the queue AND the process's
         // claim here means that same check instead sees an
         // empty queue and just concludes normally, with no
-        // fallback respawn triggered. Gated the same way as
+        // fallback respawn triggered. A message sent since the
+        // process was asked to go has a claim of its own on the
+        // next start, and stays. Gated the same way as
         // the process state — a NEWER generation's own claim/queue must
         // never be cleared by this stale one's cleanup.
         if is_current_generation {
-            inner.pending_send_messages.clear();
-            inner.spawning_in_progress = false;
+            inner.end_queue_with_process();
+            inner.sent.process_gone();
             PersistentSubprocessController::set_status(&mut inner, STATUS_DONE);
         }
         // This kill was a deferred config restart of THIS
@@ -792,7 +870,7 @@ impl ProcessWaiter {
         // before then still wins.
         let respawn_after_restart = PersistentSubprocessController::config_restart_due_locked(&inner, self.generation);
         drop(inner);
-        ExitRecord { is_current_generation, effects, respawn_after_restart }
+        ExitRecord { is_current_generation, effects, respawn_after_restart, turn_cut_off: false }
     }
 
     fn flush_stop_effects(&self, effects: Vec<persistent_resume::ResumeEffect>) {

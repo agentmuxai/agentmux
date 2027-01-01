@@ -198,10 +198,6 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                                 {
                                     id: "activity",
                                     labelKey: "deeplinks.places.vault.activity"
-                                },
-                                {
-                                    id: "review",
-                                    labelKey: "deeplinks.places.vault.review"
                                 }
                             ]
                         }
@@ -340,16 +336,16 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                             kind: "enum",
                             values: [
                                 {
-                                    id: "skills",
-                                    labelKey: "deeplinks.places.memory.skills"
-                                },
-                                {
                                     id: "global",
                                     labelKey: "deeplinks.places.memory.global"
                                 },
                                 {
                                     id: "personal",
                                     labelKey: "deeplinks.places.memory.personal"
+                                },
+                                {
+                                    id: "skills",
+                                    labelKey: "deeplinks.places.memory.skills"
                                 },
                                 {
                                     id: "dreams",
@@ -459,6 +455,70 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                             max: 999999999
                         }
                     ]
+                },
+                {
+                    id: "stage",
+                    labelKey: "deeplinks.places.kanban.stage",
+                    segments: [
+                        "board",
+                        {
+                            var: "board",
+                            kind: "slug"
+                        },
+                        "stage",
+                        {
+                            var: "stage",
+                            kind: "slug"
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            id: "factory",
+            labelKey: "deeplinks.views.factory",
+            icon: "custom@factory",
+            build: 1,
+            effect: "none",
+            sensitivity: "public",
+            agent: "yes",
+            surfaces: [
+                "desktop",
+                "web"
+            ],
+            command: "open:factory",
+            keywords: [
+                "factory",
+                "flow",
+                "stages",
+                "gates"
+            ],
+            group: "views",
+            places: [
+                {
+                    id: "board",
+                    labelKey: "deeplinks.places.kanban.board",
+                    segments: [
+                        "board",
+                        {
+                            var: "board",
+                            kind: "slug"
+                        }
+                    ]
+                },
+                {
+                    id: "new",
+                    labelKey: "deeplinks.places.factory.new",
+                    segments: [
+                        "new"
+                    ]
+                },
+                {
+                    id: "setup",
+                    labelKey: "deeplinks.places.factory.setup",
+                    segments: [
+                        "setup"
+                    ]
                 }
             ]
         },
@@ -477,7 +537,8 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             command: "open:swarm",
             keywords: [
                 "agents",
-                "supervisor"
+                "supervisor",
+                "swarm"
             ],
             group: "views",
             places: [
@@ -637,24 +698,24 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                             kind: "enum",
                             values: [
                                 {
-                                    id: "jobs",
-                                    labelKey: "deeplinks.places.drone.section.jobs"
-                                },
-                                {
                                     id: "drones",
                                     labelKey: "deeplinks.places.drone.section.drones"
+                                },
+                                {
+                                    id: "runs",
+                                    labelKey: "deeplinks.places.drone.section.runs"
                                 }
                             ]
                         }
                     ]
                 },
                 {
-                    id: "job",
-                    labelKey: "deeplinks.places.drone.job",
+                    id: "run",
+                    labelKey: "deeplinks.places.drone.run",
                     segments: [
-                        "job",
+                        "run",
                         {
-                            var: "job",
+                            var: "run",
                             kind: "id"
                         }
                     ]
@@ -1062,8 +1123,9 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             ],
             to: [
                 "drone",
-                "jobs"
-            ]
+                "runs"
+            ],
+            hidden: true
         },
         {
             from: [
@@ -1072,9 +1134,10 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             ],
             to: [
                 "drone",
-                "job",
+                "run",
                 "{job}"
-            ]
+            ],
+            hidden: true
         },
         {
             from: [
@@ -1082,8 +1145,9 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             ],
             to: [
                 "drone",
-                "jobs"
-            ]
+                "runs"
+            ],
+            hidden: true
         },
         {
             from: [
@@ -1092,8 +1156,53 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             ],
             to: [
                 "drone",
+                "runs"
+            ],
+            hidden: true
+        },
+        {
+            from: [
+                "drone",
                 "jobs"
-            ]
+            ],
+            to: [
+                "drone",
+                "runs"
+            ],
+            hidden: true
+        },
+        {
+            from: [
+                "drone",
+                "job",
+                "{job}"
+            ],
+            to: [
+                "drone",
+                "run",
+                "{job}"
+            ],
+            hidden: true
+        },
+        {
+            from: [
+                "fleet"
+            ],
+            to: [
+                "swarm"
+            ],
+            hidden: true
+        },
+        {
+            from: [
+                "fleet",
+                "{section}"
+            ],
+            to: [
+                "swarm",
+                "{section}"
+            ],
+            hidden: true
         }
     ],
     unlinked: [

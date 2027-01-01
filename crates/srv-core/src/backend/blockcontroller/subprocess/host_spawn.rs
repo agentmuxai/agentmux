@@ -35,6 +35,12 @@ use super::{
 };
 
 impl SubprocessController {
+    /// The CLI this AgentMux pins, whatever path the pane saved when it was opened.
+    fn cli_to_start(&self, saved: &str) -> String {
+        let pane = crate::backend::cli_saved_path::PaneHandles { broker: self.broker.as_ref(), filestore: self.filestore.as_ref(), mstore: self.mstore.as_ref(), block_id: &self.block_id };
+        crate::backend::cli_saved_path::cli_for_start(saved, pane)
+    }
+
     /// The argv of one turn, the same without anything not to be logged (the
     /// Codex MCP overrides, codex_mcp.rs, are in the first only), and the
     /// variables those overrides forward, which the process is launched with, and
@@ -50,12 +56,14 @@ impl SubprocessController {
                 Ok(args)
             })
         };
+        let config = &super::one_turn(config.clone());
         let mcp = self.codex_mcp(config);
         let route = codex_route::overrides(&config.env_vars);
         let args = build(&codex_mcp::with_overrides(&config.cli_args, &[route.as_slice(), &mcp.overrides].concat()))?;
         let logged = if mcp.overrides.is_empty() { args.clone() } else { build(&codex_mcp::with_overrides(&config.cli_args, &route))? };
         let mut env = mcp.env;
         env.extend(self.gemini_mcp(config));
+        env.extend(config.env_vars.get_key_value(super::PER_TURN_VAR).map(|(k, v)| (k.clone(), v.clone())));
         Ok(TurnArgv { args, logged, env })
     }
 }
@@ -116,6 +124,8 @@ impl SubprocessController {
             }
         };
 
+        // The pinned CLI, before the lease: an install can outlast the lease, which nothing renews until the child runs.
+        let cli_command = self.cli_to_start(&config.cli_command);
         // Claim the cross-process session-ownership lease BEFORE `emit_message_accepted` / flipping status
         // to running: a refusal must look like the turn never started at all (#2359).
         let claimed_lease = match self.claim_turn_lease(&config, session_id_hint.as_deref()) {
@@ -145,12 +155,10 @@ impl SubprocessController {
         // "finished" (subprocess agents otherwise never showed a true→false).
         self.health_monitor.set_active_turn(true);
         // Each turn runs its own process: the watchdog's runtime counts from here.
-        self.health_monitor.note_spawned();
+        self.note_turn_spawned(session_id_hint.as_deref());
         self.publish_status();
 
-        // Build command — on Windows, .cmd batch wrappers can't be reliably spawned
-        // via cmd.exe /C with piped stdio. Resolve to node <script> instead.
-        let mut cmd = crate::backend::pane_env::make_cli_cmd(&config.cli_command);
+        let mut cmd = crate::backend::pane_env::make_cli_cmd(&cli_command);
         cmd.args(&args);
 
         // On Windows: suppress console-window allocation. Without CREATE_NO_WINDOW,
@@ -212,12 +220,13 @@ impl SubprocessController {
         tracing::info!(
             block_id = %self.block_id,
             pid = pid,
-            cmd = %config.cli_command,
+            cmd = %cli_command,
             args = ?args_for_log(&logged_args, prompt_in_argv),
             "subprocess spawned"
         );
 
-        // Store PID
+        // Store PID. The record's sink first, so that a Stop finds the message's copy.
+        let user_record = self.user_record_sink(config.message_id.is_some(), config.record.clone());
         let (kill_tx, kill_rx) = tokio::sync::oneshot::channel::<bool>();
         {
             let mut inner = self.inner.lock().unwrap();
@@ -233,9 +242,7 @@ impl SubprocessController {
         let stderr = child.stderr.take()
             .ok_or_else(|| format!("[subprocess] stderr not captured for block {}", self.block_id))?;
 
-        let message = config.message;
-        let user_record = self.user_record_sink(config.message_id.is_some(), config.record.clone());
-        self.write_prompt_and_close_stdin(stdin, message, prompt_in_argv, user_record);
+        let prompt_error = self.write_prompt_and_close_stdin(stdin, config.message, prompt_in_argv, user_record);
 
         // Retain the terminal `result` frame so a failure reported on STDOUT
         // (auth / rate-limit / usage — the common case; claude may even exit 0)
@@ -272,6 +279,7 @@ impl SubprocessController {
             stderr_tail,
             last_result_frame,
             last_inband_error,
+            prompt_error,
             claimed_lease,
             codex_home,
         });
@@ -294,6 +302,7 @@ impl SubprocessController {
             return Ok(None);
         }
         let Some(store) = &self.lease_store else { return Ok(None) };
+        crate::backend::cleanup_hold::make_way_blocking(&config.instance_id, "")?;
         match store.claim(&config.instance_id, &self.boot_id, &self.block_id, session_id_hint) {
             Ok(lease) => Ok(Some(lease)),
             Err(crate::registry::LeaseError::HeldByOther { owner_boot_id, age_ms, .. }) => Err(format!(
@@ -318,63 +327,31 @@ impl SubprocessController {
     /// CRITICAL: this must complete BEFORE the child's stdin timeout (Claude CLI: 3s). It uses a real OS
     /// thread and a synchronous write to bypass the Tokio task scheduler: a `tokio::spawn`'d task may not
     /// run for seconds on a busy runtime, and the child would time out with "no stdin data received in 3s".
+    /// Returns where the thread says why the CLI didn't get the whole message, when it didn't: the turn then
+    /// ends as a failure.
     fn write_prompt_and_close_stdin(
         &self,
         stdin: tokio::process::ChildStdin,
         message: String,
         prompt_in_argv: bool,
         user_record: super::UserRecordSink,
-    ) {
+    ) -> Arc<Mutex<Option<String>>> {
+        let prompt_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let failed = Arc::clone(&prompt_error);
         let block_id_stdin = self.block_id.clone();
-        {
-            // Convert Tokio's async ChildStdin to a raw OS handle, then
-            // wrap in a std::fs::File for synchronous write. The pipe
-            // buffer (4-64KB on Windows) easily fits our message, so
-            // write_all returns instantly without blocking.
-            #[cfg(unix)]
-            let raw_handle = {
-                use std::os::unix::io::{AsRawFd, FromRawFd};
-                let fd = stdin.as_raw_fd();
-                unsafe { std::fs::File::from_raw_fd(fd) }
-            };
-            #[cfg(windows)]
-            let raw_handle = {
-                use std::os::windows::io::{AsRawHandle, FromRawHandle};
-                let handle = stdin.as_raw_handle();
-                unsafe { std::fs::File::from_raw_handle(handle) }
-            };
-
-            // Spawn a real OS thread (not a Tokio task) for the write.
-            // This ensures it runs immediately regardless of runtime load.
-            // The raw handle is valid as long as `stdin` lives — we move
-            // `stdin` into the thread via a guard to keep it alive.
-            std::thread::spawn(move || {
-                use std::io::Write;
-                let _keep_alive = stdin; // prevent Tokio ChildStdin drop
-                let mut pipe = raw_handle;
-                if prompt_in_argv {
-                    // The prompt went on the command line; stdin just closes.
-                    std::mem::forget(pipe);
-                    user_record.write(&message);
-                    return;
-                }
-                let payload = format!("{}\n", message);
-                if let Err(e) = pipe.write_all(payload.as_bytes()) {
-                    tracing::warn!(block_id = %block_id_stdin, "subprocess stdin write error: {}", e);
-                    std::mem::forget(pipe); // don't close the handle — _keep_alive owns it
-                    return;
-                }
-                if let Err(e) = pipe.flush() {
-                    tracing::warn!(block_id = %block_id_stdin, "subprocess stdin flush error: {}", e);
-                    std::mem::forget(pipe);
-                    return;
-                }
-                std::mem::forget(pipe); // don't double-close — _keep_alive owns the handle
-                // Delivered: now the transcript may say so (Codex review).
-                user_record.write(&message);
-                // _keep_alive (Tokio ChildStdin) drops here → EOF to the subprocess
-            });
-        }
+        // A real OS thread (not a Tokio task) for the write, so it runs at once whatever the runtime's load.
+        std::thread::spawn(move || {
+            // With the prompt on the command line, stdin just closes.
+            let payload = if prompt_in_argv { String::new() } else { format!("{message}\n") };
+            if let Err(e) = write_and_close(stdin, payload.as_bytes()) {
+                tracing::warn!(block_id = %block_id_stdin, "subprocess stdin write error: {}", e);
+                *failed.lock().unwrap() = Some(e.to_string());
+                return;
+            }
+            // Delivered: now the transcript may say so (Codex review).
+            user_record.write(&message);
+        });
+        prompt_error
     }
 
     /// Reads the turn's stdout: counts each line, retains the `result` frame and any in-band API error for
@@ -401,6 +378,8 @@ impl SubprocessController {
             let reader = BufReader::new(stdout);
             let mut lines = reader.lines();
             let mut stats = session_stats::SessionStatsAccumulator::new(block_id_read.clone());
+            // This reader is one turn's: its Codex item lines are stored under one key.
+            let turn_key = super::codex_turn_key::new_turn_key();
 
             tracing::info!(block_id = %block_id_read, "stdout_reader started");
 
@@ -419,6 +398,9 @@ impl SubprocessController {
                         if trimmed.is_empty() {
                             continue;
                         }
+                        // On a model route the line that ends the turn says what the gateway was charged.
+                        let real = super::session::route_result_line(&mstore_read, &block_id_read, trimmed);
+                        let trimmed = real.as_deref().unwrap_or(trimmed);
 
                         // Track session metadata (debounced 1 s).
                         // Use `line.len()` (not `trimmed.len()`) to match persistent/stdout_reader.rs
@@ -450,7 +432,7 @@ impl SubprocessController {
                             crate::backend::transcript::append::append_agent_output_line(
                                 broker,
                                 &block_id_read,
-                                trimmed,
+                                &super::codex_turn_key::with_turn_key(trimmed, &turn_key),
                                 filestore_read.as_ref(),
                                 global_output_zone.as_deref(),
                                 crate::backend::transcript::origin_sig::WriterRuntime::Host,
@@ -560,6 +542,7 @@ impl SubprocessController {
             stderr_tail,
             last_result_frame,
             last_inband_error,
+            prompt_error,
             claimed_lease,
             codex_home,
         } = wait;
@@ -575,15 +558,18 @@ impl SubprocessController {
             lease_store: self.lease_store.clone(),
             self_ref: self.self_ref.lock().unwrap().clone().unwrap_or_default(),
         };
+        let result_slot = Arc::clone(&last_result_frame);
+        let runs = crate::backend::blockcontroller::one_live_pane::Process::started_in(&self.block_id);
         tokio::spawn(async move {
             let clean_exit = end.wait_for_exit(&mut child, kill_rx).await;
+            drop(runs);
             let run_failure = match clean_exit {
                 Some((exit_code, exit_signal)) => {
                     end.classify_clean_exit(
                         exit_code,
                         exit_signal,
                         (stdout_reader_handle, stderr_reader_handle),
-                        &TurnFrames { stderr_tail, last_result_frame, last_inband_error },
+                        &TurnFrames { stderr_tail, last_result_frame, last_inband_error, prompt_error },
                         codex_home,
                     )
                     .await
@@ -595,18 +581,39 @@ impl SubprocessController {
                     None
                 }
             };
-            end.report_end(clean_exit.is_some(), run_failure.as_ref());
+            let result = result_slot.lock().unwrap().clone();
+            end.report_end(clean_exit.is_some(), run_failure.as_ref(), result.as_ref());
             end.release_turn(&turn_done, &claimed_lease);
             end.drain_next_queued();
         });
     }
 }
 
-/// What a turn's stdout and stderr readers retained for classifying its failure.
+/// Write `payload` to the child's stdin and close it, blocking until the child has taken it all: the pipe holds about 64 KB,
+/// and a child may read it late.
+#[cfg(unix)]
+fn write_and_close(stdin: tokio::process::ChildStdin, payload: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    // Tokio keeps its end of the pipe non-blocking, where a full pipe is an error and the rest is lost; this makes it blocking.
+    std::fs::File::from(stdin.into_owned_fd()?).write_all(payload)
+}
+
+/// The Windows form: the pipe is a blocking one already. The handle stays Tokio's, which closes it when `stdin` drops.
+#[cfg(windows)]
+fn write_and_close(stdin: tokio::process::ChildStdin, payload: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle};
+    let mut pipe = std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_handle(stdin.as_raw_handle()) });
+    pipe.write_all(payload)?;
+    pipe.flush()
+}
+
+/// What a turn's stdout and stderr readers, and the writer of its prompt, retained for classifying its failure.
 struct TurnFrames {
     stderr_tail: Arc<Mutex<Vec<String>>>,
     last_result_frame: FrameSlot,
     last_inband_error: FrameSlot,
+    prompt_error: Arc<Mutex<Option<String>>>,
 }
 
 /// The handles a turn's process waiter closes the turn with (clones of the controller's own).
@@ -638,11 +645,7 @@ impl TurnEnd {
                 let (exit_code, exit_signal) = match exit_result {
                     Ok(status) => {
                         let code = status.code().unwrap_or(-1);
-                        #[cfg(unix)]
-                        let sig = std::os::unix::process::ExitStatusExt::signal(&status);
-                        #[cfg(not(unix))]
-                        let sig: Option<i32> = None;
-                        (code, sig)
+                        (code, core::exit_signal(&status))
                     }
                     Err(e) => {
                         tracing::warn!(
@@ -731,7 +734,7 @@ impl TurnEnd {
         codex_home: Option<CodexTurn>,
     ) -> Option<crate::agents::failure::AgentFailure> {
         let (stdout_reader_handle, stderr_reader_handle) = readers;
-        let TurnFrames { stderr_tail, last_result_frame, last_inband_error } = frames;
+        let TurnFrames { stderr_tail, last_result_frame, last_inband_error, prompt_error } = frames;
         let mut run_failure: Option<crate::agents::failure::AgentFailure> = None;
         let drain = std::time::Duration::from_secs(2);
         let _ = tokio::time::timeout(drain, stdout_reader_handle).await;
@@ -747,22 +750,23 @@ impl TurnEnd {
         let inband_error_frame = last_inband_error.lock().unwrap().clone();
         let inband_is_api_error = inband_error_frame.is_some();
         if exit_code != 0 || frame_is_error || inband_is_api_error {
+            super::session_missing::drop_missing(&self.inner, &self.block_id, &self.mstore, &self.event_bus, &stderr_tail.lock().unwrap());
             let tail = stderr_tail.lock().unwrap().join("\n");
-            // Merge the in-band error text so classify() sees the
-            // "authentication_failed" / "401" string even though it
-            // arrived on stdout, not stderr.
+            // The in-band error arrived on stdout, not stderr: `classify_turn` reads it first.
             let inband_text = inband_error_frame.as_ref().map(crate::agents::limit_reset::inband_error_text).unwrap_or_default();
-            let combined_tail = if inband_text.trim().is_empty() {
-                tail
-            } else {
-                format!("{tail}\n{inband_text}")
-            };
-            run_failure = Some(crate::agents::failure::classify(
+            run_failure = Some(crate::agents::failure::classify_turn(
                 Some(exit_code),
                 exit_signal,
-                &combined_tail,
+                &tail,
+                &inband_text,
                 result_frame.as_ref(),
             ));
+        } else if let Some(why) = prompt_error.lock().unwrap().take() {
+            run_failure = Some(crate::agents::failure::AgentFailure {
+                title: "The agent didn't get the whole message".to_string(),
+                detail: "It stopped reading before the end, so an answer may be to a part of the message only. Send it again.".to_string(),
+                ..crate::agents::failure::classify(Some(exit_code), exit_signal, &why, None)
+            });
         }
         self.publish_codex_context(codex_home).await;
         run_failure
@@ -796,11 +800,11 @@ impl TurnEnd {
 
     /// Record the exit for the health monitor, publish the done status, persist or clear the failure,
     /// and tell the pane about it.
-    fn report_end(&self, exited_on_its_own: bool, run_failure: Option<&crate::agents::failure::AgentFailure>) {
+    fn report_end(&self, exited_on_its_own: bool, run_failure: Option<&crate::agents::failure::AgentFailure>, result: Option<&serde_json::Value>) {
         // Update health monitor with exit status
         {
             let inner = self.inner.lock().unwrap();
-            self.health.set_turn_exited(inner.proc_exit_code, inner.proc_exit_code == 0 && run_failure.is_none());
+            self.health.set_turn_exited_with(inner.proc_exit_code, inner.proc_exit_code == 0 && run_failure.is_none(), result);
         }
 
         // Publish done status
@@ -863,62 +867,59 @@ impl TurnEnd {
                 );
             }
         }
+        // This turn's process echoes nothing more. Before the lock goes, so a next turn's words are not taken.
+        crate::backend::transcript::origin_ledger::forget(&self.block_id);
         self.run_lock.store(false, Ordering::SeqCst);
     }
 
-    /// Run the next message queued while the turn was running.
+    /// Run the next message queued while the turn was running, or the one behind it if that one can't start.
     fn drain_next_queued(&self) {
         // Drain message queue: if messages were queued while this turn
         // was running, pop the next one and spawn it via the weak
         // self-reference.
         let next_config = {
             let mut inner = self.inner.lock().unwrap();
-            inner.pending_messages.pop_front()
+            super::pop_runnable(&mut inner.pending_messages)
         };
-        if let Some(config) = next_config {
-            if let Some(ctrl) = self.self_ref.upgrade() {
-                tracing::info!(
-                    block_id = %self.block_id,
-                    "draining queued message"
-                );
-                if let Err(e) = ctrl.spawn_turn(config) {
-                    tracing::warn!(
-                        block_id = %self.block_id,
-                        error = %e,
-                        "failed to spawn queued turn"
-                    );
-                    // The message was already popped from the queue —
-                    // a bare warn-log here means it vanishes with no
-                    // trace the user can see (reagent P1 on #2359,
-                    // most likely to fire on a lease refusal: another
-                    // process claimed this session in the gap between
-                    // this turn's release and the drain). Surface it
-                    // the same way other pre-spawn failures in this
-                    // module do (e.g. input.rs's container
-                    // ensure_running failure): a visible error frame
-                    // in the block, not just a log line.
-                    let error_frame = serde_json::json!({
-                        "type": "result",
-                        "is_error": true,
-                        "subtype": "error_during_execution",
-                        "error": {"message": format!("[AgentMux] queued message could not be sent: {e}")}
-                    }).to_string();
-                    if let Some(ref broker) = self.broker {
-                        // Into the agent's global zone too: that is what
-                        // the pane reads on reload (Phase 5a-3c).
-                        let global_zone =
-                            crate::backend::transcript::append::resolve_global_output_zone(&self.mstore, &self.block_id);
-                        crate::backend::blockcontroller::shell::handle_append_block_file(
-                            broker,
-                            &self.block_id,
-                            SUBPROCESS_OUTPUT_SUBJECT,
-                            format!("{error_frame}\n").as_bytes(),
-                            self.filestore.as_ref(),
-                            global_zone.as_deref(),
-                        );
-                    }
-                }
-            }
+        let Some(ctrl) = self.self_ref.upgrade() else { return };
+        ctrl.start_queued(
+            next_config,
+            |config| {
+                tracing::info!(block_id = %self.block_id, "draining queued message");
+                ctrl.spawn_turn(config)
+            },
+            |e| self.report_queued_failure(e),
+        );
+    }
+
+    /// A queued message that could not start has already left the queue: a log line alone would lose it with no trace
+    /// the person can see (#2359), most likely on a lease refusal: another process claimed this session in
+    /// the gap between this turn's release and the drain). So it is shown in the pane, as other pre-spawn failures are.
+    fn report_queued_failure(&self, e: &str) {
+        tracing::warn!(
+            block_id = %self.block_id,
+            error = %e,
+            "failed to spawn queued turn"
+        );
+        let error_frame = serde_json::json!({
+            "type": "result",
+            "is_error": true,
+            "subtype": "error_during_execution",
+            "error": {"message": format!("[AgentMux] queued message could not be sent: {e}")}
+        }).to_string();
+        if let Some(ref broker) = self.broker {
+            // Into the agent's global zone too: that is what
+            // the pane reads on reload (Phase 5a-3c).
+            let global_zone =
+                crate::backend::transcript::append::resolve_global_output_zone(&self.mstore, &self.block_id);
+            crate::backend::blockcontroller::shell::handle_append_block_file(
+                broker,
+                &self.block_id,
+                SUBPROCESS_OUTPUT_SUBJECT,
+                format!("{error_frame}\n").as_bytes(),
+                self.filestore.as_ref(),
+                global_zone.as_deref(),
+            );
         }
     }
 }
@@ -950,6 +951,7 @@ struct TurnWait {
     stderr_tail: Arc<Mutex<Vec<String>>>,
     last_result_frame: FrameSlot,
     last_inband_error: FrameSlot,
+    prompt_error: Arc<Mutex<Option<String>>>,
     claimed_lease: Option<crate::registry::Lease>,
     /// A Codex turn's `CODEX_HOME`: its context is read from its session file once it exits
     /// (`codex_context.rs`), since `codex exec` reports only the thread's totals.

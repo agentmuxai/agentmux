@@ -100,7 +100,6 @@ pub struct ControlClient {
     lines: Receiver<String>,
     seen: Vec<String>,
     wait_cursor: usize,
-    recorder: Arc<Mutex<Option<RecordTarget>>>,
     // Joined in `detach` once the client has exited, so the last bytes are recorded.
     reader: Option<std::thread::JoinHandle<()>>,
     // The pty master must outlive the -CC client, or its terminal goes away under it.
@@ -276,7 +275,6 @@ impl ControlClient {
             lines,
             seen: Vec::new(),
             wait_cursor: 0,
-            recorder,
             reader: Some(reader),
             _master: master,
         };

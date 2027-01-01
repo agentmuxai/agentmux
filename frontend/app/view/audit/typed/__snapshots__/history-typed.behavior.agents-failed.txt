@@ -77,7 +77,7 @@ rpc AgentInputHistory agent=a1 before=undefined limit=200
             <div class="warden-history-typed-text" data-hover-tip="git status" aria-description="git status">
               "git status"
             <div class="warden-manager-dim warden-history-typed-tags">
-              "shell command · from Swarm"
+              "shell command · from Fleet"
           <td class="warden-history-actions warden-history-cell-wide">
             <button type="button" class="ui-button ui-tone-quiet ui-density-compact">
               "Forget"

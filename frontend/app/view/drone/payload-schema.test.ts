@@ -26,6 +26,10 @@ describe("payload-schema", () => {
     it("with several jobs a field is clean only if every trigger says so", () => {
         const schema: PayloadSchemaResp = {
             by_hand: [f("*", false), f("run_id", true)],
+            triggers: [
+                { trigger_id: "a", trigger_name: "a", kind: "event", trigger: "poll", fields: [f("key", true), f("run_id", true)] },
+                { trigger_id: "b", trigger_name: "b", kind: "event", trigger: "webhook_local", fields: [f("*", false), f("run_id", true)] },
+            ],
             jobs: [
                 { job_id: "a", job_name: "a", trigger: "poll", fields: [f("key", true), f("run_id", true)] },
                 { job_id: "b", job_name: "b", trigger: "webhook_local", fields: [f("*", false), f("run_id", true)] },
@@ -39,7 +43,7 @@ describe("payload-schema", () => {
     });
 
     it("a drone with no job is judged as a hand run is", () => {
-        const schema: PayloadSchemaResp = { by_hand: [f("*", false), f("run_id", true)], jobs: [] };
+        const schema: PayloadSchemaResp = { by_hand: [f("*", false), f("run_id", true)], triggers: [], jobs: [] };
         expect(judge(schema, ["run_id", "item.num"])).toEqual([
             { path: "run_id", outside: false },
             { path: "item.num", outside: true },

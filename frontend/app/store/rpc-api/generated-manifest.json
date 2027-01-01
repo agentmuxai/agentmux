@@ -26,11 +26,65 @@
         {
             "command": "account.oauth.start",
             "method": "AccountOAuthStartCommand",
-            "dataType": "{ provider: string; name?: string; clientId?: string; clientSecret?: string; clientMode?: \"byo\" | \"workspace\"; saveClient?: boolean; scopes?: string[]; accountId?: string; replaceGithubUser?: boolean; useBuiltinClient?: boolean }"
+            "dataType": "{ provider: string; name?: string; clientId?: string; clientSecret?: string; clientMode?: \"byo\" | \"workspace\"; saveClient?: boolean; scopes?: string[]; accountId?: string; replaceGithubUser?: boolean; useBuiltinClient?: boolean; sessionId?: string; loginHint?: string }"
+        },
+        {
+            "command": "away.confirm",
+            "method": "AwayConfirmCommand"
+        },
+        {
+            "command": "away.offer",
+            "method": "AwayOfferCommand"
+        },
+        {
+            "command": "away.pairings",
+            "method": "AwayPairingsCommand"
+        },
+        {
+            "command": "away.revoke",
+            "method": "AwayRevokeCommand"
         },
         {
             "command": "clearcontainercaches",
             "method": "ClearContainerCachesCommand"
+        },
+        {
+            "command": "contacts.accept",
+            "method": "ContactsAcceptCommand"
+        },
+        {
+            "command": "contacts.block",
+            "method": "ContactsBlockCommand"
+        },
+        {
+            "command": "contacts.ignore",
+            "method": "ContactsIgnoreCommand"
+        },
+        {
+            "command": "contacts.revoke",
+            "method": "ContactsRevokeCommand"
+        },
+        {
+            "command": "contacts.unblock",
+            "method": "ContactsUnblockCommand"
+        },
+        {
+            "command": "contacts.view",
+            "method": "ContactsViewCommand",
+            "send": "data ?? {}"
+        },
+        {
+            "command": "packs.list",
+            "method": "PacksListCommand",
+            "send": "{}"
+        },
+        {
+            "command": "packs.rollback",
+            "method": "PacksRollbackCommand"
+        },
+        {
+            "command": "packs.stage",
+            "method": "PacksStageCommand"
         },
         {
             "command": "session:activity_summary",
@@ -175,6 +229,10 @@
             "method": "SensitiveDecideCommand"
         },
         {
+            "command": "sensitive.seen",
+            "method": "SensitiveSeenCommand"
+        },
+        {
             "command": "agent.notice.decide",
             "method": "AgentNoticeDecideCommand"
         },
@@ -189,6 +247,10 @@
         {
             "command": "agentstop",
             "method": "AgentStopCommand"
+        },
+        {
+            "command": "agentmessagestates",
+            "method": "AgentMessageStatesCommand"
         },
         {
             "command": "agentwithdraw",
@@ -285,6 +347,10 @@
             "opts": "{ timeout: 300000, ...opts }"
         },
         {
+            "command": "agent.stop",
+            "method": "AgentStopApiCommand"
+        },
+        {
             "command": "agent.tracked-blocks",
             "method": "AgentTrackedBlocksCommand",
             "dataType": "Record<string, never>"
@@ -333,6 +399,10 @@
             "method": "AttachmentsCancelCommand"
         },
         {
+            "command": "attachments.clean-up-sent-files",
+            "method": "AttachmentsCleanUpSentFilesCommand"
+        },
+        {
             "command": "attachments.copy-to-workdir",
             "method": "AttachmentsCopyToWorkdirCommand"
         },
@@ -343,6 +413,14 @@
         {
             "command": "attachments.ingest",
             "method": "AttachmentsIngestCommand"
+        },
+        {
+            "command": "attachments.save-as",
+            "method": "AttachmentsSaveAsCommand"
+        },
+        {
+            "command": "attachments.sent-files",
+            "method": "AttachmentsSentFilesCommand"
         },
         {
             "command": "auth.cancel",
@@ -661,6 +739,14 @@
             "method": "FleetCheckLimitsCommand"
         },
         {
+            "command": "supervisor.initiatives",
+            "method": "SupervisorInitiativesCommand"
+        },
+        {
+            "command": "supervisor.save-initiative",
+            "method": "SupervisorSaveInitiativeCommand"
+        },
+        {
             "command": "supervisor.set-mode",
             "method": "SupervisorSetModeCommand"
         },
@@ -723,6 +809,10 @@
         {
             "command": "fs.op.resolve",
             "method": "FsOpResolveCommand"
+        },
+        {
+            "command": "fs.op.running",
+            "method": "FsOpRunningCommand"
         },
         {
             "command": "fs.op.start",
@@ -800,6 +890,10 @@
             "method": "GetDroneCommand"
         },
         {
+            "command": "getdronerun",
+            "method": "GetDroneRunCommand"
+        },
+        {
             "command": "getdronestate",
             "method": "GetDroneStateCommand"
         },
@@ -839,6 +933,14 @@
         {
             "command": "record.page",
             "method": "RecordPageCommand"
+        },
+        {
+            "command": "runs.list",
+            "method": "RunsListCommand"
+        },
+        {
+            "command": "remotepane.ask",
+            "method": "RemotePaneAskCommand"
         },
         {
             "command": "remotepane.close",
@@ -966,6 +1068,10 @@
             "method": "InstallToolCommand"
         },
         {
+            "command": "jekt.waiting.sync",
+            "method": "JektWaitingSyncCommand"
+        },
+        {
             "command": "jobs.act",
             "method": "JobsActCommand"
         },
@@ -1049,8 +1155,74 @@
         {
             "command": "kanban.list",
             "method": "KanbanListCommand",
-            "dataType": "{ board?: string; since?: number; finished_before?: number; finished_before_id?: string; finished_limit?: number }",
+            "dataType": "{ board?: string; since?: number; finished_before?: number; finished_before_id?: string; finished_limit?: number; boards_only?: boolean; counts_only?: boolean; needs_tasks?: boolean; index_only?: boolean; steps?: boolean; finished_since?: number; epics_only?: boolean }",
             "returns": "import(\"@/app/view/kanban/kanban-types\").KanbanBoard"
+        },
+        {
+            "command": "factory.templates",
+            "method": "FactoryTemplatesCommand",
+            "dataType": "{}",
+            "returns": "{ templates: { id: string; type: string; name: string; purpose: string; version: number; source: string; preview: boolean; stages: { id: string; name: string }[]; gate_count: number; staffing: { seat: string; suggested_model: string }[] }[] }"
+        },
+        {
+            "command": "factory.template",
+            "method": "FactoryTemplateCommand",
+            "dataType": "{ id: string }",
+            "returns": "{ template: Record<string, unknown> }"
+        },
+        {
+            "command": "factory.create",
+            "method": "FactoryCreateCommand",
+            "dataType": "{ template?: string; plan?: Record<string, unknown>; name?: string; slug?: string; agents?: string[]; staff?: \"none\" | \"suggest\" }",
+            "returns": "{ ok: boolean; change_set: string; board: { id: string; slug: string; name: string }; summary: string; steps: { step: string; ok: boolean; detail: string }[]; staffing: { seat: string; harness: string; suggested_model: string; instructions: string }[] }"
+        },
+        {
+            "command": "factory.ledger",
+            "method": "FactoryLedgerCommand",
+            "dataType": "{ board: string }",
+            "returns": "{ board: { id: string; slug: string; name: string }; factory: { template: string; version: number; rev: number } | null; changes: { id: string; actor: string; actor_kind: string; at: number; kind: string; summary: string; undone: boolean; undoable: boolean }[] }"
+        },
+        {
+            "command": "factory.line",
+            "method": "FactoryLineCommand",
+            "dataType": "{ board?: string }",
+            "returns": "{ board: string; template: string | null; rev: number | null; stages: { id: string; name: string; count: number; held: number; state: string; oldest_age_s?: number; wip?: number; age_limit_s?: number; others?: number; seat?: string; holders?: { agent: string; count: number }[] }[]; gates: { id: string; label: string; after: string; tracked: boolean; waiting: number; failing: number }[]; over: string[]; failing_gates: string[] }"
+        },
+        {
+            "command": "factory.bottlenecks",
+            "method": "FactoryBottlenecksCommand",
+            "dataType": "{ board?: string; limit?: number }",
+            "returns": "{ over: string[]; stuck: { task: string; stage: string | null; age_s: number; holder: string | null; why: string }[] }"
+        },
+        {
+            "command": "factory.change",
+            "method": "FactoryChangeCommand",
+            "dataType": "{ board: string; patch: Record<string, unknown>; stages_rev?: number }",
+            "returns": "{ ok: boolean; change_set: string; board: { id: string; slug: string; name: string }; summary: string; rev: number; stages_rev: number }"
+        },
+        {
+            "command": "factory.retire",
+            "method": "FactoryRetireCommand",
+            "dataType": "{ board: string }",
+            "returns": "{ ok: boolean; change_set: string; board: { id: string; slug: string; name: string }; summary: string }"
+        },
+        {
+            "command": "factory.undo",
+            "method": "FactoryUndoCommand",
+            "dataType": "{ board: string; change_set: string }",
+            "returns": "{ ok: boolean; change_set: string; restored: string[]; summary: string; archived: boolean }"
+        },
+        {
+            "command": "factory.export",
+            "method": "FactoryExportCommand",
+            "dataType": "{ board: string }",
+            "returns": "{ plan: Record<string, unknown>; live?: Record<string, unknown>[]; board: { id: string; slug: string; name: string }; rev: number }"
+        },
+        {
+            "command": "kanban.stage-counts",
+            "method": "KanbanStageCountsCommand",
+            "dataType": "{ board?: string }",
+            "returns": "import(\"@/app/view/kanban/kanban-types\").KanbanStageCounts"
         },
         {
             "command": "kanban.task",
@@ -1167,7 +1339,7 @@
         {
             "command": "listrecentsessions",
             "method": "ListRecentSessionsCommand",
-            "dataType": "{ limit?: number; identity_id?: string }"
+            "dataType": "{ limit?: number; identity_id?: string; definition_id?: string }"
         },
         {
             "command": "lspsend",
@@ -1281,6 +1453,10 @@
             "send": "{}"
         },
         {
+            "command": "muxbus.login.code",
+            "method": "MuxBusLoginCodeCommand"
+        },
+        {
             "command": "muxbus.login.begin",
             "method": "MuxBusLoginBeginCommand",
             "opts": "{ timeout: 60000, ...opts }"
@@ -1293,6 +1469,11 @@
         {
             "command": "muxbus.status",
             "method": "MuxBusStatusCommand",
+            "send": "{}"
+        },
+        {
+            "command": "muxbus.unlock_keyring",
+            "method": "MuxBusUnlockKeyringCommand",
             "send": "{}"
         },
         {
@@ -1333,8 +1514,28 @@
             "method": "HistoryLayerCommand"
         },
         {
+            "command": "agent:memory:history_undo_pass",
+            "method": "HistoryUndoPassCommand"
+        },
+        {
             "command": "agent:memory:dream_get",
             "method": "DreamGetCommand"
+        },
+        {
+            "command": "agent:memory:dream_groups",
+            "method": "DreamGroupsCommand"
+        },
+        {
+            "command": "agent:memory:dream_all",
+            "method": "DreamAllCommand"
+        },
+        {
+            "command": "agent:memory:dream_all_plan",
+            "method": "DreamAllPlanCommand"
+        },
+        {
+            "command": "agent:memory:dream_all_stop",
+            "method": "DreamAllStopCommand"
         },
         {
             "command": "agent:memory:dream_now",
@@ -1433,6 +1634,10 @@
         {
             "command": "capture.mask.report",
             "method": "CaptureMaskReportCommand"
+        },
+        {
+            "command": "person.timezone",
+            "method": "PersonTimeZoneCommand"
         },
         {
             "command": "pane.open",
@@ -1544,14 +1749,6 @@
         {
             "command": "pins.adopt",
             "method": "PinsAdoptCommand"
-        },
-        {
-            "command": "pins.ask.answer",
-            "method": "PinsAskAnswerCommand"
-        },
-        {
-            "command": "pins.asks",
-            "method": "PinsAsksCommand"
         },
         {
             "command": "services.ask.answer",
@@ -1722,8 +1919,12 @@
             "method": "SetAgentContentCommand"
         },
         {
-            "command": "bookmarks.set",
-            "method": "SetBookmarksCommand"
+            "command": "bookmarks.add",
+            "method": "AddBookmarkCommand"
+        },
+        {
+            "command": "bookmarks.remove",
+            "method": "RemoveBookmarkCommand"
         },
         {
             "command": "browser_start_page.set",
@@ -1869,6 +2070,14 @@
             "method": "SkillGetCommand"
         },
         {
+            "command": "skill.learned.list",
+            "method": "SkillLearnedListCommand"
+        },
+        {
+            "command": "skill.learned.set_archived",
+            "method": "SkillLearnedSetArchivedCommand"
+        },
+        {
             "command": "skill.list",
             "method": "SkillListCommand"
         },
@@ -1934,6 +2143,10 @@
         {
             "command": "history.agent_sessions",
             "method": "HistoryAgentSessionsCommand"
+        },
+        {
+            "command": "history.entry_location",
+            "method": "HistoryEntryLocationCommand"
         },
         {
             "command": "audit.query",
@@ -2188,12 +2401,24 @@
             "method": "IdentityAccountSignedInCommand"
         },
         {
+            "command": "identity.account.set_address",
+            "method": "IdentityAccountSetAddressCommand"
+        },
+        {
             "command": "identity.account.set_failover",
             "method": "IdentityAccountSetFailoverCommand"
         },
         {
             "command": "app.desktop",
             "method": "AppDesktopCommand"
+        },
+        {
+            "command": "lan.computers.list",
+            "method": "LanComputersListCommand"
+        },
+        {
+            "command": "lan.computers.set",
+            "method": "LanComputersSetCommand"
         },
         {
             "command": "viewer.agent-hidden",
@@ -2409,6 +2634,12 @@
         {
             "command": "notifications.notice_set",
             "method": "NotificationsNoticeSetCommand"
+        },
+        {
+            "command": "vault.deepseek_key",
+            "method": "VaultDeepSeekKeyCommand",
+            "dataType": "{ op: \"save\" | \"decline\" | \"request\"; key?: string; request_id?: string }",
+            "returns": "import(\"@/app/view/vault/vault-store\").DeepSeekKeyAnswer"
         }
     ]
 }

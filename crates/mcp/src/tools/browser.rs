@@ -32,7 +32,8 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         "BrowserHide" => super::browser_sessions::run_hide(arguments, cx).await,
         "BrowserLocate" => super::browser_locate::run_locate(arguments, cx).await,
         "BrowserClickAt" => super::browser_locate::run_click_at(arguments, cx).await,
-        "BrowserEval" => run_eval(arguments, cx).await,
+        "BrowserEval" => super::browser_look::run_eval(arguments, cx).await,
+        "BrowserWatch" => super::browser_look::run_watch(arguments, cx).await,
         "BrowserDispatchKey" => run_dispatch_key(arguments, cx).await,
         "BrowserTerminal" => run_terminal(arguments, cx).await,
         "BrowserFocusElement" => run_focus_element(arguments, cx).await,
@@ -47,8 +48,7 @@ async fn run_snapshot(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let auth = sign_ui_automation_auth()?;
     let (scope, scope_match) = scope_arg(arguments.get("scope"))?;
     let req_url = format!("{}/api/v1/ui/browser/snapshot", local_url.trim_end_matches('/'));
-    let resp = client
-        .post(&req_url)
+    let resp = outlasting(client.post(&req_url), SRV_BROWSER_READ_LIMIT)
         .header(AUTH_KEY_HEADER, auth_key)
         .json(&agentmux_common::api_types::UiBrowserSnapshotRequest { auth, pane: pane_arg(arguments), scope, scope_match, max_text: arguments.get("max_text").and_then(|v| v.as_u64()).map(|v| v.min(u64::from(u32::MAX)) as u32), include_hidden: arguments.get("include_hidden").and_then(|v| v.as_bool()).unwrap_or(false) })
         .send()
@@ -95,8 +95,7 @@ async fn run_find(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     }
     let query = agentmux_common::api_types::UiBrowserElementMatch { role, name, exact };
     let req_url = format!("{}/api/v1/ui/browser/find", local_url.trim_end_matches('/'));
-    let resp = client
-        .post(&req_url)
+    let resp = outlasting(client.post(&req_url), SRV_BROWSER_READ_LIMIT)
         .header(AUTH_KEY_HEADER, auth_key)
         .json(&agentmux_common::api_types::UiBrowserFindRequest { auth, pane: pane_arg(arguments), query: query.clone() })
         .send()
@@ -130,7 +129,7 @@ async fn run_signin(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     require_agent_env(local_url, auth_key, block_id)?;
     let auth = sign_ui_automation_auth()?;
-    browser_signin(cx, auth, pane_arg(arguments), (arguments.get("entry").and_then(Value::as_str), arguments.get("part").and_then(Value::as_str)), arguments.get("reason").and_then(Value::as_str)).await
+    browser_signin(cx, auth, pane_arg(arguments), (arguments.get("entry").and_then(Value::as_str), arguments.get("part").and_then(Value::as_str), arguments.get("ref").and_then(Value::as_str)), arguments.get("reason").and_then(Value::as_str)).await
 }
 
 /// `passkey`: a passkey kept in the Vault is held in the pane's authenticator for one step, or the pane makes one.
@@ -227,7 +226,7 @@ pub(super) async fn run_act(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> 
     if let Some(waiting) = super::browser_waiting::waiting_text(&body) {
         return Ok(waiting);
     }
-    Ok(act_result_text(name, &r, &body))
+    Ok(act_result_text(name, &r, &body) + &download_text(&body))
 }
 
 async fn run_set_files(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
@@ -329,6 +328,7 @@ async fn run_handoff(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let mut answer = handoff_answer_text(
         body.pointer("/data/answer").and_then(|v| v.as_str()).unwrap_or(""),
         body.pointer("/data/open_secs").and_then(|v| v.as_u64()),
+        body.pointer("/data/handoff").and_then(|h| Some((h.get("seconds")?.as_u64()?, h.get("changed")?.as_bool()?))),
     );
     // Which files the person attached, as srv worded it (names only; the file itself is never sent here).
     if let Some(files) = body.pointer("/data/attached").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
@@ -346,16 +346,26 @@ async fn run_handoff(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
 const QUICK_DONE_SECS: u64 = 5;
 
 /// What the agent reads when its hand-off ends: who answered, after how long (`open_secs`, from srv), and what to do next.
-pub(crate) fn handoff_answer_text(answer: &str, open_secs: Option<u64>) -> String {
-    let after = open_secs.map(|s| format!(" after {}", agentmux_common::time::span_words(s))).unwrap_or_default();
+/// `handoff` is how a Done was given (seconds since the card appeared, whether the page had changed), when srv
+/// relayed it: it replaces srv's own open time, so a quick hand-off answered inside the grace period still says
+/// whether the page actually changed. Absent (an older srv): the open-time words stand.
+pub(crate) fn handoff_answer_text(answer: &str, open_secs: Option<u64>, handoff: Option<(u64, bool)>) -> String {
+    let (after, seconds) = match handoff {
+        Some((secs, changed)) => {
+            let page = if changed { "page changed" } else { "page unchanged" };
+            (format!(" after {}, {page}", agentmux_common::time::span_words(secs)), Some(secs))
+        }
+        None => (open_secs.map(|s| format!(" after {}", agentmux_common::time::span_words(s))).unwrap_or_default(), open_secs),
+    };
     match answer {
         "done" => {
-            let quick = if open_secs.is_some_and(|s| s < QUICK_DONE_SECS) {
+            let quick = if seconds.is_some_and(|s| s < QUICK_DONE_SECS) {
                 " That was quick: confirm in the new snapshot that the page really changed before you go on."
             } else {
                 ""
             };
-            format!("The user clicked Done{after}.{quick} Take a new snapshot: don't assume what they changed.")
+            let clicked = if handoff.is_some() { "pressed" } else { "clicked" };
+            format!("The user {clicked} Done{after}.{quick} Take a new snapshot: don't assume what they changed.")
         }
         "cancelled" => format!("The user clicked Cancel{after}. Ask them in chat how to proceed; don't retry the hand-off unasked."),
         _ => format!("The user didn't answer in time{after}. Ask them in chat."),
@@ -476,26 +486,6 @@ async fn run_history(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<
     let request = UiBrowserHistoryRequest { auth, pane: pane_arg(arguments), ignore_cache };
     cx.post(&format!("/api/v1/ui/browser/{route}"), &request, route).await?;
     Ok(format!("Browser {route} ok"))
-}
-
-async fn run_eval(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
-    require_agent_env(local_url, auth_key, block_id)?;
-    let auth = sign_ui_automation_auth()?;
-    let script = arguments
-        .get("script")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| anyhow::anyhow!("missing required parameter: script"))?;
-    let await_promise = arguments.get("await_promise").and_then(|v| v.as_bool());
-    let request = UiBrowserEvalRequest {
-        auth,
-        pane: pane_arg(arguments),
-        script: script.to_string(),
-        await_promise,
-    };
-    let body: Value = cx.post_as("/api/v1/ui/browser/eval", &request, "eval").await?;
-    let data = body.get("data").cloned().unwrap_or(json!({}));
-    Ok(serde_json::to_string_pretty(&data).unwrap_or_else(|_| data.to_string()))
 }
 
 async fn run_dispatch_key(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
@@ -932,6 +922,11 @@ fn act_result_text(name: &str, r: &str, body: &serde_json::Value) -> String {
     format!("{name} {r}: done.{asked} The element now: {after}{}", page_now_text(body))
 }
 
+/// What became of a download the click started, when the host saw one.
+fn download_text(body: &serde_json::Value) -> String {
+    body.pointer("/data/download").and_then(|v| v.as_str()).map(|d| format!("\n{d}")).unwrap_or_default()
+}
+
 /// Where the page is after an action: its address and title, and that the
 /// address is not the one the agent last read when it navigated.
 fn page_now_text(body: &serde_json::Value) -> String {
@@ -1024,8 +1019,8 @@ async fn browser_capture(cx: &ToolCtx<'_>, auth: agentmux_common::api_types::UiA
     Ok(capture_text(&body))
 }
 
-async fn browser_signin(cx: &ToolCtx<'_>, auth: agentmux_common::api_types::UiAutomationAuth, pane: Option<String>, (entry, part): (Option<&str>, Option<&str>), reason: Option<&str>) -> Result<String> {
-    let body = json!({ "auth": auth, "pane": pane, "entry": entry, "part": part, "reason": reason });
+async fn browser_signin(cx: &ToolCtx<'_>, auth: agentmux_common::api_types::UiAutomationAuth, pane: Option<String>, (entry, part, field): (Option<&str>, Option<&str>, Option<&str>), reason: Option<&str>) -> Result<String> {
+    let body = json!({ "auth": auth, "pane": pane, "entry": entry, "part": part, "ref": field, "reason": reason });
     let url = format!("{}/api/v1/ui/browser/signin", cx.local_url.trim_end_matches('/'));
     // The first sign-in with an entry waits for the person.
     let resp = cx
@@ -1133,6 +1128,8 @@ fn vault_fill_text(r: &str, body: &Value) -> String {
             d("site"),
             d("field")
         )
+    } else if let Some(parts) = body.pointer("/data/parts_filled").and_then(Value::as_array) {
+        card_fill_text(r, body, parts)
     } else {
         format!(
             "BrowserFill {r}: filled from the Vault entry {} (the value stays hidden: it is not shown to you, in snapshots or in read-backs) on {}, field {:?}.",
@@ -1167,6 +1164,8 @@ fn wait_result_text(body: &serde_json::Value) -> String {
     format!("Done waiting after {waited} ms{in_frame}; the page is {url}.{note} Take a new snapshot before acting.")
 }
 
+mod card_fill_answer;
+use card_fill_answer::card_fill_text;
 mod granted;
 use granted::granted_text;
 

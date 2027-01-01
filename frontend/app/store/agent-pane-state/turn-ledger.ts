@@ -131,6 +131,17 @@ export function isNewerLedger(next: TurnLedger, current: TurnLedger | null | und
     return next.seq >= current.seq;
 }
 
+/**
+ * What a later report of the turns adds to what has been spent. Claude's result line carries the whole session's
+ * total, so the figure is srv's, which counts each pass by what that total rose by and so never counts a resumed
+ * session's history. A finished turn first seen now was spent before.
+ */
+export function costRise(previous: TurnLedger | null | undefined, next: TurnLedger): number {
+    if (!previous) return next.active ? next.costUsd : 0;
+    if (next.turnId !== previous.turnId) return next.costUsd;
+    return Math.max(0, next.costUsd - previous.costUsd);
+}
+
 /** Between two passes of one turn, waiting for the next: no pass running, not
  *  ended, inside the settle window. */
 export function turnSettling(l: TurnLedger | null | undefined, nowMs: number): boolean {

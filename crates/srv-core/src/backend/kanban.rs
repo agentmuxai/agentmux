@@ -47,6 +47,8 @@ pub const RELEASED_WINDOW_MS: i64 = 60 * 60 * 1000;
 const TICK_MS: u64 = 30_000;
 /// How often the history of long-finished tasks is pruned (`EVENTS_RETENTION_MS`).
 const PRUNE_EVERY_MS: i64 = 60 * 60 * 1000;
+/// The most tasks with no steps yet that one look fills in: a board of years is filled over minutes, not at once.
+const STEPS_FILL_PER_TICK: usize = 500;
 /// The most tasks one reminder names.
 const MAX_NAMED: usize = 3;
 
@@ -69,6 +71,8 @@ pub fn install(mstore: Arc<Store>, identity: Arc<Store>, config: Arc<ConfigState
         Ok(n) => tracing::info!(cards = n, "kanban: gave cards from before the list of pull requests their one"),
         Err(e) => tracing::warn!(error = %e, "kanban: the list of pull requests was not filled in"),
     }
+    // Task files are kept beside the store that opened, which is not the shared one when that did not open.
+    crate::backend::task_media::follow(&identity);
     let _ = CONTEXT.set(Context { mstore, identity, config, broker, http });
 }
 
@@ -105,6 +109,16 @@ pub fn continues(mstore: &Store, block_id: &str) -> bool {
         .flatten()
         .map(|b| crate::backend::obj::meta_get_bool(&b.meta, META_CONTINUE, true))
         .unwrap_or(true)
+}
+
+/// Whether a person or an agent stopped the agent in this block. A reminder starts a turn, so it gets none; one that
+/// AgentMux stopped by itself may still be started by it.
+fn stopped_by_somebody(mstore: &Store, block_id: &str) -> bool {
+    mstore
+        .get::<crate::backend::obj::Block>(block_id)
+        .ok()
+        .flatten()
+        .is_some_and(|b| crate::backend::blockcontroller::core::stopped_on_purpose(&b.meta))
 }
 
 /// "5 min ago", "2 h ago", "3 d ago".
@@ -164,7 +178,10 @@ fn tick(ctx: &Context, idle_since: &mut HashMap<String, i64>, now_ms: i64) -> Ve
     idle_since.retain(|b, _| live.contains(b.as_str()));
     let mut out = Vec::new();
     for reg in &regs {
-        if agent_state::current_state(&ctx.mstore, &reg.block_id) != Some(AgentState::Idle) {
+        // An agent with one process per turn reads idle after a stop too, so the stop is asked about as well.
+        if agent_state::current_state(&ctx.mstore, &reg.block_id) != Some(AgentState::Idle)
+            || stopped_by_somebody(&ctx.mstore, &reg.block_id)
+        {
             idle_since.remove(&reg.block_id);
             continue;
         }
@@ -188,18 +205,38 @@ fn tick(ctx: &Context, idle_since: &mut HashMap<String, i64>, now_ms: i64) -> Ve
 /// Forget the files of tasks finished long ago, and remove the stored files no task still names (and the
 /// uploads that were never attached).
 fn prune_media(store: &crate::backend::storage::store::Store, now: i64) {
-    let Some(root) = crate::backend::task_media::default_root() else { return };
+    // Only the folder beside this store: the sweep deletes every file the store does not name.
+    let Some(root) = crate::backend::task_media::root_of_store(store) else { return };
     if store.work_media_prune(now).is_err() {
         return;
     }
     crate::backend::task_media::sweep(&root, |sha| store.work_media_named(sha).unwrap_or(true));
 }
 
-/// The reminder loop, which also prunes the history of tasks finished more
+/// Write the steps that changed since `since_ms` (`work_steps.rs`), and a batch of the tasks that have none yet.
+/// Says whether there may be more of those.
+fn record_steps(store: &Store, since_ms: i64, fill: bool, now: i64) -> Result<bool, crate::backend::storage::StoreError> {
+    let mut ids = store.work_steps_changed_since(since_ms)?;
+    let mut more = false;
+    if fill {
+        let missing = store.work_steps_missing(STEPS_FILL_PER_TICK)?;
+        more = missing.len() == STEPS_FILL_PER_TICK;
+        ids.extend(missing);
+        ids.sort();
+        ids.dedup();
+    }
+    store.work_steps_record(&ids, now)?;
+    Ok(more)
+}
+
+/// The reminder loop, which also keeps each task's steps, and prunes the history of tasks finished more
 /// than 30 days ago, once an hour. Started once, after [`install`].
 pub async fn run_reminder_loop() {
     let mut idle_since: HashMap<String, i64> = HashMap::new();
     let mut last_prune = 0i64;
+    // What changed while AgentMux was closed is read from this far back.
+    let mut steps_since = agentmux_common::time::now_ms() - FINISHED_WINDOW_MS;
+    let mut steps_to_fill = true;
     loop {
         tokio::time::sleep(std::time::Duration::from_millis(TICK_MS)).await;
         let Some(ctx) = CONTEXT.get() else { continue };
@@ -211,6 +248,8 @@ pub async fn run_reminder_loop() {
                 let _ = identity.work_deps_prune();
                 let _ = identity.work_prs_prune();
                 let _ = identity.work_card_prs_prune();
+                let _ = identity.factory_gates_prune();
+                let _ = identity.work_done_prune();
                 prune_media(&identity, now);
                 identity.work_events_prune(now)
             })
@@ -220,6 +259,12 @@ pub async fn run_reminder_loop() {
                     tracing::info!(lines = n, "kanban: pruned the history of long-finished tasks");
                 }
             }
+        }
+        let (identity, since, fill) = (ctx.identity.clone(), steps_since, steps_to_fill);
+        match tokio::task::spawn_blocking(move || record_steps(&identity, since, fill, now)).await {
+            Ok(Ok(more)) => (steps_since, steps_to_fill) = (now, more),
+            Ok(Err(e)) => tracing::debug!(error = %e, "kanban: steps not written"),
+            Err(e) => tracing::debug!(error = %e, "kanban: steps not written"),
         }
         if !reminders_enabled(&ctx.config.get_settings().extra) {
             idle_since.clear();
@@ -362,7 +407,8 @@ fn note_address(uid: Option<&str>, agent_id: &str) -> String {
 
 /// The progress watcher saw these agents open PRs: an agent holding exactly
 /// one task gets the PR's branch on it, and the PR once GitHub lists it. With
-/// several, nothing is guessed.
+/// several, nothing is guessed. A card that names no repository is searched in
+/// the holder's checkout, which is not stored on the card.
 pub fn on_new_prs(prs: &[NewPr]) {
     let Some(ctx) = CONTEXT.get() else { return };
     if prs.is_empty() {
@@ -375,35 +421,51 @@ pub fn on_new_prs(prs: &[NewPr]) {
         let uid = reg.and_then(|r| r.uid.clone()).unwrap_or_default();
         let held = ctx.identity.work_queue_claimed_by(&pr.agent_id, &uid).unwrap_or_default();
         let [task] = held.as_slice() else { continue };
-        // `--head`, else the branch checked out, which is gh's own default.
-        let (owner, head) = match pr.head.as_deref() {
-            Some(h) => split_head(h),
-            None => {
-                let channel = crate::backend::work_facts::cross_channel::own_channel();
-                let checked_out = reg
-                    .and_then(|r| crate::backend::work_facts::collect_local(&ctx.mstore, std::slice::from_ref(r), &channel).pop())
-                    .and_then(|f| f.branch);
-                match checked_out {
-                    Some(b) => (None, b),
-                    None => continue,
-                }
-            }
-        };
-        if head.is_empty() {
-            continue;
-        }
+        // Facts even when `--head` names the branch: the search repository, when the card
+        // stores none, is this checkout.
+        let channel = crate::backend::work_facts::cross_channel::own_channel();
+        let facts = reg.and_then(|r| {
+            crate::backend::work_facts::collect_local(&ctx.mstore, std::slice::from_ref(r), &channel).pop()
+        });
         let now = agentmux_common::time::now_ms();
         let _ = ctx.identity.work_card_ensure(&task.id, now);
+        let stored = ctx.identity.work_board_get(&task.id).ok().flatten().map(|t| t.card.repo).unwrap_or_default();
+        let checkout = facts.as_ref().and_then(|f| f.repo_key());
+        let checked_out = facts.as_ref().and_then(|f| f.branch.as_deref());
+        let Some((repo, owner, head)) =
+            search_for_opened(&stored, checkout.as_deref(), pr.head.as_deref(), checked_out)
+        else {
+            continue;
+        };
         if ctx.identity.work_card_update(&task.id, &CardUpdate { branch: Some(head.clone()), ..Default::default() }, now).is_ok() {
             record(&ctx.identity, &task.id, &pr.agent_id, "linked", &format!("opened a PR from {head}"));
             changed = true;
-            let repo = ctx.identity.work_board_get(&task.id).ok().flatten().map(|t| t.card.repo).unwrap_or_default();
-            prs::find_opened(task.id.clone(), repo, owner, head, now);
+            prs::find_opened(task.id.clone(), repo, owner, head, uid, now);
         }
     }
     if changed {
         publish_changed(&ctx.broker);
     }
+}
+
+/// Where [`prs::find_opened`] looks. `stored` is the card's repository. When that is empty, `checkout`
+/// (the holder's `repo_key`) is searched instead and is not written on the card. `head_flag` is `--head`
+/// when the watcher saw one; otherwise `checked_out` is the branch. `None` when there is no branch.
+pub fn search_for_opened(
+    stored: &str,
+    checkout: Option<&str>,
+    head_flag: Option<&str>,
+    checked_out: Option<&str>,
+) -> Option<(String, Option<String>, String)> {
+    let (owner, branch) = match head_flag.map(str::trim).filter(|h| !h.is_empty()) {
+        Some(h) => split_head(h),
+        None => (None, checked_out.unwrap_or("").to_string()),
+    };
+    if branch.is_empty() {
+        return None;
+    }
+    let repo = if stored.trim().is_empty() { checkout.unwrap_or("").to_string() } else { stored.to_string() };
+    Some((repo, owner, branch))
 }
 
 /// `alice:feature` -> (`alice`, `feature`); `feature` -> (none, `feature`):
@@ -448,6 +510,23 @@ mod tests {
             },
             card: WorkCard { num, requested_by_kind: kind.into(), requested_by: by.into(), ..Default::default() },
         }
+    }
+
+    #[test]
+    fn a_card_with_no_repository_is_searched_in_the_holders_checkout() {
+        let (repo, owner, branch) = search_for_opened("", Some("acme/app"), Some("alice:feature"), Some("other")).unwrap();
+        assert_eq!(repo, "acme/app", "the checkout is searched, and it is not a stored repository");
+        assert_eq!(owner.as_deref(), Some("alice"));
+        assert_eq!(branch, "feature");
+        let (repo, owner, branch) =
+            search_for_opened("upstream/app", Some("fork/app"), Some("alice:topic"), Some("checked")).unwrap();
+        assert_eq!((repo.as_str(), owner.as_deref(), branch.as_str()), ("upstream/app", Some("alice"), "topic"));
+        let (repo, owner, branch) = search_for_opened("", Some("acme/app"), None, Some("topic")).unwrap();
+        assert_eq!(repo, "acme/app");
+        assert!(owner.is_none());
+        assert_eq!(branch, "topic");
+        assert!(search_for_opened("", Some("acme/app"), None, None).is_none());
+        assert!(search_for_opened("", Some("acme/app"), Some("alice:"), None).is_none());
     }
 
     #[test]
@@ -509,6 +588,53 @@ mod tests {
         assert!(due(&s, "Naki", "", 0, 30_000).is_empty(), "not Naki's");
     }
 
+    /// A reminder starts a turn, and an agent with one process per turn reads idle after a stop too.
+    #[test]
+    fn a_reminder_goes_to_no_agent_that_somebody_stopped() {
+        use crate::backend::agent_state::test_support::register_stub;
+        use crate::backend::blockcontroller::{self, core as bc, BLOCK_CONTROLLER_SUBPROCESS, STATUS_DONE};
+        let handler = crate::backend::reactive::get_global_handler();
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Context {
+            mstore: Arc::new(Store::open_in_memory().unwrap()),
+            identity: Arc::new(Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap()),
+            config: Arc::new(ConfigState::new()),
+            broker: Arc::new(Broker::new()),
+            http: reqwest::Client::new(),
+        };
+        // An agent with a task waiting for it, its pane recording what is wanted of it.
+        let agent = |desired: &str, by_agentmux: &str| {
+            let name = format!("rem-{}", uuid::Uuid::new_v4().simple());
+            let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+            block.meta.insert(bc::META_DESIRED.into(), serde_json::json!(desired));
+            block.meta.insert(bc::META_STOPPED_BY_AGENTMUX.into(), serde_json::json!(by_agentmux));
+            ctx.mstore.insert(&mut block).unwrap();
+            register_stub(&block.oid, BLOCK_CONTROLLER_SUBPROCESS, STATUS_DONE, false);
+            handler.register_agent(&name, &block.oid, None).unwrap();
+            let mut waiting = task(0, "x", "", "", 1000).item;
+            waiting.id = name.clone();
+            waiting.target_agent = name.clone();
+            ctx.identity.work_queue_enqueue(&waiting).unwrap();
+            ctx.identity.work_card_ensure(&name, 1000).unwrap();
+            (name, block.oid)
+        };
+        let stopped = agent(bc::DESIRED_STOPPED, "");
+        let idled = agent(bc::DESIRED_STOPPED, "idle with no view");
+        let between_turns = agent("running", "");
+
+        let (mut idle_since, now) = (HashMap::new(), agentmux_common::time::now_ms());
+        tick(&ctx, &mut idle_since, now);
+        let reminded: Vec<String> = tick(&ctx, &mut idle_since, now + IDLE_MS).into_iter().map(|due| due.0).collect();
+        for (name, block_id) in [&stopped, &idled, &between_turns] {
+            handler.unregister_agent(name);
+            blockcontroller::delete_controller(block_id);
+        }
+
+        assert!(!reminded.contains(&stopped.0), "somebody stopped it");
+        assert!(reminded.contains(&idled.0), "AgentMux stopped it by itself: as before");
+        assert!(reminded.contains(&between_turns.0), "between turns");
+    }
+
     #[test]
     fn the_unlock_notice_is_marked_as_srv_s_own() {
         let spec = task(1, "Spec: x", "spec", "Loap-3", 0);
@@ -529,5 +655,27 @@ mod tests {
         assert_eq!(ago(3 * 3_600_000, 0), "3 h ago");
         assert_eq!(ago(3 * 86_400_000, 0), "3 d ago");
         assert_eq!(ago(0, 10), "just now");
+    }
+
+    #[test]
+    fn a_store_sweeps_only_the_media_folder_beside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 60 * 60);
+        let old_file = |root: std::path::PathBuf, byte: &str| {
+            let path = crate::backend::task_media::blob_path(&root, &byte.repeat(32), "image/png").unwrap();
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"x").unwrap();
+            std::fs::File::options().write(true).open(&path).unwrap().set_modified(old).unwrap();
+            path
+        };
+        // Another store's file, in the folder the shared store would use, and one of this store's leftovers.
+        let theirs = old_file(crate::backend::task_media::default_root().unwrap(), "ab");
+        let own = old_file(dir.path().join("task-media"), "cd");
+
+        prune_media(&store, agentmux_common::time::now_ms());
+
+        assert!(theirs.exists(), "a file another store names is not this store's to remove");
+        assert!(!own.exists(), "its own unnamed file goes");
     }
 }

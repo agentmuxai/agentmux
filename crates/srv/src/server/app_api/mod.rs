@@ -32,6 +32,7 @@ pub(crate) mod agent_lifecycle;
 pub(crate) mod agent_mute_quiet;
 pub(crate) mod agent_supervisor;
 pub(crate) mod agent_watch;
+pub(crate) mod agents_selection;
 #[cfg(test)]
 mod agent_attach_tests;
 #[cfg(test)]
@@ -62,6 +63,7 @@ pub(crate) mod agent_export;
 pub(crate) mod agent_retire;
 pub(crate) mod agent_handover;
 pub(crate) mod agent_move;
+mod agent_move_archive;
 pub(crate) mod agent_rename;
 pub(crate) mod agent_definition;
 pub(crate) mod agent_model;
@@ -124,18 +126,29 @@ pub(crate) mod blockfile;
 mod open_tail;
 pub(crate) mod session;
 mod identity;
+#[cfg(test)]
+pub(crate) use identity::{identity_account_upsert, link_account, IdentityAccountUpsertReq};
 pub(crate) mod bundle;
 mod memory;
 pub(crate) mod dream_exec;
 pub(crate) mod dream_offers;
 pub(crate) mod dream_metrics;
+pub(crate) mod dream_groups_view;
 pub(crate) mod dream_pollination;
 pub(crate) mod dream_target;
 pub(crate) mod dream_undo;
 pub(crate) mod dream_history;
+pub(crate) mod dream_global_run;
 pub(crate) mod dream_lessons;
+pub(crate) mod dream_all;
 pub(crate) mod dream_routing;
 pub(crate) mod dream_run;
+mod dream_harness_call;
+pub(crate) mod dream_route_test;
+pub(crate) mod dream_run_record;
+pub(crate) mod dream_scope;
+pub(crate) mod dream_trust_wire;
+pub(crate) mod dream_walk;
 pub(crate) mod dream_triggers;
 pub(crate) mod person_activity;
 mod global_memory;
@@ -151,8 +164,11 @@ pub(crate) use bundle::{bundle_list_impl, bundle_get_impl, bundle_self_get_impl}
 pub(crate) use bundle::SelfOwner;
 pub(crate) use global_memory::GlobalMemoryWriteProvenance;
 pub(crate) use memory::MemoryWriteProvenance;
-pub(crate) use memory::{memory_list_impl, memory_read_impl, memory_write_impl, memory_history_impl, memory_diff_impl, memory_revert_impl};
-pub(crate) use global_memory::{append_to_global_order, removed_global_entries, global_memory_write_impl, global_memory_write_inner, global_memory_write_with_reach_impl, global_memory_reach_impl, global_memory_reaches, GlobalListFilter, global_memory_list_impl, global_memory_read_impl, global_memory_remove_impl, global_memory_history_impl, global_memory_diff_impl, bundle_version_diff, global_memory_revert_impl};
+pub(crate) use memory::{
+    memory_diff_impl, memory_history_impl, memory_history_search_impl, memory_list_filtered_impl, memory_list_impl,
+    memory_read_impl, memory_revert_impl, memory_write_impl, MemoryListFilter,
+};
+pub(crate) use global_memory::{append_to_global_order, deleted_since, name_taken, removed_global_entries, global_memory_write_impl, global_memory_write_inner, global_memory_write_with_reach_impl, global_memory_reach_impl, global_memory_reaches, GlobalListFilter, global_memory_list_impl, global_memory_read_impl, global_memory_remove_impl, global_memory_history_impl, global_memory_diff_impl, bundle_version_diff, global_memory_revert_impl};
 mod skill;
 mod mcp;
 mod mcp_actor;
@@ -162,6 +178,7 @@ mod browser_grants;
 // pub(crate): `routes.rs`'s `GET /api/v1/agent/pins` handler (the `Agents pins` action) calls its `handle_pins_list`,
 // which reuses the `pins.list` RPC's own list.
 pub(crate) mod pins;
+mod contacts;
 pub(crate) mod workspace_import;
 pub(crate) use browser_profiles::ensure_agent_profile as browser_ensure_agent_profile;
 pub(crate) use browser_profiles::list as browser_profiles_list;
@@ -188,13 +205,18 @@ pub(crate) mod app_update;
 mod host_facts;
 pub(crate) mod desktop;
 pub(crate) mod desktop_group;
+pub(crate) mod lan_computers;
 pub(crate) mod viewer;
+pub(crate) mod away;
+pub(crate) mod away_session;
 mod input_history;
 mod presence;
 pub(crate) mod client_terms;
 pub(crate) mod folder_overlap;
 pub(crate) mod folder_overlap_ask;
 pub(crate) mod pin_ask;
+pub(crate) mod pin_checks;
+pub(crate) mod pin_review;
 pub(crate) mod service_ask;
 pub(crate) mod service_notice;
 pub(crate) mod message_receipt;
@@ -208,13 +230,27 @@ mod blockstats;
 mod history_agents;
 pub(in crate::server) mod audit_query;
 mod history_usage;
+mod sent_files;
 mod shells;
 pub(crate) mod kanban;
 mod kanban_audit;
+mod kanban_decide;
 mod kanban_tokens;
 mod kanban_rollup;
+pub(crate) mod kanban_counts;
+pub(crate) mod factory_actions;
+pub(crate) mod factory_edit;
+pub(crate) mod factory_gates;
+pub(crate) mod factory_line;
+pub(crate) mod factory_setup;
+pub(crate) mod factory_operate;
+pub(crate) mod factory_waiting;
+pub(crate) mod factory_starts;
+pub(crate) mod factory_staff;
 mod jobs;
 mod jobs_edit;
+pub(in crate::server) mod jobs_widget;
+pub(crate) mod runs;
 pub(crate) mod connectivity;
 pub(crate) mod layout_intent;
 
@@ -240,6 +276,7 @@ pub fn register_app_api_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     crate::server::browser_signup::register(engine, state);
     crate::server::browser_signin::register(engine);
     pins::register(engine, state);
+    contacts::register(engine, state);
     workspace_import::register(engine, state);
     browser_grants::register(engine, state);
     layout::register(engine, state);
@@ -250,9 +287,12 @@ pub fn register_app_api_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     fleet::register(engine, state);
     supervisor::register(engine, state);
     attachments::register(engine, state);
+    lan_computers::register(engine, state);
+    sent_files::register(engine, state);
     connections::register(engine, state);
     crate::server::tmux_mirrors::register(engine, state);
     viewer::register(engine, state);
+    away::register(engine, state);
     input_history::register(engine, state);
     app_update::register(engine, state);
     desktop::register(engine, state);
@@ -269,9 +309,12 @@ pub fn register_app_api_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     history_usage::register(engine, state);
     shells::register(engine, state);
     kanban::register(engine, state);
+    factory_setup::register(engine, state);
+    factory_line::register(engine, state);
     host_facts::register(engine, state);
     jobs::register(engine, state);
     jobs_edit::register(engine, state);
+    runs::register(engine, state);
     crate::server::account_episodes::register(engine, state);
     crate::server::jekt_held_summary::register(engine, state);
     crate::server::jekt_install_card::register(engine, state);
@@ -297,6 +340,9 @@ mod memory_error_kind_tests;
 #[cfg(test)]
 #[path = "tests/global_memory_error_kind_tests.rs"]
 mod global_memory_error_kind_tests;
+#[cfg(test)]
+#[path = "tests/global_memory_stamp_tests.rs"]
+mod global_memory_stamp_tests;
 #[cfg(test)]
 #[path = "tests/owner_error_kind_tests.rs"]
 mod owner_error_kind_tests;

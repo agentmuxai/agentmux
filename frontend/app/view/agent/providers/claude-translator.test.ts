@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ClaudeTranslator } from "./claude-translator";
 
 describe("ClaudeTranslator", () => {
@@ -61,16 +61,82 @@ describe("ClaudeTranslator", () => {
             expect(events).toHaveLength(0);
         });
 
-        it("skips text blocks in final assistant event (already streamed via deltas)", () => {
+        it("draws a final assistant line's text when no fragments of it arrived", () => {
             const t = new ClaudeTranslator();
             const events = t.translate({
                 type: "assistant",
                 message: { content: [{ type: "text", text: "hello world" }] },
             });
-            // Text is not duplicated (arrived via streaming deltas), but session_end IS
-            // emitted — text-only assistant message signals turn completion in persistent mode.
-            expect(events).toHaveLength(1);
-            expect(events[0].type).toBe("session_end");
+            expect(events.map((e) => e.type)).toEqual(["text", "session_end"]);
+            expect((events[0] as { content: string }).content).toBe("hello world");
+        });
+
+        it("skips a final line's text when its fragments already drew it", () => {
+            const t = new ClaudeTranslator();
+            t.translate({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "hello world" } } });
+            const events = t.translate({
+                type: "assistant",
+                message: { content: [{ type: "text", text: "hello world" }] },
+            });
+            expect(events.map((e) => e.type)).toEqual(["session_end"]);
+        });
+
+        describe("a live feed that carries only complete lines", () => {
+            it("draws thinking (empty signature), text and the tool call of one reply", () => {
+                const t = new ClaudeTranslator();
+                const events = t.translate({
+                    type: "assistant",
+                    message: {
+                        id: "msg_live",
+                        role: "assistant",
+                        content: [
+                            { type: "thinking", thinking: "let me look", signature: "" },
+                            { type: "text", text: "Checking the file." },
+                            { type: "tool_use", id: "toolu_1", name: "Read", input: { file_path: "/a" } },
+                        ],
+                    },
+                });
+                expect(events.map((e) => e.type)).toEqual(["thinking", "text", "tool_call"]);
+                expect((events[0] as { content: string }).content).toBe("let me look");
+                expect((events[1] as { content: string }).content).toBe("Checking the file.");
+            });
+
+            it("draws the text when only the thinking arrived as fragments", () => {
+                const t = new ClaudeTranslator();
+                t.translate({ type: "stream_event", event: { type: "message_start", message: { id: "msg_a", role: "assistant", content: [] } } });
+                t.translate({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "thinking_delta", thinking: "hmm" } } });
+                const events = t.translate({
+                    type: "assistant",
+                    message: { id: "msg_a", content: [{ type: "thinking", thinking: "hmm" }, { type: "text", text: "Done." }] },
+                });
+                expect(events.map((e) => e.type)).toEqual(["text", "session_end"]);
+            });
+
+            it("does not draw a reply twice when it arrives as fragments and then as the complete line", () => {
+                const t = new ClaudeTranslator();
+                t.translate({ type: "stream_event", event: { type: "message_start", message: { id: "msg_b", role: "assistant", content: [] } } });
+                t.translate({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "thinking_delta", thinking: "hmm" } } });
+                t.translate({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "Done." } } });
+                const events = t.translate({
+                    type: "assistant",
+                    message: { id: "msg_b", content: [{ type: "thinking", thinking: "hmm" }, { type: "text", text: "Done." }] },
+                });
+                expect(events.map((e) => e.type)).toEqual(["session_end"]);
+            });
+
+            it("warns, and draws nothing, for a text block with no text", () => {
+                const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+                try {
+                    const events = new ClaudeTranslator().translate({
+                        type: "assistant",
+                        message: { id: "msg_c", content: [{ type: "text" }, { type: "tool_use", id: "t", name: "Read", input: {} }] },
+                    });
+                    expect(events.map((e) => e.type)).toEqual(["tool_call"]);
+                    expect(warn).toHaveBeenCalledTimes(1);
+                } finally {
+                    warn.mockRestore();
+                }
+            });
         });
 
         describe("a replay of a stored conversation", () => {
@@ -104,9 +170,11 @@ describe("ClaudeTranslator", () => {
                 expect(t.translate(reply("msg_9")).map((e) => e.type)).toEqual(["text", "session_end"]);
             });
 
-            it("leaves a subagent's reply out of the main thread, and the live path as it was", () => {
-                expect(new ClaudeTranslator({ replay: true }).translate(reply("msg_1", { parent_tool_use_id: "toolu_1" })).map((e) => e.type)).toEqual(["session_end"]);
-                expect(new ClaudeTranslator().translate(reply("msg_1")).map((e) => e.type)).toEqual(["session_end"]);
+            it("leaves a subagent's reply out of the main thread, and does not end the turn on it", () => {
+                expect(new ClaudeTranslator({ replay: true }).translate(reply("msg_1", { parent_tool_use_id: "toolu_1" }))).toEqual([]);
+                // A background helper that ends while the parent is in a tool call must not end the parent's turn.
+                expect(new ClaudeTranslator().translate(reply("msg_1", { parent_tool_use_id: "toolu_1" }))).toEqual([]);
+                expect(new ClaudeTranslator().translate(reply("msg_1")).map((e) => e.type)).toEqual(["text", "session_end"]);
             });
         });
 
@@ -117,9 +185,10 @@ describe("ClaudeTranslator", () => {
                 message: { content: [{ type: "thinking", thinking: "let me think..." }] },
             });
             // Thinking-only has no tool_use AND no real text — a transitional
-            // message, not a real final answer. session_end must NOT fire here
+            // message, not a real final answer. The thinking is drawn, but
+            // session_end must NOT fire here
             // (SPEC_PERSISTENT_TURN_END_TEXT_GATE_2026_07_30.md).
-            expect(events).toHaveLength(0);
+            expect(events.map((e) => e.type)).toEqual(["thinking"]);
         });
 
         it("does NOT end the turn on whitespace-only text", () => {
@@ -128,7 +197,7 @@ describe("ClaudeTranslator", () => {
                 type: "assistant",
                 message: { content: [{ type: "text", text: "   " }] },
             });
-            expect(events).toHaveLength(0);
+            expect(events.some((e) => e.type === "session_end")).toBe(false);
         });
 
         it("does NOT end the turn on a text-only frame stamped stop_reason 'tool_use' (mid-turn narration)", () => {
@@ -147,7 +216,7 @@ describe("ClaudeTranslator", () => {
                     stop_reason: "tool_use",
                 },
             });
-            expect(events).toHaveLength(0);
+            expect(events.map((e) => e.type)).toEqual(["text"]);
         });
 
         it("ends the turn on a text-only frame stamped stop_reason 'end_turn' (genuine final)", () => {
@@ -159,8 +228,7 @@ describe("ClaudeTranslator", () => {
                     stop_reason: "end_turn",
                 },
             });
-            expect(events).toHaveLength(1);
-            expect(events[0].type).toBe("session_end");
+            expect(events.map((e) => e.type)).toEqual(["text", "session_end"]);
         });
 
         it("ends the turn on a text-only frame with NO stop_reason (older CLI compat — cannot reintroduce #1757 stuck-forever)", () => {
@@ -169,8 +237,7 @@ describe("ClaudeTranslator", () => {
                 type: "assistant",
                 message: { content: [{ type: "text", text: "Done." }] },
             });
-            expect(events).toHaveLength(1);
-            expect(events[0].type).toBe("session_end");
+            expect(events.map((e) => e.type)).toEqual(["text", "session_end"]);
         });
 
         it("ends the turn on stop_reason 'stop_sequence' (terminal, just not end_turn)", () => {
@@ -182,8 +249,7 @@ describe("ClaudeTranslator", () => {
                     stop_reason: "stop_sequence",
                 },
             });
-            expect(events).toHaveLength(1);
-            expect(events[0].type).toBe("session_end");
+            expect(events.map((e) => e.type)).toEqual(["text", "session_end"]);
         });
 
         it("does NOT emit session_end when tool_use is accompanied by text in the same message", () => {
@@ -197,8 +263,7 @@ describe("ClaudeTranslator", () => {
                     ],
                 },
             });
-            expect(events).toHaveLength(1);
-            expect(events[0].type).toBe("tool_call");
+            expect(events.map((e) => e.type)).toEqual(["text", "tool_call"]);
         });
 
         it("preserves tool_use blocks in final assistant event", () => {
@@ -482,6 +547,30 @@ describe("ClaudeTranslator", () => {
             expect((events[0] as any).code).toBe(401);
             expect((events[0] as any).message).toContain("401");
             expect(events[1].type).toBe("session_end");
+            expect((events[1] as any).failed).toBe(true);
+        });
+
+        it("does not emit a completed session_end on an API-error assistant frame before a failed result", () => {
+            const t = new ClaudeTranslator();
+            const first = t.translate({
+                type: "assistant",
+                isApiErrorMessage: true,
+                error: "unknown",
+                message: {
+                    stop_reason: "stop_sequence",
+                    content: [{ type: "text", text: "API Error: 500 Internal Server Error" }],
+                },
+            });
+            expect(first.some((e) => e.type === "session_end")).toBe(false);
+            const second = t.translate({
+                type: "result",
+                is_error: true,
+                api_error_status: 500,
+                result: "API Error: 500 Internal Server Error",
+            });
+            const end = second.find((e) => e.type === "session_end") as any;
+            expect(end).toBeDefined();
+            expect(end.failed).toBe(true);
         });
 
         it("uses fallback message when result field is not a string", () => {
@@ -578,7 +667,24 @@ describe("ClaudeTranslator", () => {
             expect(events[0].type).toBe("error_result");
             expect((events[0] as any).code).toBe(0);
             expect((events[0] as any).message).toBe("Network connection lost");
-            expect(events[1].type).toBe("session_end");
+            expect(events[1]).toEqual({ type: "session_end", stats: {}, failed: true });
+        });
+
+        it("does not mark session_end failed when agentmux_stopped is true", () => {
+            const t = new ClaudeTranslator();
+            const events = t.translate({
+                type: "result",
+                subtype: "error_during_execution",
+                is_error: true,
+                agentmux_stopped: true,
+                result: "Stopped by AgentMux: the Supervisor cancelled it because it looked stuck.",
+            });
+            expect(events).toHaveLength(2);
+            expect(events[0].type).toBe("error_result");
+            expect((events[0] as any).message).toBe(
+                "Stopped by AgentMux: the Supervisor cancelled it because it looked stuck."
+            );
+            expect(events[1]).toEqual({ type: "session_end", stats: {} });
         });
 
         it("does NOT emit error_result when is_error is false", () => {
@@ -590,7 +696,7 @@ describe("ClaudeTranslator", () => {
                 cost_usd: 0.01,
             });
             expect(events).toHaveLength(1);
-            expect(events[0].type).toBe("session_end");
+            expect(events[0]).toEqual({ type: "session_end", stats: { cost_usd: 0.01 } });
         });
     });
 

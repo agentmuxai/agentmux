@@ -27,7 +27,7 @@ vi.mock("../agent-input-history", async (orig) => {
         loadOlderAgentHistory: (...a: unknown[]) => hub.loadOlder(...a),
         rememberSent: (...a: unknown[]) => hub.rememberSent(...a),
         saveAgentDraft: (...a: unknown[]) => hub.saveAgentDraft(...a),
-        agentDraft: async () => hub.storedDraft,
+        agentDraft: async () => (hub.storedDraft ? { text: hub.storedDraft, savedAt: 1 } : undefined),
     };
 });
 vi.mock("./InputHistorySearch", () => ({
@@ -205,9 +205,13 @@ describe("AgentFooter typing callback", () => {
     });
 });
 
+/** A draft is not written before the stored one has been read. */
+const draftRead = () => new Promise((r) => setTimeout(r));
+
 describe("AgentFooter with an agent of its own history", () => {
-    it("Ctrl+R opens the history search, and a pick lands in the composer", () => {
+    it("Ctrl+R opens the history search, and a pick lands in the composer", async () => {
         render(() => <AgentFooter agentName="Test" viewModel={viewModel("keys-ctrlr-pick", { agentId: "uid-1" })} />);
+        await draftRead();
         const ta = composer();
         expect(screen.queryByTestId("history-search")).toBeNull();
         expect(key(ta, "r", { ctrlKey: true }).defaultPrevented).toBe(true);
@@ -238,10 +242,11 @@ describe("AgentFooter with an agent of its own history", () => {
         expect(key(composer(), "r", { ctrlKey: true, altKey: true }).defaultPrevented).toBe(false);
     });
 
-    it("records a send in the agent's history, saves each edit as its draft, and ArrowUp near the oldest entry reads the page before", () => {
+    it("records a send in the agent's history, saves each edit as its draft, and ArrowUp near the oldest entry reads the page before", async () => {
         hub.history = ["old one", "old two"];
         const onSendMessage = vi.fn();
         render(() => <AgentFooter agentName="Test" viewModel={viewModel("keys-history-send", { agentId: "uid-1" })} onSendMessage={onSendMessage} />);
+        await draftRead();
         const ta = composer();
         typeInto(ta, "hello");
         expect(hub.saveAgentDraft).toHaveBeenLastCalledWith("uid-1", "hello");
@@ -292,9 +297,7 @@ describe("AgentFooter with an agent of its own history", () => {
     it("restores the agent's own draft into an empty composer, but not over text already typed", async () => {
         hub.storedDraft = "draft from before";
         render(() => <AgentFooter agentName="Test" viewModel={viewModel("keys-draft-restore", { agentId: "uid-1" })} />);
-        await Promise.resolve();
-        await Promise.resolve();
-        expect(composer().value).toBe("draft from before");
+        await vi.waitFor(() => expect(composer().value).toBe("draft from before"));
     });
 });
 
@@ -368,6 +371,11 @@ describe("AgentFooter recalling a queued message", () => {
 });
 
 describe("AgentFooter keys that are not the composer's", () => {
+    it("Escape on an empty composer with nothing to stop is left for the pane", () => {
+        render(() => <AgentFooter agentName="Test" onStopAgent={() => false} />);
+        expect(key(composer(), "Escape").defaultPrevented).toBe(false);
+    });
+
     it("Escape clears text, and on an empty composer stops the agent", () => {
         const onStopAgent = vi.fn();
         render(() => <AgentFooter agentName="Test" onStopAgent={onStopAgent} />);

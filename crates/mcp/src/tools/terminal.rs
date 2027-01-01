@@ -218,6 +218,16 @@ pub(super) enum ShellFamily {
     Pwsh,
 }
 
+/// What to call a drawer terminal's shell in an answer: the syntax its variables are read with.
+fn family_label(family: ShellFamily) -> &'static str {
+    match family {
+        ShellFamily::Cmd => "cmd.exe",
+        ShellFamily::Posix => "a POSIX shell",
+        ShellFamily::Fish => "fish",
+        ShellFamily::Pwsh => "PowerShell",
+    }
+}
+
 /// The family of a local terminal, which srv starts itself (cmd.exe on
 /// Windows, `$SHELL` elsewhere); `None` for a remote one, which is probed.
 fn local_family(connection: Option<&str>) -> Option<ShellFamily> {
@@ -852,7 +862,7 @@ pub(super) fn tail(text: &str, lines: usize) -> String {
 }
 
 /// Whether the last non-empty line looks like the shell's prompt: cmd's
-/// `C:\path>`, PowerShell's `PS C:\path>`, or a Unix prompt ending in $ # % > ❯.
+/// `C:\path>`, PowerShell's `PS C:\path>`, a Unix prompt ending in $ # % > ❯, or oh-my-zsh's default one.
 pub(super) fn at_prompt(text: &str, family: ShellFamily) -> bool {
     let Some(last) = text.lines().rev().find(|l| !l.trim().is_empty()) else { return false };
     let last = last.trim_end();
@@ -862,7 +872,25 @@ pub(super) fn at_prompt(text: &str, family: ShellFamily) -> bool {
             (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\' && last.ends_with('>'))
                 || (last.starts_with("PS ") && last.ends_with('>'))
         }
-        ShellFamily::Posix | ShellFamily::Fish => ["$", "#", "%", ">", "❯"].iter().any(|p| last.ends_with(p)),
+        ShellFamily::Posix | ShellFamily::Fish => {
+            ["$", "#", "%", ">", "❯"].iter().any(|p| last.ends_with(p)) || at_arrow_prompt(last)
+        }
+    }
+}
+
+/// oh-my-zsh's default prompt ends in the folder's name: `➜  folder`, or `➜  folder git:(branch)` with `✗` when there
+/// are changes. Only that exact shape, because a command typed there and still running follows it on the same line.
+fn at_arrow_prompt(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix('➜') else { return false };
+    let mut words = rest.split_whitespace();
+    if words.next().is_none() {
+        return false;
+    }
+    match words.next() {
+        None => true,
+        Some(git) => {
+            git.starts_with("git:(") && git.ends_with(')') && matches!(words.next(), None | Some("✗")) && words.next().is_none()
+        }
     }
 }
 
@@ -1075,175 +1103,10 @@ fn gives_secrets(arguments: &Value) -> bool {
 /// How long `run` with `secrets` waits for srv to know the job before saying it may not have started.
 const NEVER_STARTED: Duration = Duration::from_secs(15);
 
-/// The shell a job runs in, for telling the agent how its secrets are read.
-/// A `run` with secrets (and every background `run`) is a pipe job, not the
-/// terminal drawer: srv runs it through cmd.exe on Windows and `sh -c`
-/// elsewhere locally (`shell_node.rs`), through the distro's `sh -c` in WSL
-/// (`remote::wsl::launch`), and through the remote host's login shell over
-/// SSH (`remote::ssh::launch_exec`). Which of those ran is decided here, from
-/// the connection the agent asked for, the same way srv decides it. One
-/// reach limit: srv refuses to deliver Vault values over WSL or SSH
-/// (`shell_secrets.rs`), so a run given environment secrets only ever runs
-/// locally; the WSL and remote labels serve capture-only runs there, whose
-/// answers name the shell without listing variables.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum JobShell {
-    /// Local on Windows: cmd.exe, which expands `%NAME%` only.
-    Cmd,
-    /// Local elsewhere or in WSL: `sh -c`, which expands `$NAME` and `${NAME}`.
-    Posix,
-    /// Over SSH: the remote login shell (bash, zsh, fish, …), not known here.
-    Remote,
-}
-
-fn job_shell(connection: Option<&str>) -> JobShell {
-    match connection.filter(|c| *c != "local") {
-        None if cfg!(windows) => JobShell::Cmd,
-        None => JobShell::Posix,
-        Some(c) if c.starts_with("wsl://") => JobShell::Posix,
-        Some(_) => JobShell::Remote,
-    }
-}
-
-/// What to call the job's shell in an answer: the shell itself, and where.
-fn job_shell_label(connection: Option<&str>) -> &'static str {
-    match job_shell(connection) {
-        JobShell::Cmd => "cmd.exe",
-        JobShell::Posix if connection.is_some_and(|c| c.starts_with("wsl://")) => "sh in the distro",
-        JobShell::Posix => "sh",
-        JobShell::Remote => "the remote host's login shell",
-    }
-}
-
-/// The environment variable names `run` gives the command, sorted so an
-/// answer reads the same however the agent ordered them: the names the Vault
-/// values themselves go in under (`secrets`), and the names holding the path
-/// to a file with the value in it (`secret_files`) — the two are told apart,
-/// because a file's variable holds its path, not its value.
-fn secret_var_names(arguments: &Value) -> (Vec<String>, Vec<String>) {
-    let names_of = |key: &str| {
-        let mut names: Vec<String> = arguments.get(key).and_then(Value::as_object).into_iter().flat_map(|o| o.keys().cloned()).collect();
-        names.sort();
-        names.dedup();
-        names
-    };
-    (names_of("secrets"), names_of("secret_files"))
-}
-
-/// The forms in `command` that name a given secret but that `shell` does not
-/// expand, so the placeholder went in literally (or, in `sh`, expanded the
-/// wrong variable): `$NAME`/`$env:NAME` under cmd.exe, `%NAME%`/`$env:NAME`
-/// under `sh`. Only the given names are looked for, and only names — never a
-/// value — come back. A form a child shell the command itself starts would
-/// expand is not flagged: `pwsh -Command "...$env:NAME..."` under cmd.exe
-/// passes the expression through for PowerShell to read from the inherited
-/// environment, and `bash -c '...$NAME...'` likewise under a POSIX shell.
-fn unexpanded_forms(command: &str, names: &[String], shell: JobShell) -> Vec<String> {
-    let child = child_shells(command);
-    let mut forms: Vec<String> = Vec::new();
-    for name in names {
-        let wrong: Vec<String> = match shell {
-            JobShell::Cmd => vec![format!("${{{name}}}"), format!("$env:{name}"), format!("${name}")],
-            JobShell::Posix | JobShell::Remote => vec![format!("$env:{name}"), format!("%{name}%")],
-        };
-        forms.extend(wrong.into_iter().filter(|f| form_present(command, f) && !child_expands(f, &child)));
-    }
-    forms.sort();
-    forms.dedup();
-    forms
-}
-
-/// Whether `command` holds the placeholder `form` as a whole reference. The
-/// bare forms (`$NAME`, `$env:NAME`) need a boundary after the name — the
-/// next character must not continue an identifier — or `$API_KEY_2` would
-/// pass for the secret `API_KEY`. The bracketed forms (`${NAME}`, `%NAME%`)
-/// are delimited by their closing character.
-fn form_present(command: &str, form: &str) -> bool {
-    let bare = form.starts_with('$') && !form.starts_with("${");
-    command.match_indices(form).any(|(at, _)| {
-        !bare || command[at + form.len()..].chars().next().is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'))
-    })
-}
-
-/// Which child shells `command` itself starts: a known shell program
-/// (`pwsh`, `powershell`, `bash`, `sh`, `zsh`, `cmd`, with or without `.exe`
-/// or a path) in command position — the first word of the command or of a
-/// step after `;`, `&&`, `||`, `|` or a bracket. A shell name appearing as an
-/// ordinary argument or path (`./cmd/config.json`) starts nothing, so it
-/// exempts nothing.
-fn child_shells(command: &str) -> std::collections::HashSet<String> {
-    let known = ["pwsh", "powershell", "bash", "sh", "zsh", "cmd"];
-    command
-        .split(|c: char| matches!(c, ';' | '&' | '|' | '(' | ')' | '\n'))
-        .filter_map(|segment| {
-            let word = segment.split_whitespace().next()?;
-            let word = word.trim_matches(|c| c == '"' || c == '\'');
-            let base = word.rsplit(['/', '\\']).next()?.to_ascii_lowercase();
-            let base = base.strip_suffix(".exe").unwrap_or(&base);
-            known.contains(&base).then(|| base.to_string())
-        })
-        .collect()
-}
-
-/// Whether a child shell among `child` expands the placeholder form `form`
-/// (a `$NAME`, `${NAME}`, `$env:NAME` or `%NAME%` built by
-/// [`unexpanded_forms`]): PowerShell reads `$env:NAME`, a POSIX shell
-/// `$NAME`/`${NAME}`, and cmd.exe `%NAME%`.
-fn child_expands(form: &str, child: &std::collections::HashSet<String>) -> bool {
-    if form.starts_with("$env:") {
-        child.contains("pwsh") || child.contains("powershell")
-    } else if form.starts_with("%") {
-        child.contains("cmd")
-    } else {
-        child.iter().any(|c| c == "bash" || c == "sh" || c == "zsh")
-    }
-}
-
-/// What a `run` with secrets says about its shell: which shell ran the
-/// command, the variable names the secrets went in under, that shell's syntax
-/// for reading them, and a warning for any placeholder in the command that
-/// shell does not expand. Names only, never a value.
-fn secrets_note(arguments: &Value, command: &str) -> String {
-    let connection = arg_str(arguments, "connection");
-    let shell = job_shell(connection);
-    let label = job_shell_label(connection);
-    let (values, files) = secret_var_names(arguments);
-    let mut note = format!("Ran in {label}.");
-    if !values.is_empty() {
-        let read_as = match shell {
-            JobShell::Cmd => format!("cmd.exe reads them as %NAME% (e.g. %{0}%)", values[0]),
-            JobShell::Posix => format!("sh reads them as $NAME (e.g. ${0})", values[0]),
-            JobShell::Remote => format!("a POSIX login shell (bash, zsh) reads them as $NAME (e.g. ${0})", values[0]),
-        };
-        note.push_str(&format!(" The secrets are environment variables ({}) in its environment: {read_as}.", values.join(", ")));
-    }
-    if !files.is_empty() {
-        note.push_str(&format!(" secret_files put the path to the file holding each value in environment variable(s) ({}).", files.join(", ")));
-    }
-    let mut names = values;
-    names.extend(files);
-    let forms = unexpanded_forms(command, &names, shell);
-    if !forms.is_empty() {
-        let warning = match shell {
-            JobShell::Cmd => "cmd.exe does not expand that form, so it went in literally; use %NAME%".to_string(),
-            JobShell::Posix => "sh does not expand that form, so the secret did not reach the command that way; use $NAME".to_string(),
-            JobShell::Remote => "a POSIX login shell does not expand that form, so the secret may not have reached the command that way; use $NAME".to_string(),
-        };
-        note.push_str(&format!(" Warning: {} in the command names a secret in a form {warning}.", forms.join(", ")));
-    }
-    note
-}
-
-/// Adds the shell a secrets run ran in to its answer: a `shell` field naming
-/// it, and [`secrets_note`] appended to the answer's note.
-fn say_which_shell(out: &mut Value, arguments: &Value, command: &str) {
-    out["shell"] = json!(job_shell_label(arg_str(arguments, "connection")));
-    let note = secrets_note(arguments, command);
-    match out.get_mut("note") {
-        Some(Value::String(existing)) => *existing = format!("{existing} {note}"),
-        _ => out["note"] = json!(note),
-    }
-}
+mod secrets_shell;
+use secrets_shell::{job_shell_label, say_which_shell};
+#[cfg(test)]
+use secrets_shell::{JobShell, job_shell, secrets_note, unexpanded_forms};
 
 /// `run` with `secrets`, not in the background: starts the job (srv asks the person
 /// first), waits for it to end, and returns its output as srv cleaned it of the
@@ -1396,6 +1259,7 @@ async fn run_background(arguments: &Value, command: &str, cx: &ToolCtx<'_>) -> R
     let mut out = json!({
         "terminal": id,
         "kind": "background",
+        "shell": job_shell_label(arg_str(arguments, "connection")),
         "note": "Runs as a background job; its output streams into a shell row in this conversation. \
                  wait with until \"exit\" waits for it; close stops it.",
     });
@@ -1469,6 +1333,7 @@ async fn run_action(arguments: &Value, client_name: &str, cx: &ToolCtx<'_>) -> R
             let output = lines[lines.len().saturating_sub(MAX_RUN_LINES)..].join("\n");
             return Ok(json!({
                 "terminal": id,
+                "shell": family_label(family),
                 "exit_code": exit_code,
                 "output": output,
                 "truncated": truncated,
@@ -1479,6 +1344,7 @@ async fn run_action(arguments: &Value, client_name: &str, cx: &ToolCtx<'_>) -> R
         if Instant::now() >= deadline {
             let mut out = json!({
                 "terminal": id,
+                "shell": family_label(family),
                 "how": "timeout",
                 "note": "Still running (or waiting for input). Read it, type into it, or send keys [\"Ctrl+C\"].",
                 "tail": tail(&text, 20),

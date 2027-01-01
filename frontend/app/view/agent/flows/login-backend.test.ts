@@ -228,6 +228,17 @@ describe("srv login backend", () => {
     });
 });
 
+describe("srv login: a cancel that names a sign-in", () => {
+    it("leaves the running session alone when it names another one", async () => {
+        const { rpc, backend } = fakeRpc([], "https://auth.example/x");
+        await backend.start({ ...START, loginId: "b" });
+        await backend.cancel({ loginId: "a" });
+        expect(rpc.AuthCancelCommand).not.toHaveBeenCalled();
+        await backend.cancel({ loginId: "b" });
+        expect(rpc.AuthCancelCommand).toHaveBeenCalledTimes(1);
+    });
+});
+
 describe("srv login terminal (L3)", () => {
     it("opens a terminal pane that srv runs the login in, with the account's environment", async () => {
         const { backend } = fakeRpc();
@@ -263,6 +274,30 @@ describe("srv login terminal: is it still open", () => {
         openPanes.add("block-1");
         getObject.mockRejectedValueOnce(new Error("connection reset"));
         expect(await backend.status(watch)).toMatchObject({ terminal_open: true });
+    });
+});
+
+describe("the desktop host: a start it gave up before the CLI ran", () => {
+    const original = window.api;
+    afterEach(() => {
+        window.api = original;
+    });
+    // The host's own words (cli_login_group.rs `REPLACED`): reworded there, a replaced start is an error here again.
+    const REPLACED = "the sign-in was cancelled or replaced before its CLI started";
+    const failing = (why: unknown) => {
+        window.api = { runCliLogin: vi.fn(async () => Promise.reject(why)) } as any;
+    };
+
+    it("is superseded, not an error", async () => {
+        for (const why of [new Error(REPLACED), REPLACED]) {
+            failing(why);
+            expect(await __test.hostBackend.start(START)).toEqual({ superseded: true });
+        }
+    });
+
+    it("leaves any other failure an error", async () => {
+        failing(new Error("spawn failed"));
+        await expect(__test.hostBackend.start(START)).rejects.toThrow("spawn failed");
     });
 });
 
@@ -324,6 +359,25 @@ describe("the desktop host's sign-in terminal", () => {
         await __test.hostBackend.cancel({ closeTerminal: true });
         expect(deleteBlock).toHaveBeenCalledWith("block-1");
         expect(cancelCliLogin).toHaveBeenCalledTimes(2);
+    });
+
+    it("cancels by name: only that sign-in's pane closes, and the host is told which one", async () => {
+        const cancelCliLogin = vi.fn(async () => undefined);
+        window.api = { cancelCliLogin } as any;
+        createBlock.mockReset().mockResolvedValueOnce("block-mine").mockResolvedValueOnce("block-other");
+        deleteBlock.mockClear();
+        layoutNodes.clear();
+        openPanes.clear();
+        openPanes.add("block-mine");
+        openPanes.add("block-other");
+        await __test.hostBackend.openTerminal("/bin/codex", ["login"], {}, "mine");
+        await __test.hostBackend.openTerminal("/bin/codex", ["login"], {}, "other");
+
+        await __test.hostBackend.cancel({ closeTerminal: true, loginId: "mine" });
+
+        expect(deleteBlock.mock.calls).toEqual([["block-mine"]]);
+        expect(cancelCliLogin).toHaveBeenCalledWith("mine");
+        createBlock.mockReset().mockResolvedValue("block-1");
     });
 
     it("asks the host about a login of its own (no pane), as before", async () => {

@@ -34,3 +34,12 @@ fn what_an_agent_asked_for_reads_as_that_agent() {
     let v = workspace_view(Some(stop), Some(keep));
     assert_eq!(v["keep_running"], json!({ "minutes": 30, "by": "agent:agenta", "at_ms": 1_800_000_000_000u64 }));
 }
+
+#[test]
+fn a_work_hold_is_not_exposed_as_a_stop_to_agents() {
+    let work = Stop { at_ms: 0, reason: Reason::Work { idle_minutes: 50 } };
+    assert_eq!(
+        workspace_view(Some(work), None),
+        json!({ "stopping": false, "stop_at_ms": null, "reason_id": null, "reason": null, "keep_running": null })
+    );
+}

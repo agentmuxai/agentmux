@@ -5,6 +5,7 @@
 // host updater says when there is none, the Store's part, the update buttons and Check for update. The
 // pieces are made in the order the section always made them.
 
+import { unlockMuxBusKeyring } from "@/app/view/accounts/muxbus-keyring-unlock";
 import { createSignal, onMount } from "solid-js";
 
 import {
@@ -25,9 +26,11 @@ import {
     useStoreOffer,
     viaStore,
 } from "@/store/app-update";
+import { serverCapIs } from "@/app/store/server-caps";
 import { atoms, getApi, openLink } from "@/store/global";
 
 import { createStoreInstall, MS_STORE_PAGE_URL } from "./maintenance-store";
+import { noticeView } from "./upgrade-notice";
 
 /** The release on offer, its download, and what to say of it: from srv's check, else the host updater's own state. */
 function createUpdateView() {
@@ -76,6 +79,8 @@ function createUpdateView() {
         return "Not checked for updates yet";
     };
     const badge = (): string | null => {
+        // The cloud updates this server. The badge is the "update available" nudge, so it stays off.
+        if (serverCapIs("update.who", "cloud")) return null;
         const upd = updaterStatus();
         if (upd === "available") {
             const ver = updaterVersion();
@@ -88,7 +93,9 @@ function createUpdateView() {
     // A release GitHub has that the Store has not listed for this PC yet: the panel says so and offers the Store page.
     const storeLagging = () => storePublishedNotListed() !== null;
     const openStorePage = () => void openLink(MS_STORE_PAGE_URL);
-    return { release, download, updaterStatus, percent, updaterVersion, installFirst, behind, storeBelowFloor, storeOffers, storeLagging, openStorePage, opensDownloadPage, downloadBlocked, standing, badge };
+    // An upgrade that did not finish (upgrade-notice.ts): what it says, with Try again (or the installer's link) and Dismiss.
+    const upgradeNotice = noticeView;
+    return { release, download, updaterStatus, percent, updaterVersion, installFirst, behind, upgradeNotice, storeBelowFloor, storeOffers, storeLagging, openStorePage, opensDownloadPage, downloadBlocked, standing, badge };
 }
 
 /**
@@ -139,6 +146,7 @@ export function createMaintenance() {
         upgradeAndRestart(now).catch((e) => setStartError(String(e?.message ?? e)));
     };
     const cancelRestart = () => cancelUpgrade().catch((e) => setStartError(String(e?.message ?? e)));
+    const unlockKeyring = () => unlockMuxBusKeyring().catch((e) => setStartError(String(e?.message ?? e)));
 
     const handleInstallUpdate = () => {
         const r = release();
@@ -168,7 +176,7 @@ export function createMaintenance() {
 
     return {
         ...view, ...check, ...store, startError,
-        reveal, runUpgrade, cancelRestart, handleInstallUpdate,
+        reveal, runUpgrade, cancelRestart, unlockKeyring, handleInstallUpdate,
     };
 }
 

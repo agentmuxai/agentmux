@@ -225,7 +225,7 @@ export function onStreamFlushObserved(state: AgentPaneState, command: Extract<Ag
                   // limited — retrying…" long after the agent had
                   // resumed normal streaming (reported false
                   // positive, see
-                  // ANALYSIS_AGENT_INPUT_LIFECYCLE_RATELIMIT_SENDNOW_2026_07_06.md).
+                  // ANALYSIS_AGENT_INPUT_LIFECYCLE_RATELIMIT_SENDNOW_2026_07_06).
                   ...NO_RATE_LIMIT_WAIT,
               }
             : state.turnPhase.kind === "Submitting"
@@ -377,6 +377,21 @@ export function onStreamWatchdogTick(state: AgentPaneState, command: Extract<Age
             },
         ],
     };
+}
+
+/**
+ * A Streaming turn the backend still reports active is alive, however long the stream has been silent: a model that
+ * thinks for minutes with its text withheld sends nothing, and without this the watchdog would call it hung at
+ * LIVENESS_RECOVERY_MS and drop "Working" while the agent is still thinking. The backend repeats the report every
+ * 20 s while a turn is active, so the idle clock restarts with each one; if the reports stop too, the watchdog
+ * recovers as before. A rate-limit wait is left to its own, longer bound, and a pane that never subscribed stays
+ * unsubscribed (`lastEventMs` null is that gate). Null: this report changes nothing here.
+ */
+export function onReconcileActiveWhileStreaming(state: AgentPaneState, command: Extract<AgentPaneCommand, { type: "ReconcileTurnActive" }>): ReducerResult | null {
+    const phase = state.turnPhase;
+    if (!command.active || phase.kind !== "Streaming" || phase.waitingReason === "rate_limited" || state.lastEventMs == null) return null;
+    const at = command.at;
+    return { state: { ...state, lastEventMs: Math.max(state.lastEventMs, at), turnPhase: { ...phase, lastEventMs: Math.max(phase.lastEventMs, at) } }, events: [] };
 }
 
 /** `ReconcileTurnActive`. */

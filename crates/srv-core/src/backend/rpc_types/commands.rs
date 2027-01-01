@@ -87,10 +87,18 @@ pub const COMMAND_PINS_LIST: &str = "pins.list";
 pub const COMMAND_PINS_FORGET: &str = "pins.forget";
 /// Pin the key or install that was last refused for a name (operator only).
 pub const COMMAND_PINS_ADOPT: &str = "pins.adopt";
-/// The asks agents made to move or forget one pin, waiting for the person (read only).
-pub const COMMAND_PINS_ASKS: &str = "pins.asks";
-/// The person allows or refuses one agent's ask to change a pin (operator only).
-pub const COMMAND_PINS_ASK_ANSWER: &str = "pins.ask.answer";
+/// The Secure Lobby: requests from people not accepted, the contacts and the blocked (the window only).
+pub const COMMAND_CONTACTS_VIEW: &str = "contacts.view";
+/// Accept a waiting request (the window only).
+pub const COMMAND_CONTACTS_ACCEPT: &str = "contacts.accept";
+/// Set a waiting request aside (the window only).
+pub const COMMAND_CONTACTS_IGNORE: &str = "contacts.ignore";
+/// Drop everything from a sender from now on (the window only).
+pub const COMMAND_CONTACTS_BLOCK: &str = "contacts.block";
+/// Undo a block (the window only).
+pub const COMMAND_CONTACTS_UNBLOCK: &str = "contacts.unblock";
+/// Take a contact back (the window only).
+pub const COMMAND_CONTACTS_REVOKE: &str = "contacts.revoke";
 /// The services agents proposed for this install's Jekt registry, waiting for the person (the window only).
 pub const COMMAND_SERVICES_ASKS: &str = "services.asks";
 /// The person allows or refuses one agent's proposal to add a service (the window only).
@@ -140,6 +148,8 @@ pub const COMMAND_AGENT_SHUTDOWN_PREVIEW: &str = "agentshutdownpreview";
 pub const COMMAND_AGENT_STOP: &str = "agentstop";
 /// Take back a message that waits in srv's queue behind the agent's running process (ArrowUp on an empty composer).
 pub const COMMAND_AGENT_WITHDRAW: &str = "agentwithdraw";
+/// What became of messages a pane sent, asked after a reconnect: their events may have been published meanwhile.
+pub const COMMAND_AGENT_MESSAGE_STATES: &str = "agentmessagestates";
 /// Chat (docs/specs/SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07.md): the AgentMux window's own calls; an agent uses the Chat tool.
 pub const COMMAND_CHAT_LIST: &str = "chat.list";
 pub const COMMAND_CHAT_CREATE: &str = "chat.create";
@@ -200,6 +210,8 @@ pub const COMMAND_EVENT_READ_HISTORY: &str = "eventreadhistory";
 
 // Config commands
 pub const COMMAND_SET_CONFIG: &str = "setconfig";
+/// The DeepSeek key from a page with no host (`server::vault_person_key`): the person's window only.
+pub const COMMAND_VAULT_DEEPSEEK_KEY: &str = "vault.deepseek_key";
 pub const COMMAND_GET_FULL_CONFIG: &str = "getfullconfig";
 
 // Remote commands
@@ -385,7 +397,7 @@ pub const COMMAND_HIDE_NAMED_AGENT: &str = "hidenamedagent";
 /// conversation previews extracted from the filestore `output.state.json`
 /// snapshot. Powers the AgentPicker's "Recent sessions" surface so a
 /// pane crash that orphans a conversation becomes recoverable from
-/// normal UI. See `docs/incident/MAKS_CONVERSATION_2026_05_23.md`.
+/// normal UI.
 pub const COMMAND_LIST_RECENT_SESSIONS: &str = "listrecentsessions";
 
 // Agent definition branching
@@ -466,6 +478,7 @@ pub const COMMAND_GET_DRONE_STATE: &str = "getdronestate";
 pub const COMMAND_UPSERT_DRONE: &str = "upsertdrone";
 pub const COMMAND_DELETE_DRONE: &str = "deletedrone";
 pub const COMMAND_RUN_DRONE: &str = "rundrone";
+pub const COMMAND_GET_DRONE_RUN: &str = "getdronerun";
 pub const COMMAND_LIST_DRONE_RUNS: &str = "listdroneruns";
 pub const COMMAND_LIST_DRONE_APPROVALS: &str = "listdroneapprovals";
 pub const COMMAND_ANSWER_DRONE_APPROVAL: &str = "answerdroneapproval";
@@ -499,9 +512,14 @@ pub const COMMAND_AGENT_PROCESS_LIST: &str = "agent.process-list";
 pub const COMMAND_ATTACHMENTS_INGEST: &str = "attachments.ingest";
 pub const COMMAND_ATTACHMENTS_CANCEL: &str = "attachments.cancel";
 pub const COMMAND_ATTACHMENTS_INFO: &str = "attachments.info";
+/// What the files sent to agents take, and removing those whose conversation is gone.
+pub const COMMAND_ATTACHMENTS_SENT_FILES: &str = "attachments.sent-files";
+pub const COMMAND_ATTACHMENTS_CLEAN_UP_SENT_FILES: &str = "attachments.clean-up-sent-files";
 /// Copy a stored attachment into a pane's working folder (container panes,
 /// SPEC_AGENT_PANE_FILE_ATTACHMENTS_2026_09_26.md §7).
 pub const COMMAND_ATTACHMENTS_COPY_TO_WORKDIR: &str = "attachments.copy-to-workdir";
+/// Write a stored attachment to the path the person chose ("Save file" in Chat).
+pub const COMMAND_ATTACHMENTS_SAVE_AS: &str = "attachments.save-as";
 /// List every block currently tracked (for the swarm aggregate view).
 /// Returns `AgentTrackedBlocksResult`.
 pub const COMMAND_AGENT_TRACKED_BLOCKS: &str = "agent.tracked-blocks";
@@ -515,13 +533,31 @@ pub const COMMAND_KANBAN_LIST: &str = "kanban.list";
 pub const COMMAND_KANBAN_TASK: &str = "kanban.task";
 /// The board's token roll-up (docs/specs/SPEC_TOKEN_ANALYSIS_PER_KANBAN_TASK_2026_11_22.md §5.3).
 pub const COMMAND_KANBAN_TOKENS: &str = "kanban.tokens";
+/// Per-stage task counts for the Factory flow views, without reading the whole board
+/// (docs/specs/SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md §2.2).
+pub const COMMAND_KANBAN_STAGE_COUNTS: &str = "kanban.stage-counts";
 pub const COMMAND_KANBAN_ACT: &str = "kanban.act";
+/// Factory setup (docs/specs/SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md §3.2): the built-in
+/// templates, one template, make a factory from one, change, retire or undo it, its ledger, and its export.
+pub const COMMAND_FACTORY_TEMPLATES: &str = "factory.templates";
+pub const COMMAND_FACTORY_TEMPLATE: &str = "factory.template";
+pub const COMMAND_FACTORY_CREATE: &str = "factory.create";
+pub const COMMAND_FACTORY_CHANGE: &str = "factory.change";
+pub const COMMAND_FACTORY_RETIRE: &str = "factory.retire";
+pub const COMMAND_FACTORY_UNDO: &str = "factory.undo";
+pub const COMMAND_FACTORY_EXPORT: &str = "factory.export";
+pub const COMMAND_FACTORY_LEDGER: &str = "factory.ledger";
+pub const COMMAND_FACTORY_LINE: &str = "factory.line";
+pub const COMMAND_FACTORY_BOTTLENECKS: &str = "factory.bottlenecks";
 /// The Warden Jobs tab (docs/specs/SPEC_JOBS_AND_TEMPLATES_2026_10_24.md
 /// §3.3): every job, one job's runs, and Run now / Pause / Resume / Delete /
 /// Pause all.
 pub const COMMAND_JOBS_LIST: &str = "jobs.list";
 pub const COMMAND_JOBS_RUNS: &str = "jobs.runs";
 pub const COMMAND_JOBS_ACT: &str = "jobs.act";
+/// Runs (the Drone pane's history, SPEC_DRONES_OWN_TRIGGERS_RUNS_2026_12_20.md §3.5): the unified run history, the
+/// next runs, and cloud rows. `jobs.list`/`jobs.runs` stay for one release for older callers.
+pub const COMMAND_RUNS_LIST: &str = "runs.list";
 /// The Jobs tab's editor (§5.1, §5.2, §5.4): a job's definition, create or
 /// edit one (the operator's window only), what one would do, and what a
 /// template's newer version would change in a job.
@@ -564,6 +600,8 @@ pub const COMMAND_REMOTE_ADD: &str = "remoteadd";
 pub const COMMAND_REMOTE_TEST: &str = "remotetest";
 pub const COMMAND_REMOTE_SSH_LOCATE: &str = "remotesshlocate";
 pub const COMMAND_REMOTE_AGENT_REVOKE: &str = "remoteagentrevoke";
+/// The page says the person's time zone (`person_zone`), on every connect and when it changes.
+pub const COMMAND_PERSON_TIME_ZONE: &str = "person.timezone";
 /// Ambient call outcomes since srv started, by purpose then outcome label
 /// (`ambient::outcome::snapshot`). For the Instance panel.
 pub const COMMAND_AMBIENT_OUTCOMES: &str = "ambient.outcomes";
@@ -637,16 +675,27 @@ pub const COMMAND_FLEET_GROUP_DELETE: &str = "fleet.group.delete";
 /// Set the Swarm Supervisor's mode on panes (`CommandSupervisorSetModeData`),
 /// returning `FleetActionResult`. docs/specs/SPEC_SWARM_SUPERVISOR_2026_10_16.md.
 pub const COMMAND_SUPERVISOR_SET_MODE: &str = "supervisor.set-mode";
+/// An agent's initiatives, and adding or changing one, as the person (`CommandSupervisorSaveInitiativeData`).
+pub const COMMAND_SUPERVISOR_INITIATIVES: &str = "supervisor.initiatives";
+pub const COMMAND_SUPERVISOR_SAVE_INITIATIVE: &str = "supervisor.save-initiative";
 
 // Pairing a device with the viewer listener (backend::viewer, agentmux-mobile's
 // SPEC_AGENT_STATUS_AND_LIVE_PANE_FEED_2026_10_07 §13.2).
 pub const COMMAND_VIEWER_PAIR_START: &str = "viewer.pair-start";
+// What each of my other computers may do here (server/app_api/lan_computers.rs).
+pub const COMMAND_LAN_COMPUTERS_LIST: &str = "lan.computers.list";
+pub const COMMAND_LAN_COMPUTERS_SET: &str = "lan.computers.set";
 pub const COMMAND_VIEWER_DEVICES: &str = "viewer.devices";
 pub const COMMAND_VIEWER_REVOKE: &str = "viewer.revoke";
 pub const COMMAND_VIEWER_AGENT_HIDDEN: &str = "viewer.agent-hidden";
 pub const COMMAND_VIEWER_CAN_SEND: &str = "viewer.can-send";
 pub const COMMAND_VIEWER_WATCHING: &str = "viewer.watching";
 pub const COMMAND_VIEWER_STOP_WATCHING: &str = "viewer.stop-watching";
+// AgentMux Away, this computer's side (server/app_api/away.rs): pair a browser, list the paired ones, disconnect one.
+pub const COMMAND_AWAY_CONFIRM: &str = "away.confirm";
+pub const COMMAND_AWAY_OFFER: &str = "away.offer";
+pub const COMMAND_AWAY_PAIRINGS: &str = "away.pairings";
+pub const COMMAND_AWAY_REVOKE: &str = "away.revoke";
 // What the user typed to an agent, kept with it (storage::agent_input_history,
 // SPEC_AGENT_INPUT_HISTORY_2026_10_18.md): the composer's ArrowUp and draft.
 pub const COMMAND_AGENT_INPUT_HISTORY: &str = "agent.input-history";
@@ -695,6 +744,7 @@ pub const COMMAND_TOWER_FORGET: &str = "tower.forget";
 pub const COMMAND_REMOTE_PANE_COMPUTERS: &str = "remotepane.computers";
 pub const COMMAND_REMOTE_PANE_PAIR: &str = "remotepane.pair";
 pub const COMMAND_REMOTE_PANE_FORGET: &str = "remotepane.forget";
+pub const COMMAND_REMOTE_PANE_ASK: &str = "remotepane.ask";
 pub const COMMAND_REMOTE_PANE_OPEN: &str = "remotepane.open";
 pub const COMMAND_REMOTE_PANE_RANGE: &str = "remotepane.range";
 pub const COMMAND_REMOTE_PANE_OLDER: &str = "remotepane.older";
@@ -717,6 +767,9 @@ pub const COMMAND_HISTORY_RECLAIM: &str = "history.reclaim";
 // agent's sessions from its record. The window's, not agent APIs.
 pub const COMMAND_HISTORY_AGENTS: &str = "history.agents";
 pub const COMMAND_HISTORY_AGENT_SESSIONS: &str = "history.agent_sessions";
+// Where an entry of Memory → History opens in the record: the zone and the
+// byte just past its last message. The window's, not an agent API.
+pub const COMMAND_HISTORY_ENTRY_LOCATION: &str = "history.entry_location";
 // The line the Agent History view loads up to for a time or a session's end.
 pub const COMMAND_HISTORY_LOCATE: &str = "history.locate";
 // The Audit view's merged list of jekts, actions, registrations and agent starts and ends (backend::audit_query). The window's, not an agent API.
@@ -786,6 +839,8 @@ pub const COMMAND_IDENTITY_ACCOUNT_SIGNED_IN: &str = "identity.account.signed_in
 /// Mark an account "never fail over to this" (or take the mark off): an agent that hit its
 /// limit is never moved onto it by itself (`server::account_episodes::failover`).
 pub const COMMAND_IDENTITY_ACCOUNT_SET_FAILOVER: &str = "identity.account.set_failover";
+/// Set or empty the address somebody typed for an account whose sign-in reports none. The window or an agent.
+pub const COMMAND_IDENTITY_ACCOUNT_SET_ADDRESS: &str = "identity.account.set_address";
 // Bundle MuxAPI commands (Preset → Bundle, spec Phase 2). The `preset.*`
 // constants below are retained as wire aliases for one release.
 pub const COMMAND_BUNDLE_LIST: &str = "bundle.list";
@@ -844,7 +899,8 @@ pub const COMMAND_MEMORY_WRITE: &str = "memory.write";
 // Browser-pane bookmarks — a global (shared_dir-backed, not settings.json)
 // flat list. See docs/specs/SPEC_BROWSER_PANE_BOOKMARKS_AND_GO_ICON_2026_08_22.md.
 pub const COMMAND_BOOKMARKS_LIST: &str = "bookmarks.list";
-pub const COMMAND_BOOKMARKS_SET: &str = "bookmarks.set";
+pub const COMMAND_BOOKMARKS_ADD: &str = "bookmarks.add";
+pub const COMMAND_BOOKMARKS_REMOVE: &str = "bookmarks.remove";
 
 // Named browser profiles (SPEC_BROWSER_PANE_PROFILES_MENU_2026_10_09.md §6).
 pub const COMMAND_BROWSER_PROFILES_LIST: &str = "browser_profiles.list";
@@ -919,6 +975,8 @@ pub const COMMAND_SKILL_CATALOG_BIND: &str = "skill.catalog.bind";
 pub const COMMAND_SKILL_CATALOG_LIST_FOR_AGENT: &str = "skill.catalog.list_for_agent";
 pub const COMMAND_SKILL_CATALOG_UNBIND: &str = "skill.catalog.unbind";
 pub const COMMAND_SKILL_CATALOG_SET_REACH: &str = "skill.catalog.set_reach";
+pub const COMMAND_SKILL_LEARNED_LIST: &str = "skill.learned.list";
+pub const COMMAND_SKILL_LEARNED_SET_ARCHIVED: &str = "skill.learned.set_archived";
 pub const COMMAND_SKILL_CATALOG_SET_OPT_OUT: &str = "skill.catalog.set_opt_out";
 pub const COMMAND_SKILL_CATALOG_BIND_ALL: &str = "skill.catalog.bind_all";
 pub const COMMAND_SKILL_CATALOG_IMPORT_PREVIEW: &str = "skill.catalog.import_preview";
@@ -1044,10 +1102,17 @@ pub const COMMAND_DREAM_GET: &str = "agent:memory:dream_get";
 pub const COMMAND_DREAMS_METRICS: &str = "agent:memory:dreams_metrics";
 /// The offers between agents (Pollination), newest first, for the Pollination tab of the Mind pane. Window only.
 pub const COMMAND_POLLINATION: &str = "agent:memory:pollination";
+/// The dream groups with the agents each picks now and each runner's privacy level; a `draft` is previewed unsaved. Read only. Window only.
+pub const COMMAND_DREAM_GROUPS: &str = "agent:memory:dream_groups";
 /// An agent's history layer: topics, entries with their links, and the passes that wrote them (SPEC_DREAMS_V2 §5.7). Read only. Window only.
 pub const COMMAND_HISTORY_LAYER: &str = "agent:memory:history_layer";
+/// Undo one pass of an agent's history: the entries it wrote are marked undone, not deleted (SPEC_DREAMS_V2 §5.7). Window only.
+pub const COMMAND_HISTORY_UNDO_PASS: &str = "agent:memory:history_undo_pass";
 /// A dream of one agent's memory, asked for now by the person (queued as a `person` dream). Window only.
 pub const COMMAND_DREAM_NOW: &str = "agent:memory:dream_now";
+pub const COMMAND_DREAM_ALL: &str = "agent:memory:dream_all";
+pub const COMMAND_DREAM_ALL_PLAN: &str = "agent:memory:dream_all_plan";
+pub const COMMAND_DREAM_ALL_STOP: &str = "agent:memory:dream_all_stop";
 /// What the person decides about a dream in the Memory pane: apply it, reject it, or revert an applied one. Window only.
 pub const COMMAND_DREAM_APPLY: &str = "agent:memory:dream_apply";
 pub const COMMAND_DREAM_REJECT: &str = "agent:memory:dream_reject";

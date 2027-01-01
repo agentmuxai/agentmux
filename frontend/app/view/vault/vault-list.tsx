@@ -20,6 +20,7 @@ import { VaultChangesStrip } from "./vault-changes";
 import { isNarrowing, narrowedEntries, VaultEntries } from "./vault-entries";
 import { expiryOf } from "./vault-format";
 import { VaultKept } from "./vault-kept";
+import { VaultKeyringLocked } from "./vault-keyring-locked";
 import { VaultReview } from "./vault-review";
 import type { VaultPaneSection } from "./vault-kinds";
 import type { VaultViewModel } from "./vault-model";
@@ -73,6 +74,20 @@ export function VaultList(props: { model: VaultViewModel; vault?: string; onShow
             if (row) markPlace(row, { focus: true });
         }));
     };
+    // A linked entry is revealed (vault-view.tsx): the list makes room for its row — the filter and
+    // Expiring soon cleared, its section opened, and the entry's own Vault shown when another is
+    // narrowed to — so the reveal can scroll to and mark it where it renders.
+    createEffect(
+        on(props.model.revealAtom, (asked) => {
+            if (!asked) return;
+            const entry = (vaultEntries() ?? []).find((e) => e.id === asked.entryId);
+            if (!entry) return;
+            setFilter("");
+            setSoonAsked(false);
+            folds.open(entry.section);
+            if (props.vault && entry.vault_id !== props.vault) props.onShowVault?.(entry.vault_id);
+        })
+    );
     // An open Kept by AgentMux or Activity section can match the filter when no entry does.
     const [keptMatched, setKeptMatched] = createSignal(false);
     const [activityMatched, setActivityMatched] = createSignal(false);
@@ -92,6 +107,7 @@ export function VaultList(props: { model: VaultViewModel; vault?: string; onShow
                     </Button>
                 </Show>
             </div>
+            <VaultKeyringLocked shown={props.model.shown()} />
             <VaultChangesStrip onShowEntry={showEntry} />
             <VaultAgentUse />
             <VaultNotices />

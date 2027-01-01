@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const hub = vi.hoisted(() => ({
     updates: 0,
-    models: [] as { disposed: boolean }[],
+    models: [] as { disposed: boolean; disposals: number }[],
     setWorkspace: (_ws: { tabids: string[] } | null) => {},
 }));
 let setLayoutState: (v: number) => void = () => {};
@@ -47,6 +47,7 @@ vi.mock("@/layout/lib/layoutModel", async () => {
         private owner: ReturnType<typeof getOwner> = null;
         private disposeRoot: () => void = () => {};
         disposed = false;
+        disposals = 0;
         constructor() {
             root((dispose) => {
                 this.disposeRoot = dispose;
@@ -62,6 +63,7 @@ vi.mock("@/layout/lib/layoutModel", async () => {
         }
         dispose() {
             this.disposed = true;
+            this.disposals++;
             this.disposeRoot();
         }
     }
@@ -122,6 +124,19 @@ describe("layout model eviction", () => {
         hub.setWorkspace({ tabids: ["tab-1", "tab-2"] }); // dropped back
         const again = getLayoutModelForTabById("tab-1");
         expect(again).not.toBe(first);
+        stop();
+    });
+
+    // A tab dropped on another window stays while the person is asked about its unsaved text, and goes when they agree.
+    it("disposes a tab's model once, when the tab goes, not before", () => {
+        const stop = installLayoutModelEviction();
+        hub.setWorkspace({ tabids: ["tab-1", "tab-2"] });
+        const leaving = getLayoutModelForTabById("tab-1") as unknown as { disposals: number };
+        hub.setWorkspace({ tabids: ["tab-1", "tab-2"] }); // the question is up
+        expect(leaving.disposals).toBe(0);
+        hub.setWorkspace({ tabids: ["tab-2"] });
+        hub.setWorkspace({ tabids: ["tab-2"] });
+        expect(leaving.disposals).toBe(1);
         stop();
     });
 

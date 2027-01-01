@@ -64,11 +64,7 @@ fn pr_number_or_string<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<
 
 /// `ms` as local wall-clock time, `HH:MM`.
 pub fn hhmm(ms: i64) -> String {
-    use chrono::TimeZone;
-    match chrono::Local.timestamp_millis_opt(ms) {
-        chrono::LocalResult::Single(t) | chrono::LocalResult::Ambiguous(t, _) => t.format("%H:%M").to_string(),
-        chrono::LocalResult::None => "--:--".to_string(),
-    }
+    crate::backend::person_zone::format(ms, "%H:%M").unwrap_or_else(|| "--:--".to_string())
 }
 
 /// A relay-supplied name as it may appear inside a system note: printable
@@ -197,19 +193,49 @@ pub fn resume_note(at_ms: i64, delivered: Option<usize>, expired: &[ExpiredItem]
 }
 
 /// The note an agent gets once, when it can work again after relay messages were left at the relay for it
-/// (`first_ms` to `last_ms`) because it was out of quota or signed out.
-pub fn limited_note(first_ms: i64, last_ms: i64) -> String {
-    format!(
+/// (`first_ms` to `last_ms`) because it was out of quota or signed out. `expired`: what ran out there meanwhile.
+pub fn limited_note(first_ms: i64, last_ms: i64, expired: &[ExpiredItem]) -> String {
+    let mut out = format!(
         "{NOTE_MARKER} Cloud messages were left at the relay {}\u{2013}{} while you could not work. Review and CI notices from that \
          time may not have arrived; check your PRs directly.",
         hhmm(first_ms),
         hhmm(last_ms)
-    )
+    );
+    if let Some(ran_out) = expired_sentence(expired) {
+        out.push_str(&format!(" {ran_out}"));
+    }
+    out
 }
 
 /// The note for messages that expired outside a pause.
 pub fn expired_note(expired: &[ExpiredItem]) -> Option<String> {
-    expired_summary(expired).map(|s| format!("{NOTE_MARKER} Cloud messages expired undelivered: {s}."))
+    expired_sentence(expired).map(|s| format!("{NOTE_MARKER} {s}"))
+}
+
+fn expired_sentence(expired: &[ExpiredItem]) -> Option<String> {
+    expired_summary(expired).map(|s| format!("Cloud messages expired undelivered: {s}."))
+}
+
+/// What ran out at the relay for one agent that could not work, at most.
+const MAX_LEFT_EXPIRED: usize = 50;
+
+/// Messages left at the relay for an agent that could not work.
+#[derive(Debug)]
+struct Left {
+    first_ms: i64,
+    last_ms: i64,
+    expired: Vec<ExpiredItem>,
+}
+
+impl Left {
+    /// Past the cap the oldest review or CI notice goes first: the note sends the agent to its PRs anyway.
+    fn ran_out(&mut self, expired: &[ExpiredItem]) {
+        self.expired.extend_from_slice(expired);
+        while self.expired.len() > MAX_LEFT_EXPIRED {
+            let oldest = self.expired.iter().position(|item| item.kind != ExpiredKind::Jekt).unwrap_or(0);
+            self.expired.remove(oldest);
+        }
+    }
 }
 
 /// The note for review and CI notices that were not delivered because the PR had merged, or a newer commit had been
@@ -318,8 +344,8 @@ pub struct NoteBook {
     /// Since when each agent's last outage note says delivery was paused,
     /// should that note still be waiting when the next pause ends.
     outage_since: HashMap<String, i64>,
-    /// For each agent that could not work: when its first and its latest relay message were left at the relay.
-    left_at_relay: HashMap<String, (i64, i64)>,
+    /// For each agent that could not work: what was left at the relay.
+    left_at_relay: HashMap<String, Left>,
 }
 
 impl NoteBook {
@@ -380,8 +406,8 @@ impl NoteBook {
 
     /// A relay message for `agent` was left at the relay at `now_ms`, because the agent could not work.
     pub fn left_at_relay(&mut self, agent: &str, now_ms: i64) {
-        let slot = self.left_at_relay.entry(agent.to_string()).or_insert((now_ms, now_ms));
-        slot.1 = now_ms;
+        let left = self.left_at_relay.entry(agent.to_string()).or_insert(Left { first_ms: now_ms, last_ms: now_ms, expired: Vec::new() });
+        left.last_ms = now_ms;
     }
 
     /// Whether messages for `agent` were left at the relay and it has not been told.
@@ -391,12 +417,13 @@ impl NoteBook {
 
     /// `agent` can work again: its one note about the messages left at the relay, when there were any.
     pub fn can_work_again(&mut self, agent: &str) -> Option<Note> {
-        let (first, last) = self.left_at_relay.remove(agent)?;
-        Some(Note::new(agent, limited_note(first, last), NoteKind::Limited))
+        let left = self.left_at_relay.remove(agent)?;
+        Some(Note::new(agent, limited_note(left.first_ms, left.last_ms, &left.expired), NoteKind::Limited))
     }
 
     /// An agent's pull came back with `delivered` messages and `expired`
-    /// reports: its resume note, or an expiry note, or nothing.
+    /// reports: its resume note, or an expiry note, or nothing. One that is still to be told of messages left at the relay
+    /// ([`Self::can_work_again`]) hears of those that ran out there in that one note.
     pub fn fetched(&mut self, agent: &str, delivered: usize, expired: &[ExpiredItem]) -> Option<Note> {
         if let Some((at_ms, waiting)) = &mut self.resume {
             if waiting.remove(agent) {
@@ -406,6 +433,10 @@ impl NoteBook {
                 }
                 return Some(Note::new(agent, text, NoteKind::Resumed));
             }
+        }
+        if let Some(left) = self.left_at_relay.get_mut(agent) {
+            left.ran_out(expired);
+            return None;
         }
         expired_note(expired).map(|text| Note::new(agent, text, NoteKind::Expired))
     }
@@ -492,10 +523,18 @@ mod tests {
         assert!(book.has_left_at_relay("a"));
         let note = book.can_work_again("a").expect("something was left");
         assert_eq!((note.kind.clone(), note.key()), (NoteKind::Limited, LIMITED_KEY.to_string()));
-        assert_eq!(note.text, limited_note(T0, T0 + 5 * 60_000), "from the first to the latest");
+        assert_eq!(note.text, limited_note(T0, T0 + 5 * 60_000, &[]), "from the first to the latest");
         assert!(note.text.starts_with(NOTE_MARKER) && note.text.contains("check your PRs directly"), "{}", note.text);
         assert!(book.can_work_again("a").is_none(), "once");
-        assert!(book.can_work_again("b").is_some(), "each agent has its own");
+        // What ran out at the relay meanwhile is in the one note, not in one of its own each time.
+        let ran_out = [item(ExpiredKind::Jekt, "agentx", None)];
+        assert!(book.fetched("b", 0, &ran_out).is_none());
+        for _ in 0..MAX_LEFT_EXPIRED {
+            assert!(book.fetched("b", 0, &[item(ExpiredKind::Ci, "github-consumer", Some("4477"))]).is_none());
+        }
+        assert!(book.fetched("a", 0, &ran_out).is_some(), "nothing else will tell this one");
+        let note = book.can_work_again("b").expect("each agent has its own");
+        assert!(note.text.contains("CI notices for PR #4477") && note.text.contains("1 message from agentx"), "{}", note.text);
     }
 
     fn item(kind: ExpiredKind, from: &str, pr: Option<&str>) -> ExpiredItem {

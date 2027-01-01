@@ -15,6 +15,10 @@ import { activeKeyFor, getNodeByBlockId, paneStackIds } from "@/layout/lib/layou
 import { closeNode, removeMovedBlock } from "@/layout/lib/layoutMagnify";
 import { collapseMaximizedNode, setMinimizeMerger } from "@/layout/lib/layoutMinimize";
 import { LANDING_BOUNCE_MS, landedTab } from "@/app/element/pane-tab-landing";
+import { createPaneTabDrops } from "@/app/element/pane-chrome-hooks";
+import { heldQuestion, registerUnsavedHolder } from "@/app/view/editor/editor-unsaved";
+import { askBeforeMoving } from "@/app/view/editor/editor-unsaved-reveal"; // also registers the question a move asks
+import { commitTearOff } from "@/layout/lib/tearOffPreview";
 import { mergeIntoNeighbour } from "@/layout/lib/layoutMinimizeMergeApply";
 import {
     addWidgetAsPaneTab,
@@ -40,6 +44,8 @@ const rpcCall = vi.fn();
 // row reaches, so the model never swaps its tree for the (static) stored one.
 const intentCall = vi.fn(async (..._args: unknown[]) => ({ applied: true, version: Number.MAX_SAFE_INTEGER }));
 const deleteBlock = vi.fn();
+const hideThisFloater = vi.fn();
+vi.mock("@/app/workspace/floater-hide", () => ({ hideThisFloater: () => hideThisFloater() }));
 vi.mock("@/app/store/rpc-util", () => ({
     TabRpcClient: {
         rpcCall: (...args: unknown[]) => (args[0] === "layout.applyIntent" ? intentCall(...args) : rpcCall(...args)),
@@ -73,6 +79,8 @@ function makeLayoutStateSignal(oid: string): SignalAtom<LayoutState> {
 
 vi.mock("@/app/store/global", () => {
     return {
+        // The question a move asks remembers the window tab it was asked from.
+        atoms: { activeTabId: () => "tab-test" },
         MOS: {
             makeORef: (_otype: string, oid: string) => oid,
             getMuxObjectAtom: (oid: string) => {
@@ -121,6 +129,9 @@ vi.mock("@/app/store/focusManager", () => ({
         ensureSelectionFocused,
     },
 }));
+
+// The question shows the pane it asks in first; there is no window to show it in here.
+vi.mock("@/app/util/reveal-block", () => ({ revealBlock: async () => {} }));
 
 /** Let the layout outbox send what is queued (pane-tab commands wait behind
  *  the intents ahead of them). */
@@ -675,6 +686,46 @@ describe("layoutStack", () => {
             expect(onNodeDelete).toHaveBeenCalledTimes(1);
         });
 
+        it("hides the floating window first when the closed pane is the last one, and not when another pane stays", async () => {
+            hideThisFloater.mockClear();
+            const model = createLayoutModel();
+            const paneA = insertRootBlock(model, "a1");
+            model.treeReducer({
+                type: LayoutTreeActionType.InsertNode,
+                node: newLayoutNode(undefined, undefined, undefined, { blockId: "b1" }),
+                magnified: false,
+                focused: false,
+            } as LayoutTreeInsertNodeAction);
+            model.updateTree();
+            model.onNodeDelete = vi.fn().mockResolvedValue(undefined);
+            await closeNode(model, paneA);
+            expect(hideThisFloater).not.toHaveBeenCalled();
+
+            const last = createLayoutModel();
+            const nodeId = insertRootBlock(last, "c1");
+            last.onNodeDelete = vi.fn(async () => {
+                expect(hideThisFloater).toHaveBeenCalledTimes(1);
+            });
+            await closeNode(last, nodeId);
+            expect(hideThisFloater).toHaveBeenCalledTimes(1);
+            expect(last.treeState.rootNode).toBeUndefined();
+        });
+
+        it("does not hide the floating window when the reducer throws and the pane stays", async () => {
+            hideThisFloater.mockClear();
+            const model = createLayoutModel();
+            const nodeId = insertRootBlock(model, "d1");
+            model.onNodeDelete = vi.fn().mockResolvedValue(undefined);
+            const reduce = model.treeReducer.bind(model);
+            model.treeReducer = ((action: { type: unknown }) => {
+                if (action.type === LayoutTreeActionType.DeleteNode) throw new Error("reducer failed");
+                return reduce(action as never);
+            }) as typeof model.treeReducer;
+            await expect(closeNode(model, nodeId)).rejects.toThrow("reducer failed");
+            expect(model.treeState.rootNode).toBeDefined();
+            expect(hideThisFloater).not.toHaveBeenCalled();
+        });
+
         it("a close that was kept can be tried again", async () => {
             const model = createLayoutModel();
             const nodeId = insertRootBlock(model, "b1");
@@ -849,7 +900,7 @@ describe("layoutStack", () => {
         });
 
         // SPEC_AGENT_PANE_HOVER_CLOSE_FOCUS_REFINEMENTS_2026_09_23.md §2: a
-        // caller that already asked (close-agent-tab.ts) passes `confirmed`.
+        // caller that already asked passes `confirmed`.
         it("a close already confirmed by the caller does not ask again — one tab of a stack", async () => {
             const model = createLayoutModel();
             const nodeId = insertRootBlock(model, "b1");
@@ -1359,6 +1410,30 @@ describe("openBlockInStack", () => {
         );
         expect(model.treeState.rootNode!.data!.blockStack).toEqual(["b1", "b2", "b3"]);
         expect(model.treeState.rootNode!.data!.activeBlockId).toBe("b3");
+    });
+
+    it.each([
+        ["still wanted: comes to the front, and srv is told", true, "b3"],
+        ["no longer wanted: joins the pane behind the tab in front", false, "b1"],
+    ])("asked at the end whether to show it, %s", async (_what, wanted, front) => {
+        const model = createLayoutModel();
+        const nodeId = insertRootBlock(model, "b1");
+        pushBlockOntoStack(model, nodeId, "b2");
+        setActiveBlockInStack(model, nodeId, "b1");
+        await vi.waitFor(() => expect(rpcCall).toHaveBeenCalledTimes(1));
+        rpcCall.mockReset();
+        rpcCall.mockResolvedValue({ block_id: "b3" });
+        const show = vi.fn((_id: string) => wanted);
+
+        expect(await openBlockInStack(model, { blockId: "b1" }, "agent", { view: "agent" }, show)).toBe("b3");
+
+        // srv must not bring it to the front by itself either.
+        expect(rpcCall.mock.calls[0][1]).toEqual({ view: "agent", stack_onto_block_id: "b1", meta: { view: "agent" }, focus: false });
+        expect(show).toHaveBeenCalledWith("b3");
+        const data = model.treeState.rootNode!.data!;
+        expect([data.blockStack, data.activeBlockId, data.blockId]).toEqual([["b1", "b2", "b3"], front, front]);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(rpcCall.mock.calls.slice(1).map((c) => c[0])).toEqual(wanted ? ["pane.activateTab"] : []);
     });
 
     it("by node id: returns null without an RPC when the pane is already gone", async () => {
@@ -2161,5 +2236,56 @@ describe("placePill", () => {
         const p1 = insertRootBlock(model, "a1");
 
         expect(placePill(model, "nope", p1, { kind: "place", direction: DropDirection.Right, side: "right" })).toBe(false);
+    });
+});
+
+describe("a tab holding typed text, dragged out of its pane", () => {
+    beforeEach(() => layoutStateSignals.clear());
+
+    it.each(["onto another pane", "into a pane of its own"])("asks before it moves %s", async (where) => {
+        const model = createLayoutModel();
+        const first = insertRootBlock(model, "b1");
+        pushBlockOntoStack(model, first, "b2");
+        pushBlockOntoStack(model, first, "b3");
+        splitOutStackMember(model, "b3"); // two panes: [b1, b2] and [b3]
+        const paneOf = (id: string) => getNodeByBlockId(model, id)!;
+        const stackOf = (id: string) => effectiveStack(paneOf(id).data!);
+        const dropOn = (blockId: string) =>
+            createPaneTabDrops({ layoutModel: model, nodeId: paneOf(blockId).id } as NodeModel, () => stackOf(blockId), () => blockId);
+        const drop = () =>
+            where === "onto another pane"
+                ? dropOn("b3").handleReceiveForeignTab("b2")
+                : dropOn("b1").bodyDrop.place("b2", { kind: "place", side: "right", direction: DropDirection.Right });
+        const stop = registerUnsavedHolder("b2", () => "this drone");
+
+        expect(drop()).toBe(false);
+        await vi.waitFor(() => expect(heldQuestion("b2")?.names()).toEqual(["this drone"]));
+        heldQuestion("b2")!.answer(false);
+        await settle();
+        expect(stackOf("b2")).toEqual(["b1", "b2"]);
+
+        drop();
+        await vi.waitFor(() => expect(heldQuestion("b2")?.names()).toEqual(["this drone"]));
+        heldQuestion("b2")!.answer(true);
+        await vi.waitFor(() => expect(stackOf("b2")).not.toContain("b1"));
+        stop();
+    });
+});
+
+describe("a tear-off released from a pane with unsaved text", () => {
+    it("shows the pane again as soon as it is asked in: the released tear-off would hide the question", async () => {
+        const model = createLayoutModel();
+        pushBlockOntoStack(model, insertRootBlock(model, "b1"), "b2");
+        splitOutStackMember(model, "b2");
+        commitTearOff(model, getNodeByBlockId(model, "b2")!.id);
+        expect(model.tearOffLayout()).toBeDefined();
+        const stop = registerUnsavedHolder("b2", () => "this drone");
+
+        const asked = askBeforeMoving(["b2"]);
+        expect(model.tearOffLayout()).toBeUndefined();
+        await vi.waitFor(() => expect(heldQuestion("b2")?.names()).toEqual(["this drone"]));
+        heldQuestion("b2")!.answer(false);
+        expect(await asked).toBe(false);
+        stop();
     });
 });

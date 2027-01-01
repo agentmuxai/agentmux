@@ -35,13 +35,13 @@ pub fn spawn_background_subsystems(
     identity_store: &Arc<Store>,
     work_store: &Arc<Store>,
 ) -> BackgroundSubsystems {
-    install_build_slot();
+    install_process_wide(mstore, id_store, identity_store);
 
     // Event infrastructure
     let event_bus = Arc::new(EventBus::new());
     let broker = Arc::new(Broker::new());
     backend::transcript::append::install_resync_broker(broker.clone());
-    backend::panic_watch::start_reporter(broker.clone());
+    start_watches(&broker);
 
     // Bridge MPS events to WebSocket clients via EventBus
     let bridge = backend::eventbus::EventBusBridge::new(event_bus.clone());
@@ -80,7 +80,11 @@ pub fn spawn_background_subsystems(
     spawn_sampling_loops(mstore, filestore, work_store, &event_bus, &broker, &config_watcher);
 
     let (reactive_handler, poller) = set_up_reactive_handler(mstore);
-    crate::server::reactive::replay::attach_store(Arc::clone(mstore)); crate::backend::jekt_dedup::attach_store(Arc::clone(mstore)); crate::backend::jekt_outbox::attach_store(Arc::clone(mstore));
+    crate::server::reactive::replay::attach_store(Arc::clone(mstore), &broker);
+    crate::backend::jekt_dedup::attach_store(Arc::clone(mstore));
+    crate::backend::jekt_outbox::attach_store(Arc::clone(mstore));
+    crate::muxbus::relay_watch::set_delivery_check(crate::server::jekt_receipt_out::delivered_at_relay);
+    crate::muxbus::relay_watch::attach_store(Arc::clone(mstore), reactive_handler);
 
     start_cloud_services(mstore, id_store, &event_bus, &broker, &config_watcher);
 
@@ -103,7 +107,7 @@ pub fn spawn_background_subsystems(
 
     warm_agent_clis(mstore);
 
-    start_session_archiver(mstore, filestore);
+    start_archive_keeping(mstore, filestore);
 
     start_provider_session_sweep(mstore, &config_watcher);
     start_provider_session_report(&config_watcher);
@@ -126,6 +130,13 @@ pub fn spawn_background_subsystems(
 }
 
 
+/// What is installed once for the whole process, before anything that may use it: the build slot, and the stores
+/// that writing a config file outside AgentMux's folders reads (`outside_files.rs`).
+fn install_process_wide(mstore: &Arc<Store>, id_store: &Arc<Store>, identity_store: &Arc<Store>) {
+    install_build_slot();
+    crate::server::outside_files::install(mstore.clone(), id_store.clone(), identity_store.clone());
+}
+
 /// Agents' cargo waits for the host-wide build slot (build_slot.rs).
 fn install_build_slot() {
     std::thread::spawn(|| match agentmux_common::build_slot::install_for_current_user() {
@@ -136,6 +147,12 @@ fn install_build_slot() {
     });
     // A holder that has used no CPU for 10 minutes is shown as idle and its agent told once.
     backend::build_slot_idle::install();
+}
+
+/// The watches that tell the person of trouble nobody asked about: a panic, or a system update under the running app.
+fn start_watches(broker: &Arc<Broker>) {
+    backend::panic_watch::start_reporter(broker.clone());
+    backend::update::replaced::watch(broker.clone());
 }
 
 /// Deploys the shell integration scripts at startup, whichever pane is opened first.
@@ -167,10 +184,16 @@ fn deploy_shell_integration() {
 /// Removes the `~/.agentmux/shell/<hash>` folders of instances whose data dir is gone. In the
 /// background: it reads every instance's folder listing. See `shellintegration_prune`.
 fn prune_stale_shell_integration(current_base: std::path::PathBuf) {
+    let home_override = std::env::var_os("AGENTMUX_HOME_OVERRIDE");
+    if !backend::shellintegration_prune::may_tidy_the_persons_home(home_override.as_deref()) {
+        return;
+    }
     std::thread::spawn(move || {
-        let home = backend::base::get_home_dir().join(".agentmux");
+        let user_home = backend::base::get_home_dir();
+        let home = user_home.join(".agentmux");
         let live = backend::shellintegration_prune::live_instance_data_dirs(&home);
-        let report = backend::shellintegration_prune::prune_stale_integration_dirs(&home.join("shell"), &current_base, &live);
+        let history = user_home.join(".zsh_history");
+        let report = backend::shellintegration_prune::prune_stale_integration_dirs(&home.join("shell"), &current_base, &live, &history);
         if report != backend::shellintegration_prune::PruneReport::default() {
             tracing::info!(
                 removed = report.removed,
@@ -363,6 +386,7 @@ fn set_up_reactive_handler(mstore: &Arc<Store>) -> (&'static reactive::ReactiveH
     // Before the handler records anything: every jekt audit entry is also kept in a file.
     backend::reactive::audit_store::install_for_this_srv();
     let reactive_handler = reactive::get_global_handler();
+    keep_reserved_agent_names(mstore, reactive_handler);
     reactive_handler.set_input_sender(Arc::new(|block_id: &str, data: &[u8]| {
         backend::blockcontroller::send_input(
             block_id,
@@ -526,11 +550,18 @@ fn start_cloud_services(
     if crate::muxbus::person_account_relay_allowed() {
         crate::muxbus::wan_publish::spawn(mstore.clone(), id_store.clone());
     }
+    // What a restart into a new version would lose, before one can start.
+    crate::backend::update::unsaved_files::init(mstore.clone(), crate::server::operator_proof::window_open_now);
     // Whether a newer release exists: checked and staged in the background, and when asked
     // (SPEC_BACKGROUND_UPDATES_ONE_CLICK_RESTART).
     crate::backend::update::init(event_bus.clone(), config_watcher.clone());
+    // Provider CLI versions published between releases. Does nothing while this build trusts no key for them.
+    crate::backend::toolchain::spawn(config_watcher.clone());
     // Whether this start is an upgrade, for the note resumed agents get.
     crate::backend::upgrade_notice::init(mstore.clone());
+    // The sensitive requests the last run left open are settled here: a few are asked again, the rest end and who has to know
+    // is told.
+    crate::backend::sensitive_restart::start(mstore.clone(), broker.clone());
     // What the last quit stopped of the agents' background work, to tell them.
     crate::backend::background_work::init();
 }
@@ -704,6 +735,24 @@ fn start_history_compact_migration(config: &Arc<wconfig::ConfigState>, mstore: &
     }));
 }
 
+/// What is done with archives from the start on: inactive sessions are archived, and finished moves' archives removed.
+fn start_archive_keeping(mstore: &Arc<Store>, filestore: &Arc<FileStore>) {
+    start_session_archiver(mstore, filestore);
+    start_move_archive_sweep(mstore);
+}
+
+/// At a start, removes the archives of moves that no move needs any more (a move brought back, declined or given up, or one that
+/// stopped before it was kept): they hold an agent's memory and conversation as they are.
+fn start_move_archive_sweep(mstore: &Arc<Store>) {
+    let mstore = Arc::clone(mstore);
+    tokio::task::spawn_blocking(move || {
+        let removed = crate::server::app_api::agent_move::sweep_unneeded(&mstore);
+        if removed > 0 {
+            tracing::info!(removed, "removed the archives and journals of moves that are over");
+        }
+    });
+}
+
 /// Starts the sweeps that archive sessions inactive for a week.
 fn start_session_archiver(mstore: &Arc<Store>, filestore: &Arc<FileStore>) {
     // Session archiver — auto-archive sessions inactive for >7 days. Archives are kept forever.
@@ -713,7 +762,7 @@ fn start_session_archiver(mstore: &Arc<Store>, filestore: &Arc<FileStore>) {
         let archiver = Arc::new(backend::session_archive::SessionArchiver::new(
             mstore.clone(),
             filestore.clone(),
-            7,                              // inactive days
+            backend::session_archive::INACTIVE_DAYS,
             archive_dir,
         ));
         tokio::spawn(run_archive_sweeps(move || {
@@ -751,7 +800,7 @@ fn cloud_subscriber_disabled_from_env() -> bool {
 /// MuxBus on its own (`muxbus:channel:<ch>`, never the host-wide set), so a channel with no
 /// sign-in of its own has nothing to read and stays skipped; one that has its own reconnects, as
 /// on Windows and Linux. Otherwise an in-app upgrade (the same channel, a new version) came back
-/// signed out on every version (starpower, 0.60.6). An explicit `AGENTMUX_ISOLATED_MUXBUS=1`
+/// signed out on every version (stockroom, 0.60.6). An explicit `AGENTMUX_ISOLATED_MUXBUS=1`
 /// still skips.
 fn skip_cloud_subscriber(reason: agentmux_common::IsolatedMuxbusReconnectReason, own_sign_in: bool) -> bool {
     use agentmux_common::IsolatedMuxbusReconnectReason as Reason;
@@ -994,7 +1043,7 @@ mod boot_reconnect_tests {
     use super::*;
     use agentmux_common::IsolatedMuxbusReconnectReason as Reason;
 
-    /// starpower (macOS, a `local-…` channel kept current by in-app upgrades) came back signed out
+    /// stockroom (macOS, a `local-…` channel kept current by in-app upgrades) came back signed out
     /// on every version: the default isolation skipped the reconnect even though the channel had
     /// signed in on its own. A channel with its own sign-in reconnects.
     #[test]
@@ -1022,4 +1071,22 @@ mod boot_reconnect_tests {
             assert!(!skip_cloud_subscriber(reason, true), "{reason:?}");
         }
     }
+}
+
+/// An agent that already has a name the registry now reserves keeps it, and a registration under one is refused otherwise.
+/// The stored agents that have one are logged, so each host shows who is affected.
+fn keep_reserved_agent_names(mstore: &Arc<Store>, reactive_handler: &reactive::ReactiveHandler) {
+    let defs = mstore.agent_def_list().unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "reserved names: the stored agents could not be read; none is kept");
+        Vec::new()
+    });
+    let kept: std::collections::HashMap<String, Vec<String>> = defs
+        .iter()
+        .map(|d| (d.id.clone(), backend::reserved_names::kept_names(&d.slug, &d.name)))
+        .filter(|(_, names)| !names.is_empty())
+        .collect();
+    if !kept.is_empty() {
+        tracing::warn!(agents = ?kept.values().flatten().collect::<Vec<_>>(), "stored agents with a reserved name keep it; rename them, no new agent can take one");
+    }
+    reactive_handler.set_reserved_kept(kept);
 }

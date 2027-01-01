@@ -4,4 +4,15 @@ export type RefusedKeyInfo = { key_fp: string, last_seen_at: number, count: numb
 /**
  * Why the key was not accepted, in a sentence, when srv has one.
  */
-why?: string, };
+why?: string, 
+/**
+ * Which known reason it was not vouched for, as one word (`no_certificate`, `certificate_invalid`, `certificate_stale`,
+ * `install_not_trusted`, `install_of_another_person`, `install_revoked`, `bound_to_other_install`, `pin_not_bound`,
+ * `key_retired`, `other`).
+ */
+cause?: string, 
+/**
+ * What the install the pin is bound to says about the name, once it was asked: `holds_refused_key`, `holds_pinned_key`,
+ * `holds_other_key`, `not_here`, `no_answer` or `no_peer`.
+ */
+host_says?: string, };

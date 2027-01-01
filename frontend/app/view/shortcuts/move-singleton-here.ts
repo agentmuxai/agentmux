@@ -16,10 +16,14 @@
  *
  * Another window's pane is not moved: a singleton is per window (`paneScope`), so that one is another window's own.
  * Every other way of opening the view (palette, menu, widget bar) keeps what it does.
+ *
+ * All of it happens in the window tab that holds this pane, not the one on screen: the person can go to another tab
+ * while a pane is waited for.
  */
 
+import { mayMoveTabs } from "@/app/element/pane-tab-move-guard";
 import { atoms } from "@/app/store/global";
-import { getLayoutModelForStaticTab, moveBlockInStack, tabOfBlock } from "@/layout/index";
+import { closeBlockInStack, getLayoutModelForTabById, moveBlockInStack, tabOfBlock } from "@/layout/index";
 import { effectiveStack } from "@/layout/lib/stackMembers";
 import { LayoutTreeActionType, type LayoutTreeSwapNodeAction } from "@/layout/lib/types";
 import { findOpenBlockByView, showBlockInPane } from "@/app/util/reveal-block";
@@ -56,66 +60,81 @@ export async function waitForArrival(arrived: () => boolean, waitMs = ARRIVAL_WA
     return false;
 }
 
-const realDeps: MoveHereDeps = {
+/** The window tab that holds the pane `blockId`, which stays the same wherever the person goes. */
+const tabHolding = (blockId: string): string => tabOfBlock(blockId) ?? atoms.activeTabId();
+
+/** Closes the pane tab `blockId`, in the window tab that holds it. */
+export async function closeInOwnTab(blockId: string): Promise<void> {
+    const model = getLayoutModelForTabById(tabHolding(blockId));
+    const node = model.getNodeByBlockId(blockId);
+    if (node) await closeBlockInStack(model, node.id, blockId);
+}
+
+/** The move's reads and writes, all of them on the layout of the window tab `tabId`. */
+const depsForTab = (tabId: string): MoveHereDeps => ({
     findOpen: (view) => findOpenBlockByView(view),
     loneNodeId(blockId) {
-        const node = getLayoutModelForStaticTab().getNodeByBlockId(blockId);
+        const node = getLayoutModelForTabById(tabId).getNodeByBlockId(blockId);
         if (node?.id == null || node.data == null) return undefined;
         // A minimized pane is a strip beside its neighbours, not a slot: swapped with a pane, it takes the layout apart.
         if (node.minimized) return undefined;
         return effectiveStack(node.data).length > 1 ? undefined : node.id;
     },
-    inThisTab: (blockId) => getLayoutModelForStaticTab().getNodeByBlockId(blockId)?.id != null,
+    inThisTab: (blockId) => getLayoutModelForTabById(tabId).getNodeByBlockId(blockId)?.id != null,
     swap(nodeId1, nodeId2) {
         const action: LayoutTreeSwapNodeAction = { type: LayoutTreeActionType.Swap, node1Id: nodeId1, node2Id: nodeId2 };
-        getLayoutModelForStaticTab().treeReducer(action);
+        getLayoutModelForTabById(tabId).treeReducer(action);
     },
-    joinHere: (openBlockId, ownBlockId) => moveBlockInStack(getLayoutModelForStaticTab(), openBlockId, ownBlockId, "end", true),
+    joinHere: (openBlockId, ownBlockId) => moveBlockInStack(getLayoutModelForTabById(tabId), openBlockId, ownBlockId, "end", true),
     async fromOtherTab(openBlockId, ownBlockId) {
-        const model = getLayoutModelForStaticTab();
+        const model = getLayoutModelForTabById(tabId);
         const sourceTabId = tabOfBlock(openBlockId);
-        const targetTabId = model.tabAtom()?.oid;
         const workspaceId = atoms.workspace()?.oid;
-        if (!sourceTabId || !targetTabId || !workspaceId || sourceTabId === targetTabId) return false;
+        if (!sourceTabId || !workspaceId || sourceTabId === tabId) return false;
         try {
             await redockFloaterPane(
                 { blockId: openBlockId, members: [openBlockId], activeBlockId: openBlockId },
                 { tabId: sourceTabId, workspaceId },
-                { tabId: targetTabId, workspaceId },
+                { tabId, workspaceId },
                 { blockId: ownBlockId, dir: null, asTab: true }
             );
         } catch (e) {
-            Logger.warn("shortcuts", "moving the open singleton here failed", { openBlockId, sourceTabId, targetTabId, error: String(e) });
+            Logger.warn("shortcuts", "moving the open singleton here failed", { openBlockId, sourceTabId, targetTabId: tabId, error: String(e) });
             return false;
         }
         // srv answers before this window's layout has the pane: its own tab must not close until it is there.
         return waitForArrival(() => model.getNodeByBlockId(openBlockId)?.id != null);
     },
     show(blockId) {
-        const model = getLayoutModelForStaticTab();
+        const model = getLayoutModelForTabById(tabId);
         const node = model.getNodeByBlockId(blockId);
         if (node?.id == null) return;
         showBlockInPane(model, node, blockId);
-        model.focusNode(node.id);
+        // Not once the person has left the tab: nothing there is theirs to focus now.
+        if (atoms.activeTabId() === tabId) model.focusNode(node.id);
     },
-};
+});
 
 /**
  * Moves the open pane of `view` to the pane `ownBlockId`, then runs `closeOwn` (this pane's own tab). False, with
- * nothing changed, when there is no open pane to move here, or the move could not be made.
+ * nothing changed, when there is no open pane to move here, or the move could not be made. "kept" when the person keeps
+ * typed text that the move would lose: nothing changed, and there is nothing else to do.
  */
 export async function moveOpenPaneHere(
     ownBlockId: string,
     view: string,
     closeOwn: () => Promise<void>,
-    deps: MoveHereDeps = realDeps
-): Promise<boolean> {
+    deps: MoveHereDeps = depsForTab(tabHolding(ownBlockId))
+): Promise<boolean | "kept"> {
     const openBlockId = await deps.findOpen(view);
     if (openBlockId == null || openBlockId === ownBlockId) return false;
     const ownNodeId = deps.loneNodeId(ownBlockId);
     const openNodeId = deps.loneNodeId(openBlockId);
     if (ownNodeId != null && openNodeId != null) {
         deps.swap(ownNodeId, openNodeId);
+    } else if (!(await mayMoveTabs([openBlockId]))) {
+        // It would be built again here, and the person keeps what is typed in it: it stays where it is.
+        return "kept";
     } else if (deps.inThisTab(openBlockId)) {
         if (!deps.joinHere(openBlockId, ownBlockId)) return false;
     } else if (!(await deps.fromOtherTab(openBlockId, ownBlockId))) {

@@ -21,6 +21,7 @@ on:
             - "crates/bashwrap/**"
             - "crates/srv-core/src/backend/providers.rs"
             - "crates/srv-core/src/backend/providers/**"
+            - "crates/srv-core/src/backend/toolchain/baseline.json"
             - "crates/srv-core/src/backend/mcp_observed.rs"
             - "frontend/app/view/agent/providers/catalog.ts"
             - "scripts/cli-contract/**"
@@ -41,7 +42,26 @@ jobs:
         runs-on: ubuntu-latest
         timeout-minutes: 20
         steps:
-            - uses: actions/checkout@v4
+            - name: Checkout
+              uses: actions/checkout@v4
+              id: checkout
+              continue-on-error: true
+            - name: Wait before retrying checkout
+              if: steps.checkout.outcome == 'failure'
+              shell: bash
+              run: sleep 60
+            - name: Retry checkout
+              uses: actions/checkout@v4
+              id: retry_checkout
+              if: steps.checkout.outcome == 'failure'
+              continue-on-error: true
+            - name: Wait before the final checkout attempt
+              if: steps.retry_checkout.outcome == 'failure'
+              shell: bash
+              run: sleep 60
+            - name: Final checkout attempt
+              uses: actions/checkout@v4
+              if: steps.retry_checkout.outcome == 'failure'
             - uses: actions/setup-node@v4
               with:
                   node-version: "24"
@@ -59,8 +79,8 @@ jobs:
 
             - name: Install the Claude Code CLI (the pinned version; latest on the weekly run)
               run: |
-                  pinned=$(awk '/npm_package: "@anthropic-ai\/claude-code"/ { f = 1 } f && /pinned_version:/ { match($0, /"[^"]+"/); print substr($0, RSTART + 1, RLENGTH - 2); exit }' crates/srv-core/src/backend/providers/claude.rs)
-                  if [ -z "$pinned" ]; then echo "::error::no Claude Code pin found in providers/claude.rs"; exit 1; fi
+                  pinned=$(node -p 'require("./crates/srv-core/src/backend/toolchain/baseline.json").providers.claude.version')
+                  if [ -z "$pinned" ] || [ "$pinned" = undefined ]; then echo "::error::no Claude Code pin in the toolchain baseline"; exit 1; fi
                   version=$pinned
                   if [ "${{ github.event_name }}" = "schedule" ]; then version=latest; fi
                   echo "Claude Code pin: $pinned; testing: $version"

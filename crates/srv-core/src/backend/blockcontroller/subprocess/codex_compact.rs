@@ -123,6 +123,7 @@ impl SubprocessController {
             return Ok(None);
         }
         let Some(store) = &self.lease_store else { return Ok(None) };
+        crate::backend::cleanup_hold::make_way_blocking(&config.instance_id, "")?;
         match store.claim(&config.instance_id, &self.boot_id, &self.block_id, Some(thread_id)) {
             Ok(lease) => Ok(Some(lease)),
             Err(crate::registry::LeaseError::HeldByOther { owner_boot_id, age_ms, .. }) => Err(format!(
@@ -178,7 +179,7 @@ impl SubprocessController {
             None => {
                 // Stopped: what was queued behind the compaction is dropped, or
                 // the next turn's drain would send it after the user stopped.
-                let dropped = std::mem::take(&mut self.inner.lock().unwrap().pending_messages).len();
+                let dropped = self.drop_queue_holding_kept();
                 tracing::info!(block_id = %self.block_id, dropped, "codex compact stopped");
                 let note = match dropped {
                     0 => "stopped before it finished".to_string(),
@@ -217,22 +218,26 @@ impl SubprocessController {
             inner.kill_tx = None;
             Self::set_status(&mut inner, STATUS_DONE);
         }
-        self.health_monitor.set_exited(exit_code);
+        self.health_monitor.set_turn_exited(exit_code, outcome.is_ok());
         self.health_monitor.set_active_turn(false);
         self.publish_status();
         self.unlock_run();
-        let next = self.inner.lock().unwrap().pending_messages.pop_front();
-        if let Some(config) = next {
-            if let Err(e) = self.spawn_turn(config) {
+        let next = super::pop_runnable(&mut self.inner.lock().unwrap().pending_messages);
+        self.start_queued(
+            next,
+            |config| self.spawn_turn(config),
+            |e| {
                 tracing::warn!(block_id = %self.block_id, error = %e, "failed to spawn the turn queued behind a compact");
-            }
-        }
+                Self::publish_queued_spawn_error(&self.block_id, e, &self.broker, &self.filestore, &self.mstore);
+            },
+        );
     }
 }
 
 /// Start an app-server like the pane's own turns, compact, and stop it.
 async fn run(block_id: &str, config: &SubprocessSpawnConfig, thread_id: &str) -> Result<Compacted, String> {
-    let mut command = crate::backend::pane_env::make_cli_cmd(&config.cli_command);
+    let pane = crate::backend::cli_saved_path::PaneHandles { broker: None, filestore: None, mstore: None, block_id };
+    let mut command = crate::backend::pane_env::make_cli_cmd(&crate::backend::cli_saved_path::cli_for_start(&config.cli_command, pane));
     // An agent on a model route compacts there too.
     command.args(super::codex_route::overrides(&config.env_vars));
     command.args(["app-server", "--listen", "stdio://"]);
@@ -367,6 +372,24 @@ mod tests {
     }
 
     #[test]
+    fn a_stopped_compaction_holds_a_message_with_a_disk_copy_and_drops_the_rest() {
+        use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+        use crate::backend::reactive::queued_copy::QueuedCopy;
+        let c = SubprocessController::new("tab".into(), "compact-stop".into(), None, None, None, None, None, Arc::from("boot"));
+        let (copy, ticket) = QueuedCopy::new();
+        copy.queued();
+        let mut origin = MessageOrigin::system();
+        origin.copy = copy;
+        let kept = SubprocessSpawnConfig { record: Some(RecordOrigin::new(origin)), ..config("codex-exec", "from an agent") };
+        c.inner.lock().unwrap().pending_messages.extend([config("codex-exec", "typed"), kept]);
+        c.finish_codex_compact(None, Duration::from_millis(5), None);
+        let inner = c.inner.lock().unwrap();
+        assert!(inner.pending_messages.is_empty());
+        assert_eq!(inner.held_after_stop.iter().map(|m| m.message.as_str()).collect::<Vec<_>>(), ["from an agent"]);
+        assert_eq!(ticket.end(), None, "its disk copy stays");
+    }
+
+    #[test]
     fn only_a_codex_slash_compact_is_caught() {
         assert!(is_compact_request(&config("codex-exec", "/compact")));
         assert!(is_compact_request(&config("codex-exec", "  /compact\n")));
@@ -406,5 +429,19 @@ mod tests {
         assert_eq!(b["compact_metadata"], json!({ "trigger": "manual", "pre_tokens": 10, "post_tokens": 4, "duration_ms": 2_157 }));
         let f = failed_frame("boom", "u2", "t");
         assert_eq!((f["subtype"].as_str(), f["compact_result"].as_str(), f["provider"].as_str()), (Some("status"), Some("failed"), Some("codex")));
+    }
+
+    /// The pane, a job and a worker's leader read how the turn ended: only a failed compaction was cut off.
+    #[test]
+    fn a_finished_compaction_is_a_completed_turn_and_a_failed_one_is_not() {
+        use crate::backend::blockcontroller::health::TurnEnd;
+        let end_after = |outcome: Result<Compacted, String>| {
+            let c = SubprocessController::new("tab".into(), "compact-end".into(), None, None, None, None, None, Arc::from("boot"));
+            c.health_monitor.set_active_turn(true);
+            c.finish_codex_compact(Some(outcome), Duration::from_millis(5), None);
+            c.health_monitor.last_end()
+        };
+        assert_eq!(end_after(Ok(Compacted { pre_tokens: 10, post_tokens: 4 })), Some(TurnEnd::Completed));
+        assert_eq!(end_after(Err("usage limit reached".to_string())), Some(TurnEnd::Exited));
     }
 }

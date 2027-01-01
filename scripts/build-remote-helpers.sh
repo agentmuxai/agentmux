@@ -60,7 +60,7 @@ fi
 
 installed_targets="$(rustup target list --installed)"
 for t in "${TARGETS[@]}"; do
-    if ! printf '%s\n' "$installed_targets" | grep -qx "$t"; then
+    if ! grep -qx "$t" <<< "$installed_targets"; then
         rustup target add "$t" >/dev/null
     fi
 done

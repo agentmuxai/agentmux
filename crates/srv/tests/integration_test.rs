@@ -35,6 +35,8 @@ struct SrvGuard {
     /// The spawn's own data dir, when `spawn_backend` made one; removed after
     /// the child is reaped (fields drop after `Drop::drop`).
     _data_dir: Option<tempfile::TempDir>,
+    /// What srv wrote to stderr before it was ready, for a test of what it tells its supervisor.
+    before_ready: Vec<String>,
 }
 
 impl Drop for SrvGuard {
@@ -120,7 +122,7 @@ fn assign_to_kill_on_close_job(child: &std::process::Child) -> Option<JobHandle>
 }
 
 /// Helper: spawn agentmux-srv as a subprocess and parse AGENTMUXSRV-ESTART.
-/// Returns (guard, web_addr, ws_addr, auth_key). The guard owns cleanup —
+/// Returns (guard, web_addr, ws_addr, window_key). The guard owns cleanup —
 /// tests must NOT call `kill()` for cleanup (scope exit / panic unwind does
 /// it, and on Windows the job object reaps the whole tree).
 fn spawn_backend() -> (SrvGuard, String, String, String) {
@@ -138,17 +140,30 @@ fn spawn_backend() -> (SrvGuard, String, String, String) {
 /// so a second spawn against the same path can prove state survived a real
 /// process exit, not just an in-process code path.
 fn spawn_backend_with_data_dir(data_dir: &std::path::Path) -> (SrvGuard, String, String, String) {
+    spawn_backend_with_env(data_dir, &[])
+}
+
+/// `spawn_backend_with_data_dir`, started with `extra` set as well.
+fn spawn_backend_with_env(data_dir: &std::path::Path, extra: &[(&str, &str)]) -> (SrvGuard, String, String, String) {
     let auth_key = "integration-test-key-12345";
+    let host_secret = "integration-test-host-secret";
     let binary = env!("CARGO_BIN_EXE_agentmux-srv");
 
     let child = Command::new(binary)
         .env("AGENTMUX_AUTH_KEY", auth_key)
         .env("AGENTMUX_DATA_DIR", data_dir)
-        // The test drives the service route with the instance key, which only a source-tree build started open admits.
-        .env("AGENTMUX_DEV_OPEN_RPC", "1")
+        // The test stands in for the host: it registers with this secret and gets the window's credential. The dev switch
+        // is taken away so the run is the same wherever the binary was built: it only counts in a dev build.
+        .env("AGENTMUX_HOST_REG_SECRET", host_secret)
+        .env_remove("AGENTMUX_DEV_OPEN_RPC")
         // Shared data stays with the data folder, never in the real home (srv refuses to start otherwise).
         .env("AGENTMUX_SHARED_DIR", data_dir.join("shared"))
+        // And so do the build lock and the shell files; those go to the person's home whatever the override says.
+        .env("AGENTMUX_HOME_OVERRIDE", data_dir)
+        .env("HOME", data_dir)
+        .env_remove("AGENTMUX_DATA_HOME")
         .env("AGENTMUX_DISABLE_CLOUD_SUBSCRIBER", "1")
+        .envs(extra.iter().copied())
         .stdin(Stdio::piped())
         .stderr(Stdio::piped())
         .stdout(Stdio::null())
@@ -163,6 +178,7 @@ fn spawn_backend_with_data_dir(data_dir: &std::path::Path) -> (SrvGuard, String,
         #[cfg(windows)]
         _job: job,
         _data_dir: None,
+        before_ready: Vec::new(),
     };
 
     let stderr = guard.stderr.take().unwrap();
@@ -184,12 +200,27 @@ fn spawn_backend_with_data_dir(data_dir: &std::path::Path) -> (SrvGuard, String,
             }
             break;
         }
+        guard.before_ready.push(line);
     }
 
     assert!(!web_addr.is_empty(), "failed to parse web addr from ESTART");
     assert!(!ws_addr.is_empty(), "failed to parse ws addr from ESTART");
 
-    (guard, web_addr, ws_addr, auth_key.to_string())
+    let window_key = register_as_host(&web_addr, auth_key, host_secret);
+    (guard, web_addr, ws_addr, window_key)
+}
+
+/// Register as this srv's host, as the CEF host does, and return the window credential the app's page calls the service
+/// route with. The instance key reaches registration and nothing else these tests call. Nothing listens on the port given.
+fn register_as_host(web_addr: &str, auth_key: &str, host_secret: &str) -> String {
+    agentmux_common::tls_provider::install_ring_provider();
+    let client = reqwest::blocking::Client::new();
+    let args = serde_json::json!([1, "integration-test-host-token", host_secret]);
+    let registered = rpc(&client, web_addr, auth_key, "host_ipc", "Register", args);
+    registered["window_key"]
+        .as_str()
+        .expect("window key in the registration answer")
+        .to_string()
 }
 
 /// Minimal RPC helper: POST to `/agentmux/service`, assert success, return `data`.
@@ -424,10 +455,16 @@ fn sigterm_exits_process() {
 #[test]
 fn a_data_dir_outside_the_home_without_a_shared_dir_does_not_start() {
     let data_dir = tempfile::tempdir().expect("temp data dir");
+    // It is on its way to the person's home until it refuses.
+    let home = tempfile::tempdir().expect("temp home");
     let child = Command::new(env!("CARGO_BIN_EXE_agentmux-srv"))
         .env("AGENTMUX_AUTH_KEY", "integration-test-key-12345")
         .env("AGENTMUX_DATA_DIR", data_dir.path())
         .env("AGENTMUX_DISABLE_CLOUD_SUBSCRIBER", "1")
+        .env("HOME", home.path())
+        // The dev build's own refusal comes first; this is about the one after it.
+        .env("AGENTMUX_DEV_USE_REAL_HOME", "1")
+        .env_remove("AGENTMUX_DATA_HOME")
         .env_remove("AGENTMUX_HOME_OVERRIDE")
         .env_remove("AGENTMUX_SHARED_DIR")
         .stdin(Stdio::null())
@@ -440,6 +477,7 @@ fn a_data_dir_outside_the_home_without_a_shared_dir_does_not_start() {
         #[cfg(windows)]
         _job: None,
         _data_dir: None,
+        before_ready: Vec::new(),
     };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let status = loop {
@@ -486,4 +524,55 @@ fn a_dev_build_on_the_real_home_leaves_an_older_shared_store_alone() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("MIGRATION-FAILED") && stderr.contains("installed AgentMux build"), "{stderr}");
     assert_eq!(schema(&shared), 1, "the shared store must not have been touched");
+}
+
+/// A start under a supervisor, with nothing to prepare, is every desktop start after an upgrade's first. What the upgrade
+/// noted as not copied (`carry-missed.json`) is tried there, before srv opens anything; a file this version has written
+/// itself stays as it is, and its older copy stays waited on.
+#[test]
+fn a_supervised_start_tries_what_the_upgrade_could_not_copy() {
+    let root = tempfile::tempdir().expect("temp root");
+    let data = root.path().join("versions/9.9.9/data");
+    let older = root.path().join("versions/0.0.1/data");
+    std::fs::create_dir_all(&data).unwrap();
+    // The first start prepares the data; the supervised one below then has nothing to prepare.
+    drop(spawn_backend_with_data_dir(&data));
+
+    std::fs::create_dir_all(&older).unwrap();
+    std::fs::write(older.join("pack-kept.json"), "kept by the older version").unwrap();
+    std::fs::write(older.join("pack-unsettled.json"), "the older one").unwrap();
+    std::fs::write(data.join("pack-unsettled.json"), "this version's").unwrap();
+    let note = data.join("carry-missed.json");
+    std::fs::write(&note, r#"[{"from":"0.0.1","path":"pack-kept.json"},{"from":"0.0.1","path":"pack-unsettled.json"}]"#).unwrap();
+
+    let (_guard, ..) = spawn_backend_with_env(&data, &[("AGENTMUX_SUPERVISOR_PREPARES", "1")]);
+
+    let read = |name: &str| std::fs::read_to_string(data.join(name)).unwrap_or_default();
+    assert_eq!(read("pack-kept.json"), "kept by the older version");
+    assert_eq!(read("pack-unsettled.json"), "this version's");
+    let waiting = std::fs::read_to_string(&note).expect("something is still waited on");
+    assert!(waiting.contains("pack-unsettled.json") && !waiting.contains("pack-kept.json"), "{waiting}");
+}
+
+/// A name this version wrote itself stays waited on for good: nothing of it can arrive. Such a start must not ask its
+/// supervisor to wait longer than usual, or a srv that hangs would be noticed only after half an hour.
+#[test]
+fn a_name_that_is_only_waited_on_does_not_ask_the_supervisor_to_wait() {
+    let root = tempfile::tempdir().expect("temp root");
+    let data = root.path().join("versions/9.9.9/data");
+    let older = root.path().join("versions/0.0.1/data");
+    std::fs::create_dir_all(&data).unwrap();
+    drop(spawn_backend_with_data_dir(&data));
+
+    std::fs::create_dir_all(&older).unwrap();
+    std::fs::write(older.join("pack-unsettled.json"), "the older one").unwrap();
+    std::fs::write(data.join("pack-unsettled.json"), "this version's").unwrap();
+    let note = data.join("carry-missed.json");
+    std::fs::write(&note, r#"[{"from":"0.0.1","path":"pack-unsettled.json"}]"#).unwrap();
+
+    let (guard, ..) = spawn_backend_with_env(&data, &[("AGENTMUX_SUPERVISOR_PREPARES", "1")]);
+
+    let asked: Vec<_> = guard.before_ready.iter().filter(|line| line.starts_with("AGENTMUXSRV-MIGRATING")).collect();
+    assert!(asked.is_empty(), "{asked:?}");
+    assert!(std::fs::read_to_string(&note).expect("still waited on").contains("pack-unsettled.json"));
 }

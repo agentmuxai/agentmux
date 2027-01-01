@@ -46,6 +46,7 @@ pub(crate) fn refuse(status: StatusCode, message: impl Into<String>) -> Refusal 
 
 /// The agent asking, and the pane its card shows in (empty when it has none).
 pub(crate) struct Asker {
+    pub uid: String,
     pub slug: String,
     pub name: String,
     pub block_id: String,
@@ -66,7 +67,7 @@ pub(crate) fn asker_named(state: &AppState, caller: Option<&Caller>, no_token: &
         .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("ask_go_ahead: {e}")))?
         .ok_or_else(|| refuse(StatusCode::UNAUTHORIZED, "the agent token names no agent on this machine"))?;
     let block_id = crate::backend::reactive::handler::get_global_handler().block_for_uid(uid).unwrap_or_default();
-    Ok(Asker { slug: def.slug, name: def.name, block_id })
+    Ok(Asker { uid: uid.to_string(), slug: def.slug, name: def.name, block_id })
 }
 
 fn agent_named(state: &AppState, named: &str, what: &str) -> Result<AgentDefinition, Refusal> {

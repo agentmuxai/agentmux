@@ -120,7 +120,7 @@ pub(super) fn never() -> AtomicBool {
 /// Write `lines` as the harness's reader does: one at a time, to the agent's zone, with no block copy.
 pub(super) fn write(block: &str, fs: &Arc<FileStore>, lines: &[String]) {
     for line in lines {
-        append_transcript(None, block, format!("{line}\n").as_bytes(), None, Some((fs, ZONE)), true, None);
+        append_transcript(None, block, format!("{line}\n").as_bytes(), None, Some((fs, ZONE)), Some(ZONE), None);
     }
 }
 

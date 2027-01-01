@@ -64,15 +64,20 @@ export function signinGrantLabel(grant: string, names?: AgentNames): string {
     return t("vault.grant.signin", { agent, site });
 }
 
-/** A setting's right to read the entry (an API key kept for it) is stored as `setting:<settings key>`. */
+/** A setting's right to read the entry (an API key kept for it) is stored as `setting:<settings key>`. A
+ *  channel with a settings file of its own appears after an `@`, and the file the channels share as `@*`
+ *  when the reader's own channel has its own. */
 export const SETTING_GRANT = "setting:";
 
 const SETTING_NAMES: Record<string, string> = { "voice:groqApiKey": "Voice input's Groq key" };
 
 /** `setting:voice:groqApiKey` as a person reads it: `Voice input's Groq key`. */
 export function settingGrantLabel(grant: string): string {
-    const key = grant.slice(SETTING_GRANT.length);
-    return SETTING_NAMES[key] ?? key;
+    const [key, file] = grant.slice(SETTING_GRANT.length).split("@");
+    const setting = SETTING_NAMES[key] ?? key;
+    if (!file) return setting;
+    if (file === "*") return t("vault.grant.settingShared", { setting });
+    return t("vault.grant.settingChannel", { setting, channel: file });
 }
 
 /** A grant for a site, not one for an agent's commands or sign-ins, or for a setting. */

@@ -100,6 +100,9 @@ pub(crate) fn focus_on_ui(state: &Arc<AppState>, label: &str) -> FocusOutcome {
     #[cfg(target_os = "windows")]
     if let Some(hwnd) = crate::floating_pane::floater_hwnd_for_label(label) {
         use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE};
+        // A raise is the person asking for it, so the focus hook must not hand it back. It arrives as a plain
+        // activation, not a click, and restoring activates too: say so before either.
+        crate::client::wndproc::asked_for(hwnd as _);
         let restored = unsafe {
             // SetForegroundWindow on a minimized window activates it without un-minimizing.
             let minimized = IsIconic(hwnd as _) != 0;
@@ -128,6 +131,15 @@ pub(crate) fn focus_on_ui(state: &Arc<AppState>, label: &str) -> FocusOutcome {
         out.restored = true;
     }
     window.activate();
+    #[cfg(target_os = "linux")]
+    {
+        // On X11/XWayland follow CEF's application activation with a pager activation carrying the
+        // click's timestamp; on native Wayland this is a no-op (CEF's activate used xdg-activation).
+        let xid = window.window_handle() as u32;
+        if let Err(e) = super::linux_activate::activate(xid) {
+            tracing::warn!(label = %label, error = %e, "[focus_window] X11 activation failed");
+        }
+    }
     out.raised = true;
     out
 }
@@ -267,7 +279,8 @@ pub(crate) fn report(outcome: Option<FocusOutcome>, foreground: bool) -> serde_j
 /// Raise the window `label` and wait for what happened. From the IPC thread (never the UI thread).
 pub(crate) fn focus_window_blocking(state: &Arc<AppState>, label: &str) -> serde_json::Value {
     // A held "main" (a notification click, the macOS Dock) is shown, not raised: AgentMux itself reveals it.
-    if label == crate::start_hidden::HELD_LABEL && crate::start_hidden::release_for_request(state, "focus_window") {
+    // Any other held window is shown by the release, then raised as usual.
+    if crate::start_hidden::release_for_focus(state, label) {
         return serde_json::json!({ "found": true, "raised": true, "restored": false, "moved": false, "foreground": true, "held_main_shown": true });
     }
     let (tx, rx) = std::sync::mpsc::sync_channel::<FocusOutcome>(1);
@@ -281,6 +294,18 @@ pub(crate) fn focus_window_blocking(state: &Arc<AppState>, label: &str) -> serde
         }
         _ => false,
     };
+    match outcome {
+        Some(o) => tracing::info!(
+            label = %label,
+            found = o.found,
+            raised = o.raised,
+            restored = o.restored,
+            moved = o.moved,
+            foreground,
+            "[focus_window] result"
+        ),
+        None => tracing::info!(label = %label, foreground, "[focus_window] result: no UI answer"),
+    }
     report(outcome, foreground)
 }
 

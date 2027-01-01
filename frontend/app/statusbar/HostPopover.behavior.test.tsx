@@ -23,7 +23,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("@/store/global", () => ({
-    getHostName: () => "narko",
+    getHostName: () => "niche",
     getApi: () => ({
         openDataDirInFileManager: () => {
             h.log.push("host openDataDirInFileManager");
@@ -64,6 +64,8 @@ vi.mock("./LanPeerRow", () => ({
         <ul data-peers={JSON.stringify(props.peers.map((p: any) => p.name))} data-self={props.selfHost} />
     ),
 }));
+// The Away rows have their own tests (host-popover-away.test.tsx); here they add nothing to these snapshots.
+vi.mock("./host-popover-away", () => ({ AwayRows: () => null }));
 vi.mock("./PairDevicePanel", () => ({
     PairDevicePanel: (props: any) => <div data-pair-device="" data-lan={String(props.lanDiscoveryEnabled())} />,
 }));
@@ -76,6 +78,7 @@ vi.mock("@/app/view/accounts/muxbus-sign-out", () => ({
 }));
 
 import { HostPopoverPanel } from "./HostPopover";
+import { onSrvInfo, UI_VERSION } from "@/app/store/srv-info";
 
 const T = h.log;
 const log = (line: string) => T.push(line);
@@ -109,7 +112,7 @@ const flush = async () => {
 };
 
 const INFO = {
-    hostname: "NARKO",
+    hostname: "NICHE",
     os: "Windows x86_64",
     localIp: "203.0.113.20",
     version: "0.60.17",
@@ -140,6 +143,10 @@ function mount(initial: Record<string, any> = {}) {
         isConfigured: configured,
         refresh: async () => void log("muxbus refresh"),
         connect: async () => void log("muxbus connect"),
+        codeWanted: () => false,
+        submitCode: async () => true,
+        canUseCodeInstead: () => false,
+        useCodeInstead: async () => {},
         signInUrl: () => null as string | null,
         cancel: () => void log("muxbus cancel"),
         disconnect: async () => void log("muxbus disconnect"),
@@ -150,7 +157,7 @@ function mount(initial: Record<string, any> = {}) {
         <HostPopoverPanel
             anchor={anchor}
             onClose={() => log("onClose")}
-            hostname="narko"
+            hostname="niche"
             hostInfo={info}
             lanInstances={peers}
             lanCount={() => peers().length}
@@ -325,8 +332,10 @@ describe("Host popover panel: MuxBus Cloud", () => {
     });
 
     it("signed out: Sign in, with the keychain notice on macOS and the keyring notice on Linux", async () => {
-        for (const p of ["win", "mac", "linux"] as const) {
+        // The notices and the LAN button's words follow the server's system.
+        for (const [p, server] of [["win", "win32"], ["mac", "darwin"], ["linux", "linux"]] as const) {
             h.platform = p;
+            onSrvInfo({ version: UI_VERSION, platform: server });
             mount({ status: null });
             look(`${p}, no status`);
             await click("Sign in");
@@ -334,6 +343,7 @@ describe("Host popover panel: MuxBus Cloud", () => {
         }
         mount({ status: signIn({ connected: false, valid: false }) });
         look("status, not connected");
+        onSrvInfo({ version: UI_VERSION });
         return snapshot("muxbus-signed-out");
     });
 

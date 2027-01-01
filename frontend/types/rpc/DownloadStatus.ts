@@ -24,18 +24,18 @@ folder?: string,
  */
 installer?: string, 
 /**
- * While `waiting`: how many agents are still in a turn.
+ * While `waiting`: how many entries `waiting_on` has.
  */
 waiting_for: number, 
 /**
- * While `waiting`: those agents, one entry each ([`WaitingOn`]). Never empty then: with nobody to wait
+ * While `waiting`: the agents still in a turn, one entry each, and the unsaved files ([`WaitingOn`]). Never empty then: with nobody to wait
  * for, the state is `restarting`.
  */
 waiting_on?: Array<WaitingOn>, 
 /**
- * While `waiting` or `restarting`: what agents left running that the
- * restart stops, a line each ("Agent-1: an AgentMux instance (`task
- * dev`), running 9 h"; `background_work`).
+ * While `waiting` or `restarting`: what agents left running and what runs
+ * in terminals that the restart stops, a line each ("Agent-1: an AgentMux
+ * instance (`task dev`), running 9 h"; `background_work`, `terminal_work`).
  */
 stopping: Array<string>, 
 /**
@@ -47,4 +47,9 @@ not_confirmed_at?: number,
  * Why, with `not_confirmed_at`: `no`, `timed_out`, `too_late`, or `unanswered` (nothing came back in time, so
  * the dialog may never have been shown). A word, not a sentence: it leaves the machine in a remote answer.
  */
-not_confirmed?: string, };
+not_confirmed?: string, 
+/**
+ * When the staged release became ready, in Unix seconds. Used by
+ * Headless auto-apply and absent for older status producers.
+ */
+ready_at?: number, };

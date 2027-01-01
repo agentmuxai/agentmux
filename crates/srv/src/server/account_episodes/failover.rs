@@ -77,21 +77,40 @@ pub(super) fn set_failover(state: &AppState, req: &IdentityAccountSetFailoverReq
     Ok(IdentityAccountSetFailoverResult { account_id: req.account_id.clone(), allow: req.allow })
 }
 
-/// Accounts an agent was moved off after a limit, and when that limit lifts (unix ms): the
+/// An account left over a limit: when, when that limit lifts (unix ms), and whether it is one model's alone.
+type Left = (u64, u64, bool);
+/// Accounts an agent was moved off after a limit. The
 /// move clears the stored failure, so without this the next failover could send the agent
 /// straight back to an account no pane has re-tested yet.
-static LEFT: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> = std::sync::LazyLock::new(Default::default);
+static LEFT: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, Left>>> = std::sync::LazyLock::new(Default::default);
 /// How long to avoid an account left over a limit with no known reset.
 const UNKNOWN_RESET_MS: u64 = 60 * 60_000;
 
 fn remember_left(pane: &BlockedPane, now_ms: u64) {
     let until = pane.resets_at_ms.unwrap_or(now_ms + UNKNOWN_RESET_MS);
-    LEFT.lock().unwrap_or_else(|e| e.into_inner()).insert(pane.account_id.clone(), until);
+    let one_model = pane.limit_window.as_deref().is_some_and(crate::backend::limit_evidence::limit_is_on_one_model);
+    LEFT.lock().unwrap_or_else(|e| e.into_inner()).insert(pane.account_id.clone(), (now_ms, until, one_model));
+}
+
+/// The account can run again before its old reset: it is no longer one to keep agents off.
+pub(super) fn forget_left(account_id: &str) {
+    LEFT.lock().unwrap_or_else(|e| e.into_inner()).remove(account_id);
+}
+
+/// A turn on `account_id` ended clean: when it was left over a limit a while ago, it runs again. One that ends right
+/// after may have been served before the limit was hit (`limit_evidence::GRACE_MS`), and a turn may have run another
+/// model than the one a limit is on.
+pub(super) fn worked(account_id: &str, now_ms: u64) {
+    let mut left = LEFT.lock().unwrap_or_else(|e| e.into_inner());
+    let grace = crate::backend::limit_evidence::GRACE_MS;
+    if left.get(account_id).is_some_and(|(left_at, _, one_model)| !one_model && left_at + grace <= now_ms) {
+        left.remove(account_id);
+    }
 }
 
 pub(super) fn recently_left(account_id: &str, now_ms: u64) -> bool {
     let mut left = LEFT.lock().unwrap_or_else(|e| e.into_inner());
-    left.retain(|_, until| *until > now_ms);
+    left.retain(|_, (_, until, _)| *until > now_ms);
     left.contains_key(account_id)
 }
 
@@ -125,6 +144,16 @@ pub(super) fn run(state: &AppState, panes: &[BlockedPane]) {
     let accounts = super::fresh::identity_list(state).unwrap_or_default();
     for (def_id, pane) in by_agent {
         if open_panes(state, def_id).iter().any(|b| b.meta.get(META_PENDING_ACCOUNT).is_some_and(|v| v.is_string())) {
+            continue;
+        }
+        // The check that found it limited is a moment old: a person may have moved it since, and that choice stands.
+        if super::switch::moved_off(state, def_id, &pane.account_id) {
+            tracing::debug!(agent = %pane.agent_name, "account failover: the agent was moved since the check, so it is left where it is");
+            continue;
+        }
+        // Another account's sign-in says nothing of the container's own: it waits for its limit to lift.
+        if super::switch::runs_in_container(state, def_id) {
+            tracing::debug!(agent = %pane.agent_name, "account failover: a container agent signs in on its own, so it is not moved");
             continue;
         }
         let now_ms = agentmux_common::time::now_ms_u64();
@@ -166,4 +195,37 @@ pub(super) fn notify(state: &AppState, def_id: &str, to_label: &str, blocks: &[B
         format!("[AgentMux] {who} hit its usage limit, so AgentMux moved it to {to}.")
     };
     crate::backend::blockcontroller::system_note_into_turn_or_hold(&lead_pane.oid, &key, &text);
+}
+
+#[cfg(test)]
+mod left_tests {
+    use super::*;
+    use crate::backend::limit_evidence::GRACE_MS;
+
+    #[test]
+    fn an_account_left_over_its_limit_is_taken_back_once_a_turn_runs_on_it() {
+        let account = "left-and-worked";
+        let pane = BlockedPane {
+            block_id: "p".to_string(),
+            agent_id: "def".to_string(),
+            agent_name: "p".to_string(),
+            account_id: account.to_string(),
+            provider: "claude".to_string(),
+            state: AgentState::Limited,
+            resets_at_ms: None,
+            limit_window: None,
+            signature: String::new(),
+        };
+        remember_left(&pane, 1_000);
+        worked(account, 1_000 + GRACE_MS - 1);
+        assert!(recently_left(account, 2_000), "that turn may have been served before the limit was hit");
+        worked(account, 1_000 + GRACE_MS);
+        assert!(!recently_left(account, 2_000));
+
+        let opus = BlockedPane { limit_window: Some("seven_day_opus".to_string()), ..pane };
+        remember_left(&opus, 1_000);
+        worked(account, 1_000 + GRACE_MS);
+        assert!(recently_left(account, 2_000), "a turn on another model says nothing of it");
+        forget_left(account);
+    }
 }

@@ -47,9 +47,12 @@ fn computer_named<'a>(computers: &'a [Peer], host: &str) -> Result<&'a Peer, Str
         .filter(|p| p.computer && p.hostname.trim().eq_ignore_ascii_case(name))
         .filter(|p| channel.map_or(true, |c| c.is_empty() || p.channel.eq_ignore_ascii_case(c)))
         .collect();
+    // Pairings made by a computer's list go before older ones by link that could not be told to be the same computer.
+    let listed: Vec<&Peer> = found.iter().copied().filter(|p| !p.install_id.is_empty()).collect();
+    let found = if listed.is_empty() { found } else { listed };
     match found.as_slice() {
         [] => Err(format!(
-            "Agents open view: this computer is not paired with {name}. Its person pairs it from the Swarm (click one of its agents and paste the host's pairing link); nothing is shown until then."
+            "Agents open view: this computer is not paired with {name}. Its person pairs it from the Fleet pane (click one of its agents and paste the host's pairing link); nothing is shown until then."
         )),
         [one] => Ok(one),
         several => {
@@ -143,34 +146,46 @@ mod tests {
         Peer {
             id: id.into(),
             hostname: hostname.into(),
-            host: "10.0.0.2".into(),
+            host: "192.0.2.2".into(),
             port: 1,
             fingerprint: String::new(),
             device_id: String::new(),
             paired_ms: 0,
             computer,
             channel: channel.into(),
+            install_id: String::new(),
         }
     }
 
     #[test]
     fn a_computer_is_found_by_its_name_in_any_case_and_only_if_it_was_paired_to_watch() {
-        let all = [peer("a", "Area54", "stable", true), peer("t", "Tower", "stable", false)];
-        assert_eq!(computer_named(&all, "area54").unwrap().id, "a");
+        let all = [peer("a", "Atrium", "stable", true), peer("t", "Tower", "stable", false)];
+        assert_eq!(computer_named(&all, "atrium").unwrap().id, "a");
         // A Tower peer is not a computer to watch: nothing is shown of it.
         assert!(computer_named(&all, "Tower").unwrap_err().contains("not paired"));
-        assert!(computer_named(&all, "gamerlove").unwrap_err().contains("not paired"));
+        assert!(computer_named(&all, "greenroom").unwrap_err().contains("not paired"));
         assert!(computer_named(&all, "  ").unwrap_err().contains("name the computer"));
     }
 
     #[test]
     fn two_instances_of_one_host_are_told_apart_by_channel_never_guessed() {
-        let all = [peer("s", "Area54", "stable", true), peer("d", "Area54", "dev", true)];
-        let err = computer_named(&all, "Area54").unwrap_err();
+        let all = [peer("s", "Atrium", "stable", true), peer("d", "Atrium", "dev", true)];
+        let err = computer_named(&all, "Atrium").unwrap_err();
         assert!(err.contains("paired more than once") && err.contains("stable") && err.contains("dev"), "{err}");
-        assert_eq!(computer_named(&all, "Area54/dev").unwrap().id, "d");
-        assert_eq!(computer_named(&all, "Area54/stable/install").unwrap().id, "s");
-        assert!(computer_named(&all, "Area54/nightly").unwrap_err().contains("not paired"));
+        assert_eq!(computer_named(&all, "Atrium/dev").unwrap().id, "d");
+        assert_eq!(computer_named(&all, "Atrium/stable/install").unwrap().id, "s");
+        assert!(computer_named(&all, "Atrium/nightly").unwrap_err().contains("not paired"));
+    }
+
+    #[test]
+    fn a_pairing_made_by_the_list_goes_before_an_older_one_by_link_of_the_same_name() {
+        let by_list = |id: &str, install: &str| Peer { install_id: install.into(), ..peer(id, "Atrium", "stable", true) };
+        let all = [peer("link", "Atrium", "stable", true), by_list("list", "i-1")];
+        assert_eq!(computer_named(&all, "Atrium").unwrap().id, "list");
+        assert_eq!(computer_named(&all, "Atrium/stable").unwrap().id, "list");
+        // Two listed computers of one name stay two: never guessed between.
+        let two = [by_list("one", "i-1"), by_list("two", "i-2")];
+        assert!(computer_named(&two, "Atrium").unwrap_err().contains("paired more than once"));
     }
 
     #[test]

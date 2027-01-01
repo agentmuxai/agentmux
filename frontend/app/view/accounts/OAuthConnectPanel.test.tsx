@@ -70,10 +70,24 @@ describe("Connect Google", () => {
         fireEvent.click(await readyConnect());
         await waitFor(() => expect(rpc.AccountOAuthStartCommand).toHaveBeenCalledTimes(1));
         // No client in the request, and no name: the sign-in's email names the account.
-        expect(rpc.AccountOAuthStartCommand.mock.calls[0][1]).toEqual({ provider: "google", name: undefined, accountId: undefined, scopes: undefined });
+        expect(rpc.AccountOAuthStartCommand.mock.calls[0][1]).toEqual({ sessionId: expect.stringMatching(/^oauth-/), provider: "google", name: undefined, accountId: undefined, scopes: undefined });
         expect(screen.queryByPlaceholderText(/apps\.googleusercontent\.com/)).toBeNull();
         expect(screen.queryByText(/client/i)).toBeNull();
         await waitFor(() => expect(openLink).toHaveBeenCalledWith("https://accounts.google.com/o/oauth2/v2/auth?x"));
+    });
+
+    it("never opens the empty link a start answers with, and offers Reopen only once there is an address", async () => {
+        rpc.AccountOAuthClientGetCommand.mockResolvedValue(BUILTIN);
+        rpc.AccountOAuthStartCommand.mockResolvedValue({ sessionId: "s1", status: { status: "url-available", authUrl: "" } });
+        rpc.AccountOAuthPollCommand.mockResolvedValue({ status: "url-available", authUrl: "https://accounts.google.com/o/oauth2/v2/auth?x" });
+        render(() => <OAuthConnectPanel provider="google" onConnected={() => {}} />);
+        fireEvent.click(await readyConnect());
+        await waitFor(() => expect(rpc.AccountOAuthStartCommand).toHaveBeenCalledTimes(1));
+        expect(openLink).not.toHaveBeenCalled();
+        expect(screen.queryByText("Reopen browser ↗")).toBeNull();
+        // The first poll, two seconds on, brings the address: srv has opened it, so only a click does here.
+        fireEvent.click(await screen.findByText("Reopen browser ↗", {}, { timeout: 4000 }));
+        expect(openLink.mock.calls).toEqual([["https://accounts.google.com/o/oauth2/v2/auth?x"]]);
     });
 
     it("still uses a client saved earlier, without showing it", async () => {
@@ -81,7 +95,7 @@ describe("Connect Google", () => {
         render(() => <OAuthConnectPanel provider="google" onConnected={() => {}} />);
         fireEvent.click(await readyConnect());
         await waitFor(() => expect(rpc.AccountOAuthStartCommand).toHaveBeenCalledTimes(1));
-        expect(rpc.AccountOAuthStartCommand.mock.calls[0][1]).toEqual({ provider: "google", name: undefined, accountId: undefined, scopes: undefined });
+        expect(rpc.AccountOAuthStartCommand.mock.calls[0][1]).toEqual({ sessionId: expect.stringMatching(/^oauth-/), provider: "google", name: undefined, accountId: undefined, scopes: undefined });
         expect(screen.queryByText("Using your saved client")).toBeNull();
         expect(screen.queryByText(SAVED.clientId)).toBeNull();
         expect(screen.queryByRole("button", { name: "Forget this client" })).toBeNull();
@@ -127,7 +141,7 @@ describe("Reconnect", () => {
             <OAuthConnectPanel provider="google" accountId="acc-1" scopes={[CAL]} autoStart onConnected={() => {}} />
         ));
         await waitFor(() => expect(rpc.AccountOAuthStartCommand).toHaveBeenCalledTimes(1));
-        expect(rpc.AccountOAuthStartCommand.mock.calls[0][1]).toEqual({
+        expect(rpc.AccountOAuthStartCommand.mock.calls[0][1]).toEqual({ sessionId: expect.stringMatching(/^oauth-/),
             provider: "google",
             name: undefined,
             accountId: "acc-1",
@@ -177,7 +191,7 @@ describe("other providers", () => {
         fireEvent.input(await screen.findByPlaceholderText("Iv1.0123456789abcdef"), { target: { value: "Iv1.abc" } });
         fireEvent.click(screen.getByRole("button", { name: "Connect GitHub" }));
         await waitFor(() => expect(rpc.AccountOAuthStartCommand).toHaveBeenCalledTimes(1));
-        expect(rpc.AccountOAuthStartCommand.mock.calls[0][1]).toEqual({
+        expect(rpc.AccountOAuthStartCommand.mock.calls[0][1]).toEqual({ sessionId: expect.stringMatching(/^oauth-/),
             provider: "github",
             name: "work",
             accountId: undefined,
@@ -319,7 +333,7 @@ describe("Connect GitHub with AgentMux's own App (the App choice)", () => {
         render(() => <OAuthConnectPanel provider="github" name={() => "work"} useBuiltinClient onConnected={() => {}} />);
         fireEvent.click(await screen.findByRole("button", { name: "Connect GitHub" }));
         await waitFor(() => expect(rpc.AccountOAuthStartCommand).toHaveBeenCalledTimes(1));
-        expect(rpc.AccountOAuthStartCommand.mock.calls[0][1]).toEqual({
+        expect(rpc.AccountOAuthStartCommand.mock.calls[0][1]).toEqual({ sessionId: expect.stringMatching(/^oauth-/),
             provider: "github",
             name: "work",
             accountId: undefined,
@@ -359,4 +373,32 @@ describe("Connect GitHub with AgentMux's own App (the App choice)", () => {
         await waitFor(() => expect(rpc.AccountOAuthStartCommand).toHaveBeenCalledTimes(1));
         expect(rpc.AccountOAuthStartCommand.mock.calls[0][1]).not.toHaveProperty("useBuiltinClient");
     });
+});
+
+describe("a panel left while its sign-in runs", () => {
+    const success = { status: "success", accountId: "acc-1", missingScopes: [CAL], email: "me@example.com" };
+    const leaveWhileWaiting = async () => {
+        rpc.AccountOAuthClientGetCommand.mockResolvedValue(BUILTIN);
+        const view = render(() => <OAuthConnectPanel provider="google" onConnected={() => {}} />);
+        fireEvent.click(await readyConnect());
+        await screen.findByRole("button", { name: "Cancel" });
+        return view;
+    };
+
+    it("ends the sign-in, and records nothing when srv cancelled it", async () => {
+        const view = await leaveWhileWaiting();
+        rpc.AccountOAuthPollCommand.mockResolvedValue({ status: "failed", error: "cancelled" });
+        view.unmount();
+        await waitFor(() => expect(rpc.AccountOAuthPollCommand).toHaveBeenCalledTimes(1));
+        expect(rpc.AccountOAuthCancelCommand).toHaveBeenCalledTimes(1);
+        expect(oauthNote("acc-1")).toBeUndefined();
+    });
+
+    it("waits out a sign-in srv is past cancelling, and records what was left out", async () => {
+        const view = await leaveWhileWaiting();
+        rpc.AccountOAuthCancelCommand.mockResolvedValue({ cancelled: false });
+        rpc.AccountOAuthPollCommand.mockResolvedValueOnce({ status: "url-available", authUrl: "" }).mockResolvedValue(success);
+        view.unmount();
+        await waitFor(() => expect(oauthNote("acc-1")?.missingScopes).toEqual([CAL]), { timeout: 5000 });
+    }, 10000);
 });

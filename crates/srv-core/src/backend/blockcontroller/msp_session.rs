@@ -16,10 +16,14 @@ use std::collections::HashSet;
 use serde_json::{Map, Value};
 
 use super::msp_protocol as proto;
+use super::waiting_prompt::WaitingPrompt;
+use crate::backend::message_origin::RecordOrigin;
 
 /// What one line from the host asks of the controller.
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Effects {
+    /// The turn that just ended did so in an error.
+    pub turn_failed: bool,
     /// Lines to write to the host's stdin, in order.
     pub send: Vec<String>,
     /// Keep the line out of the transcript: an error the client recovered
@@ -29,6 +33,8 @@ pub(super) struct Effects {
     pub append: Vec<String>,
     /// A session the controller now drives, to persist as `agent:sessionid`.
     pub session: Option<String>,
+    /// That session is a new conversation, not one taken back.
+    pub new_session: bool,
     /// The turn started (`true`) or every turn ended (`false`).
     pub turn_active: Option<bool>,
     /// Every turn ended, the last one completed and not failed or cancelled.
@@ -43,6 +49,25 @@ pub(super) struct Effects {
     pub models: Option<Vec<proto::ListedModel>>,
     /// A turn ended `authRequired`: the host's own words for it. The pane is signed out, whatever else says it is not.
     pub sign_in_refused: Option<String>,
+    /// A turn failed on the plan's quota (the host's `quota` object on its error): the host's words and when the window
+    /// resets (unix ms). The account is out of quota, not signed out.
+    pub quota_refused: Option<(String, Option<u64>)>,
+    /// A `turn/start` among `send` carries waiting words of one known source.
+    pub expect: Option<Expect>,
+    /// The words that had waited, whoever they are from, and the place in `send` of the `turn/start` that carries them.
+    pub waited: Option<(usize, WaitingPrompt)>,
+    /// The host answered a `turn/start`: the request's id, and whether it refused it.
+    pub turn_answered: Option<(u64, bool)>,
+}
+
+/// Waiting words to note before the line that sends them is written (`origin_ledger`).
+#[derive(Debug, PartialEq)]
+pub(super) struct Expect {
+    pub text: String,
+    pub source: RecordOrigin,
+    /// The `turn/start` that carries them, and its place in `Effects::send`.
+    pub request: u64,
+    pub line: usize,
 }
 
 /// The host's answer to `session/compact`. A compaction that was admitted runs on its own and says what it left in the
@@ -70,8 +95,10 @@ pub(super) struct MspSession {
     session_id: Option<String>,
     /// The session couldn't open: nothing runs until the agent restarts.
     failed: bool,
-    /// Messages sent before the session opened, joined.
-    pending: Option<String>,
+    /// Messages sent before the session opened.
+    pub(super) pending: Option<WaitingPrompt>,
+    /// Messages with a disk copy that a stop kept: the next process takes them.
+    pub(super) held: Option<WaitingPrompt>,
     /// `turn/start`s sent and not answered yet.
     turn_requests: HashSet<u64>,
     /// Turns the host started (or queued) that haven't completed.
@@ -113,6 +140,7 @@ impl MspSession {
             session_id: None,
             failed: false,
             pending: None,
+            held: None,
             turn_requests: HashSet::new(),
             open_turns: HashSet::new(),
             ended_turns: HashSet::new(),
@@ -137,9 +165,12 @@ impl MspSession {
     /// servers, resuming `resume` when given. A message still waiting for a
     /// session waits for the new one. Returns the `initialize` request.
     pub(super) fn begin(&mut self, cwd: String, mcp_servers: Map<String, Value>, resume: Option<String>) -> String {
-        let pending = self.pending.take();
+        let (pending, held) = (self.pending.take(), self.held.take());
         *self = Self { next_id: self.next_id, ..Self::new() };
-        self.pending = pending;
+        self.pending = match pending {
+            Some(later) => Some(later.behind(held)),
+            None => held,
+        };
         self.cwd = cwd;
         self.mcp_servers = mcp_servers;
         self.resume = resume;
@@ -164,11 +195,35 @@ impl MspSession {
         !self.turn_requests.is_empty() || !self.open_turns.is_empty() || self.pending.is_some()
     }
 
+    /// The waiting messages that still count: what is over (stopped, expired, given up) is left out. When that was all of
+    /// them, `fx` says that no turn runs.
+    fn take_runnable(&mut self, fx: &mut Effects) -> Option<WaitingPrompt> {
+        let waited = self.pending.is_some();
+        WaitingPrompt::drop_over(&mut self.pending);
+        let runnable = self.pending.take();
+        if waited && runnable.is_none() && !self.turn_active() {
+            fx.turn_active = Some(false);
+        }
+        runnable
+    }
+
+    /// `waited` was taken for a session that is gone before it could be written: it waits again, ahead of the rest.
+    pub(super) fn put_back(&mut self, waited: WaitingPrompt) {
+        self.pending = Some(match self.pending.take() {
+            Some(later) => later.behind(Some(waited)),
+            None => waited,
+        });
+    }
+
     /// Work the process was doing when it exited: a turn, or a message
-    /// waiting for a session. Forgets it; the caller tells the pane.
-    pub(super) fn process_ended(&mut self) -> bool {
+    /// waiting for a session. Forgets it; the caller tells the pane. A `stopped`
+    /// process leaves the waiting messages that have a disk copy for the next one.
+    pub(super) fn process_ended(&mut self, stopped: bool) -> bool {
         let had_work = self.turn_active();
-        self.pending = None;
+        let pending = self.pending.take();
+        if stopped {
+            self.held = WaitingPrompt::with_disk_copy(pending);
+        }
         self.turn_requests.clear();
         self.open_turns.clear();
         self.ended_turns.clear();
@@ -192,10 +247,11 @@ impl MspSession {
         (id, proto::request(id, "turn/start", proto::turn_start_params(session_id, text)))
     }
 
-    /// The user's message. `Ok(Some((id, line)))`: send it (the turn is now
-    /// active). `Ok(None)`: it waits for the session, which a closed session
-    /// is reopened for (the returned line). `Err`: the session can't open.
-    pub(super) fn prompt(&mut self, text: &str) -> Result<PromptOutcome, String> {
+    /// The user's message, `from` saying where it came from. `Ok(Some((id, line)))`:
+    /// send it (the turn is now active). `Ok(None)`: it waits for the session,
+    /// which a closed session is reopened for (the returned line). `Err`: the
+    /// session can't open.
+    pub(super) fn prompt(&mut self, text: &str, from: Option<&RecordOrigin>) -> Result<PromptOutcome, String> {
         if let Some(sid) = self.session_id.clone() {
             let (id, line) = self.turn_start(&sid, text);
             return Ok(PromptOutcome::Send { id, line });
@@ -203,10 +259,9 @@ impl MspSession {
         if self.failed {
             return Err("Muse Code couldn't open a session (see the error above). Fix that, then restart the agent.".to_string());
         }
-        self.pending = Some(match self.pending.take() {
-            Some(earlier) => format!("{earlier}\n\n{text}"),
-            None => text.to_string(),
-        });
+        let waiting = WaitingPrompt::new(text.to_string(), from.cloned());
+        waiting.queued();
+        self.pending = Some(waiting.behind(self.pending.take()));
         Ok(PromptOutcome::Queued { reopen: self.reopen() })
     }
 
@@ -309,8 +364,11 @@ impl MspSession {
                         self.ended_turns.insert(t.to_string());
                     }
                 }
-                self.last_turn_clean = params.and_then(|p| p.get("terminal")).and_then(Value::as_str) == Some("completed");
+                let terminal = params.and_then(|p| p.get("terminal")).and_then(Value::as_str);
+                self.last_turn_clean = terminal == Some("completed");
+                fx.turn_failed = terminal == Some("failed");
                 fx.sign_in_refused = params.and_then(|p| p.get("error")).and_then(auth_required);
+                fx.quota_refused = params.and_then(|p| p.get("error")).and_then(quota_refused);
                 self.settle(fx);
             }
             "session/contextUsage" if ours(params, &self.session_id) => {
@@ -346,10 +404,14 @@ impl MspSession {
                     self.session_id = Some(sid.to_string());
                     self.resume = None;
                     fx.session = Some(sid.to_string());
+                    fx.new_session = !was_resume;
                     self.move_to_chosen_model(sid, was_resume, fx); // before a waiting message's turn
-                    if let Some(text) = self.pending.take() {
+                    if let Some(waiting) = self.take_runnable(fx) {
+                        let (text, source) = (waiting.to_string(), waiting.source().cloned());
                         let sid = sid.to_string();
-                        let (_, line) = self.turn_start(&sid, &text);
+                        let (request, line) = self.turn_start(&sid, &text);
+                        fx.expect = source.map(|source| Expect { text, source, request, line: fx.send.len() });
+                        fx.waited = Some((fx.send.len(), waiting));
                         fx.send.push(line);
                         fx.turn_active = Some(true);
                     }
@@ -372,14 +434,7 @@ impl MspSession {
                     self.fail(fx);
                 }
                 (None, Some(e)) if !was_resume && self.chosen_model.is_some() && e.pointer("/data/kind").and_then(Value::as_str) != Some("authRequired") => {
-                    // Not opened on the model asked for (it may be the one refused): the host's default instead, and the pane
-                    // says so. A refused sign-in is not retried: the model is not the cause.
-                    let model = self.chosen_model.take().unwrap_or_default();
-                    tracing::warn!(error = %msg, model = %model, "[msp] session/start refused with the chosen model; asking again without it");
-                    fx.hide = true;
-                    fx.append.push(proto::model_refused_notice(&model));
-                    let line = self.session_request(false);
-                    fx.send.push(line);
+                    self.retry_after_model_refusal(msg, fx);
                 }
                 (None, Some(_)) if was_resume => {
                     // The previous session is gone: a new one instead.
@@ -392,6 +447,7 @@ impl MspSession {
                 _ => self.fail(fx),
             }
         } else if self.turn_requests.remove(&id) {
+            fx.turn_answered = Some((id, error.is_some()));
             if let Some(r) = result {
                 let disposition = r.get("disposition").and_then(Value::as_str).unwrap_or("started");
                 let turn = r.get("turnId").and_then(Value::as_str).filter(|t| !t.is_empty());
@@ -403,6 +459,7 @@ impl MspSession {
             }
             if !self.turn_active() && error.is_some() {
                 // Refused: no `turn/completed` will come for it.
+                fx.turn_failed = true;
                 fx.append.push(proto::TURN_ENDED_BY_SRV.to_string());
             }
             self.settle(fx);
@@ -428,6 +485,31 @@ impl MspSession {
             }
             fx.hide = true;
         }
+    }
+
+    /// `session/start` was refused (not a sign-in refusal): ask again, on the host's default — unless a newer model was
+    /// given while the refused request was in flight, which the retry asks for instead. The pane notice names the
+    /// asked-for (refused) model; a request that carried no model has nothing to name.
+    fn retry_after_model_refusal(&mut self, msg: &Value, fx: &mut Effects) {
+        let refused = self.asked_model.clone().unwrap_or_default();
+        // The model the retry asks for: none (the host's default) when the refused model is still the choice,
+        // the newer choice when one superseded it while the refused request was in flight.
+        let retry_model = if self.asked_model == self.chosen_model {
+            self.chosen_model = None;
+            None
+        } else {
+            self.chosen_model.clone()
+        };
+        tracing::warn!(error = %msg, model = %refused, retry_model = ?retry_model, "[msp] session/start refused with the asked-for model; asking again");
+        fx.hide = true;
+        if !refused.is_empty() {
+            fx.append.push(match &retry_model {
+                Some(retry) => proto::model_refused_retry_notice(&refused, retry),
+                None => proto::model_refused_notice(&refused),
+            });
+        }
+        let line = self.session_request(false);
+        fx.send.push(line);
     }
 
     /// A resumed session is moved to the chosen model (a resume takes none), and so is a new one when the model changed while its
@@ -483,6 +565,7 @@ impl MspSession {
     fn fail(&mut self, fx: &mut Effects) {
         self.failed = true;
         if self.pending.take().is_some() {
+            fx.turn_failed = true;
             fx.append.push(proto::TURN_ENDED_BY_SRV.to_string());
         }
         self.settle(fx);
@@ -518,4 +601,12 @@ fn auth_required(error: &Value) -> Option<String> {
         return None;
     }
     Some(error.get("message").and_then(Value::as_str).unwrap_or("not logged in").to_string())
+}
+
+/// The host's words and the reset time when a turn's `error` carries the plan's `quota` (Muse: `kind` `modelError`, a 429
+/// "Subscription quota exhausted", with `quota.resetsAtMs`); `None` for an error without one.
+fn quota_refused(error: &Value) -> Option<(String, Option<u64>)> {
+    let quota = error.get("quota").filter(|q| q.is_object())?;
+    let said = error.get("message").and_then(Value::as_str).unwrap_or("quota exhausted").to_string();
+    Some((said, quota.get("resetsAtMs").and_then(Value::as_u64)))
 }

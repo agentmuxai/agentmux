@@ -131,6 +131,11 @@ pub struct AppUpdateStatus {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<String>>")]
     pub behind: Vec<String>,
+    /// A Windows upgrade that did not finish, said until the person dismisses it or an upgrade to that version or a newer one
+    /// succeeds (`update::desktop_notice`). Not part of what a check answers: it is merged in whenever the status changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub upgrade_notice: Option<super::desktop_notice::UpgradeNotice>,
     /// Rises with every change srv makes to this status. The answer to a click and the event for a later change
     /// reach a window in either order, so a window keeps the one with the higher `rev`. Unix ms, pushed up when
     /// two changes share a millisecond; 0 from an srv that doesn't say.
@@ -155,7 +160,7 @@ pub struct ReleaseAsset {
     pub sha256: String,
 }
 
-/// One agent a restart waits for (`update::restart`).
+/// One agent a restart waits for, or the files it waits for (`update::restart`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct WaitingOn {
@@ -164,12 +169,17 @@ pub struct WaitingOn {
     /// Why it is waited for. `turn`: it is in the middle of a turn. A turn that is held up says by what:
     /// `network_retry` (its request to the model got no answer and is being tried again) or `api_retry` (the
     /// model's API answered with an error and the request is being tried again). `acp_turn`: the harness is an ACP one, which
-    /// cannot be asked to pause between steps, so its turn is cancelled when `cancel_in_s` runs out.
+    /// cannot be asked to pause between steps, so its turn is cancelled when `cancel_in_s` runs out. `unsaved_files`: not an
+    /// agent, but Editor files with unsaved edits, which the restart would lose (`agent` is empty).
     pub why: String,
     /// For `acp_turn`: seconds until the restart cancels the turn (0 once it has been asked to).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub cancel_in_s: Option<u32>,
+    /// For `unsaved_files`: how many; absent when that couldn't be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub files: Option<u32>,
 }
 
 /// Where a download of a release stands.
@@ -197,17 +207,17 @@ pub struct DownloadStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub installer: Option<String>,
-    /// While `waiting`: how many agents are still in a turn.
+    /// While `waiting`: how many entries `waiting_on` has.
     #[serde(default)]
     pub waiting_for: u32,
-    /// While `waiting`: those agents, one entry each ([`WaitingOn`]). Never empty then: with nobody to wait
+    /// While `waiting`: the agents still in a turn, one entry each, and the unsaved files ([`WaitingOn`]). Never empty then: with nobody to wait
     /// for, the state is `restarting`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<WaitingOn>>")]
     pub waiting_on: Vec<WaitingOn>,
-    /// While `waiting` or `restarting`: what agents left running that the
-    /// restart stops, a line each ("Agent-1: an AgentMux instance (`task
-    /// dev`), running 9 h"; `background_work`).
+    /// While `waiting` or `restarting`: what agents left running and what runs
+    /// in terminals that the restart stops, a line each ("Agent-1: an AgentMux
+    /// instance (`task dev`), running 9 h"; `background_work`, `terminal_work`).
     #[serde(default)]
     pub stopping: Vec<String>,
     /// After a restart that was asked for and then not confirmed (the user said No, nobody answered the launcher's
@@ -220,6 +230,11 @@ pub struct DownloadStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub not_confirmed: Option<String>,
+    /// When the staged release became ready, in Unix seconds. Used by
+    /// Headless auto-apply and absent for older status producers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub ready_at: Option<u64>,
 }
 
 impl AppUpdateStatus {
@@ -239,6 +254,7 @@ impl AppUpdateStatus {
             download: None,
             install_first: None,
             behind: Vec::new(),
+            upgrade_notice: None,
             rev: 0,
         }
     }
@@ -467,6 +483,7 @@ pub(crate) fn status_for_arch(current: &str, channel: &str, release: &Release, n
         asset,
         download: None,
         behind: Vec::new(),
+        upgrade_notice: None,
         rev: 0,
     }
 }
@@ -513,6 +530,21 @@ pub(crate) fn set_download(download: Option<DownloadStatus>) -> bool {
     })
 }
 
+/// Stop an unattended apply retry after a lasting restart failure. A new download
+/// gets a new readiness timestamp and is the explicit retry.
+pub(crate) fn clear_ready_at(version: &str) -> bool {
+    let Some(bus) = EVENT_BUS.get() else { return false };
+    update(bus, |cur| {
+        let mut next = cur.clone();
+        let Some(download) = next.download.as_mut() else { return None };
+        if download.version != version || download.ready_at.is_none() {
+            return None;
+        }
+        download.ready_at = None;
+        Some(next)
+    })
+}
+
 /// The other instances of a Headless install that stay on an older version once this one restarts (`update::behind`), or `None`
 /// for an install that has none to name.
 fn behind_of(kind: &InstallKind) -> Option<Vec<String>> {
@@ -531,12 +563,26 @@ fn with_download(cur: &AppUpdateStatus, download: Option<DownloadStatus>) -> Opt
     Some(AppUpdateStatus { download, ..cur.clone() })
 }
 
+/// Tell every window the notice of an upgrade that did not finish has changed (`update::desktop_notice`).
+pub(crate) fn notice_changed() {
+    if let Some(bus) = EVENT_BUS.get() {
+        update(bus, |cur| Some(cur.clone()));
+    }
+}
+
 /// What srv knows now (`app.update-status`).
 pub fn current_status() -> AppUpdateStatus {
     STATUS
         .get()
         .map(|s| s.read().clone())
         .unwrap_or_else(|| AppUpdateStatus::initial(env!("CARGO_PKG_VERSION")))
+}
+
+/// Makes `status` what srv knows. For a test in a program of its own: every test of a program shares the one status.
+#[cfg(test)]
+pub(crate) fn set_status_for_tests(status: AppUpdateStatus) {
+    EVENT_BUS.get_or_init(|| Arc::new(crate::backend::eventbus::EventBus::new()));
+    *STATUS.get_or_init(|| RwLock::new(AppUpdateStatus::initial(env!("CARGO_PKG_VERSION")))).write() = status;
 }
 
 /// The latest release's tag, from where `releases/latest` redirects to. Not
@@ -616,9 +662,7 @@ pub(crate) fn limited_for() -> Option<std::time::Duration> {
 
 /// What the person is told while GitHub limits the check.
 fn limited_message(until_ms: i64) -> String {
-    let at = chrono::DateTime::from_timestamp_millis(until_ms)
-        .map(|t| t.with_timezone(&chrono::Local).format("%H:%M").to_string())
-        .unwrap_or_else(|| "later".to_string());
+    let at = crate::backend::person_zone::format(until_ms, "%H:%M").unwrap_or_else(|| "later".to_string());
     format!("GitHub is limiting update checks from this computer; try again after {at}")
 }
 
@@ -853,6 +897,7 @@ fn publish_check(event_bus: &crate::backend::eventbus::EventBus, next: AppUpdate
                     stopping: Vec::new(),
                     not_confirmed_at: None,
                     not_confirmed: None,
+                    ready_at: None,
                 }
             })
         }
@@ -894,6 +939,8 @@ fn update(
     let next = {
         let mut cur = lock.write();
         let Some(mut next) = change(&cur) else { return false };
+        // The notice of an upgrade that did not finish is the server's own, not a check's: every status carries it.
+        next.upgrade_notice = super::desktop_notice::current();
         // A new check time alone is news to every window: the panel shows
         // when the last check was, whoever asked for it.
         next.rev = cur.rev;
@@ -1232,6 +1279,7 @@ mod tests {
             stopping: Vec::new(),
             not_confirmed_at: None,
             not_confirmed: None,
+            ready_at: None,
         };
         assert_eq!(with_download(&cur, Some(step)).unwrap().behind, ["work runs 0.59.25"]);
     }
@@ -1260,6 +1308,7 @@ mod tests {
             stopping: Vec::new(),
             not_confirmed_at: None,
             not_confirmed: None,
+            ready_at: None,
         };
         let newer = status_for("0.59.26", "stable", &release("v0.59.28"), 9, &InstallKind::Unknown);
         let same = status_for("0.59.26", "stable", &release("v0.59.27"), 9, &InstallKind::Unknown);

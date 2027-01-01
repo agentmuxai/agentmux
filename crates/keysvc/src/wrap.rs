@@ -33,7 +33,10 @@ impl Wrap for Reversible {
 
     fn unwrap(&self, user: &str, wrapped: &[u8]) -> Result<Vec<u8>, String> {
         let head = user.as_bytes();
-        match wrapped.strip_prefix(head).and_then(|r| r.strip_prefix(&[0])) {
+        match wrapped
+            .strip_prefix(head)
+            .and_then(|r| r.strip_prefix(&[0]))
+        {
             Some(rest) => Ok(rest.iter().rev().copied().collect()),
             None => Err("not wrapped for this user".into()),
         }

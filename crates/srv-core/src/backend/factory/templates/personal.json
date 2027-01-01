@@ -1,0 +1,65 @@
+{
+  "schemaVersion": "0.1",
+  "id": "personal",
+  "version": 1,
+  "type": "Personal knowledge",
+  "name": "Personal knowledge",
+  "description": "Notes and links are captured, digested by one agent, and filed, with you deciding what to keep.",
+  "stages": [
+    {
+      "id": "capture",
+      "name": "Capture",
+      "colour": "muted",
+      "takes": [
+        "backlog"
+      ]
+    },
+    {
+      "id": "digest",
+      "name": "Digest",
+      "colour": "active",
+      "takes": [
+        "research",
+        "specd",
+        "progress"
+      ],
+      "seat": "assistant"
+    },
+    {
+      "id": "needs",
+      "name": "Needs me",
+      "colour": "attention",
+      "takes": [
+        "needs"
+      ]
+    },
+    {
+      "id": "filed",
+      "name": "Filed",
+      "colour": "done",
+      "takes": [
+        "review",
+        "merged",
+        "released"
+      ]
+    }
+  ],
+  "gates": [
+    {
+      "id": "keep-or-discard",
+      "label": "Keep or discard",
+      "after": "progress",
+      "who": "person",
+      "needs": "marks",
+      "resets_on": "none"
+    }
+  ],
+  "workers": [
+    {
+      "seat": "assistant",
+      "harness": "claude",
+      "suggested_model": "small, low cost",
+      "instructions": "You read what was captured, write a short digest, and file it where it belongs."
+    }
+  ]
+}

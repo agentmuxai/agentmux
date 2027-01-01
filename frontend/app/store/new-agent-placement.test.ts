@@ -24,7 +24,34 @@ vi.mock("@/layout/index", () => ({
     LayoutTreeActionType: { InsertNode: "insert", SplitHorizontal: "sh", SplitVertical: "sv", ReplaceNode: "replace" },
     newLayoutNode: () => ({}),
 }));
-vi.mock("@/layout/lib/types", () => ({}));
+vi.mock("@/layout/lib/types", () => ({
+    DefaultNodeSize: 10,
+    LayoutTreeActionType: {
+        ComputeMove: "computemove",
+        Move: "move",
+        MoveToEdge: "movetoedge",
+        Swap: "swap",
+        SetPendingAction: "setpending",
+        CommitPendingAction: "commitpending",
+        ClearPendingAction: "clearpending",
+        Stay: "stay",
+        ResizeNode: "resize",
+        InsertNode: "insert",
+        InsertNodeAtIndex: "insertatindex",
+        DeleteNode: "delete",
+        FocusNode: "focus",
+        MagnifyNodeToggle: "magnify",
+        ClearTree: "clear",
+        ReplaceNode: "replace",
+        SplitHorizontal: "splithorizontal",
+        SplitVertical: "splitvertical",
+        Minimize: "minimize",
+        Restore: "restore",
+        StackPush: "stackpush",
+        StackMove: "stackmove",
+        StackActivate: "stackactivate",
+    },
+}));
 vi.mock("./services", () => ({ ObjectService: { CreateBlock: (...args: unknown[]) => h.createBlockService(...args) } }));
 vi.mock("./shortcuts-recent", () => ({ recordBlockOpened: vi.fn() }));
 vi.mock("./pane-open-marks", () => ({

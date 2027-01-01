@@ -300,7 +300,9 @@ async fn when_the_person_stops_it_nothing_is_created() {
 async fn with_no_window_to_stop_it_the_start_is_not_held_up() {
     let state = test_state();
     let (def, _, _) = seed_leader(&state, "claude", "host", json!({})).await;
-    let (_, body) = spawn(&state, request(sign_auth(&state, &def.slug), "implement the spec")).await;
+    // A start that is held up goes ahead as well, once its countdown of 30 seconds is over.
+    let start = spawn(&state, request(sign_auth(&state, &def.slug), "implement the spec"));
+    let (_, body) = tokio::time::timeout(std::time::Duration::from_secs(15), start).await.expect("the start waited for somebody to stop it");
     assert!(!body["error"].as_str().unwrap_or_default().starts_with("NOT_ALLOWED"), "{body}");
 }
 
@@ -334,7 +336,7 @@ async fn a_leader_that_is_stopped_while_the_card_counts_starts_nothing() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
-    super::super::agent_attach::set_desired(&state.mstore, &block_id, super::super::agent_attach::DESIRED_STOPPED);
+    super::super::agent_attach::set_desired(&state, &block_id, super::super::agent_attach::DESIRED_STOPPED);
     let (status, body) = task.await.unwrap();
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(body["error"].as_str().unwrap().starts_with("NOT_AN_AGENT_PANE"), "{body}");
@@ -380,6 +382,31 @@ async fn a_worker_that_does_not_open_leaves_no_definition_behind() {
     assert!(err.message.starts_with("the worker couldn't be opened, and was removed"), "{}", err.message);
     assert_eq!(definitions(&state), before);
     assert!(state.mstore.agent_def_list().unwrap().iter().all(|d| d.name != "Lead 4"));
+}
+
+/// The worker is in My Agents, on its account, before it is first started, and a list that is already open is told once it is.
+#[tokio::test]
+async fn a_worker_is_in_my_agents() {
+    let state = test_state();
+    let (def, _, block_id) = seed_leader(&state, "claude", "host", json!({})).await;
+    let leader = leader_at(&state, block_id).map_err(|e| e.message).unwrap();
+    let mut worker = crate::server::agent_handlers::copy_definition(&state.mstore, &state.id_store, &state.identity_store, &def.id, "Lead 6", false).unwrap();
+    let account = account_of(&leader_account(&def));
+    // What an open list finds each time it is told to look again.
+    let found = std::sync::Arc::new(std::sync::Mutex::new(Vec::<bool>::new()));
+    let (seen, store, id) = (found.clone(), state.mstore.clone(), worker.id.clone());
+    state.broker.add_observer(std::sync::Arc::new(move |e: &crate::backend::mps::MuxEvent| {
+        if e.event == "agents:changed" {
+            let rows = store.instance_list_named(10, None, None, true).unwrap();
+            seen.lock().unwrap().push(rows.iter().any(|i| i.definition_id == id));
+        }
+    }));
+    set_up_worker(&state, &leader, &mut worker, &WorkerRuntime::default(), &account).unwrap();
+    assert_eq!(found.lock().unwrap().last(), Some(&true), "an open list is told when the worker is in it");
+
+    let listed = state.mstore.instance_list_named(10, None, Some(&account.id), true).unwrap();
+    assert_eq!(listed.iter().map(|i| (i.definition_id.as_str(), i.instance_name.as_str(), i.status.as_str())).collect::<Vec<_>>(), [(worker.id.as_str(), "Lead 6", "stopped")]);
+    assert_eq!(worker_of(&state.mstore, &worker.id).as_deref(), Some(def.id.as_str()));
 }
 
 /// An open that fails after it made the worker's pane (a step after
@@ -560,6 +587,22 @@ async fn a_parked_agents_usage_limit_blocks_its_account() {
     assert!(blocked.get("limited").is_some_and(|why| why.contains("out of quota")), "{blocked:?}");
 }
 
+/// A model route's own credits running out is the route key's balance, not the plan's quota: the account of the pane on it
+/// stays free to take work.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_model_route_out_of_credits_does_not_block_the_plan_account() {
+    let state = test_state();
+    let (_, tab, _) = seed_leader(&state, "claude", "host", json!({})).await;
+    let accounts = [account("routed", "r@example.com", "valid")];
+    state.id_store.identity_upsert(&accounts[0]).unwrap();
+    let failure = json!({ "code": "usage_limit", "title": crate::agents::failure::ROUTE_CREDITS_TITLE, "detail": "d", "retryable": false });
+    new_block(&state, &tab, json!({ "view": "agent", "agentId": "a-routed", LAST_FAILURE_META_KEY: failure, RUN_ACCOUNT_META_KEY: "routed" })).await;
+
+    let blocked = account_blocks_at(&state, &accounts, agentmux_common::time::now_ms_u64());
+
+    assert!(!blocked.contains_key("routed"), "{blocked:?}");
+}
+
 /// `agent.list` lists a parked agent, with no tab.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn agent_list_includes_a_parked_agent_with_an_empty_tab() {
@@ -690,6 +733,25 @@ async fn a_worker_moves_to_another_account_when_the_leaders_cannot_run() {
     let (def, tab, block) = seed_leader(&state, "claude", "host", json!({})).await;
     failing_pane(&state, &tab, &leader_account(&def).id, "rate_limited").await;
     assert_eq!(choose_account(&state, &leader_in(&state, &def, &block), "claude", None).unwrap().note, None);
+}
+
+/// A container worker signs in on its own, so it is not put on another account when the leader's can't run: the
+/// refusal says why, and a named account (or the leader's own, while it can run) is still allowed.
+#[tokio::test]
+async fn a_container_worker_is_not_put_on_another_account_when_the_leaders_cannot_run() {
+    let state = test_state();
+    let (def, tab, block) = seed_leader(&state, "claude", "host", json!({})).await;
+    let own = leader_account(&def);
+    state.id_store.identity_upsert(&account("spare", "spare@example.com", "valid")).unwrap();
+    let leader = leader_in(&state, &def, &block);
+    // While the leader's account can run, a container worker follows it as any worker does.
+    assert_eq!(choose_account_for(&state, &leader, "claude", None, true).unwrap().id, own.id);
+    failing_pane(&state, &tab, &own.id, "usage_limit").await;
+    let e = choose_account_for(&state, &leader, "claude", None, true).unwrap_err();
+    assert!(e.message.starts_with("NO_ACCOUNT") && e.message.contains("signs in on its own"), "{}", e.message);
+    // A host worker still moves, and a named account is still the caller's choice.
+    assert_eq!(choose_account_for(&state, &leader, "claude", None, false).unwrap().id, "spare");
+    assert_eq!(choose_account_for(&state, &leader, "claude", Some("spare@example.com"), true).unwrap().id, "spare");
 }
 
 /// An out-of-quota block lifts at its reset, with the pane still open
