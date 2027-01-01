@@ -10,7 +10,7 @@
 import claude from "@lobehub/icons-static-svg/icons/claude-color.svg?raw";
 import codex from "@lobehub/icons-static-svg/icons/codex-color.svg?raw";
 import gemini from "@lobehub/icons-static-svg/icons/gemini-color.svg?raw";
-import copilot from "@lobehub/icons-static-svg/icons/copilot-color.svg?raw";
+import copilot from "@/app/element/icons/githubcopilot.svg?raw";
 import agy from "@lobehub/icons-static-svg/icons/antigravity-color.svg?raw";
 import dsh from "@lobehub/icons-static-svg/icons/deepseek-color.svg?raw";
 import grok from "@lobehub/icons-static-svg/icons/grok.svg?raw";
@@ -25,7 +25,6 @@ const COLOURED: Record<string, string> = {
     // Without the white tile behind it: the logo itself reads on a dark and a light theme.
     codex: codex.replace(/<path d="[^"]*" fill="#fff"><\/path>/, ""),
     gemini,
-    copilot,
     agy,
     dsh,
     // Pi's file has a wide empty border: cut to the drawing, or it shows half the size of the others.
@@ -34,7 +33,7 @@ const COLOURED: Record<string, string> = {
 };
 
 /** Logos with no colours of their own, drawn in the link's. */
-const INKED: Record<string, string> = { grok, opencode, hermes };
+const INKED: Record<string, string> = { copilot, grok, opencode, hermes };
 
 const url = (svg: string) => `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 const at = (harness: string) => `a.link-icon--agent[data-harness="${harness}"]::before`;

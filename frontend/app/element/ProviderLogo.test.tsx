@@ -8,6 +8,16 @@ import { ProviderLogo } from "./ProviderLogo";
 afterEach(() => cleanup());
 
 describe("ProviderLogo for a route's model vendors", () => {
+    it("draws the theme-colored GitHub Copilot mark for every Copilot provider alias", () => {
+        for (const provider of ["copilot", "githubcopilot", "github-copilot"]) {
+            const { container } = render(() => <ProviderLogo provider={provider} />);
+            expect(container.querySelector("svg title")?.textContent, provider).toBe("GitHub Copilot");
+            expect(container.querySelector("text"), provider).toBeNull();
+            expect(container.querySelector("svg")?.getAttribute("fill"), provider).toBe("currentColor");
+            cleanup();
+        }
+    });
+
     for (const vendor of ["openrouter", "xai", "ollama", "meta"]) {
         it(`draws ${vendor}'s own mark, not a letter`, () => {
             const { container } = render(() => <ProviderLogo provider={vendor} />);
