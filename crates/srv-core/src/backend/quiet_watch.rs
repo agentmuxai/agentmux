@@ -703,6 +703,51 @@ fn told_both(has_local: bool, local: impl FnOnce() -> bool, remote: impl FnOnce(
     true
 }
 
+/// How long a `waiting` or `blocked` status line counts as saying what the agent waits for.
+const LINE_SAYS_WHY_MS: u64 = 24 * 60 * 60_000;
+
+/// An agent that holds a claimed task, has done nothing for a while, and does not say what it waits for.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct IdleHolder {
+    pub agent: String,
+    pub idle_minutes: u64,
+    /// The numbers of the tasks it holds.
+    pub tasks: Vec<i64>,
+}
+
+/// How long the agent has been idle, when that is past `min_ms`, no turn is running and its line does not say why.
+pub fn idle_unexplained(reading: &Reading, line: Option<&live_phrase::Declared>, now_ms: u64, min_ms: u64) -> Option<u64> {
+    let says_why = line.is_some_and(|l| {
+        l.src == live_phrase::SRC_AGENT && matches!(l.state.as_deref(), Some("waiting" | "blocked")) && now_ms.saturating_sub(l.at_ms) <= LINE_SAYS_WHY_MS
+    });
+    let idle = now_ms.saturating_sub(reading.activity_ms);
+    (!says_why && !reading.turn_active && reading.activity_ms > 0 && idle > min_ms).then_some(idle)
+}
+
+/// Every open agent that holds a claimed task and is [`idle_unexplained`]. A failed read is an error, never an
+/// empty list. Blocking reads.
+pub fn idle_holders(mstore: &Store, work: &Store, now_ms: u64, min_ms: u64) -> Result<Vec<IdleHolder>, String> {
+    let claimed = work.work_claimed_list(now_ms as i64).map_err(|e| format!("couldn't read the claimed tasks: {e}"))?;
+    let claimed = claimed_by_holder(&claimed);
+    let defs = mstore.agent_def_list().map_err(|e| format!("couldn't read the agents: {e}"))?;
+    let panes = first_pane_by_def(mstore);
+    let held = defs.iter().filter_map(|def| {
+        let block_id = panes.get(&def.id)?;
+        let tasks = owed_by(&claimed, def);
+        if tasks.is_empty() {
+            return None;
+        }
+        let state = crate::backend::agent_state::current_state(mstore, block_id);
+        let reading = read(mstore, block_id, def, &tasks, state, now_ms, false)?;
+        let status = mstore.get::<crate::backend::obj::Block>(block_id).ok().flatten().map(|b| b.meta).unwrap_or_default();
+        let idle = idle_unexplained(&reading, live_phrase::declared_of(&status).as_ref(), now_ms, min_ms)?;
+        let mut nums: Vec<i64> = tasks.iter().map(|t| t.num).collect();
+        nums.dedup();
+        Some(IdleHolder { agent: def.name.clone(), idle_minutes: idle / 60_000, tasks: nums })
+    });
+    Ok(held.collect())
+}
+
 #[cfg(test)]
 #[path = "quiet_watch_tests.rs"]
 mod tests;

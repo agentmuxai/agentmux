@@ -1200,6 +1200,7 @@ const AppQueryFields = (p: { node: FlowNode; update: (patch: Record<string, unkn
                 >
                     <option value="muxbus">MuxBus</option>
                     <option value="agents">{t("drone.query.agents")}</option>
+                    <option value="peer_agents">{t("drone.query.peerAgents")}</option>
                     <option value="agent">{t("drone.query.agent")}</option>
                     <option value="tasks">{t("drone.query.tasks")}</option>
                     <option value="lan_peers">{t("drone.query.lanPeers")}</option>
@@ -1208,6 +1209,9 @@ const AppQueryFields = (p: { node: FlowNode; update: (patch: Record<string, unkn
                     <option value="presence">{t("drone.node.queryPresence")}</option>
                 </NodeSelect>
             </NodeField>
+            <Show when={query() === "agents"}>
+                <NodeText node={p.node} update={p.update} label={t("drone.field.idleMinutes")} key="idle_minutes" description={t("drone.field.idleMinutesHint")} />
+            </Show>
             <Show when={query() === "agent"}>
                 <NodeAgent node={p.node} update={p.update} label={t("drone.field.agent")} key="agent" description={t("drone.field.agentHint")} />
             </Show>

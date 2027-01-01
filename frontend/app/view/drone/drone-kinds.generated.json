@@ -241,6 +241,7 @@
           "choices": [
             "muxbus",
             "agents",
+            "peer_agents",
             "agents_selected",
             "agent",
             "tasks",
@@ -342,6 +343,14 @@
           "name": "after",
           "required": false,
           "title": "After"
+        },
+        {
+          "choices": [],
+          "description": "For query agents: how many minutes an agent holding a claimed task is idle before idle_holding lists it (default 120).",
+          "fixed": false,
+          "name": "idle_minutes",
+          "required": false,
+          "title": "Idle minutes"
         },
         {
           "choices": [],
