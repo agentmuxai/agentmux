@@ -22,7 +22,8 @@ import {
     LayoutTreeSplitVerticalAction,
 } from "@/layout/lib/types";
 import { isEffectivelyMinimized } from "@/layout/lib/layoutInvariants";
-import { MinNodeSizePx } from "@/layout/lib/layoutResize";
+import { FlexDirection } from "@/layout/lib/types";
+import { isBrowserBlock, minExtentPx } from "@/layout/lib/layoutResize";
 import { takeFloatRequest } from "./float-modifier";
 import { notePaneOpen } from "./pane-open-marks";
 import { pinPane, unpinPane } from "./pin-actions";
@@ -46,17 +47,18 @@ interface SplitCandidate {
 export function bestFitSplitOrientation(
     rect: Pick<Dimensions, "width" | "height">,
     gapPx: number,
-    minSizePx: number
+    minWidthPx: number,
+    minHeightPx = minWidthPx
 ): SplitOrientation {
     const candidates: SplitCandidate[] = [
         {
             orientation: "horizontal",
-            usable: (rect.width - gapPx) / 2 >= minSizePx && rect.height >= minSizePx,
+            usable: (rect.width - gapPx) / 2 >= minWidthPx && rect.height >= minHeightPx,
             ...splitQuality((rect.width - gapPx) / 2, rect.height),
         },
         {
             orientation: "vertical",
-            usable: rect.width >= minSizePx && (rect.height - gapPx) / 2 >= minSizePx,
+            usable: rect.width >= minWidthPx && (rect.height - gapPx) / 2 >= minHeightPx,
             ...splitQuality(rect.width, (rect.height - gapPx) / 2),
         },
     ];
@@ -89,15 +91,19 @@ export async function createNewAgentBlock(blockDef: BlockDef): Promise<string> {
         return createBlock(blockDef, false, false, floatRequested);
     }
 
-    const orientation = bestFitSplitOrientation(targetRect, layoutModel.gapSizePx(), MinNodeSizePx);
-    if (orientation === "horizontal") return createBlockSplitHorizontally(blockDef, targetBlockId, "after");
-    return createBlockSplitVertically(blockDef, targetBlockId, "after");
+    const gapPx = layoutModel.gapSizePx();
+    const minWidthPx = minExtentPx(targetNode, FlexDirection.Row, isBrowserBlock, gapPx);
+    const minHeightPx = minExtentPx(targetNode, FlexDirection.Column, isBrowserBlock, gapPx);
+    const orientation = bestFitSplitOrientation(targetRect, gapPx, minWidthPx, minHeightPx);
+    if (orientation === "horizontal") return createBlockSplitHorizontally(blockDef, targetBlockId, "after", 0.5);
+    return createBlockSplitVertically(blockDef, targetBlockId, "after", 0.5);
 }
 
 export async function createBlockSplitHorizontally(
     blockDef: BlockDef,
     targetBlockId: string,
-    position: "before" | "after"
+    position: "before" | "after",
+    sizeFraction?: number
 ): Promise<string> {
     const layoutModel = getLayoutModelForStaticTab();
     // Before the block exists: a target that is not a pane of the showing tab (the pinned pane of another tab, drawn over it) must not leave a block behind.
@@ -114,6 +120,7 @@ export async function createBlockSplitHorizontally(
         newNode: newLayoutNode(undefined, undefined, undefined, { blockId: newBlockId }),
         position,
         focused: true,
+        sizeFraction,
     };
     layoutModel.treeReducer(splitAction);
     return newBlockId;
@@ -122,7 +129,8 @@ export async function createBlockSplitHorizontally(
 export async function createBlockSplitVertically(
     blockDef: BlockDef,
     targetBlockId: string,
-    position: "before" | "after"
+    position: "before" | "after",
+    sizeFraction?: number
 ): Promise<string> {
     const layoutModel = getLayoutModelForStaticTab();
     // Before the block exists: a target that is not a pane of the showing tab (the pinned pane of another tab, drawn over it) must not leave a block behind.
@@ -139,6 +147,7 @@ export async function createBlockSplitVertically(
         newNode: newLayoutNode(undefined, undefined, undefined, { blockId: newBlockId }),
         position,
         focused: true,
+        sizeFraction,
     };
     layoutModel.treeReducer(splitAction);
     return newBlockId;

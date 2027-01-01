@@ -4,12 +4,17 @@ const h = vi.hoisted(() => ({
     treeReducer: vi.fn(),
     createBlockService: vi.fn((..._args: unknown[]) => Promise.resolve("new-1")),
     focused: null as { id: string; data: { blockId: string } } | null,
-    targetNode: null as { id: string; minimized?: boolean } | null,
+    targetNode: null as { id: string; minimized?: boolean; data?: { blockId?: string } } | null,
     rect: undefined as { width: number; height: number } | undefined,
     magnifiedNodeId: undefined as string | undefined,
     floatRequested: false,
+    browser: false,
     openFloating: vi.fn(() => Promise.resolve("floating-1")),
     notePaneOpen: vi.fn(),
+    minExtentPx: vi.fn((node: { data?: { blockId?: string } }, axis: string) => {
+        if (h.browser && node.data?.blockId === "browser" && axis === "row") return 253;
+        return 128;
+    }),
 }));
 
 vi.mock("@/layout/index", () => ({
@@ -25,6 +30,7 @@ vi.mock("@/layout/index", () => ({
     newLayoutNode: () => ({}),
 }));
 vi.mock("@/layout/lib/types", () => ({
+    FlexDirection: { Row: "row", Column: "column" },
     DefaultNodeSize: 10,
     LayoutTreeActionType: {
         ComputeMove: "computemove",
@@ -52,6 +58,10 @@ vi.mock("@/layout/lib/types", () => ({
         StackActivate: "stackactivate",
     },
 }));
+vi.mock("@/layout/lib/layoutResize", () => ({
+    isBrowserBlock: vi.fn(),
+    minExtentPx: (...args: unknown[]) => h.minExtentPx(args[0] as { data?: { blockId?: string } }, String(args[1])),
+}));
 vi.mock("./services", () => ({ ObjectService: { CreateBlock: (...args: unknown[]) => h.createBlockService(...args) } }));
 vi.mock("./shortcuts-recent", () => ({ recordBlockOpened: vi.fn() }));
 vi.mock("./pane-open-marks", () => ({
@@ -71,6 +81,7 @@ beforeEach(() => {
     h.rect = { width: 1000, height: 600 };
     h.magnifiedNodeId = undefined;
     h.floatRequested = false;
+    h.browser = false;
     vi.clearAllMocks();
 });
 
@@ -88,13 +99,39 @@ describe("best-fit New Agent placement", () => {
         expect(bestFitSplitOrientation({ width: 80, height: 80 }, 3, 128)).toBe("horizontal");
     });
 
+    it("uses separate width and height floors for browser panes", () => {
+        expect(bestFitSplitOrientation({ width: 450, height: 400 }, 3, 253, 128)).toBe("vertical");
+        expect(bestFitSplitOrientation({ width: 450, height: 400 }, 3, 128, 128)).toBe("horizontal");
+    });
+
     it("splits the focused pane and focuses the created block", async () => {
         await createNewAgentBlock(def);
         expect(h.createBlockService).toHaveBeenCalledOnce();
         expect(h.treeReducer).toHaveBeenCalledWith(
-            expect.objectContaining({ type: "sh", targetNodeId: "node-1", position: "after", focused: true })
+            expect.objectContaining({
+                type: "sh",
+                targetNodeId: "node-1",
+                position: "after",
+                focused: true,
+                sizeFraction: 0.5,
+            })
         );
         expect(h.notePaneOpen).toHaveBeenCalledWith("new-1", expect.any(Number));
+    });
+
+    it("uses a browser width floor when choosing the split", async () => {
+        h.browser = true;
+        h.targetNode = { id: "node-1", data: { blockId: "browser" } };
+        h.rect = { width: 450, height: 400 };
+        await createNewAgentBlock(def);
+        expect(h.treeReducer).toHaveBeenCalledWith(expect.objectContaining({ type: "sv", sizeFraction: 0.5 }));
+    });
+
+    it("keeps a terminal's equal floors eligible for a left/right split", async () => {
+        h.targetNode = { id: "node-1", data: { blockId: "terminal" } };
+        h.rect = { width: 450, height: 400 };
+        await createNewAgentBlock(def);
+        expect(h.treeReducer).toHaveBeenCalledWith(expect.objectContaining({ type: "sh", sizeFraction: 0.5 }));
     });
 
     it("falls back to the existing placement when the anchor is absent", async () => {
