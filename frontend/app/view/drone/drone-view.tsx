@@ -1219,6 +1219,7 @@ const AppQueryFields = (p: { node: FlowNode; update: (patch: Record<string, unkn
                 <NodeText node={p.node} update={p.update} label={t("drone.field.holder")} key="holder" description={t("drone.field.holderHint")} />
                 <NodeText node={p.node} update={p.update} label={t("drone.field.state")} key="state" description={t("drone.field.stateHint")} />
                 <NodeText node={p.node} update={p.update} label={t("drone.field.prLink")} key="pr" description={t("drone.field.prLinkHint")} />
+                <NodeText node={p.node} update={p.update} label={t("drone.field.board")} key="board" description={t("drone.field.boardFilterHint")} />
             </Show>
             <Show when={query() === "jobs"}>
                 <NodeText node={p.node} update={p.update} label={t("drone.field.job")} key="job" description={t("drone.field.jobHint")} />

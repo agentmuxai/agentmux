@@ -223,6 +223,7 @@ const APP_QUERY: &[Param] = &[
     p("holder", Ty::Text, "Held by", "For query tasks: only the tasks this agent holds.").default(r#""""#),
     p("state", Ty::Text, "State", "For query tasks or runs: only this state.").default(r#""""#),
     p("pr", Ty::Text, "Pull request", "For query tasks: only the task with this pull request.").default(r#""""#),
+    p("board", Ty::Text, "Board", "For query tasks: only this board's tasks, by name or slug. Without it the newest tasks of every board are listed, and the limit can cut an old one off."),
     p("idle_days", Ty::Any, "Idle days", "For query tasks: only tasks nobody has updated for this many days (a number, or text such as {{param.days}}); the longest untouched come first. Each task in the answer says its board, target_agent (who it is for), holder, branch, pr, pr_merged_at and pr_released_in (what srv knows of the PR), note (the head of the holder's last note, 300 characters), updated_at and idle_days."),
     p("after", Ty::Text, "After", "For query tasks with idle days: the `next` of an earlier answer, to read the page that follows it. An answer's `next` is empty when nothing follows.").default(r#""""#),
     p("idle_minutes", Ty::Any, "Idle minutes", "For query agents: how many minutes an agent holding a claimed task is idle before idle_holding lists it (default 120)."),

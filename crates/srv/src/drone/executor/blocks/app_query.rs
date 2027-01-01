@@ -119,6 +119,8 @@ pub(crate) struct TaskFilter {
     pub holder: String,
     pub state: String,
     pub pr: String,
+    /// A board's name or slug; empty is every board.
+    pub board: String,
     /// Only the tasks nobody has touched for this many days; 0 asks no such thing.
     pub idle_days: u64,
     pub limit: usize,
@@ -215,13 +217,17 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
             let now = agentmux_common::time::now_ms() as i64;
             let since = now - FINISHED_WINDOW_DAYS * 24 * 3_600_000;
             tokio::task::spawn_blocking(move || {
+                let board = match filter.board.as_str() {
+                    "" => None,
+                    key => Some(store.work_board_resolve(Some(key), now).map_err(|e| format!("app query: no board to read: {e}"))?.id),
+                };
                 // An idle query reads one more than it returns, to know whether a page follows.
-                let found = store.work_board_match(&filter.matching(now), since, filter.limit + usize::from(filter.idle_days > 0), now);
-                found.map(|tasks| tasks_answer(&tasks, &filter, now))
+                let limit = filter.limit + usize::from(filter.idle_days > 0);
+                let found = store.work_board_match_in(board.as_deref(), &filter.matching(now), since, limit, now);
+                found.map(|tasks| tasks_answer(&tasks, &filter, now)).map_err(|e| format!("app query: couldn't read the tasks: {e}"))
             })
             .await
             .map_err(|e| format!("app query: {e}"))?
-            .map_err(|e| format!("app query: couldn't read the tasks: {e}"))
         }
     }
 }
@@ -288,7 +294,7 @@ pub(crate) fn plan(node: &FlowNode, scope: &ExecutionScope) -> Result<Query, Str
                 Some(n) => (n as usize).clamp(1, MAX_LIMIT),
                 None => DEFAULT_LIMIT,
             };
-            no_filter_from_nothing(node, scope, &["holder", "state", "pr", "idle_days"])?;
+            no_filter_from_nothing(node, scope, &["holder", "state", "pr", "board", "idle_days"])?;
             let resolved = |key: &str| scope.resolve(text(key)).trim().to_string();
             // A whole number of days, or the text of one (a template's setting arrives as text). Anything else is an error: a value
             // quietly read as 0 would ask for no filter, and the nudge would list every task as stale.
@@ -302,7 +308,7 @@ pub(crate) fn plan(node: &FlowNode, scope: &ExecutionScope) -> Result<Query, Str
                 Some(other) => return Err(idle_days_error(&other.to_string())),
             };
             let page = page_of(text("after"), scope, idle_days)?;
-            Ok(Query::Tasks(TaskFilter { holder: resolved("holder"), state: resolved("state"), pr: resolved("pr"), idle_days, limit, page }))
+            Ok(Query::Tasks(TaskFilter { holder: resolved("holder"), state: resolved("state"), pr: resolved("pr"), board: resolved("board"), idle_days, limit, page }))
         }
         "lan_peers" => Ok(Query::LanPeers),
         "runs" | "jobs" => {
@@ -804,7 +810,7 @@ mod tests {
         let q = plan(&node(json!({ "query": "tasks", "pr": "{{trigger.url}}", "state": "claimed", "limit": 9999 })), &s).unwrap();
         assert_eq!(
             q,
-            Query::Tasks(TaskFilter { holder: String::new(), state: "claimed".to_string(), pr: "https://github.com/o/r/pull/7".to_string(), idle_days: 0, limit: MAX_LIMIT, page: Page::First })
+            Query::Tasks(TaskFilter { holder: String::new(), state: "claimed".to_string(), pr: "https://github.com/o/r/pull/7".to_string(), board: String::new(), idle_days: 0, limit: MAX_LIMIT, page: Page::First })
         );
         let q = plan(&node(json!({ "query": "tasks" })), &s).unwrap();
         assert_eq!(q, Query::Tasks(TaskFilter { limit: DEFAULT_LIMIT, ..Default::default() }));

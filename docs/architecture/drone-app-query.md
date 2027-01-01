@@ -28,7 +28,7 @@ Code: [`app_query.rs`](../../crates/srv/src/drone/executor/blocks/app_query.rs).
   * `agent`, `job`, `entry`   the agent's, the job's or the Memory entry's name (a job's or an entry's id
               works too). Never a `{{reference}}`: a value from outside must not pick whose state the
               graph reads (§6.2).
-  * `holder`, `state`, `pr`   task filters. They only find tasks, so each may be built from a
+  * `holder`, `state`, `pr`, `board`   task filters. They only find tasks, so each may be built from a
               `{{reference}}` (a PR url from the trigger). `pr` matches a task's PR link exactly.
   * `repo`, `path`, `branch`   the `presence` filters. They only find who is working there, so each may be
               built from a `{{reference}}`.

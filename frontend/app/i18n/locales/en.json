@@ -10345,6 +10345,7 @@
     "drone.field.for": "For",
     "drone.field.forHint": "an agent's id; empty is the backlog",
     "drone.field.board": "Board",
+    "drone.field.boardFilterHint": "Only this board's tasks, by name or slug. Empty means every board.",
     "drone.field.boardHint": "the board the task is filed on, by name or slug; empty is the default board",
     "drone.field.key": "Key",
     "drone.field.keyHint": "one task per key, e.g. {{a.workflow}}",
