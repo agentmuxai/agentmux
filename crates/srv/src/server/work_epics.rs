@@ -26,8 +26,14 @@ type Reply = (StatusCode, Json<Value>);
 /// The history's name and actor kind for the person's own moves.
 const OPERATOR: &str = "operator";
 
-/// The asking agent's id and UID, as `viewer` gives them; none is the person's own side, which sees every epic.
+/// The asking agent's id and UID, as [`asker`] gives them; none is the person's own side, which sees every epic.
 pub(super) type Who = Option<(String, String)>;
+
+/// Who asks, for epics. A token's agent that isn't running (starting, stopping, no pane) is that agent by its UID,
+/// never the person.
+pub(super) fn asker(state: &AppState, caller: Option<&Caller>) -> Who {
+    super::work_tasks::viewer(state, caller).or_else(|| Some((String::new(), caller?.uid()?.to_string())))
+}
 
 /// The most held tasks looked through for a follow-up's epic.
 const HELD_LIMIT: usize = 500;
@@ -98,8 +104,8 @@ fn create(state: &AppState, req: &EnqueueRequest, caller: Option<&Caller>) -> Re
         Ok(points) => points,
         Err(why) => return refuse(StatusCode::BAD_REQUEST, why),
     };
-    let who = super::work_tasks::viewer(state, caller);
-    let by = who.as_ref().map(|(id, _)| id.clone()).unwrap_or_else(|| req.created_by.clone());
+    let who = asker(state, caller);
+    let by = who.map(|(id, _)| id).filter(|id| !id.is_empty()).unwrap_or_else(|| req.created_by.clone());
     let new = NewEpic {
         name: req.title.trim().to_string(),
         goal: req.payload.trim().to_string(),
@@ -146,7 +152,7 @@ pub(super) fn wanted(
             _ => Ok(none),
         };
     }
-    let who = super::work_tasks::viewer(state, caller);
+    let who = asker(state, caller);
     let now = now_ms();
     match asked {
         Some(a) if a.eq_ignore_ascii_case("none") => Ok(none),
@@ -163,7 +169,8 @@ pub(super) fn wanted(
     }
 }
 
-/// A task filed by an agent that holds one task in an epic, on the same board, goes into that epic.
+/// A task filed by an agent goes into the epic of the tasks it holds on that board, when those that are in an epic are
+/// all in one.
 fn follow_up(state: &AppState, who: &Who, board_id: &str, now: i64) -> Joins {
     let Some((id, uid)) = who else { return Joins { num: None, unread: false } };
     let held = [work_state::CLAIMED, work_state::BLOCKED].into_iter().try_fold(Vec::new(), |mut held, s| {
@@ -195,8 +202,8 @@ impl Joins {
             body["epic_error"] = json!("the epics could not be read, so this task joined none; set it with edit");
         }
         let Some(num) = self.num else { return };
-        let who = super::work_tasks::viewer(state, caller);
-        let actor = who.as_ref().map(|(id, _)| id.as_str()).unwrap_or("agentmux");
+        let who = asker(state, caller);
+        let actor = who.as_ref().map(|(id, _)| id.as_str()).filter(|id| !id.is_empty()).unwrap_or("agentmux");
         let now = now_ms();
         for id in ids {
             if let Err(e) = state.work_store.work_epic_add_task(num, id, now) {
@@ -209,8 +216,24 @@ impl Joins {
         if let Some(first) = ids.first() {
             add_line(state, first, &who, body);
         }
+        if let Some(said) = owner_lost(state, num) {
+            body["epic_note"] = json!(said);
+        }
         super::work_queue::publish_changed(state);
     }
+}
+
+/// For whoever put a task in an epic when its owner can't see that task's board: the epic is then gone for them.
+fn owner_lost(state: &AppState, num: i64) -> Option<String> {
+    let now = now_ms();
+    let epic = state.work_store.work_epic_for(num, EpicReader::Person, now).ok()??.epic;
+    if epic.owner.is_empty() && epic.owner_uid.is_empty() {
+        return None;
+    }
+    let owner = Some((epic.owner, epic.owner_uid));
+    let seen = state.work_store.work_epic_for(num, reader(state, &owner), now).ok()?;
+    let named = epic_ref(num);
+    seen.is_none().then(|| format!("{named} now has a task on a board its owner can't see, so the owner no longer sees it"))
 }
 
 /// `Part of E3: <name>` on a task's `claim` and `get`, for an asker who sees the epic.
@@ -316,10 +339,29 @@ pub(crate) fn person_take_out(state: &AppState, task: &str) -> Result<Value, Str
     Ok(json!({ "id": id, "epic": "none" }))
 }
 
-/// What `edit` leaves for the usual move: the request without its epic part, or the whole answer.
+/// What `edit` leaves for the usual move: the request without its epic part and what that part answered, or the
+/// whole answer.
 pub(super) enum Edited {
-    Pass(Value),
+    Pass(Value, Option<Value>),
     Answer(StatusCode, Value),
+}
+
+/// The answer to the rest of an `edit` whose epic part was done: it says so, done or refused.
+pub(super) fn after_move(rest: Result<Value, String>, moved: Option<Value>) -> Result<Value, String> {
+    let Some(moved) = moved else { return rest };
+    match rest {
+        Ok(mut v) => {
+            if let Some(o) = v.as_object_mut() {
+                for key in ["epic", "epic_note"] {
+                    if let Some(said) = moved.get(key) {
+                        o.insert(key.to_string(), said.clone());
+                    }
+                }
+            }
+            Ok(v)
+        }
+        Err(e) => Err(format!("{e}. The task's epic was changed to {} all the same.", moved["epic"].as_str().unwrap_or("none"))),
+    }
 }
 
 fn answered((status, Json(body)): Reply) -> Edited {
@@ -329,7 +371,7 @@ fn answered((status, Json(body)): Reply) -> Edited {
 /// `Tasks edit` of an epic (`E3`), or of a task's `epic` field.
 pub(super) fn edit(state: &AppState, body: Value, who: (&str, &str)) -> Edited {
     if body["action"] != "edit" {
-        return Edited::Pass(body);
+        return Edited::Pass(body, None);
     }
     let id = match &body["id"] {
         Value::String(s) => s.clone(),
@@ -338,13 +380,13 @@ pub(super) fn edit(state: &AppState, body: Value, who: (&str, &str)) -> Edited {
     if let Some(num) = epic_num(&id) {
         return answered(edit_epic(state, num, &body, who));
     }
-    let Some(mut fields) = body.as_object().cloned() else { return Edited::Pass(body) };
-    let Some(epic) = fields.remove("epic") else { return Edited::Pass(body) };
-    let reply = set_epic(state, &id, epic.as_str().unwrap_or_default(), who);
-    if reply.0 != StatusCode::OK || !changes_more(&fields) {
-        return answered(reply);
+    let Some(mut fields) = body.as_object().cloned() else { return Edited::Pass(body, None) };
+    let Some(epic) = fields.remove("epic") else { return Edited::Pass(body, None) };
+    let (status, Json(answer)) = set_epic(state, &id, epic.as_str().unwrap_or_default(), who);
+    if status != StatusCode::OK || !changes_more(&fields) {
+        return Edited::Answer(status, answer);
     }
-    Edited::Pass(Value::Object(fields))
+    Edited::Pass(Value::Object(fields), Some(answer))
 }
 
 fn changes_more(fields: &Map<String, Value>) -> bool {
@@ -382,6 +424,33 @@ fn edit_epic(state: &AppState, num: i64, body: &Value, who: (&str, &str)) -> Rep
     (StatusCode::OK, Json(json!({ "id": epic_ref(num), "edited": true })))
 }
 
+const MAY_NOT_MOVE: &str = "you may not move this task between epics: its filer, its holder, an epic's owner, a foreman \
+     or a leader may";
+
+/// An epic's owner who neither filed nor holds the task: takes one out of an epic of theirs, and adds one that is in
+/// no epic, or in another of theirs.
+fn may_as_owner(
+    state: &AppState,
+    asker: &Who,
+    who: (&str, &str),
+    current: Option<i64>,
+    target: Option<i64>,
+) -> Result<bool, StoreError> {
+    let mine = |num: i64| -> Result<bool, StoreError> {
+        let seen = state.work_store.work_epic_for(num, reader(state, asker), now_ms())?;
+        Ok(seen.is_some_and(|s| owns(&s.epic, who)))
+    };
+    let from = match current {
+        Some(num) => mine(num)?,
+        None => target.is_some(),
+    };
+    let to = match target {
+        Some(num) => mine(num)?,
+        None => true,
+    };
+    Ok(from && to)
+}
+
 /// Move a task into an epic, or out of one. Its owner, a foreman or a leader may; any other agent only for a
 /// task it filed or holds.
 fn set_epic(state: &AppState, task: &str, to: &str, who: (&str, &str)) -> Reply {
@@ -410,17 +479,19 @@ fn set_epic(state: &AppState, task: &str, to: &str, who: (&str, &str)) -> Reply 
         Ok(c) => c,
         Err(e) => return unread(e),
     };
-    // The epic it leaves and the one it joins: each must be the asker's to see, and to change.
-    for num in [current, target].into_iter().flatten() {
-        let seen = match state.work_store.work_epic_for(num, reader(state, &asker), now) {
-            Ok(Some(s)) => s,
-            Ok(None) if Some(num) == target => return no_epic(num),
-            // It sits in an epic the asker can't see: nothing about that may show.
-            Ok(None) => continue,
+    // One refusal, whatever holds the task: an answer that differed for a task in a hidden epic would tell of it.
+    if !(its || leads(state, who.1)) {
+        match may_as_owner(state, &asker, who, current, target) {
+            Ok(true) => {}
+            Ok(false) => return refuse(StatusCode::FORBIDDEN, MAY_NOT_MOVE),
             Err(e) => return unread(e),
-        };
-        if !(its || owns(&seen.epic, who) || leads(state, who.1)) {
-            return refuse(StatusCode::FORBIDDEN, "you may move only a task you filed or hold into or out of an epic");
+        }
+    }
+    if let Some(num) = target {
+        match state.work_store.work_epic_for(num, reader(state, &asker), now) {
+            Ok(Some(_)) => {}
+            Ok(None) => return no_epic(num),
+            Err(e) => return unread(e),
         }
     }
     let done = match target {
@@ -439,7 +510,11 @@ fn set_epic(state: &AppState, task: &str, to: &str, who: (&str, &str)) -> Reply 
         }
     }
     super::work_queue::publish_changed(state);
-    (StatusCode::OK, Json(json!({ "id": id, "epic": target.map(epic_ref).unwrap_or_else(|| "none".to_string()) })))
+    let mut answer = json!({ "id": id, "epic": target.map(epic_ref).unwrap_or_else(|| "none".to_string()) });
+    if let Some(said) = target.and_then(|num| owner_lost(state, num)) {
+        answer["epic_note"] = json!(said);
+    }
+    (StatusCode::OK, Json(answer))
 }
 
 #[cfg(test)]

@@ -74,6 +74,9 @@ async fn remote(host: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<Strin
             let title = params["title"].as_str().unwrap_or("").chars().take(60).collect::<String>();
             ("tasks.enqueue", params, format!("Tasks enqueue: {title}"))
         }
+        Some("list") if str_arg(arguments, "epic").is_some() => {
+            anyhow::bail!("Tasks list: an epic belongs to this computer and can't be used with host")
+        }
         Some("list") => ("tasks.list", list_params(arguments), "Tasks list".to_string()),
         other => anyhow::bail!(
             "Tasks: with host only enqueue and list run on another machine (you asked for {other:?}); leave host out to act on this machine's board"

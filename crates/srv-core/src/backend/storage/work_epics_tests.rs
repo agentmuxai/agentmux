@@ -111,3 +111,25 @@ fn a_task_moved_to_another_board_stays_one_task_of_its_epic() {
     assert_eq!((seen.todo, seen.done, seen.task_ids), (1, 0, vec![moved.id.clone()]));
     assert_eq!(s.work_epic_of("a").unwrap(), None);
 }
+
+#[test]
+fn a_deleted_boards_tasks_leave_their_epic_hidden() {
+    let (s, _dir) = store();
+    let edit = BoardEdit { name: Some("Secret".into()), agents: Some(vec!["insider".into()]), ..Default::default() };
+    let board = s.work_board_create(&edit, "operator", 1).unwrap();
+    task(&s, "gone", &board.id);
+    task(&s, "older", &board.id);
+    let (here, older) = (epic(&s, "Deleted here"), epic(&s, "Deleted by an older build"));
+    s.work_epic_add_task(here, "gone", 20).unwrap();
+    s.work_epic_add_task(older, "older", 20).unwrap();
+    // An older AgentMux sharing the store removes the task and leaves the link.
+    {
+        let conn = s.conn().lock().unwrap();
+        conn.execute("DELETE FROM db_work_cards WHERE work_id = 'older'", []).unwrap();
+        conn.execute("DELETE FROM db_work_queue WHERE id = 'older'", []).unwrap();
+    }
+    s.work_board_remove_seeded(&board.id, &["gone".to_string()]).unwrap();
+    for num in [here, older] {
+        assert!(s.work_epic_for(num, OUTSIDER, 30).unwrap().is_none(), "epic {num}");
+    }
+}

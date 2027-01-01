@@ -651,7 +651,7 @@ async fn run_work_edit(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Resul
         let cleared = if v.get("target_cleared").and_then(|c| c.as_bool()) == Some(true) { " Its target agent is not on that board's agent list, so it is for anyone now." } else { "" };
         return Ok(format!("Task {from} moved to {to} (the original is closed pointing to it).{dropped}{cleared}"));
     }
-    Ok(format!("Task {}: {action} done.{}", shown_id(id), taken_with(&v)))
+    Ok(format!("Task {}: {action} done.{}{}", shown_id(id), taken_with(&v), work_epics::note(&v)))
 }
 
 async fn run_work_list(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {

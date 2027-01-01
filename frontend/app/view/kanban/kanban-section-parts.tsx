@@ -286,6 +286,7 @@ export function OpenDrawer(props: Part): JSX.Element {
                     onOpenAgent={s.openAgent}
                     onOpenTask={s.openById}
                     epic={s.epics.epics()?.find((e) => e.task_ids.includes(t().id))}
+                    epicUnread={!!s.epics.error()}
                     onEpicChanged={s.epics.reload}
                     place={s.linked()?.id === t().id ? s.linked() : null}
                     onPlaced={() => s.setLinked(null)}

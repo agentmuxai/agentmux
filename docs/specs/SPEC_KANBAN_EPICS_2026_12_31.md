@@ -26,12 +26,12 @@ A large board says what each task is doing, not what the work is for. An **epic*
 
 - `epic` on `Tasks enqueue` and `edit`: an epic's ref (`E3`) or `none`.
 - `enqueue` with `kind: "epic"` makes one (title, payload as the goal, `done_when`, `target_agent` as owner) and answers `E3`. `get`, `edit`, `submit`, `accept`, `send_back` and `list` take `E3`.
-- **Follow-ups join by themselves:** a task filed by an agent that holds one task in an epic, on the same board, goes into that epic. The answer says so, and `epic: "none"` leaves it out. A side finding that doesn't belong shows in "+N added" and comes out with one click.
+- **Follow-ups join by themselves:** a task filed by an agent goes into the epic of the tasks it holds on that board, when those that are in an epic are all in one. The answer says so, and `epic: "none"` leaves it out. A side finding that doesn't belong shows in "+N added" and comes out with one click.
 - **Cost:** `claim` and `get` of a task in an epic add one line, `Part of E3: <name>`. The goal and points are read only with `get E3`. Nothing else changes for a task with no epic.
 
 ## Who sees one, and who changes it
 
-Boards can be limited to some agents, and an outside assistant sees only its own. So a reader sees an epic only if it can see every board the epic's tasks are on. Otherwise it gets no claim line, `get E3` answers that there is no such epic, no list shows it, and its follow-ups don't join. An epic with no task yet is seen by its owner, its maker, foremen and leaders. One test covers this.
+Boards can be limited to some agents, and an outside assistant sees only its own. So a reader sees an epic only if it can see every board the epic's tasks are on. Otherwise it gets no claim line, `get E3` answers that there is no such epic, no list shows it, and its follow-ups don't join. An epic with no task yet is seen by its owner, its maker, foremen and leaders. A task put on a board the epic's owner can't see takes the epic from its owner, and whoever puts it there is told. One test covers this.
 
 | | owner | foreman, leaders | other agents | person |
 |---|---|---|---|---|

@@ -24,6 +24,8 @@ struct Api {
 const LEAD: &str = "epic-lead";
 const OUT: &str = "epic-out";
 const WORKER: &str = "epic-worker";
+/// Holds a token and isn't running.
+const IDLE: &str = "epic-idle";
 
 /// All three run, as a real caller does; [`LEAD`] holds a leader's seat.
 fn api() -> Api {
@@ -55,6 +57,17 @@ async fn send(api: &Api, agent: &str, method: &str, uri: &str, body: Value) -> (
     (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
 }
 
+/// A board only [`LEAD`] sees.
+fn secret_board(api: &Api) {
+    let secret = BoardsRequest {
+        action: "create".into(),
+        name: Some("Secret".into()),
+        agents: Some(vec![LEAD.into()]),
+        ..Default::default()
+    };
+    board_act(&api.state, None, "operator", secret).unwrap();
+}
+
 async fn file(api: &Api, agent: &str, extra: Value) -> (StatusCode, Value) {
     let mut body = json!({ "created_by": agent, "title": "t", "payload": "p" });
     body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
@@ -78,13 +91,7 @@ async fn edit(api: &Api, agent: &str, id: &str, mut fields: Value) -> (StatusCod
 #[tokio::test]
 async fn an_agent_that_cant_see_every_board_of_an_epic_learns_nothing_of_it() {
     let api = api();
-    let secret = BoardsRequest {
-        action: "create".into(),
-        name: Some("Secret".into()),
-        agents: Some(vec![LEAD.into()]),
-        ..Default::default()
-    };
-    board_act(&api.state, None, "operator", secret).unwrap();
+    secret_board(&api);
     let (s, v) = file(&api, LEAD, json!({ "kind": "epic", "title": "Hidden goal" })).await;
     assert_eq!((s, v["epic"].as_str()), (StatusCode::OK, Some("E1")), "{v}");
     let (_, open) = file(&api, LEAD, json!({ "epic": "E1" })).await;
@@ -92,8 +99,13 @@ async fn an_agent_that_cant_see_every_board_of_an_epic_learns_nothing_of_it() {
     assert_eq!(s, StatusCode::OK, "{hidden}");
     let num = open["num"].as_i64().unwrap();
 
-    let (s, listed) = get(&api, OUT, "/agentmux/work?epic=all").await;
-    assert_eq!((s, listed["epics"].clone()), (StatusCode::OK, json!([])), "{listed}");
+    // Running or not: a token's agent is never read as the person.
+    for agent in [OUT, IDLE] {
+        let (s, listed) = get(&api, agent, "/agentmux/work?epic=all").await;
+        assert_eq!((s, listed["epics"].clone()), (StatusCode::OK, json!([])), "{listed}");
+        let (s, v) = get(&api, agent, "/agentmux/work/E1").await;
+        assert_eq!((s, v["error"].as_str()), (StatusCode::NOT_FOUND, Some("no epic E1")), "{v}");
+    }
     for uri in ["/agentmux/work/E1", "/agentmux/work?epic=E1"] {
         let (s, v) = get(&api, OUT, uri).await;
         assert_eq!((s, v["error"].as_str()), (StatusCode::NOT_FOUND, Some("no epic E1")), "{uri}: {v}");
@@ -146,6 +158,35 @@ async fn a_leader_makes_and_edits_and_another_agent_moves_only_its_own_task() {
     super::person_create(&api.state, "From the Kanban", "", None, (String::new(), String::new())).unwrap();
     let (s, v) = get(&api, WORKER, "/agentmux/work/E2").await;
     assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
-    let (s, v) = edit(&api, LEAD, &id(&loose), json!({ "epic": "E2" })).await;
-    assert_eq!(s, StatusCode::OK, "{v}");
+    // The rest of that edit is refused: the answer says the epic was changed all the same.
+    let (s, v) = edit(&api, LEAD, &id(&loose), json!({ "epic": "E2", "after": ["nope"] })).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    assert!(v["error"].as_str().is_some_and(|e| e.contains("changed to E2")), "{v}");
+
+    // A task on a board the owner can't see takes the epic from its owner: whoever puts it there is told.
+    secret_board(&api);
+    let (_, made) = file(&api, LEAD, json!({ "kind": "epic", "title": "Owned", "target_agent": OUT })).await;
+    assert_eq!(made["epic"].as_str(), Some("E3"), "{made}");
+    let (_, there) = file(&api, LEAD, json!({ "epic": "E3", "board": "secret" })).await;
+    assert!(there["epic_note"].as_str().is_some_and(|n| n.contains("its owner can't see")), "{there}");
+    let (s, v) = get(&api, OUT, "/agentmux/work/E3").await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
+}
+
+#[tokio::test]
+async fn a_task_you_may_not_move_answers_the_same_in_a_hidden_epic_and_in_none() {
+    let api = api();
+    secret_board(&api);
+    file(&api, LEAD, json!({ "kind": "epic", "title": "Hidden goal" })).await;
+    let (_, inside) = file(&api, LEAD, json!({ "epic": "E1" })).await;
+    file(&api, LEAD, json!({ "epic": "E1", "board": "secret" })).await;
+    let (_, loose) = file(&api, LEAD, json!({})).await;
+
+    let id = |v: &Value| v["num"].as_i64().unwrap().to_string();
+    let in_hidden = edit(&api, WORKER, &id(&inside), json!({ "epic": "none" })).await;
+    let in_none = edit(&api, WORKER, &id(&loose), json!({ "epic": "none" })).await;
+    assert_eq!(in_hidden.0, StatusCode::FORBIDDEN, "{}", in_hidden.1);
+    assert_eq!(in_hidden, in_none);
+    let (_, seen) = get(&api, LEAD, "/agentmux/work/E1").await;
+    assert_eq!(seen["tasks"].as_array().map(Vec::len), Some(2), "{seen}");
 }

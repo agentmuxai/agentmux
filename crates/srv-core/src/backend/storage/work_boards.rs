@@ -988,6 +988,7 @@ fn purge_task(conn: &Connection, work_id: &str) -> Result<(), StoreError> {
         "DELETE FROM db_work_docs WHERE work_id = ?1",
         "DELETE FROM db_work_media WHERE work_id = ?1",
         "DELETE FROM db_work_ui WHERE work_id = ?1",
+        "DELETE FROM db_work_card_epics WHERE work_id = ?1",
         "DELETE FROM db_work_cards WHERE work_id = ?1",
         "DELETE FROM db_work_queue WHERE id = ?1",
     ] {

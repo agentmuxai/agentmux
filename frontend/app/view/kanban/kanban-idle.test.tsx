@@ -24,7 +24,9 @@ const h = vi.hoisted(() => ({
 
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
-        KanbanListCommand: async (_c: unknown, req: { since?: number }) => {
+        KanbanListCommand: async (_c: unknown, req: { since?: number; epics_only?: boolean }) => {
+            // The epics are read beside the board; only the board's reads are counted here.
+            if (req.epics_only) return {};
             h.reads++;
             return h.answer(req);
         },

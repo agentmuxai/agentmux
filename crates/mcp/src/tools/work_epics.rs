@@ -14,9 +14,18 @@ fn number(v: &Value, key: &str) -> i64 {
     v.get(key).and_then(Value::as_i64).unwrap_or(0)
 }
 
-/// `Part of E3: <name>` under a task, and the warning when srv could not read the epics.
+fn lines(v: &Value, keys: &[&str]) -> String {
+    keys.iter().map(|k| said(v, k)).filter(|s| !s.is_empty()).map(|s| format!("\n{s}")).collect()
+}
+
+/// `Part of E3: <name>` under a task, and what srv has to say about it.
 pub(super) fn line(v: &Value) -> String {
-    [said(v, "epic"), said(v, "epic_error")].iter().filter(|s| !s.is_empty()).map(|s| format!("\n{s}")).collect()
+    lines(v, &["epic", "epic_error", "epic_note"])
+}
+
+/// What srv has to say about an `edit` that moved a task between epics.
+pub(super) fn note(v: &Value) -> String {
+    lines(v, &["epic_note"])
 }
 
 /// The answer to `enqueue` with `kind: "epic"`; `None` for a task's answer.

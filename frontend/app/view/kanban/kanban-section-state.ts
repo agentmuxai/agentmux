@@ -6,7 +6,7 @@
 // hooks run in the order the section always ran them: the order they subscribe and register effects in
 // is part of what the section does.
 
-import { createEffect, createMemo, createSignal, onCleanup, onMount, type Accessor, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, onMount, type Accessor, untrack, on } from "solid-js";
 
 import { useTick } from "@/app/hook/useTick";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -30,7 +30,7 @@ import { useShownNow } from "./kanban-shown-clock";
 import { parseSort, sameSortStore, withSort, type SortChoice, type SortStore } from "./kanban-sort";
 import { parseCollapsedStages, stagesOfBoard, toggleCollapsedStage, type KanbanStage } from "./kanban-stages";
 import { sameStages } from "./kanban-stages-draft";
-import { useEpics, useKanbanView } from "./kanban-epics";
+import { useEpics, useKanbanView, type KanbanViewName } from "./kanban-epics";
 import { boardSlugOf, defaultSlugOf, infoOf, needsByBoard, resolveBoard, taskForOpenRequestAnywhere, tasksOnLiveBoards } from "./kanban-boards";
 import { KanbanModel } from "./kanban-model";
 import type { KanbanSectionProps } from "./kanban-props";
@@ -337,9 +337,8 @@ function useShownStages(
 export function createKanbanSection(props: SectionProps) {
     const { wanted, select } = useSelectedBoard(props);
     const model = useBoardModel(props, wanted);
-    const epics = useEpics(() => model.everything(), () => props.visible);
-    const { view, setView } = useKanbanView(epics, () => props.view, (v) => props.onView?.(v));
-    const { pickedEpic, pickEpic, epicTasks, epicBoard } = usePickedEpic(model, epics);
+    const { waits, setWaits } = useWaitsFilter(props);
+    const { epics, view, setView, pickedEpic, pickEpic, epicTasks, epicBoard } = useEpicViews(props, model, waits, setWaits);
     const { stages, stagesReady } = useShownStages(model, wanted, pickedEpic, epicBoard);
     // The shared 10 s tick stops while the window is hidden and keeps running while watched (attention's
     // contract), waits while the person types, and is not read while the pane is hidden. The cards memoize their age
@@ -349,7 +348,6 @@ export function createKanbanSection(props: SectionProps) {
     const { bindContainer, narrow } = useNarrow();
     const [query, setQuery] = createSignal("");
     const [repo, setRepo] = createSignal("");
-    const { waits, setWaits } = useWaitsFilter(props);
     // "Reports to …" (SPEC_AGENT_SEATS_IN_THE_UI_2026_10_23.md §4): the owner's seat names its lead.
     const [lead, setLead] = createSignal("");
     const seats = useSeatIndex();
@@ -366,7 +364,9 @@ export function createKanbanSection(props: SectionProps) {
     const { folded, fold } = useFoldedLanes();
     const reviewLimit = () => reviewLimitOf(settingsAtom() as unknown as Record<string, unknown>);
 
-    const { openTask, remember } = useOpenTask(model, () => model.board(), openId);
+    // An opened epic's tasks are on any board, so what looks a task up then looks in all of them.
+    const looked = () => (pickedEpic() ? model.everything() : model.board());
+    const { openTask, remember } = useOpenTask(model, looked, openId);
     const { linked, setLinked } = useOpenRequest(props, model, select, setOpenId, remember);
 
     const board = () => model.board();
@@ -394,7 +394,7 @@ export function createKanbanSection(props: SectionProps) {
                 taskReportsTo(seats(), t, lead())
         )
     );
-    const holding = holdingOn(board);
+    const holding = holdingOn(looked);
     const untracked = listMemo(() =>
         // Untracked work is no task's, so no epic's.
         showUntracked() && !pickedEpic()
@@ -404,8 +404,11 @@ export function createKanbanSection(props: SectionProps) {
             : []
     );
     const laneList = createMemo(() => repoLanes(tasks()));
-    // The soft limit is on the board's whole Review column: every lane's, and those a filter hides.
-    const reviewTotal = createMemo(() => (board()?.tasks ?? []).filter((t) => columnOf(t) === "review").length);
+    // The soft limit is on the board's whole Review column: every lane's, and those a filter hides. An opened epic's
+    // columns are no board's, so it has none.
+    const reviewTotal = createMemo(() =>
+        pickedEpic() ? 0 : (board()?.tasks ?? []).filter((t) => columnOf(t) === "review").length
+    );
     const { openById, open } = taskOpeners(model, setOpenId);
     // "Go to this agent": the pane's owner may place it (`onOpenAgent`); on its own, the agent is revealed where it is.
     const openAgent = (blockId: string) =>
@@ -420,6 +423,32 @@ export function createKanbanSection(props: SectionProps) {
         linked, setLinked,
         epics, view, setView, pickedEpic, pickEpic,
     };
+}
+
+/** Tasks or Epics, the opened epic, and what takes the pane back to Tasks. */
+function useEpicViews(props: SectionProps, model: KanbanModel, waits: () => string, setWaits: (w: string) => void) {
+    const epics = useEpics(model.reads, () => props.visible);
+    const { view, setView: pickView, showTasks } = useKanbanView(epics, () => props.view, (v) => props.onView?.(v));
+    const picked = usePickedEpic(model, epics);
+    // The filter is the Tasks view's: left set, the next request for it would change nothing.
+    const setView = (next: KanbanViewName) => {
+        if (next === "epics" && waits()) setWaits("");
+        pickView(next);
+    };
+    useBoardRequests(props, () => {
+        showTasks();
+        picked.pickEpic(null);
+    });
+    return { epics, view, setView, ...picked };
+}
+
+/** A link or an open that names a task, a board, a stage or a filter shows the Tasks view, out of any epic. */
+function useBoardRequests(props: SectionProps, leave: () => void) {
+    const asked = createMemo(() => [props.openRequest, props.focusStage, props.waits].map((v) => v ?? "").join(""));
+    createEffect(on(asked, (what) => what && leave()));
+    // The board is picked in the Tasks view alone, so a change of it while in Epics came from outside.
+    const board = createMemo(() => props.board);
+    createEffect(on(board, () => leave(), { defer: true }));
 }
 
 /** The epic whose tasks the columns show, if one was opened. It is a step into Epics, so the view used last stays. */

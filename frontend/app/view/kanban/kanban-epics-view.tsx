@@ -14,9 +14,10 @@ import { holdUnsaved } from "@/app/view/editor/unsaved-holders";
 import { agentsByRecentUse } from "./kanban-agent-order";
 import { AgentChip } from "./kanban-card";
 import { agentLabel } from "./kanban-columns";
-import { DoneWhenBox } from "./kanban-done";
 import { epicLine, sectionOf, type EpicSection, type KanbanViewName } from "./kanban-epics";
 import type { KanbanSectionState } from "./kanban-section-state";
+import { Field } from "@/app/element/ui/Field";
+import { agentColor } from "./kanban-colors";
 import type { KanbanEpic, KanbanTask } from "./kanban-types";
 
 import "./kanban-epics.scss";
@@ -32,7 +33,7 @@ export function ViewSwitch(props: Part): JSX.Element {
     const byId = createMemo(() => tasksById(s));
     const waiting = () => (s.epics.epics() ?? []).filter((e) => sectionOf(e, byId()) === "waits").length;
     return (
-        <Show when={s.epics.epics() || s.epics.error()}>
+        <Show when={s.epics.epics() || s.epics.error() || s.view() === "epics"}>
             <SegmentedControl<KanbanViewName>
                 density="compact"
                 ariaLabel={t("kanban.epics.view")}
@@ -80,35 +81,39 @@ function NewEpic(props: Part & { onDone: () => void }): JSX.Element {
 
     return (
         <form ref={holdUnsaved(() => (typed() ? t("kanban.epics.unsaved") : null))} class="kanban-new" onSubmit={(e) => void submit(e)}>
-            <TextInput
-                density="compact"
-                placeholder={t("kanban.epics.namePlaceholder")}
-                aria-label={t("kanban.epics.name")}
-                value={name()}
-                onInput={(e) => setName(e.currentTarget.value)}
-                autofocus
-            />
-            <TextArea
-                variant="plain"
-                class="kanban-drawer__text"
-                rows={2}
-                placeholder={t("kanban.epics.goalPlaceholder")}
-                aria-label={t("kanban.epics.goal")}
-                value={goal()}
-                onInput={(e) => setGoal(e.currentTarget.value)}
-            />
-            <DoneWhenBox value={doneWhen()} onInput={setDoneWhen} placeholder={t("kanban.epics.donePlaceholder")} />
-            <div class="kanban-drawer__row">
-                <Select
-                    density="compact"
-                    ariaLabel={t("kanban.epics.owner")}
-                    value={owner()}
-                    onChange={setOwner}
-                    options={[
-                        { value: "", label: t("kanban.epics.noOwner") },
-                        ...agentsByRecentUse(s.agents()).map((a) => ({ value: a.name, label: agentLabel(a) })),
-                    ]}
+            <Field layout="compact" label={t("kanban.epics.namePlaceholder")}>
+                <TextInput density="compact" value={name()} onInput={(e) => setName(e.currentTarget.value)} autofocus />
+            </Field>
+            <Field layout="compact" label={t("kanban.epics.goalPlaceholder")}>
+                <TextArea
+                    variant="plain"
+                    class="kanban-drawer__text"
+                    rows={2}
+                    value={goal()}
+                    onInput={(e) => setGoal(e.currentTarget.value)}
                 />
+            </Field>
+            <Field layout="compact" label={t("kanban.epics.donePlaceholder")}>
+                <TextArea
+                    variant="plain"
+                    class="kanban-drawer__text"
+                    rows={3}
+                    value={doneWhen()}
+                    onInput={(e) => setDoneWhen(e.currentTarget.value)}
+                />
+            </Field>
+            <div class="kanban-drawer__row">
+                <Field layout="compact" label={t("kanban.epics.owner")}>
+                    <Select
+                        density="compact"
+                        value={owner()}
+                        onChange={setOwner}
+                        options={[
+                            { value: "", label: t("kanban.epics.noOwner") },
+                            ...agentsByRecentUse(s.agents()).map((a) => ({ value: a.name, label: agentLabel(a) })),
+                        ]}
+                    />
+                </Field>
                 <Button type="submit" density="compact" tone="accent" icon="plus" busy={busy()} disabled={!name().trim()}>
                     {t("kanban.epics.add")}
                 </Button>
@@ -148,6 +153,8 @@ function Line(props: { epic: KanbanEpic; byId: ReadonlyMap<string, KanbanTask> }
         switch (l.kind) {
             case "waits":
                 return t("kanban.epics.waits", { text: l.text });
+            case "stopped":
+                return t("kanban.epics.stopped", { reason: l.reason, title: l.text });
             case "done":
                 return t("kanban.epics.allDone");
             case "next":
@@ -156,7 +163,15 @@ function Line(props: { epic: KanbanEpic; byId: ReadonlyMap<string, KanbanTask> }
                 return t("kanban.epics.noTasks");
         }
     };
-    return <div class={`kanban-epic__line kanban-epic__line--${line().kind}`}>{words()}</div>;
+    const wanted = () => line().kind === "waits" || line().kind === "stopped";
+    return (
+        <div class="kanban-epic__line" classList={{ "kanban-epic__line--waits": wanted() }}>
+            <Show when={wanted()}>
+                <i class="fa-solid fa-circle-exclamation" aria-hidden="true" />
+            </Show>
+            <span>{words()}</span>
+        </div>
+    );
 }
 
 function EpicCard(props: Part & { epic: KanbanEpic; byId: ReadonlyMap<string, KanbanTask> }): JSX.Element {
@@ -164,9 +179,12 @@ function EpicCard(props: Part & { epic: KanbanEpic; byId: ReadonlyMap<string, Ka
     const e = () => props.epic;
     const owner = () => s.agents().find((a) => (e().owner_uid && a.uid === e().owner_uid) || a.name === e().owner);
     const open = () => s.pickEpic(e().num);
+    // The strip at the left is the owner's colour, and the accent with no owner (kanban-epics.scss).
+    const edge = () => agentColor(owner(), e().owner_uid || undefined, s.agentColors());
     return (
         <div
             class="kanban-epic"
+            style={{ "--kanban-epic-edge": edge() }}
             role="button"
             tabIndex={0}
             data-epic={e().epic_ref}
@@ -232,7 +250,7 @@ export function EpicsView(props: Part): JSX.Element {
                     </div>
                 )}
             </Show>
-            <Show when={s.model.error()}>
+            <Show when={s.model.error() ?? s.model.loadError()}>
                 {(e) => (
                     <div class="warden-manager-error kanban-error" role="alert">
                         {e()}
@@ -277,6 +295,14 @@ export function EpicsView(props: Part): JSX.Element {
 /** Above the columns while one epic's tasks are shown: the way back, and what the epic is for. */
 export function PickedEpicBar(props: Part): JSX.Element {
     const s = props.s;
+    // A task finished over a week ago is in no list until Load older brings it: the counts still hold it.
+    const missing = createMemo(() => {
+        const all = s.model.everything();
+        const epic = s.pickedEpic();
+        if (!all || !epic) return 0;
+        const have = new Set(all.tasks.map((task) => task.id));
+        return epic.task_ids.filter((id) => !have.has(id)).length;
+    });
     return (
         <Show when={s.pickedEpic()}>
             {(e) => (
@@ -292,6 +318,9 @@ export function PickedEpicBar(props: Part): JSX.Element {
                     <span class="kanban-epics__picked-name">{e().name}</span>
                     <Show when={e().done_when.length > 0}>
                         <span class="kanban-epic__dim">{t("kanban.epics.doneWhen", { points: e().done_when.join(", ") })}</span>
+                    </Show>
+                    <Show when={missing() > 0}>
+                        <span class="kanban-epic__dim">{t("kanban.epics.notShown", { count: missing() })}</span>
                     </Show>
                 </div>
             )}

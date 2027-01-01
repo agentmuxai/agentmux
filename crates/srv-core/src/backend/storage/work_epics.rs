@@ -135,11 +135,14 @@ fn find(conn: &Connection, num: i64) -> Result<Option<Epic>, StoreError> {
     Ok(conn.query_row(&sql, params![num], row_to_epic).optional()?)
 }
 
-/// The boards the tasks of each epic (or of one) are on; a card with no board yet is on the default one.
+/// The boards the tasks of each epic (or of one) are on; a card with no board yet is on the default one. A link whose
+/// task is gone counts for nothing: an older AgentMux deletes a board without knowing this table.
 fn boards_of(conn: &Connection, only: Option<i64>) -> Result<HashMap<i64, HashSet<String>>, StoreError> {
     let mut stmt = conn.prepare(
         "SELECT l.epic_num, COALESCE(NULLIF(c.board_id, ''), (SELECT id FROM db_boards WHERE is_default = 1), '')
-           FROM db_work_card_epics l LEFT JOIN db_work_cards c ON c.work_id = l.work_id
+           FROM db_work_card_epics l
+           JOIN db_work_queue q ON q.id = l.work_id
+           LEFT JOIN db_work_cards c ON c.work_id = l.work_id
           WHERE ?1 IS NULL OR l.epic_num = ?1",
     )?;
     let mut out: HashMap<i64, HashSet<String>> = HashMap::new();
@@ -224,7 +227,8 @@ fn all_boards(conn: &Connection) -> Result<Vec<Board>, StoreError> {
         // A list that doesn't read is nobody's, not everybody's.
         let agents = match agents.as_str() {
             "" => Vec::new(),
-            list => serde_json::from_str(list).unwrap_or_else(|_| vec![String::new()]),
+            // A NUL, which no agent's name or UID is: an asker known by UID alone has an empty name.
+            list => serde_json::from_str(list).unwrap_or_else(|_| vec!["\0".to_string()]),
         };
         Ok(Board { id: r.get(0)?, agents, ..Default::default() })
     })?;
@@ -321,8 +325,8 @@ impl Store {
         Ok(conn.execute("DELETE FROM db_work_card_epics WHERE work_id = ?1", params![work_id])? > 0)
     }
 
-    /// The epic a follow-up joins: the holder has exactly one held task in an epic on the board it files on, and
-    /// sees that epic.
+    /// The epic a follow-up joins: the held tasks that are in an epic, on the board it files on, are all in one, and
+    /// the holder sees it.
     pub fn work_epic_for_follow_up(
         &self,
         held: &[String],

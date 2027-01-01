@@ -152,6 +152,8 @@ interface DrawerProps {
     /** The epic this task is in. */
     epic?: KanbanEpic;
     onEpicChanged?: () => void;
+    /** The epics could not be read, so this task may be in one and not say so. */
+    epicUnread?: boolean;
     /** A link opened this task (kanban-section-state.ts `linked`): its place is shown once, then `onPlaced`. */
     place?: { focus: boolean } | null;
     onPlaced?: () => void;
@@ -280,7 +282,7 @@ function createDrawerState(props: DrawerProps): DrawerState {
     const [giveTo, setGiveTo] = createSignal("");
     // Cancelling a spec: its build is cancelled too, unless unticked (then held).
     const [cancelBuild, setCancelBuild] = createSignal(true);
-    const openFollowers = () => (isResearchKind(t().kind) ? waitingChain(t(), props.model.board()?.tasks ?? []) : []);
+    const openFollowers = () => (isResearchKind(t().kind) ? waitingChain(t(), props.model.everything()?.tasks ?? []) : []);
     // The document a task wrote, or, for a build, the one its spec wrote.
     const docs = () => {
         const own = t().card.doc ? [{ label: "", path: t().card.doc as string }] : [];
@@ -803,6 +805,11 @@ export function KanbanDrawer(props: DrawerProps): JSX.Element {
             onClose={m.props.onClose}
         >
             <DrawerFacts m={m} />
+            <Show when={props.epicUnread}>
+                <div class="kanban-drawer__row" role="alert">
+                    {tr("kanban.epics.taskUnread")}
+                </div>
+            </Show>
             <Show when={props.epic}>
                 {(epic) => (
                     <div class="kanban-drawer__row">

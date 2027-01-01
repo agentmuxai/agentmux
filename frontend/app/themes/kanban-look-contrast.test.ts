@@ -19,6 +19,8 @@ const dark = scss.slice(scss.indexOf("@mixin framed-shares"), scss.indexOf('[dat
 const light = scss.slice(scss.indexOf('[data-theme-polarity="light"] &'), scss.indexOf("@each $theme"));
 const cardShare = percent(scss, /@mixin framed-card[^]*?background: color-mix\(in srgb, var\(--main-text-color\) ([\d.]+)%/);
 const reasonShare = percent(card, /color-mix\(in srgb, var\(--kanban-stage-needs\) ([\d.]+)%, var\(--main-text-color\)\)/);
+const epics = readFileSync(new URL("../view/kanban/kanban-epics.scss", import.meta.url), "utf8");
+const epicShare = percent(epics, /color-mix\(in srgb, var\(--kanban-stage-needs\) ([\d.]+)%, var\(--main-text-color\)\)/);
 const linkShare = percent(card, /color-mix\(in srgb, var\(--accent-color\) ([\d.]+)%, var\(--main-text-color\)\)/);
 
 /** What `framed-shares` gives a theme: its head's share, and the strong head's. */
@@ -67,6 +69,7 @@ describe("Kanban look", () => {
                 check("title", text, under);
                 check("note, number, age", theme.pick("secondary-text-color")!, under);
                 check("question", over(theme.pick("kanban-stage-needs")!, text, reasonShare), under);
+                check("an epic that waits on you", over(theme.pick("kanban-stage-needs")!, text, epicShare), under);
                 check("link", over(theme.pick("accent-color")!, text, linkShare), under);
             });
             expect(low).toEqual([]);

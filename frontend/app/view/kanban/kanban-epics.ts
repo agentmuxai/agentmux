@@ -9,7 +9,7 @@ import { createEffect, createMemo, createSignal, onCleanup, type Accessor } from
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 
-import { columnOf, isFinishedColumn } from "./kanban-columns";
+import { columnOf, isFinishedColumn, needsReason } from "./kanban-columns";
 import type { KanbanEpic, KanbanTask } from "./kanban-types";
 
 export type KanbanViewName = "tasks" | "epics";
@@ -19,33 +19,38 @@ export interface EpicsRead {
     epics: Accessor<KanbanEpic[] | null>;
     /** Why the last read failed: the view says so, and never shows that as "no epics". */
     error: Accessor<string | null>;
+    answered: Accessor<boolean>;
     reload(): void;
 }
 
-/** Read again each time the board is, which srv's change events and the pane's poll already pace. */
-export function useEpics(board: () => unknown, visible: () => boolean): EpicsRead {
+/** Read with the board, not after it: at each read of the queue (`reads`), which its changes and polls already pace. */
+export function useEpics(reads: () => unknown, visible: () => boolean): EpicsRead {
     const [epics, setEpics] = createSignal<KanbanEpic[] | null>(null);
     const [error, setError] = createSignal<string | null>(null);
+    const [answered, setAnswered] = createSignal(false);
     const [poked, setPoked] = createSignal(0);
+    let sent = 0;
+    let shown = 0;
     createEffect(() => {
-        const loaded = board();
+        reads();
         poked();
-        // Nothing to read for until the board itself has been.
-        if (!visible() || !loaded) return;
-        let live = true;
-        onCleanup(() => (live = false));
+        if (!visible()) return;
+        const mine = ++sent;
+        // An answer that a later one has overtaken is dropped; one still awaited is not.
+        const newest = () => mine > shown && ((shown = mine), true);
         void Promise.resolve()
             .then(() => RpcApi.KanbanListCommand(TabRpcClient, { epics_only: true }))
             .then((res) => {
-                if (!live) return;
+                if (!newest()) return;
                 setError(null);
+                setAnswered(true);
                 const fresh = (res as unknown as { epics?: KanbanEpic[] }).epics ?? null;
                 // The same epics again leave the view as it is.
                 setEpics((old) => (JSON.stringify(old) === JSON.stringify(fresh) ? old : fresh));
             })
-            .catch((e) => live && setError(e instanceof Error ? e.message : String(e)));
+            .catch((e) => newest() && setError(e instanceof Error ? e.message : String(e)));
     });
-    return { epics, error, reload: () => void setPoked((n) => n + 1) };
+    return { epics, error, answered, reload: () => void setPoked((n) => n + 1) };
 }
 
 /**
@@ -65,20 +70,22 @@ export function useKanbanView(
     const view = createMemo<KanbanViewName>(() => {
         // What was picked here wins: the pane's meta is written after the click.
         const wanted = own() ?? stored();
-        // Nothing to show of epics and nothing wrong: an older srv, or the first read.
-        if (wanted === "epics" && (read.epics() || read.error())) return "epics";
-        return "tasks";
+        // The frame shows at once and fills in. Only an srv that answers with no epics has nothing to put in it.
+        const none = read.answered() && !read.epics() && !read.error();
+        return wanted === "epics" && !none ? "epics" : "tasks";
     });
     const setView = (next: KanbanViewName) => {
         setOwn(next);
         onStore(next);
     };
-    return { view, setView };
+    /** For a request that names something on the board: Tasks now, without changing the view used last. */
+    const showTasks = () => void setOwn("tasks");
+    return { view, setView, showTasks };
 }
 
 export type EpicSection = "waits" | "going" | "new";
 
-/** Every task done and the epic still open: the person is asked whether the goal was met. */
+/** Every task done and the epic still open. */
 const allDone = (e: KanbanEpic) => e.done > 0 && e.doing === 0 && e.todo === 0;
 
 /** The epic's task the person is wanted for, by the board's own Needs you; one that asks before one that stopped. */
@@ -89,19 +96,30 @@ function waitingTask(e: KanbanEpic, byId: ReadonlyMap<string, KanbanTask>): Kanb
     return waiting.find((t) => t.state === "blocked") ?? waiting[0];
 }
 
+// A finished epic is not put before the person until it can be closed.
 export function sectionOf(e: KanbanEpic, byId: ReadonlyMap<string, KanbanTask>): EpicSection {
     // `waiting` is srv's count; the board also knows of a holder that stopped.
-    if (e.waiting > 0 || waitingTask(e, byId) || allDone(e)) return "waits";
+    if (e.waiting > 0 || waitingTask(e, byId)) return "waits";
     return e.done + e.doing > 0 ? "going" : "new";
 }
 
 /** The one line that matters: what waits on the person, else that all is done, else the next task. */
-export type EpicLine = { kind: "waits"; text: string } | { kind: "done" } | { kind: "next"; text: string } | { kind: "none" };
+export type EpicLine =
+    | { kind: "waits"; text: string }
+    | { kind: "stopped"; reason: string; text: string }
+    | { kind: "done" }
+    | { kind: "next"; text: string }
+    | { kind: "none" };
 
 export function epicLine(e: KanbanEpic, byId: ReadonlyMap<string, KanbanTask>): EpicLine {
     const tasks = e.task_ids.flatMap((id) => byId.get(id) ?? []);
     const waiting = waitingTask(e, byId);
-    if (waiting) return { kind: "waits", text: waiting.card.question || waiting.title };
+    if (waiting) {
+        // A task whose holder stopped, or that failed, says why as its card does.
+        const reason = waiting.state === "claimed" || waiting.state === "failed" ? needsReason(waiting) : null;
+        if (reason) return { kind: "stopped", reason, text: waiting.title };
+        return { kind: "waits", text: waiting.card.question || waiting.title };
+    }
     if (allDone(e)) return { kind: "done" };
     const open = tasks.filter((t) => t.state !== "cancelled" && !isFinishedColumn(columnOf(t)));
     const next = open.find((t) => t.state === "claimed") ?? open[0];

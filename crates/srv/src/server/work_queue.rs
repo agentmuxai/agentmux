@@ -1012,7 +1012,7 @@ pub(super) async fn handle_work_list(
 ) -> (StatusCode, Json<Value>) {
     let who = super::work_tasks::viewer(&state, caller.as_deref());
     if let Some(epic) = q.epic.as_deref() {
-        return super::work_epics::list(&state, epic, &who);
+        return super::work_epics::list(&state, epic, &super::work_epics::asker(&state, caller.as_deref()));
     }
     let who = who.as_ref().map(|(a, u)| (a.as_str(), u.as_str()));
     match list_view(&state, &q.state, q.limit, q.board.as_deref(), who) {
