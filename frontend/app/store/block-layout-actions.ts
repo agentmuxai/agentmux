@@ -16,11 +16,68 @@ import {
     LayoutTreeSplitHorizontalAction,
     LayoutTreeSplitVerticalAction,
 } from "@/layout/lib/types";
+import { MinNodeSizePx } from "@/layout/lib/layoutResize";
 import { takeFloatRequest } from "./float-modifier";
 import { notePaneOpen } from "./pane-open-marks";
 import { recordBlockOpened } from "./shortcuts-recent";
 import { fireAndForget } from "@/util/util";
 import { ObjectService } from "./services";
+
+type SplitOrientation = "horizontal" | "vertical";
+
+interface SplitCandidate {
+    orientation: SplitOrientation;
+    usable: boolean;
+    distortion: number;
+    area: number;
+}
+
+/**
+ * Choose the split that keeps both halves usable and closest to square.
+ * The input order is intentional: equal candidates always split left/right.
+ */
+export function bestFitSplitOrientation(
+    rect: Pick<Dimensions, "width" | "height">,
+    gapPx: number,
+    minSizePx: number
+): SplitOrientation {
+    const candidates: SplitCandidate[] = [
+        {
+            orientation: "horizontal",
+            usable: (rect.width - gapPx) / 2 >= minSizePx && rect.height >= minSizePx,
+            ...splitQuality((rect.width - gapPx) / 2, rect.height),
+        },
+        {
+            orientation: "vertical",
+            usable: rect.width >= minSizePx && (rect.height - gapPx) / 2 >= minSizePx,
+            ...splitQuality(rect.width, (rect.height - gapPx) / 2),
+        },
+    ];
+    return candidates
+        .sort((a, b) => Number(b.usable) - Number(a.usable) || a.distortion - b.distortion || b.area - a.area)[0]
+        .orientation;
+}
+
+function splitQuality(width: number, height: number): Pick<SplitCandidate, "distortion" | "area"> {
+    if (width <= 0 || height <= 0) return { distortion: Number.POSITIVE_INFINITY, area: 0 };
+    const ratio = width / height;
+    return {
+        distortion: Math.max(ratio, 1 / ratio),
+        area: width * height,
+    };
+}
+
+export async function createNewAgentBlock(blockDef: BlockDef): Promise<string> {
+    const layoutModel = getLayoutModelForStaticTab();
+    const focusedNode = layoutModel.focusedNode?.();
+    const targetBlockId = focusedNode?.data?.blockId;
+    const targetRect = focusedNode?.id == null ? undefined : layoutModel.getNodeRectById(focusedNode.id);
+    if (!targetBlockId || !targetRect) return createBlock(blockDef);
+
+    const orientation = bestFitSplitOrientation(targetRect, layoutModel.gapSizePx(), MinNodeSizePx);
+    if (orientation === "horizontal") return createBlockSplitHorizontally(blockDef, targetBlockId, "after");
+    return createBlockSplitVertically(blockDef, targetBlockId, "after");
+}
 
 export async function createBlockSplitHorizontally(
     blockDef: BlockDef,
