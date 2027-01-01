@@ -4,7 +4,7 @@
 import { createRoot, createSignal } from "solid-js";
 import { describe, expect, it } from "vitest";
 import type { DocumentNode } from "../../agent-model/types";
-import { createOpenedEmpty } from "./conversation-at-open";
+import { conversationUnknown, createOpenedEmpty } from "./conversation-at-open";
 
 const row = (id: string): DocumentNode => ({ type: "markdown", id, content: "x" }) as DocumentNode;
 
@@ -26,6 +26,15 @@ describe("createOpenedEmpty", () => {
         p.setNodes([row("system_notification_sign_in"), row("first-message")]);
         expect(p.openedEmpty()).toBe(true);
         p.dispose();
+    });
+
+    // A failed read leaves the pane empty; that is not proof the agent had no conversation.
+    it("does not decide while the history could not be read", () => {
+        const feed = { readiness: { phase: () => "live" as const, pendingGates: () => [] }, history: { openFailed: () => true } };
+        createRoot((dispose) => {
+            expect(createOpenedEmpty(() => conversationUnknown(feed), () => [])()).toBe(false);
+            dispose();
+        });
     });
 
     it("stays false for a pane that opened with a conversation", () => {

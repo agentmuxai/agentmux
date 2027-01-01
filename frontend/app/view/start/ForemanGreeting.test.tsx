@@ -28,16 +28,18 @@ vi.mock("@/app/store/first-start-state", () => ({
 }));
 
 import type { DocumentNode } from "../../agent-model/node-types";
+import { conversationUnknown } from "../agent/conversation-at-open";
 import { ForemanGreeting } from "./ForemanGreeting";
 
-function mount(over: { signedOut?: boolean; agentId?: string } = {}) {
+function mount(over: { signedOut?: boolean; agentId?: string; readFailed?: boolean } = {}) {
+    const feed = { readiness: { phase: () => "live" as const, pendingGates: () => [] }, history: { openFailed: () => over.readFailed ?? false } };
     const send = vi.fn();
     const [nodes, setNodes] = createSignal<DocumentNode[]>([]);
     render(() => (
         <ForemanGreeting
             agentId={over.agentId ?? "foreman-1"}
             documentNodes={nodes}
-            loading={() => false}
+            loading={() => conversationUnknown(feed)}
             providerName={() => "Claude"}
             signedIn={() => !over.signedOut}
             signedOut={() => over.signedOut ?? false}
@@ -75,6 +77,11 @@ describe("the foreman's greeting", () => {
         expect(send).not.toHaveBeenCalled();
         fireEvent.click(button);
         await waitFor(() => expect(send).toHaveBeenCalledWith("Work on a project I have: /work/shop"));
+    });
+
+    it("is not drawn over a conversation that could not be read", () => {
+        mount({ readFailed: true });
+        expect(screen.queryByTestId("foreman-greeting")).toBeNull();
     });
 
     it("sends nothing while signed out", () => {

@@ -271,7 +271,7 @@ function freshFns() {
             return live.turns;
         },
     };
-    h.fns.history = { loadOlder: () => {}, loadingOlder: () => false, historyOffset: () => hist.offset, snapshotIsForeignBlock: () => hist.foreign };
+    h.fns.history = { loadOlder: () => {}, loadingOlder: () => false, historyOffset: () => hist.offset, snapshotIsForeignBlock: () => hist.foreign, openFailed: () => false };
     h.fns.reveal = {
         readiness: { phase: () => "ready" },
         startPaintWait: spy("reveal.startPaintWait"),

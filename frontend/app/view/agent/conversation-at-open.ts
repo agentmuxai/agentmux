@@ -1,8 +1,16 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import type { PaneReadiness } from "@/app/store/pane-readiness";
 import { createMemo, type Accessor } from "solid-js";
 import type { DocumentNode } from "../../agent-model/types";
+import { historyStillLoading } from "./components/HistoryLoadingRow";
+
+/** What the pane holds is not yet known: it is still being read, or the read failed and an empty pane proves nothing. */
+export const conversationUnknown = (feed: {
+    readiness: Pick<PaneReadiness, "phase" | "pendingGates">;
+    history: { openFailed: Accessor<boolean> };
+}): boolean => feed.readiness.phase() === "assembling" || historyStillLoading(feed.readiness) || feed.history.openFailed();
 
 /** Nothing but the pane's own lines (a sign-in notice) is no conversation. */
 export const hasNoConversation = (nodes: ReadonlyArray<DocumentNode>): boolean =>

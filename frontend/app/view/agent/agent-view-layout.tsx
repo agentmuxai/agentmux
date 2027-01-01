@@ -32,9 +32,9 @@ import { AgentBottomPanels } from "./components/AgentBottomPanels";
 import { getRuntimeConfig } from "./buildRuntimeArgs";
 import { AgentLocalComposer } from "./components/local-context-notice";
 import { AgentComposerRegion, AgentTranscriptRegion, AgentViewPopoverHost } from "./components/AgentPaneRegions";
-import { historyStillLoading } from "./components/HistoryLoadingRow";
 import { CHOICES } from "../start/first-start";
 import { ForemanGreeting } from "../start/ForemanGreeting";
+import { conversationUnknown } from "./conversation-at-open";
 import { AgentModelUndoneCard } from "./components/AgentModelUndoneCard";
 import { AgentPreparingRow } from "./components/AgentPreparingRow";
 import { AgentProgressBar } from "./components/AgentProgressBar";
@@ -226,7 +226,7 @@ function FirstWords({ v }: { v: AgentViewParts }): JSX.Element {
         <ForemanGreeting
             agentId={agentId}
             documentNodes={shown.shownDocument}
-            loading={() => feed.readiness.phase() === "assembling" || historyStillLoading(feed.readiness)}
+            loading={() => conversationUnknown(feed)}
             providerName={() => CHOICES.find((c) => c.id === found.provider()?.id)?.name ?? found.provider()?.displayName ?? ""}
             signedIn={() => turn.loginStatus() === "authenticated" && !failure.unavailable.rejectedKey()}
             signedOut={() => sending.commands.signedOut() || !!failure.unavailable.rejectedKey()}
