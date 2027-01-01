@@ -360,14 +360,11 @@ async fn log_guard(errors: tokio::process::ChildStderr) {
 /// so every return gives input back.
 async fn run_guard(state: &AppState, ask: &Asked, start: ToGuard, mut orders: mpsc::UnboundedReceiver<Order>) -> EndReason {
     let child = std::env::current_exe().and_then(|exe| {
-        tokio::process::Command::new(exe)
-            .arg(agentmux_takeover::CHILD_ARG)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .no_window()
-            .spawn()
+        let mut command = tokio::process::Command::new(exe);
+        command.arg(agentmux_takeover::CHILD_ARG).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).no_window();
+        // It needs no instance identity.
+        crate::backend::pane_env::sanitize_external_command(&mut command);
+        command.spawn()
     });
     let Ok(mut child) = child else { return lost("it could not be started") };
     let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else { return lost("it has no pipes") };
