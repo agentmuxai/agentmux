@@ -23,7 +23,7 @@ import { asDocTabDragData, docTabItemType, multiIdsOf, paneTabItemType, type Doc
 import { cancelFlashPattern, flashElement, onActivityFlash } from "@/app/notification/activity-flash";
 import { LOCATE_PILL_FLASH, onPaneLocate, onPaneLocatePlay } from "@/app/util/pane-locate";
 import type { PaneTabProgress } from "@/app/store/pane-tab-progress";
-import type { PaneTabAgentState } from "./pane-chrome-hooks";
+import type { PaneTabAgentState } from "./pane-tab-agent-state";
 import { isModKey } from "@/util/platformutil";
 import { classifyPillClick, markPillDragEnded, msSinceLastPillDrag } from "./pane-tab-gesture";
 import { markLanded } from "./pane-tab-landing";

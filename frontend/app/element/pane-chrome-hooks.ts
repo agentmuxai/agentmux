@@ -35,7 +35,8 @@ import { waitsForSignIn } from "@/app/store/agent-sign-in";
 import { unavailableOfMeta } from "@/app/store/agent-unavailable";
 import { contextReadingFromMeta } from "@/app/store/agent-pane-state/context-reading";
 import { readSeatMeta, seatTooltipLine } from "@/app/agent-model/seat-format";
-import { restingState } from "@/app/view/swarm/swarm-model-facts";
+import { restingState } from "@/app/store/agent-resting-state";
+import type { PaneTabAgentState } from "./pane-tab-agent-state";
 import {
     closeBlockInStack,
     mergeableDocumentPanes,
@@ -429,8 +430,6 @@ export function tabTaskOf(id: string): string | undefined {
     const task = heldTaskOf(id);
     return task ? `#${task.num} ${task.title}` : undefined;
 }
-
-export type PaneTabAgentState = "idle" | "stopped" | "crashed";
 
 /** Unavailable (limit, sign-in) says nothing; stopped and crashed come from srv's row; else idle. */
 export function tabAgentStateOf(id: string): PaneTabAgentState | null {
