@@ -18,7 +18,7 @@ import type { BeforeDeleteHooks } from "@/layout/lib/types";
 import { effectiveStack } from "@/layout/lib/layoutStack";
 import { TileLayoutContents } from "@/layout/lib/types";
 import { atoms, getApi, getHostName, getUserName, isDev, pushNotification } from "@/store/global";
-import { createBlock } from "@/store/block-layout-actions";
+import { createNewPaneBlock } from "@/store/block-layout-actions";
 import * as services from "@/store/services";
 import * as MOS from "@/store/mos";
 import { buildPaneWidgetMenuItems } from "@/app/window/action-widgets-config";
@@ -52,7 +52,7 @@ function buildEmptyTabMenu(): ContextMenuItem[] {
     const fullConfig = atoms.fullConfigAtom();
     const wmap = fullConfig?.widgets ?? {};
     const settings = fullConfig?.settings ?? {};
-    return buildPaneWidgetMenuItems(wmap, settings, (blockdef) => void createBlock(blockdef));
+    return buildPaneWidgetMenuItems(wmap, settings, (blockdef) => void createNewPaneBlock(blockdef));
 }
 
 /** Live probes for the pane-close confirmation (`pane-close-guard.ts`). */

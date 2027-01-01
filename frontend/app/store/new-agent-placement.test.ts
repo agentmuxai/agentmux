@@ -7,6 +7,7 @@ const h = vi.hoisted(() => ({
     targetNode: null as { id: string; minimized?: boolean; data?: { blockId?: string } } | null,
     rect: undefined as { width: number; height: number } | undefined,
     magnifiedNodeId: undefined as string | undefined,
+    magnifyNodeToggle: vi.fn(),
     floatRequested: false,
     browser: false,
     openFloating: vi.fn(() => Promise.resolve("floating-1")),
@@ -23,6 +24,7 @@ vi.mock("@/layout/index", () => ({
         getNodeRectById: () => h.rect,
         gapSizePx: () => 3,
         treeReducer: h.treeReducer,
+        magnifyNodeToggle: h.magnifyNodeToggle,
         getNodeByBlockId: (blockId: string) => (blockId === "anchor" ? h.targetNode : undefined),
         treeState: { get magnifiedNodeId() { return h.magnifiedNodeId; } },
     }),
@@ -71,7 +73,7 @@ vi.mock("./float-modifier", () => ({ takeFloatRequest: () => h.floatRequested })
 vi.mock("./open-floating", () => ({ openBlockFloating: () => h.openFloating() }));
 vi.mock("@/util/util", () => ({ fireAndForget: vi.fn() }));
 
-import { bestFitSplitOrientation, createNewAgentBlock } from "./block-layout-actions";
+import { bestFitSplitOrientation, createNewPaneBlock } from "./block-layout-actions";
 
 const def = { meta: { view: "agent" } } as BlockDef;
 
@@ -80,12 +82,13 @@ beforeEach(() => {
     h.targetNode = { id: "node-1" };
     h.rect = { width: 1000, height: 600 };
     h.magnifiedNodeId = undefined;
+    h.magnifyNodeToggle.mockClear();
     h.floatRequested = false;
     h.browser = false;
     vi.clearAllMocks();
 });
 
-describe("best-fit New Agent placement", () => {
+describe("best-fit person-started pane placement", () => {
     it("splits a wide anchor horizontally", () => {
         expect(bestFitSplitOrientation({ width: 1600, height: 800 }, 3, 128)).toBe("horizontal");
     });
@@ -105,7 +108,7 @@ describe("best-fit New Agent placement", () => {
     });
 
     it("splits the focused pane and focuses the created block", async () => {
-        await createNewAgentBlock(def);
+        await createNewPaneBlock(def);
         expect(h.createBlockService).toHaveBeenCalledOnce();
         expect(h.treeReducer).toHaveBeenCalledWith(
             expect.objectContaining({
@@ -123,47 +126,58 @@ describe("best-fit New Agent placement", () => {
         h.browser = true;
         h.targetNode = { id: "node-1", data: { blockId: "browser" } };
         h.rect = { width: 450, height: 400 };
-        await createNewAgentBlock(def);
+        await createNewPaneBlock(def);
         expect(h.treeReducer).toHaveBeenCalledWith(expect.objectContaining({ type: "sv", sizeFraction: 0.5 }));
     });
 
     it("keeps a terminal's equal floors eligible for a left/right split", async () => {
         h.targetNode = { id: "node-1", data: { blockId: "terminal" } };
         h.rect = { width: 450, height: 400 };
-        await createNewAgentBlock(def);
+        await createNewPaneBlock(def);
         expect(h.treeReducer).toHaveBeenCalledWith(expect.objectContaining({ type: "sh", sizeFraction: 0.5 }));
     });
 
     it("falls back to the existing placement when the anchor is absent", async () => {
         h.focused = null;
-        await createNewAgentBlock(def);
+        await createNewPaneBlock(def);
         expect(h.createBlockService).toHaveBeenCalledOnce();
         expect(h.treeReducer).toHaveBeenCalledWith(expect.objectContaining({ type: "insert", focused: true }));
     });
 
     it("falls back when the focused pane is minimized", async () => {
         h.targetNode = { id: "node-1", minimized: true };
-        await createNewAgentBlock(def);
+        await createNewPaneBlock(def);
         expect(h.treeReducer).toHaveBeenCalledWith(expect.objectContaining({ type: "insert", focused: true }));
     });
 
-    it("falls back when the active tab has a maximized pane", async () => {
+    it("unmaximizes before best-fit splitting a maximized pane", async () => {
         h.magnifiedNodeId = "node-1";
-        await createNewAgentBlock(def);
+        await createNewPaneBlock(def);
+        expect(h.magnifyNodeToggle).toHaveBeenCalledWith("node-1", true, false);
+        expect(h.treeReducer).toHaveBeenCalledWith(expect.objectContaining({ type: "sh", focused: true, sizeFraction: 0.5 }));
+    });
+
+    it("uses the existing insertion path when a maximized pane has no tiled geometry", async () => {
+        h.magnifiedNodeId = "node-1";
+        h.rect = undefined;
+        await createNewPaneBlock(def);
         expect(h.treeReducer).toHaveBeenCalledWith(expect.objectContaining({ type: "insert", focused: true }));
+        expect(h.createBlockService.mock.invocationCallOrder[0]).toBeLessThan(h.magnifyNodeToggle.mock.invocationCallOrder[0]);
     });
 
     it("falls back when the focused node is an ephemeral overlay", async () => {
         h.focused = { id: "overlay", data: { blockId: "anchor" } };
         h.targetNode = null;
-        await createNewAgentBlock(def);
+        await createNewPaneBlock(def);
         expect(h.treeReducer).toHaveBeenCalledWith(expect.objectContaining({ type: "insert", focused: true }));
     });
 
     it("preserves a pending floating request", async () => {
         h.floatRequested = true;
-        await expect(createNewAgentBlock(def)).resolves.toBe("floating-1");
+        h.magnifiedNodeId = "node-1";
+        await expect(createNewPaneBlock(def)).resolves.toBe("floating-1");
         expect(h.treeReducer).not.toHaveBeenCalled();
         expect(h.openFloating).toHaveBeenCalledOnce();
+        expect(h.magnifyNodeToggle).not.toHaveBeenCalled();
     });
 });

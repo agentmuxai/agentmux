@@ -4,7 +4,11 @@
 import { paneTabCapability } from "@/app/store/pane-tab-registry";
 import { shortcutsSplitBlockDef } from "@/app/store/split-block-def";
 import { getSettingsKeyAtom, MOS } from "@/app/store/global";
-import { createBlock, createBlockSplitHorizontally, createBlockSplitVertically } from "@/app/store/block-layout-actions";
+import {
+    createNewPaneBlock,
+    createBlockSplitHorizontally,
+    createBlockSplitVertically,
+} from "@/app/store/block-layout-actions";
 import { getLayoutModelForStaticTab } from "@/layout/index";
 import { inPinnedPaneOverAnotherTab } from "@/app/store/pin-focus";
 import { dockFocusedToSide } from "@/layout/lib/layoutKeyboard";
@@ -50,7 +54,7 @@ function focusedBlock(blockId: string): Block | undefined {
 
 export async function handleCmdN() {
     const blockDef = getDefaultNewBlockDef();
-    await createBlock(blockDef);
+    await createNewPaneBlock(blockDef);
 }
 
 /** Dock the focused pane to a side (the chord and the palette entry). The pinned pane drawn over another tab belongs to a tab

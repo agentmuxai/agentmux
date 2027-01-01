@@ -52,7 +52,7 @@ const h = vi.hoisted(() => ({
     getCursorPoint: vi.fn(),
     showLive: vi.fn<(builder: () => unknown, e: unknown) => void>(),
     buildMenu: vi.fn<(widgets: unknown, settings: unknown, add: (def: unknown) => void) => unknown>(() => ["menu"]),
-    createBlock: vi.fn<(def: unknown) => unknown>(),
+    createNewPaneBlock: vi.fn<(def: unknown) => unknown>(),
     pushNotification: vi.fn<(n: Record<string, unknown>) => void>(),
     pushFlashError: vi.fn<(n: Record<string, unknown>) => void>(),
     closePane: vi.fn<(ids: string[]) => Promise<unknown>>(async () => ({ ok: true })),
@@ -118,7 +118,7 @@ vi.mock("@/element/ModalLayer", () => ({
 }));
 vi.mock("@/app/store/contextmenu", () => ({ ContextMenuModel: { showLiveContextMenu: h.showLive } }));
 vi.mock("@/app/window/action-widgets-config", () => ({ buildPaneWidgetMenuItems: h.buildMenu }));
-vi.mock("@/store/block-layout-actions", () => ({ createBlock: h.createBlock }));
+vi.mock("@/store/block-layout-actions", () => ({ createNewPaneBlock: h.createNewPaneBlock }));
 vi.mock("@/store/global", () => ({
     atoms: { fullConfigAtom: () => h.fullConfig, settingsAtom: () => h.settings() },
     getApi: () => ({
@@ -415,7 +415,7 @@ describe("TabContent context menu", () => {
         expect(h.buildMenu.mock.calls[0][1]).toBe(config.settings);
         const blockdef = { meta: { view: "term" } };
         h.buildMenu.mock.calls[0][2](blockdef);
-        expect(h.createBlock).toHaveBeenCalledWith(blockdef);
+        expect(h.createNewPaneBlock).toHaveBeenCalledWith(blockdef);
     });
 
     it("builds the menu from empty maps when there is no config yet", () => {

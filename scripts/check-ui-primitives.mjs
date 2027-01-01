@@ -573,8 +573,8 @@ export function resolveSelector(parent, child) {
  * under. At-rules (@media, @container, @include with a block) don't add to
  * the selector; @mixin and @function bodies are skipped, since their
  * selectors only mean something where they are included. Checks that don't
- * look at the selector (the scale ratchets) pass `{ includeMixins: true }`,
- * so a raw value written inside a mixin counts too. `scssStatements: true` also returns a top-level or
+ * look at the selector (the scale ratchets and radius rule) read mixin bodies
+ * too. `scssStatements: true` also returns a top-level or
  * nested `$var: value` (the value may be a map) and an `@include name(args)` call, as property `$var` or
  * `@include`, with the whole argument list as its value: where a colour literal can hide outside a rule.
  */
@@ -662,7 +662,7 @@ export function solidFills(scss) {
 const RADIUS_OK = /^(0|0px|50%|inherit|none|initial|unset|var\(--radius-[a-z]+\))$/;
 
 export function badRadii(scss) {
-    return declarations(scss)
+    return declarations(scss, { includeMixins: true })
         .filter((d) => /^border(-(top|bottom)-(left|right))?-radius$/.test(d.property))
         .filter((d) => {
             const value = d.value.replace(/\s*!important$/, "");

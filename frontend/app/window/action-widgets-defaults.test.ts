@@ -11,11 +11,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const store = vi.hoisted(() => ({
     createBlock: vi.fn(),
+    createNewPaneBlock: vi.fn(),
     openOrFocusPaneByView: vi.fn(() => Promise.resolve()),
     atoms: { fullConfigAtom: (): { widgets: Record<string, unknown> } => ({ widgets: {} }) },
 }));
 vi.mock("@/store/global", () => ({ atoms: store.atoms }));
-vi.mock("@/app/store/block-layout-actions", () => ({ createBlock: store.createBlock }));
+vi.mock("@/app/store/block-layout-actions", () => ({ createBlock: store.createBlock, createNewPaneBlock: store.createNewPaneBlock }));
 vi.mock("@/app/store/block-component-registry", () => ({ openOrFocusPaneByView: store.openOrFocusPaneByView }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { SetConfigCommand: vi.fn() } }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
@@ -30,6 +31,7 @@ store.atoms.fullConfigAtom = () => ({ widgets: wmap });
 
 afterEach(() => {
     store.createBlock.mockClear();
+    store.createNewPaneBlock.mockClear();
     store.openOrFocusPaneByView.mockClear();
 });
 
@@ -120,7 +122,7 @@ describe("openWidget", () => {
 
     it("opens a new pane for a singleton on a Shift-click", async () => {
         await openWidget(wmap["defwidget@memory"], { forceNew: true });
-        expect(store.createBlock).toHaveBeenCalledTimes(1);
+        expect(store.createNewPaneBlock).toHaveBeenCalledTimes(1);
         expect(store.openOrFocusPaneByView).not.toHaveBeenCalled();
     });
 
@@ -132,7 +134,7 @@ describe("openWidget", () => {
 
     it("a user's own singleton: false wins over the view's flag", async () => {
         await openWidget({ ...wmap["defwidget@memory"], singleton: false });
-        expect(store.createBlock).toHaveBeenCalledTimes(1);
+        expect(store.createNewPaneBlock).toHaveBeenCalledTimes(1);
         expect(store.openOrFocusPaneByView).not.toHaveBeenCalled();
     });
 
@@ -173,7 +175,7 @@ describe("openWidget", () => {
         await openWidget(entry("ext:acme.one/main"));
         expect(store.openOrFocusPaneByView).toHaveBeenCalledTimes(1);
         await openWidget(entry("ext:acme.many/main"));
-        expect(store.createBlock).toHaveBeenCalledTimes(1);
+        expect(store.createNewPaneBlock).toHaveBeenCalledTimes(1);
         offA();
         offB();
     });
@@ -195,10 +197,10 @@ describe("openWidget", () => {
 
     it("still opens a new pane for the work panes", async () => {
         await openWidget(wmap["defwidget@terminal"]);
-        expect(store.createBlock).toHaveBeenCalledTimes(1);
+        expect(store.createNewPaneBlock).toHaveBeenCalledTimes(1);
         await openWidget(wmap["defwidget@agent"]);
         await openWidget(wmap["defwidget@browser"]);
-        expect(store.createBlock).toHaveBeenCalledTimes(3);
+        expect(store.createNewPaneBlock).toHaveBeenCalledTimes(3);
         expect(store.openOrFocusPaneByView).not.toHaveBeenCalled();
     });
 });
