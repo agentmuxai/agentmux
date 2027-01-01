@@ -177,9 +177,9 @@ describe("buildPaneContextMenu — a view's tail and the Pin row (the agent conv
 const splitActions = (block: Block) => buildPaneContextMenu(block, opts()).find((i) => i.label === "Split")!.actions!;
 
 describe("the split row", () => {
-    it("is one row with left, right, up and down, each with a picture", () => {
+    it("is one row with up, down, left and right, each with a picture", () => {
         const actions = splitActions(termBlock);
-        expect(actions.map((a) => a.label)).toEqual(["Split Left", "Split Right", "Split Up", "Split Down"]);
+        expect(actions.map((a) => a.label)).toEqual(["Split Up", "Split Down", "Split Left", "Split Right"]);
         expect(actions.every((a) => typeof a.art === "function")).toBe(true);
     });
 });

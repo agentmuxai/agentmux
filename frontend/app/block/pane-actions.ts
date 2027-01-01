@@ -23,7 +23,7 @@ import { t } from "@/app/i18n/i18n";
 const hint = (command: string): string | undefined => shortcutFor(command) || undefined;
 
 /** The side of the pane the new one opens on, in the order the menu shows them. */
-const SPLIT_DIRECTIONS = ["left", "right", "up", "down"] as const;
+const SPLIT_DIRECTIONS = ["up", "down", "left", "right"] as const;
 type SplitDirection = (typeof SPLIT_DIRECTIONS)[number];
 
 // ─── Copy / Paste helpers ─────────────────────────────────────────────────────
@@ -163,7 +163,7 @@ export type PaneMenuSection =
     | "viewItems" // viewModel.getBodyContextMenuItems()
     | "clipboard" // Copy / Paste
     | "copy" // Copy alone: the header menu leaves it out, as no text is ever selected there
-    | "split" // the split row: left, right, up, down
+    | "split" // the split row: up, down, left, right
     | "magnify" // Minimize to Header
     | "pin" // Pin to window tab / Unpin from window tab
     | "close" // Close Pane
