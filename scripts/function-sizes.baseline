@@ -203,7 +203,7 @@
 102 crates/srv/src/sagas/redock_floating_pane.rs::run
 101 crates/srv/src/server/agent_takeover.rs::handle_agent_release
 195 frontend/app-init.ts::initAppInner
-163 frontend/app-init.ts::initHostNewWindow
+152 frontend/app-init.ts::initHostNewWindow
 199 frontend/app-init.ts::initMux
 346 frontend/app/block/block.tsx::Block
 127 frontend/app/block/block.tsx::BlockFull

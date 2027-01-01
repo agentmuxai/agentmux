@@ -33,6 +33,11 @@ const h = vi.hoisted(() => {
         GetWindow: fn(),
         CloseWindow: fn(),
         GetWorkspace: fn(),
+        forgetWindowId: fn(),
+        previousWindowId: fn(),
+        rememberWindowId: fn(),
+        reattachableWindow: fn(),
+        replacedWindow: fn(),
         UpdateObjectMeta: fn(),
         // the host API
         api: {
@@ -151,7 +156,13 @@ vi.mock("@/app/view/identity/identity-model", () => h.stub("primeAccountCache"))
 vi.mock("@/util/keyutil", () => h.stub("setKeyUtilPlatform"));
 vi.mock("@/util/startup-bench", () => ({ benchMark: vi.fn(), benchDump: h.benchDump }));
 vi.mock("@/app/store/contextmenu", () => ({ ContextMenuModel: { init: vi.fn() } }));
-vi.mock("@/app/init/reload-window-id", () => h.stub("forgetWindowId", "previousWindowId", "rememberWindowId"));
+vi.mock("@/app/init/reload-window-id", () => ({
+    forgetWindowId: h.forgetWindowId,
+    previousWindowId: h.previousWindowId,
+    rememberWindowId: h.rememberWindowId,
+    reattachableWindow: h.reattachableWindow,
+    replacedWindow: h.replacedWindow,
+}));
 vi.mock("@/app/init/host-detect", () => ({ isHostApp: () => true }));
 vi.mock("@/app/init/error-display", () => ({
     failStartup: h.failStartup,
@@ -404,6 +415,8 @@ beforeEach(() => {
     h.api.getWindowLabel.mockResolvedValue("main");
     h.api.listWindowInstances.mockResolvedValue([{ label: "main", windowId: "win-1" }]);
     h.api.listWindows.mockResolvedValue(["main"]);
+    h.reattachableWindow.mockResolvedValue(undefined);
+    h.replacedWindow.mockResolvedValue(undefined);
     h.failStartup.mockImplementation((msg: string) => {
         throw new h.StartupFailureHandled(msg);
     });
@@ -663,6 +676,56 @@ describe("initHostMux — no window yet (cold start)", () => {
         expect(h.reopenRestoredWindows).toHaveBeenCalledWith();
         expect(h.order.indexOf("CreateWindow")).toBeLessThan(h.order.indexOf("reopenRestoredWindows"));
         expect(h.order.indexOf("reopenRestoredWindows")).toBeLessThan(h.order.indexOf("GetWindow"));
+    });
+});
+
+describe("initHostNewWindow — its workspace is gone", () => {
+    it("on reload drops a confirmed-deleted workspace id and creates one usable replacement", async () => {
+        h.api.isMainWindow.mockResolvedValue(false);
+        h.api.getWindowLabel.mockResolvedValue("child");
+        window.history.replaceState({}, "", "/?workspaceId=ws-deleted");
+        vi.mocked(previousWindowId).mockReturnValue("old-window");
+        h.GetWorkspace
+            .mockRejectedValueOnce(new Error("workspace.GetWorkspace error: not found"))
+            .mockResolvedValueOnce(workspace({ oid: "ws-new", activetabid: "tab-new" }));
+
+        await run();
+
+        expect(h.CreateWindow).toHaveBeenCalledTimes(1);
+        expect(h.CreateWindow.mock.calls[0].slice(0, 3)).toEqual([null, "", "main"]);
+        expect(initOpts().windowId).toBe("win-new");
+        expect(h.showStartupError).not.toHaveBeenCalled();
+    });
+
+    it("keeps the workspace id when the reload workspace read fails", async () => {
+        h.api.isMainWindow.mockResolvedValue(false);
+        h.api.getWindowLabel.mockResolvedValue("child");
+        window.history.replaceState({}, "", "/?workspaceId=ws-unknown");
+        vi.mocked(previousWindowId).mockReturnValue("old-window");
+        h.GetWorkspace.mockRejectedValueOnce(new Error("workspace read failed"));
+        h.CreateWindow.mockRejectedValueOnce(new Error("create with stale workspace"));
+
+        const out = await run();
+
+        expect(h.CreateWindow).toHaveBeenCalledTimes(1);
+        expect(h.CreateWindow.mock.calls[0].slice(0, 3)).toEqual([null, "ws-unknown", "main"]);
+        expect(h.showStartupError).toHaveBeenCalled();
+        expect(out.error).toBeInstanceOf(h.StartupFailureHandled);
+    });
+
+    it("does not recover a tear-off whose workspace has been deleted", async () => {
+        h.api.isMainWindow.mockResolvedValue(false);
+        h.api.getWindowLabel.mockResolvedValue("child");
+        window.history.replaceState({}, "", "/?workspaceId=ws-deleted");
+        vi.mocked(previousWindowId).mockReturnValue(undefined);
+        h.CreateWindow.mockRejectedValueOnce(new Error("workspace deleted"));
+
+        const out = await run();
+
+        expect(h.CreateWindow).toHaveBeenCalledTimes(1);
+        expect(h.CreateWindow.mock.calls[0].slice(0, 3)).toEqual([null, "ws-deleted", "main"]);
+        expect(h.showStartupError).toHaveBeenCalled();
+        expect(out.error).toBeInstanceOf(h.StartupFailureHandled);
     });
 });
 
