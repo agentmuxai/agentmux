@@ -120,6 +120,12 @@ $framed-head-caps: (
     border-bottom: 2px solid color-mix(in srgb, #{$color} var(--section-frame-share), var(--main-bg-color));
 }
 
+/// A plate on a tinted head, so that what stands on it reads whatever the head's colour.
+@mixin framed-plate {
+    border-radius: 4px;
+    background: var(--main-bg-color);
+}
+
 /// A card standing off the wash, with `$edge` on its left.
 @mixin framed-card($edge) {
     border: 1px solid color-mix(in srgb, var(--main-text-color) 20%, var(--main-bg-color));

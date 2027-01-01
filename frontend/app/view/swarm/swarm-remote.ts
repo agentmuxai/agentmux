@@ -191,6 +191,11 @@ interface NewerHostNote {
 /** What a version looks like: it is self-reported by a record this build cannot verify, so anything else is not shown. */
 const VERSION_SHAPE = /^[0-9][0-9A-Za-z.+-]{0,31}$/;
 
+/** A version a computer says it runs, when it looks like one. */
+export function shownVersion(version: unknown): string | undefined {
+    return typeof version === "string" && VERSION_SHAPE.test(version) ? version : undefined;
+}
+
 /** The computers that need a newer AgentMux, in the host list's order. These are not sections: they have no agents to list,
  *  so they never reach a row, a selection, a broadcast or the Atlas, whatever their record claims. */
 export function newerHostNotes(data: SwarmOtherInstances | null | undefined): NewerHostNote[] {
@@ -198,7 +203,7 @@ export function newerHostNotes(data: SwarmOtherInstances | null | undefined): Ne
     const out: NewerHostNote[] = [];
     for (const host of data.hosts) {
         if (!host.needs_newer) continue;
-        const version = typeof host.needs_newer.version === "string" && VERSION_SHAPE.test(host.needs_newer.version) ? host.needs_newer.version : "";
+        const version = shownVersion(host.needs_newer.version) ?? "";
         const ch = host.channels[0];
         out.push({
             key: host.host_id,

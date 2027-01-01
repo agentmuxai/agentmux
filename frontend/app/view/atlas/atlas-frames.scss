@@ -1,0 +1,416 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// The Atlas's look: a framed section per computer or lead (atlas-frames.tsx), cards with their state's colour at the
+// edge, thin square lines, and one agent's links brought forward. The frames and cards are the Kanban's
+// (element/ui/_color-section.scss); themes/atlas-look-contrast.test.ts measures every word and line here on each theme.
+
+@use "../../mixins.scss";
+@use "../../element/ui/color-section";
+
+.atlas {
+    @include color-section.framed-shares;
+    --atlas-works: var(--error-text-color);
+    --atlas-idles: var(--success-text-color);
+    --atlas-stuck: var(--warning-text-color);
+    // The Kanban's colour for what waits on the person.
+    --atlas-needs: var(--attention-color);
+    --atlas-needs-wash: 16%;
+    // The lines and outlines of one agent's links.
+    --atlas-link: color-mix(in srgb, var(--accent-color) 85%, var(--main-text-color));
+}
+
+[data-theme-polarity="light"] .atlas {
+    --atlas-needs-wash: 7%;
+}
+
+// Sections.
+
+.atlas-frame {
+    // A lead's section has no computer's colour.
+    --atlas-frame-colour: var(--atlas-host, var(--secondary-text-color));
+    @include color-section.framed(var(--atlas-frame-colour));
+    position: absolute;
+    box-sizing: border-box;
+    border-style: var(--atlas-host-line, solid);
+    // The map under it takes the press: a drag on a section pans. Its strip has a tooltip, and passes the press on.
+    pointer-events: none;
+
+    &:not([data-host-colour]) {
+        --section-head-share: 18%;
+        --section-frame-share: 40%;
+        border-width: 1px;
+    }
+
+    &--quiet {
+        opacity: 0.45;
+    }
+}
+
+.atlas-frame__head {
+    @include color-section.framed-head(var(--atlas-frame-colour));
+    flex: none;
+    box-sizing: border-box;
+    gap: var(--space-2);
+    padding: 0 var(--space-2);
+    border-bottom-width: 1px;
+    container-type: inline-size;
+    color: var(--main-text-color);
+    font-size: var(--text-xs);
+    line-height: 1.3;
+    white-space: nowrap;
+    pointer-events: auto;
+}
+
+.atlas-frame__title {
+    @include color-section.label(var(--atlas-frame-colour));
+    min-width: 0;
+    gap: 6px;
+    font-size: inherit;
+
+    &::before {
+        flex: none;
+        border-radius: var(--radius-sm);
+    }
+}
+
+.atlas-frame__name {
+    min-width: 0;
+    overflow: hidden;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    text-overflow: ellipsis;
+    text-transform: uppercase;
+}
+
+// What is cut first.
+.atlas-frame__detail {
+    flex: 0 1000 auto;
+    min-width: 0;
+    overflow: hidden;
+    font-size: var(--text-2xs);
+    font-weight: 400;
+    text-overflow: ellipsis;
+}
+
+.atlas-frame__counts {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 5px;
+}
+
+// On a plate, so that a mark's colour reads on every computer's strip.
+.atlas-frame__count {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 4px;
+    @include color-section.framed-plate;
+    font-size: var(--text-2xs);
+    font-weight: 700;
+
+    &--waiting {
+        background: color-mix(in srgb, var(--atlas-needs) 75%, var(--main-text-color));
+        color: var(--main-bg-color);
+
+        .atlas-mark {
+            color: inherit;
+        }
+    }
+}
+
+.atlas-frame__word {
+    font-weight: 400;
+}
+
+.atlas-frame__trouble {
+    font-size: var(--text-2xs);
+}
+
+// A narrower section says its numbers with their marks alone, then only those that are not idle.
+@container (max-width: 400px) {
+    .atlas-frame__count:not(.atlas-frame__count--waiting) .atlas-frame__word {
+        display: none;
+    }
+}
+
+@container (max-width: 270px) {
+    .atlas-frame__word,
+    .atlas-frame__detail,
+    .atlas-frame__count--idle {
+        display: none;
+    }
+}
+
+@container (max-width: 200px) {
+    .atlas-frame__counts {
+        gap: 3px;
+    }
+
+    .atlas-frame__count {
+        gap: 3px;
+        padding-inline: 3px;
+    }
+}
+
+// Over compact cards, in letters and marks as large as theirs.
+.atlas-frame--compact {
+    .atlas-frame__head,
+    .atlas-frame__count,
+    .atlas-frame__trouble {
+        font-size: var(--atlas-name-size, 14px);
+    }
+
+    .atlas-frame__word,
+    .atlas-frame__detail {
+        display: none;
+    }
+}
+
+// The state as a shape.
+
+.atlas-mark {
+    flex: none;
+    box-sizing: border-box;
+    width: 8px;
+    height: 8px;
+    border-radius: var(--radius-full);
+
+    &--working {
+        background: var(--atlas-works);
+    }
+
+    &--idle {
+        border: 1.5px solid var(--atlas-idles);
+    }
+
+    &--waiting,
+    &--stuck {
+        width: auto;
+        height: auto;
+        border-radius: 0;
+        font-size: var(--text-2xs);
+        line-height: 1;
+    }
+
+    &--waiting {
+        color: var(--atlas-needs);
+    }
+
+    &--stuck {
+        color: var(--atlas-stuck);
+    }
+}
+
+// Cards.
+
+.atlas-node {
+    @include color-section.framed-card(var(--atlas-edge-colour, var(--border-color)));
+    padding: 0 2px 0 var(--space-1);
+
+    // Over the card's own colour, so it neither lets a line through nor takes the tint away.
+    &:hover {
+        background-image: linear-gradient(var(--hover-bg-color), var(--hover-bg-color));
+    }
+
+    &--working {
+        --atlas-edge-colour: var(--atlas-works);
+    }
+
+    &--idle {
+        --atlas-edge-colour: color-mix(in srgb, var(--atlas-idles) 45%, var(--main-bg-color));
+    }
+
+    &--stuck {
+        --atlas-edge-colour: var(--atlas-stuck);
+    }
+
+    &--waiting {
+        --atlas-edge-colour: var(--atlas-needs);
+        border-color: var(--atlas-needs);
+        background-color: color-mix(in srgb, var(--atlas-needs) var(--atlas-needs-wash), var(--main-bg-color));
+    }
+
+    &--selected {
+        border-color: var(--accent-color);
+    }
+
+    // In the selection a fleet action reaches (or in the box being dragged): a tint and a tick, not the card's line.
+    &--picked {
+        border-color: var(--accent-color);
+        background-color: color-mix(in srgb, var(--accent-color) 16%, var(--main-bg-color));
+    }
+
+    // A container no agent uses: the frame with nothing in it.
+    &--orphan {
+        border: 1px dashed var(--secondary-text-color);
+    }
+
+    // By seat, the computer is a line at the card's foot; its name is on the card.
+    &[data-host-colour]::before {
+        content: "";
+        position: absolute;
+        inset: auto 6px -1px 2px;
+        border-bottom: 2px var(--atlas-host-line, solid) var(--atlas-host);
+        pointer-events: none;
+    }
+
+    &--self,
+    &--linked {
+        outline: 1.5px solid var(--atlas-link);
+        outline-offset: 1px;
+    }
+
+    // One that needs the person steps back less.
+    &--quiet {
+        opacity: 0.35;
+
+        &.atlas-node--waiting {
+            opacity: 0.7;
+        }
+    }
+}
+
+.atlas-node__top {
+    gap: 2px;
+}
+
+.atlas-node__icon + .atlas-mark {
+    margin-left: 2px;
+}
+
+.atlas-node__name {
+    flex: 0 1 auto;
+    font-weight: 700;
+}
+
+// Quiet: that an agent works is no alarm, and its mark and the card's edge say it already.
+.atlas-node__state {
+    flex: 0 1000 auto;
+    min-width: 0;
+    margin-left: auto;
+    overflow: hidden;
+    color: var(--secondary-text-color);
+    font-size: var(--text-2xs);
+    letter-spacing: -0.02em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+
+    .atlas-node--waiting &,
+    .atlas-node--stuck & {
+        color: var(--atlas-state-word);
+        font-weight: 700;
+    }
+
+    & + .atlas-node__check {
+        margin-left: var(--space-1);
+    }
+}
+
+// Towards the text colour, for the themes on which the colour alone is too faint for words.
+.atlas-node--waiting {
+    --atlas-state-word: color-mix(in srgb, var(--atlas-needs) 55%, var(--main-text-color));
+}
+
+.atlas-node--stuck {
+    --atlas-state-word: color-mix(in srgb, var(--atlas-stuck) 80%, var(--main-text-color));
+}
+
+// The area is cut before the seat is.
+.atlas-node__sub > .atlas-node__seat {
+    flex: 0 1 auto;
+
+    &:has(+ .atlas-node__specialty) {
+        flex: none;
+        max-width: 100%;
+    }
+}
+
+.atlas-node__sub > .atlas-node__specialty {
+    flex: 1 1 0;
+}
+
+// At the end of the second line: how many tasks, a lead in another section, the computer.
+.atlas-node__end {
+    display: inline-flex;
+    flex: 0 1 auto;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    margin-left: auto;
+
+    &:empty {
+        display: none;
+    }
+
+    // A computer's name is read before the whole of a seat is.
+    &:has(> .atlas-node__host) {
+        flex: none;
+        max-width: 60%;
+    }
+}
+
+.atlas-node__lead {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+// The shared link button, as quiet as the words beside it until it is pointed at.
+.ui-button.atlas-node__lead {
+    display: block;
+    color: inherit;
+    font-weight: inherit;
+    line-height: inherit;
+
+    &:not(:hover, :focus-visible) {
+        text-decoration: none;
+    }
+}
+
+// The other half of it: how many a lead has in other sections, on a line of its own (atlas-view.tsx `withAwayLine`).
+.atlas-node__away {
+    flex: none;
+    height: 14px;
+    margin-top: 3px;
+    color: var(--secondary-text-color);
+    font-size: var(--text-2xs);
+    line-height: 14px;
+    white-space: nowrap;
+
+    & + .atlas-node__tasks {
+        margin-top: 0;
+    }
+}
+
+.atlas-node--self :is(.atlas-node__away, .atlas-node__lead) {
+    color: var(--main-text-color);
+}
+
+// Lines.
+
+.atlas-edge {
+    stroke-opacity: 0.75;
+    stroke-width: 1;
+    shape-rendering: crispEdges;
+
+    &--also {
+        stroke-opacity: 0.45;
+    }
+
+    &--quiet {
+        stroke-opacity: 0.25;
+    }
+
+    &--linked {
+        stroke: var(--atlas-link);
+        stroke-opacity: 1;
+        stroke-width: var(--atlas-link-w, 1.5px);
+    }
+}
+
+.atlas-edge__end {
+    fill: var(--atlas-link);
+}
