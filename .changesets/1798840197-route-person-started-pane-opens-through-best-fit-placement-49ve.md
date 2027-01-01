@@ -2,4 +2,5 @@
 type: patch
 ---
 
-Route person-started pane opens through best-fit placement
+New panes you open, from any menu or shortcut, split the focused pane where
+they fit best; a maximized pane is restored first.

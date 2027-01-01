@@ -1,6 +1,6 @@
 # Spec: New panes use the best-fit split
 
-**Status:** active — person-started pane opens share the best-fit helper.
+**Status:** active — first slice in PR #11984, the other person-started opens in PR #11990.
 **Date:** 2026-12-18
 
 ## Goal
