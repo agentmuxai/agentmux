@@ -198,14 +198,25 @@ async function findWindow(tlog: StartupTlog): Promise<{ clientData: Client; wind
     tlog("GetClientData", t);
 
     const reloading = previousWindowId() != null;
-    let windowId = reloading ? undefined : clientData.windowids?.[0];
+    const hasOpenWindows = (clientData.windowids?.length ?? 0) > 0;
+    let windowId: string | undefined;
+    let windowData: MuxWindow | undefined;
 
     if (reloading) {
         const reattached = await reattachableWindow(clientData.windowids, currentWindowLabel(), windowRow, workspaceRow);
         if (reattached) return { clientData, windowData: reattached };
+    }
 
-        const labelled = await findOpenWindowWithLabel(clientData.windowids, currentWindowLabel());
-        if (labelled) return { clientData, windowData: labelled };
+    if (hasOpenWindows) {
+        t = performance.now();
+        const inspected = await findOpenWindowWithLabel(clientData.windowids, currentWindowLabel());
+        tlog("GetWindow", t);
+        if (inspected.labelled) return { clientData, windowData: inspected.labelled };
+
+        if (!reloading && inspected.first) {
+            windowData = inspected.first;
+            windowId = inspected.first.oid;
+        }
     }
 
     // If no windows exist, create one. This is the genuine cold-start
@@ -217,21 +228,34 @@ async function findWindow(tlog: StartupTlog): Promise<{ clientData: Client; wind
     // instead of always seeding the hardcoded default 3-pane layout.
     if (!windowId) {
         t = performance.now();
-        const newWindow = await withTimeout(WindowService.CreateWindow(null, "", currentWindowLabel(), true), RPC_TIMEOUT, "CreateWindow");
-        tlog("CreateWindow (no windows)", t);
+        const restoreIfAvailable = !hasOpenWindows;
+        const newWindow = restoreIfAvailable
+            ? await withTimeout(
+                  WindowService.CreateWindow(null, "", currentWindowLabel(), true),
+                  RPC_TIMEOUT,
+                  "CreateWindow"
+              )
+            : await withTimeout(WindowService.CreateWindow(null, "", currentWindowLabel()), RPC_TIMEOUT, "CreateWindow");
+        tlog(restoreIfAvailable ? "CreateWindow (no windows)" : "CreateWindow (fallback)", t);
         windowId = newWindow.oid;
-        // The last session's other windows come back too, once this one is up.
-        void reopenRestoredWindows();
+        if (restoreIfAvailable) {
+            // The last session's other windows come back too, once this one is up.
+            void reopenRestoredWindows();
+        } else {
+            windowData = newWindow;
+        }
     }
 
     // Verify window exists
     t = performance.now();
-    let windowData = await withTimeout(
-        retryTransient(() => WindowService.GetWindow(windowId)),
-        RPC_TIMEOUT,
-        "GetWindow"
-    );
-    tlog("GetWindow", t);
+    if (!windowData) {
+        windowData = await withTimeout(
+            retryTransient(() => WindowService.GetWindow(windowId)),
+            RPC_TIMEOUT,
+            "GetWindow"
+        );
+        tlog("GetWindow", t);
+    }
 
     if (!windowData) {
         t = performance.now();
@@ -243,12 +267,21 @@ async function findWindow(tlog: StartupTlog): Promise<{ clientData: Client; wind
 }
 
 /** Find an already-open row owned by this renderer's host label. */
-async function findOpenWindowWithLabel(windowIds: string[] | undefined, label: string): Promise<MuxWindow | undefined> {
+async function findOpenWindowWithLabel(
+    windowIds: string[] | undefined,
+    label: string
+): Promise<{ first: MuxWindow | undefined; labelled: MuxWindow | undefined }> {
+    let first: MuxWindow | undefined;
+    let firstRead = false;
     for (const id of windowIds ?? []) {
         const candidate = await windowRow(id);
-        if (candidate?.meta?.["host:label"] === label) return candidate;
+        if (!firstRead) {
+            first = candidate ?? undefined;
+            firstRead = true;
+        }
+        if (candidate?.meta?.["host:label"] === label) return { first, labelled: candidate };
     }
-    return undefined;
+    return { first, labelled: undefined };
 }
 
 /** The window's workspace; a window whose workspace is missing is closed and made again. */

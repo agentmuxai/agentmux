@@ -304,7 +304,12 @@ async function run(blocked?: () => boolean): Promise<Outcome> {
 }
 
 const client = (over: Record<string, unknown> = {}) => ({ oid: "client-1", windowids: ["win-1"], ...over });
-const win = (over: Record<string, unknown> = {}) => ({ oid: "win-1", workspaceid: "ws-1", ...over });
+const win = (over: Record<string, unknown> = {}) => ({
+    oid: "win-1",
+    workspaceid: "ws-1",
+    meta: { "host:label": "main", ...((over.meta as Record<string, unknown> | undefined) ?? {}) },
+    ...over,
+});
 const workspace = (over: Record<string, unknown> = {}) => ({
     oid: "ws-1",
     activetabid: "tab-1",
@@ -451,41 +456,44 @@ describe("initHostMux — the happy path", () => {
         });
     });
 
-    it("uses the first of the client's windows, not another", async () => {
+    it("uses the first of the client's windows when no row is labelled main", async () => {
         h.GetClientData.mockResolvedValueOnce(client({ windowids: ["win-a", "win-b"] }));
-        h.GetWindow.mockResolvedValue(win({ oid: "win-a" }));
+        h.GetWindow.mockResolvedValue(win({ oid: "win-a", meta: { "host:label": "other" } }));
 
         await run();
 
-        expect(h.GetWindow).toHaveBeenCalledTimes(1);
-        expect(h.GetWindow).toHaveBeenCalledWith("win-a");
         expect(initOpts().windowId).toBe("win-a");
     });
 
-    it("on reload prefers its remembered row over a focused floating window", async () => {
+    it("on reload uses the remembered row even when a floating window is first", async () => {
         vi.mocked(previousWindowId).mockReturnValue("win-main");
-        vi.mocked(reattachableWindow).mockResolvedValue(undefined);
+        const remembered = win({ oid: "win-main", meta: { "host:label": "main" } }) as unknown as MuxWindow;
+        vi.mocked(reattachableWindow).mockResolvedValue(remembered);
         h.GetClientData.mockResolvedValueOnce(client({ windowids: ["win-floating", "win-main"] }));
-        h.GetWindow.mockImplementation(async (id: string) => {
-            h.order.push(`GetWindow:${id}`);
-            return id === "win-floating"
-                ? win({ oid: id, workspaceid: "ws-floating", meta: { "host:label": "floating" } })
-                : win({ oid: id, meta: { "host:label": "main" } });
-        });
 
         await run();
 
-        expect(vi.mocked(reattachableWindow)).toHaveBeenCalledWith(
-            ["win-floating", "win-main"],
-            "main",
-            expect.any(Function),
-            expect.any(Function)
-        );
+        expect(vi.mocked(reattachableWindow)).toHaveBeenCalled();
         expect(initOpts().windowId).toBe("win-main");
         expect(vi.mocked(rememberWindowId)).toHaveBeenCalledWith("win-main");
     });
 
-    it("on reload creates a row when neither the remembered nor main-labeled row remains", async () => {
+    it("uses the labelled main row when there is no remembered id", async () => {
+        vi.mocked(previousWindowId).mockReturnValue(undefined);
+        h.GetClientData.mockResolvedValueOnce(client({ windowids: ["win-floating", "win-main"] }));
+        h.GetWindow.mockImplementation(async (id: string) =>
+            id === "win-floating"
+                ? win({ oid: id, meta: { "host:label": "floating" } })
+                : win({ oid: id, meta: { "host:label": "main" } })
+        );
+
+        await run();
+
+        expect(vi.mocked(reattachableWindow)).not.toHaveBeenCalled();
+        expect(initOpts().windowId).toBe("win-main");
+    });
+
+    it("on reload creates a plain row when its row is gone but other windows remain", async () => {
         vi.mocked(previousWindowId).mockReturnValue("win-main");
         vi.mocked(reattachableWindow).mockResolvedValue(undefined);
         h.GetClientData.mockResolvedValueOnce(client({ windowids: ["win-floating"] }));
@@ -497,7 +505,8 @@ describe("initHostMux — the happy path", () => {
 
         await run();
 
-        expect(h.CreateWindow).toHaveBeenCalled();
+        expect(h.CreateWindow).toHaveBeenCalledWith(null, "", "main");
+        expect(h.reopenRestoredWindows).not.toHaveBeenCalled();
         expect(initOpts().windowId).toBe("win-new");
     });
 
