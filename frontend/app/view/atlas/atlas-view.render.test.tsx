@@ -30,6 +30,10 @@ vi.mock("./atlas-peer-tasks", async (original) => ({
         return { tasks: () => readPeerTasks(said()), unread: () => readUnread(said()) };
     },
 }));
+vi.mock("./atlas-cross-route", async (original) => {
+    const real = await original<typeof import("./atlas-cross-route")>();
+    return { ...real, crossRoutes: vi.fn(real.crossRoutes) };
+});
 vi.mock("./atlas-work-store", () => ({
     useAtlasTasks: () => () => workFor.board,
     useAtlasWork: (agent: () => { blockId: string | null } | null) => () => {
@@ -64,6 +68,7 @@ import type { AtlasFlow } from "./atlas-flow";
 import { GAP_Y, fitMap, NODE_H, NODE_W, nodeHeight } from "./atlas-layout";
 import type { AtlasData } from "./atlas-model";
 import { readPeerTasks, readUnread } from "./atlas-peer-tasks";
+import { crossRoutes } from "./atlas-cross-route";
 import { POINT_MS } from "./atlas-lines";
 import { AtlasView } from "./atlas-view";
 
@@ -521,6 +526,8 @@ describe("a lead and its reports on two computers", () => {
         expect(named(container, "Lea").textContent).toContain("↓ 1 elsewhere");
         expect(named(container, "Wim").textContent).toContain("↑ Lea");
         expect(named(container, "Ida").textContent).not.toContain("↑");
+        expect(named(container, "Lea").getAttribute("aria-label")).toContain(", leads 1 elsewhere");
+        expect(named(container, "Wim").getAttribute("aria-label")).toContain(", reports to Lea");
         expect(container.querySelectorAll("path.atlas-edge")).toHaveLength(1);
 
         fireEvent.pointerEnter(named(container, "Lea"));
@@ -547,6 +554,22 @@ describe("a lead and its reports on two computers", () => {
         vi.advanceTimersByTime(POINT_MS);
         expect(lines(container)).toBe(0);
         setAgents(fleet().filter((a) => a.name !== "Zo"));
+        expect(lines(container)).toBe(1);
+    });
+
+    // Each step of the wheel closes the gaps, which is a new layout to search.
+    it("searches for no line while the wheel zooms the map with a lead selected, and shows them when it rests", () => {
+        const { container, getByTestId } = rig(fleet());
+        fireEvent.click(named(container, "Lea"));
+        expect(lines(container)).toBe(1);
+        vi.mocked(crossRoutes).mockClear();
+        for (let i = 0; i < 2; i++) {
+            fireEvent.wheel(getByTestId("atlas-viewport"), { deltaY: -200, clientX: 10, clientY: 10 });
+            vi.advanceTimersByTime(50);
+        }
+        expect(crossRoutes).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(1000);
+        expect(crossRoutes).toHaveBeenCalledOnce();
         expect(lines(container)).toBe(1);
     });
 

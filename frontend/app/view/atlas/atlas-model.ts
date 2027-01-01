@@ -182,9 +182,14 @@ const OS_OF: Record<string, string> = { win32: "windows", darwin: "macos", linux
 
 const versionKey = (host: string, channel: string) => `${host.toLowerCase()}/${channel}`;
 
-/** The AgentMux version each computer on the LAN says it runs, by its name and channel. */
+/** The AgentMux version each computer on the LAN says it runs, by its name and channel; none where two share both and differ. */
 function lanVersions(peers: readonly LanInstance[]): Record<string, string | undefined> {
-    return Object.fromEntries(peers.map((p) => [versionKey(p.hostname, p.channel), shownVersion(p.version)]));
+    const out: Record<string, string | undefined> = {};
+    for (const p of peers) {
+        const [key, version] = [versionKey(p.hostname, p.channel), shownVersion(p.version)];
+        out[key] = key in out && out[key] !== version ? undefined : version;
+    }
+    return out;
 }
 
 export interface AtlasData {

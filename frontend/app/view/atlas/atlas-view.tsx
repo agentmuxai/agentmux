@@ -160,6 +160,20 @@ function NodeSeatLine(props: NodeProps): JSX.Element {
     );
 }
 
+/** What the card says, for a screen reader. */
+function nodeLabel(props: NodeProps): string {
+    const a = props.agent;
+    return [
+        `${a.name}, ${stateLabel(a.state)}${onHost(props.host)}`,
+        props.leadAway && t("atlas.node.reportsTo", { name: props.leadAway.name }),
+        props.reportsAway > 0 && t("atlas.node.leadsElsewhere", { n: String(props.reportsAway) }),
+        inContainer(a) && t("atlas.node.inContainer"),
+        props.picked && t("atlas.node.selected"),
+    ]
+        .filter(Boolean)
+        .join(", ");
+}
+
 function Node(props: NodeProps): JSX.Element {
     const a = () => props.agent;
     /** A compact card has no room for it. */
@@ -186,7 +200,7 @@ function Node(props: NodeProps): JSX.Element {
             data-testid="atlas-node"
             style={{ left: `${props.x}px`, top: `${props.y}px`, width: `${NODE_W}px`, height: `${props.h}px` }}
             aria-pressed={props.selected}
-            aria-label={`${a().name}, ${stateLabel(a().state)}${onHost(props.host)}${inContainer(a()) ? `, ${t("atlas.node.inContainer")}` : ""}${props.picked ? `, ${t("atlas.node.selected")}` : ""}`}
+            aria-label={nodeLabel(props)}
             {...tip(`${a().line ?? stateLabel(a().state)}${onHost(props.host)}`)}
             onClick={(e) => props.onSelect(a().key, e)}
             onPointerEnter={() => props.onPoint(a().key)}
@@ -408,7 +422,7 @@ interface AtlasMapProps {
     data: AtlasData;
     layout: AtlasLayout;
     /** Where the map is. While it is dragged it has a graphics layer of its own, so a step moves its picture and paints nothing. */
-    zoom: Pick<AtlasPanZoom, "view" | "scale" | "pixels" | "panning">;
+    zoom: Pick<AtlasPanZoom, "view" | "scale" | "pixels" | "panning" | "moving">;
     hosts: ReadonlyMap<string, HostStyle>;
     /** The sections are computers, not leads. */
     byMachine: boolean;
@@ -429,7 +443,7 @@ interface AtlasMapProps {
 function AtlasMap(props: AtlasMapProps): JSX.Element {
     const regions = () => props.data.graph().regions;
     const shownAgents = createMemo(() => regions().flatMap((r) => r.shown));
-    const focus = useAtlasFocus(props.data.graph, () => props.selected, () => props.byMachine && !props.zoom.panning());
+    const focus = useAtlasFocus(props.data.graph, () => props.selected, () => props.byMachine && !props.zoom.moving());
     return (
         // Where the map is, by itself: a drag writes this one style and works out nothing else, and the layer it is meanwhile
         // has no scale of its own, which would have the browser draw a small map from a larger picture (atlas.scss).

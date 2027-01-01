@@ -5012,6 +5012,8 @@
     "atlas.node.elsewhere": "↓ {{n}} elsewhere",
     "atlas.node.goToLead": "Reports to {{name}}. Go there",
     "atlas.node.leadOff": "Reports to {{name}}: not on the map, or more than one agent there has that name",
+    "atlas.node.reportsTo": "reports to {{name}}",
+    "atlas.node.leadsElsewhere": "leads {{n}} elsewhere",
     "atlas.node.inContainer": "in a container",
     "atlas.node.providerUnknown": "Its harness was not reported",
     "atlas.node.selected": "selected",

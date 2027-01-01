@@ -38,8 +38,6 @@ const TOUCH = 500;
 const clearOf = (gaps: Gaps) => gaps.side / 2 - 0.1;
 
 const within = (b: Box, x: number, y: number) => x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h;
-const crosses = (b: Box, p: Pt, q: Pt, by: number) =>
-    Math.max(p.x, q.x) > b.x - by && Math.min(p.x, q.x) < b.x + b.w + by && Math.max(p.y, q.y) > b.y - by && Math.min(p.y, q.y) < b.y + b.h + by;
 /** The lanes in order; of two in the gaps so near that their lines would look like one drawn double, only the first. */
 const inOrder = (gaps: Set<number>, middles: Set<number>, near: number) => {
     const kept: number[] = [];
@@ -112,6 +110,51 @@ function lanes(room: CrossRoom): { xs: number[]; ys: number[] } {
     return { xs: inOrder(xs, midX, near), ys: inOrder(ys, midY, near) };
 }
 
+/** The places of a layout that lines can take, and what a stretch between two costs, which is the same for every search on it. */
+interface Grid {
+    xs: number[];
+    ys: number[];
+    /** The stretch from the place `n` to the next one, right (`way` 0) or down (1): Infinity where a card or a strip is in the way. */
+    cost: (n: number, way: 0 | 1, foreign: readonly boolean[]) => number;
+}
+
+function makeGrid(room: CrossRoom): Grid {
+    const { xs, ys } = lanes(room);
+    const nx = xs.length;
+    const clear = clearOf(room.gaps);
+    const reach = (b: Box, by: number) => ({ x1: b.x - by, x2: b.x + b.w + by, y1: b.y - by, y2: b.y + b.h + by });
+    const walls = [...[...room.cards.values()].map((c) => reach(c, clear)), ...room.frames.map((f) => reach({ x: f.x, y: f.y, w: f.w, h: room.strip }, 0))];
+    const inRow = ys.map((y) => walls.filter((b) => y > b.y1 && y < b.y2));
+    const inCol = xs.map((x) => walls.filter((b) => x > b.x1 && x < b.x2));
+    // Worked out on first use, by 2n + way: the cost outside every section, and the section the stretch is in.
+    const plain = new Float64Array(nx * ys.length * 2).fill(Number.NaN);
+    const section = new Int16Array(plain.length);
+    const look = (n: number, way: 0 | 1) => {
+        const [c, r] = [n % nx, Math.floor(n / nx)];
+        const p = { x: xs[c], y: ys[r] };
+        const q = way === 0 ? { x: xs[c + 1], y: p.y } : { x: p.x, y: ys[r + 1] };
+        const blocked = way === 0 ? inRow[r].some((b) => q.x > b.x1 && p.x < b.x2) : inCol[c].some((b) => q.y > b.y1 && p.y < b.y2);
+        if (blocked) return Number.POSITIVE_INFINITY;
+        section[n * 2 + way] = room.frames.findIndex((f) => within(f, (p.x + q.x) / 2, (p.y + q.y) / 2));
+        return (way === 0 ? q.x - p.x : q.y - p.y) * (room.frames.some((f) => runsAlong(f, p, q, clear)) ? ALONG : 1);
+    };
+    const cost: Grid["cost"] = (n, way, foreign) => {
+        const k = n * 2 + way;
+        if (Number.isNaN(plain[k])) plain[k] = look(n, way);
+        const at = section[k];
+        return plain[k] * (at < 0 ? 1 : foreign[at] ? FOREIGN : INSIDE);
+    };
+    return { xs, ys, cost };
+}
+
+const grids = new WeakMap<CrossRoom, Grid>();
+
+function gridOf(room: CrossRoom): Grid {
+    const grid = grids.get(room) ?? makeGrid(room);
+    grids.set(room, grid);
+    return grid;
+}
+
 /** Where the lines `taken` run on the grid: the places on them, their corners, and the stretches from a place to the next one right and down. */
 function marksOf(taken: readonly (readonly Pt[])[], xs: readonly number[], ys: readonly number[]) {
     const nx = xs.length;
@@ -153,28 +196,21 @@ function straightened(pts: readonly Pt[]): Pt[] {
     });
 }
 
-/** The line from the card `from` to each of `to`, by key, apart from the lines `taken` where there is a way; one that no gap leads to is left out. */
+/**
+ * The line from the card `from` to each of `to`, by key, apart from the lines `taken` where there is a way; one that no gap
+ * leads to is left out. What the searches of a layout share is kept by `room`: give the same one for the same layout.
+ */
 export function crossRoutes(from: string, to: readonly string[], room: CrossRoom, taken: readonly (readonly Pt[])[] = []): Map<string, Pt[]> {
     const out = new Map<string, Pt[]>();
     const start = room.cards.get(from);
     if (!start) return out;
-    const { xs, ys } = lanes(room);
-    const cards = [...room.cards.values()];
-    const strips = room.frames.map((f) => ({ x: f.x, y: f.y, w: f.w, h: room.strip }));
+    const { xs, ys, cost } = gridOf(room);
     const ends = [start, ...to.flatMap((k) => room.cards.get(k) ?? [])];
     const foreign = room.frames.map((f) => !ends.some((c) => within(f, c.x + 1, c.y + 1)));
     const [nx, ny] = [xs.length, ys.length];
     const clear = clearOf(room.gaps);
     const pt = (n: number): Pt => ({ x: xs[n % nx], y: ys[Math.floor(n / nx)] });
     const marks = marksOf(taken, xs, ys);
-
-    /** What the stretch between two neighbouring places costs, or Infinity where a card or a strip is in the way. */
-    const cost = (p: Pt, q: Pt) => {
-        if (cards.some((c) => crosses(c, p, q, clear)) || strips.some((s) => crosses(s, p, q, 0))) return Number.POSITIVE_INFINITY;
-        const at = room.frames.findIndex((f) => within(f, (p.x + q.x) / 2, (p.y + q.y) / 2));
-        const along = room.frames.some((f) => runsAlong(f, p, q, clear)) ? ALONG : 1;
-        return (Math.abs(p.x - q.x) + Math.abs(p.y - q.y)) * along * (at < 0 ? 1 : foreign[at] ? FOREIGN : INSIDE);
-    };
 
     /** The places beside a card that its line can end at: left, right or over it, never its foot, where its own reports' lines start. */
     const ports = (c: Box): Port[] => {
@@ -214,7 +250,7 @@ export function crossRoutes(from: string, to: readonly string[], room: CrossRoom
             const way = i < 2 ? 0 : 1;
             const shared = (way === 0 ? marks.right : marks.down)[Math.min(n, m)] ? SHARED : 1;
             const turn = way === (s & 1) ? 0 : BEND + marks.on[n] * TOUCH;
-            const total = c + cost(pt(n), pt(m)) * shared + turn + marks.corner[m] * TOUCH;
+            const total = c + cost(Math.min(n, m), way, foreign) * shared + turn + marks.corner[m] * TOUCH;
             const t = m * 2 + way;
             if (total >= best[t]) return;
             best[t] = total;

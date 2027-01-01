@@ -5,7 +5,7 @@
 
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, type Accessor, type JSX } from "solid-js";
 import { ByKeyOf } from "@/app/util/by-key";
-import { crossRoutes } from "./atlas-cross-route";
+import { crossRoutes, type CrossRoom } from "./atlas-cross-route";
 import { edgePoints, linePath, type Pt } from "./atlas-edge-path";
 import type { AtlasEdge, AtlasGraph } from "./atlas-graph";
 import { NODE_H, NODE_W, type AtlasLayout } from "./atlas-layout";
@@ -122,20 +122,29 @@ export function AtlasEdgeLines(props: { graph: AtlasGraph; elsewhere: Elsewhere;
     );
 }
 
+const rooms = new WeakMap<AtlasLayout, CrossRoom>();
+
+/** The layout as the routes need it, one for each layout: pointing at another card searches on what the last one worked out. */
+function roomOf(layout: AtlasLayout): CrossRoom {
+    const { nodes, frames, strip, gaps } = layout;
+    const room = rooms.get(layout) ?? { cards: new Map([...nodes].map(([key, p]) => [key, { x: p.x, y: p.y, w: NODE_W, h: p.h ?? NODE_H }] as const)), frames, strip, gaps };
+    rooms.set(layout, room);
+    return room;
+}
+
 /** The lines between the agent in focus and those it is linked to in other computers' sections. Worked out only while it is. */
 export function AtlasCrossLines(props: { elsewhere: Elsewhere; layout: AtlasLayout; focus: string }): JSX.Element {
     const routes = createMemo(() => {
         const mine = props.elsewhere.lines.get(props.focus) ?? [];
         if (mine.length === 0) return [];
-        const { nodes, frames, strip, gaps } = props.layout;
-        const cards = new Map([...nodes].map(([key, p]) => [key, { x: p.x, y: p.y, w: NODE_W, h: p.h ?? NODE_H }] as const));
+        const room = roomOf(props.layout);
         const also = new Set(mine.filter((e) => e.kind === "also_lead").map(edgeKey));
         // One lead's lines are found together and share their way. Another lead's keep apart from them: joined, a report reads as the wrong lead's.
         const leads = [...new Set([props.focus, ...mine.map((e) => e.from)])];
         const taken: Pt[][] = [];
         return leads.flatMap((from) => {
             const to = mine.filter((e) => e.from === from).map((e) => e.to);
-            const found = [...crossRoutes(from, to, { cards, frames, strip, gaps }, taken)];
+            const found = [...crossRoutes(from, to, room, taken)];
             taken.push(...found.map(([, pts]) => pts));
             return found.map(([key, pts]) => ({ pts, also: also.has(edgeKey({ from, to: key })) }));
         });
