@@ -52,6 +52,13 @@ describe("tabIdleOf", () => {
         expect(tabIdleOf("blk")).toBe(false);
     });
 
+    it("is not idle when srv says the agent was stopped or crashed", () => {
+        h.state = "stopped";
+        expect(tabIdleOf("blk")).toBe(false);
+        h.state = "error";
+        expect(tabIdleOf("blk")).toBe(false);
+    });
+
     it("does not trust the launch mark alone, which can outlive the sign-in", () => {
         h.meta = { view: "agent", "agent:launch_blocked": "sign_in" };
         h.state = "idle";

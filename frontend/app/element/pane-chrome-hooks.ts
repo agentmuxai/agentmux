@@ -438,6 +438,7 @@ export function tabIdleOf(id: string): boolean {
     const meta = blockMeta(id);
     if (meta?.view !== "agent") return false;
     const state = sharedAgentRuntime().rowOfBlock(id)?.state;
+    if (state === "stopped" || state === "error") return false;
     if (waitsForSignIn(meta, state) || state === "limited") return false;
     return unavailableOfMeta(meta, false, Date.now()) === null;
 }
