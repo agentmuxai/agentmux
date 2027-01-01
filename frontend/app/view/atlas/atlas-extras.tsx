@@ -40,7 +40,7 @@ function OrphanNode(props: {
     orphan: AtlasOrphan;
     at: Placed;
     host: HostStyle | undefined;
-    ring: boolean;
+    hostShown: boolean;
     selected: boolean;
     onSelect: Select;
 }): JSX.Element {
@@ -52,14 +52,16 @@ function OrphanNode(props: {
             classList={{ "atlas-node--selected": props.selected }}
             data-testid="atlas-orphan"
             data-container={o().state}
-            {...hostAttrs(props.host, props.ring)}
+            {...hostAttrs(props.host, props.hostShown)}
             aria-label={`${o().name}, ${o().helper ?? t("atlas.orphan.ariaNoAgent")}, ${o().state}${onHost(props.host)}`}
             {...tip(`${o().helper ?? t("atlas.orphan.tipNoAgent")}, ${containerLine(o())}${onHost(props.host)}`)}
         >
             <span class="atlas-node__top">
                 <i class="fa-solid fa-box atlas-node__kind" aria-hidden="true" />
                 <span class="atlas-node__name">{o().name}</span>
-                <HostLabel style={props.host} />
+                <Show when={props.hostShown}>
+                    <HostLabel style={props.host} />
+                </Show>
             </span>
             <span class="atlas-node__sub">{o().helper ?? t("atlas.orphan.noAgent")} · {o().state}</span>
         </div>
@@ -70,9 +72,9 @@ function OrphanNode(props: {
 export function ExtraNodes(props: {
     graph: AtlasGraph;
     nodes: ReadonlyMap<string, Placed>;
-    /** Each machine's host, by the machine's key, and whether rings are drawn. */
+    /** Each machine's host, by the machine's key, and whether a node shows it (its section is not the host's). */
     hosts: ReadonlyMap<string, HostStyle>;
-    ring: boolean;
+    hostShown: boolean;
     selected: string | null;
     onSelect: Select;
 }): JSX.Element {
@@ -87,7 +89,7 @@ export function ExtraNodes(props: {
                                 orphan={orphan()}
                                 at={at()}
                                 host={props.hosts.get(orphan().machine)}
-                                ring={props.ring}
+                                hostShown={props.hostShown}
                                 selected={props.selected === key}
                                 onSelect={props.onSelect}
                             />
