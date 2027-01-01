@@ -59,6 +59,7 @@ describe("WindowReloadOffer", () => {
             width: "max-content",
         });
         await Promise.resolve();
+        await Promise.resolve();
         expect(document.activeElement).toBe(screen.getByRole("button", { name: "Reload" }));
     });
 
