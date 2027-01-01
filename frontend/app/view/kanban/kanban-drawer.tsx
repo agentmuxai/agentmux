@@ -10,7 +10,7 @@ import { Button, IconButton, MenuTrigger, Select, SidePanel, TextArea } from "@/
 import { tip } from "@/app/element/tip";
 import { t as tr } from "@/app/i18n/i18n";
 import { holdUnsaved } from "@/app/view/editor/unsaved-holders";
-import { createBlock } from "@/app/store/block-layout-actions";
+import { createNewPaneBlock } from "@/app/store/block-layout-actions";
 import { openLink } from "@/app/store/misc-utils";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
@@ -461,7 +461,7 @@ function DrawerDocs(props: { m: DrawerState }): JSX.Element {
                                 density="compact"
                                 tone="quiet"
                                 icon="file-lines"
-                                onClick={() => void createBlock({ meta: { view: "editor", file: d.path } })}
+                                onClick={() => void createNewPaneBlock({ meta: { view: "editor", file: d.path } })}
                             >
                                 {tr("kanban.drawer.open")}
                             </Button>

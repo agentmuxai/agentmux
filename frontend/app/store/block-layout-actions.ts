@@ -23,7 +23,7 @@ import {
 } from "@/layout/lib/types";
 import { isEffectivelyMinimized } from "@/layout/lib/layoutInvariants";
 import { FlexDirection } from "@/layout/lib/types";
-import { isBrowserBlock, minExtentPx } from "@/layout/lib/layoutResize";
+import { isBrowserBlock, MinBrowserPaneWidthPx, MinNodeSizePx, minExtentPx } from "@/layout/lib/layoutResize";
 import { takeFloatRequest } from "./float-modifier";
 import { notePaneOpen } from "./pane-open-marks";
 import { pinPane, unpinPane } from "./pin-actions";
@@ -105,8 +105,11 @@ export async function createNewPaneBlock(blockDef: BlockDef): Promise<string> {
     }
 
     const gapPx = layoutModel.gapSizePx();
-    const minWidthPx = minExtentPx(targetNode, FlexDirection.Row, isBrowserBlock, gapPx);
-    const minHeightPx = minExtentPx(targetNode, FlexDirection.Column, isBrowserBlock, gapPx);
+    const minWidthPx = Math.max(
+        minExtentPx(targetNode, FlexDirection.Row, isBrowserBlock, gapPx),
+        blockDef.meta?.view === "browser" ? MinBrowserPaneWidthPx + gapPx : MinNodeSizePx
+    );
+    const minHeightPx = Math.max(minExtentPx(targetNode, FlexDirection.Column, isBrowserBlock, gapPx), MinNodeSizePx);
     const orientation = bestFitSplitOrientation(targetRect, gapPx, minWidthPx, minHeightPx);
     if (orientation === "horizontal") return createBlockSplitHorizontally(blockDef, targetBlockId, "after", 0.5);
     return createBlockSplitVertically(blockDef, targetBlockId, "after", 0.5);

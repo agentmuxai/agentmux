@@ -14,7 +14,7 @@ import { type JSX, Show } from "solid-js";
 
 import { Button, Notice } from "@/app/element/ui";
 import { setWidgetPackages } from "@/app/store/widget-packages-store";
-import { createBlock } from "@/app/store/block-layout-actions";
+import { createNewPaneBlock } from "@/app/store/block-layout-actions";
 import { settingEntry, type SettingsIndexEntry } from "../settings-model";
 import { SectionHeader } from "../settings-controls";
 import { WidgetCatalog } from "./widget-catalog";
@@ -53,7 +53,7 @@ export function WidgetsSection(): JSX.Element {
                 <Show when={s.packPicked()}>
                     <Notice
                         actions={
-                            <Button onClick={() => createBlock({ meta: { view: "toolchain" } })}>
+                            <Button onClick={() => createNewPaneBlock({ meta: { view: "toolchain" } })}>
                                 {t("settings.widgets.openToolchain")}
                             </Button>
                         }
