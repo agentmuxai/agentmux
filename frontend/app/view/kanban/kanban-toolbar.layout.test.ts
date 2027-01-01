@@ -34,6 +34,7 @@ const CASES = [
 
 const SCROLL_CASE = { width: 300, height: 200 };
 const EPICS_CASE = { width: 300, height: 200 };
+const LANES_CASE = { width: 300, height: 200 };
 
 function pane(width: number, height: number): string {
     const controls = [140, 180, 220, 150, 130, 120, 110, 110, 100, 40, 40]
@@ -59,6 +60,16 @@ function epicsPane(width: number, height: number): string {
     );
 }
 
+function lanesPane(width: number, height: number): string {
+    return (
+        `<div class="kanban-container" id="lanes-container-${width}-${height}" style="width:${width}px;height:${height}px">` +
+        `<div class="warden-manager-body kanban" id="lanes-pane-${width}-${height}" style="width:${width}px;height:${height}px">` +
+        `<div class="kanban-toolbar"><div class="kanban-toolbar__control" style="width:220px">control</div></div>` +
+        `<div class="kanban-lanes"><div class="kanban-board"><div style="height:40px">lane</div></div></div>` +
+        `</div></div>`
+    );
+}
+
 interface Measured {
     toolbarHeight: number;
     toolbarContentHeight: number;
@@ -73,13 +84,17 @@ interface Measured {
     drawerTopAfterScroll: number;
     containerTop: number;
     epicsHeight: number;
+    lanesHeight: number;
 }
 
 let measured: Record<string, Measured> = {};
 
 if (BROWSER) {
     beforeAll(async () => {
-        const html = [...CASES, SCROLL_CASE].map((c) => pane(c.width, c.height)).join("") + epicsPane(EPICS_CASE.width, EPICS_CASE.height);
+        const html =
+            [...CASES, SCROLL_CASE].map((c) => pane(c.width, c.height)).join("") +
+            epicsPane(EPICS_CASE.width, EPICS_CASE.height) +
+            lanesPane(LANES_CASE.width, LANES_CASE.height);
         measured = await measureInBrowser<Record<string, Measured>>(
             BROWSER,
             `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${css}</style>${html}<script>
@@ -93,6 +108,7 @@ if (BROWSER) {
                         const container = pane.parentElement;
                         const drawer = container.querySelector(".ui-side-panel");
                         const epics = pane.querySelector(".kanban-epics");
+                        const lanes = pane.querySelector(".kanban-lanes");
                         const toolbarRect = toolbar.getBoundingClientRect();
                         const nextRect = next.getBoundingClientRect();
                         const lastControlRect = lastControl.getBoundingClientRect();
@@ -113,6 +129,7 @@ if (BROWSER) {
                             drawerTopAfterScroll: drawer?.getBoundingClientRect().top ?? 0,
                             containerTop: containerRect.top,
                             epicsHeight: epics?.getBoundingClientRect().height ?? 0,
+                            lanesHeight: lanes?.getBoundingClientRect().height ?? 0,
                         };
                     }
                     const output = document.createElement("pre");
@@ -151,5 +168,10 @@ describe.skipIf(!BROWSER)("Kanban toolbar", () => {
     it("keeps the Epics list usable in a short pane", () => {
         const result = measured[`epics-pane-${EPICS_CASE.width}-${EPICS_CASE.height}`];
         expect(result.epicsHeight, "short Epics pane keeps a useful list height").toBeGreaterThanOrEqual(192 - 1);
+    });
+
+    it("keeps the Lanes list usable in a short pane", () => {
+        const result = measured[`lanes-pane-${LANES_CASE.width}-${LANES_CASE.height}`];
+        expect(result.lanesHeight, "short Lanes pane keeps a useful list height").toBeGreaterThanOrEqual(192 - 1);
     });
 });
