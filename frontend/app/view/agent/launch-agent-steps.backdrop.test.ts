@@ -56,6 +56,16 @@ describe("the backdrop a launch gives the pane", () => {
         expect(launchAgentBackdrop(agent(), { "ui:backdrop": "border" }, "rose", meta)).toEqual(hue("rose"));
     });
 
+    it("adds a backdrop when a neutral border becomes a hue on relaunch", () => {
+        const meta = {
+            view: "agent",
+            agentId: "agent-1",
+            controller: "subprocess",
+            "frame:activebordercolor": "white",
+        };
+        expect(launchAgentBackdrop(agent(), { "ui:backdrop": "border" }, "rose", meta)).toEqual(hue("rose"));
+    });
+
     it("keeps a pane-owned border color and backdrop on relaunch", () => {
         const meta = {
             view: "agent",

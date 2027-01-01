@@ -11,6 +11,7 @@ export const [fullConfigAtom, setFullConfigAtom] = createSignal<FullConfigType>(
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 let lastSentConfig: FullConfigType = null;
+const activeOptimisticSettings = new Map<string, symbol>();
 
 function sameSettingValue(a: unknown, b: unknown): boolean {
     if (Object.is(a, b)) return true;
@@ -74,6 +75,9 @@ export function applyFullConfig(next: FullConfigType): void {
  * sent back, unless a newer pick or a later server value has superseded it.
  */
 export function showSetting(key: string, value: unknown): () => void {
+    const optimisticToken = Symbol(key);
+    activeOptimisticSettings.set(key, optimisticToken);
+    const initialConfig = fullConfigAtom();
     const put = (config: FullConfigType, present: boolean, v: unknown): FullConfigType => {
         const settings: Record<string, unknown> = { ...(config.settings as Record<string, unknown>) };
         if (present) settings[key] = v;
@@ -86,13 +90,15 @@ export function showSetting(key: string, value: unknown): () => void {
     });
     return () => {
         setFullConfigAtom((prev) => {
+            if (activeOptimisticSettings.get(key) !== optimisticToken) return prev;
+            activeOptimisticSettings.delete(key);
             if (!prev) return prev;
             const settings = (prev.settings ?? {}) as Record<string, unknown>;
             const shownPresent = Object.hasOwn(settings, key);
             const shown = shownPresent ? settings[key] : undefined;
             const pickedPresent = value !== null;
             if (shownPresent !== pickedPresent || (shownPresent && !sameSettingValue(shown, value))) return prev;
-            const sentSettings = (lastSentConfig?.settings ?? {}) as Record<string, unknown>;
+            const sentSettings = ((lastSentConfig ?? initialConfig)?.settings ?? {}) as Record<string, unknown>;
             return put(prev, Object.hasOwn(sentSettings, key), sentSettings[key]);
         });
     };

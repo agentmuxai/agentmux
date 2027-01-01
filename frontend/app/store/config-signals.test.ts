@@ -180,6 +180,25 @@ describe("showSetting", () => {
         expect(fullConfigAtom()?.settings["pane:colors"]).toEqual({ term: "green" });
     });
 
+    it("restores a failed save when boot only set the initial config atom", () => {
+        applyFullConfig(null as unknown as FullConfigType);
+        const initial = config({ settings: { "pane:colors": { term: "green" } } });
+        setFullConfigAtom(initial);
+        const undo = showSetting("pane:colors", { term: "violet" });
+        undo();
+        expect(fullConfigAtom()?.settings["pane:colors"]).toEqual({ term: "green" });
+    });
+
+    it("does not roll back a newer pick that repeats an older value", () => {
+        const undoFirst = showSetting("pane:colors", { term: "violet" });
+        showSetting("pane:colors", { term: "rose" });
+        const undoThird = showSetting("pane:colors", { term: "violet" });
+        undoFirst();
+        expect(fullConfigAtom()?.settings["pane:colors"]).toEqual({ term: "violet" });
+        undoThird();
+        expect(fullConfigAtom()?.settings["pane:colors"]).toEqual({ term: "green" });
+    });
+
     it("restores a setting removed by srv when its save fails", () => {
         applyFullConfig(config({ settings: {} }));
         const undo = showSetting("pane:colors", null);

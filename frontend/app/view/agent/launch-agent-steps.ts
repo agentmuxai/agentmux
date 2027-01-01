@@ -193,9 +193,9 @@ export async function launchAgentColor(agent: AgentDefinition, saved: Record<str
 /**
  * The backdrop the pane is born with: the agent's saved one, else one that follows the border. That default is not saved
  * here: a content write rewrites the agent's shared definition from this data folder, which may be older, and may not
- * show a choice the definition already has. Templates get none. Relaunches update a border-following backdrop to the
- * agent's current colour; undefined leaves other existing pane choices alone. A pane only named for the agent (a quick fork, an open by
- * link) has had no launch yet: a launch is what writes `controller`.
+ * show a choice the definition already has. Templates get none. Relaunches keep the backdrop or None, except that a
+ * border-following backdrop moves to the new agent colour when the pane has no colour of its own. A pane only named
+ * for the agent (a quick fork, an open by link) has had no launch yet: a launch is what writes `controller`.
  */
 export function launchAgentBackdrop(
     agent: AgentDefinition,
@@ -210,7 +210,7 @@ export function launchAgentBackdrop(
         const ownColor = paneMeta["frame:color"] ?? paneMeta["frame:hue"];
         if (ownColor != null) return undefined;
         const oldBorder = paneMeta["frame:activebordercolor"] as string | number | undefined;
-        return Object.hasOwn(paneMeta, "backdrop") && followsBorder(paneMeta.backdrop, oldBorder)
+        return (Object.hasOwn(paneMeta, "backdrop") || Boolean(slotOf(oldBorder)?.neutral)) && followsBorder(paneMeta.backdrop, oldBorder)
             ? agentBackdrop(FOLLOW_BORDER, agentColor)
             : undefined;
     }
