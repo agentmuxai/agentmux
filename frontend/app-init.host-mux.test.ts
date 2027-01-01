@@ -11,6 +11,7 @@
  */
 
 import { describeError, formatDescribedError } from "@/app/errors/error-report";
+import { previousWindowId, reattachableWindow, rememberWindowId } from "@/app/init/reload-window-id";
 import { DISPLAY_NAME_MAX_LEN, DISPLAY_NAME_META_KEY } from "@/util/window-title";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -459,6 +460,45 @@ describe("initHostMux — the happy path", () => {
         expect(h.GetWindow).toHaveBeenCalledTimes(1);
         expect(h.GetWindow).toHaveBeenCalledWith("win-a");
         expect(initOpts().windowId).toBe("win-a");
+    });
+
+    it("on reload prefers its remembered row over a focused floating window", async () => {
+        vi.mocked(previousWindowId).mockReturnValue("win-main");
+        vi.mocked(reattachableWindow).mockResolvedValue(undefined);
+        h.GetClientData.mockResolvedValueOnce(client({ windowids: ["win-floating", "win-main"] }));
+        h.GetWindow.mockImplementation(async (id: string) => {
+            h.order.push(`GetWindow:${id}`);
+            return id === "win-floating"
+                ? win({ oid: id, workspaceid: "ws-floating", meta: { "host:label": "floating" } })
+                : win({ oid: id, meta: { "host:label": "main" } });
+        });
+
+        await run();
+
+        expect(vi.mocked(reattachableWindow)).toHaveBeenCalledWith(
+            ["win-floating", "win-main"],
+            "main",
+            expect.any(Function),
+            expect.any(Function)
+        );
+        expect(initOpts().windowId).toBe("win-main");
+        expect(vi.mocked(rememberWindowId)).toHaveBeenCalledWith("win-main");
+    });
+
+    it("on reload creates a row when neither the remembered nor main-labeled row remains", async () => {
+        vi.mocked(previousWindowId).mockReturnValue("win-main");
+        vi.mocked(reattachableWindow).mockResolvedValue(undefined);
+        h.GetClientData.mockResolvedValueOnce(client({ windowids: ["win-floating"] }));
+        h.GetWindow.mockImplementation(async (id: string) =>
+            id === "win-floating"
+                ? win({ oid: id, meta: { "host:label": "floating" } })
+                : win({ oid: id, workspaceid: "ws-new" })
+        );
+
+        await run();
+
+        expect(h.CreateWindow).toHaveBeenCalled();
+        expect(initOpts().windowId).toBe("win-new");
     });
 
     it("does not reopen the last session's windows when this one already has a window", async () => {

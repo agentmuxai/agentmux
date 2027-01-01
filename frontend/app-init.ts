@@ -197,7 +197,16 @@ async function findWindow(tlog: StartupTlog): Promise<{ clientData: Client; wind
     );
     tlog("GetClientData", t);
 
-    let windowId = clientData.windowids?.[0];
+    const reloading = previousWindowId() != null;
+    let windowId = reloading ? undefined : clientData.windowids?.[0];
+
+    if (reloading) {
+        const reattached = await reattachableWindow(clientData.windowids, currentWindowLabel(), windowRow, workspaceRow);
+        if (reattached) return { clientData, windowData: reattached };
+
+        const labelled = await findOpenWindowWithLabel(clientData.windowids, currentWindowLabel());
+        if (labelled) return { clientData, windowData: labelled };
+    }
 
     // If no windows exist, create one. This is the genuine cold-start
     // case (SPEC_SESSION_RESTORE_AND_SAVED_LAYOUTS_2026_08_13 Feature 1)
@@ -231,6 +240,15 @@ async function findWindow(tlog: StartupTlog): Promise<{ clientData: Client; wind
         windowId = windowData.oid;
     }
     return { clientData, windowData };
+}
+
+/** Find an already-open row owned by this renderer's host label. */
+async function findOpenWindowWithLabel(windowIds: string[] | undefined, label: string): Promise<MuxWindow | undefined> {
+    for (const id of windowIds ?? []) {
+        const candidate = await windowRow(id);
+        if (candidate?.meta?.["host:label"] === label) return candidate;
+    }
+    return undefined;
 }
 
 /** The window's workspace; a window whose workspace is missing is closed and made again. */
@@ -340,6 +358,7 @@ async function initHostMux(): Promise<void> {
         const found = await findWindow(tlog);
         const { clientData } = found;
         const { windowData, workspace } = await findWorkspace(tlog, found.windowData);
+        rememberWindowId(windowData.oid);
         const tabId = pickTabId(workspace);
 
         tlog("Phase 1 complete (discovery)", t0);
