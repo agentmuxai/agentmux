@@ -66,8 +66,14 @@ async fn a_fire_to_a_missing_agent_is_answered_as_before_with_or_without_the_set
     assert_eq!(on["success"], serde_json::json!(false), "an agent that is defined nowhere is not started");
 }
 
+/// A sender of the agent's own. A sender has 5 starts a minute, counted in one table for the whole
+/// test process, so under `cargo test` a shared name leaves a later test waiting for its start.
+fn sender_of(agent: &str) -> String {
+    format!("sender-{agent}")
+}
+
 async fn hold_for(state: &AppState, agent: &str, auth_via: crate::server::ReactiveAuthVia) -> Option<serde_json::Value> {
-    hold_as(state, agent, auth_via, "sender", "hi", &format!("req-{agent}")).await
+    hold_as(state, agent, auth_via, &sender_of(agent), "hi", &format!("req-{agent}")).await
 }
 
 async fn hold_as(state: &AppState, agent: &str, auth_via: crate::server::ReactiveAuthVia, source: &str, message: &str, id: &str) -> Option<serde_json::Value> {
@@ -172,11 +178,11 @@ async fn a_reply_none_note_is_held_without_starting_the_stopped_agent() {
     }
     set_always_available(&state, true);
     let via = crate::server::ReactiveAuthVia::FullAuthKey;
-    let held = hold_with(&state, "ag-note", via, "sender", "FYI, #7 merged", "req-note", Some("none"), None).await.expect("held");
+    let held = hold_with(&state, "ag-note", via, &sender_of("ag-note"), "FYI, #7 merged", "req-note", Some("none"), None).await.expect("held");
     assert_eq!(held["held"], true, "{held}");
     assert!(held.get("starting").is_none(), "the note starts nothing, so the sender is not told it does: {held}");
     assert!(held["error"].as_str().unwrap().contains("wants no reply"), "{held}");
-    let held = hold_with(&state, "ag-urgent", via, "sender", "FYI, #7 merged", "req-urgent", Some("none"), Some("urgent")).await.expect("held");
+    let held = hold_with(&state, "ag-urgent", via, &sender_of("ag-urgent"), "FYI, #7 merged", "req-urgent", Some("none"), Some("urgent")).await.expect("held");
     assert_eq!(held["starting"], true, "{held}");
     for _ in 0..100 {
         if desired_of(&state, &urgent).await.as_deref() == Some("running") {
@@ -391,7 +397,7 @@ async fn a_message_does_not_start_an_agent_that_is_stopped_on_purpose() {
     let via = crate::server::ReactiveAuthVia::FullAuthKey;
 
     for (id, reply, priority) in [("req-ws-work", None, None), ("req-ws-urgent", None, Some("urgent")), ("req-ws-note", Some("none"), None)] {
-        let held = hold_with(&state, "ag-wanted-stopped", via, "sender", "work for you", id, reply, priority).await.expect("held");
+        let held = hold_with(&state, "ag-wanted-stopped", via, &sender_of("ag-wanted-stopped"), "work for you", id, reply, priority).await.expect("held");
         assert_eq!(held["held"], true, "{held}");
         assert!(held.get("starting").is_none() && held.get("starts_in_s").is_none(), "nothing is starting: {held}");
         assert!(held["error"].as_str().unwrap().contains("stopped on purpose"), "{held}");
@@ -451,11 +457,11 @@ async fn a_message_starts_an_agent_the_idle_sweep_stopped() {
 
     set_desired(&state, &block, DESIRED_STOPPED);
     assert!(chosen(&state));
-    let held = hold_as(&state, "ag-idle-wake", via, "sender", "work", "req-iw-chosen").await.expect("held");
+    let held = hold_as(&state, "ag-idle-wake", via, &sender_of("ag-idle-wake"), "work", "req-iw-chosen").await.expect("held");
     assert!(held.get("starting").is_none() && held["error"].as_str().unwrap().contains("stopped on purpose"), "{held}");
 
     set_stopped_by_agentmux(&state, &block, "idle with no view");
-    let held = hold_as(&state, "ag-idle-wake", via, "sender", "more work", "req-iw-limits").await.expect("held");
+    let held = hold_as(&state, "ag-idle-wake", via, &sender_of("ag-idle-wake"), "more work", "req-iw-limits").await.expect("held");
     assert_eq!(held["starting"], true, "{held}");
     crate::backend::blockcontroller::delete_controller(&block);
 }
@@ -538,7 +544,7 @@ async fn a_relayed_message_starts_an_agent_agentmux_stopped_and_waits_at_the_rel
 
 /// A message from the cloud to the agent `uid`, as the relay path builds one, before its sender's proof.
 fn from_cloud(uid: &str) -> InjectionRequest {
-    InjectionRequest { target_agent: uid.into(), delivery_tier: Some("wan".into()), source_agent: Some("sender".into()), request_id: Some(format!("cloud-{uid}")), message: "work".into(), ..Default::default() }
+    InjectionRequest { target_agent: uid.into(), delivery_tier: Some("wan".into()), source_agent: Some(sender_of(uid)), request_id: Some(format!("cloud-{uid}")), message: "work".into(), ..Default::default() }
 }
 
 fn signed_by_install(uid: &str, status: WanInstanceStatus) -> InjectionRequest {
