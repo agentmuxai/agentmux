@@ -261,8 +261,13 @@ fn mirror_agent_zoom(state: &AppState, oref: &crate::backend::ORef, meta_update:
     }
 }
 
-/// The reply that returns the updated block or tab so the frontend MOS cache stays in sync.
+/// The reply that returns the updated block, tab or client so the frontend MOS cache stays in sync.
 fn updated_row_reply(state: &AppState, oref: &crate::backend::ORef) -> WebReturnType {
+    if oref.otype == OTYPE_CLIENT {
+        if let Ok(client) = state.mstore.must_get::<Client>(&oref.oid) {
+            return WebReturnType::success_with_updates(vec![row_update(OTYPE_CLIENT, &oref.oid, mux_obj_to_value(&client))]);
+        }
+    }
     if oref.otype == OTYPE_BLOCK {
         if let Ok(block) = state.mstore.must_get::<Block>(&oref.oid) {
             return WebReturnType::success_with_updates(vec![row_update(OTYPE_BLOCK, &oref.oid, mux_obj_to_value(&block))]);
@@ -319,17 +324,10 @@ pub(super) async fn update_object_meta_patch(state: &AppState, args: &[serde_jso
     }
     let meta_value = serde_json::to_value(&meta_update).unwrap_or(serde_json::Value::Null);
     let Some(cmd) = meta_command(&oref, meta_value) else {
-        // Remaining otypes (Layout, Client, Temp) aren't
-        // meta-mutated via the reducer yet; fall back to
-        // wcore for forward-compat. They publish no event,
-        // so the MuxObjUpdate bridge can't see them — the
-        // frontend cache stays stale until next bootstrap
-        // (deemed acceptable since these aren't user-edited).
-        // Future Phase E.5.x migrations can add reducer arms
-        // for any of these following the OTYPE_WINDOW pattern
-        // in `meta_command` (per issue #855 retro).
+        // Not in the reducer, so no event is published: the reply carries the row instead. The client's
+        // must, or the window keeps its old copy until a reload (first start lives there).
         return match update_object_meta(&state.mstore, &oref_str, &meta_update) {
-            Ok(()) => Ok(WebReturnType::success_empty()),
+            Ok(()) => Ok(updated_row_reply(state, &oref)),
             Err(e) => Ok(WebReturnType::error(format!(
                 "UpdateObjectMeta: unsupported otype {} via reducer; wcore fallback failed: {}",
                 oref.otype, e

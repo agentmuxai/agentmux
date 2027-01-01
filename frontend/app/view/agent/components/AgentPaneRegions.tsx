@@ -52,11 +52,14 @@ export function AgentTranscriptRegion(
         onJumpToNewActivity: () => void;
         /** What the last Up is waiting for or stopped at (hooks/walk-back.ts). */
         jumpPhase: Accessor<JumpPhase>;
+        /** Drawn over the conversation (the foreman's greeting while it is empty). */
+        overlay?: JSX.Element;
     },
 ): JSX.Element {
     return (
         <div class="agent-document-scroll-region">
             <HistoryLoadingRow readiness={props.readiness} />
+            {props.overlay}
             <AgentDocumentView
                 documentNodes={props.documentNodes}
                 documentStateAtom={props.documentStateAtom}

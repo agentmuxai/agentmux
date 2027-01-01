@@ -30,6 +30,7 @@ import { refusedSendOf } from "../failure/refused-send";
 import { srvHoldBeforeRestart } from "../offline/own-send";
 import { createMemo, onCleanup, type Accessor } from "solid-js";
 import { withLoginWindow } from "../flows/login-window";
+import { takeSignInRequest } from "../flows/sign-in-request";
 import { loginBackend } from "../flows/login-backend";
 import { newLoginId, paneLoginId } from "../flows/login-owner";
 import { getBlockMetaKeyAtom } from "@/app/store/global";
@@ -430,6 +431,8 @@ async function startLaunchFlow(c: ControllerCtx) {
     } finally {
         dispatch({ type: "MountEnded" });
     }
+    // First start's button asked for the sign-in before this pane had its agent.
+    if (takeSignInRequest(opts.blockId) && result === "auth_failed") void relogin(c, { retryAfterLogin: false });
 }
 
 /**

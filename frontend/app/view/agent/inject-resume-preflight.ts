@@ -13,34 +13,24 @@
 
 import type { DocumentNode, ResumePreflightNode } from "../../agent-model/types";
 import type { SessionResumePreflightResult } from "@/app/store/rpc-api";
+import { hasNoConversation } from "./conversation-at-open";
 
 /**
- * Build the notice node, or `null` when there's nothing worth saying.
- *
- * Silent by design in three cases, because a notice nobody needs is a notice
- * that trains people to ignore the ones they do:
- *   - `resume` / `unknown` verdicts — nothing is being lost, or we can't tell.
- *   - an empty document — there is no "conversation below" to warn about, so a
- *     brand-new agent's first open stays clean.
- *   - a document that already carries a real `session_outcome` divider — the
- *     spawn has happened and reported for itself; a *prediction* must never sit
- *     alongside the retrospective fact and risk contradicting it.
+ * The notice node, or `null`: nothing is lost, there is no conversation to lose (only the pane's own notices), or a
+ * real `session_outcome` row has already said what happened.
  */
 export function buildResumePreflightNode(
     nodes: ReadonlyArray<DocumentNode>,
     preflight: SessionResumePreflightResult | null,
     pending: boolean,
 ): ResumePreflightNode | null {
-    // Cheap rejections first. This runs on every document change, i.e. every
-    // stream flush, and the `session_outcome` scan below is the only part that
-    // walks the node list — so it must not run for the vast majority of panes,
-    // which resolve to `resume` and have nothing to say from then on.
+    // Runs on every stream flush, so the verdict rules most panes out before the list is walked.
     const verdict =
         preflight?.verdict === "fresh" || preflight?.verdict === "recover"
             ? preflight.verdict
             : null;
     if (!pending && verdict == null) return null;
-    if (nodes.length === 0) return null;
+    if (hasNoConversation(nodes)) return null;
     if (nodes.some((n) => n.type === "session_outcome")) return null;
 
     if (pending) {

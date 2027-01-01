@@ -347,6 +347,21 @@ async fn update_object_meta_on_a_tab_returns_the_tab_and_on_a_workspace_returns_
 }
 
 #[tokio::test]
+async fn update_object_meta_on_the_client_returns_it_so_the_window_sees_the_write() {
+    let state = test_state();
+    let mut client = crate::backend::obj::Client { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+    state.mstore.insert(&mut client).unwrap();
+    let oref = format!("client:{}", client.oid);
+
+    let res = call(&state, "UpdateObjectMeta", None, vec![json!(oref), json!({ "first_start:state": "skipped" })]).await;
+    assert!(res.success, "{res:?}");
+    assert_eq!(updated_ids(&res), vec![("client".to_string(), client.oid.clone())]);
+    let returned = res.updates.unwrap().remove(0).obj.unwrap();
+    assert_eq!(returned["meta"]["first_start:state"], json!("skipped"));
+    assert!(returned["version"].as_i64() > Some(1), "the window ignores a row that is not newer");
+}
+
+#[tokio::test]
 async fn update_object_meta_keeps_a_zoom_change_on_a_block_that_is_not_an_agent_pane() {
     let state = test_state();
     let (_, tab_id) = seed_tab(&state).await;
