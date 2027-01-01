@@ -44,6 +44,19 @@ describe("check-rules", () => {
         expect(problems({ [TESTS]: good[TESTS].replace("#[test]\n", "") }).join()).toMatch(/is not a test or a proof/);
     });
 
+    it("fails when #[test] stands only in a comment", () => {
+        for (const above of ["// #[test]\n", "/// Lost its #[test] in a merge.\n", "#[allow(dead_code)] // was #[test]\n"]) {
+            expect(problems({ [TESTS]: good[TESTS].replace("#[test]\n", above) }).join(), above).toMatch(/is not a test or a proof/);
+        }
+    });
+
+    it("fails when the test is ignored, and not when a comment names #[ignore]", () => {
+        for (const ignored of ["#[ignore]\n", '#[ignore = "slow"]\n']) {
+            expect(problems({ [TESTS]: good[TESTS].replace("#[test]\n", `#[test]\n${ignored}`) }).join(), ignored).toMatch(/is ignored, so nothing runs it/);
+        }
+        expect(problems({ [TESTS]: good[TESTS].replace("#[test]\n", "// Never #[ignore] this one.\n#[test]\n") })).toEqual([]);
+    });
+
     it("fails when the place is gone or the line stands somewhere else", () => {
         expect(problems({ [CODE]: good[CODE].replace("fn open", "fn unlock") }).join()).toMatch(/the place of DOOR-1, .*doesn't exist/);
         const moved = good[CODE].replace("    // DOOR-1: A locked door opens only with its key.\n", "") + "\nfn other() {\n    // DOOR-1: A locked door opens only with its key.\n}\n";
