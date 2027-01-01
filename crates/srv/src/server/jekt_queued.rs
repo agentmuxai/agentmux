@@ -30,7 +30,23 @@ struct Waiting {
     id: String,
     uid: String,
     ticket: CopyTicket,
+    /// The message of a job's one-Message run.
+    job: bool,
+    /// What its run is still to be told (`record_kept`).
+    unrecorded: Option<Unrecorded>,
 }
+
+#[derive(Clone, Copy)]
+struct Unrecorded {
+    /// The row was made by this delivery.
+    fresh: bool,
+    /// When the hold took the row to send it again.
+    replayed_at: Option<i64>,
+    kept_at_ms: i64,
+}
+
+/// How long a delivery has to tell a run of its copy before `settle` does.
+const UNRECORDED_LIMIT_MS: i64 = 60_000;
 
 fn waiting() -> MutexGuard<'static, Vec<Waiting>> {
     static WAITING: Mutex<Vec<Waiting>> = Mutex::new(Vec::new());
@@ -41,16 +57,45 @@ fn waiting() -> MutexGuard<'static, Vec<Waiting>> {
 pub(crate) fn install(state: &AppState) {
     let kept = state.clone();
     state.reactive_handler.set_copy_keeper(Arc::new(move |req, id, uid, ticket| keep(&kept, req, id, uid, ticket)));
+    hook_runs(state);
+}
+
+/// Have the ledger take a run's message back when it stops the run.
+fn hook_runs(state: &AppState) {
+    if let Some(runs) = state.cron_scheduler.runs() {
+        let state = state.clone();
+        runs.install_call_back(Arc::new(move |id: &str| call_back(&state, id)));
+    }
+}
+
+/// The run of the kept message `id` was stopped: no turn starts with the message and it is not sent again. A turn of its
+/// own that has it is interrupted; one that may hold other work is left to run.
+fn call_back(state: &AppState, id: &str) {
+    let Some(runs) = state.cron_scheduler.runs() else { return };
+    let found = waiting().iter().find(|w| Arc::ptr_eq(&w.mstore, &state.mstore) && w.id == id).map(|w| (w.uid.clone(), w.ticket.clone()));
+    let Some((uid, ticket)) = found else {
+        // It landed, and its copy was settled, since the run was read: stopped as any followed run is.
+        if let Ok(Some(run)) = runs.store().job_run_get(id) {
+            if !run.cost_partial {
+                runs.interrupt_block(&run.block_id);
+            }
+        }
+        return;
+    };
+    if ticket.call_back() {
+        if let Some(block_id) = state.reactive_handler.block_for_uid(&uid) {
+            runs.interrupt_block(&block_id);
+        }
+    }
 }
 
 /// What the hold keeps, it keeps in full: a message it would give back with less proof, or without what it carried, is
 /// not copied.
-fn may_keep(state: &AppState, req: &InjectionRequest) -> bool {
+fn may_keep(req: &InjectionRequest) -> bool {
     let proven = req.delivery_tier.as_deref() == Some("host") || super::jekt_hold::verified_peer(req);
     proven
         && !super::jekt_hold::carries_service(req)
         && req.source_agent.as_deref() != Some("cron")
-        && !super::jekt_hold::is_one_step_message(state, req)
         && !(req.files.is_none() && req.files_delivery.is_some())
         && super::jekt_terms::refuse_hold_of_action(req).is_none()
 }
@@ -61,17 +106,26 @@ pub(super) fn keep(state: &AppState, req: &InjectionRequest, id: &str, uid: &str
         return;
     }
     let now = agentmux_common::time::now_ms();
+    // The run of a one-Message job: it waits with its message, and runs once the agent acts on it. A one-Message drone's
+    // message is kept only for such a run, and only when the run says who it is from.
+    let one_step = super::jekt_hold::is_one_step_message(state, req);
+    let job = one_step && req.drone_run.as_ref().is_some_and(|run| run.job_run_id == id) && super::job_actions::sender_noted(state, id);
+    let runs = state.cron_scheduler.runs().filter(|_| job);
+    // A row here already is one the replay is sending, from when it took it: read before the claim is renewed.
+    let replayed_at = runs.and_then(|_| state.mstore.jekt_held_unread_get(uid, id).ok().flatten()).map(|row| row.claimed_at_ms);
     // A replayed message has its row already, whatever it was held as.
+    let mut fresh = false;
     let mut kept = state.mstore.jekt_held_claim_queued(id, uid, now);
     if matches!(kept, Ok(false)) {
         // One the hold could not give back as it came has no copy, and that is no fault.
-        if !may_keep(state, req) {
+        if !may_keep(req) || (one_step && runs.is_none()) || runs.is_some_and(|runs| !runs.may_keep_message(id)) {
             return;
         }
         let mut row = super::jekt_hold::held_row(req, id.to_string(), now);
         row.target_uid = uid.to_string();
         row.hold_reason = REASON_QUEUED.to_string();
         kept = state.mstore.jekt_held_insert_queued(&row, now);
+        fresh = matches!(kept, Ok(true));
         // A sender on the network stops sending it again; the hold tells it how it ends.
         super::jekt_hold::tell_sender_accepted(req, matches!(kept, Ok(true)));
     }
@@ -82,10 +136,36 @@ pub(super) fn keep(state: &AppState, req: &InjectionRequest, id: &str, uid: &str
             }
             let mut waiting = waiting();
             waiting.retain(|w| !(Arc::ptr_eq(&w.mstore, &state.mstore) && w.id == id));
-            waiting.push(Waiting { mstore: state.mstore.clone(), id: id.to_string(), uid: uid.to_string(), ticket });
+            let unrecorded = job.then_some(Unrecorded { fresh, replayed_at: replayed_at.filter(|at| *at > 0), kept_at_ms: now });
+            waiting.push(Waiting { mstore: state.mstore.clone(), id: id.to_string(), uid: uid.to_string(), ticket, job, unrecorded });
         }
         Ok(false) => tracing::warn!(target_uid = %uid, "a queued message has no copy on disk"),
         Err(e) => tracing::warn!(target_uid = %uid, error = %e, "a queued message has no copy on disk"),
+    }
+}
+
+/// Tell the run of the job's message `id` that the message is with its agent. Whoever delivered it calls this once the
+/// delivery has returned: `keep` runs under the delivery's lock, where the ledger is not to be written.
+pub(crate) fn record_kept(state: &AppState, id: &str) {
+    let here = |w: &Waiting| Arc::ptr_eq(&w.mstore, &state.mstore) && w.id == id;
+    let Some(unrecorded) = waiting().iter().find(|w| here(w)).and_then(|w| w.unrecorded) else { return };
+    hook_runs(state);
+    let recorded = state.cron_scheduler.runs().is_some_and(|runs| runs.message_kept(id, unrecorded.replayed_at));
+    // Stopped before its run could be told: its message is taken back all the same.
+    let over = |runs: &Arc<crate::backend::jobs::RunLedger>| runs.store().job_run_get(id).ok().flatten().is_some_and(|run| !run.is_open());
+    let stopped = !recorded && state.cron_scheduler.runs().is_some_and(over);
+    if stopped {
+        call_back(state, id);
+    }
+    let mut waiting = waiting();
+    if !recorded && !stopped && unrecorded.fresh {
+        // The run can't wait for it: no copy, so it goes as any delivery does.
+        waiting.retain(|w| !here(w));
+        if let Err(e) = state.mstore.jekt_held_delete(id) {
+            tracing::warn!(error = %e, "could not take back a message's copy");
+        }
+    } else if let Some(entry) = waiting.iter_mut().find(|w| here(w)) {
+        entry.unrecorded = None;
     }
 }
 
@@ -105,6 +185,14 @@ async fn counted_try(state: &AppState, uid: &str, id: &str, why: &str) -> Result
 
 /// Finish the copies of the messages that have left their queues, and keep the claim on the rest.
 pub(super) async fn settle(state: &AppState) {
+    // A delivery that never came back to say so: its run is told here.
+    let old = agentmux_common::time::now_ms() - UNRECORDED_LIMIT_MS;
+    let untold: Vec<String> = waiting()
+        .iter()
+        .filter(|w| Arc::ptr_eq(&w.mstore, &state.mstore) && w.unrecorded.is_some_and(|u| u.kept_at_ms <= old))
+        .map(|w| w.id.clone())
+        .collect();
+    untold.iter().for_each(|id| record_kept(state, id));
     let mut ended = Vec::new();
     {
         let now = agentmux_common::time::now_ms();
@@ -114,9 +202,10 @@ pub(super) async fn settle(state: &AppState) {
                 return true;
             }
             w.ticket.expire(now);
-            match w.ticket.end() {
+            // Its run hears of it first (`record_kept`).
+            match w.ticket.end().filter(|_| w.unrecorded.is_none()) {
                 Some(how) => {
-                    ended.push((w.id.clone(), w.uid.clone(), how));
+                    ended.push((w.id.clone(), w.uid.clone(), how, w.job));
                     false
                 }
                 None => {
@@ -128,7 +217,18 @@ pub(super) async fn settle(state: &AppState) {
             }
         });
     }
-    for (id, uid, how) in ended {
+    for (id, uid, how, job) in ended {
+        // A job's run is told before the row is touched. A landing tells it itself.
+        match how {
+            QueuedEnd::Written => {}
+            QueuedEnd::Undelivered(Undelivered::Stopped) if job => {
+                if let Some(runs) = state.cron_scheduler.runs() {
+                    runs.message_stopped(&id);
+                }
+            }
+            _ if job => state.cron_scheduler.message_returned(&id),
+            _ => {}
+        }
         let done = match how {
             QueuedEnd::Written => match state.mstore.jekt_held_unread_get(&uid, &id) {
                 Ok(Some(row)) => {

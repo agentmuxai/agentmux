@@ -28,9 +28,11 @@ const TOKENS = `:root{--main-text-color:#ddd;--secondary-text-color:#999;--accen
 --space-1:4px;--space-2:8px;--space-3:12px;--radius-full:999px;--radius-sm:3px;--z-tab-name:3;--kanban-stage:#4a90d9;
 --duration-quick:0s}
 body{margin:0;background:#111;color:#ddd;font:13px Arial,sans-serif}.pane{margin:6px 0}
+.kanban-board>.kanban-stage-strip{display:flex!important}
 .ui-button{display:inline-flex;box-sizing:border-box;white-space:nowrap;min-height:28px;padding:4px 8px}
 .kanban-column__label i{display:inline-block;width:0.75em;height:0.75em}`;
 
+// The bar hides the strip; it is measured here as a list without the bar shows it (the override above).
 const NAMES = ["Needs you", "Backlog", "In Research", "Spec'd", "In progress", "Review", "Merged", "Released"];
 
 /** The `--break` class the components add when a stage word is too long to stay whole. */

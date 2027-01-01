@@ -19,8 +19,8 @@ use crate::muxbus::MuxBusCredentials;
 /// [`super::load_valid_token`] for the subscriber's own loop, which stamps its progress once the
 /// call returns. Only code that runs in the loop may stamp: the helper is shared with callers
 /// elsewhere, and a stamp from them would hide a stalled loop.
-pub(super) async fn token_for_loop(mstore: &Arc<Store>, scheduler: &Arc<crate::broker::RefreshScheduler>) -> Option<String> {
-    let token = super::load_valid_token(mstore, scheduler).await;
+pub(super) async fn token_for_loop(shared_store: &Arc<Store>, scheduler: &Arc<crate::broker::RefreshScheduler>) -> Option<String> {
+    let token = super::load_valid_token(shared_store, scheduler).await;
     beat();
     token
 }
@@ -115,12 +115,12 @@ pub(super) fn refreshed_same_account(current: &crate::muxbus::MuxBusCredentials,
 
 /// The end of one refresh: ask for a new set for `current` and store it, unless the stored sign-in changed meanwhile.
 /// An error leaves the last good sign-in in the store.
-pub(crate) async fn refresh_and_save(mstore: &Arc<Store>, current: MuxBusCredentials, discovered: Option<CloudSettings>, http: &reqwest::Client) -> Result<(), RefreshErrorKind> {
+pub(crate) async fn refresh_and_save(shared_store: &Arc<Store>, current: MuxBusCredentials, discovered: Option<CloudSettings>, http: &reqwest::Client) -> Result<(), RefreshErrorKind> {
     let refreshed = crate::muxbus::host_adopt::refresh(&current, discovered.as_ref(), http).await.map_err(super::classify_refresh_token_error)?;
     if !refreshed_same_account(&current, &refreshed) {
         return Err(RefreshErrorKind::PermanentAuthFailure("the refreshed sign-in belongs to another account".to_string()));
     }
-    let save_store = mstore.clone();
+    let save_store = shared_store.clone();
     tokio::task::spawn_blocking(move || save_store.muxbus_save_refreshed(&current, &refreshed).map(drop))
         .await
         .map_err(|e| RefreshErrorKind::Transient(format!("muxbus_save task: {e}")))?

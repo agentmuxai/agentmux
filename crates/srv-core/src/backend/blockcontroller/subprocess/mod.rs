@@ -562,7 +562,10 @@ impl SubprocessController {
     /// record is published for the pane to show.
     pub(super) fn user_record_sink(&self, shown_by_pane: bool, record: Option<RecordOrigin>) -> UserRecordSink {
         // Until the sink writes, the prompt is only in memory.
-        record.iter().for_each(|r| r.origin.copy.turn_began());
+        record.iter().for_each(|r| {
+            r.origin.copy.turn_began();
+            r.origin.copy.own_turn(true);
+        });
         self.inner.lock().unwrap().turn_copy = record.as_ref().and_then(|r| r.origin.copy.ticket());
         UserRecordSink {
             shown_by_pane,

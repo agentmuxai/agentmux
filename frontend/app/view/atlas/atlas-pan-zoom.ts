@@ -13,6 +13,7 @@
 import { batch, createEffect, createMemo, createSignal, onCleanup, onMount, untrack, type Accessor } from "solid-js";
 import { NODE_H, NODE_W, type PaneShape } from "./atlas-layout";
 import {
+    bringInto,
     fitView,
     gapSpread,
     keepInPlace,
@@ -58,6 +59,8 @@ export interface AtlasPanZoom {
     setViewport: (el: HTMLDivElement) => void;
     fit: () => void;
     zoomBy: (factor: number) => void;
+    /** Moves the map, when it must, so that the node `key` is in the pane and not under what covers `right` px of it. */
+    reveal: (key: string, right: number) => void;
     onWheel: (e: WheelEvent) => void;
     onPointerDown: (e: PointerEvent) => void;
     onPointerMove: (e: PointerEvent) => void;
@@ -303,6 +306,15 @@ export function useAtlasPanZoom(
             moveView(centred(factor));
             // The map is a new size at the new scale (its gaps closed or opened): centred again, as it now is.
             setView(centred(1));
+        },
+        reveal: (key, right) => {
+            const at = size().nodes?.get(key);
+            if (!at) return;
+            const { w, h } = paneSize();
+            // In a narrow pane what covers it takes the whole width, and there is no clear side to move to.
+            const room = { w: w > right * 2 ? w - right : w, h };
+            const next = bringInto(view(), { x: at.x, y: at.y, w: NODE_W, h: NODE_H }, room);
+            if (next !== view()) moveView(next);
         },
         onWheel: (e) => {
             // Ctrl or Cmd with the wheel is the pane zoom (the window's handler steps it), not the map's.

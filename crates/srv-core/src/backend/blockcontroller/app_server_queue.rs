@@ -33,6 +33,7 @@ impl AppServerController {
     pub(super) fn turn_takes(&self, message: &QueuedMessage) {
         let Some(record) = message.record.as_ref() else { return };
         record.origin.copy.turn_began();
+        record.origin.copy.own_turn(true);
         let mut inner = self.inner.lock().unwrap();
         inner.turn_copies.retain(|c| c.end().is_none());
         inner.turn_copies.extend(record.origin.copy.ticket());
@@ -40,6 +41,7 @@ impl AppServerController {
 
     /// `message` was refused because a turn is already running: a Stop of that turn is not about it.
     pub(super) fn turn_left(&self, message: &QueuedMessage) {
+        message.record.iter().for_each(|r| r.origin.copy.own_turn(false));
         let Some(own) = message.record.as_ref().and_then(|r| r.origin.copy.ticket()) else { return };
         self.inner.lock().unwrap().turn_copies.retain(|c| !c.same(&own));
     }

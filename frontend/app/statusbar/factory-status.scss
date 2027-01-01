@@ -1,0 +1,73 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// The Factory item and its panel (FactoryStatus.tsx).
+
+@use "../element/popover-frame" as popoverFrame;
+
+// Waiting and stopped take the warning and error colours; working has none, as some themes' accent sits close to both.
+.status-factory--waiting {
+    color: var(--warning-text-color);
+}
+
+.status-factory--stopped {
+    color: var(--error-text-color);
+}
+
+// A narrow bar says the icon and the number, at the step the dreams item gives up its words.
+.status-factory-count {
+    display: none;
+}
+
+.status-bar:is([data-fit="2"], [data-fit="3"], [data-fit="4"]) {
+    .status-factory-words {
+        display: none;
+    }
+
+    .status-factory-count {
+        display: inline;
+    }
+}
+
+.status-factory-panel {
+    @include popoverFrame.readout-popover;
+
+    width: min(340px, 90vw);
+
+    .status-factory-panel__body {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-2);
+        padding: 0 var(--space-3);
+    }
+
+    .status-factory-panel__factory {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-1);
+    }
+
+    .status-factory-panel__name {
+        @include popoverFrame.readout-popover-title;
+    }
+
+    .status-factory-panel__nothing {
+        color: var(--secondary-text-color);
+    }
+
+    .status-factory-panel__line {
+        display: flex;
+        width: 100%;
+        gap: var(--space-2);
+        justify-content: flex-start;
+    }
+
+    .status-factory-panel__title {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-align: left;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+}

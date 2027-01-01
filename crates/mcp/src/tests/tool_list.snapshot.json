@@ -1129,6 +1129,10 @@
           "description": "move with board: remove the task's dependencies, which stay inside one board",
           "type": "boolean"
         },
+        "epic": {
+          "description": "A goal with tasks, written E3. enqueue, edit: the epic a task goes into, or \"none\" (absent: a follow-up joins its filer's); list: \"all\" or one. enqueue with kind \"epic\" makes one (foreman, leaders: title, payload as the goal, done_when, target_agent as owner); get and edit take E3 as id",
+          "type": "string"
+        },
         "files": {
           "description": "update, submit: absolute paths of screenshots (PNG, JPEG, GIF, WebP, SVG; 25 MiB each) or recordings (MP4, MOV, WebM; 100 MiB each) to attach: at most 10 per call, 30 and 300 MiB per task. They are copied, so your own files can go; the operator sees them on the card",
           "items": {

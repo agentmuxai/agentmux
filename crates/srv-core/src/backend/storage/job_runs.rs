@@ -128,6 +128,10 @@ pub mod reason {
     /// The run's message is held for its agent, which can't take it now; the run stays `pending` until it lands or is
     /// dropped (`jobs::held`).
     pub const HELD: &str = "held";
+    /// A person stopped the turn the run's kept message was in.
+    pub const STOPPED: &str = "stopped";
+    /// The drone whose message the run keeps was deleted, is no longer one message, or has a new owner.
+    pub const DRONE_CHANGED: &str = "drone_changed";
     /// The message went to the computer its agent is on, which holds it; how it ends there isn't heard here. The run
     /// ends as a `pending` one does, with this reason: no failure, and no recovery of a failing job.
     pub const PASSED_ON: &str = "passed_on";
@@ -654,6 +658,24 @@ impl Store {
         Ok(n > 0)
     }
 
+    /// An open run's message is with its agent and kept: running from `since_ms`, said in one write with the link that
+    /// says so. `false` for a run that is over.
+    pub fn job_run_set_kept(&self, id: &str, since_ms: i64) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        const LINKS: &str = "CASE WHEN json_valid(links) THEN links ELSE '{}' END";
+        let n = conn.execute(
+            &format!(
+                "UPDATE db_job_runs
+                    SET state = 'running', reason = '', started_at_ms = ?2,
+                        links = json_set({LINKS}, '$.kept', json_object('since_ms', ?2),
+                                '$.waited_since_ms', COALESCE(json_extract({LINKS}, '$.waited_since_ms'), started_at_ms))
+                  WHERE id = ?1 AND {OPEN_NOT_ENDED}"
+            ),
+            params![id, since_ms],
+        )?;
+        Ok(n > 0)
+    }
+
     /// Record the pane and agent that received a run's message, without changing its state or arming a turn follow: a
     /// one-step Message drone delivers once and ends, but the agent that took it can still report the run.
     pub fn job_run_set_receiver(&self, id: &str, target_agent_uid: &str, block_id: &str) -> Result<bool, StoreError> {
@@ -675,7 +697,10 @@ impl Store {
         Ok(conn.execute(
             "UPDATE db_job_runs
                 SET links = json_set(CASE WHEN json_valid(links) THEN links ELSE '{}' END, '$.called_off', json('true'))
-              WHERE job_id = ?1 AND state = 'scheduled' AND reason = '' AND ended_at_ms IS NULL AND trigger_kind <> 'manual'",
+              WHERE job_id = ?1 AND ended_at_ms IS NULL AND trigger_kind <> 'manual'
+                AND ((state = 'scheduled' AND reason = '')
+                  OR (state = 'running' AND json_valid(links) AND json_extract(links, '$.kept') IS NOT NULL
+                      AND json_extract(links, '$.sent_from_hold') IS NULL))",
             params![job_id],
         )?)
     }

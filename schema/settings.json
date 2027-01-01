@@ -486,7 +486,7 @@
         },
         "window:opacity": {
           "type": "number",
-          "description": "Default window opacity (35 to 100 percent) for windows without one of their own; the menu sets one window's.",
+          "description": "Default window opacity (50 to 100 percent) for windows without one of their own; the menu sets one window's.",
           "x-section": "Window",
           "default": 0.8
         },
@@ -1899,7 +1899,7 @@
         },
         "kanban:headingsize": {
           "type": "integer",
-          "default": 18,
+          "default": 12,
           "description": "The size, in pixels, of a section's heading when the Kanban pane shows one list of sections (a narrow pane).",
           "x-section": "Kanban",
           "minimum": 12,

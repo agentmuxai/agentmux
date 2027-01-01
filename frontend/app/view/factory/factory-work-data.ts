@@ -97,14 +97,23 @@ export interface FactoryWorkRead {
     items: Accessor<WorkItem[] | null>;
     /** Why the last read failed, or "". */
     error: Accessor<string>;
+    /** How many boards the items were read from: 0 before a read over any board has ended. */
+    readFrom: Accessor<number>;
     now: Accessor<number>;
     /** The names of the boards whose finished tasks are not all listed. */
     cut: Accessor<string[]>;
 }
 
-export function useFactoryWorkItems(boards: Accessor<KanbanBoardInfo[]>, range: Accessor<string>, active: Accessor<boolean>): FactoryWorkRead {
+export function useFactoryWorkItems(
+    boards: Accessor<KanbanBoardInfo[]>,
+    range: Accessor<string>,
+    active: Accessor<boolean>,
+    /** Also read this often, for what no queue event says (an agent starting to wait). */
+    pollMs?: number
+): FactoryWorkRead {
     const [items, setItems] = createSignal<WorkItem[] | null>(null);
     const [error, setError] = createSignal("");
+    const [readFrom, setReadFrom] = createSignal(0);
     const [now, setNow] = createSignal(Date.now());
     const [cut, setCut] = createSignal<string[]>([]);
     let reads = 0;
@@ -125,6 +134,7 @@ export function useFactoryWorkItems(boards: Accessor<KanbanBoardInfo[]>, range: 
             setCut(cutBoards(lists.map((list) => list.tasks ?? []), asked));
             setNow(Date.now());
             setError("");
+            setReadFrom(asked.length);
         } catch (err) {
             if (mine === reads) setError(err instanceof Error ? err.message : String(err));
         }
@@ -148,10 +158,12 @@ export function useFactoryWorkItems(boards: Accessor<KanbanBoardInfo[]>, range: 
         })
     );
     const tick = setInterval(() => setNow(Date.now()), NOW_TICK_MS);
+    const poll = pollMs ? setInterval(readInFront, pollMs) : undefined;
+    onCleanup(() => clearInterval(poll));
     onCleanup(() => {
         clearTimeout(waiting);
         clearInterval(tick);
     });
 
-    return { items, error, now, cut };
+    return { items, error, now, cut, readFrom };
 }

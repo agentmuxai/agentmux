@@ -89,6 +89,10 @@ test or gate: if the two disagree, report the disagreement.
 - Added comments explain the code, not the review history. No severity tags
   beside PR numbers, "round N", or review-bot narration; `(#NNNN)` is the whole
   citation. Do not leave comments pointing at files the PR removes or renames.
+- A new or lengthened comment block stays within 7 lines and 700 characters
+  (14 and 1,400 at the top of a file), doc comments included. Ask for clearer
+  code first, then a doc under `docs/` with a one-line link; never ask for a
+  longer comment.
 
 ## Docs and names
 

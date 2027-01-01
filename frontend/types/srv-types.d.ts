@@ -881,6 +881,8 @@ declare global {
         "factory:new"?: string | null;
         /** One-shot: open the Factory pane on the always-reachable type list ("Set up a factory"), cleared once shown. */
         "factory:setup"?: string | null;
+        /** One-shot: show this factory's tasks on the Factory pane's Work tab (the status bar's "and N more"), cleared once read. */
+        "factory:workOf"?: string | null;
         /** A Kanban task to open in the drawer, set by a link from elsewhere (a Swarm row's task chip) and cleared once opened. Read by the Kanban pane. */
         "kanban:open"?: string | null;
         /** The Kanban pane shows one lane per repository. */

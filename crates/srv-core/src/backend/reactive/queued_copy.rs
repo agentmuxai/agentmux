@@ -57,6 +57,8 @@ struct State {
     deadline_ms: Option<i64>,
     /// The agent's program has it: its time no longer runs out.
     handed_over: bool,
+    /// The turn it is in holds nothing else. Not set when that can't be told.
+    own_turn: bool,
 }
 
 fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
@@ -104,6 +106,17 @@ impl CopyTicket {
 
     pub fn set_deadline(&self, at_ms: i64) {
         lock(&self.0).deadline_ms = Some(at_ms);
+    }
+
+    /// Its run was stopped: no turn starts with it and it is never given again. `true` when a turn of its own has it,
+    /// which the caller is to end; a turn that may hold other work is left alone.
+    pub fn call_back(&self) -> bool {
+        let own = {
+            let state = lock(&self.0);
+            state.own_turn && matches!(state.end, None | Some(QueuedEnd::Written))
+        };
+        finish(&self.0, QueuedEnd::Discarded);
+        own
     }
 
     /// Whether both are of one message.
@@ -197,6 +210,13 @@ impl QueuedCopy {
     pub fn taken_back(&self) {
         if let Some(marker) = &self.0 {
             lock(&marker.0).handed_over = false;
+        }
+    }
+
+    /// Whether the turn it goes in is its own: written into an idle program, or it starts a turn now.
+    pub fn own_turn(&self, own: bool) {
+        if let Some(marker) = &self.0 {
+            lock(&marker.0).own_turn = own;
         }
     }
 

@@ -10,8 +10,9 @@ import { reasonText, withoutErrorCode } from "@/app/util/error-code";
 /** Long enough to read a srv refusal that names a file and a line. */
 const SHOWN_MS = 12_000;
 
-export function sayActionFailed(title: string, reason: unknown): void {
+export function sayActionFailed(title: string, reason: unknown, id?: string): void {
     pushNotification({
+        ...(id ? { id } : {}),
         icon: "fa-triangle-exclamation",
         title,
         message: reasonText(reason),

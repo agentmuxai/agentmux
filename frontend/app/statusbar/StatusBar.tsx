@@ -9,6 +9,7 @@ import { BackendStatus } from "./BackendStatus";
 import { ChatStatus } from "./ChatStatus";
 import { ConfigStatus } from "./ConfigStatus";
 import { DreamsStatus } from "./DreamsStatus";
+import { FactoryStatus } from "./FactoryStatus";
 import { dreamsPulse } from "./dreams-pulse";
 import { ConnectivityIndicator } from "./ConnectivityIndicator";
 import { BrowserPauseAllStatus } from "./BrowserPauseAllStatus";
@@ -152,6 +153,7 @@ function registerBuiltinStatusBarItems(): void {
         ["waiting-led", "right", () => <WaitingLedStatus />],
         // Chat stays at 400, after the summary part items at orders 300–380.
         ["chat", "right", () => <ChatStatus />],
+        ["factory", "right", () => <FactoryStatus />],
         ["dreams", "right", () => <DreamsStatus />],
         ["workspace-stop", "right", () => <WorkspaceStopStatus />],
         ["browser-pause-all", "right", () => <BrowserPauseAllStatus />],

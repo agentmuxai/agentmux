@@ -165,9 +165,26 @@ impl ProcessWaiter {
             self.clear_active_pid();
         }
 
+        self.give_back_to_hold(&record);
+
         self.apply_exit_effects(exit_code, record.effects);
 
         self.respawn_if_due(record.respawn_after_restart);
+    }
+
+    /// With no resume retry, restart or respawn for queued messages to follow, a message this process never began with
+    /// would wait for some later start, its job's run open all along: the hold sends it instead.
+    fn give_back_to_hold(&self, record: &ExitRecord) {
+        let retried = record.effects.iter().any(|effect| matches!(effect, persistent_resume::ResumeEffect::FireRetry { .. }));
+        if !record.is_current_generation || record.respawn_after_restart || retried {
+            return;
+        }
+        let inner = self.inner.lock().unwrap();
+        // A replacement may have started since the exit was recorded: the tracker is then its own.
+        let replaced = inner.spawn_generation != self.generation;
+        if !replaced && !inner.spawning_in_progress && !inner.drain_claim && inner.pending_send_messages.is_empty() {
+            inner.sent.give_unbegun_to_hold();
+        }
     }
 
     /// The failure of a turn its process left unfinished. An error line this exit still flushes says more, when it is one that is

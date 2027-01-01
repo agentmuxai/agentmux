@@ -232,8 +232,8 @@ fn what_a_person_adds_to_the_claude_md_agentmux_made_stays_and_git_shows_it() {
 
 /// The saved copies of `name` as a person had edited it.
 fn saved(dir: &Path, name: &str) -> Vec<String> {
-    let prefix = format!(".agentmux-edited-{name}-");
-    fs::read_dir(dir.join(".claude"))
+    let prefix = format!("{name}-");
+    fs::read_dir(crate::backend::agent_config::replaced_files_dir(dir).unwrap())
         .unwrap()
         .flatten()
         .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
@@ -309,11 +309,12 @@ fn a_copy_that_is_a_link_is_not_read() {
 }
 
 #[test]
-fn the_copy_and_the_saved_file_are_kept_out_of_git() {
-    let (dir, _) = edited_then_rewritten(|made| made.replace("alpha\n", ""));
+fn the_copy_is_kept_out_of_git_and_the_saved_file_out_of_the_folder() {
+    let (dir, edited) = edited_then_rewritten(|made| made.replace("alpha\n", ""));
     let exclude = exclude_of(dir.path());
     assert!(exclude.contains("/.claude/.agentmux-written-CLAUDE.md"), "{exclude}");
-    assert!(exclude.contains("/.claude/.agentmux-edited-CLAUDE.md-"), "{exclude}");
+    let mut here = fs::read_dir(dir.path().join(".claude")).unwrap().flatten();
+    assert!(!here.any(|e| fs::read_to_string(e.path()).is_ok_and(|text| text == edited)));
 }
 
 #[test]
@@ -431,6 +432,19 @@ fn an_info_folder_that_is_a_link_is_not_written_through() {
     fs::write(elsewhere.path().join("exclude"), &list).unwrap();
     show_to_git(dir.path(), &["CLAUDE.md"]);
     assert_eq!(fs::read_to_string(elsewhere.path().join("exclude")).unwrap(), list);
+}
+
+#[test]
+fn a_line_the_person_wrote_is_not_taken_off_the_list() {
+    let dir = repo();
+    let exclude = dir.path().join(".git/info/exclude");
+    fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+    fs::write(&exclude, "/CLAUDE.md\n").unwrap();
+    keep_out_of_git(dir.path(), &["CLAUDE.md", "AGENTS.md"]);
+    let list = format!("/CLAUDE.md\n{COMMENT}\n/AGENTS.md\n");
+    assert_eq!(exclude_of(dir.path()), list);
+    show_to_git(dir.path(), &["CLAUDE.md"]);
+    assert_eq!(exclude_of(dir.path()), list);
 }
 
 #[test]

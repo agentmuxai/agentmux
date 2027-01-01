@@ -197,7 +197,15 @@ async function findWindow(tlog: StartupTlog): Promise<{ clientData: Client; wind
     );
     tlog("GetClientData", t);
 
-    let windowId = clientData.windowids?.[0];
+    const rememberedId = previousWindowId();
+    const reloading = rememberedId != null;
+    const windowIds = clientData.windowids ?? [];
+    if (windowIds.length > 0) {
+        t = performance.now();
+        const windowData = await findOpenWindow(windowIds, rememberedId, reloading);
+        tlog("GetWindow", t);
+        if (windowData) return { clientData, windowData };
+    }
 
     // If no windows exist, create one. This is the genuine cold-start
     // case (SPEC_SESSION_RESTORE_AND_SAVED_LAYOUTS_2026_08_13 Feature 1)
@@ -206,31 +214,81 @@ async function findWindow(tlog: StartupTlog): Promise<{ clientData: Client; wind
     // on a truly first-ever launch. Pass `restoreIfAvailable: true` so
     // srv replays the last-session snapshot if one was saved on close,
     // instead of always seeding the hardcoded default 3-pane layout.
-    if (!windowId) {
+    if (windowIds.length === 0) {
         t = performance.now();
-        const newWindow = await withTimeout(WindowService.CreateWindow(null, "", currentWindowLabel(), true), RPC_TIMEOUT, "CreateWindow");
+        const windowData = await withTimeout(
+            WindowService.CreateWindow(null, "", currentWindowLabel(), true),
+            RPC_TIMEOUT,
+            "CreateWindow"
+        );
         tlog("CreateWindow (no windows)", t);
-        windowId = newWindow.oid;
         // The last session's other windows come back too, once this one is up.
         void reopenRestoredWindows();
-    }
-
-    // Verify window exists
-    t = performance.now();
-    let windowData = await withTimeout(
-        retryTransient(() => WindowService.GetWindow(windowId)),
-        RPC_TIMEOUT,
-        "GetWindow"
-    );
-    tlog("GetWindow", t);
-
-    if (!windowData) {
         t = performance.now();
-        windowData = await withTimeout(WindowService.CreateWindow(null, "", currentWindowLabel()), RPC_TIMEOUT, "CreateWindow");
+        const readBack = await withTimeout(
+            retryTransient(() => WindowService.GetWindow(windowData.oid)),
+            RPC_TIMEOUT,
+            "GetWindow"
+        );
+        tlog("GetWindow", t);
+        if (readBack) return { clientData, windowData: readBack };
+
+        t = performance.now();
+        const fallback = await withTimeout(WindowService.CreateWindow(null, "", currentWindowLabel()), RPC_TIMEOUT, "CreateWindow");
         tlog("CreateWindow (fallback)", t);
-        windowId = windowData.oid;
+        return { clientData, windowData: fallback };
     }
+
+    // A reload with no usable row must not ask srv to restore into a new
+    // window: other rows are still open, so this is a plain replacement.
+    t = performance.now();
+    const windowData = await withTimeout(WindowService.CreateWindow(null, "", currentWindowLabel()), RPC_TIMEOUT, "CreateWindow");
+    tlog("CreateWindow (fallback)", t);
     return { clientData, windowData };
+}
+
+/**
+ * Find this renderer's row in priority order: remembered, labelled main,
+ * unlabelled, then first only when this is not a reload. A failed read is not a missing row.
+ */
+async function findOpenWindow(
+    windowIds: string[],
+    rememberedId: string | undefined,
+    reloading: boolean
+): Promise<MuxWindow | undefined> {
+    const rows = new Map<string, MuxWindow>();
+    let firstReadError: unknown;
+    const results = await Promise.allSettled(windowIds.map((id) => windowRow(id)));
+    results.forEach((result, index) => {
+        if (result.status === "fulfilled") {
+            if (result.value) rows.set(windowIds[index], result.value);
+        } else {
+            // A row can disappear between GetClientData and GetWindow.
+            firstReadError ??= result.reason;
+        }
+    });
+
+    const remembered = rememberedId ? rows.get(rememberedId) : undefined;
+    let workspaceReadError: unknown;
+    if (remembered && remembered.workspaceid) {
+        try {
+            if (await workspaceRow(remembered.workspaceid)) return remembered;
+        } catch (error) {
+            workspaceReadError = error;
+        }
+    }
+
+    const labelled = [...rows.values()].find((row) => row.meta?.["host:label"] === "main");
+    if (labelled) return labelled;
+
+    const unlabelled = [...rows.values()].find((row) => !row.meta?.["host:label"]);
+    if (unlabelled) return unlabelled;
+
+    const first = windowIds?.[0] ? rows.get(windowIds[0]) : undefined;
+    if (firstReadError) throw firstReadError;
+    if (workspaceReadError) throw workspaceReadError;
+    if (!reloading && first) return first;
+    return undefined;
 }
 
 /** The window's workspace; a window whose workspace is missing is closed and made again. */
@@ -340,6 +398,7 @@ async function initHostMux(): Promise<void> {
         const found = await findWindow(tlog);
         const { clientData } = found;
         const { windowData, workspace } = await findWorkspace(tlog, found.windowData);
+        rememberWindowId(windowData.oid);
         const tabId = pickTabId(workspace);
 
         tlog("Phase 1 complete (discovery)", t0);

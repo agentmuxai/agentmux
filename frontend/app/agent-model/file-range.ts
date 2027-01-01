@@ -38,7 +38,7 @@ import type { FileRange, PatchSpan } from "./tool-types";
 
 const READ_NAMES = new Set(["Read", "read", "read_file"]);
 const WRITE_NAMES = new Set(["Write", "write", "write_file"]);
-const EDIT_NAMES = new Set(["Edit", "edit", "str_replace_editor", "multiedit"]);
+const EDIT_NAMES = new Set(["Edit", "edit", "str_replace_editor", "multiedit", "MultiEdit"]);
 
 type Rec = Record<string, unknown>;
 const rec = (v: unknown): Rec | null => (v && typeof v === "object" ? (v as Rec) : null);

@@ -471,6 +471,26 @@ one more border, outside its own, in a colour that belongs to its host.
 **Colour-vision differences.** The three hues are told apart by the dash as well as by colour, and the host's name is on
 every node, so the colour is never the only cue. The pairing was not measured with a simulator.
 
+### 6.9 After v1: framed computers, and links between them on demand (#53677)
+
+The look of the new Kanban, on the map. It replaces §6.8's rings; a host's colour and line (§6.8) stay what they were.
+
+- **A section per computer** (By machine), or per lead that has no lead of its own (By seat): an outline, and a strip with
+  the name, the system and version where they are known, and how many need the person, are stuck, work or are idle. A computer's
+  trouble is a mark on its strip, in words where there is room and in the strip's tooltip always; a
+  computer with nothing drawn has no section, so its trouble is in the map's bottom left corner. There is no legend By machine.
+- **A card** says its state as a shape, as a word (an idle agent says none, and a long name leaves it out whole) and as the colour of its edge. "Needs you" has the
+  Kanban's colour for it (`--attention-color`). "Working" is in the quiet text colour: it is no alarm.
+- **Lines** have right angles, and at rest stay inside a section. Two leads' lines down one column take a side each. A report whose lead is in another one says so ("↑ Rowan", a
+  button that goes to it; its name alone when the lead is not on the map, or two there have its name), and the lead says how many it has elsewhere
+  ("↓ 5 elsewhere", a line of its own on the card).
+- **One agent's links** show while it is pointed at (after 120 ms), focused with the keyboard, or selected: its lines, those to
+  other computers among them, in the gaps between sections and cards (`atlas-cross-route.ts`), the one from its lead apart from those to its reports, and the rest steps back. A card that
+  needs the person steps back less. The route is worked out only then. Compact cards say neither half in words; their lines show.
+- **A small map** opens its gaps, up to twice, to take the pane's room. Its cards grow no further than before.
+- The frames, strips and cards are the Kanban's styles (`element/ui/_color-section.scss`);
+  `themes/atlas-look-contrast.test.ts` measures the words, marks and lines on every theme.
+
 ## 7. Risks and notes
 
 - **"Steward" is not a stored seat role** (`ROLES` is leader, worker, specialist, platform_tester, analyst, super), so a

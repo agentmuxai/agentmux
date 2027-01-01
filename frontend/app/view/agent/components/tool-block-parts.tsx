@@ -15,6 +15,7 @@ import { useTick } from "@/app/hook/useTick";
 import clsx from "clsx";
 import { Show, createMemo, onCleanup, untrack, type Accessor, type JSX } from "solid-js";
 import { OpenInEditorButton } from "../agent-open-in-editor";
+import { ToolDetail } from "./tool-file-link";
 import { takeBodyHeight } from "../body-height-cache";
 import type { AgentDispatch } from "../../swarm/swarm-model";
 import type { ToolNode } from "../../../agent-model/types";
@@ -107,7 +108,7 @@ function liveTail(node: ToolNode): JSX.Element {
 }
 
 /** The tool's name in the row: its icon, label, line range and argument, or an authored summary. */
-function ToolNameText(props: { node: ToolNode; header: Accessor<ToolHeaderParts> }): JSX.Element {
+function ToolNameText(props: { node: ToolNode; header: Accessor<ToolHeaderParts>; onOpenFile: () => void }): JSX.Element {
     const header = props.header;
     const authoredSummary = () => hasAuthoredSummary(props.node);
     // A path or a command is cut from the left in the row, keeping its end in view.
@@ -135,13 +136,19 @@ function ToolNameText(props: { node: ToolNode; header: Accessor<ToolHeaderParts>
                             fallback={
                                 <Show
                                     when={header().detailIsPath}
-                                    fallback={<span class="agent-tool-detail">{header().detail}</span>}
+                                    fallback={
+                                        <span class="agent-tool-detail">
+                                            <ToolDetail node={props.node} detail={header().detail} onOpen={props.onOpenFile} />
+                                        </span>
+                                    }
                                 >
                                     {/* Cut from the left so the file name stays: the span runs
                                         right-to-left for the ellipsis, the <bdi> keeps the path
                                         itself reading left to right. */}
                                     <span class="agent-tool-detail agent-tool-detail--cut-start">
-                                        <bdi>{header().detail}</bdi>
+                                        <bdi>
+                                            <ToolDetail node={props.node} detail={header().detail} onOpen={props.onOpenFile} />
+                                        </bdi>
                                     </span>
                                 </Show>
                             }
@@ -188,7 +195,7 @@ export function ToolSummary(props: ToolSummaryProps): JSX.Element {
             onMouseLeave={props.peek.node.handlePeekLeave}
         >
             <span class="agent-tool-status-icon">{statusIcon()}</span>
-            <ToolNameText node={props.node} header={props.header} />
+            <ToolNameText node={props.node} header={props.header} onOpenFile={props.peek.node.handlePeekLeave} />
             {/* Composed headers only: an authored summary already
                 carries the note (the muxspect force-cancel writes
                 both, for any tool — AskUserQuestion included). */}

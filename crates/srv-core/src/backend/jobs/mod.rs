@@ -187,6 +187,8 @@ pub struct RunLedger {
     /// delivery lands these count as running.
     pending_claims: std::sync::Mutex<std::collections::HashMap<String, String>>,
     interrupt: std::sync::OnceLock<BlockHook>,
+    /// Takes back a run's kept message, by run id, before it has landed (`install_call_back`).
+    call_back: std::sync::OnceLock<BlockHook>,
     worker_stop: std::sync::OnceLock<BlockHook>,
     /// How to ask another channel's instance to stop a run it follows (`remote.rs`).
     remote_stop: std::sync::OnceLock<remote::RemoteStopHook>,
@@ -238,6 +240,7 @@ impl RunLedger {
                 jobs: std::sync::OnceLock::new(),
                 pending_claims: std::sync::Mutex::default(),
                 interrupt: std::sync::OnceLock::new(),
+                call_back: std::sync::OnceLock::new(),
                 worker_stop: std::sync::OnceLock::new(),
                 remote_stop: std::sync::OnceLock::new(),
                 caps: std::sync::OnceLock::new(),
@@ -384,6 +387,9 @@ impl RunLedger {
         // A one-time job has no later slot to make up for one its agent was away for: it waits, as `latest` does.
         let latest = job.catch_up == CATCH_UP_LATEST || job.trigger_kind == definition::trigger_kind::ONCE;
         let result = match outcome {
+            // Its message is kept: only the hold says how it goes, whatever the delivery answered. It was recorded as
+            // waiting when it was kept, and it may have landed since.
+            _ if self.keeps_message(run_id) => Ok(()),
             FireOutcome::Delivered { block_id } => {
                 self.mark_running(run_id, &job.target_uid, block_id.as_deref().unwrap_or(""), delivery_started_ms);
                 Ok(())
@@ -428,6 +434,7 @@ impl RunLedger {
     pub fn record_pending_delivery(&self, run: &JobRun, outcome: &FireOutcome, delivery_started_ms: i64) {
         let now = now_ms();
         let result = match outcome {
+            _ if self.keeps_message(&run.id) => Ok(()),
             FireOutcome::Delivered { block_id } => {
                 self.mark_running(&run.id, &run.target_agent_uid, block_id.as_deref().unwrap_or(""), delivery_started_ms);
                 Ok(())
@@ -814,6 +821,10 @@ impl RunLedger {
         let stale = ours.into_iter().chain(open(SOURCE_DRONE, &[state::RUNNING])).chain(followed_here).filter(|r| !is_resuming(r));
         let mut jobs = std::collections::BTreeSet::new();
         for run in stale {
+            if self.waits_for_kept(&run, now) {
+                jobs.insert(run.job_id);
+                continue;
+            }
             if self.store.job_run_finish(&run.id, infra::INTERRUPTED, None, "AgentMux restarted during this run", now).unwrap_or(false) {
                 closed += 1;
                 // It had started and said no cost: with a retry to follow, its cap counts toward the day.
@@ -835,6 +846,8 @@ impl RunLedger {
         }
         if closed > 0 {
             tracing::info!(count = closed, "jobs: closed runs left open by the restart");
+        }
+        if !jobs.is_empty() {
             self.changed("");
             for job_id in jobs {
                 self.changed(&job_id);

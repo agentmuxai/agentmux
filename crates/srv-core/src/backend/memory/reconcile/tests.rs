@@ -54,7 +54,7 @@ impl Fixture {
             &self.fs,
             &self.store,
             &SpawnMemory { uid: UID, provider: "claude", config_dir: Some(&cfg), cwd: CWD, overridden: false, history_stores: Some(&[]) },
-            Budget { deadline: Instant::now() + Duration::from_secs(10), files_left: Some(files) },
+            Budget { deadline: Instant::now() + Duration::from_secs(10), files_left: Some(files), pass: Pass::Start },
         )
     }
     fn put(&self, name: &str, body: &str) {
@@ -1286,11 +1286,15 @@ fn a_note_left_behind_that_another_agents_record_has_is_not_taken() {
 // ── First sighting: content another agent's record already holds ───────
 
 fn put_in_other_record(f: &Fixture, body: &str) {
+    put_in_record_of(f, "agent-other", "their.md", body);
+}
+
+fn put_in_record_of(f: &Fixture, uid: &str, file: &str, body: &str) {
     record::append_version(
         &f.fs,
-        "agent-other",
+        uid,
         NewVersion {
-            file: "their.md",
+            file,
             body: Some(body.as_bytes()),
             expected_parent: None,
             merged_parent: None,
@@ -1461,4 +1465,406 @@ fn timing_a_pass_over_a_long_record() {
     let t = Instant::now();
     let r = f.run();
     eprintln!("TIMING pass over 3000 versions: {:?} ({r:?})", t.elapsed());
+}
+
+// ── A new account's folder is never left without the notes ─────────────
+
+/// An agent with many notes started under a new account with none of them: the pass was out of time before it wrote one.
+#[test]
+fn a_new_account_folder_is_filled_though_the_budget_is_spent() {
+    let f = fixture();
+    f.put("MEMORY.md", "index");
+    f.put("topic.md", "fact");
+    f.run();
+    let new_config = tempfile::tempdir().unwrap();
+    let cfg = new_config.path().display().to_string();
+    let r = reconcile_before_spawn(
+        &f.fs,
+        &f.store,
+        &SpawnMemory { uid: UID, provider: "claude", config_dir: Some(&cfg), cwd: CWD, overridden: false, history_stores: Some(&[]) },
+        Duration::ZERO,
+    );
+    assert!(!r.deferred, "{r:?}");
+    assert_eq!(r.written, 2, "{r:?}");
+    assert_eq!(std::fs::read_to_string(Fixture::dir_for(&cfg).join("topic.md")).unwrap(), "fact");
+}
+
+/// A folder AgentMux leaves alone, because others work in it too, is brought to a new account's copy of it at the agent's
+/// first start there. What the agent removes from that copy later stays removed.
+#[test]
+fn a_shared_folder_comes_along_to_a_new_account() {
+    let f = fixture();
+    let mut other = crate::backend::storage::agents::test_agent_def("other", "other", "claude", "agent", 1, "");
+    other.working_directory = format!("{CWD}/sub");
+    f.store.agent_def_insert(&mut other).unwrap();
+    f.put("MEMORY.md", "index");
+    f.put("topic.md", "fact");
+    log_start(&f, &f.cfg(), CWD);
+
+    let new_config = tempfile::tempdir().unwrap();
+    let cfg = new_config.path().display().to_string();
+    let r = f.run_in(&cfg);
+    assert_eq!((r.skipped, r.written), (Some("shared directory"), 2), "{r:?}");
+    let new = Fixture::dir_for(&cfg);
+    assert_eq!(std::fs::read_to_string(new.join("MEMORY.md")).unwrap(), "index");
+    assert_eq!(std::fs::read_to_string(new.join("topic.md")).unwrap(), "fact");
+
+    log_start(&f, &cfg, CWD);
+    std::fs::remove_file(new.join("MEMORY.md")).unwrap();
+    std::fs::remove_file(new.join("topic.md")).unwrap();
+    assert_eq!(f.run_in(&cfg).written, 0, "not brought a second time");
+    assert!(!new.join("topic.md").exists());
+}
+
+/// A copy that stopped halfway (AgentMux stopped, a full disk) is finished at the next start, though a start is logged
+/// there, and what was left of it is removed.
+#[test]
+fn a_copy_cut_off_halfway_is_finished_at_the_next_start() {
+    let f = fixture();
+    let mut other = crate::backend::storage::agents::test_agent_def("other", "other", "claude", "agent", 1, "");
+    other.working_directory = format!("{CWD}/sub");
+    f.store.agent_def_insert(&mut other).unwrap();
+    f.put("MEMORY.md", "index");
+    f.put("topic.md", "fact");
+    log_start(&f, &f.cfg(), CWD);
+
+    let new_config = tempfile::tempdir().unwrap();
+    let cfg = new_config.path().display().to_string();
+    let new = Fixture::dir_for(&cfg);
+    let cut_off = beside_cut(&new, "incoming", UID);
+    put_in(&cut_off, "MEMORY.md", "ind");
+    log_start(&f, &cfg, CWD);
+
+    let r = f.run_in(&cfg);
+    assert_eq!(r.written, 2, "{r:?}");
+    assert_eq!(std::fs::read_to_string(new.join("MEMORY.md")).unwrap(), "index");
+    assert_eq!(std::fs::read_to_string(new.join("topic.md")).unwrap(), "fact");
+    assert!(!cut_off.exists());
+}
+
+/// A start made under the reactive handler's lock keeps its budget, since a longer one holds up every delivery, and still
+/// gets the index before the rest.
+#[test]
+fn a_start_that_may_not_wait_gets_the_index_and_no_longer_budget() {
+    let f = fixture();
+    f.put("MEMORY.md", "index");
+    f.put("topic.md", "fact");
+    f.run();
+    let new_config = tempfile::tempdir().unwrap();
+    let cfg = new_config.path().display().to_string();
+    let r = run(
+        &f.fs,
+        &f.store,
+        &SpawnMemory { uid: UID, provider: "claude", config_dir: Some(&cfg), cwd: CWD, overridden: false, history_stores: Some(&[]) },
+        Budget { deadline: Instant::now(), files_left: None, pass: Pass::Locked },
+    );
+    assert!(r.deferred, "{r:?}");
+    assert_eq!(std::fs::read_to_string(Fixture::dir_for(&cfg).join("MEMORY.md")).unwrap(), "index");
+    assert!(!Fixture::dir_for(&cfg).join("topic.md").exists());
+}
+
+/// A pass that ran out of time before it knew the folder was shared leaves the copy to the next, though a start is
+/// logged there by then.
+#[test]
+fn a_shared_folder_given_up_on_is_brought_by_the_next_pass() {
+    let f = fixture();
+    let mut other = crate::backend::storage::agents::test_agent_def("other", "other", "claude", "agent", 1, "");
+    other.working_directory = format!("{CWD}/sub");
+    f.store.agent_def_insert(&mut other).unwrap();
+    f.put("MEMORY.md", "index");
+    f.put("topic.md", "fact");
+    log_start(&f, &f.cfg(), CWD);
+
+    let new_config = tempfile::tempdir().unwrap();
+    let cfg = new_config.path().display().to_string();
+    let r = run(
+        &f.fs,
+        &f.store,
+        &SpawnMemory { uid: UID, provider: "claude", config_dir: Some(&cfg), cwd: CWD, overridden: false, history_stores: Some(&[]) },
+        Budget { deadline: Instant::now(), files_left: None, pass: Pass::Locked },
+    );
+    assert_eq!(r.written, 0, "{r:?}");
+    log_start(&f, &cfg, CWD);
+
+    assert_eq!(f.run_in(&cfg).written, 2);
+    assert_eq!(std::fs::read_to_string(Fixture::dir_for(&cfg).join("topic.md")).unwrap(), "fact");
+}
+
+/// A folder another agent works in too, with two notes, and the agent's start in it logged.
+fn shared_folder_used(f: &Fixture) {
+    let mut other = crate::backend::storage::agents::test_agent_def("other", "other", "claude", "agent", 1, "");
+    other.working_directory = format!("{CWD}/sub");
+    f.store.agent_def_insert(&mut other).unwrap();
+    f.put("MEMORY.md", "index");
+    f.put("topic.md", "fact");
+    log_start(f, &f.cfg(), CWD);
+}
+
+/// What `uid` left beside `dir` when it was cut off.
+fn beside_cut(dir: &Path, stage: &str, uid: &str) -> PathBuf {
+    dir.with_file_name(format!("memory.agentmux-{stage}-{}-cut", earlier::owner_tag(uid)))
+}
+
+/// A shared folder under a new account, where the start could not wait: the old folder holds two notes, and the locked
+/// pass has only marked the new one. Returns the new account's config dir and its folder.
+fn shared_folder_marked(f: &Fixture) -> (tempfile::TempDir, String, PathBuf) {
+    shared_folder_used(f);
+
+    let config = tempfile::tempdir().unwrap();
+    let cfg = config.path().display().to_string();
+    let r = run(
+        &f.fs,
+        &f.store,
+        &SpawnMemory { uid: UID, provider: "claude", config_dir: Some(&cfg), cwd: CWD, overridden: false, history_stores: Some(&[]) },
+        Budget { deadline: Instant::now() + Duration::from_secs(10), files_left: None, pass: Pass::Locked },
+    );
+    assert_eq!(r.written, 0, "nothing is copied under the lock: {r:?}");
+    log_start(f, &cfg, CWD);
+    let new = Fixture::dir_for(&cfg);
+    (config, cfg, new)
+}
+
+/// The agent wrote before the copy was made: the rest still comes, and nothing it wrote is replaced.
+#[test]
+fn a_note_written_before_the_copy_does_not_stop_the_rest() {
+    let f = fixture();
+    let (_config, cfg, new) = shared_folder_marked(&f);
+    put_in(&new, "topic.md", "written since");
+
+    assert_eq!(f.run_in(&cfg).written, 1);
+    assert_eq!(std::fs::read_to_string(new.join("MEMORY.md")).unwrap(), "index");
+    assert_eq!(std::fs::read_to_string(new.join("topic.md")).unwrap(), "written since");
+    let kept = Fixture::conflict_files(&new);
+    assert_eq!(kept.iter().map(|n| read(&new, n)).collect::<Vec<_>>(), [Some("fact".to_string())], "{kept:?}");
+    assert_eq!(f.run_in(&cfg).written, 0);
+}
+
+/// A copy cut off while it was handed over holds only what was not: a note handed over and removed stays removed.
+#[test]
+fn finishing_a_handover_does_not_bring_back_a_removed_note() {
+    let f = fixture();
+    let (_config, cfg, new) = shared_folder_marked(&f);
+    put_in(&new, "MEMORY.md", "index");
+    put_in(&beside_cut(&new, "ready", UID), "later.md", "not yet handed over");
+
+    assert_eq!(f.run_in(&cfg).written, 1);
+    assert_eq!(std::fs::read_to_string(new.join("later.md")).unwrap(), "not yet handed over");
+    assert!(!new.join("topic.md").exists(), "handed over before, then removed");
+}
+
+/// An old folder that can't be read for a moment is not one without notes: the copy stays due.
+#[test]
+fn an_old_folder_that_cannot_be_read_keeps_the_copy_due() {
+    let f = fixture();
+    shared_folder_used(&f);
+    let old = Fixture::dir_for(&f.cfg());
+    let aside = old.with_file_name("aside");
+    std::fs::rename(&old, &aside).unwrap();
+    std::fs::write(&old, "not a folder").unwrap();
+
+    let config = tempfile::tempdir().unwrap();
+    let cfg = config.path().display().to_string();
+    assert_eq!(f.run_in(&cfg).written, 0);
+    log_start(&f, &cfg, CWD);
+
+    std::fs::remove_file(&old).unwrap();
+    std::fs::rename(&aside, &old).unwrap();
+    assert_eq!(f.run_in(&cfg).written, 2);
+}
+
+/// Another agent of the folder can have a copy of its own beside it, from another folder: it is neither taken nor removed.
+#[test]
+fn another_agents_copy_beside_the_folder_is_left_alone() {
+    let f = fixture();
+    let (_config, cfg, new) = shared_folder_marked(&f);
+    let theirs = beside_cut(&new, "ready", "another-agent");
+    put_in(&theirs, "theirs.md", "another agent's note");
+
+    assert_eq!(f.run_in(&cfg).written, 2);
+    assert!(theirs.join("theirs.md").exists());
+    assert!(!new.join("theirs.md").exists());
+}
+
+/// Another agent with the same working directory, on the same account.
+fn partner_joins(f: &Fixture) {
+    let mut other = crate::backend::storage::agents::test_agent_def("other", "other", "claude", "agent", 1, "");
+    other.working_directory = CWD.to_string();
+    f.store.agent_def_insert(&mut other).unwrap();
+    f.store
+        .agent_content_set(&crate::backend::storage::AgentContent {
+            agent_id: "other".into(),
+            content_type: "env".into(),
+            content: format!("CLAUDE_CONFIG_DIR={}\n", f.cfg()),
+            updated_at: 0,
+        })
+        .unwrap();
+}
+
+/// An agent with two notes in a folder it shares.
+fn shares_with_one_that_stays(f: &Fixture) {
+    partner_joins(f);
+    f.put("MEMORY.md", "index");
+    f.put("topic.md", "fact");
+    assert_eq!(f.run().skipped, Some("shared directory"));
+    log_start(f, &f.cfg(), CWD);
+}
+
+/// Moved to another account while the other stays: the agent is alone in the new folder, and its record never had the
+/// shared notes.
+#[test]
+fn an_agent_moved_alone_out_of_a_shared_folder_takes_its_notes_along() {
+    let f = fixture();
+    shares_with_one_that_stays(&f);
+    let config = tempfile::tempdir().unwrap();
+    let cfg = config.path().display().to_string();
+    let new = Fixture::dir_for(&cfg);
+
+    let r = f.run_in(&cfg);
+    assert_eq!((r.skipped, r.written), (None, 2), "{r:?}");
+    assert_eq!(std::fs::read_to_string(new.join("topic.md")).unwrap(), "fact");
+    assert_eq!(f.head_body("topic.md").as_deref(), Some("fact"), "the folder is its own now");
+}
+
+/// The same at a start that may not wait: the copy is left due, for the pass beside the start.
+#[test]
+fn an_agent_moved_alone_at_a_start_that_may_not_wait_is_left_a_copy_due() {
+    let f = fixture();
+    shares_with_one_that_stays(&f);
+    let config = tempfile::tempdir().unwrap();
+    let cfg = config.path().display().to_string();
+    let memory = SpawnMemory { uid: UID, provider: "claude", config_dir: Some(&cfg), cwd: CWD, overridden: false, history_stores: Some(&[]) };
+
+    let budget = Budget { deadline: Instant::now() + Duration::from_secs(10), files_left: None, pass: Pass::Locked };
+    let r = run(&f.fs, &f.store, &memory, budget);
+    assert_eq!((r.written, r.copy_due), (0, true), "{r:?}");
+    log_start(&f, &cfg, CWD);
+
+    assert_eq!(reconcile_beside_start(&f.fs, &f.store, &memory).written, 2);
+    assert_eq!(std::fs::read_to_string(Fixture::dir_for(&cfg).join("topic.md")).unwrap(), "fact");
+}
+
+/// Whatever keeps the pass from copying, the copy stays due: here another pass of the agent's is running.
+#[test]
+fn a_copy_stays_due_when_the_pass_does_not_get_to_it() {
+    let f = fixture();
+    shares_with_one_that_stays(&f);
+    let config = tempfile::tempdir().unwrap();
+    let cfg = config.path().display().to_string();
+    let lease = take_pass_lease(&f.fs, UID, Instant::now() + Duration::from_secs(10)).unwrap().unwrap();
+    assert_eq!(f.run_in(&cfg).skipped, Some("another pass running"));
+    log_start(&f, &cfg, CWD);
+    release_pass_lease(&f.fs, UID, &lease);
+
+    assert_eq!(f.run_in(&cfg).written, 2);
+}
+
+/// The record can hold older texts of shared notes, from before the folder was shared. A start that may not wait writes
+/// none of them where the newer ones are to go.
+#[test]
+fn older_texts_in_the_record_do_not_take_the_place_of_the_shared_ones() {
+    let f = fixture();
+    f.put("MEMORY.md", "index");
+    f.put("topic.md", "older");
+    f.run();
+    log_start(&f, &f.cfg(), CWD);
+    partner_joins(&f);
+    f.put("topic.md", "newer");
+    let config = tempfile::tempdir().unwrap();
+    let cfg = config.path().display().to_string();
+    let memory = SpawnMemory { uid: UID, provider: "claude", config_dir: Some(&cfg), cwd: CWD, overridden: false, history_stores: Some(&[]) };
+
+    let budget = Budget { deadline: Instant::now() + Duration::from_secs(10), files_left: None, pass: Pass::Locked };
+    run(&f.fs, &f.store, &memory, budget);
+    log_start(&f, &cfg, CWD);
+    reconcile_beside_start(&f.fs, &f.store, &memory);
+
+    assert_eq!(read(&Fixture::dir_for(&cfg), "topic.md").as_deref(), Some("newer"));
+}
+
+/// Two agents of a folder move alone to two accounts. The second's copied notes are its own though the first has
+/// recorded them, so they follow it at its next move.
+#[test]
+fn copied_shared_notes_follow_the_next_move_though_the_other_agent_has_recorded_them() {
+    let f = fixture();
+    shares_with_one_that_stays(&f);
+    put_in_record_of(&f, "other", "MEMORY.md", "index");
+    put_in_record_of(&f, "other", "topic.md", "fact");
+    let first = tempfile::tempdir().unwrap();
+    let cfg = first.path().display().to_string();
+    assert_eq!(f.run_in(&cfg).held, 0);
+    log_start(&f, &cfg, CWD);
+
+    let second = tempfile::tempdir().unwrap();
+    let next = second.path().display().to_string();
+    f.run_in(&next);
+    let dir = Fixture::dir_for(&next);
+    assert_eq!((read(&dir, "MEMORY.md"), read(&dir, "topic.md")), (Some("index".into()), Some("fact".into())));
+}
+
+/// The same when the pass was cut off with the copy filled and nothing of it recorded yet.
+#[test]
+fn a_filled_copy_found_after_a_crash_is_the_agents_own() {
+    let f = fixture();
+    shares_with_one_that_stays(&f);
+    put_in_record_of(&f, "other", "topic.md", "fact");
+    let config = tempfile::tempdir().unwrap();
+    let cfg = config.path().display().to_string();
+    put_in(&beside_cut(&Fixture::dir_for(&cfg), "ready", UID), "topic.md", "fact");
+
+    assert_eq!(f.run_in(&cfg).held, 0);
+    assert_eq!(f.head_body("topic.md").as_deref(), Some("fact"));
+}
+
+/// A note that was in the new folder already was not copied: another agent's record has it, so it stays on hold, also
+/// with an unproven row of this agent's history holding the same text.
+#[test]
+fn a_note_already_in_the_folder_stays_on_hold_beside_the_copied_ones() {
+    let f = fixture();
+    shares_with_one_that_stays(&f);
+    put_in_record_of(&f, "other", "topic.md", "fact");
+    put_in_record_of(&f, "other", "theirs.md", "another agent's fact");
+    let config = tempfile::tempdir().unwrap();
+    let cfg = config.path().display().to_string();
+    let history = config.path().join("channel.db");
+    Store::open(&history)
+        .unwrap()
+        .agent_native_memory_version_insert(UID, "private.md", "another agent's fact", "agent_inferred", "", "")
+        .unwrap();
+    let stores = [history];
+    let memory = SpawnMemory { uid: UID, provider: "claude", config_dir: Some(&cfg), cwd: CWD, overridden: false, history_stores: Some(&stores) };
+    let budget = Budget { deadline: Instant::now() + Duration::from_secs(10), files_left: None, pass: Pass::Locked };
+    run(&f.fs, &f.store, &memory, budget);
+    put_in(&Fixture::dir_for(&cfg), "private.md", "another agent's fact");
+    log_start(&f, &cfg, CWD);
+    reconcile_beside_start(&f.fs, &f.store, &memory);
+
+    assert_eq!(f.head_body("private.md"), None);
+    assert_eq!(f.head_body("topic.md").as_deref(), Some("fact"));
+}
+
+/// The index written first can be older than the one in the folder used before. The agent's edit of it in between and
+/// the newer text there are both kept.
+#[test]
+fn an_edit_of_the_index_written_first_loses_no_text() {
+    let f = fixture();
+    f.put("MEMORY.md", "- first\n");
+    f.run();
+    log_start(&f, &f.cfg(), CWD);
+    f.put("MEMORY.md", "- first\n- from the old folder\n");
+    let config = tempfile::tempdir().unwrap();
+    let cfg = config.path().display().to_string();
+    let new = Fixture::dir_for(&cfg);
+    run(
+        &f.fs,
+        &f.store,
+        &SpawnMemory { uid: UID, provider: "claude", config_dir: Some(&cfg), cwd: CWD, overridden: false, history_stores: Some(&[]) },
+        Budget { deadline: Instant::now(), files_left: None, pass: Pass::Locked },
+    );
+    assert_eq!(std::fs::read_to_string(new.join("MEMORY.md")).unwrap(), "- first\n");
+    put_in(&new, "MEMORY.md", "- first\n- from the new folder\n");
+
+    f.run_in(&cfg);
+    let all: String = std::fs::read_dir(&new).unwrap().flatten().map(|e| std::fs::read_to_string(e.path()).unwrap()).collect();
+    assert!(all.contains("- from the old folder"), "{all}");
+    assert!(all.contains("- from the new folder"), "{all}");
 }

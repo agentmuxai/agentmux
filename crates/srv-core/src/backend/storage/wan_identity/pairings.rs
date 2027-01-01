@@ -35,6 +35,9 @@ const OWN_ID_PREFIX: &str = "lan_person_made:";
 /// The `wan_meta` key of an id this computer took from another of this person's own, before the id.
 const TAKEN_PREFIX: &str = "lan_person_taken:";
 
+/// The `wan_meta` key of an id this computer replaced with a new one, at the person's word, before the id.
+const GIVEN_UP_PREFIX: &str = "lan_person_given_up:";
+
 /// The `wan_meta` key of the name a computer of my own last had, before its install id.
 const OWN_NAME_PREFIX: &str = "lan_own_name:";
 
@@ -374,13 +377,7 @@ impl WanIdentityStore {
 
     /// The ids noted as taken from another computer, less any that is this one's own after all.
     pub fn lan_person_taken(&self) -> Result<Vec<String>, StoreError> {
-        let noted: Vec<String> = {
-            let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-            let mut stmt = conn.prepare("SELECT substr(key, ?2) FROM wan_meta WHERE substr(key, 1, ?3) = ?1 ORDER BY key")?;
-            let length = TAKEN_PREFIX.len() as i64;
-            let noted = stmt.query_map(params![TAKEN_PREFIX, length + 1, length], |r| r.get::<_, String>(0))?.collect::<Result<_, _>>()?;
-            noted
-        };
+        let noted = self.lan_person_ids_under(TAKEN_PREFIX)?;
         let mut taken = Vec::new();
         for id in noted {
             if !self.lan_person_is_own_id(&id)? {
@@ -398,13 +395,30 @@ impl WanIdentityStore {
         Ok(())
     }
 
+    /// Note that this computer replaced `person_id` with a new id.
+    pub fn lan_person_given_up_note(&self, person_id: &str) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute("INSERT OR IGNORE INTO wan_meta (key, value) VALUES (?1, 1)", params![format!("{GIVEN_UP_PREFIX}{person_id}")])?;
+        Ok(())
+    }
+
+    /// The ids this computer has replaced with a new one.
+    pub fn lan_person_given_up(&self) -> Result<Vec<String>, StoreError> {
+        self.lan_person_ids_under(GIVEN_UP_PREFIX)
+    }
+
     /// Every person id this machine's person has had.
     pub fn lan_person_held(&self) -> Result<Vec<String>, StoreError> {
+        self.lan_person_ids_under(HELD_PREFIX)
+    }
+
+    /// The person ids kept in `wan_meta` keys that start with `prefix`.
+    fn lan_person_ids_under(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt = conn.prepare("SELECT substr(key, ?2) FROM wan_meta WHERE substr(key, 1, ?3) = ?1 ORDER BY key")?;
-        let length = HELD_PREFIX.len() as i64;
-        let held = stmt.query_map(params![HELD_PREFIX, length + 1, length], |r| r.get::<_, String>(0))?.collect::<Result<_, _>>()?;
-        Ok(held)
+        let length = prefix.len() as i64;
+        let ids = stmt.query_map(params![prefix, length + 1, length], |r| r.get::<_, String>(0))?.collect::<Result<_, _>>()?;
+        Ok(ids)
     }
 
     /// Set this machine's person id and display name. The id changes only when two machines paired as "my own" adopt the smaller of their two.

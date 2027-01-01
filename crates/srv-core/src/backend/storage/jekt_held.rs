@@ -116,11 +116,26 @@ impl HeldJekt {
     pub fn owed(&self) -> Option<crate::backend::jekt_receipts::Owed> {
         owed_in(&self.wan_json)
     }
+
+    /// [`Self::owed`], and what is owed to the senders of copies held as this one row.
+    pub fn all_owed(&self) -> Vec<crate::backend::jekt_receipts::Owed> {
+        all_owed_in(&self.wan_json)
+    }
 }
 
 /// The receipt owed that a `wan_json` carries (`{"owed":{...}}`).
 fn owed_in(wan_json: &str) -> Option<crate::backend::jekt_receipts::Owed> {
     serde_json::from_value(serde_json::from_str::<serde_json::Value>(wan_json).ok()?.get("owed")?.clone()).ok()
+}
+
+fn all_owed_in(wan_json: &str) -> Vec<crate::backend::jekt_receipts::Owed> {
+    let copies = serde_json::from_str::<serde_json::Value>(wan_json).ok().and_then(|kept| kept.get("also_owed")?.as_array().cloned());
+    owed_in(wan_json).into_iter().chain(copies.into_iter().flatten().filter_map(|owed| serde_json::from_value(owed).ok())).collect()
+}
+
+/// Whether a row was kept for a sender that is not the person's own (`jekt_start` notes it in `wan_json`).
+fn is_unowned(wan_json: &str) -> bool {
+    wan_json.contains(r#""unowned":true"#)
 }
 
 /// What decides which of a target's held rows go now (`Store::jekt_held_ready_for`).
@@ -297,7 +312,7 @@ fn insert_locked(conn: &rusqlite::Connection, held: &HeldJekt) -> Result<HoldOut
 
 /// The request id of a message held for `held.target_uid` that says the same thing from the same sender and has not expired
 /// at `now_ms`, on its own expiry or its sender's: an expired row the sweep has not reached yet is no copy to keep the new
-/// message out for.
+/// message out for. Nor is a less proven one: unproven or a stranger's words never stand in for a proven sender's.
 fn find_same_locked(conn: &rusqlite::Connection, held: &HeldJekt, now_ms: i64) -> Result<Option<String>, StoreError> {
     Ok(conn
         .query_row(
@@ -306,14 +321,54 @@ fn find_same_locked(conn: &rusqlite::Connection, held: &HeldJekt, now_ms: i64) -
                 AND message = ?4 AND files_json = ?5 AND request_id != ?6
                 AND attempts = 0 AND hold_reason = '' AND read_at_ms = 0
                 AND expires_at_ms > ?7 AND (sender_expires_at_ms IS NULL OR sender_expires_at_ms > ?7)
+                AND (unproven = 0 OR ?8) AND (?9 OR wan_json NOT LIKE '%\"unowned\":true%')
               ORDER BY sent_at_ms LIMIT 1",
-            params![held.target_uid, held.source_agent, held.audit_source_uid, held.message, held.files_json, held.request_id, now_ms],
+            params![held.target_uid, held.source_agent, held.audit_source_uid, held.message, held.files_json, held.request_id, now_ms, held.unproven, is_unowned(&held.wan_json)],
             |r| r.get(0),
         )
         .optional()?)
 }
 
+/// Most copies' receipts one row carries.
+const ALSO_OWED_MAX: usize = 16;
+
+/// `copy` is not held beside the row `first`, which says the same: that row now owes the copy's sender the receipt too. A
+/// relayed copy also lengthens it, unless less proven: its sender was told it is kept. A local one is told the row's deadline.
+fn merge_copy_locked(conn: &rusqlite::Connection, first: &str, copy: &HeldJekt) -> Result<(), StoreError> {
+    let (wan_json, unproven): (String, bool) =
+        conn.query_row("SELECT wan_json, unproven FROM db_jekt_held WHERE request_id = ?1", params![first], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    if let Some(owed) = copy.owed() {
+        let mut kept = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&wan_json).unwrap_or_default();
+        let list = kept.entry("also_owed").or_insert_with(|| serde_json::json!([]));
+        if let Some(list) = list.as_array_mut().filter(|list| list.len() < ALSO_OWED_MAX) {
+            list.push(serde_json::json!(owed));
+            let kept = serde_json::Value::Object(kept).to_string();
+            conn.execute("UPDATE db_jekt_held SET wan_json = ?2 WHERE request_id = ?1", params![first, kept])?;
+        }
+    }
+    let less_proven = (copy.unproven && !unproven) || (is_unowned(&copy.wan_json) && !is_unowned(&wan_json));
+    if !less_proven && copy.delivery_tier == "wan" {
+        conn.execute(
+            "UPDATE db_jekt_held SET expires_at_ms = MAX(expires_at_ms, ?2),
+                    sender_expires_at_ms = CASE WHEN sender_expires_at_ms IS NULL OR ?3 IS NULL THEN NULL ELSE MAX(sender_expires_at_ms, ?3) END
+              WHERE request_id = ?1",
+            params![first, copy.expires_at_ms, copy.sender_expires_at_ms],
+        )?;
+    }
+    Ok(())
+}
+
 impl Store {
+    /// Unread, unexpired rows noted `unowned` (kept from the cloud for a sender that is not the person's own): for
+    /// `target_uid`, and in all.
+    pub fn jekt_held_count_unowned(&self, target_uid: &str, now_ms: i64) -> Result<(i64, i64), StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let sql = r#"SELECT COALESCE(SUM(target_uid = ?1), 0), COUNT(*) FROM db_jekt_held
+                      WHERE read_at_ms = 0 AND expires_at_ms > ?2 AND (sender_expires_at_ms IS NULL OR sender_expires_at_ms > ?2)
+                        AND wan_json LIKE '%"unowned":true%'"#;
+        Ok(conn.query_row(sql, params![target_uid, now_ms], |r| Ok((r.get(0)?, r.get(1)?)))?)
+    }
+
     /// Hold `held`, unless its `request_id` is already held or a cap is
     /// reached — decided under the one connection lock, so two concurrent
     /// holds cannot both slip under a cap.
@@ -333,7 +388,10 @@ impl Store {
     pub fn jekt_held_insert_once(&self, held: &HeldJekt, now_ms: i64) -> Result<(HoldOutcome, Option<String>), StoreError> {
         let conn = self.conn().lock().unwrap();
         let (outcome, first) = match find_same_locked(&conn, held, now_ms)? {
-            Some(first) => (HoldOutcome::AlreadyHeld, Some(first)),
+            Some(first) => {
+                merge_copy_locked(&conn, &first, held)?;
+                (HoldOutcome::AlreadyHeld, Some(first))
+            }
             None => (insert_locked(&conn, held)?, None),
         };
         if outcome != HoldOutcome::Full {
@@ -376,7 +434,7 @@ impl Store {
         let owed = {
             let mut stmt = conn.prepare("SELECT wan_json FROM db_jekt_held WHERE sender_expires_at_ms <= ?1 AND read_at_ms = 0 AND wan_json != '' AND NOT (claimed_by = 'queued' AND claimed_at_ms >= ?2)")?;
             let rows = stmt.query_map(params![now_ms, fresh], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
-            rows.iter().filter_map(|json| owed_in(json)).collect()
+            rows.iter().flat_map(|json| all_owed_in(json)).collect()
         };
         // A message held for another computer's agent is owed its ending: noted before the row goes, by the same conditions.
         conn.execute_batch(super::jekt_peer_ends::SCHEMA)?;
@@ -722,7 +780,7 @@ impl Store {
         for (id, _, _) in &copies {
             conn.execute("UPDATE db_jekt_held SET claimed_at_ms = ?2, claimed_by = ?3 WHERE request_id = ?1", params![id, now_ms, resend_claim(resend)])?;
         }
-        let owed = copies.iter().filter(|(_, _, unread)| *unread).filter_map(|(_, json, _)| owed_in(json)).collect();
+        let owed = copies.iter().filter(|(_, _, unread)| *unread).flat_map(|(_, json, _)| all_owed_in(json)).collect();
         Ok((copies.len(), owed))
     }
 
@@ -926,6 +984,36 @@ pub(crate) mod tests {
         s.jekt_held_insert(&HeldJekt { sender_expires_at_ms: Some(600), ..held("old2", "uid-y", 100) }).unwrap();
         assert_eq!(s.jekt_held_find_same(&held("new2", "uid-y", 900), 1_000).unwrap(), None, "nor past the sender's expiry");
         assert_eq!(s.jekt_held_find_same(&held("new2", "uid-y", 900), 500).unwrap().as_deref(), Some("old2"));
+    }
+
+    #[test]
+    fn a_proven_sender_is_not_dropped_for_a_strangers_copy_of_the_words() {
+        let s = Store::open_in_memory().unwrap();
+        let stranger = |id: &str| HeldJekt { wan_json: r#"{"unowned":true}"#.into(), ..held(id, "uid-y", 100) };
+        s.jekt_held_insert_once(&stranger("theirs"), 1_000).unwrap();
+        let (outcome, first) = s.jekt_held_insert_once(&held("own", "uid-y", 200), 1_000).unwrap();
+        assert_eq!((outcome, first), (HoldOutcome::Held, None), "the person's own is kept");
+        let (outcome, first) = s.jekt_held_insert_once(&stranger("again"), 1_000).unwrap();
+        assert_eq!(outcome, HoldOutcome::AlreadyHeld, "the other way round is a copy: {first:?}");
+    }
+
+    #[test]
+    fn a_copy_leaves_its_receipt_and_its_longer_expiry_with_the_row_that_stands() {
+        let s = Store::open_in_memory().unwrap();
+        let copy = |id: &str, msg: &str, expires: i64| HeldJekt {
+            wan_json: format!(r#"{{"owed":{{"msg":"{msg}","env":"e","from":"a","to":"b"}}}}"#),
+            sender_expires_at_ms: Some(expires),
+            delivery_tier: "wan".into(),
+            ..held(id, "uid-y", 100)
+        };
+        s.jekt_held_insert_once(&copy("first", "m1", 2_000), 1_000).unwrap();
+        assert_eq!(s.jekt_held_insert_once(&copy("second", "m2", 5_000), 1_000).unwrap().0, HoldOutcome::AlreadyHeld);
+        let kept = s.jekt_held_for_target("uid-y", 20).unwrap();
+        assert_eq!(kept[0].all_owed().iter().map(|o| o.msg.as_str()).collect::<Vec<_>>(), ["m1", "m2"]);
+        assert_eq!(kept[0].sender_expires_at_ms, Some(5_000));
+        let local = HeldJekt { delivery_tier: "host".into(), ..copy("third", "m3", 9_000) };
+        assert_eq!(s.jekt_held_insert_once(&local, 1_000).unwrap().0, HoldOutcome::AlreadyHeld);
+        assert_eq!(s.jekt_held_for_target("uid-y", 20).unwrap()[0].sender_expires_at_ms, Some(5_000), "a local copy lengthens nothing");
     }
 
     #[test]
