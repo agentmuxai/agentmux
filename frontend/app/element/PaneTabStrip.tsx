@@ -391,7 +391,24 @@ export function PaneTabStrip<T>(props: PaneTabStripProps<T>): JSX.Element {
         queueMicrotask(() => {
             if (!foreignHover()) return;
             const incomingTab = strip.querySelector<HTMLElement>(".pane-tab--incoming");
-            if (incomingTab) revealInStrip(scrollBox, incomingTab, true, { edgeClearance: STRIP_EDGE_FADE_PX });
+            const outer = outerStripScroller(strip);
+            if (!incomingTab) return;
+            const revealBox = outer?.el ?? strip;
+            const reveal = () => {
+                revealInStrip(revealBox, incomingTab, !outer, {
+                    edgeClearance: outer?.scroller.edgeFadePx ?? STRIP_EDGE_FADE_PX,
+                });
+            };
+            // The header range's scroll width includes the pill only after the
+            // incoming strip has completed its layout pass.
+            if (outer) {
+                const revealAfterLayout = (frames: number) => {
+                    if (!foreignHover()) return;
+                    reveal();
+                    if (frames < 8) requestAnimationFrame(() => revealAfterLayout(frames + 1));
+                };
+                requestAnimationFrame(() => revealAfterLayout(0));
+            } else reveal();
         });
     });
 

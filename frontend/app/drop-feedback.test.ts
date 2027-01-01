@@ -82,9 +82,13 @@ describe("the pane header's drop target", () => {
         expect(strip).toMatch(
             /\.pane-tab-strip\[data-step=icon\][\s\S]*\.pane-tab:not\(\.pane-tab--active\):not\(\.doc-tab--no-icon\):not\(\.pane-tab--incoming\)/,
         );
-        expect(strip).toMatch(
-            /\.pane-tab-tip:has\(\.pane-tab--incoming\)\s*\{\s*min-width:\s*max\(76px,\s*var\(--pane-tab-active-floor,\s*76px\)\);/,
-        );
+        for (const step of ["icon-close", "icon"]) {
+            expect(strip).toMatch(
+                new RegExp(
+                    `\\.pane-tab-strip\\[data-step=${step}\\][\\s\\S]*\\.pane-tab--incoming\\s*\\{\\s*width:\\s*max\\(76px,\\s*var\\(--pane-tab-active-floor,\\s*76px\\)\\);`,
+                ),
+            );
+        }
         expect(strip).not.toContain(".pane-header--foreign-hover::");
     });
 

@@ -231,12 +231,6 @@
     min-width: 0;
 }
 
-// The incoming pill has no icon, so keep its label readable even when the
-// strip is squeezed into stepped tab sizing; revealInStrip scrolls it into view.
-.pane-tab-tip:has(.pane-tab--incoming) {
-    min-width: max(76px, var(--pane-tab-active-floor, 76px));
-}
-
 .pane-tab {
     // Fills (and, when the wrapper above is clamped by its max-width,
     // shrinks within) its Tooltip wrapper — NOT the strip. min-width: 0
@@ -853,6 +847,22 @@
 
     .pane-tab-strip-inner {
         flex: 1 1 auto;
+    }
+
+    .pane-tab--incoming {
+        width: max(76px, var(--pane-tab-active-floor, 76px));
+    }
+
+    // The header's outer scroller must include the incoming pill's width; otherwise
+    // the pill can overflow the fixed tab room without giving revealInStrip any
+    // scroll range to move it clear of the pinned controls.
+    &:has(.pane-tab--incoming) .pane-tab-strip-inner {
+        min-width: max-content;
+    }
+
+    &:has(.pane-tab--incoming) {
+        width: max-content;
+        max-width: none;
     }
 
     .pane-tab-tip:not(:has(.pane-tab--active)) {
