@@ -119,7 +119,11 @@ for (const node of document.querySelectorAll('.atlas-node')) {
   const badge = badgeEl.getBoundingClientRect();
   const name = node.querySelector('.atlas-node__name');
   const nameRect = name.getBoundingClientRect();
-  const state = node.querySelector('.atlas-node__state').getBoundingClientRect();
+  const stateEl = node.querySelector('.atlas-node__state');
+  const state = stateEl.getBoundingClientRect();
+  const words = document.createRange();
+  words.selectNodeContents(stateEl);
+  const word = words.getBoundingClientRect();
   const top = node.querySelector('.atlas-node__top').getBoundingClientRect();
   const head = node.querySelector('.atlas-node__head').getBoundingClientRect();
   out[node.id] = {
@@ -134,6 +138,8 @@ for (const node of document.querySelectorAll('.atlas-node')) {
     badgeBg: getComputedStyle(badgeEl).backgroundColor,
     nameLeft: nameRect.left - rect.left, nameRight: nameRect.right - rect.left,
     stateLeft: state.left - rect.left, stateRight: state.right - rect.left,
+    wordWhole: word.left >= state.left - 0.5 && word.bottom <= state.bottom + 1,
+    wordGone: word.top >= state.bottom - 1,
     nameCut: name.scrollWidth > name.clientWidth + 1,
     overflowX: node.scrollWidth - node.clientWidth,
     topTop: top.top - rect.top, topBottom: top.bottom - rect.top,
@@ -163,6 +169,8 @@ interface Measured {
     nameRight: number;
     stateLeft: number;
     stateRight: number;
+    wordWhole: boolean;
+    wordGone: boolean;
     nameCut: boolean;
     overflowX: number;
     topTop: number;
@@ -222,6 +230,15 @@ describe.skipIf(!BROWSER)("Atlas agent node icon", () => {
                     expect(r.stateRight, `${where} state end`).toBeLessThanOrEqual(r.nodeW + 0.5);
                     if (c.id === "long" && scale <= 1) expect(r.nameCut, `${where} long name cut`).toBe(true);
                 }
+            }
+        }
+    });
+
+    it("says the state's word whole, or not at all beside a name that leaves it no room", () => {
+        for (const theme of THEMES) {
+            for (const scale of SCALES) {
+                expect(m(theme.name, scale, CASES[0]).wordWhole, `${theme.name} ${scale} short`).toBe(true);
+                expect(m(theme.name, scale, CASES[1]).wordGone, `${theme.name} ${scale} long`).toBe(true);
             }
         }
     });
