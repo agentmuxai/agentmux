@@ -15,7 +15,7 @@ import { Logger } from "@/util/logger";
 import type { AgentRuntimeConfig } from "../../agent-model/types";
 import { ENV_CONTENT_TYPE, parseEnvText } from "./agent-env";
 import { isValidAgentColor, pickAgentColor } from "./agent-color";
-import { AGENT_BACKDROP_CONTENT, agentBackdrop, FOLLOW_BORDER } from "@/app/backdrop/agent-backdrop";
+import { AGENT_BACKDROP_CONTENT, agentBackdrop, FOLLOW_BORDER, followsBorder } from "@/app/backdrop/agent-backdrop";
 import type { BackdropMeta } from "@/app/backdrop/meta";
 import { slotOf } from "@/app/theme/palette";
 import { agentmuxHome, ensureProviderAuthDir } from "./agent-launch-env";
@@ -204,8 +204,16 @@ export function launchAgentBackdrop(
     paneMeta: MetaType | undefined,
 ): BackdropMeta | null | undefined {
     if (agent.is_seeded === 1) return null;
-    if (paneMeta?.agentId === agent.id && paneMeta.controller) return undefined;
     const stored = contentMap[AGENT_BACKDROP_CONTENT]?.trim() || FOLLOW_BORDER;
+    if (paneMeta?.agentId === agent.id && paneMeta.controller) {
+        if (stored !== FOLLOW_BORDER) return undefined;
+        const ownColor = paneMeta["frame:color"] ?? paneMeta["frame:hue"];
+        if (ownColor != null) return undefined;
+        const oldBorder = paneMeta["frame:activebordercolor"] as string | number | undefined;
+        return Object.hasOwn(paneMeta, "backdrop") && followsBorder(paneMeta.backdrop, oldBorder)
+            ? agentBackdrop(FOLLOW_BORDER, agentColor)
+            : undefined;
+    }
     // The hue of the border the pane shows: its own pick, which a launch leaves in place, else the agent's color.
     const picked = slotOf((paneMeta?.["frame:color"] ?? paneMeta?.["frame:hue"]) as string | number | undefined);
     return agentBackdrop(stored, picked?.hex ?? agentColor);

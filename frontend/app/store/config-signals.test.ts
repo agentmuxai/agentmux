@@ -5,7 +5,7 @@
 
 import { createEffect, createMemo, createRoot } from "solid-js";
 import { beforeEach, describe, expect, it } from "vitest";
-import { applyFullConfig, fullConfigAtom, keepUnchanged, setFullConfigAtom, settingsAtom } from "./config-signals";
+import { applyFullConfig, fullConfigAtom, keepUnchanged, setFullConfigAtom, settingsAtom, showSetting } from "./config-signals";
 
 const config = (over: Record<string, unknown> = {}): FullConfigType =>
     ({
@@ -106,6 +106,7 @@ describe("applyFullConfig", () => {
             createEffect(() => (widgets(), runs.widgets++));
             return dispose;
         });
+
         return { runs, dispose };
     }
 
@@ -147,5 +148,29 @@ describe("applyFullConfig", () => {
         expect(fullConfigAtom()).toBe(first);
         applyFullConfig(null as unknown as FullConfigType);
         expect(fullConfigAtom()).toBeNull();
+    });
+});
+
+describe("showSetting", () => {
+    beforeEach(() => {
+        setFullConfigAtom(null);
+        applyFullConfig(config({ settings: { "pane:colors": { term: "green" } } }));
+    });
+
+    it("restores the latest server value when the newest optimistic save fails", () => {
+        const undoFirst = showSetting("pane:colors", { term: "violet" });
+        const undoSecond = showSetting("pane:colors", { term: "rose" });
+
+        undoFirst();
+        expect(fullConfigAtom()?.settings["pane:colors"]).toEqual({ term: "rose" });
+        undoSecond();
+        expect(fullConfigAtom()?.settings["pane:colors"]).toEqual({ term: "green" });
+    });
+
+    it("does not restore over a value that arrived from a late save", () => {
+        const undo = showSetting("pane:colors", { term: "violet" });
+        applyFullConfig(config({ settings: { "pane:colors": { term: "violet" } } }));
+        undo();
+        expect(fullConfigAtom()?.settings["pane:colors"]).toEqual({ term: "violet" });
     });
 });

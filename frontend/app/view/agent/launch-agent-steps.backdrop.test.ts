@@ -45,6 +45,29 @@ describe("the backdrop a launch gives the pane", () => {
         expect(launchAgentBackdrop(agent(), {}, teal, none)).toBeUndefined();
     });
 
+    it("moves a border-following backdrop to the new agent color on relaunch", () => {
+        const meta = {
+            view: "agent",
+            agentId: "agent-1",
+            controller: "subprocess",
+            "frame:activebordercolor": teal,
+            backdrop: hue("teal"),
+        };
+        expect(launchAgentBackdrop(agent(), { "ui:backdrop": "border" }, "rose", meta)).toEqual(hue("rose"));
+    });
+
+    it("keeps a pane-owned border color and backdrop on relaunch", () => {
+        const meta = {
+            view: "agent",
+            agentId: "agent-1",
+            controller: "subprocess",
+            "frame:color": "amber",
+            "frame:activebordercolor": teal,
+            backdrop: hue("teal"),
+        };
+        expect(launchAgentBackdrop(agent(), { "ui:backdrop": "border" }, "rose", meta)).toBeUndefined();
+    });
+
     it("gives one to a pane that only names the agent, as a quick fork makes it", () => {
         const meta = { view: "agent", agentId: "agent-1", agentName: "Fork", agentProvider: "claude" };
         expect(launchAgentBackdrop(agent(), {}, teal, meta)).toEqual(hue("teal"));

@@ -10,6 +10,30 @@ import { createMemo, createSignal } from "solid-js";
 export const [fullConfigAtom, setFullConfigAtom] = createSignal<FullConfigType>(null);
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+type SavedSetting = { present: boolean; value: unknown };
+type PendingSetting = SavedSetting & { confirmed: boolean; sequence: number };
+const savedSettings = new Map<string, SavedSetting>();
+const pendingSettings = new Map<string, PendingSetting>();
+let nextSettingSequence = 0;
+
+function sameSettingValue(a: unknown, b: unknown): boolean {
+    if (Object.is(a, b)) return true;
+    try {
+        return JSON.stringify(a) === JSON.stringify(b);
+    } catch {
+        return false;
+    }
+}
+
+function rememberSavedSettings(config: FullConfigType): void {
+    savedSettings.clear();
+    const settings = (config?.settings ?? {}) as Record<string, unknown>;
+    for (const [key, value] of Object.entries(settings)) savedSettings.set(key, { present: true, value });
+    for (const [key, pending] of pendingSettings) {
+        const saved = savedSettings.get(key);
+        pending.confirmed = saved ? saved.present === pending.present && sameSettingValue(saved.value, pending.value) : !pending.present;
+    }
+}
 
 /**
  * `next`, with every part that says what the same part of `prev` says replaced by `prev`'s own object; `prev`
@@ -55,16 +79,22 @@ export function keepUnchanged<T>(prev: T, next: T): T {
  * parts that differ get a new object, and an event that changes nothing wakes no reader at all.
  */
 export function applyFullConfig(next: FullConfigType): void {
+    rememberSavedSettings(next);
     setFullConfigAtom((prev) => keepUnchanged(prev, next));
 }
 
 /**
- * Show one setting at once, before srv has written it (`null` removes it). The returned call puts the old value back,
- * unless something else has changed it since.
+ * Show one setting at once, before srv has written it (`null` removes it). The returned call puts the last value srv
+ * sent back, unless a newer pick or a later server value has superseded it.
  */
 export function showSetting(key: string, value: unknown): () => void {
-    let before: unknown;
-    let had = false;
+    const saved = savedSettings.get(key) ?? { present: false, value: undefined };
+    const pending: PendingSetting = {
+        ...saved,
+        confirmed: false,
+        sequence: ++nextSettingSequence,
+    };
+    pendingSettings.set(key, pending);
     const put = (config: FullConfigType, present: boolean, v: unknown): FullConfigType => {
         const settings: Record<string, unknown> = { ...(config.settings as Record<string, unknown>) };
         if (present) settings[key] = v;
@@ -73,17 +103,29 @@ export function showSetting(key: string, value: unknown): () => void {
     };
     setFullConfigAtom((prev) => {
         if (!prev) return prev;
-        const settings = (prev.settings ?? {}) as Record<string, unknown>;
-        had = Object.hasOwn(settings, key);
-        before = settings[key];
         return put(prev, value !== null, value);
     });
-    return () =>
+    return () => {
+        if (pendingSettings.get(key) !== pending || pending.confirmed) return;
+        const savedNow = savedSettings.get(key);
+        const shown = value !== null;
+        if (savedNow && savedNow.present === shown && sameSettingValue(savedNow.value, value)) {
+            pendingSettings.delete(key);
+            return;
+        }
+        if (!savedNow && !shown) {
+            pendingSettings.delete(key);
+            return;
+        }
         setFullConfigAtom((prev) => {
             if (!prev) return prev;
             const now = (prev.settings as Record<string, unknown> | undefined)?.[key];
-            return now === (value ?? undefined) ? put(prev, had, before) : prev;
+            return now === (shown ? value : undefined) && (shown || !Object.hasOwn(prev.settings ?? {}, key))
+                ? put(prev, pending.present, pending.value)
+                : prev;
         });
+        pendingSettings.delete(key);
+    };
 }
 
 export const settingsAtom = createMemo<SettingsType>(() => fullConfigAtom()?.settings ?? ({} as SettingsType));
