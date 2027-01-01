@@ -53,7 +53,11 @@ describe("WindowReloadOffer", () => {
         const alert = screen.getByRole("alert");
         expect(alert.textContent).toContain("This window has nothing to show any more.");
         expect(alert).toHaveStyle({ top: "50%", bottom: "auto", transform: "translate(-50%, -50%)" });
-        expect(alert).toHaveStyle({ "max-width": "calc(100% - 24px)", "white-space": "normal" });
+        expect(alert).toHaveStyle({
+            "max-width": "calc(100% - 24px)",
+            "white-space": "normal",
+            width: "max-content",
+        });
         await Promise.resolve();
         expect(document.activeElement).toBe(screen.getByRole("button", { name: "Reload" }));
     });
