@@ -28,9 +28,9 @@ const WIDTHS = [160, 200, 300, 420];
 const LONG = "Fix: Kanban cards give the task number its own left column, so titles wrap into a narrow strip of the card";
 const UNBROKEN = "Averyveryveryveryverylongwordwithnospacesatalltoseethatitstillwrapsinsidethecard";
 
-/** Exactly the title markup of a card: the number, a space, the text. */
+/** Exactly the title markup of a card: the number and the age over the text. */
 const title = (id: string, num: string, text: string) =>
-    `<div class="kanban-card" id="${id}"><div class="kanban-card__title"><span class="kanban-card__num">${num}</span> <span class="kanban-card__text">${text}</span></div></div>`;
+    `<div class="kanban-card" id="${id}"><div class="kanban-card__title"><div class="kanban-card__top"><span class="kanban-card__num">${num}</span><span class="kanban-card__age">12m</span></div><span class="kanban-card__text">${text}</span></div></div>`;
 
 const column = (w: number) =>
     `<div class="col" style="width:${w}px">${title(`long${w}`, "#49330", LONG)}${title(`word${w}`, "#49330", UNBROKEN)}${title(`short${w}`, "work#49330", "Short")}</div>`;
@@ -47,7 +47,7 @@ for (const w of ${JSON.stringify(WIDTHS)}) {
     const rects = [...range.getClientRects()];
     result[k + w] = {
       cardWidth: card.getBoundingClientRect().width,
-      titleLeft: t.left, titleRight: t.right, titleHeight: t.height,
+      titleLeft: t.left, titleRight: t.right, textHeight: text.getBoundingClientRect().height,
       numLeft: num.left, numRight: num.right, numHeight: num.height, numTop: num.top,
       textMinLeft: Math.min(...rects.map((r) => r.left)), textMaxRight: Math.max(...rects.map((r) => r.right)),
       scrollW: card.scrollWidth,
@@ -60,7 +60,7 @@ interface Measured {
     cardWidth: number;
     titleLeft: number;
     titleRight: number;
-    titleHeight: number;
+    textHeight: number;
     numLeft: number;
     numRight: number;
     numHeight: number;
@@ -72,7 +72,7 @@ interface Measured {
 
 let m: Record<string, Measured> = {};
 /** How many lines a title has, as its height against a one-line title's. */
-const linesOf = (k: string) => Math.round(m[k].titleHeight / m["short420"].titleHeight);
+const linesOf = (k: string) => Math.round(m[k].textHeight / m["short420"].textHeight);
 
 if (BROWSER) beforeAll(async () => {
     m = await measureInBrowser<Record<string, Measured>>(
@@ -87,7 +87,7 @@ describe.skipIf(!BROWSER)("A card's title", () => {
         for (const w of WIDTHS) expect(Math.abs(m[`long${w}`].numLeft - m[`long${w}`].titleLeft), `${w}px`).toBeLessThan(1);
     });
 
-    it("wraps across the whole card: a later line starts at the left edge, under the number", () => {
+    it("wraps across the whole card: its lines start at the left edge, under the number", () => {
         for (const w of WIDTHS) {
             const c = m[`long${w}`];
             expect(linesOf(`long${w}`), `${w}px wraps`).toBeGreaterThan(1);
@@ -114,9 +114,14 @@ describe.skipIf(!BROWSER)("A card's title", () => {
         }
     });
 
+    it("is cut after three lines", () => {
+        for (const w of WIDTHS) expect(linesOf(`long${w}`), `${w}px`).toBeLessThanOrEqual(3);
+        expect(linesOf("long160")).toBe(3);
+    });
+
     it("takes no more lines than the text needs, even for one long word", () => {
         expect(linesOf("word160")).toBeGreaterThan(1);
         expect(linesOf("short420")).toBe(1);
-        expect(linesOf("long420")).toBeLessThan(linesOf("long160"));
+        expect(linesOf("long420")).toBeLessThanOrEqual(linesOf("long160"));
     });
 });

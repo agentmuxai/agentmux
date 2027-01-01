@@ -13,10 +13,11 @@ use crate::backend::storage::jekt_held::HeldJekt;
 
 /// The receipt `row`'s sender on another computer is owed.
 pub(super) fn receipt(row: &HeldJekt, why: Undelivered) {
-    let Some(owed) = row.owed() else { return };
-    match why {
-        Undelivered::Expired => owed.send(State::Expired),
-        Undelivered::Refused | Undelivered::Failed | Undelivered::Stopped => owed.send_refused(crate::backend::jekt_dedup::Refusal::NotPermitted),
+    for owed in row.all_owed() {
+        match why {
+            Undelivered::Expired => owed.send(State::Expired),
+            Undelivered::Refused | Undelivered::Failed | Undelivered::Stopped => owed.send_refused(crate::backend::jekt_dedup::Refusal::NotPermitted),
+        }
     }
 }
 

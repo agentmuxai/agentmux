@@ -131,7 +131,7 @@ function runPicked(cmd: CommandEntry, forceNew: boolean): void {
  */
 function usePaletteResults(query: () => string, selectedIdx: () => number, live: () => boolean) {
     // The agents AgentMux knows, listed after the commands and found by name, seat or state.
-    const agents = usePaletteAgents();
+    const agents = usePaletteAgents(live);
     // The Kanban's tasks and the Files pane folder's files, on the same held-snapshot pattern as the agents.
     const tasks = usePaletteTasks();
     const files = usePaletteFiles(live);

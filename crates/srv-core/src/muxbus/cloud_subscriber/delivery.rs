@@ -243,9 +243,10 @@ pub(super) async fn claim_and_deliver(
         // Not held, and its agent can't work now (injected it would start a turn that ends in an error, HTTP 429) or only
         // waits to be started.
         // The claim goes back to the relay, which offers the message again on a later pull; nothing is kept here.
-        if hooks.give_back_for_unavailable(handler, &req) {
-            let waits = !limited && hooks.waits_for_a_start(handler, &req);
-            give_back(hooks, base, http, &agent_token, agent_id, inj, &delivered_at, &req, waits, shared_store).await;
+        let woken = hooks.wake_for_relayed(&req);
+        if woken || hooks.give_back_for_unavailable(handler, &req) {
+            let waits = !woken && !limited && hooks.waits_for_a_start(handler, &req);
+            give_back(hooks, handler, base, http, &agent_token, agent_id, inj, &delivered_at, &req, woken, waits, shared_store).await;
             continue;
         }
         // W3-S §2.5: only after it landed is this signature "seen" (a release and redeliver is not a replay).
@@ -294,10 +295,12 @@ async fn ended_past_deadline(
 }
 
 /// A claimed message that is not to be injected now goes back to the relay. One that only `waits` for its agent to be
-/// started is remembered so; any other was left because the agent could not work, which it is told once it can.
+/// started is remembered so. For any other, the agent is pulled for again once it is up: one that is only being started
+/// (`woken`) is told nothing, one that could not work is told once when it can.
 #[allow(clippy::too_many_arguments)]
 async fn give_back(
     hooks: &dyn crate::muxbus::server_hooks::ServerHooks,
+    handler: &crate::backend::reactive::handler::ReactiveHandler,
     base: &str,
     http: &reqwest::Client,
     agent_token: &str,
@@ -305,13 +308,17 @@ async fn give_back(
     inj: &PendingInj,
     delivered_at: &str,
     req: &InjectionRequest,
+    woken: bool,
     waits: bool,
     shared_store: &Store,
 ) {
     if waits {
         waiting::remember(agent_id, &inj.id, req);
     } else {
-        delivery_status::left_at_relay(agent_id);
+        super::live_names::await_start_unless_up(handler, agent_id, woken).await;
+        if !woken {
+            delivery_status::left_at_relay(agent_id);
+        }
     }
     steps::log_claim(inj, agent_id, delivered_at, steps::ClaimStep::GivenBack);
     note_flow(req, MessageFlowOutcome::Queued);

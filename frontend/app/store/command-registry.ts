@@ -57,6 +57,8 @@ export interface CommandEntry {
     provider?: string;
     /** An agent's stored identity colour (`#rrggbb`): the palette draws it in the theme's identity tone, as the agent's pane, tab and Swarm row do. */
     identity?: string;
+    /** An agent on another computer: listed after this computer's in the same group. */
+    elsewhere?: boolean;
     /** More words the palette's search matches, beyond the label. */
     keywords?: string;
     /** Secondary text the palette shows after the label, and searches (an agent's seat and state). */

@@ -141,7 +141,7 @@ pub(crate) async fn mark_read(state: &AppState, uid: &str, msgids: Vec<String>) 
         let released: Vec<String> = rows.iter().map(|row| row.request_id.clone()).collect();
         let marked = mstore.jekt_held_mark_read(&uid, &released, now)?;
         // Read through the inbox is received: the sender is told `delivered`, as for a message the replay delivers.
-        for owed in rows.iter().filter_map(|row| row.owed()) {
+        for owed in rows.iter().flat_map(|row| row.all_owed()) {
             owed.send(crate::backend::jekt_receipts::State::Delivered);
         }
         // A held urgent resend that was read: the copies it replaced are told too.
