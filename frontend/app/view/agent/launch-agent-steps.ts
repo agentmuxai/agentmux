@@ -193,8 +193,8 @@ export async function launchAgentColor(agent: AgentDefinition, saved: Record<str
 /**
  * The backdrop the pane is born with: the agent's saved one, else one that follows the border. That default is not saved
  * here: a content write rewrites the agent's shared definition from this data folder, which may be older, and may not
- * show a choice the definition already has. Templates get none. Undefined leaves the pane as it is: this agent's own pane, launched
- * again, keeps the backdrop it has, or its None. A pane only named for the agent (a quick fork, an open by
+ * show a choice the definition already has. Templates get none. Relaunches update a border-following backdrop to the
+ * agent's current colour; undefined leaves other existing pane choices alone. A pane only named for the agent (a quick fork, an open by
  * link) has had no launch yet: a launch is what writes `controller`.
  */
 export function launchAgentBackdrop(

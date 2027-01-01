@@ -156,7 +156,6 @@ describe("showSetting", () => {
         setFullConfigAtom(null);
         applyFullConfig(config({ settings: { "pane:colors": { term: "green" } } }));
     });
-
     it("restores the latest server value when the newest optimistic save fails", () => {
         const undoFirst = showSetting("pane:colors", { term: "violet" });
         const undoSecond = showSetting("pane:colors", { term: "rose" });
@@ -172,5 +171,19 @@ describe("showSetting", () => {
         applyFullConfig(config({ settings: { "pane:colors": { term: "violet" } } }));
         undo();
         expect(fullConfigAtom()?.settings["pane:colors"]).toEqual({ term: "violet" });
+    });
+
+    it("restores a failed first save after the initial config load", () => {
+        applyFullConfig(config({ settings: { "pane:colors": { term: "green" } } }));
+        const undo = showSetting("pane:colors", { term: "violet" });
+        undo();
+        expect(fullConfigAtom()?.settings["pane:colors"]).toEqual({ term: "green" });
+    });
+
+    it("restores a setting removed by srv when its save fails", () => {
+        applyFullConfig(config({ settings: {} }));
+        const undo = showSetting("pane:colors", null);
+        undo();
+        expect(fullConfigAtom()?.settings).not.toHaveProperty("pane:colors");
     });
 });

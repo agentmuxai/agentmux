@@ -10,11 +10,7 @@ import { createMemo, createSignal } from "solid-js";
 export const [fullConfigAtom, setFullConfigAtom] = createSignal<FullConfigType>(null);
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-type SavedSetting = { present: boolean; value: unknown };
-type PendingSetting = SavedSetting & { confirmed: boolean; sequence: number };
-const savedSettings = new Map<string, SavedSetting>();
-const pendingSettings = new Map<string, PendingSetting>();
-let nextSettingSequence = 0;
+let lastSentConfig: FullConfigType = null;
 
 function sameSettingValue(a: unknown, b: unknown): boolean {
     if (Object.is(a, b)) return true;
@@ -22,16 +18,6 @@ function sameSettingValue(a: unknown, b: unknown): boolean {
         return JSON.stringify(a) === JSON.stringify(b);
     } catch {
         return false;
-    }
-}
-
-function rememberSavedSettings(config: FullConfigType): void {
-    savedSettings.clear();
-    const settings = (config?.settings ?? {}) as Record<string, unknown>;
-    for (const [key, value] of Object.entries(settings)) savedSettings.set(key, { present: true, value });
-    for (const [key, pending] of pendingSettings) {
-        const saved = savedSettings.get(key);
-        pending.confirmed = saved ? saved.present === pending.present && sameSettingValue(saved.value, pending.value) : !pending.present;
     }
 }
 
@@ -79,7 +65,7 @@ export function keepUnchanged<T>(prev: T, next: T): T {
  * parts that differ get a new object, and an event that changes nothing wakes no reader at all.
  */
 export function applyFullConfig(next: FullConfigType): void {
-    rememberSavedSettings(next);
+    lastSentConfig = next;
     setFullConfigAtom((prev) => keepUnchanged(prev, next));
 }
 
@@ -88,13 +74,6 @@ export function applyFullConfig(next: FullConfigType): void {
  * sent back, unless a newer pick or a later server value has superseded it.
  */
 export function showSetting(key: string, value: unknown): () => void {
-    const saved = savedSettings.get(key) ?? { present: false, value: undefined };
-    const pending: PendingSetting = {
-        ...saved,
-        confirmed: false,
-        sequence: ++nextSettingSequence,
-    };
-    pendingSettings.set(key, pending);
     const put = (config: FullConfigType, present: boolean, v: unknown): FullConfigType => {
         const settings: Record<string, unknown> = { ...(config.settings as Record<string, unknown>) };
         if (present) settings[key] = v;
@@ -106,25 +85,16 @@ export function showSetting(key: string, value: unknown): () => void {
         return put(prev, value !== null, value);
     });
     return () => {
-        if (pendingSettings.get(key) !== pending || pending.confirmed) return;
-        const savedNow = savedSettings.get(key);
-        const shown = value !== null;
-        if (savedNow && savedNow.present === shown && sameSettingValue(savedNow.value, value)) {
-            pendingSettings.delete(key);
-            return;
-        }
-        if (!savedNow && !shown) {
-            pendingSettings.delete(key);
-            return;
-        }
         setFullConfigAtom((prev) => {
             if (!prev) return prev;
-            const now = (prev.settings as Record<string, unknown> | undefined)?.[key];
-            return now === (shown ? value : undefined) && (shown || !Object.hasOwn(prev.settings ?? {}, key))
-                ? put(prev, pending.present, pending.value)
-                : prev;
+            const settings = (prev.settings ?? {}) as Record<string, unknown>;
+            const shownPresent = Object.hasOwn(settings, key);
+            const shown = shownPresent ? settings[key] : undefined;
+            const pickedPresent = value !== null;
+            if (shownPresent !== pickedPresent || (shownPresent && !sameSettingValue(shown, value))) return prev;
+            const sentSettings = (lastSentConfig?.settings ?? {}) as Record<string, unknown>;
+            return put(prev, Object.hasOwn(sentSettings, key), sentSettings[key]);
         });
-        pendingSettings.delete(key);
     };
 }
 

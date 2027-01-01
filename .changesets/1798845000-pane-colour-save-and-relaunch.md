@@ -2,4 +2,4 @@
 type: patch
 ---
 
-Pane colours keep border-following backdrops in sync after relaunches and restore the last saved widget colour when a save fails.
+A pane's background keeps following its border colour after the agent is relaunched, and a widget colour that couldn't be saved goes back to the saved one.
