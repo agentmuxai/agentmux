@@ -26,15 +26,17 @@ const CASES = [
     { width: 1600, height: 1000 },
 ];
 
+const SCROLL_CASE = { width: 300, height: 200 };
+
 function pane(width: number, height: number): string {
     const controls = [140, 180, 220, 150, 130, 120, 110, 110, 100, 40, 40]
         .map((controlWidth) => `<div class="kanban-toolbar__control" style="width:${controlWidth}px">control</div>`)
         .join("");
     return (
-        `<div class="warden-manager-body" id="pane-${width}-${height}" style="width:${width}px;height:${height}px">` +
+        `<div class="warden-manager-body kanban" id="pane-${width}-${height}" style="width:${width}px;height:${height}px">` +
         `<div class="kanban-toolbar">${controls}</div>` +
         `<div class="kanban-strip" style="height:40px;flex:0 0 auto">agents</div>` +
-        `<div class="kanban-board" style="height:600px"></div>` +
+        `<div class="kanban-board" style="height:600px"><div style="height:600px"></div></div>` +
         `</div>`
     );
 }
@@ -44,13 +46,19 @@ interface Measured {
     toolbarContentHeight: number;
     nextTop: number;
     toolbarBottom: number;
+    paneScrollHeight: number;
+    paneClientHeight: number;
+    paneOverflowY: string;
+    boardHeight: number;
+    boardTopAfterScroll: number;
+    paneBottom: number;
 }
 
 let measured: Record<string, Measured> = {};
 
 if (BROWSER) {
     beforeAll(async () => {
-        const html = [...CASES.map((c) => pane(c.width, c.height))].join("");
+        const html = [...CASES, SCROLL_CASE].map((c) => pane(c.width, c.height)).join("");
         measured = await measureInBrowser<Record<string, Measured>>(
             BROWSER,
             `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${css}</style>${html}<script>
@@ -59,13 +67,22 @@ if (BROWSER) {
                     for (const pane of document.querySelectorAll(".warden-manager-body")) {
                         const toolbar = pane.querySelector(".kanban-toolbar");
                         const next = toolbar.nextElementSibling;
+                        const board = pane.querySelector(".kanban-board");
                         const toolbarRect = toolbar.getBoundingClientRect();
                         const nextRect = next.getBoundingClientRect();
+                        const paneRect = pane.getBoundingClientRect();
+                        pane.scrollTop = pane.scrollHeight;
                         result[pane.id] = {
                             toolbarHeight: toolbarRect.height,
                             toolbarContentHeight: toolbar.scrollHeight,
                             nextTop: nextRect.top,
                             toolbarBottom: toolbarRect.bottom,
+                            paneScrollHeight: pane.scrollHeight,
+                            paneClientHeight: pane.clientHeight,
+                            paneOverflowY: getComputedStyle(pane).overflowY,
+                            boardHeight: board.getBoundingClientRect().height,
+                            boardTopAfterScroll: board.getBoundingClientRect().top,
+                            paneBottom: paneRect.bottom,
                         };
                     }
                     const output = document.createElement("pre");
@@ -90,5 +107,13 @@ describe.skipIf(!BROWSER)("Kanban toolbar", () => {
                 result.toolbarBottom - 1
             );
         }
+    });
+
+    it("lets a short pane scroll the board into view", () => {
+        const result = measured[`pane-${SCROLL_CASE.width}-${SCROLL_CASE.height}`];
+        expect(result.paneOverflowY, "short pane exposes its vertical scroll").toMatch(/auto|scroll/);
+        expect(result.boardHeight, "short pane keeps a useful board height").toBeGreaterThanOrEqual(192 - 1);
+        expect(result.paneScrollHeight, "short pane has scrollable content").toBeGreaterThan(result.paneClientHeight);
+        expect(result.boardTopAfterScroll, "board is reachable after scrolling").toBeLessThan(result.paneBottom);
     });
 });

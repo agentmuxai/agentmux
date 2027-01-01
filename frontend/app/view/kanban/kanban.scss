@@ -44,7 +44,8 @@ $stage: var(--kanban-stage, var(--border-color));
 
 .kanban {
     position: relative;
-    overflow: hidden;
+    overflow-x: hidden;
+    overflow-y: auto;
     // Its own stacking context: the sticky section heads and the drawer are ordered against each other
     // here, not against the rest of the pane.
     isolation: isolate;
@@ -188,7 +189,7 @@ $stage: var(--kanban-stage, var(--border-color));
     grid-template-columns: repeat(8, minmax(160px, 1fr));
     gap: var(--space-2);
     flex: 1 1 auto;
-    min-height: 0;
+    min-height: 12rem;
     overflow-x: auto;
     // A column opening or closing slides its neighbours instead of jumping them.
     transition: grid-template-columns var(--duration-quick) var(--ease-out);
