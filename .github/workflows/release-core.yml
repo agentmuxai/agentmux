@@ -331,38 +331,10 @@ jobs:
     with:
       suite-proof: ${{ needs.suite.result }}
 
-  # ── Phase 1b: Single source of truth for the three pinned CEF runtime tags ──
-  # PR #3086 pinned each build-*.yml call's cef-runtime-tag to a literal
-  # string, fixing release-to-release reproducibility: a blank tag used to
-  # resolve to "latest published release for that platform" at build time, so
-  # two builds of the identical commit — or the same tagged release rebuilt
-  # later — could silently ship different Chromium versions. That fix has one
-  # gap: the three pins lived in three separate places (one per build-* call
-  # below), so a human bumping one platform's pin (e.g. Windows to CEF 152)
-  # and forgetting the other two reproduces the exact failure #3086 exists to
-  # prevent — via a stale manual edit instead of a live "latest" race. Nothing
-  # caught that.
-  #
-  # This job is now the ONE place the release reads the three pins — build-windows/
-  # linux/macos below reference its outputs, not a literal string of their
-  # own — and it fails the release if they don't agree before any build starts
-  # (scripts/cef-build/check-runtime-pins.sh, which every pull request runs too):
-  # Windows and macOS on one Chromium MILESTONE, and the Linux runtime on the
-  # milestone of the CEF line its build is compiled against, which may be another
-  # one. Milestone, not full version equality: the three platforms' tags don't
-  # share a version-string format, and the leading dot-separated segment is the
-  # one part a comparison can mean something for.
-  #
-  # No GitHub API calls, no secrets: this only parses the three literal
-  # strings in the committed pin file, so it's a fast, offline,
-  # always-reproducible check — not a live "resolve latest" query, which would
-  # silently undo #3086's reproducibility fix.
-  #
-  # The values live in scripts/cef-build/cef-runtime-pins.sh, not here: the
-  # blank-tag path of each build-*.yml (nightlies, direct dispatches) reads the
-  # same file, so publishing a new runtime can't reach a build until a PR moves
-  # the pins (SPEC_CEF_MILESTONE_UPGRADE_152_TO_154_2026_09_27.md §4). To bump
-  # a pin: edit that file, in the same PR as the consumer-side CEF upgrade.
+  # ── Phase 1b: the three pinned CEF runtime tags, read in one place ──
+  # Pinned, never "latest", so a rebuilt release gets the same Chromium. Bump them in
+  # scripts/cef-build/cef-runtime-pins.sh (a blank tag in build-*.yml reads it too), in the PR that
+  # upgrades CEF. Pins that disagree fail the release (SPEC_CEF_MILESTONE_UPGRADE_152_TO_154 §4).
   cef-runtime-pins:
     name: CEF runtime tags (single source of truth + milestone check)
     needs: [gate, check-macos]

@@ -661,23 +661,6 @@ tasks:
                 # AGENTMUX_ALLOW_UNVERIFIED_CEF=1 is the deliberate opt-out.
                 # See docs/specs/SPEC_WINDOWS_CEF_RUNTIME_VERIFY_OR_FAIL_2026_09_23.md.
                 bash scripts/cef-build/verify-cef-runtime-windows.sh "$cefDir" || exit 1
-                # Advisory-only, same posture as bundle:darwin's unpatched-
-                # framework warning: don't fail `task dev`/`task package` on
-                # the stock cef-dll-sys fallback (that's still a legitimate,
-                # working build for everything except proprietary codecs), but
-                # make it loud and actionable rather than silent — this is
-                # exactly the gap that let MP4/MOV playback silently fail with
-                # no signal pointing at the cause. See
-                # docs/reports/REPORT_CEF_PROPRIETARY_CODEC_GAP_2026_07_26.md.
-                if [ "$cefSource" = "cargo-cache" ]; then
-                  echo "" >&2
-                  echo "⚠️ ⚠️ ⚠️  BUNDLING THE STOCK (NO-CODEC) CEF RUNTIME  ⚠️ ⚠️ ⚠️" >&2
-                  echo "    MP4/MOV/HEVC/AC3 playback will fail app-wide (DEMUXER_ERROR_NO_SUPPORTED_STREAMS)." >&2
-                  echo "    To use the codec-enabled build: docs/cef-build/build-patched-cef-windows.md," >&2
-                  echo "    then either place it at $cefBuildDefault or set AGENTMUX_CEF_RUNTIME_DIR_WINDOWS." >&2
-                  echo "    (Dev build continues anyway — this is advisory.)" >&2
-                  echo "" >&2
-                fi
                 mkdir -p dist/cef/locales
                 # Optional-file copies below use `[ -f src ] && cp` instead of
                 # `cp ... 2>/dev/null || true`: Task's shell (mvdan.cc/sh) runs

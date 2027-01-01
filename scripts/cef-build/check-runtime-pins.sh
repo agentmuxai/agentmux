@@ -1,19 +1,9 @@
 #!/usr/bin/env bash
-# The pinned CEF runtimes agree with each other. A release runs this before any platform builds
-# (release-core.yml), and every pull request runs it on the committed pins (ci-pr.yml), so a pin
-# change that would stop a release shows up while it can still be fixed.
+# The pinned CEF runtimes must agree: every pull request runs this, and a release before any build.
+# Windows matches windows-runtime-pin.sh and macOS's Chromium milestone (unless that release skips
+# macOS); Linux matches the milestone of CEF_LINUX_LINE. Only milestones compare across platforms.
 #
-#   check-runtime-pins.sh [pins-file [windows-pin-file]]
-#
-# What must hold:
-#   - the Windows tag is the one windows-runtime-pin.sh has (local and package builds read that one);
-#   - the Linux runtime is on the Chromium milestone of the CEF line its build is compiled against
-#     (CEF_LINUX_LINE);
-#   - Windows and macOS are on the same milestone. A release passes MACOS_AVAILABLE, and a macOS pin
-#     that this release will not build is not compared.
-# Linux may be on another milestone than Windows and macOS. The milestone, not the full version, is
-# compared: it is the one part the platforms' tag formats agree on the meaning of.
-# Exit 0 = they agree, 1 = they do not.
+#   check-runtime-pins.sh [pins-file [windows-pin-file]]      exit 1 = they disagree
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

@@ -61,11 +61,8 @@ zeroize = "1"
 # Argon2id (the same crate srv uses) and ChaCha20-Poly1305 (ring, as the Vault's own sealing).
 argon2 = { package = "rust-argon2", version = "3.0" }
 ring = { version = "0.17", default-features = false, features = ["alloc"] }
-# Windows and macOS are on CEF 160; Linux is compiled against the 156 bindings.
-# There is one dependency line for all three: the [patch.crates-io] commit (the
-# AgentMux libcef fork) carries both and picks by target. It is also where
-# begin_window_drag comes from, which Linux's patched-libcef feature needs;
-# Windows/macOS carry the same patched binding unused.
+# Windows and macOS are on CEF 160, Linux on the 156 bindings; the [patch.crates-io] fork commit
+# carries both. Linux's patched-libcef needs its begin_window_drag; elsewhere it is unused.
 cef = { version = "160", default-features = false, features = ["build-util"] }
 # Native "pick a file" dialog for the Media pane (SPEC_MEDIA_PANE_2026_07_26.md).
 # Default features pick the right native backend per platform (Win32

@@ -19,11 +19,9 @@ fn export_no_key_layout() {
     }
 }
 
-/// The version of the linked CEF (e.g. "152.1.0+152.0.6": the part after `+` is the CEF binary release), for the
-/// Instance panel's CEF row. Read from the workspace Cargo.lock rather than by shelling out to `cargo metadata` (what
-/// scripts/verify-cef-version.sh does): this runs on every agentmux-cef rebuild, and a lockfile scan is near-instant.
-/// Linux is compiled against its own, older CEF line (the patched `cef` crates carry those bindings for it), so there
-/// the lockfile's version is not the one linked and the pins file names it. "unknown" rather than a failed build.
+/// The linked CEF's version, for the Instance panel: from Cargo.lock, which is quick on every rebuild.
+/// Linux links an older CEF line than the lockfile says, so the pins file names it there. Never fails
+/// the build: "unknown" instead.
 fn linked_cef_version() -> String {
     println!("cargo:rerun-if-changed=../../scripts/cef-build/cef-runtime-pins.sh");
     let linux = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux");

@@ -1,27 +1,13 @@
 #!/usr/bin/env bash
-# Builds the directory the `cef-dll-sys` build script wants in CEF_PATH when the public CEF download has no
-# build of the CEF line the crate is on (the fork's lines before the public archive catches up).
+# Makes the CEF_PATH directory `cef-dll-sys` wants when the public CEF download lacks our CEF line:
+# the SDK kit from agentmuxai/cef, plus the runtime, plus an archive.json naming the line.
 #
 #   prepare-cef-sdk.sh <linux|windows|macos> <dest-dir> [runtime-dir | --download-runtime]
 #
-# The directory is the layout a stock "minimal" CEF archive has after cef-dll-sys flattens it:
-#   - the SDK kit published in agentmuxai/cef (CMakeLists.txt, cmake/, include/, libcef_dll/, and any small
-#     Release/ files such as the Windows import libraries), with Release/ and Resources/ flattened into <dest-dir>;
-#   - the runtime files from <runtime-dir> (the pinned runtime a build already downloads), when one is given, or the
-#     pinned runtime itself, downloaded, with --download-runtime (Linux and Windows; macOS's framework is not needed to
-#     build the wrapper);
-#   - an archive.json that names the kit's CEF line, which cef-dll-sys checks against its own version.
-# A Windows directory without bootstrap.exe and bootstrapc.exe is an error: they are the sandbox's launchers,
-# and a build without them runs the renderer unsandboxed.
-# It prints the directory on the last line, so a workflow can `echo "CEF_PATH=$(...)" >> "$GITHUB_ENV"`.
-#
-# A finished directory is left untouched while the pins, this script and the arguments stay the same
-# (<dest-dir>.stamp records them): cef-dll-sys watches the directory, so rewriting it would make every cargo run
-# download it again and rebuild. A <runtime-dir> argument is always copied afresh.
-#
-# The kit's release tag (CEF_SDK_TAG) and, per platform, its asset name and sha256 (CEF_SDK_<PLATFORM>_ASSET and
-# _SHA256) come from cef-runtime-pins.sh.
-# CEF_SDK_FILE overrides the download with a local kit archive (a test, or a kit not published yet).
+# The last line printed is the directory. Names and hashes come from cef-runtime-pins.sh; CEF_SDK_FILE
+# uses a local kit. A Windows directory without bootstrap.exe and bootstrapc.exe fails: the renderer
+# would run unsandboxed. A finished directory is left untouched (<dest-dir>.stamp), because cef-dll-sys
+# watches it and a rewrite rebuilds on every cargo run; a given runtime-dir is always copied afresh.
 set -euo pipefail
 
 # The hash of a file, from stdin so a file name never changes the output (macOS has shasum, not sha256sum).

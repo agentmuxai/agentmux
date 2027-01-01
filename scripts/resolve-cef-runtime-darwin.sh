@@ -16,31 +16,17 @@
 # ----------------
 #   1. $AGENTMUX_CEF_RUNTIME_DIR_DARWIN — explicit override
 #      (set when bundling a custom or patched framework).
-#   2. The pinned runtime in scripts/cef-build/cef-runtime-pins.sh:
-#        a. $HOME/cef-build/darwin/<arch>/, the cef-build standard layout,
-#           if its framework embeds the pinned version (a local build of the
-#           pin);
-#        b. the cached download of the pinned release (fetched on first use)
-#           under ${XDG_CACHE_HOME:-$HOME/.cache}/agentmux/cef-runtime/<tag>/.
-#      A local tree whose version does NOT match the pin is not used: bundling
-#      it against newer bindings makes the host die at launch.
-#      Set AGENTMUX_CEF_ALLOW_LOCAL_BUILD=1 to use it anyway.
+#   2. The runtime pinned in scripts/cef-build/cef-runtime-pins.sh: the cef-build tree
+#      $HOME/cef-build/darwin/<arch>/ if it is that version, else the cached download of the release.
+#      Another version is not used (the host would die at launch): AGENTMUX_CEF_ALLOW_LOCAL_BUILD=1 overrides.
 #
-# The pin is an Apple silicon framework. On an Intel Mac there is nothing to
-# download, so a local build there is used whatever its version, with a warning.
-# cargo's target/ is not a source: the build takes its CEF headers from an SDK
-# kit that carries no framework, so a framework found there is a leftover of an
-# older CEF.
+# The pin is Apple silicon: an Intel Mac uses a local build whatever its version, with a warning.
+# cargo's target/ is never a source: a framework there is left over from an older CEF.
 #
 # Each candidate is validated by checking for
 # `<candidate>/Chromium Embedded Framework.framework/Chromium Embedded Framework`.
 #
-# Testing
-# -------
-# scripts/resolve-cef-runtime-darwin.test.sh drives this script against fake
-# trees and a fake release archive. It needs no CEF, no Mac and no network
-# (AGENTMUX_CEF_SKIP_FETCH=1, AGENTMUX_CEF_RUNTIME_ARCHIVE, a temp cache, a
-# temp pin file).
+# Tested by scripts/resolve-cef-runtime-darwin.test.sh, with no CEF, Mac or network.
 #
 # Output
 # ------
