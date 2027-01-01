@@ -485,7 +485,7 @@ The look of the new Kanban, on the map. It replaces §6.8's rings; a host's colo
   button that goes to it; its name alone when the lead is not on the map, or two there have its name), and the lead says how many it has elsewhere
   ("↓ 5 elsewhere", a line of its own on the card).
 - **One agent's links** show while it is pointed at (after 120 ms), focused with the keyboard, or selected: its lines, those to
-  other computers among them, in the gaps between sections and cards (`atlas-cross-route.ts`), and the rest steps back. A card that
+  other computers among them, in the gaps between sections and cards (`atlas-cross-route.ts`), the one from its lead apart from those to its reports, and the rest steps back. A card that
   needs the person steps back less. The route is worked out only then. Compact cards say neither half in words; their lines show.
 - **A small map** opens its gaps, up to twice, to take the pane's room. Its cards grow no further than before.
 - The frames, strips and cards are the Kanban's styles (`element/ui/_color-section.scss`);

@@ -30,6 +30,9 @@ const BEND = 16;
 const INSIDE = 2.5;
 const FOREIGN = 10;
 const ALONG = 6;
+/** What a stretch costs where another lead's line already runs, and what a turn or an end on that line does: the two would read as one. */
+const SHARED = 8;
+const TOUCH = 500;
 
 /** How near a line may come to a card it does not end at, or to an outline: just under the middle of the room between the two. */
 const clearOf = (gaps: Gaps) => gaps.side / 2 - 0.1;
@@ -109,6 +112,30 @@ function lanes(room: CrossRoom): { xs: number[]; ys: number[] } {
     return { xs: inOrder(xs, midX, near), ys: inOrder(ys, midY, near) };
 }
 
+/** Where the lines `taken` run on the grid: the places on them, their corners, and the stretches from a place to the next one right and down. */
+function marksOf(taken: readonly (readonly Pt[])[], xs: readonly number[], ys: readonly number[]) {
+    const nx = xs.length;
+    const [on, corner, right, down] = Array.from({ length: 4 }, () => new Uint8Array(nx * ys.length));
+    for (const pts of taken) {
+        pts.slice(1).forEach((q, i) => {
+            const p = pts[i];
+            const [x1, x2, y1, y2] = [Math.min(p.x, q.x), Math.max(p.x, q.x), Math.min(p.y, q.y), Math.max(p.y, q.y)];
+            const cols = xs.flatMap((x, c) => (x >= x1 && x <= x2 ? [c] : []));
+            const rows = ys.flatMap((y, r) => (y >= y1 && y <= y2 ? [r] : []));
+            for (const r of rows) {
+                for (const c of cols) {
+                    const n = r * nx + c;
+                    on[n] = 1;
+                    if (c !== cols[cols.length - 1]) right[n] = 1;
+                    if (r !== rows[rows.length - 1]) down[n] = 1;
+                    if ((xs[c] === p.x && ys[r] === p.y) || (xs[c] === q.x && ys[r] === q.y)) corner[n] = 1;
+                }
+            }
+        });
+    }
+    return { on, corner, right, down };
+}
+
 interface Port {
     /** The place on the grid beside the card. */
     n: number;
@@ -126,8 +153,8 @@ function straightened(pts: readonly Pt[]): Pt[] {
     });
 }
 
-/** The line from the card `from` to each of `to`, by key; one that no gap leads to is left out. */
-export function crossRoutes(from: string, to: readonly string[], room: CrossRoom): Map<string, Pt[]> {
+/** The line from the card `from` to each of `to`, by key, apart from the lines `taken` where there is a way; one that no gap leads to is left out. */
+export function crossRoutes(from: string, to: readonly string[], room: CrossRoom, taken: readonly (readonly Pt[])[] = []): Map<string, Pt[]> {
     const out = new Map<string, Pt[]>();
     const start = room.cards.get(from);
     if (!start) return out;
@@ -139,6 +166,7 @@ export function crossRoutes(from: string, to: readonly string[], room: CrossRoom
     const [nx, ny] = [xs.length, ys.length];
     const clear = clearOf(room.gaps);
     const pt = (n: number): Pt => ({ x: xs[n % nx], y: ys[Math.floor(n / nx)] });
+    const marks = marksOf(taken, xs, ys);
 
     /** What the stretch between two neighbouring places costs, or Infinity where a card or a strip is in the way. */
     const cost = (p: Pt, q: Pt) => {
@@ -184,7 +212,9 @@ export function crossRoutes(from: string, to: readonly string[], room: CrossRoom
         next.forEach((m, i) => {
             if (m < 0) return;
             const way = i < 2 ? 0 : 1;
-            const total = c + cost(pt(n), pt(m)) + (way === (s & 1) ? 0 : BEND);
+            const shared = (way === 0 ? marks.right : marks.down)[Math.min(n, m)] ? SHARED : 1;
+            const turn = way === (s & 1) ? 0 : BEND + marks.on[n] * TOUCH;
+            const total = c + cost(pt(n), pt(m)) * shared + turn + marks.corner[m] * TOUCH;
             const t = m * 2 + way;
             if (total >= best[t]) return;
             best[t] = total;
@@ -200,7 +230,7 @@ export function crossRoutes(from: string, to: readonly string[], room: CrossRoom
         for (const p of ports(card)) {
             for (const way of [0, 1]) {
                 const s = p.n * 2 + way;
-                const total = best[s] + (way === (p.across ? 0 : 1) ? 0 : BEND);
+                const total = best[s] + (way === (p.across ? 0 : 1) ? 0 : BEND) + marks.on[p.n] * TOUCH;
                 if (total < least.total) least = { total, s, edge: p.edge };
             }
         }

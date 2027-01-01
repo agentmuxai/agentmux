@@ -130,10 +130,14 @@ export function AtlasCrossLines(props: { elsewhere: Elsewhere; layout: AtlasLayo
         const { nodes, frames, strip, gaps } = props.layout;
         const cards = new Map([...nodes].map(([key, p]) => [key, { x: p.x, y: p.y, w: NODE_W, h: p.h ?? NODE_H }] as const));
         const also = new Set(mine.filter((e) => e.kind === "also_lead").map((e) => e.to));
-        // A lead's lines are found together, so they share their way.
-        return [...new Set(mine.map((e) => e.from))].flatMap((from) => {
+        // One lead's lines are found together and share their way. Another lead's keep apart from them: joined, a report reads as the wrong lead's.
+        const leads = [...new Set([props.focus, ...mine.map((e) => e.from)])];
+        const taken: Pt[][] = [];
+        return leads.flatMap((from) => {
             const to = mine.filter((e) => e.from === from).map((e) => e.to);
-            return [...crossRoutes(from, to, { cards, frames, strip, gaps })].map(([key, pts]) => ({ pts, also: also.has(key) }));
+            const found = [...crossRoutes(from, to, { cards, frames, strip, gaps }, taken)];
+            taken.push(...found.map(([, pts]) => pts));
+            return found.map(([key, pts]) => ({ pts, also: also.has(key) }));
         });
     });
     return (

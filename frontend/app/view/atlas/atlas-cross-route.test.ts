@@ -55,6 +55,29 @@ it("reaches every report on every other computer in right angles, over no card a
     }
 });
 
+// Joined, Sol reads as a report of Ada's, who leads Nora, who leads Sol.
+it("keeps the line from an agent's own lead off the lines to its reports", () => {
+    const graph = buildAtlasGraph(["a", "h", "m", "q"].map(machine), [
+        agent("ada", "a"), agent("ben", "a", "ada"),
+        agent("nora", "h", "ada"), agent("olu", "h", "nora"), agent("pim", "h", "nora"), agent("quin", "h", "ada"),
+        agent("rae", "m", "ada"), agent("sol", "m", "nora"),
+        agent("tess", "q"), agent("uma", "q", "tess"), agent("bart", "q", "tess"), agent("vic", "q", "nora"),
+    ]);
+    const stretches = (pts: readonly { x: number; y: number }[]) => pts.slice(1).map((q, i) => ({ x1: Math.min(pts[i].x, q.x), x2: Math.max(pts[i].x, q.x), y1: Math.min(pts[i].y, q.y), y2: Math.max(pts[i].y, q.y) }));
+    for (const pane of [{ w: 1790, h: 795 }, { w: 1200, h: 700 }, { w: 446, h: 740 }]) {
+        const { nodes, frames, strip, gaps } = fitMap(graph, "machine", pane).layout;
+        const room = { cards: new Map([...nodes].map(([key, p]) => [key, { x: p.x, y: p.y, w: NODE_W, h: p.h ?? NODE_H }])), frames, strip, gaps };
+        const own = [...crossRoutes("h/nora", ["m/sol", "q/vic"], room).values()];
+        const lead = crossRoutes("a/ada", ["h/nora"], room, own).get("h/nora")!;
+        const joined = own.flatMap(stretches).filter((s) =>
+            // Along it, or turning on it. Straight over it is a crossing, and reads as one.
+            stretches(lead).some((l) => (s.x1 === s.x2 ? l.x1 === s.x1 && l.x2 === s.x1 && l.y1 < s.y2 && l.y2 > s.y1 : l.y1 === s.y1 && l.y2 === s.y1 && l.x1 < s.x2 && l.x2 > s.x1)) ||
+            lead.some((p) => p.x >= s.x1 && p.x <= s.x2 && p.y >= s.y1 && p.y <= s.y2)
+        );
+        expect(joined, `${pane.w}`).toEqual([]);
+    }
+});
+
 it("has no line for a report that is not on the map", () => {
     expect(crossRoutes("a", ["b"], { cards: new Map([["a", { x: 0, y: 0, w: 1, h: 1 }]]), frames: [], strip: 24, gaps: fitMap(fleet(1, 1), "machine", { w: 0, h: 0 }).layout.gaps }).size).toBe(0);
 });
