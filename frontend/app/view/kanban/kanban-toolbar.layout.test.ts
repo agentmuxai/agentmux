@@ -21,7 +21,6 @@ const TOKENS = `:root{--main-text-color:#ddd;--secondary-text-color:#999;--main-
 --text-base:13px;--text-sm:12px;--space-1:4px;--space-2:8px;--space-3:12px;--ui-height:28px;--duration-quick:0s}
 body{margin:0;background:#111;color:#ddd;font:13px Arial,sans-serif}
 .warden-manager-body{box-sizing:border-box}
-.kanban-container{position:relative;isolation:isolate}
 .ui-side-panel{position:absolute;top:0;right:0;bottom:0;width:100px}
 .kanban-toolbar__control{box-sizing:border-box;flex:0 0 auto;height:28px;padding:4px 8px;white-space:nowrap;background:#444}`;
 

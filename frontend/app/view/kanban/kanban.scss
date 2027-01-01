@@ -769,6 +769,10 @@ $stage: var(--kanban-stage, var(--border-color));
     font-size: var(--text-xs);
 }
 
+.kanban-drawer {
+    font-size: var(--text-base);
+}
+
 @container kanban-card (max-width: 240px) {
     .kanban-card__flow-word {
         display: none;
