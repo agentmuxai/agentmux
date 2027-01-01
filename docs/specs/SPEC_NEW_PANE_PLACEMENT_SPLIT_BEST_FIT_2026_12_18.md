@@ -16,8 +16,8 @@ must preserve an explicitly requested target.
 
 This rule applies to person-started opens that create a new pane, including the
 **New Agent** command, widget bar, empty-tab menu, palette commands and Ctrl+N.
-Browser panes, shortcuts with an explicit target, drag/drop and agent deeplinks
-retain their own placement contracts.
+Browser panes opened by links, shortcuts with an explicit target, drag/drop and
+agent deeplinks retain their own placement contracts.
 
 The current agent or pane is the anchor. If there is no current agent, or the
 anchor is no longer present in the active tab, the command uses the existing
@@ -52,13 +52,22 @@ is used only when the caller asks for the default “beside” placement.
 
 The same default placement applies to the person-started paths that create a
 new pane without an explicit target: the widget bar, empty-tab pane menu,
-palette open commands, Ctrl+N and first opens of singleton views. Singleton
+palette open commands, Ctrl+N, settings and other in-app open buttons, and
+first opens of singleton views. Singleton
 views still focus their existing pane unless the person explicitly asks for a
 new one. These paths preserve the same floating, minimized, maximized,
 overlay, missing-focus and small-window fallbacks as New Agent. A maximized
 pane is unmaximized before a best-fit split; a floating request leaves it
-maximized. Pane tabs, browser links, sign-in flows, agent self-opens, drag/drop
-and close behavior remain outside this contract.
+maximized. pane tabs, browser links, sign-in flows, widget-owned opens, agent self-opens,
+drag/drop and close behavior remain outside this contract because they retain
+their own placement or target contracts.
+
+Palette destinations and settings opened with Shift use the pane-open RPC
+because they may target another tab or host; those explicit RPC opens retain
+their existing placement contract rather than being routed through this
+window-local helper. A browser pane opened by a person-started default path
+also contributes its own 250px minimum width when the split direction is
+chosen.
 
 Target validation happens before block creation. A stale or invalid target
 leaves the layout and block store unchanged and reports the standard placement
@@ -122,6 +131,8 @@ Explicit-target and non-person-started flows remain outside this contract.
 - `frontend/app/store/command-registry.ts`
 - `frontend/app/store/keymodel-blockcreate.ts`
 - `frontend/app/deeplinks/open.ts`
+- `frontend/app/deeplinks/open-deps.ts`
+- `frontend/layout/lib/layoutResize.ts`
 - `frontend/app/block/pane-actions.ts`
 - `frontend/app/store/block-layout-actions.split.test.ts`
 - `frontend/layout/lib/layoutNode.ts`

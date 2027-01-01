@@ -61,6 +61,8 @@ vi.mock("@/layout/lib/types", () => ({
     },
 }));
 vi.mock("@/layout/lib/layoutResize", () => ({
+    MinNodeSizePx: 128,
+    MinBrowserPaneWidthPx: 250,
     isBrowserBlock: vi.fn(),
     minExtentPx: (...args: unknown[]) => h.minExtentPx(args[0] as { data?: { blockId?: string } }, String(args[1])),
 }));
@@ -76,6 +78,7 @@ vi.mock("@/util/util", () => ({ fireAndForget: vi.fn() }));
 import { bestFitSplitOrientation, createNewPaneBlock } from "./block-layout-actions";
 
 const def = { meta: { view: "agent" } } as BlockDef;
+const browserDef = { meta: { view: "browser" } } as BlockDef;
 
 beforeEach(() => {
     h.focused = { id: "node-1", data: { blockId: "anchor" } };
@@ -127,6 +130,12 @@ describe("best-fit person-started pane placement", () => {
         h.targetNode = { id: "node-1", data: { blockId: "browser" } };
         h.rect = { width: 450, height: 400 };
         await createNewPaneBlock(def);
+        expect(h.treeReducer).toHaveBeenCalledWith(expect.objectContaining({ type: "sv", sizeFraction: 0.5 }));
+    });
+
+    it("accounts for a browser pane's own width floor", async () => {
+        h.rect = { width: 450, height: 400 };
+        await createNewPaneBlock(browserDef);
         expect(h.treeReducer).toHaveBeenCalledWith(expect.objectContaining({ type: "sv", sizeFraction: 0.5 }));
     });
 

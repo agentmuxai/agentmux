@@ -10,7 +10,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type 
 import { Button, EmptyState, IconButton } from "@/app/element/ui";
 import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
-import { createBlock, createBlockSplitHorizontally } from "@/app/store/block-layout-actions";
+import { createNewPaneBlock, createBlockSplitHorizontally } from "@/app/store/block-layout-actions";
 import type { PaneTabHostContext, PaneTabInstance } from "@/app/store/pane-tab-registry";
 import { paneZoom } from "@/app/store/pane-zoom-local";
 import { ChatComposer } from "../chat/chat-composer";
@@ -48,7 +48,7 @@ export async function openConversationInNewPane(blockId: string, conversation: s
     try {
         await createBlockSplitHorizontally(blockDef, blockId, "after");
     } catch {
-        await createBlock(blockDef);
+        await createNewPaneBlock(blockDef);
     }
 }
 

@@ -8,7 +8,7 @@
 import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { ContextMenuModel } from "@/app/store/contextmenu";
-import { createBlock } from "@/app/store/block-layout-actions";
+import { createNewPaneBlock } from "@/app/store/block-layout-actions";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { formatBytes } from "@/util/format-bytes";
 import type { HostSession } from "@/types/rpc/HostSession";
@@ -95,7 +95,7 @@ export async function showHostSessions(conn: string, blockId: string, notice?: s
         open: (id, backend) => {
             // The backend is recorded so a tmux session is reattached in tmux, not replaced by a
             // new helper shell with the same id (§4.5).
-            void createBlock({
+            void createNewPaneBlock({
                 meta: {
                     view: "term",
                     controller: "shell",

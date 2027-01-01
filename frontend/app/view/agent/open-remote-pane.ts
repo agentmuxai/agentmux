@@ -11,7 +11,7 @@
  */
 
 import { REMOTE_AGENT_KEY, REMOTE_COMPUTER_KEY, remoteAgentId, type RemoteTarget } from "@/app/store/remote-pane-guard";
-import { createBlock } from "@/app/store/block-layout-actions";
+import { createNewPaneBlock } from "@/app/store/block-layout-actions";
 import { getProvider } from "./providers";
 import { retiredProviderFormat } from "./providers/retired-providers";
 
@@ -41,5 +41,5 @@ export function remotePaneBlockDef(target: RemoteTarget, opts: { agentName?: str
 
 /** Opens the pane in the current tab; the new block's id. */
 export function openRemotePane(target: RemoteTarget, opts: { agentName?: string; provider?: string; computerName?: string } = {}): Promise<string> {
-    return createBlock(remotePaneBlockDef(target, opts));
+    return createNewPaneBlock(remotePaneBlockDef(target, opts));
 }
