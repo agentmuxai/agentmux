@@ -81,9 +81,8 @@ export const KanbanSection = (props: SectionProps): JSX.Element => {
                     <AgentStrip s={s} />
                     <BoardArea s={s} />
                 </Show>
-
-                <OpenDrawer s={s} />
             </div>
+            <OpenDrawer s={s} />
         </div>
     );
 };
