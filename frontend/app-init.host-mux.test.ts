@@ -493,6 +493,19 @@ describe("initHostMux — the happy path", () => {
         expect(initOpts().windowId).toBe("win-main");
     });
 
+    it("skips a window row that disappears while looking for the labelled main row", async () => {
+        vi.mocked(previousWindowId).mockReturnValue(undefined);
+        h.GetClientData.mockResolvedValueOnce(client({ windowids: ["win-gone", "win-main"] }));
+        h.GetWindow.mockImplementation(async (id: string) => {
+            if (id === "win-gone") throw new Error("window closed");
+            return win({ oid: id, meta: { "host:label": "main" } });
+        });
+
+        await run();
+
+        expect(initOpts().windowId).toBe("win-main");
+    });
+
     it("on reload creates a plain row when its row is gone but other windows remain", async () => {
         vi.mocked(previousWindowId).mockReturnValue("win-main");
         vi.mocked(reattachableWindow).mockResolvedValue(undefined);

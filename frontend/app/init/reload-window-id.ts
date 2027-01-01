@@ -61,13 +61,15 @@ export async function reattachableWindow(
     openWindowIds: string[] | undefined,
     label: string,
     getWindow: (id: string) => Promise<MuxWindow | null | undefined>,
-    getWorkspace: (id: string) => Promise<unknown>
+    getWorkspace: (id: string) => Promise<unknown>,
+    allowUnlabelled = false
 ): Promise<MuxWindow | undefined> {
     const prev = previousWindowId();
     if (!prev || !label || !openWindowIds?.includes(prev)) return undefined;
     try {
         const win = await getWindow(prev);
-        if (!win || win.meta?.["host:label"] !== label || !win.workspaceid) return undefined;
+        const rowLabel = win?.meta?.["host:label"];
+        if (!win || (rowLabel !== label && !(allowUnlabelled && !rowLabel)) || !win.workspaceid) return undefined;
         return (await getWorkspace(win.workspaceid)) ? win : undefined;
     } catch {
         return undefined;

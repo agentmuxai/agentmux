@@ -203,7 +203,13 @@ async function findWindow(tlog: StartupTlog): Promise<{ clientData: Client; wind
     let windowData: MuxWindow | undefined;
 
     if (reloading) {
-        const reattached = await reattachableWindow(clientData.windowids, currentWindowLabel(), windowRow, workspaceRow);
+        const reattached = await reattachableWindow(
+            clientData.windowids,
+            currentWindowLabel(),
+            windowRow,
+            workspaceRow,
+            currentWindowLabel() === "main"
+        );
         if (reattached) return { clientData, windowData: reattached };
     }
 
@@ -273,14 +279,21 @@ async function findOpenWindowWithLabel(
 ): Promise<{ first: MuxWindow | undefined; labelled: MuxWindow | undefined }> {
     let first: MuxWindow | undefined;
     let firstRead = false;
+    let lastReadError: unknown;
     for (const id of windowIds ?? []) {
-        const candidate = await windowRow(id);
-        if (!firstRead) {
-            first = candidate ?? undefined;
-            firstRead = true;
+        try {
+            const candidate = await windowRow(id);
+            if (candidate && !firstRead) {
+                first = candidate;
+                firstRead = true;
+            }
+            if (candidate?.meta?.["host:label"] === label) return { first, labelled: candidate };
+        } catch (error) {
+            // A row can disappear between GetClientData and GetWindow.
+            lastReadError = error;
         }
-        if (candidate?.meta?.["host:label"] === label) return { first, labelled: candidate };
     }
+    if (!first && lastReadError) throw lastReadError;
     return { first, labelled: undefined };
 }
 
