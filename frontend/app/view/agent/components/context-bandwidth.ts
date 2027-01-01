@@ -8,6 +8,7 @@
 
 import { compactionThreshold } from "@/app/store/agent-pane-state/context-window";
 import type { AutoCompactPoint } from "@/app/store/agent-pane-state/auto-compact";
+import { t } from "@/app/i18n/i18n";
 import { formatCompactNumber, formatExactNumber } from "@/util/format-count";
 import { compactionHistoryDetails, type CompactionHistory, type ContextDetailLine } from "./compaction-hover";
 
@@ -92,7 +93,7 @@ export function contextDetails(
         else if (p.kind !== "unknown") lines.push(...autoCompactDetails(p, tokens, selfCompactAt));
     }
     if (history) lines.push(...compactionHistoryDetails(history));
-    if (note) lines.push({ text: note, quiet: true });
+    if (note && note !== t("agent.sessionStats.contextLatestCall")) lines.push({ text: note, quiet: true });
     return lines;
 }
 

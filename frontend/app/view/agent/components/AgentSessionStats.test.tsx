@@ -111,6 +111,17 @@ describe("AgentSessionStats", () => {
         expect(panel).toHaveTextContent("Window reported by the CLI for claude-sonnet-5-5.");
     });
 
+    it("shows the latest-call quiet line only once when the provenance matches it", async () => {
+        render(() => (
+            <AgentSessionStats
+                {...baseProps}
+                contextDetails={contextDetails(104_000, 200_000, "The conversation sent to the model on its latest call.")}
+            />
+        ));
+        const panel = await openPanel();
+        expect(panel.textContent?.match(/The conversation sent to the model on its latest call\./g)).toHaveLength(1);
+    });
+
     it("shows the context alone, marked, when the window is unknown", async () => {
         render(() => (
             <AgentSessionStats
