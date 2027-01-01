@@ -11,7 +11,7 @@
  */
 
 import { describeError, formatDescribedError } from "@/app/errors/error-report";
-import { previousWindowId, reattachableWindow, rememberWindowId } from "@/app/init/reload-window-id";
+import { previousWindowId, rememberWindowId } from "@/app/init/reload-window-id";
 import { DISPLAY_NAME_MAX_LEN, DISPLAY_NAME_META_KEY } from "@/util/window-title";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -151,9 +151,7 @@ vi.mock("@/app/view/identity/identity-model", () => h.stub("primeAccountCache"))
 vi.mock("@/util/keyutil", () => h.stub("setKeyUtilPlatform"));
 vi.mock("@/util/startup-bench", () => ({ benchMark: vi.fn(), benchDump: h.benchDump }));
 vi.mock("@/app/store/contextmenu", () => ({ ContextMenuModel: { init: vi.fn() } }));
-vi.mock("@/app/init/reload-window-id", () =>
-    h.stub("forgetWindowId", "previousWindowId", "reattachableWindow", "rememberWindowId")
-);
+vi.mock("@/app/init/reload-window-id", () => h.stub("forgetWindowId", "previousWindowId", "rememberWindowId"));
 vi.mock("@/app/init/host-detect", () => ({ isHostApp: () => true }));
 vi.mock("@/app/init/error-display", () => ({
     failStartup: h.failStartup,
@@ -491,7 +489,6 @@ describe("initHostMux — the happy path", () => {
 
         await run();
 
-        expect(vi.mocked(reattachableWindow)).not.toHaveBeenCalled();
         expect(initOpts().windowId).toBe("win-main");
     });
 
@@ -507,6 +504,21 @@ describe("initHostMux — the happy path", () => {
         await run();
 
         expect(initOpts().windowId).toBe("win-main");
+    });
+
+    it("on reload uses the remembered row even when its label is from another window", async () => {
+        vi.mocked(previousWindowId).mockReturnValue("win-main");
+        h.GetClientData.mockResolvedValueOnce(client({ windowids: ["win-floating", "win-main"] }));
+        h.GetWindow.mockImplementation(async (id: string) =>
+            id === "win-floating"
+                ? win({ oid: id, meta: { "host:label": "floating" } })
+                : win({ oid: id, meta: { "host:label": "window-old" } })
+        );
+
+        await run();
+
+        expect(initOpts().windowId).toBe("win-main");
+        expect(h.CreateWindow).not.toHaveBeenCalled();
     });
 
     it("skips a window row that disappears while looking for the labelled main row", async () => {

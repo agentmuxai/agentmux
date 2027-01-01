@@ -53,24 +53,21 @@ export function forgetWindowId(): void {
 /**
  * The row this renderer had before a reload, if the window can re-attach to
  * it: it still exists, is still open (in the client's `windowids`), is still
- * this window's (its `host:label` crumb is `label`, or no crumb when
- * `allowUnlabelled` is true) and its workspace still exists. Otherwise
- * undefined, and the caller creates a row as before. A failed lookup counts
- * as "can't".
+ * this window's (its `host:label` crumb is `label`) and its workspace still
+ * exists. Otherwise undefined, and the caller creates a row as before. A
+ * failed lookup counts as "can't".
  */
 export async function reattachableWindow(
     openWindowIds: string[] | undefined,
     label: string,
     getWindow: (id: string) => Promise<MuxWindow | null | undefined>,
-    getWorkspace: (id: string) => Promise<unknown>,
-    allowUnlabelled = false
+    getWorkspace: (id: string) => Promise<unknown>
 ): Promise<MuxWindow | undefined> {
     const prev = previousWindowId();
     if (!prev || !label || !openWindowIds?.includes(prev)) return undefined;
     try {
         const win = await getWindow(prev);
-        const rowLabel = win?.meta?.["host:label"];
-        if (!win || (rowLabel !== label && !(allowUnlabelled && !rowLabel)) || !win.workspaceid) return undefined;
+        if (!win || win.meta?.["host:label"] !== label || !win.workspaceid) return undefined;
         return (await getWorkspace(win.workspaceid)) ? win : undefined;
     } catch {
         return undefined;

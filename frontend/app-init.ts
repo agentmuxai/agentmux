@@ -247,31 +247,34 @@ async function findWindow(tlog: StartupTlog): Promise<{ clientData: Client; wind
     return { clientData, windowData };
 }
 
-/** Find this renderer's open row without rereading any candidate. */
+/**
+ * Find this renderer's row in priority order: remembered, labelled main,
+ * unlabelled, then first only when this is not a reload. A failed read is not a missing row.
+ */
 async function findOpenWindow(
-    windowIds: string[] | undefined,
+    windowIds: string[],
     rememberedId: string | undefined,
     reloading: boolean
 ): Promise<MuxWindow | undefined> {
     const rows = new Map<string, MuxWindow>();
     let firstReadError: unknown;
-    for (const id of windowIds ?? []) {
-        try {
-            const candidate = await windowRow(id);
-            if (candidate) rows.set(id, candidate);
-        } catch (error) {
+    const results = await Promise.allSettled(windowIds.map((id) => windowRow(id)));
+    results.forEach((result, index) => {
+        if (result.status === "fulfilled") {
+            if (result.value) rows.set(windowIds[index], result.value);
+        } else {
             // A row can disappear between GetClientData and GetWindow.
-            firstReadError ??= error;
+            firstReadError ??= result.reason;
         }
-    }
+    });
 
     const remembered = rememberedId ? rows.get(rememberedId) : undefined;
-    const rememberedLabel = remembered?.meta?.["host:label"];
-    if (remembered && (!rememberedLabel || rememberedLabel === "main") && remembered.workspaceid) {
+    let workspaceReadError: unknown;
+    if (remembered && remembered.workspaceid) {
         try {
             if (await workspaceRow(remembered.workspaceid)) return remembered;
         } catch (error) {
-            firstReadError ??= error;
+            workspaceReadError = error;
         }
     }
 
@@ -283,6 +286,7 @@ async function findOpenWindow(
 
     const first = windowIds?.[0] ? rows.get(windowIds[0]) : undefined;
     if (firstReadError) throw firstReadError;
+    if (workspaceReadError) throw workspaceReadError;
     if (!reloading && first) return first;
     return undefined;
 }

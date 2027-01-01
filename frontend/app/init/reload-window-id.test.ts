@@ -23,14 +23,6 @@ describe("reattachableWindow: a reload re-attaches to the window's own row", () 
         expect(getWorkspace).toHaveBeenCalledWith("ws1");
     });
 
-    it("allows an unlabelled remembered row for the main window", async () => {
-        rememberWindowId("w1");
-        getWindow.mockResolvedValue(row("w1", ""));
-
-        await expect(reattachableWindow(["w1"], "main", getWindow, getWorkspace, true)).resolves.toMatchObject({ oid: "w1" });
-        await expect(reattachableWindow(["w1"], "main", getWindow, getWorkspace)).resolves.toBeUndefined();
-    });
-
     it("a first load (no previous row) creates a row, without asking", async () => {
         await expect(reattachableWindow(["main"], "window-abc", getWindow, getWorkspace)).resolves.toBeUndefined();
         forgetWindowId(); // a pool renderer becoming another window
