@@ -12,7 +12,7 @@ import claudeColorSvg from "@lobehub/icons-static-svg/icons/claude-color.svg?raw
 import anthropicSvg from "@lobehub/icons-static-svg/icons/anthropic.svg?raw";
 import codexColorSvg from "@lobehub/icons-static-svg/icons/codex-color.svg?raw";
 import geminiColorSvg from "@lobehub/icons-static-svg/icons/gemini-color.svg?raw";
-import copilotColorSvg from "@lobehub/icons-static-svg/icons/copilot-color.svg?raw";
+import githubCopilotSvg from "@/app/element/icons/githubcopilot.svg?raw";
 import openaiSvg from "@lobehub/icons-static-svg/icons/openai.svg?raw";
 import moonshotSvg from "@lobehub/icons-static-svg/icons/moonshot.svg?raw";
 import githubSvg from "@lobehub/icons-static-svg/icons/github.svg?raw";
@@ -114,7 +114,7 @@ export const ProviderLogo = (props: ProviderLogoProps): JSX.Element => {
         if (p === "openai") return { html: openaiSvg };
         if (p === "gemini") return { html: geminiColorSvg };
         if (p === "github") return { html: githubSvg };
-        if (p === "copilot" || p === "githubcopilot" || p === "github-copilot") return { html: copilotColorSvg };
+        if (p === "copilot" || p === "githubcopilot" || p === "github-copilot") return { html: githubCopilotSvg };
         if (p === "moonshot") return { html: moonshotSvg };
         if (p === "aws") return { html: awsSvg };
         if (p === "opencode") return { html: opencodeSvg };

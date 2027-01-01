@@ -25,6 +25,14 @@ $tool-name-colors: (
     "other": var(--secondary-text-color),
 );
 
+// A tool call's backdrop: the text colour mixed over whatever the pane shows, so it reads on every theme, pane colour
+// and see-through pane. What has to hide the text under it mixes the same share into the pane colour.
+$tool-backdrop-share: 14%;
+// Lighter than at rest: a darker hover would take contrast from the coloured words.
+$tool-backdrop-hover-share: 11%;
+$tool-backdrop: color-mix(in srgb, var(--main-text-color) var(--tool-shade-share), transparent);
+$tool-bar-width: 3px;
+
 // The default look of a meta row: a divider, notice, pill or card that is context
 // about the conversation rather than part of it. Small and quiet. The pane's own
 // size (--font-agent-size, 15px) is for conversation text, and an element that sets
@@ -300,26 +308,31 @@ $tool-name-colors: (
         // (docs/specs/SPEC_TOOL_OVERLAY_AND_SCROLL_ON_TYPE_2026_04_13.md §2).
         position: relative;
         border: none;
-        border-left: 2px solid var(--border-color);
+        border-left: $tool-bar-width solid var(--border-color);
         border-radius: 0;
-        background: transparent;
+        --tool-shade-share: #{$tool-backdrop-share};
         cursor: default;
-        transition: background var(--duration-decorative-fast);
+
+        // The shade is the row line's, not the block's: an opened call's body lies on the pane, not on the shade.
+        > .agent-tool-summary {
+            background: $tool-backdrop;
+            transition: background var(--duration-decorative-fast);
+        }
 
         &:hover {
-            background: var(--tint-1);
+            --tool-shade-share: #{$tool-backdrop-hover-share};
         }
 
         &.running {
-            border-left: 2px solid var(--warning-color);
+            border-left: $tool-bar-width solid var(--warning-color);
         }
 
         &.success {
-            border-left: 2px solid var(--success-color);
+            border-left: $tool-bar-width solid var(--success-color);
         }
 
         &.failed {
-            border-left: 2px solid var(--error-color);
+            border-left: $tool-bar-width solid var(--error-color);
         }
 
         // Canceled — orphan-scrub flipped status from "running" on
@@ -330,8 +343,9 @@ $tool-name-colors: (
         // per the existing collapse contract.
         // Spec: SPEC_ORPHAN_THINKING_NODES_2026_05_27.md.
         &.canceled {
-            border-left: 2px solid var(--secondary-text-color);
-            opacity: 0.7;
+            border-left: $tool-bar-width solid var(--secondary-text-color);
+            // Barely faded: over the shade, 0.7 read worse than it did without one. The grey bar and icon mark it.
+            opacity: 0.95;
         }
 
         // Single-line collapsed summary — see docs/specs/tool-collapse.md.
@@ -397,6 +411,21 @@ $tool-name-colors: (
             // `[data-tool=…] .agent-tool-name` rules keep applying.
             .agent-tool-detail {
                 font-weight: 400;
+            }
+
+            // A file the call names, styled as our other links. Inline, so a cut path still ellipsizes.
+            .agent-tool-file-link {
+                color: var(--link-color);
+                text-decoration: underline;
+                text-underline-offset: 2px;
+
+                &:hover {
+                    text-decoration-thickness: 2px;
+                }
+
+                &:focus-visible {
+                    @include mixins.focus-ring;
+                }
             }
 
             // A file path (Read, Write, Edit) or a Bash command: the icon, label
@@ -522,17 +551,9 @@ $tool-name-colors: (
         .agent-tool-panel {
             display: flex;
             flex-direction: column;
-            margin: 4px 0 8px 0;
-            // Tool previews (Write/Read/Diff/Bash/etc.) need to read as a
-            // distinct surface from the rest of the conversation, not blend
-            // into it — this used to reference the undefined
-            // `--surface-elevated` token (always fell back to a
-            // near-invisible rgba(255,255,255,0.02) wash regardless of
-            // theme). color-mix against the real theme tokens gives every
-            // theme a consistent, visible-but-subtle offset. The nested
-            // per-tool-type backgrounds (.agent-tool-read-content,
-            // .agent-diff, .agent-bash, etc.) are transparent so this one
-            // shade is what the user actually sees for every tool type.
+            margin: 0;
+            // What an opened call shows (output, code, diffs) keeps this quieter surface: on the block's backdrop its
+            // colours fell under 4.5:1 on many themes. The per-tool bodies are transparent over it.
             background: color-mix(in srgb, var(--main-text-color) 4%, var(--main-bg-color));
             border-radius: 0;
             // The containing block for `.agent-tool-panel-actions`.
@@ -750,7 +771,100 @@ $tool-name-colors: (
     // Requires data-tool attribute on .agent-tool-block (ToolBlock.tsx).
     // Colours live in $tool-name-colors (top of file), shared with the peek popover.
     @each $tool, $color in $tool-name-colors {
-        .agent-tool-block[data-tool="#{$tool}"] .agent-tool-name { color: $color; }
+        .agent-tool-block[data-tool="#{$tool}"] .agent-tool-name {
+            color: color-mix(in srgb, #{$color} var(--tool-hue-share), var(--main-text-color));
+        }
+    }
+
+    // Over the backdrop some theme colours fall under 4.5:1, so a row mixes them toward the text colour: a little on
+    // dark themes, more on light ones. tool-row-contrast.test.ts holds these shares to that on every theme.
+    .agent-tool-block {
+        --tool-hue-share: 75%;
+        --tool-mark-share: 75%;
+    }
+    // `&` last: these attributes are on <html>, above the agent view this is nested in.
+    [data-theme-polarity="light"] & .agent-tool-block {
+        --tool-hue-share: 30%;
+        --tool-mark-share: 70%;
+
+        // Light themes can fade a cancelled row a little more.
+        &.canceled {
+            opacity: 0.85;
+        }
+    }
+    // Muted palettes need their hues mixed further.
+    @each $theme, $share in ("everforest": 70%, "last-horizon": 60%, "matte-black": 40%, "miasma": 45%, "nord": 55%,
+        "retro-82": 60%, "rose-pine": 20%, "solitude": 30%)
+    {
+        [data-theme="omarchy-#{$theme}"] & .agent-tool-block {
+            --tool-hue-share: #{$share};
+        }
+    }
+    .agent-tool-block {
+        @each $state, $color in ("success": var(--success-text-color), "failed": var(--error-text-color),
+            "running": var(--warning-text-color), "pending_approval": var(--warning-text-color))
+        {
+            &.#{$state} .agent-tool-status-icon {
+                color: color-mix(in srgb, #{$color} var(--tool-mark-share), var(--main-text-color));
+            }
+        }
+        .agent-tool-summary .agent-tool-file-link {
+            color: color-mix(in srgb, var(--link-color) var(--tool-mark-share), var(--main-text-color));
+        }
+        .agent-tool-summary .agent-shell-inline .sh-program {
+            color: color-mix(in srgb, var(--accent-color) var(--tool-hue-share), var(--main-text-color));
+        }
+        // A pill and the live output line have tints of their own: laid over the pane colour, as
+        // before the backdrop, not over it, which took their words under 4.5:1.
+        .agent-tool-result-pill {
+            &.pill-exit-ok,
+            &.pill-written {
+                background: linear-gradient(var(--success-bg), var(--success-bg)), var(--main-bg-color);
+            }
+            &.pill-exit-err {
+                background: linear-gradient(var(--error-bg), var(--error-bg)), var(--main-bg-color);
+            }
+            &.pill-edited,
+            &.pill-agent-running {
+                background: linear-gradient(var(--warning-bg), var(--warning-bg)), var(--main-bg-color);
+            }
+            &.pill-files,
+            &.pill-matches,
+            &.pill-sources {
+                background: color-mix(in srgb, var(--term-bright-cyan) 12%, var(--main-bg-color));
+            }
+            &.pill-agent {
+                background: color-mix(in srgb, var(--term-bright-magenta) 12%, var(--main-bg-color));
+            }
+        }
+        .agent-tool-summary .agent-tool-live-tail:not(.agent-tool-live-tail--waiting) {
+            color: color-mix(in srgb, var(--accent-color) var(--tool-hue-share), var(--main-text-color));
+            background: linear-gradient(var(--accent-bg-subtle), var(--accent-bg-subtle)), var(--main-bg-color);
+        }
+        @each $pill, $color in ("exit-ok": var(--success-text-color), "written": var(--success-text-color),
+            "exit-err": var(--error-text-color), "edited": var(--warning-text-color),
+            "agent-running": var(--warning-text-color))
+        {
+            .agent-tool-result-pill.pill-#{$pill} {
+                color: color-mix(in srgb, #{$color} var(--tool-mark-share), var(--main-text-color));
+            }
+        }
+        @each $pill, $color in ("files": var(--term-bright-cyan), "matches": var(--term-bright-cyan),
+            "sources": var(--term-bright-cyan), "agent": var(--term-bright-magenta))
+        {
+            .agent-tool-result-pill.pill-#{$pill} {
+                color: color-mix(in srgb, #{$color} var(--tool-hue-share), var(--main-text-color));
+            }
+        }
+    }
+
+    // Tool rows right after each other read as one block: the gap below takes the shade too. Painted rather than a
+    // margin, so rows keep their places (ROW_GAP_PX); a row that skips off-screen painting allows it by its clip margin.
+    .agent-document-row:has(+ .agent-document-row > .agent-tool-block) > .agent-tool-block,
+    // The last history row and the first live one sit in two containers.
+    .agent-document-virtualizer:has(+ .agent-document-streaming-buffer > .agent-document-row:first-child > .agent-tool-block)
+        > .agent-document-row:last-child > .agent-tool-block {
+        box-shadow: 0 var(--space-1) 0 0 $tool-backdrop;
     }
 
     // Per-tool left-border identity colors — terminal (non-running, non-failed, non-pinned) state.
@@ -1388,10 +1502,7 @@ $tool-name-colors: (
     th {
         position: sticky;
         top: 0;
-        // Matches .agent-tool-panel's background exactly (not transparent —
-        // this header must stay opaque-ish to occlude rows scrolling
-        // beneath it) so the sticky row doesn't show a color seam against
-        // the panel's new shade.
+        // Matches .agent-tool-panel's surface, opaque so it hides the rows that scroll under it.
         background: color-mix(in srgb, var(--main-text-color) 4%, var(--main-bg-color));
         color: var(--accent-color);
         font-weight: 500;

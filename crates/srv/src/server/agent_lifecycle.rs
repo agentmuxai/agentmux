@@ -10,8 +10,7 @@
 //!   (`agents:idle_stop_minutes`, default 60, 0 = never; `agent:idle_stop_minutes` on its block
 //!   overrides it; the agent definition's `idle_timeout_minutes` comes first: -1 never, a number its own
 //!   minutes, 0 the host's) is stopped by a sweep once a minute. It stays addressable: a message starts it and
-//!   resumes its session (`jekt_start`). Never stopped: an agent in a turn, one waiting on the user, one
-//!   that holds a claimed Kanban task or has a held message, or one that holds the build slot.
+//!   resumes its session (`jekt_start`). Never stopped: an agent in a turn, or one [`exempt`] names.
 //! - **Cap (D6).** A start (`agent_attach::start_agent`: `agent.start`, a message, a Job) is admitted
 //!   while fewer than `agents:max_running` (default 24, 0 = no cap) agent processes run and, on Windows,
 //!   commit use is under `agents:commit_limit_pct` (default 85, 0 = off). Over either, the agent idle
@@ -182,12 +181,15 @@ pub(crate) fn running_agent_ids(state: &AppState) -> std::collections::HashSet<S
 }
 
 /// Why this agent is not stopped even when idle: it holds a claimed Kanban task, has a message held
-/// for it, holds the build slot, or waits on a background command it started. `None`: nothing keeps it.
+/// for it, holds the build slot, waits on a background command it started, or holds work or a timer inside its
+/// session that a stop would end. `None`: nothing keeps it.
 pub(crate) fn exempt(state: &AppState, live: &Live) -> Option<&'static str> {
-    exempt_agent(state, &live.agent_id, &live.uid).or_else(|| {
-        let now = agentmux_common::time::now_ms();
-        crate::backend::background_set::awaits_a_command(&state.mstore, &live.block_id, now).then_some("waits on a background command")
-    })
+    exempt_agent(state, &live.agent_id, &live.uid)
+        .or_else(|| {
+            let now = agentmux_common::time::now_ms();
+            crate::backend::background_set::awaits_a_command(&state.mstore, &live.block_id, now).then_some("waits on a background command")
+        })
+        .or_else(|| crate::backend::in_session_work::keeps_awake(&live.block_id, agentmux_common::time::now_ms_u64()))
 }
 
 /// [`exempt`] for the agent `uid`, whose slug (else its id) is `agent_id`: what a Kanban claim and
@@ -336,9 +338,8 @@ pub(crate) fn commit_total_gb() -> Option<f64> {
     None
 }
 
-/// What stopping one idle agent frees, in GB of commit: a `claude.exe` holds about 1 GB of private commit
-/// (`agents::runner::DEFAULT_AGENT_COMMIT_RESERVE_GB` has the measurement).
-const COMMIT_FREED_BY_ONE_STOP_GB: f64 = 1.0;
+/// What stopping one idle agent frees, in GB of commit, as measured (the figure's comment says where).
+const COMMIT_FREED_BY_ONE_STOP_GB: f64 = crate::agents::runner::MEASURED_AGENT_COMMIT_GB;
 
 /// Whether stopping one idle agent can bring commit use down to the limit. `Err` says how much has to go
 /// and that nothing was stopped, so a start that stops an agent for nothing is never made. With no total
@@ -350,7 +351,7 @@ fn one_stop_brings_commit_down(used_pct: f64, limit_pct: f64, total_gb: Option<f
         return Ok(());
     }
     Err(format!(
-        "capacity: memory commit is at {used_pct:.0}% (the limit is {limit_pct:.0}%): about {short_gb:.1} GB has to be freed and stopping one idle agent frees about {COMMIT_FREED_BY_ONE_STOP_GB:.0} GB, so no agent was stopped. Free memory (close programs or stop agents), then start it again"
+        "capacity: memory commit is at {used_pct:.0}% (the limit is {limit_pct:.0}%): about {short_gb:.1} GB has to be freed and stopping one idle agent frees about {COMMIT_FREED_BY_ONE_STOP_GB} GB, so no agent was stopped. Free memory (close programs or stop agents), then start it again"
     ))
 }
 

@@ -1200,6 +1200,7 @@ const AppQueryFields = (p: { node: FlowNode; update: (patch: Record<string, unkn
                 >
                     <option value="muxbus">MuxBus</option>
                     <option value="agents">{t("drone.query.agents")}</option>
+                    <option value="peer_agents">{t("drone.query.peerAgents")}</option>
                     <option value="agent">{t("drone.query.agent")}</option>
                     <option value="tasks">{t("drone.query.tasks")}</option>
                     <option value="lan_peers">{t("drone.query.lanPeers")}</option>
@@ -1208,6 +1209,9 @@ const AppQueryFields = (p: { node: FlowNode; update: (patch: Record<string, unkn
                     <option value="presence">{t("drone.node.queryPresence")}</option>
                 </NodeSelect>
             </NodeField>
+            <Show when={query() === "agents"}>
+                <NodeText node={p.node} update={p.update} label={t("drone.field.idleMinutes")} key="idle_minutes" description={t("drone.field.idleMinutesHint")} />
+            </Show>
             <Show when={query() === "agent"}>
                 <NodeAgent node={p.node} update={p.update} label={t("drone.field.agent")} key="agent" description={t("drone.field.agentHint")} />
             </Show>
@@ -1215,6 +1219,7 @@ const AppQueryFields = (p: { node: FlowNode; update: (patch: Record<string, unkn
                 <NodeText node={p.node} update={p.update} label={t("drone.field.holder")} key="holder" description={t("drone.field.holderHint")} />
                 <NodeText node={p.node} update={p.update} label={t("drone.field.state")} key="state" description={t("drone.field.stateHint")} />
                 <NodeText node={p.node} update={p.update} label={t("drone.field.prLink")} key="pr" description={t("drone.field.prLinkHint")} />
+                <NodeText node={p.node} update={p.update} label={t("drone.field.board")} key="board" description={t("drone.field.boardFilterHint")} />
             </Show>
             <Show when={query() === "jobs"}>
                 <NodeText node={p.node} update={p.update} label={t("drone.field.job")} key="job" description={t("drone.field.jobHint")} />

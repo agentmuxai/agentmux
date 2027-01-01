@@ -15,6 +15,7 @@ import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AgentSessionStats } from "./AgentSessionStats";
+import { contextDetails } from "./context-bandwidth";
 
 const archiveSession = vi.hoisted(() => vi.fn<(blockId: string) => Promise<void>>(async () => {}));
 const exportSession = vi.hoisted(() => vi.fn<(blockId: string) => Promise<void>>(async () => {}));
@@ -41,23 +42,40 @@ const baseProps = {
     label: "104k / 200k",
 };
 type Props = Parameters<typeof AgentSessionStats>[0];
+type ContextMountOptions = Partial<Props> & {
+    contextTokens?: number | null;
+    contextWindow?: number;
+    contextNote?: string;
+};
 
 const trigger = () => screen.getByRole("button", { name: /104k \/ 200k|104k ctx|label here/ });
 const openPanel = async () => {
     await userEvent.click(trigger());
     return await screen.findByRole("dialog", { name: "Session stats" });
 };
-const mount = async (over: Partial<Props> = {}) => {
-    render(() => <AgentSessionStats {...baseProps} {...over} />);
+const mount = async (over: ContextMountOptions = {}) => {
+    const tokens = over.contextTokens;
+    const details =
+        over.contextDetails ??
+        (tokens != null && tokens > 0
+            ? contextDetails(tokens, over.contextWindow, over.contextNote)
+            : over.contextNote
+                ? [{ text: over.contextNote, quiet: true }]
+                : undefined);
+    const { contextTokens: _tokens, contextWindow: _window, contextNote: _note, ...props } = over;
+    render(() => <AgentSessionStats {...baseProps} {...props} contextDetails={details} />);
     return await openPanel();
 };
 const rows = (panel: HTMLElement) =>
-    Object.fromEntries(
-        Array.from(panel.querySelectorAll(".agent-session-stats-row")).map((r) => [
+    Object.fromEntries([
+        ...(panel.querySelector(".agent-session-stats-context-details")
+            ? [["Context", panel.querySelector(".agent-session-stats-context-line")!.textContent ?? ""]]
+            : []),
+        ...Array.from(panel.querySelectorAll(".agent-session-stats-row")).map((r) => [
             r.querySelector(".agent-session-stats-key")!.textContent,
             r.querySelector(".agent-session-stats-val")!.textContent,
-        ])
-    );
+        ]),
+    ]);
 const valOf = (panel: HTMLElement, key: string) =>
     Array.from(panel.querySelectorAll(".agent-session-stats-row"))
         .find((r) => r.querySelector(".agent-session-stats-key")!.textContent === key)!
@@ -153,36 +171,34 @@ describe("the panel", () => {
 describe("the context row", () => {
     it("reads tokens over window with the share, rounded to a whole percent and never over 100", async () => {
         let panel = await mount({ contextTokens: 104_400, contextWindow: 200_000 });
-        expect(rows(panel).Context).toBe("104k / 200k (52%)");
+        expect(rows(panel).Context).toBe("Context window: 104,400 of 200,000 tokens (52%)");
         cleanup();
         panel = await mount({ contextTokens: 300_000, contextWindow: 200_000, label: "104k / 200k" });
-        expect(rows(panel).Context).toBe("300k / 200k (100%)");
+        expect(rows(panel).Context).toBe("Context window: 300,000 of 200,000 tokens (100%)");
         cleanup();
         panel = await mount({ contextTokens: 1_000, contextWindow: 200_000 });
-        expect(rows(panel).Context).toBe("1.0k / 200k (1%)");
+        expect(rows(panel).Context).toBe("Context window: 1,000 of 200,000 tokens (1%)");
     });
 
-    it("carries the note as hover text on the reading, and shows it under the rows", async () => {
+    it("shows the provenance note in the explanation", async () => {
         const panel = await mount({ contextTokens: 104_000, contextWindow: 200_000, contextNote: NOTE });
-        expect(valOf(panel, "Context").querySelector("[data-hover-tip]")!.getAttribute("data-hover-tip")).toBe(NOTE);
-        expect(panel.querySelector(".agent-session-stats-note")!.textContent).toBe(NOTE);
+        const lines = Array.from(panel.querySelectorAll(".agent-session-stats-context-line"));
+        const noteIndex = lines.findIndex((line) => line.textContent === NOTE);
+        const latestIndex = lines.findIndex((line) => line.textContent?.includes("The conversation sent to the model"));
+        expect(noteIndex).toBeGreaterThan(latestIndex);
         cleanup();
         const bare = await mount({ contextTokens: 104_000, contextWindow: 200_000 });
-        expect(bare.querySelector(".agent-session-stats-note")).toBeNull();
-        expect(valOf(bare, "Context").querySelector("[data-hover-tip]")).toBeNull();
+        expect(bare.querySelector(".agent-session-stats-context-line--quiet")).not.toHaveTextContent(NOTE);
     });
 
-    it("says the window is unknown when it is missing or not above zero, with the same hover text and note", async () => {
+    it("says the window is unknown when it is missing or not above zero", async () => {
         const one = await mount({ contextTokens: 1, contextWindow: undefined, label: "104k ctx" });
-        expect(rows(one).Context).toBe("1 (window unknown)");
+        expect(rows(one).Context).toBe("Context: 1 tokens (window unknown)");
         cleanup();
         for (const contextWindow of [undefined, 0, -5]) {
             const panel = await mount({ contextTokens: 104_000, contextWindow, contextNote: NOTE, label: "104k ctx" });
-            expect(rows(panel).Context, String(contextWindow)).toBe("104k (window unknown)");
-            expect(valOf(panel, "Context").querySelector("[data-hover-tip]")!.getAttribute("data-hover-tip")).toBe(
-                NOTE
-            );
-            expect(panel.querySelector(".agent-session-stats-note")!.textContent).toBe(NOTE);
+            expect(rows(panel).Context, String(contextWindow)).toContain("Context: 104,000 tokens (window unknown)");
+            expect(panel).toHaveTextContent(NOTE);
             cleanup();
         }
     });
@@ -190,8 +206,8 @@ describe("the context row", () => {
     it("shows no context row when there are no tokens in context, or only a note", async () => {
         for (const contextTokens of [undefined, null, 0, -1]) {
             const panel = await mount({ contextTokens, contextWindow: 200_000, contextNote: NOTE });
-            expect(rows(panel).Context, String(contextTokens)).toBeUndefined();
-            expect(panel.querySelector(".agent-session-stats-note")!.textContent).toBe(NOTE);
+            expect(panel.querySelector(".agent-session-stats-context-details")).not.toBeNull();
+            expect(panel).toHaveTextContent(NOTE);
             cleanup();
         }
         const panel = await mount({ contextTokens: 0, contextWindow: undefined });
@@ -200,13 +216,18 @@ describe("the context row", () => {
 
     it("follows the numbers as they change while open", async () => {
         const [tokens, setTokens] = createSignal<number | null>(104_000);
-        render(() => <AgentSessionStats {...baseProps} contextTokens={tokens()} contextWindow={200_000} />);
+        render(() => (
+            <AgentSessionStats
+                {...baseProps}
+                contextDetails={tokens() != null ? contextDetails(tokens()!, 200_000, undefined) : undefined}
+            />
+        ));
         const panel = await openPanel();
-        expect(rows(panel).Context).toBe("104k / 200k (52%)");
+        expect(rows(panel).Context).toContain("Context window: 104,000 of 200,000 tokens (52%)");
         setTokens(150_000);
-        expect(rows(panel).Context).toBe("150k / 200k (75%)");
+        expect(rows(panel).Context).toContain("Context window: 150,000 of 200,000 tokens (75%)");
         setTokens(null);
-        expect(rows(panel).Context).toBeUndefined();
+        expect(panel.querySelector(".agent-session-stats-context-details")).toBeNull();
     });
 });
 

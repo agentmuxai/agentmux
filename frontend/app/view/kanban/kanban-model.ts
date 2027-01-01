@@ -60,6 +60,9 @@ export class KanbanModel {
     readonly everything: Accessor<KanbanBoard | null>;
     /** The selected board's tasks, with every board's info and the agents. */
     readonly board: Accessor<KanbanBoard | null>;
+    /** Counts the reads of the queue, moved or not. */
+    readonly reads: Accessor<number>;
+    private readonly onRead: () => void;
     /** Why the last move or action was refused, or its detail failed to open: kept until the person dismisses
      *  it or the next action succeeds, so a poll or change-triggered read doesn't wipe the reason away. */
     readonly error: Accessor<string | null>;
@@ -73,6 +76,9 @@ export class KanbanModel {
     /** `selected` is the board the pane shows, by slug (none: the default board). */
     constructor(selected: Accessor<string | null | undefined> = () => null) {
         const [everything, setBoard] = createSignal<KanbanBoard | null>(null);
+        const [reads, setReads] = createSignal(0);
+        this.reads = reads;
+        this.onRead = () => void setReads((n) => n + 1);
         const [error, setError] = createSignal<string | null>(null);
         const [loadError, setLoadError] = createSignal<string | null>(null);
         this.everything = everything;
@@ -94,6 +100,7 @@ export class KanbanModel {
                     this.setLoadError(null);
                 },
                 onError: (e) => this.setLoadError(`Couldn't load the Kanban: ${String((e as Error)?.message ?? e)}`),
+                onRead: this.onRead,
                 pollMs: POLL_MS,
             });
         } else if (!visible && this.unfollow) {

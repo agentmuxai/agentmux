@@ -360,6 +360,7 @@ function RemoteBadge(props: { blockId: string; noHeader?: boolean }) {
                     <Tooltip
                         placement="bottom"
                         immediate
+                        keepOnPress
                         divClassName={`block-stats-badge remote ${shown()?.host ? "host" : ""} ${cpuClass()} ${props.noHeader ? "no-header" : ""}`}
                         content={<RemoteTooltip blockId={props.blockId} detail={d()} />}
                     >
@@ -437,6 +438,7 @@ function InlineChip(props: {
                 props.setDismissed(false);
                 props.setPinned(false);
             }}
+            onMouseDown={(e) => e.preventDefault()}
             onMouseLeave={() => props.setDismissed(false)}
             // Escape closes it even while the pointer is still over the badge (hover alone would keep it open):
             // the tooltip stays shut until the pointer leaves or the chip is focused again.
@@ -473,6 +475,7 @@ function LocalBadge(props: LocalBadgeProps) {
                     placement="bottom"
                     immediate
                     passive
+                    keepOnPress
                     forceOpen={inline() && !props.measuring && pinned()}
                     disable={props.measuring || dismissed()}
                     divClassName={`block-stats-badge ${inline() ? `inline ${form()}` : ""} ${cpuClass()} ${props.noHeader ? "no-header" : ""}`}

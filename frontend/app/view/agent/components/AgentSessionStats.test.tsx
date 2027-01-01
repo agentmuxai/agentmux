@@ -16,6 +16,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
 
 import { AgentSessionStats } from "./AgentSessionStats";
+import { contextDetails } from "./context-bandwidth";
 
 const archiveSession = vi.hoisted(() => vi.fn(async () => {}));
 const exportSession = vi.hoisted(() => vi.fn(async () => {}));
@@ -34,6 +35,7 @@ const baseProps = {
     providerId: "claude",
     ctxClass: "",
     label: "104k / 200k",
+    contextDetails: contextDetails(104_000, 200_000, undefined),
 };
 
 const openPanel = async () => {
@@ -54,18 +56,16 @@ describe("AgentSessionStats", () => {
     });
 
     it("renders the reading as a button and opens the popover on click", async () => {
-        render(() => <AgentSessionStats {...baseProps} contextTokens={104_000} contextWindow={200_000} />);
+        render(() => <AgentSessionStats {...baseProps} />);
         expect(screen.queryByRole("dialog")).toBeNull();
         const panel = await openPanel();
-        expect(panel).toHaveTextContent("104k / 200k (52%)");
+        expect(panel).toHaveTextContent("Context window: 104,000 of 200,000 tokens (52%)");
     });
 
     it("shows cumulative cost, turns and token totals with the cache share", async () => {
         render(() => (
             <AgentSessionStats
                 {...baseProps}
-                contextTokens={104_000}
-                contextWindow={200_000}
                 sessionTotals={{
                     cost_usd: 2.41,
                     num_turns: 37,
@@ -90,8 +90,6 @@ describe("AgentSessionStats", () => {
         render(() => (
             <AgentSessionStats
                 {...baseProps}
-                contextTokens={104_000}
-                contextWindow={200_000}
                 sessionTotals={{ input_tokens: 17_000_000, output_tokens: 46_000 }}
             />
         ));
@@ -106,22 +104,35 @@ describe("AgentSessionStats", () => {
         render(() => (
             <AgentSessionStats
                 {...baseProps}
-                contextTokens={104_000}
-                contextWindow={200_000}
-                contextNote="Window reported by the CLI for claude-sonnet-5-5."
+                contextDetails={contextDetails(104_000, 200_000, "Window reported by the CLI for claude-sonnet-5-5.")}
             />
         ));
         const panel = await openPanel();
         expect(panel).toHaveTextContent("Window reported by the CLI for claude-sonnet-5-5.");
     });
 
+    it("shows the latest-call quiet line only once when the provenance matches it", async () => {
+        render(() => (
+            <AgentSessionStats
+                {...baseProps}
+                contextDetails={contextDetails(104_000, 200_000, "The conversation sent to the model on its latest call.")}
+            />
+        ));
+        const panel = await openPanel();
+        expect(panel.textContent?.match(/The conversation sent to the model on its latest call\./g)).toHaveLength(1);
+    });
+
     it("shows the context alone, marked, when the window is unknown", async () => {
         render(() => (
-            <AgentSessionStats {...baseProps} label="104k ctx" contextTokens={104_000} contextWindow={undefined} />
+            <AgentSessionStats
+                {...baseProps}
+                label="104k ctx"
+                contextDetails={contextDetails(104_000, undefined, undefined)}
+            />
         ));
         await userEvent.click(screen.getByRole("button", { name: /104k ctx/ }));
         const panel = await screen.findByRole("dialog", { name: /session stats/i });
-        expect(panel).toHaveTextContent("104k (window unknown)");
+        expect(panel).toHaveTextContent("Context: 104,000 tokens (window unknown)");
         expect(panel).not.toHaveTextContent("%)");
     });
 
@@ -130,24 +141,30 @@ describe("AgentSessionStats", () => {
             <AgentSessionStats
                 {...baseProps}
                 blockAtom={block({ "session:line_count": 12_483, "session:total_cost_usd": 1.5 })}
-                contextTokens={104_000}
-                contextWindow={200_000}
+                contextDetails={contextDetails(104_000, 200_000, undefined)}
             />
         ));
         const panel = await openPanel();
-        const lead = panel.querySelectorAll(".agent-session-stats-val--lead");
-        expect(lead).toHaveLength(1);
-        expect(lead[0]).toHaveTextContent("104k / 200k (52%)");
-        expect(panel.querySelectorAll(".agent-session-stats-val").length).toBeGreaterThan(1);
+        const lead = panel.querySelector(".agent-session-stats-context-line")?.querySelectorAll("strong");
+        expect(lead).toHaveLength(2);
+        expect(panel.querySelector(".agent-session-stats-context-line")).toHaveTextContent(
+            "Context window: 104,000 of 200,000 tokens (52%)"
+        );
     });
 
     it("sets the context figure apart when the window is unknown too", async () => {
         render(() => (
-            <AgentSessionStats {...baseProps} label="104k ctx" contextTokens={104_000} contextWindow={undefined} />
+            <AgentSessionStats
+                {...baseProps}
+                label="104k ctx"
+                contextDetails={contextDetails(104_000, undefined, undefined)}
+            />
         ));
         await userEvent.click(screen.getByRole("button", { name: /104k ctx/ }));
         const panel = await screen.findByRole("dialog", { name: /session stats/i });
-        expect(panel.querySelector(".agent-session-stats-val--lead")).toHaveTextContent("104k (window unknown)");
+        expect(panel.querySelector(".agent-session-stats-context-line")).toHaveTextContent(
+            "Context: 104,000 tokens (window unknown)"
+        );
     });
 
     it("renders an em dash, not $0, when the provider reports no cost", async () => {
@@ -155,8 +172,7 @@ describe("AgentSessionStats", () => {
             <AgentSessionStats
                 {...baseProps}
                 providerId="codex"
-                contextTokens={104_000}
-                contextWindow={200_000}
+                contextDetails={contextDetails(104_000, 200_000, undefined)}
                 sessionTotals={{ num_turns: 4, input_tokens: 1_000, output_tokens: 500 }}
             />
         ));
@@ -166,7 +182,7 @@ describe("AgentSessionStats", () => {
     });
 
     it("stays open when an action button inside it is clicked", async () => {
-        render(() => <AgentSessionStats {...baseProps} contextTokens={104_000} contextWindow={200_000} />);
+        render(() => <AgentSessionStats {...baseProps} />);
         await openPanel();
         await userEvent.click(screen.getByRole("button", { name: /Archive/ }));
         await waitFor(() => expect(archiveSession).toHaveBeenCalledWith("block-1"));
@@ -178,8 +194,6 @@ describe("AgentSessionStats", () => {
             <AgentSessionStats
                 {...baseProps}
                 blockAtom={block({ "session:line_count": 10, "session:archived_at": 1_700_000_000_000 })}
-                contextTokens={104_000}
-                contextWindow={200_000}
             />
         ));
         await openPanel();
@@ -190,17 +204,17 @@ describe("AgentSessionStats", () => {
 
     it("hides session management for non-Claude providers", async () => {
         render(() => (
-            <AgentSessionStats {...baseProps} providerId="gemini" contextTokens={104_000} contextWindow={200_000} />
+            <AgentSessionStats {...baseProps} providerId="gemini" />
         ));
         const panel = await openPanel();
         // The stats themselves still render — only the actions are gated.
-        expect(panel).toHaveTextContent("104k / 200k");
+        expect(panel).toHaveTextContent("Context window: 104,000 of 200,000 tokens (52%)");
         expect(screen.queryByRole("button", { name: /Archive/ })).toBeNull();
         expect(screen.queryByRole("button", { name: /Export/ })).toBeNull();
     });
 
     it("closes on Escape", async () => {
-        render(() => <AgentSessionStats {...baseProps} contextTokens={104_000} contextWindow={200_000} />);
+        render(() => <AgentSessionStats {...baseProps} />);
         await openPanel();
         await userEvent.keyboard("{Escape}");
         await waitFor(() => expect(screen.queryByRole("dialog", { name: /session stats/i })).toBeNull());

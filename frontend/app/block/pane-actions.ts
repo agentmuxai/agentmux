@@ -23,7 +23,7 @@ import { t } from "@/app/i18n/i18n";
 const hint = (command: string): string | undefined => shortcutFor(command) || undefined;
 
 /** The side of the pane the new one opens on, in the order the menu shows them. */
-const SPLIT_DIRECTIONS = ["left", "right", "up", "down"] as const;
+const SPLIT_DIRECTIONS = ["up", "down", "left", "right"] as const;
 type SplitDirection = (typeof SPLIT_DIRECTIONS)[number];
 
 // ─── Copy / Paste helpers ─────────────────────────────────────────────────────
@@ -163,7 +163,7 @@ export type PaneMenuSection =
     | "viewItems" // viewModel.getBodyContextMenuItems()
     | "clipboard" // Copy / Paste
     | "copy" // Copy alone: the header menu leaves it out, as no text is ever selected there
-    | "split" // the split row: left, right, up, down
+    | "split" // the split row: up, down, left, right
     | "magnify" // Minimize to Header
     | "pin" // Pin to window tab / Unpin from window tab
     | "close" // Close Pane
@@ -176,8 +176,7 @@ interface PaneContextMenuOpts {
     onClose: () => void;
     /** "Pin to window tab" / "Unpin from window tab" (`pin-menu.ts`), for a docked pane; omit where the pane cannot be pinned. */
     pinItems?: ContextMenuItem[];
-    /** The view's own last rows (the agent's "More"): the menu's final group, with the Pin entry just above them instead of
-     *  among the pane actions. */
+    /** The view's own last rows (the agent's "More"). Pin rows move into a More submenu when one is present. */
     tail?: ContextMenuItem[];
     /**
      * Right-click coordinates in window-relative pixels. When supplied, the
@@ -245,13 +244,25 @@ export function buildPaneContextMenu(
     const split: ContextMenuItem[] = has("split") ? [splitRow(blockData)] : [];
 
     const pin = has("pin") ? (opts.pinItems ?? []) : [];
-    // With a view tail the pin sits directly above it, at the bottom of the menu.
-    const last = opts.tail?.length ? [...pin, ...opts.tail] : [];
+    const hasTail = Boolean(opts.tail?.length);
+    let last = hasTail ? [...opts.tail!] : [];
+    const tailItem = last.at(-1);
+    if (pin.length > 0 && tailItem?.submenu) {
+        last = [
+            ...last.slice(0, -1),
+            {
+                ...tailItem,
+                submenu: [...pin, ...(tailItem.submenu.length > 0 ? [{ type: "separator" as const }] : []), ...tailItem.submenu],
+            },
+        ];
+    } else if (hasTail) {
+        last = [...pin, ...last];
+    }
     const paneActions: ContextMenuItem[] = [
         ...(has("magnify") && opts.onMinimizeToHeader
             ? [{ label: t("paneMenu.minimizeToHeader"), icon: MENU_ICON.minimize, click: opts.onMinimizeToHeader }]
             : []),
-        ...(opts.tail?.length ? [] : pin),
+        ...(hasTail ? [] : pin),
         ...(has("close") ? [{ label: t("paneMenu.closePane"), icon: MENU_ICON.close, sublabel: hint("pane:close"), click: opts.onClose }] : []),
     ];
 

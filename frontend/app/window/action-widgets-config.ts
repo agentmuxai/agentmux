@@ -14,7 +14,7 @@
  */
 
 import { t } from "@/app/i18n/i18n";
-import { createBlock } from "@/store/block-layout-actions";
+import { createBlock, createNewPaneBlock } from "@/store/block-layout-actions";
 import { openOrFocusPaneByView } from "@/store/block-component-registry";
 import { isSingletonView } from "@/app/store/widget-singleton";
 import { getPaneTab } from "@/app/store/pane-tab-registry";
@@ -427,7 +427,8 @@ export async function openWidget(widget: WidgetConfigType, opts: { forceNew?: bo
         await openOrFocusPaneByView(view, blockdef, focus);
         return;
     }
-    createBlock(blockdef, widget.magnified);
+    if (widget.magnified) createBlock(blockdef, true);
+    else createNewPaneBlock(blockdef);
 }
 
 export function pinWidget(shortName: string, settings: Record<string, any>, wmap: Record<string, WidgetConfigType>) {

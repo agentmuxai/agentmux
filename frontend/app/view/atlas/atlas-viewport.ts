@@ -86,6 +86,16 @@ export function keepInPlace(
     return { ...view, x: view.x - (now.x - was.x) * view.k, y: view.y - (now.y - was.y) * view.k };
 }
 
+/** `view` moved no further than brings the map's `box` into a pane of `room`; the same object when it is in it already. */
+export function bringInto(view: Viewport, box: { x: number; y: number; w: number; h: number }, room: { w: number; h: number }): Viewport {
+    const MARGIN = 12;
+    const shift = (from: number, length: number, side: number) =>
+        from < MARGIN ? MARGIN - from : from + length > side - MARGIN ? Math.max(MARGIN - from, side - MARGIN - from - length) : 0;
+    const dx = shift(view.x + box.x * view.k, box.w * view.k, room.w);
+    const dy = shift(view.y + box.y * view.k, box.h * view.k, room.h);
+    return dx === 0 && dy === 0 ? view : { ...view, x: view.x + dx, y: view.y + dy };
+}
+
 /** Pixels a wheel "line" or "page" counts for, when a device reports its steps in them instead of pixels. */
 const LINE_PIXELS = 16;
 const PAGE_PIXELS = 400;

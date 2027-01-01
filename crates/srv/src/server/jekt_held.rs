@@ -507,7 +507,7 @@ pub(super) async fn replay_in_order(state: &AppState, row: HeldJekt) -> ReplayOu
         // Told `expired` only by the call that removed it unread: one the inbox marked read since was received.
         let removed = tokio::task::spawn_blocking(move || mstore.jekt_held_delete_unread(&id)).await.ok().and_then(Result::ok).unwrap_or(false);
         crate::backend::agent_resolve::record_uid_fallback("jekt.held_sender_expired");
-        if let Some(owed) = row.owed().filter(|_| removed) {
+        for owed in row.all_owed().into_iter().filter(|_| removed) {
             owed.send(crate::backend::jekt_receipts::State::Expired);
         }
         if removed {
@@ -710,7 +710,7 @@ async fn finish_delivered(state: &AppState, row: &HeldJekt) {
     crate::backend::reactive::start_wait::end_for_agent(&row.target_uid);
     remove_row(state, &row.request_id).await;
     crate::backend::agent_resolve::record_uid_fallback("jekt.held_delivered");
-    if let Some(owed) = row.owed() {
+    for owed in row.all_owed() {
         owed.send(crate::backend::jekt_receipts::State::Delivered);
     }
     // A held urgent resend that has now landed: the copies it replaced are told too.

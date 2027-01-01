@@ -44,7 +44,7 @@ describe("the Kanban's layers", () => {
     });
 
     it("keeps the board's layers inside the Kanban, so nothing in it is ordered against the pane", () => {
-        expect(/\.kanban \{[^}]*isolation:\s*isolate/.test(kanban)).toBe(true);
+        expect(/\.kanban-container \{[^}]*isolation:\s*isolate/.test(kanban)).toBe(true);
     });
 
     it("declares no raw z-index", () => {

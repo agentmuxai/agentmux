@@ -1,8 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The Atlas pane (atlas-view.tsx). The colours follow the Swarm: working in the error colour, waiting in the accent,
-// idle in the success colour, a limit or a sign-in in the warning colour, stopped muted.
+// The Atlas pane (atlas-view.tsx): where things stand. How its sections, cards and lines look is atlas-frames.scss.
 
 @use "../../mixins.scss";
 @use "../../element/menu-frame";
@@ -21,15 +20,15 @@
     // pane's `paneZoom` capability in atlas.tsx says it takes part).
     zoom: var(--pane-zoom, 1);
 
-    // The ring of a host (atlas-hosts.ts): hues that no state, line or selection uses (red is working, blue is waiting and
-    // the selection, green is idle, yellow and orange are a limit), so a ring is never taken for one of them. With more
-    // hosts than hues the line changes as well (dashed, dotted), and the host's name is on the node in words.
+    // A host's colour (atlas-hosts.ts): hues that no state, line or selection uses (red is working, pink waits on the person, blue
+    // is the selection, green is idle, yellow and orange are stuck), so it is never taken for one of them. With more hosts than
+    // hues the line changes as well (dashed, dotted), and the host's name is beside it in words.
     --atlas-host-1: var(--term-magenta);
     --atlas-host-2: var(--term-cyan);
     --atlas-host-3: color-mix(in oklch, var(--term-magenta) 50%, var(--term-blue));
 }
 
-// What says a host, on a node and in the legend: the colour and the line of its ring.
+// What says a host, on a section, a node and in the legend: its colour and its line.
 .atlas [data-host-colour="1"] {
     --atlas-host: var(--atlas-host-1);
 }
@@ -50,7 +49,7 @@
     --atlas-host-line: dotted;
 }
 
-// Each host's ring beside its name, in a row under the bar; only with more than one host.
+// By seat, each host's line beside its name, in a row under the bar; only with more than one host.
 .atlas-legend {
     display: flex;
     flex-wrap: wrap;
@@ -72,13 +71,10 @@
 
 .atlas-legend__ring {
     flex: none;
-    box-sizing: border-box;
     width: 18px;
-    height: 10px;
     // In the middle of the first line of the words beside it.
-    margin-top: calc((1lh - 10px) / 2);
-    border: 2px var(--atlas-host-line, solid) var(--atlas-host, var(--secondary-text-color));
-    border-radius: var(--radius-sm);
+    margin-top: calc(1lh / 2 - 1px);
+    border-bottom: 2px var(--atlas-host-line, solid) var(--atlas-host, var(--secondary-text-color));
 }
 
 .atlas-legend__line {
@@ -296,18 +292,14 @@
 .atlas-edge {
     fill: none;
     stroke: var(--secondary-text-color);
-    stroke-opacity: 0.55;
-    stroke-width: 1.5;
 
     &--spawned {
         stroke-dasharray: 4 3;
     }
 
-    // A further lead: a long dash, so it is not taken for the spawned line's short one or a task's dotted one, at 60% of the
-    // reports-to line's strength.
+    // A further lead: a long dash, so it is not taken for the spawned line's short one or a task's dotted one.
     &--also {
         stroke-dasharray: 8 5;
-        stroke-opacity: 0.33;
     }
 }
 
@@ -409,65 +401,21 @@
     flex-direction: column;
     justify-content: center;
     gap: 2px;
-    // Tight: the box is the size of its two lines (atlas-layout.ts NODE_H), with a little room at each side.
-    padding: 0 var(--space-1);
-    border: 1px solid var(--border-color);
-    border-left-width: 3px;
-    border-radius: var(--radius-sm);
-    // Always opaque: the message and task lines run behind the nodes and must not show through one (a faint copy runs over them, `.atlas-flows--over`).
-    --atlas-node-bg: var(--main-bg-color);
-    background: var(--atlas-node-bg);
+    // Always opaque (atlas-frames.scss): the message and task lines run behind the nodes and must not show through one (a faint copy
+    // runs over them, `.atlas-flows--over`).
     color: var(--main-text-color);
     font: inherit;
     text-align: left;
     cursor: pointer;
 
-    // The hover wash lies over the node's own colour, so it neither lets a line through nor takes the tint away.
-    &:hover {
-        background: linear-gradient(var(--hover-bg-color), var(--hover-bg-color)), var(--atlas-node-bg);
-    }
-
-    // Inside the border: an outer outline would cover the host ring or reach the next node's.
+    // Inside the border: outside it is the outline of an agent linked to the one in focus.
     &:focus-visible {
         @include mixins.focus-ring-inset(2px);
-    }
-
-    &--selected {
-        border-color: var(--accent-color);
-    }
-
-    // In the selection a fleet action reaches (or in the box being dragged): a tint and a tick, not the card's line.
-    &--picked {
-        border-color: var(--accent-color);
-        --atlas-node-bg: color-mix(in srgb, var(--accent-color) 16%, var(--main-bg-color));
     }
 
     // Its words are muted, not the node: it stays opaque.
     &--stale > * {
         opacity: 0.6;
-    }
-
-    &--working {
-        border-left-color: var(--error-text-color);
-    }
-
-    &--waiting {
-        border-left-color: var(--accent-color);
-    }
-
-    &--idle {
-        border-left-color: var(--success-text-color);
-    }
-
-    &--error,
-    &--limited,
-    &--signed_out {
-        border-left-color: var(--warning-text-color);
-    }
-
-    &--stopped {
-        border-left-color: var(--secondary-text-color);
-        opacity: 0.7;
     }
 
     // A container agent: its container is a dashed frame round the node, in the colour of the container's state
@@ -476,10 +424,10 @@
     &--container::after {
         content: "";
         position: absolute;
-        // The same distance from each edge: the left border is 2 px wider than the others. The distance is the
+        // The same distance from each edge: the left border is 3 px wider than the others. The distance is the
         // layout's (atlas-layout.ts CONTAINER_FRAME_OUT), which closes in with the gaps as the map is zoomed in.
         --out: var(--atlas-frame-out, 7px);
-        inset: calc(2px - var(--out)) calc(2px - var(--out)) calc(2px - var(--out)) calc(-1 * var(--out));
+        inset: calc(2px - var(--out)) calc(2px - var(--out)) calc(2px - var(--out)) calc(-1px - var(--out));
         border: 1px dashed var(--secondary-text-color);
         pointer-events: none;
     }
@@ -492,41 +440,6 @@
         border-color: var(--warning-text-color);
     }
 
-    // A container no agent uses: the frame with nothing in it.
-    &--orphan {
-        border-style: dashed;
-        border-left-width: 1px;
-        border-color: var(--secondary-text-color);
-    }
-
-    // The host's ring, outside the node's own border and the container's frame with a gap between, so the node's border,
-    // its state colour, the selection and the focus ring keep their meaning beside it. Its gap and width are the layout's
-    // (atlas-host-mark.tsx `ringVars`), which close in with the gaps as the map is zoomed in, so two neighbours' rings never
-    // meet. It is drawn only with more than one host.
-    &[data-host-colour]::before {
-        content: "";
-        position: absolute;
-        // The node's border is 1 px, 3 px at the left (the state's colour), and a pseudo element is placed from the padding box.
-        --ring-in: var(--atlas-ring-gap, 2px);
-        --ring-out: calc(var(--ring-in) + var(--atlas-ring-w, 2px));
-        inset: calc(-1px - var(--ring-out)) calc(-1px - var(--ring-out)) calc(-1px - var(--ring-out)) calc(-3px - var(--ring-out));
-        border: var(--atlas-ring-w, 2px) var(--atlas-host-line, solid) var(--atlas-host);
-        border-radius: var(--radius-sm);
-        pointer-events: none;
-    }
-
-    // A container agent's frame is in the way: the ring is outside it.
-    // Its width is the layout's (atlas-host-mark.tsx `containerRing`): the full width would reach half the gap between
-    // two nodes, and two container neighbours' rings would touch.
-    &--container[data-host-colour]::before {
-        --atlas-ring-w: var(--atlas-ring-w-container, 1px);
-        --ring-in: var(--atlas-ring-gap-container, max(var(--atlas-ring-gap, 2px), calc(var(--atlas-frame-out, 7px) - 2px)));
-    }
-
-    // A container no agent uses has a 1 px border all round.
-    &--orphan[data-host-colour]::before {
-        inset: calc(-1px - var(--ring-out));
-    }
 }
 
 .atlas-node__top {
@@ -612,10 +525,17 @@
         font-size: var(--atlas-name-size, var(--text-sm));
         line-height: 1.15;
     }
+}
 
-    .atlas-node__dot {
-        width: 11px;
-        height: 11px;
+:is(.atlas-node--compact, .atlas-frame--compact) .atlas-mark {
+    width: 11px;
+    height: 11px;
+
+    &--waiting,
+    &--stuck {
+        width: auto;
+        height: auto;
+        font-size: var(--text-base);
     }
 }
 
@@ -753,38 +673,6 @@ span.atlas-node__task {
 
 .atlas-node__muted {
     color: var(--secondary-text-color);
-}
-
-.atlas-node__dot {
-    flex: none;
-    width: 8px;
-    height: 8px;
-    border-radius: var(--radius-full);
-    background: var(--secondary-text-color);
-}
-
-.atlas-node--working .atlas-node__top > .atlas-node__dot,
-.atlas-node__dot.atlas-node--working {
-    background: var(--error-text-color);
-}
-
-.atlas-node--waiting .atlas-node__top > .atlas-node__dot,
-.atlas-node__dot.atlas-node--waiting {
-    background: var(--accent-color);
-}
-
-.atlas-node--idle .atlas-node__top > .atlas-node__dot,
-.atlas-node__dot.atlas-node--idle {
-    background: var(--success-text-color);
-}
-
-.atlas-node--error .atlas-node__top > .atlas-node__dot,
-.atlas-node--limited .atlas-node__top > .atlas-node__dot,
-.atlas-node--signed_out .atlas-node__top > .atlas-node__dot,
-.atlas-node__dot.atlas-node--error,
-.atlas-node__dot.atlas-node--limited,
-.atlas-node__dot.atlas-node--signed_out {
-    background: var(--warning-text-color);
 }
 
 .atlas-fold {

@@ -16,6 +16,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import { windowId } from "@/app/store/window-identity";
 import { createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { mergeOpenDefinitions, openAgentLocations, type OpenAgentLocation } from "../open-agent-panes";
+import { noteForeman } from "@/app/store/first-start-state";
 import { cachedDefinitions, rememberDefinitions } from "./picker-cache";
 
 /**
@@ -69,7 +70,10 @@ export function useAgentDefinitions(): [() => AgentDefinition[], () => boolean] 
             try {
                 const result = await RpcApi.ListAgentDefinitionsCommand(TabRpcClient);
                 if (!cancelled) setAgents((prev) => reuseUnchangedById(prev, result ?? []));
-                if (result) rememberDefinitions(result);
+                if (result) {
+                    rememberDefinitions(result);
+                    noteForeman(result.some((a) => a.seat?.role === "foreman"));
+                }
             } catch {
                 // silently ignore
             } finally {

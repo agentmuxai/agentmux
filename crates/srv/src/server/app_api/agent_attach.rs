@@ -68,8 +68,15 @@ pub(crate) fn tell_the_board(state: &AppState) {
 #[track_caller]
 pub(crate) fn set_stopped_by_agentmux(state: &AppState, block_id: &str, why: &str) {
     record_desired(&state.mstore, block_id, DESIRED_STOPPED, Some(why));
+    // Stopping its process unregistered it, which dropped its relay names: subscribe them again (`jekt_start`).
+    crate::muxbus::cloud_subscriber::live_names::registration_changed();
     crate::backend::blockcontroller::core::broadcast_block_update(&state.mstore, &state.event_bus, block_id);
     tell_the_board(state);
+}
+
+/// Whether the block records a stop AgentMux decided by itself.
+pub(crate) fn stopped_by_agentmux(block: &Block) -> bool {
+    desired_of(block).as_deref() == Some(DESIRED_STOPPED) && !obj::meta_get_string(&block.meta, META_STOPPED_BY_AGENTMUX, "").is_empty()
 }
 
 /// Whether the block records a stop that somebody chose: `stopped`, and not decided by AgentMux itself.

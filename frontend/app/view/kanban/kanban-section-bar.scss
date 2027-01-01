@@ -58,7 +58,7 @@
     white-space: normal;
     padding: 0 var(--space-2);
     border: 1px solid transparent;
-    border-radius: var(--radius-full);
+    border-radius: var(--radius-sm);
     color: var(--main-text-color);
     font-size: var(--text-xs);
     line-height: var(--leading-tight);
@@ -70,7 +70,7 @@
         flex: none;
         width: 0.6em;
         height: 0.6em;
-        border-radius: var(--radius-full);
+        border-radius: var(--radius-sm);
         background: var(--kanban-stage, var(--border-color));
     }
 

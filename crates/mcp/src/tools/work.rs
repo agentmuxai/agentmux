@@ -72,6 +72,7 @@ async fn run_work_enqueue(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String>
         }
     };
 
+    work_epics::check_points(arguments)?;
     let url = format!("{}/agentmux/work", local_url.trim_end_matches('/'));
     let body = serde_json::json!({
         "title": title,
@@ -92,6 +93,7 @@ async fn run_work_enqueue(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String>
         "ui_change": arguments.get("ui_change").and_then(|v| v.as_bool()),
         "board": arguments.get("board").and_then(|v| v.as_str()),
         "done_when": arguments.get("done_when").filter(|a| a.is_array()),
+        "epic": arguments.get("epic").and_then(|v| v.as_str()),
     });
     let resp = client.post(&url).header(AUTH_KEY_HEADER, auth_key).json(&body).send().await
         .map_err(|e| anyhow::anyhow!("work enqueue request failed: {e}"))?;
@@ -101,12 +103,16 @@ async fn run_work_enqueue(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String>
         anyhow::bail!("Tasks enqueue failed: HTTP {status} — {text}");
     }
     let v = serde_json::from_str::<Value>(&text).unwrap_or(serde_json::json!({}));
+    if let Some(made) = work_epics::made(&v) {
+        return Ok(made);
+    }
     let id = v.get("id").and_then(|x| x.as_str()).unwrap_or_default().to_string();
     let name = task_name(&v, &id);
     // srv adds a note when the target can't work now (limited or signed out): the task still waits.
     let wait = v.get("note").and_then(|n| n.as_str()).map(|n| format!(" Note: {n}")).unwrap_or_default();
     let wait = format!(
-        "{wait}{}{}",
+        "{wait}{}{}{}",
+        work_epics::line(&v),
         points_not_taken(arguments, &v),
         crate::tool_helpers::reminder_line(&v)
     );
@@ -234,7 +240,7 @@ async fn claim_answer(v: &Value, named: Option<&str>, self_id: &str, cx: &ToolCt
         Some(repo) => clone_behind::clone_line(repo, claim_workdir()).await,
         None => String::new(),
     };
-    Ok(claimed_text(v, &item, id, attempt, &clone) + &crate::tool_helpers::reminder_line(v))
+    Ok(claimed_text(v, &item, id, attempt, &clone) + &work_epics::line(v) + &crate::tool_helpers::reminder_line(v))
 }
 
 /// Where the agent's clones are looked for: its workspace (`AGENTMUX_AGENT_WORKDIR`), else this process's directory.
@@ -535,6 +541,7 @@ const MOVE_FIELDS: &[(&str, &[&str])] = &[
     ("review", &["edit"]),
     ("after", &["edit"]),
     ("done_when", &["edit"]),
+    ("epic", &["edit"]),
     ("target_agent", &["move", "start", "reassign"]),
     ("hold", &["move"]),
     ("rank", &["move"]),
@@ -603,7 +610,7 @@ async fn run_work_edit(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Resul
     };
     let text = arguments.get("text").or_else(|| arguments.get("reason")).and_then(|v| v.as_str()).unwrap_or("");
     let mut body = serde_json::json!({ "agent_id": self_id, "action": action, "id": id, "text": text });
-    for key in ["title", "payload", "kind", "priority", "repo", "review", "after", "hold", "rank", "confirm", "followers", "board", "drop_deps", "done_when"] {
+    for key in ["title", "payload", "kind", "priority", "repo", "review", "after", "hold", "rank", "confirm", "followers", "board", "drop_deps", "done_when", "epic"] {
         if let Some(v) = arguments.get(key).filter(|v| !v.is_null()) {
             body[key] = v.clone();
         }
@@ -645,7 +652,10 @@ async fn run_work_edit(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Resul
         let cleared = if v.get("target_cleared").and_then(|c| c.as_bool()) == Some(true) { " Its target agent is not on that board's agent list, so it is for anyone now." } else { "" };
         return Ok(format!("Task {from} moved to {to} (the original is closed pointing to it).{dropped}{cleared}"));
     }
-    Ok(format!("Task {}: {action} done.{}", shown_id(id), taken_with(&v)))
+    if let Some(done) = work_epics::edited(&v) {
+        return Ok(done);
+    }
+    Ok(format!("Task {}: {action} done.{}{}", shown_id(id), taken_with(&v), work_epics::note(&v)))
 }
 
 async fn run_work_list(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
@@ -664,6 +674,9 @@ async fn run_work_list(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     if !board.is_empty() {
         query.push(("board", board.to_string()));
     }
+    if let Some(epic) = arguments.get("epic").and_then(|v| v.as_str()) {
+        query.push(("epic", epic.to_string()));
+    }
     let resp = client
         .get(&url)
         .query(&query)
@@ -677,6 +690,12 @@ async fn run_work_list(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         anyhow::bail!("Tasks list failed: HTTP {status} — {text}");
     }
     let v: Value = serde_json::from_str(&text).unwrap_or(serde_json::json!({}));
+    if let Some(epics) = v.get("epics").and_then(Value::as_array) {
+        return Ok(work_epics::list_text(epics));
+    }
+    if v.get("epic_ref").is_some() {
+        return Ok(work_epics::text(&v));
+    }
     let items = v.get("items").and_then(|x| x.as_array()).cloned().unwrap_or_default();
     let note = v.get("note").and_then(|n| n.as_str()).map(|n| format!("\n{n}")).unwrap_or_default();
     if items.is_empty() {
@@ -739,13 +758,19 @@ async fn run_work_get(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
     if status == reqwest::StatusCode::NOT_FOUND {
+        if let Some(why) = work_epics::missing(&text) {
+            anyhow::bail!("Tasks get: {why} that you can see. Tasks list with epic: \"all\" shows yours.");
+        }
         anyhow::bail!("Tasks get: no task {} that you can see. Tasks list shows the ones on your boards.", shown_id(id));
     }
     if !status.is_success() {
         anyhow::bail!("Tasks get failed: HTTP {status} — {}", refusal_words(&text));
     }
     let v: Value = serde_json::from_str(&text).unwrap_or(serde_json::json!({}));
-    Ok(task_text(&v, id, agentmux_common::time::now_ms()))
+    if v.get("epic_ref").is_some() {
+        return Ok(work_epics::text(&v));
+    }
+    Ok(task_text(&v, id, agentmux_common::time::now_ms()) + &work_epics::line(&v))
 }
 
 /// A task's tokens (`GET /agentmux/work/:id/tokens`): where its tally went, as srv words it. Counts only, and only when asked.
