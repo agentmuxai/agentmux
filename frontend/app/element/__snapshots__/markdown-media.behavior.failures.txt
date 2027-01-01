@@ -24,7 +24,7 @@ fetchMediaRange C:/work/clips/huge.mp4 0-2097151 aborted=false
       "Open in the editor"
 Button am-media-card click
 openInEditorPaneOnScreen C:/work/clips/huge.mp4
-createBlock {"meta":{"view":"editor","file":"C:/work/clips/huge.mp4","editor:follow_folder":true}}
+createNewPaneBlock {"meta":{"view":"editor","file":"C:/work/clips/huge.mp4","editor:follow_folder":true}}
 io.disconnect
 -- over the cap at play
 IntersectionObserver rootMargin=600px 0px

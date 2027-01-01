@@ -8,7 +8,7 @@
  * `vendorInstallerRunnable` gets the button.
  */
 
-import { createBlock } from "@/app/store/block-layout-actions";
+import { createNewPaneBlock } from "@/app/store/block-layout-actions";
 import { atoms } from "@/app/store/global";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -58,7 +58,7 @@ export async function runVendorInstaller(provider: ProviderDefinition | undefine
     const command = runnableVendorCommand(provider, platform);
     if (!provider || !command) return false;
     try {
-        const blockid = await createBlock({ meta: vendorInstallerMeta(command, platform, provider.displayName) });
+        const blockid = await createNewPaneBlock({ meta: vendorInstallerMeta(command, platform, provider.displayName) });
         // The one start: forced, past the pane's own "not on start".
         await RpcApi.ControllerResyncCommand(TabRpcClient, { tabid: atoms.staticTabId(), blockid, forcerestart: true });
         return true;

@@ -10,7 +10,7 @@
 import { cleanup, fireEvent, render, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ createBlock: vi.fn(async () => "new-block") }));
+const h = vi.hoisted(() => ({ createNewPaneBlock: vi.fn(async () => "new-block") }));
 
 vi.mock("@/app/element/local-media", async () => {
     const actual = await vi.importActual<typeof import("@/app/element/local-media")>("@/app/element/local-media");
@@ -21,7 +21,7 @@ vi.mock("@/app/element/local-media", async () => {
         fetchMediaRange: async () => ({ blob: new Blob([new Uint8Array(8)]), total: 4_000_000 }),
     };
 });
-vi.mock("@/app/store/block-layout-actions", () => ({ createBlock: h.createBlock }));
+vi.mock("@/app/store/block-layout-actions", () => ({ createNewPaneBlock: h.createNewPaneBlock }));
 vi.mock("@/app/store/global", () => ({ openLink: () => {} }));
 vi.mock("@/app/util/editor-open", () => ({ openInEditorPaneOnScreen: async () => false }));
 vi.mock("@/app/element/tip", () => ({ tip: (text: string) => ({ "data-tip": text }) }));
@@ -33,7 +33,7 @@ let n = 0;
 
 beforeEach(() => {
     n = 0;
-    h.createBlock.mockClear();
+    h.createNewPaneBlock.mockClear();
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => `blob:g/${++n}`, revokeObjectURL: () => {} }));
     // jsdom has no media playback: only what the pane asks of the player is recorded.
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(function (this: HTMLMediaElement) {
@@ -68,7 +68,7 @@ describe("a click on an image of a message", () => {
             items: [{ path: "C:/work/shots/a.png", name: "a.png", alt: "", kind: "image" }],
             index: 0,
         });
-        expect(h.createBlock).not.toHaveBeenCalled();
+        expect(h.createNewPaneBlock).not.toHaveBeenCalled();
     });
 
     it("hands over the message's images and videos in reading order, and the place of the one clicked", async () => {

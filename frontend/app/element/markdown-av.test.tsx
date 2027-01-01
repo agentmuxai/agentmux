@@ -15,11 +15,11 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ fetch: vi.fn(), createBlock: vi.fn(async () => "b") }));
+const h = vi.hoisted(() => ({ fetch: vi.fn(), createNewPaneBlock: vi.fn(async () => "b") }));
 vi.mock("@/util/fetchutil", () => ({ fetch: (...a: unknown[]) => h.fetch(...a) }));
 vi.mock("@/util/endpoints", () => ({ getWebServerEndpoint: () => "http://srv" }));
 vi.mock("@/util/app-api", () => ({ getApi: () => ({ getAuthKey: () => "k" }) }));
-vi.mock("@/app/store/block-layout-actions", () => ({ createBlock: h.createBlock }));
+vi.mock("@/app/store/block-layout-actions", () => ({ createNewPaneBlock: h.createNewPaneBlock }));
 // No Editor pane on screen: a click opens a new one.
 vi.mock("@/app/util/editor-open", () => ({ openInEditorPaneOnScreen: async () => false }));
 
@@ -58,7 +58,7 @@ const rangeOf = (call: number) => ((h.fetch.mock.calls[call][1] as RequestInit).
 
 beforeEach(() => {
     h.fetch.mockReset();
-    h.createBlock.mockClear();
+    h.createNewPaneBlock.mockClear();
     urls = 0;
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => `blob:av/${++urls}`, revokeObjectURL: () => {} }));
     // jsdom has no media playback.
@@ -147,7 +147,7 @@ describe("video", () => {
         expect(c.querySelector(".am-media-play")).toBeNull();
         expect(c.querySelector(".am-media-card")!.textContent).toContain("300.0 MB");
         fireEvent.click(c.querySelector(".am-media-card")!);
-        await waitFor(() => expect(h.createBlock).toHaveBeenCalledWith({ meta: { view: "editor", file: "C:/work/big.mp4", "editor:follow_folder": true } }));
+        await waitFor(() => expect(h.createNewPaneBlock).toHaveBeenCalledWith({ meta: { view: "editor", file: "C:/work/big.mp4", "editor:follow_folder": true } }));
     });
 });
 
