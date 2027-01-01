@@ -41,7 +41,12 @@ pub(crate) async fn handle_work_act(
     if let Some(target) = body.get("target").cloned() {
         body["agent"] = target;
     }
-    match act_as(&state, body, &Actor::agent(&slug).with_uid(&uid)).await {
+    let (body, moved) = match super::work_epics::edit(&state, body, (&slug, &uid)) {
+        super::work_epics::Edited::Pass(body, moved) => (body, moved),
+        super::work_epics::Edited::Answer(status, answer) => return (status, Json(answer)).into_response(),
+    };
+    let done = act_as(&state, body, &Actor::agent(&slug).with_uid(&uid)).await;
+    match super::work_epics::after_move(done, moved) {
         Ok(v) => Json(v).into_response(),
         Err(e) => (StatusCode::CONFLICT, Json(json!({ "error": e }))).into_response(),
     }

@@ -173,4 +173,3 @@ Screen 1 (Claude, ChatGPT), the foreman, the greeting and its buttons, Skip and 
 - **§4:** sign-in, usage limit and network failures use the pane's existing failure rows, which have no "Use another AI" button yet. A button sends nothing while the person is signed out.
 - **§5:** "First start" is in the command palette's Help group. The My Agents link shows on a new install that skipped and has no foreman.
 - **Resume** (§5, last point) is slice 3.
-

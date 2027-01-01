@@ -34,7 +34,9 @@ const h = vi.hoisted(() => ({
 
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
-        KanbanListCommand: async () => {
+        KanbanListCommand: async (_c: unknown, req: { epics_only?: boolean }) => {
+            // The Epics view's own read (kanban-epics.test.tsx): no epics, and not part of what these pin.
+            if (req.epics_only) return {};
             h.log.push("rpc KanbanList");
             if (h.listFails) throw new Error("srv is down");
             return h.board;

@@ -10,7 +10,7 @@
 // errors, closes; a PR merges; a release ships it); the operator starts, answers, accepts and sends back
 // here.
 
-import { Show, type JSX } from "solid-js";
+import { Show, type JSX, type ParentProps } from "solid-js";
 
 import { CloseButton } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
@@ -19,6 +19,7 @@ import { AgentStrip, BoardArea, KanbanToolbar, OpenDrawer } from "./kanban-secti
 import { placedProps, withKanbanPlace } from "./kanban-place";
 import { createKanbanSection, type SectionProps } from "./kanban-section-state";
 import { KanbanBoardsPanel } from "./kanban-boards-panel";
+import { EpicsHead, EpicsList, NewEpic, PickedEpicBar } from "./kanban-epics-view";
 import { KanbanNewTask } from "./kanban-new-task";
 import { KanbanPendingDeletes } from "./kanban-pending-delete";
 import { KanbanUnmatchedPrsPanel } from "./kanban-unmatched-prs";
@@ -26,15 +27,24 @@ import { KanbanUnmatchedPrsPanel } from "./kanban-unmatched-prs";
 import "@/app/view/warden-shared/warden-manager-chrome.scss";
 import "./kanban.scss";
 
+/** A form of the view not shown is hidden, not removed, so what is typed in it stays. */
+const Held = (props: ParentProps<{ shown: boolean }>): JSX.Element => (
+    <div style={{ display: props.shown ? "contents" : "none" }}>{props.children}</div>
+);
+
 /** What the Kanban pane passes (kanban-props.ts); all but `visible` are optional, so the board also mounts alone. */
 export const KanbanSection = (props: SectionProps): JSX.Element => {
     // The window's Back and Forward walk this pane's open card and board (kanban-place.ts).
     const placed = placedProps(props);
     const s = withKanbanPlace(createKanbanSection(placed), placed);
+    // An opened epic's columns are shown as the Tasks view.
+    const columns = () => s.view() === "tasks" || !!s.pickedEpic();
     return (
         <div ref={s.bindContainer} class="kanban-container">
             <div class="warden-manager-body kanban">
+                <Show when={columns()} fallback={<EpicsHead s={s} />}>
                 <KanbanToolbar s={s} />
+                <PickedEpicBar s={s} />
 
                 <Show when={s.model.error() ?? s.model.loadError()}>
                     {(e) => (
@@ -54,13 +64,23 @@ export const KanbanSection = (props: SectionProps): JSX.Element => {
                     <KanbanBoardsPanel s={s} />
                 </Show>
 
-                <Show when={s.adding()}>
-                    <KanbanNewTask model={s.model} agents={s.agents()} board={s.selectedSlug()} onDone={() => s.setAdding(false)} />
                 </Show>
 
-                <AgentStrip s={s} />
+                <Show when={s.adding()}>
+                    <Held shown={columns() && !s.pickedEpic()}>
+                        <KanbanNewTask model={s.model} agents={s.agents()} board={s.selectedSlug()} onDone={() => s.setAdding(false)} />
+                    </Held>
+                </Show>
+                <Show when={s.addingEpic()}>
+                    <Held shown={!columns()}>
+                        <NewEpic s={s} onDone={() => s.setAddingEpic(false)} />
+                    </Held>
+                </Show>
 
-                <BoardArea s={s} />
+                <Show when={columns()} fallback={<EpicsList s={s} />}>
+                    <AgentStrip s={s} />
+                    <BoardArea s={s} />
+                </Show>
 
                 <OpenDrawer s={s} />
             </div>

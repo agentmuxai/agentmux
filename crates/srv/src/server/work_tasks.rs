@@ -913,6 +913,9 @@ pub(super) async fn handle_work_get(
     caller: Option<axum::Extension<Caller>>,
 ) -> (StatusCode, Json<Value>) {
     let none = || (StatusCode::NOT_FOUND, Json(json!({ "error": "no such task" })));
+    if let Some(num) = crate::backend::storage::work_epics::epic_num(&id) {
+        return super::work_epics::get(&state, num, &super::work_epics::asker(&state, caller.as_deref()));
+    }
     let id = resolve_id(&state, &id);
     if !sees_task(&state, caller.as_deref(), &id) {
         return none();
@@ -925,6 +928,7 @@ pub(super) async fn handle_work_get(
     let Ok(Some(task)) = state.work_store.work_board_get(&id) else { return none() };
     let mut v = serde_json::to_value(&task).unwrap_or_default();
     with_done_when(state.work_store.as_ref(), &task.item.id, &mut v);
+    super::work_epics::add_line(&state, &task.item.id, &super::work_epics::asker(&state, caller.as_deref()), &mut v);
     let history = state.work_store.work_events(&task.item.id, GET_HISTORY).unwrap_or_default();
     v["history"] = serde_json::to_value(history).unwrap_or_default();
     // The one line of the task's tokens (`Tasks get` shows it; the detail is `Tasks tokens`).

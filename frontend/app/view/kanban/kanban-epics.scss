@@ -1,0 +1,142 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// The Epics view (kanban-epics-view.tsx): the columns' framed sections, each epic a card in them.
+
+@use "../../mixins.scss";
+@use "../../element/ui/color-section";
+
+// The width at or under which a card is one column; the board's narrow width.
+$narrow: 760px;
+
+.kanban-epics {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.kanban-epics__space {
+    flex: 1 1 auto;
+}
+
+.kanban-epics__section {
+    @include color-section.framed-shares;
+    @include color-section.framed(var(--accent-color));
+
+    // A section keeps its height; the view scrolls.
+    flex: none;
+    gap: var(--space-2);
+    padding-bottom: var(--space-2);
+}
+
+.kanban-epics__head {
+    @include color-section.framed-head(var(--accent-color));
+
+    justify-content: flex-start;
+    margin: 0;
+    font-size: var(--text-sm);
+    text-transform: uppercase;
+}
+
+.kanban-epic {
+    @include color-section.framed-card(var(--kanban-epic-edge, var(--accent-color)));
+
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) minmax(0, 2.5fr);
+    gap: var(--space-2) var(--space-4);
+    align-items: center;
+    margin: 0 var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    cursor: pointer;
+
+    &:focus-visible {
+        @include mixins.focus-ring;
+    }
+
+    > * {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+}
+
+.kanban-epic__about,
+.kanban-epic__progress {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+}
+
+.kanban-epic__name {
+    font-weight: 700;
+}
+
+// Full ink, smaller: secondary colours don't read on every theme's card.
+.kanban-epic__dim {
+    font-size: var(--text-sm);
+}
+
+.kanban-epic__who {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.kanban-epic__bar {
+    display: flex;
+    gap: 2px;
+    height: 6px;
+    overflow: hidden;
+    border-radius: var(--radius-full);
+    background: color-mix(in srgb, var(--main-text-color) 18%, var(--main-bg-color));
+}
+
+// The owner list has its label above it: the buttons beside it line up with the list, not the label.
+.kanban-drawer__row.kanban-epics__add {
+    align-items: flex-end;
+
+    .ui-field {
+        padding-bottom: 0;
+    }
+}
+
+.kanban-epic__bar-done {
+    background: var(--success-color);
+}
+
+.kanban-epic__bar-doing {
+    background: var(--accent-color);
+}
+
+.kanban-epic__counts,
+.kanban-epic__line {
+    font-size: var(--text-sm);
+}
+
+// What waits on the person, marked and coloured as on a card in Needs you (`.kanban-card__reason`).
+.kanban-epic__line--waits {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-1);
+    color: color-mix(in srgb, var(--kanban-stage-needs) 55%, var(--main-text-color));
+}
+
+.kanban-epics__picked {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.kanban-epics__picked-name {
+    font-weight: 700;
+}
+
+@container kanban (max-width: #{$narrow}) {
+    .kanban-epic {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

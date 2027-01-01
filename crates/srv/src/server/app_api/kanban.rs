@@ -468,7 +468,27 @@ fn list_agent_colors(mstore: &Store, tasks: &[BoardTask], regs: &[AgentRegistrat
     agent_colors
 }
 
+/// The Epics view's own read, so that a board that loads never hides epics that didn't.
+async fn list_epics(state: &AppState) -> Result<Value, String> {
+    let (work, mstore) = (state.work_store.clone(), state.mstore.clone());
+    tokio::task::spawn_blocking(move || {
+        let mut read = crate::server::work_epics::person_list(&work)?;
+        // An owner's colour, running or not: the board carries colours only for the agents on its tasks.
+        for epic in read["epics"].as_array_mut().into_iter().flatten() {
+            if let Some(color) = epic["owner_uid"].as_str().and_then(|uid| color_of(&mstore, uid)) {
+                epic["owner_color"] = Value::String(color);
+            }
+        }
+        Ok(read)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
+    if data.get("epics_only").and_then(Value::as_bool).unwrap_or(false) {
+        return list_epics(state).await;
+    }
     let regs = state.reactive_handler.list_agents();
     // One board's tasks: the one named, else the default board's. `all` is every board.
     let board_key = data.get("board").and_then(Value::as_str).map(str::trim).filter(|b| !b.is_empty()).map(str::to_string);
@@ -999,6 +1019,9 @@ pub(crate) async fn act_as(state: &AppState, data: Value, actor: &Actor) -> Resu
     if !actor.is_operator && matches!(req.action.as_str(), "create" | "track") {
         return Err(format!("{}: file a task with Tasks enqueue and take it with claim", req.action));
     }
+    if !actor.is_operator && req.action.starts_with("epic_") {
+        return Err(format!("{}: an agent works with epics through Tasks", req.action));
+    }
     // An agent decides on a task in review through its own routes, which record the agent
     // (and its own work); here the decision would be recorded as the operator's.
     if !actor.is_operator && matches!(req.action.as_str(), "accept" | "send_back") {
@@ -1035,6 +1058,8 @@ pub(crate) async fn act_as(state: &AppState, data: Value, actor: &Actor) -> Resu
     let act = act_steps::Act { state, req: &req, actor, regs: &regs, text: &text, now };
     let out: Value = match req.action.as_str() {
         "create" => act.create()?,
+        "epic_create" => act.epic_create()?,
+        "epic_take_out" => act.epic_take_out()?,
         "edit" => act.edit()?,
         "move" => act.move_task()?,
         "start" => act.start().await?,
