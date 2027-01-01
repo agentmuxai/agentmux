@@ -10572,7 +10572,7 @@
     "takeoverRequest.apps": "It may use only: {{apps}}",
     "takeoverRequest.reason": "{{agent}} says: {{reason}}",
     "takeoverRequest.note": "After a 3-second countdown your mouse and keyboard do nothing, for at most {{minutes}} min, and every screen is marked. Press Esc to take back control at once.",
-    "takeoverRequest.limits": "Ctrl+Alt+Del always works. Control ends if the screen locks or a window running as administrator comes to the front.",
+    "takeoverRequest.limits": "Ctrl+Alt+Del always works. Control ends if the screen locks or a window running as administrator comes to the front. It blocks your input; it does not restrict what other programs do.",
     "takeoverRequest.give": "Give control for {{minutes}} min",
     "desktopRequest.title": "{{agent}} wants to control {{app}}",
     "desktopRequest.window": "Window: {{title}}",

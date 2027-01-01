@@ -70,7 +70,7 @@ pub(crate) fn remember_target(request_id: &str, target: GrantTarget) {
 
 /// The person pressed Stop on the agent in `block_id`: nothing already asked for may bring its
 /// access back.
-fn forget_pane(block_id: &str) {
+pub(super) fn forget_pane(block_id: &str) {
     TARGETS.lock().unwrap_or_else(|e| e.into_inner()).retain(|(_, t)| t.block_id != block_id);
 }
 

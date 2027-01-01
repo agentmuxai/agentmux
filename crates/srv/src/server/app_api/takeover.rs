@@ -283,6 +283,7 @@ fn ended(state: &AppState, ask: &Asked, reason: EndReason) {
             g.stop(&ask.block_id);
             g.tell_stopped(&ask.agent);
         });
+        desktop::forget_pane(&ask.block_id);
     }
     desktop::publish(state);
     desktop::tell(

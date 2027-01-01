@@ -1,8 +1,8 @@
 # SPEC: Full control: an agent takes the mouse and keyboard until the person presses Esc
 
-**Status:** proposed — the Windows build ships with this document; macOS and Linux remain.
+**Status:** active — PR #11981 builds Windows; macOS and Linux remain.
 **Date:** 2026-12-31
-**Author:** Manoz@Area54
+**Author:** Manoz
 **Builds on:** [`SPEC_DESKTOP_DRIVING_2026_10_20.md`](SPEC_DESKTOP_DRIVING_2026_10_20.md) (the `Desktop` tool: a grant per app, blocklist, limits, Stop, audit). Windows only today.
 
 ## 1. What the person gets

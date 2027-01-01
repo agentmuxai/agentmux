@@ -18,13 +18,14 @@ version = "0.60.104"
 [profile.dev]
 debug = "line-tables-only"
 
+# The overlays are painted pixel by pixel while a watchdog waits.
+[profile.dev.package.agentmux-takeover]
+opt-level = 3
+
 # The crypto crates run optimised in dev and test builds. Unoptimised, one ed25519 signature check costs milliseconds, so the tests that
 # sign and verify chains (user_sync members: 85 to 93 s for one test on CI, 2026-12-09) are the slowest of the Rust suite, and the vault
 # tests that derive a key take about 0.24 s each; optimised, the same work is far less. Only these small leaf crates, so the build costs little;
 # our own code stays unoptimised and debuggable.
-# The overlays are painted pixel by pixel while a watchdog waits.
-[profile.dev.package.agentmux-takeover]
-opt-level = 3
 [profile.dev.package.ed25519-dalek]
 opt-level = 3
 [profile.dev.package.curve25519-dalek]
