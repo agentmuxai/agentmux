@@ -189,7 +189,7 @@
             width: 4px;
             height: 12px;
             margin-right: 4px;
-            border-radius: 2px;
+            border-radius: var(--radius-sm);
         }
 
         .connection-name {
