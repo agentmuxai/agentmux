@@ -436,8 +436,8 @@ export interface PaneTabTooltipProps<T> {
     /** The task the agent holds ("#12 Title"), and how full its context is ("41% of context"): more lines of its card. */
     getTooltipTask?: (tab: T) => string | undefined;
     getTooltipContext?: (tab: T) => string | undefined;
-    /** Whether the agent can start a turn now (no usage limit, no refused sign-in): only then does the card say it is idle. */
-    getTooltipIdle?: (tab: T) => boolean;
+    /** The agent's resting state for the card; unavailable agents return nothing. */
+    getTooltipState?: (tab: T) => "idle" | "stopped" | "crashed" | null;
 }
 
 /** The tooltip's body when the pill has a detail, a seat or a progress state to show; else its plain text. */
@@ -457,11 +457,11 @@ export function pillTooltipContent<T>(
             <Show
                 when={progressInfo()}
                 fallback={
-                    <Show when={where && props.getTooltipIdle?.(props.tab)}>
-                        <div class="pane-tab-tip-state" data-state="idle" data-testid="pane-tab-tip-state">
+                    <Show when={where && props.getTooltipState?.(props.tab)}>
+                        {(state) => <div class="pane-tab-tip-state" data-state={state()} data-testid="pane-tab-tip-state">
                             <span class="pane-tab-tip-dot" aria-hidden="true" />
-                            {t("pane.tab.tip.idle")}
-                        </div>
+                            {t(`pane.tab.tip.${state()}`)}
+                        </div>}
                     </Show>
                 }
             >

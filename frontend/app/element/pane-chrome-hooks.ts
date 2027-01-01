@@ -35,6 +35,7 @@ import { waitsForSignIn } from "@/app/store/agent-sign-in";
 import { unavailableOfMeta } from "@/app/store/agent-unavailable";
 import { contextReadingFromMeta } from "@/app/store/agent-pane-state/context-reading";
 import { readSeatMeta, seatTooltipLine } from "@/app/agent-model/seat-format";
+import { restingState } from "@/app/view/swarm/swarm-model-facts";
 import {
     closeBlockInStack,
     mergeableDocumentPanes,
@@ -434,13 +435,14 @@ export function tabTaskOf(id: string): string | undefined {
  * lifted, or a refused sign-in, has no progress line either, and reads as unavailable, not idle. srv's runtime row is asked
  * too: a launch that stopped at sign-in stores no failure on the block.
  */
-export function tabIdleOf(id: string): boolean {
+export type PaneTabAgentState = "idle" | "stopped" | "crashed";
+
+export function tabAgentStateOf(id: string): PaneTabAgentState | null {
     const meta = blockMeta(id);
-    if (meta?.view !== "agent") return false;
+    if (meta?.view !== "agent") return null;
     const state = sharedAgentRuntime().rowOfBlock(id)?.state;
-    if (state === "stopped" || state === "error") return false;
-    if (waitsForSignIn(meta, state) || state === "limited") return false;
-    return unavailableOfMeta(meta, false, Date.now()) === null;
+    if (waitsForSignIn(meta, state) || state === "limited" || unavailableOfMeta(meta, false, Date.now()) !== null) return null;
+    return restingState(id) ?? "idle";
 }
 
 /** How full an agent tab's context window is, for its hover card ("41% of context"); undefined when the window is not known. */

@@ -15,7 +15,7 @@
     "getTooltipAge",
     "getTooltipContext",
     "getTooltipDetail",
-    "getTooltipIdle",
+    "getTooltipState",
     "getTooltipModel",
     "getTooltipOff",
     "getTooltipSeat",
