@@ -36,9 +36,17 @@ export function restoresLastWindow(opts: {
     view: string | null | undefined;
     /** A reload found its own window again. */
     reattached: boolean;
+    /** This page is reloading, even when its old row is already gone. */
+    reloading?: boolean;
 }): boolean {
     const open = opts.otherLiveWindows ?? opts.windowIds?.length ?? 0;
-    return !opts.reattached && !opts.workspaceId && !opts.view && open === 0;
+    return (
+        !opts.reattached &&
+        !opts.reloading &&
+        !opts.workspaceId &&
+        !opts.view &&
+        open === 0
+    );
 }
 
 /** The host's open windows that count as one beside `own`: not a floating pane, which stays open after the

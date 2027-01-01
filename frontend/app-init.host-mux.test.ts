@@ -680,21 +680,52 @@ describe("initHostMux — no window yet (cold start)", () => {
 });
 
 describe("initHostNewWindow — its workspace is gone", () => {
-    it("drops the deleted workspace id and creates a usable replacement", async () => {
+    it("on reload drops a confirmed-deleted workspace id and creates one usable replacement", async () => {
         h.api.isMainWindow.mockResolvedValue(false);
         h.api.getWindowLabel.mockResolvedValue("child");
         window.history.replaceState({}, "", "/?workspaceId=ws-deleted");
-        h.CreateWindow
-            .mockRejectedValueOnce(new Error("CreateWindow: workspace not found: ws-deleted"))
-            .mockResolvedValueOnce(win({ oid: "win-new", workspaceid: "ws-new" }));
+        vi.mocked(previousWindowId).mockReturnValue("old-window");
+        h.GetWorkspace
+            .mockResolvedValueOnce(null)
+            .mockResolvedValueOnce(workspace({ oid: "ws-new", activetabid: "tab-new" }));
 
-        await run(() => h.CreateWindow.mock.calls.length >= 2);
+        await run();
 
-        expect(h.CreateWindow).toHaveBeenCalledTimes(2);
-        expect(h.CreateWindow.mock.calls[0].slice(0, 3)).toEqual([null, "ws-deleted", "main"]);
-        expect(h.CreateWindow.mock.calls[1].slice(0, 3)).toEqual([null, "", "main"]);
+        expect(h.CreateWindow).toHaveBeenCalledTimes(1);
+        expect(h.CreateWindow.mock.calls[0].slice(0, 3)).toEqual([null, "", "main"]);
         expect(initOpts().windowId).toBe("win-new");
         expect(h.showStartupError).not.toHaveBeenCalled();
+    });
+
+    it("keeps the workspace id when the reload workspace read fails", async () => {
+        h.api.isMainWindow.mockResolvedValue(false);
+        h.api.getWindowLabel.mockResolvedValue("child");
+        window.history.replaceState({}, "", "/?workspaceId=ws-unknown");
+        vi.mocked(previousWindowId).mockReturnValue("old-window");
+        h.GetWorkspace.mockRejectedValueOnce(new Error("workspace read failed"));
+        h.CreateWindow.mockRejectedValueOnce(new Error("create with stale workspace"));
+
+        const out = await run();
+
+        expect(h.CreateWindow).toHaveBeenCalledTimes(1);
+        expect(h.CreateWindow.mock.calls[0].slice(0, 3)).toEqual([null, "ws-unknown", "main"]);
+        expect(h.showStartupError).toHaveBeenCalled();
+        expect(out.error).toBeInstanceOf(h.StartupFailureHandled);
+    });
+
+    it("does not recover a tear-off whose workspace has been deleted", async () => {
+        h.api.isMainWindow.mockResolvedValue(false);
+        h.api.getWindowLabel.mockResolvedValue("child");
+        window.history.replaceState({}, "", "/?workspaceId=ws-deleted");
+        vi.mocked(previousWindowId).mockReturnValue(undefined);
+        h.CreateWindow.mockRejectedValueOnce(new Error("workspace deleted"));
+
+        const out = await run();
+
+        expect(h.CreateWindow).toHaveBeenCalledTimes(1);
+        expect(h.CreateWindow.mock.calls[0].slice(0, 3)).toEqual([null, "ws-deleted", "main"]);
+        expect(h.showStartupError).toHaveBeenCalled();
+        expect(out.error).toBeInstanceOf(h.StartupFailureHandled);
     });
 });
 

@@ -473,6 +473,8 @@ async function initHostNewWindow(seedView?: string | null, seedMeta?: Record<str
         );
         tlog("GetClientData", t);
 
+        const previousId = previousWindowId();
+        const search = new URLSearchParams(window.location.search);
         // A reload of this window re-attaches to its own row (reload-window-id.ts).
         t = performance.now();
         const reattached = await reattachableWindow(clientData.windowids, currentWindowLabel(), windowRow, workspaceRow);
@@ -481,11 +483,25 @@ async function initHostNewWindow(seedView?: string | null, seedMeta?: Record<str
         // Pass it to CreateWindow so the backend reuses the existing workspace+tab
         // instead of creating a blank one.
         const replaced = reattached ? undefined : await replacedWindow(clientData.windowids, windowRow, workspaceRow);
-        const tearOffWsId =
-            new URLSearchParams(window.location.search).get("workspaceId") || replaced?.workspaceid || "";
-        if (tearOffWsId) {
+        const requestedWorkspaceId = search.get("workspaceId") || replaced?.workspaceid || "";
+        let workspaceId = requestedWorkspaceId;
+        if (!reattached && previousId && requestedWorkspaceId) {
+            // A reload can outlive the workspace it was showing. A successful
+            // missing read is the only case where it may become a fresh window;
+            // a failed read keeps the original id for CreateWindow.
+            try {
+                if (!(await workspaceRow(requestedWorkspaceId))) {
+                    workspaceId = "";
+                }
+            } catch (error) {
+                getApi().sendLog(
+                    `[initCefNewWindow] Could not confirm workspace ${requestedWorkspaceId}: ${formatDescribedError(describeError(error))}`
+                );
+            }
+        }
+        if (workspaceId) {
             getApi().sendLog(
-                `[initCefNewWindow] ${replaced ? `recreated in place of window ${replaced.oid}` : "tear-off"} workspaceId=${tearOffWsId}`
+                `[initCefNewWindow] ${replaced ? `recreated in place of window ${replaced.oid}` : "tear-off"} workspaceId=${workspaceId}`
             );
         }
         if (reattached) getApi().sendLog(`[initCefNewWindow] reload: re-attached to window ${reattached.oid}`);
@@ -505,9 +521,10 @@ async function initHostNewWindow(seedView?: string | null, seedMeta?: Record<str
         const restoreLast = restoresLastWindow({
             windowIds: clientData.windowids,
             otherLiveWindows,
-            workspaceId: tearOffWsId,
+            workspaceId,
             view: seedView ?? new URLSearchParams(window.location.search).get("initialView"),
             reattached: !!reattached,
+            reloading: previousId != null,
         });
         if (restoreLast) getApi().sendLog("[initCefNewWindow] no window open: restoring the workspace's last window");
         const createWindow = (workspaceId: string) => withTimeout(
@@ -520,7 +537,7 @@ async function initHostNewWindow(seedView?: string | null, seedMeta?: Record<str
                 seedMeta ?? undefined,
                 // A reload keeps this window's own theme and opacity; a recreated
                 // window takes those of the one it replaces.
-                previousWindowId() ?? replaced?.oid,
+                previousId ?? replaced?.oid,
                 anotherWindowOpening
             ),
             // A restore can wait for the last close and its agents' teardown.
@@ -531,14 +548,7 @@ async function initHostNewWindow(seedView?: string | null, seedMeta?: Record<str
         if (reattached) {
             newWindow = reattached;
         } else {
-            try {
-                newWindow = await createWindow(tearOffWsId);
-            } catch (error) {
-                const described = formatDescribedError(describeError(error));
-                if (!tearOffWsId || !described.includes("CreateWindow: workspace not found:")) throw error;
-                getApi().sendLog(`[initCefNewWindow] Dropping deleted workspace ${tearOffWsId}`);
-                newWindow = await createWindow("");
-            }
+            newWindow = await createWindow(workspaceId);
         }
         tlog("CreateWindow", t);
         rememberWindowId(newWindow.oid);

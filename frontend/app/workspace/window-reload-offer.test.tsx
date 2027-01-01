@@ -57,6 +57,16 @@ describe("WindowReloadOffer", () => {
         expect(document.activeElement).toBe(screen.getByRole("button", { name: "Reload" }));
     });
 
+    it("closes a floating pane instead of reloading it", async () => {
+        const close = vi.fn();
+        render(() => <WindowReloadOffer reason={() => "gone-floating"} onDismiss={() => {}} onAction={close} />);
+
+        const button = screen.getByRole("button", { name: "Close window" });
+        button.click();
+        expect(close).toHaveBeenCalledTimes(1);
+        expect(reloadWindow).not.toHaveBeenCalled();
+    });
+
     it("offers Dismiss only for the errors, which do not take themselves back", () => {
         const onDismiss = vi.fn();
         const [reason, setReason] = createSignal<ReloadOfferReason | null>("tabs");

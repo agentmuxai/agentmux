@@ -39,4 +39,8 @@ describe("restoresLastWindow", () => {
     it("keeps its own window on a reload", () => {
         expect(restoresLastWindow({ ...plain, reattached: true })).toBe(false);
     });
+
+    it("does not restore an old session while replacing a deleted reload window", () => {
+        expect(restoresLastWindow({ ...plain, reloading: true })).toBe(false);
+    });
 });
