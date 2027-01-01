@@ -307,7 +307,6 @@ const client = (over: Record<string, unknown> = {}) => ({ oid: "client-1", windo
 const win = (over: Record<string, unknown> = {}) => ({
     oid: "win-1",
     workspaceid: "ws-1",
-    meta: { "host:label": "main", ...((over.meta as Record<string, unknown> | undefined) ?? {}) },
     ...over,
 });
 const workspace = (over: Record<string, unknown> = {}) => ({
@@ -465,17 +464,35 @@ describe("initHostMux — the happy path", () => {
         expect(initOpts().windowId).toBe("win-a");
     });
 
-    it("on reload uses the remembered row even when a floating window is first", async () => {
+    it("on reload uses the unlabelled remembered row even when a floating window is first", async () => {
         vi.mocked(previousWindowId).mockReturnValue("win-main");
-        const remembered = win({ oid: "win-main", meta: { "host:label": "main" } }) as unknown as MuxWindow;
-        vi.mocked(reattachableWindow).mockResolvedValue(remembered);
         h.GetClientData.mockResolvedValueOnce(client({ windowids: ["win-floating", "win-main"] }));
+        h.GetWindow.mockImplementation(async (id: string) =>
+            id === "win-floating"
+                ? win({ oid: id, meta: { "host:label": "floating" } })
+                : win({ oid: id })
+        );
 
         await run();
 
-        expect(vi.mocked(reattachableWindow)).toHaveBeenCalled();
         expect(initOpts().windowId).toBe("win-main");
+        expect(h.CreateWindow).not.toHaveBeenCalled();
         expect(vi.mocked(rememberWindowId)).toHaveBeenCalledWith("win-main");
+    });
+
+    it("uses an unlabelled row after a floating row when there is no remembered id", async () => {
+        vi.mocked(previousWindowId).mockReturnValue(undefined);
+        h.GetClientData.mockResolvedValueOnce(client({ windowids: ["win-floating", "win-main"] }));
+        h.GetWindow.mockImplementation(async (id: string) =>
+            id === "win-floating"
+                ? win({ oid: id, meta: { "host:label": "floating" } })
+                : win({ oid: id })
+        );
+
+        await run();
+
+        expect(vi.mocked(reattachableWindow)).not.toHaveBeenCalled();
+        expect(initOpts().windowId).toBe("win-main");
     });
 
     it("uses the labelled main row when there is no remembered id", async () => {
@@ -489,7 +506,6 @@ describe("initHostMux — the happy path", () => {
 
         await run();
 
-        expect(vi.mocked(reattachableWindow)).not.toHaveBeenCalled();
         expect(initOpts().windowId).toBe("win-main");
     });
 
@@ -506,9 +522,22 @@ describe("initHostMux — the happy path", () => {
         expect(initOpts().windowId).toBe("win-main");
     });
 
+    it("does not fall back to the first row after a later row read fails", async () => {
+        vi.mocked(previousWindowId).mockReturnValue(undefined);
+        h.GetClientData.mockResolvedValueOnce(client({ windowids: ["win-other", "win-gone"] }));
+        h.GetWindow.mockImplementation(async (id: string) => {
+            if (id === "win-gone") throw new Error("window closed");
+            return win({ oid: id, meta: { "host:label": "other" } });
+        });
+
+        const out = await run();
+
+        expect(out.error).toBeInstanceOf(h.StartupFailureHandled);
+        expect(h.CreateWindow).not.toHaveBeenCalled();
+    });
+
     it("on reload creates a plain row when its row is gone but other windows remain", async () => {
         vi.mocked(previousWindowId).mockReturnValue("win-main");
-        vi.mocked(reattachableWindow).mockResolvedValue(undefined);
         h.GetClientData.mockResolvedValueOnce(client({ windowids: ["win-floating"] }));
         h.GetWindow.mockImplementation(async (id: string) =>
             id === "win-floating"
@@ -521,6 +550,19 @@ describe("initHostMux — the happy path", () => {
         expect(h.CreateWindow).toHaveBeenCalledWith(null, "", "main");
         expect(h.reopenRestoredWindows).not.toHaveBeenCalled();
         expect(initOpts().windowId).toBe("win-new");
+    });
+
+    it("fails a reload when every window row read fails without creating a row", async () => {
+        vi.mocked(previousWindowId).mockReturnValue("win-main");
+        h.GetWindow.mockReturnValue(never());
+
+        const out = await run(() => h.GetWindow.mock.calls.length >= 1);
+        await advance(4999);
+        expect(out.done).toBe(false);
+        await advance(1, () => out.done);
+
+        expect(out.error).toBeInstanceOf(h.StartupFailureHandled);
+        expect(h.CreateWindow).not.toHaveBeenCalled();
     });
 
     it("does not reopen the last session's windows when this one already has a window", async () => {

@@ -197,32 +197,14 @@ async function findWindow(tlog: StartupTlog): Promise<{ clientData: Client; wind
     );
     tlog("GetClientData", t);
 
-    const reloading = previousWindowId() != null;
-    const hasOpenWindows = (clientData.windowids?.length ?? 0) > 0;
-    let windowId: string | undefined;
-    let windowData: MuxWindow | undefined;
-
-    if (reloading) {
-        const reattached = await reattachableWindow(
-            clientData.windowids,
-            currentWindowLabel(),
-            windowRow,
-            workspaceRow,
-            currentWindowLabel() === "main"
-        );
-        if (reattached) return { clientData, windowData: reattached };
-    }
-
-    if (hasOpenWindows) {
+    const rememberedId = previousWindowId();
+    const reloading = rememberedId != null;
+    const windowIds = clientData.windowids ?? [];
+    if (windowIds.length > 0) {
         t = performance.now();
-        const inspected = await findOpenWindowWithLabel(clientData.windowids, currentWindowLabel());
+        const windowData = await findOpenWindow(windowIds, rememberedId, reloading);
         tlog("GetWindow", t);
-        if (inspected.labelled) return { clientData, windowData: inspected.labelled };
-
-        if (!reloading && inspected.first) {
-            windowData = inspected.first;
-            windowId = inspected.first.oid;
-        }
+        if (windowData) return { clientData, windowData };
     }
 
     // If no windows exist, create one. This is the genuine cold-start
@@ -232,69 +214,77 @@ async function findWindow(tlog: StartupTlog): Promise<{ clientData: Client; wind
     // on a truly first-ever launch. Pass `restoreIfAvailable: true` so
     // srv replays the last-session snapshot if one was saved on close,
     // instead of always seeding the hardcoded default 3-pane layout.
-    if (!windowId) {
+    if (windowIds.length === 0) {
         t = performance.now();
-        const restoreIfAvailable = !hasOpenWindows;
-        const newWindow = restoreIfAvailable
-            ? await withTimeout(
-                  WindowService.CreateWindow(null, "", currentWindowLabel(), true),
-                  RPC_TIMEOUT,
-                  "CreateWindow"
-              )
-            : await withTimeout(WindowService.CreateWindow(null, "", currentWindowLabel()), RPC_TIMEOUT, "CreateWindow");
-        tlog(restoreIfAvailable ? "CreateWindow (no windows)" : "CreateWindow (fallback)", t);
-        windowId = newWindow.oid;
-        if (restoreIfAvailable) {
-            // The last session's other windows come back too, once this one is up.
-            void reopenRestoredWindows();
-        } else {
-            windowData = newWindow;
-        }
-    }
-
-    // Verify window exists
-    t = performance.now();
-    if (!windowData) {
-        windowData = await withTimeout(
-            retryTransient(() => WindowService.GetWindow(windowId)),
+        const windowData = await withTimeout(
+            WindowService.CreateWindow(null, "", currentWindowLabel(), true),
+            RPC_TIMEOUT,
+            "CreateWindow"
+        );
+        tlog("CreateWindow (no windows)", t);
+        // The last session's other windows come back too, once this one is up.
+        void reopenRestoredWindows();
+        t = performance.now();
+        const readBack = await withTimeout(
+            retryTransient(() => WindowService.GetWindow(windowData.oid)),
             RPC_TIMEOUT,
             "GetWindow"
         );
         tlog("GetWindow", t);
+        if (readBack) return { clientData, windowData: readBack };
+
+        t = performance.now();
+        const fallback = await withTimeout(WindowService.CreateWindow(null, "", currentWindowLabel()), RPC_TIMEOUT, "CreateWindow");
+        tlog("CreateWindow (fallback)", t);
+        return { clientData, windowData: fallback };
     }
 
-    if (!windowData) {
-        t = performance.now();
-        windowData = await withTimeout(WindowService.CreateWindow(null, "", currentWindowLabel()), RPC_TIMEOUT, "CreateWindow");
-        tlog("CreateWindow (fallback)", t);
-        windowId = windowData.oid;
-    }
+    // A reload with no usable row must not ask srv to restore into a new
+    // window: other rows are still open, so this is a plain replacement.
+    t = performance.now();
+    const windowData = await withTimeout(WindowService.CreateWindow(null, "", currentWindowLabel()), RPC_TIMEOUT, "CreateWindow");
+    tlog("CreateWindow (fallback)", t);
     return { clientData, windowData };
 }
 
-/** Find an already-open row owned by this renderer's host label. */
-async function findOpenWindowWithLabel(
+/** Find this renderer's open row without rereading any candidate. */
+async function findOpenWindow(
     windowIds: string[] | undefined,
-    label: string
-): Promise<{ first: MuxWindow | undefined; labelled: MuxWindow | undefined }> {
-    let first: MuxWindow | undefined;
-    let firstRead = false;
-    let lastReadError: unknown;
+    rememberedId: string | undefined,
+    reloading: boolean
+): Promise<MuxWindow | undefined> {
+    const rows = new Map<string, MuxWindow>();
+    let firstReadError: unknown;
     for (const id of windowIds ?? []) {
         try {
             const candidate = await windowRow(id);
-            if (candidate && !firstRead) {
-                first = candidate;
-                firstRead = true;
-            }
-            if (candidate?.meta?.["host:label"] === label) return { first, labelled: candidate };
+            if (candidate) rows.set(id, candidate);
         } catch (error) {
             // A row can disappear between GetClientData and GetWindow.
-            lastReadError = error;
+            firstReadError ??= error;
         }
     }
-    if (!first && lastReadError) throw lastReadError;
-    return { first, labelled: undefined };
+
+    const remembered = rememberedId ? rows.get(rememberedId) : undefined;
+    const rememberedLabel = remembered?.meta?.["host:label"];
+    if (remembered && (!rememberedLabel || rememberedLabel === "main") && remembered.workspaceid) {
+        try {
+            if (await workspaceRow(remembered.workspaceid)) return remembered;
+        } catch (error) {
+            firstReadError ??= error;
+        }
+    }
+
+    const labelled = [...rows.values()].find((row) => row.meta?.["host:label"] === "main");
+    if (labelled) return labelled;
+
+    const unlabelled = [...rows.values()].find((row) => !row.meta?.["host:label"]);
+    if (unlabelled) return unlabelled;
+
+    const first = windowIds?.[0] ? rows.get(windowIds[0]) : undefined;
+    if (firstReadError) throw firstReadError;
+    if (!reloading && first) return first;
+    return undefined;
 }
 
 /** The window's workspace; a window whose workspace is missing is closed and made again. */
