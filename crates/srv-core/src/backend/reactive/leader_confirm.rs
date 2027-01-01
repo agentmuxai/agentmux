@@ -97,21 +97,26 @@ pub fn may_confirm(message: &Waiting<'_>, who: &Parties) -> Result<(), Refused> 
     if !who.caller_is_lead {
         return Err(Refused::NotTheLead);
     }
+    // TRUST-38: A lead cannot confirm its own message.
     if who.caller_is_sender || who.lead_is_sender {
         return Err(Refused::OwnMessage);
     }
+    // TRUST-42: A lead cannot confirm a message when a check of it failed, or when it is not known whether one did.
     if let Some(failed) = message.failed.filter(|failed| failed.any()) {
         return Err(Refused::CheckFailed(failed));
     }
+    // TRUST-37: A lead cannot confirm a message whose label is proven, failed or another person's.
     if !CONFIRMABLE_TRUST.contains(&message.trust) {
         return Err(Refused::PersonKeeps);
     }
     if message.failed.is_none() {
         return Err(Refused::ChecksUnknown);
     }
+    // TRUST-39: A lead cannot confirm a message that declares a release, a deployment, spending or deleting a secret.
     if names_an_action(message.action) || message.asks_credential {
         return Err(Refused::SensitiveClass);
     }
+    // TRUST-40: A lead cannot confirm a message whose sender AgentMux has no record of.
     if !message.sender_matched {
         return Err(Refused::NoRecord);
     }

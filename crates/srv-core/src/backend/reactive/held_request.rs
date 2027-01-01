@@ -32,6 +32,7 @@ pub fn request_from_held(row: &HeldJekt) -> InjectionRequest {
         delivery_tier: Some(if matches!(row.delivery_tier.as_str(), "lan" | "wan") { row.delivery_tier.clone() } else { "host".to_string() }),
         ..Default::default()
     };
+    // TRUST-34: A held message from another computer comes back with the result of its sender check.
     if row.delivery_tier == "wan" {
         let wan: serde_json::Value = serde_json::from_str(&row.wan_json).unwrap_or_default();
         req.restore_wan(wan["verified"] == true, serde_json::from_value(wan["instance"].clone()).ok());
@@ -179,6 +180,7 @@ pub fn held_marker_of(req: InjectionRequest, row: &HeldJekt, files: Option<&File
     let (req, sanitized, effective_tier, requires_stop) = decision(req);
     let delivery_tier = req.delivery_tier.as_deref().unwrap_or("host");
     let body = if requires_stop {
+        // TRUST-35: The inbox shows a stopped message without its text.
         WITHHELD_BODY.to_string()
     } else {
         crate::backend::reactive::sanitize::with_body_notes(&sanitized, delivery_tier, &req)

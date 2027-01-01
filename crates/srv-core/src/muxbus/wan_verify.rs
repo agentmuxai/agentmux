@@ -131,6 +131,7 @@ impl WanVerdict {
             WanCheckFailure::RecordMismatch => "wan_record_mismatch",
             WanCheckFailure::BadSignature => "wan_sig_invalid",
         };
+        // TRUST-13: A relay signature more than 2,100 seconds old proves nothing.
         Self { verified: f.verdict(), instance: None, reason: Some(reason), detail: None, agent_key: None, instance_key: None }
     }
 }
@@ -480,6 +481,7 @@ async fn check_agent_instance_pin(
         crate::backend::pin_seen::note("wan", agent, channel);
         return PinCheck::Allowed;
     }
+    // TRUST-17: Over the relay, a message from an install that is neither this one nor the one the name is pinned to fails its check.
     let _ = wan.agent_instance_pin_note_conflict(agent, channel, &record.instance_id, hint, now);
     PinCheck::Mismatch(format!(
         "pinned to {}, this came from {}",

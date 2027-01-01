@@ -18,6 +18,7 @@ import {
     isScanPath,
     isSourcePath,
     lexSource,
+    longInFunctions,
     longBlocks,
     narrationRule,
     normalizeComment,
@@ -292,6 +293,26 @@ describe("gateFile", () => {
         expect(gateFile(info, new Set([1])).errors).toEqual([]);
     });
 
+});
+
+describe("longInFunctions", () => {
+    const long = (indent) => Array.from({ length: 8 }, (_, i) => `${indent}// reason ${i}`).join("\n");
+    const text = `fn a() {\n${long("    ")}\n    one();\n}\n\n${long("")}\n#[inline]\nfn b() {\n    two();\n}\n`;
+    const at = (line) => longInFunctions("a.rs", text, new Set([line])).map((b) => b.line);
+
+    it("lists the old long comments in and above the changed function, and no other's", () => {
+        expect(at(10)).toEqual([2]);
+        expect(at(22)).toEqual([13]);
+        expect(at(12), "a line between them").toEqual([]);
+    });
+
+    it("counts a function that only loses lines, and not the one beside it", () => {
+        const cut = (after) => longInFunctions("a.rs", text, new Set(), [after]).map((b) => b.line);
+        expect(cut(10)).toEqual([2]);
+        expect(cut(11), "after the end of a()").toEqual([]);
+        const { hunks } = parseDiff("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -11,2 +10,0 @@\n-    x();\n-    y();\n");
+        expect(hunks.map((h) => [h.added.length, h.at])).toEqual([[0, 10]]);
+    });
 });
 
 describe("longBlocks", () => {
