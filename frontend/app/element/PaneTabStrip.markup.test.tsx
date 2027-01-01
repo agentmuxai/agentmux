@@ -156,4 +156,31 @@ describe("PaneTabStrip markup", () => {
         expect(header.classList.contains("pane-header--foreign-hover")).toBe(false);
         expect(v.container.querySelector(".pane-tab--incoming")).toBeNull();
     });
+
+    it("reveals an incoming pill in an overflowing strip and restores its scroll position on leave", async () => {
+        const v = render(() => (
+            <PaneTabStrip
+                tabs={TABS.slice(0, 2)}
+                activeId="a"
+                getId={(t: T) => t.id}
+                getLabel={(t: T) => t.label}
+                onActivate={vi.fn()}
+                paneKey="pane-self"
+                onReceiveForeignTab={vi.fn()}
+            />
+        ));
+        const config = dropTargetCalls[0];
+        const strip = v.container.querySelector<HTMLElement>(".pane-tab-strip")!;
+        const scrollIntoView = vi.fn();
+        strip.scrollLeft = 17;
+
+        config.onDragEnter({ source: { data: { type: paneTabItemType, blockId: "x", label: "delta", sourceNodeId: "other" } } });
+        const incoming = strip.querySelector<HTMLElement>(".pane-tab--incoming")!;
+        incoming.scrollIntoView = scrollIntoView;
+        await Promise.resolve();
+        expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+
+        config.onDragLeave();
+        expect(strip.scrollLeft).toBe(17);
+    });
 });

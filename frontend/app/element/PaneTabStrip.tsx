@@ -373,7 +373,29 @@ function AddButton<T>(props: { strip: PaneTabStripProps<T> }): JSX.Element {
 export function PaneTabStrip<T>(props: PaneTabStripProps<T>): JSX.Element {
     const s: StripState = createStripState(props);
 
-    const { foreignHover, highlighting, flash, incoming, highlightStrip } = useForeignTabDrop(props, () => s.refs.strip);
+    const { foreignHover, incoming } = useForeignTabDrop(props, () => s.refs.strip);
+    let restoredScrollLeft: number | undefined;
+    createEffect(() => {
+        const strip = s.refs.strip;
+        const active = foreignHover();
+        const label = incoming();
+        if (!strip || !active || !label) {
+            if (!active && restoredScrollLeft !== undefined) {
+                (outerStripScroller(strip)?.el ?? strip).scrollLeft = restoredScrollLeft;
+                restoredScrollLeft = undefined;
+            }
+            return;
+        }
+        const scrollBox = outerStripScroller(strip)?.el ?? strip;
+        if (restoredScrollLeft === undefined) restoredScrollLeft = scrollBox.scrollLeft;
+        queueMicrotask(() => {
+            if (!foreignHover()) return;
+            const incomingTab = strip.querySelector<HTMLElement>(".pane-tab--incoming");
+            if (incomingTab && typeof incomingTab.scrollIntoView === "function") {
+                incomingTab.scrollIntoView({ block: "nearest", inline: "nearest" });
+            }
+        });
+    });
 
     useStripWidthAnimation({
         stripEl: () => s.refs.strip,
@@ -391,9 +413,6 @@ export function PaneTabStrip<T>(props: PaneTabStripProps<T>): JSX.Element {
         <div
             class="pane-tab-strip"
             classList={{
-                "pane-tab-strip--foreign-hover": highlighting() && highlightStrip(),
-                "pane-tab-strip--no-blink": highlighting() && highlightStrip() && flash() === "steady",
-                "pane-tab-strip--no-invert": highlighting() && highlightStrip() && flash() === "plain",
                 "has-more-left": s.edges.moreLeft() && !s.edges.fadeless(),
                 "has-more-right": s.edges.moreRight() && !s.edges.fadeless(),
                 "pane-tab-strip--flush-left": s.edges.flushLeft(),

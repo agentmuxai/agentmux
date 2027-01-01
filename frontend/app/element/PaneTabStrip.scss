@@ -150,16 +150,6 @@
         mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
     }
 
-    // Cross-pane drop-to-append hover (SPEC_PANE_TAB_DRAG_AND_DROP_2026_09_19.md
-    // §3.4) — a pill dragged from a DIFFERENT pane is hovering this strip,
-    // about to be appended as a new tab here on drop. Only applied when this
-    // strip IS the drop zone — a strip not hosted in a Pane header row.
-    // Header-hosted strips (every pane, via PaneHeaderTabStrip) highlight the
-    // whole header instead; see `.pane-header--foreign-hover` below. Same
-    // Window Tab treatment either way (drop-feedback.scss).
-    &--foreign-hover {
-        @include drop.drop-target-hover-budgeted(".pane-tab-strip--no-blink", ".pane-tab-strip--no-invert");
-    }
 }
 
 // Same drop-to-append hover as above, on the Pane header row: a pill that would join this pane's

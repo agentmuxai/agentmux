@@ -249,10 +249,7 @@ describe("useForeignTabDrop", () => {
         expect(dropTargetCalls).toHaveLength(0);
     });
 
-    it("keeps the incoming pill without applying hover classes to a header", async () => {
-        let mockTime = 1000;
-        const perfSpy = vi.spyOn(performance, "now").mockImplementation(() => mockTime);
-
+    it("keeps the incoming pill over a header without highlight state", async () => {
         let state: any;
         let headerEl: HTMLElement | undefined;
 
@@ -267,19 +264,14 @@ describe("useForeignTabDrop", () => {
             />
         ));
 
-        // Area > EXEMPT_AREA_PX2 (10,912 px²) so budget applies
         headerEl!.getBoundingClientRect = () => ({
             left: 0, top: 0, right: 400, bottom: 50, width: 400, height: 50, x: 0, y: 0, toJSON: () => {},
         });
 
-        // Since highlightEl (headerEl) !== stripEl, highlightStrip flips to false
-        expect(state.highlightStrip()).toBe(false);
         expect(dropTargetCalls).toHaveLength(1);
 
         const registration = dropTargetCalls[0];
 
-        // A tab over a header gets the incoming pill without a flash.
-        mockTime = 1000;
         registration.onDragEnter({
             source: { data: { type: paneTabItemType, blockId: "t2", sourceNodeId: "pane-2", label: "Foreign" } },
             location: { current: { input: { clientX: 10, clientY: 10 } } },
@@ -287,35 +279,10 @@ describe("useForeignTabDrop", () => {
 
         await Promise.resolve();
         expect(state.foreignHover()).toBe(true);
-        expect(state.highlighting()).toBe(false);
-        expect(headerEl!.classList.contains("pane-header--foreign-hover")).toBe(false);
-        expect(headerEl!.classList.contains("pane-header--no-blink")).toBe(false);
-        expect(headerEl!.classList.contains("pane-header--no-invert")).toBe(false);
 
-        // Drag leave clears hover classes
         registration.onDragLeave();
         await Promise.resolve();
         expect(state.foreignHover()).toBe(false);
-        expect(headerEl!.classList.contains("pane-header--foreign-hover")).toBe(false);
-        expect(headerEl!.classList.contains("pane-header--no-blink")).toBe(false);
-        expect(headerEl!.classList.contains("pane-header--no-invert")).toBe(false);
-
-        perfSpy.mockRestore();
-    });
-
-    it("keeps highlightStrip true when strip is not in a header", () => {
-        let state: any;
-        render(() => (
-            <TestHarness
-                noHeader
-                tabs={[{ id: "t1" }]}
-                getId={(t: any) => t.id}
-                paneKey="pane-1"
-                onReceiveForeignTab={vi.fn()}
-                onReady={(s: any) => { state = s; }}
-            />
-        ));
-        expect(state.highlightStrip()).toBe(true);
     });
 
     it("canDropForeign: checks item type, multi-tabs delegation, and single tab source pane rules", () => {
@@ -707,7 +674,6 @@ describe("useForeignTabDrop", () => {
         });
         await Promise.resolve();
         expect(state.foreignHover()).toBe(true);
-        expect(state.highlighting()).toBe(false);
         expect(headerEl!.classList.contains("pane-header--foreign-hover")).toBe(false);
 
         // Pointer moves over body (y=100 > 40): the incoming pill and header feedback clear.

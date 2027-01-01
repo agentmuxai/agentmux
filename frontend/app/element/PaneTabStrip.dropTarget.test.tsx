@@ -287,7 +287,7 @@ describe("PaneTabStrip — cross-pane drop target (§3.4)", () => {
         expect(dropTargetCalls[0].element).toBe(strip);
     });
 
-    it("highlights the strip itself in that fallback, since it IS the drop zone", async () => {
+    it("keeps the strip unhighlighted in that fallback", async () => {
         const { container } = render(() => (
             <div class="some-pane-content">
                 <PaneTabStrip
@@ -304,7 +304,7 @@ describe("PaneTabStrip — cross-pane drop target (§3.4)", () => {
         const strip = container.querySelector(".pane-tab-strip")!;
         dropTargetCalls[0].onDragEnter();
         await Promise.resolve();
-        expect(strip.classList.contains("pane-tab-strip--foreign-hover")).toBe(true);
+        expect(strip.classList.contains("pane-tab-strip--foreign-hover")).toBe(false);
     });
 });
 
