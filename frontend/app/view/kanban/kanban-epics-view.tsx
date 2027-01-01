@@ -184,7 +184,7 @@ function EpicCard(props: Part & { epic: KanbanEpic; byId: ReadonlyMap<string, Ka
         return uid && color ? { ...s.agentColors(), [uid]: color } : s.agentColors();
     };
     // The strip at the left is the owner's colour, and the accent with no owner (kanban-epics.scss).
-    const edge = () => agentColor(owner(), e().owner_uid || undefined, colors());
+    const edge = () => agentColor(owner(), e().owner_uid || undefined, colors(), "identity");
     return (
         <div
             class="kanban-epic"
