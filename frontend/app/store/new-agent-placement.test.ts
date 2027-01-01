@@ -4,7 +4,12 @@ const h = vi.hoisted(() => ({
     treeReducer: vi.fn(),
     createBlockService: vi.fn((..._args: unknown[]) => Promise.resolve("new-1")),
     focused: null as { id: string; data: { blockId: string } } | null,
+    targetNode: null as { id: string; minimized?: boolean } | null,
     rect: undefined as { width: number; height: number } | undefined,
+    magnifiedNodeId: undefined as string | undefined,
+    floatRequested: false,
+    openFloating: vi.fn(() => Promise.resolve("floating-1")),
+    notePaneOpen: vi.fn(),
 }));
 
 vi.mock("@/layout/index", () => ({
@@ -13,7 +18,8 @@ vi.mock("@/layout/index", () => ({
         getNodeRectById: () => h.rect,
         gapSizePx: () => 3,
         treeReducer: h.treeReducer,
-        getNodeByBlockId: (blockId: string) => (blockId === "anchor" ? { id: "node-1" } : undefined),
+        getNodeByBlockId: (blockId: string) => (blockId === "anchor" ? h.targetNode : undefined),
+        treeState: { get magnifiedNodeId() { return h.magnifiedNodeId; } },
     }),
     LayoutTreeActionType: { InsertNode: "insert", SplitHorizontal: "sh", SplitVertical: "sv", ReplaceNode: "replace" },
     newLayoutNode: () => ({}),
@@ -21,8 +27,11 @@ vi.mock("@/layout/index", () => ({
 vi.mock("@/layout/lib/types", () => ({}));
 vi.mock("./services", () => ({ ObjectService: { CreateBlock: (...args: unknown[]) => h.createBlockService(...args) } }));
 vi.mock("./shortcuts-recent", () => ({ recordBlockOpened: vi.fn() }));
-vi.mock("./pane-open-marks", () => ({ notePaneOpen: vi.fn() }));
-vi.mock("./float-modifier", () => ({ takeFloatRequest: () => false }));
+vi.mock("./pane-open-marks", () => ({
+    notePaneOpen: (blockId: string, startedAt: number) => h.notePaneOpen(blockId, startedAt),
+}));
+vi.mock("./float-modifier", () => ({ takeFloatRequest: () => h.floatRequested }));
+vi.mock("./open-floating", () => ({ openBlockFloating: () => h.openFloating() }));
 vi.mock("@/util/util", () => ({ fireAndForget: vi.fn() }));
 
 import { bestFitSplitOrientation, createNewAgentBlock } from "./block-layout-actions";
@@ -31,7 +40,10 @@ const def = { meta: { view: "agent" } } as BlockDef;
 
 beforeEach(() => {
     h.focused = { id: "node-1", data: { blockId: "anchor" } };
+    h.targetNode = { id: "node-1" };
     h.rect = { width: 1000, height: 600 };
+    h.magnifiedNodeId = undefined;
+    h.floatRequested = false;
     vi.clearAllMocks();
 });
 
@@ -55,6 +67,7 @@ describe("best-fit New Agent placement", () => {
         expect(h.treeReducer).toHaveBeenCalledWith(
             expect.objectContaining({ type: "sh", targetNodeId: "node-1", position: "after", focused: true })
         );
+        expect(h.notePaneOpen).toHaveBeenCalledWith("new-1", expect.any(Number));
     });
 
     it("falls back to the existing placement when the anchor is absent", async () => {
@@ -62,5 +75,31 @@ describe("best-fit New Agent placement", () => {
         await createNewAgentBlock(def);
         expect(h.createBlockService).toHaveBeenCalledOnce();
         expect(h.treeReducer).toHaveBeenCalledWith(expect.objectContaining({ type: "insert", focused: true }));
+    });
+
+    it("falls back when the focused pane is minimized", async () => {
+        h.targetNode = { id: "node-1", minimized: true };
+        await createNewAgentBlock(def);
+        expect(h.treeReducer).toHaveBeenCalledWith(expect.objectContaining({ type: "insert", focused: true }));
+    });
+
+    it("falls back when the active tab has a maximized pane", async () => {
+        h.magnifiedNodeId = "node-1";
+        await createNewAgentBlock(def);
+        expect(h.treeReducer).toHaveBeenCalledWith(expect.objectContaining({ type: "insert", focused: true }));
+    });
+
+    it("falls back when the focused node is an ephemeral overlay", async () => {
+        h.focused = { id: "overlay", data: { blockId: "anchor" } };
+        h.targetNode = null;
+        await createNewAgentBlock(def);
+        expect(h.treeReducer).toHaveBeenCalledWith(expect.objectContaining({ type: "insert", focused: true }));
+    });
+
+    it("preserves a pending floating request", async () => {
+        h.floatRequested = true;
+        await expect(createNewAgentBlock(def)).resolves.toBe("floating-1");
+        expect(h.treeReducer).not.toHaveBeenCalled();
+        expect(h.openFloating).toHaveBeenCalledOnce();
     });
 });
