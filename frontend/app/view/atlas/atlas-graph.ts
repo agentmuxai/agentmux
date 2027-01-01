@@ -92,6 +92,8 @@ export interface AtlasMachine {
     /** Found through the account and not on the LAN: one of the account's other machines. Drawn after the others. */
     cloud?: boolean;
     platform: string | null;
+    /** The AgentMux version it runs. */
+    version?: string;
     stale: boolean;
     seenAtMs: number | null;
     /** This computer, before its host name is known: its title is a placeholder, not a name. */
@@ -134,7 +136,7 @@ export interface AtlasExtras {
 }
 
 /** A lead written `Name@host`: its name and the machine it is on. */
-function splitLeadName(name: string): { name: string; host: string | null } {
+export function leadRef(name: string): { name: string; host: string | null } {
     const at = name.lastIndexOf("@");
     if (at <= 0 || at === name.length - 1) return { name: name.trim(), host: null };
     return { name: name.slice(0, at).trim(), host: name.slice(at + 1).trim() };
@@ -174,7 +176,7 @@ function resolveRef(
     if (!lead) return null;
     const byId = shown.find((a) => a !== agent && a.agentId !== null && a.agentId === lead.id);
     if (byId) return byId;
-    const named = lead.name ? splitLeadName(lead.name) : null;
+    const named = lead.name ? leadRef(lead.name) : null;
     if (!named?.name) return null;
     const candidates = shown.filter((a) => a !== agent && same(a.name, named.name));
     if (named.host) {

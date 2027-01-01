@@ -8,7 +8,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { VERSION_FILES, evaluateGate, main, parseVersions, pickPushRun, suiteProofArgs } from "./release-gate.mjs";
+import { NIGHTLY_EXCEPTIONS, VERSION_FILES, evaluateGate, main, nightlyException, parseVersions, pickPushRun, suiteProofArgs } from "./release-gate.mjs";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 const VERSION = "0.60.3";
@@ -371,6 +371,34 @@ describe("check 7: the nightly's one-process tests", () => {
         expect(passes([job("success", 1), job("failure", 2)])).toBe(false);
         for (const jobs of [undefined, [], [job(null)], [job("cancelled", 1)]]) expect(passes(jobs), JSON.stringify(jobs)).toBe(false);
         expect(jobsOf(workflow("release-core.yml")).publish).toMatch(/node "\$gate" .*--require-nightly/);
+    });
+});
+
+describe("check 7: a listed one-release exception", () => {
+    const entry = NIGHTLY_EXCEPTIONS[0];
+    const red = [{ status: "completed", conclusion: "failure", completedAt: "2026-01-01T01:00:00Z" }];
+    const green = [{ status: "completed", conclusion: "success", completedAt: "2026-01-01T01:00:00Z" }];
+    const pick = (over) => nightlyException({ tag: entry.tag, sha: entry.sha, nightlyJobs: red, suiteJobs: green, ...over });
+
+    it("excuses the listed tag, commit and job while the release suite is green", () => {
+        expect(pick({})).toBe(entry);
+        const listed = [{ ...entry, tag: `v${VERSION}`, sha: SHA }];
+        const r = evaluateGate(good({ requireNightly: true, nightlyJobs: red, suiteJobs: green, exceptions: listed }));
+        expect(r.ok).toBe(true);
+        expect(r.exception.fix).toBe(entry.fix);
+    });
+
+    it.each([
+        ["another tag", { tag: "v0.60.106" }],
+        ["another commit", { sha: SHA }],
+        ["another job", { exceptions: [{ ...entry, job: "cargo test (windows-latest, srv)" }] }],
+        ["a red suite", { suiteJobs: red }],
+        ["a suite that could not be read", { suiteJobs: undefined }],
+        ["a suite with no result", { suiteJobs: [] }],
+        ["a nightly with no result", { nightlyJobs: [] }],
+        ["a nightly that could not be read", { nightlyJobs: undefined }],
+    ])("refuses %s", (_name, over) => {
+        expect(pick(over)).toBeNull();
     });
 });
 

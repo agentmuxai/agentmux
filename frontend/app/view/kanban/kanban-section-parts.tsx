@@ -179,6 +179,7 @@ function SectionBoard(props: Part & { tasks: KanbanTask[]; untracked: KanbanAgen
             openId={s.openId()}
             narrow={s.narrow()}
             sectionBar={props.sectionBar}
+            oneRepository={props.s.oneRepository()}
             collapsed={s.collapsed()}
             onToggleCollapsed={s.toggleColumn}
             sorts={s.stageSorts()}

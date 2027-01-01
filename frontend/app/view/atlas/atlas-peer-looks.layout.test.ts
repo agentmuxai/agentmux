@@ -16,7 +16,7 @@ import { findBrowser, measureInBrowser, NO_BROWSER_HINT } from "@/app/view/agent
 const BROWSER = findBrowser();
 if (!BROWSER) console.info(NO_BROWSER_HINT);
 
-const css = [join(__dirname, "atlas.scss"), join(__dirname, "../../element/ui/ui.scss")].map((f) => sass.compile(f).css).join("\n");
+const css = [join(__dirname, "atlas.scss"), join(__dirname, "atlas-frames.scss"), join(__dirname, "../../element/ui/ui.scss")].map((f) => sass.compile(f).css).join("\n");
 
 const TOKENS = `:root{--main-text-color:#ddd;--secondary-text-color:#999;--accent-color:#58c142;--border-color:#333;--main-bg-color:#222;
 --kanban-stage-progress:#4a90d9;--text-2xs:10px;--text-xs:11px;--space-1:4px;--space-2:8px;--space-3:12px;--radius-sm:3px;--duration-quick:0s;

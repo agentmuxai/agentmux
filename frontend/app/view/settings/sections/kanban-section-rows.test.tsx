@@ -86,10 +86,10 @@ describe("Kanban behaviour rows", () => {
         expect(h.writes).toEqual(["kanban:headingsize 20", "kanban:headingsize 32", "kanban:headingsize 12"]);
     });
 
-    it("shows 18 when no heading size is set", () => {
+    it("shows 12 when no heading size is set", () => {
         h.settings = undefined;
         render(() => <KanbanBehaviourRows />);
-        expect(headingNumber().dataset.value).toBe("18");
+        expect(headingNumber().dataset.value).toBe("12");
     });
 
     it("shows no limit (0) when the setting is unset or not a number", () => {
