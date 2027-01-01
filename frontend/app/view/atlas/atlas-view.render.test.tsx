@@ -550,6 +550,15 @@ describe("a lead and its reports on two computers", () => {
         expect(lines(container)).toBe(1);
     });
 
+    it("dashes the line of a further lead on another computer, and not the one of the agent's own lead", () => {
+        const wim = agent("Wim", "lab", { seat: { role: "worker", qualifier: null, lead: { id: "id-Lea", name: "Lea" }, also_leads: [{ id: "id-Zo", name: "Zo" }], area: null } });
+        const { container } = rig([agent("Lea", "local"), agent("Zo", "far"), wim]);
+        fireEvent.pointerEnter(named(container, "Wim"));
+        vi.advanceTimersByTime(POINT_MS);
+        expect(lines(container)).toBe(2);
+        expect(container.querySelectorAll("[data-testid=atlas-cross-lines] .atlas-edge--also")).toHaveLength(1);
+    });
+
     it("says the new lead's name when a report is moved between two that are not on the map", () => {
         const { container, setAgents } = rig([agent("Ann", "local"), under("Wim", "Old", "lab")]);
         expect(named(container, "Wim").textContent).toContain("↑ Old");

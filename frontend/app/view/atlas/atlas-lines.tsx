@@ -63,7 +63,7 @@ export function useAtlasFocus(graph: Accessor<AtlasGraph>, selected: Accessor<st
 }
 
 /** A line is its two ends (an agent has one lead, so one line from it to each). */
-const edgeKey = (e: AtlasEdge): string => `${e.from}>${e.to}`;
+const edgeKey = (e: Pick<AtlasEdge, "from" | "to">): string => `${e.from}>${e.to}`;
 const sameEdge = (a: AtlasEdge, b: AtlasEdge): boolean => a.kind === b.kind;
 
 /** The lines drawn at rest: By machine only those inside one computer's section. */
@@ -129,7 +129,7 @@ export function AtlasCrossLines(props: { elsewhere: Elsewhere; layout: AtlasLayo
         if (mine.length === 0) return [];
         const { nodes, frames, strip, gaps } = props.layout;
         const cards = new Map([...nodes].map(([key, p]) => [key, { x: p.x, y: p.y, w: NODE_W, h: p.h ?? NODE_H }] as const));
-        const also = new Set(mine.filter((e) => e.kind === "also_lead").map((e) => e.to));
+        const also = new Set(mine.filter((e) => e.kind === "also_lead").map(edgeKey));
         // One lead's lines are found together and share their way. Another lead's keep apart from them: joined, a report reads as the wrong lead's.
         const leads = [...new Set([props.focus, ...mine.map((e) => e.from)])];
         const taken: Pt[][] = [];
@@ -137,7 +137,7 @@ export function AtlasCrossLines(props: { elsewhere: Elsewhere; layout: AtlasLayo
             const to = mine.filter((e) => e.from === from).map((e) => e.to);
             const found = [...crossRoutes(from, to, { cards, frames, strip, gaps }, taken)];
             taken.push(...found.map(([, pts]) => pts));
-            return found.map(([key, pts]) => ({ pts, also: also.has(key) }));
+            return found.map(([key, pts]) => ({ pts, also: also.has(edgeKey({ from, to: key })) }));
         });
     });
     return (
