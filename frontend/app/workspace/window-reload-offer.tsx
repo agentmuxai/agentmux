@@ -53,7 +53,8 @@ export function WindowReloadOffer(props: {
                             position: "absolute",
                             bottom: gone ? "auto" : "16px",
                             left: "50%",
-                            "white-space": "nowrap",
+                            "white-space": gone ? "normal" : "nowrap",
+                            "max-width": gone ? "calc(100% - 24px)" : undefined,
                             top: gone ? "50%" : "auto",
                             transform: gone ? "translate(-50%, -50%)" : "translateX(-50%)",
                             "z-index": 20,
@@ -64,7 +65,7 @@ export function WindowReloadOffer(props: {
                             "box-shadow": "0 4px 16px rgba(0, 0, 0, 0.4)",
                         }}
                     >
-                        <span>{MESSAGES[reason()]()}</span>
+                        <span style={{ "min-width": gone ? "0" : undefined }}>{MESSAGES[reason()]()}</span>
                         <Button
                             ref={(element) => (reloadButton = element)}
                             tone="accent"
