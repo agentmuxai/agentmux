@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * How full the context window is and what the strip says about it: the fill band, the tooltip, and
+ * How full the context window is and what the strip says about it: the fill band, the details panel, and
  * the countdown to auto-compaction. Pure functions of the reading.
  */
 
@@ -101,7 +101,7 @@ export function contextDetails(
 
 /**
  * Tier 3 of docs/specs/SPEC_COMPACTION_DETECTION_AND_HANDLING_2026_07_31.md
- * §7 — explicit countdown language, surfaced inline (not hover-gated) once
+ * §7 — explicit countdown language, surfaced inline (not details-panel-gated) once
  * the fill level is worth calling out (mid band and above). Predicts only
  * the `auto` trigger: `compactionThreshold(window) − tokens` is the
  * distance to the CLI's own auto-compact point, computable every turn

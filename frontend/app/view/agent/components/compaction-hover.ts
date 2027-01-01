@@ -21,7 +21,7 @@ export function selfCompactAt(providerId: string | undefined, hintsOn: unknown, 
     return typeof hintAt === "number" && hintAt > 0 ? hintAt : null;
 }
 
-/** The compaction facts the hover reports: `last` is the latest finished one (null: none in this conversation), `running` the one in progress. */
+/** The compaction facts the details panel reports: `last` is the latest finished one (null: none in this conversation), `running` the one in progress. */
 export interface CompactionHistory {
     last: ContextCompactedNode | null;
     running?: CompactionState | null;
