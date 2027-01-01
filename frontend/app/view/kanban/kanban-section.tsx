@@ -19,6 +19,7 @@ import { AgentStrip, BoardArea, KanbanToolbar, OpenDrawer } from "./kanban-secti
 import { placedProps, withKanbanPlace } from "./kanban-place";
 import { createKanbanSection, type SectionProps } from "./kanban-section-state";
 import { KanbanBoardsPanel } from "./kanban-boards-panel";
+import { EpicsView, PickedEpicBar } from "./kanban-epics-view";
 import { KanbanNewTask } from "./kanban-new-task";
 import { KanbanPendingDeletes } from "./kanban-pending-delete";
 import { KanbanUnmatchedPrsPanel } from "./kanban-unmatched-prs";
@@ -34,7 +35,9 @@ export const KanbanSection = (props: SectionProps): JSX.Element => {
     return (
         <div ref={s.bindContainer} class="kanban-container">
             <div class="warden-manager-body kanban">
+                <Show when={s.view() === "tasks" || s.pickedEpic()} fallback={<EpicsView s={s} />}>
                 <KanbanToolbar s={s} />
+                <PickedEpicBar s={s} />
 
                 <Show when={s.model.error() ?? s.model.loadError()}>
                     {(e) => (
@@ -61,6 +64,7 @@ export const KanbanSection = (props: SectionProps): JSX.Element => {
                 <AgentStrip s={s} />
 
                 <BoardArea s={s} />
+                </Show>
 
                 <OpenDrawer s={s} />
             </div>

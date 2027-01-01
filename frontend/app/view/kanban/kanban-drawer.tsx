@@ -40,6 +40,7 @@ import type {
     KanbanAfter,
     KanbanAgent,
     KanbanBoardInfo,
+    KanbanEpic,
     KanbanEvent,
     KanbanTask,
     KanbanTaskDetail,
@@ -148,6 +149,9 @@ interface DrawerProps {
     onClose: () => void;
     onOpenAgent: (blockId: string) => void;
     onOpenTask: (id: string) => void;
+    /** The epic this task is in. */
+    epic?: KanbanEpic;
+    onEpicChanged?: () => void;
     /** A link opened this task (kanban-section-state.ts `linked`): its place is shown once, then `onPlaced`. */
     place?: { focus: boolean } | null;
     onPlaced?: () => void;
@@ -799,6 +803,21 @@ export function KanbanDrawer(props: DrawerProps): JSX.Element {
             onClose={m.props.onClose}
         >
             <DrawerFacts m={m} />
+            <Show when={props.epic}>
+                {(epic) => (
+                    <div class="kanban-drawer__row">
+                        <span>{tr("kanban.epics.partOf", { ref: epic().epic_ref, name: epic().name })}</span>
+                        <Button
+                            density="compact"
+                            tone="quiet"
+                            busy={m.busy()}
+                            onClick={() => m.act({ action: "epic_take_out", id: props.task.id }).then(() => props.onEpicChanged?.())}
+                        >
+                            {tr("kanban.epics.takeOut")}
+                        </Button>
+                    </div>
+                )}
+            </Show>
             <DrawerAbout m={m} />
 
             <KanbanAfterSection model={props.model} task={m.t()} onOpen={props.onOpenTask} />

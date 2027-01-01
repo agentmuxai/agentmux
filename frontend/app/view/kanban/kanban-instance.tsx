@@ -59,6 +59,8 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
                     waits={waits()}
                     onWaits={(w) => void ctx.setMeta({ "kanban:waits": w })}
                     onNeedsCount={setNeeds}
+                    view={typeof ctx.meta()?.["kanban:view"] === "string" ? (ctx.meta()?.["kanban:view"] as string) : null}
+                    onView={(view) => void ctx.setMeta({ "kanban:view": view })}
                     lanes={ctx.meta()?.["kanban:lanes"] === true}
                     onLanes={(on) => void ctx.setMeta({ "kanban:lanes": on })}
                     board={typeof ctx.meta()?.["kanban:board"] === "string" ? (ctx.meta()?.["kanban:board"] as string) : null}

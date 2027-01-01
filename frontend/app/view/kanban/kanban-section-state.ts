@@ -30,6 +30,7 @@ import { useShownNow } from "./kanban-shown-clock";
 import { parseSort, sameSortStore, withSort, type SortChoice, type SortStore } from "./kanban-sort";
 import { parseCollapsedStages, stagesOfBoard, toggleCollapsedStage, type KanbanStage } from "./kanban-stages";
 import { sameStages } from "./kanban-stages-draft";
+import { useEpics, useKanbanView } from "./kanban-epics";
 import { boardSlugOf, defaultSlugOf, infoOf, needsByBoard, resolveBoard, taskForOpenRequestAnywhere, tasksOnLiveBoards } from "./kanban-boards";
 import { KanbanModel } from "./kanban-model";
 import type { KanbanSectionProps } from "./kanban-props";
@@ -300,17 +301,22 @@ function boardAgents(board: () => KanbanBoard | null) {
     };
 }
 
-/** The Kanban section's state: everything its markup reads, and what it does. */
-export function createKanbanSection(props: SectionProps) {
-    const { wanted, select } = useSelectedBoard(props);
-    const model = useBoardModel(props, wanted);
+/** The stages of the board the columns show, and whether its own info has loaded. */
+function useShownStages(
+    model: KanbanModel,
+    wanted: () => string | null,
+    pickedEpic: () => unknown,
+    epicBoard: () => string | null
+) {
     // The stages of the board shown (its own set, or the default eight).
     // Equal sets keep the same objects, so a refresh that changed nothing doesn't remount the board's columns.
     const stages = createMemo(
         () => {
             const everything = model.everything();
             const boards = everything?.boards ?? [];
-            return stagesOfBoard(infoOf(boards, resolveBoard(boards, wanted(), defaultSlugOf(everything))));
+            // An epic on several boards is shown in the default stages, which every task has a place in.
+            const shown = pickedEpic() ? (epicBoard() ?? "") : resolveBoard(boards, wanted(), defaultSlugOf(everything));
+            return stagesOfBoard(infoOf(boards, shown));
         },
         undefined,
         { equals: sameStages }
@@ -324,6 +330,17 @@ export function createKanbanSection(props: SectionProps) {
         if (!boards) return true;
         return infoOf(boards, resolveBoard(boards, wanted(), defaultSlugOf(everything))) !== undefined;
     });
+    return { stages, stagesReady };
+}
+
+/** The Kanban section's state: everything its markup reads, and what it does. */
+export function createKanbanSection(props: SectionProps) {
+    const { wanted, select } = useSelectedBoard(props);
+    const model = useBoardModel(props, wanted);
+    const epics = useEpics(() => model.everything(), () => props.visible);
+    const { view, setView } = useKanbanView(epics, () => props.view, (v) => props.onView?.(v));
+    const { pickedEpic, pickEpic, epicTasks, epicBoard } = usePickedEpic(model, epics);
+    const { stages, stagesReady } = useShownStages(model, wanted, pickedEpic, epicBoard);
     // The shared 10 s tick stops while the window is hidden and keeps running while watched (attention's
     // contract), waits while the person types, and is not read while the pane is hidden. The cards memoize their age
     // text and make their tooltip again only when it changes, so an unchanged card costs next to nothing on a tick.
@@ -363,11 +380,13 @@ export function createKanbanSection(props: SectionProps) {
     // An archived board is read-only: no new tasks.
     const readOnly = () => selectedInfo()?.archived === true;
     const { agents, agentColors } = boardAgents(board);
-    const repos = listMemo(() => [...new Set((board()?.tasks ?? []).map((t) => t.card.repo).filter(Boolean))].sort());
+    // What the columns are drawn from: the board's tasks, or the picked epic's from whichever boards.
+    const inView = () => epicTasks() ?? board()?.tasks ?? [];
+    const repos = listMemo(() => [...new Set(inView().map((t) => t.card.repo).filter(Boolean))].sort());
     // Tasks with no repository count as one of their own: hiding the name must not make them look alike.
-    const oneRepository = () => new Set((board()?.tasks ?? []).map((t) => t.card.repo || "")).size < 2;
+    const oneRepository = () => new Set(inView().map((t) => t.card.repo || "")).size < 2;
     const tasks = listMemo(() =>
-        (board()?.tasks ?? []).filter(
+        inView().filter(
             (t) =>
                 (!repo() || t.card.repo === repo()) &&
                 matchesWaits(t.card, waits()) &&
@@ -377,7 +396,8 @@ export function createKanbanSection(props: SectionProps) {
     );
     const holding = holdingOn(board);
     const untracked = listMemo(() =>
-        showUntracked()
+        // Untracked work is no task's, so no epic's.
+        showUntracked() && !pickedEpic()
             ? untrackedAgents(agents(), board()?.tasks ?? []).filter((a) =>
                   reportsTo(seatOf(seats(), a.uid, a.name), lead())
               )
@@ -398,7 +418,27 @@ export function createKanbanSection(props: SectionProps) {
         stages, adding, setAdding, openId, setOpenId, lanes, setLanes, collapsed, toggleColumn, stageSorts, setSort, folded, fold, reviewLimit, stageCounts,
         board, agents, agentColors, repos, oneRepository, tasks, openTask, openById, holding, untracked, laneList, reviewTotal, open, openAgent,
         linked, setLinked,
+        epics, view, setView, pickedEpic, pickEpic,
     };
+}
+
+/** The epic whose tasks the columns show, if one was opened. It is a step into Epics, so the view used last stays. */
+function usePickedEpic(model: KanbanModel, epics: ReturnType<typeof useEpics>) {
+    const [picked, setPicked] = createSignal<number | null>(null);
+    const pickedEpic = createMemo(() => epics.epics()?.find((e) => e.num === picked()) ?? null);
+    const epicTasks = createMemo(() => {
+        const epic = pickedEpic();
+        if (!epic) return null;
+        const ids = new Set(epic.task_ids);
+        return (model.everything()?.tasks ?? []).filter((t) => ids.has(t.id));
+    });
+    /** The one board its tasks are on, or null when they are on several. */
+    const epicBoard = createMemo(() => {
+        const def = defaultSlugOf(model.everything());
+        const on = new Set((epicTasks() ?? []).map((t) => boardSlugOf(t, def)));
+        return on.size === 1 ? [...on][0] : null;
+    });
+    return { pickedEpic, pickEpic: setPicked, epicTasks, epicBoard };
 }
 
 /** The lookup of the task an agent is busy on (claimed or blocked). `agent` is a list's id when it has one, else its slug. */

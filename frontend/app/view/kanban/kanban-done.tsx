@@ -210,13 +210,13 @@ export function AcceptButton(props: {
 }
 
 /** The New task form's box, one point per line. */
-export function DoneWhenBox(props: { value: string; onInput: (text: string) => void }): JSX.Element {
+export function DoneWhenBox(props: { value: string; onInput: (text: string) => void; placeholder?: string }): JSX.Element {
     return (
         <TextArea
             variant="plain"
             class="kanban-drawer__text"
             rows={3}
-            placeholder={tr("kanban.done.newPlaceholder")}
+            placeholder={props.placeholder ?? tr("kanban.done.newPlaceholder")}
             aria-label={tr("kanban.done.newLabel")}
             value={props.value}
             onInput={(e) => props.onInput(e.currentTarget.value)}

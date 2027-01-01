@@ -94,6 +94,9 @@ fn enqueue_params(arguments: &Value) -> Result<Value> {
     if str_arg(arguments, "target_group").is_some() {
         anyhow::bail!("Tasks enqueue: target_group is a group on this machine and can't be used with host; name target_agent there");
     }
+    if str_arg(arguments, "epic").is_some() || str_arg(arguments, "kind").is_some_and(|k| k.eq_ignore_ascii_case("epic")) {
+        anyhow::bail!("Tasks enqueue: an epic belongs to this computer and can't be used with host");
+    }
     if str_arg(arguments, "title").is_none() || str_arg(arguments, "payload").is_none() {
         anyhow::bail!("Tasks enqueue: title and payload are required");
     }

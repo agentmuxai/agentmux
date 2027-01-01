@@ -1,0 +1,66 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! How `Tasks` words an epic (docs/specs/SPEC_KANBAN_EPICS_2026_12_31.md). srv decides who is told; this only
+//! prints what it answered.
+
+use serde_json::Value;
+
+fn said<'a>(v: &'a Value, key: &str) -> &'a str {
+    v.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+fn number(v: &Value, key: &str) -> i64 {
+    v.get(key).and_then(Value::as_i64).unwrap_or(0)
+}
+
+/// `Part of E3: <name>` under a task, and the warning when srv could not read the epics.
+pub(super) fn line(v: &Value) -> String {
+    [said(v, "epic"), said(v, "epic_error")].iter().filter(|s| !s.is_empty()).map(|s| format!("\n{s}")).collect()
+}
+
+/// The answer to `enqueue` with `kind: "epic"`; `None` for a task's answer.
+pub(super) fn made(v: &Value) -> Option<String> {
+    let (id, name) = (said(v, "id"), said(v, "name"));
+    (!name.is_empty() && said(v, "epic") == id)
+        .then(|| format!("Made epic {id}: {name}. Add tasks with epic: \"{id}\" on enqueue or edit; get {id} reads it."))
+}
+
+fn counts(v: &Value) -> String {
+    format!("{} done, {} in progress, {} not started", number(v, "done"), number(v, "doing"), number(v, "todo"))
+}
+
+/// `get E3`.
+pub(super) fn text(v: &Value) -> String {
+    let owner = said(v, "owner");
+    let mut out = format!("epic {} ({}", said(v, "epic_ref"), said(v, "state"));
+    if !owner.is_empty() {
+        out.push_str(&format!(", owned by {owner}"));
+    }
+    out.push_str(&format!(")\nName: {}\n", said(v, "name")));
+    let goal = said(v, "goal");
+    if !goal.is_empty() {
+        out.push_str(&format!("Goal: {goal}\n"));
+    }
+    let points = v.get("done_when").and_then(Value::as_array).cloned().unwrap_or_default();
+    for (i, point) in points.iter().filter_map(Value::as_str).enumerate() {
+        out.push_str(&format!("Done when {}. {point}\n", i + 1));
+    }
+    out.push_str(&format!("Tasks: {}", counts(v)));
+    for task in v.get("tasks").and_then(Value::as_array).into_iter().flatten() {
+        out.push_str(&format!("\n  {} [{}] {}", said(task, "ref"), said(task, "state"), said(task, "title")));
+    }
+    out
+}
+
+/// `list` with `epic: "all"`.
+pub(super) fn list_text(epics: &[Value]) -> String {
+    if epics.is_empty() {
+        return "No epics that you can see.".to_string();
+    }
+    let lines: Vec<String> = epics
+        .iter()
+        .map(|e| format!("{} ({}) {}: {}", said(e, "ref"), said(e, "state"), said(e, "name"), counts(e)))
+        .collect();
+    lines.join("\n")
+}

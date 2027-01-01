@@ -1,0 +1,151 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// Epics through the agent routes: who may make and change one, and that an agent which can't see all of an epic's
+// boards learns nothing of it from any of them.
+
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use serde_json::{json, Value};
+use tower::ServiceExt;
+
+use crate::registry::{AgentSeat, DefinitionStore};
+use crate::server::work_boards::{board_act, BoardsRequest};
+use crate::server::AppState;
+
+struct Api {
+    router: axum::Router,
+    state: AppState,
+    _definitions: tempfile::TempDir,
+}
+
+const LEAD: &str = "epic-lead";
+const OUT: &str = "epic-out";
+const WORKER: &str = "epic-worker";
+
+/// All three run, as a real caller does; [`LEAD`] holds a leader's seat.
+fn api() -> Api {
+    let state = crate::server::tests::test_state();
+    let dir = tempfile::tempdir().unwrap();
+    state.mstore.set_def_registry(Arc::new(DefinitionStore::open(dir.path().join("definitions")).unwrap()));
+    for name in [LEAD, OUT, WORKER] {
+        crate::server::tests::token_for(&state, name);
+        let (block, uid) = (format!("block-{name}"), format!("uid-{name}"));
+        let _ = state.reactive_handler.register_agent_full(name, &block, None, 0, Some(name), Some(&uid), "test.epics");
+    }
+    let seat = AgentSeat { role: "leader".into(), ..AgentSeat::default() };
+    state.mstore.agent_seat_set("uid-epic-lead", Some(&seat)).unwrap();
+    Api { router: crate::server::build_router(state.clone()), state, _definitions: dir }
+}
+
+async fn send(api: &Api, agent: &str, method: &str, uri: &str, body: Value) -> (StatusCode, Value) {
+    let req = Request::builder()
+        .uri(uri)
+        .method(method)
+        .header("X-AuthKey", "test-secret-key")
+        .header("X-Agent-Token", crate::server::tests::token_for(&api.state, agent))
+        .header("Content-Type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let resp = api.router.clone().oneshot(req).await.unwrap();
+    let status = resp.status();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+async fn file(api: &Api, agent: &str, extra: Value) -> (StatusCode, Value) {
+    let mut body = json!({ "created_by": agent, "title": "t", "payload": "p" });
+    body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    send(api, agent, "POST", "/agentmux/work", body).await
+}
+
+async fn get(api: &Api, agent: &str, uri: &str) -> (StatusCode, Value) {
+    send(api, agent, "GET", uri, Value::Null).await
+}
+
+async fn claim(api: &Api, agent: &str, num: i64) -> (StatusCode, Value) {
+    send(api, agent, "POST", "/agentmux/work/claim", json!({ "agent_id": agent, "id": num.to_string() })).await
+}
+
+async fn edit(api: &Api, agent: &str, id: &str, mut fields: Value) -> (StatusCode, Value) {
+    let body = fields.as_object_mut().unwrap();
+    body.extend([("action".to_string(), json!("edit")), ("id".to_string(), json!(id)), ("agent_id".to_string(), json!(agent))]);
+    send(api, agent, "POST", "/agentmux/work/act", fields).await
+}
+
+#[tokio::test]
+async fn an_agent_that_cant_see_every_board_of_an_epic_learns_nothing_of_it() {
+    let api = api();
+    let secret = BoardsRequest {
+        action: "create".into(),
+        name: Some("Secret".into()),
+        agents: Some(vec![LEAD.into()]),
+        ..Default::default()
+    };
+    board_act(&api.state, None, "operator", secret).unwrap();
+    let (s, v) = file(&api, LEAD, json!({ "kind": "epic", "title": "Hidden goal" })).await;
+    assert_eq!((s, v["epic"].as_str()), (StatusCode::OK, Some("E1")), "{v}");
+    let (_, open) = file(&api, LEAD, json!({ "epic": "E1" })).await;
+    let (s, hidden) = file(&api, LEAD, json!({ "epic": "E1", "board": "secret" })).await;
+    assert_eq!(s, StatusCode::OK, "{hidden}");
+    let num = open["num"].as_i64().unwrap();
+
+    let (s, listed) = get(&api, OUT, "/agentmux/work?epic=all").await;
+    assert_eq!((s, listed["epics"].clone()), (StatusCode::OK, json!([])), "{listed}");
+    for uri in ["/agentmux/work/E1", "/agentmux/work?epic=E1"] {
+        let (s, v) = get(&api, OUT, uri).await;
+        assert_eq!((s, v["error"].as_str()), (StatusCode::NOT_FOUND, Some("no epic E1")), "{uri}: {v}");
+    }
+    // The task it can see carries no line, when read and when taken.
+    let (s, task) = get(&api, OUT, &format!("/agentmux/work/{num}")).await;
+    assert_eq!(s, StatusCode::OK, "{task}");
+    assert!(!task.to_string().contains("Hidden goal"), "{task}");
+    let (s, claimed) = claim(&api, OUT, num).await;
+    assert_eq!(s, StatusCode::OK, "{claimed}");
+    assert!(!claimed.to_string().contains("Hidden goal"), "{claimed}");
+    // Holding that task, its follow-up joins nothing, and naming the epic answers as for one that isn't there.
+    let (s, follow) = file(&api, OUT, json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{follow}");
+    assert!(follow.get("epic").is_none() && follow.get("epic_error").is_none(), "{follow}");
+    let (s, v) = file(&api, OUT, json!({ "epic": "E1" })).await;
+    assert_eq!((s, v["error"].as_str()), (StatusCode::BAD_REQUEST, Some("no epic E1")), "{v}");
+    let (s, v) = edit(&api, OUT, "E1", json!({ "title": "mine now" })).await;
+    assert_eq!((s, v["error"].as_str()), (StatusCode::NOT_FOUND, Some("no epic E1")), "{v}");
+
+    let (s, seen) = get(&api, LEAD, "/agentmux/work/E1").await;
+    assert_eq!(s, StatusCode::OK, "{seen}");
+    assert_eq!(seen["tasks"].as_array().map(Vec::len), Some(2), "the one refused filing added none: {seen}");
+}
+
+#[tokio::test]
+async fn a_leader_makes_and_edits_and_another_agent_moves_only_its_own_task() {
+    let api = api();
+    let (s, v) = file(&api, WORKER, json!({ "kind": "epic" })).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
+    let (s, v) = file(&api, LEAD, json!({ "kind": "epic", "title": "Goal" })).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (_, theirs) = file(&api, LEAD, json!({ "epic": "E1" })).await;
+    let (s, v) = edit(&api, WORKER, "E1", json!({ "title": "renamed" })).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
+
+    let (_, loose) = file(&api, LEAD, json!({})).await;
+    let (_, own) = file(&api, WORKER, json!({})).await;
+    let id = |v: &Value| v["num"].as_i64().unwrap().to_string();
+    for (task, to) in [(&theirs, "none"), (&loose, "E1")] {
+        let (s, v) = edit(&api, WORKER, &id(task), json!({ "epic": to })).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
+    }
+    let (s, v) = edit(&api, WORKER, &id(&own), json!({ "epic": "E1" })).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (_, seen) = get(&api, LEAD, "/agentmux/work/E1").await;
+    assert_eq!((seen["name"].as_str(), seen["tasks"].as_array().map(Vec::len)), (Some("Goal"), Some(2)), "{seen}");
+
+    // One the person made empty: a leader can fill it, another agent doesn't hear of it.
+    super::person_create(&api.state, "From the Kanban", "", None, (String::new(), String::new())).unwrap();
+    let (s, v) = get(&api, WORKER, "/agentmux/work/E2").await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
+    let (s, v) = edit(&api, LEAD, &id(&loose), json!({ "epic": "E2" })).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+}
