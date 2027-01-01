@@ -58,8 +58,9 @@ views still focus their existing pane unless the person explicitly asks for a
 new one. These paths preserve the same floating, minimized, maximized,
 overlay, missing-focus and small-window fallbacks as New Agent. A maximized
 pane is unmaximized before a best-fit split; a floating request leaves it
-maximized. Pane tabs, browser links, sign-in flows, agent self-opens, drag/drop
-and close behavior remain outside this contract.
+maximized. pane tabs, browser links, sign-in flows, widget-owned opens, agent self-opens,
+drag/drop and close behavior remain outside this contract because they retain
+their own placement or target contracts.
 
 Palette destinations and settings opened with Shift use the pane-open RPC
 because they may target another tab or host; those explicit RPC opens retain
