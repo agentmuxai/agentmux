@@ -114,4 +114,3 @@ decision and tests for their separate contracts.
 - `frontend/app/store/block-layout-actions.split.test.ts`
 - `frontend/layout/lib/layoutNode.ts`
 - `crates/srv-core/src/backend/layout/intent.rs`
-- `docs/specs/SPEC_NEW_PANE_PLACEMENT_SPLIT_BEST_FIT_2026_12_12.md`
