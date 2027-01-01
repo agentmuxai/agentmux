@@ -1,6 +1,6 @@
 # Spec: New panes use the best-fit split
 
-**Status:** active — first slice in PR #11984; person-started pane opens now share the helper.
+**Status:** active — person-started pane opens share the best-fit helper.
 **Date:** 2026-12-18
 
 ## Goal
@@ -14,10 +14,10 @@ must preserve an explicitly requested target.
 
 ### Default anchor
 
-For the first implementation slice, this rule applies to the **New Agent**
-command and its ordinary keyboard/command-palette entry points. Other open
-flows (widgets, browser panes, shortcuts, drag/drop and agent deeplinks) retain
-their existing placement rules until a later spec extends the contract.
+This rule applies to person-started opens that create a new pane, including the
+**New Agent** command, widget bar, empty-tab menu, palette commands and Ctrl+N.
+Browser panes, shortcuts with an explicit target, drag/drop and agent deeplinks
+retain their own placement contracts.
 
 The current agent or pane is the anchor. If there is no current agent, or the
 anchor is no longer present in the active tab, the command uses the existing
@@ -51,13 +51,14 @@ is used only when the caller asks for the default “beside” placement.
 ### Person-started pane opens
 
 The same default placement applies to the person-started paths that create a
-new pane without an explicit target: the widget bar, the empty-tab pane menu,
-palette open commands, and Ctrl+N. Singleton views still focus their existing
-pane unless the person explicitly asks for a new one; magnified widget entries
-keep their full-size placement. These paths preserve the same floating,
-minimized, maximized, overlay, missing-focus, and small-window fallbacks as
-New Agent. Pane tabs, browser links, sign-in flows, agent self-opens,
-drag/drop, and close behavior remain outside this slice.
+new pane without an explicit target: the widget bar, empty-tab pane menu,
+palette open commands, Ctrl+N and first opens of singleton views. Singleton
+views still focus their existing pane unless the person explicitly asks for a
+new one. These paths preserve the same floating, minimized, maximized,
+overlay, missing-focus and small-window fallbacks as New Agent. A maximized
+pane is unmaximized before a best-fit split; a floating request leaves it
+maximized. Pane tabs, browser links, sign-in flows, agent self-opens, drag/drop
+and close behavior remain outside this contract.
 
 Target validation happens before block creation. A stale or invalid target
 leaves the layout and block store unchanged and reports the standard placement
@@ -69,8 +70,8 @@ space-reclamation rules for those operations.
 
 ### Other layouts
 
-These cases are part of the acceptance discussion, but only the New Agent
-default path is implemented in the first slice:
+These cases are part of the acceptance contract for person-started default
+opens:
 
 | Situation                      | Required result                                                                   |
 | ------------------------------ | --------------------------------------------------------------------------------- |
@@ -79,18 +80,18 @@ default path is implemented in the first slice:
 | 2x2 grid                       | Split the anchor or best-fit candidate, preserving the grid's useful proportions. |
 | Many columns                   | Split a suitable column pane rather than adding a very wide short strip.          |
 | Tall or wide window            | Choose the orientation that avoids a sliver in that window shape.                 |
-| Maximized pane                 | Keep existing maximized-pane behavior; do not silently split it.                  |
+| Maximized pane                 | Unmaximize, then split the focused pane using the best-fit direction.             |
 | Agent opens beside itself      | Preserve the agent deeplink's explicit reuse, focus, and cap rules.               |
 | Browser opens beside its agent | Preserve the browser flow's current target and focus contract.                    |
 | Drag/drop                      | Preserve existing drop zones and explicit target semantics.                       |
 | Closing a pane                 | Preserve existing close and space-reclamation behavior.                           |
 
-The build must not broaden the first slice to these flows without a follow-up
-decision and tests for their separate contracts.
+Explicit-target and non-person-started flows remain outside this contract.
 
 ## Build guarantees
 
-- New Agent opens beside the current pane using a deterministic best-fit split.
+- Person-started new panes open beside the current pane using a deterministic
+  best-fit split.
 - Explicit targets and directions continue to work unchanged.
 - Invalid explicit targets fail before creating a block.
 - The implementation does not change widget singleton reuse, browser placement,
@@ -102,9 +103,9 @@ decision and tests for their separate contracts.
 
 ## Decisions for operator approval
 
-1. **Scope:** Approve the first slice as New Agent only.
-   **Recommendation:** Approve; extending every open path at once would mix
-   unrelated placement contracts.
+1. **Scope:** Apply the helper to person-started default opens.
+   **Recommendation:** Approve; singleton reuse and explicit-target flows remain
+   separate contracts.
 2. **Minimum geometry:** Use the existing layout minimums rather than a new
    per-feature threshold.
    **Recommendation:** Approve; this keeps the helper consistent with layout

@@ -13,7 +13,6 @@ const h = vi.hoisted(() => ({
     openOrFocusPaneByView: vi.fn(() => Promise.resolve()),
     createBlock: vi.fn(() => Promise.resolve("new-block")),
     createNewPaneBlock: vi.fn(() => Promise.resolve("new-pane-block")),
-    createNewAgentBlock: vi.fn(() => Promise.resolve("new-agent-block")),
     openSection: vi.fn((_view: string, _section: string, _via?: string) => Promise.resolve()),
     openView: vi.fn((_view: string, _via?: string) => Promise.resolve()),
     singleton: true,
@@ -22,7 +21,6 @@ vi.mock("@/app/store/block-component-registry", () => ({ openOrFocusPaneByView: 
 vi.mock("@/app/store/widget-singleton", () => ({ isSingletonView: () => h.singleton }));
 vi.mock("@/app/store/block-layout-actions", () => ({
     createBlock: h.createBlock,
-    createNewAgentBlock: h.createNewAgentBlock,
     createNewPaneBlock: h.createNewPaneBlock,
 }));
 vi.mock("@/app/deeplinks/open-view", () => ({ openSectionForPerson: h.openSection, openViewForPerson: h.openView }));
@@ -35,7 +33,6 @@ afterEach(() => {
     h.openOrFocusPaneByView.mockClear();
     h.createBlock.mockClear();
     h.createNewPaneBlock.mockClear();
-    h.createNewAgentBlock.mockClear();
     h.openSection.mockClear();
     h.openView.mockClear();
     h.singleton = true;
@@ -44,7 +41,7 @@ afterEach(() => {
 describe("the palette's open entries", () => {
     it("routes Open Agent through best-fit placement", async () => {
         await commandRegistry.get("open:agent")!.execute();
-        expect(h.createNewAgentBlock).toHaveBeenCalledWith({
+        expect(h.createNewPaneBlock).toHaveBeenCalledWith({
             meta: { view: "agent", controller: "cmd", cmd: "", "cmd:args": [], "cmd:interactive": true, "cmd:runonstart": false },
         });
         expect(h.createBlock).not.toHaveBeenCalled();
@@ -53,6 +50,12 @@ describe("the palette's open entries", () => {
     it("routes Open Terminal through best-fit placement", async () => {
         await commandRegistry.get("open:terminal")!.execute();
         expect(h.createNewPaneBlock).toHaveBeenCalledWith({ meta: { view: "term", controller: "shell" } });
+        expect(h.createBlock).not.toHaveBeenCalled();
+    });
+
+    it("routes Open Remotes through best-fit placement", async () => {
+        await commandRegistry.get("open:remotes")!.execute();
+        expect(h.createNewPaneBlock).toHaveBeenCalledWith({ meta: { view: "connectors", "connectors:section": "remotes" } });
         expect(h.createBlock).not.toHaveBeenCalled();
     });
 

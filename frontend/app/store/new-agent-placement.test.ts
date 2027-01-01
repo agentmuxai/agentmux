@@ -7,6 +7,7 @@ const h = vi.hoisted(() => ({
     targetNode: null as { id: string; minimized?: boolean; data?: { blockId?: string } } | null,
     rect: undefined as { width: number; height: number } | undefined,
     magnifiedNodeId: undefined as string | undefined,
+    magnifyNodeToggle: vi.fn(),
     floatRequested: false,
     browser: false,
     openFloating: vi.fn(() => Promise.resolve("floating-1")),
@@ -23,6 +24,7 @@ vi.mock("@/layout/index", () => ({
         getNodeRectById: () => h.rect,
         gapSizePx: () => 3,
         treeReducer: h.treeReducer,
+        magnifyNodeToggle: h.magnifyNodeToggle,
         getNodeByBlockId: (blockId: string) => (blockId === "anchor" ? h.targetNode : undefined),
         treeState: { get magnifiedNodeId() { return h.magnifiedNodeId; } },
     }),
@@ -80,6 +82,7 @@ beforeEach(() => {
     h.targetNode = { id: "node-1" };
     h.rect = { width: 1000, height: 600 };
     h.magnifiedNodeId = undefined;
+    h.magnifyNodeToggle.mockClear();
     h.floatRequested = false;
     h.browser = false;
     vi.clearAllMocks();
@@ -147,10 +150,19 @@ describe("best-fit person-started pane placement", () => {
         expect(h.treeReducer).toHaveBeenCalledWith(expect.objectContaining({ type: "insert", focused: true }));
     });
 
-    it("falls back when the active tab has a maximized pane", async () => {
+    it("unmaximizes before best-fit splitting a maximized pane", async () => {
         h.magnifiedNodeId = "node-1";
         await createNewPaneBlock(def);
+        expect(h.magnifyNodeToggle).toHaveBeenCalledWith("node-1", true, false);
+        expect(h.treeReducer).toHaveBeenCalledWith(expect.objectContaining({ type: "sh", focused: true, sizeFraction: 0.5 }));
+    });
+
+    it("uses the existing insertion path when a maximized pane has no tiled geometry", async () => {
+        h.magnifiedNodeId = "node-1";
+        h.rect = undefined;
+        await createNewPaneBlock(def);
         expect(h.treeReducer).toHaveBeenCalledWith(expect.objectContaining({ type: "insert", focused: true }));
+        expect(h.createBlockService.mock.invocationCallOrder[0]).toBeLessThan(h.magnifyNodeToggle.mock.invocationCallOrder[0]);
     });
 
     it("falls back when the focused node is an ephemeral overlay", async () => {
@@ -162,8 +174,10 @@ describe("best-fit person-started pane placement", () => {
 
     it("preserves a pending floating request", async () => {
         h.floatRequested = true;
+        h.magnifiedNodeId = "node-1";
         await expect(createNewPaneBlock(def)).resolves.toBe("floating-1");
         expect(h.treeReducer).not.toHaveBeenCalled();
         expect(h.openFloating).toHaveBeenCalledOnce();
+        expect(h.magnifyNodeToggle).not.toHaveBeenCalled();
     });
 });

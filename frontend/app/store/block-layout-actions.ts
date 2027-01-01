@@ -77,19 +77,31 @@ function splitQuality(width: number, height: number): Pick<SplitCandidate, "dist
 export async function createNewPaneBlock(blockDef: BlockDef): Promise<string> {
     const layoutModel = getLayoutModelForStaticTab();
     const floatRequested = takeFloatRequest();
-    const focusedNode = layoutModel.focusedNode?.();
-    const targetBlockId = focusedNode?.data?.blockId;
-    const targetNode = targetBlockId ? layoutModel.getNodeByBlockId(targetBlockId) : undefined;
-    const targetRect = targetNode?.id == null ? undefined : layoutModel.getNodeRectById(targetNode.id);
+    const magnifiedNodeId = layoutModel.treeState?.magnifiedNodeId;
+    let focusedNode = layoutModel.focusedNode?.();
+    let targetBlockId = focusedNode?.data?.blockId;
+    let targetNode = targetBlockId ? layoutModel.getNodeByBlockId(targetBlockId) : undefined;
+    let targetRect = targetNode?.id == null ? undefined : layoutModel.getNodeRectById(targetNode.id);
+    if (floatRequested) return createBlock(blockDef, false, false, true);
+    if (magnifiedNodeId && (!targetNode || !targetRect)) {
+        const blockId = await createBlock(blockDef);
+        if (layoutModel.treeState?.magnifiedNodeId === magnifiedNodeId) layoutModel.magnifyNodeToggle(magnifiedNodeId, true, false);
+        return blockId;
+    }
+    if (magnifiedNodeId) {
+        layoutModel.magnifyNodeToggle(magnifiedNodeId, true, false);
+        focusedNode = layoutModel.focusedNode?.();
+        targetBlockId = focusedNode?.data?.blockId;
+        targetNode = targetBlockId ? layoutModel.getNodeByBlockId(targetBlockId) : undefined;
+        targetRect = targetNode?.id == null ? undefined : layoutModel.getNodeRectById(targetNode.id);
+    }
     if (
-        floatRequested ||
         !targetBlockId ||
         !targetNode ||
         !targetRect ||
-        isEffectivelyMinimized(targetNode) ||
-        layoutModel.treeState?.magnifiedNodeId
+        isEffectivelyMinimized(targetNode)
     ) {
-        return createBlock(blockDef, false, false, floatRequested);
+        return createBlock(blockDef);
     }
 
     const gapPx = layoutModel.gapSizePx();
@@ -98,11 +110,6 @@ export async function createNewPaneBlock(blockDef: BlockDef): Promise<string> {
     const orientation = bestFitSplitOrientation(targetRect, gapPx, minWidthPx, minHeightPx);
     if (orientation === "horizontal") return createBlockSplitHorizontally(blockDef, targetBlockId, "after", 0.5);
     return createBlockSplitVertically(blockDef, targetBlockId, "after", 0.5);
-}
-
-/** Backward-compatible name for the New Agent command's first-slice caller. */
-export function createNewAgentBlock(blockDef: BlockDef): Promise<string> {
-    return createNewPaneBlock(blockDef);
 }
 
 export async function createBlockSplitHorizontally(
