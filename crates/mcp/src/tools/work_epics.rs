@@ -28,6 +28,13 @@ pub(super) fn note(v: &Value) -> String {
     lines(v, &["epic_note"])
 }
 
+/// srv's "no epic E3", from a refusal's body; `None` for a task's.
+pub(super) fn missing(body: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(body).ok()?;
+    let why = said(&v, "error");
+    why.starts_with("no epic ").then(|| why.to_string())
+}
+
 /// The answer to `enqueue` with `kind: "epic"`; `None` for a task's answer.
 pub(super) fn made(v: &Value) -> Option<String> {
     let (id, name) = (said(v, "id"), said(v, "name"));

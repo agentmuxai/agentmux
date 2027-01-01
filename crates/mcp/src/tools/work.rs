@@ -754,6 +754,9 @@ async fn run_work_get(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
     if status == reqwest::StatusCode::NOT_FOUND {
+        if let Some(why) = work_epics::missing(&text) {
+            anyhow::bail!("Tasks get: {why} that you can see. Tasks list with epic: \"all\" shows yours.");
+        }
         anyhow::bail!("Tasks get: no task {} that you can see. Tasks list shows the ones on your boards.", shown_id(id));
     }
     if !status.is_success() {
