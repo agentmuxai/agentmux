@@ -2,4 +2,4 @@
 type: patch
 ---
 
-Remaining person-started pane buttons use best-fit placement, and browser panes keep their minimum width.
+Opening a document from the Kanban, a terminal from Settings or a saved session also splits the focused pane where it fits best; a browser pane gets at least its minimum width.
