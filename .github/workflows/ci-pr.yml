@@ -1,68 +1,12 @@
 name: CI (PR) — compile tests + run
 
-# The nightly (ci-nightly-build.yml) compiles + tests all three platforms, but
-# only on a `schedule` — so a broken TEST build or a stale test assertion merges
-# UNNOTICED until the next 07:07 UTC run. That is how both #1823 (a Windows-only
-# `cfg` break in agentmux-cef) and #1876 (JEKT `InjectionRequest` gained fields
-# its `reactive/tests.rs` constructors never got, plus 3 tests left asserting the
-# pre-JEKT message format) reached `main`: the release build workflows are
-# manual `workflow_dispatch` and never compile `#[cfg(test)]` code, and reviewers
-# (incl. reagent) read diffs — they do not compile or run the suite. Nothing ran
-# on the PR.
-#
-# This runs a compile-and-test gate on EVERY PR, so the break is caught at
-# merge time — but the `rust` job is scoped to the CEF-free crates only, not
-# the full workspace. Between 2026-07-01 (PR #1885 added `cargo check --workspace
-# --tests` + `cargo test --workspace` here) and 2026-09, this job's Windows
-# leg increasingly spent its ENTIRE 20-minute budget just compiling
-# agentmux-cef (the CEF C++ build via cef-dll-sys's build.rs) before any test
-# even ran — direct measurement on 2026-09-15 (a fresh checkout of a PR
-# touching only a one-line version bump, no CEF-relevant code) showed compile
-# alone taking ~19 of the 20 minutes, confirmed to recur across an entire
-# open PR stack unrelated to this change. That's not the runner-pool
-# flakiness INCIDENT_2026_09_10_CI_PR_WINDOWS_RUNNER_HANG_BACKLOG.md
-# documents (which this job's timeout-minutes and this file's concurrency
-# group already mitigate) — it's this job duplicating the nightly workflow's
-# full CEF-inclusive build on every PR, on a budget too small to finish it.
-# The fix: the `rust` job gets fast CEF-free coverage below; agentmux-cef gets
-# its own path-conditional jobs: `cef-windows`, a blocking Windows compile
-# check that runs on a PR or merge-queue entry that changes what the crate is
-# built from (the classifier's `cef`, R10), and `cef-crate`, the crate's Linux
-# test suite (advisory for now). Nightly (ci-nightly-build.yml, already
-# running `cargo build --release --workspace` + `cargo test --workspace`
-# daily) keeps the full CEF-inclusive safety net on both OSes.
-#
-# Scope: `cargo check --tests` (+ `cargo test`) against agentmux-common,
-# agentmux-srv, agentmux-launcher, agentmux-bashwrap, and agentmux-mcp —
-# every workspace member EXCEPT agentmux-cef (whose `cef-windows` check is its
-# own job below so it costs nothing on a PR that does not touch `crates/cef` or
-# what it is built from). The first four still catch a missing-field /
-# cfg-gated test break the same way the old workspace-wide check did; the
-# Windows-only `cfg` break in agentmux-cef (#1823, and the `clipboard.rs` one
-# that broke a release build in 2026-12) is caught by `cef-windows` before
-# merge. agentmux-bashwrap and agentmux-mcp are independent workspace members
-# not pulled in transitively by the other three, so they need their own
-# explicit `-p` or they'd get no PR-lane gate at all. BOTH `rust` legs block as
-# of SPEC_CI_CHECK_PLACEMENT_PROTOCOL_2026_09_21.md R2 — ubuntu used to be
-# `continue-on-error` "until greened", which meant it spent ~6 min on every PR
-# and could not fail one while Windows (the slowest leg) was the only real
-# gate. It is greened, and is now the test gate; Windows is a compile-only
-# gate. Standard GitHub-hosted runners only (free on public repos).
-#
-# NOTE: adding this workflow makes the checks RUN on PRs; to ENFORCE them, add
-# "CI required" (the aggregate job below) as a required status check in
-# branch protection — NOT "check --tests + test (windows-latest)" or "vitest (1/4)"
-# individually. #3506: pinning the matrix leg by its expanded name broke the
-# instant that leg was made path-conditional (#3491) — a matrix job skipped
-# by a job-level `if:` reports under its UNEXPANDED name only, so the pinned
-# context can never arrive on a PR that legitimately skips it, and the PR is
-# permanently BLOCKED. "CI required" exists specifically so branch protection
-# never again needs to reference a matrix leg's expanded name directly.
-#
-# The Rust suite runs under cargo-nextest, one process per test, so tests that
-# share process-global state (the in-memory FileStore, env vars, static locks)
-# can't collide and the suite runs in parallel; `cargo test` needed
-# --test-threads=1 for that. Settings: .config/nextest.toml.
+# Compiles and tests every pull request, so that a break shows before the merge and not in the next nightly
+# (ci-nightly-build.yml, which covers the whole workspace on all three platforms).
+# The `rust` job leaves agentmux-cef out: its C++ build alone took the job's whole time. That crate has jobs of its own,
+# `cef-windows` and `cef-crate`. A crate that no other one pulls in must be in the crate lists itself: CRATES in
+# scripts/ci-nextest-run.sh and the `-p` lines in this file.
+# Branch protection requires "CI required" and never a single leg: a skipped leg reports under another name (#3506).
+# Standard GitHub-hosted runners only: they are free on public repositories, larger ones are billed.
 
 on:
   pull_request:

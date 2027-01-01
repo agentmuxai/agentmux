@@ -195,27 +195,8 @@ fn reply_to_agent_request(json: &serde_json::Value) -> Option<serde_json::Value>
     }))
 }
 
-/// Remove `resolved_id` from the set of outstanding (sent, not yet
-/// resolved) prompts and report whether the set is now EMPTY — i.e.
-/// whether every prompt sent so far has now been resolved, by either a
-/// real `stopReason` completion or a JSON-RPC `error` rejection, meaning
-/// the turn has genuinely ended. Extracted as a pure function over a
-/// plain `HashSet` so this exact logic is directly unit-testable; call
-/// sites wrap it with the shared mutex around the real
-/// `outstanding_prompt_ids`.
-///
-/// Tracking every outstanding prompt — not just "the latest" — is what
-/// makes response ORDERING irrelevant: "is the turn over" only ever asks
-/// "is anything still outstanding," never "was this the most recent
-/// one." codex P2 on PR #2338 (thirtieth re-review) — superseded the
-/// twenty-seventh through twenty-ninth re-reviews' single latest/
-/// previous-id tracking (`is_latest_prompt_completion` +
-/// `rollback_latest_prompt_id_if_unchanged`, both removed), which could
-/// permanently strand `turn_active` at `true`: a steering prompt's
-/// rejection arriving AFTER the earlier prompt's completion had already
-/// been consumed (and discarded as "not the latest") rolled
-/// `latest_prompt_id` back to a prompt whose own completion would never
-/// arrive again — nothing left to ever satisfy the match.
+/// Takes an answered or refused prompt off the list, and says whether none is left: only then is the turn over, in
+/// whatever order the answers came.
 fn resolve_prompt_and_check_idle(outstanding: &mut HashSet<u64>, resolved_id: u64) -> bool {
     outstanding.remove(&resolved_id);
     outstanding.is_empty()
@@ -502,16 +483,9 @@ pub struct AcpController {
     health_monitor: Arc<TurnActivityTracker>,
     /// Monotonically increasing JSON-RPC request ID.
     next_rpc_id: Arc<AtomicU64>,
-    /// Every `session/prompt` request id that has been SENT but not yet
-    /// RESOLVED (by either a real `stopReason` completion or a JSON-RPC
-    /// `error` rejection). The turn is genuinely over only once this set
-    /// is empty — see `resolve_prompt_and_check_idle`'s doc comment for
-    /// why tracking the full set (not just "the latest" id) is necessary:
-    /// steering can leave multiple prompts outstanding at once, and
-    /// responses/rejections can arrive in any order relative to each
-    /// other and relative to new sends (independent stdin-writer and
-    /// stdout-reader tasks, no ordering guarantee between them). codex P2
-    /// on PR #2338 (twenty-seventh through thirtieth re-reviews).
+    /// Every `session/prompt` request id that was sent and has no answer yet (a `stopReason` or a JSON-RPC `error`).
+    /// The turn is over only when this is empty. The latest id alone can't tell: steering leaves several prompts open at
+    /// once, and their answers come in any order (#2338).
     outstanding_prompt_ids: Arc<Mutex<HashSet<u64>>>,
     /// The outstanding prompt ids srv itself asked to cancel (`session/cancel` from the loop guard or a
     /// restart): their answer's `stopReason: "cancelled"` is srv's doing, not the harness aborting
