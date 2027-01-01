@@ -2,4 +2,4 @@
 type: patch
 ---
 
-Keep the incoming pane-tab pill visible without flashing the destination header, and clear stale drop guides while hovering a pane tab bar.
+Dragging a tab over another pane's tab bar no longer flashes, hides the drop guides at once, and shows where the tab will land.

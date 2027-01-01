@@ -171,16 +171,25 @@ describe("PaneTabStrip markup", () => {
         ));
         const config = dropTargetCalls[0];
         const strip = v.container.querySelector<HTMLElement>(".pane-tab-strip")!;
-        const scrollIntoView = vi.fn();
-        strip.scrollLeft = 17;
+        Object.defineProperties(strip, {
+            clientWidth: { configurable: true, value: 100 },
+            scrollWidth: { configurable: true, value: 300 },
+            scrollLeft: { configurable: true, value: 17, writable: true },
+        });
+        strip.getBoundingClientRect = () => ({ left: 0, top: 0, right: 100, bottom: 30, width: 100, height: 30, x: 0, y: 0, toJSON: () => ({}) });
 
         config.onDragEnter({ source: { data: { type: paneTabItemType, blockId: "x", label: "delta", sourceNodeId: "other" } } });
         const incoming = strip.querySelector<HTMLElement>(".pane-tab--incoming")!;
-        incoming.scrollIntoView = scrollIntoView;
+        incoming.getBoundingClientRect = () => ({ left: 250, top: 0, right: 300, bottom: 30, width: 50, height: 30, x: 250, y: 0, toJSON: () => ({}) });
         await Promise.resolve();
-        expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+        expect(strip.scrollLeft).toBe(200);
 
         config.onDragLeave();
         expect(strip.scrollLeft).toBe(17);
+
+        config.onDragEnter({ source: { data: { type: paneTabItemType, blockId: "x", label: "delta", sourceNodeId: "other" } } });
+        await Promise.resolve();
+        config.onDrop({ source: { data: { type: paneTabItemType, blockId: "x", label: "delta", sourceNodeId: "other" } } });
+        expect(strip.scrollLeft).toBe(200);
     });
 });

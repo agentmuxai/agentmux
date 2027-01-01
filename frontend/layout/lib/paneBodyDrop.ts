@@ -84,7 +84,7 @@ export function pillZone(input: PillZoneInput): PillZone {
     const container = input.model.displayContainerRef?.current;
     const rect = getNodeRectById(input.model, input.nodeId);
     if ((input.headerRect && inside(input.pointer, input.headerRect)) || !input.hasBody || !container || !rect) {
-        // Over the header the pane's own glow says what a release does: no spots.
+        // Over the header the incoming tab says what a release does: no spots.
         hideGuide(input.model);
         return join;
     }

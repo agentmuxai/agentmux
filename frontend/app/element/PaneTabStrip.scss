@@ -152,10 +152,9 @@
 
 }
 
-// Same drop-to-append hover as above, on the Pane header row: a pill that would join this pane's
-// tabs. Applied imperatively to blockframe.tsx's `[data-role="block-header"]` element, which is
-// why this rule is a bare class rather than nested under `.pane-tab-strip`. The same flash as the
-// Window Tab and the strip above (drop-feedback.scss), so a drop target looks the same everywhere.
+// Floating-pane redock feedback on the Pane header row. Applied imperatively to blockframe.tsx's
+// `[data-role="block-header"]` element, which is why this rule is a bare class rather than nested
+// under `.pane-tab-strip`.
 .pane-header--foreign-hover {
     @include drop.drop-target-hover-budgeted(".pane-header--no-blink", ".pane-header--no-invert");
 }

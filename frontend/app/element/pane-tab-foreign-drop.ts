@@ -7,7 +7,7 @@
  * body, and the move one task after the drop. SPEC_PANE_TAB_DRAG_AND_DROP_2026_09_19.md §3.4.
  */
 
-import { onCleanup, onMount } from "solid-js";
+import { createSignal, onCleanup, onMount } from "solid-js";
 import { dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/element/adapter";
 import { getCurrentDragPayload, setCurrentDragPayload } from "@/app/drag/CrossWindowDragMonitor";
 import { multiIdsOf, paneTabItemType } from "@/app/drag/drag-types";
@@ -108,12 +108,9 @@ export function foreignDropRootFor(strip: HTMLElement): HTMLElement {
 }
 
 /**
- * Which element shows the "valid drop target" flash while a foreign tab
- * hovers the drop zone: the header row, wherever over the pane the pointer
- * is. The header is where the tab will appear, and the flash is the Window
- * Tab look, which is sized for a strip, not a whole pane body
- * (SPEC_PANE_TAB_DRAG_LANDING_FLASH_AND_LAST_TAB_CLOSE_2026_09_24.md §3).
- * Falls back to the strip box for a strip not hosted in a header.
+ * Which element supplies the header geometry while a foreign tab hovers the
+ * drop zone. The header is where the tab will appear. Falls back to the strip
+ * box for a strip not hosted in a header.
  */
 export function foreignDropHighlightFor(strip: HTMLElement): HTMLElement {
     return strip.closest<HTMLElement>(PANE_HEADER_SELECTOR) ?? strip;
@@ -149,7 +146,7 @@ const pillZoneInput = (body: PaneTabBodyDrop | undefined, paneKey: string, heade
 
 /**
  * A single pill over this pane, with `bodyDrop`: what the pointer is over decides the feedback (the
- * header glow, or the placement ghost), read again as it moves. A tab of this layout over a placing zone is
+ * incoming pill or the placement ghost), read again as it moves. A tab of this layout over a placing zone is
  * handed to the layout, which shows the drop by reflowing the panes and reads the pointer itself from then on
  * (pillPlacement.ts); the ghost here is left for a tab from another window tab.
  */
@@ -273,8 +270,7 @@ function canDropForeign<T>(props: ForeignTabDropProps<T>, paneKey: string, data:
 /**
  * What a drop does. The move runs on the next task: it unmounts the dragged pill, the live drag
  * source, and unmounting that mid-dispatch is the teardown hazard of
- * SPEC_DRAG_SESSION_ARCHITECTURE_REFACTOR_2026_07_11.md. The hover styling clears at once.
- * SPEC_PANE_TAB_DRAG_LANDING_FLASH_AND_LAST_TAB_CLOSE_2026_09_24.md §4.2.
+ * SPEC_DRAG_SESSION_ARCHITECTURE_REFACTOR_2026_07_11.md. The hover state clears at once.
  */
 function dropForeign<T>(props: ForeignTabDropProps<T>, paneKey: string, placement: Placement, endHover: () => void, args: any): void {
     const { source } = args;
@@ -341,9 +337,14 @@ function dropForeign<T>(props: ForeignTabDropProps<T>, paneKey: string, placemen
  * and a `paneKey`. Returns the hover state the strip draws.
  */
 export function useForeignTabDrop<T>(props: ForeignTabDropProps<T>, stripEl: () => HTMLDivElement | undefined) {
-    const { foreignHover, incoming, begin: beginForeignHover, end: endForeignHover } = createForeignHover({
+    const { foreignHover, incoming, begin, end: endForeignHover } = createForeignHover({
         incomingOf: (data) => incomingTabLabel(data, new Set(props.tabs.map((tab) => props.getId(tab)))),
     });
+    const [restoreScroll, setRestoreScroll] = createSignal(true);
+    const beginForeignHover = (source: PillArgs["source"]) => {
+        setRestoreScroll(true);
+        begin(source);
+    };
     onMount(() => {
         const strip = stripEl();
         if (!strip || !props.onReceiveForeignTab || !props.paneKey) return;
@@ -387,12 +388,16 @@ export function useForeignTabDrop<T>(props: ForeignTabDropProps<T>, stripEl: () 
                 else followMany(args);
             },
             onDragLeave: () => {
+                setRestoreScroll(true);
                 endForeignHover();
                 placement.end();
             },
-            onDrop: (args) => dropForeign(props, paneKey, placement, endForeignHover, args),
+            onDrop: (args) => {
+                setRestoreScroll(false);
+                dropForeign(props, paneKey, placement, endForeignHover, args);
+            },
         });
         onCleanup(cleanup);
     });
-    return { foreignHover, incoming };
+    return { foreignHover, incoming, restoreScroll };
 }
