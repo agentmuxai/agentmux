@@ -11,17 +11,18 @@ import { DEEPLINKS, destinationLabel, openableViews } from "@/app/deeplinks/regi
 import type { DeepLinkPlace } from "@/app/deeplinks/registry-types";
 import type { AgentEntry, AgentIndex, PlaceIndex, TaskEntry, TaskIndex } from "./types";
 
-/** Names that are also ordinary words. Written alone, in any case, they are not linked (D3). */
+/** Names that are also ordinary words. Written alone, in any case, they are not linked (D3): only `Name@computer`, or an id that is more than the word. */
 const NEVER_ALONE_WORDS = ["will", "mark", "grace", "hope", "rose", "sage", "patch", "ace", "art", "wren", "may", "bill"];
 
 /**
- * Whether an agent's slug or id, written `written`, is read as the agent when it stands alone in text. It is when it is
- * the display name's own word in another case (`opaz` for Opaz), or carries a digit (`naki-2`, `opaz-0909m`): more than
- * a word. An id that is another plain word (the slug `pulse` of the agent Pulp) is never the agent on its own: the
- * product "Pulse" is not a mention. It links only with its computer (`pulse@computer`).
+ * Whether an agent's slug or id, written `written`, is read as the agent when it stands alone in text. It is when it
+ * carries a digit (`naki-2`, `opaz-0909m`) or matches the display name with different casing (`Opaz` for opaz): more
+ * than a word. An id that is another plain word (the slug `pulse` of the agent Pulp) is never the agent on its own:
+ * the product "Pulse" is not a mention. It links only with its computer (`pulse@computer`).
  */
 function aliasStandsAlone(agent: AgentEntry, written: string): boolean {
-    return written.toLowerCase() === agent.name.trim().toLowerCase() || /\d/.test(written);
+    const lower = written.toLowerCase();
+    return /\d/.test(written) || (written !== lower && lower === agent.name.trim().toLowerCase());
 }
 
 export type AgentIndexOptions = { localComputer?: string; neverAlone?: string[]; version?: number };
@@ -82,7 +83,7 @@ export function buildAgentIndex(agents: AgentEntry[], options: AgentIndexOptions
             return names?.find((name) => text.startsWith(name, start) && !/^(?:\w|-\w)/.test(text.slice(start + name.length, start + name.length + 2)));
         },
         isNumberedFamily: (base) => families.has(base),
-        neverAlone: (written) => never.has(written.toLowerCase()) || (written === written.toLowerCase() && !/\d/.test(written)),
+        neverAlone: (written) => never.has(written.toLowerCase()),
         startsWith: (char) => firsts.has(char),
     };
 }

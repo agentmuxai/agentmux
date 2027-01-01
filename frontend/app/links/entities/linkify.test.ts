@@ -27,6 +27,9 @@ describe("agents", () => {
         expect(links("some programs drew on walkthroughs")).toEqual([]);
         expect(links("Drew, drew@niche, and naki-2")).toEqual(["agent:Drew", "agent:drew@niche", "agent:naki-2"]);
     });
+    it("links a lower-case display name from the roster", () => {
+        expect(links("builder is on it")).toEqual(["agent:builder"]);
+    });
     it("does not link an ordinary-word name alone, but does with its computer or slug", () => {
         expect(links("Will you look at Pulp?")).toEqual(["agent:Pulp"]);
         expect(links("Will you look at it?")).toEqual([]);
@@ -37,7 +40,7 @@ describe("agents", () => {
         expect(links("pulse, PULSE and Pulse's cache, pulse-admin, https://example.com/pulse")).toEqual(["address:https://example.com/pulse"]);
         expect(links("Ask pulse@niche, or Pulp")).toEqual(["agent:pulse@niche", "agent:Pulp"]);
     });
-    it("links an agent whose name and id are the same word, in either case", () => {
+    it("does not link a lower-case alias when the name and id are the same word", () => {
         expect(links("Posa and posa")).toEqual(["agent:Posa"]);
     });
     it("never links an ordinary word alone in any case, even when it is the agent's slug", () => {
@@ -252,8 +255,9 @@ describe("budget", () => {
 });
 
 describe("a name or a number that does not resolve does not hide the rest", () => {
-    it("links the agent in opaz#48247 (an unknown board) and in agent@host with no such host", () => {
-        expect(links("opaz#48247")).toEqual(["agent:opaz"]);
+    it("links a capitalized agent before an unknown board, but keeps a fixed word plain", () => {
+        expect(links("Opaz#48247")).toEqual(["agent:Opaz"]);
+        expect(links("mark#12")).toEqual([]);
     });
 });
 

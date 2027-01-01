@@ -17,7 +17,7 @@ const ROSTER: AgentEntry[] = [
     { id: "mark-1", slug: "mark", name: "Mark" },
     { id: "clare-3", slug: "clare", name: "Clare", computer: "stockroom" },
     { id: "drew-1", slug: "drew", name: "Drew", computer: "niche" },
-    { id: "drew-1", slug: "drew", name: "Drew" },
+    { id: "builder-1", slug: "builder", name: "builder" },
 ];
 
 const task = (board: string, number: number, title = "t"): TaskEntry => ({ board, number, title, state: "open" });
