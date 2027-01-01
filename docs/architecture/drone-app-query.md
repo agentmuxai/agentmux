@@ -48,14 +48,16 @@ Code: [`app_query.rs`](../../crates/srv/src/drone/executor/blocks/app_query.rs).
               starting, limited, signed out or in error is a problem (at most 20 listed). `all_up` is true with no
               problem. `ended` says how a stopped or failed one's last session ended (`exited`, `crashed`,
               `closed`, `restarted`, `stopped`). `idle_holding` lists who holds a claimed task, has been idle past
-              `idle_minutes` and has no `waiting` or `blocked` status line from the last day; it is null, with
+              `idle_minutes` (four times that while a command of its own still runs) and has no `waiting` or
+              `blocked` status line from the last day; it is null, with
               `idle_error`, when that could not be read. `version` is this AgentMux's.
   * `peer_agents`: `{ "count": N, "computers": [{ "host", "channel", "version", "read", "why"? }], "unread": [{ "host",
               "channel", "why" }], "problem_count": P, "problems": [{ "host", "channel", "agent", "state", "seat",
               "detail"? }], "stewards": [{ "host", "channel", "agent", "state", "up" }], "truncated": bool }`. A problem
-              is an agent in error, signed out, or stopped though wanted running. Only installs trusted as the
-              person's own are asked; `why` is `no_answer`, `outdated`, `refused`, `clock`, `unproven`,
-              `not_asked` or `bad_answer`.
+              is an agent in error, signed out, or stopped though wanted running. The steward is the agent that
+              holds the duty, else one whose seat names it. Only installs trusted as the person's own are listed
+              and asked; `why` is `no_answer`, `outdated`, `refused`, `clock`, `unproven`, `not_asked`,
+              `bad_answer` or `partial` (not every agent was read; what was read is still listed).
   * `agents_selected`: `{ "count": N, "truncated": bool, "agents": [{ "id", "name", "host", "seat", "provider", "model",
               "runtime", "privacy_level", "matched_by" }], "excluded": [{ "id", "name", "excluded_by" }] }`. `agents` is a
               list a For each can walk. It is resolved when the node runs, so an agent made since the drone was saved

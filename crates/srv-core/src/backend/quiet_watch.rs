@@ -716,10 +716,12 @@ pub struct IdleHolder {
 }
 
 /// How long the agent has been idle, when that is past `min_ms`, no turn is running and its line does not say why.
+/// With a command of its own still running it gets the quiet watch's longer time.
 pub fn idle_unexplained(reading: &Reading, line: Option<&live_phrase::Declared>, now_ms: u64, min_ms: u64) -> Option<u64> {
     let says_why = line.is_some_and(|l| {
         l.src == live_phrase::SRC_AGENT && matches!(l.state.as_deref(), Some("waiting" | "blocked")) && now_ms.saturating_sub(l.at_ms) <= LINE_SAYS_WHY_MS
     });
+    let min_ms = if reading.background { min_ms.saturating_mul(BACKGROUND_FACTOR) } else { min_ms };
     let idle = now_ms.saturating_sub(reading.activity_ms);
     (!says_why && !reading.turn_active && reading.activity_ms > 0 && idle > min_ms).then_some(idle)
 }

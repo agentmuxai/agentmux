@@ -774,7 +774,7 @@ mod tests {
         let s = ExecutionScope::new();
         assert_eq!(plan(&node(json!({ "query": "muxbus" })), &s).unwrap(), Query::MuxBus);
         let err = plan(&node(json!({ "query": "weather" })), &s).unwrap_err();
-        assert!(err.contains("muxbus, agents, agents_selected, agent, tasks, lan_peers, runs, memory and presence"), "{err}");
+        assert!(err.contains("muxbus, agents, peer_agents, agents_selected, agent, tasks, lan_peers, runs, memory and presence"), "{err}");
         assert!(plan(&node(json!({})), &s).is_err());
     }
 

@@ -422,6 +422,9 @@ fn an_idle_holder_is_listed_unless_its_line_says_what_it_waits_for() {
     assert_eq!(idle_unexplained(&idle(now - HOUR), None, now, 2 * HOUR), None, "not idle long enough");
     assert_eq!(idle_unexplained(&running(now - 3 * HOUR), None, now, 2 * HOUR), None, "a turn is running");
     assert_eq!(idle_unexplained(&idle(0), None, now, 2 * HOUR), None, "nothing is known of it");
+    let building = |since: u64| Reading { background: true, ..idle(now - since) };
+    assert_eq!(idle_unexplained(&building(3 * HOUR), None, now, 2 * HOUR), None, "its own command is still running");
+    assert_eq!(idle_unexplained(&building(9 * HOUR), None, now, 2 * HOUR), Some(9 * HOUR));
 }
 
 #[test]
