@@ -85,8 +85,9 @@
         color: var(--secondary-text-color);
     }
 
+    // The accent as text: `--accent-color` is too faint to read on some light themes.
     .start-row-action {
-        color: var(--accent-color);
+        color: var(--accent-fg-color);
     }
 }
 
@@ -142,19 +143,29 @@
     overflow-wrap: anywhere;
 }
 
-// The greeting lies over the empty conversation; the composer below it stays where it is. Where the pane has lines of
-// its own (a sign-in notice, an error), they keep the bottom of the region.
+// The greeting lies over the empty conversation; the composer below it stays where it is.
 .start-greeting {
     position: absolute;
     inset: 0;
-
-    &--rows {
-        bottom: 35%;
-    }
 }
 
-.agent-document-scroll-region:has(.start-greeting--rows) .agent-document {
-    top: 65%;
+// With lines of its own (a sign-in notice, an error) the pane shows them at the bottom, as tall as they are and at
+// most 35%, and the greeting has all the rest.
+.agent-document-scroll-region:has(.start-greeting--rows) {
+    display: flex;
+    flex-direction: column;
+
+    .start-greeting {
+        position: relative;
+        flex: 1 1 0;
+        min-height: 0;
+    }
+
+    .agent-document {
+        position: static;
+        flex: 0 1 auto;
+        max-height: 35%;
+    }
 }
 
 @container start (max-width: 420px) {

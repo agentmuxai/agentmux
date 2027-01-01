@@ -13,6 +13,7 @@
 
 import type { DocumentNode, ResumePreflightNode } from "../../agent-model/types";
 import type { SessionResumePreflightResult } from "@/app/store/rpc-api";
+import { hasNoConversation } from "./conversation-at-open";
 
 /**
  * The notice node, or `null`: nothing is lost, there is no conversation to lose (only the pane's own notices), or a
@@ -29,7 +30,7 @@ export function buildResumePreflightNode(
             ? preflight.verdict
             : null;
     if (!pending && verdict == null) return null;
-    if (nodes.every((n) => n.id.startsWith("system_notification_"))) return null;
+    if (hasNoConversation(nodes)) return null;
     if (nodes.some((n) => n.type === "session_outcome")) return null;
 
     if (pending) {
