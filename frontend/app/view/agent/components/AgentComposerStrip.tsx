@@ -78,7 +78,7 @@ interface AgentComposerStripProps {
     /** Where auto-compaction happens (auto-compact.ts): the CLI's own point,
      *  "off", or — when absent — the default window − 33K, assumed. */
     autoCompact?: AutoCompactPoint | null;
-    /** The latest compaction in the conversation, for the reading's hover; null: none yet. Left out, the hover says nothing about compactions. */
+    /** The latest compaction in the conversation, for the reading's details panel; null: none yet. Left out, the panel says nothing about compactions. */
     lastCompaction?: ContextCompactedNode | null;
     /** Resolved model id on the last main-agent reply (the Runtime menu shows it). */
     lastReplyModel?: string | null;
@@ -227,12 +227,12 @@ interface StripRefs {
     measureRefs: Record<string, HTMLElement | undefined>;
 }
 
-/** The size from which the hover says the agent picks its own moment to compact, by the live settings; null when it is not offered the choice. */
+/** The size from which the details panel says the agent picks its own moment to compact, by the live settings; null when it is not offered the choice. */
 function selfCompactSize(providerId: string | undefined): number | null {
     return selfCompactAt(providerId, getSettingsKeyAtom("agent:compacthints")() ?? true, getSettingsKeyAtom("agent:compacthintat")() ?? 400000);
 }
 
-/** What the reading's hover says about compactions; undefined when the strip is not given the history. */
+/** What the reading's details panel says about compactions; undefined when the strip is not given the history. */
 function compactionHistoryOf(props: AgentComposerStripProps): CompactionHistory | undefined {
     return props.lastCompaction === undefined
         ? undefined
