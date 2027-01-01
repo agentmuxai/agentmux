@@ -13,8 +13,6 @@ import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
 import type { AgentUnavailable } from "@/app/store/agent-unavailable";
 import { agentUidOfBlockMeta } from "./swarm-open-parked";
 
-export { restingState } from "@/app/store/agent-resting-state";
-
 export function modelFactsForRow(meta: Record<string, unknown> | undefined): ModelFacts | null {
     // The id the runtime store's rows carry and `agent.open` takes: the pane's agent instance, else its agent id.
     const agentId = agentUidOfBlockMeta(meta);
