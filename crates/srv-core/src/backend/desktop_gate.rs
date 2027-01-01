@@ -67,6 +67,34 @@ pub struct DesktopRequest {
     /// How long "Allow for a while" lasts, for the prompt's button.
     #[ts(type = "number")]
     pub grant_minutes: u64,
+    /// Set when the ask is for full control of mouse and keyboard, not one app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub takeover: Option<TakeoverAsk>,
+}
+
+/// What a card for full control says beyond the agent (SPEC_DESKTOP_TAKEOVER_2026_12_31.md §3.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct TakeoverAsk {
+    /// The only apps the agent may act on.
+    pub apps: Vec<String>,
+    /// The agent's own words.
+    pub reason: String,
+    #[ts(type = "number")]
+    pub minutes: u64,
+}
+
+/// Full control in force, for the pane's bar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct TakeoverView {
+    pub agent: String,
+    pub block_id: String,
+    pub apps: Vec<String>,
+    /// When it ends at the latest.
+    #[ts(type = "number")]
+    pub until_ms: u64,
 }
 
 /// An app an agent may drive right now, for the pane's "Driving" badge.
@@ -89,6 +117,9 @@ pub struct DesktopGrantView {
 pub struct DesktopEvent {
     pub requests: Vec<DesktopRequest>,
     pub grants: Vec<DesktopGrantView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub takeover: Option<TakeoverView>,
 }
 
 /// What the user chose.
@@ -107,6 +138,9 @@ pub enum Choice {
 pub struct DesktopAnswer {
     pub id: String,
     pub choice: Choice,
+    /// The host's process, which a takeover ends with.
+    #[serde(default)]
+    pub host_pid: Option<u32>,
 }
 
 #[derive(Debug)]
@@ -150,6 +184,8 @@ pub struct Gate {
 impl Gate {
     fn purge(&mut self, now: u64) {
         self.grants.retain(|g| g.until_ms.map_or(true, |u| u > now));
+        // Nobody waits on a card for full control, so it is taken back here.
+        self.pending.retain(|p| p.request.takeover.is_none() || now.saturating_sub(p.request.asked_ms) < ANSWER_WAIT.as_millis() as u64);
     }
 
     /// Whether `agent` (in pane `block_id`) may act on `app` now, counting
@@ -207,6 +243,12 @@ impl Gate {
         rx
     }
 
+    /// Show a card asking for full control; a pane has one at a time.
+    pub fn ask_takeover(&mut self, request: DesktopRequest) {
+        self.pending.retain(|p| p.request.takeover.is_none() || p.request.block_id != request.block_id);
+        self.pending.push(Pending { request, waiters: Vec::new() });
+    }
+
     /// Let `agent` in pane `block_id` control `app`: for `minutes`, or (`None`) until its session ends.
     /// It replaces any grant that agent already has for the app.
     pub fn grant(&mut self, agent: &str, block_id: &str, app: &str, minutes: Option<u64>, now: u64) {
@@ -222,12 +264,17 @@ impl Gate {
         });
     }
 
-    /// The user's answer to prompt `id`.
-    pub fn answer(&mut self, id: &str, choice: Choice, now: u64, grant_minutes: u64) -> Result<(), String> {
+    /// The user's answer to prompt `id`. A card for full control is handed back for the
+    /// caller to act on: it never grants anything here.
+    pub fn answer(&mut self, id: &str, choice: Choice, now: u64, grant_minutes: u64) -> Result<Option<DesktopRequest>, String> {
+        self.purge(now);
         let Some(pos) = self.pending.iter().position(|p| p.request.id == id) else {
             return Err("that request was already answered".into());
         };
         let p = self.pending.remove(pos);
+        if p.request.takeover.is_some() {
+            return Ok(Some(p.request));
+        }
         let r = &p.request;
         match choice {
             Choice::Deny => {
@@ -240,7 +287,7 @@ impl Gate {
         for tx in p.waiters {
             let _ = tx.send(choice);
         }
-        Ok(())
+        Ok(None)
     }
 
     /// A prompt nobody answered in time: take it back.
@@ -264,6 +311,12 @@ impl Gate {
         let revoked = before - self.grants.len();
         self.stopped.extend(agents);
         revoked
+    }
+
+    /// `agent`'s next action hears of a Stop even though it holds no app grant,
+    /// as under full control. Without this it is just asked about again.
+    pub fn tell_stopped(&mut self, agent: &str) {
+        self.stopped.insert(agent.to_string());
     }
 
     /// Whether `agent` in pane `block_id` holds a grant on `app` right now.
@@ -294,6 +347,7 @@ impl Gate {
                     active: g.actions > 0 && now.saturating_sub(g.last_action_ms) < DRIVING_SHOWN_MS,
                 })
                 .collect(),
+            takeover: None,
         }
     }
 }
@@ -418,6 +472,7 @@ mod tests {
 
     fn req(id: &str, agent: &str, app: &str, block: &str) -> DesktopRequest {
         DesktopRequest {
+            takeover: None,
             id: id.into(),
             agent: agent.into(),
             app: app.into(),
@@ -432,6 +487,26 @@ mod tests {
     fn grant(g: &mut Gate, choice: Choice, now: u64) {
         let _rx = g.ask(req("r1", "naki", "notepad", "b1"));
         g.answer("r1", choice, now, 30).unwrap();
+    }
+
+    #[test]
+    fn a_card_for_full_control_grants_nothing_and_expires() {
+        let ask = DesktopRequest {
+            takeover: Some(TakeoverAsk { apps: vec!["notepad".into()], reason: "file it".into(), minutes: 10 }),
+            ..req("t1", "nova", "notepad", "b1")
+        };
+        let at = ask.asked_ms;
+        let mut g = Gate::default();
+        g.ask_takeover(ask.clone());
+        g.ask_takeover(DesktopRequest { id: "t2".into(), ..ask.clone() });
+        assert_eq!(g.event(at).requests.len(), 1, "a pane has one card");
+        let back = g.answer("t2", Choice::Timed, at, 30).unwrap();
+        assert!(back.is_some_and(|r| r.takeover.is_some()));
+        assert!(!g.has_grant("nova", "b1", "notepad", at), "full control is not an app grant");
+
+        g.ask_takeover(ask);
+        let later = at + ANSWER_WAIT.as_millis() as u64;
+        assert!(g.answer("t1", Choice::Timed, later, 30).is_err(), "an old card starts nothing");
     }
 
     #[test]
@@ -518,6 +593,14 @@ mod tests {
             t += MIN_ACTION_GAP_MS;
         }
         assert_eq!(g.check("naki", "b1", "notepad", t), Check::Ask);
+    }
+
+    #[test]
+    fn a_stop_is_heard_by_an_agent_that_held_no_grant() {
+        let mut g = Gate::default();
+        g.tell_stopped("naki");
+        assert_eq!(g.check("naki", "b1", "notepad", 1_000), Check::Stopped);
+        assert_eq!(g.check("naki", "b1", "notepad", 2_000), Check::Ask);
     }
 
     #[test]

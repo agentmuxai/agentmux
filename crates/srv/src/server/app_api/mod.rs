@@ -205,6 +205,7 @@ pub(crate) mod app_update;
 mod host_facts;
 pub(crate) mod desktop;
 pub(crate) mod desktop_group;
+pub(crate) mod takeover;
 pub(crate) mod lan_computers;
 pub(crate) mod viewer;
 pub(crate) mod away;

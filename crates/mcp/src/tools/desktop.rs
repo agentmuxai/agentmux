@@ -12,7 +12,8 @@
 //! what happened, for the audit log.
 
 use agentmux_common::api_types::{
-    DesktopAuthorizeRequest, DesktopPolicyRequest, DesktopRecordRequest, DesktopReleaseRequest, DesktopWindowRef,
+    DesktopAuthorizeRequest, DesktopPolicyRequest, DesktopRecordRequest, DesktopReleaseRequest, DesktopTakeoverRequest,
+    DesktopWindowRef,
 };
 
 use super::*;
@@ -44,8 +45,10 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
                 Some("wait") => wait(arguments).await,
                 Some("request") => request_many(arguments, cx).await,
                 Some("release") => release(arguments, cx).await,
+                Some("take_control") => take_control(arguments, cx).await,
+                Some("give_back") => takeover(cx, "give", Vec::new(), String::new(), None).await,
                 other => anyhow::bail!(
-                    "Desktop: unknown action {other:?}; use apps, request, look, click, scroll, drag, type, key, wait or release"
+                    "Desktop: unknown action {other:?}; use apps, request, look, click, scroll, drag, type, key, wait, release, take_control or give_back"
                 ),
             }
         }
@@ -135,7 +138,11 @@ async fn authorize(cx: &ToolCtx<'_>, action: &str, w: &AgentMuxWindowInfo, id: u
     let body = DesktopAuthorizeRequest { auth: sign_ui_automation_auth()?, action: action.to_string(), window: window_ref(w, id)?, group: None };
     let answer = post(cx, "/api/v1/agent/desktop/authorize", &body, 30).await?;
     match answer["status"].as_str() {
-        Some("allow") => Ok(answer["grant_id"].as_str().unwrap_or("").to_string()),
+        Some("allow") => {
+            // Under full control the guard passes only input carrying this mark.
+            input::win::set_mark(answer["mark"].as_u64().unwrap_or(0) as u32);
+            Ok(answer["grant_id"].as_str().unwrap_or("").to_string())
+        }
         _ => anyhow::bail!("{}", answer["message"].as_str().unwrap_or("Desktop refused this")),
     }
 }
@@ -167,7 +174,7 @@ fn request_windows(args: &Value) -> Result<Vec<u32>> {
     let list = args
         .get("windows")
         .and_then(Value::as_array)
-        .ok_or_else(|| anyhow::anyhow!("request needs windows: the ids `apps` listed, for the apps you need"))?;
+        .ok_or_else(|| anyhow::anyhow!("windows is needed: the ids `apps` listed, for the apps you need"))?;
     let mut ids: Vec<u32> = Vec::new();
     for v in list {
         let id = v
@@ -179,10 +186,10 @@ fn request_windows(args: &Value) -> Result<Vec<u32>> {
         }
     }
     if ids.is_empty() {
-        anyhow::bail!("request needs at least one window id from `apps`");
+        anyhow::bail!("windows needs at least one window id from `apps`");
     }
     if ids.len() > MAX_REQUEST_WINDOWS {
-        anyhow::bail!("request asks for at most {MAX_REQUEST_WINDOWS} windows at once; you named {}", ids.len());
+        anyhow::bail!("windows takes at most {MAX_REQUEST_WINDOWS} windows at once; you named {}", ids.len());
     }
     Ok(ids)
 }
@@ -261,6 +268,32 @@ async fn request_many(args: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         tail.push_str(" An app that was already asked for sends its own note.");
     }
     Ok(format!("{}\n{tail}", lines.join("\n")).trim_end().to_string())
+}
+
+/// Ask the person for full control of mouse and keyboard, for the apps of these windows.
+async fn take_control(args: &Value, cx: &ToolCtx<'_>) -> Result<String> {
+    let ids = request_windows(args)?;
+    input::win::ensure_dpi_aware();
+    let windows = ids.into_iter().map(|id| window_ref(&find_window(id)?, id)).collect::<Result<Vec<_>>>()?;
+    let reason = str_arg(args, "reason").unwrap_or_default();
+    takeover(cx, "take", windows, reason, int_arg(args, "minutes").and_then(|m| u64::try_from(m).ok())).await
+}
+
+async fn takeover(cx: &ToolCtx<'_>, action: &str, windows: Vec<DesktopWindowRef>, reason: String, minutes: Option<u64>) -> Result<String> {
+    let body = DesktopTakeoverRequest {
+        auth: sign_ui_automation_auth()?,
+        action: action.to_string(),
+        windows,
+        reason,
+        minutes,
+        pid: std::process::id(),
+    };
+    let answer = post(cx, "/api/v1/agent/desktop/takeover", &body, 30).await?;
+    let message = answer["message"].as_str().unwrap_or("Desktop refused this").to_string();
+    match answer["status"].as_str() {
+        Some("pending" | "released") => Ok(message),
+        _ => anyhow::bail!("{message}"),
+    }
 }
 
 /// Tell srv what an authorized action did. Best effort: the action has

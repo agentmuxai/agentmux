@@ -101,7 +101,7 @@ GAP_MEM_MB=2048
 # How old the last sample may be before the attempt is ended as starved, and how often that is looked at: see 8.
 STARVED_SECONDS="${CI_STARVED_SECONDS:-300}"
 STARVED_CHECK="${CI_STARVED_CHECK_SECONDS:-10}"
-CRATES="-p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-launcher -p agentmux-tray -p agentmux-local-proof -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats"
+CRATES="-p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-launcher -p agentmux-tray -p agentmux-local-proof -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats -p agentmux-takeover"
 # What the merge queue's run builds and tests (see attempt()).
 QUEUE_CRATES="-p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-mcp -p agentmux-tray -p agentmux-local-proof"
 
@@ -338,7 +338,7 @@ attempt() {
             # The queue builds only what its tests need: srv's unit tests (where most guards are), mcp's unit tests and
             # common's one integration test. The other crates keep the cheaper check (srv's own is covered by its test
             # build).
-            cargo check --tests -p agentmux-common -p agentmux-launcher -p agentmux-tray -p agentmux-local-proof -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats 2>&1 | tee -a "$BUILD_LOG" || return $?
+            cargo check --tests -p agentmux-common -p agentmux-launcher -p agentmux-tray -p agentmux-local-proof -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats -p agentmux-takeover 2>&1 | tee -a "$BUILD_LOG" || return $?
         fi
         # One job for this call, as for a PR's last build. 2026-12-23: with two, the step's memory demand peaked at a
         # median 16.7 GB (17.8 at most) and it swapped 5.1 GB (6.9 of the 7 GB allowed), and 7 of about 200 queue runs

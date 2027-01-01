@@ -13,7 +13,8 @@
 
 import { createSignal, For, Show, type JSX } from "solid-js";
 
-import { desktopGrants } from "@/app/block/desktop-requests";
+import { desktopGrants, desktopTakeover } from "@/app/block/desktop-requests";
+import { clockTime } from "@/app/store/workspace-stop";
 import { getApi } from "@/util/app-api";
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
@@ -21,6 +22,10 @@ import { Rich } from "@/app/i18n/rich";
 
 export const DesktopDrivingBar = (props: { blockId: string }): JSX.Element => {
     const mine = () => desktopGrants().filter((g) => g.block_id === props.blockId);
+    const full = () => {
+        const held = desktopTakeover();
+        return held?.block_id === props.blockId ? held : null;
+    };
     const [error, setError] = createSignal<string | null>(null);
     const stop = async () => {
         try {
@@ -31,10 +36,17 @@ export const DesktopDrivingBar = (props: { blockId: string }): JSX.Element => {
         }
     };
     return (
-        <Show when={mine().length > 0}>
+        <Show when={mine().length > 0 || full()}>
             <div class="agent-desktop-bar" role="status" aria-live="polite">
                 <span class="agent-desktop-bar-message">
-                    <For each={mine()}>
+                    <Show when={full()}>
+                        {(held) => (
+                            <span class="agent-desktop-bar-app is-active">
+                                <Rich k="desktopBar.fullControl" params={{ app: held().apps.join(", "), time: clockTime(held().until_ms) }} />
+                            </span>
+                        )}
+                    </Show>
+                    <For each={full() ? [] : mine()}>
                         {(g, i) => (
                             <span class="agent-desktop-bar-app" classList={{ "is-active": g.active }}>
                                 {i() > 0 ? ", " : ""}

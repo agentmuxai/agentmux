@@ -810,7 +810,7 @@ jobs:
       # queue's run builds srv's test targets instead, for the few source-scanning
       # tests it runs (the `rust` job's nextest step), and checks the other crates there.
       - name: cargo check --tests (CEF-free crates)
-        run: cargo check --tests -p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-local-proof -p agentmux-tray -p agentmux-launcher -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats -p agentmux-tmux-testkit
+        run: cargo check --tests -p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-local-proof -p agentmux-tray -p agentmux-launcher -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats -p agentmux-tmux-testkit -p agentmux-takeover
 
       # The `shipped` job's check (see there) for the code only Windows compiles. A step here because this job
       # already ends long before the Windows test jobs do.
@@ -1069,7 +1069,7 @@ jobs:
           echo "LOAD_AT_START=$(sysctl -n vm.loadavg | tr -d '{}' | xargs)" >> "$GITHUB_ENV"
       # Keep this crate list identical to the `rust` job's.
       - name: cargo check --tests (CEF-free crates)
-        run: cargo check --tests -p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-local-proof -p agentmux-tray -p agentmux-launcher -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats -p agentmux-tmux-testkit
+        run: cargo check --tests -p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-local-proof -p agentmux-tray -p agentmux-launcher -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats -p agentmux-tmux-testkit -p agentmux-takeover
       # A line in the run's summary: which runner image, how big, how loaded and how long the check took, so slow runners can be
       # told from slow code. It runs when the check fails or is cut off too.
       - name: The runner and the time of the check, in the summary
@@ -1179,7 +1179,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          pkgs=(-p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-local-proof -p agentmux-tray -p agentmux-launcher -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats)
+          pkgs=(-p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-local-proof -p agentmux-tray -p agentmux-launcher -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats -p agentmux-takeover)
           # Every call below names the same small binaries. Which crates and features a build is made with depends on the
           # targets it asks for: the server's test targets turn on the core's `test-support` feature and the test clock of
           # tokio, and the small programs turn on the HTTP client of the common crate. The first two calls used to ask for
@@ -1193,7 +1193,7 @@ jobs:
           cargo test --no-run "${pkgs[@]}" "${small[@]}" --bin agentmux-srv
       # The same crate list as `rust-windows-check`'s.
       - name: cargo nextest archive (CEF-free crates)
-        run: cargo nextest archive -p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-local-proof -p agentmux-tray -p agentmux-launcher -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats --archive-file "$env:RUNNER_TEMP\nextest-windows.tar.zst"
+        run: cargo nextest archive -p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-local-proof -p agentmux-tray -p agentmux-launcher -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats -p agentmux-takeover --archive-file "$env:RUNNER_TEMP\nextest-windows.tar.zst"
       - uses: actions/upload-artifact@v4
         id: upload_nextest_windows_archive
         continue-on-error: true
@@ -1358,7 +1358,7 @@ jobs:
       - name: Install cargo-nextest
         uses: taiki-e/install-action@nextest
       - name: cargo nextest (CEF-free crates but srv)
-        run: cargo nextest run --profile ci -p agentmux-common -p agentmux-local-proof -p agentmux-tray -p agentmux-launcher -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats
+        run: cargo nextest run --profile ci -p agentmux-common -p agentmux-local-proof -p agentmux-tray -p agentmux-launcher -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats -p agentmux-takeover
 
   # The agentmux-cef crate's own tests on a PR that changes what the crate is built from (the classifier's R10).
   # Until now they ran only in the nightly, so a break in the page wiring merged with nothing run against it and

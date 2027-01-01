@@ -137,6 +137,7 @@
 /api/v1/agent/desktop/policy	open
 /api/v1/agent/desktop/record	open
 /api/v1/agent/desktop/release	open
+/api/v1/agent/desktop/takeover	open
 /api/v1/agent/desktops	open
 /api/v1/agent/detach	open
 /api/v1/agent/dev_server/register	open

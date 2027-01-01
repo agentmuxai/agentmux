@@ -27,12 +27,17 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { followSrvList } from "@/app/store/srv-list-feed";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { DesktopGrantView } from "@/types/rpc/DesktopGrantView";
+import type { TakeoverView } from "@/types/rpc/TakeoverView";
 import type { DesktopRequest } from "@/types/rpc/DesktopRequest";
 import { DesktopRequestCard, type DesktopChoice } from "./desktop-request-card";
+import { DesktopTakeoverCard } from "./desktop-takeover-card";
 import { t } from "@/app/i18n/i18n";
 
 const [requests, setRequests] = createSignal<DesktopRequest[]>([]);
 const [grants, setGrants] = createSignal<DesktopGrantView[]>([]);
+const [takeover, setTakeover] = createSignal<TakeoverView | null>(null);
+/** The full control in force, if any. */
+export { takeover as desktopTakeover };
 
 /** Asks srv for its list again; set once the window follows it. */
 let askAgain: () => Promise<void> = async () => {};
@@ -60,9 +65,9 @@ function showCard(r: DesktopRequest): PaneRequestHandle {
     return paneRequests.push(r.block_id, {
         source: "desktop",
         operatorOnly: true,
-        Component: DesktopRequestCard,
+        Component: r.takeover ? DesktopTakeoverCard : DesktopRequestCard,
         props: { request: r, decide: (choice: DesktopChoice) => decideRequest(r, choice) },
-        summary: `${r.agent}: control ${r.app}`,
+        summary: r.takeover ? `${r.agent}: full control` : `${r.agent}: control ${r.app}`,
         waits: false,
         // The pane was closed with the question open: No.
         onGone: () => void decideRequest(r, "deny").catch(() => {}),
@@ -147,6 +152,7 @@ export function startDesktopRequests(): void {
         take: (answer) => {
             setRequests(answer.requests);
             setGrants(answer.grants);
+            setTakeover(answer.takeover ?? null);
         },
     });
 }

@@ -28,6 +28,7 @@ use crate::backend::wconfig::SettingsType;
 use crate::server::AppState;
 
 use super::desktop_group::{self as group, Settled};
+use super::takeover;
 use super::*;
 
 /// Actions `authorize` is asked about.
@@ -69,7 +70,7 @@ pub(crate) fn remember_target(request_id: &str, target: GrantTarget) {
 
 /// The person pressed Stop on the agent in `block_id`: nothing already asked for may bring its
 /// access back.
-fn forget_pane(block_id: &str) {
+pub(super) fn forget_pane(block_id: &str) {
     TARGETS.lock().unwrap_or_else(|e| e.into_inner()).retain(|(_, t)| t.block_id != block_id);
 }
 
@@ -136,12 +137,14 @@ pub fn register(engine: &Arc<WshRpcEngine>, _state: &AppState) {
 }
 
 fn snapshot() -> DesktopEvent {
-    gate::with_gate(|g| g.event(now_ms_u64()))
+    let mut event = gate::with_gate(|g| g.event(now_ms_u64()));
+    event.takeover = takeover::view();
+    event
 }
 
 /// Tell every window what is waiting and what is granted, and ask for the
 /// user's attention while a prompt is open.
-fn publish(state: &AppState) {
+pub(super) fn publish(state: &AppState) {
     let event = snapshot();
     let mut asking = ASKING.lock().unwrap_or_else(|e| e.into_inner());
     *asking = event.requests.first().map(|r| {
@@ -150,7 +153,10 @@ fn publish(state: &AppState) {
             &state.mstore,
             "",
             "desktop",
-            &format!("{} asks to control {}", r.agent, r.app),
+            &match r.takeover {
+                Some(_) => format!("{} asks for full control of this computer", r.agent),
+                None => format!("{} asks to control {}", r.agent, r.app),
+            },
         )
     });
     drop(asking);
@@ -186,7 +192,7 @@ pub(crate) fn holds_progress_notes(request: &crate::backend::sensitive_requests:
 }
 
 /// Tell the agent in pane `block_id` something, as an `[AgentMux]` note.
-fn tell(block_id: &str, text: &str) {
+pub(super) fn tell(block_id: &str, text: &str) {
     let handler = crate::backend::reactive::get_global_handler();
     let Some(target) = handler
         .list_agents()
@@ -199,10 +205,10 @@ fn tell(block_id: &str, text: &str) {
     let _ = handler.deliver_system_note(&target, text);
 }
 
-struct Policy {
-    enabled: bool,
-    added: Vec<String>,
-    allowed: Vec<String>,
+pub(super) struct Policy {
+    pub(super) enabled: bool,
+    pub(super) added: Vec<String>,
+    pub(super) allowed: Vec<String>,
     grant_minutes: u64,
 }
 
@@ -215,7 +221,7 @@ fn names(settings: &SettingsType, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn policy(state: &AppState) -> Policy {
+pub(super) fn policy(state: &AppState) -> Policy {
     let settings = state.config_watcher.get_settings();
     Policy {
         enabled: settings.extra.get(gate::SETTING_ENABLED).and_then(Value::as_bool).unwrap_or(false),
@@ -230,9 +236,9 @@ fn policy(state: &AppState) -> Policy {
     }
 }
 
-const OFF: &str = "Desktop driving is off. The user turns it on in Settings > Agents > Desktop driving; until they do, nothing is captured or controlled.";
+pub(super) const OFF: &str = "Desktop driving is off. The user turns it on in Settings > Agents > Desktop driving; until they do, nothing is captured or controlled.";
 
-fn caller_block(
+pub(super) fn caller_block(
     state: &AppState,
     caller: Option<&axum::Extension<crate::server::caller::Caller>>,
     auth: &agentmux_common::api_types::UiAutomationAuth,
@@ -285,6 +291,17 @@ pub(crate) async fn handle_policy(
     Json(json!({ "enabled": p.enabled, "windows": windows })).into_response()
 }
 
+/// The call has asked for all it will: its pane gets the one note for the group.
+fn seal_call(group_id: Option<&str>, uid: &str, block_id: &str) -> Response {
+    let Some(call) = group_id.filter(|c| !c.is_empty() && c.len() <= 64) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "seal needs the call's group id" }))).into_response();
+    };
+    if let Some((pane, said)) = group::seal(&group::key(uid, block_id, call), &group::request_is_open) {
+        tell(&pane, &said);
+    }
+    reply("sealed", "")
+}
+
 /// `POST /api/v1/agent/desktop/authorize`: may this agent do `action` on that
 /// window now? Waits while the user is asked.
 pub(crate) async fn handle_authorize(
@@ -299,14 +316,7 @@ pub(crate) async fn handle_authorize(
     let agent = req.auth.agent_id.clone();
     let w = &req.window;
     if req.action == "seal" {
-        let Some(call) = req.group.as_deref().filter(|c| !c.is_empty() && c.len() <= 64) else {
-            return (StatusCode::BAD_REQUEST, Json(json!({ "error": "seal needs the call's group id" }))).into_response();
-        };
-        let uid = asker_uid(caller.as_ref(), &agent);
-        if let Some((pane, said)) = group::seal(&group::key(&uid, &block_id, call), &group::request_is_open) {
-            tell(&pane, &said);
-        }
-        return reply("sealed", "");
+        return seal_call(req.group.as_deref(), &asker_uid(caller.as_ref(), &agent), &block_id);
     }
     if !ACTIONS.contains(&req.action.as_str()) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": format!("unknown desktop action {:?}", req.action) }))).into_response();
@@ -320,6 +330,13 @@ pub(crate) async fn handle_authorize(
         return reply("refused", &format!("{} can't be controlled: {why}.", gate::app_key(&w.app)));
     }
     let app = gate::app_key(&w.app);
+    // While anyone holds full control nothing is asked: the person couldn't answer.
+    if let Some(held) = takeover::authorize(&agent, &block_id, &app).await {
+        return match held {
+            Ok(mark) => Json(json!({ "status": "allow", "grant_id": "takeover", "mark": mark, "message": "" })).into_response(),
+            Err(why) => reply("refused", &why),
+        };
+    }
     // At most a few spins, while TooFast waits half a second. Ask never waits
     // for the user here: the call answers `pending` at once, so the agent stays
     // free for the user's messages, and the answer comes as an [AgentMux] note.
@@ -489,7 +506,10 @@ pub(crate) async fn handle_host_request(
     }
     let minutes = policy(&state).grant_minutes;
     match gate::with_gate(|g| g.answer(&body.id, body.choice, now_ms_u64(), minutes)) {
-        Ok(()) => {
+        Ok(full_control) => {
+            if let Some(request) = full_control {
+                takeover::answered(&state, &request, body.choice, body.host_pid);
+            }
             publish(&state);
             Json(json!({ "ok": true })).into_response()
         }
@@ -506,6 +526,7 @@ pub(crate) async fn handle_host_stop(
     if !crate::server::ui_handlers::from_host(&state, &headers).await {
         return host_only();
     }
+    takeover::end_for_pane(&body.block_id, agentmux_takeover::rules::EndReason::Stopped);
     let revoked = gate::with_gate(|g| g.stop(&body.block_id));
     forget_pane(&body.block_id);
     publish(&state);
