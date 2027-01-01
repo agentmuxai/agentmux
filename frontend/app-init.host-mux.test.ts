@@ -686,7 +686,7 @@ describe("initHostNewWindow — its workspace is gone", () => {
         window.history.replaceState({}, "", "/?workspaceId=ws-deleted");
         vi.mocked(previousWindowId).mockReturnValue("old-window");
         h.GetWorkspace
-            .mockResolvedValueOnce(null)
+            .mockRejectedValueOnce(new Error("workspace.GetWorkspace error: not found"))
             .mockResolvedValueOnce(workspace({ oid: "ws-new", activetabid: "tab-new" }));
 
         await run();

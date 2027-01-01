@@ -37,7 +37,7 @@ import { PLATFORM } from "@/util/platformutil";
 import * as util from "@/util/util";
 import clsx from "clsx";
 import { debugLog } from "@/util/debuglog";
-import { createEffect, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
 import { useTick } from "@/app/hook/useTick";
 import { currentWindowLabel, currentWindowOpacity, syncWindowTheme } from "@/app/store/window-appearance";
 import { dispatchWindowOpacity } from "@/app/store/window-opacity-store";
@@ -440,7 +440,7 @@ const AppInner = () => {
             setLoadedOnce(true);
         }
     });
-    const shellState = () => appShellState(client() != null, windowData() != null, loadedOnce());
+    const shellState = createMemo(() => appShellState(client() != null, windowData() != null, loadedOnce()));
     return (
         <Show
             when={shellState() === "app"}

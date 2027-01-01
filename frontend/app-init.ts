@@ -459,9 +459,14 @@ async function resolveNewWindowTarget(windowIds: string[], previousId: string | 
                 workspaceId = "";
             }
         } catch (error) {
-            getApi().sendLog(
-                `[initCefNewWindow] Could not confirm workspace ${requestedWorkspaceId}: ${formatDescribedError(describeError(error))}`
-            );
+            const described = describeError(error);
+            if (described.message.includes("workspace.GetWorkspace error: not found")) {
+                workspaceId = "";
+            } else {
+                getApi().sendLog(
+                    `[initCefNewWindow] Could not confirm workspace ${requestedWorkspaceId}: ${formatDescribedError(described)}`
+                );
+            }
         }
     }
     return { reattached, replaced, requestedWorkspaceId, workspaceId };
