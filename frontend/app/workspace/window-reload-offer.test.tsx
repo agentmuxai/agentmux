@@ -47,6 +47,16 @@ describe("WindowReloadOffer", () => {
         expect(reloadWindow).toHaveBeenCalledTimes(1);
     });
 
+    it("centers and focuses the recovery offer when the window has gone", async () => {
+        render(() => <WindowReloadOffer reason={() => "gone"} onDismiss={() => {}} />);
+
+        const alert = screen.getByRole("alert");
+        expect(alert.textContent).toContain("This window has nothing to show any more.");
+        expect(alert).toHaveStyle({ top: "50%", bottom: "auto", transform: "translate(-50%, -50%)" });
+        await Promise.resolve();
+        expect(document.activeElement).toBe(screen.getByRole("button", { name: "Reload" }));
+    });
+
     it("offers Dismiss only for the errors, which do not take themselves back", () => {
         const onDismiss = vi.fn();
         const [reason, setReason] = createSignal<ReloadOfferReason | null>("tabs");

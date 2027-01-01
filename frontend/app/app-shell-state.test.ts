@@ -9,8 +9,8 @@
  * a teardown and renders no text.
  */
 
-import { describe, expect, it } from "vitest";
-import { appShellState } from "./app-shell-state";
+import { describe, expect, it, vi } from "vitest";
+import { armUnloadingOffer, appShellState, UNLOADING_OFFER_DELAY_MS } from "./app-shell-state";
 
 describe("appShellState", () => {
     it("renders the app whenever client and window are both present", () => {
@@ -28,5 +28,44 @@ describe("appShellState", () => {
         expect(appShellState(true, false, true)).toBe("unloading");
         expect(appShellState(false, false, true)).toBe("unloading");
         expect(appShellState(false, true, true)).toBe("unloading");
+    });
+
+    it("waits five seconds before offering reload for a still-visible unloading page", () => {
+        vi.useFakeTimers();
+        const show = vi.fn();
+        const cleanup = armUnloadingOffer(() => true, () => true, show);
+
+        expect(show).toHaveBeenLastCalledWith(false);
+        vi.advanceTimersByTime(UNLOADING_OFFER_DELAY_MS - 1);
+        expect(show).toHaveBeenLastCalledWith(false);
+        vi.advanceTimersByTime(1);
+        expect(show).toHaveBeenLastCalledWith(true);
+
+        cleanup();
+        vi.useRealTimers();
+    });
+
+    it("cancels the offer when the page returns to app state", () => {
+        vi.useFakeTimers();
+        const show = vi.fn();
+        let unloading = true;
+        const cleanup = armUnloadingOffer(() => unloading, () => true, show);
+
+        unloading = false;
+        cleanup();
+        vi.advanceTimersByTime(UNLOADING_OFFER_DELAY_MS);
+        expect(show).toHaveBeenLastCalledWith(false);
+        vi.useRealTimers();
+    });
+
+    it("does not offer reload while the page is hidden", () => {
+        vi.useFakeTimers();
+        const show = vi.fn();
+        const cleanup = armUnloadingOffer(() => true, () => false, show);
+
+        vi.advanceTimersByTime(UNLOADING_OFFER_DELAY_MS);
+        expect(show).toHaveBeenLastCalledWith(false);
+        cleanup();
+        vi.useRealTimers();
     });
 });

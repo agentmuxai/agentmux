@@ -12,22 +12,29 @@ import { CloseButton } from "@/app/element/ui";
 import { Button } from "@/app/element/ui/Button";
 import { t } from "@/app/i18n/i18n";
 import { getApi } from "@/store/global";
-import { Show, type Accessor, type JSX } from "solid-js";
+import { createEffect, Show, type Accessor, type JSX } from "solid-js";
 
-export type ReloadOfferReason = "tabs" | "panes" | "errors";
+export type ReloadOfferReason = "tabs" | "panes" | "errors" | "gone";
+type StandingReloadOffers = Record<Exclude<ReloadOfferReason, "gone">, boolean>;
 
 const MESSAGES: Record<ReloadOfferReason, () => string> = {
     tabs: () => t("window.reloadOffer.tabs"),
     panes: () => t("window.reloadOffer.panes"),
     errors: () => t("window.reloadOffer.errors"),
+    gone: () => t("window.reloadOffer.gone"),
 };
 
 /** The offer to show of the ones standing: the tab that is wrong before panes missing before errors. */
-export function chosenReloadOffer(standing: Record<ReloadOfferReason, boolean>): ReloadOfferReason | null {
+export function chosenReloadOffer(standing: StandingReloadOffers): ReloadOfferReason | null {
     return standing.tabs ? "tabs" : standing.panes ? "panes" : standing.errors ? "errors" : null;
 }
 
 export function WindowReloadOffer(props: { reason: Accessor<ReloadOfferReason | null>; onDismiss: () => void }): JSX.Element {
+    let reloadButton: HTMLButtonElement | undefined;
+    createEffect(() => {
+        if (props.reason() !== "gone") return;
+        queueMicrotask(() => reloadButton?.focus());
+    });
     return (
         <Show when={props.reason()}>
             {(reason) => (
@@ -36,10 +43,11 @@ export function WindowReloadOffer(props: { reason: Accessor<ReloadOfferReason | 
                     class="flex flex-row items-center gap-3"
                     style={{
                         position: "absolute",
-                        bottom: "16px",
+                        bottom: reason() === "gone" ? "auto" : "16px",
                         left: "50%",
                         "white-space": "nowrap",
-                        transform: "translateX(-50%)",
+                        top: reason() === "gone" ? "50%" : "auto",
+                        transform: reason() === "gone" ? "translate(-50%, -50%)" : "translateX(-50%)",
                         "z-index": 20,
                         padding: "6px 10px",
                         "border-radius": "var(--radius-sm)",
@@ -49,7 +57,13 @@ export function WindowReloadOffer(props: { reason: Accessor<ReloadOfferReason | 
                     }}
                 >
                     <span>{MESSAGES[reason()]()}</span>
-                    <Button tone="accent" density="compact" icon="rotate-right" onClick={() => getApi().reloadWindow()}>
+                    <Button
+                        ref={(element) => (reloadButton = element)}
+                        tone="accent"
+                        density="compact"
+                        icon="rotate-right"
+                        onClick={() => getApi().reloadWindow()}
+                    >
                         {t("window.reloadOffer.reload")}
                     </Button>
                     <Show when={reason() === "errors"}>

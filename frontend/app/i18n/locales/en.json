@@ -5943,6 +5943,7 @@
     "window.reloadOffer.tabs": "This window stopped switching tabs.",
     "window.reloadOffer.panes": "Some panes of this tab are not showing.",
     "window.reloadOffer.errors": "This window has hit repeated errors and may be out of date.",
+    "window.reloadOffer.gone": "This window has nothing to show any more.",
     "window.reloadOffer.reload": "Reload",
     "window.reloadOffer.dismiss": "Dismiss",
     "jobs.reporters.title": "Cloud reporters",

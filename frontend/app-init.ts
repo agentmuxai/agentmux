@@ -510,10 +510,10 @@ async function initHostNewWindow(seedView?: string | null, seedMeta?: Record<str
             reattached: !!reattached,
         });
         if (restoreLast) getApi().sendLog("[initCefNewWindow] no window open: restoring the workspace's last window");
-        const newWindow = reattached ?? await withTimeout(
+        const createWindow = (workspaceId: string) => withTimeout(
             WindowService.CreateWindow(
                 null,
-                tearOffWsId,
+                workspaceId,
                 currentWindowLabel(),
                 restoreLast,
                 seedView ?? undefined,
@@ -527,6 +527,19 @@ async function initHostNewWindow(seedView?: string | null, seedMeta?: Record<str
             restoreLast ? RESTORE_TIMEOUT : RPC_TIMEOUT,
             "CreateWindow"
         );
+        let newWindow: MuxWindow;
+        if (reattached) {
+            newWindow = reattached;
+        } else {
+            try {
+                newWindow = await createWindow(tearOffWsId);
+            } catch (error) {
+                const described = formatDescribedError(describeError(error));
+                if (!tearOffWsId || !described.includes("CreateWindow: workspace not found:")) throw error;
+                getApi().sendLog(`[initCefNewWindow] Dropping deleted workspace ${tearOffWsId}`);
+                newWindow = await createWindow("");
+            }
+        }
         tlog("CreateWindow", t);
         rememberWindowId(newWindow.oid);
         // Any other window the restore brought back opens beside this one.

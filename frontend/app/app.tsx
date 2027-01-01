@@ -42,7 +42,7 @@ import { useTick } from "@/app/hook/useTick";
 import { currentWindowLabel, currentWindowOpacity, syncWindowTheme } from "@/app/store/window-appearance";
 import { dispatchWindowOpacity } from "@/app/store/window-opacity-store";
 import { AppBackground } from "./app-bg";
-import { appShellState } from "./app-shell-state";
+import { appShellState, armUnloadingOffer } from "./app-shell-state";
 import { CrossWindowDragMonitor } from "./drag/CrossWindowDragMonitor.platform";
 import { hostHas } from "@/util/host-caps";
 import { CrossWindowDropOverlay } from "./drag/CrossWindowDropOverlay";
@@ -57,6 +57,7 @@ import { checkSeparatorParity, setupDprTracking } from "./init/dpr";
 import { NotificationBubbles } from "./notification/notificationbubbles";
 import { UpgradeOverlay } from "./upgrade/UpgradeOverlay";
 import { BrowserPaneOutsideClickBridge } from "./window/browser-pane-outside-click-bridge";
+import { WindowReloadOffer } from "./workspace/window-reload-offer";
 
 import "./app.scss";
 import "./element/custom-glyphs.scss";
@@ -403,15 +404,33 @@ const AppInner = () => {
         }
     });
     const shellState = () => appShellState(client() != null, windowData() != null, loadedOnce());
+    const [showUnloadingOffer, setShowUnloadingOffer] = createSignal(false);
+    createEffect(() => {
+        const state = shellState();
+        if (state !== "unloading") {
+            setShowUnloadingOffer(false);
+            return;
+        }
+        onCleanup(
+            armUnloadingOffer(
+                () => shellState() === "unloading",
+                () => !document.hidden,
+                setShowUnloadingOffer
+            )
+        );
+    });
 
     return (
         <Show
             when={shellState() === "app"}
             fallback={
-                <div class="flex flex-col w-full h-full">
+                <div class="flex flex-col w-full h-full" style={{ position: "relative" }}>
                     <AppBackground />
                     <Show when={shellState() === "invalid"}>
                         <CenteredDiv>{t("appShell.invalidConfig")}</CenteredDiv>
+                    </Show>
+                    <Show when={shellState() === "unloading" && showUnloadingOffer()}>
+                        <WindowReloadOffer reason={() => "gone"} onDismiss={() => {}} />
                     </Show>
                 </div>
             }
