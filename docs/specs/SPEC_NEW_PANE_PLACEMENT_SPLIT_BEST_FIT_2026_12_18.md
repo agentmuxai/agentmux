@@ -1,6 +1,6 @@
 # Spec: New panes use the best-fit split
 
-**Status:** proposed — Approved for the first implementation slice.
+**Status:** active — first slice in PR #11984; later open flows remain unchanged.
 **Date:** 2026-12-18
 
 ## Goal
