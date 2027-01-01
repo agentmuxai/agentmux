@@ -703,7 +703,7 @@ $tool-bar-width: 3px;
                 background: color-mix(in srgb, var(--term-bright-magenta) 14%, transparent);
 
                 .agent-dispatch-card-view-link {
-                    opacity: 1;
+                    text-decoration: underline;
                 }
             }
 
@@ -725,10 +725,8 @@ $tool-bar-width: 3px;
 
             .agent-dispatch-card-view-link {
                 margin-left: auto;
-                color: var(--accent-color);
+                color: color-mix(in srgb, var(--link-color) var(--tool-mark-share), var(--main-text-color));
                 flex-shrink: 0;
-                opacity: 0.7;
-                transition: opacity var(--duration-decorative-base) var(--ease-standard);
             }
 
             &.agent-dispatch-card-running .agent-dispatch-card-status-icon {
@@ -923,7 +921,7 @@ $tool-bar-width: 3px;
         font-family: var(--font-mono);
 
         .agent-tool-glob-file {
-            color: var(--term-bright-cyan);
+            color: color-mix(in srgb, var(--term-bright-cyan) var(--tool-hue-share), var(--main-text-color));
             padding: 1px var(--space-1);
             @include mixins.truncate;
 

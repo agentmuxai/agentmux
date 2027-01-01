@@ -38,8 +38,8 @@ import {
     setWindowInstanceNumAtom,
     setReinitVersion,
     syncUpdaterStatus,
-    setFullConfigAtom,
 } from "@/app/store/global";
+import { applyFullConfig } from "@/app/store/config-signals";
 import { APP_LOCALE_KEY, bindAppLocaleSetting, t } from "@/app/i18n/i18n";
 import { placeMessage } from "@/app/deeplinks/place-markup";
 import { listenForRefusedLinks } from "@/app/deeplinks/refusal-notice";
@@ -1279,7 +1279,7 @@ async function initMux(initOpts: AgentMuxInitOpts) {
     t = performance.now();
     const fullConfig = await withTimeout(RpcApi.GetFullConfigCommand(TabRpcClient), RPC_TIMEOUT, "GetFullConfig");
     tlog("GetFullConfig", t);
-    setFullConfigAtom(fullConfig);
+    applyFullConfig(fullConfig);
 
     t = performance.now();
     await loadBeforeFirstRender();
