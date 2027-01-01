@@ -12,6 +12,7 @@ use serde_json::{json, Map, Value};
 use agentmux_common::time::now_ms;
 
 use crate::backend::agent_seat::FOREMAN_ROLE;
+use crate::backend::reactive::sanitize::sanitize_text;
 use crate::backend::storage::store::Store;
 use crate::backend::storage::work_epics::{epic_num, epic_ref, Epic, EpicReader, NewEpic};
 use crate::backend::storage::work_queue::work_state;
@@ -19,6 +20,7 @@ use crate::backend::storage::StoreError;
 
 use super::caller::Caller;
 use super::work_queue::EnqueueRequest;
+use super::work_tasks::{payload_text, text_too_long};
 use super::AppState;
 
 type Reply = (StatusCode, Json<Value>);
@@ -73,11 +75,43 @@ fn owns(epic: &Epic, (id, uid): (&str, &str)) -> bool {
 
 fn sentences(given: Option<&[Value]>) -> Result<Vec<String>, String> {
     let given = given.unwrap_or_default();
-    let points: Vec<String> = given.iter().filter_map(|v| v.as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+    let points: Vec<String> = given.iter().filter_map(|v| v.as_str()).map(|s| sanitize_text(s.trim())).filter(|s| !s.is_empty()).collect();
     if given.iter().any(|v| !v.is_string()) || points.len() > POINTS || points.iter().any(|p| p.chars().count() > POINT_CHARS) {
         return Err(format!("done_when of an epic: at most {POINTS} sentences of at most {POINT_CHARS} characters"));
     }
     Ok(points)
+}
+
+/// A name as stored: on one line, because it is added to other agents' `claim` and `get` answers, and no longer
+/// than a task's title.
+fn one_line(what: &str, text: &str) -> Result<String, String> {
+    let text = sanitize_text(text.trim());
+    if text.chars().any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')) {
+        return Err(format!("{what} is one line"));
+    }
+    match text_too_long(what, &text) {
+        Some(why) => Err(why),
+        None => Ok(text),
+    }
+}
+
+fn epic_name(text: &str) -> Result<String, String> {
+    let name = one_line("an epic's name", text)?;
+    if name.is_empty() {
+        return Err("an epic needs a name".into());
+    }
+    Ok(name)
+}
+
+/// An epic to make, its text cleaned and limited as a task's title and payload are.
+fn new_epic(name: &str, goal: &str, done_when: Option<&[Value]>, owner: &str, owner_uid: &str) -> Result<NewEpic, String> {
+    Ok(NewEpic {
+        name: epic_name(name)?,
+        goal: payload_text(goal)?,
+        done_when: sentences(done_when)?,
+        owner: one_line("an epic's owner", owner)?,
+        owner_uid: one_line("an epic's owner", owner_uid)?,
+    })
 }
 
 /// The answer when `enqueue` asks for an epic (`kind: "epic"`) and not for a task.
@@ -100,19 +134,13 @@ fn create(state: &AppState, req: &EnqueueRequest, caller: Option<&Caller>) -> Re
     if task_only > 0 || req.epic.is_some() || !req.target_group.is_empty() {
         return refuse(StatusCode::BAD_REQUEST, "an epic has no board, group, after, first, hold or epic of its own");
     }
-    let done_when = match sentences(req.done_when.as_deref()) {
-        Ok(points) => points,
+    let given = req.done_when.as_deref();
+    let new = match new_epic(&req.title, &req.payload, given, &req.target_agent, &req.target_agent_uid) {
+        Ok(new) => new,
         Err(why) => return refuse(StatusCode::BAD_REQUEST, why),
     };
     let who = asker(state, caller);
     let by = who.map(|(id, _)| id).filter(|id| !id.is_empty()).unwrap_or_else(|| req.created_by.clone());
-    let new = NewEpic {
-        name: req.title.trim().to_string(),
-        goal: req.payload.trim().to_string(),
-        done_when,
-        owner: req.target_agent.trim().to_string(),
-        owner_uid: req.target_agent_uid.trim().to_string(),
-    };
     let now = now_ms();
     let epic = match state.work_store.work_epic_create(&new, &by, now) {
         Ok(e) => e,
@@ -248,7 +276,7 @@ pub(super) fn add_line(state: &AppState, work_id: &str, who: &Who, body: &mut Va
     }
 }
 
-/// `Tasks get E3`: the epic, its tasks and what was done to it.
+/// `Tasks get E3`: the epic and its tasks.
 pub(super) fn get(state: &AppState, num: i64, who: &Who) -> Reply {
     let seen = match state.work_store.work_epic_for(num, reader(state, who), now_ms()) {
         Ok(Some(s)) => s,
@@ -312,17 +340,7 @@ pub(crate) fn person_create(
     done_when: Option<&[Value]>,
     (owner, owner_uid): (String, String),
 ) -> Result<Value, String> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Err("an epic needs a name".into());
-    }
-    let new = NewEpic {
-        name: name.to_string(),
-        goal: goal.trim().to_string(),
-        done_when: sentences(done_when)?,
-        owner,
-        owner_uid,
-    };
+    let new = new_epic(name, goal, done_when, &owner, &owner_uid)?;
     let now = now_ms();
     let epic = state.work_store.work_epic_create(&new, OPERATOR, now).map_err(|e| format!("the epic was not made: {e}"))?;
     note(state, epic.num, OPERATOR, OPERATOR, "created", &epic.name, now);
@@ -393,6 +411,36 @@ fn changes_more(fields: &Map<String, Value>) -> bool {
     fields.iter().any(|(k, v)| !matches!(k.as_str(), "action" | "id" | "agent_id") && !(k == "text" && v == ""))
 }
 
+/// What an `edit` of an epic changes, cleaned. A bad field refuses the whole edit.
+struct Changes {
+    name: Option<String>,
+    goal: Option<String>,
+    done_when: Option<Vec<String>>,
+}
+
+fn changes(body: &Value) -> Result<Changes, String> {
+    let taken = ["action", "id", "agent_id", "text", "title", "payload", "done_when"];
+    if let Some(key) = body.as_object().and_then(|o| o.keys().find(|k| !taken.contains(&k.as_str()))) {
+        return Err(format!("edit of an epic takes title, payload (its goal) and done_when, not {key}"));
+    }
+    let text = |k: &str| match body.get(k) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.trim()).filter(|s| !s.is_empty())),
+        Some(_) => Err(format!("{k} of an epic is text")),
+    };
+    // Anything but a list would read as "no points" and erase them.
+    let done_when = match body.get("done_when") {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(points)) => Some(sentences(Some(points))?),
+        Some(_) => return Err("done_when of an epic is a list of sentences".into()),
+    };
+    Ok(Changes {
+        name: text("title")?.map(epic_name).transpose()?,
+        goal: text("payload")?.map(payload_text).transpose()?,
+        done_when,
+    })
+}
+
 fn edit_epic(state: &AppState, num: i64, body: &Value, who: (&str, &str)) -> Reply {
     let now = now_ms();
     let asker = Some((who.0.to_string(), who.1.to_string()));
@@ -404,19 +452,11 @@ fn edit_epic(state: &AppState, num: i64, body: &Value, who: (&str, &str)) -> Rep
     if !(owns(&seen.epic, who) || leads(state, who.1)) {
         return refuse(StatusCode::FORBIDDEN, "its owner, a foreman, a leader or the person edits an epic");
     }
-    let taken = ["action", "id", "agent_id", "text", "title", "payload", "done_when"];
-    if let Some(key) = body.as_object().and_then(|o| o.keys().find(|k| !taken.contains(&k.as_str()))) {
-        return refuse(StatusCode::BAD_REQUEST, format!("edit of an epic takes title, payload (its goal) and done_when, not {key}"));
-    }
-    let text = |k: &str| body[k].as_str().map(str::trim).filter(|s| !s.is_empty());
-    let points = match body.get("done_when") {
-        None => None,
-        Some(v) => match sentences(v.as_array().map(Vec::as_slice)) {
-            Ok(points) => Some(points),
-            Err(why) => return refuse(StatusCode::BAD_REQUEST, why),
-        },
+    let new = match changes(body) {
+        Ok(new) => new,
+        Err(why) => return refuse(StatusCode::BAD_REQUEST, why),
     };
-    if let Err(e) = state.work_store.work_epic_edit(num, text("title"), text("payload"), points.as_deref()) {
+    if let Err(e) = state.work_store.work_epic_edit(num, new.name.as_deref(), new.goal.as_deref(), new.done_when.as_deref()) {
         return refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("the epic was not changed: {e}"));
     }
     note(state, num, who.0, "agent", "edited", "", now);

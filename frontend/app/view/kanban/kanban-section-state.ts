@@ -337,8 +337,9 @@ function useShownStages(
 export function createKanbanSection(props: SectionProps) {
     const { wanted, select } = useSelectedBoard(props);
     const model = useBoardModel(props, wanted);
-    const { waits, setWaits } = useWaitsFilter(props);
-    const { epics, view, setView, pickedEpic, pickEpic, epicTasks, epicBoard } = useEpicViews(props, model, waits, setWaits);
+    const [openId, setOpenId] = createSignal<string | null>(null);
+    const views = useEpicViews(props, model, useWaitsFilter(props), () => setOpenId(null));
+    const { waits, pickedEpic, epicTasks, epicBoard } = views;
     const { stages, stagesReady } = useShownStages(model, wanted, pickedEpic, epicBoard);
     // The shared 10 s tick stops while the window is hidden and keeps running while watched (attention's
     // contract), waits while the person types, and is not read while the pane is hidden. The cards memoize their age
@@ -355,7 +356,6 @@ export function createKanbanSection(props: SectionProps) {
     const [adding, setAdding] = createSignal(false);
     // The panel that creates and manages boards (a panel, never a modal).
     const [managing, setManaging] = createSignal<false | "new" | "manage" | "prs">(false);
-    const [openId, setOpenId] = createSignal<string | null>(null);
 
     const [ownLanes, setOwnLanes] = createSignal(false);
     const lanes = () => props.lanes ?? ownLanes();
@@ -416,30 +416,49 @@ export function createKanbanSection(props: SectionProps) {
 
     return {
         model, bindContainer, narrow, now, visible,
-        query, setQuery, repo, setRepo, waits, setWaits, lead, setLead, showUntracked, setShowUntracked,
+        query, setQuery, repo, setRepo, lead, setLead, showUntracked, setShowUntracked,
         boards, defaultSlug, selectedSlug, selectedInfo, selectBoard: select, needsOn, readOnly, managing, setManaging,
         stages, adding, setAdding, openId, setOpenId, lanes, setLanes, collapsed, toggleColumn, stageSorts, setSort, folded, fold, reviewLimit, stageCounts,
         board, agents, agentColors, repos, oneRepository, tasks, openTask, openById, holding, untracked, laneList, reviewTotal, open, openAgent,
         linked, setLinked,
-        epics, view, setView, pickedEpic, pickEpic,
+        ...views,
     };
 }
 
-/** Tasks or Epics, the opened epic, and what takes the pane back to Tasks. */
-function useEpicViews(props: SectionProps, model: KanbanModel, waits: () => string, setWaits: (w: string) => void) {
+/** Tasks or Epics, the opened epic, its filter, and what takes the pane back to Tasks. */
+function useEpicViews(
+    props: SectionProps,
+    model: KanbanModel,
+    pane: ReturnType<typeof useWaitsFilter>,
+    closeDrawer: () => void
+) {
     const epics = useEpics(model.reads, () => props.visible);
     const { view, setView: pickView, showTasks } = useKanbanView(epics, () => props.view, (v) => props.onView?.(v));
     const picked = usePickedEpic(model, epics);
     // The filter is the Tasks view's: left set, the next request for it would change nothing.
     const setView = (next: KanbanViewName) => {
-        if (next === "epics" && waits()) setWaits("");
+        if (next === "epics" && pane.waits()) pane.setWaits("");
+        // A task's drawer would lie over the list.
+        if (next === "epics") closeDrawer();
         pickView(next);
+    };
+    // An opened epic filters for itself and never writes the pane's, so a change of `props.waits` is from outside.
+    const [epicWaits, setEpicWaits] = createSignal("");
+    const waits = () => (picked.pickedEpic() ? epicWaits() : pane.waits());
+    const setWaits = (w: string) => void (picked.pickedEpic() ? setEpicWaits(w) : pane.setWaits(w));
+    const pickEpic = (num: number | null) => {
+        setEpicWaits("");
+        if (num === null) closeDrawer();
+        picked.pickEpic(num);
     };
     useBoardRequests(props, () => {
         showTasks();
         picked.pickEpic(null);
     });
-    return { epics, view, setView, ...picked };
+    const [addingEpic, setAddingEpic] = createSignal(false);
+    // The list is unmounted while an epic is open, and comes back where it was.
+    const listAt = { top: 0 };
+    return { epics, view, setView, ...picked, pickEpic, waits, setWaits, addingEpic, setAddingEpic, listAt };
 }
 
 /** A link or an open that names a task, a board, a stage or a filter shows the Tasks view, out of any epic. */

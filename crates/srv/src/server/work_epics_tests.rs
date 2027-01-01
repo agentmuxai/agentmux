@@ -190,3 +190,34 @@ async fn a_task_you_may_not_move_answers_the_same_in_a_hidden_epic_and_in_none()
     let (_, seen) = get(&api, LEAD, "/agentmux/work/E1").await;
     assert_eq!(seen["tasks"].as_array().map(Vec::len), Some(2), "{seen}");
 }
+
+#[tokio::test]
+async fn an_epics_text_is_cleaned_and_limited_and_a_bad_edit_changes_nothing() {
+    let api = api();
+    let long = "x".repeat(4_001);
+    for bad in [json!({ "title": "one\ntwo" }), json!({ "title": long }), json!({ "title": "\u{200b}" })] {
+        let mut epic = json!({ "kind": "epic" });
+        epic.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+        let (s, v) = file(&api, LEAD, epic).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    }
+    assert!(super::person_create(&api.state, "one\ntwo", "", None, (String::new(), String::new())).is_err());
+
+    let hidden = "Go\u{1b}[31mal\u{202e}";
+    let (s, v) = file(&api, LEAD, json!({ "kind": "epic", "title": hidden, "payload": hidden, "done_when": [hidden] })).await;
+    assert_eq!((s, v["name"].as_str()), (StatusCode::OK, Some("Goal")), "{v}");
+    for bad in [
+        json!({ "done_when": "ship it" }),
+        json!({ "title": "one\ntwo", "payload": "new goal" }),
+        json!({ "title": 7 }),
+        json!({ "payload": "x".repeat(100_001) }),
+    ] {
+        let (s, v) = edit(&api, LEAD, "E1", bad).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    }
+    let (s, v) = edit(&api, LEAD, "E1", json!({ "payload": "Go\u{200b}on" })).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (_, seen) = get(&api, LEAD, "/agentmux/work/E1").await;
+    let kept = (seen["name"].as_str(), seen["goal"].as_str(), seen["done_when"].clone());
+    assert_eq!(kept, (Some("Goal"), Some("Goon"), json!(["Goal"])), "{seen}");
+}

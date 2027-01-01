@@ -4,7 +4,7 @@
 // The Epics view (docs/specs/SPEC_KANBAN_EPICS_2026_12_31.md): each epic with how its tasks stand, New epic,
 // and the line above the columns while one epic's tasks are shown.
 
-import { createMemo, createSignal, For, onCleanup, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 
 import { Button, SegmentedControl, Select, TextArea, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
@@ -51,7 +51,7 @@ export function ViewSwitch(props: Part): JSX.Element {
     );
 }
 
-function NewEpic(props: Part & { onDone: () => void }): JSX.Element {
+export function NewEpic(props: Part & { onDone: () => void }): JSX.Element {
     const s = props.s;
     const [name, setName] = createSignal("");
     const [goal, setGoal] = createSignal("");
@@ -102,7 +102,7 @@ function NewEpic(props: Part & { onDone: () => void }): JSX.Element {
                     onInput={(e) => setDoneWhen(e.currentTarget.value)}
                 />
             </Field>
-            <div class="kanban-drawer__row">
+            <div class="kanban-drawer__row kanban-epics__add">
                 <Field layout="compact" label={t("kanban.epics.owner")}>
                     <Select
                         density="compact"
@@ -134,8 +134,13 @@ function Bar(props: { epic: KanbanEpic }): JSX.Element {
             <Show when={total() > 0}>
                 {/* The numbers below say the same in words. */}
                 <div class="kanban-epic__bar" aria-hidden="true">
-                    <span class="kanban-epic__bar-done" style={{ width: share(props.epic.done) }} />
-                    <span class="kanban-epic__bar-doing" style={{ width: share(props.epic.doing) }} />
+                    {/* An empty part would still take the gap beside it. */}
+                    <Show when={props.epic.done > 0}>
+                        <span class="kanban-epic__bar-done" style={{ width: share(props.epic.done) }} />
+                    </Show>
+                    <Show when={props.epic.doing > 0}>
+                        <span class="kanban-epic__bar-doing" style={{ width: share(props.epic.doing) }} />
+                    </Show>
                 </div>
                 <div class="kanban-epic__counts">
                     {t("kanban.epics.done", { done: props.epic.done, total: total() })}
@@ -232,18 +237,15 @@ function sectionName(section: EpicSection): string {
     }
 }
 
-export function EpicsView(props: Part): JSX.Element {
+/** The Epics view's toolbar and what went wrong. */
+export function EpicsHead(props: Part): JSX.Element {
     const s = props.s;
-    const [adding, setAdding] = createSignal(false);
-    // Closed epics have no place yet: nothing closes one before the next slice.
-    const open = () => (s.epics.epics() ?? []).filter((e) => e.state === "open");
-    const byId = createMemo(() => tasksById(s));
     return (
         <>
             <div class="kanban-toolbar">
                 <ViewSwitch s={s} />
                 <span class="kanban-epics__space" />
-                <Button density="compact" tone="accent" icon="plus" onClick={() => setAdding(true)}>
+                <Button density="compact" tone="accent" icon="plus" onClick={() => s.setAddingEpic(true)}>
                     {t("kanban.epics.new")}
                 </Button>
             </div>
@@ -261,10 +263,19 @@ export function EpicsView(props: Part): JSX.Element {
                     </div>
                 )}
             </Show>
-            <Show when={adding()}>
-                <NewEpic s={s} onDone={() => setAdding(false)} />
-            </Show>
-            <div class="kanban-epics">
+        </>
+    );
+}
+
+export function EpicsList(props: Part): JSX.Element {
+    const s = props.s;
+    // Closed epics have no place yet: nothing closes one before the next slice.
+    const open = () => (s.epics.epics() ?? []).filter((e) => e.state === "open");
+    const byId = createMemo(() => tasksById(s));
+    let list!: HTMLDivElement;
+    onMount(() => (list.scrollTop = s.listAt.top));
+    return (
+            <div ref={list} class="kanban-epics" onScroll={(e) => (s.listAt.top = e.currentTarget.scrollTop)}>
                 {/* Only a read that answered may say there are none. */}
                 <Show when={s.epics.epics() && !s.epics.error() && open().length === 0}>
                     <p class="warden-manager-dim">{t("kanban.epics.none")}</p>
@@ -292,14 +303,13 @@ export function EpicsView(props: Part): JSX.Element {
                     }}
                 </For>
             </div>
-        </>
     );
 }
 
 /** Above the columns while one epic's tasks are shown: the way back, and what the epic is for. */
 export function PickedEpicBar(props: Part): JSX.Element {
     const s = props.s;
-    // A task finished over a week ago is in no list until Load older brings it: the counts still hold it.
+    // Finished over a week ago, cancelled or on an archived board: in no list, but the epic still holds it.
     const missing = createMemo(() => {
         const all = s.model.everything();
         const epic = s.pickedEpic();

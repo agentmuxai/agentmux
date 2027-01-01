@@ -72,6 +72,7 @@ async fn run_work_enqueue(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String>
         }
     };
 
+    work_epics::check_points(arguments)?;
     let url = format!("{}/agentmux/work", local_url.trim_end_matches('/'));
     let body = serde_json::json!({
         "title": title,
@@ -650,6 +651,9 @@ async fn run_work_edit(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Resul
         let dropped = dropped.map(|d| format!(" Its dependencies on {} were removed.", d.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "))).unwrap_or_default();
         let cleared = if v.get("target_cleared").and_then(|c| c.as_bool()) == Some(true) { " Its target agent is not on that board's agent list, so it is for anyone now." } else { "" };
         return Ok(format!("Task {from} moved to {to} (the original is closed pointing to it).{dropped}{cleared}"));
+    }
+    if let Some(done) = work_epics::edited(&v) {
+        return Ok(done);
     }
     Ok(format!("Task {}: {action} done.{}{}", shown_id(id), taken_with(&v), work_epics::note(&v)))
 }

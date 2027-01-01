@@ -94,6 +94,15 @@ $narrow: 760px;
     background: color-mix(in srgb, var(--main-text-color) 18%, var(--main-bg-color));
 }
 
+// The owner list has its label above it: the buttons beside it line up with the list, not the label.
+.kanban-drawer__row.kanban-epics__add {
+    align-items: flex-end;
+
+    .ui-field {
+        padding-bottom: 0;
+    }
+}
+
 .kanban-epic__bar-done {
     background: var(--success-color);
 }

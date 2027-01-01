@@ -31,10 +31,12 @@ export function useEpics(reads: () => unknown, visible: () => boolean): EpicsRea
     const [poked, setPoked] = createSignal(0);
     let sent = 0;
     let shown = 0;
+    // A srv that answers with no epics at all has none to give: asking again at each read of the queue is waste.
+    let absent = false;
     createEffect(() => {
         reads();
         poked();
-        if (!visible()) return;
+        if (absent || !visible()) return;
         const mine = ++sent;
         // An answer that a later one has overtaken is dropped; one still awaited is not.
         const newest = () => mine > shown && ((shown = mine), true);
@@ -45,6 +47,7 @@ export function useEpics(reads: () => unknown, visible: () => boolean): EpicsRea
                 setError(null);
                 setAnswered(true);
                 const fresh = (res as unknown as { epics?: KanbanEpic[] }).epics ?? null;
+                absent = fresh === null;
                 // The same epics again leave the view as it is.
                 setEpics((old) => (JSON.stringify(old) === JSON.stringify(fresh) ? old : fresh));
             })

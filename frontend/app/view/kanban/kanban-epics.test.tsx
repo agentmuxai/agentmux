@@ -5,12 +5,16 @@
 /** The Epics view in the real section, over a fake srv; the board is a stand-in that says which tasks it was given. */
 
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
     board: null as any,
     epics: [] as any[],
     epicsFail: false,
+    // An srv from before epics answers the same request with no `epics` at all.
+    old: false,
+    epicReads: 0,
 }));
 
 vi.mock("@/app/store/rpc-api", () => ({
@@ -21,6 +25,8 @@ vi.mock("@/app/store/rpc-api", () => ({
         }),
         KanbanListCommand: async (_c: unknown, req: { epics_only?: boolean }) => {
             if (!req.epics_only) return h.board;
+            h.epicReads++;
+            if (h.old) return { tasks: [] };
             if (h.epicsFail) throw new Error("the epics could not be read: disk I/O error");
             return { epics: h.epics };
         },
@@ -66,6 +72,8 @@ beforeEach(() => {
         disconnect() {}
     };
     h.epicsFail = false;
+    h.old = false;
+    h.epicReads = 0;
     // One epic with a task on each of two boards, and a task on the shown board that is in none.
     h.board = {
         default_board: "main",
@@ -115,14 +123,20 @@ describe("the Epics view", () => {
         fireEvent.click(screen.getByText("Move libraries safely"));
         await settle();
         expect(shown()).toBe("w1 w3");
-        // One of its tasks is in no list (finished long ago): the counts hold it, so the view says so.
-        expect(screen.getByText("1 finished earlier is not shown")).toBeTruthy();
+        // One of its tasks is in no list: the epic still holds it, so the view says so.
+        expect(screen.getByText("1 not shown here")).toBeTruthy();
         // A card from a board the pane doesn't show opens its drawer.
         fireEvent.click(screen.getByText("open w3"));
         await settle();
         expect(document.body.textContent).toContain("task 3");
+        // A card of the board behind the epic, whose drawer would otherwise stay.
+        fireEvent.click(screen.getByText("open w1"));
+        await settle();
+        expect(document.querySelector(".kanban-drawer")).not.toBeNull();
         fireEvent.click(screen.getByText("All epics"));
         expect(shown()).toBeUndefined();
+        // The drawer would lie over the list.
+        expect(document.querySelector(".kanban-drawer")).toBeNull();
     });
 
     it("puts an epic whose agent stopped under Waits on you, and shows a question first", async () => {
@@ -160,6 +174,70 @@ describe("the Epics view", () => {
         await readBoardNow();
         await settle();
         expect(screen.getByText("Renamed by an agent")).toBeTruthy();
+    });
+
+    it("keeps an opened epic open when its filter changes, and writes nothing to the pane", async () => {
+        const [waits, setWaits] = createSignal("");
+        const written = vi.fn(setWaits);
+        render(() => <KanbanSection visible view="epics" waits={waits()} onWaits={written} />);
+        await settle();
+        fireEvent.click(screen.getByText("Move libraries safely"));
+        await settle();
+        fireEvent.change(screen.getByLabelText("Waits on"), { target: { value: "open" } });
+        await settle();
+        // The epic's tasks have no pull request, so the filter leaves none of them.
+        expect(screen.getByText("All epics")).toBeTruthy();
+        expect(shown()).toBe("");
+        expect(written).not.toHaveBeenCalled();
+        // A filter asked from outside still shows the Tasks view.
+        setWaits("open");
+        await settle();
+        expect(screen.queryByText("All epics")).toBeNull();
+    });
+
+    it("keeps what was typed in a new epic and a new task across the two views", async () => {
+        render(() => <KanbanSection visible view="epics" />);
+        await settle();
+        const typed = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
+        fireEvent.click(screen.getByText("New epic"));
+        fireEvent.input(typed("What is being worked toward"), { target: { value: "Half a name" } });
+        fireEvent.click(screen.getByText("Move libraries safely"));
+        await settle();
+        fireEvent.click(screen.getByText("All epics"));
+        expect(typed("What is being worked toward").value).toBe("Half a name");
+        fireEvent.click(screen.getByRole("radio", { name: "Tasks" }));
+        await settle();
+        fireEvent.click(screen.getByText("New task"));
+        fireEvent.input(typed("Task title"), { target: { value: "Half a title" } });
+        fireEvent.click(screen.getByRole("radio", { name: "Epics" }));
+        expect(typed("What is being worked toward").value).toBe("Half a name");
+        fireEvent.click(screen.getByRole("radio", { name: "Tasks" }));
+        await settle();
+        expect(typed("Task title").value).toBe("Half a title");
+    });
+
+    it("comes back to the place in the list", async () => {
+        render(() => <KanbanSection visible />);
+        await settle();
+        const list = () => document.querySelector(".kanban-epics") as HTMLElement;
+        list().scrollTop = 147;
+        fireEvent.scroll(list());
+        fireEvent.click(screen.getByText("Move libraries safely"));
+        await settle();
+        fireEvent.click(screen.getByText("All epics"));
+        expect(list().scrollTop).toBe(147);
+    });
+
+    it("stops asking an srv that has no epics", async () => {
+        h.old = true;
+        render(() => <KanbanSection visible />);
+        await settle();
+        // Reads sent before the first answer are not repeats.
+        const asked = h.epicReads;
+        expect(asked).toBeGreaterThan(0);
+        await readBoardNow();
+        await settle();
+        expect(h.epicReads).toBe(asked);
     });
 
     it("shows Tasks to a pane last on Epics that is asked for a filter", async () => {

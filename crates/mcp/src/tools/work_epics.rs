@@ -28,6 +28,20 @@ pub(super) fn note(v: &Value) -> String {
     lines(v, &["epic_note"])
 }
 
+/// The answer to an `edit` of an epic itself; `None` for a task's.
+pub(super) fn edited(v: &Value) -> Option<String> {
+    let id = said(v, "id");
+    (v.get("edited").and_then(Value::as_bool) == Some(true) && !id.is_empty()).then(|| format!("Epic {id}: edit done."))
+}
+
+/// Refuses an epic's `done_when` that is no list: it would be dropped, and the epic made without its points.
+pub(super) fn check_points(arguments: &Value) -> anyhow::Result<()> {
+    let epic = said(arguments, "kind").trim().eq_ignore_ascii_case("epic");
+    let unreadable = arguments.get("done_when").is_some_and(|d| !d.is_null() && !d.is_array());
+    anyhow::ensure!(!(epic && unreadable), "Tasks enqueue: done_when of an epic is a list of sentences; nothing was made");
+    Ok(())
+}
+
 /// srv's "no epic E3", from a refusal's body; `None` for a task's.
 pub(super) fn missing(body: &str) -> Option<String> {
     let v: Value = serde_json::from_str(body).ok()?;

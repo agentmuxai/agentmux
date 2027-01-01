@@ -55,7 +55,8 @@ $stage: var(--kanban-stage, var(--border-color));
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
-
+    // The Epics toolbar has only compact controls: without this the view switch moves when pressed.
+    min-height: var(--ui-height);
 }
 
 .kanban-toolbar__find {

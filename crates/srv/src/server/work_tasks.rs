@@ -913,7 +913,6 @@ pub(super) async fn handle_work_get(
     caller: Option<axum::Extension<Caller>>,
 ) -> (StatusCode, Json<Value>) {
     let none = || (StatusCode::NOT_FOUND, Json(json!({ "error": "no such task" })));
-    let who = viewer(&state, caller.as_deref());
     if let Some(num) = crate::backend::storage::work_epics::epic_num(&id) {
         return super::work_epics::get(&state, num, &super::work_epics::asker(&state, caller.as_deref()));
     }
