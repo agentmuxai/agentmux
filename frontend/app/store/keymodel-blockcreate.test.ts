@@ -10,7 +10,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { g, blocks, focused, settingValue } = vi.hoisted(() => ({
-    g: { createBlock: vi.fn(), createBlockSplitHorizontally: vi.fn(), createBlockSplitVertically: vi.fn() },
+    g: { createNewPaneBlock: vi.fn(), createBlockSplitHorizontally: vi.fn(), createBlockSplitVertically: vi.fn() },
     blocks: {} as Record<string, { oid: string; meta: Record<string, unknown> }>,
     focused: { blockId: null as string | null },
     settingValue: { current: undefined as string | undefined },
@@ -76,10 +76,10 @@ describe("split shortcuts", () => {
 });
 
 describe("Cmd+N (a new block, not a split)", () => {
-    it("still opens the default new block while an agent pane is focused", async () => {
+    it("opens the default new block beside the focused pane", async () => {
         focused.blockId = "agent";
         await handleCmdN();
-        expect(g.createBlock).toHaveBeenCalledWith({ meta: { view: "term", controller: "shell" } });
+        expect(g.createNewPaneBlock).toHaveBeenCalledWith({ meta: { view: "term", controller: "shell" } });
     });
 });
 
@@ -90,7 +90,7 @@ describe("app:defaultnewblock", () => {
             settingValue.current = value;
             focused.blockId = "agent";
             await handleCmdN();
-            expect(g.createBlock).toHaveBeenCalledWith({ meta: { view: "shortcuts" } });
+            expect(g.createNewPaneBlock).toHaveBeenCalledWith({ meta: { view: "shortcuts" } });
         }
         settingValue.current = undefined;
     });

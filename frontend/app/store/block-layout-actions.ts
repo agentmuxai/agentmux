@@ -73,22 +73,35 @@ function splitQuality(width: number, height: number): Pick<SplitCandidate, "dist
     return { distortion: Math.max(ratio, 1 / ratio) };
 }
 
-export async function createNewAgentBlock(blockDef: BlockDef): Promise<string> {
+/** Open a person-requested pane beside the focused pane when the layout permits it. */
+export async function createNewPaneBlock(blockDef: BlockDef): Promise<string> {
     const layoutModel = getLayoutModelForStaticTab();
     const floatRequested = takeFloatRequest();
-    const focusedNode = layoutModel.focusedNode?.();
-    const targetBlockId = focusedNode?.data?.blockId;
-    const targetNode = targetBlockId ? layoutModel.getNodeByBlockId(targetBlockId) : undefined;
-    const targetRect = targetNode?.id == null ? undefined : layoutModel.getNodeRectById(targetNode.id);
+    const magnifiedNodeId = layoutModel.treeState?.magnifiedNodeId;
+    let focusedNode = layoutModel.focusedNode?.();
+    let targetBlockId = focusedNode?.data?.blockId;
+    let targetNode = targetBlockId ? layoutModel.getNodeByBlockId(targetBlockId) : undefined;
+    let targetRect = targetNode?.id == null ? undefined : layoutModel.getNodeRectById(targetNode.id);
+    if (floatRequested) return createBlock(blockDef, false, false, true);
+    if (magnifiedNodeId && (!targetNode || !targetRect)) {
+        const blockId = await createBlock(blockDef);
+        if (layoutModel.treeState?.magnifiedNodeId === magnifiedNodeId) layoutModel.magnifyNodeToggle(magnifiedNodeId, true, false);
+        return blockId;
+    }
+    if (magnifiedNodeId) {
+        layoutModel.magnifyNodeToggle(magnifiedNodeId, true, false);
+        focusedNode = layoutModel.focusedNode?.();
+        targetBlockId = focusedNode?.data?.blockId;
+        targetNode = targetBlockId ? layoutModel.getNodeByBlockId(targetBlockId) : undefined;
+        targetRect = targetNode?.id == null ? undefined : layoutModel.getNodeRectById(targetNode.id);
+    }
     if (
-        floatRequested ||
         !targetBlockId ||
         !targetNode ||
         !targetRect ||
-        isEffectivelyMinimized(targetNode) ||
-        layoutModel.treeState?.magnifiedNodeId
+        isEffectivelyMinimized(targetNode)
     ) {
-        return createBlock(blockDef, false, false, floatRequested);
+        return createBlock(blockDef);
     }
 
     const gapPx = layoutModel.gapSizePx();
