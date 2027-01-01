@@ -89,12 +89,13 @@ describe("tool rows", () => {
             }
             check("live line", "accent-color", hue, theme.washOf("accent-bg-subtle", pane));
             const cardLink = over(theme.pick("link-color")!, text, mark);
+            const panel = over(text, pane, 0.04);
             for (const tint of [0.08, 0.14]) {
-                expect(contrast(cardLink, over(theme.pick("term-bright-magenta")!, pane, tint)), `${id}: dispatch card link on ${tint * 100}% card tint`).toBeGreaterThanOrEqual(4.5);
+                expect(contrast(cardLink, over(theme.pick("term-bright-magenta")!, panel, tint)), `${id}: dispatch card link on ${tint * 100}% card tint`).toBeGreaterThanOrEqual(4.5);
             }
             const globFile = over(theme.pick("term-bright-cyan")!, text, hue);
             for (const tint of [0, 0.08]) {
-                expect(contrast(globFile, over(theme.pick("term-bright-cyan")!, pane, tint)), `${id}: glob file on ${tint * 100}% row tint`).toBeGreaterThanOrEqual(4.5);
+                expect(contrast(globFile, over(theme.pick("term-bright-cyan")!, panel, tint)), `${id}: glob file on ${tint * 100}% row tint`).toBeGreaterThanOrEqual(4.5);
             }
             expect(low).toEqual([]);
         });
