@@ -305,6 +305,8 @@
         // contain: layout style isolates the row's layout cost so
         // a single message expanding doesn't reflow neighbors.
         contain: layout style;
+        // A tool row paints the gap below it (_document-nodes.scss), past this box where paint is contained.
+        overflow-clip-margin: var(--space-1);
         // Anchor for any width-relative children (markdown tables,
         // code diffs). Without this, absolute-positioned virtualized
         // rows lose their layout context and tables break.

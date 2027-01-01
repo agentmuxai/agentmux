@@ -59,6 +59,18 @@ pub(super) fn written_text_whole(marker: &str, existing: &str) -> bool {
     split(marker, &text).is_none_or(|s| whole(s.below, s.record).is_some())
 }
 
+/// Does `existing` record what was written under `marker`, and still hold it whole?
+pub(super) fn holds_what_it_records(marker: &str, existing: &str) -> bool {
+    split(marker, existing).is_some_and(|s| whole(s.below, s.record).is_some())
+}
+
+/// Does `existing` record `body` as what was written under `marker`, and still hold it whole?
+pub(super) fn holds_as_written(marker: &str, existing: &str, body: &str) -> bool {
+    let body = body.replace("\r\n", "\n");
+    let body = body.trim_end();
+    split(marker, existing).is_some_and(|s| s.record == Some((body.len(), digest(body).as_str())) && whole(s.below, s.record).is_some())
+}
+
 /// What stands in a startup file AgentMux wrote.
 pub(super) enum Found {
     /// Nothing of a person's to keep: it is written over.
@@ -85,25 +97,38 @@ pub(super) fn keep_copy(base_path: &std::path::Path, wd: &Workdir, filename: &st
     }
 }
 
-/// The copy kept of `filename` as written. An agent can write in the folder, so only a regular file inside it is
-/// read: a link would be followed, and a pipe waited on.
+/// The copy kept of `filename` as written. An agent can write in the folder, so only a regular file inside it is read.
 fn kept_copy(wd: &Workdir, filename: &str) -> Option<String> {
     let path = wd.resolve(&kept_path("written", filename)).ok()?;
-    std::fs::symlink_metadata(&path).ok().filter(|meta| meta.is_file())?;
-    std::fs::read_to_string(path).ok()
+    crate::backend::confined_read::read_regular_file(&path).ok()
 }
 
-/// Saves an edited file whole, before any of it is written over.
-fn back_up(base_path: &std::path::Path, wd: &Workdir, filename: &str, content: &str) -> bool {
-    let path = format!("{}-{}.bak", kept_path("edited", filename), &digest(content)[..8]);
-    crate::backend::git_exclude::keep_out_of_git(base_path, &[&path]);
-    match wd.write(&path, content.as_bytes(), false) {
-        Ok(()) => {
-            tracing::info!(work_dir = %base_path.display(), backup = %path, "{filename} was edited inside AgentMux's text: the lines added or changed are kept, and the whole file is saved");
+/// Where the files AgentMux replaced in `base_path` are saved: outside the folder, where its agent does not search.
+/// One folder for each, in the shared folder, so an upgrade leaves it.
+pub fn replaced_files_dir(base_path: &std::path::Path) -> Option<std::path::PathBuf> {
+    #[cfg(any(test, feature = "test-support"))]
+    let root = Some(std::env::temp_dir().join(format!("agentmux-replaced-startup-files-{}", std::process::id())));
+    #[cfg(not(any(test, feature = "test-support")))]
+    let root = crate::registry::paths::resolve_shared_replaced_startup_files_dir();
+    let real = base_path.canonicalize().unwrap_or_else(|_| base_path.to_path_buf());
+    let name = real.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    Some(root?.join(format!("{name}-{}", &digest(&real.to_string_lossy())[..12])))
+}
+
+/// Saves a file whole, before any of it is written over. `false`: it could not be saved.
+pub(super) fn back_up(base_path: &std::path::Path, filename: &str, content: &str) -> bool {
+    let name = format!("{}-{}.bak", filename.replace('/', "-"), &digest(content)[..8]);
+    let saved = match replaced_files_dir(base_path).map(|dir| dir.join(name)) {
+        Some(path) => crate::backend::mcp_config_file::write_relocated(&path, content).map(|()| path),
+        None => Err(std::io::Error::other("there is no shared folder")),
+    };
+    match saved {
+        Ok(path) => {
+            tracing::info!(work_dir = %base_path.display(), saved = %path.display(), "{filename} is saved whole before it is replaced");
             true
         }
         Err(e) => {
-            tracing::warn!(work_dir = %base_path.display(), error = %e, "{filename} was edited and could not be saved; leaving it as it is");
+            tracing::warn!(work_dir = %base_path.display(), error = %e, "{filename} could not be saved; leaving it as it is");
             false
         }
     }
@@ -159,7 +184,7 @@ fn added_lines(written: &str, now: &str) -> Option<String> {
 
 /// What was put above the record line and what was added below, as one text; line endings and blank lines around it
 /// are not part of it.
-fn their_words(above: &str, added: &str) -> String {
+pub(super) fn their_words(above: &str, added: &str) -> String {
     [above, added]
         .into_iter()
         .map(|t| t.trim_start_matches('\n').trim_end())
@@ -186,7 +211,7 @@ pub(super) fn find_edit(base_path: &std::path::Path, wd: &Workdir, marker: &str,
         .and_then(|copy| added_lines(copy.trim_end(), file.below));
     match added {
         None => Found::Whole(their_words(file.above, file.below)),
-        Some(_) if !back_up(base_path, wd, filename, existing) => Found::Leave,
+        Some(_) if !back_up(base_path, filename, existing) => Found::Leave,
         Some(added) => lines(their_words(file.above, &added)),
     }
 }
@@ -201,15 +226,24 @@ fn rewritten(
     existing: &str,
     body: &str,
 ) -> Option<String> {
+    // Without a record nothing tells a person's lines from ours: the file is saved first. Once, as the new one has a record.
+    let no_record = split(marker, &existing.replace("\r\n", "\n")).is_none();
+    if no_record && !back_up(base_path, filename, existing) {
+        return None;
+    }
     match find_edit(base_path, wd, marker, filename, existing) {
         Found::Ours => Some(managed_file(marker, body)),
         Found::Lines(theirs) => Some(format!("{}\n\n{theirs}\n", managed_file(marker, body).trim_end())),
-        // Theirs, and git shows it again.
+        // Theirs, and git shows it again. The agent goes on with the old text, so say so.
         Found::Whole(_) => {
+            tracing::warn!(file = filename, "startup file: edited in a way AgentMux's own text can't be told apart from, so it is left as it is");
             crate::backend::git_exclude::show_to_git(base_path, &[filename]);
             None
         }
-        Found::Leave => None,
+        Found::Leave => {
+            tracing::warn!(file = filename, "startup file: edited, and it could not be saved first, so it is left as it is");
+            None
+        }
     }
 }
 

@@ -111,3 +111,11 @@ describe("finished work that does not fit one read", () => {
         expect(cutBoards([full, full.slice(1)], [board, bakery])).toEqual(["Shop"]);
     });
 });
+
+describe("a factory asked for", () => {
+    it("is shown once, and said to have been, so a later visit to the tab is not sent back to it", async () => {
+        const used = vi.fn();
+        render(() => <FactoryWork active boards={[board]} zoom={undefined} onOpen={() => undefined} asked={{ slug: "shop" }} onAsked={used} />);
+        await waitFor(() => expect(used).toHaveBeenCalledTimes(1));
+    });
+});

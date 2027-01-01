@@ -212,7 +212,7 @@ const APP_QUERY: &[Param] = &[
     p("query", Ty::Text, "Query", "What to read of AgentMux's own state.")
         .req()
         .default(r#""muxbus""#)
-        .choices(&["muxbus", "agents", "agents_selected", "agent", "tasks", "lan_peers", "runs", "memory", "presence"])
+        .choices(&["muxbus", "agents", "peer_agents", "agents_selected", "agent", "tasks", "lan_peers", "runs", "memory", "presence"])
         .trimmed(),
     p("agent", Ty::Text, "Agent", "For query agent: the agent's id. Fixed in the graph.").default(r#""""#).fixed(),
     p("selector", Ty::Object, "Selector", "For query agents_selected: { include: [clause], exclude: [clause] }. A clause holds all of: all, ids, provider, model (a leading ! excludes), seat, runtime (native or container), host, privacy, state (running or stopped). Include clauses are united, exclude clauses subtracted. Fixed in the graph.").fixed(),
@@ -223,8 +223,10 @@ const APP_QUERY: &[Param] = &[
     p("holder", Ty::Text, "Held by", "For query tasks: only the tasks this agent holds.").default(r#""""#),
     p("state", Ty::Text, "State", "For query tasks or runs: only this state.").default(r#""""#),
     p("pr", Ty::Text, "Pull request", "For query tasks: only the task with this pull request.").default(r#""""#),
+    p("board", Ty::Text, "Board", "For query tasks: only this board's tasks, by name or slug. Without it the newest tasks of every board are listed, and the limit can cut an old one off."),
     p("idle_days", Ty::Any, "Idle days", "For query tasks: only tasks nobody has updated for this many days (a number, or text such as {{param.days}}); the longest untouched come first. Each task in the answer says its board, target_agent (who it is for), holder, branch, pr, pr_merged_at and pr_released_in (what srv knows of the PR), note (the head of the holder's last note, 300 characters), updated_at and idle_days."),
     p("after", Ty::Text, "After", "For query tasks with idle days: the `next` of an earlier answer, to read the page that follows it. An answer's `next` is empty when nothing follows.").default(r#""""#),
+    p("idle_minutes", Ty::Any, "Idle minutes", "For query agents: how many minutes an agent holding a claimed task is idle before idle_holding lists it (default 120)."),
     p("trigger", Ty::Text, "Trigger", "For query runs: only this drone's or trigger's runs (a name or id). Fixed in the graph.").default(r#""""#).fixed(),
     p("job", Ty::Text, "Trigger (legacy alias)", "Legacy alias of trigger, kept for existing graphs.").default(r#""""#).fixed(),
     p("limit", Ty::Int, "Limit", "For query tasks or runs: how many to return.").range(1.0, 500.0),

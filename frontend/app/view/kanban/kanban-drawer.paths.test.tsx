@@ -150,7 +150,7 @@ function mount(t: KanbanTask, opts: Opts = {}) {
         opts.detail instanceof Promise ? opts.detail : Promise.resolve({ task: t, events: [], ...opts.detail })
     );
     const board = opts.others ? { tasks: [t, ...opts.others] } : null;
-    const model = { act, detail, board: () => board, error: () => null } as unknown as KanbanModel;
+    const model = { act, detail, board: () => board, everything: () => board, error: () => null } as unknown as KanbanModel;
     const onClose = vi.fn();
     const onOpenAgent = vi.fn();
     const onOpenTask = vi.fn();

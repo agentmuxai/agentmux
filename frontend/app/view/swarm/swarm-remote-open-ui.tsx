@@ -14,7 +14,7 @@ import { t } from "@/app/i18n/i18n";
 import clsx from "clsx";
 import { createEffect, createMemo, createSignal, on, Show, type Accessor, type JSX } from "solid-js";
 import type { RemoteRow } from "./swarm-remote";
-import { isOpenable, openRemoteComputer, openRemoteRow, pairRemoteRow, realOpenDeps, type RemoteOpenDeps, type RemoteOpenOutcome } from "./swarm-remote-open";
+import { isOpenable, openRemoteComputer, openRemoteRow, pairRemoteRow, realOpenDeps, standingWords, type RemoteOpenDeps, type RemoteOpenOutcome } from "./swarm-remote-open";
 
 interface RemoteOpenState {
     openable: Accessor<boolean>;
@@ -27,14 +27,6 @@ interface RemoteOpenState {
     activate(): Promise<void>;
     pair(code: string): Promise<void>;
     cancel(): void;
-}
-
-function standingWords(outcome: RemoteOpenOutcome | undefined, host: string): string {
-    if (outcome?.kind === "not_ticked") return t("swarm.remote.tickThere", { host });
-    if (outcome?.kind === "blocked") return t("swarm.remote.blocked", { host });
-    if (outcome?.kind !== "unreached") return "";
-    const cant = t("connectivity.cantReach", { list: host });
-    return outcome.port ? `${cant} ${t("lanPairing.allowPort", { port: String(outcome.port) })}` : cant;
 }
 
 /** One row's open-or-pair state. */

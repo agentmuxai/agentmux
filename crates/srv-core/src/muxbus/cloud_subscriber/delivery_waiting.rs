@@ -10,7 +10,6 @@ use std::sync::{LazyLock, Mutex, MutexGuard};
 use super::PendingResp;
 use crate::backend::reactive::handler::ReactiveHandler;
 use crate::backend::reactive::InjectionRequest;
-use crate::backend::storage::store::Store;
 use crate::muxbus::server_hooks::ServerHooks;
 
 /// By agent, then injection id: what the start rule reads of each message.
@@ -36,9 +35,9 @@ pub(super) fn remember(agent: &str, id: &str, req: &InjectionRequest) {
 
 /// Takes out of `body` what was given back to wait and still waits, so it is not claimed, and forgets what waits no longer
 /// or is not offered any more. `true` when that leaves nothing to claim.
-pub(super) fn leave_waiting(hooks: &dyn ServerHooks, mstore: &Store, handler: &ReactiveHandler, agent: &str, body: &mut PendingResp) -> bool {
+pub(super) fn leave_waiting(hooks: &dyn ServerHooks, handler: &ReactiveHandler, agent: &str, body: &mut PendingResp) -> bool {
     let Some(mut mine) = waiting().remove(agent) else { return false };
-    mine.retain(|id, req| body.injections.iter().any(|inj| inj.id == *id) && hooks.waits_for_a_start(mstore, handler, req));
+    mine.retain(|id, req| body.injections.iter().any(|inj| inj.id == *id) && hooks.waits_for_a_start(handler, req));
     body.injections.retain(|inj| !mine.contains_key(&inj.id));
     if !mine.is_empty() {
         waiting().insert(agent.to_string(), mine);

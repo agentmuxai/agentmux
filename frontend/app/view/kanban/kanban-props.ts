@@ -35,6 +35,9 @@ export interface KanbanSectionProps {
     /** Pane meta `kanban:board`: the board shown, by slug (none: the default board). */
     board: string | null;
     onBoard(slug: string): void;
+    /** Pane meta `kanban:view`: Tasks or Epics, as used last; none until someone picks. */
+    view?: string | null;
+    onView?(view: string): void;
     /** The pane this board is in: its open card and board are a place the window's Back and Forward walk (place-sources.ts). */
     placeBlockId?: string;
     /** Where a card's agent opens; without it the agent's own pane is revealed (`revealBlock`). */

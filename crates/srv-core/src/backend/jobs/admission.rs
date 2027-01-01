@@ -82,6 +82,11 @@ impl RunLedger {
         let _ = self.interrupt.set(interrupt);
     }
 
+    /// How to take back a run's kept message when the run is stopped before it lands. Given the run's id.
+    pub fn install_call_back(&self, call_back: super::BlockHook) {
+        let _ = self.call_back.set(call_back);
+    }
+
     /// How to stop a worker a `spawn` job started, once its run ended.
     pub fn install_worker_stop(&self, stop: super::BlockHook) {
         let _ = self.worker_stop.set(stop);
@@ -91,7 +96,7 @@ impl RunLedger {
         self.jobs.get()?.cron_get(id).ok().flatten()
     }
 
-    pub(super) fn interrupt_block(&self, block_id: &str) {
+    pub fn interrupt_block(&self, block_id: &str) {
         if block_id.is_empty() {
             return;
         }
@@ -317,7 +322,10 @@ impl RunLedger {
     /// Interrupt `run`'s turn, unless the run only joined it: the turn also holds other work (a person's, say), which a
     /// job's limit must not stop.
     pub(super) fn interrupt_run(&self, run: &JobRun) {
-        if !run.cost_partial {
+        // A kept message that has not landed: the run has no pane yet, and whoever keeps the copy knows where it is.
+        if super::held::with_agent(run) {
+            self.call_back.get().iter().for_each(|call_back| call_back(&run.id));
+        } else if !run.cost_partial {
             self.interrupt_block(&run.block_id);
         }
     }

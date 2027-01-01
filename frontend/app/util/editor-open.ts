@@ -61,6 +61,8 @@ interface EditorOpenOpts {
     /** The tab follows newer files in the file's folder (an image or video
      *  from an agent's render folder). */
     followFolder?: boolean;
+    /** The line to put the cursor on. */
+    line?: number;
 }
 
 /** Add `path` as a tab of the Editor pane on screen, and show that pane.
@@ -70,7 +72,8 @@ export async function openInEditorPaneOnScreen(path: string, opts: EditorOpenOpt
     if (!blockId) return false;
     const queued = getObjectValue<Block>(makeORef("block", blockId))?.meta?.[META_PENDING_OPEN_FILES];
     const list: unknown[] = Array.isArray(queued) ? queued : [];
-    const entry = opts.followFolder ? { path, follow_folder: true } : path;
+    const at = { ...(opts.followFolder ? { follow_folder: true } : {}), ...(opts.line ? { line: opts.line } : {}) };
+    const entry = Object.keys(at).length > 0 ? { path, ...at } : path;
     await setBlockMeta(blockId, { [META_PENDING_OPEN_FILES]: [...list, entry] } as MetaType);
     // The Editor shows the pane itself when it opens the batch; this covers a
     // pane that isn't mounted yet. No window-tab switch, no focus move.

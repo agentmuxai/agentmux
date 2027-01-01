@@ -58,6 +58,23 @@ impl Act<'_> {
         Ok(task)
     }
 
+    pub(super) fn epic_create(&self) -> Result<Value, String> {
+        let req = self.req;
+        let owner = target_of(self.state, self.regs, req.agent.as_deref().unwrap_or_default());
+        crate::server::work_epics::person_create(
+            self.state,
+            req.title.as_deref().unwrap_or_default(),
+            req.payload.as_deref().unwrap_or_default(),
+            req.done_when.as_deref(),
+            owner,
+        )
+    }
+
+    pub(super) fn epic_take_out(&self) -> Result<Value, String> {
+        let id = self.req.id.as_deref().ok_or("epic_take_out: id is required")?;
+        crate::server::work_epics::person_take_out(self.state, id)
+    }
+
     pub(super) fn create(&self) -> Result<Value, String> {
         let Act { state, req, regs, now, .. } = *self;
         let title = req.title.as_deref().map(str::trim).filter(|t| !t.is_empty()).ok_or("a title is required")?;

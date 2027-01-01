@@ -22,6 +22,8 @@ export interface TooltipProps {
     placement?: "top" | "bottom" | "left" | "right";
     forceOpen?: boolean;
     disable?: boolean;
+    /** Keep a press from closing a tooltip whose anchor is a passive reading. */
+    keepOnPress?: boolean;
     divClassName?: string;
     divStyle?: CSSProperties;
     divOnClick?: (e: MouseEvent) => void;
@@ -81,13 +83,13 @@ function createHover(props: TooltipProps, anchor: () => HTMLElement | null) {
     // Hover is tracked even while `forceOpen` holds the tooltip open, so the pointer state is true when
     // the hold ends (a chip pinned by focus that the pointer has since left must close on blur).
     const handleMouseEnter = (e: MouseEvent) => {
-        setIsPressed(isRestingAtPress(e));
+        if (!props.keepOnPress) setIsPressed(isRestingAtPress(e));
         const el = anchor();
         if (isPrimaryButtonDown() || !hoverPanelMayOpen() || (el && tipHeldByMenu(el))) return;
         setIsHovering(true);
     };
     const handlePointerDown = () => {
-        setIsPressed(true);
+        if (!props.keepOnPress) setIsPressed(true);
     };
 
     // The gate above drops the mouseenter that arrives mid-drag. If the drag

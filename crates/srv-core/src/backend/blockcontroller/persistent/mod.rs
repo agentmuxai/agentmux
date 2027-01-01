@@ -1438,7 +1438,7 @@ impl Controller for PersistentSubprocessController {
                     sig = %sig,
                     "persistent controller: received signal, stopping current process"
                 );
-                self.inner.lock().unwrap().sent.stopped();
+                self.inner.lock().unwrap().stopped_by_signal();
                 return self.stop_process(true);
             }
             return Err(format!(

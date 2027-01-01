@@ -280,11 +280,29 @@ pub async fn stop_by_agentmux(state: &AppState, block_id: &str, why: &str) -> Re
     if let Some(tracker) = &tracker {
         tracker.note_agentmux_stop(true);
     }
-    end_run(state, block_id, stop_policy(state, true, None), Some(why)).await.inspect_err(|_| {
+    // Read before the stop: a start that comes in during it registers anew, and that must stay.
+    let stopped = state.reactive_handler.get_agent_by_block(block_id).map(|r| r.registration_nonce);
+    let report = end_run(state, block_id, stop_policy(state, true, None), Some(why)).await.inspect_err(|_| {
         if let Some(tracker) = &tracker {
             tracker.note_agentmux_stop(false);
         }
-    })
+    })?;
+    forget_registration(state, block_id, stopped);
+    Ok(report)
+}
+
+/// An agent AgentMux stopped keeps no registration, so what is sent to it meets the rules for a stopped agent.
+/// `stopped` is the stopped run's registration: only that one, or one with no number (0), is removed.
+pub(crate) fn forget_registration(state: &AppState, block_id: &str, stopped: Option<u64>) {
+    let nonce = stopped.unwrap_or(0);
+    if nonce != 0 {
+        state.reactive_handler.unregister_block_if_nonce(block_id, nonce);
+    } else if state.reactive_handler.get_agent_by_block(block_id).is_some_and(|r| r.registration_nonce == 0) {
+        state.reactive_handler.unregister_block(block_id);
+    }
+    let data_dir = crate::backend::base::get_mux_data_dir();
+    crate::backend::reactive::registry::remove_for_block(&data_dir, block_id, Some(nonce));
+    crate::backend::reactive::registry::remove_shared_for_block_from_env(block_id, Some(nonce));
 }
 
 /// [`Policy::stop`], with the user's setting where the caller doesn't say.

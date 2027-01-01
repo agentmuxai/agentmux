@@ -798,7 +798,7 @@ impl CronScheduler {
 
     /// One pass over this channel's pending fires. Returns how many were
     /// delivered.
-    pub(crate) async fn deliver_pending(&self) -> usize {
+    pub async fn deliver_pending(&self) -> usize {
         let Some(runs) = self.runs().cloned() else { return 0 };
         let waiting = {
             let runs = runs.clone();
@@ -809,6 +809,7 @@ impl CronScheduler {
             let runs = runs.clone();
             tokio::task::spawn_blocking(move || runs.paused_all().is_some()).await.unwrap_or(false)
         };
+        self.end_unqueued(&runs);
         let mut delivered = 0;
         for run in waiting {
             // Its message is in the hold, which delivers it: nothing to send or expire here, only its end to record.
@@ -894,6 +895,15 @@ impl CronScheduler {
         delivered
     }
 
+    /// Whether `fired`'s message went to its agent: delivered, or written or queued there and kept until acted on.
+    pub fn reached_its_agent(&self, fired: &Fired) -> bool {
+        match (&fired.outcome, &fired.run_id) {
+            (Some(FireOutcome::Delivered { .. }), _) => true,
+            (Some(FireOutcome::Held), Some(id)) => self.runs().is_some_and(|runs| runs.message_with_agent(id)),
+            _ => false,
+        }
+    }
+
     /// Whether the held message with id `run_id` may be sent now. One that is a run's whose job was paused or deleted
     /// is taken back here, so asking is enough to drop it. Any message that is not a job run's goes.
     pub fn held_send(&self, run_id: &str) -> HeldSend {
@@ -904,10 +914,17 @@ impl CronScheduler {
         // A pause ended it while it was held, or while it was being held.
         let called_off = run.state == job_runs::state::PENDING && run.reason == job_runs::reason::PAUSED && run.ended_at_ms.is_some();
         if !waits && !called_off {
-            return HeldSend::Go;
+            if run.is_open() {
+                return HeldSend::Go;
+            }
+            // Over, and its copy not yet removed (AgentMux ended between the two, or the run was ended as the copy was
+            // made): nothing waits for it, and it is not sent.
+            runs.held_withdraw(run_id, &run.reason);
+            return HeldSend::Dropped;
         }
         let taken_back = match jobs_store.cron_get(&run.job_id) {
             _ if called_off => Some(job_runs::reason::PAUSED),
+            Ok(None) if run.links["drone_deleted"] == true => Some(job_runs::reason::DRONE_CHANGED),
             Ok(None) => Some(job_runs::reason::PAUSED),
             // A one-time job given another time: this message was for the old one.
             Ok(Some(job)) if jobs::policy::once_retimed(&job, run.scheduled_for_ms) => Some(job_runs::reason::EXPIRED),
@@ -929,6 +946,24 @@ impl CronScheduler {
             HeldSend::Wait
         } else {
             HeldSend::Go
+        }
+    }
+
+    /// The queue gave run `run_id`'s kept message back to the hold: the run waits, unless its job no longer wants it.
+    pub fn message_returned(&self, run_id: &str) {
+        if let Some(runs) = self.runs() {
+            runs.message_returned(run_id);
+        }
+        self.held_send(run_id);
+        self.publish_changed();
+    }
+
+    /// A run whose kept message was dropped or recorded delivered with no queue left to say so.
+    fn end_unqueued(&self, runs: &RunLedger) {
+        for run in runs.with_agent_here() {
+            if let Some(landed) = runs.held_ended(&run) {
+                self.end_held(runs, &run.id, landed.then_some(""), 0);
+            }
         }
     }
 

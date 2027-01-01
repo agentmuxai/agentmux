@@ -42,7 +42,7 @@ export function WindowReloadOffer(props: { reason: Accessor<ReloadOfferReason | 
                         transform: "translateX(-50%)",
                         "z-index": 20,
                         padding: "6px 10px",
-                        "border-radius": "6px",
+                        "border-radius": "var(--radius-sm)",
                         border: "1px solid var(--warning-color)",
                         background: "var(--modal-bg-color)",
                         "box-shadow": "0 4px 16px rgba(0, 0, 0, 0.4)",

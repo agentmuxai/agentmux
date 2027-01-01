@@ -54,3 +54,82 @@
     z-index: var(--z-tab-name);
     background: var(--main-bg-color);
 }
+
+/// The most of a section's colour a head can carry with its text still readable on it, for the themes that can't
+/// carry the default (themes/kanban-look-contrast.test.ts measures them).
+$framed-head-caps: (
+    "catppuccin": 34%,
+    "catppuccin-latte": 39%,
+    "ethereal": 46%,
+    "everforest": 42%,
+    "gruvbox": 38%,
+    "hackerman": 45%,
+    "jade-horse": 46%,
+    "kanagawa": 54%,
+    "last-horizon": 38%,
+    "lumon": 43%,
+    "matte-black": 37%,
+    "miasma": 34%,
+    "nord": 35%,
+    "retro-82": 45%,
+    "ristretto": 38%,
+    "rose-pine": 31%,
+    "solitude": 28%,
+    "starship": 46%,
+    "tokyo-night": 42%,
+    "vantablack": 54%,
+);
+
+/// The framed section (the Kanban; shared so another view can use it): an outline and a tinted head in the section's colour over a faint
+/// wash of it. `strong` is for the one section that must stand out.
+@mixin framed-shares {
+    --section-head-cap: 60%;
+    --section-head-share: min(46%, calc(var(--section-head-cap) - 6%));
+    --section-head-strong-share: var(--section-head-cap);
+    --section-frame-share: 80%;
+    --section-wash-share: 5%;
+
+    [data-theme-polarity="light"] & {
+        --section-head-cap: 46%;
+        --section-head-share: min(30%, calc(var(--section-head-cap) - 6%));
+        --section-frame-share: 70%;
+    }
+
+    @each $theme, $cap in $framed-head-caps {
+        [data-theme="omarchy-#{$theme}"] & {
+            --section-head-cap: #{$cap};
+        }
+    }
+}
+
+@mixin framed($color) {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border: 2px solid color-mix(in srgb, #{$color} var(--section-frame-share), var(--main-bg-color));
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, #{$color} var(--section-wash-share), var(--main-bg-color));
+    overflow: clip;
+}
+
+@mixin framed-head($color) {
+    @include head;
+    flex-wrap: nowrap;
+    align-items: center;
+    background: color-mix(in srgb, #{$color} var(--section-head-share), var(--main-bg-color));
+    border-bottom: 2px solid color-mix(in srgb, #{$color} var(--section-frame-share), var(--main-bg-color));
+}
+
+/// A plate on a tinted head, so that what stands on it reads whatever the head's colour.
+@mixin framed-plate {
+    border-radius: var(--radius-sm);
+    background: var(--main-bg-color);
+}
+
+/// A card standing off the wash, with `$edge` on its left.
+@mixin framed-card($edge) {
+    border: 1px solid color-mix(in srgb, var(--main-text-color) 20%, var(--main-bg-color));
+    border-left: 4px solid #{$edge};
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--main-text-color) 7%, var(--main-bg-color));
+}

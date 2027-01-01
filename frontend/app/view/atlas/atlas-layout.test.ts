@@ -11,11 +11,13 @@ import {
     fitScale,
     formMap,
     gapsAt,
+    MAX_SPREAD,
     MIN_READABLE_K,
     MIN_SPREAD,
     NODE_H,
     NODE_W,
     nodeHeight,
+    STRIP_H,
     TASK_LINE_H,
     TASKS_GAP,
     TASKS_PAD_BOTTOM,
@@ -212,7 +214,7 @@ describe("the whole map is in the pane", () => {
 describe("a pane too small for whole cards", () => {
     it("drops the words before the gaps: first a state and a name in larger letters, then closer gaps", () => {
         const g = realFleet();
-        const looks = [900, 640, 440, 300].map((w) => fitMap(g, "seat", { w, h: Math.round(w * 0.52) }).form);
+        const looks = [1100, 800, 440, 300].map((w) => fitMap(g, "seat", { w, h: Math.round(w * 0.52) }).form);
         expect(looks.map((f) => [f.compact, f.spread])).toEqual([
             [false, 1],
             [true, 1],
@@ -291,10 +293,10 @@ describe("who stands where", () => {
         );
         const l = fitMap(g, "machine", PANES.wide).layout;
         const [a, b] = l.regions;
-        expect(a.h).toBe(NODE_H);
+        expect(a.h).toBe(STRIP_H + l.gaps.side + NODE_H);
         expect(b).toMatchObject({ w: 0, h: 0 });
         expect(l.nodes.size).toBe(1);
-        expect(l.width).toBe(a.w + gapsAt().pad * 2);
+        expect(l.width).toBe(a.w + l.gaps.pad * 2);
     });
 
     it("keeps agents in a lead cycle, not lost", () => {
@@ -318,7 +320,8 @@ describe("who stands where", () => {
         const l = fitMap(g, "machine", PANES.wide).layout;
         const p = l.nodes.get("container:c1")!;
         const box = l.regions.find((r) => r.key === "a")!;
-        expect(p.x >= box.x && p.x + NODE_W <= box.x + box.w && p.y >= box.y && bottom(p) <= box.y + box.h).toBe(true);
+        const over = [box.x - p.x, p.x + NODE_W - box.x - box.w, box.y - p.y, bottom(p) - box.y - box.h];
+        for (const by of over) expect(by).toBeLessThan(0.01);
         const seat = fitMap(g, "seat", PANES.wide).layout;
         expect(seat.regions).toEqual([]);
         expect(seat.nodes.size).toBe(4);
@@ -387,9 +390,9 @@ describe("the gaps close as the map is zoomed in", () => {
     it("keeps the full gaps in the fitted view, and closes every gap by the same share, no further than the least", () => {
         const full = gapsAt(1);
         expect(gapsAt()).toBe(full);
-        expect(gapsAt(1.6)).toBe(full);
+        expect(gapsAt(9)).toEqual(gapsAt(MAX_SPREAD));
         const half = gapsAt(0.5);
-        for (const gap of ["x", "level", "reportRow", "pad", "region", "frame"] as const) {
+        for (const gap of ["x", "level", "reportRow", "pad", "region", "frame", "side"] as const) {
             expect(half[gap]).toBeCloseTo(full[gap] / 2);
         }
         const least = gapsAt(0.01);
@@ -428,12 +431,37 @@ describe("the gaps close as the map is zoomed in", () => {
     });
 });
 
+describe("a small map in a pane with room to spare", () => {
+    const few = () => bigLead(4, 0);
+
+    it("opens its gaps to take the room, its cards as large as they get and all of it in the pane", () => {
+        for (const mode of MODES) {
+            for (const pane of [PANES.wide, PANES.tall]) {
+                const { form, layout, k } = fitMap(few(), mode, pane);
+                const full = formMap(few(), mode, { ...form, spread: 1 });
+                expect(k).toBe(FIT_MAX_K);
+                expect(form.spread).toBeGreaterThan(1);
+                expect(layout.width * layout.height).toBeGreaterThan(full.width * full.height);
+                expect(layout.width * k).toBeLessThanOrEqual(pane.w - FIT_MARGIN * 2);
+                expect(layout.height * k).toBeLessThanOrEqual(pane.h - FIT_MARGIN * 2);
+                expectSound(layout, few());
+            }
+        }
+    });
+
+    // Judged at its opened gaps, the picture on show would look too large to keep and every agent that came would lay it out anew.
+    it("keeps its picture when one agent more comes", () => {
+        const { form } = fitMap(few(), "machine", PANES.wide);
+        expect(fitMap(bigLead(5, 0), "machine", PANES.wide, undefined, form).form.cols).toBe(form.cols);
+    });
+});
+
 describe("whether whole cards fit", () => {
     const tall = (graph: AtlasGraph) => new Map(graph.regions.flatMap((r) => r.shown).map((a) => [a.key, nodeHeight(3)]));
 
     it("is never answered by the compact cards that would", () => {
         const graph = bigLead(0, 0, 15);
-        const pane = { w: 448, h: 256 };
+        const pane = { w: 512, h: 304 };
         expect(fitMap(graph, "machine", pane, tall(graph))).toMatchObject({ form: { compact: true } });
         expect(fitMap(graph, "machine", pane, tall(graph)).k).toBeGreaterThan(0.8);
         expect(wholeCardsFit(graph, "machine", pane, tall(graph), 0.8)).toBe(false);

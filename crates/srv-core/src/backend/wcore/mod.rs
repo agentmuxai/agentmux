@@ -60,7 +60,8 @@ pub fn ensure_initial_data(store: &Store) -> Result<bool, StoreError> {
         oid: Uuid::new_v4().to_string(),
         windowids: vec![],
         tempoid: String::new(),
-        meta: MetaMapType::new(),
+        // A new install, and only it, opens on the first start (frontend `view/start`).
+        meta: MetaMapType::from_iter([("first_start:state".to_string(), serde_json::json!("pending"))]),
         ..Default::default()
     };
 
@@ -321,6 +322,7 @@ mod tests {
         let client = get_client(&store).unwrap();
         assert_eq!(client.windowids.len(), 1);
         assert!(!client.tempoid.is_empty());
+        assert_eq!(client.meta.get("first_start:state").and_then(|v| v.as_str()), Some("pending"));
 
         let windows = store.get_all::<Window>().unwrap();
         assert_eq!(windows.len(), 1);

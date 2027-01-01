@@ -5,7 +5,7 @@
  * Type definitions for the window-opacity reducer slice.
  * See docs/specs/frontend-reducer-conventions-2026-05-03.md.
  *
- * Tracks the current opacity (0.35–1.0) for each window by **label**.
+ * Tracks the current opacity (the range of steps.ts) for each window by **label**.
  * Keyed by label (not windowId) since instance-panel-floating-panes.md §3.2:
  * floating panes participate in the slider UI but have `windowId: null` —
  * labels are unique across both main windows and floaters, and the IPC
@@ -16,7 +16,7 @@
 
 /** Reducer state — per-window opacity map. */
 export interface WindowOpacityState {
-    /** window label → opacity in [0.35, 1.0]. Absent means fully opaque. */
+    /** window label → opacity in [OPACITY_MIN, 1.0]. Absent means fully opaque. */
     opacities: Record<string, number>;
 }
 
@@ -40,7 +40,7 @@ export type WindowOpacityCommand =
     | { type: "WindowClosed"; label: string };
 
 export type WindowOpacityEvent =
-    /** Opacity applied (0.35 ≤ opacity < 1.0). Dispatch layer fires IPC. */
+    /** Opacity applied (OPACITY_MIN ≤ opacity < 1.0). Dispatch layer fires IPC. */
     | { type: "window-opacity-applied"; label: string; opacity: number }
     /** Opacity cleared (≥ 1.0 → remove WS_EX_LAYERED). Dispatch layer fires IPC. */
     | { type: "window-opacity-cleared"; label: string }

@@ -120,6 +120,7 @@ pub(crate) async fn tasks_enqueue(state: &AppState, actor: &str, params: Value) 
         ui_change: p.ui_change,
         board: p.board,
         done_when: p.done_when,
+        epic: None,
     };
     let (status, axum::response::Json(body)) = enqueue_core(state, req, Filer::Remote(actor)).await;
     if status.is_success() {

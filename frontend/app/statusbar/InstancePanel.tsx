@@ -27,6 +27,7 @@ import { resolveFloatingName } from "./instance-floating-name";
 import { MaintenanceSection } from "./MaintenanceSection";
 import { hostHas } from "@/util/host-caps";
 import { liveWindowOpacity, setWindowOpacityFor } from "@/app/store/window-opacity-store";
+import { nearestStep, OPACITY_STEPS } from "@/app/store/window-opacity/steps";
 import { AnchoredPopover, type PopoverAnchor } from "@/app/element/anchored-popover";
 import { type ClosedWindow } from "@/store/services";
 import { reopenClosedWindow } from "@/app/window/window-close";
@@ -59,6 +60,9 @@ interface InstancePanelProps {
 
 const POPOVER_WIDTH = 320;
 
+// The store follows a drag tick by tick; the row's own value stands in until it has one.
+const opacityText = (label: string, rowOpacity: () => number) => `${Math.round((liveWindowOpacity(label) ?? rowOpacity()) * 100)}%`;
+
 // Inline opacity control — shares one row with the window/pane name
 // (docs/specs/instance-panel-floating-panes.md §3.3). `persistWindowId`
 // present → window rows persist to `window:opacity` meta on release;
@@ -79,13 +83,15 @@ const OpacityControl = (p: {
             onDblClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => e.stopPropagation()}
         >
+            {/* The thumb moves over the steps, which are not evenly spaced. */}
             <input
                 type="range"
                 class="instance-panel-opacity-slider"
-                min={0.35}
-                max={1.0}
-                step={0.05}
-                value={p.currentOpacity()}
+                min={0}
+                max={OPACITY_STEPS.length - 1}
+                step={1}
+                value={OPACITY_STEPS.indexOf(nearestStep(p.currentOpacity()))}
+                aria-valuetext={opacityText(p.label, p.currentOpacity)}
                 title={t("instancePanelParts.opacity")}
                 aria-label={t("instancePanelParts.opacity")}
                 // The AgentMux logo's Opacity sets the same value through
@@ -93,23 +99,20 @@ const OpacityControl = (p: {
                 onInput={(e) =>
                     setWindowOpacityFor(
                         { label: p.label, windowId: p.persistWindowId },
-                        parseFloat(e.currentTarget.value),
+                        OPACITY_STEPS[Number(e.currentTarget.value)],
                         "live",
                     )
                 }
                 onChange={(e) =>
                     setWindowOpacityFor(
                         { label: p.label, windowId: p.persistWindowId },
-                        parseFloat(e.currentTarget.value),
+                        OPACITY_STEPS[Number(e.currentTarget.value)],
                         "commit",
                     )
                 }
             />
             <span class="instance-panel-opacity-value">
-                {/* Live store value tracks the drag tick-by-tick; falls back
-                    to the row's resolved opacity when the store has no entry
-                    yet this session. */}
-                {Math.round((liveWindowOpacity(p.label) ?? p.currentOpacity()) * 100)}%
+                {opacityText(p.label, p.currentOpacity)}
             </span>
         </span>
     </Show>

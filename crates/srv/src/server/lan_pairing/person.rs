@@ -263,8 +263,12 @@ async fn new_id(state: &AppState, me: &Me) -> Response {
     }
     let Some(wan) = wan(state) else { return no(StatusCode::SERVICE_UNAVAILABLE, "no identity store") };
     let id = crate::backend::lan::pairing::person::new_local_person_id();
-    // The one left is the id the other computer goes by too.
-    let kept = wan.lan_person_taken_note(&me.person_id).and_then(|()| wan.lan_person_own_id(&id)).and_then(|()| wan.lan_person_set(&id, &me.name));
+    // The one left is the id another computer may go by too, whether this one took it or made it.
+    let kept = wan
+        .lan_person_taken_note(&me.person_id)
+        .and_then(|()| wan.lan_person_given_up_note(&me.person_id))
+        .and_then(|()| wan.lan_person_own_id(&id))
+        .and_then(|()| wan.lan_person_set(&id, &me.name));
     if let Err(e) = kept {
         return no(StatusCode::INTERNAL_SERVER_ERROR, &format!("the new ID could not be kept: {e}"));
     }

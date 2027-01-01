@@ -58,6 +58,34 @@ export function applyFullConfig(next: FullConfigType): void {
     setFullConfigAtom((prev) => keepUnchanged(prev, next));
 }
 
+/**
+ * Show one setting at once, before srv has written it (`null` removes it). The returned call puts the old value back,
+ * unless something else has changed it since.
+ */
+export function showSetting(key: string, value: unknown): () => void {
+    let before: unknown;
+    let had = false;
+    const put = (config: FullConfigType, present: boolean, v: unknown): FullConfigType => {
+        const settings: Record<string, unknown> = { ...(config.settings as Record<string, unknown>) };
+        if (present) settings[key] = v;
+        else delete settings[key];
+        return { ...config, settings: settings as SettingsType };
+    };
+    setFullConfigAtom((prev) => {
+        if (!prev) return prev;
+        const settings = (prev.settings ?? {}) as Record<string, unknown>;
+        had = Object.hasOwn(settings, key);
+        before = settings[key];
+        return put(prev, value !== null, value);
+    });
+    return () =>
+        setFullConfigAtom((prev) => {
+            if (!prev) return prev;
+            const now = (prev.settings as Record<string, unknown> | undefined)?.[key];
+            return now === (value ?? undefined) ? put(prev, had, before) : prev;
+        });
+}
+
 export const settingsAtom = createMemo<SettingsType>(() => fullConfigAtom()?.settings ?? ({} as SettingsType));
 
 // Browser pane start page — rides GetFullConfig's `browserstartpage` field

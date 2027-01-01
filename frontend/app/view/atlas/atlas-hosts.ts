@@ -2,10 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Which host a node is on, and the ring it wears for it. The Atlas draws no box per host: each node says its host in
- * words (a label, its tooltip and its accessible name) and carries one more border, outside its own, in a colour that
- * belongs to the host. The colour is never the only cue: with more hosts than colours a ring is drawn dashed or
- * dotted as well, and the label names the host either way.
+ * Which host a node is on, and the host's colour. By machine each host's nodes stand in a section that names it
+ * (atlas-frames.tsx). By seat each node names its host, over a line in the host's colour at the card's foot. The
+ * colour is never the only cue: with more hosts than colours the line is dashed or dotted as well.
  *
  * A host's colour is stable: it comes from the host's name (a hash of it), never from the order hosts arrived in, so
  * it is the same after a restart and on every machine that looks at the same fleet. Two hosts that hash to one slot
