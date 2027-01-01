@@ -888,6 +888,10 @@ describe("AgentComposerStrip — the context panel explains compactions", () => 
             "the agent picks its own moment between tasks once the context passes 400,000 tokens"
         );
         expect(panel).toHaveTextContent("If it does not, compaction starts by itself at 967,000 tokens");
+        const fallback = Array.from(panel.querySelectorAll(".agent-session-stats-context-line")).find((line) =>
+            line.textContent?.includes("If it does not")
+        );
+        expect(fallback).not.toHaveClass("agent-session-stats-context-line--topic");
     });
 
     it("leaves the agent's own choice out when the hint would come after the CLI's own point, or the agent gets no hint", async () => {
@@ -902,9 +906,13 @@ describe("AgentComposerStrip — the context panel explains compactions", () => 
         expect(other).not.toHaveTextContent("picks its own moment");
     });
 
-    it("keeps the provenance note last", async () => {
+    it("keeps the provenance note with the context window", async () => {
         const panel = await openDetails({ lastCompaction: real(), contextNote: "Window reported by the CLI." });
-        expect(panel.textContent?.trim().endsWith("Window reported by the CLI.")).toBe(true);
+        const text = panel.textContent ?? "";
+        expect(text.indexOf("The conversation sent to the model on its latest call.")).toBeLessThan(
+            text.indexOf("Window reported by the CLI.")
+        );
+        expect(text.indexOf("Window reported by the CLI.")).toBeLessThan(text.indexOf("Compaction:"));
     });
 });
 
@@ -930,6 +938,37 @@ describe("AgentComposerStrip — the panel with no context reading", () => {
     it("has no context hover when the strip is not given a context reading", () => {
         render(() => <AgentComposerStrip {...baseProps} contextTokens={null} sessionTotals={{ input_tokens: 90_000, output_tokens: 3_000 }} />);
         expect(screen.getByRole("button", { name: "session" })).not.toHaveAttribute("title");
+    });
+
+    it("keeps the context note when history is present without a last compaction", async () => {
+        render(() => (
+            <AgentComposerStrip
+                {...baseProps}
+                contextTokens={null}
+                contextNote="Window served by the local model."
+                lastCompaction={null}
+                sessionTotals={{ input_tokens: 90_000, output_tokens: 3_000 }}
+            />
+        ));
+        await userEvent.click(screen.getByRole("button", { name: "session" }));
+        const panel = await screen.findByRole("dialog", { name: /session stats/i });
+        expect(panel).toHaveTextContent("Window served by the local model.");
+        expect(panel).not.toHaveTextContent("Last compaction");
+    });
+
+    it("keeps the context note when the reading is zero", async () => {
+        render(() => (
+            <AgentComposerStrip
+                {...baseProps}
+                contextTokens={0}
+                contextWindow={1_000_000}
+                contextNote="Window served by the local model."
+                sessionTotals={{ input_tokens: 90_000, output_tokens: 3_000 }}
+            />
+        ));
+        await userEvent.click(screen.getByRole("button", { name: /session|0/ }));
+        const panel = await screen.findByRole("dialog", { name: /session stats/i });
+        expect(panel).toHaveTextContent("Window served by the local model.");
     });
 });
 

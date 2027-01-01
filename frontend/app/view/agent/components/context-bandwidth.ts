@@ -48,7 +48,6 @@ function autoCompactDetails(
             {
                 textKey: "agent.sessionStats.contextAutoCompactionBackstop",
                 params: { tokens: formatExactNumber(p.tokens), left },
-                topic: true,
             },
             {
                 textKey: "agent.sessionStats.contextSelfCompactionNote",
@@ -80,6 +79,7 @@ export function contextDetails(
             params: { tokens: formatExactNumber(tokens) },
             topic: true,
         });
+        if (note) lines.push({ text: note, quiet: true });
     } else if (tokens > 0) {
         const pct = Math.min(100, Math.max(1, Math.round((tokens / contextWindow) * 100))).toString();
         lines.push({
@@ -88,12 +88,14 @@ export function contextDetails(
             topic: true,
         });
         lines.push({ textKey: "agent.sessionStats.contextLatestCall", quiet: true });
+        if (note && note !== t("agent.sessionStats.contextLatestCall")) lines.push({ text: note, quiet: true });
         const p = pointFor(contextWindow, point);
         if (p.kind === "off") lines.push({ textKey: "agent.sessionStats.contextCompactionOff", topic: true });
         else if (p.kind !== "unknown") lines.push(...autoCompactDetails(p, tokens, selfCompactAt));
+    } else if (note) {
+        lines.push({ text: note, quiet: true });
     }
     if (history) lines.push(...compactionHistoryDetails(history));
-    if (note && note !== t("agent.sessionStats.contextLatestCall")) lines.push({ text: note, quiet: true });
     return lines;
 }
 

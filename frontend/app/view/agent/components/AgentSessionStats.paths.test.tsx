@@ -182,7 +182,10 @@ describe("the context row", () => {
 
     it("shows the provenance note in the explanation", async () => {
         const panel = await mount({ contextTokens: 104_000, contextWindow: 200_000, contextNote: NOTE });
-        expect(panel.querySelector(".agent-session-stats-context-line--quiet:last-child")!.textContent).toBe(NOTE);
+        const lines = Array.from(panel.querySelectorAll(".agent-session-stats-context-line"));
+        const noteIndex = lines.findIndex((line) => line.textContent === NOTE);
+        const latestIndex = lines.findIndex((line) => line.textContent?.includes("The conversation sent to the model"));
+        expect(noteIndex).toBeGreaterThan(latestIndex);
         cleanup();
         const bare = await mount({ contextTokens: 104_000, contextWindow: 200_000 });
         expect(bare.querySelector(".agent-session-stats-context-line--quiet")).not.toHaveTextContent(NOTE);

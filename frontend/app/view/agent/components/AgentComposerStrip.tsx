@@ -500,7 +500,13 @@ function ctxSlot(props: AgentComposerStripProps, d: StripDerived): Slot {
                         selfCompactSize(props.providerId),
                     );
                 }
-                if (currentHistory) return compactionHistoryDetails(currentHistory);
+                if (currentHistory) {
+                    const lines = compactionHistoryDetails(currentHistory);
+                    if (props.contextNote) {
+                        lines.push({ text: props.contextNote, quiet: true });
+                    }
+                    return lines.length > 0 ? lines : undefined;
+                }
                 return props.contextNote ? [{ text: props.contextNote, quiet: true }] : undefined;
             });
             return (
