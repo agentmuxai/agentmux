@@ -360,6 +360,7 @@ function RemoteBadge(props: { blockId: string; noHeader?: boolean }) {
                     <Tooltip
                         placement="bottom"
                         immediate
+                        keepOnPress
                         divClassName={`block-stats-badge remote ${shown()?.host ? "host" : ""} ${cpuClass()} ${props.noHeader ? "no-header" : ""}`}
                         content={<RemoteTooltip blockId={props.blockId} detail={d()} />}
                     >
@@ -474,6 +475,7 @@ function LocalBadge(props: LocalBadgeProps) {
                     placement="bottom"
                     immediate
                     passive
+                    keepOnPress
                     forceOpen={inline() && !props.measuring && pinned()}
                     disable={props.measuring || dismissed()}
                     divClassName={`block-stats-badge ${inline() ? `inline ${form()}` : ""} ${cpuClass()} ${props.noHeader ? "no-header" : ""}`}

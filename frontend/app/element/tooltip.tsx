@@ -71,6 +71,7 @@ export function Tooltip(props: TooltipProps): JSX.Element {
             placement={props.placement}
             forceOpen={props.forceOpen}
             disable={props.disable}
+            keepOnPress={props.keepOnPress}
             divClassName={props.divClassName}
             divStyle={props.divStyle}
             divOnClick={props.divOnClick}

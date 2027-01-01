@@ -258,15 +258,18 @@ describe("the badge inline in the composer strip", () => {
         await waitFor(() => expect(screen.queryByText("Memory")).toBeNull());
     });
 
-    it("does not focus or pin the tooltip on a mouse click, and closes after leaving", async () => {
+    it("does not focus, pin, or close the tooltip on a mouse click, and closes after leaving", async () => {
         detailCmd.mockResolvedValue(local());
         const { container } = render(() => <BlockStatsBadge blockId="b1" placement="inline" form="compact" />);
         const chip = badge(container).querySelector(".stats-reading")!;
         hover(container);
         await waitFor(() => expect(screen.getByText("Memory")).toBeTruthy());
 
-        fireEvent.mouseDown(chip);
+        fireEvent.pointerDown(chip);
+        expect(fireEvent.mouseDown(chip)).toBe(false);
+        fireEvent.pointerUp(chip);
         fireEvent.mouseUp(chip);
+        fireEvent.click(chip);
         expect(document.activeElement).not.toBe(chip);
         expect(screen.getByText("Memory")).toBeTruthy();
 
