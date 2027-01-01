@@ -137,9 +137,7 @@ async function answerQuestion(log: DemoLog, interactions: { questionOptions: str
     const radio = stripe?.querySelector("input") as HTMLInputElement | null;
     radio?.click();
     await waitFor(() => radio?.checked === true, 1000);
-    const submit = [...document.querySelectorAll(".agent-question-panel-actions button")].find((button) =>
-        (button.textContent ?? "").includes("Submit answer")
-    ) as HTMLButtonElement | undefined;
+    const submit = document.querySelector<HTMLButtonElement>(".agent-question-panel-btn--submit");
     if (radio?.checked && submit) submit.click();
     await waitFor(() => log.calls.some((call) => call.name === "agentanswer"), 2000);
     interactions.answered = log.calls.some((call) => call.name === "agentanswer");

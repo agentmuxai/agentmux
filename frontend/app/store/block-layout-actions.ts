@@ -21,6 +21,9 @@ import {
     LayoutTreeSplitHorizontalAction,
     LayoutTreeSplitVerticalAction,
 } from "@/layout/lib/types";
+import { isEffectivelyMinimized } from "@/layout/lib/layoutInvariants";
+import { FlexDirection } from "@/layout/lib/types";
+import { isBrowserBlock, minExtentPx } from "@/layout/lib/layoutResize";
 import { takeFloatRequest } from "./float-modifier";
 import { notePaneOpen } from "./pane-open-marks";
 import { pinPane, unpinPane } from "./pin-actions";
@@ -29,17 +32,87 @@ import { recordBlockOpened } from "./shortcuts-recent";
 import { fireAndForget } from "@/util/util";
 import { ObjectService } from "./services";
 
+type SplitOrientation = "horizontal" | "vertical";
+
+interface SplitCandidate {
+    orientation: SplitOrientation;
+    usable: boolean;
+    distortion: number;
+}
+
+/**
+ * Choose the split that keeps both halves usable and closest to square.
+ * The input order is intentional: equal candidates always split left/right.
+ */
+export function bestFitSplitOrientation(
+    rect: Pick<Dimensions, "width" | "height">,
+    gapPx: number,
+    minWidthPx: number,
+    minHeightPx = minWidthPx
+): SplitOrientation {
+    const candidates: SplitCandidate[] = [
+        {
+            orientation: "horizontal",
+            usable: (rect.width - gapPx) / 2 >= minWidthPx && rect.height >= minHeightPx,
+            ...splitQuality((rect.width - gapPx) / 2, rect.height),
+        },
+        {
+            orientation: "vertical",
+            usable: rect.width >= minWidthPx && (rect.height - gapPx) / 2 >= minHeightPx,
+            ...splitQuality(rect.width, (rect.height - gapPx) / 2),
+        },
+    ];
+    return candidates
+        .sort((a, b) => Number(b.usable) - Number(a.usable) || a.distortion - b.distortion)[0]
+        .orientation;
+}
+
+function splitQuality(width: number, height: number): Pick<SplitCandidate, "distortion"> {
+    if (width <= 0 || height <= 0) return { distortion: Number.POSITIVE_INFINITY };
+    const ratio = width / height;
+    return { distortion: Math.max(ratio, 1 / ratio) };
+}
+
+export async function createNewAgentBlock(blockDef: BlockDef): Promise<string> {
+    const layoutModel = getLayoutModelForStaticTab();
+    const floatRequested = takeFloatRequest();
+    const focusedNode = layoutModel.focusedNode?.();
+    const targetBlockId = focusedNode?.data?.blockId;
+    const targetNode = targetBlockId ? layoutModel.getNodeByBlockId(targetBlockId) : undefined;
+    const targetRect = targetNode?.id == null ? undefined : layoutModel.getNodeRectById(targetNode.id);
+    if (
+        floatRequested ||
+        !targetBlockId ||
+        !targetNode ||
+        !targetRect ||
+        isEffectivelyMinimized(targetNode) ||
+        layoutModel.treeState?.magnifiedNodeId
+    ) {
+        return createBlock(blockDef, false, false, floatRequested);
+    }
+
+    const gapPx = layoutModel.gapSizePx();
+    const minWidthPx = minExtentPx(targetNode, FlexDirection.Row, isBrowserBlock, gapPx);
+    const minHeightPx = minExtentPx(targetNode, FlexDirection.Column, isBrowserBlock, gapPx);
+    const orientation = bestFitSplitOrientation(targetRect, gapPx, minWidthPx, minHeightPx);
+    if (orientation === "horizontal") return createBlockSplitHorizontally(blockDef, targetBlockId, "after", 0.5);
+    return createBlockSplitVertically(blockDef, targetBlockId, "after", 0.5);
+}
+
 export async function createBlockSplitHorizontally(
     blockDef: BlockDef,
     targetBlockId: string,
-    position: "before" | "after"
+    position: "before" | "after",
+    sizeFraction?: number
 ): Promise<string> {
     const layoutModel = getLayoutModelForStaticTab();
     // Before the block exists: a target that is not a pane of the showing tab (the pinned pane of another tab, drawn over it) must not leave a block behind.
     const targetNodeId = layoutModel.getNodeByBlockId(targetBlockId)?.id;
     if (targetNodeId == null) throw new Error(`targetNodeId not found for blockId: ${targetBlockId}`);
     const rtOpts: RuntimeOpts = { termsize: { rows: 25, cols: 80 } };
+    const startedAt = performance.now();
     const newBlockId = await ObjectService.CreateBlock(blockDef, rtOpts);
+    notePaneOpen(newBlockId, startedAt);
     recordBlockOpened(blockDef);
     const splitAction: LayoutTreeSplitHorizontalAction = {
         type: LayoutTreeActionType.SplitHorizontal,
@@ -47,6 +120,7 @@ export async function createBlockSplitHorizontally(
         newNode: newLayoutNode(undefined, undefined, undefined, { blockId: newBlockId }),
         position,
         focused: true,
+        sizeFraction,
     };
     layoutModel.treeReducer(splitAction);
     return newBlockId;
@@ -55,14 +129,17 @@ export async function createBlockSplitHorizontally(
 export async function createBlockSplitVertically(
     blockDef: BlockDef,
     targetBlockId: string,
-    position: "before" | "after"
+    position: "before" | "after",
+    sizeFraction?: number
 ): Promise<string> {
     const layoutModel = getLayoutModelForStaticTab();
     // Before the block exists: a target that is not a pane of the showing tab (the pinned pane of another tab, drawn over it) must not leave a block behind.
     const targetNodeId = layoutModel.getNodeByBlockId(targetBlockId)?.id;
     if (targetNodeId == null) throw new Error(`targetNodeId not found for blockId: ${targetBlockId}`);
     const rtOpts: RuntimeOpts = { termsize: { rows: 25, cols: 80 } };
+    const startedAt = performance.now();
     const newBlockId = await ObjectService.CreateBlock(blockDef, rtOpts);
+    notePaneOpen(newBlockId, startedAt);
     recordBlockOpened(blockDef);
     const splitAction: LayoutTreeSplitVerticalAction = {
         type: LayoutTreeActionType.SplitVertical,
@@ -70,14 +147,20 @@ export async function createBlockSplitVertically(
         newNode: newLayoutNode(undefined, undefined, undefined, { blockId: newBlockId }),
         position,
         focused: true,
+        sizeFraction,
     };
     layoutModel.treeReducer(splitAction);
     return newBlockId;
 }
 
-export async function createBlock(blockDef: BlockDef, magnified = false, ephemeral = false): Promise<string> {
+export async function createBlock(
+    blockDef: BlockDef,
+    magnified = false,
+    ephemeral = false,
+    floatRequestTaken = false
+): Promise<string> {
     // Opened by a Ctrl+click (Cmd on macOS): a floating window instead of a split (float-modifier.ts).
-    if (!ephemeral && !magnified && takeFloatRequest()) {
+    if (!ephemeral && !magnified && (floatRequestTaken || takeFloatRequest())) {
         const floating = await (await import("./open-floating")).openBlockFloating(blockDef);
         if (floating) {
             recordBlockOpened(blockDef);
