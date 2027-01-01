@@ -55,6 +55,7 @@ export function WindowReloadOffer(props: {
                             left: "50%",
                             "white-space": gone ? "normal" : "nowrap",
                             "max-width": gone ? "calc(100% - 24px)" : undefined,
+                            width: gone ? "max-content" : undefined,
                             top: gone ? "50%" : "auto",
                             transform: gone ? "translate(-50%, -50%)" : "translateX(-50%)",
                             "z-index": 20,
@@ -71,6 +72,7 @@ export function WindowReloadOffer(props: {
                             tone="accent"
                             density="compact"
                             icon={floating ? "xmark" : "rotate-right"}
+                            style={{ "flex-shrink": "0" }}
                             onClick={() => (floating ? props.onAction?.() : getApi().reloadWindow())}
                         >
                             {t(floating ? "window.reloadOffer.close" : "window.reloadOffer.reload")}

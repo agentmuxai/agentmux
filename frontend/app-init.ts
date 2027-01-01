@@ -449,9 +449,11 @@ async function resolveNewWindowTarget(windowIds: string[], previousId: string | 
     const search = new URLSearchParams(window.location.search);
     const reattached = await reattachableWindow(windowIds, windowLabel, windowRow, workspaceRow);
     const replaced = reattached ? undefined : await replacedWindow(windowIds, windowRow, workspaceRow);
+    // A tear-off carries its workspace in the URL; a crash replacement takes the replaced window's workspace.
     const requestedWorkspaceId = search.get("workspaceId") || replaced?.workspaceid || "";
     let workspaceId = requestedWorkspaceId;
     if (!reattached && previousId && requestedWorkspaceId) {
+        // Only a successful missing read opens a fresh window; a failed read keeps the id.
         try {
             if (!(await workspaceRow(requestedWorkspaceId))) {
                 workspaceId = "";
@@ -474,7 +476,9 @@ async function resolveRestoreState(
     const others = await withTimeout(getApi().listWindowInstances(), RPC_TIMEOUT, "listWindowInstances")
         .then((ws) => otherMainWindows(ws, currentWindowLabel()))
         .catch(() => null);
+    // srv can list a window whose close is underway, so ask the host; an opening window has no id and does not count.
     const otherLiveWindows = others ? others.filter((w) => !!w.windowId).length : null;
+    // srv then does not wait for a close that is not coming (#5363).
     const anotherWindowOpening = !!others?.some((w) => !w.windowId);
     const restoreLast = restoresLastWindow({
         windowIds,

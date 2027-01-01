@@ -63,7 +63,12 @@ describe("WindowReloadOffer", () => {
         render(() => <WindowReloadOffer reason={() => "gone-floating"} onDismiss={() => {}} onAction={close} />);
 
         const button = screen.getByRole("button", { name: "Close window" });
-        expect(screen.getByRole("alert")).toHaveStyle({ "max-width": "calc(100% - 24px)", "white-space": "normal" });
+        expect(screen.getByRole("alert")).toHaveStyle({
+            "max-width": "calc(100% - 24px)",
+            "white-space": "normal",
+            width: "max-content",
+        });
+        expect(button).toHaveStyle({ "flex-shrink": "0" });
         button.click();
         expect(close).toHaveBeenCalledTimes(1);
         expect(reloadWindow).not.toHaveBeenCalled();
