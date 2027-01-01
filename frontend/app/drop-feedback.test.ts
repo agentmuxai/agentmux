@@ -76,6 +76,15 @@ describe("the pane header's drop target", () => {
         const header = rule(strip, ".pane-header--foreign-hover");
         expect(header).toContain("outline: 2px solid var(--drop-target-border)");
         expect(header).not.toContain("gradient");
+    });
+
+    it("keeps the incoming tab label and its readable floor in stepped strips", () => {
+        expect(strip).toMatch(
+            /\.pane-tab-strip\[data-step=icon\][\s\S]*\.pane-tab:not\(\.pane-tab--active\):not\(\.doc-tab--no-icon\):not\(\.pane-tab--incoming\)/,
+        );
+        expect(strip).toMatch(
+            /\.pane-tab-tip:has\(\.pane-tab--incoming\)\s*\{\s*min-width:\s*max\(76px,\s*var\(--pane-tab-active-floor,\s*76px\)\);/,
+        );
         expect(strip).not.toContain(".pane-header--foreign-hover::");
     });
 

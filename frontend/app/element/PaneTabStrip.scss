@@ -231,6 +231,12 @@
     min-width: 0;
 }
 
+// The incoming pill has no icon, so keep its label readable even when the
+// strip is squeezed into stepped tab sizing; revealInStrip scrolls it into view.
+.pane-tab-tip:has(.pane-tab--incoming) {
+    min-width: max(76px, var(--pane-tab-active-floor, 76px));
+}
+
 .pane-tab {
     // Fills (and, when the wrapper above is clamped by its max-width,
     // shrinks within) its Tooltip wrapper — NOT the strip. min-width: 0
@@ -829,8 +835,8 @@
 // underline. Hidden, not removed: a tab's accessible name is still its label, and its tooltip still names it.
 // A tab with no icon (a document tab) keeps its label: it has nothing else to say which it is. The selected tab keeps the
 // start of its title at every step (its floor reserves it, pane-tab-steps.ts `activeFloor`), so that room is never left empty.
-.pane-tab-strip[data-step="icon-close"] .pane-tab:not(.pane-tab--active):not(.doc-tab--no-icon) .pane-tab-label:not(.pane-tab-rename-input),
-.pane-tab-strip[data-step="icon"] .pane-tab:not(.pane-tab--active):not(.doc-tab--no-icon) .pane-tab-label:not(.pane-tab-rename-input) {
+.pane-tab-strip[data-step="icon-close"] .pane-tab:not(.pane-tab--active):not(.doc-tab--no-icon):not(.pane-tab--incoming) .pane-tab-label:not(.pane-tab-rename-input),
+.pane-tab-strip[data-step="icon"] .pane-tab:not(.pane-tab--active):not(.doc-tab--no-icon):not(.pane-tab--incoming) .pane-tab-label:not(.pane-tab-rename-input) {
     position: absolute;
     width: 1px;
     height: 1px;
