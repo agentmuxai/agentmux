@@ -9,7 +9,7 @@ import { t } from "@/app/i18n/i18n";
 import { atoms, getApi } from "@/app/store/global";
 import { paneIsPinned, togglePin } from "@/app/store/pin-actions";
 import { focusedLayoutModel, focusedPaneBlockId } from "@/app/store/pin-focus";
-import { createBlock } from "@/app/store/block-layout-actions";
+import { createBlock, createNewAgentBlock } from "@/app/store/block-layout-actions";
 import { handleSplitHorizontal, handleSplitVertical } from "@/app/store/keymodel-blockcreate";
 import { switchTab } from "@/app/store/keymodel-nav";
 import { createTab } from "@/app/store/tab-actions";
@@ -167,7 +167,7 @@ function registerOpenCommands(): void {
         icon: "robot",
         iconColor: "#cc785c",
         execute: () =>
-            createBlock({ meta: { view: "agent", controller: "cmd", cmd: "", "cmd:args": [], "cmd:interactive": true, "cmd:runonstart": false } }),
+            createNewAgentBlock({ meta: { view: "agent", controller: "cmd", cmd: "", "cmd:args": [], "cmd:interactive": true, "cmd:runonstart": false } }),
     });
     // Settings, the Vault, Connectors, Memory, Kanban, the Swarm, System Info and Files: from the deep-link registry.
     for (const entry of destinationCommands()) commandRegistry.register(entry);
