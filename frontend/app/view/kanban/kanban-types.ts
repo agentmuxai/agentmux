@@ -339,6 +339,8 @@ export interface KanbanEpic {
     done_when: string[];
     owner: string;
     owner_uid: string;
+    /** The owner's stored colour, when it has one. */
+    owner_color?: string;
     state: "open" | "closed";
     done: number;
     doing: number;

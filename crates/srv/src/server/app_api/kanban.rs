@@ -470,10 +470,19 @@ fn list_agent_colors(mstore: &Store, tasks: &[BoardTask], regs: &[AgentRegistrat
 
 /// The Epics view's own read, so that a board that loads never hides epics that didn't.
 async fn list_epics(state: &AppState) -> Result<Value, String> {
-    let work = state.work_store.clone();
-    tokio::task::spawn_blocking(move || crate::server::work_epics::person_list(&work))
-        .await
-        .map_err(|e| e.to_string())?
+    let (work, mstore) = (state.work_store.clone(), state.mstore.clone());
+    tokio::task::spawn_blocking(move || {
+        let mut read = crate::server::work_epics::person_list(&work)?;
+        // An owner's colour, running or not: the board carries colours only for the agents on its tasks.
+        for epic in read["epics"].as_array_mut().into_iter().flatten() {
+            if let Some(color) = epic["owner_uid"].as_str().and_then(|uid| color_of(&mstore, uid)) {
+                epic["owner_color"] = Value::String(color);
+            }
+        }
+        Ok(read)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 async fn list(state: &AppState, data: &Value) -> Result<Value, String> {

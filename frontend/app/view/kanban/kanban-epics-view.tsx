@@ -179,8 +179,12 @@ function EpicCard(props: Part & { epic: KanbanEpic; byId: ReadonlyMap<string, Ka
     const e = () => props.epic;
     const owner = () => s.agents().find((a) => (e().owner_uid && a.uid === e().owner_uid) || a.name === e().owner);
     const open = () => s.pickEpic(e().num);
+    const colors = () => {
+        const { owner_uid: uid, owner_color: color } = e();
+        return uid && color ? { ...s.agentColors(), [uid]: color } : s.agentColors();
+    };
     // The strip at the left is the owner's colour, and the accent with no owner (kanban-epics.scss).
-    const edge = () => agentColor(owner(), e().owner_uid || undefined, s.agentColors());
+    const edge = () => agentColor(owner(), e().owner_uid || undefined, colors());
     return (
         <div
             class="kanban-epic"
@@ -202,7 +206,7 @@ function EpicCard(props: Part & { epic: KanbanEpic; byId: ReadonlyMap<string, Ka
                 </Show>
                 <div class="kanban-epic__who">
                     <Show when={e().owner}>
-                        <AgentChip name={e().owner} uid={e().owner_uid || undefined} agent={owner()} colors={s.agentColors()} plain />
+                        <AgentChip name={e().owner} uid={e().owner_uid || undefined} agent={owner()} colors={colors()} plain />
                     </Show>
                     <Show when={e().added_recently > 0}>
                         <span class="kanban-epic__dim">{t("kanban.epics.added", { count: e().added_recently })}</span>
