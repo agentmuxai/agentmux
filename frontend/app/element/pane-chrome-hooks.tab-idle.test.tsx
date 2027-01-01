@@ -20,10 +20,6 @@ vi.mock("@/app/store/global", async (importOriginal) => {
 vi.mock("@/app/store/agent-runtime-live", () => ({
     sharedAgentRuntime: () => ({ rowOfBlock: () => (h.state ? { state: h.state } : undefined), rows: () => [] }),
 }));
-vi.mock("@/app/view/swarm/swarm-model-facts", () => ({
-    restingState: () => (h.state === "stopped" ? "stopped" : h.state === "error" ? "crashed" : null),
-}));
-
 import { tabAgentStateOf } from "./pane-chrome-hooks";
 
 describe("tabAgentStateOf", () => {

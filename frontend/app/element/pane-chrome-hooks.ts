@@ -430,13 +430,9 @@ export function tabTaskOf(id: string): string | undefined {
     return task ? `#${task.num} ${task.title}` : undefined;
 }
 
-/**
- * Whether an agent tab's agent can start a turn now, so its card may call it idle. An agent with a usage limit that has not
- * lifted, or a refused sign-in, has no progress line either, and reads as unavailable, not idle. srv's runtime row is asked
- * too: a launch that stopped at sign-in stores no failure on the block.
- */
 export type PaneTabAgentState = "idle" | "stopped" | "crashed";
 
+/** Unavailable (limit, sign-in) says nothing; stopped and crashed come from srv's row; else idle. */
 export function tabAgentStateOf(id: string): PaneTabAgentState | null {
     const meta = blockMeta(id);
     if (meta?.view !== "agent") return null;
