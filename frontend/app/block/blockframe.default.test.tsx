@@ -427,12 +427,14 @@ describe("the body's right-click menu", () => {
         `);
     });
 
-    it("a view's layout drops Close Pane and ends the menu with Pin to window tab, then its tail", () => {
-        const t = setup({ bodyItems: [{ label: "Find" }], layout: { omit: ["close"], tail: [{ label: "More" }] } });
+    it("a view's layout moves Pin to the top of More and drops Close Pane", () => {
+        const t = setup({ bodyItems: [{ label: "Find" }], layout: { omit: ["close"], tail: [{ label: "More", type: "submenu", submenu: [{ label: "Seat" }] }] } });
         fireEvent.contextMenu(frame(t.view.container), { clientX: 1, clientY: 2 });
-        const labels = h.menus[0].items.map((i) => i.label ?? i.type);
+        const menu = h.menus[0].items;
+        const labels = menu.map((i) => i.label ?? i.type);
         expect(labels).not.toContain("Close Pane");
-        expect(labels.slice(-3)).toEqual(["separator", "Pin to window tab", "More"]);
+        expect(labels.slice(-2)).toEqual(["separator", "More"]);
+        expect(menu.at(-1)?.submenu?.map((i) => i.label ?? i.type)).toEqual(["Pin to window tab", "separator", "Seat"]);
         // Minimize to Header was not asked to go, so it stays.
         expect(labels).toContain("Minimize to Header");
     });
