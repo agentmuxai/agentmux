@@ -151,6 +151,7 @@ fn run(agent: &str, answered: &AtomicU64, ready: &Sender<Result<u32, ()>>) {
                 let shows = Shows::from_code(msg.wParam);
                 // A band that can't be drawn ends it: never control without a band.
                 if !windows.iter().all(|w| paint(w, agent, shows)) {
+                    super::note(format_args!("the band or the indicator could not be drawn"));
                     happened(EndReason::CannotBlock);
                 }
                 answered.store(now(), Ordering::Relaxed);

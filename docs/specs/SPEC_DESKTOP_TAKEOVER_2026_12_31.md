@@ -78,7 +78,7 @@ srv starts a small process of its own for one takeover. It owns three things and
 - **Esc needs nothing but the guard.** It sees the key, stops blocking and removes the overlays itself, then tells srv.
 - A watchdog thread in the guard pings the hook thread and the overlay thread. No answer within half a second: the whole process exits, so hooks and band go together.
 - The overlays are up before the hooks go in. If either cannot be made, control does not start.
-- The guard answers each heartbeat. 3 seconds without an answer: srv kills it.
+- The guard answers each heartbeat. 3 seconds without an answer: srv kills it. A guard still starting gets 10 seconds, since nothing is blocked until it has spoken.
 
 ### 4.2 Blocking the person, letting the agent through
 

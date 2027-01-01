@@ -88,6 +88,9 @@ struct Session {
 
 impl Session {
     fn start(agent: &str, probe: u32, watch: Vec<u32>, tx: Sender<Msg>) -> Result<Self, EndReason> {
+        let began = now();
+        let step = |done: &str| note(format_args!("start: {done} after {} ms", now().saturating_sub(began)));
+        step("running");
         // One takeover on the computer, whichever AgentMux asked.
         system::claim_computer()?;
         let watched = system::Watched::open(&watch)?;
@@ -95,9 +98,12 @@ impl Session {
         if let Some(reason) = computer.wrong_now() {
             return Err(reason);
         }
+        step("computer read");
         // The overlays first: the hooks never go in without them.
         let overlay = overlay::Overlay::start(agent, tx.clone()).map_err(|_| EndReason::CannotBlock)?;
+        step("overlay up");
         let hooks = hooks::Hooks::start(tx).map_err(|_| EndReason::CannotBlock)?;
+        step("hooks in");
         Ok(Self { probe, watched, computer, hooks, overlay, probing: None, checks: Vec::new() })
     }
 
@@ -133,6 +139,8 @@ impl Session {
             if t.saturating_sub(last) > HEARTBEAT_LOST_MS {
                 ending = Some(EndReason::Sleep);
             } else if t.saturating_sub(self.hooks.seen().min(self.overlay.seen()).max(began)) > WATCHDOG_MS {
+                let (hooks, overlay) = (t.saturating_sub(self.hooks.seen()), t.saturating_sub(self.overlay.seen()));
+                note(format_args!("a thread stopped answering: hooks {hooks} ms ago, overlay {overlay} ms ago"));
                 die();
             }
             last = t;
@@ -178,27 +186,32 @@ impl Session {
                 }
                 continue;
             }
-            match self.probing {
-                Some((goal, _)) if seen >= goal => {
-                    self.probing = None;
-                    for seq in self.checks.drain(..) {
-                        out.send(&FromGuard::Checked { seq });
-                    }
+            self.check_hooks(&out, seen, t, &mut probed);
+        }
+    }
+
+    /// A hook Windows removed says nothing: end rather than show a band over free input.
+    fn check_hooks(&mut self, out: &Out, seen: u64, t: u64, probed: &mut u64) {
+        match self.probing {
+            Some((goal, _)) if seen >= goal => {
+                self.probing = None;
+                for seq in self.checks.drain(..) {
+                    out.send(&FromGuard::Checked { seq });
                 }
-                // A hook Windows removed says nothing: end rather than show a band over free input.
-                Some((_, by)) if t >= by => {
-                    let step = blocker().as_mut().and_then(|b| b.end(EndReason::CannotBlock));
-                    if step.is_some() {
-                        self.over(&out, EndReason::CannotBlock);
-                    }
-                }
-                Some(_) => {}
-                None if t.saturating_sub(probed) >= HEARTBEAT_MS => {
-                    probed = t;
-                    self.probe_now();
-                }
-                None => {}
             }
+            Some((goal, by)) if t >= by => {
+                note(format_args!("self-check failed: the hooks saw {seen} of {goal} probes"));
+                let step = blocker().as_mut().and_then(|b| b.end(EndReason::CannotBlock));
+                if step.is_some() {
+                    self.over(out, EndReason::CannotBlock);
+                }
+            }
+            Some(_) => {}
+            None if t.saturating_sub(*probed) >= HEARTBEAT_MS => {
+                *probed = t;
+                self.probe_now();
+            }
+            None => {}
         }
     }
 
@@ -224,6 +237,12 @@ impl Session {
         std::thread::sleep(Duration::from_millis(DRAIN_MS));
         die();
     }
+}
+
+/// Why the guard is ending, for srv's log: a guard that dies says nothing else.
+fn note(what: std::fmt::Arguments) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr(), "{what}");
 }
 
 /// Control never started: say why, and end the process.

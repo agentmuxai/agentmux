@@ -313,6 +313,12 @@ impl Gate {
         revoked
     }
 
+    /// `agent`'s next action hears of a Stop even though it holds no app grant,
+    /// as under full control. Without this it is just asked about again.
+    pub fn tell_stopped(&mut self, agent: &str) {
+        self.stopped.insert(agent.to_string());
+    }
+
     /// Whether `agent` in pane `block_id` holds a grant on `app` right now.
     pub fn has_grant(&mut self, agent: &str, block_id: &str, app: &str, now: u64) -> bool {
         self.purge(now);
@@ -587,6 +593,14 @@ mod tests {
             t += MIN_ACTION_GAP_MS;
         }
         assert_eq!(g.check("naki", "b1", "notepad", t), Check::Ask);
+    }
+
+    #[test]
+    fn a_stop_is_heard_by_an_agent_that_held_no_grant() {
+        let mut g = Gate::default();
+        g.tell_stopped("naki");
+        assert_eq!(g.check("naki", "b1", "notepad", 1_000), Check::Stopped);
+        assert_eq!(g.check("naki", "b1", "notepad", 2_000), Check::Ask);
     }
 
     #[test]

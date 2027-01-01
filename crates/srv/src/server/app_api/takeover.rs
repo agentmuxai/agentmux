@@ -279,7 +279,10 @@ fn ended(state: &AppState, ask: &Asked, reason: EndReason) {
     audit(&ask.agent, "ended", json!({ "apps": ask.apps, "why": reason, "had_control": had_control }));
     // Esc and Stop are the person saying stop: app grants go with the takeover.
     if matches!(reason, EndReason::Esc | EndReason::Stopped) {
-        gate::with_gate(|g| g.stop(&ask.block_id));
+        gate::with_gate(|g| {
+            g.stop(&ask.block_id);
+            g.tell_stopped(&ask.agent);
+        });
     }
     desktop::publish(state);
     desktop::tell(
@@ -336,6 +339,23 @@ async fn send(stdin: &mut tokio::process::ChildStdin, message: &ToGuard) -> bool
     matches!(tokio::time::timeout(Duration::from_secs(1), write).await, Ok(Ok(())))
 }
 
+/// How long the guard gets to say its first word.
+const START_MS: u64 = 10_000;
+
+/// srv gives up on the guard, which kills it and so gives input back.
+fn lost(why: &str) -> EndReason {
+    tracing::warn!("[takeover] gave up on the guard: {why}");
+    EndReason::CannotBlock
+}
+
+/// What the guard says about why it is ending.
+async fn log_guard(errors: tokio::process::ChildStderr) {
+    let mut lines = BufReader::new(errors).lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        tracing::warn!("[takeover] guard: {line}");
+    }
+}
+
 /// Start the guard and talk to it until it is gone. Dropping the child kills it,
 /// so every return gives input back.
 async fn run_guard(state: &AppState, ask: &Asked, start: ToGuard, mut orders: mpsc::UnboundedReceiver<Order>) -> EndReason {
@@ -344,28 +364,31 @@ async fn run_guard(state: &AppState, ask: &Asked, start: ToGuard, mut orders: mp
             .arg(agentmux_takeover::CHILD_ARG)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .kill_on_drop(true)
             .no_window()
             .spawn()
     });
-    let Ok(mut child) = child else { return EndReason::CannotBlock };
-    let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else { return EndReason::CannotBlock };
+    let Ok(mut child) = child else { return lost("it could not be started") };
+    let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else { return lost("it has no pipes") };
     if !send(&mut stdin, &start).await {
-        return EndReason::CannotBlock;
+        return lost("it did not take the start order");
+    }
+    if let Some(errors) = child.stderr.take() {
+        tokio::spawn(log_guard(errors));
     }
     let mut lines = BufReader::new(stdout).lines();
     let mut beat = tokio::time::interval(Duration::from_millis(HEARTBEAT_MS));
     let mut look = tokio::time::interval(Duration::from_millis(500));
-    let mut heard = Instant::now();
+    let (mut heard, mut spoke) = (Instant::now(), false);
     let mut watch = Watch { started_ms: now_ms_u64(), active_since: None, idle_since: None, acted: false };
     let mut checks: Vec<(u64, oneshot::Sender<()>)> = Vec::new();
     let mut seq = 0;
     loop {
         tokio::select! {
             read = lines.next_line() => {
-                let Ok(Some(read)) = read else { return EndReason::CannotBlock };
-                heard = Instant::now();
+                let Ok(Some(read)) = read else { return lost("it ended without saying why") };
+                (heard, spoke) = (Instant::now(), true);
                 match serde_json::from_str::<FromGuard>(&read) {
                     Ok(FromGuard::Active) => {
                         watch.active_since = Some(Instant::now());
@@ -405,8 +428,10 @@ async fn run_guard(state: &AppState, ask: &Asked, start: ToGuard, mut orders: mp
                 }
             }
             _ = beat.tick() => {
-                if heard.elapsed() > Duration::from_millis(HEARTBEAT_LOST_MS) || !send(&mut stdin, &ToGuard::Ping).await {
-                    return EndReason::CannotBlock;
+                // Until it first speaks nothing is blocked, so a slow start gets longer.
+                let quiet = if spoke { HEARTBEAT_LOST_MS } else { START_MS };
+                if heard.elapsed() > Duration::from_millis(quiet) || !send(&mut stdin, &ToGuard::Ping).await {
+                    return lost("it stopped answering");
                 }
             }
             _ = look.tick() => {
