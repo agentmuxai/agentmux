@@ -491,7 +491,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-takeover"
-version = "0.60.104"
+version = "0.60.105"
 dependencies = [
  "serde",
  "serde_json",
