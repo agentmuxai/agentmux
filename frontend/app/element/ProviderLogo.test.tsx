@@ -14,6 +14,8 @@ describe("ProviderLogo for a route's model vendors", () => {
             expect(container.querySelector("svg title")?.textContent, provider).toBe("GitHub Copilot");
             expect(container.querySelector("text"), provider).toBeNull();
             expect(container.querySelector("svg")?.getAttribute("fill"), provider).toBe("currentColor");
+            expect(container.querySelector("svg")?.getAttribute("width"), provider).toBe("1em");
+            expect(container.querySelector("svg")?.getAttribute("height"), provider).toBe("1em");
             cleanup();
         }
     });
