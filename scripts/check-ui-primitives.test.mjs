@@ -110,7 +110,7 @@ describe("rule 3: corner radii", () => {
 
     it("flags raw pixel radii inside mixins", () => {
         const scss = `@mixin framed { border-radius: 4px; }`;
-        expect(badRadii(scss, { includeMixins: true }).map((d) => d.value)).toEqual(["4px"]);
+        expect(badRadii(scss).map((d) => d.value)).toEqual(["4px"]);
     });
 });
 
