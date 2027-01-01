@@ -549,7 +549,7 @@ describe("foreignDropRootFor", () => {
 });
 
 describe("foreignDropHighlightFor", () => {
-    it("flashes the header row even though the drop zone is the whole pane", () => {
+    it("identifies the header row even though the drop zone is the whole pane", () => {
         const strip = document.createElement("div");
         const header = document.createElement("div");
         header.setAttribute("data-role", "block-header");

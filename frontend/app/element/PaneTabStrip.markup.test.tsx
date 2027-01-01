@@ -26,6 +26,7 @@ vi.mock("@/app/drag/CrossWindowDragMonitor", () => ({ setCurrentDragPayload: () 
 import { paneTabItemType } from "@/app/drag/drag-types";
 import { endDrag } from "@/app/drag/drag-session";
 import type { PaneTabProgress } from "@/app/store/pane-tab-progress";
+import { registerStripScroller } from "./strip-scroller";
 import { PaneTabStrip } from "./PaneTabStrip";
 
 interface T {
@@ -129,7 +130,7 @@ describe("PaneTabStrip markup", () => {
         await expect(markup(strip(v.container))).toMatchFileSnapshot(snap("doc"));
     });
 
-    it("a tab dragged here from another pane: the strip lights up and shows where the tab lands", async () => {
+    it("a tab dragged here from another pane: the strip shows where the tab lands without a flash", async () => {
         const v = render(() => (
             <div data-role="block-header">
                 <div class="block-frame-default-header-tabstrip">
@@ -150,10 +151,92 @@ describe("PaneTabStrip markup", () => {
         const header = v.container.querySelector('[data-role="block-header"]')!;
         expect(header.classList.contains("pane-header--foreign-hover")).toBe(false);
         config.onDragEnter({ source: { data: { type: paneTabItemType, blockId: "x", label: "delta", sourceNodeId: "other" } } });
-        expect(header.classList.contains("pane-header--foreign-hover")).toBe(true);
+        expect(header.classList.contains("pane-header--foreign-hover")).toBe(false);
         await expect(markup(header)).toMatchFileSnapshot(snap("foreign-hover"));
         config.onDragLeave();
         expect(header.classList.contains("pane-header--foreign-hover")).toBe(false);
         expect(v.container.querySelector(".pane-tab--incoming")).toBeNull();
+    });
+
+    it("reveals an incoming pill in an overflowing strip and restores its scroll position on leave", async () => {
+        const v = render(() => (
+            <PaneTabStrip
+                tabs={TABS.slice(0, 2)}
+                activeId="a"
+                getId={(t: T) => t.id}
+                getLabel={(t: T) => t.label}
+                onActivate={vi.fn()}
+                paneKey="pane-self"
+                onReceiveForeignTab={vi.fn()}
+            />
+        ));
+        const config = dropTargetCalls[0];
+        const strip = v.container.querySelector<HTMLElement>(".pane-tab-strip")!;
+        Object.defineProperties(strip, {
+            clientWidth: { configurable: true, value: 100 },
+            scrollWidth: { configurable: true, value: 300 },
+            scrollLeft: { configurable: true, value: 17, writable: true },
+        });
+        strip.getBoundingClientRect = () => ({ left: 0, top: 0, right: 100, bottom: 30, width: 100, height: 30, x: 0, y: 0, toJSON: () => ({}) });
+
+        config.onDragEnter({ source: { data: { type: paneTabItemType, blockId: "x", label: "delta", sourceNodeId: "other" } } });
+        const incoming = strip.querySelector<HTMLElement>(".pane-tab--incoming")!;
+        incoming.getBoundingClientRect = () => ({ left: 250, top: 0, right: 300, bottom: 30, width: 50, height: 30, x: 250, y: 0, toJSON: () => ({}) });
+        await Promise.resolve();
+        expect(strip.scrollLeft).toBe(200);
+
+        config.onDragLeave();
+        expect(strip.scrollLeft).toBe(17);
+
+        config.onDragEnter({ source: { data: { type: paneTabItemType, blockId: "x", label: "delta", sourceNodeId: "other" } } });
+        await Promise.resolve();
+        config.onDrop({ source: { data: { type: paneTabItemType, blockId: "x", label: "delta", sourceNodeId: "other" } } });
+        expect(strip.scrollLeft).toBe(200);
+    });
+
+    it("reveals an incoming pill in the header's outer scroller without moving an already visible pill", async () => {
+        const v = render(() => (
+            <div class="outer">
+                <PaneTabStrip
+                    tabs={TABS.slice(0, 2)}
+                    activeId="a"
+                    getId={(t: T) => t.id}
+                    getLabel={(t: T) => t.label}
+                    onActivate={vi.fn()}
+                    paneKey="pane-self"
+                    onReceiveForeignTab={vi.fn()}
+                />
+            </div>
+        ));
+        const outer = v.container.querySelector<HTMLElement>(".outer")!;
+        const strip = v.container.querySelector<HTMLElement>(".pane-tab-strip")!;
+        Object.defineProperties(outer, {
+            clientWidth: { configurable: true, value: 100 },
+            scrollWidth: { configurable: true, value: 300 },
+            scrollLeft: { configurable: true, value: 40, writable: true },
+        });
+        outer.getBoundingClientRect = () => ({ left: 0, top: 0, right: 100, bottom: 30, width: 100, height: 30, x: 0, y: 0, toJSON: () => ({}) });
+        const removeScroller = registerStripScroller(outer, {
+            overflows: () => true,
+            edgeFadePx: 20,
+            onUserScroll: () => () => {},
+            onCarried: () => () => {},
+        });
+        const config = dropTargetCalls.at(-1)!;
+
+        config.onDragEnter({ source: { data: { type: paneTabItemType, blockId: "x", label: "delta", sourceNodeId: "other" } } });
+        const incoming = strip.querySelector<HTMLElement>(".pane-tab--incoming")!;
+        incoming.getBoundingClientRect = () => ({ left: 40, top: 0, right: 80, bottom: 30, width: 40, height: 30, x: 40, y: 0, toJSON: () => ({}) });
+        await Promise.resolve();
+        expect(outer.scrollLeft).toBe(40);
+
+        incoming.getBoundingClientRect = () => ({ left: 85, top: 0, right: 125, bottom: 30, width: 40, height: 30, x: 85, y: 0, toJSON: () => ({}) });
+        config.onDragLeave();
+        config.onDragEnter({ source: { data: { type: paneTabItemType, blockId: "x", label: "delta", sourceNodeId: "other" } } });
+        const incomingAgain = strip.querySelector<HTMLElement>(".pane-tab--incoming")!;
+        incomingAgain.getBoundingClientRect = () => ({ left: 85, top: 0, right: 125, bottom: 30, width: 40, height: 30, x: 85, y: 0, toJSON: () => ({}) });
+        await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+        expect(outer.scrollLeft).toBeGreaterThan(40);
+        removeScroller();
     });
 });

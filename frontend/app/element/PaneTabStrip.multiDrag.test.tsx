@@ -86,12 +86,12 @@ describe("the pane's drop zone and a multi-tab drag", () => {
         return { ...result, config: dropTargetCalls[0], onReceiveForeignTabs };
     }
 
-    it("flashes at once for a drag that starts inside this pane, which is over the drop zone from the first moment", async () => {
+    it("shows the incoming pill without flashing for a drag over the drop zone", async () => {
         const { config, container } = renderMany({ accepts: () => true });
         config.onDragStart();
         await Promise.resolve();
         const header = container.querySelector("[data-role=block-header]")!;
-        expect(header.classList.contains("pane-header--foreign-hover")).toBe(true);
+        expect(header.classList.contains("pane-header--foreign-hover")).toBe(false);
         config.onDragLeave();
         await Promise.resolve();
         expect(header.classList.contains("pane-header--foreign-hover")).toBe(false);
