@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
     openOrFocusPaneByView: vi.fn(() => Promise.resolve()),
     createBlock: vi.fn(() => Promise.resolve("new-block")),
+    createNewPaneBlock: vi.fn(() => Promise.resolve("new-pane-block")),
     createNewAgentBlock: vi.fn(() => Promise.resolve("new-agent-block")),
     openSection: vi.fn((_view: string, _section: string, _via?: string) => Promise.resolve()),
     openView: vi.fn((_view: string, _via?: string) => Promise.resolve()),
@@ -19,7 +20,11 @@ const h = vi.hoisted(() => ({
 }));
 vi.mock("@/app/store/block-component-registry", () => ({ openOrFocusPaneByView: h.openOrFocusPaneByView }));
 vi.mock("@/app/store/widget-singleton", () => ({ isSingletonView: () => h.singleton }));
-vi.mock("@/app/store/block-layout-actions", () => ({ createBlock: h.createBlock, createNewAgentBlock: h.createNewAgentBlock }));
+vi.mock("@/app/store/block-layout-actions", () => ({
+    createBlock: h.createBlock,
+    createNewAgentBlock: h.createNewAgentBlock,
+    createNewPaneBlock: h.createNewPaneBlock,
+}));
 vi.mock("@/app/deeplinks/open-view", () => ({ openSectionForPerson: h.openSection, openViewForPerson: h.openView }));
 
 import { commandRegistry, registerDefaultCommands } from "./command-registry";
@@ -29,6 +34,7 @@ registerDefaultCommands();
 afterEach(() => {
     h.openOrFocusPaneByView.mockClear();
     h.createBlock.mockClear();
+    h.createNewPaneBlock.mockClear();
     h.createNewAgentBlock.mockClear();
     h.openSection.mockClear();
     h.openView.mockClear();
@@ -41,6 +47,12 @@ describe("the palette's open entries", () => {
         expect(h.createNewAgentBlock).toHaveBeenCalledWith({
             meta: { view: "agent", controller: "cmd", cmd: "", "cmd:args": [], "cmd:interactive": true, "cmd:runonstart": false },
         });
+        expect(h.createBlock).not.toHaveBeenCalled();
+    });
+
+    it("routes Open Terminal through best-fit placement", async () => {
+        await commandRegistry.get("open:terminal")!.execute();
+        expect(h.createNewPaneBlock).toHaveBeenCalledWith({ meta: { view: "term", controller: "shell" } });
         expect(h.createBlock).not.toHaveBeenCalled();
     });
 
@@ -78,26 +90,26 @@ describe("the palette's open entries", () => {
 
     it("open:history on Shift opens another Audit pane on Conversations", async () => {
         await commandRegistry.get("open:history")!.execute({ forceNew: true });
-        expect(h.createBlock).toHaveBeenCalledWith({ meta: { view: "audit", "audit:section": "conversations" } });
+        expect(h.createNewPaneBlock).toHaveBeenCalledWith({ meta: { view: "audit", "audit:section": "conversations" } });
         expect(h.openSection).not.toHaveBeenCalled();
     });
 
     it("opens a new pane on Shift", async () => {
         await commandRegistry.get("open:help")!.execute({ forceNew: true });
-        expect(h.createBlock).toHaveBeenCalledWith({ meta: { view: "help" } });
+        expect(h.createNewPaneBlock).toHaveBeenCalledWith({ meta: { view: "help" } });
         expect(h.openOrFocusPaneByView).not.toHaveBeenCalled();
     });
 
     it.each(["new:tower", "new:help", "new:swarm", "new:kanban"])("%s always opens a new pane", async (id) => {
         await commandRegistry.get(id)!.execute();
-        expect(h.createBlock).toHaveBeenCalledTimes(1);
+        expect(h.createNewPaneBlock).toHaveBeenCalledTimes(1);
         expect(h.openOrFocusPaneByView).not.toHaveBeenCalled();
     });
 
     it("opens a new pane for an entry whose view is not a singleton", async () => {
         h.singleton = false;
         await commandRegistry.get("open:swarm")!.execute();
-        expect(h.createBlock).toHaveBeenCalledTimes(1);
+        expect(h.createNewPaneBlock).toHaveBeenCalledTimes(1);
         expect(h.openOrFocusPaneByView).not.toHaveBeenCalled();
     });
 });

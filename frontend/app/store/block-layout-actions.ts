@@ -73,7 +73,8 @@ function splitQuality(width: number, height: number): Pick<SplitCandidate, "dist
     return { distortion: Math.max(ratio, 1 / ratio) };
 }
 
-export async function createNewAgentBlock(blockDef: BlockDef): Promise<string> {
+/** Open a person-requested pane beside the focused pane when the layout permits it. */
+export async function createNewPaneBlock(blockDef: BlockDef): Promise<string> {
     const layoutModel = getLayoutModelForStaticTab();
     const floatRequested = takeFloatRequest();
     const focusedNode = layoutModel.focusedNode?.();
@@ -97,6 +98,11 @@ export async function createNewAgentBlock(blockDef: BlockDef): Promise<string> {
     const orientation = bestFitSplitOrientation(targetRect, gapPx, minWidthPx, minHeightPx);
     if (orientation === "horizontal") return createBlockSplitHorizontally(blockDef, targetBlockId, "after", 0.5);
     return createBlockSplitVertically(blockDef, targetBlockId, "after", 0.5);
+}
+
+/** Backward-compatible name for the New Agent command's first-slice caller. */
+export function createNewAgentBlock(blockDef: BlockDef): Promise<string> {
+    return createNewPaneBlock(blockDef);
 }
 
 export async function createBlockSplitHorizontally(

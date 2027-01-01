@@ -9,7 +9,7 @@ import { t } from "@/app/i18n/i18n";
 import { atoms, getApi } from "@/app/store/global";
 import { paneIsPinned, togglePin } from "@/app/store/pin-actions";
 import { focusedLayoutModel, focusedPaneBlockId } from "@/app/store/pin-focus";
-import { createBlock, createNewAgentBlock } from "@/app/store/block-layout-actions";
+import { createBlock, createNewPaneBlock, createNewAgentBlock } from "@/app/store/block-layout-actions";
 import { handleSplitHorizontal, handleSplitVertical } from "@/app/store/keymodel-blockcreate";
 import { switchTab } from "@/app/store/keymodel-nav";
 import { createTab } from "@/app/store/tab-actions";
@@ -158,7 +158,7 @@ function registerOpenCommands(): void {
         get label() { return t("keys.open.terminal"); },
         category: "Open",
         icon: "terminal",
-        execute: () => createBlock({ meta: { view: "term", controller: "shell" } }),
+        execute: () => createNewPaneBlock({ meta: { view: "term", controller: "shell" } }),
     });
     commandRegistry.register({
         id: "open:agent",

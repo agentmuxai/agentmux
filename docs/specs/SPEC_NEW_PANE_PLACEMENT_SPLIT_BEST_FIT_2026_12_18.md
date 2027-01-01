@@ -1,6 +1,6 @@
 # Spec: New panes use the best-fit split
 
-**Status:** active — first slice in PR #11984; later open flows remain unchanged.
+**Status:** active — first slice in PR #11984; person-started pane opens now share the helper.
 **Date:** 2026-12-18
 
 ## Goal
@@ -47,6 +47,17 @@ silently refuses a valid New Agent request solely because the window is small.
 
 An explicit target or split direction remains authoritative. Best-fit selection
 is used only when the caller asks for the default “beside” placement.
+
+### Person-started pane opens
+
+The same default placement applies to the person-started paths that create a
+new pane without an explicit target: the widget bar, the empty-tab pane menu,
+palette open commands, and Ctrl+N. Singleton views still focus their existing
+pane unless the person explicitly asks for a new one; magnified widget entries
+keep their full-size placement. These paths preserve the same floating,
+minimized, maximized, overlay, missing-focus, and small-window fallbacks as
+New Agent. Pane tabs, browser links, sign-in flows, agent self-opens,
+drag/drop, and close behavior remain outside this slice.
 
 Target validation happens before block creation. A stale or invalid target
 leaves the layout and block store unchanged and reports the standard placement
