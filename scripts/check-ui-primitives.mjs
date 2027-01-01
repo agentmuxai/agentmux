@@ -661,8 +661,8 @@ export function solidFills(scss) {
 
 const RADIUS_OK = /^(0|0px|50%|inherit|none|initial|unset|var\(--radius-[a-z]+\))$/;
 
-export function badRadii(scss) {
-    return declarations(scss)
+export function badRadii(scss, { includeMixins = false } = {}) {
+    return declarations(scss, { includeMixins })
         .filter((d) => /^border(-(top|bottom)-(left|right))?-radius$/.test(d.property))
         .filter((d) => {
             const value = d.value.replace(/\s*!important$/, "");
@@ -1106,7 +1106,11 @@ export function collect(files) {
         if (isStyle && !path.startsWith(UI_DIR)) countInto(closeControls, path, closeHoverOverrides(source));
         if (isStyle) {
             for (const selector of solidFills(source)) fills.add(`${path} :: ${selector}`);
-            const n = badRadii(source).length;
+            const checkMixinRadii =
+                path === "frontend/app/element/ui/_color-section.scss" ||
+                path.startsWith("frontend/app/view/kanban/") ||
+                path.startsWith("frontend/app/view/atlas/");
+            const n = badRadii(source, { includeMixins: checkMixinRadii }).length;
             if (n > 0) radius[path] = n;
             styles.push({ path, source });
             countInto(durations, path, rawDurations(source));

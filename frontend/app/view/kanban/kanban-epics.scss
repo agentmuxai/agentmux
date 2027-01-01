@@ -90,7 +90,7 @@ $narrow: 760px;
     gap: 2px;
     height: 6px;
     overflow: hidden;
-    border-radius: var(--radius-full);
+    border-radius: var(--radius-sm);
     background: color-mix(in srgb, var(--main-text-color) 18%, var(--main-bg-color));
 }
 

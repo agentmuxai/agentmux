@@ -107,7 +107,7 @@ $framed-head-caps: (
     flex-direction: column;
     min-height: 0;
     border: 2px solid color-mix(in srgb, #{$color} var(--section-frame-share), var(--main-bg-color));
-    border-radius: 10px;
+    border-radius: var(--radius-sm);
     background: color-mix(in srgb, #{$color} var(--section-wash-share), var(--main-bg-color));
     overflow: clip;
 }
@@ -122,7 +122,7 @@ $framed-head-caps: (
 
 /// A plate on a tinted head, so that what stands on it reads whatever the head's colour.
 @mixin framed-plate {
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     background: var(--main-bg-color);
 }
 
@@ -130,6 +130,6 @@ $framed-head-caps: (
 @mixin framed-card($edge) {
     border: 1px solid color-mix(in srgb, var(--main-text-color) 20%, var(--main-bg-color));
     border-left: 4px solid #{$edge};
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
     background: color-mix(in srgb, var(--main-text-color) 7%, var(--main-bg-color));
 }

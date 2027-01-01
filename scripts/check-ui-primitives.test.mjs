@@ -107,6 +107,11 @@ describe("rule 3: corner radii", () => {
         const scss = `.a { border-radius: 4px; } .b { border-top-left-radius: 6px; }`;
         expect(badRadii(scss).map((d) => d.selector)).toEqual([".a", ".b"]);
     });
+
+    it("flags raw pixel radii inside mixins", () => {
+        const scss = `@mixin framed { border-radius: 4px; }`;
+        expect(badRadii(scss, { includeMixins: true }).map((d) => d.value)).toEqual(["4px"]);
+    });
 });
 
 describe("rules 5-9: the shared scales", () => {
@@ -286,6 +291,16 @@ describe("collect", () => {
         expect(out.durations).toEqual({ "frontend/app/view/x/s.scss": 1 });
         expect(out.fallbacks).toEqual({ "frontend/app/view/x/s.scss": 1 });
         expect(out.focusRings).toEqual({ "frontend/app/view/x/s.scss": 1 });
+    });
+
+    it("checks mixin radii in the shared color-section file", () => {
+        const out = collect([
+            {
+                path: "frontend/app/element/ui/_color-section.scss",
+                source: "@mixin framed { border-radius: 10px; }",
+            },
+        ]);
+        expect(out.radius).toEqual({ "frontend/app/element/ui/_color-section.scss": 1 });
     });
 
     it("counts colour literals outside the theme files only", () => {
