@@ -28,6 +28,16 @@ export interface CompactionHistory {
     agentSentAt?: number | null;
 }
 
+export interface ContextDetailPart {
+    text: string;
+    strong?: boolean;
+}
+
+export interface ContextDetailLine {
+    parts: ContextDetailPart[];
+    quiet?: boolean;
+}
+
 /** The pane meta key srv sets when it sends a compaction the agent scheduled itself (`{ at }`). */
 const AGENT_COMPACT_META_KEY = "agent:compact_by_agent";
 
@@ -58,32 +68,58 @@ function causeText(trigger: "manual" | "auto" | undefined, atMs: number, agentSe
     return t("composerStrip.ctxCause.unknown");
 }
 
-/** The hover's lines about compactions, in reading order: the running one, then the latest finished one (or that there is none). */
-export function compactionHistoryLines(history: CompactionHistory): string[] {
-    const lines: string[] = [];
+/** The compaction facts as renderable parts, keeping important values separate for emphasis. */
+export function compactionHistoryDetails(history: CompactionHistory): ContextDetailLine[] {
+    const lines: ContextDetailLine[] = [];
     if (history.running) {
-        lines.push(
-            t("composerStrip.ctxCompactingNow", { cause: causeText(history.running.trigger, history.running.startedAt, history.agentSentAt), when: formatTimeOrDate(history.running.startedAt) }),
-        );
+        lines.push({
+            parts: [
+                { text: t("composerStrip.ctxCompactingNowPrefix") },
+                { text: causeText(history.running.trigger, history.running.startedAt, history.agentSentAt) },
+                { text: t("composerStrip.ctxCompactingNowMiddle") },
+                { text: formatTimeOrDate(history.running.startedAt), strong: true },
+                { text: t("composerStrip.ctxCompactingNowSuffix") },
+            ],
+        });
     }
     const last = history.last;
-    if (!last) {
-        return lines;
-    }
+    if (!last) return lines;
     const when = formatTimeOrDate(last.timestamp);
     const cause = causeText(last.trigger, last.timestamp, history.agentSentAt);
     const before = formatExactNumber(last.tokensBefore);
     if (last.contextAfter != null || last.source !== "real") {
-        // A real boundary's `tokensAfter` is the summary alone; the context's own size comes with the next call (`contextAfter`). The inferred card's `tokensAfter` is the whole next prompt.
         const after = formatExactNumber(last.contextAfter ?? last.tokensAfter);
-        lines.push(t("composerStrip.ctxLastCompaction", { when, cause, before, after }));
+        lines.push({
+            parts: [
+                { text: t("composerStrip.ctxLastCompactionPrefix") },
+                { text: when, strong: true },
+                { text: t("composerStrip.ctxLastCompactionCause", { cause }) },
+                { text: t("composerStrip.ctxLastCompactionFrom") },
+                { text: before, strong: true },
+                { text: t("composerStrip.ctxLastCompactionTo") },
+                { text: after, strong: true },
+                { text: t("composerStrip.ctxLastCompactionSuffix") },
+            ],
+        });
     } else {
-        lines.push(t("composerStrip.ctxLastCompactionSummary", { when, cause, before, summary: formatExactNumber(last.tokensAfter) }));
+        lines.push({
+            parts: [
+                { text: t("composerStrip.ctxLastCompactionPrefix") },
+                { text: when, strong: true },
+                { text: t("composerStrip.ctxLastCompactionCause", { cause }) },
+                { text: t("composerStrip.ctxLastCompactionSummaryTo") },
+                { text: before, strong: true },
+                { text: t("composerStrip.ctxLastCompactionSummaryMiddle") },
+                { text: formatExactNumber(last.tokensAfter), strong: true },
+                { text: t("composerStrip.ctxLastCompactionSummarySuffix") },
+            ],
+        });
     }
     return lines;
 }
 
-/** The hover when there is no context reading to describe (the reading is cleared by a compaction until the next call): the compaction lines alone, or undefined without the history. */
-export function compactionOnlyTitle(history: CompactionHistory | undefined): string | undefined {
-    return history ? compactionHistoryLines(history).join("\n") : undefined;
+/** The hover's lines about compactions, in reading order: the running one, then the latest finished one (or that there is none). */
+export function compactionHistoryLines(history: CompactionHistory): string[] {
+    return compactionHistoryDetails(history).map((line) => line.parts.map((part) => part.text).join(""));
 }
+

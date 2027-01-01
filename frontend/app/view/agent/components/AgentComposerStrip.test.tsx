@@ -79,7 +79,7 @@ describe("AgentComposerStrip — the context reading and where it comes from", (
         expect(screen.queryByRole("button", { name: "session" })).toBeNull();
     });
 
-    it("shows tokens over the window, with the provenance note in the tooltip", () => {
+    it("uses the short context hover note", () => {
         render(() => (
             <AgentComposerStrip
                 {...baseProps}
@@ -89,16 +89,15 @@ describe("AgentComposerStrip — the context reading and where it comes from", (
             />
         ));
         const reading = screen.getByRole("button", { name: "300k / 1.0m" });
-        expect(reading.getAttribute("title")).toMatch(/Context window: 300,000 \/ 1,000,000 tokens/);
-        expect(reading.getAttribute("title")).toMatch(/Window reported by the CLI for claude-sonnet-5-5\.$/);
+        expect(reading.getAttribute("title")).toBe("Context size, click for details");
     });
 
-    it("shows the tokens alone, still with the note, when the window is unknown", () => {
+    it("uses the same short hover note when the window is unknown", () => {
         render(() => (
             <AgentComposerStrip {...baseProps} contextTokens={300_000} contextWindow={undefined} contextNote="Window not known for some-model." />
         ));
         const reading = screen.getByRole("button", { name: "300k ctx" });
-        expect(reading.getAttribute("title")).toBe("Context: 300,000 tokens\nWindow not known for some-model.");
+        expect(reading.getAttribute("title")).toBe("Context size, click for details");
     });
 });
 
@@ -115,8 +114,7 @@ describe("AgentComposerStrip — the CLI's own auto-compact point", () => {
         ));
         expect(screen.getByText(/~57k to auto-compact/)).toBeInTheDocument();
         const reading = screen.getByRole("button", { name: "210k / 1.0m" });
-        expect(reading.getAttribute("title")).toMatch(/Compacts automatically at 267,000 tokens \(≈57,000 tokens left\)\./);
-        expect(reading.getAttribute("title")).not.toMatch(/reports this number|until it next starts|assumed/);
+        expect(reading.getAttribute("title")).toMatch(/^Context size, click for details/);
         expect(reading.className).toMatch(/agent-composer-strip-ctx--high/);
     });
 
@@ -126,7 +124,7 @@ describe("AgentComposerStrip — the CLI's own auto-compact point", () => {
         ));
         expect(screen.queryByText(/to auto-compact/)).toBeNull();
         const reading = screen.getByRole("button", { name: "900k / 1.0m" });
-        expect(reading.getAttribute("title")).toMatch(/Auto-compaction is off for this session/);
+        expect(reading.getAttribute("title")).toBe("Context size, click for details");
         expect(reading.className).toMatch(/agent-composer-strip-ctx--critical/);
     });
 });
@@ -774,7 +772,7 @@ describe("AgentComposerStrip — jump to the last message", () => {
     });
 });
 
-describe("AgentComposerStrip — the reading's hover reports compactions", () => {
+describe("AgentComposerStrip — the context panel explains compactions", () => {
     const NOON = new Date(2026, 11, 5, 12, 5).getTime();
     const real = (over: Record<string, unknown> = {}) =>
         ({
@@ -788,7 +786,7 @@ describe("AgentComposerStrip — the reading's hover reports compactions", () =>
             trigger: "auto",
             ...over,
         }) as never;
-    const hover = (extra: Record<string, unknown>) => {
+    const openDetails = async (extra: Record<string, unknown>) => {
         render(() => (
             <AgentComposerStrip
                 {...baseProps}
@@ -798,79 +796,79 @@ describe("AgentComposerStrip — the reading's hover reports compactions", () =>
                 {...extra}
             />
         ));
-        return screen.getByRole("button", { name: "210k / 1.0m" }).getAttribute("title") ?? "";
+        await userEvent.click(screen.getByRole("button", { name: "210k / 1.0m" }));
+        return await screen.findByRole("dialog", { name: /session stats/i });
     };
 
-    it("names the latest compaction: when, why, and the sizes before and after", () => {
-        const title = hover({ lastCompaction: real() });
-        expect(title).toContain("Last compaction: ");
-        expect(title).toContain("auto-compaction");
-        expect(title).toContain("The context went from 267,000 to 44,000 tokens.");
+    it("names the latest compaction: when, why, and the sizes before and after", async () => {
+        const panel = await openDetails({ lastCompaction: real() });
+        expect(panel).toHaveTextContent("Last compaction:");
+        expect(panel).toHaveTextContent("auto-compaction");
+        expect(panel).toHaveTextContent("The context went from 267,000 to 44,000 tokens.");
     });
 
-    it("calls a manual compaction a /compact, with no hedging about the CLI", () => {
-        const title = hover({ lastCompaction: real({ trigger: "manual" }) });
-        expect(title).toContain("a /compact. The context went");
-        expect(title).not.toContain("does not say who ran it");
+    it("calls a manual compaction a /compact, with no hedging about the CLI", async () => {
+        const panel = await openDetails({ lastCompaction: real({ trigger: "manual" }) });
+        expect(panel).toHaveTextContent("a /compact. The context went");
     });
 
-    it("gives the summary's size when the context's own size after it is not known yet", () => {
-        const title = hover({ lastCompaction: real({ contextAfter: undefined }) });
-        expect(title).toContain("The context was 267,000 tokens; the summary that replaced it is 5,000 tokens.");
+    it("gives the summary's size when the context's own size after it is not known yet", async () => {
+        const panel = await openDetails({ lastCompaction: real({ contextAfter: undefined }) });
+        expect(panel).toHaveTextContent("The context was 267,000 tokens; the summary that replaced it was 5,000 tokens.");
     });
 
-    it("reads an inferred compaction's sizes as the context before and after, with no trigger known", () => {
-        const title = hover({ lastCompaction: real({ source: "heuristic", trigger: undefined, contextAfter: undefined, tokensAfter: 41_000 }) });
-        expect(title).toContain("found from a drop in the context size");
-        expect(title).toContain("went from 267,000 to 41,000 tokens");
+    it("reads an inferred compaction's sizes as the context before and after, with no trigger known", async () => {
+        const panel = await openDetails({ lastCompaction: real({ source: "heuristic", trigger: undefined, contextAfter: undefined, tokensAfter: 41_000 }) });
+        expect(panel).toHaveTextContent("found from a drop in the context size");
+        expect(panel).toHaveTextContent("went from 267,000 to 41,000 tokens");
     });
 
-    it("says nothing about a last compaction when the conversation holds none", () => {
-        const title = hover({ lastCompaction: null });
-        expect(title).not.toContain("No compaction yet");
-        expect(title).not.toContain("Last compaction");
+    it("says nothing about a last compaction when the conversation holds none", async () => {
+        const panel = await openDetails({ lastCompaction: null });
+        expect(panel).not.toHaveTextContent("No compaction yet");
+        expect(panel).not.toHaveTextContent("Last compaction");
     });
 
-    it("says nothing about compactions when the strip is not given the history", () => {
-        const title = hover({});
-        expect(title).not.toContain("compaction yet");
-        expect(title).not.toContain("Last compaction");
+    it("says nothing about compactions when the strip is not given the history", async () => {
+        const panel = await openDetails({});
+        expect(panel).not.toHaveTextContent("compaction yet");
+        expect(panel).not.toHaveTextContent("Last compaction");
     });
 
-    it("names the one running now, beside the last one that finished", () => {
-        const title = hover({ lastCompaction: real(), compacting: { trigger: "manual", startedAt: NOON } });
-        expect(title).toContain("Compacting now (a /compact), started ");
-        expect(title).toContain("Last compaction: ");
+    it("names the one running now, beside the last one that finished", async () => {
+        const panel = await openDetails({ lastCompaction: real(), compacting: { trigger: "manual", startedAt: NOON } });
+        expect(panel).toHaveTextContent("Compacting now (a /compact), started");
+        expect(panel).toHaveTextContent("Last compaction:");
     });
 
-    it("opens with the agent choosing its own moment to compact, at the real hint size, and says where it compacts on its own", () => {
+    it("opens with the agent choosing its own moment to compact, at the real hint size", async () => {
         render(() => <AgentComposerStrip {...baseProps} contextTokens={210_000} contextWindow={1_000_000} />);
-        const title = screen.getByRole("button", { name: "210k / 1.0m" }).getAttribute("title") ?? "";
-        expect(title).toContain("The agent picks its own moment to compact: between tasks, once its context passes 400,000 tokens");
-        expect(title).toContain("a smaller context costs fewer tokens on every turn");
-        expect(title).toContain("If it does not choose one, it compacts automatically at 967,000 tokens.");
-        expect(title).not.toMatch(/assumed|Settings|reports this number/);
+        await userEvent.click(screen.getByRole("button", { name: "210k / 1.0m" }));
+        const panel = await screen.findByRole("dialog", { name: /session stats/i });
+        expect(panel).toHaveTextContent("The agent picks its own moment to compact once its context passes 400,000 tokens");
+        expect(panel).toHaveTextContent("If it does not choose one, compaction starts at 967,000 tokens");
     });
 
-    it("leaves the agent's own choice out when the hint would come after the CLI's own point, or the agent gets no hint", () => {
+    it("leaves the agent's own choice out when the hint would come after the CLI's own point, or the agent gets no hint", async () => {
         // 267k is below the 400k hint size: the CLI compacts first, so the agent never gets to choose.
-        const early = hover({});
-        expect(early).not.toContain("picks its own moment");
-        expect(early).toContain("Compacts automatically at 267,000 tokens");
+        const early = await openDetails({});
+        expect(early).not.toHaveTextContent("picks its own moment");
+        expect(early).toHaveTextContent("Compaction starts at 267,000 tokens");
         cleanup();
         render(() => <AgentComposerStrip {...baseProps} providerId="gemini" contextTokens={210_000} contextWindow={1_000_000} />);
-        const other = screen.getByRole("button", { name: "210k / 1.0m" }).getAttribute("title") ?? "";
-        expect(other).not.toContain("picks its own moment");
+        await userEvent.click(screen.getByRole("button", { name: "210k / 1.0m" }));
+        const other = await screen.findByRole("dialog", { name: /session stats/i });
+        expect(other).not.toHaveTextContent("picks its own moment");
     });
 
-    it("keeps the provenance note last", () => {
-        const title = hover({ lastCompaction: real(), contextNote: "Window reported by the CLI." });
-        expect(title.endsWith("Window reported by the CLI.")).toBe(true);
+    it("keeps the provenance note last", async () => {
+        const panel = await openDetails({ lastCompaction: real(), contextNote: "Window reported by the CLI." });
+        expect(panel.textContent?.trim().endsWith("Window reported by the CLI.")).toBe(true);
     });
 });
 
-describe("AgentComposerStrip — the hover with no context reading (a compaction clears it until the next call)", () => {
-    it("still reports the compaction that just happened", () => {
+describe("AgentComposerStrip — the panel with no context reading", () => {
+    it("still reports the compaction that just happened", async () => {
         render(() => (
             <AgentComposerStrip
                 {...baseProps}
@@ -881,22 +879,23 @@ describe("AgentComposerStrip — the hover with no context reading (a compaction
                 }
             />
         ));
-        const title = screen.getByRole("button", { name: "session" }).getAttribute("title") ?? "";
-        expect(title).toContain("Last compaction: ");
-        expect(title).toContain("a /compact. The context was");
-        expect(title).toContain("the summary that replaced it is 5,000 tokens");
+        await userEvent.click(screen.getByRole("button", { name: "session" }));
+        const panel = await screen.findByRole("dialog", { name: /session stats/i });
+        expect(panel).toHaveTextContent("Last compaction:");
+        expect(panel).toHaveTextContent("a /compact. The context was");
+        expect(panel).toHaveTextContent("the summary that replaced it was 5,000 tokens");
     });
 
-    it("has no hover when the strip is not given the history", () => {
+    it("still has the short hover when the strip is not given the history", () => {
         render(() => <AgentComposerStrip {...baseProps} contextTokens={null} sessionTotals={{ input_tokens: 90_000, output_tokens: 3_000 }} />);
-        expect(screen.getByRole("button", { name: "session" }).hasAttribute("title")).toBe(false);
+        expect(screen.getByRole("button", { name: "session" })).toHaveAttribute("title", "Context size, click for details");
     });
 });
 
 describe("AgentComposerStrip — the hover names the agent as the cause of a compaction it scheduled itself", () => {
     const sentAt = Date.now() - 60_000;
     const manual = { type: "context_compacted", id: "c1", tokensBefore: 267_000, tokensAfter: 5_000, contextAfter: 44_000, timestamp: Date.now(), source: "real", trigger: "manual" } as never;
-    const hover = (meta: Record<string, unknown>) => {
+    const openDetails = async (meta: Record<string, unknown>) => {
         render(() => (
             <AgentComposerStrip
                 {...baseProps}
@@ -906,15 +905,16 @@ describe("AgentComposerStrip — the hover names the agent as the cause of a com
                 blockAtom={(() => ({ meta })) as never}
             />
         ));
-        return screen.getByRole("button", { name: "210k / 1.0m" }).getAttribute("title") ?? "";
+        await userEvent.click(screen.getByRole("button", { name: "210k / 1.0m" }));
+        return await screen.findByRole("dialog", { name: /session stats/i });
     };
 
-    it("says the agent chose it when srv marked the pane", () => {
-        expect(hover({ "agent:compact_by_agent": { at: sentAt } })).toContain("the agent chose to compact (Agents compact)");
+    it("says the agent chose it when srv marked the pane", async () => {
+        expect(await openDetails({ "agent:compact_by_agent": { at: sentAt } })).toHaveTextContent("the agent chose to compact (Agents compact)");
     });
 
-    it("calls it a /compact when the pane carries no mark", () => {
-        expect(hover({})).toContain("a /compact.");
+    it("calls it a /compact when the pane carries no mark", async () => {
+        expect(await openDetails({})).toHaveTextContent("a /compact.");
     });
 });
 

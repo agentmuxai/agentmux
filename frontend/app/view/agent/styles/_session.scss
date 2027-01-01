@@ -48,8 +48,11 @@
 // explanation a step smaller in the secondary colour; bold for the heading and for the figure that matters.
 .menu.agent-session-stats-panel {
     min-width: 200px;
+    max-width: min(360px, calc(100vw - var(--space-4)));
+    max-height: min(70vh, 520px);
     padding: var(--space-1) 0;
     font-size: var(--text-xs);
+    overflow: auto;
 }
 
 .agent-session-stats-section {
@@ -83,15 +86,23 @@
     }
 }
 
-// Where the Context row's numbers come from (contextReadingNote): one or two
-// short sentences under the row, wrapped to the panel's width.
-.agent-session-stats-note {
-    max-width: 260px;
-    padding: 0 var(--space-2) 2px;
+.agent-session-stats-context-details {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    padding: var(--space-1) var(--space-2) var(--space-2);
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+.agent-session-stats-context-line {
+    color: var(--main-text-color);
+    white-space: normal;
+}
+
+.agent-session-stats-context-line--quiet {
     color: var(--secondary-text-color);
     font-size: var(--text-2xs);
-    line-height: 1.4;
-    white-space: pre-line;
 }
 
 .agent-session-stats-actions {

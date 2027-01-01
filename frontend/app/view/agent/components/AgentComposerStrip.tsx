@@ -22,7 +22,7 @@ import type { AutoCompactPoint } from "@/app/store/agent-pane-state/auto-compact
 import type { CompactionState } from "@/app/store/agent-pane-state/types";
 import { getSettingsKeyAtom } from "@/app/store/global";
 import type { ContextCompactedNode } from "../../../agent-model/types";
-import { compactionOnlyTitle, readAgentCompactAt, selfCompactAt, type CompactionHistory } from "./compaction-hover";
+import { compactionHistoryDetails, readAgentCompactAt, selfCompactAt, type CompactionHistory } from "./compaction-hover";
 import { formatCompactNumber } from "@/util/format-count";
 import clsx from "clsx";
 import { Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack, type Accessor, type JSX } from "solid-js";
@@ -32,7 +32,7 @@ import type { SessionStats } from "../../../agent-model/types";
 import { AgentRuntimeDropup } from "./AgentRuntimeDropup";
 import { harnessOffersChoice } from "../harness-options";
 import { RuntimeBadge } from "./RuntimeBadge";
-import { compactionCountdownText, contextTitle, ctxBand } from "./context-bandwidth";
+import { compactionCountdownText, contextDetails, ctxBand } from "./context-bandwidth";
 import { lineCost, type StripLine } from "./composer-lines";
 import { StripLines, createShownLines, createSlotNodes, parkSlot } from "./composer-lines-view";
 import { useBlockStats } from "@/app/hook/useBlockStats";
@@ -488,6 +488,20 @@ function ctxSlot(props: AgentComposerStripProps, d: StripDerived): Slot {
                     </Button>
                 </Show>
             );
+            const history = compactionHistoryOf(props);
+            const details =
+                props.contextTokens != null
+                    ? contextDetails(
+                          props.contextTokens,
+                          props.contextWindow,
+                          props.contextNote,
+                          props.autoCompact,
+                          history,
+                          selfCompactSize(props.providerId),
+                      )
+                    : history
+                        ? compactionHistoryDetails(history)
+                        : undefined;
             return (
                 <>
                     <AgentSessionStats
@@ -497,22 +511,10 @@ function ctxSlot(props: AgentComposerStripProps, d: StripDerived): Slot {
                         contextTokens={props.contextTokens}
                         contextWindow={props.contextWindow}
                         contextNote={props.contextNote}
+                        contextDetails={details}
                         sessionTotals={props.sessionTotals}
                         ctxClass={d.ctxClass()}
-                        title={
-                            props.contextTokens != null
-                                ? contextTitle(
-                                      props.contextTokens,
-                                      props.contextWindow,
-                                      props.contextNote,
-                                      props.autoCompact,
-                                      compactionHistoryOf(props),
-                                      selfCompactSize(props.providerId),
-                                  ) +
-                                  // The countdown is not drawn when tight: the tooltip has it.
-                                  (compact() && d.ctxCountdownText() ? ` ${d.ctxCountdownText()}` : "")
-                                : compactionOnlyTitle(compactionHistoryOf(props))
-                        }
+                        title={`${t("agent.sessionStats.contextHover")}${compact() && d.ctxCountdownText() ? ` ${d.ctxCountdownText()}` : ""}`}
                         label={<CtxLabel text={d.ctxText()} short={compact()} />}
                     />
                     <Show when={!compact() && d.ctxCountdownText()}>
