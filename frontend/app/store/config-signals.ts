@@ -13,15 +13,6 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 let lastSentConfig: FullConfigType = null;
 const activeOptimisticSettings = new Map<string, symbol>();
 
-function sameSettingValue(a: unknown, b: unknown): boolean {
-    if (Object.is(a, b)) return true;
-    try {
-        return JSON.stringify(a) === JSON.stringify(b);
-    } catch {
-        return false;
-    }
-}
-
 /**
  * `next`, with every part that says what the same part of `prev` says replaced by `prev`'s own object; `prev`
  * itself when nothing differs. Both are plain JSON values (a `config` event's payload). Neither is changed: a
@@ -97,7 +88,7 @@ export function showSetting(key: string, value: unknown): () => void {
             const shownPresent = Object.hasOwn(settings, key);
             const shown = shownPresent ? settings[key] : undefined;
             const pickedPresent = value !== null;
-            if (shownPresent !== pickedPresent || (shownPresent && !sameSettingValue(shown, value))) return prev;
+            if (shownPresent !== pickedPresent || (shownPresent && shown !== value)) return prev;
             const sentSettings = ((lastSentConfig ?? initialConfig)?.settings ?? {}) as Record<string, unknown>;
             return put(prev, Object.hasOwn(sentSettings, key), sentSettings[key]);
         });

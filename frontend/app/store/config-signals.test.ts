@@ -106,7 +106,6 @@ describe("applyFullConfig", () => {
             createEffect(() => (widgets(), runs.widgets++));
             return dispose;
         });
-
         return { runs, dispose };
     }
 
@@ -200,9 +199,9 @@ describe("showSetting", () => {
     });
 
     it("restores a setting removed by srv when its save fails", () => {
-        applyFullConfig(config({ settings: {} }));
+        applyFullConfig(config({ settings: { "pane:colors": { term: "green" } } }));
         const undo = showSetting("pane:colors", null);
         undo();
-        expect(fullConfigAtom()?.settings).not.toHaveProperty("pane:colors");
+        expect(fullConfigAtom()?.settings["pane:colors"]).toEqual({ term: "green" });
     });
 });
