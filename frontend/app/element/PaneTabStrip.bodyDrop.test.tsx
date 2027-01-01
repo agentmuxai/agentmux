@@ -283,15 +283,15 @@ describe("PaneTabStrip bodyDrop", () => {
         expect(header.classList.contains("pane-header--foreign-hover")).toBe(false);
     });
 
-    it("flashes the header only while the pointer is over the header", () => {
+    it("keeps the header unflashed while the pointer moves between header and body", () => {
         const { config, header } = renderPane();
         // The header's box is where the pointer is (x 40, y 300): the tab's own place.
         header.getBoundingClientRect = () => ({ left: 0, top: 280, right: 400, bottom: 320, width: 400, height: 40, x: 0, y: 280, toJSON: () => ({}) });
         zone.current = { kind: "join" };
         config.onDragEnter(pill());
-        expect(header.classList.contains("pane-header--foreign-hover")).toBe(true);
+        expect(header.classList.contains("pane-header--foreign-hover")).toBe(false);
 
-        // The pointer leaves the header for the body: the flash ends, and the join (the middle of the body) shows none.
+        // The pointer leaves the header for the body: the incoming pill ends, and the join shows none.
         header.getBoundingClientRect = () => ({ left: 0, top: 0, right: 400, bottom: 40, width: 400, height: 40, x: 0, y: 0, toJSON: () => ({}) });
         later();
         config.onDrag(pill());
@@ -389,12 +389,12 @@ describe("PaneTabStrip bodyDrop", () => {
         vi.runAllTimers();
         expect(onReceiveForeignTab).not.toHaveBeenCalled();
 
-        // Over the header: the flash, and a release joins.
+        // Over the header: the incoming pill remains unflashed, and a release joins.
         header.getBoundingClientRect = () => ({ left: 0, top: 280, right: 400, bottom: 320, width: 400, height: 40, x: 0, y: 280, toJSON: () => ({}) });
         config.onDragEnter(many);
         later();
         config.onDrag(many);
-        expect(header.classList.contains("pane-header--foreign-hover")).toBe(true);
+        expect(header.classList.contains("pane-header--foreign-hover")).toBe(false);
         config.onDrop(many);
         vi.runAllTimers();
         expect(onReceiveForeignTab).toHaveBeenCalledWith("dragged");

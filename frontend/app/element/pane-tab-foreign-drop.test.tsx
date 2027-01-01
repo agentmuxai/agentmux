@@ -249,7 +249,7 @@ describe("useForeignTabDrop", () => {
         expect(dropTargetCalls).toHaveLength(0);
     });
 
-    it("toggles highlightStrip and applies hover classes to header element based on flash budget", async () => {
+    it("keeps the incoming pill without applying hover classes to a header", async () => {
         let mockTime = 1000;
         const perfSpy = vi.spyOn(performance, "now").mockImplementation(() => mockTime);
 
@@ -278,7 +278,7 @@ describe("useForeignTabDrop", () => {
 
         const registration = dropTargetCalls[0];
 
-        // 1st entry: budget allows "blink"
+        // A tab over a header gets the incoming pill without a flash.
         mockTime = 1000;
         registration.onDragEnter({
             source: { data: { type: paneTabItemType, blockId: "t2", sourceNodeId: "pane-2", label: "Foreign" } },
@@ -287,37 +287,10 @@ describe("useForeignTabDrop", () => {
 
         await Promise.resolve();
         expect(state.foreignHover()).toBe(true);
-        expect(state.flash()).toBe("blink");
-        expect(headerEl!.classList.contains("pane-header--foreign-hover")).toBe(true);
+        expect(state.highlighting()).toBe(false);
+        expect(headerEl!.classList.contains("pane-header--foreign-hover")).toBe(false);
         expect(headerEl!.classList.contains("pane-header--no-blink")).toBe(false);
-
-        mockTime = 1050;
-        registration.onDragLeave();
-        await Promise.resolve();
-
-        // 2nd entry immediately: all 6 changes consumed, budget depleted to "plain"
-        mockTime = 1060;
-        registration.onDragEnter({
-            source: { data: { type: paneTabItemType, blockId: "t2", sourceNodeId: "pane-2", label: "Foreign" } },
-            location: { current: { input: { clientX: 10, clientY: 10 } } },
-        });
-        await Promise.resolve();
-        expect(state.flash()).toBe("plain");
-        expect(headerEl!.classList.contains("pane-header--no-invert")).toBe(true);
-
-        mockTime = 1070;
-        registration.onDragLeave();
-        await Promise.resolve();
-
-        // Advance time by 1150ms (mockTime = 2200): earlier changes expire, leaving budget for "steady"
-        mockTime = 2200;
-        registration.onDragEnter({
-            source: { data: { type: paneTabItemType, blockId: "t2", sourceNodeId: "pane-2", label: "Foreign" } },
-            location: { current: { input: { clientX: 10, clientY: 10 } } },
-        });
-        await Promise.resolve();
-        expect(state.flash()).toBe("steady");
-        expect(headerEl!.classList.contains("pane-header--no-blink")).toBe(true);
+        expect(headerEl!.classList.contains("pane-header--no-invert")).toBe(false);
 
         // Drag leave clears hover classes
         registration.onDragLeave();
@@ -696,7 +669,7 @@ describe("useForeignTabDrop", () => {
         expect(clearGhostCalls).toHaveLength(1);
     });
 
-    it("3. zone 'join' with pointer over header: header glows; over body it doesn't", async () => {
+    it("3. zone 'join' with pointer over header: pill stays without a header glow; over body it doesn't", async () => {
         let state: any;
         let headerEl: HTMLElement | undefined;
         const bodyDrop: PaneTabBodyDrop = {
@@ -727,15 +700,17 @@ describe("useForeignTabDrop", () => {
         let mockTime = 1000;
         const perfSpy = vi.spyOn(performance, "now").mockImplementation(() => mockTime);
 
-        // Pointer over header (y=20 <= 40): header glows (foreignHover is true)
+        // Pointer over header (y=20 <= 40): the incoming pill is shown without a header glow.
         reg.onDrag({
             source: { data: { type: paneTabItemType, blockId: "t2", sourceNodeId: "pane-2", label: "Foreign" } },
             location: { current: { input: { clientX: 50, clientY: 20 } } },
         });
         await Promise.resolve();
         expect(state.foreignHover()).toBe(true);
+        expect(state.highlighting()).toBe(false);
+        expect(headerEl!.classList.contains("pane-header--foreign-hover")).toBe(false);
 
-        // Pointer moves over body (y=100 > 40): header does NOT glow (foreignHover becomes false)
+        // Pointer moves over body (y=100 > 40): the incoming pill and header feedback clear.
         mockTime += 50;
         reg.onDrag({
             source: { data: { type: paneTabItemType, blockId: "t2", sourceNodeId: "pane-2", label: "Foreign" } },
@@ -743,6 +718,7 @@ describe("useForeignTabDrop", () => {
         });
         await Promise.resolve();
         expect(state.foreignHover()).toBe(false);
+        expect(headerEl!.classList.contains("pane-header--foreign-hover")).toBe(false);
 
         perfSpy.mockRestore();
     });

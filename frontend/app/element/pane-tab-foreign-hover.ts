@@ -18,18 +18,20 @@ interface ForeignHoverOptions {
 
 export function createForeignHover(options: ForeignHoverOptions) {
     const [foreignHover, setForeignHover] = createSignal(false);
+    const [highlighting, setHighlighting] = createSignal(false);
     // Set before `foreignHover`, so the class toggles are applied in the same frame.
     const [flash, setFlash] = createSignal<HoverFlash>("blink");
     // What the hovering drag would add to this strip, shown as a ghost pill where it lands (at the end).
     const [incoming, setIncoming] = createSignal<string | null>(null);
     let hover: Hover | null = null;
-    const begin = (source?: { data: Record<string | symbol, unknown> }) => {
+    const begin = (source?: { data: Record<string | symbol, unknown> }, highlight = true) => {
         hover?.end();
-        hover = beginHover(performance.now(), options.flashArea());
+        hover = highlight ? beginHover(performance.now(), options.flashArea()) : null;
         batch(() => {
-            setFlash(hover!.kind);
+            if (hover) setFlash(hover.kind);
             setIncoming(source ? options.incomingOf(source.data) : null);
             setForeignHover(true);
+            setHighlighting(highlight);
         });
     };
     const end = () => {
@@ -38,8 +40,9 @@ export function createForeignHover(options: ForeignHoverOptions) {
         batch(() => {
             setIncoming(null);
             setForeignHover(false);
+            setHighlighting(false);
         });
     };
     onCleanup(() => hover?.end());
-    return { foreignHover, flash, incoming, begin, end, hovering: () => hover !== null };
+    return { foreignHover, highlighting, flash, incoming, begin, end, hovering: () => hover !== null };
 }

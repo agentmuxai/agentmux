@@ -129,7 +129,7 @@ describe("PaneTabStrip markup", () => {
         await expect(markup(strip(v.container))).toMatchFileSnapshot(snap("doc"));
     });
 
-    it("a tab dragged here from another pane: the strip lights up and shows where the tab lands", async () => {
+    it("a tab dragged here from another pane: the strip shows where the tab lands without a flash", async () => {
         const v = render(() => (
             <div data-role="block-header">
                 <div class="block-frame-default-header-tabstrip">
@@ -150,7 +150,7 @@ describe("PaneTabStrip markup", () => {
         const header = v.container.querySelector('[data-role="block-header"]')!;
         expect(header.classList.contains("pane-header--foreign-hover")).toBe(false);
         config.onDragEnter({ source: { data: { type: paneTabItemType, blockId: "x", label: "delta", sourceNodeId: "other" } } });
-        expect(header.classList.contains("pane-header--foreign-hover")).toBe(true);
+        expect(header.classList.contains("pane-header--foreign-hover")).toBe(false);
         await expect(markup(header)).toMatchFileSnapshot(snap("foreign-hover"));
         config.onDragLeave();
         expect(header.classList.contains("pane-header--foreign-hover")).toBe(false);

@@ -373,7 +373,7 @@ function AddButton<T>(props: { strip: PaneTabStripProps<T> }): JSX.Element {
 export function PaneTabStrip<T>(props: PaneTabStripProps<T>): JSX.Element {
     const s: StripState = createStripState(props);
 
-    const { foreignHover, flash, incoming, highlightStrip } = useForeignTabDrop(props, () => s.refs.strip);
+    const { foreignHover, highlighting, flash, incoming, highlightStrip } = useForeignTabDrop(props, () => s.refs.strip);
 
     useStripWidthAnimation({
         stripEl: () => s.refs.strip,
@@ -391,9 +391,9 @@ export function PaneTabStrip<T>(props: PaneTabStripProps<T>): JSX.Element {
         <div
             class="pane-tab-strip"
             classList={{
-                "pane-tab-strip--foreign-hover": foreignHover() && highlightStrip(),
-                "pane-tab-strip--no-blink": foreignHover() && highlightStrip() && flash() === "steady",
-                "pane-tab-strip--no-invert": foreignHover() && highlightStrip() && flash() === "plain",
+                "pane-tab-strip--foreign-hover": highlighting() && highlightStrip(),
+                "pane-tab-strip--no-blink": highlighting() && highlightStrip() && flash() === "steady",
+                "pane-tab-strip--no-invert": highlighting() && highlightStrip() && flash() === "plain",
                 "has-more-left": s.edges.moreLeft() && !s.edges.fadeless(),
                 "has-more-right": s.edges.moreRight() && !s.edges.fadeless(),
                 "pane-tab-strip--flush-left": s.edges.flushLeft(),

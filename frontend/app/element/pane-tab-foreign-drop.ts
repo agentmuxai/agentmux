@@ -15,6 +15,7 @@ import { clearPillGhost, showPillGhost, type PillZone } from "@/layout/lib/paneB
 import { pillPlacingIn } from "@/layout/lib/pillDragState";
 import { beginPillPlacement, dropPill, followPill, panePillZone, registerPillPane, type PillRelease } from "@/layout/lib/pillPlacement";
 import { holdTabTearOff, tabTearOffOffered, tabTearOffShown } from "@/layout/lib/tabTearOff";
+import { hideAllGuides } from "@/layout/lib/dropGuides";
 import type { DropDirection } from "@/layout/lib/types";
 import type { LayoutModel } from "@/layout/lib/layoutModel";
 import { markLanded } from "./pane-tab-landing";
@@ -128,7 +129,25 @@ type PillArgs = {
     location: { current: { input: { clientX: number; clientY: number } } };
 };
 
-type HoverControl = { hovering: () => boolean; begin: (source: PillArgs["source"]) => void; end: () => void };
+type HoverControl = {
+    active: () => boolean;
+    hovering: () => boolean;
+    begin: (source: PillArgs["source"], highlight?: boolean) => void;
+    end: () => void;
+};
+
+const pillZoneInput = (body: PaneTabBodyDrop | undefined, paneKey: string, headerEl: HTMLElement) => (args: PillArgs) => {
+    const { clientX, clientY } = args.location.current.input;
+    return {
+        model: body!.model,
+        nodeId: paneKey,
+        blockId: args.source.data.blockId as string,
+        pointer: { x: clientX, y: clientY },
+        headerRect: headerEl.getBoundingClientRect(),
+        ownPane: args.source.data.sourceNodeId === paneKey,
+        hasBody: body!.hasBody(),
+    };
+};
 
 /**
  * A single pill over this pane, with `bodyDrop`: what the pointer is over decides the feedback (the
@@ -136,8 +155,14 @@ type HoverControl = { hovering: () => boolean; begin: (source: PillArgs["source"
  * handed to the layout, which shows the drop by reflowing the panes and reads the pointer itself from then on
  * (pillPlacement.ts); the ghost here is left for a tab from another window tab.
  */
-function createPillPlacement(opts: { body: PaneTabBodyDrop | undefined; paneKey: string; headerEl: HTMLElement; hover: HoverControl }) {
-    const { body, paneKey, headerEl, hover } = opts;
+function createPillPlacement(opts: {
+    body: PaneTabBodyDrop | undefined;
+    paneKey: string;
+    headerEl: HTMLElement;
+    highlightForeign: boolean;
+    hover: HoverControl;
+}) {
+    const { body, paneKey, headerEl, highlightForeign, hover } = opts;
     let zone: PillZone = { kind: "none" };
     let ghost: DropDirection | undefined;
     let lastFollow = -Infinity;
@@ -148,18 +173,7 @@ function createPillPlacement(opts: { body: PaneTabBodyDrop | undefined; paneKey:
      */
     const zoneOf = (input: ReturnType<typeof zoneInput>): PillZone =>
         input.ownPane && tabTearOffOffered(input.blockId) ? { kind: "none" } : panePillZone(input);
-    const zoneInput = (args: PillArgs) => {
-        const { clientX, clientY } = args.location.current.input;
-        return {
-            model: body!.model,
-            nodeId: paneKey,
-            blockId: args.source.data.blockId as string,
-            pointer: { x: clientX, y: clientY },
-            headerRect: headerEl.getBoundingClientRect(),
-            ownPane: args.source.data.sourceNodeId === paneKey,
-            hasBody: body!.hasBody(),
-        };
-    };
+    const zoneInput = pillZoneInput(body, paneKey, headerEl);
     const follow = (args: PillArgs, force = false) => {
         const now = performance.now();
         if (!force && now - lastFollow < 30) return;
@@ -174,11 +188,12 @@ function createPillPlacement(opts: { body: PaneTabBodyDrop | undefined; paneKey:
         zone = zoneOf(input);
         // Another pane takes the tab, or a drop is shown for it: its own place no longer offers the tear-off.
         if (zone.kind !== "none") tabTearOffShown();
-        // The header flashes only while the pointer is over the header (the tab's own place). Over the body the
-        // guides are the feedback, and a join there (the middle of the body) shows no flash.
+        // The incoming pill remains visible over the header, without a flash. Over the body the guides are the
+        // feedback, and a join there (the middle of the body) shows no header feedback.
         if (zone.kind === "join" && (!input.hasBody || pointerInRect(input.pointer, input.headerRect))) {
-            if (!hover.hovering()) hover.begin(args.source);
-        } else if (hover.hovering()) {
+            hideAllGuides();
+            if (!hover.active()) hover.begin(args.source, highlightForeign);
+        } else if (hover.active()) {
             hover.end();
         }
         if (zone.kind === "place") {
@@ -342,6 +357,7 @@ export function useForeignTabDrop<T>(props: ForeignTabDropProps<T>, stripEl: () 
     };
     const {
         foreignHover,
+        highlighting,
         flash,
         incoming,
         begin: beginForeignHover,
@@ -369,9 +385,9 @@ export function useForeignTabDrop<T>(props: ForeignTabDropProps<T>, stripEl: () 
             // `highlightEl` is blockframe.tsx's element, outside this component's own JSX, so the
             // class goes on imperatively, and comes off on cleanup: the header can outlive this strip.
             createEffect(() => {
-                highlightEl.classList.toggle("pane-header--foreign-hover", foreignHover());
-                highlightEl.classList.toggle("pane-header--no-blink", foreignHover() && flash() === "steady");
-                highlightEl.classList.toggle("pane-header--no-invert", foreignHover() && flash() === "plain");
+                highlightEl.classList.toggle("pane-header--foreign-hover", highlighting());
+                highlightEl.classList.toggle("pane-header--no-blink", highlighting() && flash() === "steady");
+                highlightEl.classList.toggle("pane-header--no-invert", highlighting() && flash() === "plain");
             });
             onCleanup(() =>
                 highlightEl.classList.remove("pane-header--foreign-hover", "pane-header--no-blink", "pane-header--no-invert"),
@@ -381,7 +397,8 @@ export function useForeignTabDrop<T>(props: ForeignTabDropProps<T>, stripEl: () 
             body: props.bodyDrop,
             paneKey,
             headerEl: highlightEl,
-            hover: { hovering, begin: beginForeignHover, end: endForeignHover },
+            highlightForeign: highlightEl === strip,
+            hover: { active: foreignHover, hovering, begin: beginForeignHover, end: endForeignHover },
         });
         onCleanup(placement.end);
         const body = props.bodyDrop;
@@ -395,10 +412,11 @@ export function useForeignTabDrop<T>(props: ForeignTabDropProps<T>, stripEl: () 
         const { singlePill, follow, overHeader } = placement;
         // Tabs dragged together have no guides: over the header they join, over the body nothing does.
         const followMany = (args: PillArgs) => {
-            if (!props.bodyDrop) return beginForeignHover(args?.source);
+            if (!props.bodyDrop) return beginForeignHover(args?.source, highlightEl === strip);
             if (overHeader(args)) {
-                if (!hovering()) beginForeignHover(args?.source);
-            } else if (hovering()) endForeignHover();
+                hideAllGuides();
+                if (!foreignHover()) beginForeignHover(args?.source, highlightEl === strip);
+            } else if (foreignHover()) endForeignHover();
         };
         const cleanup = dropTargetForElements({
             element: el,
@@ -420,5 +438,5 @@ export function useForeignTabDrop<T>(props: ForeignTabDropProps<T>, stripEl: () 
         });
         onCleanup(cleanup);
     });
-    return { foreignHover, flash, incoming, highlightStrip };
+    return { foreignHover, highlighting, flash, incoming, highlightStrip };
 }
