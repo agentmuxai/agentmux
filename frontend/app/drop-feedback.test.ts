@@ -83,6 +83,7 @@ describe("the pane header's drop target", () => {
             /\.pane-tab-strip\[data-step=icon\][\s\S]*\.pane-tab:not\(\.pane-tab--active\):not\(\.doc-tab--no-icon\):not\(\.pane-tab--incoming\)/,
         );
         for (const step of ["icon-close", "icon"]) {
+            expect(strip).toContain(`.pane-tab-strip[data-step=${step}] .pane-tab:not(.pane-tab--active):not(.pane-tab--incoming)`);
             expect(strip).toMatch(
                 new RegExp(
                     `\\.pane-tab-strip\\[data-step=${step}\\][\\s\\S]*\\.pane-tab--incoming\\s*\\{\\s*width:\\s*max\\(76px,\\s*var\\(--pane-tab-active-floor,\\s*76px\\)\\);`,

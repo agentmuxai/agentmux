@@ -877,8 +877,8 @@
 
 // With no label to carry it, a resting tab shows its icon alone. To close it, select it first (its close button is
 // kept), or use its menu.
-.pane-tab-strip[data-step="icon-close"] .pane-tab:not(.pane-tab--active),
-.pane-tab-strip[data-step="icon"] .pane-tab:not(.pane-tab--active) {
+.pane-tab-strip[data-step="icon-close"] .pane-tab:not(.pane-tab--active):not(.pane-tab--incoming),
+.pane-tab-strip[data-step="icon"] .pane-tab:not(.pane-tab--active):not(.pane-tab--incoming) {
     justify-content: center;
     padding: 0;
     gap: 0;
