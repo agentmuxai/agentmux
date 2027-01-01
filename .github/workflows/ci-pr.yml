@@ -1901,11 +1901,24 @@ jobs:
       - name: runtime archive check self-test
         run: bash scripts/cef-build/verify-runtime-archive.test.sh
 
+      # The check a release runs on the pinned runtimes before it builds anything, on the pins as
+      # committed here: a pin change that would stop the release fails its pull request.
+      - name: CEF runtime pins agree
+        run: bash scripts/cef-build/check-runtime-pins.sh
+
       # `task dev` on a host with an old ~/cef-build tree must not bundle it
       # against a newer pin: use the pin (a matching local tree, or the
       # downloaded runtime) and refuse a mismatch clearly (#50232).
       - name: CEF runtime resolution self-test
         run: bash scripts/resolve-cef-runtime.test.sh
+
+      - name: CEF runtime resolution self-test (macOS)
+        run: bash scripts/resolve-cef-runtime-darwin.test.sh
+
+      # The directory the CEF bindings build from: complete, refused without the sandbox's
+      # launchers, and left untouched when nothing changed (cargo watches it).
+      - name: CEF SDK directory self-test
+        run: bash scripts/cef-build/prepare-cef-sdk.test.sh
 
       # `task dev` refuses a Vite port Chromium won't load pages from (6000 and
       # friends); this is the list and the checks behind that.

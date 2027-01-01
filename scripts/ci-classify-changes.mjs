@@ -196,8 +196,8 @@ const BUILD_NEVER_READS = [/^crates\//, /^Cargo\.(toml|lock)$/, /^rust-toolchain
 /**
  * R10. What the agentmux-cef crate's tests are built from, so a change to one of them runs that crate's PR check:
  * the crate, the two workspace crates it depends on by path, the workspace manifests and toolchain pin, the files
- * outside the crate that it includes at compile time (the key table, the settings template, the Linux icon), and
- * the check's own workflow and scripts. scripts/ci-classify-changes.test.mjs scans the crate for such includes and
+ * outside the crate that it includes at compile time (the key table, the settings template, the Linux icon), the
+ * scripts and pins the CEF bindings' build reads, and the check's own workflow and scripts. scripts/ci-classify-changes.test.mjs scans the crate for such includes and
  * fails when one is not listed here, so a new one cannot go unlisted.
  */
 const CEF_BUILT_FROM = [
@@ -214,6 +214,8 @@ const CEF_BUILT_FROM = [
     /^\.github\/workflows\/ci-pr\.yml$/,
     /^scripts\/(ci-apt|ci-require-tools|ci-classify-changes)\./,
     /^scripts\/vault-pam-check(\/|\.sh$)/,
+    // cef-dll-sys runs the SDK script, which reads the pins; its build.rs reads them too.
+    /^scripts\/cef-build\/(prepare-cef-sdk|cef-runtime-pins|windows-runtime-pin)\.sh$/,
 ];
 
 /**
