@@ -437,6 +437,7 @@ function InlineChip(props: {
                 props.setDismissed(false);
                 props.setPinned(false);
             }}
+            onMouseDown={(e) => e.preventDefault()}
             onMouseLeave={() => props.setDismissed(false)}
             // Escape closes it even while the pointer is still over the badge (hover alone would keep it open):
             // the tooltip stays shut until the pointer leaves or the chip is focused again.
