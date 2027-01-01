@@ -197,9 +197,12 @@ fn send(inputs: &[INPUT]) {
     }
 }
 
-/// One event for each hook, which each swallows.
+/// One event for each hook, which each swallows. The move is one pixel because Windows drops
+/// a move of nothing before any hook sees it.
 pub(super) fn send_probe(probe: u32) {
-    send(&[keyboard(PROBE_VK, KEYEVENTF_KEYUP, probe), mouse(0, MOUSEEVENTF_MOVE, probe)]);
+    let mut step = mouse(0, MOUSEEVENTF_MOVE, probe);
+    step.Anonymous.mi.dx = 1;
+    send(&[keyboard(PROBE_VK, KEYEVENTF_KEYUP, probe), step]);
 }
 
 /// Let go of what the agent holds, so nothing stays stuck down. Unmarked: a mark would be

@@ -51,9 +51,10 @@ export function DesktopTakeoverCard(
             <PromptHeader class={CLASS} />
             <h3 class="desktop-request-card-title">{t("takeoverRequest.title", { agent: r.agent })}</h3>
             <div class="desktop-request-card-body">
+                {/* What the person gives up, and Esc, come first: a long reason must not push them out of view. */}
+                <p class="desktop-request-note">{t("takeoverRequest.note", { minutes: ask.minutes })}</p>
                 <p>{t("takeoverRequest.apps", { apps: ask.apps.join(", ") })}</p>
                 <p class="desktop-request-window">{t("takeoverRequest.reason", { agent: r.agent, reason: ask.reason })}</p>
-                <p class="desktop-request-note">{t("takeoverRequest.note", { minutes: ask.minutes })}</p>
                 <p class="desktop-request-note">{t("takeoverRequest.limits")}</p>
                 {error() && (
                     <div class="settings-config-error" role="alert">
