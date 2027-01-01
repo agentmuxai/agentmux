@@ -697,6 +697,14 @@
         background: var(--success-text-color);
     }
 
+    [data-state="stopped"] > & {
+        background: var(--secondary-text-color);
+    }
+
+    [data-state="crashed"] > & {
+        background: var(--error-text-color);
+    }
+
     [data-state="signed_out"] > & {
         background: var(--warning-text-color);
     }

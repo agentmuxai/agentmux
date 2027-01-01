@@ -23,6 +23,7 @@ import { asDocTabDragData, docTabItemType, multiIdsOf, paneTabItemType, type Doc
 import { cancelFlashPattern, flashElement, onActivityFlash } from "@/app/notification/activity-flash";
 import { LOCATE_PILL_FLASH, onPaneLocate, onPaneLocatePlay } from "@/app/util/pane-locate";
 import type { PaneTabProgress } from "@/app/store/pane-tab-progress";
+import type { PaneTabAgentState } from "./pane-tab-agent-state";
 import { isModKey } from "@/util/platformutil";
 import { classifyPillClick, markPillDragEnded, msSinceLastPillDrag } from "./pane-tab-gesture";
 import { markLanded } from "./pane-tab-landing";
@@ -436,9 +437,15 @@ export interface PaneTabTooltipProps<T> {
     /** The task the agent holds ("#12 Title"), and how full its context is ("41% of context"): more lines of its card. */
     getTooltipTask?: (tab: T) => string | undefined;
     getTooltipContext?: (tab: T) => string | undefined;
-    /** Whether the agent can start a turn now (no usage limit, no refused sign-in): only then does the card say it is idle. */
-    getTooltipIdle?: (tab: T) => boolean;
+    /** The agent's resting state for the card; unavailable agents return nothing. */
+    getTooltipState?: (tab: T) => PaneTabAgentState | null;
 }
+
+const paneTabStateKeys = {
+    idle: "pane.tab.tip.idle",
+    stopped: "pane.tab.tip.stopped",
+    crashed: "pane.tab.tip.crashed",
+} as const;
 
 /** The tooltip's body when the pill has a detail, a seat or a progress state to show; else its plain text. */
 export function pillTooltipContent<T>(
@@ -453,15 +460,15 @@ export function pillTooltipContent<T>(
         progressInfo() ? (
         <div class="pane-tab-tip-body" data-testid="pane-tab-tip-body">
             <div class="pane-tab-tip-label">{props.getTooltip?.(props.tab) ?? props.getLabel(props.tab)}</div>
-            {/* The state with the Swarm's colour (PaneTabStrip.scss), words as well as colour. An agent with no turn running is idle. */}
+            {/* The resting state with the Swarm's colour (PaneTabStrip.scss), words as well as colour. */}
             <Show
                 when={progressInfo()}
                 fallback={
-                    <Show when={where && props.getTooltipIdle?.(props.tab)}>
-                        <div class="pane-tab-tip-state" data-state="idle" data-testid="pane-tab-tip-state">
+                    <Show when={where && props.getTooltipState?.(props.tab)}>
+                        {(state) => <div class="pane-tab-tip-state" data-state={state()} data-testid="pane-tab-tip-state">
                             <span class="pane-tab-tip-dot" aria-hidden="true" />
-                            {t("pane.tab.tip.idle")}
-                        </div>
+                            {t(paneTabStateKeys[state()])}
+                        </div>}
                     </Show>
                 }
             >

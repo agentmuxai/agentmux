@@ -7089,6 +7089,8 @@
     "pane.tab.tip.on": "On {{host}}",
     "pane.tab.tip.container": "In a container · {{place}}",
     "pane.tab.tip.idle": "Idle",
+    "pane.tab.tip.stopped": "Stopped",
+    "pane.tab.tip.crashed": "Crashed",
     "pane.tab.tip.context": "{{pct}}% of context",
     "pane.backdrop.off.window": "Backdrops are off: this window uses High Contrast",
     "pane.backdrop.off.windowHint": "Pick another theme for this window in the AgentMux logo menu > Theme and they come back.",
