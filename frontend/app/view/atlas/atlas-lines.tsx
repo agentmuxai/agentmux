@@ -3,7 +3,7 @@
 
 /** The map's lines of "reports to", and the links of the one agent that is pointed at, focused or selected. */
 
-import { createMemo, createSignal, For, onCleanup, Show, type Accessor, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, type Accessor, type JSX } from "solid-js";
 import { ByKeyOf } from "@/app/util/by-key";
 import { crossRoutes } from "./atlas-cross-route";
 import { edgePoints, linePath, type Pt } from "./atlas-edge-path";
@@ -36,6 +36,11 @@ export function useAtlasFocus(graph: Accessor<AtlasGraph>, selected: Accessor<st
     let rest: ReturnType<typeof setTimeout> | undefined;
     onCleanup(() => clearTimeout(rest));
     const shown = createMemo(() => new Set(graph().regions.flatMap((r) => r.shown.map((a) => a.key))));
+    // A card that leaves the map under the pointer or the focus sends no event: it must not hold back the next in line.
+    createEffect(() => {
+        if (pointed() !== null && !shown().has(pointed()!)) setPointed(null);
+        if (focused() !== null && !shown().has(focused()!)) setFocused(null);
+    });
     const key = createMemo(() => {
         const at = still() ? (pointed() ?? focused() ?? selected()) : null;
         return at !== null && shown().has(at) ? at : null;

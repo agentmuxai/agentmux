@@ -540,6 +540,16 @@ describe("a lead and its reports on two computers", () => {
         expect(container.querySelector(".atlas-node--quiet")).toBeNull();
     });
 
+    it("shows the selected agent's links again when the one pointed at leaves the map, which sends no event", () => {
+        const { container, setAgents } = rig(fleet());
+        fireEvent.click(named(container, "Lea"));
+        fireEvent.pointerEnter(named(container, "Zo"));
+        vi.advanceTimersByTime(POINT_MS);
+        expect(lines(container)).toBe(0);
+        setAgents(fleet().filter((a) => a.name !== "Zo"));
+        expect(lines(container)).toBe(1);
+    });
+
     it("says the new lead's name when a report is moved between two that are not on the map", () => {
         const { container, setAgents } = rig([agent("Ann", "local"), under("Wim", "Old", "lab")]);
         expect(named(container, "Wim").textContent).toContain("↑ Old");
@@ -861,6 +871,12 @@ describe("what is not an agent", () => {
             expect(queryByTestId("atlas-machine-note")).toBeNull();
             unmount();
         }
+    });
+
+    it("says the trouble of a computer with nothing drawn in the corner: it has no section to say it", () => {
+        const { getByTestId, getAllByTestId } = rig([agent("Ann", "local", { state: "stopped" }), agent("Zo", "far")], {}, [], { localNote: "container runtime not running" });
+        expect(getAllByTestId("atlas-frame")).toHaveLength(1);
+        expect(getByTestId("atlas-machine-note").textContent).toContain("container runtime not running");
     });
 });
 

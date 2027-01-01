@@ -232,13 +232,16 @@
         background-color: color-mix(in srgb, var(--atlas-needs) var(--atlas-needs-wash), var(--main-bg-color));
     }
 
+    // The left edge keeps the state's colour.
     &--selected {
         border-color: var(--accent-color);
+        border-left-color: var(--atlas-edge-colour, var(--accent-color));
     }
 
     // In the selection a fleet action reaches (or in the box being dragged): a tint and a tick, not the card's line.
     &--picked {
         border-color: var(--accent-color);
+        border-left-color: var(--atlas-edge-colour, var(--accent-color));
         background-color: color-mix(in srgb, var(--accent-color) 16%, var(--main-bg-color));
     }
 

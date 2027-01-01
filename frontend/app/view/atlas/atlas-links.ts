@@ -12,7 +12,7 @@ import { leadRef, type AtlasAgent, type AtlasEdge, type AtlasGraph } from "./atl
 /** An agent's lead that no line in its own section shows. */
 export interface LeadElsewhere {
     name: string;
-    /** The lead's node. Null when it is not on the map: stopped, or on a computer that doesn't answer. */
+    /** The lead's node. Null when it is not on the map (stopped, or on a computer that doesn't answer), or when two there have its name. */
     key: string | null;
 }
 

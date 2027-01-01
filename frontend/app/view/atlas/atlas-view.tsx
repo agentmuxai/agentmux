@@ -32,7 +32,7 @@ import { flowEndResolver, labelKeepOut } from "./atlas-flow";
 import { AtlasFlowLayer } from "./atlas-flow-layer";
 import { useAtlasFold } from "./atlas-fold";
 import { AtlasFrames, kindOf, StateMark, stateWord } from "./atlas-frames";
-import type { AtlasAgent, AtlasState } from "./atlas-graph";
+import type { AtlasAgent, AtlasRegion, AtlasState } from "./atlas-graph";
 import { HostLabel, hostAttrs, machineDetail, onHost } from "./atlas-host-mark";
 import { hostStyles, ringsDrawn, type HostStyle } from "./atlas-hosts";
 import { compactNameSize, sameHeights, useAtlasFittedMap, useStandingGraph } from "./atlas-fitted-map";
@@ -578,17 +578,15 @@ function AtlasNotes(props: {
     hosts: ReadonlyMap<string, HostStyle>;
     stopped: { agent: AtlasAgent; host: string }[];
     stoppedCount: number;
-    /** The computers' own sections or the legend say each one's trouble, so the corner does not repeat it over the nodes. */
-    said: boolean;
+    /** The computers whose trouble nothing else on the map says. */
+    troubled: readonly AtlasRegion[];
 }): JSX.Element {
     return (
         <div class="atlas-notes">
             <Show when={props.data.cloudUnavailable()}>
                 <div data-testid="atlas-cloud-note">{t("atlas.cloudNote")}</div>
             </Show>
-            {/* What is wrong with a machine itself (its report is old, its container runtime is not running): said by its
-                host's name here with one host, and in the legend beside the host with more. */}
-            <For each={props.said ? [] : props.data.graph().regions.filter((r) => r.note || r.stale)}>
+            <For each={props.troubled}>
                 {(r) => (
                     <div data-testid="atlas-machine-note">
                         {props.hosts.get(r.key)?.name ?? r.title}: {machineDetail(r)}
@@ -664,13 +662,14 @@ function useAtlasBackground(sel: ReturnType<typeof useAtlasSelection>, zoom: Atl
     return { onPointerDown, onPointerUp };
 }
 
-/** How many agents are stopped, and whether the notes at the map's bottom have anything to say (the map leaves them room). `said`: what is wrong with a computer is said elsewhere. */
-function useAtlasNoted(data: AtlasData, said: () => boolean) {
+/** What the notes at the map's bottom say, and whether they say anything (the map leaves them room). */
+function useAtlasNoted(data: AtlasData, byMachine: () => boolean, legend: () => boolean) {
     const stoppedCount = createMemo(() => data.graph().regions.reduce((n, r) => n + r.folded.length, 0));
-    const noted = createMemo(
-        () => stoppedCount() > 0 || data.cloudUnavailable() || (!said() && data.graph().regions.some((r) => r.note || r.stale))
-    );
-    return { stoppedCount, noted };
+    // A computer's trouble is on its section's strip, or By seat in the legend. One with nothing drawn has no section.
+    const said = (r: AtlasRegion) => (byMachine() ? r.shown.length + r.orphans.length > 0 : legend());
+    const troubled = createMemo(() => data.graph().regions.filter((r) => (r.note || r.stale) && !said(r)));
+    const noted = createMemo(() => stoppedCount() > 0 || data.cloudUnavailable() || troubled().length > 0);
+    return { stoppedCount, troubled, noted };
 }
 
 /** The card of what is selected on the map: an agent's, or a container's or a service's. */
@@ -717,8 +716,7 @@ export function AtlasView(props: { data: AtlasData; ctx: PaneTabHostContext }): 
     const [selected, setSelected] = createSignal<string | null>(null);
     const { hosts, ring, stopped } = useAtlasHosts(data);
     const byMachine = () => mode() === "machine";
-    const troubleSaid = () => ring() || byMachine();
-    const { stoppedCount, noted } = useAtlasNoted(data, troubleSaid);
+    const { stoppedCount, troubled, noted } = useAtlasNoted(data, byMachine, ring);
     // The pane is measured before the first draw and the layout is formed for its shape, so the first paint is
     // already fitted (the view reads the layout lazily: it is made right below).
     let pane: HTMLDivElement | undefined;
@@ -799,7 +797,7 @@ export function AtlasView(props: { data: AtlasData; ctx: PaneTabHostContext }): 
                     hosts={hosts()}
                     stopped={stopped()}
                     stoppedCount={stoppedCount()}
-                    said={troubleSaid()}
+                    troubled={troubled()}
                 />
                 <SelectedCard data={data} hosts={hosts()} selected={selected()} tasks={tasks} peers={peers()} onClose={() => setSelected(null)} />
             </div>
