@@ -17,7 +17,7 @@ import {
     LayoutTreeSplitVerticalAction,
 } from "@/layout/lib/types";
 import { isEffectivelyMinimized } from "@/layout/lib/layoutInvariants";
-import { MinNodeSizePx } from "@/layout/lib/layoutResize";
+import { MinNodeSizePx } from "@/layout/lib/layoutConstants";
 import { takeFloatRequest } from "./float-modifier";
 import { notePaneOpen } from "./pane-open-marks";
 import { recordBlockOpened } from "./shortcuts-recent";

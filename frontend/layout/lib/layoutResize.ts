@@ -19,6 +19,8 @@ import type { LayoutModel } from "./layoutModel";
 import type { LayoutNode } from "./types";
 import { getObjectValue, makeORef } from "@/app/store/mos";
 import { markEnd, markStart } from "@/perf";
+import { MinNodeSizePx } from "./layoutConstants";
+export { MinNodeSizePx } from "./layoutConstants";
 
 export interface ResizeContext {
     handleId: string;
@@ -100,7 +102,6 @@ export const DefaultGapSizePx = 3;
 // whichever parent's pixelToSizeRatio is active (see onResizeMove below).
 // Exported for the Shift+window-edge resize path (windowEdgeResize.ts), which
 // applies the same floor directly in CSS px.
-export const MinNodeSizePx = 128;
 // A browser pane is no narrower than this when a splitter is dragged: its bar
 // (back, forward, reload, home, bookmarks, profile) and a readable page need
 // it (SPEC_BROWSER_PANE_THIN_BAR_AND_MENUS_IN_PANE_2026_10_18.md §5.5).
