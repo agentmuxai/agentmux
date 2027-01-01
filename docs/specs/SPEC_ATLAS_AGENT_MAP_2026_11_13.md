@@ -481,7 +481,7 @@ The look of the new Kanban, on the map. It replaces §6.8's rings; a host's colo
   computer with nothing drawn has no section, so its trouble is in the map's bottom left corner. There is no legend By machine.
 - **A card** says its state as a shape, as a word (an idle agent says none, and a long name leaves it out whole) and as the colour of its edge. "Needs you" has the
   Kanban's colour for it (`--attention-color`). "Working" is in the quiet text colour: it is no alarm.
-- **Lines** have right angles, and at rest stay inside a section. A report whose lead is in another one says so ("↑ Rowan", a
+- **Lines** have right angles, and at rest stay inside a section. Two leads' lines down one column take a side each. A report whose lead is in another one says so ("↑ Rowan", a
   button that goes to it; its name alone when the lead is not on the map, or two there have its name), and the lead says how many it has elsewhere
   ("↓ 5 elsewhere", a line of its own on the card).
 - **One agent's links** show while it is pointed at (after 120 ms), focused with the keyboard, or selected: its lines, those to

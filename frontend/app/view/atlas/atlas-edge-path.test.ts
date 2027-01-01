@@ -105,7 +105,7 @@ describe("the lines of a wrapped fleet", () => {
                     const to = l.nodes.get(e.to);
                     if (!from || !to) continue;
                     const wrapped = l.wrapped.get(e.to) === e.from;
-                    const route = edgePoints(from, to, wrapped, l.gaps);
+                    const route = edgePoints(from, to, wrapped, l.gaps, wrapped && l.atRight.has(e.to));
                     if (wrapped) wrappedSeen++;
                     for (const p of along(route)) {
                         for (const [key, n] of l.nodes) {
@@ -120,6 +120,28 @@ describe("the lines of a wrapped fleet", () => {
             }
         }
     });
+});
+
+// On one upright the lower lead's line goes on into the other's, and that one's reports read as the lower lead's.
+it("never draws the lines of two leads down one upright, where a lead's reports stand over more of its own lead's", () => {
+    const agents = [agent("top")];
+    for (let i = 0; i < 9; i++) agents.push(agent(`t${i}`, "top"));
+    for (let i = 0; i < 12; i++) agents.push(agent(`r${i}`, `t${i % 3}`));
+    const g = buildAtlasGraph([machine("m")], agents);
+    let right = 0;
+    for (const mode of ["machine", "seat"] as const) {
+        for (const pane of [{ w: 430, h: 900 }, { w: 640, h: 900 }, { w: 900, h: 700 }]) {
+            const l = fitMap(g, mode, pane).layout;
+            right += l.atRight.size;
+            const uprights = g.edges.flatMap((e) => {
+                const pts = edgePoints(l.nodes.get(e.from)!, l.nodes.get(e.to)!, l.wrapped.get(e.to) === e.from, l.gaps, l.atRight.has(e.to));
+                return pts.slice(1).flatMap((p, i) => (p.x === pts[i].x ? [{ lead: e.from, x: p.x, y1: pts[i].y, y2: p.y }] : []));
+            });
+            const shared = uprights.filter((a) => uprights.some((b) => a.lead !== b.lead && a.x === b.x && a.y1 < b.y2 && b.y1 < a.y2));
+            expect(shared, `${mode} ${pane.w}`).toEqual([]);
+        }
+    }
+    expect(right).toBeGreaterThan(0);
 });
 
 describe("which reports the layout says it wrapped", () => {

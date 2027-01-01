@@ -72,11 +72,18 @@ function linesAtRest(graph: AtlasGraph, elsewhere: Elsewhere): { edges: AtlasEdg
     return { edges: graph.edges.filter(inside), also: graph.alsoEdges.filter(inside) };
 }
 
+/** The corners of the line `e` inside a section; null when one of its ends is not on the map. */
+function pointsOf(e: AtlasEdge, layout: AtlasLayout): Pt[] | null {
+    const [from, to] = [layout.nodes.get(e.from), layout.nodes.get(e.to)];
+    const wrapped = layout.wrapped.get(e.to) === e.from;
+    return from && to ? edgePoints(from, to, wrapped, layout.gaps, wrapped && layout.atRight.has(e.to)) : null;
+}
+
 /** The corners of the lines of reports-to that are drawn at rest, for a task's number to keep clear of. */
 export function reportLines(graph: AtlasGraph, elsewhere: Elsewhere, layout: AtlasLayout): Pt[][] {
     return linesAtRest(graph, elsewhere).edges.flatMap((e) => {
-        const [from, to] = [layout.nodes.get(e.from), layout.nodes.get(e.to)];
-        return from && to ? [edgePoints(from, to, layout.wrapped.get(e.to) === e.from, layout.gaps)] : [];
+        const pts = pointsOf(e, layout);
+        return pts ? [pts] : [];
     });
 }
 
@@ -84,11 +91,10 @@ export function reportLines(graph: AtlasGraph, elsewhere: Elsewhere, layout: Atl
 export function AtlasEdgeLines(props: { graph: AtlasGraph; elsewhere: Elsewhere; layout: AtlasLayout; focus: string | null }): JSX.Element {
     const lines = createMemo(() => linesAtRest(props.graph, props.elsewhere));
     const line = (edge: Accessor<AtlasEdge>) => {
-        const from = () => props.layout.nodes.get(edge().from);
-        const to = () => props.layout.nodes.get(edge().to);
+        const pts = createMemo(() => pointsOf(edge(), props.layout));
         const linked = () => edge().from === props.focus || edge().to === props.focus;
         return (
-            <Show when={from() && to()}>
+            <Show when={pts()}>
                 <path
                     class="atlas-edge"
                     classList={{
@@ -97,7 +103,7 @@ export function AtlasEdgeLines(props: { graph: AtlasGraph; elsewhere: Elsewhere;
                         "atlas-edge--linked": props.focus !== null && linked(),
                         "atlas-edge--quiet": props.focus !== null && !linked(),
                     }}
-                    d={linePath(edgePoints(from()!, to()!, props.layout.wrapped.get(edge().to) === edge().from, props.layout.gaps))}
+                    d={linePath(pts()!)}
                 />
             </Show>
         );

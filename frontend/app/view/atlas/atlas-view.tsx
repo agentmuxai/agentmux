@@ -569,8 +569,9 @@ function useAtlasHosts(data: AtlasData) {
 /** The room the card of a selected agent takes at the pane's right (atlas.scss `.atlas-card`). */
 const CARD_ROOM = 290;
 
-/** The height at the pane's bottom the fitted map leaves to a line of notes (atlas.scss `.atlas-notes`). */
+/** The height at the pane's bottom the fitted map leaves to a line of notes, and to each further one (atlas.scss `.atlas-notes`). */
 const NOTES_H = 26;
+const NOTE_LINE_H = 16;
 
 /** What the map leaves out or could not read, in its bottom left corner: the cloud, a machine's own trouble, the stopped agents. */
 function AtlasNotes(props: {
@@ -662,14 +663,17 @@ function useAtlasBackground(sel: ReturnType<typeof useAtlasSelection>, zoom: Atl
     return { onPointerDown, onPointerUp };
 }
 
-/** What the notes at the map's bottom say, and whether they say anything (the map leaves them room). */
+/** What the notes at the map's bottom say, and the room the map leaves them. */
 function useAtlasNoted(data: AtlasData, byMachine: () => boolean, legend: () => boolean) {
     const stoppedCount = createMemo(() => data.graph().regions.reduce((n, r) => n + r.folded.length, 0));
     // A computer's trouble is on its section's strip, or By seat in the legend. One with nothing drawn has no section.
     const said = (r: AtlasRegion) => (byMachine() ? r.shown.length + r.orphans.length > 0 : legend());
     const troubled = createMemo(() => data.graph().regions.filter((r) => (r.note || r.stale) && !said(r)));
-    const noted = createMemo(() => stoppedCount() > 0 || data.cloudUnavailable() || troubled().length > 0);
-    return { stoppedCount, troubled, noted };
+    const room = createMemo(() => {
+        const lines = Number(stoppedCount() > 0) + Number(data.cloudUnavailable()) + troubled().length;
+        return lines === 0 ? 0 : NOTES_H + (lines - 1) * NOTE_LINE_H;
+    });
+    return { stoppedCount, troubled, room };
 }
 
 /** The card of what is selected on the map: an agent's, or a container's or a service's. */
@@ -716,14 +720,13 @@ export function AtlasView(props: { data: AtlasData; ctx: PaneTabHostContext }): 
     const [selected, setSelected] = createSignal<string | null>(null);
     const { hosts, ring, stopped } = useAtlasHosts(data);
     const byMachine = () => mode() === "machine";
-    const { stoppedCount, troubled, noted } = useAtlasNoted(data, byMachine, ring);
+    const { stoppedCount, troubled, room } = useAtlasNoted(data, byMachine, ring);
     // The pane is measured before the first draw and the layout is formed for its shape, so the first paint is
     // already fitted (the view reads the layout lazily: it is made right below).
     let pane: HTMLDivElement | undefined;
     const fold = useAtlasFold(() => pane, () => data.swarm.filter.text() !== "");
-    const keepFree = () => (noted() ? NOTES_H : 0);
     const rows = () => `${fold.folded()}${fold.search()}${fold.keys()}`;
-    const zoom = useAtlasPanZoom(() => layout(), mode, () => setSelected(null), keepFree, rows);
+    const zoom = useAtlasPanZoom(() => layout(), mode, () => setSelected(null), room, rows);
     const graph = useStandingGraph(data.graph, () => zoom.moving() || sel.lasso.rect() !== null);
     // Zoomed in past the fitted view, the gaps close up (`zoom.spread`), so more of the cards are in the pane.
     const elsewhere = useElsewhere(data, byMachine, zoom.moving);

@@ -149,6 +149,8 @@ export interface AtlasLayout {
      * lead to that report is drawn down the gap beside the rows above it (atlas-edge-path.ts).
      */
     wrapped: ReadonlyMap<string, string>;
+    /** Those of them whose line goes down at the right of the column: at its left runs the line of a lead lower down. */
+    atRight: ReadonlySet<string>;
     /** The gaps it was made with: a wrapped report's line runs along the middle of two of them. */
     gaps: Gaps;
 }
@@ -418,6 +420,13 @@ function framesOf(groups: readonly Group[], mode: AtlasLayoutMode, regions: read
     );
 }
 
+/** The wrapped reports that have, in their own column and over them, a wrapped report of a lead under their own: on one side the two lines would read as one. */
+function rightOfColumn(wrapped: ReadonlyMap<string, string>, nodes: ReadonlyMap<string, Placed>): Set<string> {
+    const all = [...wrapped].map(([key, lead]) => ({ key, lead, at: nodes.get(key)!, leadY: nodes.get(lead)!.y }));
+    const meets = (r: (typeof all)[number]) => all.some((o) => o.lead !== r.lead && o.at.x === r.at.x && o.at.y < r.at.y && o.leadY > r.leadY);
+    return new Set(all.filter(meets).map((r) => r.key));
+}
+
 /** The picture's size and blocks, before any node is placed in pixels: what the search compares. */
 function draft(groups: readonly Group[], mode: AtlasLayoutMode, form: Pick<MapForm, "cols" | "treeCols" | "subCols">, m: Making) {
     const { gaps } = m;
@@ -482,7 +491,7 @@ export function formMap(
         if (mode === "machine") regions.push({ key: b.key, x: x + dx, y, w: b.w * d.pitch - gaps.x, h: b.h });
     });
     const frames = framesOf(groups, mode, regions, nodes, compact, gaps);
-    return { frames, strip: stripHeight(compact), regions, nodes, width: d.width, height: d.height, wrapped, gaps };
+    return { frames, strip: stripHeight(compact), regions, nodes, width: d.width, height: d.height, wrapped, atRight: rightOfColumn(wrapped, nodes), gaps };
 }
 
 /** A picture the search has tried. */
