@@ -31,14 +31,42 @@ export const UNLOADING_OFFER_DELAY_MS = 5000;
 export function armUnloadingOffer(
     stillUnloading: () => boolean,
     pageVisible: () => boolean,
-    show: (visible: boolean) => void
+    show: (visible: boolean) => void,
+    visibilityTarget: Pick<EventTarget, "addEventListener" | "removeEventListener"> | undefined =
+        typeof document === "undefined" ? undefined : document
 ): () => void {
     show(false);
-    const timer = setTimeout(() => {
-        if (stillUnloading() && pageVisible()) show(true);
-    }, UNLOADING_OFFER_DELAY_MS);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let offered = false;
+
+    const clearOfferTimer = () => {
+        if (timer !== undefined) {
+            clearTimeout(timer);
+            timer = undefined;
+        }
+    };
+    const scheduleOffer = () => {
+        clearOfferTimer();
+        if (!stillUnloading() || !pageVisible() || offered) return;
+        timer = setTimeout(() => {
+            timer = undefined;
+            if (stillUnloading() && pageVisible()) {
+                offered = true;
+                show(true);
+            }
+        }, UNLOADING_OFFER_DELAY_MS);
+    };
+    const onVisibilityChange = () => {
+        if (pageVisible()) scheduleOffer();
+        else clearOfferTimer();
+    };
+
+    visibilityTarget?.addEventListener("visibilitychange", onVisibilityChange);
+    scheduleOffer();
+
     return () => {
-        clearTimeout(timer);
+        clearOfferTimer();
+        visibilityTarget?.removeEventListener("visibilitychange", onVisibilityChange);
         show(false);
     };
 }

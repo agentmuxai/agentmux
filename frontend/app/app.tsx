@@ -431,7 +431,7 @@ const AppInner = () => {
         <Show
             when={shellState() === "app"}
             fallback={
-                <div class="flex flex-col w-full h-full" style={{ position: "relative" }}>
+                <div class="relative flex flex-col w-full h-full">
                     <AppBackground />
                     <Show when={shellState() === "invalid"}>
                         <CenteredDiv>{t("appShell.invalidConfig")}</CenteredDiv>

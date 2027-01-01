@@ -2,4 +2,4 @@
 type: patch
 ---
 
-Show a recovery offer when a workspace disappears.
+A window that has nothing left to show now offers to reload instead of staying empty.
