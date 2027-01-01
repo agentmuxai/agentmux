@@ -42,45 +42,44 @@ export function WindowReloadOffer(props: {
     });
     return (
         <Show when={props.reason()}>
-            {(reason) => (
-                <div
-                    role="alert"
-                    class="flex flex-row items-center gap-3"
-                    style={{
-                        position: "absolute",
-                        bottom: reason() === "gone" || reason() === "gone-floating" ? "auto" : "16px",
-                        left: "50%",
-                        "white-space": "nowrap",
-                        top: reason() === "gone" || reason() === "gone-floating" ? "50%" : "auto",
-                        transform:
-                            reason() === "gone" || reason() === "gone-floating"
-                                ? "translate(-50%, -50%)"
-                                : "translateX(-50%)",
-                        "z-index": 20,
-                        padding: "6px 10px",
-                        "border-radius": "var(--radius-sm)",
-                        border: "1px solid var(--warning-color)",
-                        background: "var(--modal-bg-color)",
-                        "box-shadow": "0 4px 16px rgba(0, 0, 0, 0.4)",
-                    }}
-                >
-                    <span>{MESSAGES[reason()]()}</span>
-                    <Button
-                        ref={(element) => (reloadButton = element)}
-                        tone="accent"
-                        density="compact"
-                        icon="rotate-right"
-                        onClick={() =>
-                            reason() === "gone-floating" ? props.onAction?.() : getApi().reloadWindow()
-                        }
+            {(reason) => {
+                const gone = reason() === "gone" || reason() === "gone-floating";
+                const floating = reason() === "gone-floating";
+                return (
+                    <div
+                        role="alert"
+                        class="flex flex-row items-center gap-3"
+                        style={{
+                            position: "absolute",
+                            bottom: gone ? "auto" : "16px",
+                            left: "50%",
+                            "white-space": "nowrap",
+                            top: gone ? "50%" : "auto",
+                            transform: gone ? "translate(-50%, -50%)" : "translateX(-50%)",
+                            "z-index": 20,
+                            padding: "6px 10px",
+                            "border-radius": "var(--radius-sm)",
+                            border: "1px solid var(--warning-color)",
+                            background: "var(--modal-bg-color)",
+                            "box-shadow": "0 4px 16px rgba(0, 0, 0, 0.4)",
+                        }}
                     >
-                        {t(reason() === "gone-floating" ? "window.reloadOffer.close" : "window.reloadOffer.reload")}
-                    </Button>
-                    <Show when={reason() === "errors"}>
-                        <CloseButton label={t("window.reloadOffer.dismiss")} onClick={props.onDismiss} />
-                    </Show>
-                </div>
-            )}
+                        <span>{MESSAGES[reason()]()}</span>
+                        <Button
+                            ref={(element) => (reloadButton = element)}
+                            tone="accent"
+                            density="compact"
+                            icon={floating ? "xmark" : "rotate-right"}
+                            onClick={() => (floating ? props.onAction?.() : getApi().reloadWindow())}
+                        >
+                            {t(floating ? "window.reloadOffer.close" : "window.reloadOffer.reload")}
+                        </Button>
+                        <Show when={reason() === "errors"}>
+                            <CloseButton label={t("window.reloadOffer.dismiss")} onClick={props.onDismiss} />
+                        </Show>
+                    </div>
+                );
+            }}
         </Show>
     );
 }

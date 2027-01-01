@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { otherMainWindows, restoresLastWindow } from "./last-window";
 
-const plain = { windowIds: [] as string[], workspaceId: "", view: null, reattached: false };
+const plain = { windowIds: [] as string[], requestedWorkspaceId: "", view: null, reattached: false };
 
 describe("restoresLastWindow", () => {
     it("restores when no window is open", () => {
@@ -26,7 +26,7 @@ describe("restoresLastWindow", () => {
     });
 
     it("opens what it was asked for: given contents, or a pane of its own", () => {
-        expect(restoresLastWindow({ ...plain, workspaceId: "ws-1" })).toBe(false);
+        expect(restoresLastWindow({ ...plain, requestedWorkspaceId: "ws-1" })).toBe(false);
         expect(restoresLastWindow({ ...plain, view: "sysinfo" })).toBe(false);
     });
 
@@ -40,7 +40,11 @@ describe("restoresLastWindow", () => {
         expect(restoresLastWindow({ ...plain, reattached: true })).toBe(false);
     });
 
-    it("does not restore an old session while replacing a deleted reload window", () => {
-        expect(restoresLastWindow({ ...plain, reloading: true })).toBe(false);
+    it("does not restore an old session when a reload requested a deleted workspace", () => {
+        expect(restoresLastWindow({ ...plain, requestedWorkspaceId: "deleted-workspace" })).toBe(false);
+    });
+
+    it("restores a reload with no requested workspace when no window is open", () => {
+        expect(restoresLastWindow({ ...plain, reattached: false })).toBe(true);
     });
 });

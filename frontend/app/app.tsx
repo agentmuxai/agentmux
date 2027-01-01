@@ -381,6 +381,43 @@ const FlashError = () => {
     );
 };
 
+const UnloadingRecovery = (props: {
+    shellState: () => ReturnType<typeof appShellState>;
+    floating: boolean;
+}) => {
+    const [showOffer, setShowOffer] = createSignal(false);
+    const closeFloatingWindow = () => {
+        const label = currentWindowLabel() ?? new URLSearchParams(window.location.search).get("windowLabel");
+        if (!label) return;
+        void import("./window/window-close")
+            .then(({ requestCloseFloatingWindow }) => requestCloseFloatingWindow(label))
+            .catch((error) => console.error("[app] failed to close deleted floating pane", error));
+    };
+    createEffect(() => {
+        if (props.shellState() !== "unloading") {
+            setShowOffer(false);
+            return;
+        }
+        onCleanup(
+            armUnloadingOffer(
+                () => props.shellState() === "unloading",
+                () => !document.hidden,
+                setShowOffer
+            )
+        );
+    });
+
+    return (
+        <Show when={props.shellState() === "unloading" && showOffer()}>
+            <WindowReloadOffer
+                reason={() => (props.floating ? "gone-floating" : "gone")}
+                onDismiss={() => {}}
+                onAction={closeFloatingWindow}
+            />
+        </Show>
+    );
+};
+
 const AppInner = () => {
     // Evaluated at component-mount time (not module-load time) so the pane
     // pool fast path works: awaitPanePoolPromote() calls replaceState() to
@@ -404,29 +441,6 @@ const AppInner = () => {
         }
     });
     const shellState = () => appShellState(client() != null, windowData() != null, loadedOnce());
-    const [showUnloadingOffer, setShowUnloadingOffer] = createSignal(false);
-    const closeFloatingWindow = () => {
-        const label = currentWindowLabel() ?? new URLSearchParams(window.location.search).get("windowLabel");
-        if (!label) return;
-        void import("./window/window-close")
-            .then(({ requestCloseFloatingWindow }) => requestCloseFloatingWindow(label))
-            .catch((error) => console.error("[app] failed to close deleted floating pane", error));
-    };
-    createEffect(() => {
-        const state = shellState();
-        if (state !== "unloading") {
-            setShowUnloadingOffer(false);
-            return;
-        }
-        onCleanup(
-            armUnloadingOffer(
-                () => shellState() === "unloading",
-                () => !document.hidden,
-                setShowUnloadingOffer
-            )
-        );
-    });
-
     return (
         <Show
             when={shellState() === "app"}
@@ -436,13 +450,7 @@ const AppInner = () => {
                     <Show when={shellState() === "invalid"}>
                         <CenteredDiv>{t("appShell.invalidConfig")}</CenteredDiv>
                     </Show>
-                    <Show when={shellState() === "unloading" && showUnloadingOffer()}>
-                        <WindowReloadOffer
-                            reason={() => (IS_FLOATING_PANE ? "gone-floating" : "gone")}
-                            onDismiss={() => {}}
-                            onAction={closeFloatingWindow}
-                        />
-                    </Show>
+                    <UnloadingRecovery shellState={shellState} floating={IS_FLOATING_PANE} />
                 </div>
             }
         >

@@ -445,6 +445,48 @@ const windowRow = (id: string) =>
 const workspaceRow = (id: string) =>
     withTimeout(retryTransient(() => WorkspaceService.GetWorkspace(id)), RPC_TIMEOUT, "GetWorkspace");
 
+async function resolveNewWindowTarget(windowIds: string[], previousId: string | undefined, windowLabel: string) {
+    const search = new URLSearchParams(window.location.search);
+    const reattached = await reattachableWindow(windowIds, windowLabel, windowRow, workspaceRow);
+    const replaced = reattached ? undefined : await replacedWindow(windowIds, windowRow, workspaceRow);
+    const requestedWorkspaceId = search.get("workspaceId") || replaced?.workspaceid || "";
+    let workspaceId = requestedWorkspaceId;
+    if (!reattached && previousId && requestedWorkspaceId) {
+        try {
+            if (!(await workspaceRow(requestedWorkspaceId))) {
+                workspaceId = "";
+            }
+        } catch (error) {
+            getApi().sendLog(
+                `[initCefNewWindow] Could not confirm workspace ${requestedWorkspaceId}: ${formatDescribedError(describeError(error))}`
+            );
+        }
+    }
+    return { reattached, replaced, requestedWorkspaceId, workspaceId };
+}
+
+async function resolveRestoreState(
+    windowIds: string[],
+    requestedWorkspaceId: string,
+    reattached: boolean,
+    seedView: string | null | undefined
+) {
+    const others = await withTimeout(getApi().listWindowInstances(), RPC_TIMEOUT, "listWindowInstances")
+        .then((ws) => otherMainWindows(ws, currentWindowLabel()))
+        .catch(() => null);
+    const otherLiveWindows = others ? others.filter((w) => !!w.windowId).length : null;
+    const anotherWindowOpening = !!others?.some((w) => !w.windowId);
+    const restoreLast = restoresLastWindow({
+        windowIds,
+        otherLiveWindows,
+        requestedWorkspaceId,
+        view: seedView ?? new URLSearchParams(window.location.search).get("initialView"),
+        reattached,
+    });
+    if (restoreLast) getApi().sendLog("[initCefNewWindow] no window open: restoring the workspace's last window");
+    return { anotherWindowOpening, restoreLast };
+}
+
 /**
  * Initialize a new (non-main) host window by creating new backend objects.
  * Unlike initHostMux() which reuses existing Window/Workspace/Tab,
@@ -474,59 +516,25 @@ async function initHostNewWindow(seedView?: string | null, seedMeta?: Record<str
         tlog("GetClientData", t);
 
         const previousId = previousWindowId();
-        const search = new URLSearchParams(window.location.search);
         // A reload of this window re-attaches to its own row (reload-window-id.ts).
         t = performance.now();
-        const reattached = await reattachableWindow(clientData.windowids, currentWindowLabel(), windowRow, workspaceRow);
-        // If this window was opened for a tear-off, the workspace ID is in the URL;
-        // one recreated after a crash takes the workspace of the window it replaces.
-        // Pass it to CreateWindow so the backend reuses the existing workspace+tab
-        // instead of creating a blank one.
-        const replaced = reattached ? undefined : await replacedWindow(clientData.windowids, windowRow, workspaceRow);
-        const requestedWorkspaceId = search.get("workspaceId") || replaced?.workspaceid || "";
-        let workspaceId = requestedWorkspaceId;
-        if (!reattached && previousId && requestedWorkspaceId) {
-            // A reload can outlive the workspace it was showing. A successful
-            // missing read is the only case where it may become a fresh window;
-            // a failed read keeps the original id for CreateWindow.
-            try {
-                if (!(await workspaceRow(requestedWorkspaceId))) {
-                    workspaceId = "";
-                }
-            } catch (error) {
-                getApi().sendLog(
-                    `[initCefNewWindow] Could not confirm workspace ${requestedWorkspaceId}: ${formatDescribedError(describeError(error))}`
-                );
-            }
-        }
+        const { reattached, replaced, requestedWorkspaceId, workspaceId } = await resolveNewWindowTarget(
+            clientData.windowids,
+            previousId,
+            currentWindowLabel()
+        );
         if (workspaceId) {
             getApi().sendLog(
                 `[initCefNewWindow] ${replaced ? `recreated in place of window ${replaced.oid}` : "tear-off"} workspaceId=${workspaceId}`
             );
         }
         if (reattached) getApi().sendLog(`[initCefNewWindow] reload: re-attached to window ${reattached.oid}`);
-        // No window is open (AgentMux stayed in the tray after its last
-        // window closed): bring that window back, not the default panes.
-        // The host's open windows other than this one: srv can still list a
-        // window whose close is on its way. One still opening (no window id
-        // yet, as a second tray click makes) doesn't count: srv lets exactly
-        // one opener restore (#5363).
-        const others = await withTimeout(getApi().listWindowInstances(), RPC_TIMEOUT, "listWindowInstances")
-            .then((ws) => otherMainWindows(ws, currentWindowLabel()))
-            .catch(() => null);
-        const otherLiveWindows = others ? others.filter((w) => !!w.windowId).length : null;
-        // Another window still opening beside this one (a double click on the
-        // tray icon): srv then doesn't wait for a close that isn't coming.
-        const anotherWindowOpening = !!others?.some((w) => !w.windowId);
-        const restoreLast = restoresLastWindow({
-            windowIds: clientData.windowids,
-            otherLiveWindows,
-            workspaceId,
-            view: seedView ?? new URLSearchParams(window.location.search).get("initialView"),
-            reattached: !!reattached,
-            reloading: previousId != null,
-        });
-        if (restoreLast) getApi().sendLog("[initCefNewWindow] no window open: restoring the workspace's last window");
+        const { anotherWindowOpening, restoreLast } = await resolveRestoreState(
+            clientData.windowids,
+            requestedWorkspaceId,
+            !!reattached,
+            seedView
+        );
         const createWindow = (workspaceId: string) => withTimeout(
             WindowService.CreateWindow(
                 null,
