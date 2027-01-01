@@ -351,6 +351,7 @@ $stage: var(--kanban-stage, var(--border-color));
     // In a lane the columns are as tall as their cards; the lanes scroll together.
     .kanban-board {
         flex: none;
+        min-height: 0;
     }
 
     .kanban-column__list {

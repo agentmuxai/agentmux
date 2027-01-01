@@ -10,9 +10,9 @@ const BROWSER = findBrowser();
 if (!BROWSER) console.info(NO_BROWSER_HINT);
 
 const css = [
+    join(__dirname, "../warden-shared/warden-manager-chrome.scss"),
     join(__dirname, "kanban.scss"),
     join(__dirname, "kanban-epics.scss"),
-    join(__dirname, "../warden-shared/warden-manager-chrome.scss"),
 ]
     .map((file) => sass.compile(file).css)
     .join("\n");
