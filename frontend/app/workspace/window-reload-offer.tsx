@@ -12,6 +12,7 @@ import { CloseButton } from "@/app/element/ui";
 import { Button } from "@/app/element/ui/Button";
 import { t } from "@/app/i18n/i18n";
 import { getApi } from "@/store/global";
+import { focusOnOpen } from "@/util/focusutil";
 import { createEffect, Show, type Accessor, type JSX } from "solid-js";
 
 export type ReloadOfferReason = "tabs" | "panes" | "errors" | "gone" | "gone-floating";
@@ -38,7 +39,7 @@ export function WindowReloadOffer(props: {
     let reloadButton: HTMLButtonElement | undefined;
     createEffect(() => {
         if (props.reason() !== "gone" && props.reason() !== "gone-floating") return;
-        queueMicrotask(() => reloadButton?.focus());
+        if (reloadButton) focusOnOpen(reloadButton);
     });
     return (
         <Show when={props.reason()}>
