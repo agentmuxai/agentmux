@@ -11,8 +11,8 @@
 //!   A LAN peer starts only an agent AgentMux stopped by itself ([`may_start_sleeping`]).
 //! - A message at the cloud relay for an agent AgentMux stopped by itself: kept here ([`keep_for_sleeping`]), or left at
 //!   the relay while the agent starts ([`wake_for_relayed`]). Only the person's own starts it.
-//! - An operator Job or cron fire, which is never held: [`deliver_cron`] starts the agent first, waits
-//!   for it to register and then delivers.
+//! - A scheduled prompt (a one-step Message drone's job): held only for an agent AgentMux stopped by itself, which it
+//!   starts ([`schedule_starts`]). A spawned worker's brief is never held: [`deliver_cron`] starts the agent and waits.
 //!
 //! Admission, the spawn gate and the lease apply as for `agent.open`; a start that fails leaves the
 //! message held (or the fire missed) exactly as before.
@@ -212,6 +212,19 @@ fn sleeping_target(state: &AppState, req: &InjectionRequest) -> Option<String> {
     (enabled(state) && is_sleeping(state, &uid)).then_some(uid)
 }
 
+/// Whether a scheduled prompt for an agent no tier found is kept here, and starts it: AgentMux stopped the agent by itself
+/// and nothing runs it elsewhere, or it registered here since it was looked for. BLOCKING.
+pub(super) fn schedule_starts(state: &AppState, req: &InjectionRequest) -> bool {
+    let pane = super::jekt_hold::pane_uid(state, &req.target_agent);
+    let Some((uid, slug)) = super::jekt_hold::meant_here(&state.mstore, pane.as_deref(), &req.target_agent) else {
+        return false;
+    };
+    if state.reactive_handler.has_uid_registration(&uid) {
+        return !wanted_stopped(state, &uid);
+    }
+    enabled(state) && is_sleeping(state, &uid) && !runs_elsewhere(&uid, &slug)
+}
+
 /// A message of the person's own ([`own_from_cloud`]) that [`keep_for_sleeping`] did not keep: start the agent. `true`
 /// when the message is to wait at the relay for it.
 pub(super) fn wake_for_relayed(state: &AppState, req: &InjectionRequest) -> bool {
@@ -327,7 +340,7 @@ fn runs_elsewhere(uid: &str, slug: &str) -> bool {
 
 /// Whether `req` is a message of a job's run to an agent somebody stopped. That is a missed run: it starts nothing and
 /// nothing keeps it, or every run's copy would arrive together when the agent is started. One that is stopped here and runs
-/// elsewhere misses nothing: the message goes to it there. BLOCKING.
+/// elsewhere misses nothing when another AgentMux on this computer or the LAN takes the message. BLOCKING.
 pub(super) fn misses_a_stopped_agent(state: &AppState, req: &InjectionRequest) -> bool {
     let agent = || super::jekt_hold::meant_here(&state.mstore, super::jekt_hold::pane_uid(state, &req.target_agent).as_deref(), &req.target_agent);
     from_a_job_run(req)
@@ -480,7 +493,8 @@ pub(super) fn start_for_held(state: &AppState, req: &InjectionRequest, target_ui
         tell_leader_it_waits(state, target_uid);
         return HeldStart::Stopped;
     }
-    if asks_no_turn(req) {
+    // A scheduled prompt asks for no reply unless its step says otherwise, and is what its run is for all the same.
+    if asks_no_turn(req) && !super::jekt_hold::is_one_step_message(state, req) {
         return HeldStart::NoTurn;
     }
     if let Some(why) = super::agent_lifecycle::start_blocked(state, target_uid) {
@@ -519,6 +533,32 @@ pub(super) fn start_for_held(state: &AppState, req: &InjectionRequest, target_ui
         }
     });
     wait.map_or(HeldStart::Starting, HeldStart::Later)
+}
+
+/// How long until an agent that a scheduled prompt waits for, and that is not there, is started again.
+const START_AGAIN_EVERY: Duration = Duration::from_secs(5 * 60);
+
+/// A replay pass found messages held for the agent `uid`, which is not there. A scheduled prompt among them sends its job
+/// nothing more while it waits, so start the agent again. Only one AgentMux itself stopped: a person's Stop leaves no mark.
+pub(super) async fn start_for_waiting_prompt(state: &AppState, uid: &str) {
+    static LOOKED: std::sync::LazyLock<Mutex<HashMap<String, Instant>>> = std::sync::LazyLock::new(Default::default);
+    let (st, id) = (state.clone(), uid.to_string());
+    let waiting = tokio::task::spawn_blocking(move || {
+        use crate::backend::{cron::HeldSend, storage::jekt_held::HELD_PER_TARGET};
+        let last = LOOKED.lock().unwrap().get(&id).map(Instant::elapsed);
+        if last.is_some_and(|ago| ago < START_AGAIN_EVERY) || !enabled(&st) {
+            return None;
+        }
+        let rows = st.mstore.jekt_held_for_target(&id, HELD_PER_TARGET as usize).ok()?;
+        let prompt = rows.into_iter().find(super::job_actions::is_a_jobs)?;
+        LOOKED.lock().unwrap().insert(id.clone(), Instant::now());
+        let (_, slug) = super::reactive::defined_here(&st.mstore, &id)?;
+        let may = is_sleeping(&st, &id) && !runs_elsewhere(&id, &slug);
+        (may && super::job_actions::held_send(&st, &prompt) == HeldSend::Go).then(|| request_from_held(&prompt))
+    });
+    if let Some(req) = waiting.await.ok().flatten() {
+        start_for_held(state, &req, uid);
+    }
 }
 
 /// Most times a start waits for its sender's budget: several stopped agents messaged by one sender share it and wake

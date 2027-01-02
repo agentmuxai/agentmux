@@ -848,6 +848,8 @@ use super::jekt_hold::{hold_applies, hold_before_delivery};
 mod cloud_month;
 mod cloud_tier;
 pub(in crate::server) use cloud_tier::{cloud_relay_verdict, CloudVerdict};
+#[cfg(test)]
+pub(in crate::server) use cloud_tier::OFFERED;
 
 pub(super) async fn handle_reactive_agents(
     State(state): State<AppState>,

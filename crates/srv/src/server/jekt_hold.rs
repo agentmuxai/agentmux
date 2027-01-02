@@ -140,6 +140,31 @@ pub(super) async fn hold_for_stopped_here(
     hold_for_absent_target(state, auth_via, req, resp, HoldReason::NotRunning, replay).await
 }
 
+/// A scheduled prompt ([`is_one_step_message`]) for an agent defined here that no tier of this computer or the LAN took. It is
+/// never given to the relay: a copy there can come back here beside the run's own, or be dropped after the run was told it
+/// went. It is kept and starts its agent ([`holds_here`]), or is answered "agent not found", which its job records as
+/// `target_stopped`. With `unclear`, another AgentMux was sent it and may have taken it, so it is not kept, and the answer
+/// says so. `None` for any other message, and for a name defined nowhere here.
+pub(super) async fn scheduled_for_absent(
+    state: &AppState,
+    auth_via: super::ReactiveAuthVia,
+    req: &InjectionRequest,
+    resp: &crate::backend::reactive::types::InjectionResponse,
+    unclear: bool,
+    replay: &mut replay::Reservation,
+) -> Option<serde_json::Value> {
+    if !is_one_step_message(state, req) {
+        return None;
+    }
+    meant_here(&state.mstore, pane_uid(state, &req.target_agent).as_deref(), &req.target_agent)?;
+    if unclear {
+        let why = format!("another AgentMux was sent the message for {} and gave no clear answer; it may have it, so it is not sent again", req.target_agent);
+        return Some(json!({ "success": false, "request_id": resp.request_id, "error": why }));
+    }
+    let held = hold_for_absent_target(state, auth_via, req, resp, HoldReason::NotRunning, replay).await;
+    Some(held.unwrap_or_else(|| serde_json::to_value(resp).unwrap_or_default()))
+}
+
 /// Whether `req` is a message from a LAN peer that proved who it is, to a target this instance has no running agent for.
 fn lan_peer_asks_for_missing(req: &InjectionRequest, resp: &crate::backend::reactive::types::InjectionResponse) -> bool {
     resp.error.as_deref().is_some_and(|e| e.starts_with("agent not found")) && req.delivery_tier.as_deref() == Some("lan") && verified_peer(req)
@@ -885,8 +910,9 @@ pub(crate) fn agent_unavailable(
 }
 
 /// [`hold_applies`] for a message this instance keeps for its own agent, for `reason`. A scheduled prompt is kept too
-/// when its agent can't take it now (starting, signed out, out of quota, its API offline): its job keeps one copy at most.
-/// One for an agent that is not running is still a missed run.
+/// when its agent can't take it now (starting, signed out, out of quota, its API offline), and when AgentMux stopped its
+/// agent by itself, which it then starts (`jekt_start::schedule_starts`): its job keeps one copy at most. One for any other
+/// agent that is not running is still a missed run.
 fn holds_here(
     state: &AppState,
     auth_via: super::ReactiveAuthVia,
@@ -894,12 +920,13 @@ fn holds_here(
     resp: &crate::backend::reactive::types::InjectionResponse,
     reason: HoldReason,
 ) -> bool {
-    may_hold(auth_via, req, resp) && (reason != HoldReason::NotRunning || !is_one_step_message(state, req))
+    may_hold(auth_via, req, resp) && (reason != HoldReason::NotRunning || !is_one_step_message(state, req) || super::jekt_start::schedule_starts(state, req))
 }
 
 /// Whether `req` is a one-step Message job's prompt: like the old cron message action, it is not held for a target that
-/// is not running, which answers "agent not found" (a missed fire) instead of keeping a copy per schedule slot, and it is
-/// never held for another computer. A one-step Message drone a person or agent fired (no job run) holds as any message.
+/// is not running, which answers "agent not found" (a missed fire) instead of keeping a copy per schedule slot, unless
+/// AgentMux stopped that target by itself ([`holds_here`]), and it is never held for another computer. A one-step Message
+/// drone a person or agent fired (no job run) holds as any message.
 pub(super) fn is_one_step_message(state: &AppState, req: &InjectionRequest) -> bool {
     req.source_agent.as_deref() == Some("drone")
         && req.drone_run.as_ref().is_some_and(|run| {
