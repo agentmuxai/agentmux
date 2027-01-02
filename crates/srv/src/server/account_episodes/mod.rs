@@ -936,6 +936,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
             let (cleared, account_id, config_dir, not_moved) = tokio::task::spawn_blocking(move || {
                 // An account already held is folded into one login first, so the rest is about the login that stays.
                 merge::read_address(&s, &req.account_id);
+                renew::signed_in_to(&req.account_id);
                 let held = merge::run(&s).into_iter().find(|(login, _)| *login == req.account_id).map(|(_, kept)| kept);
                 let not_moved = held.is_some();
                 let id = held.unwrap_or_else(|| merge::kept_for(&req.account_id));

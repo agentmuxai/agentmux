@@ -19,11 +19,16 @@ const STALE_LOCK: Duration = Duration::from_secs(60);
 const LOCK_TRIES: u32 = 35;
 const LOCK_WAIT: Duration = Duration::from_millis(200);
 
-/// Logins whose sign-in is still to be moved: retried however old the file has become meanwhile.
-static PENDING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Sign-ins still to be moved, as (from, to): retried however old the file has become meanwhile.
+static PENDING: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
-fn pending() -> std::sync::MutexGuard<'static, Vec<String>> {
+fn pending() -> std::sync::MutexGuard<'static, Vec<(String, String)>> {
     PENDING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The person signed in to `login` itself: an older sign-in still waiting must not be written over that.
+pub(super) fn signed_in_to(login: &str) {
+    pending().retain(|(_, to)| to != login);
 }
 
 /// What the merge of one account does.
@@ -64,17 +69,17 @@ pub(super) fn in_place(state: &AppState, all: &mut [IdentityAccount], planned: M
         .filter(|a| a.id != home.id && signed_in(&a.status) && held(state, a) == 0 && !super::merge::pane_runs_on(state, &a.id))
         .filter_map(|a| dir_of(a).and_then(|d| written(&provider, d).map(|at| (a, d, at))))
         .max_by_key(|(_, _, at)| *at)
-        .filter(|(a, _, at)| !signed_in(&home.status) || pending().contains(&a.id) || (a.created_at > home.created_at && home_written.is_none_or(|h| *at > h)));
+        .filter(|(a, _, at)| !signed_in(&home.status) || pending().iter().any(|(from, to)| *from == a.id && *to == home.id) || (a.created_at > home.created_at && home_written.is_none_or(|h| *at > h)));
     let mut moved = None;
     match newer {
         Some((source, from, _)) if from != home_dir => {
             if let Err(e) = move_sign_in(&provider, Path::new(from), Path::new(home_dir)) {
                 tracing::warn!(target: "identity", provider = %provider, error = %e, "identity.merge: the new sign-in could not be moved to the login kept");
-                pending().push(source.id.clone());
+                pending().push((source.id.clone(), home.id.clone()));
                 let others = logins.iter().filter(|a| a.id != home.id).map(|a| a.id.clone()).collect();
                 return Plan::Wait { kept: home.id.clone(), logins: others };
             }
-            pending().retain(|id| *id != source.id);
+            pending().retain(|(from, _)| *from != source.id);
             renewed(state, &provider, home, home_dir);
             moved = Some(home.id.clone());
         }

@@ -143,6 +143,28 @@ async fn a_sign_in_that_cannot_be_moved_deletes_nothing() {
 
 #[cfg(not(target_os = "macos"))]
 #[tokio::test]
+async fn a_sign_in_still_waiting_to_move_is_not_written_over_a_later_one() {
+    let state = test_state();
+    login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
+    wrote(&state, "old", "before", 100);
+    wrote(&state, "new", "after", 50);
+    agent_def(&state, "a1");
+    state.identity_store.agent_identity_link("a1", "old", "claude").unwrap();
+    let lock = std::path::Path::new(&dir_of(&state, "old")).join(".oauth_refresh.lock");
+    std::fs::create_dir(&lock).unwrap();
+    call(&state, None, COMMAND_IDENTITY_ACCOUNT_SIGNED_IN, json!({ "account_id": "new" })).await.unwrap();
+
+    // The person signs in again, on the login the agent is on.
+    std::fs::remove_dir(&lock).unwrap();
+    wrote(&state, "old", "again", 0);
+    call(&state, None, COMMAND_IDENTITY_ACCOUNT_SIGNED_IN, json!({ "account_id": "old" })).await.unwrap();
+
+    assert!(holds(&state, "old", "again"));
+}
+
+#[cfg(not(target_os = "macos"))]
+#[tokio::test]
 async fn a_sign_in_whose_account_has_no_address_yet_is_still_paired_with_the_one_held() {
     let state = test_state();
     login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
