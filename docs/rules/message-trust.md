@@ -147,12 +147,12 @@ A signature proves its sender for one delivery only.
 
 ### TRUST-16
 
-On the local network, a message signed with another key than the pinned one fails its check, unless a trusted install vouches for the new key.
+On the local network, a message signed with another key than the pinned one fails, unless the pin's own install, or its successor, vouches for the new key.
 
-- **Why:** A new key is either a new install or somebody else. Only the word of a trusted install tells them apart.
+- **Why:** A new key is either a new install or somebody else. Only the install that holds the name can tell them apart.
 - **Without it:** Somebody could take over a name by offering a key of their own.
 - **Place:** `crates/srv/src/server/reactive/lan_signer.rs::resolve_from`
-- **Evidence:** `crates/srv/src/server/tests/reactive/lan_v2_tests.rs::a_key_that_differs_from_the_pin_is_never_upgraded`, `crates/srv/src/server/reactive/lan_continuity/tests.rs::a_jekt_from_a_vouched_new_key_verifies_and_one_from_an_impostor_does_not`
+- **Evidence:** `crates/srv/src/server/tests/reactive/lan_v2_tests.rs::a_key_that_differs_from_the_pin_is_never_upgraded`, `crates/srv/src/server/reactive/lan_continuity/tests.rs::a_jekt_from_a_vouched_new_key_verifies_and_one_from_an_impostor_does_not`, `crates/srv/src/server/reactive/lan_continuity/tests.rs::a_second_trusted_install_of_the_account_cannot_move_a_pin_another_install_vouched_for`
 
 ### TRUST-17
 
