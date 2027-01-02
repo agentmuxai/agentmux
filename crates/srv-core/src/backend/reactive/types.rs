@@ -318,9 +318,10 @@ pub struct InjectionRequest {
     /// docs/specs/SPEC_JEKT_LAN_TIER_SIGNING_2026_08_15.md §2.3/§2.4.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lan_sig: Option<String>,
-    /// What the check of `lan_sig` came to, never read from a request. `None`: no signature, or no peer has a key for this sender,
-    /// so there was nothing to check against. `Some(false)`: a key was found and the signature doesn't hold, or
-    /// the key can't be trusted.
+    /// What the check of `lan_sig` came to, never read from a request. `None`: no signature, or nothing to hold it against (no peer
+    /// shows a key for this sender, or the name has no pin and no trusted install vouches for the key shown). `Some(false)`: the
+    /// signature doesn't hold or is too old, or its signer is refused (another key than the pinned one, a former name, a lookup
+    /// that was skipped).
     #[serde(skip_deserializing, default, skip_serializing_if = "Option::is_none")]
     pub lan_verified: Option<bool>,
     /// The person behind this jekt, when it came from a paired install (see [`LanPerson`]). `serde(skip)`: srv sets it from its own
