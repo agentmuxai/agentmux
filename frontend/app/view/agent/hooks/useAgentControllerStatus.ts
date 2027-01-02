@@ -81,6 +81,8 @@ export interface UseAgentControllerStatusOptions {
     provider: Accessor<ProviderDefinition | undefined>;
     log: LogFn;
     onLoginSuccess?: (email: string | null, unconfirmed?: boolean) => void;
+    /** A sign-in succeeded and no other recovery is running: the pane's refused sign-in is answered, before the restart. */
+    onRefusalAnswered?: () => void;
     /** Forwarded to the launch flow — see `LaunchFlowOptions.onNotify`. */
     onNotify?: (text: string, style: "info" | "warning", kind?: "sign-in") => void;
     /** An account was bound to this agent (`bindExistingAccount`) and the move is in effect or will
@@ -589,6 +591,7 @@ async function onLoginSignedIn(c: ControllerCtx, id: number, retryAfterLogin: bo
     const { opts } = c;
     opts.log("auth", retryAfterLogin ? "Login successful — retrying…" : "Login successful");
     c.dispatch({ type: "LoginSucceeded", id });
+    if (c.store.snapshot().recoveryFlows <= 1) opts.onRefusalAnswered?.();
     const srvRunsIt = srvHoldBeforeRestart(opts.blockId); // Asked before the restart (own-send.ts).
     // Restart a stale process BEFORE anything is resent to it.
     await forceControllerRefresh(c);

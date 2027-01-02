@@ -184,6 +184,7 @@ export type ProviderLoginOutcome =
     | "opened" // tier 1: browser/pane opened with a captured URL (caller polls for completion itself)
     | "inapp-success" // tier 1 + awaitTier1Completion: in-app login completed (child done, credential landed) and the account was persisted/linked here
     | "inapp-timeout" // tier 1 + awaitTier1Completion: URL captured, but no completion within the window (or cancelled) — no automatic tier 3 fallback; the user already has the URL in hand
+    | "inapp-replaced" // tier 1: another sign-in took the one login slot, so nothing is said about this one
     | "inapp-ended" // tier 1 + awaitTier1Completion: the login child exited without a credential (a code it did not accept, or it was closed), well before the window ran out
     | "inapp-no-keychain" // tier 1 + awaitTier1Completion: macOS has no login keychain to keep the sign-in in; found before the person did the flow
     | "inapp-unfinished" // tier 1 + awaitTier1Completion: the code was sent to the login and it still did not finish (stuck after the code, not slow to authorize)
@@ -228,6 +229,7 @@ async function completeInAppLogin(
     if (!superseded) {
         await loginBackend().cancel({ loginId: p.loginId }).catch(() => {});
     }
+    if (superseded) return "inapp-replaced";
     if (!completed) return inAppFailure(ended, notStored);
     let persisted = await persistSeededAccount(p.provider.id, minted.accountId, minted.dir, p.log);
     if (!persisted) {
@@ -700,7 +702,7 @@ export async function runProviderLogin(params: RunProviderLoginParams): Promise<
         const tier1 = await forceProviderLogin({ ...p, authEnv: authEnvForTiers });
         // Another surface's login holds the slot now: leave it alone (no
         // cancel, no fallback), as the awaited path does when superseded.
-        if (tier1 === "superseded") return "inapp-timeout";
+        if (tier1 === "superseded") return "inapp-replaced";
         if (tier1 !== "opened") {
             if (p.containerBlockId) return endContainerSignIn(p.loginId);
             if (!p.allowTerminalFallback) return endUnavailable(p.loginId);

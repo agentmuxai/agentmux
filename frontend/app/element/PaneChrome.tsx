@@ -53,7 +53,7 @@ import {
     createTabRename,
     tabAgeOf,
     tabContextOf,
-    tabIdleOf,
+    tabAgentStateOf,
     tabTaskOf,
     tabSeatOf,
     tabTooltipOff,
@@ -171,7 +171,7 @@ function renderShellHeader(
             getTooltipAge={(id) => tabAgeOf(id)}
             getTooltipTask={tabTaskOf}
             getTooltipContext={tabContextOf}
-            getTooltipIdle={tabIdleOf}
+            getTooltipState={tabAgentStateOf}
             // A browser tab's card would sit over its address bar, and the pane's tab heading already names the page.
             getTooltipOff={tabTooltipOff}
             getIcon={(id) => (

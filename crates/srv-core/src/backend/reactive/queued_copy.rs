@@ -1,12 +1,11 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! A message that so far waits only in memory, and how it left there. A controller that queues one says so
-//! ([`QueuedCopy::queued`]) and says when it has written it ([`QueuedCopy::written`]); whoever keeps the disk copy
-//! holds the [`CopyTicket`]. The marker travels inside the message's `MessageOrigin`, so a queue that drops the message
-//! (a stop, a shutdown, any path) ends it as [`QueuedEnd::Lost`] without saying anything, or as [`QueuedEnd::TryFailed`]
-//! once a turn has begun with it. Two rules stand above that: a turn a person stopped never starts its message again
-//! ([`CopyTicket::stop`]), and a queue starts no turn with a message that is over ([`QueuedCopy::is_over`]).
+//! A message that waits only in a controller's memory, and how it left there. The controller says when it queues one
+//! ([`QueuedCopy::queued`]) and when it has written it ([`QueuedCopy::written`]); the keeper of the disk copy holds the
+//! [`CopyTicket`]. The mark travels in the message's `MessageOrigin`, so any path that drops the message ends it as
+//! [`QueuedEnd::Lost`], or [`QueuedEnd::TryFailed`] once a turn began with it. But a turn a person stopped never starts its message
+//! again ([`CopyTicket::stop`]), and no turn starts with a message that is over ([`QueuedCopy::is_over`]).
 
 use std::sync::{Arc, Mutex, MutexGuard};
 

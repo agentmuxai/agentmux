@@ -26,7 +26,7 @@
  */
 
 import { openOAuthBrowserPane } from "./open-oauth-pane";
-import { loginBackend } from "./login-backend";
+import { loginBackend, loginRunsHere } from "./login-backend";
 import { accountLoginArgs } from "./agy-account";
 import { agentOfLogin, signInTestMode } from "./test-mode-login";
 import type { ProviderDefinition } from "../providers";
@@ -35,7 +35,7 @@ import type { LogFn } from "../../../agent-model/types";
 export interface ForceLoginParams {
     provider: Pick<
         ProviderDefinition,
-        "id" | "authLoginCommand" | "authCheckCommand" | "requiresLoginTty" | "authConfigDirEnvVar" | "loginEnterFirst"
+        "id" | "authLoginCommand" | "authCheckCommand" | "requiresLoginTty" | "authConfigDirEnvVar" | "loginEnterFirst" | "loginOpensBrowser"
     >;
     /** A container agent's pane: its harness's sign-in runs in that agent's container (srv's `auth.start`), not on this computer. */
     containerBlockId?: string;
@@ -74,12 +74,15 @@ export async function forceProviderLogin(p: ForceLoginParams): Promise<ForceLogi
 
     // Sign-in test mode: a login for a named agent opens in that agent's own browser pane (test-mode-login.ts).
     const testAgent = signInTestMode() ? agentOfLogin(authEnv) : undefined;
+    // Claude Code's own page finishes the sign-in by itself; the link it prints ends in a code to paste. So where its
+    // page reaches the person, it is the only one. In test mode it is told not to open it (`BROWSER` opens nothing).
+    const cliOpens = !!provider.loginOpensBrowser && loginRunsHere(p.containerBlockId);
     const started = await loginBackend().start({
         providerId: provider.id,
         cliPath,
         loginArgs: accountLoginArgs(provider.id, provider.authLoginCommand, authEnv, provider.authConfigDirEnvVar),
         checkArgs: provider.authCheckCommand,
-        authEnv,
+        authEnv: cliOpens && testAgent ? { ...authEnv, BROWSER: "true" } : authEnv,
         requiresTty: provider.requiresLoginTty ?? false,
         enterFirst: provider.loginEnterFirst,
         authConfigDirEnvVar: provider.authConfigDirEnvVar,
@@ -112,8 +115,10 @@ export async function forceProviderLogin(p: ForceLoginParams): Promise<ForceLogi
             log("auth", `enter the code ${signIn.deviceCode} on the sign-in page`);
         }
         setAuthUrl(url);
-        const opened = await openOAuthBrowserPane(url, testAgent);
-        if (opened === "pane") {
+        const opened = cliOpens && !testAgent ? "cli" : await openOAuthBrowserPane(url, testAgent);
+        if (opened === "cli") {
+            log("auth", "the sign-in page opens in your browser; if none does, use Open link in the box above");
+        } else if (opened === "pane") {
             log("auth", "opened login in an in-app browser pane — complete login there");
         } else if (opened === "external") {
             log("auth", "opened login in your system browser — complete login there");

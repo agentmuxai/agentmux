@@ -1,19 +1,12 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! The durable copy of the jekt audit trail. The handler keeps the last
-//! [`AUDIT_LOG_MAX`](super::AUDIT_LOG_MAX) entries in memory for
-//! `GET /agentmux/reactive/audit`, and loses them at every restart. Every entry
-//! is also appended here, as one JSON line, to a file that is never rotated or
-//! truncated: AgentMux keeps agent history, and the record of what agents did,
-//! forever.
+//! The lasting copy of the audit trail: one JSON line for each entry, in a file that is never cut or rotated, because AgentMux
+//! keeps the record of what agents did for good. The handler has only the last [`AUDIT_LOG_MAX`](super::AUDIT_LOG_MAX) in
+//! memory. A line has the message's hash and length, never its text, and names its channel, as the srvs on a computer
+//! share the file ([`write_path`] has the exception).
 //!
-//! Entries hold a hash and the length of each message, never its text, plus the
-//! sender, target, outcome and a caller's free-text note. The file is shared by
-//! every srv instance on the machine, so each line names its channel.
-//!
-//! The handler records while holding its lock, so recording does no I/O: it
-//! queues the line for a writer thread.
+//! The handler records while it holds its lock, so this only queues the line, for a thread that writes.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
