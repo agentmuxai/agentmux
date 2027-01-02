@@ -198,6 +198,7 @@ pub(super) fn verify_jekt_signature(state: &AppState, req: &mut InjectionRequest
     crate::backend::agent_resolve::record_uid_fallback("m4d.host_hmac_by_name");
     let msgid = req.request_id.clone().unwrap_or_default();
     let ts = req.ts_secs.unwrap_or(0);
+    // TRUST-12: A signature made on this computer proves nothing once it is more than 300 seconds old.
     let within_freshness_window = within(ts, now_unix_secs(), JEKT_SIG_MAX_AGE_SECS);
     let verified = within_freshness_window
         && req.jekt_sig.as_deref().map_or(false, |sig| {
@@ -277,6 +278,7 @@ pub(super) async fn verify_lan_signature(state: &AppState, req: &mut InjectionRe
 
     let msgid = req.request_id.clone().unwrap_or_default();
     let ts = req.ts_secs.unwrap_or(0);
+    // TRUST-14: A local network signature proves nothing once it is more than 600 seconds old.
     let within_freshness_window = within(ts, now_unix_secs(), LAN_SIG_MAX_AGE_SECS);
     let verified = within_freshness_window
         && agentmux_common::jekt_sign::verify_lan_jekt(

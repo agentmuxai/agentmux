@@ -87,6 +87,7 @@ async fn resolve_from(state: &AppState, claimed: &str, install: Option<&str>) ->
     };
     match pin {
         Some((pinned_key_b64, _)) => {
+            // TRUST-16: On the local network, a message signed with another key than the pinned one fails its check, unless a trusted install vouches for the new key.
             if pinned_key_b64 != observed_key_b64 {
                 if !lan_continuity::on_mismatch(state, claimed, &observed_key).await {
                     return SignerKey::Refused;

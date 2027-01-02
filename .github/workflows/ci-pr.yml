@@ -1648,6 +1648,9 @@ jobs:
       # docs/specs/SPEC_CODE_COMMENT_DENSITY_AND_CONDENSING_2026_09_30.md §6.
       - name: No review-history narration in new comments
         run: node scripts/check-comment-hygiene.mjs
+      # docs/rules: a rule's sentence on its page and in the code, the place it names and its test or proof.
+      - name: Rules pages, code and tests agree
+        run: node scripts/check-rules.mjs
       # One stable key order in the locale files (wish#29): a new key goes where it sorts instead of at the end, so
       # two PRs stop conflicting on the same tail. Report-only until the one-time re-sort lands; then `--check`.
       - name: Locale keys are in one order (report only until the re-sort)

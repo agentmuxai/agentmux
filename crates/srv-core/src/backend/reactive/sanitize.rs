@@ -555,6 +555,7 @@ pub fn jekt_trust(
     let failed = (delivery_tier == "lan" && lan_verified == Some(false))
         || (delivery_tier == "channel" && channel_verified == Some(false))
         || wan == Some(false);
+    // TRUST-1: A label that says one of your own agents is proven appears only when the check for the way the message came has held.
     if delivery_tier == "lan" && person && !failed {
         // Another person's agent, paired with this machine: never `lan-verified`, which stays my own fleet's.
         OriginTrust::PersonVerified
@@ -567,6 +568,7 @@ pub fn jekt_trust(
     } else if failed {
         OriginTrust::Unverified
     } else if delivery_tier != "host" && delivery_tier != "channel" {
+        // TRUST-2: A sender nobody could check never gets a proven label.
         OriginTrust::NetworkClaimed
     } else {
         match sig_verified {
@@ -592,6 +594,7 @@ fn request_marker<'a>(req: &'a super::types::InjectionRequest, delivery_tier: &'
 /// How a delivery travelled and how far its sender was proven, for its audit line: the delivery tier (`host`, `channel`,
 /// `lan` or `wan`) and the marker's `TRUST=` label, from the same function the marker is composed with.
 pub fn delivery_how(req: &super::types::InjectionRequest) -> (String, String) {
+    // TRUST-6: The marker, the audit line and the stored record give a message the same trust label.
     let tier = req.delivery_tier.as_deref().unwrap_or("host");
     (tier.to_string(), request_marker(req, tier).trust().label().to_string())
 }
@@ -1083,6 +1086,7 @@ pub fn device_turn_message(body: &str) -> String {
 /// everything else — including invisible and bidi-control characters —
 /// become `_`, so a sender-controlled value can't add or disguise fields.
 fn marker_field(value: &str) -> String {
+    // TRUST-7: A sender's name cannot add a field to the marker.
     let cleaned: String = value
         .chars()
         .map(|c| if c.is_ascii_graphic() && !matches!(c, '=' | '[' | ']') { c } else { '_' })

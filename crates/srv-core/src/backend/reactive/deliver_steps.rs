@@ -143,10 +143,9 @@ fn service_tier(req: &InjectionRequest) -> Option<TierDecision> {
 /// `ESCALATE=` in an inbox reply can never disagree with what a delivery would
 /// have shown.
 pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
-    // An unproven message from the local `agentmux jekt` endpoint: its sender is no agent, the tool names
-    // none, and §7.2 fixes it at TIER=info, never sensitive. Checked first so no keyword, transcript
-    // request or declared tier can raise it.
+    // Checked first, so no keyword, transcript request or declared tier can raise it.
     if req.unproven {
+        // TRUST-27: A message sent with `agentmux jekt` and no token is always `info`.
         return TierDecision { effective_tier: "info", requires_stop: false };
     }
     // A message from a Chat conversation (spec 4.3): never above `info` and never `ESCALATE`, whatever its words or its
@@ -158,6 +157,7 @@ pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
     // words say. The drone's graph is the person's own, so its words are not a stranger's; the tier cap keeps a quoted value in it
     // from raising the message.
     if req.drone_run.is_some() {
+        // TRUST-28: A message from a drone's own run is never above `coord`, whatever its words say.
         return TierDecision { effective_tier: if matches!(req.jekt_tier, Some(crate::backend::reactive::types::JektTier::Info)) { "info" } else { "coord" }, requires_stop: false };
     }
     if let Some(decision) = service_tier(req) {
@@ -198,15 +198,18 @@ pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
     // server-computed in `handle_reactive_inject` by re-parsing
     // `message` itself (never attacker-settable — see its own doc
     // comment), so this can't be spoofed by a client claiming/denying it.
-    let is_sensitive = is_network_tier_sig_invalid
+    let is_sensitive = is_network_tier_sig_invalid // TRUST-24: A review notice whose signature is wrong or too old is sensitive.
+        // TRUST-21: A message whose local network check failed is sensitive.
         || is_lan_sig_invalid
         || is_wan_sig_invalid
+        // TRUST-20: A message whose host check failed is sensitive.
         || is_unverified_sender
         || matches!(declared_tier, Some(crate::backend::reactive::types::JektTier::Sensitive))
         || is_sensitive_message(sanitized)
         // A file's name is scanned like its message (file transfer spec §6.4).
         || req.files.iter().flatten().any(|f| is_sensitive_message(&f.name))
         || req.is_transcript_request;
+    // TRUST-26: Lack of proof alone does not make a message sensitive.
     let effective_tier = if is_sensitive { "sensitive" } else {
         declared_tier.map_or("coord", |t| match t {
             crate::backend::reactive::types::JektTier::Info => "info",
@@ -228,10 +231,12 @@ pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
     // identity proof alone doesn't relax that question, unlike every
     // other TIER=sensitive case above.
     let requires_stop = is_sensitive
+        // TRUST-31: A sensitive message from a sender nothing has proven stops the receiving agent.
         && (!is_cryptographically_verified || req.transcript_request_escalate_forced);
     // Another person's agent never raises more than a coordination message (SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE section 7):
     // a request for the sensitive tier, a keyword or a transcript request arrives as `coord`, and never stops the agent.
     if req.person_other() {
+        // TRUST-29: A message from an agent of a person you paired with is never above `coord`.
         return TierDecision { effective_tier: if effective_tier == "info" { "info" } else { "coord" }, requires_stop: false };
     }
     TierDecision { effective_tier, requires_stop }
@@ -263,10 +268,12 @@ pub fn is_cryptographically_verified(req: &InjectionRequest, delivery_tier: &str
     // forcing, above; a WAN verdict with no instance relaxes nothing.
     // (see https://docs.agentmux.ai/internals/jekt-protocol/)
     let any_failed = req.failed_checks().any();
+    // TRUST-33: A sensitive message that does not stop has a proven label or a verified review signature.
     // A host-tier signature proves the sender only where `jekt_trust` reads it: on the host and channel tiers. On a LAN or WAN
     // delivery the label ignores it (`network-claimed`), so the stop rule must too, or the marker says nothing was checked
     // while `ESCALATE=none` says the sender is proven.
     let host_signature_counts = matches!(delivery_tier, "host" | "channel");
+    // TRUST-32: A failed check keeps a sensitive message stopped even when another check held.
     !any_failed
         && ((host_signature_counts && req.sig_verified == Some(true))
         || req.reagent_verified == Some(true)

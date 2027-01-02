@@ -88,6 +88,7 @@ pub fn refuse_former_slug_sender(
         tier = req.delivery_tier.as_deref().unwrap_or("host"),
         "jekt claims a name its agent was renamed from; a former name can't sign, counting it unverified"
     );
+    // TRUST-19: A message sent under a name its agent no longer has fails its check.
     req.sig_verified = Some(false);
     true
 }

@@ -2,71 +2,27 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// check-comment-hygiene.mjs — keeps review history out of code comments, and
-// proves a comment-only condensing PR changed no code.
-// Spec: docs/specs/SPEC_CODE_COMMENT_DENSITY_AND_CONDENSING_2026_09_30.md §6, §7.3.
+// check-comment-hygiene.mjs: what a branch may add as a comment, and proof that a comment-only change changed no code.
 //
-//   node scripts/check-comment-hygiene.mjs                  gate (what CI runs)
-//   node scripts/check-comment-hygiene.mjs --report         comment density, repo-wide
-//   node scripts/check-comment-hygiene.mjs --dead-refs [--json]
-//                                                           every comment naming a missing file
-//   node scripts/check-comment-hygiene.mjs --code-equal <base>
-//                                                           code must be identical to <base>
+//   node scripts/check-comment-hygiene.mjs                       the gate (what CI runs)
+//   node scripts/check-comment-hygiene.mjs --long                long comments in the functions this branch changes
+//   node scripts/check-comment-hygiene.mjs --code-equal <base>   the code must be identical to <base>
+//   node scripts/check-comment-hygiene.mjs --dead-refs [--json]  every comment that names a missing file
+//   node scripts/check-comment-hygiene.mjs --report              comment density, repo-wide
 //
-// GATE. Looks only at comment text on lines this branch ADDS (diff against the
-// merge-base with the PR base, working tree included). It fails on review-history
-// narration: a severity tag beside a PR number, "re-review", "round N", or a
-// review bot named next to a PR number or a verdict. That text belongs in the
-// PR thread, and `(#NNNN)` is the whole citation. It is scoped to added lines
-// on purpose: a repo-wide gate would fail on the existing backlog and be
-// switched off. A comment the same diff also removes elsewhere (a move, a
-// re-indent) is not new, so a move-only PR passes. It also fails a new or grown
-// comment block over LIMITS (doc comments included, any scanned language), and
-// only warns when a file above 40% comment lines gets a higher ratio.
-// `comment-hygiene: allow <reason>` opts out, for text that must stand in the
-// file. The mark without a reason does nothing on an added line.
+// The rules are in CONTRIBUTING.md "Comments"; how each is built, and why, is in
+// SPEC_CODE_COMMENT_DENSITY_AND_CONDENSING_2026_09_30.md §7.3 and §9. The gate reads only lines this branch adds: on the
+// whole tree it would fail on old comments and be switched off. A comment that only moves is not new.
 //
-// DEAD FILE REFERENCES (rule C7), also part of the gate:
-//   - An added comment that names a file not in the repo fails when the name
-//     is a doc (`SPEC_…`, `docs/…`) or a repo-rooted path (`crates/…`,
-//     `frontend/…`); a bare name or partial path only warns.
-//     The split follows a triage of every dead reference on main: repo paths
-//     were 95% genuinely stale and doc names 72%, bare names and partial paths
-//     under 60% (property accesses, other repos, history).
-//   - A file this branch deletes or renames away fails every comment anywhere
-//     that still names it, so a split updates its pointers in the same PR.
-//     Only names that no longer exist anywhere count (`mod.rs` leaving one
-//     directory proves nothing). This is what left 67 comments pointing at
-//     `persistent.rs` and `bootstrap.rs` after their splits. (comment-hygiene: allow)
-//   Comments are read in .ts/.tsx/.rs, the JavaScript family and stylesheets;
-//   the narration and density rules above stay on .ts/.tsx/.rs. Shell,
-//   PowerShell (`#` comments) and Markdown are not read.
-//   Runtime files AgentMux writes (CLAUDE.md, ...), sibling repos and the old
-//   `src-tauri/` tree are not repo files and are skipped. So is a bare name the
-//   file's own code uses (a property access, a test's fixture, a file name read
-//   at runtime). The same opt-out applies, for a deliberately historical
-//   or illustrative name; a historical one usually reads better naming the
-//   module (`the single-file bootstrap module`) than a file that is gone.
-//
-// CODE-EQUAL. For every .ts/.tsx/.rs file that differs from the merge-base with
-// <base>, strips the comments and compares the rest, with whitespace outside
-// string literals collapsed. Any code change fails, including inside a string.
-// It also requires the per-file counts of SAFETY:, TODO, FIXME, lint and
-// compiler directives and doctest fences to be unchanged (rule C8), and lists
-// each `#NNNN` / `SPEC_...` citation the comments dropped, so a reviewer can
-// confirm each one was narration or a duplicate. Use it on a comment-only PR.
-// Only .ts/.tsx/.rs files are compared; any other file the branch changes is
-// listed as a warning, not verified.
-//
-// LIMITS of the lexer (shared by all modes). It is not a parser. JSX text that
-// contains `//` or an apostrophe, and a regex literal after an unusual token,
-// can be misread; the effect is a comment missed or a code line counted as
-// comment, never a crash.
+// The lexer is no parser. JSX text with `//` or an apostrophe, or a regex after an unusual token, can be misread: a comment
+// is missed or a code line counts as one, never a crash.
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { rustFunctions, tsFunctions } from "./check-function-sizes.mjs";
 import { isMain } from "./lib/is-main.mjs";
+import { maskTs, rustCode } from "./lib/source-mask.mjs";
 
 // The repo root, found from the working directory so the pure functions below
 // import cleanly under vitest (where import.meta.url is not a file: URL).
@@ -613,7 +569,7 @@ export function parseDiff(diff) {
                 for (const n of range(m, 1)) removed.get(oldFile).add(n);
             }
             if (newFile) for (const n of range(m, 3)) added.get(newFile).add(n);
-            if (oldFile && newFile) hunks.push({ oldFile, newFile, removed: new Set(range(m, 1)), added: range(m, 3) });
+            if (oldFile && newFile) hunks.push({ oldFile, newFile, removed: new Set(range(m, 1)), added: range(m, 3), at: Number(m[3]) });
         }
     }
     return { added, removed, hunks };
@@ -732,6 +688,31 @@ export function longBlocks(info, added, before = [], opts = {}) {
         });
     }
     return out;
+}
+
+/**
+ * The comment blocks over the limit in and above the functions of `text` that have a line in `changed`: old ones too, which
+ * the gate leaves alone.
+ */
+export function longInFunctions(path, text, changed, cuts = []) {
+    const lang = langOf(path);
+    const info = lexSource(text, lang);
+    const lineOf = (offset) => text.slice(0, offset).split("\n").length;
+    const functions = lang === "rs" ? rustFunctions(rustCode(text)) : tsFunctions(maskTs(text, { jsx: path.endsWith(".tsx") }));
+    const inside = new Set();
+    for (const f of functions) {
+        const end = lineOf(f.end);
+        let first = lineOf(f.start);
+        const above = (l) => l && ((l.text.trim() && !l.code) || l.attribute);
+        const lines = text.split("\n");
+        while (first > 1 && above({ ...info.lines[first - 2], attribute: /^\s*#\[/.test(lines[first - 2]) })) first--;
+        const range = Array.from({ length: end - first + 1 }, (_, i) => first + i);
+        if (range.some((n) => changed.has(n)) || cuts.some((n) => n >= first && n < end)) for (const n of range) inside.add(n);
+    }
+    return commentBlocks(info)
+        .filter((b) => !b.top && inside.has(b.rows[0].line))
+        .map((b) => ({ line: b.rows[0].line, ...blockSize(b.rows) }))
+        .filter((b) => b.lines > LIMITS.lines || b.chars > LIMITS.chars);
 }
 
 /** A generator's own mark, not a sentence about generating. */
@@ -1040,6 +1021,24 @@ function runCodeEqual(base) {
     return 0;
 }
 
+/** Lists the long comments in the functions this branch changes: whoever changes a function shortens them. */
+function runLong() {
+    const mb = mergeBaseWith(process.env.GITHUB_BASE_REF || "main");
+    if (!mb) return 0;
+    let found = 0;
+    const { added, hunks } = parseDiff(git("diff", "-U0", "--no-color", "-M", mb, "--", "*.ts", "*.tsx", "*.rs"));
+    for (const [file, lines] of added) {
+        const cuts = hunks.filter((h) => h.newFile === file && !h.added.length).map((h) => h.at);
+        const text = isSourcePath(file) && (lines.size || cuts.length) ? readWorking(file) : null;
+        for (const b of text === null ? [] : longInFunctions(file, text, lines, cuts)) {
+            console.log(`${file}:${b.line}: ${b.lines} lines, ${b.chars} characters`);
+            found++;
+        }
+    }
+    console.log(`${found} long comment(s) in the functions this branch changes${found ? ' (CONTRIBUTING.md "Comments", rule 5)' : ""}.`);
+    return 0;
+}
+
 function runReport() {
     const files = git("ls-files", "--", "*.ts", "*.tsx", "*.rs").split("\n").filter(isSourcePath);
     const agg = {};
@@ -1077,10 +1076,11 @@ function runReport() {
 
 function main(argv) {
     if (argv.includes("--help") || argv.includes("-h")) {
-        console.log("usage: check-comment-hygiene.mjs [--report | --dead-refs [--json] | --code-equal <base>]");
+        console.log("usage: check-comment-hygiene.mjs [--report | --long | --dead-refs [--json] | --code-equal <base>]");
         return 0;
     }
     if (argv.includes("--report")) return runReport();
+    if (argv.includes("--long")) return runLong();
     if (argv.includes("--dead-refs")) return runDeadRefs(argv.includes("--json"));
     const k = argv.indexOf("--code-equal");
     if (k !== -1) {
