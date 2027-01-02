@@ -644,6 +644,24 @@ describe("a transcript that srv rewrote, when a read fails or a record had no pl
         expect(h.cursor.position()).toEqual({ stream: G, gen: "g2", next: 4 });
     });
 
+    it("is followed after an answer without its place, and a file that never has it is not asked for ever", async () => {
+        const h = pane({ gen: "g1", next: 3 }, () => false);
+        const was = h.disk.was.g1;
+        delete h.disk.was.g1;
+        h.cursor.observeCount(4, G, "g2");
+        await flush();
+        h.disk.was.g1 = was;
+        h.cursor.observeCount(4, G, "g2");
+        await flush();
+        expect(h.delivered).toEqual(["typed there", "answer", "ok"]);
+
+        const other = pane({ gen: "g0", next: 3 }, () => false);
+        for (let i = 0; i < 10; i++) other.cursor.observeCount(4, G, "g2");
+        await flush();
+        expect(other.delivered).toEqual([]);
+        expect(other.reads).toHaveLength(6); // three times, two lines each
+    });
+
     it.each(["an event", "a count"])("is followed again once %s has placed what came after a record without a place", async (by) => {
         const h = harness({ lines: ["hello", "f1", "f2"] });
         h.cursor.settle({ stream: G, gen: "g1", next: 2 });

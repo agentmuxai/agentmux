@@ -106,6 +106,8 @@ import type { TranscriptCursorStats } from "@/app/agent-model/transcript-stats";
  * the next load, rather than parsing thousands of lines at once.
  */
 export const GAP_FILL_MAX_LINES = 5_000;
+/** So often a generation is asked for the pinned place. Not once: srv gives the same answer when it can't read its maps for a moment. */
+const MAX_MISSES = 3;
 /** Lines per read while filling a gap. */
 const GAP_FILL_CHUNK_LINES = 1_000;
 
@@ -146,8 +148,8 @@ export class TranscriptCursor {
     private batching = false;
     /** A drain has been asked of `wake` and has not run yet. */
     private wakeAsked = false;
-    /** The generation the pinned place could not be found in: it is not asked for again. */
-    private notFoundIn: string | null = null;
+    /** How often in a row the pinned place was not found in `gen`. */
+    private missed = { gen: "", times: 0 };
     /** A record of the stream was delivered without its place, so what follows `next` may be on screen already. */
     private placeUnsure = false;
     readonly stats: TranscriptCursorStats = {
@@ -516,10 +518,10 @@ export class TranscriptCursor {
 
     /** Whether the pin could be moved to generation `gen` of its transcript. */
     private async followTo(pin: CursorPin, gen: string): Promise<boolean> {
-        if (this.placeUnsure || this.notFoundIn === gen) return false;
+        if (this.placeUnsure || (this.missed.gen === gen && this.missed.times >= MAX_MISSES)) return false;
         const mine = await this.pinNow(pin); // a failed read is tried again with the next count
         if (this.disposed || this.pin !== pin) return false;
-        if (!mine) this.notFoundIn = gen;
+        if (!mine) this.missed = { gen, times: this.missed.gen === gen ? this.missed.times + 1 : 1 };
         // Another than asked for: the count is an old one, or there is a newer file by now.
         if (mine?.gen !== gen) return false;
         this.follow(mine);
