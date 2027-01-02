@@ -406,24 +406,29 @@ async fn a_quit_returns_what_the_window_still_held_and_nothing_that_was_sent() {
     assert_eq!(state.mstore.input_draft_get("uid-r").unwrap().as_deref(), Some("waiting first\n\nwaiting second"));
 }
 
-/// macOS Dock Quit closes no window, so app exit is the only thing that reads the queue. What is held for an outage is not
+/// macOS Dock Quit closes no window, so app exit is the only thing that reads the queues. What is held for an outage is not
 /// its business: that stays on the block and is sent after the next start.
 #[tokio::test]
 async fn a_quit_that_closes_no_window_still_returns_what_was_queued() {
+    use crate::sagas::agent_teardown::{run, Policy};
     use crate::sagas::queued_copy::{blocks, keep};
     let state = test_state();
     define_agent(&state);
     let block = block_holding(&state, serde_json::json!([{ "id": "h1", "text": "held", "heldAt": 1 }]));
-    keep(&block, "m1", Typed { text: "queued".into(), ..Default::default() });
+    let left = std::sync::Arc::new(std::sync::Mutex::new(vec!["given, never begun".to_string()]));
+    let queue = Queue(block.clone(), std::sync::Mutex::new(vec!["in srv's queue".into()]), left, Default::default());
+    blockcontroller::register_controller(&block, std::sync::Arc::new(queue));
+    keep(&block, "m1", Typed { text: "in the window".into(), ..Default::default() });
 
-    return_queued_at_quit(&state, &block);
+    across_app_exit(&state, std::slice::from_ref(&block), async {}).await;
     assert_eq!(state.mstore.input_draft_get("uid-r").unwrap(), None, "no quit: the page still has it");
     assert!(blocks().contains(&block));
 
     let quit = serde_json::json!({ "saved_for": "quit", "saved_at_ms": agentmux_common::time::now_ms() });
     crate::server::service::session_restore::save_last_session_snapshot(&state.mstore, quit);
-    return_queued_at_quit(&state, &block);
-    assert_eq!(state.mstore.input_draft_get("uid-r").unwrap().as_deref(), Some("queued"));
+    across_app_exit(&state, std::slice::from_ref(&block), async { drop(run(&state, &block, Policy::app_exit()).await) }).await;
+    let draft = state.mstore.input_draft_get("uid-r").unwrap();
+    assert_eq!(draft.as_deref(), Some("given, never begun\n\nin srv's queue\n\nin the window"));
     assert!(!blocks().contains(&block));
     assert_eq!(held_input::held_typed(&state.mstore.get::<Block>(&block).unwrap().unwrap().meta).len(), 1);
 }

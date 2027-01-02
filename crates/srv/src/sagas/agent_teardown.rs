@@ -404,8 +404,6 @@ pub async fn app_exit(state: &AppState) -> usize {
     // And what they left running in the background, which goes with their panes. A stop with no window has no
     // quit save to record it.
     crate::backend::background_work::record_stopping().await;
-    // Before the close: the queue goes with the controller.
-    ids.iter().for_each(|id| super::return_typed::return_queued_at_quit(state, id));
     let all_closed = async {
         run_many(state, &ids, Policy::app_exit()).await;
         // And every close already in flight: its controller has left the
@@ -414,11 +412,12 @@ pub async fn app_exit(state: &AppState) -> usize {
         CLOSES.close();
         CLOSES.wait().await;
     };
-    if tokio::time::timeout(cap, all_closed).await.is_err() {
-        tracing::warn!(agents = ids.len(), "app exit: teardown hit the cap; the launcher's backstop takes the rest");
-    }
-    // And for a pane with no controller left, whose window never closed.
-    super::queued_copy::blocks().iter().for_each(|id| super::return_typed::return_queued_at_quit(state, id));
+    let capped = async {
+        if tokio::time::timeout(cap, all_closed).await.is_err() {
+            tracing::warn!(agents = ids.len(), "app exit: teardown hit the cap; the launcher's backstop takes the rest");
+        }
+    };
+    super::return_typed::across_app_exit(state, &ids, capped).await;
     // The person's terminals are closed too: their programs with windows go on after the app (`left_running`).
     release_persons_terminals(state);
     // The kill tasks run taskkill/killpg asynchronously; give them a brief

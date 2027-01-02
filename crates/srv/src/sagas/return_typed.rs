@@ -66,17 +66,36 @@ pub(crate) fn return_waiting_typed(state: &AppState, block_id: &str) -> Returned
     returned
 }
 
-/// For app exit. A quit can end the app without closing any window (macOS Dock Quit), so what was queued for `block_id`
-/// goes into the agent's draft here. Nothing unless a quit is under way: a srv that restarts under a page that stays leaves
-/// the page to send it. What is held for an outage stays on its block, for the next start to send.
-pub(crate) fn return_queued_at_quit(state: &AppState, block_id: &str) {
-    if !crate::server::service::session_closed::quit_under_way(&state.mstore) {
-        return;
+/// Runs app exit's `teardown` of the panes `ids`. A quit can end the app without closing any window (macOS Dock Quit), so
+/// what waits for their agents goes into their drafts here: the queues before the teardown takes the controllers, and after it
+/// what each process was given and never began with. Nothing is taken unless a quit is under way, as a srv that restarts under
+/// a page that stays leaves the page to send. What is held for an outage stays on its block, for the next start to send.
+pub(crate) async fn across_app_exit(state: &AppState, ids: &[String], teardown: impl std::future::Future<Output = ()>) {
+    let waited: Vec<_> = ids.iter().filter_map(|id| Some((id, return_queued_at_quit(state, id)?))).collect();
+    teardown.await;
+    for (id, (ctrl, waited)) in waited {
+        // A teardown that hit its cap can leave the process running: don't wait on it.
+        let left = return_left_by_process(state, id, ctrl, waited);
+        if tokio::time::timeout(LEFT_WAIT, left).await.is_err() {
+            tracing::warn!(block_id = %id, "app exit: didn't learn what the agent's process never began with");
+        }
     }
-    let Some(block) = state.mstore.get::<Block>(block_id).ok().flatten() else { return };
-    let queued = crate::backend::blockcontroller::get_controller(block_id).map(|c| c.take_waiting_typed()).unwrap_or_default();
+    // And for a pane with no controller, whose window never closed.
+    super::queued_copy::blocks().iter().for_each(|id| drop(return_queued_at_quit(state, id)));
+}
+
+const LEFT_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// The controller and what was saved of its queue and the window's; `None` with no quit under way.
+fn return_queued_at_quit(state: &AppState, block_id: &str) -> Option<(Option<Arc<dyn Controller>>, Returned)> {
+    if !crate::server::service::session_closed::quit_under_way(&state.mstore) {
+        return None;
+    }
+    let block = state.mstore.get::<Block>(block_id).ok().flatten()?;
+    let ctrl = crate::backend::blockcontroller::get_controller(block_id);
+    let queued = ctrl.as_ref().map(|c| c.take_waiting_typed()).unwrap_or_default();
     let messages = gather(queued, super::queued_copy::take(block_id), Vec::new());
-    save(&state.mstore, &meta_get_string(&block.meta, "agentId", ""), &messages, "");
+    Some((ctrl, save(&state.mstore, &meta_get_string(&block.meta, "agentId", ""), &messages, "").returned))
 }
 
 /// `ctrl` was on `block_id` and its process is gone: what that was given and never began with goes into the agent's draft too. It
