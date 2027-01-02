@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
     sample: vi.fn(),
-    openPane: vi.fn(async () => undefined),
+    openTower: vi.fn(async () => undefined),
     gfx: { classification: "hardware", renderer: "NVIDIA GeForce RTX 4070" } as {
         classification: string;
         renderer: string;
@@ -17,7 +17,7 @@ const h = vi.hoisted(() => ({
 
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { GpuSampleCommand: h.sample } }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
-vi.mock("@/app/store/palette-open-pane", () => ({ openPane: h.openPane }));
+vi.mock("@/app/store/block-component-registry", () => ({ openOrFocusPaneByView: h.openTower }));
 vi.mock("@/util/gpuutil", () => ({ getGpuInfo: () => h.gfx }));
 vi.mock("@/app/element/anchored-popover", () => ({
     AnchoredPopover: (p: { class?: string; role?: JSX.HTMLAttributes<HTMLDivElement>["role"]; children?: JSX.Element }) => (
@@ -62,7 +62,7 @@ const mount = (busy: number | null = 12) => render(() => <GpuPanel anchor={null}
 
 beforeEach(() => {
     h.sample.mockReset();
-    h.openPane.mockClear();
+    h.openTower.mockClear();
     h.gfx.classification = "hardware";
 });
 afterEach(cleanup);
@@ -105,7 +105,8 @@ describe("the GPU panel", () => {
         expect(container.querySelectorAll("button.gpu-process").length).toBe(1);
         fireEvent.click(container.querySelector(".gpu-process-own")!);
         expect(onClose).toHaveBeenCalled();
-        expect(h.openPane).toHaveBeenCalledWith({
+        // The open Tower is brought back, though Tower itself opens a new pane on each click.
+        expect(h.openTower).toHaveBeenCalledWith("tower", {
             meta: { view: "tower", "tower:view": "processes", "tower:only": "agentmux" },
         });
     });

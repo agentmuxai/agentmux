@@ -10,7 +10,7 @@
 
 import { AnchoredPopover, type PopoverAnchor } from "@/app/element/anchored-popover";
 import { t } from "@/app/i18n/i18n";
-import { openPane } from "@/app/store/palette-open-pane";
+import { openOrFocusPaneByView } from "@/app/store/block-component-registry";
 import { getGpuInfo } from "@/util/gpuutil";
 import { type JSX } from "solid-js";
 import { createGpuSample } from "./gpu-panel-state";
@@ -28,7 +28,8 @@ interface GpuPanelProps {
 function openTower(): void {
     // Tower's own keys are not in the typed meta: it reads them as it does a restored pane's.
     const meta: Record<string, unknown> = { view: "tower", "tower:view": "processes", "tower:only": "agentmux" };
-    void openPane({ meta: meta as BlockDef["meta"] });
+    // A Tower already open is brought back: a click on a status readout must not pile up panes.
+    void openOrFocusPaneByView("tower", { meta: meta as BlockDef["meta"] });
 }
 
 export const GpuPanel = (props: GpuPanelProps): JSX.Element => {

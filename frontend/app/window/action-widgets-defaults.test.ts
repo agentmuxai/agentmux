@@ -88,7 +88,7 @@ describe("the singleton flag in the default widget config", () => {
 
     it("marks the management panes", () => {
         expect(keys(flagged)).toEqual(
-            ["atlas", "audit", "connectors", "drone", "factory", "help", "kanban", "memory", "settings", "swarm", "toolchain", "tower", "vault"].sort()
+            ["atlas", "audit", "connectors", "drone", "factory", "help", "kanban", "memory", "settings", "swarm", "toolchain", "vault"].sort()
         );
     });
 
@@ -105,7 +105,7 @@ describe("the singleton flag in the default widget config", () => {
     });
 
     it("leaves the work panes opening a new pane each time", () => {
-        for (const key of ["agent", "terminal", "browser", "editor", "files", "sysinfo", "discord", "slack"]) {
+        for (const key of ["agent", "terminal", "browser", "editor", "files", "sysinfo", "tower", "discord", "slack"]) {
             expect(wmap[`defwidget@${key}`]?.singleton, key).toBeUndefined();
         }
     });
