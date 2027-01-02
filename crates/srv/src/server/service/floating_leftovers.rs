@@ -6,10 +6,11 @@
 
 use std::collections::HashSet;
 
+use agentmux_common::{LayoutNode, LayoutNodeData};
 use serde_json::{json, Value};
 
 use super::redock_origin::{self, OriginRecord};
-use crate::backend::obj::{meta_get_bool, meta_get_string, Block, Tab, Workspace};
+use crate::backend::obj::{meta_get_bool, meta_get_string, Block, LayoutState, Tab, Workspace};
 use crate::backend::service::WebCallType;
 use crate::backend::storage::store::Store;
 use crate::server::AppState;
@@ -51,14 +52,29 @@ fn home(store: &Store, block: &Block, main: &str, shown: &HashSet<String>) -> Op
     Some((tab, main.to_string()))
 }
 
+fn first_leaf(node: LayoutNode) -> Option<LayoutNodeData> {
+    node.data.or_else(|| node.children.into_iter().find_map(first_leaf))
+}
+
+/// The panes of floating tab `tab_id` in the order its layout shows them, and the one on show.
+fn stack_of(store: &Store, tab_id: &str, blocks: &[Block]) -> (Vec<String>, String) {
+    let all: Vec<String> = blocks.iter().map(|b| b.oid.clone()).collect();
+    let layout = store.get::<Tab>(tab_id).ok().flatten().and_then(|t| store.get::<LayoutState>(&t.layoutstate).ok().flatten());
+    let leaf = layout.and_then(|l| l.rootnode).and_then(first_leaf).unwrap_or_default();
+    let mut ids: Vec<String> = leaf.block_stack.iter().filter(|id| all.contains(id)).cloned().collect();
+    ids.extend(all.iter().filter(|id| !leaf.block_stack.contains(id)).cloned());
+    let on_show = if ids.contains(&leaf.block_id) { leaf.block_id } else { ids[0].clone() };
+    (ids, on_show)
+}
+
 /// Dock the panes of `tab_id` in floating workspace `ws_id` as one pane of `target`, without taking the focus.
 async fn dock(state: &AppState, ws_id: &str, tab_id: &str, blocks: &[Block], target: (String, String)) {
-    let ids: Vec<&str> = blocks.iter().map(|b| b.oid.as_str()).collect();
+    let (ids, on_show) = stack_of(&state.mstore, tab_id, blocks);
     let (target_tab, target_ws) = target;
     // `RedockFloatingPane`: no drop target, not as a tab, all of the stack, not by the origin record, quietly.
     let args = vec![
         json!(ids[0]), json!(tab_id), json!(ws_id), json!(target_tab), json!(target_ws),
-        Value::Null, Value::Null, json!(false), json!(ids), json!(ids[0]), json!(false), json!(true),
+        Value::Null, Value::Null, json!(false), json!(ids), json!(on_show), json!(false), json!(true),
     ];
     let call = WebCallType { service: "window".to_string(), method: "RedockFloatingPane".to_string(), uicontext: None, args };
     let ret = super::tear_off::handle_redock_floating_pane(state, &call).await;

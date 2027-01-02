@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use super::{note_floater, settle};
 use crate::backend::obj::{Tab, Window, Workspace};
 use crate::backend::service::WebCallType;
+use crate::server::service::layout_helpers::setup_torn_off_stack_layout;
 use crate::server::service::session_closed::{closed_entries, list_orphaned};
 use crate::server::service::window_create::handle_create_window;
 use crate::server::pane_openers::record_floating;
@@ -55,6 +56,28 @@ async fn a_floating_pane_a_quit_left_goes_back_to_its_tab_and_is_no_closed_windo
     assert!(in_tab(&state, &tab, &block), "on screen at the quit: it comes back, in its tab");
     assert!(state.mstore.get::<Workspace>(&floating).unwrap().is_none());
     assert!(!listed(&state, &floating));
+}
+
+#[tokio::test]
+async fn a_docked_back_stack_keeps_its_order_and_the_tab_on_show() {
+    let state = test_state();
+    let (ws, tab) = main_window(&state, "main").await;
+    let (first, floating) = floated(&state, &ws, &tab, json!({ "view": "editor" })).await;
+    let floating_tab = state.mstore.get::<Workspace>(&floating).unwrap().unwrap().tabids[0].clone();
+    let meta = json!({ "view": "term" });
+    let second = crate::server::service::create_block_in_tab(&state, &floating_tab, meta, "test").await.unwrap();
+    // The later tab moved to the front of the pane, the earlier one on show.
+    let members = [second.clone(), first.clone()];
+    setup_torn_off_stack_layout(&state, &floating_tab, &first, &members).await.unwrap();
+
+    settle(&state, &ws).await;
+
+    let srv = state.srv_state.lock().await;
+    let root = srv.tabs[&tab].rootnode.as_ref().expect("target tree");
+    let leaf = crate::backend::layout::find_leaf_containing_block(root, &first);
+    let pane = leaf.and_then(|n| n.data.as_ref()).expect("docked pane");
+    assert_eq!(pane.block_stack, members);
+    assert_eq!(pane.block_id, first);
 }
 
 #[tokio::test]
