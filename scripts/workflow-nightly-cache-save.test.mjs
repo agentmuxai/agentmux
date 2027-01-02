@@ -111,7 +111,7 @@ describe("ci-nightly-build.yml: the Windows test legs", () => {
         expect(job).toMatch(/exclude:\n {10}- os: windows-latest\n {12}mode: test\n/);
         expect(job).toMatch(/- os: windows-latest\n {12}mode: test\n {12}group: srv/);
         expect(job).toMatch(/- os: windows-latest\n {12}mode: test\n {12}group: rest/);
-        expect(step(job, "cargo test --workspace")).toMatch(/matrix\.os == 'ubuntu-latest'/);
+        expect(step(job, "cargo nextest (Linux, the whole workspace)")).toMatch(/matrix\.os == 'ubuntu-latest'/);
     });
 
     it("cuts each leg's steps before the job", () => {

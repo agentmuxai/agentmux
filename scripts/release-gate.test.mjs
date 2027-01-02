@@ -8,7 +8,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { NIGHTLY_EXCEPTIONS, VERSION_FILES, evaluateGate, main, nightlyException, parseVersions, pickPushRun, suiteProofArgs } from "./release-gate.mjs";
+import { NIGHTLY_JOB, VERSION_FILES, evaluateGate, main, parseVersions, pickPushRun, suiteProofArgs } from "./release-gate.mjs";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 const VERSION = "0.60.3";
@@ -362,7 +362,7 @@ function runOf(job, stepName) {
     return undefined;
 }
 
-describe("check 7: the nightly's one-process tests", () => {
+describe("check 7: the nightly's Linux tests", () => {
     const job = (conclusion, hour) => ({ status: conclusion ? "completed" : "in_progress", conclusion, completedAt: hour && `2026-01-01T0${hour}:00:00Z` });
 
     it("stops a release on a red or missing result, and the publish job asks", () => {
@@ -374,31 +374,22 @@ describe("check 7: the nightly's one-process tests", () => {
     });
 });
 
-describe("check 7: a listed one-release exception", () => {
-    const entry = NIGHTLY_EXCEPTIONS[0];
-    const red = [{ status: "completed", conclusion: "failure", completedAt: "2026-01-01T01:00:00Z" }];
-    const green = [{ status: "completed", conclusion: "success", completedAt: "2026-01-01T01:00:00Z" }];
-    const pick = (over) => nightlyException({ tag: entry.tag, sha: entry.sha, nightlyJobs: red, suiteJobs: green, ...over });
+describe("check 7: the job the gate names is the nightly's", () => {
+    const nightly = jobsOf(workflow("ci-nightly-build.yml"))["build-and-test"];
 
-    it("excuses the listed tag, commit and job while the release suite is green", () => {
-        expect(pick({})).toBe(entry);
-        const listed = [{ ...entry, tag: `v${VERSION}`, sha: SHA }];
-        const r = evaluateGate(good({ requireNightly: true, nightlyJobs: red, suiteJobs: green, exceptions: listed }));
-        expect(r.ok).toBe(true);
-        expect(r.exception.fix).toBe(entry.fix);
+    it("is the name the workflow gives its ungrouped ubuntu test leg", () => {
+        const template = "cargo ${{ matrix.mode }} (${{ matrix.os }}${{ matrix.group && format(', {0}', matrix.group) || '' }})";
+        expect(nightly.startsWith(`    name: ${template}\n`)).toBe(true);
+        expect(nightly).toMatch(/os: \[windows-latest, ubuntu-latest\]/);
+        expect(nightly).not.toMatch(/- os: ubuntu-latest/);
+        expect(NIGHTLY_JOB).toBe("cargo test (ubuntu-latest)");
     });
 
-    it.each([
-        ["another tag", { tag: "v0.60.106" }],
-        ["another commit", { sha: SHA }],
-        ["another job", { exceptions: [{ ...entry, job: "cargo test (windows-latest, srv)" }] }],
-        ["a red suite", { suiteJobs: red }],
-        ["a suite that could not be read", { suiteJobs: undefined }],
-        ["a suite with no result", { suiteJobs: [] }],
-        ["a nightly with no result", { nightlyJobs: [] }],
-        ["a nightly that could not be read", { nightlyJobs: undefined }],
-    ])("refuses %s", (_name, over) => {
-        expect(pick(over)).toBeNull();
+    it("runs one process per test over the whole workspace, agentmux-cef's authfile tests and the doctests included", () => {
+        const run = runOf(nightly, "cargo nextest (Linux, the whole workspace)");
+        expect(run).toContain("cargo nextest run --workspace --features agentmux-cef/test-authfile ");
+        expect(run).toContain("cargo test --doc --workspace ");
+        expect(run).not.toMatch(/--exclude|--test-threads/);
     });
 });
 
