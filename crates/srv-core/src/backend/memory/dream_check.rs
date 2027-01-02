@@ -25,7 +25,9 @@ use serde_json::Value;
 
 use super::dream_index::{is_index, links};
 use super::dream_index_repair::{srv_lines, with_new};
+use super::dream_guard::{flag_of, losing};
 use super::dream_invariants::{after, enforce, says_done, Refusal};
+use super::pollination_pointer::is_pointer;
 use super::dream_proposal::{label, needs_person, split_answer, MemoryFile, MIN_QUOTE_CHARS};
 use crate::backend::storage::dreams::{op, DreamOp};
 
@@ -374,8 +376,12 @@ pub fn decide(files: &[MemoryFile], omitted: &[String], ops: Vec<DreamOp>, own: 
     }
     approved.extend_from_slice(own);
     let (mut kept, more) = enforce(files, omitted, approved)?;
-    kept.retain(|k| own.iter().all(|o| o.id != k.id));
+    // Again on what is left: a refused operation may have held what another takes out.
+    let excused = |o: &DreamOp| own.iter().any(|x| x.id == o.id) || is_pointer(&o.filename, &o.new_text);
+    let lost = losing(files, omitted, &kept, excused);
+    kept.retain(|k| own.iter().all(|o| o.id != k.id) && lost.iter().all(|(id, _)| *id != k.id));
     refused.extend(more.into_iter().filter(|r| own.iter().all(|o| o.id != r.op_id)));
+    refused.extend(lost.into_iter().map(|(op_id, lost)| Refusal { op_id, why: flag_of(&lost) }));
     Ok((kept, refused))
 }
 

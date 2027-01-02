@@ -46,15 +46,18 @@ pub fn pointer_note(file: &str, text: &str, receiver_name: &str, receiver_note: 
     Ok(format!("---\nname: {title}\ndescription: {subject}\nmetadata:\n  type: {kind}\n---\n{subject}: now held by {who}, note {held_in}.\n"))
 }
 
+/// Whether `text` is exactly what `pointer_note` writes: the line is read back and the note rebuilt from it.
+pub fn is_pointer(file: &str, text: &str) -> bool {
+    let line = body_of(text).lines().last().and_then(|l| l.rsplit_once(": now held by "));
+    let held = line.and_then(|(_, held)| held.strip_suffix('.')?.rsplit_once(", note "));
+    held.is_some_and(|(who, held_in)| pointer_note(file, text, who, held_in).is_ok_and(|built| built == text))
+}
+
 /// A pointer srv wrote, written again for the receiver's name and note as they are now (§6.2: a rename makes the line stale). Only
-/// a note that is exactly what `pointer_note` writes is touched: the line is read back, the note is rebuilt from it, and the two
-/// must be the same text, so a note anyone edited since (or one that holds its fact again) is never rewritten here. `None` when
-/// the note is not such a pointer, or the line already says what it should.
+/// an exact pointer is touched ([`is_pointer`]), so a note anyone edited since is never rewritten here. `None` when it is not
+/// one, or the line already says what it should.
 pub fn refreshed(file: &str, text: &str, receiver_name: &str, receiver_note: &str) -> Option<String> {
-    let line = body_of(text).lines().last()?;
-    let (_, held) = line.rsplit_once(": now held by ")?;
-    let (who, held_in) = held.strip_suffix('.')?.rsplit_once(", note ")?;
-    if pointer_note(file, text, who, held_in).ok()? != text {
+    if !is_pointer(file, text) {
         return None;
     }
     let now = pointer_note(file, text, receiver_name, receiver_note).ok()?;

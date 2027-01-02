@@ -28,6 +28,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::dream_check::{self, Verdict};
 use super::dream_index_repair;
+use super::dream_guard;
 use super::dream_invariants;
 use super::dream_prompt::{self, Built, Caps, Input, Refused};
 use super::dream_proposal::{self, Context, MemoryFile, Source};
@@ -485,6 +486,8 @@ fn judge(pass: &Pass<'_>, built: &Built, omitted: &[String], answer_text: &str) 
     }
     let mut pointed = Vec::new();
     if let Ok(o) = &mut checked {
+        // Before the pointers, which take a fact out on purpose: a receiver holds it.
+        dream_guard::flag_losses(&built.included, omitted, &mut o.ops);
         let p = pollination_pointer::plan(pass.pointers, pass.dream_id, o.ops.len() + o.dropped.len(), &touched_by(&o.ops), &ctx);
         o.ops.extend(p.ops);
         pointed = p.linked;
