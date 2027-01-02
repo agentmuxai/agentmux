@@ -622,4 +622,5 @@ async fn a_start_that_waits_for_admission_leaves_an_agent_stopped_meanwhile_alon
     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
     let now = desired_of(&state.mstore.get::<crate::backend::obj::Block>(&block).unwrap().unwrap());
     assert_eq!(now.as_deref(), Some(DESIRED_STOPPED), "the person stopped it while it waited");
+    assert!(blockcontroller::get_controller(&block).is_none(), "and nothing was started for it");
 }

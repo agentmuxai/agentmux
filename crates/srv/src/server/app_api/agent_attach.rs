@@ -303,6 +303,15 @@ tokio::task_local! {
     pub(crate) static UNLESS_STOPPED_SINCE: u64;
 }
 
+/// Refuses a start a message asked for when a stop was decided since it looked: asked before anything is started.
+fn stopped_while_it_waited(block_id: &str) -> Result<(), String> {
+    let stopped = UNLESS_STOPPED_SINCE.try_with(|since| stopped_at_ms(block_id).is_some_and(|at| at >= *since));
+    match stopped.unwrap_or(false) {
+        true => Err("not started: the agent was stopped while its start waited".to_string()),
+        false => Ok(()),
+    }
+}
+
 /// A start under way records the agent as wanted running. One a message asked for is refused when a stop was decided
 /// since it looked: it may have waited for its turn at admission.
 pub(super) fn record_start(state: &AppState, block_id: &str) -> Result<(), String> {
@@ -326,6 +335,7 @@ fn start_in_place(
     block_id: &str,
     tab_id: &str,
 ) -> Result<(), String> {
+    stopped_while_it_waited(block_id)?;
     ensure_controller(state, agent, provider, block_id, tab_id)?;
     record_start(state, block_id)
 }
