@@ -96,16 +96,15 @@ impl RunLedger {
         self.jobs.get()?.cron_get(id).ok().flatten()
     }
 
-    pub fn interrupt_block(&self, block_id: &str) {
+    pub fn interrupt_block(&self, block_id: &str, run_id: &str) {
         if block_id.is_empty() {
             return;
         }
         match self.interrupt.get() {
             Some(f) => f(block_id),
             None => {
-                let sigint = crate::backend::blockcontroller::BlockInputUnion::signal("SIGINT");
                 if let Some(ctrl) = crate::backend::blockcontroller::get_controller(block_id) {
-                    if let Err(e) = ctrl.send_input(sigint, None) {
+                    if let Err(e) = ctrl.interrupt_for_job(run_id) {
                         tracing::warn!(block_id, error = %e, "jobs: couldn't interrupt a run's turn");
                     }
                 }
@@ -326,7 +325,7 @@ impl RunLedger {
         if super::held::with_agent(run) {
             self.call_back.get().iter().for_each(|call_back| call_back(&run.id));
         } else if !run.cost_partial {
-            self.interrupt_block(&run.block_id);
+            self.interrupt_block(&run.block_id, &run.id);
         }
     }
 

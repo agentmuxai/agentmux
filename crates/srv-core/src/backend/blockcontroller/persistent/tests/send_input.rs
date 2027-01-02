@@ -4443,3 +4443,32 @@ async fn a_permission_request_is_answered_while_the_lines_before_it_are_still_to
     assert_eq!(stored.len(), 3, "every other line goes to the store, in order: {stored:?}");
     assert!(stored[2].contains("result"));
 }
+
+/// A job's interrupt is no person's Stop: while the program starts, only its run's message ends.
+#[test]
+fn a_jobs_interrupt_during_a_start_ends_only_its_runs_message() {
+    use crate::backend::blockcontroller::Controller;
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd, Undelivered};
+    let c = controller();
+    let line = crate::backend::attachments::prompt::claude_user_line("x".to_string(), Vec::new());
+    let message = |run: &str| {
+        let (copy, ticket) = QueuedCopy::new();
+        if !run.is_empty() {
+            copy.set_job_run(run);
+        }
+        let mut origin = MessageOrigin::from_sender("a-sender");
+        origin.copy = copy;
+        (RecordOrigin::new(origin), ticket)
+    };
+    let [(job, job_end), (other, other_end)] = [message("run-1"), message("")];
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.spawning_in_progress = true;
+        inner.sent.keep(&line, &job, None, 1);
+        inner.sent.keep(&line, &other, None, 2);
+    }
+    c.interrupt_for_job("run-1").unwrap();
+    assert_eq!(job_end.end(), Some(QueuedEnd::Undelivered(Undelivered::Stopped)));
+    assert_eq!(other_end.end(), Some(QueuedEnd::Again { counted: false }));
+}

@@ -433,6 +433,11 @@ pub trait Controller: Send + Sync {
         self.send_input(BlockInputUnion::signal("SIGINT"), None)
     }
 
+    /// A job's time limit, cap or replacement ends the turn of its run `run_id`. Not a person's Stop.
+    fn interrupt_for_job(&self, _run_id: &str) -> Result<(), String> {
+        self.send_input(BlockInputUnion::signal("SIGINT"), None)
+    }
+
     /// [`Self::interrupt_turn`], for a turn the Supervisor found stuck: a controller that records why it ended the turn says
     /// so as the Supervisor's, and answers `Err` when no turn is in flight.
     fn interrupt_stuck_turn(&self) -> Result<(), String> {

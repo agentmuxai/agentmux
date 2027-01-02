@@ -10,8 +10,8 @@ drone_id?: string,
  */
 source?: string, 
 /**
- * `all` (default), `failing`, `running`, or a result word (done, failed, cancelled, waiting, needs_attention, skipped,
- * missed, pending, lost).
+ * `all` (default), `failing`, `running`, or a result word (done, failed, cancelled, stopped, replaced, waiting,
+ * needs_attention, skipped, missed, pending, lost, passed_on).
  */
 result?: string, limit?: number, 
 /**

@@ -22,7 +22,7 @@ use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::COMMAND_RUNS_LIST;
 use crate::backend::storage::cron::CronJob;
 use crate::backend::storage::drone_store::DroneStore;
-use crate::backend::storage::job_runs::{reason, state, JobFlag, JobRun};
+use crate::backend::storage::job_runs::{infra, reason, state, JobFlag, JobRun};
 use crate::drone::types::{DroneDefinition, DroneTrigger};
 use crate::server::app_api::jobs::DroppedEvents;
 use crate::server::AppState;
@@ -43,8 +43,8 @@ pub struct RunsListRequest {
     #[serde(default)]
     #[ts(optional)]
     pub source: Option<String>,
-    /// `all` (default), `failing`, `running`, or a result word (done, failed, cancelled, waiting, needs_attention, skipped,
-    /// missed, pending, lost).
+    /// `all` (default), `failing`, `running`, or a result word (done, failed, cancelled, stopped, replaced, waiting,
+    /// needs_attention, skipped, missed, pending, lost, passed_on).
     #[serde(default)]
     #[ts(optional)]
     pub result: Option<String>,
@@ -87,8 +87,8 @@ pub struct RunRow {
     #[serde(flatten)]
     #[ts(flatten)]
     pub run: JobRun,
-    /// `running`, `done`, `failed`, `cancelled`, `waiting`, `needs_attention`, `skipped`, `missed`, `pending` or `lost`.
-    #[ts(type = r#""running" | "done" | "failed" | "cancelled" | "waiting" | "needs_attention" | "skipped" | "missed" | "pending" | "lost""#)]
+    /// `running`, `done`, `failed`, `cancelled`, `stopped`, `replaced`, `waiting`, `needs_attention`, `skipped`, `missed`, `pending`, `lost` or `passed_on`.
+    #[ts(type = r#""running" | "done" | "failed" | "cancelled" | "stopped" | "replaced" | "waiting" | "needs_attention" | "skipped" | "missed" | "pending" | "lost" | "passed_on""#)]
     pub result: String,
     /// The run is a failure worth showing (verdict::run_failed).
     pub failing: bool,
@@ -153,8 +153,19 @@ pub(crate) fn ended_pending(run: &JobRun) -> Option<&'static str> {
     })
 }
 
+/// Stopped by a person, or replaced by the job's next run, and no failure: a result of its own.
+fn cut_short(run: &JobRun) -> Option<&'static str> {
+    if run.ended_at_ms.is_none() || verdict::run_failed(run) || !matches!(run.outcome.as_str(), "" | "unknown") {
+        return None;
+    }
+    if run.reason == reason::STOPPED {
+        return Some("stopped");
+    }
+    (run.reason == reason::OVERLAP && run.infra == infra::INTERRUPTED).then_some("replaced")
+}
+
 fn result_of(run: &JobRun, drone_run: Option<&crate::drone::types::DroneRun>) -> String {
-    if let Some(result) = ended_pending(run) {
+    if let Some(result) = cut_short(run).or_else(|| ended_pending(run)) {
         return result.to_string();
     }
     if matches!(run.state.as_str(), "skipped" | "missed" | "pending" | "lost") {
@@ -506,6 +517,17 @@ mod tests {
     fn a_skipped_or_missed_row_keeps_its_result() {
         assert_eq!(result_of(&run("t1", "cron", "schedule", "skipped"), None), "skipped");
         assert_eq!(result_of(&run("t1", "cron", "schedule", "missed"), None), "missed");
+        // Stopped by a person, or replaced by the next run: its own result, unless it failed or reported one.
+        let mut cut = run("t1", "cron", "schedule", "missed");
+        (cut.reason, cut.ended_at_ms, cut.links) = ("stopped".into(), Some(2), serde_json::json!({ "by_person": true }));
+        assert_eq!(result_of(&cut, None), "stopped");
+        cut.links = serde_json::json!({});
+        assert_eq!(result_of(&cut, None), "missed");
+        let mut cut = run("t1", "cron", "schedule", "finished");
+        (cut.reason, cut.infra, cut.ended_at_ms) = ("overlap".into(), "interrupted".into(), Some(2));
+        assert_eq!(result_of(&cut, None), "replaced");
+        cut.outcome = "failed".into();
+        assert_eq!(result_of(&cut, None), "failed");
         let mut ok = run("t1", "cron", "schedule", "finished");
         ok.outcome = "ok".into();
         ok.infra = "ok".into();

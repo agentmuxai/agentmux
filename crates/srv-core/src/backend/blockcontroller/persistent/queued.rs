@@ -137,6 +137,19 @@ impl PersistentInner {
         self.sent.stopped();
     }
 
+    /// A job's interrupt, for its run `run_id`. While the program starts, only that run's message ends as stopped; what
+    /// anyone else was queued or written goes back to the hold.
+    pub(super) fn stopped_for_job(&mut self, run_id: &str) {
+        if !self.spawning_in_progress && self.sent.has_begun_a_turn() {
+            return self.sent.stopped();
+        }
+        let queued = self.pending_send_messages.iter().filter_map(|m| m.record.as_ref());
+        let all = queued.chain(self.deferred_deliveries.iter().map(|d| &d.record));
+        all.filter(|record| record.origin.copy.job_run().as_deref() == Some(run_id))
+            .for_each(|record| record.origin.copy.undelivered(Undelivered::Stopped));
+        self.sent.stopped_by_job(run_id);
+    }
+
     /// The job runs whose message waits for this program or is with it.
     pub(super) fn job_runs_in_hand(&self) -> Vec<String> {
         let queued = self.pending_send_messages.iter().filter_map(|m| m.record.as_ref());
@@ -145,7 +158,6 @@ impl PersistentInner {
     }
 
     /// A person stopped the agent: a job's waiting message ends as stopped, or its run stays open until a later start.
-    /// Apart from `stopped_by_signal`, which a job's own interrupt reaches too.
     pub(super) fn end_waiting_jobs(&mut self) {
         let queued = self.pending_send_messages.iter().filter_map(|m| m.record.as_ref());
         let all = queued.chain(self.deferred_deliveries.iter().map(|d| &d.record));
@@ -237,6 +249,12 @@ impl QueueDrainClaim {
 }
 
 impl super::PersistentSubprocessController {
+    /// [`Controller::interrupt_for_job`](super::super::Controller): marked before the process is ended.
+    pub(super) fn stop_for_job(&self, run_id: &str) -> Result<(), String> {
+        self.inner.lock().unwrap().stopped_for_job(run_id);
+        self.stop_process(true)
+    }
+
     /// [`Controller::end_waiting_jobs`](super::super::Controller): the runs are told before any message ends, so that
     /// what an ending wakes already finds the stop on its run.
     pub(super) fn stop_job_messages(&self, tell: &dyn Fn(&[String])) {

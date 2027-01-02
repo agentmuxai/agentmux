@@ -6922,6 +6922,7 @@
     "drone.runs.resultLost": "Lost",
     "drone.runs.resultStopped": "Stopped",
     "drone.runs.resultReplaced": "Replaced",
+    "drone.runs.neverSent": "The agent gave the message back, and this run ended without sending it.",
     "drone.runs.colWhen": "When",
     "drone.runs.colDrone": "Drone",
     "drone.runs.colStartedBy": "Started by",

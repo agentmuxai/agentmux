@@ -229,7 +229,7 @@ impl RunLedger {
         match self.store.job_run_over_budget(run_id, cost, &summary, now_ms()) {
             Ok(true) => {
                 tracing::info!(run_id, job_id = %run.job_id, spent = cost.cost_usd, cap, "jobs: a run reached its spending cap and was stopped");
-                self.interrupt_block(&run.block_id);
+                self.interrupt_block(&run.block_id, run_id);
                 self.stop_worker(run_id, true);
                 self.run_changed(run_id);
                 super::pending_wake().notify_one();
