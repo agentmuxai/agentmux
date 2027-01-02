@@ -1,9 +1,10 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! A running pane's registration when its agent is renamed: the new name holds at once, not from the next turn, and the old one is
-//! no longer a current name, in the file registry too. The old name still receives, through the former-name resolver, and its
-//! relay subscription lasts as long as `live_names` has it as a former name. Nothing speaks as it (TRUST-19).
+//! A running pane's registration when its agent is renamed: the new name holds at once, not from the next turn, and the old one
+//! is no longer a current name, in the file registry too, unless another live block has it. The old name still receives, through
+//! the former-name resolver, and its relay subscription lasts as long as `live_names` has it as a former name. Nothing speaks as
+//! it (TRUST-19).
 //!
 //! A child of `handler` (through `former_slug`), for its private maps.
 

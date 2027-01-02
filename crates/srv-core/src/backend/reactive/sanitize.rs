@@ -319,9 +319,9 @@ fn whole_word_spots<'a>(lower: &'a str, needle: &'a str) -> impl Iterator<Item =
     })
 }
 
-/// Why a text for others to read (a bulletin or a channel post) is refused as being about credentials or a destructive
-/// action: the word that matched, as it stands in the text; `None` when it may be posted. As `is_sensitive_message`, except
-/// that "token" passes where it clearly means a model's usage ("40k tokens", "token budget").
+/// Why a text for others to read (a bulletin or a channel post) is refused as being about credentials or a destructive action:
+/// the keyword or the rule that matched; `None` when it may be posted. As `is_sensitive_message`, but it also knows the look of a
+/// secret's value (`post_secrets`), and "token" passes where it clearly means a model's usage ("40k tokens", "token budget").
 pub fn post_refusal_reason(msg: &str) -> Option<String> {
     let (rule, shown) = post_refusal(msg)?;
     super::post_secrets::count_refusal(rule);
@@ -340,7 +340,7 @@ pub fn asks_for_what_the_person_keeps(msg: &str) -> bool {
     WORDS.iter().any(|word| contains_whole_word(&lower, word, true))
 }
 
-/// [`post_refusal_reason`] without the counting: the rule as a fixed name, and the word as it stands in the text.
+/// [`post_refusal_reason`] without the counting: the rule as a fixed name, and what to show for it.
 fn post_refusal(msg: &str) -> Option<(&'static str, String)> {
     if let Some(rule) = super::post_secrets::refusal_rule(msg) {
         return Some((rule, rule.to_string()));

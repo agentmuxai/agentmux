@@ -64,9 +64,9 @@ pub struct Handler {
     /// otherwise always fail once the display binding has moved on
     /// post-rename. See `NameBindings::stable`.
     stable_agent_identity_confirmer: Option<AgentIdentityConfirmer>,
-    /// The display name the pane's agent record has now, a third source for the same check. After a rename and a respawn, an
-    /// idle controller still answers the old slug until a turn refreshes it, and a message to the new name, refused as a
-    /// mismatch, would never start that turn.
+    /// The display name the pane's agent record has now, as a route name: a third source for the same check. After a rename and a
+    /// respawn, an idle controller still answers the old slug until a turn refreshes it, and a message to the new name, refused
+    /// as a mismatch, would never start that turn.
     display_identity_confirmer: Option<AgentIdentityConfirmer>,
     /// Identity M2: backed by `Controller::stable_agent_uid()`. Consulted
     /// ONLY when the target resolved by UID, and `None` is "unverifiable"
@@ -259,8 +259,8 @@ impl Handler {
         )
     }
 
-    /// [`register_agent`] with the nonce of the spawn that registers, for [`unregister_block_if_nonce`] (#2363). `alias` becomes the
-    /// block's stable name ([`NameBindings::stable`]): a message to `AGENTMUX_AGENT_ID` still arrives after a rename.
+    /// [`register_agent`] with the nonce of the spawn that registers, for [`unregister_block_if_nonce`] (#2363). `alias` becomes
+    /// the block's stable name ([`NameBindings::stable`]): a message to `AGENTMUX_AGENT_ID` still arrives after a rename.
     #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     pub fn register_agent_with_nonce(
         &mut self,
@@ -282,7 +282,7 @@ impl Handler {
     }
 
     /// The full registration: `display` and `stable` are the block's names, `uid` its identity when known, `no_uid_counter` what to
-    /// count when it isn't. An agent is displaced by its identity, never by its name:
+    /// count when it isn't. When another block already has one of them:
     /// - a `uid` that another block has: that block goes (a respawn);
     /// - a name that another block has: both stay, unless neither has a uid;
     /// - a block that has a uid keeps it when it registers again without one, because one failed read must not lose a live agent.
@@ -1195,7 +1195,7 @@ impl ReactiveHandler {
     }
 
     /// [`register_agent_with_nonce`] through `try_lock_bounded`. Only for tests; a spawn uses
-    /// [`Self::try_register_agent_full`]. After an `Err` the registration there is another spawn's, with that one's nonce.
+    /// [`Self::try_register_agent_full`]. After an `Err` any registration there is another spawn's, with that one's nonce.
     #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     pub fn try_register_agent_with_nonce(
         &self,
@@ -1326,9 +1326,9 @@ impl ReactiveHandler {
         self.inner.lock().get_audit_log(limit)
     }
 
-    /// Records an action that is no message (a stop, a pane closed, a credential given, a seat, a rename) in the same audit ring: who
-    /// did it, what (`"pane.close"`), to what and how it went (`action_audit.rs`). `target_agent` is the block's agent, or the block's
-    /// id when it has none. `reason` is the caller's own note, where it has one.
+    /// Records an action that is no message (a stop, a pane closed, a credential given, a seat, a rename) in the same audit ring:
+    /// who did it, what (`"pane.close"`), to what and how it went (`action_audit.rs`). `target_agent` is written as the caller
+    /// gives it. `reason` is the caller's own note, where it has one.
     #[allow(clippy::too_many_arguments)]
     pub fn log_fleet_action_audit(
         &self,

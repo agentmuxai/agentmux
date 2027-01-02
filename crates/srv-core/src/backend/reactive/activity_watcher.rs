@@ -5,10 +5,11 @@
 //! person's message makes a title, so an agent driven by messages or tools could go without for as long as it ran
 //! (SPEC_AMBIENT_SWARM_SUMMARY_HARDENING_2026_10_02.md §2.1, §5.6, §5.7).
 //!
-//! Each try is a paid model call, so they are few: only with new output that the digest can read, at most [`MAX_ATTEMPTS`]
-//! while the title stays empty, longer waits after each failure ([`backoff_ticks`]), and one at a time for each block. No
-//! conversation, no call. An agent on its own model server or route is left out ([`crate::ambient::cli::recovery_skips`]).
-//! The calls have a purpose of their own at the Ambient Model Call gateway, apart from the pane's title request.
+//! Each try is a paid model call, so they are few: only with new output that the digest can read, at most [`MAX_ATTEMPTS`] that
+//! complete while the title stays empty, longer waits after each that fails ([`backoff_ticks`]), and one at a time for each
+//! block. No conversation, no call. An agent on its own model server or route is left out
+//! ([`crate::ambient::cli::recovery_skips`]). The calls have a purpose of their own at the Ambient Model Call gateway, apart from
+//! the pane's title request.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};

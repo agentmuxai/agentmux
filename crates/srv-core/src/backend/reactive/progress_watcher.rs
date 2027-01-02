@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Each agent's todo list and the tool it is running, sent as `agent:progress` for the Fleet pane. It reads only the new bytes of
-//! a block's `output` and calls no model, so it can run often. It is done here and not in the window, which knows only the
-//! panes that are open.
+//! a block's `output`, at first sight at most its last [`MAX_READ_BYTES`], and calls no model, so it can run often. It is done
+//! here and not in the window, which knows only the panes that are open.
 //!
-//! State is kept between ticks ([`BlockState`]): `TaskCreate` and `TaskUpdate` name one item for each call, so a list made again from
-//! the end of the file would lose every open task whose first call has scrolled out.
+//! State is kept between ticks ([`BlockState`]): `TaskCreate` and `TaskUpdate` name one item for each call, so a list made again
+//! from the end of the file would lose every open task whose first call has scrolled out.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -50,8 +50,8 @@ pub const EVENT_AGENT_PROGRESS: &str = "agent:progress";
 const REPUBLISH_EVERY_TICKS: u64 = 5;
 
 /// Tools whose call arguments carry the list. Claude Code has `TaskCreate` and `TaskUpdate` and no `TodoWrite`; others differ. A
-/// name that is unknown gives no rows, never wrong ones. `TaskList` and `TodoRead` are left out: their data is in the result,
-/// which this doesn't read.
+/// name that is unknown gives no rows, never wrong ones, and one with `Todo` in it is tried too ([`is_todo_tool`]). What
+/// `TaskList` and `TodoRead` give is in their result, which this doesn't read.
 const TODO_TOOL_NAMES: &[&str] = &["TodoWrite", "TaskCreate", "TaskUpdate"];
 
 #[path = "progress_codex_plan.rs"]
@@ -306,7 +306,7 @@ impl BlockState {
 
 /// Folds the lines added since the last call into `state`; no I/O, so it can be tested. An edited file takes its line's own time,
 /// else `live_now_ms`. That is `None` for lines from before the watcher saw the block: when they are read says nothing about
-/// when the edit was, so it is not recorded.
+/// when the edit was, so one whose line has no time is not recorded.
 fn apply_lines(state: &mut BlockState, lines: &[&str], live_now_ms: Option<u64>) {
     for line in lines {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
@@ -481,9 +481,9 @@ fn parse_todo_entry(entry: &serde_json::Value) -> Option<TodoItem> {
     Some(TodoItem { text, status })
 }
 
-/// Whether a tool's name says that it creates an item. Asked only when the call has no id: two tasks can have one title, and
-/// two rows too many do less harm than a task that is missing. So a create without an id always adds a row, and only an
-/// update without one goes by its text.
+/// Whether a tool's name says that it creates an item. Asked only when the call has no id: two tasks can have one title, and two
+/// rows too many do less harm than a task that is missing. So a create without an id always adds a row, if it has a text, and
+/// only an update without one goes by its text.
 fn is_create_call(tool_name: &str) -> bool {
     tool_name.contains("Create") || tool_name.contains("Add") || tool_name.contains("New")
 }

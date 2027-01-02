@@ -97,10 +97,10 @@ fn service_tier(req: &InjectionRequest) -> Option<TierDecision> {
     Some(TierDecision { effective_tier, requires_stop: effective_tier == "sensitive" })
 }
 
-/// Decides the tier a message gets and whether it stops the receiver: TRUST-20 to TRUST-31 in docs/rules/message-trust.md.
-/// A declared `sensitive` and a keyword match make it sensitive too, also from a proven sender, except where a rule caps the
-/// tier (TRUST-27 to TRUST-29); a service's words are not scanned (`service_tier`). `Message inbox` asks this function for a
-/// held message (`reactive::held_request::held_marker`), so its `ESCALATE=` can't differ from a delivery's.
+/// Decides the tier a message gets and whether it stops the receiver: TRUST-20 to TRUST-31 in docs/rules/message-trust.md. A
+/// declared `sensitive` and a keyword match make it sensitive too, also from a proven sender, except where the tier is capped (a
+/// Chat message, TRUST-27 to TRUST-29); a service's words are not scanned (`service_tier`). `Message inbox` asks this function
+/// for a held message (`reactive::held_request::held_marker`), so its `ESCALATE=` can't differ from a delivery's.
 pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
     // Checked first, so no keyword, transcript request or declared tier can raise it.
     if req.unproven {
@@ -181,9 +181,9 @@ pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
 /// Whether this message's sender is verified on some tier, with no failed verdict anywhere. The one reading of it: the stop rule
 /// (`decide_tier`) and the files rule (`srv` `jekt_files::sender_verified`) both ask this.
 pub fn is_cryptographically_verified(req: &InjectionRequest, delivery_tier: &str) -> bool {
-    // The stop guards against a forged sender, so a proven one lifts it, whatever made the message sensitive
-    // (SPEC_JEKT_SENSITIVE_TIER_VERIFIED_SENDER_NO_STOP_2026_08_17.md). A failed cross-channel check doesn't make a message
-    // sensitive, but it blocks this. A WAN check that names no instance lifts nothing.
+    // The stop guards against a forged sender, so a proven one lifts it, whatever made the message sensitive, except for a
+    // transcript request (SPEC_JEKT_SENSITIVE_TIER_VERIFIED_SENDER_NO_STOP_2026_08_17.md). A failed cross-channel check doesn't
+    // make a message sensitive, but it blocks this. A WAN check that names no instance lifts nothing.
     let any_failed = req.failed_checks().any();
     // TRUST-33: A sensitive message that does not stop has a proven label or a verified review signature.
     // A host-tier signature proves the sender only where `jekt_trust` reads it: on the host and channel tiers. On a LAN or WAN
@@ -231,9 +231,9 @@ impl Handler {
         now: u64,
         outcome_on_failure: Option<&str>,
     ) -> Result<(String, Option<String>), InjectionResponse> {
-        // A UID first, then a name held by exactly one live block. The error for a name held by several must not begin with
-        // "agent not found": `handle_reactive_inject` forwards on that prefix, and a local collision must not be forwarded.
-        // The UID is the target's own, or that of the agent whose former slug it is; `None` for a name.
+        // A UID first, then a name that one block has, or one live block of several. The error for a name held by several must
+        // not begin with "agent not found": `handle_reactive_inject` forwards on that prefix, and a local collision must not be
+        // forwarded. The UID is the target's own, or that of the agent whose former slug it is; `None` for a name.
         Ok(match self.resolve_target(&req.target_agent) {
             TargetResolution::Uid(b) => (b, Some(req.target_agent.clone())),
             TargetResolution::FormerSlug { block, uid } => (block, Some(uid)),

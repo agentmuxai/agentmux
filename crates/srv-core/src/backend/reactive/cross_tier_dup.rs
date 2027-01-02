@@ -57,8 +57,8 @@ fn tier_of(tier: &str) -> Option<&'static str> {
 }
 
 /// Whether the other network tier already delivered this message to `target`, a pane's id, as a name can move. `tier` is the one
-/// this copy came by. Only a delivery counts ([`note_delivered`]), so one that failed is still tried by the other tier; and it
-/// counts once, so a later message with the same words arrives.
+/// this copy came by; only "lan" and "wan" can have a duplicate. Only a delivery counts ([`note_delivered`]), so one that failed
+/// is still tried by the other tier; and it counts once, so a later message with the same words arrives.
 pub fn is_cross_tier_duplicate(target: &str, source: &str, tier: &str, text: &str, now_ms: u64) -> bool {
     let Some(tier) = tier_of(tier) else { return false };
     if text.trim().is_empty() {

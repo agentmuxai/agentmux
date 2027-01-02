@@ -319,7 +319,8 @@ pub struct InjectionRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lan_sig: Option<String>,
     /// What the check of `lan_sig` came to, never read from a request. `None`: no signature, or no peer has a key for this sender,
-    /// so there was nothing to check against. `Some(false)`: a key was found and the signature doesn't hold.
+    /// so there was nothing to check against. `Some(false)`: a key was found and the signature doesn't hold, or
+    /// the key can't be trusted.
     #[serde(skip_deserializing, default, skip_serializing_if = "Option::is_none")]
     pub lan_verified: Option<bool>,
     /// The person behind this jekt, when it came from a paired install (see [`LanPerson`]). `serde(skip)`: srv sets it from its own
@@ -397,7 +398,7 @@ pub struct InjectionRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wan_source_host: Option<String>,
     /// What the check of `channel_sig` came to (`verify_cross_channel_signature`), never read from a request. `None`: no published
-    /// key for this sender, or an agent of this very instance, which the host key covers. `Some(false)`, a missing, late or wrong
+    /// key for this sender, or an agent of this very instance that the host key covers. `Some(false)`, a missing, late or wrong
     /// signature, does not make a message sensitive by itself, but it rules out `ESCALATE=none`.
     #[serde(skip_deserializing, default, skip_serializing_if = "Option::is_none")]
     pub channel_verified: Option<bool>,

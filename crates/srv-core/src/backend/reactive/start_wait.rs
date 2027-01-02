@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! After a held message failed to start its agent, the sweep waits before the next try, so that a program that can't start isn't
-//! started at every sweep. A sign that the agent works ends the wait ([`end`], [`end_for_agent`]); a turn that only starts is
-//! none, as it may fail. A new message queues behind the one that waits ([`holds_back`]) and may have it tried once
-//! ([`let_a_send_try`]). Kept in memory: after a restart the first pass tries at once.
+//! started at every sweep. Words written to the agent, or another sign that it can work, end the wait ([`end`],
+//! [`end_for_agent`]); a turn that only starts is none, as it may fail. A new message queues behind the one that waits
+//! ([`holds_back`]) and may have it tried once ([`let_a_send_try`]). Kept in memory: after a restart the first pass tries at
+//! once.
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, MutexGuard};
