@@ -30,18 +30,18 @@ function step(job, name) {
     return job.slice(at, end === -1 ? job.length : end);
 }
 
-/** The job's own limit: `release` is the macOS release leg's, `test` every other leg's. */
-function jobLimits(job) {
-    const m = /^ {4}timeout-minutes: \$\{\{ matrix\.os == 'macos-latest' && matrix\.mode == 'release' && (\d+) \|\| (\d+) \}\}$/m.exec(job);
-    return m ? { release: Number(m[1]), test: Number(m[2]) } : undefined;
+/** The job's own limit, one number for every leg. */
+function jobLimitOf(job) {
+    const m = /^ {4}timeout-minutes: (\d+)$/m.exec(job);
+    return m ? Number(m[1]) : undefined;
 }
 
 describe("ci-nightly-build.yml: the macOS test legs save their cache", () => {
     const job = source.slice(source.search(/^ {2}build-and-test:/m));
-    const jobLimit = jobLimits(job)?.test;
+    const jobLimit = jobLimitOf(job);
 
-    it("has a job limit for macOS: 240 for the test legs, 330 for the release leg, which builds cold", () => {
-        expect(jobLimits(job)).toEqual({ release: 330, test: 240 });
+    it("has a job limit of 240 minutes", () => {
+        expect(jobLimit).toBe(240);
     });
 
     it("is two legs, srv and rest, each with its own cache", () => {
@@ -68,9 +68,10 @@ describe("ci-nightly-build.yml: the macOS test legs save their cache", () => {
         expect(sum).toBeLessThanOrEqual(jobLimit - 30);
     });
 
-    it("keeps the cache on a failed run, and only on the macOS test legs (the release leg builds cold)", () => {
+    it("keeps the cache on a failed run, and only on macOS, whose legs are all test legs", () => {
         expect(source).toMatch(/cache-on-failure: true/);
-        expect(source).toMatch(/save-if: \$\{\{ matrix\.os == 'macos-latest' && matrix\.mode == 'test' \}\}/);
+        expect(source).toMatch(/save-if: \$\{\{ matrix\.os == 'macos-latest' \}\}/);
+        expect(job).not.toMatch(/- os: macos-latest\n {12}mode: release/);
     });
 });
 
@@ -105,7 +106,7 @@ describe("the macOS test leg's compile steps, when one is cut", () => {
 // (12-26). It is two legs now, like macOS, and nextest runs the tests in parallel.
 describe("ci-nightly-build.yml: the Windows test legs", () => {
     const job = source.slice(source.search(/^ {2}build-and-test:/m), source.search(/^ {2}frontend:/m));
-    const jobLimit = jobLimits(job)?.test;
+    const jobLimit = jobLimitOf(job);
 
     it("is two legs, srv and rest, instead of the one test leg", () => {
         expect(job).toMatch(/exclude:\n {10}- os: windows-latest\n {12}mode: test\n/);

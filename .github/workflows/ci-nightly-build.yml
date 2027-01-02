@@ -12,6 +12,8 @@ name: CI — nightly cross-platform build + test
 # shipping platforms, nightly, so a Linux/macOS BUILD break is caught instead of
 # shipping unnoticed. NOT packaging — that's Phase B (artifacts).
 #
+# macOS has test legs here and no release leg (see the matrix).
+#
 # Windows and ubuntu both BLOCK; macOS is non-blocking (continue-on-error).
 # Ubuntu was advisory "until greened" and is now greened — it also carries the
 # ubuntu-only `RPC bindings are current` gate, which enforced nothing while the
@@ -84,8 +86,8 @@ jobs:
           - os: windows-latest
             mode: test
             group: rest
-          - os: macos-latest
-            mode: release
+          # No macOS release leg: ci-nightly-artifacts.yml builds the same programs in release on macOS every night, and the
+          # test legs compile the rest. scripts/workflow-nightly-macos-release.test.mjs keeps that build complete.
           - os: macos-latest
             mode: test
             group: srv
@@ -115,47 +117,9 @@ jobs:
     # `nightly-status` job below reads that, so a red macOS leg is reported
     # (it failed six nights in a row unseen, 2026-10-13 to 10-18:
     # docs/specs/PLAN_NIGHTLY_RED_LEGS_ARE_HEARD_2026_10_18.md).
-    # INCIDENT_2026_09_10_CI_PR_WINDOWS_RUNNER_HANG_BACKLOG.md's contributing
-    # cause #1 (no timeout-minutes -> a hung runner occupies the job for
-    # GitHub's 360-minute default) was fixed on ci-pr.yml but explicitly
-    # flagged there as "not yet addressed" for this workflow. This full
-    # cross-platform build+test (CEF included) legitimately needs more room
-    # than the PR lane's 20 min (ci-pr.yml) — 60 min is generous headroom over a
-    # from-scratch CEF build+test on any of the three platforms while still
-    # bounding a hang to a fraction of the 360-minute default.
-    #
-    # macOS gets 90: its test leg took 43 min for the full suite on 2026-10-12
-    # and 44 min just to reach a failing test on 10-18, so with every binary
-    # running (--no-fail-fast) 60 is too close, and a timeout hides which test
-    # failed. It is a hang bound, not a budget.
-    #
-    # 150 since 2026-11-03: the rust cache holds nothing for the nightly (the repo's Actions cache is at its 10 GB cap and
-    # PR runs evict the once-a-day nightly entries), so each night builds from nothing, and on 11-02 both legs were cut
-    # at 90 min while still compiling (the test leg got as far as running its binaries). Five of the last six nights
-    # were cancelled or red from this, and a leg that is cut never saves a cache either.
-    #
-    # 240 (macOS) and 90 (the others) since 2026-11-18: the nightly built from nothing on 11-15 to 11-18, and the
-    # macOS test leg spent 1 h 51 min compiling before it ran one test, then was cut at 150 min with 40 min of
-    # tests unrun (11-16, 11-17 and 11-18). The Windows and Ubuntu test legs ran the whole workspace in 54 to
-    # 58 min on 11-16 and 11-17, and Windows was cut at 60 min inside the agentmux-cef step on 11-18. A leg that
-    # is cut saves no cache either, so the next night is as slow. Still a hang bound (GitHub's own cap is 360).
-    # 120 for Linux and Windows since 2026-12-03: the Windows test leg took 83 minutes for the workspace step (about 58 compiling and 24
-    # running 12.6 thousand tests) on 12-03 and was cut at 90 minutes seven minutes into the agentmux-cef step, which had compiled and was
-    # running its tests. Neither keeps a cache, so a cut leg costs the whole night.
-    # 12-10: the cache did come back (rust-cache restored 1.9 GB) and the single compile step was still cut at its 240
-    # minutes: srv-core's tests took 49 min, the srv binary 28, and the workspace phase (cef 13 min, then agentmux-srv)
-    # ran for over two hours without finishing. So the macOS test leg is two legs, `srv` and `rest` (see the matrix):
-    # each compiles its half in its own step on its own runner, in parallel, instead of the whole workspace queuing behind
-    # the two srv crates.
-    #
-    # The macOS test legs are back to 240 and a 150-minute compile step since 2026-12-27, after the one-off 330 and 240
-    # that rebuilt the cache: with it, the `srv` leg compiles in 53 to 88 minutes and runs its tests in 20 to 27
-    # (12-24 and 12-25). The macOS release leg keeps 330: it has no cache and took 3 h 05 to 3 h 46 (12-25 to 12-27).
-    # 240 for Linux and Windows since 2026-12-08 (was 120 on 12-03): the workspace is built one rustc at a time (a step
-    # of up to 150), and the step after it needs its room, with about 30 minutes for the setup steps and slack.
-    # Windows is two legs since 12-26 (see the matrix).
-    # A timeout is a hang bound only (GitHub's own cap is 360).
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && matrix.mode == 'release' && 330 || 240 }}
+    # The limit is a hang bound only (GitHub's own cap is 360). It holds a leg's longest compile step (150) and what
+    # follows, with 30 minutes for setup: a leg that is cut saves no cache, so the next night is as slow.
+    timeout-minutes: 240
     # Test binaries with line tables only, as in ci-pr.yml: backtraces keep file and line, and the
     # biggest share of rustc's memory and link time for the large srv test binaries goes. Set on
     # every leg so the pre-build step and the test step below share one fingerprint.
@@ -307,9 +271,7 @@ jobs:
           # Only macOS keeps a cache. It is the one leg whose cold build is hours (Linux and Windows finish in about an
           # hour from nothing), and the repo's Actions cache is at its 10 GB cap: a Linux or Windows entry of a gigabyte
           # or more would be one the macOS entry is evicted for.
-          # Only the test mode: the release leg's 0.9 GB entry would be a gigabyte of the 10 that main's caches and the next
-          # release's second copy of them push the test leg's entry out of. It builds from nothing (3 h or more in late 12).
-          save-if: ${{ matrix.os == 'macos-latest' && matrix.mode == 'test' }}
+          save-if: ${{ matrix.os == 'macos-latest' }}
 
       # Compile every crate, incl. agentmux-cef (pays the CEF download + build).
       # Surfaces cross-platform compile/link breaks; packaging is Phase B (#1718).

@@ -41,7 +41,7 @@ None of these was a compile break, and the leg has finished cleanly only once si
 - If it is slower, keep it informational and record the numbers here.
 
 **Phase 3: the nightly macOS leg can fail.**
-- Remove `continue-on-error: ${{ matrix.os == 'macos-latest' }}` from `ci-nightly-build.yml` after five consecutive nightly runs in which both macOS legs (release and test) succeed. There is one such run so far (10-09).
+- Remove `continue-on-error: ${{ matrix.os == 'macos-latest' }}` from `ci-nightly-build.yml` after five consecutive nightly runs in which both macOS legs succeed (release and test then; the `srv` and `rest` test legs since 2026-12-31). There is one such run so far (10-09).
 
 ## 4. Measuring
 
@@ -58,4 +58,4 @@ gh api "repos/agentmuxai/agentmux/actions/workflows/ci-pr.yml/runs?per_page=50" 
 ## 5. Not in this plan
 
 - Running the tests on macOS per PR. The nightly test leg covers them; phase 3 makes it count.
-- `agentmux-cef` on macOS. It needs the CEF download and build, which is why every PR leg leaves it out; the nightly release leg covers it.
+- `agentmux-cef` on macOS. It needs the CEF download and build, which is why every PR leg leaves it out; the nightly covers it: the `rest` test leg of `ci-nightly-build.yml`, and the release build in `ci-nightly-artifacts.yml` (the macOS release leg of `ci-nightly-build.yml` was removed on 2026-12-31).
