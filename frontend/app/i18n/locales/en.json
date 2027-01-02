@@ -1454,6 +1454,7 @@
     "slashCmd.login.cliNotFound": "/login: couldn't find the {{cli}} CLI to run the login: {{error}}",
     "slashCmd.login.noCli": "/login: provider or CLI path not available",
     "slashCmd.login.saveFailed": "/login: the login succeeded, but AgentMux couldn't save the account record. Try again in a moment.",
+    "slashCmd.login.ended": "/login: the sign-in didn't finish. Run /login again.",
     "slashCmd.login.failed": "/login failed: {{error}}",
     "slashCmd.shutdown.description": "Shut this agent down and close its tab (it stops; the conversation is kept)",
     "quitNotice.kept": "Conversation kept — reopen the agent to resume it.",

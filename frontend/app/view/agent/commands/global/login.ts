@@ -134,7 +134,7 @@ function notDetectedResult(stage: "link" | "inapp" | "ended" | "replaced" | "ter
                 message: t("slashCmd.login.terminalNotDetected"),
             };
         case "ended":
-            return { kind: "error", message: t("slashCmd.login.failed", { error: "the sign-in didn't finish" }) };
+            return { kind: "error", message: t("slashCmd.login.ended") };
         case "inapp":
         case "replaced":
             // Out of time, or another surface's login took the one login slot.
