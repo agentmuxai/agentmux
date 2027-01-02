@@ -269,7 +269,22 @@ pub fn only_in_the_notice(refusal: &str, filestore: &FileStore, store: &Store, b
         return true;
     }
     crate::identity::resolver::errors::is_no_account_linked(refusal)
-        && crate::backend::transcript::source::TranscriptSource::resolve(filestore, store, block_id).tail(1).is_none()
+        && !has_conversation(filestore, store, block_id)
+}
+
+/// How much of a transcript's end is read for [`has_conversation`]: a longer file counts as one.
+const NOTICES_ONLY_BYTES: i64 = 64 * 1024;
+
+/// Whether the transcript holds more than AgentMux's own notice rows: the CLI's install card comes before a first start.
+fn has_conversation(filestore: &FileStore, store: &Store, block_id: &str) -> bool {
+    let transcript = crate::backend::transcript::source::TranscriptSource::resolve(filestore, store, block_id);
+    let Some(tail) = transcript.tail(NOTICES_ONLY_BYTES) else { return false };
+    let is_notice = |line: &str| {
+        serde_json::from_str::<serde_json::Value>(line)
+            .is_ok_and(|row| row["type"] == "system" && row["subtype"].as_str().is_some_and(|s| s.starts_with("agentmux_")))
+    };
+    tail.size > tail.bytes.len() as i64
+        || String::from_utf8_lossy(&tail.bytes).lines().any(|line| !line.trim().is_empty() && !is_notice(line))
 }
 
 /// Say `refusal` in pane `block_id`: the notice with Go there and Move here, stored and live.
