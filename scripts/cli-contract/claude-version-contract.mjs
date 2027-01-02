@@ -37,21 +37,43 @@ export const KNOWN_EVENTS = new Set([
 /** Lines the shipped version already sends that AgentMux passes over. A new one is not assumed to be harmless. */
 export const IGNORED_EVENTS = new Set(["tool_progress"]);
 
-/** `persistent_launch_args` as srv's Claude provider definition has them. */
-export function launchArgs(claudeRs) {
-    const block = claudeRs.match(/persistent_launch_args: Some\(&\[([\s\S]*?)\]\)/);
-    if (!block) throw new Error("persistent_launch_args not found in the Claude provider");
+/** `persistent_launch_args`, or a single turn's `launch_args`, as srv's Claude provider definition has them. */
+export function launchArgs(claudeRs, field = "persistent_launch_args") {
+    const block = claudeRs.match(new RegExp(`\\b${field}: (?:Some\\()?&\\[([\\s\\S]*?)\\]`));
+    if (!block) throw new Error(`${field} not found in the Claude provider`);
     return [...block[1].replace(/\/\/[^\n]*/g, "").matchAll(/"([^"]*)"/g)].map((m) => m[1]);
 }
 
+/**
+ * What AgentMux adds to a launch beside the provider's own arguments: the model and effort, its settings, MCP file,
+ * folders and the tool limit. `--allowedTools` takes a list, so it stays last.
+ */
+export function addedFlags({ settings, mcpConfig, folder }) {
+    return [
+        "--model", "claude-sonnet-5-5",
+        "--effort", "medium",
+        "--settings", settings,
+        "--setting-sources", "user",
+        "--mcp-config", mcpConfig,
+        "--add-dir", folder,
+        "--plugin-dir", folder,
+        "--max-turns", "5",
+        "--permission-mode", "dontAsk",
+        "--tools", "Read,Grep,Glob,Bash",
+        "--allowedTools", "Bash(git status)",
+    ];
+}
+
 /** One CLI process, spoken to over stdin and read line by line from stdout. */
-class Session {
+export class Session {
     constructor(claude, args, options) {
         this.events = [];
         this.stderr = "";
         this.waiting = [];
         this.exited = false;
         this.child = spawn(claude, args, { ...options, stdio: ["pipe", "pipe", "pipe"] });
+        // A CLI that exits at once breaks the pipe: that is a failed check, reported when the process closes.
+        this.child.stdin.on("error", () => {});
         let buffer = "";
         this.child.stdout.on("data", (data) => {
             buffer += data;
@@ -151,6 +173,18 @@ async function until(holds, what) {
     }
 }
 
+/** Stops a turn while its tool runs. A result sent before the stop would pass a CLI that ignores it. */
+export async function stopARunningTurn(session, from, running) {
+    await until(running, "the slow command running");
+    await new Promise((r) => setTimeout(r, 1000));
+    if (session.events.slice(from).some((e) => e.type === "result")) throw new Error("the turn ended before it could be stopped");
+    const at = session.events.length;
+    const before = Date.now();
+    session.interrupt();
+    await session.next((e) => e.type === "result", at, "a result after the interrupt");
+    if (Date.now() - before > 30_000) throw new Error("the interrupt took over 30s");
+}
+
 const versionOf = (claude, env) => spawnSync(claude, ["--version"], { env, encoding: "utf8", timeout: STEP_MS }).stdout?.match(/\d+\.\d+\.\d+/)?.[0];
 
 export async function run({ claude, previous }) {
@@ -175,7 +209,12 @@ export async function run({ claude, previous }) {
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
         DISABLE_AUTOUPDATER: "1",
     });
-    const args = launchArgs(fs.readFileSync(path.join(ROOT, "crates/srv-core/src/backend/providers/claude.rs"), "utf8"));
+    const claudeRs = fs.readFileSync(path.join(ROOT, "crates/srv-core/src/backend/providers/claude.rs"), "utf8");
+    const args = launchArgs(claudeRs);
+    const added = { settings: path.join(dir, "settings.json"), mcpConfig: path.join(dir, "mcp.json"), folder: path.join(dir, "added") };
+    fs.writeFileSync(added.settings, "{}");
+    fs.writeFileSync(added.mcpConfig, '{"mcpServers":{}}');
+    fs.mkdirSync(added.folder);
     const sessions = [];
     // No MCP server from this computer: the CLI would otherwise pick up any configured in a folder above the temp one.
     const open = (bin, resume) => {
@@ -251,16 +290,26 @@ export async function run({ claude, previous }) {
             calls.push({ command: "echo . > stop.txt && sleep 60", description: "contract" });
             session.say("contract-to-stop");
             await session.next((e) => e.type === "control_request" && e.request?.subtype === "can_use_tool", from, "the tool to start");
-            await new Promise((r) => setTimeout(r, 1000));
-            const before = Date.now();
-            session.interrupt();
-            await session.next((e) => e.type === "result", from, "a result after the interrupt");
-            if (Date.now() - before > 30_000) throw new Error("the interrupt took over 30s");
+            await stopARunningTurn(session, from, () => fs.existsSync(path.join(work, "stop.txt")));
             succeeded(await session.turn("contract-after-stop"), "the turn after stopping");
         },
         Boolean(id),
     );
     await session?.close();
+
+    await check("the_flags_agentmux_adds", async () => {
+        const full = new Session(claude, [...args, "--strict-mcp-config", ...addedFlags(added)], { cwd: work, env });
+        sessions.push(full);
+        succeeded(await full.turn("contract-added-flags"), "the turn");
+        await full.close();
+    });
+    await check("the_arguments_of_a_single_turn", async () => {
+        const one = new Session(claude, [...launchArgs(claudeRs, "launch_args"), "--strict-mcp-config"], { cwd: work, env });
+        sessions.push(one);
+        one.child.stdin.end("contract-single-turn");
+        succeeded(await one.next((e) => e.type === "result", 0, "a result"), "the turn");
+        await one.close();
+    });
 
     await check(
         "resume",
