@@ -177,3 +177,45 @@ fn the_score_and_offer_numbers_of_a_day_come_back_as_they_were_written() {
     s.snapshot_put(&written).unwrap();
     assert_eq!(s.snapshots_since(0).unwrap(), vec![written]);
 }
+
+#[test]
+fn offers_are_counted_as_made_on_the_day_placed_and_as_decided_on_the_day_decided() {
+    use crate::backend::storage::pollination_offers::{intent, kind, NewOffer, Outcome, Placed};
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    let place = |receiver: &str, text: &str, at: i64| {
+        let n = NewOffer {
+            source_agent: "a",
+            receiver_agent: receiver,
+            source_note: "n.md",
+            source_version: "v1",
+            text,
+            kind: kind::FACT,
+            intent: intent::SHARE,
+            reason: "",
+            source_dream_id: text,
+            source_op_id: "op",
+            now_ms: at,
+        };
+        match s.offer_place(&n).unwrap() {
+            Placed::Placed(o) => o.id,
+            Placed::Refused(why) => panic!("refused: {why}"),
+        }
+    };
+    let kept = place("b", "one", NOW);
+    let merged = place("c", "two", NOW);
+    let declined = place("d", "three", NOW);
+    place("e", "left to expire", NOW);
+    place("f", "placed the next day", NOW + DAY);
+    for (id, to, at) in [(&kept, ostate::ACCEPTED, NOW + 10), (&merged, ostate::MERGED, NOW + DAY + 10), (&declined, ostate::DECLINED, NOW + DAY + 10)] {
+        assert!(s.offer_move(id, to, &Outcome::default(), at).unwrap(), "{to}");
+    }
+    assert_eq!(s.offers_expire(NOW + 30 * DAY).unwrap(), 1);
+
+    let day = |n: i64| s.offer_stats(NOW + n * DAY, NOW + (n + 1) * DAY).unwrap();
+    let of_a = |stats: OfferStats| vec![("a".to_string(), stats)];
+    assert_eq!(day(0), of_a(OfferStats { made: 4, accepted: 1, ..Default::default() }));
+    assert_eq!(day(1), of_a(OfferStats { made: 1, merged: 1, declined: 1, ..Default::default() }), "decided the day after it was made");
+    assert_eq!(day(30), of_a(OfferStats { expired: 1, ..Default::default() }));
+    assert_eq!(day(2), Vec::new());
+}

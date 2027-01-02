@@ -2,7 +2,7 @@
 
 **Status:** active — shipped: the dream checker fix it needs (PR #11781), and step 1, the score, with this change. Left: steps 3 to 6. The view of §7 is replaced by a dashboard designed separately.
 **Author:** AgentY (2026-12-28), from `origin/main` at `7c0895a2d1`.
-**Scope:** `crates/srv-core/src/backend/memory/dream_metrics.rs`, the daily snapshots, the triggers of a pass, and Mind > Metrics. No code in this document.
+**Scope:** `crates/srv-core/src/backend/memory/dream_score.rs` and `dream_metrics.rs`, the daily snapshots, the triggers of a pass, and Mind > Metrics. No code in this document.
 **Changes:** `SPEC_POLLINATION_BETWEEN_AGENTS_AND_RETIRING_LOST_ONES_2026_12_14.md` §7a.3, which chose four counts and no single score. The counts stay; this adds one number above them.
 
 Words. A **note** is one file of an agent's memory. The **index** is `MEMORY.md`, which an agent is given at every start; it is not a note. A **pass** is one dream over one memory. An **offer** is a note that pollination puts in front of another agent.
@@ -128,7 +128,7 @@ In **Mind > Metrics**, at the top: the fleet's dreaming score with its 30-day li
 ## 8. What it costs
 
 - **Score:** the files are read for the snapshot already; the five-word runs are computed there too. Target: 100 memories with 3 MB of text in under 2 seconds, off the async threads, every six hours as now.
-- **Storage:** nine small columns on the daily snapshot, kept 90 days.
+- **Storage:** eleven small columns on the daily snapshot, kept 90 days.
 - **Guard of §5:** plain text search, on passes only.
 - **Question test and judged sample:** the only parts with a model. Both off until a person turns them on and picks the model.
 
@@ -136,7 +136,7 @@ In **Mind > Metrics**, at the top: the fleet's dreaming score with its 30-day li
 
 Each is useful alone.
 
-1. **Score and reasons** in `dream_metrics.rs`, the snapshot columns, the MuxAPI answer for an agent's own memory. Older days have no score and show a gap.
+1. **Score and reasons** in `dream_score.rs`, the snapshot columns, the MuxAPI answer for an agent's own memory. Older days have no score and show a gap.
 2. **The view** (§7). Pictures of the running app before it merges.
 3. **Gain, cost and the guard** (§5).
 4. **Choosing who dreams** (§6). Only after step 3, so that no pass runs more often before it is known not to lose anything.
