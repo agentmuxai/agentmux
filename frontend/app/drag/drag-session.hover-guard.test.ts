@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
     beginDrag,
+    blockHoverPanels,
     elementDragActive,
     ELEMENT_DRAG_KINDS,
     endDrag,
@@ -86,6 +87,14 @@ describe("what is open when the mode starts", () => {
         off();
         beginDrag("tile");
         expect(closed).toHaveBeenCalledTimes(1);
+    });
+
+    it("notifies hover panels when a layout mutation moves their trigger without a leave", () => {
+        const closed = vi.fn();
+        const off = onHoverPanelsBlocked(closed);
+        blockHoverPanels();
+        expect(closed).toHaveBeenCalledOnce();
+        off();
     });
 
     it("tells them after the mode is on, so a panel that asks the guard from its handler is refused", () => {

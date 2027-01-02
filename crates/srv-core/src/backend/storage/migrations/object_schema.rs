@@ -756,12 +756,30 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
             pairing_id TEXT PRIMARY KEY,
             ended_ms   INTEGER NOT NULL
         );
+        -- The ones this computer ended because another key turned up. Kept until the person dismisses the row that says so.
+        CREATE TABLE IF NOT EXISTS db_away_stopped (
+            pairing_id TEXT PRIMARY KEY,
+            stopped_ms INTEGER NOT NULL
+        );
         -- The browser key (its RFC 7638 thumbprint) the person confirmed at pairing by comparing the check code on both screens. A
         -- browser is let in only with a grant bound to this key. Never changed once written: another browser is another pairing.
-        CREATE TABLE IF NOT EXISTS db_away_confirmed (
+        -- The confirmations of earlier versions (db_away_confirmed) are not carried over: such a browser pairs once more.
+        DROP TABLE IF EXISTS db_away_confirmed;
+        CREATE TABLE IF NOT EXISTS db_away_compared (
             pairing_id   TEXT PRIMARY KEY,
             jkt          TEXT NOT NULL,
             confirmed_ms INTEGER NOT NULL
+        );
+        -- The nonce this computer committed to when it made an offer (storage/away_offers.rs), and the one browser key and nonce it
+        -- showed it to. Never sent before it is shown, shown once, and deleted when the offer is confirmed, disconnected or has
+        -- expired unclaimed.
+        CREATE TABLE IF NOT EXISTS db_away_commit (
+            pairing_id     TEXT PRIMARY KEY,
+            nonce          BLOB NOT NULL,
+            created_ms     INTEGER NOT NULL,
+            revealed_jkt   TEXT,
+            revealed_bnonce TEXT,
+            revealed_ms    INTEGER
         );
 
         -- The bundles picked for an agent, in order; its own bundle
@@ -1063,6 +1081,7 @@ pub(super) fn add_agent_columns(conn: &Connection) -> Result<(), StoreError> {
         // A send from the local `agentmux jekt` endpoint with no token (the tmux support spec §7.2):
         // replayed with TIER=info and never sensitive, as it was accepted. No bump: an older build ignores it.
         "ALTER TABLE db_jekt_held ADD COLUMN unproven INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE db_jekt_held ADD COLUMN failed_note INTEGER NOT NULL DEFAULT 0", // 0 none, 1 note due, 2 heard; no bump
         "ALTER TABLE db_agent_native_memory ADD COLUMN last_seen_mtime_ms INTEGER NOT NULL DEFAULT 0", // a table made before this column
         // The agent identity token sealed with the Vault key (storage/agent_tokens.rs): the plaintext
         // `token` column is cleared once the boot migration has sealed and verified it. No bump: an

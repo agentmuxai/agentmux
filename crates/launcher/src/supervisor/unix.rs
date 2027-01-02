@@ -418,9 +418,6 @@ pub(crate) async fn run_unix(
         tokio::time::interval(std::time::Duration::from_secs(5));
     teardown_check_interval
         .set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    // Same distinct exit code as Windows so wedged-host teardown is
-    // unambiguous in log/exit-code triage across platforms.
-    const TEARDOWN_BACKSTOP_EXIT_CODE: i32 = 86;
     // "Upgrade & restart" (upgrade_restart.rs), as on Windows: srv's requests,
     // the user's answer in the native dialog, and what to start once quit.
     let mut upgrade_requests = crate::upgrade_restart::requests();
@@ -489,7 +486,7 @@ pub(crate) async fn run_unix(
                     crate::host_spawn::kill_process_group_gracefully(&host_child);
                     tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
                     crate::host_spawn::kill_process_group_forcefully(&host_child);
-                    break TEARDOWN_BACKSTOP_EXIT_CODE;
+                    break crate::teardown_backstop::EXIT_CODE;
                 }
             }
             _ = ui_probe_interval.tick() => {
@@ -583,7 +580,7 @@ pub(crate) async fn run_unix(
                 let code = status.code().unwrap_or(1);
                 if super::clean_exit_ends_launcher(code, relaunch.as_ref().is_some_and(|(_, at)| crate::upgrade_restart::still_confirmed(*at)), || crate::host_quit::finished(&state), || true).await || super::is_sandbox_unavailable_exit(code) {
                     log(&super::final_host_exit_line(code));
-                    break code;
+                    break crate::last_words::host_left_code(code, relaunch.is_some());
                 }
                 crate::host_quit::forget_dead_host_windows(&state).await;
                 // Classify system-OOM (wait it out) vs a genuine host fault
@@ -668,9 +665,9 @@ pub(crate) async fn run_unix(
                         }
                         if let Some(why) = srv_stopped_during_wait {
                             if let Err(e) = respawn_srv(launcher_exe_dir, &paths, &startup_sink, why, &mut srv).await {
-                                log(&format!("FATAL: srv respawn failed: {e} — terminating launcher"));
-                                gave_up = Some("couldn't keep its backend running");
-                                break 1;
+                                let code;
+                                (code, relaunch) = srv_not_respawned(&e, launcher_exe_dir, &paths.common.instance_dir, &socket_path, &mut gave_up);
+                                break code;
                             }
                         }
                         crate::incidents::record(&crate::incidents::host_restarted_low_memory());
@@ -678,7 +675,7 @@ pub(crate) async fn run_unix(
                             Some(c) => host_child = c,
                             None => {
                                 log("host relaunch failed to spawn — giving up");
-                                break code;
+                                break crate::last_words::give_up_code(code);
                             }
                         }
                     }
@@ -700,7 +697,7 @@ pub(crate) async fn run_unix(
                                 HOST_RESTART_WINDOW.as_secs(),
                             ));
                             gave_up = Some("keeps crashing");
-                            break code;
+                            break crate::last_words::give_up_code(code);
                         }
                         host_restarts.push(now);
                         let was_degraded = host_degraded;
@@ -720,7 +717,7 @@ pub(crate) async fn run_unix(
                             Some(c) => host_child = relaunched(c, host_degraded),
                             None => {
                                 log("host relaunch failed to spawn — giving up");
-                                break code;
+                                break crate::last_words::give_up_code(code);
                             }
                         }
                     }
@@ -775,9 +772,9 @@ pub(crate) async fn run_unix(
                     }
                 }
                 if let Err(e) = respawn_srv(launcher_exe_dir, &paths, &startup_sink, why, &mut srv).await {
-                    log(&format!("FATAL: srv respawn failed: {e} — terminating launcher"));
-                    gave_up = Some("couldn't keep its backend running");
-                    break 1;
+                    let code;
+                    (code, relaunch) = srv_not_respawned(&e, launcher_exe_dir, &paths.common.instance_dir, &socket_path, &mut gave_up);
+                    break code;
                 }
                 // The running host holds connections to the dead srv. End it (SIGTERM so CEF flushes
                 // its profile, SIGKILL if it hasn't stopped in time); the host arm starts the next
@@ -861,7 +858,7 @@ pub(crate) async fn run_unix(
             Ok(()) => log(&format!("upgrade: started {staged} (confirmed {}s ago)", at.elapsed().as_secs())),
             Err(e) => {
                 log(&format!("upgrade: couldn't start {staged}: {e}"));
-                crate::install_gate::show_start_failure("AgentMux upgrade", &format!("AgentMux couldn't start the new version:\n{staged}\n\n{e}"));
+                not_started(&staged, &e, launcher_exe_dir, &paths.common.instance_dir, &socket_path);
             }
         }
     }
@@ -885,6 +882,56 @@ fn offer_go_back(version: &str, launcher_exe_dir: &std::path::Path, data_dir: &s
 #[cfg(not(target_os = "linux"))]
 fn offer_go_back(_version: &str, _launcher_exe_dir: &std::path::Path, _data_dir: &std::path::Path, _why: &str) -> srv_spawner::GoBack {
     srv_spawner::GoBack::NotOffered
+}
+
+/// srv couldn't be started again (`why`): the code the launcher ends with, and what it starts after. Under a package a
+/// system update replaced, that is the installed AgentMux; otherwise the launcher gives up.
+fn srv_not_respawned(
+    why: &srv_spawner::SrvSpawnError,
+    exe_dir: &std::path::Path,
+    instance_dir: &std::path::Path,
+    socket_path: &str,
+    gave_up: &mut Option<&'static str>,
+) -> (i32, Option<(crate::upgrade_restart::Staged, std::time::Instant)>) {
+    if let Some(installed) = installed_instead(exe_dir, instance_dir, socket_path) {
+        return (0, Some((installed, std::time::Instant::now())));
+    }
+    log(&format!("FATAL: srv respawn failed: {why} — terminating launcher"));
+    *gave_up = Some("couldn't keep its backend running");
+    (1, None)
+}
+
+/// What to start when srv couldn't be started again because a system update replaced the package under the running app:
+/// the installed AgentMux. `None` for any other failure.
+fn installed_instead(exe_dir: &std::path::Path, instance_dir: &std::path::Path, socket_path: &str) -> Option<crate::upgrade_restart::Staged> {
+    #[cfg(target_os = "linux")]
+    {
+        use crate::upgrade_package::{INSTALL_BIN, START_COMMAND};
+        let version = agentmux_common::srv_binary::replaced_by(exe_dir, std::path::Path::new(INSTALL_BIN))?;
+        log(&format!("a system update installed AgentMux {version} over this one: restarting into it"));
+        crate::incidents::leave_for_next(instance_dir, &crate::incidents::restarted_after_system_update(&version));
+        // The version that starts takes the single-instance socket.
+        let _ = std::fs::remove_file(socket_path);
+        Some(crate::upgrade_restart::Staged::Launcher(START_COMMAND.into()))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (exe_dir, instance_dir, socket_path);
+        None
+    }
+}
+
+/// The new version did not start, because of `why`. A portable or an AppImage starts again itself, and its window says why;
+/// otherwise it is said here. The single-instance socket goes first: the version that starts takes it.
+fn not_started(staged: &crate::upgrade_restart::Staged, why: &std::io::Error, exe_dir: &std::path::Path, instance_dir: &std::path::Path, socket_path: &str) {
+    let _ = std::fs::remove_file(socket_path);
+    #[cfg(target_os = "linux")]
+    if matches!(staged, crate::upgrade_restart::Staged::Launcher(new) if crate::upgrade_linux::start_this_version_again(new, why, exe_dir, instance_dir)) {
+        return;
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (exe_dir, instance_dir);
+    crate::install_gate::show_start_failure("AgentMux upgrade", &format!("AgentMux couldn't start the new version:\n{staged}\n\n{why}"));
 }
 
 /// srv is gone. An agent CLI it didn't close (srv was killed, crashed, or ran

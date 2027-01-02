@@ -5,7 +5,7 @@
 // one tile per entry, the CLAUDE.md reference, the delivered preview and the add tile, what was removed, and the
 // full view of one tile with its header.
 
-import { For, Show, type Accessor, type JSX } from "solid-js";
+import { createMemo, For, Show, type Accessor, type JSX } from "solid-js";
 
 import { t } from "@/app/i18n/i18n";
 import { Button as UiButton } from "@/app/element/ui";
@@ -20,7 +20,20 @@ import { GlobalMemoryImportBanner } from "./GlobalMemoryImportBanner";
 import { GlobalMemoryTokenStrip } from "./GlobalMemoryTokenStrip";
 import type { GlobalBundleManagerState } from "./global-bundle-manager-state";
 
-function viewTitle(model: GlobalBundleViewModel, view: GlobalMemoryView): string {
+/** The open view's name for the header. An entry removed elsewhere while it is open keeps the last name it had, as
+ *  its view keeps the last copy; "" for an id the list never had. */
+function createViewTitle(model: GlobalBundleViewModel, view: Accessor<GlobalMemoryView>): Accessor<string> {
+    const entryName = createMemo<{ id: string; name: string } | null>((last) => {
+        const v = view();
+        if (v.kind !== "entry") return null;
+        const entry = model.openEntryAtom();
+        if (entry) return { id: v.id, name: entry.name };
+        return last?.id === v.id ? last : null;
+    }, null);
+    return () => viewTitle(model, view(), entryName()?.name ?? "");
+}
+
+function viewTitle(model: GlobalBundleViewModel, view: GlobalMemoryView, entryName: string): string {
     switch (view.kind) {
         case "new":
             return t("globalMemory.grid.newMemory");
@@ -29,8 +42,19 @@ function viewTitle(model: GlobalBundleViewModel, view: GlobalMemoryView): string
         case "preview":
             return t("globalMemory.grid.delivered", { kind: agentKindLabel(model.agentKindAtom()) });
         case "entry":
-            return model.openEntryAtom()?.name ?? "";
+            return entryName;
     }
+}
+
+/** The words AgentMux's own entries start with (srv's operator-config-seed.json). */
+const BUILT_IN_PREFIX = "AgentMux Operator Config: ";
+
+/** What a tile calls its entry. A built-in one is named without the shared start, which is all a tile cut at one line
+ *  showed: the tile's badge already sets it apart, and the full name stays in the hover, the accessible name and the open
+ *  view. A person's own entry keeps its whole name. */
+function tileNames(entry: { name: string; is_system: boolean }): { title: string; fullTitle?: string } {
+    if (!entry.is_system || !entry.name.startsWith(BUILT_IN_PREFIX)) return { title: entry.name };
+    return { title: entry.name.slice(BUILT_IN_PREFIX.length), fullTitle: entry.name };
 }
 
 /** One tile per entry (system-tier first, then ordinary in injection order). */
@@ -42,7 +66,7 @@ function EntryTiles(part: { s: GlobalBundleManagerState }): JSX.Element {
             {(entry) => (
                 <MemoryTile
                     icon={entry.is_system ? "fa-shield-halved" : "fa-file-lines"}
-                    title={entry.name}
+                    {...tileNames(entry)}
                     monoTitle={false}
                     badges={
                         entry.is_system
@@ -207,7 +231,7 @@ export function MemoryGrid(part: { s: GlobalBundleManagerState }): JSX.Element {
 /** One tile opened: the Personal Memory back/breadcrumb header, one level deep here, and its full view. */
 export function FullViewPane(part: { s: GlobalBundleManagerState; view: Accessor<GlobalMemoryView> }): JSX.Element {
     const { model, back } = part.s;
-    const view = part.view;
+    const title = createViewTitle(model, part.view);
     return (
         <div class="native-memory-manager-detail global-bundle-detail">
             {/* The Personal Memory back/breadcrumb header
@@ -218,12 +242,12 @@ export function FullViewPane(part: { s: GlobalBundleManagerState; view: Accessor
                 </UiButton>
                 <span class="native-memory-manager-crumbs">
                     <span class="native-memory-manager-agent-name">{t("globalMemory.grid.crumb")}</span>
-                    <span class="native-memory-manager-crumb-sep" aria-hidden="true">
-                        {"·"}
-                    </span>
-                    <span class="native-memory-manager-filename global-bundle-crumb-name">
-                        {viewTitle(model, view())}
-                    </span>
+                    <Show when={title()}>
+                        <span class="native-memory-manager-crumb-sep" aria-hidden="true">
+                            {"·"}
+                        </span>
+                        <span class="native-memory-manager-filename global-bundle-crumb-name">{title()}</span>
+                    </Show>
                 </span>
             </div>
             <Show when={model.errorAtom()}>

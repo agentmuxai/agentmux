@@ -127,6 +127,8 @@ pub(super) fn watch(inner: &Arc<Mutex<SubprocessControllerInner>>, block_id: &st
 }
 
 fn end_exec_for_queue(inner: &Arc<Mutex<SubprocessControllerInner>>, block_id: &str, epoch: u64) {
+    // Before the lock: what it runs asks this controller for its status.
+    crate::backend::reactive::held_notes::before_take(block_id);
     let kill_tx = {
         let mut g = inner.lock().unwrap();
         if !g.pass.over || g.pass.epoch != epoch || g.pending_messages.is_empty() {
@@ -147,9 +149,10 @@ fn end_exec(g: &mut SubprocessControllerInner, block_id: &str, key: &str, note: 
     g.pass.yield_requested = true;
     crate::backend::reactive::held_notes::hold(block_id, key, note);
     if let Some(first) = g.pending_messages.iter_mut().find(|m| !is_agentmux_compaction(m)) {
-        let (full, attached) = crate::backend::reactive::held_notes::attach(block_id, &first.message);
+        let (full, attached) = crate::backend::reactive::held_notes::attach_under_lock(block_id, &first.message);
         first.message = full;
-        attached.delivered();
+        // It has not started: what waits for the note runs when its prompt is given.
+        attached.queued();
     }
     Some(kill_tx)
 }
@@ -199,6 +202,7 @@ fn urgent_wait_left(inner: &Arc<Mutex<SubprocessControllerInner>>, health: &Turn
 }
 
 fn end_exec_for_urgent(inner: &Arc<Mutex<SubprocessControllerInner>>, block_id: &str) {
+    crate::backend::reactive::held_notes::before_take(block_id);
     let kill_tx = {
         let mut g = inner.lock().unwrap();
         if g.pass.over || !g.pending_messages.iter().any(is_urgent) {
@@ -209,4 +213,33 @@ fn end_exec_for_urgent(inner: &Arc<Mutex<SubprocessControllerInner>>, block_id: 
     };
     tracing::info!(block_id = %block_id, "an urgent message waited behind a silent turn: ending the exec to deliver it");
     let _ = kill_tx.send(false);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// Notes go onto a message that still waits for its turn: nothing has reached the agent until that turn is given its prompt.
+    #[test]
+    fn a_note_on_a_waiting_message_counts_as_delivered_only_when_its_prompt_is_given() {
+        use crate::backend::reactive::held_notes;
+        let block = "blk-yield-note";
+        let c = super::super::SubprocessController::new("tab".into(), block.into(), None, None, None, None, None, Arc::from("boot"));
+        let seen = Arc::new(AtomicBool::new(false));
+        let flag = seen.clone();
+        held_notes::when_delivered(block, "ended", "[AgentMux] the note", move || flag.store(true, Ordering::SeqCst));
+        let (kill_tx, _kill_rx) = tokio::sync::oneshot::channel();
+        let waiting = {
+            let mut g = c.inner.lock().unwrap();
+            g.kill_tx = Some(kill_tx);
+            g.pending_messages.push_back(SubprocessSpawnConfig { message: "waiting".into(), ..Default::default() });
+            assert!(end_exec(&mut g, block, "ended", "[AgentMux] the note").is_some());
+            g.pending_messages.front().unwrap().message.clone()
+        };
+        assert!(waiting.contains("the note"));
+        assert!(!seen.load(Ordering::SeqCst), "its turn has not started");
+        c.user_record_sink(false, None).write(&waiting);
+        assert!(seen.load(Ordering::SeqCst), "given");
+    }
 }

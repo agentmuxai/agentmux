@@ -11,7 +11,7 @@
  * on its own is a different payload (`pane-tab-tearoff.ts`) and moves just
  * that tab.
  *
- * RCA_WHOLE_PANE_TEAROFF_MOVES_ONLY_THE_VISIBLE_TAB_2026_10_19.md
+ * RCA_WHOLE_PANE_TEAROFF_MOVES_ONLY_THE_VISIBLE_TAB_2026_10_19
  */
 
 import { WorkspaceService } from "@/app/store/services";
@@ -56,13 +56,32 @@ export function removeTornOffPane(model: LayoutModel, members: string[]): void {
 }
 
 /**
+ * A tear-off whose floating window never opened, from a window tab that closed with it (the pane was all it held, and
+ * the window had other tabs): there is no tab to redock into, and the new workspace is in no window. Its tab goes to
+ * the source window as it is. A workspace keeps at least one tab, so the new one gets a second before its first leaves.
+ * False, with nothing done, while the source tab is still there.
+ */
+export async function returnAsTabWhenSourceClosed(
+    newWsId: string,
+    floaterTabId: string,
+    sourceTabId: string,
+    sourceWsId: string
+): Promise<boolean> {
+    const source = await WorkspaceService.GetWorkspace(sourceWsId);
+    if (!source || [...(source.tabids ?? []), ...(source.pinnedtabids ?? [])].includes(sourceTabId)) return false;
+    await WorkspaceService.CreateTab(newWsId, "", false, false);
+    await WorkspaceService.MoveTabToWorkspace(floaterTabId, newWsId, sourceWsId);
+    await WorkspaceService.SetActiveTab(sourceWsId, floaterTabId);
+    return true;
+}
+
+/**
  * Undo a tear-off whose floating window never opened: the backend already
  * moved every tab into a new workspace, so put them back as the pane they
  * were (one redock with the whole stack) and delete the now-empty workspace.
  * The pane's old position isn't recoverable (it is re-inserted), but no tab
- * is lost. If the source window tab was auto-closed (the pane was its only
- * one) there is nowhere to put them back: they stay in the new workspace,
- * reachable from the workspace switcher, and this is logged. Never throws.
+ * is lost. A source window tab that closed with the pane is replaced by the
+ * torn-off one (`returnAsTabWhenSourceClosed`). Never throws.
  */
 export async function rollBackPaneTearOff(
     pane: PaneTearOff,
@@ -74,11 +93,13 @@ export async function rollBackPaneTearOff(
         const newWs = await WorkspaceService.GetWorkspace(newWsId);
         const floaterTabId = newWs?.tabids?.[0];
         if (!floaterTabId) throw new Error("the new workspace has no tab");
-        await redockFloaterPane(
-            { blockId: pane.members[0], members: pane.members, activeBlockId: pane.blockId },
-            { tabId: floaterTabId, workspaceId: newWsId },
-            { tabId: sourceTabId, workspaceId: sourceWsId }
-        );
+        if (!(await returnAsTabWhenSourceClosed(newWsId, floaterTabId, sourceTabId, sourceWsId))) {
+            await redockFloaterPane(
+                { blockId: pane.members[0], members: pane.members, activeBlockId: pane.blockId },
+                { tabId: floaterTabId, workspaceId: newWsId },
+                { tabId: sourceTabId, workspaceId: sourceWsId }
+            );
+        }
         await WorkspaceService.DeleteWorkspace(newWsId);
         Logger.warn("dnd:cross", "pane tear-off rolled back: the floating window didn't open", {
             blockId: pane.blockId,

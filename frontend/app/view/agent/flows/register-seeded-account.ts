@@ -106,7 +106,7 @@ export async function persistSeededAccount(
 // the tier-2 "seed from global" flow it existed to serve — it copied the
 // operator's personal ~/.claude credential into a minted account dir, which
 // defeated per-channel isolation. See
-// docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md #3.
+// ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31 #3.
 //
 // `ensureAccountDir` and `persistSeededAccount` above are UNCHANGED and still
 // load-bearing: the terminal-login tier mints a dir before opening the terminal

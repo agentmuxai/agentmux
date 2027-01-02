@@ -14,6 +14,7 @@
 //   - draft graph, selection, running button-flag, runs list, errors
 
 import { registerRecycleBlocker } from "@/app/store/recycle-blockers";
+import { registerUnsavedHolder } from "@/app/view/editor/editor-unsaved";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { BlockNodeModel } from "@/app/block/blocktypes";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -492,7 +493,14 @@ export class DroneViewModel {
     private base: { content: string } | null = null;
     // The draft as it was last loaded, started or saved here: what "unsaved edits" is measured against. Unlike `base` a new
     // drone has one too.
-    private kept = droneContent(BLANK_DRONE());
+    // Signals, as is the open form below: whoever says the drone is unsaved (the window's record) hears of each change.
+    private _kept = createSignal(droneContent(BLANK_DRONE()));
+    private get kept(): string {
+        return this._kept[0]();
+    }
+    private set kept(content: string) {
+        this._kept[1](content);
+    }
     private pendingLeave: ((leave: boolean) => void) | null = null;
     private _leaving = createSignal(false);
     /** True while the pane asks what to do with unsaved edits before it leaves the draft. */
@@ -517,6 +525,7 @@ export class DroneViewModel {
     // call already removed, throwing "unregistered pane" out of
     // teardown. Codex P2 on PR #844.
     private disposed = false;
+    private stopHolding: () => void = () => {};
 
     // A native pane tab (Pane Tab contract Phase 2c): built by `create(ctx)`
     // (drone.tsx); its own block's meta comes from the host context.
@@ -585,6 +594,8 @@ export class DroneViewModel {
         this.dronesChangedUnsub = onMuxEvent(WpsEvent.DronesChanged, catchUp);
         // An event sent while the connection was down is not sent again.
         this.reconnectUnsub = onReconnectRefresh(catchUp);
+        // Asked about before the pane goes, like an Editor's unsaved text.
+        this.stopHolding = registerUnsavedHolder(this.blockId, () => (this.hasUnsavedEdits() ? t("unsaved.drone") : null));
     }
 
     /** Read again who made each drone, whether it is on and how its last run went. A failure leaves the cards as they were. */
@@ -614,7 +625,13 @@ export class DroneViewModel {
     }
 
     /** The open trigger form, whose typing is not in the draft until it is committed. */
-    private openForm: OpenTriggerForm | null = null;
+    private _openForm = createSignal<OpenTriggerForm | null>(null);
+    private get openForm(): OpenTriggerForm | null {
+        return this._openForm[0]();
+    }
+    private set openForm(form: OpenTriggerForm | null) {
+        this._openForm[1](() => form);
+    }
 
     /** The open trigger form says what it holds; the answer undoes it when the form closes. */
     watchTriggerForm(form: OpenTriggerForm): () => void {
@@ -1370,6 +1387,7 @@ export class DroneViewModel {
         if (this.disposed) return;
         this.disposed = true;
         live.delete(this);
+        this.stopHolding();
         this.dronesChangedUnsub?.();
         this.dronesChangedUnsub = null;
         this.reconnectUnsub?.();

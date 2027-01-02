@@ -12,6 +12,7 @@ import { closeGpuPanel, gpuPanelAnchor, toggleGpuPanel } from "./gpu-panel-state
 import { GpuPanel } from "./GpuPanel";
 import type { SysStats } from "./SystemStatsState";
 import { sharedUiBusy } from "./ui-busy";
+import { Tint } from "./StatusTint";
 
 function formatMemBytes(gb: number): string {
     if (gb >= 1) return `${gb.toFixed(1)}G`;
@@ -25,14 +26,14 @@ function formatMemShort(gb: number): string {
 }
 
 /** A memory figure in both forms; StatusBar.scss shows the short one once the bar is short of room (status-bar-fit.ts). */
-function MemFigure(props: { used: number; total: number }): JSX.Element {
+function MemFigure(props: { used: number; total: number; field: string }): JSX.Element {
     return (
         <>
             <span class="stat-long">
-                {formatMemBytes(props.used)}/{formatMemBytes(props.total)}
+                <Tint field={props.field} text={`${formatMemBytes(props.used)}/${formatMemBytes(props.total)}`} />
             </span>
             <span class="stat-short">
-                {formatMemShort(props.used)}/{formatMemShort(props.total)}
+                <Tint field={props.field} text={`${formatMemShort(props.used)}/${formatMemShort(props.total)}`} />
             </span>
         </>
     );
@@ -85,7 +86,7 @@ export function GpuReadout(props: Reading): JSX.Element {
                 aria-expanded={open()}
                 onClick={() => ref && toggleGpuPanel(ref)}
             >
-                {t("gpuMeter.label")} {Math.round(s().gpu!)}%
+                <Tint field="gpu" text={`${t("gpuMeter.label")} ${Math.round(s().gpu!)}%`} />
             </Button>
             <Show when={open()}>
                 <GpuPanel anchor={ref} uiBusy={sharedUiBusy()()} onClose={closeGpuPanel} />
@@ -106,7 +107,7 @@ export function MemReadouts(props: Reading): JSX.Element {
                 data-tip={t("systemStats.memTip")}
                 aria-label={t("systemStats.memAria")}
             >
-                {t("systemStats.mem")} <MemFigure used={s().memUsed} total={s().memTotal} />
+                <Tint field="mem" text={t("systemStats.mem")} /> <MemFigure field="mem" used={s().memUsed} total={s().memTotal} />
             </span>
             <Show when={s().commitTotal > 0}>
                 <span class="stat-separator">|</span>
@@ -116,7 +117,7 @@ export function MemReadouts(props: Reading): JSX.Element {
                     data-tip={t("systemStats.commitTip")}
                     aria-label={t("systemStats.commitAria")}
                 >
-                    {t("systemStats.commit")} <MemFigure used={s().commitUsed} total={s().commitTotal} />
+                    <Tint field="pf" text={t("systemStats.commit")} /> <MemFigure field="pf" used={s().commitUsed} total={s().commitTotal} />
                 </span>
             </Show>
         </>
@@ -140,9 +141,14 @@ export function RateReadouts(props: Reading): JSX.Element {
                 data-tip={t("systemStats.netTip")}
                 aria-label={t("systemStats.netAria")}
             >
-                <span class="stat-disk-arrow">↑</span>
-                {formatRate(s().netSent)} <span class="stat-disk-arrow">↓</span>
-                {formatRate(s().netRecv)}
+                <span class="sb" data-field="net">
+                    <span class="stat-disk-arrow sb-l">↑</span>
+                </span>
+                <Tint field="net" text={formatRate(s().netSent)} />{" "}
+                <span class="sb" data-field="net">
+                    <span class="stat-disk-arrow sb-l">↓</span>
+                </span>
+                <Tint field="net" text={formatRate(s().netRecv)} />
             </span>
             {/* Disk I/O stays mounted even at 0/0 so the bar's layout
                 is stable — matches the network widget's always-visible
@@ -157,9 +163,14 @@ export function RateReadouts(props: Reading): JSX.Element {
                 data-tip={t("systemStats.ioTip")}
                 aria-label={t("systemStats.ioAria")}
             >
-                <span class="stat-disk-arrow stat-label">{t("systemStats.read")}</span>
-                {formatRate(s().diskRead)} <span class="stat-disk-arrow stat-label">{t("systemStats.write")}</span>
-                {formatRate(s().diskWrite)}
+                <span class="sb stat-label" data-field="io">
+                    <span class="stat-disk-arrow sb-l">{t("systemStats.read")}</span>
+                </span>
+                <Tint field="io" text={formatRate(s().diskRead)} />{" "}
+                <span class="sb stat-label" data-field="io">
+                    <span class="stat-disk-arrow sb-l">{t("systemStats.write")}</span>
+                </span>
+                <Tint field="io" text={formatRate(s().diskWrite)} />
             </span>
         </>
     );

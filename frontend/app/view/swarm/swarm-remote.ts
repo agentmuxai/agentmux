@@ -16,6 +16,7 @@ import { t } from "@/app/i18n/i18n";
 import { formatAgoPrecise } from "@/util/format-time";
 import type { UnavailableReason } from "@/app/store/agent-status";
 import type { AgentDisplayStatus } from "./swarm-view";
+import { sameValue } from "./swarm-node-identity";
 import type { RuntimeKind } from "@/types/rpc/RuntimeKind";
 import type { SeatSummary } from "@/types/rpc/SeatSummary";
 
@@ -60,6 +61,8 @@ export interface RemoteChannel {
     /** The computer this one paired with to watch its agents that this instance is (its id), when it is one: set by srv
      *  from the instance's address, name and channel (a pairing is one instance's; a host's name alone can't say). */
     paired_computer?: string;
+    /** The install id of one of my own computers, paired or not: what `remotepane.ask` takes. */
+    my_computer?: string;
 }
 
 export interface RemoteHost {
@@ -81,6 +84,19 @@ export interface SwarmOtherInstances {
     cloud?: "off" | "ok" | "unavailable";
 }
 
+const withoutSeen = (data: SwarmOtherInstances): unknown => ({
+    ...data,
+    hosts: data.hosts.map((host) => ({ ...host, channels: host.channels.map((ch) => ({ ...ch, seen_at_ms: 0 })) })),
+});
+
+/** Whether `next` shows the same as `previous`: equal but for last-seen times, which move with every answer. Never while
+ *  anything in it is stale: that row says how long ago it was seen, as of when it was drawn. */
+export function sameAnswer(previous: SwarmOtherInstances | null, next: SwarmOtherInstances | null): boolean {
+    if (previous === next) return true;
+    if (!previous || !next || next.hosts.some((host) => host.channels.some((ch) => ch.stale))) return false;
+    return sameValue(withoutSeen(previous), withoutSeen(next));
+}
+
 /** One section the view renders. */
 export interface RemoteSection {
     /** Stable across refreshes: the collapse state is keyed on it. */
@@ -89,6 +105,8 @@ export interface RemoteSection {
     host: string;
     /** The paired computer this host is (its id), when this computer is paired with it. */
     pairedComputer?: string;
+    /** One of my own computers, by install id: asked to offer its agents again when no pairing to watch it is kept. */
+    myComputer?: string;
     title: string;
     /** How it was found, shown as a badge: trust and freshness differ. */
     badge: string;
@@ -142,6 +160,7 @@ export function remoteSections(data: SwarmOtherInstances | null | undefined): Re
                 key: `${host.host_id}/${ch.channel}`,
                 host: host.display_name,
                 pairedComputer: ch.paired_computer,
+                myComputer: ch.my_computer,
                 title: channelsOnHost > 1 ? `${host.display_name} · ${ch.channel}` : host.display_name,
                 badge: BADGES[host.tier] ?? host.tier,
                 tier: host.tier,
@@ -172,6 +191,11 @@ interface NewerHostNote {
 /** What a version looks like: it is self-reported by a record this build cannot verify, so anything else is not shown. */
 const VERSION_SHAPE = /^[0-9][0-9A-Za-z.+-]{0,31}$/;
 
+/** A version a computer says it runs, when it looks like one. */
+export function shownVersion(version: unknown): string | undefined {
+    return typeof version === "string" && VERSION_SHAPE.test(version) ? version : undefined;
+}
+
 /** The computers that need a newer AgentMux, in the host list's order. These are not sections: they have no agents to list,
  *  so they never reach a row, a selection, a broadcast or the Atlas, whatever their record claims. */
 export function newerHostNotes(data: SwarmOtherInstances | null | undefined): NewerHostNote[] {
@@ -179,7 +203,7 @@ export function newerHostNotes(data: SwarmOtherInstances | null | undefined): Ne
     const out: NewerHostNote[] = [];
     for (const host of data.hosts) {
         if (!host.needs_newer) continue;
-        const version = typeof host.needs_newer.version === "string" && VERSION_SHAPE.test(host.needs_newer.version) ? host.needs_newer.version : "";
+        const version = shownVersion(host.needs_newer.version) ?? "";
         const ch = host.channels[0];
         out.push({
             key: host.host_id,
@@ -207,11 +231,16 @@ export function remoteRows(sections: RemoteSection[]): RemoteRow[] {
     return sections.flatMap((section) => section.agents.map((agent) => ({ section, agent })));
 }
 
+/** A row that can be opened: an agent of a computer on the LAN that was seen lately. */
+export function isOpenable(row: RemoteRow): boolean {
+    return row.section.tier === "lan" && !row.section.stale;
+}
+
 /** What a remote agent's status chip shows, in the chip's own terms. */
 interface RemoteChip {
     status: AgentDisplayStatus;
     awaitingUser: boolean;
-    /** The exact state, for the tooltip: the chip folds stopped and error into idle. */
+    /** The exact state, for the tooltip. */
     label: string;
     /** Set when the agent can't start a turn: the chip says out of quota or signed out, not idle. */
     unavailable?: UnavailableReason;
@@ -240,14 +269,14 @@ const REMOTE_CHIPS: Record<RemoteAgentState, RemoteChip> = {
         },
     },
     stopped: {
-        status: "idle",
+        status: "stopped",
         awaitingUser: false,
         get label() {
             return t("atlas.state.stopped");
         },
     },
     error: {
-        status: "error",
+        status: "crashed",
         awaitingUser: false,
         get label() {
             return t("atlas.state.error");

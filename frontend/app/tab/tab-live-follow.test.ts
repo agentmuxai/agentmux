@@ -51,7 +51,7 @@ describe("arming a window-tab drag", () => {
         document.body.innerHTML = '<div class="tab-bar-scroll"><div class="tab-drop-wrapper" id="tab"></div></div>';
         tab = document.getElementById("tab") as HTMLElement;
         const strip = document.querySelector(".tab-bar-scroll") as HTMLElement;
-        strip.getBoundingClientRect = () => ({ bottom: 36 }) as DOMRect;
+        strip.getBoundingClientRect = () => ({ top: 4, bottom: 36 }) as DOMRect;
     });
     afterEach(() => setPlatform("darwin"));
 
@@ -72,6 +72,7 @@ describe("arming a window-tab drag", () => {
                 offsetX: 130,
                 offsetY: 25,
                 tearLineY: 41,
+                tearMargin: 32,
             },
         ]);
     });

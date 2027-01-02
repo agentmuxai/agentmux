@@ -300,7 +300,9 @@ async fn when_the_person_stops_it_nothing_is_created() {
 async fn with_no_window_to_stop_it_the_start_is_not_held_up() {
     let state = test_state();
     let (def, _, _) = seed_leader(&state, "claude", "host", json!({})).await;
-    let (_, body) = spawn(&state, request(sign_auth(&state, &def.slug), "implement the spec")).await;
+    // A start that is held up goes ahead as well, once its countdown of 30 seconds is over.
+    let start = spawn(&state, request(sign_auth(&state, &def.slug), "implement the spec"));
+    let (_, body) = tokio::time::timeout(std::time::Duration::from_secs(15), start).await.expect("the start waited for somebody to stop it");
     assert!(!body["error"].as_str().unwrap_or_default().starts_with("NOT_ALLOWED"), "{body}");
 }
 
@@ -334,7 +336,7 @@ async fn a_leader_that_is_stopped_while_the_card_counts_starts_nothing() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
-    super::super::agent_attach::set_desired(&state.mstore, &block_id, super::super::agent_attach::DESIRED_STOPPED);
+    super::super::agent_attach::set_desired(&state, &block_id, super::super::agent_attach::DESIRED_STOPPED);
     let (status, body) = task.await.unwrap();
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(body["error"].as_str().unwrap().starts_with("NOT_AN_AGENT_PANE"), "{body}");
@@ -380,6 +382,31 @@ async fn a_worker_that_does_not_open_leaves_no_definition_behind() {
     assert!(err.message.starts_with("the worker couldn't be opened, and was removed"), "{}", err.message);
     assert_eq!(definitions(&state), before);
     assert!(state.mstore.agent_def_list().unwrap().iter().all(|d| d.name != "Lead 4"));
+}
+
+/// The worker is in My Agents, on its account, before it is first started, and a list that is already open is told once it is.
+#[tokio::test]
+async fn a_worker_is_in_my_agents() {
+    let state = test_state();
+    let (def, _, block_id) = seed_leader(&state, "claude", "host", json!({})).await;
+    let leader = leader_at(&state, block_id).map_err(|e| e.message).unwrap();
+    let mut worker = crate::server::agent_handlers::copy_definition(&state.mstore, &state.id_store, &state.identity_store, &def.id, "Lead 6", false).unwrap();
+    let account = account_of(&leader_account(&def));
+    // What an open list finds each time it is told to look again.
+    let found = std::sync::Arc::new(std::sync::Mutex::new(Vec::<bool>::new()));
+    let (seen, store, id) = (found.clone(), state.mstore.clone(), worker.id.clone());
+    state.broker.add_observer(std::sync::Arc::new(move |e: &crate::backend::mps::MuxEvent| {
+        if e.event == "agents:changed" {
+            let rows = store.instance_list_named(10, None, None, true).unwrap();
+            seen.lock().unwrap().push(rows.iter().any(|i| i.definition_id == id));
+        }
+    }));
+    set_up_worker(&state, &leader, &mut worker, &WorkerRuntime::default(), &account).unwrap();
+    assert_eq!(found.lock().unwrap().last(), Some(&true), "an open list is told when the worker is in it");
+
+    let listed = state.mstore.instance_list_named(10, None, Some(&account.id), true).unwrap();
+    assert_eq!(listed.iter().map(|i| (i.definition_id.as_str(), i.instance_name.as_str(), i.status.as_str())).collect::<Vec<_>>(), [(worker.id.as_str(), "Lead 6", "stopped")]);
+    assert_eq!(worker_of(&state.mstore, &worker.id).as_deref(), Some(def.id.as_str()));
 }
 
 /// An open that fails after it made the worker's pane (a step after

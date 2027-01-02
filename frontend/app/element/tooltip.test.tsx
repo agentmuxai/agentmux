@@ -8,7 +8,7 @@
  * `useNodePeek`'s PeekOverlay gate: a text-selection drag sweeping the
  * cursor across a tooltip-wrapped anchor must not mount/unmount this
  * Portal under the cursor mid-drag. See
- * docs/plans/PLAN_AGENT_PANE_TEXT_SELECTION_DRAG_FLICKER_2026_09_20.md.
+ * PLAN_AGENT_PANE_TEXT_SELECTION_DRAG_FLICKER_2026_09_20.
  *
  * `isOpen` (which mounts the `<Show>`/Portal) flips synchronously inside
  * the effect driven by `isHovering()` — it does not itself wait on
@@ -25,7 +25,7 @@ import { autoUpdate, computePosition } from "@floating-ui/dom";
 import { createSignal, Show } from "solid-js";
 import { Tooltip } from "./tooltip";
 import * as pointerDragState from "@/app/util/pointer-drag-state";
-import { beginDrag, endDrag } from "@/app/drag/drag-session";
+import { beginDrag, blockHoverPanels, endDrag } from "@/app/drag/drag-session";
 
 vi.mock("@floating-ui/dom", () => ({
     // The real autoUpdate places the panel at once; AnchoredPopover places it only through it.
@@ -108,6 +108,41 @@ describe("Tooltip", () => {
         fireEvent.mouseEnter(screen.getByText("anchor").parentElement!);
         await tick();
         expect(screen.getByText("tip content")).toBeInTheDocument();
+    });
+
+    it("closes when a layout mutation moves the anchor without a mouseleave", async () => {
+        render(() => (
+            <Tooltip content={<span>tip content</span>} immediate>
+                <span>anchor</span>
+            </Tooltip>
+        ));
+        const anchor = screen.getByText("anchor").parentElement!;
+        fireEvent.mouseEnter(anchor);
+        await tick();
+        expect(screen.getByText("tip content")).toBeInTheDocument();
+
+        blockHoverPanels();
+        await tick();
+        expect(screen.queryByText("tip content")).toBeNull();
+    });
+
+    it("keeps a forced tooltip open when a layout mutation occurs", async () => {
+        const [forced, setForced] = createSignal(true);
+        render(() => (
+            <Tooltip content={<span>tip content</span>} forceOpen={forced()} immediate>
+                <span>anchor</span>
+            </Tooltip>
+        ));
+        await tick();
+        expect(screen.getByText("tip content")).toBeInTheDocument();
+
+        blockHoverPanels();
+        await tick();
+        expect(screen.getByText("tip content")).toBeInTheDocument();
+
+        setForced(false);
+        await tick();
+        expect(screen.queryByText("tip content")).toBeNull();
     });
 });
 

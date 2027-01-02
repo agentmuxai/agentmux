@@ -29,6 +29,20 @@ fn a_note_joins_the_running_turn() {
     assert_eq!(take_held("block-note-joins"), "", "not held as well");
 }
 
+/// The CLI may leave a note for a pass of its own (it came during the last
+/// answer, or a compaction): that pass is expected, so the agent reads busy.
+#[test]
+fn a_note_written_into_a_turn_expects_the_cli_s_own_pass_for_it() {
+    let block = "block-note-own-pass";
+    let (c, _rx) = live_controller(block);
+    c.health_monitor.set_active_turn(true);
+    assert!(c.note_into_turn_or_hold("k", "[AgentMux] overlap"));
+    let generation = c.inner.lock().unwrap().spawn_generation;
+    PersistentSubprocessController::turn_boundary_locked(&mut c.inner.lock().unwrap(), &c.health_monitor, block, generation, None);
+    assert!(!c.health_monitor.is_active_turn());
+    assert!(c.health_monitor.mark_turn_active_from_cli(), "its system/init marks it busy again");
+}
+
 #[test]
 fn with_no_turn_running_a_note_is_held_and_nothing_is_written() {
     let (c, mut rx) = live_controller("block-note-idle");

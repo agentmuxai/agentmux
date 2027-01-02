@@ -53,7 +53,7 @@ function open(at: typeof LARGE, machines = [machine("desk"), machine("lab")]) {
     const agents = machines.map((m, i) => agent(`A${i}`, m.key));
     const [selected] = createSignal(new Set<string>());
     const [text, setText] = createSignal("");
-    const [meta, setMeta] = createSignal<Record<string, unknown>>({});
+    const [meta, setMeta] = createSignal<Record<string, unknown>>({ "atlas:layout": "seat" });
     const nop = () => {};
     const data = {
         graph: () => buildAtlasGraph(machines, agents),
@@ -64,7 +64,7 @@ function open(at: typeof LARGE, machines = [machine("desk"), machine("lab")]) {
         flows: () => [],
         cloudUnavailable: () => false,
     } as unknown as AtlasData;
-    const ctx = { meta, setMeta: async (p: Record<string, unknown>) => void setMeta((m) => ({ ...m, ...p })) } as unknown as PaneTabHostContext;
+    const ctx = { meta, setMeta: async (p: Record<string, unknown>) => void setMeta((m) => ({ ...m, ...p })), visibility: () => "active" } as unknown as PaneTabHostContext;
     const utils = render(() => <AtlasView data={data} ctx={ctx} />);
     const shown = (el: Element | null) => !!el && !el.closest("[hidden]");
     const field = () => utils.getByTestId("swarm-filter-input") as HTMLInputElement;
@@ -102,15 +102,17 @@ describe("the Atlas's bar", () => {
 
     it("keeps every control's name for a screen reader, and both layouts to pick", () => {
         const a = open(SMALL);
-        const seat = a.getByRole("radio", { name: "By seat" });
-        expect(seat.textContent).toBe("");
-        expect(a.getByRole("radio", { name: "By machine" }).getAttribute("aria-checked")).toBe("true");
+        const machines = a.getByRole("radio", { name: "By machine" });
+        expect(machines.textContent).toBe("");
+        expect(a.getByRole("radio", { name: "By seat" }).getAttribute("aria-checked")).toBe("true");
         for (const name of ["Filter agents", "2 hosts", "Zoom out", "Zoom in", "Refit"]) expect(a.getByRole("button", { name })).toBeTruthy();
         // Refit is the one way back to the whole map: there is no second button that nearly does the same.
         expect(a.queryByRole("button", { name: /^fit/i })).toBeNull();
-        fireEvent.click(seat);
-        expect(a.meta()["atlas:layout"]).toBe("seat");
-        expect(seat.getAttribute("aria-checked")).toBe("true");
+        fireEvent.click(machines);
+        expect(a.meta()["atlas:layout"]).toBeNull();
+        expect(machines.getAttribute("aria-checked")).toBe("true");
+        // There each computer has a section that says its name: the bar has none to list.
+        expect(a.hosts()).toBeNull();
     });
 
     it("leaves the focus where it was when it folds and unfolds: the controls are the same ones", () => {
@@ -134,7 +136,7 @@ describe("the Atlas's bar", () => {
         a.hosts()!.focus();
         resize(LARGE);
         await focusGiven();
-        expect(document.activeElement).toBe(a.getByRole("radio", { name: "By machine" }));
+        expect(document.activeElement).toBe(a.getByRole("radio", { name: "By seat" }));
     });
 });
 

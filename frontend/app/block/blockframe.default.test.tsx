@@ -313,10 +313,10 @@ describe("the backdrop", () => {
         expect(frame(live.view.container).style.getPropertyValue("--surface")).toBe(scope?.["--surface"]);
     });
 
-    it("an agent pane's menu has a Backdrop submenu, after Color, laid out like it; so does each pane built from the app's own components, and a terminal or the browser has none yet", () => {
+    it("an agent pane's menu has a Backdrop submenu, after Border Color, laid out like it; so does each pane built from the app's own components, and a terminal or the browser has none yet", () => {
         const items = buildPaneColorSubmenu({ oid: "x", meta: { view: "agent" } } as unknown as Block);
         const labels = items.map((i) => i.label);
-        expect(labels.indexOf("Backdrop")).toBe(labels.indexOf("Color") + 1);
+        expect(labels.indexOf("Backdrop")).toBe(labels.indexOf("Border Color") + 1);
         for (const view of ["files", "editor", "kanban", "swarm"]) {
             const same = buildPaneColorSubmenu({ oid: "x", meta: { view } } as unknown as Block);
             expect(same.map((i) => i.label), view).toContain("Backdrop");
@@ -427,12 +427,14 @@ describe("the body's right-click menu", () => {
         `);
     });
 
-    it("a view's layout drops Close Pane and ends the menu with Pin to window tab, then its tail", () => {
-        const t = setup({ bodyItems: [{ label: "Find" }], layout: { omit: ["close"], tail: [{ label: "More" }] } });
+    it("a view's layout moves Pin to the top of More and drops Close Pane", () => {
+        const t = setup({ bodyItems: [{ label: "Find" }], layout: { omit: ["close"], tail: [{ label: "More", type: "submenu", submenu: [{ label: "Seat" }] }] } });
         fireEvent.contextMenu(frame(t.view.container), { clientX: 1, clientY: 2 });
-        const labels = h.menus[0].items.map((i) => i.label ?? i.type);
+        const menu = h.menus[0].items;
+        const labels = menu.map((i) => i.label ?? i.type);
         expect(labels).not.toContain("Close Pane");
-        expect(labels.slice(-3)).toEqual(["separator", "Pin to window tab", "More"]);
+        expect(labels.slice(-2)).toEqual(["separator", "More"]);
+        expect(menu.at(-1)?.submenu?.map((i) => i.label ?? i.type)).toEqual(["Pin to window tab", "separator", "Seat"]);
         // Minimize to Header was not asked to go, so it stays.
         expect(labels).toContain("Minimize to Header");
     });

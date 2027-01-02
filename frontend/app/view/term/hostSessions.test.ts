@@ -7,7 +7,7 @@ import { MENU_ICON } from "@/app/util/menu-icons";
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: {} }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/contextmenu", () => ({ ContextMenuModel: { showContextMenu: vi.fn() } }));
-vi.mock("@/app/store/block-layout-actions", () => ({ createBlock: vi.fn() }));
+vi.mock("@/app/store/block-layout-actions", () => ({ createNewPaneBlock: vi.fn() }));
 
 import { buildHostSessionsMenu } from "./hostSessions";
 

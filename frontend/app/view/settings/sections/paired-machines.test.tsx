@@ -8,6 +8,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPairingState, type PairingAction, type PairingList } from "@/app/lan-pairing/lan-pairing-state";
 import { PairedMachines } from "./paired-machines";
 
+vi.mock("@/app/store/agent-names", () => ({
+    followAgentNames: () => {},
+    agentRoster: () => [{ id: "uid-ada", slug: "demo-ada", name: "Demo Ada" }],
+}));
+
 afterEach(cleanup);
 
 const pat = { install_id: "amx-pat", host: "pats-laptop", person_id: "loc:2", name: "Pat", nickname: "", relation: "other" as const, made: "code" as const, paired_at: 1, last_seen_at: 1, shared: [], shared_with_me: [] };
@@ -48,6 +53,25 @@ describe("Paired machines", () => {
         expect(screen.getByRole("group", { name: "Unpair Pat?" })).toBeTruthy();
         fireEvent.click(screen.getAllByRole("button", { name: "Unpair" }).pop()!);
         await waitFor(() => expect(calls.find((c) => c.action === "unpair")).toMatchObject({ install_id: "amx-pat" }));
+    });
+
+    it("reads the list again while it is open, so when a computer was last seen stays true", async () => {
+        vi.useFakeTimers();
+        try {
+            const calls = open({ pairings: [pat] });
+            const reads = () => calls.filter((c) => c.action === "list").length;
+            await vi.advanceTimersByTimeAsync(0);
+            const before = reads();
+            await vi.advanceTimersByTimeAsync(15_000);
+            expect(reads()).toBeGreaterThan(before);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("says what is shared by the agent's name", async () => {
+        open({ pairings: [{ ...pat, shared: ["demo-ada"] }] as PairingList["pairings"] });
+        expect((await screen.findByTestId("lan-pair-shared")).textContent).toContain("Demo Ada");
     });
 
     it("offers no Share here: sharing is chosen where the agents are", async () => {

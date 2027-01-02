@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The AgentMux account sign-in as a browser page on a Headless server runs it. The server has no screen to open the sign-in
- * page on (and the person's browser is often on another computer), so the server hands the page's address back
- * (`muxbus.login.begin`), the page opens it where the person is, and the server finishes the sign-in when the person has done
- * it there; the page watches `muxbus.status` for the end. The desktop's own flow (`muxbus.login`) is unchanged.
+ * The AgentMux account sign-in as a page runs it: the server hands the sign-in page's address back (`muxbus.login.begin`), the
+ * page opens it where the person is, and watches `muxbus.status` for the end. A browser signed in to a Headless server may be
+ * on another computer, so there the sign-in page shows a code, which the person pastes back (`muxbus.login.code`); on this
+ * computer the browser comes back to the server by itself. A desktop's `muxbus.login` has the server open the page.
  */
 
 import { isLinux } from "@/util/platformutil";

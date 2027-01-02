@@ -44,6 +44,12 @@
         resize: vertical;
     }
 
+    // Text not sent sits straight in the column, where the basis above would be a height.
+    .agent-remote-composer > .agent-remote-composer-hint,
+    .agent-remote-composer > .agent-remote-composer-input {
+        flex: 0 0 auto;
+    }
+
     .agent-remote-composer-error {
         margin: 0;
         font-size: var(--text-sm);

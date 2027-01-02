@@ -123,26 +123,42 @@ pub(crate) fn answered(state: &AppState, task: &BoardTask, answer: &str, by_pers
     state.work_store.work_answered(&task.item.id, now, LEASE_MS).map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// What a claim answers with: the task's text, for a task the connection holds now.
+fn handed(state: &AppState, entry: &Entry, work_id: &str, item: &WorkItem) -> Answer {
+    let mut out = json!({ "state": item.state, "title": item.title, "payload": item.payload, "yours": true, "lease": "2 hours, renewed by update" });
+    if item.state == work_state::BLOCKED {
+        out["waiting"] = "for the person's answer to your question: leave a note, nothing else until it is answered".into();
+    }
+    if let Some(reason) = sent_back_reason(state, entry, work_id) {
+        out["sent_back"] = reason.into();
+    }
+    Answer::ok(format!("{UNTRUSTED_NOTE}\n{out}"))
+}
+
 pub(super) fn claim(state: &AppState, entry: &Entry, id: &str) -> Answer {
     let work_id = match locate(state, entry, id) {
         Ok(w) => w,
         Err(a) => return a,
     };
-    let holder = entry.holder();
+    let now = agentmux_common::time::now_ms();
+    // Its own task again, as each new session of a vendor's asks: the lease starts over and it gets the text.
+    if let Ok((_, item)) = held(state, entry, id, true) {
+        if item.state == work_state::CLAIMED {
+            let _ = state.work_store.work_extend_lease(&work_id, item.attempts, now, LEASE_MS);
+        }
+        return handed(state, entry, &work_id, &item);
+    }
+    // A claim whose session ended lapses here too, not only when some agent next looks for work.
+    crate::server::work_queue::reap_before_claim(state, now);
     if held_count(state, entry) >= MAX_HELD {
         return Answer::refused(format!("you already hold {MAX_HELD} tasks: complete or release one first"));
     }
-    let filter = ClaimFilter { agent_id: holder, ..Default::default() };
-    let now = agentmux_common::time::now_ms();
+    let filter = ClaimFilter { agent_id: entry.holder(), ..Default::default() };
     match state.work_store.work_claim_one(&work_id, &filter, now, LEASE_MS) {
         Ok(Some((item, before))) => {
             record(state, &work_id, &entry.actor(), "agent", "claimed", &before, work_state::CLAIMED, "");
             changed(state);
-            let mut out = json!({ "state": item.state, "title": item.title, "payload": item.payload, "lease": "2 hours, renewed by update" });
-            if let Some(reason) = sent_back_reason(state, entry, &work_id) {
-                out["sent_back"] = reason.into();
-            }
-            Answer::ok(format!("{UNTRUSTED_NOTE}\n{out}"))
+            handed(state, entry, &work_id, &item)
         }
         Ok(None) => Answer::refused("this task cannot be claimed now: it is not open, it waits on another task, or it is aimed at someone else"),
         Err(e) => Answer::refused(format!("could not claim: {e}")),

@@ -286,8 +286,7 @@ tasks:
             Grep gate — fails on `transition: all` (or the Tailwind
             `transition-all` class) in the frontend. It animates the
             inherited `visibility` that hides window and pane tabs, so the
-            element pops in a frame late on every switch. See
-            docs/analysis/ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30.md §3.
+            element pops in a frame late on every switch.
         cmd: bash scripts/check-no-transition-all.sh
 
     check:utf8:
@@ -462,19 +461,18 @@ tasks:
             # prints a directory to prepend, clears a cef-dll-sys CMakeCache
             # that pinned the unusable alias, or fails naming the fix.
             - cmd: bash -c 'NINJA_DIR="$(bash scripts/ensure-ninja.sh)" || exit $?; if [ -n "$NINJA_DIR" ]; then export PATH="$NINJA_DIR:$PATH"; fi; {{.CARGO_ENV}}cargo build --release -p agentmux-cef -p agentmux-launcher -p agentmux-bashwrap -p agentmux-mcp || { bash scripts/repair-cef-extract.sh && cargo build --release -p agentmux-cef -p agentmux-launcher -p agentmux-bashwrap -p agentmux-mcp; }'
-            # Phase 3 sandbox: bootstrap.exe presence means the sandbox feature
-            # was active (cef-dll-sys only emits it when cef/sandbox is ON).
-            # The cdylib agentmux_cef.dll is emitted unconditionally by
-            # crate-type so it cannot be used as the sandbox discriminator.
+            # Phase 3 sandbox: the host is CEF's bootstrap.exe, which loads
+            # agentmux_cef.dll. Without it there is no renderer sandbox, so the
+            # build stops rather than stage the raw agentmux-cef.exe.
             - cmd: pwsh -Command "
                 New-Item -ItemType Directory -Force -Path dist/cef | Out-Null;
-                if (Test-Path '{{.TARGET_DIR}}/release/bootstrap.exe') {
-                  Copy-Item '{{.TARGET_DIR}}/release/bootstrap.exe'    dist/cef/agentmux-cef.exe -Force;
-                  Copy-Item '{{.TARGET_DIR}}/release/agentmux_cef.dll' dist/cef/agentmux-cef.dll -Force;
-                  Copy-Item '{{.TARGET_DIR}}/release/agentmux_cef.pdb' dist/cef/agentmux-cef.pdb -Force -EA SilentlyContinue
-                } else {
-                  Copy-Item '{{.TARGET_DIR}}/release/agentmux-cef.exe' dist/cef/agentmux-cef.exe -Force
-                }"
+                if (-not ((Test-Path '{{.TARGET_DIR}}/release/bootstrap.exe') -and (Test-Path '{{.TARGET_DIR}}/release/bootstrapc.exe'))) {
+                  Write-Host 'ERROR - bootstrap.exe or bootstrapc.exe is not in the release build, so the host would run without the renderer sandbox';
+                  exit 1
+                };
+                Copy-Item '{{.TARGET_DIR}}/release/bootstrap.exe'    dist/cef/agentmux-cef.exe -Force;
+                Copy-Item '{{.TARGET_DIR}}/release/agentmux_cef.dll' dist/cef/agentmux-cef.dll -Force;
+                Copy-Item '{{.TARGET_DIR}}/release/agentmux_cef.pdb' dist/cef/agentmux-cef.pdb -Force -EA SilentlyContinue"
             # Stamp the AgentMux icon onto the staged host exe — bootstrap.exe
             # ships Chrome's icon under the Phase 3 sandbox; winres can't edit a
             # built PE so rcedit rewrites the resource. Idempotent on the raw bin.
@@ -663,23 +661,6 @@ tasks:
                 # AGENTMUX_ALLOW_UNVERIFIED_CEF=1 is the deliberate opt-out.
                 # See docs/specs/SPEC_WINDOWS_CEF_RUNTIME_VERIFY_OR_FAIL_2026_09_23.md.
                 bash scripts/cef-build/verify-cef-runtime-windows.sh "$cefDir" || exit 1
-                # Advisory-only, same posture as bundle:darwin's unpatched-
-                # framework warning: don't fail `task dev`/`task package` on
-                # the stock cef-dll-sys fallback (that's still a legitimate,
-                # working build for everything except proprietary codecs), but
-                # make it loud and actionable rather than silent — this is
-                # exactly the gap that let MP4/MOV playback silently fail with
-                # no signal pointing at the cause. See
-                # docs/reports/REPORT_CEF_PROPRIETARY_CODEC_GAP_2026_07_26.md.
-                if [ "$cefSource" = "cargo-cache" ]; then
-                  echo "" >&2
-                  echo "⚠️ ⚠️ ⚠️  BUNDLING THE STOCK (NO-CODEC) CEF RUNTIME  ⚠️ ⚠️ ⚠️" >&2
-                  echo "    MP4/MOV/HEVC/AC3 playback will fail app-wide (DEMUXER_ERROR_NO_SUPPORTED_STREAMS)." >&2
-                  echo "    To use the codec-enabled build: docs/cef-build/build-patched-cef-windows.md," >&2
-                  echo "    then either place it at $cefBuildDefault or set AGENTMUX_CEF_RUNTIME_DIR_WINDOWS." >&2
-                  echo "    (Dev build continues anyway — this is advisory.)" >&2
-                  echo "" >&2
-                fi
                 mkdir -p dist/cef/locales
                 # Optional-file copies below use `[ -f src ] && cp` instead of
                 # `cp ... 2>/dev/null || true`: Task's shell (mvdan.cc/sh) runs
@@ -736,10 +717,10 @@ tasks:
         platforms: [darwin]
         cmds:
             - |
-                # Resolve macOS CEF runtime via shell helper. Three-tier order:
+                # Resolve macOS CEF runtime via shell helper, in this order:
                 #   1. $AGENTMUX_CEF_RUNTIME_DIR_DARWIN (explicit override)
-                #   2. ~/cef-build/darwin/<arch> (custom builds)
-                #   3. cef-dll-sys cargo cache (fallback — public upstream)
+                #   2. ~/cef-build/darwin/<arch>, if it is the pinned version
+                #   3. the pinned runtime, downloaded once and cached
                 # See docs/specs/SPEC_MACOS_CEF_FRAMEWORK_BUNDLING_2026_05_28.md.
                 # Fail fast on any step: a missing CEF framework, a `ditto`
                 # failure, or an unreadable GL lib should fail bundle, not
@@ -754,8 +735,8 @@ tasks:
                     exit 1
                 fi
                 # Advisory BeginWindowDrag-patch check — non-fatal here so `task dev`
-                # still works on the upstream cef-dll-sys fallback (no multi-hour CEF
-                # build required). Must run on the UNSTRIPPED framework, before the
+                # still works with a framework of your own that lacks the patches.
+                # Must run on the UNSTRIPPED framework, before the
                 # packaging strip. The hard release gate is in package-macos.sh.
                 # LOUD on failure (issue #1335 trap 1: an unpatched framework used to
                 # be bundled silently, wasting whole debugging sessions on features
@@ -775,9 +756,8 @@ tasks:
                 rm -rf "dist/Frameworks/Chromium Embedded Framework.framework"
                 # `ditto` preserves the Versions/Current symlink chain that the
                 # CEF loader follows on macOS; `cp -R` flattens it and breaks
-                # framework lookup. The cef-dll-sys cargo-cache framework is
-                # already flat (no Versions/), so `ditto` works for both that
-                # and a real cef-build framework.
+                # framework lookup. `ditto` also copies a flat framework (no
+                # Versions/) as it is.
                 ditto "$CEF_DIR/Chromium Embedded Framework.framework" "dist/Frameworks/Chromium Embedded Framework.framework"
                 # Chromium's GPU process discovers GL libraries via
                 # base::PathService::Get(DIR_MODULE), which resolves to the

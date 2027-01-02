@@ -1,5 +1,5 @@
 > questions, turn confirmation and the turn-end sweep
-commands.sendWithState("hello", [], true)
+commands.sendWithState("hello", [], true, false, "toolu_1")
 dispatchPane({"type":"ReconcileTurnActive","at":1234,"active":true}, "system")
 commands.flushPendingControllerRefresh()
 turnEnded: same
@@ -93,7 +93,7 @@ launch.relogin({"retryAfterLogin":false})
 launch.relogin({"retryAfterLogin":true})
 agentDefinitionId = undefined
 status: same
-refreshLinkedAccountId: same
+account: same
 > the failure row and held messages
 model: same
 paneModel: same

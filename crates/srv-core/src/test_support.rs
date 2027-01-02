@@ -17,6 +17,20 @@
 
 pub static ISOLATED_AUTH_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// The switch for the tests that open a socket other computers can reach (a listener on every address or on this computer's own,
+/// mDNS). Windows Firewall asks the person at the screen about every program that does, and each build of the tests is a new
+/// program to it, so a plain run opens none. `AGENTMUX_TEST_NETWORK=1` runs them; CI sets it.
+pub const NETWORK_SWITCH: &str = "AGENTMUX_TEST_NETWORK";
+
+/// Whether this run may open such sockets. A test that needs one returns when it may not.
+pub fn real_network() -> bool {
+    let on = std::env::var(NETWORK_SWITCH).is_ok_and(|v| v == "1");
+    if !on {
+        eprintln!("skipping: it opens a socket other computers can reach ({NETWORK_SWITCH}=1 runs it)");
+    }
+    on
+}
+
 /// The values some environment variables had, put back when dropped. Take [`ISOLATED_AUTH_ENV_LOCK`] first.
 #[cfg(test)]
 pub(crate) struct EnvRestore(Vec<(&'static str, Option<std::ffi::OsString>)>);
@@ -37,6 +51,42 @@ impl Drop for EnvRestore {
                 None => std::env::remove_var(key),
             }
         }
+    }
+}
+
+/// Runs the calling test in a copy of the test program, for a test that changes what the whole process reads (the channel,
+/// the cloud gateway) or the control group it is in, or that such a change would break: the tests of one program run side
+/// by side. `true` in the shared program, where the copy has run the test and passed, so the caller returns. `false` in
+/// the copy, which goes on.
+pub fn ran_in_own_process() -> bool {
+    const INSIDE: &str = "AGENTMUX_TEST_IN_OWN_PROCESS";
+    // The test runner names each test's thread after the test.
+    let name = std::thread::current().name().expect("a test's thread").to_string();
+    if std::env::var(INSIDE).is_ok_and(|inside| inside == name) {
+        return false;
+    }
+    // Not what another test has set just now.
+    let ran = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([name.as_str(), "--exact"])
+        .env(INSIDE, &name)
+        .env_remove("AGENTMUX_CHANNEL")
+        .env_remove(crate::muxbus::gateway::ENV_VAR)
+        .output()
+        .unwrap();
+    let said = format!("{}{}", String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+    assert!(ran.status.success() && said.contains("1 passed"), "{name}, in a program of its own:\n{said}");
+    true
+}
+
+/// From here on no file this program writes grows past `bytes`: a write past it fails half done, as on a full disk. For a copy of
+/// the test program that a test starts, never for one that runs other tests.
+#[cfg(target_os = "linux")]
+pub fn no_file_larger_than(bytes: u64) {
+    let limit = libc::rlimit { rlim_cur: bytes, rlim_max: bytes };
+    // SAFETY: both calls only change how this process's own later writes end; `limit` lives through the call.
+    unsafe {
+        libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+        assert_eq!(libc::setrlimit(libc::RLIMIT_FSIZE, &limit), 0, "{}", std::io::Error::last_os_error());
     }
 }
 
@@ -297,8 +347,17 @@ pub(crate) fn fake_app_server_binary() -> &'static std::path::PathBuf {
     })
 }
 
+/// Keeps a second subscriber, one that wants nothing, registered for the rest of the process. While `tracing` knows
+/// only one, it decides whether a log line is wanted from the default subscriber of the thread that reaches the line
+/// first, and keeps that answer for every thread: a test on a thread with none then switches the line off for the one
+/// that captures it. With two, it asks every registered subscriber.
+fn ask_every_subscriber_about_a_log_line() {
+    static SECOND: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
+    SECOND.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
+}
+
 /// Runs `f` with every tracing event, down to trace, written to a string, and returns it: for tests that a marker
-/// string never reaches the log.
+/// string never reaches the log. What tests on other threads log at the same time does not change it.
 pub fn captured_log(f: impl FnOnce()) -> String {
     use std::sync::{Arc, Mutex};
     #[derive(Clone, Default)]
@@ -318,9 +377,27 @@ pub fn captured_log(f: impl FnOnce()) -> String {
             self.clone()
         }
     }
+    ask_every_subscriber_about_a_log_line();
     let out = Capture::default();
     let subscriber = tracing_subscriber::fmt().with_writer(out.clone()).with_ansi(false).with_max_level(tracing::Level::TRACE).finish();
     tracing::subscriber::with_default(subscriber, f);
     let bytes = out.0.lock().unwrap().clone();
     String::from_utf8_lossy(&bytes).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::captured_log;
+
+    #[test]
+    fn a_line_first_reached_on_a_thread_that_captures_nothing_is_still_captured() {
+        fn line() {
+            tracing::info!("reached by both threads");
+        }
+        let log = captured_log(|| {
+            std::thread::spawn(line).join().unwrap();
+            line();
+        });
+        assert_eq!(log.matches("reached by both threads").count(), 1, "{log}");
+    }
 }

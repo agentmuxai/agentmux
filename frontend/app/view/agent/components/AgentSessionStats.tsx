@@ -22,16 +22,18 @@
  * the airspace cut are AnchoredPopover's.
  */
 
-import { createEffect, createSignal, onCleanup, Show, type Accessor, type JSX, type Setter } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, Show, type Accessor, type JSX, type Setter } from "solid-js";
 
 import { AnchoredPopover } from "@/app/element/anchored-popover";
 import { Button } from "@/app/element/ui/Button";
 import { t } from "@/app/i18n/i18n";
+import { Rich } from "@/app/i18n/rich";
 import { formatCompactNumber, formatExactNumber } from "@/util/format-count";
 import { formatDurationShort, formatTimeAgo } from "@/util/format-time";
 
 import { tip } from "@/app/element/tip";
 import type { SessionStats } from "../../../agent-model/types";
+import type { ContextDetailLine } from "./compaction-hover";
 import {
     archiveSession,
     exportSession,
@@ -47,20 +49,16 @@ interface AgentSessionStatsProps {
     blockId: string;
     blockAtom: BlockAccessor;
     providerId: string;
-    /** Tokens in context (the strip's validated reading). */
-    contextTokens?: number | null;
-    /** The model's context window. undefined = unknown. */
-    contextWindow?: number;
-    /** Where those numbers come from (`contextReadingNote`). */
-    contextNote?: string;
     /** Cumulative cost/tokens/duration across this pane's completed turns. */
     sessionTotals?: SessionStats | null;
     /** The strip's own ctx band class, applied to the trigger. */
     ctxClass: string;
-    /** Hover text the strip already computed for the reading. */
+    /** Short hover text for the reading. */
     title?: string;
+    /** Structured explanation shown at the top of the panel. */
+    contextDetails?: ContextDetailLine[];
     /** The reading itself, e.g. `104k / 200k`. */
-    label: string;
+    label: JSX.Element;
 }
 
 /** `3m ago` / `2h ago` / `—` when never. */
@@ -130,13 +128,6 @@ const canManage = (s: StatsState) => s.props.providerId === "claude";
 
 const totals = (s: StatsState) => s.props.sessionTotals ?? null;
 
-const contextPct = (s: StatsState): number | null => {
-    const t = s.props.contextTokens;
-    const w = s.props.contextWindow;
-    if (t == null || t <= 0 || w == null || w <= 0) return null;
-    return Math.min(100, (t / w) * 100);
-};
-
 const cacheShare = (s: StatsState): number | null => {
     const t = totals(s);
     if (!t?.input_tokens || t.cache_read_input_tokens == null) return null;
@@ -195,12 +186,10 @@ const run = async (busy: () => boolean, setBusy: (v: boolean) => void, what: str
     }
 };
 
-const statRow = (label: string, value: JSX.Element, lead = false) => (
+const statRow = (label: string, value: JSX.Element) => (
     <div class="agent-session-stats-row">
         <span class="agent-session-stats-key">{label}</span>
-        <span class="agent-session-stats-val" classList={{ "agent-session-stats-val--lead": lead }}>
-            {value}
-        </span>
+        <span class="agent-session-stats-val">{value}</span>
     </div>
 );
 
@@ -217,7 +206,7 @@ export const AgentSessionStats = (props: AgentSessionStatsProps): JSX.Element =>
                 }}
                 class={`agent-composer-strip-ctx agent-session-stats-trigger ${props.ctxClass}`}
                 data-strip-button
-                title={props.title}
+                title={s.open() ? undefined : props.title}
                 aria-haspopup="dialog"
                 aria-expanded={s.open()}
                 onClick={() => s.setOpen(!s.open())}
@@ -249,7 +238,7 @@ function StatsPanel(props: { s: StatsState }): JSX.Element {
         >
             <div class="agent-session-stats-section">{t("agent.sessionStats.session")}</div>
 
-            <ContextRows s={s} />
+            <ContextDetails s={s} />
 
             <TotalsRows s={s} />
 
@@ -262,38 +251,29 @@ function StatsPanel(props: { s: StatsState }): JSX.Element {
     );
 }
 
-/** The context reading, with where its numbers come from. */
-function ContextRows(props: { s: StatsState }): JSX.Element {
+/** The context explanation, with important values emphasized and source notes subdued. */
+function ContextDetails(props: { s: StatsState }): JSX.Element {
     const s = props.s;
     return (
-        <>
-            <Show
-                when={contextPct(s) != null}
-                fallback={
-                    <Show when={(s.props.contextTokens ?? 0) > 0}>
-                        {statRow(
-                            t("agent.sessionStats.context"),
-                            <span {...tip(s.props.contextNote)}>
-                                {t("agent.sessionStats.windowUnknown", { tokens: formatCompactNumber(s.props.contextTokens ?? 0) })}
-                            </span>,
-                            true
-                        )}
-                    </Show>
-                }
-            >
-                {statRow(
-                    t("agent.sessionStats.context"),
-                    <span {...tip(s.props.contextNote)}>
-                        {formatCompactNumber(s.props.contextTokens ?? 0)} /{" "}
-                        {formatCompactNumber(s.props.contextWindow ?? 0)} ({contextPct(s)!.toFixed(0)}%)
-                    </span>,
-                    true
-                )}
-            </Show>
-            <Show when={s.props.contextNote}>
-                <div class="agent-session-stats-note">{s.props.contextNote}</div>
-            </Show>
-        </>
+        <Show when={s.props.contextDetails?.length}>
+            <div class="agent-session-stats-context-details">
+                <For each={s.props.contextDetails}>
+                    {(line) => (
+                        <div
+                            class="agent-session-stats-context-line"
+                            classList={{
+                                "agent-session-stats-context-line--quiet": line.quiet,
+                                "agent-session-stats-context-line--topic": line.topic,
+                            }}
+                        >
+                            <Show when={line.textKey} fallback={line.text}>
+                                <Rich k={line.textKey!} params={line.params} />
+                            </Show>
+                        </div>
+                    )}
+                </For>
+            </div>
+        </Show>
     );
 }
 

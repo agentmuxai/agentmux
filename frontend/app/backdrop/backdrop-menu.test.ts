@@ -5,8 +5,10 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ setBlockMeta: vi.fn(), light: false, off: undefined as string | undefined }));
-vi.mock("@/app/store/block-meta", () => ({ setBlockMeta: h.setBlockMeta }));
+const h = vi.hoisted(() => ({ setBlockMeta: vi.fn(), save: vi.fn(), light: false, off: undefined as string | undefined }));
+vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { SetAgentContentCommand: h.save } }));
+vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+vi.mock("@/app/store/block-meta", () => ({ pickBlockMeta: h.setBlockMeta }));
 vi.mock("@/app/store/global", () => ({ MOS: { getMuxObjectAtom: () => () => undefined, makeORef: () => "" } }));
 vi.mock("@/app/element/ui/open-menu-at", () => ({ openMenuAt: vi.fn() }));
 vi.mock("../block/pane-identity", () => ({ isLightThemeActive: () => h.light }));
@@ -22,6 +24,7 @@ const colours = (items: ContextMenuItem[]) => items.filter((i) => i.type !== "se
 
 beforeEach(() => {
     h.setBlockMeta.mockClear();
+    h.save.mockClear();
     h.light = false;
     h.off = undefined;
 });
@@ -118,5 +121,24 @@ describe("the Backdrop menu while backdrops are off", () => {
     it("is inside the header's Backdrop row", () => {
         h.off = "window-theme";
         expect(backdropSubmenuItem(block()).submenu).toHaveLength(19);
+    });
+
+    it("keeps a pick on an agent's pane with the agent, None included", () => {
+        const pane = { oid: "block-1", meta: { view: "agent", agentId: "agent-1" } } as unknown as Block;
+        const items = backdropMenuItems(pane);
+        items.find((i) => i.label === "Teal")!.click!();
+        items.find((i) => i.label === "None")!.click!();
+        const record = { kind: "builtin", id: "teal", polarity: "follow", version: 1 };
+        expect(h.save.mock.calls.map((c) => c[1])).toEqual([
+            { agent_id: "agent-1", content_type: "ui:backdrop", content: JSON.stringify(record) },
+            { agent_id: "agent-1", content_type: "ui:backdrop", content: "none" },
+        ]);
+    });
+
+    it("keeps nothing with an agent for another kind of pane", () => {
+        const pane = { oid: "block-1", meta: { view: "files", agentId: "agent-1" } } as unknown as Block;
+        backdropMenuItems(pane).find((i) => i.label === "Teal")!.click!();
+        rows().find((i) => i.label === "Teal")!.click!();
+        expect(h.save).not.toHaveBeenCalled();
     });
 });

@@ -13,11 +13,13 @@ import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import type { UseRequest } from "@/types/rpc/UseRequest";
 import { errorText } from "./vault-action";
-import { CLIP, clip, clipMiddle, clock, siteOf } from "./vault-clip";
+import { reasonText } from "@/app/util/error-code";
+import { answeredInTime, isNoAnswer } from "@/app/util/press-answer";
+import { CLIP, clip, clipMiddle, clock, hostShown, siteOf } from "./vault-clip";
 import { ImportLogin } from "./vault-import-login";
 import { CardTyped } from "./vault-use-card";
 import { formatWhen } from "./vault-format";
-import { answerUse, holdUse, vaultUses, type UseDecision } from "./vault-store";
+import { answerUse, denyLostLine, holdUse, vaultUseAccounts, vaultUses, type UseDecision } from "./vault-store";
 // The question's styles, loaded with it: a card in an agent's pane is drawn
 // whether or not a Vault pane was opened.
 import "@/app/view/warden-shared/warden-manager-chrome.scss";
@@ -80,9 +82,9 @@ function alwaysLabel(u: UseRequest): string {
     const agent = clip(u.agent, CLIP.name);
     // The agent's own standing grant (one agent, this entry, this site for a fill): the card names both.
     if (u.agent_grant) {
-        return u.command ? t("vault.use.always.accept", { agent }) : t("vault.use.always.acceptOnSite", { agent, site: clip(siteOf(u.origin), CLIP.label) });
+        return u.command ? t("vault.use.always.accept", { agent }) : t("vault.use.always.acceptOnSite", { agent, site: hostShown(siteOf(u.origin)) });
     }
-    if (u.signin || u.account || u.share) return t("vault.use.always.agentOnSite", { agent, site: clip(siteOf(u.origin), CLIP.label) });
+    if (u.signin || u.account || u.share) return t("vault.use.always.agentOnSite", { agent, site: hostShown(siteOf(u.origin)) });
     // A field in another site's frame is granted as that frame on that page.
     if (u.page) return t("vault.use.always.frame", { page: siteOf(u.page), origin: siteOf(u.origin) });
     return u.command ? t("vault.use.always.agent", { agent }) : t("vault.use.always.site", { site: siteOf(u.origin) });
@@ -92,7 +94,7 @@ function alwaysLabel(u: UseRequest): string {
 function alwaysNote(u: UseRequest): string | undefined {
     if (!u.agent_grant || !u.offer_always || u.signin || u.account || u.share) return undefined;
     const agent = clip(u.agent, CLIP.name);
-    return u.command ? t("vault.use.alwaysNote.command", { agent }) : t("vault.use.alwaysNote.fill", { agent, site: clip(siteOf(u.origin), CLIP.label) });
+    return u.command ? t("vault.use.alwaysNote.command", { agent }) : t("vault.use.alwaysNote.fill", { agent, site: hostShown(siteOf(u.origin)) });
 }
 
 /** Where a fill or a sign-in goes, for a use that runs no command. */
@@ -133,6 +135,16 @@ function UseTarget(props: { use: UseRequest }): JSX.Element {
                 </p>
             }
         >
+            {/* Two accounts on one site look alike without it. The person's only: agents' page queries and screenshots
+                leave the box out, and it has no tooltip, which would be drawn outside it. */}
+            <Show when={u.agent_typed && vaultUseAccounts()[u.id]}>
+                <p class="vault-use-account">
+                    {t("vault.use.typed.account")}{" "}
+                    <strong data-operator-only="" data-agent-hidden="vault-account">
+                        {vaultUseAccounts()[u.id]}
+                    </strong>
+                </p>
+            </Show>
             <p>
                 <Show when={u.account} fallback={<>{t("vault.use.target.signin")}</>}>
                     <Show when={u.change} fallback={<>{t("vault.use.target.signup")}</>}>
@@ -238,9 +250,16 @@ export function secondsLeft(u: UseRequest): Accessor<number> {
     const [now, setNow] = createSignal(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 1000);
     onCleanup(() => clearInterval(timer));
-    const live = () => vaultUses().find((x) => x.id === u.id) ?? u;
-    return () => Math.max(0, Math.ceil((live().deadline_ms - now()) / 1000));
+    return () => Math.max(0, Math.ceil((liveUse(u).deadline_ms - now()) / 1000));
 }
+
+/** `u` as srv's list has it now: a card keeps the request it opened with, while srv can move its deadline, and stop it
+ *  going ahead on silence, as the card is up. */
+const liveUse = (u: UseRequest): UseRequest => vaultUses().find((x) => x.id === u.id) ?? u;
+
+/** Whether `u` is a use of the sort that can go ahead on silence (an API key, a sign-in or a note, and not a new or
+ *  changed account): one of these that waits for a yes is not waiting because it is an ID or a card. */
+const couldGoAhead = (u: UseRequest) => !u.account && ["api-key", "login", "note"].includes(u.kind);
 
 /** How long the person has, from srv's deadline: an API key, sign-in or note
  *  goes ahead once when it runs out; an ID or card entry waits for a yes. A
@@ -249,11 +268,11 @@ function UseDeadline(props: { use: UseRequest }): JSX.Element {
     const left = secondsLeft(props.use);
     return (
         <Show
-            when={props.use.goes_ahead}
+            when={liveUse(props.use).goes_ahead}
             fallback={
                 <Show when={!props.use.needs_value && !props.use.agent_typed}>
                     <p class="vault-use-deadline">
-                        <strong>{t("vault.use.deadline.waiting")}</strong>: {props.use.import ? t("vault.use.deadline.copyNeedsYes") : props.use.share ? t("vault.shareCard.needsYes") : t("vault.use.deadline.idNeedsYes")}
+                        <strong>{t("vault.use.deadline.waiting")}</strong>: {props.use.import ? t("vault.use.deadline.copyNeedsYes") : props.use.share ? t("vault.shareCard.needsYes") : couldGoAhead(props.use) ? t("vault.use.deadline.needsYes") : t("vault.use.deadline.idNeedsYes")}
                     </p>
                 </Show>
             }
@@ -273,7 +292,7 @@ const HOLD_EVERY_MS = 5000;
 function holdOnActivity(u: UseRequest): () => void {
     let heldAt = 0;
     return () => {
-        if (!u.goes_ahead || Date.now() - heldAt < HOLD_EVERY_MS) return;
+        if (!liveUse(u).goes_ahead || Date.now() - heldAt < HOLD_EVERY_MS) return;
         heldAt = Date.now();
         void holdUse(u.id).catch(() => {});
     };
@@ -296,10 +315,19 @@ export function createUseAnswer(u: UseRequest, done: () => void) {
     createEffect(() => {
         if (!vaultUses().some((x) => x.id === u.id)) done();
     });
+    // The "Save?" card's button reads "Don't save", so a lost press is named that. Nothing is saved by waiting.
+    const lostLine = (e: unknown) => {
+        if (!u.agent_typed) return denyLostLine(e, liveUse(u).goes_ahead);
+        const action = t("vault.use.typed.dontSave");
+        return isNoAnswer(e) ? t("countdown.noAnswer", { action }) : t("countdown.didNotGoThrough", { action, reason: reasonText(e) });
+    };
     const decide = async (decision: UseDecision) => {
         setBusy(true);
+        setError(null);
         try {
-            await answerUse(u.id, decision, u.needs_value && decision !== "deny" ? { value: typed(), save: save() } : undefined, u.choices?.length && decision !== "deny" ? card() : undefined, u.import?.share && decision !== "deny" ? share() : undefined);
+            const sent = answerUse(u.id, decision, u.needs_value && decision !== "deny" ? { value: typed(), save: save() } : undefined, u.choices?.length && decision !== "deny" ? card() : undefined, u.import?.share && decision !== "deny" ? share() : undefined);
+            // Only a Deny races the countdown; the host would wait for a hung srv longer than it lasts.
+            await (decision === "deny" ? answeredInTime(sent) : sent);
             // The typed value doesn't outlive the answer.
             setTyped("");
             setAnswered(true);
@@ -311,7 +339,7 @@ export function createUseAnswer(u: UseRequest, done: () => void) {
                 done();
                 return;
             }
-            setError(message);
+            setError(decision === "deny" ? lostLine(e) : message);
             setBusy(false);
         }
     };
@@ -454,7 +482,7 @@ function UseSubject(props: { use: UseRequest; answer: UseAnswerState }): JSX.Ele
 /** The question and its answers, laid out by `Body` and `Actions`: the Vault pane's item, or the card in the
  *  agent's pane. A typed value's field never takes the focus: a question does not pull it from where the
  *  person is typing (spec §4.4). */
-export function UseQuestion(props: { use: UseRequest; answer: UseAnswerState; Body: Component<{ children: JSX.Element }>; Actions: Component<{ children: JSX.Element }> }): JSX.Element {
+export function UseQuestion(props: { use: UseRequest; answer: UseAnswerState; Body: Component<{ children: JSX.Element }>; Actions: Component<{ children: JSX.Element }>; warnedAbove?: boolean }): JSX.Element {
     const u = props.use;
     const a = props.answer;
     const held = holdOnActivity(u);
@@ -465,6 +493,10 @@ export function UseQuestion(props: { use: UseRequest; answer: UseAnswerState; Bo
                     when={u.import}
                     fallback={
                         <>
+                            {/* What a no costs comes first: in a narrow pane the rest can be below the fold. */}
+                            <Show when={u.agent_typed && !props.warnedAbove}>
+                                <p>{t("vault.use.typed.warning")}</p>
+                            </Show>
                             <UseDeadline use={u} />
                             <UseSays use={u} />
                             <UseSubject use={u} answer={a} />
@@ -481,13 +513,14 @@ export function UseQuestion(props: { use: UseRequest; answer: UseAnswerState; Bo
                 </Show>
                 <p class="warden-manager-dim">{promptNote(u)}</p>
                 <Show when={alwaysNote(u)}>{(note) => <p class="warden-manager-dim">{note()}</p>}</Show>
+            </props.Body>
+            <props.Actions>
+                {/* With the buttons, which stay on screen: at the end of the text above it would be out of sight in a pane. */}
                 <Show when={a.error()}>
-                    <div class="warden-manager-error" role="alert">
+                    <div class="warden-manager-error vault-use-answer-error" role="alert">
                         {a.error()}
                     </div>
                 </Show>
-            </props.Body>
-            <props.Actions>
                 <Button tone="danger" disabled={a.busy()} onClick={() => a.decide("deny")}>
                     {t(u.agent_typed ? "vault.use.typed.dontSave" : "vault.use.deny")}
                 </Button>

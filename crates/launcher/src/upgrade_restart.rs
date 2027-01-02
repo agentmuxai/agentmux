@@ -226,8 +226,18 @@ pub fn staged(req: &UpgradeRequest, own_dir: &Path, data_dir: &Path, channel_dir
 
 #[cfg(target_os = "linux")]
 fn check_package(installer: &Path, sha256: &str, version: &str, own_dir: &Path, data_dir: &Path) -> Result<Staged, String> {
-    crate::upgrade_package::check(installer, sha256, version, own_dir, data_dir, Path::new(crate::upgrade_package::INSTALL_BIN))
-        .map(Staged::Package)
+    let bin = Path::new(crate::upgrade_package::INSTALL_BIN);
+    // A system update already installed it, or a newer one: restarting is all that is left to do.
+    if system_has(version, own_dir, bin) {
+        return Ok(Staged::Launcher(crate::upgrade_package::START_COMMAND.into()));
+    }
+    crate::upgrade_package::check(installer, sha256, version, own_dir, data_dir, bin).map(Staged::Package)
+}
+
+/// Whether a system update has put `version`, or a newer one, in place of the running package.
+#[cfg(target_os = "linux")]
+fn system_has(version: &str, own_dir: &Path, bin_dir: &Path) -> bool {
+    agentmux_common::srv_binary::replaced_by(own_dir, bin_dir).is_some_and(|installed| version_core(&installed) >= version_core(version))
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -480,9 +490,10 @@ fn restart_question(version: &str, from: &Path, stopping: &[String]) -> String {
 }
 
 /// The list srv leaves beside the staged update (`updates/stopping.txt` in
-/// this version's data folder; srv's `background_work`) of what agents left
-/// running that the restart stops: a dev server, another AgentMux. One
+/// this version's data folder; srv's `update::restart`) of what agents left
+/// running and what runs in terminals that the restart stops. One
 /// written more than 15 minutes ago is from an earlier attempt and ignored.
+/// It holds command lines, so it is removed here, shown or not.
 pub fn stopping_note(data_dir: &Path) -> Vec<String> {
     let path = data_dir.join("updates").join("stopping.txt");
     let fresh = std::fs::metadata(&path)
@@ -490,17 +501,15 @@ pub fn stopping_note(data_dir: &Path) -> Vec<String> {
         .ok()
         .and_then(|t| t.elapsed().ok())
         .is_some_and(|age| age < Duration::from_secs(15 * 60));
-    if !fresh {
-        return Vec::new();
+    let text = if fresh { std::fs::read_to_string(&path).unwrap_or_default() } else { String::new() };
+    let _ = std::fs::remove_file(&path);
+    let mut lines: Vec<String> = text.lines().map(str::trim).filter(|l| !l.is_empty()).map(|l| l.chars().take(160).collect()).collect();
+    let more = lines.len().saturating_sub(8);
+    if more > 0 {
+        lines.truncate(8);
+        lines.push(format!("and {more} more"));
     }
-    std::fs::read_to_string(&path)
-        .unwrap_or_default()
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .take(8)
-        .map(|l| l.chars().take(160).collect())
-        .collect()
+    lines
 }
 
 /// The dialog's paragraph naming what the restart stops, or nothing.
@@ -510,7 +519,7 @@ fn stopping_paragraph(stopping: &[String]) -> String {
     }
     let lines: Vec<String> = stopping.iter().map(|l| format!("- {l}")).collect();
     format!(
-        "\n\nThis also stops what agents left running in the background; each agent is told afterwards:\n{}",
+        "\n\nThis also stops what still runs; an agent is told afterwards what it lost:\n{}",
         lines.join("\n")
     )
 }
@@ -673,10 +682,11 @@ pub(crate) fn restart_env(cmd: &mut std::process::Command, vars: impl IntoIterat
 /// Restart into `staged`, detached, without this AgentMux's own environment
 /// except where it keeps its data ([`KEPT_ENV`]).
 ///
-/// Not on macOS: its swap script starts the new app with `open`, which gives it
-/// LaunchServices' environment, not the script's, so an isolated instance still
-/// comes back on the machine's real channel there. (Not tried on a Mac; `open
-/// --env` would carry them.)
+/// On macOS the swap script gets that environment and starts the new app with
+/// `open`, which passed it on when tried on macOS 27. Other macOS versions have
+/// not been tried.
+///
+/// On Linux a portable or an AppImage that ends at once is an error too: it can't run here.
 pub fn relaunch(staged: &Staged) -> std::io::Result<()> {
     relaunch_with_env(staged, std::env::vars_os())
 }
@@ -720,8 +730,10 @@ fn relaunch_with_env(staged: &Staged, inherited: impl IntoIterator<Item = (std::
             // `systemd-run` is a process of its own: it starts, and then fails to make the scope (no user bus, a name
             // taken) with a non-zero exit. A scope it made becomes the next version itself, which keeps running.
             match scoped.spawn() {
-                Ok(mut child) => match crate::upgrade_linux::exited_early(&mut child, std::time::Duration::from_millis(1500)) {
+                Ok(mut child) => match crate::upgrade_linux::exited_early(&mut child, crate::upgrade_linux::WATCH) {
                     Some(status) if !status.success() => {
+                        // In a scope it did make, the next version may have started a part of itself before it failed.
+                        crate::upgrade_linux::end_what_it_started(&child);
                         crate::log(&format!("upgrade: no scope of its own for the next version (systemd-run ended with {status}); starting it in the service {unit}"))
                     }
                     _ => {
@@ -740,12 +752,17 @@ fn relaunch_with_env(staged: &Staged, inherited: impl IntoIterator<Item = (std::
         // this one's group never reaches it.
         cmd.process_group(0);
     }
-    let child = cmd
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut child = cmd
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .no_window()
         .spawn()?;
+    #[cfg(target_os = "linux")]
+    if matches!(staged, Staged::Launcher(_)) {
+        crate::upgrade_linux::keeps_running(&mut child)?;
+    }
     // A `setup.exe` install: nothing of AgentMux is on screen while the script waits for this launcher to be
     // gone and runs the installer, so a window says which version is coming. The upgrade doesn't depend on it.
     #[cfg(windows)]
@@ -962,6 +979,18 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn a_version_the_system_already_installed_only_needs_a_restart() {
+        use agentmux_common::srv_binary::{versioned_name, VERSION};
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path();
+        std::fs::write(bin.join(versioned_name("agentmux-srv", "").replace(VERSION, "999.0.0")), "").unwrap();
+        assert!(system_has("999.0.0", bin, bin));
+        assert!(system_has("998.0.0", bin, bin), "older than what is installed");
+        assert!(!system_has("999.0.1", bin, bin), "newer: the package still has to be installed");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn a_package_is_only_installed_over_the_package_install() {
         let root = tempfile::tempdir().unwrap();
         let data = root.path().join("data");
@@ -1002,7 +1031,7 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
     }
 
     #[test]
-    fn the_dialog_names_what_agents_left_running() {
+    fn the_dialog_names_what_still_runs() {
         let dir = tempfile::tempdir().unwrap();
         assert!(stopping_note(dir.path()).is_empty(), "no list: nothing to say");
         std::fs::create_dir_all(dir.path().join("updates")).unwrap();
@@ -1015,11 +1044,17 @@ Naki-2: `node server.js`
         )
         .unwrap();
         let note = stopping_note(dir.path());
+        assert!(!dir.path().join("updates").join("stopping.txt").exists(), "it holds command lines: gone once read");
         assert_eq!(note, ["Korp: an AgentMux instance (`task dev`), running 9 h", "Naki-2: `node server.js`"]);
         let question = restart_question("0.59.33", Path::new("C:/apps/agentmux-0.59.33"), &note);
-        assert!(question.contains("also stops what agents left running"), "{question}");
+        assert!(question.contains("also stops what still runs"), "{question}");
         assert!(question.ends_with("- Naki-2: `node server.js`"), "{question}");
         assert!(!restart_question("0.59.33", Path::new("C:/x"), &[]).contains("also stops"));
+
+        // A long list is cut, and says so: what is left out may be the terminals at its end.
+        std::fs::write(dir.path().join("updates").join("stopping.txt"), "Korp: `a`\n".repeat(11)).unwrap();
+        let note = stopping_note(dir.path());
+        assert_eq!((note.len(), note[8].as_str()), (9, "and 3 more"));
     }
 
     #[test]

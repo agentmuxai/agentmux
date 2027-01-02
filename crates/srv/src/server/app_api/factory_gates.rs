@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //! Gates as data (the Factory MuxAPI spec §1.4, §2): the `gate_mark`,
-//! `gate_clear`, `watch` and `unwatch` actions of the `Factory` tool, and what the Factory pane's counts take from
-//! the marks.
+//! `gate_clear`, `watch` and `unwatch` actions of the `Factory` tool, what the stage counts take from the marks,
+//! and one task's marks for the Kanban's task drawer.
 //!
 //! A gate in the graph declares who may mark it (`who`: `computed`, `agent` or `person`), whether a new pull request
 //! head undoes a mark (`resets_on`) and whether the gate needs a `passed` mark at all (`needs`). An agent marks any
 //! gate that is not computed. A gate that needs a **person's** word counts a mark only with a quote of words this
 //! machine itself heard the person type (`quote_of`, `jekt_quotes`): the agent gives the number of the message and
 //! never the words, so nothing here can put words in a person's mouth. A mark without a quote is stored, shown as
-//! "agent says the person approved; no quote", and not counted.
+//! "agent says you approved; no quote", and not counted.
 //!
 //! Every mark is recorded as the agent that made it, never as the person.
 
@@ -35,7 +35,7 @@ use crate::backend::storage::work_factory_gates::{
 use super::AppState;
 
 /// The events a watch can name (§1.4).
-pub(crate) const WATCH_EVENTS: [&str; 4] = ["over_limit", "age_limit", "gate_failed", "gate_waiting_over"];
+pub(crate) const WATCH_EVENTS: [&str; 5] = ["over_limit", "age_limit", "gate_failed", "gate_waiting_over", "task_failed"];
 
 /// How long a task may wait at a gate before a `gate_waiting_over` watch is told, when the watch names no `minutes`.
 pub(super) const DEFAULT_WAITING_MINUTES: i64 = 60;
@@ -74,7 +74,8 @@ pub(crate) fn rules_of(graph: &Value) -> Vec<GateRule> {
             };
             let window_secs = g.get("window_hours").and_then(Value::as_i64).filter(|h| *h > 0).map_or(DEFAULT_QUOTE_WINDOW_SECS, |h| h * 3600);
             let by = g.get("by").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
-            Some(GateRule { id, after, who, resets_on, needs_marks, window_secs, by })
+            let from_start = g.get("from_start").and_then(Value::as_bool).unwrap_or(false);
+            Some(GateRule { id, after, who, resets_on, needs_marks, window_secs, by, from_start })
         })
         .collect()
 }
@@ -92,16 +93,23 @@ pub(crate) fn head_key_since(t: &BoardTask, since: Option<i64>) -> String {
     heads.into_iter().collect::<Vec<_>>().join(",")
 }
 
+/// Whether a task in `stage` (`factory_stage_of`'s, or the counts' column) still stands at `rule`'s gate. A gate counted
+/// from the start after `merged` asks for each change to be tried, so a release doesn't end the wait.
+pub(super) fn still_at(stage: &str, rule: &GateRule) -> bool {
+    let released = stage == "released" || stage == crate::backend::storage::work_spend::AFTER_RELEASE;
+    stage == rule.after || (released && rule.from_start && rule.after == "merged")
+}
+
 // ---- what the counts take from the marks ----
 
-/// The counts of the gates that need marks, for `kanban.stage-counts`: a gate with no mark on the board stays "rule only"; one
-/// with marks is tracked, counting the tasks at its stage that have no counted `passed` mark (§2.2). `placed` is the tasks the
-/// counts cover, each with the stage source it sits in.
+/// The counts of the gates that need marks, for `kanban.stage-counts`: a gate with no mark on the board stays "rule only"
+/// (unless it is counted from the start); one with marks is tracked, counting the tasks at its stage that have no
+/// counted `passed` mark (§2.2). `placed` is the tasks the counts cover, each with the stage source it sits in.
 pub(crate) fn marked_gate_entries(rules: &[GateRule], marks: &[GateMark], placed: &[(&BoardTask, &'static str)], now: i64) -> Vec<Value> {
     let mut out = Vec::new();
     for rule in rules.iter().filter(|r| r.needs_marks && r.who != GateWho::Computed) {
         let of_gate: HashMap<&str, &GateMark> = marks.iter().filter(|m| m.gate == rule.id).map(|m| (m.work_id.as_str(), m)).collect();
-        if of_gate.is_empty() {
+        if of_gate.is_empty() && !rule.from_start {
             continue;
         }
         let (mut waiting, mut failing, mut passed_recent) = (0i64, 0i64, 0i64);
@@ -109,7 +117,7 @@ pub(crate) fn marked_gate_entries(rules: &[GateRule], marks: &[GateMark], placed
         for &(task, source) in placed {
             let mark = of_gate.get(task.item.id.as_str()).copied();
             let effect = mark.map(|m| effective(m, rule, &head_key_since(task, Some(m.at))));
-            if source == rule.after {
+            if still_at(source, rule) {
                 match effect {
                     Some(Effect::Passed) => {}
                     Some(Effect::Failed) => failing += 1,
@@ -150,6 +158,28 @@ fn mark_json(m: &GateMark, effect: Effect, task_ref: &str) -> Value {
         v["quote"] = json!({ "person": m.quote_person, "text": m.quote_text, "at": m.quote_at });
     }
     v
+}
+
+/// One task's current marks, newest first, each with its gate's name: what the Kanban's task drawer shows. A mark of a gate
+/// the board's graph no longer has is left out.
+pub(super) fn marks_of_task(store: &Store, t: &BoardTask, now: i64) -> Vec<Value> {
+    let Ok(board) = store.work_board_resolve(Some(t.card.board_id.as_str()), now) else { return Vec::new() };
+    let marks = store.factory_gate_marks(Some(&board.id), None).unwrap_or_default();
+    let own: Vec<&GateMark> = marks.iter().filter(|m| m.work_id == t.item.id).collect();
+    if own.is_empty() {
+        return Vec::new();
+    }
+    let graph = super::kanban_counts::graph_of(store, &board);
+    let rules = rules_of(&graph);
+    own.into_iter()
+        .filter_map(|m| {
+            let rule = rules.iter().find(|r| r.id == m.gate)?;
+            let mut v = mark_json(m, effective(m, rule, &head_key_since(t, Some(m.at))), &t.card.task_ref);
+            v["gate"] = json!(rule.id);
+            v["label"] = json!(gate_label(&graph, &rule.id));
+            Some(v)
+        })
+        .collect()
 }
 
 // ---- marking ----
@@ -440,6 +470,10 @@ pub(crate) fn watch(store: &Store, who: (&str, &str), body: &Value, now: i64) ->
     } else {
         "told by a note that arrives with your next message, at most once an hour per stage or gate, and once more when it clears"
     };
+    let mut note = note.to_string();
+    if on.iter().any(|o| o == "task_failed") {
+        note.push_str("; task_failed instead names each failed task once, and sends nothing when it clears");
+    }
     Ok(json!({ "ok": true, "board": board.slug, "on": on, "minutes": minutes, "wake": wake, "note": note }))
 }
 

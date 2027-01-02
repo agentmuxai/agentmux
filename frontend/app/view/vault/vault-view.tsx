@@ -218,10 +218,11 @@ export function VaultView(props: { model: VaultViewModel }): JSX.Element {
                     fallback={<div class="warden-section-stub vault-unavailable">{t("vaultView.needsDesktop")}</div>}
                 >
                     <div class="vault-scroll">
+                    {/* First: an agent's request waits for the person, the intro doesn't. */}
+                    <VaultRequestsList onFill={fill} focused={focused} />
                     <Show when={model.promptsOpen()}>
                         <VaultPromptsNote onClose={() => model.setMeta({ "vault:prompts-read": true })} />
                     </Show>
-                    <VaultRequestsList onFill={fill} focused={focused} />
                     <VaultPicker
                         value={vault()}
                         onChange={(id) => model.setMeta({ "vault:vault": id || null })}

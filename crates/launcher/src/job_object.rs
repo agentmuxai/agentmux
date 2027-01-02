@@ -49,3 +49,42 @@ pub(crate) fn create_job_object() -> Result<windows_sys::Win32::Foundation::HAND
         Ok(job)
     }
 }
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use super::*;
+    use std::os::windows::io::AsRawHandle;
+
+    /// A fault unwinds through whatever holds the job, which closes it and ends what is in it before the box.
+    #[test]
+    fn a_fault_closes_the_job_before_the_box_is_up() {
+        use agentmux_common::win32::NoWindow;
+        let mut ping = std::process::Command::new("ping");
+        ping.args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).no_window();
+        let mut child = ping.spawn().expect("spawn ping");
+        let job = create_job_object().expect("a job");
+        // SAFETY: both handles are live and ours.
+        let added = unsafe { windows_sys::Win32::System::JobObjects::AssignProcessToJobObject(job, child.as_raw_handle() as _) };
+        assert_ne!(added, 0, "the child is in the job");
+        let mut gone = false;
+        let faulted = crate::last_words::faulted(
+            || {
+                tokio::runtime::Runtime::new().unwrap().block_on(async {
+                    let _job = JobHandle(job);
+                    tokio::task::yield_now().await;
+                    panic!("test fault");
+                })
+            },
+            || {},
+            |_, _| {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                while !gone && std::time::Instant::now() < deadline {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    gone = child.try_wait().expect("try_wait").is_some();
+                }
+            },
+        );
+        assert!(faulted);
+        assert!(gone, "the child is still running while the box is up");
+    }
+}

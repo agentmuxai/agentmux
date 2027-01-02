@@ -24,6 +24,8 @@ export const PART_ICON: Record<PartId, string> = {
 
 export const SUMMARY_TEXT = {
     get swarm() { return t("summaryText.openSwarm"); },
+    get openKanban() { return t("summaryText.openKanban"); },
+    get needYou() { return t("summaryText.needYou"); },
     section: {
         get asks() { return t("summaryText.section.asks"); },
         get browser() { return t("deeplinks.views.browser"); },

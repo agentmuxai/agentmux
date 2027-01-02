@@ -261,6 +261,29 @@
         assert_eq!(tab.name, "Tab 1");
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_change_made_on_a_runtime_worker_is_stored_before_the_caller_can_tell_anyone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("objects.db");
+        let store = std::sync::Arc::new(Store::open(&path).unwrap());
+        let (told, hears) = std::sync::mpsc::channel();
+        let writer = tokio::spawn(async move {
+            store
+                .with_tx(|tx| {
+                    let mut client = Client { oid: "client-told".to_string(), meta: MetaMapType::new(), ..Default::default() };
+                    tx.insert(&mut client)
+                })
+                .unwrap();
+            // Where a handler publishes its event.
+            told.send(()).unwrap();
+        });
+        hears.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        // Another connection sees only what is committed.
+        let other = Store::open(&path).unwrap();
+        assert!(other.must_get::<Client>("client-told").is_ok());
+        writer.await.unwrap();
+    }
+
     #[test]
     fn test_with_tx_rollbacks_on_error() {
         let store = make_store();
@@ -2935,6 +2958,75 @@
         assert!(reg.root().join("retired").join("inst-resurrect.json").exists());
     }
 
+    /// Two channels on one shared registry, both holding the agent `inst-two`.
+    fn two_channels() -> (tempfile::TempDir, Store, Store, Arc<crate::registry::Registry>) {
+        let (tmp, a, reg) = store_with_registry();
+        let b = Store::open_in_memory().unwrap();
+        b.set_registry(reg.clone());
+        let mut template = sample_agent("def-mirror", "mirror");
+        template.is_seeded = 1;
+        b.agent_def_insert(&mut template).unwrap();
+        let inst = make_named_inst("inst-two", "OldName", &tmp.path().join("agents"));
+        a.instance_create(&inst).unwrap();
+        b.instance_create(&inst).unwrap();
+        (tmp, a, b, reg)
+    }
+
+    fn stopped() -> crate::backend::storage::InstanceUpdate {
+        crate::backend::storage::InstanceUpdate { status: Some("stopped".into()), ended_at: Some(9_999), ..Default::default() }
+    }
+
+    #[test]
+    fn a_status_write_in_one_channel_keeps_the_name_another_gave() {
+        let (_tmp, a, b, reg) = two_channels();
+        a.instance_rename("inst-two", "NewName").unwrap();
+        b.instance_update_partial("inst-two", &stopped()).unwrap();
+        assert_eq!(reg.get("inst-two").unwrap().unwrap().data.instance_name, "NewName");
+        b.instance_record_launch("inst-two", "block-b", 5_000, "").unwrap();
+        let data = reg.get("inst-two").unwrap().unwrap().data;
+        assert_eq!((data.instance_name.as_str(), data.last_launched_at_ms), ("NewName", 5_000));
+    }
+
+    #[test]
+    fn a_status_write_in_one_channel_leaves_an_agent_another_retired_retired() {
+        let (_tmp, a, b, reg) = two_channels();
+        a.instance_set_hidden("inst-two", true).unwrap();
+        b.instance_update_partial("inst-two", &stopped()).unwrap();
+        b.instance_record_launch("inst-two", "block-b", 5_000, "").unwrap();
+        assert!(reg.list_active().unwrap().is_empty(), "a pane close must not list a retired agent again");
+        assert!(reg.root().join("retired").join("inst-two.json").exists());
+    }
+
+    #[test]
+    fn a_close_in_one_channel_does_not_move_the_last_launch_back() {
+        let (_tmp, a, b, reg) = two_channels();
+        a.instance_record_launch("inst-two", "block-a", 8_000, "").unwrap();
+        b.instance_update_partial("inst-two", &stopped()).unwrap();
+        assert_eq!(reg.get("inst-two").unwrap().unwrap().data.last_launched_at_ms, 8_000);
+    }
+
+    #[test]
+    fn an_agents_new_folder_reaches_the_shared_record() {
+        let (tmp, a, _b, reg) = two_channels();
+        let mut agent = a.agent_def_get("inst-two").unwrap().unwrap();
+        agent.working_directory = tmp.path().join("agents").join("moved").to_string_lossy().to_string();
+        a.agent_def_update(&mut agent).unwrap();
+        let data = reg.get("inst-two").unwrap().unwrap().data;
+        assert_eq!((data.working_dir.as_str(), data.instance_name.as_str()), ("moved", "OldName"));
+    }
+
+    #[test]
+    fn an_edit_that_leaves_the_folder_alone_keeps_the_one_another_channel_gave() {
+        let (tmp, a, b, reg) = two_channels();
+        let mut agent = a.agent_def_get("inst-two").unwrap().unwrap();
+        agent.working_directory = tmp.path().join("agents").join("moved").to_string_lossy().to_string();
+        a.agent_def_update(&mut agent).unwrap();
+        let mut stale = b.agent_def_get("inst-two").unwrap().unwrap();
+        stale.description = "edited in the other channel".to_string();
+        b.agent_def_update(&mut stale).unwrap();
+        assert_eq!(reg.get("inst-two").unwrap().unwrap().data.working_dir, "moved");
+    }
+
     #[test]
     fn instance_create_with_display_hidden_writes_retired() {
         let (tmp, store, reg) = store_with_registry();
@@ -3983,7 +4075,7 @@
         let before = store.instance_create(&inst).unwrap();
 
         assert!(store
-            .instance_record_launch("agent-rec", "block-rec-b", 99_999)
+            .instance_record_launch("agent-rec", "block-rec-b", 99_999, "/elsewhere")
             .unwrap());
         let after = store.instance_get("agent-rec").unwrap().unwrap();
         assert_eq!(after.block_id, "block-rec-b");
@@ -3996,13 +4088,63 @@
 
         assert!(
             !store
-                .instance_record_launch("def-mirror", "block-rec-b", 1)
+                .instance_record_launch("def-mirror", "block-rec-b", 1, "/elsewhere")
                 .unwrap(),
             "a template"
         );
         assert!(!store
-            .instance_record_launch("no-such-agent", "block-rec-b", 1)
+            .instance_record_launch("no-such-agent", "block-rec-b", 1, "/elsewhere")
             .unwrap());
+    }
+
+    /// An agent made without a folder: its first launch saves the one it runs in, and a later launch from another
+    /// folder (its default one after a rename) doesn't move it.
+    #[test]
+    fn a_launch_saves_the_folder_of_an_agent_that_has_none() {
+        let (_tmp, store, _reg) = store_with_registry();
+        let mut def = sample_agent("agent-scout", "Scout");
+        def.working_directory = String::new();
+        store.agent_def_insert(&mut def).unwrap();
+        let folder = || store.instance_get("agent-scout").unwrap().unwrap().working_directory;
+        assert_eq!(folder(), "");
+
+        assert!(store.instance_record_launch("agent-scout", "block-1", 1, "/home/u/agents/scout").unwrap());
+        assert_eq!(folder(), "/home/u/agents/scout");
+        assert_eq!(store.agent_def_get("agent-scout").unwrap().unwrap().working_directory, "/home/u/agents/scout");
+
+        assert!(store.instance_record_launch("agent-scout", "block-2", 2, "/home/u/agents/ranger").unwrap());
+        assert_eq!(folder(), "/home/u/agents/scout");
+    }
+
+    /// The lists take the shared record's folder over this channel's. A first launch saved the folder here only, so they said
+    /// that the agent had none, and the next open from My Agents went to a new one.
+    #[test]
+    fn the_folder_a_launch_saves_is_the_one_the_agent_list_gives() {
+        let (tmp, store, _reg) = store_with_registry();
+        let shared = Arc::new(crate::registry::DefinitionStore::open(tmp.path().join("definitions")).unwrap());
+        store.set_def_registry(shared.clone());
+        for id in ["by-agent", "by-person", "own-folder"] {
+            let mut def = sample_agent(id, id);
+            def.working_directory = if id == "own-folder" { "/home/u/work".to_string() } else { String::new() };
+            store.agent_def_insert(&mut def).unwrap();
+        }
+        // Another channel changed the agent since this one read it.
+        let mut newer = shared.get("by-agent").unwrap().unwrap();
+        newer.data.description = "changed elsewhere".to_string();
+        shared.upsert(&newer).unwrap();
+
+        assert!(store.instance_record_launch("by-agent", "block-1", 1, "/home/u/agents/by-agent").unwrap());
+        assert!(store.instance_record_launch("own-folder", "block-2", 1, "/elsewhere").unwrap());
+        let mut opened = make_named_inst("inst-person", "by-person", &tmp.path().join("agents"));
+        opened.definition_id = "by-person".to_string();
+        store.instance_create(&opened).unwrap();
+
+        let listed = store.agent_def_list().unwrap();
+        let of = |id: &str| listed.iter().find(|d| d.id == id).unwrap();
+        assert_eq!(of("by-agent").working_directory, "/home/u/agents/by-agent");
+        assert_eq!(of("by-agent").description, "changed elsewhere", "only the folder is written");
+        assert_eq!(of("by-person").working_directory, opened.working_directory);
+        assert_eq!(of("own-folder").working_directory, "/home/u/work");
     }
 
     /// #3586: recording a launch mirrors the local row, whose session id can
@@ -4029,7 +4171,7 @@
         let session = || reg.get("agent-sess").unwrap().unwrap().data.session_id;
 
         assert!(store
-            .instance_record_launch("agent-sess", "block-sess", 5_000)
+            .instance_record_launch("agent-sess", "block-sess", 5_000, "/elsewhere")
             .unwrap());
         assert_eq!(session().as_deref(), Some("s-new"), "a launch");
         assert_eq!(

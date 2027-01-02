@@ -13,7 +13,7 @@
  */
 
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
-import { createSignal, onCleanup, onMount } from "solid-js";
+import { createEffect, createSignal, onCleanup, onMount } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
@@ -29,11 +29,14 @@ const h = vi.hoisted(() => ({
     boards: 0,
     needs: null as number | null,
     moves: [] as string[],
+    times: [] as number[],
 }));
 
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
-        KanbanListCommand: async () => {
+        KanbanListCommand: async (_c: unknown, req: { epics_only?: boolean }) => {
+            // The Epics view's own read (kanban-epics.test.tsx): no epics, and not part of what these pin.
+            if (req.epics_only) return {};
             h.log.push("rpc KanbanList");
             if (h.listFails) throw new Error("srv is down");
             return h.board;
@@ -87,6 +90,8 @@ vi.mock("./kanban-board", () => ({
         const id = ++h.boards;
         onMount(() => h.log.push(`board#${id} mounted`));
         onCleanup(() => h.log.push(`board#${id} unmounted`));
+        // Each time the board is told the time, as its cards' ages are.
+        createEffect(() => h.times.push(p.now));
         const shown = () =>
             JSON.stringify({
                 tasks: p.tasks.map((t: any) => t.id),
@@ -101,6 +106,7 @@ vi.mock("./kanban-board", () => ({
                 narrow: p.narrow,
                 collapsed: p.collapsed,
             });
+        (h as any).oneRepository = () => p.oneRepository;
         return (
             <div class="stub-board" data-id={id}>
                 <pre>{shown()}</pre>
@@ -198,6 +204,7 @@ beforeEach(() => {
     h.boards = 0;
     h.needs = null;
     h.moves.length = 0;
+    h.times.length = 0;
     h.settings = {};
     h.episodes = [];
     h.board = {
@@ -292,6 +299,27 @@ describe("loading and following the board", () => {
         view.unmount();
         h.log.push("-- unmounted");
         await expect(out()).toMatchFileSnapshot(snap("visibility-and-refresh"));
+    });
+
+    it("holds the board's clock while it is not shown, and brings it up to date at once when it is", async () => {
+        vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+        try {
+            const [visible, setVisible] = createSignal(true);
+            render(() => <KanbanSection visible={visible()} />);
+            await settle();
+            vi.advanceTimersByTime(60_000);
+            expect(h.times.at(-1)).toBe(Date.now());
+            setVisible(false);
+            const told = h.times.length;
+            vi.advanceTimersByTime(60_000);
+            expect(h.times.length).toBe(told);
+            // Shown again between two ticks: not left to wait for the next one.
+            vi.advanceTimersByTime(3_000);
+            setVisible(true);
+            expect(h.times.at(-1)).toBe(Date.now());
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });
 
@@ -545,5 +573,13 @@ describe("the narrow layout", () => {
         h.log.push(`${KANBAN_NARROW_PX + 1} px: ${narrow()}`);
         view.unmount();
         await expect(out()).toMatchFileSnapshot(snap("narrow"));
+    });
+});
+
+describe("the repository on cards", () => {
+    it("does not call a board one repository when some of its tasks have none", async () => {
+        h.board.tasks = [task(1, "open"), task(2, "open", {}, { repo: "" })];
+        await mount();
+        expect((h as any).oneRepository()).toBe(false);
     });
 });

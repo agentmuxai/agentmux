@@ -8,7 +8,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { VERSION_FILES, evaluateGate, main, parseVersions, pickPushRun, suiteProofArgs } from "./release-gate.mjs";
+import { NIGHTLY_EXCEPTIONS, VERSION_FILES, evaluateGate, main, nightlyException, parseVersions, pickPushRun, suiteProofArgs } from "./release-gate.mjs";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 const VERSION = "0.60.3";
@@ -362,6 +362,46 @@ function runOf(job, stepName) {
     return undefined;
 }
 
+describe("check 7: the nightly's one-process tests", () => {
+    const job = (conclusion, hour) => ({ status: conclusion ? "completed" : "in_progress", conclusion, completedAt: hour && `2026-01-01T0${hour}:00:00Z` });
+
+    it("stops a release on a red or missing result, and the publish job asks", () => {
+        const passes = (nightlyJobs) => evaluateGate(good({ requireNightly: true, nightlyJobs })).ok;
+        expect(passes([job("failure", 1), job("success", 2)])).toBe(true);
+        expect(passes([job("success", 1), job("failure", 2)])).toBe(false);
+        for (const jobs of [undefined, [], [job(null)], [job("cancelled", 1)]]) expect(passes(jobs), JSON.stringify(jobs)).toBe(false);
+        expect(jobsOf(workflow("release-core.yml")).publish).toMatch(/node "\$gate" .*--require-nightly/);
+    });
+});
+
+describe("check 7: a listed one-release exception", () => {
+    const entry = NIGHTLY_EXCEPTIONS[0];
+    const red = [{ status: "completed", conclusion: "failure", completedAt: "2026-01-01T01:00:00Z" }];
+    const green = [{ status: "completed", conclusion: "success", completedAt: "2026-01-01T01:00:00Z" }];
+    const pick = (over) => nightlyException({ tag: entry.tag, sha: entry.sha, nightlyJobs: red, suiteJobs: green, ...over });
+
+    it("excuses the listed tag, commit and job while the release suite is green", () => {
+        expect(pick({})).toBe(entry);
+        const listed = [{ ...entry, tag: `v${VERSION}`, sha: SHA }];
+        const r = evaluateGate(good({ requireNightly: true, nightlyJobs: red, suiteJobs: green, exceptions: listed }));
+        expect(r.ok).toBe(true);
+        expect(r.exception.fix).toBe(entry.fix);
+    });
+
+    it.each([
+        ["another tag", { tag: "v0.60.106" }],
+        ["another commit", { sha: SHA }],
+        ["another job", { exceptions: [{ ...entry, job: "cargo test (windows-latest, srv)" }] }],
+        ["a red suite", { suiteJobs: red }],
+        ["a suite that could not be read", { suiteJobs: undefined }],
+        ["a suite with no result", { suiteJobs: [] }],
+        ["a nightly with no result", { nightlyJobs: [] }],
+        ["a nightly that could not be read", { nightlyJobs: undefined }],
+    ])("refuses %s", (_name, over) => {
+        expect(pick(over)).toBeNull();
+    });
+});
+
 describe("release-core.yml: the suite", () => {
     const core = jobsOf(workflow("release-core.yml"));
     const reachable = (id, seen = new Set()) => {
@@ -379,6 +419,15 @@ describe("release-core.yml: the suite", () => {
             expect(core[id], `${id} exists`).toBeDefined();
             expect(reachable(id).has("suite"), `${id} needs the suite`).toBe(true);
         }
+    });
+
+    it("the same jobs are behind the Rust security scan, and sign-release and publish need its `success`", () => {
+        for (const id of ["container-image", "sign-release", "publish", "publish-linux-repo", "winget", "ms-store", "linux-upgrade-check"]) {
+            expect(reachable(id).has("security-scan"), `${id} needs the security scan`).toBe(true);
+        }
+        for (const id of ["sign-release", "publish"]) expect(core[id], id).toMatch(/needs\.security-scan\.result == 'success'/);
+        expect(core["security-scan"]).toMatch(/release-scan-gate\.mjs\?ref=main/);
+        expect(core["security-scan"]).toMatch(/node "\$gate" release --repo "\$REPO" --sha "\$SHA" --tag "\$REF_NAME"/);
     });
 
     it("sign-release and publish need the suite's result to be `success`, and the signing gate passes it", () => {
@@ -414,8 +463,9 @@ describe("release-core.yml: the suite", () => {
         }
     });
 
-    it("the suite's commands are the ones of ci-pr.yml's `rust` job", () => {
-        const ci = jobsOf(workflow("ci-pr.yml")).rust;
+    it("the suite's commands are the ones of ci-pr.yml's Rust jobs", () => {
+        const jobs = jobsOf(workflow("ci-pr.yml"));
+        const ci = jobs.rust;
         const suite = core.suite;
         const steps = [
             "Free disk and add swap (Linux)",
@@ -428,7 +478,9 @@ describe("release-core.yml: the suite", () => {
             "ts-rs parses every serde attribute",
         ];
         for (const name of steps) {
-            const theirs = runOf(ci, name);
+            // The doctests and the Windows compile-check have jobs of their own on a pull request.
+            const own = { "cargo test --doc (CEF-free crates)": "rust-doctests", "cargo check --tests (CEF-free crates)": "rust-windows-check" };
+            const theirs = runOf(jobs[own[name]] ?? ci, name);
             expect(theirs, `ci-pr.yml has '${name}'`).toBeDefined();
             expect(runOf(suite, name), `release-core.yml's suite runs the same '${name}'`).toBe(theirs);
         }

@@ -37,8 +37,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         let state = shutdown_state.clone();
         async move {
             ctx.operator_only(ENDING_AN_AGENT_IS_THE_PERSONS)?;
-            let stop_background = cmd.stop_background.unwrap_or(false);
-            summary_of(self_quit::run_shutdown(&state, &cmd.blockid, QuitOrigin::UserMenu, stop_background).await)
+            summary_of(self_quit::run_shutdown(&state, &cmd.blockid, QuitOrigin::UserMenu, cmd.stop_background).await)
         }
     });
     let preview_state = state.clone();

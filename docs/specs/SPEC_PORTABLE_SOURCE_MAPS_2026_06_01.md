@@ -19,7 +19,7 @@ The same build pipeline produces the portable ZIP. Without intervention,
 ~28 MB of `.map` files (7% of the ZIP) would ship in every portable — data
 that serves no user-facing purpose at runtime.
 
-Maps stripped in v0.41.1+. See [`docs/analysis/ANALYSIS_PORTABLE_SIZE_REDUCTION_2026_06_01.md`](../analysis/ANALYSIS_PORTABLE_SIZE_REDUCTION_2026_06_01.md)
+Maps stripped in v0.41.1+. See `ANALYSIS_PORTABLE_SIZE_REDUCTION_2026_06_01.md`
 for the full size breakdown that motivated this.
 
 ## How it works
@@ -72,7 +72,7 @@ Temporarily comment out the `find … -delete` line in [`scripts/package.sh`](..
   `find dist/frontend -name "*.map" -delete` glob in [`scripts/package.sh`](../../scripts/package.sh)
   covers it automatically — no extra wiring needed.
 - The analysis document at
-  [`docs/analysis/ANALYSIS_PORTABLE_SIZE_REDUCTION_2026_06_01.md`](../analysis/ANALYSIS_PORTABLE_SIZE_REDUCTION_2026_06_01.md) tracks all
+  `ANALYSIS_PORTABLE_SIZE_REDUCTION_2026_06_01.md` tracks all
   portable size decisions — update it when making size-affecting changes.
 - Do **not** set `STRIP_MAPS=1` outside of `task package:release` or CI.
   Dev portables with stripped maps break the source-map resolver and make

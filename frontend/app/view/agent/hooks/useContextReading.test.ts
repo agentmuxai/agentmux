@@ -23,6 +23,7 @@ vi.mock("@/app/store/mps", () => {
     return { ...mock, onMuxEvent };
 });
 
+import { compactionCountdownText, contextDetails, ctxBand } from "../components/context-bandwidth";
 import { useContextMeter } from "./useContextReading";
 
 const live = (over: Partial<ContextReading> = {}): ContextReading => ({
@@ -212,5 +213,19 @@ describe("useContextMeter", () => {
         expect(meter.autoCompact()).toEqual({ kind: "at", tokens: 267_000, source: "reported" });
         for (const h of usageHandlers) h({ data: { model: "claude-sonnet-5-5", auto_compact_enabled: false } });
         expect(meter.autoCompact()).toEqual({ kind: "off" });
+    });
+
+    it("claims no auto-compact point for an ACP agent's reading: none is known", () => {
+        for (const agentProvider of ["agy", "grok", "opencode"]) {
+            const { meter } = mount(live({ tokens: 195_000, model: "gemini-3.8-flash", window: 200_000 }), { meta: { agentProvider } });
+            const point = meter.autoCompact();
+            expect(point).toEqual({ kind: "unknown" });
+            expect(contextDetails(195_000, 200_000, undefined, point).map((line) => line.textKey ?? line.text).join("")).not.toMatch(/compact/i);
+            expect(compactionCountdownText(195_000, 200_000, point)).toBeNull();
+            // The colour is by the window itself.
+            expect(ctxBand(195_000, 200_000, point)).toBe("critical");
+            expect(ctxBand(90_000, 200_000, point)).toBe("low");
+            dispose?.();
+        }
     });
 });

@@ -28,7 +28,7 @@ const chips = (block?.[1] ?? "").split(",").map((s) => s.trim().replace(/^\./, "
 describe("the Omarchy skin squares the text chips", () => {
     it("has the list", () => {
         expect(chips.length).toBeGreaterThan(10);
-        expect(chips).toEqual(expect.arrayContaining(["ui-pill", "ui-tag", "kanban-needs-badge", "kanban-section-bar__link", "agent-session-outcome-label"]));
+        expect(chips).toEqual(expect.arrayContaining(["ui-pill", "ui-tag", "kanban-needs-badge", "agent-session-outcome-label"]));
     });
 
     it("names only classes that a stylesheet still defines with a round corner", () => {

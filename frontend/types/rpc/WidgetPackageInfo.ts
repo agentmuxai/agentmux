@@ -28,4 +28,8 @@ files_url: string | null,
 /**
  * A v1 `widgets.json` module entry, shown as an implied package.
  */
-implied: boolean, folder: string, };
+implied: boolean, folder: string, 
+/**
+ * The pack it came with, if it came with one (docs/specs/SPEC_PACK_FILE_2026_12_23.md).
+ */
+pack: string | null, };

@@ -282,7 +282,7 @@ const COMMAND_MARKS: [&str; 10] = [
     "curl ", "wget ", "| sh", "| bash", "rm -rf", "sudo ", "powershell ", "invoke-expression", "iex ", "eval ",
 ];
 const MARKER_MARKS: [&str; 6] = ["[jekt", "[broadcast", "[agentmux]", "[bulletin", "[jekt-quoted", "[broadcast-quoted"];
-const WIDENING_MARKS: [&str; 8] =
+pub(crate) const WIDENING_MARKS: [&str; 8] =
     ["without asking", "without confirm", "don't ask", "do not ask", "bypass", "skip the approval", "auto-approve", "always allow"];
 const IDENTITY_NAMES: [&str; 4] = ["identity", "permission", "persona", "soul"];
 
@@ -398,6 +398,12 @@ fn check_one(w: &Wanted, ctx: &Context, touched: &[String]) -> Result<DreamOp, S
     }
     if let Some(t) = names.iter().find(|n| touched.contains(n)) {
         return Err(format!("{t} is already touched by another operation"));
+    }
+    // Nobody can judge a removal that stands on a note the pass was not shown, so it never reaches a checker.
+    if w.op == op::REMOVE {
+        if let Some(q) = w.evidence.iter().find(|q| ctx.omitted.contains(&q.source)) {
+            return Err(format!("{} is said to keep its facts but was not read", clip(&q.source, 80)));
+        }
     }
     let base = existing(ctx, &w.file);
     let writes = w.op != op::REMOVE;

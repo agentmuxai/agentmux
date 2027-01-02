@@ -74,6 +74,9 @@ async fn remote(host: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<Strin
             let title = params["title"].as_str().unwrap_or("").chars().take(60).collect::<String>();
             ("tasks.enqueue", params, format!("Tasks enqueue: {title}"))
         }
+        Some("list") if str_arg(arguments, "epic").is_some() => {
+            anyhow::bail!("Tasks list: an epic belongs to this computer and can't be used with host")
+        }
         Some("list") => ("tasks.list", list_params(arguments), "Tasks list".to_string()),
         other => anyhow::bail!(
             "Tasks: with host only enqueue and list run on another machine (you asked for {other:?}); leave host out to act on this machine's board"
@@ -93,6 +96,9 @@ fn enqueue_params(arguments: &Value) -> Result<Value> {
     }
     if str_arg(arguments, "target_group").is_some() {
         anyhow::bail!("Tasks enqueue: target_group is a group on this machine and can't be used with host; name target_agent there");
+    }
+    if str_arg(arguments, "epic").is_some() || str_arg(arguments, "kind").is_some_and(|k| k.eq_ignore_ascii_case("epic")) {
+        anyhow::bail!("Tasks enqueue: an epic belongs to this computer and can't be used with host");
     }
     if str_arg(arguments, "title").is_none() || str_arg(arguments, "payload").is_none() {
         anyhow::bail!("Tasks enqueue: title and payload are required");
@@ -122,7 +128,7 @@ mod tests {
 
     #[test]
     fn an_enqueue_for_another_machine_carries_only_what_that_board_takes() {
-        let args = json!({ "action": "enqueue", "host": "starpower", "title": "Verify", "payload": "run it", "target_agent": "clare", "first": "spec",
+        let args = json!({ "action": "enqueue", "host": "stockroom", "title": "Verify", "payload": "run it", "target_agent": "clare", "first": "spec",
             "reason": "x", "created_by": "forged", "files": ["a.png"] });
         let p = enqueue_params(&args).unwrap();
         assert_eq!(p, json!({ "title": "Verify", "payload": "run it", "target_agent": "clare", "first": "spec" }));

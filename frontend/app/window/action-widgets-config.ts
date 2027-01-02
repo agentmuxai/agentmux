@@ -14,13 +14,12 @@
  */
 
 import { t } from "@/app/i18n/i18n";
-import { RpcApi } from "@/app/store/rpc-api";
-import { TabRpcClient } from "@/app/store/rpc-util";
-import { createBlock } from "@/store/block-layout-actions";
+import { createBlock, createNewPaneBlock } from "@/store/block-layout-actions";
 import { openOrFocusPaneByView } from "@/store/block-component-registry";
 import { isSingletonView } from "@/app/store/widget-singleton";
 import { getPaneTab } from "@/app/store/pane-tab-registry";
 import { fireAndForget } from "@/util/util";
+import { saveSettings } from "@/app/store/save-settings";
 import { isLightThemeCurrent, widgetRoleColor } from "@/app/block/pane-identity";
 import { movedMeta, sectionKeyOf, sectionKeysIn, sectionMetaOf } from "@/app/store/pane-sections";
 import { paneRoleColor, type PaneColorRole } from "@/app/block/pane-color-scheme";
@@ -428,21 +427,22 @@ export async function openWidget(widget: WidgetConfigType, opts: { forceNew?: bo
         await openOrFocusPaneByView(view, blockdef, focus);
         return;
     }
-    createBlock(blockdef, widget.magnified);
+    if (widget.magnified) createBlock(blockdef, true);
+    else createNewPaneBlock(blockdef);
 }
 
 export function pinWidget(shortName: string, settings: Record<string, any>, wmap: Record<string, WidgetConfigType>) {
     fireAndForget(async () => {
         const current = getSavedPinNames(settings, wmap);
         if (current.includes(shortName)) return;
-        await RpcApi.SetConfigCommand(TabRpcClient, { "widget:pinned": pinsToSave([...current, shortName], settings) });
+        await saveSettings({ "widget:pinned": pinsToSave([...current, shortName], settings) });
     });
 }
 
 export function unpinWidget(shortName: string, settings: Record<string, any>, wmap: Record<string, WidgetConfigType>) {
     fireAndForget(async () => {
         const current = getSavedPinNames(settings, wmap);
-        await RpcApi.SetConfigCommand(TabRpcClient, {
+        await saveSettings({
             "widget:pinned": pinsToSave(current.filter((k) => k !== shortName), settings),
         });
     });
@@ -570,11 +570,12 @@ export async function setWidgetBarState(
     key: string,
     state: WidgetBarState,
     settings: Record<string, any>,
-    wmap: Record<string, WidgetConfigType>
+    wmap: Record<string, WidgetConfigType>,
+    save = saveSettings
 ): Promise<void> {
     const next = nextWidgetBarConfig(key, state, settings, wmap);
     if (Object.keys(next).length === 0) return;
-    await RpcApi.SetConfigCommand(TabRpcClient, next as SettingsType);
+    await save(next);
 }
 
 /** Move a pinned entry one place left (-1) or right (+1). */
@@ -582,7 +583,8 @@ export async function movePinnedWidget(
     shortName: string,
     delta: -1 | 1,
     settings: Record<string, any>,
-    wmap: Record<string, WidgetConfigType>
+    wmap: Record<string, WidgetConfigType>,
+    save = saveSettings
 ): Promise<void> {
     const visible = getPinnedKeys(settings, wmap);
     const from = visible.indexOf(shortName);
@@ -590,10 +592,10 @@ export async function movePinnedWidget(
     if (from < 0 || to < 0 || to >= visible.length) return;
     const next = [...visible];
     [next[from], next[to]] = [next[to], next[from]];
-    await RpcApi.SetConfigCommand(TabRpcClient, { "widget:pinned": pinsToSave(withVisibleOrder(getSavedPinNames(settings, wmap), next), settings) });
+    await save({ "widget:pinned": pinsToSave(withVisibleOrder(getSavedPinNames(settings, wmap), next), settings) });
 }
 
 /** Back to the fresh-install bar: the default pins, nothing hidden. */
-export async function resetWidgetBar(): Promise<void> {
-    await RpcApi.SetConfigCommand(TabRpcClient, { "widget:pinned": null, "widget:hidden": null } as unknown as SettingsType);
+export async function resetWidgetBar(save = saveSettings): Promise<void> {
+    await save({ "widget:pinned": null, "widget:hidden": null });
 }

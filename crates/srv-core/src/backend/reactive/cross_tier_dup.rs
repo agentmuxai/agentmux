@@ -1,13 +1,9 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! The same message arriving twice, once over the LAN and once through the cloud relay.
-//!
-//! A sender that does not hear the LAN delivery's answer in time sends the message again through the relay, so the receiver
-//! gets two copies (each with its own message id) and each one starts a turn. A copy that arrives by the other network tier
-//! within [`WINDOW_MS`] of one with the same sender, recipient and words is that duplicate and is not delivered again; the
-//! sender is told it was delivered, which it was. Two copies by the same tier are never merged: a person or agent that says
-//! the same thing twice over one path meant to.
+//! One message arriving twice, over the LAN and through the relay: a sender that hears no answer from the LAN in time sends it
+//! again the other way. A copy by the other tier within [`WINDOW_MS`], with the same sender, recipient and words, is not
+//! delivered again, and its sender is told it was delivered. Two copies by one tier both arrive: somebody meant them.
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, VecDeque};
@@ -60,11 +56,9 @@ fn tier_of(tier: &str) -> Option<&'static str> {
     }
 }
 
-/// Whether the other network tier already delivered this message to `target` (the resolved pane's id, not a name that can be re-bound): `tier` is the tier of the copy that has just
-/// arrived (`"lan"` or `"wan"`; any other is never a duplicate). Nothing is noted here: a copy is a duplicate only of a
-/// message that was delivered ([`note_delivered`]), so a delivery that failed is still retried by the other tier. A match is
-/// used up: one delivered message makes one copy a duplicate (the oldest still waiting for one), never every later message with
-/// the same words.
+/// Whether the other network tier already delivered this message to `target`, a pane's id, as a name can move. `tier` is the one
+/// this copy came by; only "lan" and "wan" can have a duplicate. Only a delivery counts ([`note_delivered`]), so one that failed
+/// is still tried by the other tier; and it counts once, so a later message with the same words arrives.
 pub fn is_cross_tier_duplicate(target: &str, source: &str, tier: &str, text: &str, now_ms: u64) -> bool {
     let Some(tier) = tier_of(tier) else { return false };
     if text.trim().is_empty() {
@@ -142,10 +136,10 @@ mod tests {
 
     #[test]
     fn the_other_tiers_copy_of_a_delivered_message_is_a_duplicate() {
-        assert!(!is_cross_tier_duplicate("dup-narko-a", "Masty", "lan", "the result", T0), "nothing was delivered yet");
-        note_delivered("dup-narko-a", "Masty", "lan", "the result", T0);
-        assert!(is_cross_tier_duplicate("dup-narko-a", "MASTY", "wan", "the result", T0 + 28_000));
-        assert!(!is_cross_tier_duplicate("dup-narko-a", "masty", "wan", "the result", T0 + 29_000), "one delivery makes one copy a duplicate, not every later message");
+        assert!(!is_cross_tier_duplicate("dup-niche-a", "Masty", "lan", "the result", T0), "nothing was delivered yet");
+        note_delivered("dup-niche-a", "Masty", "lan", "the result", T0);
+        assert!(is_cross_tier_duplicate("dup-niche-a", "MASTY", "wan", "the result", T0 + 28_000));
+        assert!(!is_cross_tier_duplicate("dup-niche-a", "masty", "wan", "the result", T0 + 29_000), "one delivery makes one copy a duplicate, not every later message");
     }
 
     #[test]
@@ -180,31 +174,31 @@ mod tests {
 
     #[test]
     fn another_persons_agent_is_not_the_recipients_own_agent_of_the_same_name() {
-        note_delivered("dup-narko-g", "helper@pat", "lan", "same words", T0);
-        assert!(!is_cross_tier_duplicate("dup-narko-g", "helper", "wan", "same words", T0 + 1_000));
+        note_delivered("dup-niche-g", "helper@pat", "lan", "same words", T0);
+        assert!(!is_cross_tier_duplicate("dup-niche-g", "helper", "wan", "same words", T0 + 1_000));
     }
 
     #[test]
     fn a_message_whose_delivery_failed_is_not_a_duplicate_of_anything() {
         // Nothing noted: the relay's retry of a message the LAN did not deliver goes through.
-        assert!(!is_cross_tier_duplicate("dup-narko-f", "masty", "wan", "retry me", T0));
+        assert!(!is_cross_tier_duplicate("dup-niche-f", "masty", "wan", "retry me", T0));
     }
 
     #[test]
     fn the_same_tier_twice_is_two_messages_and_a_late_copy_is_a_new_one() {
-        note_delivered("dup-narko-b", "masty", "lan", "ok", T0);
-        assert!(!is_cross_tier_duplicate("dup-narko-b", "masty", "lan", "ok", T0 + 5_000));
-        assert!(!is_cross_tier_duplicate("dup-narko-b", "masty", "wan", "ok", T0 + WINDOW_MS + 1), "a copy long after is a new message");
+        note_delivered("dup-niche-b", "masty", "lan", "ok", T0);
+        assert!(!is_cross_tier_duplicate("dup-niche-b", "masty", "lan", "ok", T0 + 5_000));
+        assert!(!is_cross_tier_duplicate("dup-niche-b", "masty", "wan", "ok", T0 + WINDOW_MS + 1), "a copy long after is a new message");
     }
 
     #[test]
     fn other_words_another_sender_another_recipient_or_a_local_tier_are_not_duplicates() {
-        note_delivered("dup-narko-c", "masty", "lan", "one", T0);
-        assert!(!is_cross_tier_duplicate("dup-narko-c", "masty", "wan", "two", T0 + 1_000));
-        assert!(!is_cross_tier_duplicate("dup-narko-c", "posa", "wan", "one", T0 + 1_000));
-        assert!(!is_cross_tier_duplicate("dup-narko-d", "masty", "wan", "one", T0 + 1_000));
-        assert!(!is_cross_tier_duplicate("dup-narko-c", "masty", "host", "one", T0 + 1_000));
-        note_delivered("dup-narko-e", "masty", "lan", "  ", T0);
-        assert!(!is_cross_tier_duplicate("dup-narko-e", "masty", "wan", "  ", T0 + 1));
+        note_delivered("dup-niche-c", "masty", "lan", "one", T0);
+        assert!(!is_cross_tier_duplicate("dup-niche-c", "masty", "wan", "two", T0 + 1_000));
+        assert!(!is_cross_tier_duplicate("dup-niche-c", "posa", "wan", "one", T0 + 1_000));
+        assert!(!is_cross_tier_duplicate("dup-niche-d", "masty", "wan", "one", T0 + 1_000));
+        assert!(!is_cross_tier_duplicate("dup-niche-c", "masty", "host", "one", T0 + 1_000));
+        note_delivered("dup-niche-e", "masty", "lan", "  ", T0);
+        assert!(!is_cross_tier_duplicate("dup-niche-e", "masty", "wan", "  ", T0 + 1));
     }
 }

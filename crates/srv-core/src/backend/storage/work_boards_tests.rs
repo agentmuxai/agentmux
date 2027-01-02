@@ -90,10 +90,10 @@ fn renaming_a_board_bumps_its_tasks_for_the_incremental_list() {
         conn.execute("UPDATE db_work_queue SET updated_at = 1000 WHERE id = 'w1'", []).unwrap();
         conn.execute("UPDATE db_work_cards SET updated_at = 1000 WHERE work_id = 'w1'", []).unwrap();
     }
-    let (before, _) = s.work_board_list_since_in(Some(&work.id), 0, 1001, 10, 1500).unwrap();
+    let (before, _, _) = s.work_board_list_since_in(Some(&work.id), 0, 1001, 10, 1500).unwrap();
     assert!(before.is_empty(), "unchanged task is not in the delta");
     s.work_board_edit("work", &BoardEdit { slug: Some("job".into()), ..Default::default() }, 2000).unwrap();
-    let (after, _) = s.work_board_list_since_in(Some(&work.id), 0, 1001, 10, 2000).unwrap();
+    let (after, _, _) = s.work_board_list_since_in(Some(&work.id), 0, 1001, 10, 2000).unwrap();
     assert_eq!(after.len(), 1);
     assert_eq!(after[0].card.board, "job");
 }
@@ -112,7 +112,7 @@ fn making_another_board_the_default_puts_both_boards_tasks_in_the_incremental_li
         conn.execute("UPDATE db_work_cards SET updated_at = 1000", []).unwrap();
     }
     s.work_board_set_default("work", 2000).unwrap();
-    let (after, _) = s.work_board_list_since_in(None, 0, 1001, 10, 2000).unwrap();
+    let (after, _, _) = s.work_board_list_since_in(None, 0, 1001, 10, 2000).unwrap();
     let mut refs: Vec<(&str, &str)> = after.iter().map(|t| (t.item.id.as_str(), t.card.task_ref.as_str())).collect();
     refs.sort_unstable();
     assert_eq!(refs, [("m1", "main#1"), ("w1", "#1")], "both boards' numbers are written differently now; no other card changed");
@@ -318,7 +318,7 @@ fn a_task_moves_with_a_new_number_and_a_trail_on_both_sides() {
     file(&s, "m1", "");
     file(&s, "m2", "");
     file(&s, "w1", &work.id);
-    let moved = s.work_task_move("#2", "work", "Naki-2", false, 50).unwrap();
+    let moved = s.work_task_move("#2", "work", "mover", false, 50).unwrap();
     assert_eq!((moved.from_ref.as_str(), moved.to_ref.as_str(), moved.num), ("#2", "work#2", 2));
     let new = s.work_board_get("work#2").unwrap().unwrap();
     assert_eq!(new.item.title, "task m2");
@@ -327,10 +327,70 @@ fn a_task_moves_with_a_new_number_and_a_trail_on_both_sides() {
     assert_eq!(old.item.state, "done");
     assert_eq!(old.item.result, "Moved to work#2");
     let trail = |id: &str| s.work_events(id, 10).unwrap().into_iter().filter(|e| e.kind == "moved").map(|e| e.body).collect::<Vec<_>>();
-    assert_eq!(trail(&new.item.id), vec!["moved from #2 by Naki-2".to_string()]);
-    assert_eq!(trail("m2"), vec!["moved to work#2 by Naki-2".to_string()]);
+    assert_eq!(trail(&new.item.id), vec!["moved from #2 by mover".to_string()]);
+    assert_eq!(trail("m2"), vec!["moved to work#2 by mover".to_string()]);
     assert!(s.work_task_move("work#2", "work", "x", false, 51).is_err(), "already there");
     assert!(s.work_task_move("m2", "main", "x", false, 51).is_err(), "a finished task does not move");
+}
+
+#[test]
+fn a_moved_task_takes_its_history_pull_requests_and_tokens_with_it() {
+    let (s, _d) = store();
+    s.work_board_create(&edit("Work"), "t", 1).unwrap();
+    file(&s, "a", "");
+    let recorded = [
+        ("db_work_prs", "INSERT INTO db_work_prs (work_id, merged_at) VALUES ('a', 1200)"),
+        ("db_work_card_prs", "INSERT INTO db_work_card_prs (work_id, repo, number) VALUES ('a', 'o/r', 7)"),
+        (
+            "db_work_spend",
+            "INSERT INTO db_work_spend (work_id, stage, agent, host, provider, model, cause, basis, first_at, last_at)
+             VALUES ('a', 's', 'n', 'h', 'p', 'm', 'c', 'b', 1, 1)",
+        ),
+        ("db_work_rounds", "INSERT INTO db_work_rounds (work_id, kind, key, at) VALUES ('a', 'k', '1', 1)"),
+        ("db_work_weight", "INSERT INTO db_work_weight (work_id, tool) VALUES ('a', 'Bash')"),
+        ("db_work_waste", "INSERT INTO db_work_waste (work_id, name, n) VALUES ('a', 'w', 1)"),
+        ("db_work_closed", "INSERT INTO db_work_closed (work_id, how, at) VALUES ('a', 'failed', 1)"),
+        ("db_work_steps", "INSERT INTO db_work_steps (work_id, at, step) VALUES ('a', 1, 'backlog')"),
+    ];
+    {
+        let conn = s.conn().lock().unwrap();
+        conn.execute(
+            "INSERT INTO db_work_events (work_id, at, actor, actor_kind, kind, body) VALUES ('a', 1100, 'n', 'agent', 'handed_back', 'not mine')",
+            [],
+        )
+        .unwrap();
+        for (_, insert) in &recorded {
+            conn.execute(insert, []).unwrap();
+        }
+    }
+    let moved = s.work_task_move("#1", "work", "mover", false, 50).unwrap();
+    for (table, _) in &recorded {
+        let on: String = s.conn().lock().unwrap().query_row(&format!("SELECT work_id FROM {table}"), [], |r| r.get(0)).unwrap();
+        assert_eq!(on, moved.id, "{table}");
+    }
+    let kinds = |id: &str| s.work_events(id, 10).unwrap().into_iter().map(|e| e.kind).collect::<Vec<_>>();
+    assert!(kinds(&moved.id).contains(&"handed_back".to_string()), "{:?}", kinds(&moved.id));
+    assert_eq!(kinds("a"), ["moved"], "the closed card keeps only where it went");
+}
+
+#[test]
+fn a_moved_task_keeps_the_job_incident_it_was_filed_for() {
+    let (s, _d) = store();
+    s.work_board_create(&edit("Work"), "t", 1).unwrap();
+    file(&s, "a", "");
+    let incident = crate::backend::storage::job_incidents::JobIncident {
+        id: "i".into(),
+        job_id: "j".into(),
+        first_run_id: "r".into(),
+        last_run_id: "r".into(),
+        failures: 1,
+        ..Default::default()
+    };
+    assert!(s.job_incident_open(&incident).unwrap());
+    s.job_incident_set_task("i", "a", 1).unwrap();
+    let moved = s.work_task_move("#1", "work", "mover", false, 50).unwrap();
+    let kept = s.job_incident_open_for("j").unwrap().unwrap();
+    assert_eq!((kept.work_id, kept.task_num), (moved.id, None), "#1 is not its number on the other board");
 }
 
 #[test]

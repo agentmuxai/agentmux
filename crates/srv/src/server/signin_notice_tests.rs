@@ -38,17 +38,17 @@ fn a_code_is_short_letters_digits_and_dashes() {
 #[tokio::test]
 async fn a_notice_is_shown_only_for_a_real_link() {
     let state = test_state();
-    assert!(show_local(&state, "claude", "narko", "https://claude.com/cai/oauth/authorize", None).is_ok());
-    assert!(show_local(&state, "claude", "narko", "https://evil.example/x", None).is_err());
+    assert!(show_local(&state, "claude", "niche", "https://claude.com/cai/oauth/authorize", None).is_ok());
+    assert!(show_local(&state, "claude", "niche", "https://evil.example/x", None).is_err());
 }
 
 #[tokio::test]
 async fn with_no_window_focused_and_no_peer_the_link_is_shown_here() {
     let state = test_state();
     assert!(!window_focused(&state));
-    let shown_on = route(&state, "agenty", "claude", "charlie", "https://claude.com/cai/oauth/authorize", None).await.unwrap();
+    let shown_on = route(&state, "agenty", "claude", "chamber", "https://claude.com/cai/oauth/authorize", None).await.unwrap();
     assert_eq!(shown_on, state.hostname);
-    assert!(route(&state, "agenty", "claude", "charlie", "https://evil.example/x", None).await.is_err());
+    assert!(route(&state, "agenty", "claude", "chamber", "https://evil.example/x", None).await.is_err());
 }
 
 #[tokio::test]

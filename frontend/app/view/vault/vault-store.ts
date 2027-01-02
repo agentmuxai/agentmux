@@ -30,6 +30,9 @@ import type { VaultVersionInfo } from "@/types/rpc/VaultVersionInfo";
 import type { UseRequest } from "@/types/rpc/UseRequest";
 import type { VaultRequest } from "@/types/rpc/VaultRequest";
 import { errorText } from "./vault-action";
+import { sayActionFailed } from "@/app/notification/action-failed";
+import { reasonText } from "@/app/util/error-code";
+import { answeredInTime, isNoAnswer } from "@/app/util/press-answer";
 
 export interface KeptSecret {
     label: string;
@@ -104,6 +107,7 @@ const store = createRoot(() => {
     const [signinVaults, setSigninVaults] = createSignal<Record<string, string>>({});
     const [requests, setRequests] = createSignal<VaultRequest[]>([]);
     const [uses, setUses] = createSignal<UseRequest[]>([]);
+    const [useAccounts, setUseAccounts] = createSignal<Record<string, string>>({});
     const [changes, setChanges] = createSignal<AgentChange[]>([]);
     const [archived, setArchived] = createSignal<ArchivedEntry[]>([]);
     const [problem, setProblem] = createSignal<string | null>(null);
@@ -114,7 +118,7 @@ const store = createRoot(() => {
     const [listAsOf, setListAsOf] = createSignal(-1);
     // On a page with no host, the requests it may answer (the DeepSeek key's, one per agent): empty when none waits.
     const [answerable, setAnswerable] = createSignal<string[]>([]);
-    return { entries, setEntries, vaults, setVaults, signinVaults, setSigninVaults, requests, setRequests, uses, setUses, changes, setChanges, archived, setArchived, problem, setProblem, error, setError, loading, setLoading, changedMs, setChangedMs, listAsOf, setListAsOf, answerable, setAnswerable };
+    return { entries, setEntries, vaults, setVaults, signinVaults, setSigninVaults, requests, setRequests, uses, setUses, useAccounts, setUseAccounts, changes, setChanges, archived, setArchived, problem, setProblem, error, setError, loading, setLoading, changedMs, setChangedMs, listAsOf, setListAsOf, answerable, setAnswerable };
 });
 
 export const vaultEntries = store.entries;
@@ -131,6 +135,9 @@ export const vaultChanges = store.changes;
 export const vaultArchived = store.archived;
 /** Agents' uses of an entry (filling a web form) waiting for the person to allow them. */
 export const vaultUses = store.uses;
+/** The account each question about a password an agent typed is about, by the question's id. It is the person's only:
+ *  it comes with the list read through the app window, never with the `vault` event, which an agent may read. */
+export const vaultUseAccounts = store.useAccounts;
 /** Why the values couldn't be opened, when they couldn't. */
 export const vaultProblem = store.problem;
 export const vaultError = store.error;
@@ -190,6 +197,7 @@ export async function refreshVault(): Promise<void> {
             problem: string | null;
             requests: VaultRequest[];
             uses: UseRequest[];
+            accounts?: Record<string, string>;
             archived?: ArchivedEntry[];
         }>("list");
         store.setEntries(data.entries);
@@ -199,6 +207,7 @@ export async function refreshVault(): Promise<void> {
         store.setProblem(data.problem);
         store.setRequests(data.requests);
         store.setUses(data.uses ?? []);
+        store.setUseAccounts(data.accounts ?? {});
         store.setArchived(data.archived ?? []);
         store.setError(null);
         await refreshChanges();
@@ -283,9 +292,10 @@ export async function refreshVaultRequests(): Promise<void> {
         return;
     }
     try {
-        const data = await call<{ requests: VaultRequest[]; uses: UseRequest[] }>("requests");
+        const data = await call<{ requests: VaultRequest[]; uses: UseRequest[]; accounts?: Record<string, string> }>("requests");
         store.setRequests(data.requests);
         store.setUses(data.uses ?? []);
+        store.setUseAccounts(data.accounts ?? {});
     } catch (e) {
         console.log("vault: could not load agents' requests", e);
     }
@@ -320,6 +330,8 @@ export function followVault(): void {
         store.setRequests(data.requests);
         store.setUses(data.uses);
         store.setChangedMs(data.changed_ms);
+        // The event names no account: a question that needs one reads the list for it.
+        if (data.uses.some((u) => u.agent_typed && store.useAccounts()[u.id] === undefined)) void refreshVaultRequests();
         if (holders > 0) void refreshVault();
     });
 }
@@ -510,6 +522,16 @@ export interface UseNotice {
     /** The other host (a host notice), or how many uses (a burst). */
     detail: string;
 }
+/** What the keyring that holds the Vault key is doing: looking asks the system nothing. */
+export interface VaultKeyringState {
+    keyring_locked: boolean;
+    /** The Vault's entries open all the same: its key has been read. */
+    vault_opens?: boolean;
+    /** This keyring can lock at all, so is worth another look. */
+    can_lock?: boolean;
+}
+export const loadVaultKeyring = () => call<VaultKeyringState>("keyring_state");
+
 /** The notices of the last week the person has not said are fine, newest first. */
 export const loadUseNotices = () => call<{ notices: UseNotice[] }>("notice_list").then((r) => r.notices);
 /** "This is fine": hides one kind of notice about an agent and an entry until something newer stands out. */
@@ -755,6 +777,8 @@ export const updateVault = (id: string, name: string, agents?: VaultAgents) => c
 export const shareLan = (id: string) => call<unknown>("share_lan", { id });
 /** Stops this machine taking part in a shared Vault: a Vault that arrived loses its copy here, one made here stays. */
 export const stopSync = (id: string) => call<unknown>("stop_sync", { id });
+/** How many entries a shared Vault has and how many would stay here if this computer stopped now; nothing changes. */
+export const stopPreview = (id: string) => call<{ entries: number; stay: number }>("sync_stop_preview", { id });
 
 /** The person allows a machine that asked to join the shared Vault `id`. */
 export const allowJoin = (id: string, machine: string) => call<unknown>("sync_join_allow", { id, machine });
@@ -762,8 +786,14 @@ export const allowJoin = (id: string, machine: string) => call<unknown>("sync_jo
 export type MachineRemoved = { machine: string; epoch: number; held: { id: string; label: string }[] };
 /** Takes another machine out of a shared Vault: a new key it is never given. It keeps what it already has. */
 export const removeMachine = (id: string, machine: string) => call<MachineRemoved>("sync_remove_machine", { id, machine });
+/** Keeps a machine whose removal didn't go through and nobody can sign again, so what waited is shared. */
+export const keepMachine = (id: string, machine: string) => call<unknown>("sync_keep_machine", { id, machine });
+/** The person's answer to which computers leave a Vault the computers disagree about. */
+export const answerQuestion = (id: string, asked: string[], out: string[]) => call<unknown>("sync_answer", { id, asked, out });
 /** A machine that was removed from a shared Vault asks to join it again: a person on a machine that is in it allows it. */
 export const askRejoin = (id: string) => call<unknown>("sync_rejoin", { id });
+/** The answer for an entry only this computer still has: kept, the others get it again; deleted, it goes here. */
+export const answerOnlyHere = (id: string, entry: string, keep: boolean) => call<unknown>("sync_only_here", { id, entry, keep });
 /** Deletes an empty Vault; srv refuses one that still holds entries. */
 export const deleteVault = (id: string) => call<unknown>("vault_delete", { id });
 /** Puts an entry in another Vault. Only the person does this: a move can open a value to more agents. */
@@ -863,24 +893,57 @@ async function readDeepSeekKeyRequests(): Promise<VaultRequest[]> {
 export const declineRequest = (requestId: string) =>
     vaultAvailable() ? call<unknown>("decline_request", { request_id: requestId }) : declineDeepSeekRequest(requestId);
 
-/** Whether two requests come from the same agent: ids and names compare without case. */
-export const sameAgent = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+/** Who asked: the agent's permanent id, and the name a person reads. */
+export type Asker = { agent: string; agent_uid: string };
 
-/** How many of `agent`'s requests wait: its uses of entries and its asks for new ones. */
-export const pendingFrom = (agent: string) =>
-    vaultUses().filter((u) => sameAgent(u.agent, agent)).length + vaultRequests().filter((r) => sameAgent(r.agent, agent)).length;
+/** The same for every request of one agent: its permanent id, never its name, which two agents can share. A request
+ *  with no id (nothing verified who asked, or a drone) goes with the others of its name that have none, case aside. */
+export const askerKey = (r: Asker) => (r.agent_uid ? `uid:${r.agent_uid}` : `name:${r.agent.toLowerCase()}`);
+
+const usesOf = (key: string) => vaultUses().filter((u) => askerKey(u) === key);
+const asksOf = (key: string) => vaultRequests().filter((r) => askerKey(r) === key);
+
+/** How many requests of the agent that asked `of` wait: its uses of entries and its asks for new ones. */
+export const pendingFrom = (of: Asker) => usesOf(askerKey(of)).length + asksOf(askerKey(of)).length;
+
+/** What a Deny that did not get through says. Only a use with a countdown may still go ahead: one that waits for a
+ *  yes never does by itself, and an ask for a new entry has nothing to run. */
+export function denyLostLine(e: unknown, mayGoAhead: boolean): string {
+    if (!isNoAnswer(e)) return t("vaultDeny.failed", { reason: reasonText(e) });
+    return t(mayGoAhead ? "vaultDeny.noAnswer" : "vaultDeny.noAnswerYet");
+}
+
+/** Denies these uses and declines these asks for new entries. Silence is a yes for a use with a countdown, so one that
+ *  did not arrive is reported: resolves to its failure, a use with a countdown first, or to nothing when all did. One
+ *  already answered elsewhere is not one. */
+export async function denyAsks(
+    uses: readonly { id: string; goes_ahead?: boolean }[],
+    requests: readonly { id: string }[]
+): Promise<{ reason: unknown; mayGoAhead: boolean } | undefined> {
+    // Read before the answers: srv's list drops what it has answered.
+    const counting = uses.map((u) => !!u.goes_ahead);
+    // Each has a limit: the host waits longer for srv than a countdown lasts.
+    const outcomes = await Promise.allSettled([
+        ...uses.map((u) => answeredInTime(answerUse(u.id, "deny"))),
+        ...requests.map((r) => answeredInTime(declineRequest(r.id))),
+    ]);
+    const lost = outcomes.flatMap((o, i) =>
+        o.status === "rejected" && !/no longer waiting/i.test(errorText(o.reason))
+            ? [{ reason: o.reason as unknown, mayGoAhead: !!counting[i] }]
+            : []
+    );
+    return lost.find((l) => l.mayGoAhead) ?? lost[0];
+}
 
 /** Denies every use `agent` waits on and declines every entry it asked for
- *  (docs/specs/SPEC_VAULT_REQUESTS_AS_CARDS_IN_THE_AGENT_PANE_2026_11_01.md §7). One
- *  already answered elsewhere is skipped. */
-export async function denyAllFrom(agent: string): Promise<void> {
-    const uses = vaultUses().filter((u) => sameAgent(u.agent, agent));
-    const requests = vaultRequests().filter((r) => sameAgent(r.agent, agent));
-    await Promise.all([
-        ...uses.map((u) => answerUse(u.id, "deny").catch(() => {})),
-        ...requests.map((r) => declineRequest(r.id).catch(() => {})),
-    ]);
+ *  (docs/specs/SPEC_VAULT_REQUESTS_AS_CARDS_IN_THE_AGENT_PANE_2026_11_01.md §7). */
+export async function denyAllFrom(of: Asker): Promise<void> {
+    const lost = await denyAsks(usesOf(askerKey(of)), asksOf(askerKey(of)));
+    if (!lost) return;
+    const why = isNoAnswer(lost.reason) ? denyLostLine(lost.reason, lost.mayGoAhead) : t("vaultDeny.again", { reason: reasonText(lost.reason) });
+    sayActionFailed(t("vaultDeny.failedTitle"), why);
 }
+
 /** An entry's history, newest first. */
 export const loadHistory = (id: string) => call<{ history: VaultActivity[] }>("history", { id, limit: 500 }).then((r) => r.history);
 /** The picture a sign-in step left (a file name from its row's `shot:` reference), as base64 PNG: for this view only. */

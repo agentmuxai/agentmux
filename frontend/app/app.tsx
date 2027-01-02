@@ -37,12 +37,12 @@ import { PLATFORM } from "@/util/platformutil";
 import * as util from "@/util/util";
 import clsx from "clsx";
 import { debugLog } from "@/util/debuglog";
-import { createEffect, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
 import { useTick } from "@/app/hook/useTick";
 import { currentWindowLabel, currentWindowOpacity, syncWindowTheme } from "@/app/store/window-appearance";
 import { dispatchWindowOpacity } from "@/app/store/window-opacity-store";
 import { AppBackground } from "./app-bg";
-import { appShellState } from "./app-shell-state";
+import { appShellState, armUnloadingOffer } from "./app-shell-state";
 import { CrossWindowDragMonitor } from "./drag/CrossWindowDragMonitor.platform";
 import { hostHas } from "@/util/host-caps";
 import { CrossWindowDropOverlay } from "./drag/CrossWindowDropOverlay";
@@ -57,6 +57,7 @@ import { checkSeparatorParity, setupDprTracking } from "./init/dpr";
 import { NotificationBubbles } from "./notification/notificationbubbles";
 import { UpgradeOverlay } from "./upgrade/UpgradeOverlay";
 import { BrowserPaneOutsideClickBridge } from "./window/browser-pane-outside-click-bridge";
+import { WindowReloadOffer } from "./workspace/window-reload-offer";
 
 import "./app.scss";
 import "./element/custom-glyphs.scss";
@@ -380,6 +381,43 @@ const FlashError = () => {
     );
 };
 
+const UnloadingRecovery = (props: {
+    shellState: () => ReturnType<typeof appShellState>;
+    floating: boolean;
+}) => {
+    const [showOffer, setShowOffer] = createSignal(false);
+    const closeFloatingWindow = () => {
+        const label = currentWindowLabel() ?? new URLSearchParams(window.location.search).get("windowLabel");
+        if (!label) return;
+        void import("./window/window-close")
+            .then(({ requestCloseFloatingWindow }) => requestCloseFloatingWindow(label))
+            .catch((error) => console.error("[app] failed to close deleted floating pane", error));
+    };
+    createEffect(() => {
+        if (props.shellState() !== "unloading") {
+            setShowOffer(false);
+            return;
+        }
+        onCleanup(
+            armUnloadingOffer(
+                () => props.shellState() === "unloading",
+                () => !document.hidden,
+                setShowOffer
+            )
+        );
+    });
+
+    return (
+        <Show when={props.shellState() === "unloading" && showOffer()}>
+            <WindowReloadOffer
+                reason={() => (props.floating ? "gone-floating" : "gone")}
+                onDismiss={() => {}}
+                onAction={closeFloatingWindow}
+            />
+        </Show>
+    );
+};
+
 const AppInner = () => {
     // Evaluated at component-mount time (not module-load time) so the pane
     // pool fast path works: awaitPanePoolPromote() calls replaceState() to
@@ -402,17 +440,17 @@ const AppInner = () => {
             setLoadedOnce(true);
         }
     });
-    const shellState = () => appShellState(client() != null, windowData() != null, loadedOnce());
-
+    const shellState = createMemo(() => appShellState(client() != null, windowData() != null, loadedOnce()));
     return (
         <Show
             when={shellState() === "app"}
             fallback={
-                <div class="flex flex-col w-full h-full">
+                <div class="relative flex flex-col w-full h-full">
                     <AppBackground />
                     <Show when={shellState() === "invalid"}>
                         <CenteredDiv>{t("appShell.invalidConfig")}</CenteredDiv>
                     </Show>
+                    <UnloadingRecovery shellState={shellState} floating={IS_FLOATING_PANE} />
                 </div>
             }
         >

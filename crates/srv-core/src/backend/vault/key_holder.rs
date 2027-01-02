@@ -9,11 +9,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
+use agentmux_common::server_kind::{server_kind, ServerKind};
 use serde::{Deserialize, Serialize};
 
 use super::seal::{self, Key};
 use crate::backend::storage::seal_probe;
 use crate::backend::storage::store::Store;
+use crate::backend::update::check::install_kind;
+use crate::backend::update::install::{HeadlessManager, InstallKind};
 use crate::identity::secret_store;
 
 /// The record's file name, in the identity store's folder.
@@ -74,6 +77,39 @@ fn record(dir: &Path, holder: Holder, ours: bool) -> Result<(), String> {
     }
     let bytes = serde_json::to_vec_pretty(&holder).map_err(|e| e.to_string())?;
     super::key_backup::write_private(&dir.join(FILE), &bytes)
+}
+
+/// The end of a message that says the Vault key is missing: empty, unless the record names the other kind of store than
+/// this process uses, and then where the key is and, for a Headless server, the command that puts it on that store.
+pub(crate) fn where_it_is() -> String {
+    beside()
+        .and_then(|dir| elsewhere(&dir, &secret_store::place_of(seal::KEY_ID), server_kind(), &install_kind()))
+        .unwrap_or_default()
+}
+
+fn elsewhere(dir: &Path, here: &str, kind: ServerKind, install: &InstallKind) -> Option<String> {
+    let store = |place: &str| if place.starts_with("the system keychain") { "keychain" } else { "file" };
+    let had = read(dir).ok()??;
+    let flag = store(&had.held_in);
+    (flag != store(here)).then(|| format!(". It is kept in {}{}", had.held_in, advice(kind, install, flag)))
+}
+
+/// What to run to start this server on the store `flag`; nothing where no command of ours does that.
+fn advice(kind: ServerKind, install: &InstallKind, flag: &str) -> String {
+    use HeadlessManager::{Direct, Launchd, Systemd, Task};
+    if kind != ServerKind::Headless {
+        return String::new();
+    }
+    match install {
+        // A login service reads the saved settings, and `start` ignores flags while one is installed.
+        InstallKind::HeadlessUser { manager: Systemd | Launchd | Task, .. } => {
+            format!(": run `agentmux setup --secret-store {flag}`")
+        }
+        InstallKind::HeadlessUser { manager: Direct, .. } | InstallKind::HeadlessOther => {
+            format!(": stop AgentMux Headless and start it with `agentmux start --secret-store {flag}`")
+        }
+        _ => String::new(),
+    }
 }
 
 /// Why a reset from the secret store `here` is refused: the record names another one, or can't be read.

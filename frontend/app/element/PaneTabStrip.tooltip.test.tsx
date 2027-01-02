@@ -208,7 +208,7 @@ describe("an agent's hover card", () => {
     it("calls an agent with no turn running idle, in the Swarm's idle colour", async () => {
         const { container } = renderStrip(() => undefined, undefined, {
             getTooltipWhere: agentOnly("On this computer"),
-            getTooltipIdle: () => true,
+            getTooltipState: () => "idle",
         });
         fireEvent.mouseEnter(container.querySelectorAll(".pane-tab-tip")[0] as HTMLElement);
         await frame();
@@ -217,10 +217,25 @@ describe("an agent's hover card", () => {
         expect(state.getAttribute("data-state")).toBe("idle");
     });
 
+    it("shows stopped and crashed agent states in the Swarm's colours", async () => {
+        for (const state of ["stopped", "crashed"] as const) {
+            const { container } = renderStrip(() => undefined, undefined, {
+                getTooltipWhere: agentOnly("On this computer"),
+                getTooltipState: () => state,
+            });
+            fireEvent.mouseEnter(container.querySelectorAll(".pane-tab-tip")[0] as HTMLElement);
+            await frame();
+            const line = overlay()!.querySelector("[data-testid=pane-tab-tip-state]")!;
+            expect(line.textContent).toBe(state[0].toUpperCase() + state.slice(1));
+            expect(line.getAttribute("data-state")).toBe(state);
+            cleanup();
+        }
+    });
+
     it("does not call an agent idle when it cannot start a turn (a usage limit, a refused sign-in)", async () => {
         const { container } = renderStrip(() => undefined, undefined, {
             getTooltipWhere: agentOnly("On this computer"),
-            getTooltipIdle: () => false,
+            getTooltipState: () => null,
         });
         fireEvent.mouseEnter(container.querySelectorAll(".pane-tab-tip")[0] as HTMLElement);
         await frame();

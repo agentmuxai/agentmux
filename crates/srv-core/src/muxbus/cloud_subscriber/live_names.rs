@@ -104,6 +104,41 @@ impl NameDirectory {
     }
 }
 
+/// Names whose message went back to the relay to wait: for an agent that is being started, or one that can't work now.
+static AWAITED: Mutex<std::collections::BTreeSet<String>> = Mutex::new(std::collections::BTreeSet::new());
+
+pub(super) fn await_start(name: &str) {
+    AWAITED.lock().unwrap().insert(name.to_lowercase());
+}
+
+/// [`await_start`], unless nothing was woken and a registered pane holds `name`: such an agent is only limited or signed
+/// out, and awaiting it would pull for it again at every registration.
+pub(super) async fn await_start_unless_up(handler: &ReactiveHandler, name: &str, woken: bool) {
+    let (live, dir) = (registered_agents(handler), directory().await);
+    if woken || !is_held(&name.to_lowercase(), &live, &dir) {
+        await_start(name);
+    }
+}
+
+/// A registration: subscribe what is new. `true` when an awaited agent is up, so the caller pulls now and not at the next
+/// catch-up.
+pub(super) async fn on_registration(handler: &ReactiveHandler) -> bool {
+    subscribe_live(handler).await;
+    take_arrived(handler).await
+}
+
+/// Whether an awaited agent has registered since, forgetting each that has.
+async fn take_arrived(handler: &ReactiveHandler) -> bool {
+    if AWAITED.lock().unwrap().is_empty() {
+        return false;
+    }
+    let (live, dir) = (registered_agents(handler), directory().await);
+    let mut awaited = AWAITED.lock().unwrap();
+    let before = awaited.len();
+    awaited.retain(|name| !is_held(name, &live, &dir));
+    awaited.len() < before
+}
+
 /// Every name the subscription should hold for `live`: each registration's
 /// own names and every name the directory gives its agent. Lowercased, sorted.
 pub(super) fn wanted(live: &[LiveAgent], dir: &NameDirectory) -> Vec<String> {
@@ -190,10 +225,61 @@ fn log_added(added: &[String]) {
     }
 }
 
+/// The agents this host answers for now: the live registrations, and the agents AgentMux stopped by itself, which a
+/// message starts again.
+pub(super) fn live_agents(handler: &ReactiveHandler) -> Vec<LiveAgent> {
+    with_sleeping(registered_agents(handler), SLEEPING.lock().unwrap().clone())
+}
+
+/// The last list of stopped agents that could be read: a failed read keeps it, or their names would be dropped.
+static SLEEPING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Read that list again, off the async worker (it walks the block list).
+async fn refresh_sleeping() -> Vec<String> {
+    if let Ok(Some(uids)) = tokio::task::spawn_blocking(|| crate::muxbus::server_hooks::hooks().sleeping_agents()).await {
+        *SLEEPING.lock().unwrap() = uids;
+    }
+    SLEEPING.lock().unwrap().clone()
+}
+
+/// [`live_agents`] after reading the stopped ones again.
+pub(super) async fn live_agents_now(handler: &ReactiveHandler) -> Vec<LiveAgent> {
+    refresh_sleeping().await;
+    live_agents(handler)
+}
+
+/// Whether a running pane answers to `name`, by binding or through its agent.
+pub(super) fn runs_now(handler: &ReactiveHandler, name: &str, dir: &NameDirectory) -> bool {
+    is_held(name, &registered_agents(handler), dir)
+}
+
+/// `live` and an entry for each UID in `sleeping` it lacks. Such an entry has no bound name: the directory gives its names.
+pub(super) fn with_sleeping(mut live: Vec<LiveAgent>, sleeping: Vec<String>) -> Vec<LiveAgent> {
+    for uid in sleeping {
+        if !live.iter().any(|a| a.uid.as_deref() == Some(uid.as_str())) {
+            live.push(LiveAgent { names: Vec::new(), uid: Some(uid) });
+        }
+    }
+    live
+}
+
+/// Those of `names` that are only listened for: an agent AgentMux stopped holds them and no running pane does. They are
+/// pulled without the relay's lease, so the agent can be run elsewhere meanwhile; the relay refuses the pull while it is.
+pub(super) async fn listen_only(handler: &ReactiveHandler, names: &[String]) -> HashSet<String> {
+    let sleeping = refresh_sleeping().await;
+    only_asleep(names, &registered_agents(handler), sleeping, &*directory().await)
+}
+
+/// [`listen_only`] from what was read: `running` is the live panes, `sleeping` the UIDs AgentMux stopped.
+pub(super) fn only_asleep(names: &[String], running: &[LiveAgent], sleeping: Vec<String>, dir: &NameDirectory) -> HashSet<String> {
+    let asleep = with_sleeping(Vec::new(), sleeping);
+    names.iter().filter(|n| !is_held(n, running, dir) && is_held(n, &asleep, dir)).cloned().collect()
+}
+
 /// The registry's live registrations now, by the same liveness the lease
 /// tick has always used (`has_live_name`). Takes the handler's lock once per
 /// call, never while holding the subscriber's.
-pub(super) fn live_agents(handler: &ReactiveHandler) -> Vec<LiveAgent> {
+fn registered_agents(handler: &ReactiveHandler) -> Vec<LiveAgent> {
     handler
         .list_agents()
         .into_iter()
@@ -292,7 +378,7 @@ static REGISTERED: std::sync::LazyLock<tokio::sync::Notify> = std::sync::LazyLoc
 
 /// A pane registered: a session subscribes its names now rather than at the
 /// next lease tick. No locks taken, so safe under the handler's.
-pub(crate) fn registration_changed() {
+pub fn registration_changed() {
     REGISTERED.notify_one();
 }
 
@@ -304,7 +390,7 @@ pub(super) async fn registrations_changed() {
 /// the directory, for a session's registration wake and its lease tick.
 /// Returns the snapshot it used, for the tick's orphan check.
 pub(super) async fn subscribe_live(handler: &ReactiveHandler) -> (Vec<LiveAgent>, Arc<NameDirectory>) {
-    let live = live_agents(handler);
+    let live = live_agents_now(handler).await;
     let dir = directory().await;
     if let Some(sub) = super::get_global_subscriber() {
         subscribe_missing(sub, &live, &dir);
@@ -318,7 +404,7 @@ pub(super) async fn delivery_target(handler: &ReactiveHandler, name: &str) -> St
     if handler.has_live_name(name) {
         return name.to_string();
     }
-    let live = live_agents(handler);
+    let live = live_agents_now(handler).await;
     delivery_name(name, &live, &*directory().await)
 }
 

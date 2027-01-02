@@ -22,7 +22,7 @@ import { NODE_H, NODE_W } from "./atlas-layout";
 const BROWSER = findBrowser();
 if (!BROWSER) console.info(NO_BROWSER_HINT);
 
-const css = [join(__dirname, "atlas.scss"), join(__dirname, "../../element/ui/ui.scss")].map((f) => sass.compile(f).css).join("\n");
+const css = [join(__dirname, "atlas.scss"), join(__dirname, "atlas-frames.scss"), join(__dirname, "../../element/ui/ui.scss")].map((f) => sass.compile(f).css).join("\n");
 
 const darkTokens = `--main-text-color:#ddd;--secondary-text-color:#999;--accent-color:#58c142;--border-color:#333;--main-bg-color:#222;
 --hover-bg-color:#2a2a2a;--error-text-color:#e55;--success-text-color:#5c5;--warning-text-color:#ec5;--highlight-bg-color:#333;
@@ -63,20 +63,20 @@ function iconHtml(provider: string): string {
 interface Case {
     id: string;
     name: string;
-    host: string;
+    state: string;
     provider: string;
 }
 const CASES: Case[] = [
-    { id: "short", name: "Ann", host: "desk", provider: "claude" },
-    { id: "long", name: "An-agent-with-a-long-name", host: "starpower", provider: "codex" },
+    { id: "short", name: "Ann", state: "working", provider: "claude" },
+    { id: "long", name: "An-agent-with-a-long-name", state: "needs you", provider: "codex" },
 ];
 
 function nodeHtml(c: Case, left: number): string {
     return (
         `<div class="atlas-node atlas-node--working" id="${c.id}" style="left:${left}px;top:6px;width:${NODE_W}px;height:${NODE_H}px">` +
         `<span class="atlas-node__head"><span class="atlas-node__top">${iconHtml(c.provider)}` +
-        `<span class="atlas-node__dot"></span><span class="atlas-node__name">${c.name}</span>` +
-        `<span class="atlas-node__host">${c.host}</span></span>` +
+        `<span class="atlas-mark atlas-mark--working"></span><span class="atlas-node__name">${c.name}</span>` +
+        `<span class="atlas-node__state">${c.state}</span></span>` +
         `<span class="atlas-node__sub">Working</span></span></div>`
     );
 }
@@ -119,7 +119,11 @@ for (const node of document.querySelectorAll('.atlas-node')) {
   const badge = badgeEl.getBoundingClientRect();
   const name = node.querySelector('.atlas-node__name');
   const nameRect = name.getBoundingClientRect();
-  const host = node.querySelector('.atlas-node__host').getBoundingClientRect();
+  const stateEl = node.querySelector('.atlas-node__state');
+  const state = stateEl.getBoundingClientRect();
+  const words = document.createRange();
+  words.selectNodeContents(stateEl);
+  const word = words.getBoundingClientRect();
   const top = node.querySelector('.atlas-node__top').getBoundingClientRect();
   const head = node.querySelector('.atlas-node__head').getBoundingClientRect();
   out[node.id] = {
@@ -133,7 +137,9 @@ for (const node of document.querySelectorAll('.atlas-node')) {
     badgeTop: badge.top - rect.top, badgeBottom: badge.bottom - rect.top,
     badgeBg: getComputedStyle(badgeEl).backgroundColor,
     nameLeft: nameRect.left - rect.left, nameRight: nameRect.right - rect.left,
-    hostLeft: host.left - rect.left, hostRight: host.right - rect.left,
+    stateLeft: state.left - rect.left, stateRight: state.right - rect.left,
+    wordWhole: word.left >= state.left - 0.5 && word.bottom <= state.bottom + 1,
+    wordGone: word.top >= state.bottom - 1,
     nameCut: name.scrollWidth > name.clientWidth + 1,
     overflowX: node.scrollWidth - node.clientWidth,
     topTop: top.top - rect.top, topBottom: top.bottom - rect.top,
@@ -161,8 +167,10 @@ interface Measured {
     badgeBg: string;
     nameLeft: number;
     nameRight: number;
-    hostLeft: number;
-    hostRight: number;
+    stateLeft: number;
+    stateRight: number;
+    wordWhole: boolean;
+    wordGone: boolean;
     nameCut: boolean;
     overflowX: number;
     topTop: number;
@@ -211,16 +219,26 @@ describe.skipIf(!BROWSER)("Atlas agent node icon", () => {
         }
     });
 
-    it("cuts the name from its end rather than pushing the host or the pair out", () => {
+    it("cuts a long name from its end rather than pushing the state or the pair out of the node", () => {
         for (const theme of THEMES) {
             for (const scale of SCALES) {
                 for (const c of CASES) {
                     const r = m(theme.name, scale, c);
                     const where = `${theme.name} ${scale} ${c.id}`;
                     expect(r.overflowX, `${where} sideways`).toBeLessThanOrEqual(1);
-                    expect(r.nameRight, `${where} name end`).toBeLessThanOrEqual(r.hostLeft + 1);
+                    expect(r.nameRight, `${where} name end`).toBeLessThanOrEqual(r.stateLeft + 1);
+                    expect(r.stateRight, `${where} state end`).toBeLessThanOrEqual(r.nodeW + 0.5);
                     if (c.id === "long" && scale <= 1) expect(r.nameCut, `${where} long name cut`).toBe(true);
                 }
+            }
+        }
+    });
+
+    it("says the state's word whole, or not at all beside a name that leaves it no room", () => {
+        for (const theme of THEMES) {
+            for (const scale of SCALES) {
+                expect(m(theme.name, scale, CASES[0]).wordWhole, `${theme.name} ${scale} short`).toBe(true);
+                expect(m(theme.name, scale, CASES[1]).wordGone, `${theme.name} ${scale} long`).toBe(true);
             }
         }
     });

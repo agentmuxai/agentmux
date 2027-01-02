@@ -127,7 +127,7 @@ mod tests {
         }));
         let store = Store::open(Path::new(":memory:")).unwrap();
         {
-            let _asking = Asking::start(&broker, &store, "", "consent", "Agent access to area54");
+            let _asking = Asking::start(&broker, &store, "", "consent", "Agent access to atrium");
             let s = seen.lock().unwrap();
             assert_eq!(s.len(), 1);
             assert_eq!((s[0]["active"].clone(), s[0]["kind"].clone()), (json!(true), json!("consent")));

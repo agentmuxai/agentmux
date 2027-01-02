@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const rpc = vi.hoisted(() => ({ PaneOpenCommand: vi.fn(async (..._args: unknown[]) => ({ block_id: "b1" })) }));
 const notices = vi.hoisted(() => ({ push: vi.fn() }));
+const reveal = vi.hoisted(() => ({ showBlockWithoutFocus: vi.fn(async (_id: string) => true) }));
+vi.mock("@/app/util/reveal-block", () => reveal);
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: rpc }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/global", () => ({ atoms: { activeTabId: () => "tab-1" }, pushNotification: notices.push }));
@@ -35,5 +37,11 @@ describe("openMessageFile", () => {
         const notice = notices.push.mock.calls[0][0] as { title: string; message: string };
         expect(notice.title).toBe("Couldn't open the file");
         expect(notice.message).toContain("isn't in a folder the agent shares");
+    });
+
+    // A magnified agent pane would otherwise hide the pane srv just opened.
+    it("shows the pane it opened", async () => {
+        openMessageFile("/workspace/a.ts", "pane-1");
+        await vi.waitFor(() => expect(reveal.showBlockWithoutFocus).toHaveBeenCalledWith("b1"));
     });
 });

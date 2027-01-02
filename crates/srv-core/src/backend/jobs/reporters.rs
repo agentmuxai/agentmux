@@ -8,10 +8,12 @@
 //! read and written by the same functions, and a key is shown by its fingerprint.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
+use crate::backend::json_keep;
 use crate::backend::widget::signature::{self as sig, Pins};
 
 /// Beside the template pins, in the job templates' data folder.
@@ -43,6 +45,8 @@ pub enum ReporterState {
 pub struct Reporters {
     path: PathBuf,
     pins: Mutex<Pins>,
+    /// The file could not be read: nothing is saved over it, and each use tries it again.
+    unread: AtomicBool,
 }
 
 /// `acme-ci`: what a reporter may be called.
@@ -59,11 +63,26 @@ pub(crate) fn is_public_key(key: &str) -> bool {
 impl Reporters {
     /// The pins in `path`, none when there is no file.
     pub fn open(path: &Path) -> Self {
-        Self { path: path.to_path_buf(), pins: Mutex::new(sig::read_pins(path)) }
+        Self { path: path.to_path_buf(), pins: Mutex::default(), unread: AtomicBool::new(true) }
     }
 
     fn pins(&self) -> std::sync::MutexGuard<'_, Pins> {
-        self.pins.lock().unwrap_or_else(|e| e.into_inner())
+        let mut pins = self.pins.lock().unwrap_or_else(|e| e.into_inner());
+        if self.unread.load(Ordering::Relaxed) && json_keep::unread_reason(&self.path).is_none() {
+            *pins = sig::read_pins(&self.path);
+            self.unread.store(false, Ordering::Relaxed);
+        }
+        pins
+    }
+
+    /// The pins, for a change that is saved: refused while the file can't be read.
+    fn pins_to_change(&self) -> Result<std::sync::MutexGuard<'_, Pins>, String> {
+        let pins = self.pins();
+        if !self.unread.load(Ordering::Relaxed) {
+            return Ok(pins);
+        }
+        let why = json_keep::unread_reason(&self.path).unwrap_or_default();
+        Err(format!("nothing was saved: AgentMux can't read {REPORTERS_FILE} in its data folder ({why}). Try again; if the file is damaged, move it away first"))
     }
 
     pub fn list(&self) -> Vec<ReporterPin> {
@@ -92,7 +111,7 @@ impl Reporters {
         if !is_public_key(key) {
             return Err("that isn't a 32-byte Ed25519 public key in base64".to_string());
         }
-        let mut pins = self.pins();
+        let mut pins = self.pins_to_change()?;
         if let Some(existing) = pins.get(name).filter(|existing| existing.as_str() != key) {
             return Err(format!("{name:?} is pinned to another key ({}); forget it first", sig::fingerprint(existing)));
         }
@@ -105,7 +124,7 @@ impl Reporters {
     }
 
     pub fn forget(&self, name: &str) -> Result<(), String> {
-        let mut pins = self.pins();
+        let mut pins = self.pins_to_change()?;
         if pins.remove(name).is_none() {
             return Err(format!("no reporter named {name:?} is pinned"));
         }

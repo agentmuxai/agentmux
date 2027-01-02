@@ -12,7 +12,8 @@
 //!   entry's value on every machine, and the other is kept as a version that says "changed on <machine> at the same time"
 //!   (`versions::KEPT_PREFIX`) and is not pruned. Only the tags are merged, as a union.
 //! - A tombstone deletes the entry, its versions and its grants, unless the entry has moved to another Vault, or a rotation of it
-//!   is waiting to be confirmed (then the delete is the kept side of a conflict, and the entry stays).
+//!   is waiting to be confirmed (then the delete is the kept side of a conflict, and the entry stays). An entry that still holds
+//!   a value changed apart from the delete is archived instead, where nothing reads it and the person can restore it for 30 days.
 //! - A change to an entry this machine deleted brings the entry back when it is the later of the two, under the id the record
 //!   names, and the delete is kept as a version that holds no value.
 //! - So does a change that arrived and had not been taken when the entry was deleted here: the delete was made without seeing
@@ -26,8 +27,8 @@
 //! not replaced (`EntryBody::into_row`). What arrives is checked first: a kind this machine does not know, or a secret part the
 //! kind does not have, is not taken.
 //!
-//! Where a conflict keeps nothing in the store, the side that lost is still in the log, sealed: when the entry is deleted (a
-//! change made apart from a delete has nowhere to be kept once the entry is gone), and when the entry is not here to attach it to.
+//! Where a conflict keeps nothing in the store, the side that lost is in the log, sealed, until a sweep lets it go: when the
+//! entry is not here to attach it to.
 //! A pane that lists conflicts reads it from there; this module only says so ([`Effect::KeptInLog`]).
 //!
 //! Taking and capturing run one at a time on one worker: both read the store, then write it, and neither locks the other out.
@@ -39,16 +40,19 @@ use super::seal::{self, Key, Parts};
 use super::sync_activity::{self, ActivityBody};
 use super::sync_adapter::{merge_of, Kind, Rotations, VaultAdapter};
 use super::sync_capture;
+use super::sync_capture_kinds as noted;
 use super::sync_links::{self, LinkOwners, Links};
-use super::sync_merge::{self, Decision, Kept, Side as Chose};
+use super::sync_merge::{Decision, Kept, Side as Chose};
 use super::sync_record::{EntryBody, Profiles};
 use super::sync_store::{apply_activity, links_of};
+use super::sync_tags::{self, merge_tags};
 use super::versions::{self, KEPT_PREFIX, PREVIOUS};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::vault::VaultRow;
 use crate::backend::storage::vault_sync::TakeWrite;
 use crate::backend::storage::vault_versions::VaultVersionRow;
 use crate::backend::user_sync::adapter::{Adapter, Merge};
+use crate::backend::user_sync::aside;
 use crate::backend::user_sync::hlc::Clock;
 use crate::backend::user_sync::log::{self, Outcome, Pins};
 use crate::backend::user_sync::record::{Header, Record};
@@ -205,27 +209,43 @@ impl Taker<'_> {
         let none = |outcome| Taken { outcome, effect: Effect::None, kept: None };
         // The adapter is not asked about a record the layer already holds or voids.
         let Some(decision) = decision else { return Ok(none(outcome)) };
-        // Why the other side of a conflict is kept, when this record won one: a retake keeps it the same way.
-        let lost = match &decision {
-            Decision::Conflict { current: Chose::Incoming, kept, .. } => Some(kept.label()),
-            _ => None,
-        };
-        let result = match decision {
+        // `kept` is why the other side of a conflict is kept, when this record won one: a retake keeps it the same way.
+        let (kept, result) = match decision {
             Decision::KeptLocal => return Ok(none(outcome)),
-            Decision::Applied => self.current(rec, None, false, now_ms).map(|effect| Taken { outcome, effect, kept: None }),
+            Decision::Applied => (None, self.current(rec, None, false, now_ms)),
             Decision::Conflict { current: Chose::Incoming, kept, .. } => {
                 let label = kept.label();
-                self.current(rec, Some(&label), false, now_ms).map(|effect| Taken { outcome, effect, kept: Some(label) })
+                let result = self.current(rec, Some(&label), false, now_ms);
+                (Some(label), result)
             }
+            // This record lost, so it is not the record's current state and `retake` has nothing to do with it.
             Decision::Conflict { current: Chose::Local, kept, .. } => {
                 let label = kept.label();
-                self.keep_incoming(rec, &label, now_ms).map(|effect| Taken { outcome, effect, kept: Some(label) })
+                return match self.keep_or_note(rec, &label, now_ms)? {
+                    Ok(effect) => Ok(Taken { outcome, effect, kept: Some(label) }),
+                    Err(e) => Err(format!("{e}: the log holds the record, and a later pass keeps it")),
+                };
             }
         };
         // The log holds the record now. What the store could not take of it is noted, so a record that is never sent again is
         // still taken; what it took, or is not going to, is not.
-        self.note_for_retake(h, matches!(&result, Err(_) | Ok(Taken { effect: Effect::Deferred(_), .. })), lost.as_deref())?;
-        result.map_err(|e| format!("{e}: the log holds the record, and `retake` takes it again"))
+        self.note_for_retake(h, matches!(&result, Err(_) | Ok(Effect::Deferred(_))), kept.as_deref())?;
+        match result {
+            Ok(effect) => Ok(Taken { outcome, effect, kept }),
+            Err(e) => Err(format!("{e}: the log holds the record, and `retake` takes it again")),
+        }
+    }
+
+    /// Keeps `rec`, the side of a conflict that lost, beside its entry. One that cannot be kept now is noted as such, and each
+    /// pass tries it again until it can: a retake takes a record's current state, which the losing side is not.
+    fn keep_or_note(&self, rec: &Record, label: &str, now_ms: i64) -> Result<Result<Effect, String>, String> {
+        let h = &rec.header;
+        let result = self.keep_incoming(rec, label, now_ms);
+        match &result {
+            Ok(_) => sync_capture::kept_now(self.store, &h.collection, &h.record)?,
+            Err(_) => sync_capture::keep_later(self.store, h, label)?,
+        }
+        Ok(result)
     }
 
     /// The log holds the record now. What the store could not take of it (`again`) is noted, so a record that is never sent again
@@ -247,22 +267,35 @@ impl Taker<'_> {
     pub fn take_arrived(&self, collection: &str, now_ms: i64) -> Result<Vec<(String, Result<Effect, String>)>, String> {
         let mut out = Vec::new();
         for a in sync_capture::arrived_pending(self.store, collection)? {
-            let rec = log::get(&self.store.conn().lock().unwrap_or_else(|e| e.into_inner()), collection, &a.origin, a.seq).map_err(|e| e.to_string())?;
+            // One set aside since it arrived, its origin having signed a lower version after it, is not taken.
+            let rec = {
+                let conn = self.store.conn().lock().unwrap_or_else(|e| e.into_inner());
+                let set_aside = aside::is_aside(&conn, collection, &a.origin, a.seq).map_err(|e| e.to_string())?;
+                log::get(&conn, collection, &a.origin, a.seq).map_err(|e| e.to_string())?.filter(|_| !set_aside)
+            };
             let Some(rec) = rec else {
                 sync_capture::arrived_clear(self.store, collection, &a.origin, a.seq)?;
                 continue;
             };
-            let won = if a.how == "won" { a.kept.clone() } else { None };
-            let result = match a.how.as_str() {
-                "lost" => self.keep_incoming(&rec, a.kept.as_deref().unwrap_or_default(), now_ms),
-                _ if self.written_over_here(&rec)? => {
-                    let apart = Kept::SameTime { machine: rec.header.version.machine.clone() };
-                    self.keep_incoming(&rec, &apart.label(), now_ms)
-                }
-                _ => self.current(&rec, won.as_deref(), false, now_ms),
+            // Why the record is to be kept beside the entry, if it is not to be the entry's value.
+            let keep = match a.how.as_str() {
+                "lost" => Some(a.kept.clone().unwrap_or_default()),
+                _ if self.written_over_here(&rec)? => Some(Kept::SameTime { machine: rec.header.version.machine.clone() }.label()),
+                _ => None,
             };
-            self.note_for_retake(&rec.header, matches!(&result, Err(_) | Ok(Effect::Deferred(_))), won.as_deref())?;
-            sync_capture::arrived_clear(self.store, collection, &a.origin, a.seq)?;
+            let result = match &keep {
+                Some(label) => self.keep_or_note(&rec, label, now_ms)?,
+                None => {
+                    let won = if a.how == "won" { a.kept.as_deref() } else { None };
+                    let result = self.current(&rec, won, false, now_ms);
+                    self.note_for_retake(&rec.header, matches!(&result, Err(_) | Ok(Effect::Deferred(_))), won)?;
+                    result
+                }
+            };
+            // A value that could not be kept stays here, noted, for the next pass.
+            if keep.is_none() || result.is_ok() {
+                sync_capture::arrived_clear(self.store, collection, &a.origin, a.seq)?;
+            }
             out.push((rec.header.record.clone(), result));
         }
         Ok(out)
@@ -297,7 +330,9 @@ impl Taker<'_> {
                 continue;
             };
             let effect = self.current(&rec, lost.as_deref(), true, now_ms);
-            if !matches!(effect, Err(_) | Ok(Effect::Deferred(_))) {
+            if matches!(effect, Err(_) | Ok(Effect::Deferred(_))) {
+                sync_capture::retried(self.store, vault, &record)?;
+            } else {
                 sync_capture::retake_clear(self.store, vault, &record)?;
             }
             out.push((record, effect));
@@ -347,6 +382,7 @@ impl Taker<'_> {
         match Kind::of(&rec.header.record) {
             Kind::Activity => return self.line(rec),
             Kind::Grant => return self.grant(rec),
+            Kind::Tag => return self.tag(rec),
             Kind::Entry => {}
         }
         if !sync_links::is_link_id(&rec.header.record) {
@@ -399,6 +435,26 @@ impl Taker<'_> {
         })
     }
 
+    /// One entry is one record. An entry written here under another record than `h`'s has two, and the smaller id's is the one
+    /// every machine follows. `Err` is what the take comes to when `h`'s is the larger: it is not taken, but the ids it names
+    /// are learned, so a link made from it opens the entry. Otherwise the answer is this machine's own larger record, to be
+    /// left for `h`'s, if it has one.
+    fn followed(&self, h: &Header, old: &VaultRow, ids: &[String]) -> Result<Result<Option<(String, String)>, Effect>, String> {
+        let store = self.store;
+        let Some((vault, mine)) = sync_capture::identity_of(store, &old.id)?.filter(|(_, mine)| *mine != h.record) else { return Ok(Ok(None)) };
+        if h.record < mine {
+            return Ok(Ok(Some((vault, mine))));
+        }
+        let local = links_of(store, &old.id)?;
+        let settled = sync_links::settle(store, &old.id, &local, ids);
+        if settled != local {
+            store.vault_links_set(&old.id, settled.primary.as_deref(), &settled.aliases).map_err(|e| e.to_string())?;
+        }
+        // A grant that came naming one of the ids just learned has its entry now.
+        self.apply_waiting(&old.id, &h.collection)?;
+        Ok(Err(Effect::Skipped("another record of an entry here: the one with the smaller id is followed".to_string())))
+    }
+
     /// One try at writing `body` as the entry's value. `None` if the entry changed here between the read and the write.
     fn write(&self, rec: &Record, body: &EntryBody, lost: Option<&str>, now_ms: i64) -> Result<Option<Effect>, String> {
         let _writing = super::write_lock();
@@ -416,25 +472,13 @@ impl Taker<'_> {
         if let Some(stop) = existing.as_ref().filter(|r| r.vault_id != local_vault).map(|old| self.moves_in(old, h)).transpose()?.flatten() {
             return Ok(Some(stop));
         }
-        // One entry is one record. An entry that is written under another record than this one has two: the smaller id's is
-        // the one every machine follows, so the larger's is not taken (it names the entry's ids, so a link made from it
-        // opens it), and this machine's own larger one is left for the smaller (below).
-        let mut adopting: Option<(String, String)> = None;
-        if let Some(old) = &existing {
-            if let Some((vault, mine)) = sync_capture::identity_of(store, &old.id)? {
-                if mine != h.record {
-                    if h.record > mine {
-                        let local = links_of(store, &old.id)?;
-                        let settled = sync_links::settle(store, &old.id, &local, &ids);
-                        if settled != local {
-                            store.vault_links_set(&old.id, settled.primary.as_deref(), &settled.aliases).map_err(|e| e.to_string())?;
-                        }
-                        return Ok(Some(Effect::Skipped("another record of an entry here: the one with the smaller id is followed".to_string())));
-                    }
-                    adopting = Some((vault, mine));
-                }
-            }
-        }
+        let adopting = match &existing {
+            Some(old) => match self.followed(h, old, &ids)? {
+                Ok(adopting) => adopting,
+                Err(stop) => return Ok(Some(stop)),
+            },
+            None => None,
+        };
         let entry_id = existing.as_ref().map_or_else(|| uuid::Uuid::new_v4().to_string(), |r| r.id.clone());
         // The ids: the record's own, then the ones the sender says the entry has. A new entry takes the record's as its own.
         let local = if existing.is_some() { links_of(store, &entry_id)? } else { Links::default() };
@@ -459,10 +503,10 @@ impl Taker<'_> {
         };
         let mut kept = Vec::new();
         match (&existing, lost) {
-            // A conflict: the value this machine held is kept as it was, and the tags are the two sides' together.
+            // A conflict: the value this machine held is kept as it was, and so are its tags that ask the person more.
             (Some(old), Some(why)) => {
                 kept.push(version(&old.id, old.created_at, old.sealed.clone(), format!("{KEPT_PREFIX}{why}"), machine, now_ms));
-                row.tags = tags_json(&sync_merge::union_tags(&body.tags, &tags_of(old)));
+                row.tags = tags_json(&merge_tags(&body.tags, &tags_of(old)));
             }
             // A change that follows on: the value it replaces is kept for 7 days, if it differs.
             (Some(old), None) => {
@@ -475,6 +519,11 @@ impl Taker<'_> {
             (None, Some(why)) => kept.push(version(&entry_id, row.created_at, Vec::new(), format!("{KEPT_PREFIX}{why}"), machine, now_ms)),
             (None, None) => {}
         }
+        // A tag a merge added here stays on through a change made without having seen it.
+        if let Some(old) = &existing {
+            let merged = noted::merged_tags(&store.conn().lock().unwrap_or_else(|e| e.into_inner()), &h.collection, &old.id)?;
+            row.tags = tags_json(&merge_tags(&serde_json::from_str::<Vec<String>>(&row.tags).unwrap_or_default(), &merged));
+        }
         let write = TakeWrite {
             row: &row,
             was: existing.as_ref(),
@@ -486,12 +535,15 @@ impl Taker<'_> {
         if !store.vault_take_write(&write).map_err(|e| e.to_string())? {
             return Ok(None);
         }
+        // An entry sync set aside comes back with a later value; one a person or an agent archived stays archived.
+        super::tidy::bring_back(store, &entry_id)?;
         if deleted_here {
             sync_capture::forget_gone(store, &h.collection, &h.record)?;
         }
         // What was written is what is marked as seen, not what the store holds by now: a change made here after the write is
         // not in the log, and the next capture has to send it.
         sync_capture::mark_seen(store, &row, &h.record, self.key, self.profiles)?;
+        self.note_tags(&h.collection, &row, &body.tags, &links.ids())?;
         // The record this machine wrote it under is ended by its next capture, so a machine that has only that one (a
         // new member) does not make a second entry of it.
         if let Some((vault, mine)) = adopting.filter(|(vault, _)| !vault.is_empty()) {
@@ -546,6 +598,10 @@ impl Taker<'_> {
         if moved {
             return Ok(Effect::None);
         }
+        // An entry an earlier delete set aside has nothing left for this one to end.
+        if super::tidy::is_set_aside(self.store, &id)? {
+            return Ok(Effect::None);
+        }
         // A change made here that is in no log yet: the delete was made without it, and a removal never beats a later
         // edit. The next capture writes the entry again.
         if self.unsent(&row)? {
@@ -560,12 +616,16 @@ impl Taker<'_> {
         if !settled {
             return Ok(Effect::Deferred("deleted in this Vault: it waits one round, in case the entry moved to another Vault whose record has not come yet".to_string()));
         }
-        self.store.vault_delete(&id).map_err(|e| e.to_string())?;
+        // A value changed apart from the delete, or one that is only here, is not destroyed with the entry: the entry is set
+        // aside instead, where nothing reads it and the person can restore it. The log lets the other side of a conflict go,
+        // so here is where it lasts.
+        if lost.is_some() || super::versions::holds_value_only_here(self.store, &row)? {
+            super::tidy::set_aside(self.store, &row, &format!("deleted on {}; a value only this computer has is still in it", h.version.machine))?;
+        } else {
+            self.store.vault_delete(&id).map_err(|e| e.to_string())?;
+        }
         sync_capture::forget(self.store, &id)?;
-        Ok(match lost {
-            Some(why) => Effect::KeptInLog(why.to_string()),
-            None => Effect::Deleted { entry: id },
-        })
+        Ok(Effect::Deleted { entry: id })
     }
 
     fn unsent(&self, row: &VaultRow) -> Result<bool, String> {
@@ -600,7 +660,7 @@ impl Taker<'_> {
         let Some(row) = self.store.vault_get_any(&id).map_err(|e| e.to_string())? else { return Ok(Effect::KeptInLog(label)) };
         let mut next = row.clone();
         if let Some(theirs) = &theirs {
-            next.tags = tags_json(&sync_merge::union_tags(&tags_of(&row), theirs));
+            next.tags = tags_json(&merge_tags(&tags_of(&row), theirs));
         }
         let links = links_of(self.store, &id)?;
         let kept = [version(&id, row.created_at, sealed, state, machine, now_ms)];
@@ -613,7 +673,23 @@ impl Taker<'_> {
         if !unsent {
             sync_capture::mark_seen(self.store, &next, &h.record, self.key, self.profiles)?;
         }
+        // A machine that took this record before the one that won added nothing from it, so what was added here is sent.
+        self.note_tags(&h.collection, &next, &tags_of(&row), &links.ids())?;
         Ok(Effect::Wrote { entry: id })
+    }
+
+    /// Notes the tags of `row` that a merge brought: those `from` lacks are still to be sent, and one the log already
+    /// carries is noted as sent, so that the person taking it off here ends its record.
+    fn note_tags(&self, vault: &str, row: &VaultRow, from: &[String], links: &[String]) -> Result<(), String> {
+        let tags = tags_of(row);
+        let conn = self.store.conn().lock().unwrap_or_else(|e| e.into_inner());
+        for tag in tags.iter().filter(|t| sync_tags::may_merge(t)) {
+            let carried = links.iter().any(|id| matches!(log::current(&conn, vault, &sync_tags::record_id(id, tag)), Ok(Some(c)) if !c.header.tombstone));
+            if carried || !from.contains(tag) {
+                noted::note_merged_tag(&conn, vault, &row.id, tag, carried)?;
+            }
+        }
+        Ok(())
     }
 }
 

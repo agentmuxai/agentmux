@@ -45,7 +45,7 @@ pub enum Rung {
 /// Why a segment's process went away.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum EndReason {
+pub enum EndReason {
     /// Exited on its own with status 0.
     Exited,
     /// Exited on its own with a non-zero status.

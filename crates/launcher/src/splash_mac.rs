@@ -467,8 +467,8 @@ unsafe extern "C" fn should_handle_reopen(
 }
 
 /// `-(NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)sender`
-/// — type encoding `Q@:@`. AppKit asks this on every Quit Apple Event (Dock →
-/// Quit, logout, System Settings' "Quit & Reopen" after a permission grant).
+/// — type encoding `Q@:@`. AppKit asks this on every Quit Apple Event sent to this process (logout, restart,
+/// System Settings' "Quit & Reopen" after a permission grant; the Dock's Quit goes to the host, which owns the tile).
 /// Without it AppKit `exit()`ed the launcher on the spot, skipping the
 /// supervisor's teardown of the host and srv. Hand the quit to that teardown
 /// instead: SIGTERM ourselves (the supervisor's signal arm stops the host,
@@ -476,10 +476,44 @@ unsafe extern "C" fn should_handle_reopen(
 /// doesn't exit first. If the supervisor hasn't installed its handlers yet
 /// (very early in startup), SIGTERM's default action ends the process as
 /// before, and srv exits on its own when its parent is gone.
+///
+/// When the quit would lose unsaved work or stop working agents, the person is asked first, as for the menu bar
+/// icon's Quit: "keep running" answers AppKit no, which cancels a logout or restart, as does having no
+/// way to ask while files are unsaved.
 unsafe extern "C" fn should_terminate(_self: id, _cmd: SEL, _app: id) -> usize {
-    crate::log("quit-hook: AppKit asked to terminate; handing off to the supervisor's SIGTERM teardown");
-    libc::kill(libc::getpid(), libc::SIGTERM);
+    if let Some((endpoint, question)) = crate::quit_ask::system_question() {
+        crate::log("quit-hook: AppKit asked to terminate; asking first");
+        let unasked = question.clone();
+        let asking = std::thread::Builder::new().name("agentmux-quit-ask".into()).spawn(move || {
+            if crate::quit_ask::system_answer(&endpoint, &question) {
+                quit_by_sigterm();
+            } else {
+                unsafe { refuse_terminate() };
+            }
+        });
+        if asking.is_ok() {
+            return 2; // NSTerminateLater
+        }
+        if !crate::quit_ask::system_unasked(&unasked) {
+            return 0; // NSTerminateCancel
+        }
+    }
+    quit_by_sigterm();
     2 // NSTerminateLater
+}
+
+fn quit_by_sigterm() {
+    crate::log("quit-hook: AppKit asked to terminate; handing off to the supervisor's SIGTERM teardown");
+    unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
+}
+
+/// Answers a waiting `terminate:` with no, from any thread.
+unsafe fn refuse_terminate() {
+    let app = send(class(b"NSApplication\0"), sel(b"sharedApplication\0"));
+    let perform: extern "C" fn(id, SEL, SEL, id, u8) = std::mem::transmute(objc_msgSend as *const ());
+    // The argument is a BOOL: nil reads as NO.
+    let on_main = sel(b"performSelectorOnMainThread:withObject:waitUntilDone:\0");
+    perform(app, on_main, sel(b"replyToApplicationShouldTerminate:\0"), std::ptr::null_mut(), 0);
 }
 
 /// `-(void)application:(NSApplication*)sender openURLs:(NSArray<NSURL*>*)urls` — type encoding `v@:@@`. macOS hands

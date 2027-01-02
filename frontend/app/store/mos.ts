@@ -36,6 +36,8 @@ type MuxObjectValue<T extends MuxObj> = {
     setData: (v: MuxObjectDataItemType<T>) => void;
     refCount: number;
     holdTime: number;
+    // Show the stored value again, after the held meta over it changed.
+    redraw: () => void;
 };
 
 // ---------------------------------------------------------------------------
@@ -181,13 +183,63 @@ function callBackendService(service: string, method: string, args: any[], noUICo
 const muxObjectValueCache = new Map<string, MuxObjectValue<any>>();
 const defaultHoldTime = 5000;
 
+// ---------------------------------------------------------------------------
+// Meta shown ahead of srv
+// ---------------------------------------------------------------------------
+
+// A pick in a menu shows at once: its keys lie over the stored object, for every reader, until the save has been
+// read back. Each key carries the number of the pick that set it, so an older pick's answer leaves a newer one alone.
+const heldMeta = new Map<string, Map<string, { value: unknown; seq: number }>>();
+let heldSeq = 0;
+
+function withHeldMeta<T extends MuxObj>(oref: string, data: MuxObjectDataItemType<T>): MuxObjectDataItemType<T> {
+    const held = heldMeta.get(oref);
+    if (held == null || data.value == null) return data;
+    const meta: Record<string, unknown> = { ...(data.value as { meta?: Record<string, unknown> }).meta };
+    for (const [key, { value }] of held) {
+        if (value == null) delete meta[key];
+        else meta[key] = value;
+    }
+    return { ...data, value: { ...data.value, meta } };
+}
+
+/**
+ * Show `meta` on an object at once, before srv has it (a `null` value hides that key). The returned call takes it off
+ * again, leaving any key a later call holds; it answers whether any key was still this call's.
+ */
+function holdMeta(oref: string, meta: MetaType): () => boolean {
+    const seq = ++heldSeq;
+    const held = heldMeta.get(oref) ?? new Map<string, { value: unknown; seq: number }>();
+    for (const [key, value] of Object.entries(meta)) held.set(key, { value, seq });
+    heldMeta.set(oref, held);
+    muxObjectValueCache.get(oref)?.redraw();
+    return () => {
+        let latest = false;
+        for (const key of Object.keys(meta)) {
+            if (held.get(key)?.seq !== seq) continue;
+            held.delete(key);
+            latest = true;
+        }
+        if (!latest) return false;
+        if (held.size === 0) heldMeta.delete(oref);
+        muxObjectValueCache.get(oref)?.redraw();
+        return true;
+    };
+}
+
 function createMuxValueObject<T extends MuxObj>(oref: string, shouldFetch: boolean): MuxObjectValue<T> {
-    const [getData, setData] = createSignal<MuxObjectDataItemType<T>>({ value: null, loading: true });
+    let stored: MuxObjectDataItemType<T> = { value: null, loading: true };
+    const [getData, setShown] = createSignal<MuxObjectDataItemType<T>>(stored);
+    const redraw = () => void setShown(() => withHeldMeta(oref, stored));
     const wov: MuxObjectValue<T> = {
         pendingPromise: null,
         fetchFailed: false,
         getData,
-        setData,
+        setData: (v) => {
+            stored = v;
+            redraw();
+        },
+        redraw,
         refCount: 0,
         holdTime: Date.now() + 5000,
     };
@@ -250,7 +302,9 @@ function getMuxObjectValue<T extends MuxObj>(oref: string, createIfMissing = tru
     return wov;
 }
 
-function reloadMuxObject<T extends MuxObj>(oref: string): Promise<T> {
+/** `sameVersion` also takes what is read at the cached version: for an object srv reads differently without having
+ *  changed it (a value it can open only now). A newer cached version, or a delete meanwhile, still wins. */
+function reloadMuxObject<T extends MuxObj>(oref: string, opts?: { sameVersion?: boolean }): Promise<T> {
     let wov = muxObjectValueCache.get(oref);
     if (wov === undefined) {
         wov = getMuxObjectValue<T>(oref, true);
@@ -262,8 +316,11 @@ function reloadMuxObject<T extends MuxObj>(oref: string): Promise<T> {
         // delete. Then what is cached stays, and the caller gets that too.
         const cur = wov!.getData();
         const deleted = cur !== before && cur.value == null;
-        const older = val != null && cur.value != null && cur.value.version >= val.version;
-        if (deleted || older) return cur.value as T;
+        const keep =
+            val != null &&
+            cur.value != null &&
+            (opts?.sameVersion ? cur.value.version > val.version : cur.value.version >= val.version);
+        if (deleted || keep) return cur.value as T;
         wov!.setData({ value: val, loading: false });
         return val;
     });
@@ -528,6 +585,7 @@ export {
     getMuxObjectAtom,
     getMuxObjectCacheStats,
     getMuxObjectLoadingAtom,
+    holdMeta,
     loadAndPinMuxObject,
     makeORef,
     peekMuxObject,

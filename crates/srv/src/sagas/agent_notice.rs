@@ -31,10 +31,11 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::backend::agent_grants::{self, Topic};
+use crate::backend::countdown;
 pub use crate::backend::prompt_events::{GrantsEvent, NoticeView, EVENT_AGENT_GRANTS, EVENT_AGENT_NOTICE};
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::server::AppState;
-use agentmux_common::time::now_ms;
+use agentmux_common::time::{now_ms, now_ms_u64};
 
 /// The person's Stop it, Start now or Always for a countdown.
 pub const COMMAND_AGENT_NOTICE_DECIDE: &str = "agent.notice.decide";
@@ -56,6 +57,8 @@ const REPLAY_EVENTS: usize = 32;
 pub enum Kind {
     /// Starting a worker, creating an agent, or starting workers.
     Spawn,
+    /// Importing an agent's file: it makes an agent and starts nothing, and shares the Always of a start.
+    Import,
     /// Running a command on an SSH host with the person's keys.
     SshAccess,
     /// A Google connector action the agent's definition asks to confirm.
@@ -72,6 +75,7 @@ impl Kind {
     fn wire(self) -> &'static str {
         match self {
             Kind::Spawn => "spawn",
+            Kind::Import => "import",
             Kind::SshAccess => "ssh",
             Kind::Google => "google",
             Kind::GoogleSend => "google_send",
@@ -82,7 +86,7 @@ impl Kind {
 
     fn topic(self) -> Option<Topic> {
         match self {
-            Kind::Spawn => Some(Topic::Spawn),
+            Kind::Spawn | Kind::Import => Some(Topic::Spawn),
             Kind::Google => Some(Topic::Google),
             Kind::Memory => Some(Topic::Memory),
             Kind::GoogleSend | Kind::SshAccess | Kind::MoveIn => None,
@@ -274,7 +278,7 @@ pub async fn announce_for(state: &AppState, notice: Notice, alive: impl Fn() -> 
     if granted(&notice) {
         // Only a start is worth a line each time: an SSH command or a connector call is frequent, and
         // its host row (Remotes) or its agent's settings already show the grant.
-        if notice.kind == Kind::Spawn {
+        if matches!(notice.kind, Kind::Spawn | Kind::Import) {
             line(state, &notice);
         }
         return Outcome::Go(Go::Granted);
@@ -296,8 +300,8 @@ fn line(state: &AppState, n: &Notice) {
 async fn countdown(state: &AppState, notice: Notice, alive: impl Fn() -> bool, window: Duration) -> Outcome {
     let id = uuid::Uuid::new_v4().to_string();
     let opened = now_ms();
-    let deadline = tokio::time::Instant::now() + window;
-    let view = view_of(&id, &notice, "pending", opened, opened + window.as_millis() as i64);
+    let mut deadline_ms = opened + window.as_millis() as i64;
+    let view = view_of(&id, &notice, "pending", opened, deadline_ms);
     let wake = Arc::new(tokio::sync::Notify::new());
     {
         let mut map = entries();
@@ -310,13 +314,21 @@ async fn countdown(state: &AppState, notice: Notice, alive: impl Fn() -> bool, w
     tracing::info!(kind = notice.kind.wire(), agent = %notice.agent, request_id = %id, "agent notice: the person has {} s to stop it", window.as_secs());
 
     let mut ending = Ending { broker: state.broker.clone(), id: id.clone(), view, kind: notice.kind.wire(), agent: notice.agent.clone(), done: false };
+    let margin = countdown::margin_for(window);
     let fallback = loop {
-        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if left.is_zero() {
-            break Outcome::Go(Go::Deadline);
-        }
+        let now = now_ms_u64();
+        let until = match countdown::look(deadline_ms.max(0) as u64, margin, now) {
+            countdown::Look::Over => break Outcome::Go(Go::Deadline),
+            // srv stood still: a Stop it may be waiting unread.
+            countdown::Look::StoodStill => {
+                deadline_ms = (now + countdown::HOLD.as_millis() as u64) as i64;
+                ending.moved(deadline_ms);
+                continue;
+            }
+            countdown::Look::Wait(until) => until,
+        };
         tokio::select! {
-            _ = tokio::time::sleep(left.min(WATCH_EVERY)) => {}
+            _ = tokio::time::sleep(Duration::from_millis(until - now).min(WATCH_EVERY)) => {}
             _ = wake.notified() => {}
         }
         if choice_of(&id).is_some() {
@@ -341,6 +353,15 @@ struct Ending {
 }
 
 impl Ending {
+    /// The countdown starts again: the card shows the new deadline.
+    fn moved(&mut self, deadline_ms: i64) {
+        self.view.deadline_ms = deadline_ms;
+        if let Some(e) = entries().get_mut(&self.id) {
+            e.view.deadline_ms = deadline_ms;
+        }
+        self.broker.publish_event::<crate::backend::mps_events::AgentNotice>(&self.view, vec![], REPLAY_EVENTS);
+    }
+
     fn finish(&mut self, fallback: Outcome) -> Outcome {
         let outcome = settle(&self.id, fallback);
         self.done = true;

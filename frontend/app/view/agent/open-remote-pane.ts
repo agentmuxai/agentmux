@@ -11,7 +11,7 @@
  */
 
 import { REMOTE_AGENT_KEY, REMOTE_COMPUTER_KEY, remoteAgentId, type RemoteTarget } from "@/app/store/remote-pane-guard";
-import { createBlock } from "@/app/store/block-layout-actions";
+import { createNewPaneBlock } from "@/app/store/block-layout-actions";
 import { getProvider } from "./providers";
 import { retiredProviderFormat } from "./providers/retired-providers";
 
@@ -23,8 +23,8 @@ export function remoteProviderMeta(provider: string | undefined): Record<string,
 }
 
 /** The block a remote pane opens with: its view, the agent it shows, and how to read its transcript. */
-export function remotePaneBlockDef(target: RemoteTarget, opts: { agentName?: string; provider?: string } = {}): BlockDef {
-    const { provider } = opts;
+export function remotePaneBlockDef(target: RemoteTarget, opts: { agentName?: string; provider?: string; computerName?: string } = {}): BlockDef {
+    const { provider, computerName } = opts;
     return {
         meta: {
             view: "agent",
@@ -32,12 +32,14 @@ export function remotePaneBlockDef(target: RemoteTarget, opts: { agentName?: str
             [REMOTE_COMPUTER_KEY]: target.computer,
             [REMOTE_AGENT_KEY]: target.agent,
             agentName: opts.agentName ?? target.agent,
+            // For the pane's heading, should the pairing be gone before the pane first asks; the pairing's own name replaces it.
+            ...(computerName ? { "remote:computer_name": computerName } : {}),
             ...remoteProviderMeta(provider),
         },
     } as BlockDef;
 }
 
 /** Opens the pane in the current tab; the new block's id. */
-export function openRemotePane(target: RemoteTarget, opts: { agentName?: string; provider?: string } = {}): Promise<string> {
-    return createBlock(remotePaneBlockDef(target, opts));
+export function openRemotePane(target: RemoteTarget, opts: { agentName?: string; provider?: string; computerName?: string } = {}): Promise<string> {
+    return createNewPaneBlock(remotePaneBlockDef(target, opts));
 }

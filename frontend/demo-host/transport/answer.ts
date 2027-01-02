@@ -1,7 +1,10 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { DEMO_ALLOWED_VIEWS, DEMO_PICKER_VIEWS, DEMO_UNAVAILABLE_VIEW } from "../demo-views";
+import type { JobReportersResult } from "@/types/rpc/JobReportersResult";
+import type { JobTemplatesResult } from "@/types/rpc/JobTemplatesResult";
+import type { RunsListResult } from "@/types/rpc/RunsListResult";
+import { DEMO_ALLOWED_VIEWS,DEMO_PICKER_VIEWS, DEMO_UNAVAILABLE_VIEW } from "../demo-views";
 import { answerAgents } from "./agents";
 import { emptyRead } from "./classify";
 import { addPaneTab, answerPaneTabs, layouts } from "./pane-tabs";
@@ -9,6 +12,7 @@ import type { AnswerKind } from "./log";
 import {
     AGENT_BLOCK_IDS,
     AGENTS,
+    ASKER,
     DEMO,
     type DemoStoryState,
     seedAgentLines,
@@ -22,9 +26,12 @@ import {
     seededCreatedBlock,
     spikeWidgets,
     STORY_DONE,
+    storyRunning,
 } from "./seed";
 import { attachShell, runsShell, terminalEvent, type ShellState, typeInto } from "./shell";
 import { addToTab, answerTabs, tabFor } from "./tabs";
+import { createDealer, type Dealer } from "./mock-work";
+import * as turns from "./turns";
 
 export type ServiceCall = { service: string; method: string; args: unknown[] };
 
@@ -42,16 +49,24 @@ export function createStore(mode: "empty" | "seed"): {
     put: (obj: Obj) => void;
     seeded: (oref: string) => boolean;
     nextBlockId: () => string;
-    made: { agents: number };
+    made: { agents: number; blocks: number };
     settings: Obj;
     saved: Record<string, string>;
     shells: Record<string, ShellState>;
     story: DemoStoryState;
+    list: () => Obj[];
+    /** Each agent's transcript and turn, by slug, and the way their events reach the page. */
+    logs: Record<string, string[]>;
+    turns: Record<string, turns.TurnState>;
+    dealer: Dealer;
+    io: turns.TurnIo;
+    /** Counts the controller statuses sent, as srv numbers them. */
+    statusVersion: number;
 } {
     const seed = mode === "seed" ? seedObjects() : new Map<string, Obj>();
     const copy = new Map<string, Obj>(seed);
     const seeded = new Set(seed.keys());
-    let blockSeq = 0;
+    const made = { agents: 0, blocks: 0 };
     return {
         get: (oref) => copy.get(oref),
         put(obj) {
@@ -59,15 +74,37 @@ export function createStore(mode: "empty" | "seed"): {
             copy.set(oref, obj);
         },
         seeded: (oref) => seeded.has(oref),
-        nextBlockId: () => `block-made-${++blockSeq}`,
-        /** How many second views of an agent have been made, so each shows the next teammate. */
-        made: { agents: 0 },
-        // No first-run factory card over the board, no countdown that answers for the visitor, and no language server.
-        settings: { "factory:offer": "chosen", "agent:askquestiontimeoutms": 2_000_000_000, "editor:lsp.enabled": false } as Obj,
+        nextBlockId: () => `block-made-${++made.blocks}`,
+        /** Blocks made so far, and second views of an agent among them, so each shows the next teammate. */
+        made,
+        // No first-run factory card over the board, no countdown that answers for the visitor, no language server,
+        // and no looping alert for the open question: the activity beeps stay, a web page has no business ringing.
+        settings: {
+            "factory:offer": "chosen",
+            "agent:askquestiontimeoutms": 2_000_000_000,
+            "editor:lsp.enabled": false,
+            "notify:sound:agent.waiting.for.input": false,
+        } as Obj,
         /** Files saved in the editor, by path, and each terminal pane's pretend shell: both live in the page. */
         saved: {} as Record<string, string>,
         shells: {} as Record<string, ShellState>,
-        story: { paymentProvider: null, movedCard: false, phase: 0, moves: {}, started: {} },
+        story: {
+            paymentProvider: null,
+            movedCard: false,
+            phase: 0,
+            moves: {},
+            started: {},
+            // The question is open when the page loads, so its agent is mid-turn.
+            busy: [ASKER],
+            filed: [],
+        },
+        list: () => [...copy.values()],
+        logs: {},
+        turns: {},
+        dealer: createDealer(Date.now()),
+        // The socket sets `emit`; until it does there is nobody to tell.
+        io: { emit: () => {}, after: (ms, run) => void setTimeout(run, ms) },
+        statusVersion: 1,
     };
 }
 
@@ -86,7 +123,7 @@ export function answerService(call: ServiceCall, store: DemoStore, mode: "empty"
     if (service === "window" && method === "GetWindow") return answerRow(store, `window:${String(args[0] ?? DEMO.window)}`);
     if (service === "window" && method === "CreateWindow") return answerRow(store, `window:${DEMO.window}`);
     if (service === "workspace" && method === "GetWorkspace") return answerRow(store, `workspace:${String(args[0] ?? DEMO.workspace)}`);
-    if (service === "block" && method === "GetControllerStatus") return answerController(String(args[0] ?? ""), mode);
+    if (service === "block" && method === "GetControllerStatus") return answerController(String(args[0] ?? ""), mode, store);
     if (method === "GetObjects" || method === "GetAllConnStatus") return { body: { data: [] }, answer: "empty" };
     if (commandLooksLikeRead(method)) return { body: { data: emptyRead(method) }, answer: "empty" };
     return { body: { data: null }, answer: "empty" };
@@ -132,12 +169,14 @@ function answerCreateBlock(def: unknown, store: DemoStore, mode: "empty" | "seed
     };
 }
 
-function answerController(blockId: string, mode: "empty" | "seed"): ServiceAnswer {
+function answerController(blockId: string, mode: "empty" | "seed", store: DemoStore): ServiceAnswer {
     if (mode === "empty") return { body: { data: null }, answer: "empty" };
-    const agent = AGENTS.find((row) => row.blockId === blockId);
+    // A second view of an agent is in the same turn as its first.
+    const agent = turns.agentFor(store, blockId);
     if (!agent) return { body: { data: null }, answer: "empty" };
+    const turnActive = Boolean(store.story.busy?.includes(agent.slug));
     return {
-        body: { data: { is_agent_pane: true, turn_active: agent.state === "working", shellprocstatus: "running" } },
+        body: { data: { is_agent_pane: true, turn_active: turnActive, shellprocstatus: "running" } },
         answer: "seed",
         target: `block:${blockId}`,
     };
@@ -158,6 +197,9 @@ function answerUpdateMeta(oref: unknown, meta: unknown, store: DemoStore): Servi
     if (!existing || !meta || typeof meta !== "object") return { body: { data: null }, answer: "empty" };
     const nextMeta: Obj = { ...((existing.meta as Obj | undefined) ?? {}) };
     for (const [name, value] of Object.entries(meta as Obj)) {
+        // A pane marks itself as waiting on the person, which turns its tab's moving bar into a still line. The
+        // demo's tab stays in progress while it asks.
+        if (name === "term:awaiting_user") continue;
         if (value === null) delete nextMeta[name];
         else nextMeta[name] = value;
     }
@@ -251,8 +293,12 @@ export function answerRpc(
         return { data: null, answer: "copy" };
     }
     if (command === "agentinput" && data && typeof data === "object") {
-        return { data: null, answer: "empty", notice: "This is a demo — nothing you type leaves the page." };
+        const took = store ? turns.input(store, data as turns.Input) : { handled: false };
+        if (!took.handled) return { data: null, answer: "empty", notice: "This is a demo — nothing you type leaves the page." };
+        return { data: null, answer: "copy", ...(took.notice ? { notice: took.notice } : {}) };
     }
+    const turn = store && data && typeof data === "object" ? answerTurn(command, data as Obj, store) : null;
+    if (turn) return turn;
     if (command === "agentanswer" && store && data && typeof data === "object") {
         const answers = (data as { answers?: Record<string, unknown> }).answers ?? {};
         const selected = Object.values(answers)[0];
@@ -286,6 +332,29 @@ export function answerRpc(
         return { data: emptyRead(command), answer: "empty" };
     }
     return { data: null, answer: "empty" };
+}
+
+/** Stop, taking a waiting message back, and closing the question without an answer. */
+function answerTurn(command: string, data: Obj, store: DemoStore): { data: unknown; answer: AnswerKind } | null {
+    const block = String(data.blockid ?? "");
+    if (command === "controllerinput" && data.signame === "SIGINT") {
+        turns.interrupt(store, block);
+        return { data: null, answer: "copy" };
+    }
+    if (command === "agentstop") {
+        turns.halt(store, block);
+        return { data: null, answer: "copy" };
+    }
+    if (command === "agentwithdraw") {
+        return { data: { withdrawn: turns.withdraw(store, block, String(data.message_id ?? "")) }, answer: "copy" };
+    }
+    if (command === "agentcancel") {
+        if (turns.dismiss(store)) turns.drain(store, turns.agentFor(store, DEMO.askerBlock)!);
+        return { data: null, answer: "copy" };
+    }
+    // The pane's own shutdown is answered by agents.ts; its turn ends first.
+    if (command === "agentshutdown") turns.halt(store, block);
+    return null;
 }
 
 type KanbanAct = { action?: string; id?: string; agent?: string; text?: string; rank?: number };
@@ -342,55 +411,63 @@ function boardChanged(): Obj {
     return { event: "workqueue:changed", data: null };
 }
 
-/** The tests agent's row, so the status bar and Fleet follow what it is doing. */
-function runtimeChanged(story: DemoStoryState): Obj {
-    const row = seedRuntime(story).find((r) => r.name === "endpoint-tests")!;
-    return { event: `agentruntime:changed:${String(row.agent_id)}`, data: row };
-}
-
 /**
- * The transcript append the open agent pane needs to show the lines added since `from`: the pane reads its
- * history once, so without a live event the agent's reply would only show after a reload.
+ * The lines the story has added since phase `from`: written to the asking agent's transcript, and sent to its open
+ * pane, which reads its history only once.
  */
-function appended(story: DemoStoryState, from: number): Obj {
+function appended(store: DemoStore, from: number): Obj[] {
+    const story = store.story;
+    const agent = turns.agentFor(store, DEMO.askerBlock)!;
     const now = Date.now();
-    const before = seedAgentLines(now, { ...story, phase: from, ...(from === 0 ? { paymentProvider: null } : {}) }).length;
-    const lines = seedAgentLines(now, story);
-    const text = lines.slice(before).map((line) => `${line}\n`).join("");
-    const block = DEMO.agentBlock;
-    return {
-        event: "blockfile",
-        scopes: [`block:${block}`],
-        data: {
-            zoneid: block,
-            filename: "output",
-            fileop: "append",
-            data64: btoa(String.fromCharCode(...new TextEncoder().encode(text))),
-            pos: [{ stream: `b:${block}`, gen: "demo-gen-1", line: before, lines: lines.length }],
-        },
-    };
+    const read = (at: DemoStoryState) => seedNeutralAgentLines(now, DEMO.askerBlock, at);
+    const before = read({ ...story, phase: from, ...(from === 0 ? { paymentProvider: null } : {}) }).length;
+    return turns.append(store, agent, read(story).slice(before));
 }
 
 /** When each later step of the story happens after the answer, in milliseconds. */
 const STORY_STEPS = [2500, 5500, 8000];
 
+/** After a reload, the work that followed the answer has no timers left to play it: the rest is written at once. */
+export function finishStory(store: DemoStore): void {
+    if (!storyRunning(store.story)) return;
+    const from = store.story.phase ?? 1;
+    store.story.phase = STORY_DONE;
+    appended(store, from);
+    store.story.busy = (store.story.busy ?? []).filter((slug) => slug !== ASKER);
+}
+
 /** Record the answer and, the first time, move the card on and have the agent carry on where the visitor can see it. */
 function answerQuestion(store: DemoStore, provider: string): { events?: Obj[]; delay?: number; later?: LaterEvents[] } {
     const first = store.story.paymentProvider === null;
-    store.story.paymentProvider = provider;
-    if (!first) return {};
-    store.story.phase = 1;
+    if (!first) {
+        store.story.paymentProvider = provider;
+        return {};
+    }
+    const asker = turns.agentFor(store, DEMO.askerBlock)!;
+    // Its transcript is read before the answer lands, and a turn it is in ends before the story writes.
+    turns.transcript(store, asker);
+    turns.cut(store, asker);
+    Object.assign(store.story, { paymentProvider: provider, dismissed: false, halted: false, phase: 1 });
     const later = STORY_STEPS.map((after, i) => ({
         after,
         make: () => {
+            if (store.story.halted) return [];
             const from = store.story.phase ?? 1;
             store.story.phase = i + 2;
-            const events = [appended(store.story, from)];
-            if (store.story.phase >= STORY_DONE) events.push(boardChanged(), runtimeChanged(store.story));
+            const events = appended(store, from);
+            if (store.story.phase >= STORY_DONE) {
+                events.push(boardChanged());
+                // Once these events are out the turn is over, and whatever waited behind the story runs.
+                store.io.after(0, () => {
+                    turns.setWorking(store, asker, false);
+                    turns.drain(store, asker);
+                });
+            }
             return events;
         },
     }));
-    const events = [appended(store.story, 0), boardChanged(), runtimeChanged(store.story)];
+    turns.setWorking(store, asker, true);
+    const events = [...appended(store, 0), boardChanged()];
     return { events, delay: REPLY_DELAY_MS, later };
 }
 
@@ -591,13 +668,25 @@ function answerLayoutIntent(data: Obj, store: DemoStore): { applied: boolean; ve
 }
 
 function seededRpc(command: string, data?: Obj, store?: DemoStore): { data: unknown; answer: AnswerKind } | null {
+    // A Claude pane holds what is typed until it knows the model API can be reached.
+    if (command === "connectivity.status") return { data: connectivityStatus(), answer: "shape" };
     // The Memory pages read these, and break without the lists; the demo keeps nothing yet.
     if (command === "globalmemory:import_sources") return { data: { list_id: "demo", scope: "", sources: [] }, answer: "shape" };
     if (command === "agent:memory:dreams_list") return { data: { dreams: [], second_model: false }, answer: "shape" };
     if (command === "agent:memory:pollination") return { data: { answer: {} }, answer: "shape" };
+    // Drone reads these as objects, so the bare list an unknown read gets would break it: nothing has run in
+    // the demo, and it has no cloud reporters or job templates.
+    if (command === "runs.list") {
+        const runs: RunsListResult = { next_runs: [], runs: [], paused_all: null, now_ms: Date.now(), dropped: [], has_more: false };
+        return { data: runs, answer: "shape" };
+    }
+    if (command === "jobs.reporters.list") return { data: { reporters: [] } satisfies JobReportersResult, answer: "shape" };
+    if (command === "jobs.templates.list") {
+        return { data: { templates: [], publishers: [], catalogs: [] } satisfies JobTemplatesResult, answer: "shape" };
+    }
     // The shell drawer's header lists what the agent left running: nothing, here.
     if (command === "agent.process-list") return { data: { block_id: String(data?.block_id ?? ""), confidence: "high", processes: [] }, answer: "shape" };
-    if (command === "agent.tracked-blocks") return { data: { block_ids: AGENT_BLOCK_IDS }, answer: "seed" };
+    if (command === "agent.tracked-blocks") return { data: { block_ids: AGENT_BLOCK_IDS, left_running: [] }, answer: "seed" };
     // An agent pane checks for its command-line tool as it opens; the demo's is always there.
     if (command === "resolvecli") return { data: { cli_path: "/acme-web/bin/agent", version: "1.0.0", source: "system" }, answer: "shape" };
     if (command === "agentruntime.list") return { data: seedRuntime(store?.story), answer: "seed" };
@@ -617,7 +706,7 @@ function seededRpc(command: string, data?: Obj, store?: DemoStore): { data: unkn
         return probe ? { data: probe, answer: "seed" } : null;
     }
     if (command === "readeditorfile") {
-        const file = seedEditorFile();
+        const file = seedEditorFile(typeof data?.path === "string" ? data.path : undefined);
         if (typeof data?.path === "string" && data.path !== file.path) return null;
         return {
             data: {
@@ -633,8 +722,12 @@ function seededRpc(command: string, data?: Obj, store?: DemoStore): { data: unkn
     }
     if (command === "blockfile:line_count" || command === "blockfile:read_range") {
         const blockId = typeof data?.block_id === "string" ? data.block_id : DEMO.agentBlock;
-        const lines =
-            blockId === DEMO.agentBlock ? seedAgentLines(Date.now(), store?.story) : seedNeutralAgentLines(Date.now());
+        const agent = store ? turns.agentFor(store, blockId) : undefined;
+        const lines = agent
+            ? turns.transcript(store!, agent)
+            : blockId === DEMO.agentBlock
+              ? seedAgentLines(Date.now())
+              : seedNeutralAgentLines(Date.now(), blockId, store?.story);
         if (command === "blockfile:line_count") {
             return { data: { count: lines.length, stream: `b:${blockId}`, gen: "demo-gen-1" }, answer: "seed" };
         }
@@ -656,8 +749,13 @@ function seededRpc(command: string, data?: Obj, store?: DemoStore): { data: unkn
     return null;
 }
 
+function connectivityStatus(): Obj {
+    const online = (service: string, label: string) => ({ service, label, state: "online", since_ms: 0, last_error: null });
+    return { revision: 1, services: [online("internet", "Internet"), online("model_api:anthropic", "Anthropic API")] };
+}
+
 function fileProbe(data?: Obj): Obj | null {
-    const file = seedEditorFile();
+    const file = seedEditorFile(typeof data?.path === "string" ? data.path : undefined);
     if (typeof data?.path === "string" && data.path !== file.path) return null;
     return {
         size: file.content.length,

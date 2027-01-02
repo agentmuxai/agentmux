@@ -8,6 +8,17 @@ use axum::http::{Request, StatusCode};
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
+#[test]
+fn a_filing_that_names_no_repository_stores_none_and_the_notice_still_sees_the_checkout() {
+    assert_eq!(super::stored_repo(None), "");
+    assert_eq!(super::stored_repo(Some("   ")), "");
+    assert_eq!(super::stored_repo(Some(" acme/app ")), "acme/app");
+    assert_eq!(super::notice_repo("", false, "fork/app"), "fork/app");
+    assert_eq!(super::notice_repo("   ", false, "fork/app"), "fork/app");
+    assert_eq!(super::notice_repo("", true, "fork/app"), "");
+    assert_eq!(super::notice_repo("acme/app", false, "fork/app"), "acme/app");
+}
+
 /// A router and the state behind it; a request acts as the agent its body names.
 struct Api {
     router: axum::Router,

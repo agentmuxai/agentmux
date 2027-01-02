@@ -16,6 +16,7 @@ import { KanbanBoardPicker } from "./kanban-board-picker";
 import { AgentChip, agentStateWords } from "./kanban-card";
 import { agentLabel, columnOf, isFinishedColumn, repoLabel, WAITS_FILTERS } from "./kanban-columns";
 import { KanbanDrawer } from "./kanban-drawer";
+import { ViewSwitch } from "./kanban-epics-view";
 import type { KanbanModel } from "./kanban-model";
 import { KANBAN_REMINDERS_DESCRIPTION, kanbanRemindersOn, setKanbanReminders } from "./kanban-reminders";
 import { ReportsToSelect } from "./kanban-seats";
@@ -50,8 +51,12 @@ export function KanbanToolbar(props: Part): JSX.Element {
     const s = props.s;
     return (
         <div class="kanban-toolbar">
-            <KanbanBoardPicker s={s} />
-            <Show when={s.selectedInfo()}>
+            {/* One epic's tasks come from any board, and a task filed from here would not be in it. */}
+            <Show when={!s.pickedEpic()}>
+                <ViewSwitch s={s} />
+                <KanbanBoardPicker s={s} />
+            </Show>
+            <Show when={!s.pickedEpic() && s.selectedInfo()}>
                 {(board) => <ShareFaces kind="kanban_board" thingRef={board().id} title={board().name} />}
             </Show>
             <div class="kanban-toolbar__find">
@@ -86,18 +91,21 @@ export function KanbanToolbar(props: Part): JSX.Element {
                 <Switch checked={s.lanes()} onChange={s.setLanes} density="compact" ariaLabel={t("kanbanBoard.toolbar.lanesLabel")} />
                 {t("kanbanBoard.toolbar.lanes")}
             </label>
-            <label
-                class="kanban-toolbar__switch"
-                {...tip(t("kanbanBoard.toolbar.untrackedTip"))}
-            >
-                <Switch
-                    checked={s.showUntracked()}
-                    onChange={s.setShowUntracked}
-                    density="compact"
-                    ariaLabel={t("kanbanBoard.toolbar.untrackedLabel")}
-                />
-                {t("kanbanBoard.toolbar.untracked")}
-            </label>
+            {/* An epic's view has its tasks alone. */}
+            <Show when={!s.pickedEpic()}>
+                <label
+                    class="kanban-toolbar__switch"
+                    {...tip(t("kanbanBoard.toolbar.untrackedTip"))}
+                >
+                    <Switch
+                        checked={s.showUntracked()}
+                        onChange={s.setShowUntracked}
+                        density="compact"
+                        ariaLabel={t("kanbanBoard.toolbar.untrackedLabel")}
+                    />
+                    {t("kanbanBoard.toolbar.untracked")}
+                </label>
+            </Show>
             <label class="kanban-toolbar__switch" {...tip(KANBAN_REMINDERS_DESCRIPTION)}>
                 <Switch
                     checked={kanbanRemindersOn(settingsAtom() as unknown as Record<string, unknown>)}
@@ -107,16 +115,18 @@ export function KanbanToolbar(props: Part): JSX.Element {
                 />
                 {t("kanbanBoard.toolbar.reminders")}
             </label>
-            <Button
-                density="compact"
-                tone="accent"
-                icon="plus"
-                disabled={s.readOnly()}
-                title={s.readOnly() ? t("kanbanBoard.toolbar.archivedReadOnly") : undefined}
-                onClick={() => s.setAdding(true)}
-            >
-                {t("kanbanBoard.toolbar.newTask")}
-            </Button>
+            <Show when={!s.pickedEpic()}>
+                <Button
+                    density="compact"
+                    tone="accent"
+                    icon="plus"
+                    disabled={s.readOnly()}
+                    title={s.readOnly() ? t("kanbanBoard.toolbar.archivedReadOnly") : undefined}
+                    onClick={() => s.setAdding(true)}
+                >
+                    {t("kanbanBoard.toolbar.newTask")}
+                </Button>
+            </Show>
             <IconButton icon="rotate" label={t("kanbanBoard.toolbar.refresh")} onClick={() => s.model.refresh()} />
             <IconButton
                 icon="gear"
@@ -175,14 +185,17 @@ function SectionBoard(props: Part & { tasks: KanbanTask[]; untracked: KanbanAgen
             reviewLimit={s.reviewLimit()}
             reviewTotal={s.reviewTotal()}
             stages={s.stages()}
-            colors={s.board()?.agent_colors}
+            colors={s.agentColors()}
+            openId={s.openId()}
             narrow={s.narrow()}
             sectionBar={props.sectionBar}
+            oneRepository={props.s.oneRepository()}
             collapsed={s.collapsed()}
             onToggleCollapsed={s.toggleColumn}
             sorts={s.stageSorts()}
             onSort={s.setSort}
-            stageCounts={props.sectionBar ? s.stageCounts() : undefined}
+            // The strip counts a whole board, which a picked epic's columns are not.
+            stageCounts={props.sectionBar && !s.pickedEpic() ? s.stageCounts() : undefined}
         />
     );
 }
@@ -272,6 +285,9 @@ export function OpenDrawer(props: Part): JSX.Element {
                     onClose={() => s.setOpenId(null)}
                     onOpenAgent={s.openAgent}
                     onOpenTask={s.openById}
+                    epic={s.epics.epics()?.find((e) => e.task_ids.includes(t().id))}
+                    epicUnread={!!s.epics.error()}
+                    onEpicChanged={s.epics.reload}
                     place={s.linked()?.id === t().id ? s.linked() : null}
                     onPlaced={() => s.setLinked(null)}
                 />

@@ -35,6 +35,7 @@ impl JektTier {
             "sensitive" => Some(JektTier::Sensitive),
             other => {
                 tracing::warn!(tier = %other.chars().take(32).collect::<String>(), "jekt declares a tier this AgentMux does not know (made by a newer one): handled as sensitive");
+                // TRUST-25: A declared tier this version does not know counts as declared `sensitive`.
                 Some(JektTier::Sensitive)
             }
         }
@@ -178,6 +179,10 @@ pub struct InjectionRequest {
     /// it never travels (the receiving end renders its own).
     #[serde(skip)]
     pub marker_target: Option<String>,
+    /// A held message that is given once more (`HeldJekt::is_again`): the body says so above the words, which keep the
+    /// whole of their length limit. Server-set only, as `marker_target`.
+    #[serde(skip)]
+    pub given_again: bool,
     pub message: String,
     /// What a checked Jekt v2 envelope proved (kind, reply, priority, expiry): the marker says `V=2` and shows it. Set only by
     /// srv, once it has opened an envelope carried in `message`. `skip` keeps it out of both directions, so no request body
@@ -215,14 +220,8 @@ pub struct InjectionRequest {
     /// Delivery tier of this jekt (host/channel/lan/wan) — used in the marker.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery_tier: Option<String>,
-    /// Number of cross-instance HTTP forwards this request has already gone
-    /// through (Tier 2a/2b/3 each increment before forwarding). Bounds a
-    /// pathological cycle where two channels each hold a stale-but-
-    /// PID-alive shared-registry entry pointing at the other for the same
-    /// agent name — without this, such a cycle would forward back and
-    /// forth indefinitely, hanging the original request (reagent P1 on
-    /// PR #2350). `#[serde(default)]` so older callers (muxbus client,
-    /// any request that predates this field) default to 0, unaffected.
+    /// How often this request was already forwarded between instances. It ends a circle of two channels whose stale entries for one
+    /// agent name point at each other, which would forward for ever.
     #[serde(default)]
     pub forward_hops: u8,
     /// A message sent again by the outbox (Jekt 2.1): the sender's pane has its echo already.
@@ -243,26 +242,12 @@ pub struct InjectionRequest {
     /// the other outcomes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jekt_sig: Option<String>,
-    /// Server-computed verification outcome — `#[serde(skip_deserializing)]`
-    /// means an attacker-supplied JSON body can NEVER set this field, even
-    /// by including it; only `handle_reactive_inject`
-    /// (`server/reactive.rs`, which has `AppState::mstore`) may set it,
-    /// after independently looking up the claimed `source_agent`'s stored
-    /// key and verifying `jekt_sig` against it, before handing the request
-    /// to `Handler::inject_message` (which has no `Store` access by design:
-    /// this module doesn't depend on `backend::storage`).
-    /// `Some(true)` also comes from the caller's own identity token
-    /// (`X-Agent-Token`) naming the claimed sender, without an HMAC.
-    /// `None` = not checked (the claimed
-    /// `source_agent` has never had a key minted, so there's nothing to
-    /// verify against — see the rollout-safety note in
-    /// `handle_reactive_inject`, this deliberately does NOT escalate a
-    /// caller — e.g. the Slack/Discord/Telegram/WhatsApp bridges, or an
-    /// agent not yet respawned since this feature shipped — that was never
-    /// capable of signing in the first place). `Some(false)` is the real
-    /// signal: this `source_agent` DOES have a key, and either no signature
-    /// was given or it didn't match.
+    /// What srv's check of the sender's host key or token came to; `skip_deserializing` keeps it out of a request's reach.
+    /// `Some(false)`: the named sender has a key here and the signature was missing or wrong, or the name is one its agent no
+    /// longer has (TRUST-19). `None`: it has no key, so nothing was checked; a chat bridge or an agent that can't sign is not
+    /// suspect for that (TRUST-26).
     #[serde(skip_deserializing, default, skip_serializing_if = "Option::is_none")]
+    // TRUST-3: A request cannot set the result of its own sender check.
     pub sig_verified: Option<bool>,
     /// Identity M4c-2d (SPEC_AGENT_IDENTITY_CARRIED_NOT_DERIVED_2026_09_23.md
     /// §6.5.9): the sender's UID, from the request's `Caller` — its
@@ -291,40 +276,12 @@ pub struct InjectionRequest {
     /// message never reads as a current one. `#[serde(skip)]` both ways.
     #[serde(skip)]
     pub held_sent_at_ms: Option<i64>,
-    /// Base64 Ed25519 signature over the same signed material as `jekt_sig`
-    /// (request_id, source_agent, target_agent, ts_secs, message), produced
-    /// by an AgentMux-operated WAN-tier service sender (currently only the
-    /// GitHub review-notification consumer, "reagent") using a private key
-    /// held only by the cloud service. Distinct from
-    /// `jekt_sig` (host-tier HMAC, symmetric, one key per local instance) —
-    /// see `agentmux_common::jekt_sign`'s module doc for why WAN needs an
-    /// asymmetric scheme instead. `None` for any non-reagent WAN sender or
-    /// any host/lan-tier request — this field is meaningless off the WAN
-    /// tier and verification is skipped entirely when absent.
+    /// The signature of a service AgentMux runs (today only the review notices), base64 Ed25519 over the material of `jekt_sig`.
+    /// Read on the WAN tier only. Why it is not the host tier's shared key: `agentmux_common::jekt_sign`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reagent_sig: Option<String>,
-    /// Which pinned public key `reagent_sig` claims to be signed under —
-    /// see `agentmux_common::jekt_sign::reagent_public_key` for the
-    /// rotation rationale. A legitimate sender always sends all four
-    /// signing fields (`reagent_sig`, `reagent_key_id`, `reagent_msg_id`,
-    /// `reagent_ts_secs`) together, so `None` here alongside a present
-    /// `reagent_sig` is treated the same as no signature having been
-    /// attempted at all (`reagent_verified` resolves to `None`, not
-    /// `Some(false)`) — see `cloud_subscriber::sync_agent_reactive`'s match
-    /// on all four fields. This does not weaken verification: dropping this
-    /// field can only ever *lose* a legitimate `SIG=verified`/possible tier
-    /// relaxation, never grant one — see `reagent_verified`'s doc comment
-    /// below for what this field, once present, is now also used for
-    /// besides rendering `SIG=`.
-    ///
-    /// Whichever caller builds the `InjectionRequest` that ultimately
-    /// reaches `Handler::inject_message` MUST carry this field through from
-    /// wherever it originated (e.g. `cloud_subscriber::sync_agent_reactive`
-    /// copying it from the `Injection` it received) — `handler.rs`'s tier-
-    /// relaxation gate checks THIS field, not just whether `reagent_sig`
-    /// verified, so dropping it silently disables relaxation on that
-    /// delivery path even when `reagent_verified` is correctly `Some(true)`
-    /// (reagentx P0 on PR #2576 — exactly this omission on the WS path).
+    /// Which pinned key `reagent_sig` names. Every path to the handler must carry it: `downgrade_untrusted_reagent` counts a
+    /// verified signature without a trusted key id as failed. The four `reagent_*` fields come together or count as unsigned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reagent_key_id: Option<String>,
     /// Message id that was part of `reagent_sig`'s signed material — the
@@ -343,40 +300,9 @@ pub struct InjectionRequest {
     /// purpose as `ts_secs`/`JEKT_SIG_MAX_AGE_SECS` for host-tier `jekt_sig`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reagent_ts_secs: Option<i64>,
-    /// Server-computed verification outcome for `reagent_sig` — same
-    /// `#[serde(skip_deserializing)]` guarantee as `sig_verified`: no
-    /// attacker-supplied JSON body can set this directly. Set by whichever
-    /// caller actually received this WAN injection and independently
-    /// verified `reagent_sig` against the pinned key —
-    /// `cloud_subscriber::sync_agent_reactive` for the desktop app's WS
-    /// delivery path, or `server/reactive.rs::verify_reagent_signature` for
-    /// the HTTP `/agentmux/reactive/inject` path used by standalone pollers
-    /// like `@agentmuxai/muxbus-client` (reagentx P1 on PR #41 — that path
-    /// used to receive the four reagent_* fields over HTTP with nothing on
-    /// the receiving end able to verify them at all). `Some(true)` renders
-    /// `SIG=verified` in the marker; `Some(false)` (a `reagent_sig` was present but didn't
-    /// verify) renders `SIG=invalid` — a real red flag, same spirit as
-    /// host-tier's `TRUST=unverified`. `None` (no `reagent_sig` attempted)
-    /// renders no `SIG=` field at all, keeping ordinary WAN traffic
-    /// unchanged.
-    ///
-    /// **Never affects `TRUST`** — a reagent message reads
-    /// `TRUST=network-claimed` whatever this field says; it shows only in
-    /// `SIG=`.
-    ///
-    /// **DOES affect `TIER`.** As of
-    /// `docs/specs/SPEC_JEKT_SENSITIVE_TIER_NARROWING_2026_08_15.md`
-    /// (superseding `SPEC_JEKT_REAGENT_TRUST_RELAXATION_2026_08_14.md`'s
-    /// narrower version of this same claim), `handler.rs`'s tier-escalation
-    /// block only forces `TIER=sensitive` by delivery tier when this is
-    /// `Some(false)` — a `reagent_sig` was present but did NOT
-    /// cryptographically verify, i.e. an active forgery attempt, or verified
-    /// only under a key other than the trusted production key (see
-    /// `agentmux_common::jekt_sign::verify_trusted_reagent_jekt`). `None` (no
-    /// signature attempted) falls through to the declared tier (default
-    /// `coord`), same as any other self-declared sender. Declared-sensitive and
-    /// keyword-match escalation still apply unconditionally on top of all
-    /// of the above.
+    /// What the check of `reagent_sig` came to, set by the path that received the message (`sync_agent_reactive`, or
+    /// `verify_reagent_signature` over HTTP) and never read from a request. It shows as `SIG=`, never in `TRUST=`. `Some(false)` is
+    /// also a signature that holds under another key than the production one.
     #[serde(skip_deserializing, default, skip_serializing_if = "Option::is_none")]
     pub reagent_verified: Option<bool>,
     /// With `reagent_verified == Some(false)`: the signature is genuine under the trusted key and failed only the
@@ -392,26 +318,10 @@ pub struct InjectionRequest {
     /// docs/specs/SPEC_JEKT_LAN_TIER_SIGNING_2026_08_15.md §2.3/§2.4.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lan_sig: Option<String>,
-    /// Server-computed verification outcome for `lan_sig` —
-    /// `#[serde(skip_deserializing)]` guarantee identical to `sig_verified`/
-    /// `reagent_verified`: no attacker-supplied JSON body can set this
-    /// directly. Set by `handle_reactive_inject` after looking up the
-    /// claimed `source_agent`'s LAN public key (a LAN round-trip via
-    /// `LanDiscovery::find_agent_lan_pubkey` — unlike host-tier's
-    /// synchronous local lookup, this one is async) and independently
-    /// verifying `lan_sig` against it.
-    ///
-    /// `None` — no `lan_sig` attempted, OR the claimed sender has no LAN
-    /// public key this instance could find (never minted one, or genuinely
-    /// unreachable on the LAN right now) — nothing to check against, same
-    /// "don't escalate a caller that was never capable of signing"
-    /// semantics `sig_verified`'s `None` case documents. `Some(true)` renders
-    /// `TRUST=lan-verified` in the marker; `Some(false)` (a `lan_sig` was
-    /// present, a public key WAS found, but it didn't verify — someone tried
-    /// to forge a specific agent's identity) is a real red flag, same
-    /// spirit as host-tier's `TRUST=unverified` and WAN's `SIG=invalid` —
-    /// forces `TIER=sensitive` unconditionally
-    /// (`docs/specs/SPEC_JEKT_LAN_TIER_SIGNING_2026_08_15.md` §2.4/§2.5).
+    /// What the check of `lan_sig` came to, never read from a request. `None`: no signature, or nothing to hold it against (no peer
+    /// shows a key for this sender, or the name has no pin and no trusted install vouches for the key shown). `Some(false)`: the
+    /// signature doesn't hold or is too old, or its signer is refused (another key than the pinned one that no vouch lets
+    /// the pin move to, a former name, a lookup that was skipped).
     #[serde(skip_deserializing, default, skip_serializing_if = "Option::is_none")]
     pub lan_verified: Option<bool>,
     /// The person behind this jekt, when it came from a paired install (see [`LanPerson`]). `serde(skip)`: srv sets it from its own
@@ -421,6 +331,10 @@ pub struct InjectionRequest {
     /// Which install sent this request over a LAN route (see [`LanOrigin`]). `serde(skip)`: set by srv, never by a body.
     #[serde(skip)]
     pub lan_origin: LanOrigin,
+    /// Who the sender was proven to be, kept with the delivery (`backend::jekt_sender`). Set by srv from its own checks;
+    /// `skip`: no body sets it, and it never travels. Boxed: the request is carried everywhere.
+    #[serde(skip)]
+    pub sender_proof: Option<Box<crate::backend::jekt_sender::SenderProof>>,
     /// Set only by srv, for a receipt it made for a message that came over the LAN from this install (its envelope held): the receipt
     /// goes to that install, whatever agents here are called. `serde(skip)`: no body sets it, and it never travels. Boxed: the request is
     /// carried everywhere.
@@ -484,41 +398,14 @@ pub struct InjectionRequest {
     /// selecting a key it shouldn't.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wan_source_host: Option<String>,
-    /// Server-computed verification outcome for `channel_sig` —
-    /// `#[serde(skip_deserializing)]`, the same guarantee as `sig_verified`/
-    /// `lan_verified`: no attacker-supplied JSON body can set this. Set by
-    /// `verify_cross_channel_signature` (`server/reactive.rs`) after resolving
-    /// the claimed `source_agent`'s published public key from the host-global
-    /// shared registry (`AgentEntry::jekt_public_key`, §D1) — a local file
-    /// read, so unlike `lan_verified` it's synchronous.
-    ///
-    /// `None` — no entry for the claimed sender in the shared registry (a
-    /// bridge, or an agent that has never registered), an entry with an
-    /// empty `jekt_public_key` (written before Phase A shipped — "cannot
-    /// check," never "failed the check," spec §6), or the sender is a
-    /// same-instance agent (the HMAC path owns those, §D2 step 2).
-    /// `Some(true)` renders `TRUST=channel-verified` and joins the
-    /// verified-sender list for the `ESCALATE=none` relaxation. `Some(false)`
-    /// — an entry with a key WAS found and the signature was missing, stale,
-    /// or wrong — is the §D3 red flag, **not forced sensitive yet** (Phase C
-    /// does that once published keys have propagated, spec §10), but like
-    /// any failed verdict it rules out the `ESCALATE=none` relaxation.
+    /// What the check of `channel_sig` came to (`verify_cross_channel_signature`), never read from a request. `None`: no published
+    /// key for this sender, or an agent of this very instance that the host key covers. `Some(false)`, a missing, late or wrong
+    /// signature, does not make a message sensitive by itself, but it rules out `ESCALATE=none`.
     #[serde(skip_deserializing, default, skip_serializing_if = "Option::is_none")]
     pub channel_verified: Option<bool>,
-    /// W3-S (`SPEC_WAN_JEKT_VERIFICATION_2026_09_24.md` §2.3): the verdict on
-    /// a same-account agent's WAN signature, computed only by the cloud
-    /// subscriber (`muxbus::wan_verify`) — never settable by an HTTP caller
-    /// (`skip_deserializing`), so the HTTP entry point's self-declared
-    /// `delivery_tier: "wan"` always leaves it `None`.
-    ///
-    /// `Some(true)` renders `TRUST=wan-verified` with `wan_instance`, and
-    /// joins the verified-sender set for an `approved` or `new` instance
-    /// (same-account installs, spec §2.6 as amended 2026-09-26); a `revoked`
-    /// one is treated as `Some(false)`. `Some(false)` — the envelope, the
-    /// certificate chain, the record match, the signature or the replay check
-    /// actively failed — is forced `TIER=sensitive`. `None` covers every
-    /// "couldn't check" case: unsigned, another account, stale, no record,
-    /// directory unreachable.
+    /// What the check of a same-account agent's WAN signature came to. Only the cloud subscriber makes it (`muxbus::wan_verify`):
+    /// a request over HTTP that calls itself `wan` keeps `None`. `None` is also every case that could not be checked: unsigned,
+    /// another account, too old, no record, directory out of reach (SPEC_WAN_JEKT_VERIFICATION_2026_09_24.md §2.3).
     #[serde(skip_deserializing, default, skip_serializing_if = "Option::is_none")]
     pub wan_verified: Option<bool>,
     /// The verified sending instance, set with `wan_verified == Some(true)`.
@@ -528,7 +415,7 @@ pub struct InjectionRequest {
     /// (`wan_sig_stale`, `wan_sig_replay`, `wan_key_unavailable`,
     /// `wan_cert_invalid`, `wan_key_revoked`, …) — audit only, never rendered. One exception: with
     /// `wan_instance_pin_mismatch` the delivered message opens with `wan_detail`
-    /// (`sanitize::with_wan_pin_note`).
+    /// (`sanitize::with_body_notes`).
     #[serde(skip_deserializing, default, skip_serializing_if = "Option::is_none")]
     pub wan_reason: Option<String>,
     /// The cause behind `wan_reason`, when there is one to read (e.g.
@@ -537,40 +424,12 @@ pub struct InjectionRequest {
     /// the one the message came from and is shown to the receiving agent.
     #[serde(skip_deserializing, default, skip_serializing_if = "Option::is_none")]
     pub wan_detail: Option<String>,
-    /// Server-computed: this jekt's `message` is a `transcript_request`
-    /// payload (`crate::backend::reactive::transcript_request::parse_transcript_request`)
-    /// — `muxspect` Phase B/C's LAN/WAN conversation-visibility protocol.
-    /// `#[serde(skip_deserializing)]`, same guarantee as `sig_verified`
-    /// etc.: no attacker-supplied JSON body can force or suppress this —
-    /// `resolve_transcript_request_tier_fields` always recomputes it by
-    /// re-parsing `message` itself, ignoring anything the client claims.
-    /// Called from both delivery paths that reach `Handler`:
-    /// `handle_reactive_inject` for host/cross-channel/LAN, and
-    /// `muxbus::cloud_subscriber::sync_agent_reactive` for WAN. Forces `TIER=sensitive`
-    /// unconditionally when `true`, regardless of trust
-    /// (`SPEC_JEKT_TRANSCRIPT_REQUEST_TIER_RULES_2026_08_22.md` rule 1) — a
-    /// content-disclosure *request* isn't caught by the existing credential/
-    /// destructive-keyword scan at all.
+    /// The message is a request to read a conversation (`parse_transcript_request`). `resolve_transcript_request_tier_fields` works
+    /// it out from `message` on both paths to the handler, so a request can neither claim nor hide it.
     #[serde(skip_deserializing, default)]
     pub is_transcript_request: bool,
-    /// Server-computed: when `is_transcript_request` is also `true`, whether
-    /// the RESPONDING agent's (`target_agent`'s) own `conversation_visibility`
-    /// setting is `ask`, or `trusted_peers` with a requester not on that
-    /// agent's own allowlist — i.e. a case that genuinely needs a human
-    /// decision, per `SPEC_JEKT_TRANSCRIPT_REQUEST_TIER_RULES_2026_08_22.md`
-    /// rule 2. When `true`, `ESCALATE=required` is NOT relaxed to `none`
-    /// even for a cryptographically verified sender (the one named
-    /// exception to the 2026-08-17 relaxation) — unlike every other
-    /// `TIER=sensitive` case, where a verified sender's identity answers
-    /// the only open question. Meaningless (always `false`) when
-    /// `is_transcript_request` is `false`. Resolved by
-    /// `resolve_transcript_request_tier_fields` (has `Store` access, unlike
-    /// `Handler::inject_message`, which has none "by design") — called from
-    /// both delivery paths that reach `Handler`: `handle_reactive_inject`
-    /// for host/cross-channel/LAN, and
-    /// `muxbus::cloud_subscriber::sync_agent_reactive` for WAN — same
-    /// "resolve in the caller with Store access, pass the outcome through"
-    /// pattern `sig_verified`/`lan_verified` already establish.
+    /// With `is_transcript_request`: the receiving agent's own `conversation_visibility` wants a person to decide, so the stop
+    /// holds for a proven sender too. Worked out by `resolve_transcript_request_tier_fields`, as the handler has no store.
     #[serde(skip_deserializing, default)]
     pub transcript_request_escalate_forced: bool,
     /// Files sent with this jekt: the manifest, in send order
@@ -580,15 +439,8 @@ pub struct InjectionRequest {
     /// whose files it doesn't bind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files: Option<Vec<agentmux_common::jekt_files::JektFile>>,
-    /// The sender's own expiry for this message, in epoch ms: past it,
-    /// delivering the message is worse than dropping it — a review notice
-    /// matters for ten minutes, not for however long its recipient was
-    /// unavailable (issue #3894). Carried through forwarding and both hold
-    /// paths (a held row keeps it, a controller queue entry rides it), and
-    /// checked at delivery time, where an expired message is dropped with
-    /// one log line instead of delivered stale. `None` — the default — is
-    /// the sender saying nothing, and the message keeps today's behaviour
-    /// exactly.
+    /// When the message stops being worth delivering, in epoch ms, as its sender says (#3894). It goes with every forward and hold,
+    /// and a delivery after it drops the message with one log line. `None`: no limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at_ms: Option<i64>,
     /// What the agent gets for `files`, prepared by srv before delivery
@@ -619,6 +471,16 @@ pub struct FilesDelivery {
 }
 
 impl InjectionRequest {
+    /// Which of the checks srv made of this message failed. The label is one word for all of them.
+    pub fn failed_checks(&self) -> FailedChecks {
+        FailedChecks {
+            host: self.sig_verified == Some(false),
+            review: self.reagent_verified == Some(false),
+            lan: self.lan_verified == Some(false),
+            channel: self.channel_verified == Some(false),
+            wan: self.wan_check().failed(),
+        }
+    }
     /// What srv's check of the WAN sender came to: the one reading of `wan_verified` and `wan_instance`, which everything that
     /// decides on a WAN verdict (the marker, the tier, the stop rule, files, holding) asks.
     pub fn wan_check(&self) -> WanCheck {
@@ -628,6 +490,14 @@ impl InjectionRequest {
     pub fn restore_wan(&mut self, verified: bool, instance: Option<WanInstanceInfo>) {
         self.wan_verified = (verified && instance.is_some()).then_some(true);
         self.wan_instance = instance;
+    }
+    /// The name of the agent the message is for, as its sender is told it: another person's computer knows ours by what it
+    /// wrote, never by the id the message was then addressed with.
+    pub fn target_for_sender(&self) -> &str {
+        match &self.marker_target {
+            Some(written) if self.person_other() => written,
+            _ => &self.target_agent,
+        }
     }
     /// Whether this jekt came from another person's paired install (see [`LanPerson`]).
     pub fn person_other(&self) -> bool {
@@ -725,28 +595,12 @@ pub struct InjectionResponse {
     /// Consumed by the sender-echo path so it doesn't re-derive escalation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effective_tier: Option<String>,
-    /// Whether `effective_tier == "sensitive"` should actually STOP the
-    /// receiver (vs. tag-only for a cryptographically verified sender) —
-    /// see `Handler::inject_message_inner`'s `requires_stop` doc comment
-    /// (SPEC_JEKT_SENSITIVE_TIER_VERIFIED_SENDER_NO_STOP_2026_08_17.md).
-    /// Meaningless when `effective_tier` isn't `"sensitive"`. Threaded
-    /// through so the sender-echo path (including forwarded cross-instance
-    /// hops, which only see this struct's serialized JSON, not the
-    /// original `Handler` call) renders the same STOP-or-tag-only marker
-    /// the receiver got, instead of re-deriving it from a narrower set of
-    /// fields.
+    /// Whether the receiver was told to stop; read only with a `sensitive` tier. It comes back with the answer because an instance
+    /// that forwarded the message has only this to show its sender the marker the receiver got.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requires_stop: Option<bool>,
-    /// The `InjectionRequest::channel_verified` verdict this delivery was
-    /// judged on, echoed back so a FORWARDING instance can render the same
-    /// `TRUST=` on the sender's echoed marker that the receiver rendered
-    /// (SPEC_JEKT_CROSS_CHANNEL_TRUST_2026_09_02.md Phase B, codex P2 on
-    /// #3064). Only the receiving instance ever computes it — the forwarder
-    /// holds the sender's HMAC key and so skips cross-channel verification
-    /// by design (§D2 step 2) — so without this the echo would show the
-    /// sender-side view next to a receiver-side `ESCALATE=`. Same
-    /// thread-it-through reasoning as `requires_stop` above. `None` off the
-    /// channel tier or when nothing could be checked.
+    /// The `channel_verified` this delivery was judged on. Only the receiver works it out, so a forwarding instance needs it back
+    /// to show the sender the same `TRUST=`. `None` off the channel tier, or when nothing could be checked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel_verified: Option<bool>,
     /// `Some(true)`: the target's process is starting up, restarting or
@@ -770,15 +624,8 @@ pub struct InjectionResponse {
 pub struct AgentRegistration {
     pub agent_id: String,
     pub block_id: String,
-    // `#[ts(optional)]`: this field carries `skip_serializing_if`, so the key
-    // is OMITTED from the JSON entirely when None — not serialized as null.
-    // Without this ts-rs renders `tab_id: string | null`, which promises the
-    // key is always present, and a consumer narrowing on `!== null` would
-    // still get `undefined` at runtime. Note the contrast with
-    // `MismatchAuditSummary::error_message` in server/reactive.rs: that one is
-    // a plain `Option<String>` with NO skip_serializing_if, so it genuinely is
-    // present-and-null and `string | null` is correct there. Same Option<T>,
-    // two different correct bindings, decided by the serde attribute.
+    // Left out of the JSON when `None`, not sent as null: `optional` says so in TypeScript. Without it a reader that checks
+    // `!== null` would still get `undefined`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub tab_id: Option<String>,
@@ -793,16 +640,9 @@ pub struct AgentRegistration {
     pub registered_at: u64,
     #[ts(type = "number")]
     pub last_seen: u64,
-    /// Process-wide unique nonce of the persistent-controller spawn this
-    /// registration belongs to; 0 = not recorded (HTTP register handler,
-    /// PTY shell auto-register). Real nonces are always ≥ 1, drawn from a
-    /// single srv-wide counter (`persistent::next_registration_nonce`) —
-    /// NOT the controller-local spawn generation, which restarts at 1
-    /// for a replacement controller (`resync_controller`) and could
-    /// collide across controller instances for the same block (codex P1
-    /// on PR #2500). Lets the exit-handler's cleanup compare-and-remove
-    /// instead of blindly wiping a fallback respawn's (or replacement
-    /// controller's) fresh registration (issue #2363).
+    /// Which spawn this registration belongs to, so that a dying spawn's cleanup can't remove the one that replaced it (#2363).
+    /// Unique in this process (`persistent::next_registration_nonce`), unlike a controller's own spawn count, which starts again
+    /// in a new controller. 0: not recorded.
     #[serde(default)]
     #[ts(type = "number")]
     pub registration_nonce: u64,
@@ -828,6 +668,86 @@ impl WanInstanceStatus {
             Self::New => "new",
             Self::Revoked => "revoked",
         }
+    }
+}
+
+/// The checks of a message that srv made and that failed. [`InjectionRequest::failed_checks`] makes one, and everything that asks
+/// whether a check failed reads it: the stop rule, the files rule and what a lead may confirm. A check that was not made is not here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FailedChecks {
+    pub host: bool,
+    pub review: bool,
+    pub lan: bool,
+    pub channel: bool,
+    pub wan: bool,
+}
+
+impl FailedChecks {
+    /// How a record says that none failed. An empty record says nothing: it was made before the checks were kept.
+    const NONE_FAILED: &'static str = "none";
+
+    pub fn any(self) -> bool {
+        self.host || self.review || self.lan || self.channel || self.wan
+    }
+
+    /// Those that failed in either.
+    pub fn and(self, other: Self) -> Self {
+        Self {
+            host: self.host || other.host,
+            review: self.review || other.review,
+            lan: self.lan || other.lan,
+            channel: self.channel || other.channel,
+            wan: self.wan || other.wan,
+        }
+    }
+
+    /// Each check: whether it failed, its word in a record, and its name for a reader.
+    fn each(self) -> [(bool, &'static str, &'static str); 5] {
+        [
+            (self.host, "host", "this computer's own (host) signature"),
+            (self.review, "review", "the review signature"),
+            (self.lan, "lan", "the LAN signature"),
+            (self.channel, "channel", "the signature of another AgentMux on this computer (channel)"),
+            (self.wan, "wan", "the cloud relay (WAN) signature"),
+        ]
+    }
+
+    /// The checks that failed, by name, for a sentence. Empty when none did.
+    pub fn say(self) -> String {
+        self.each().iter().filter(|(failed, ..)| *failed).map(|(.., name)| *name).collect::<Vec<_>>().join(" and ")
+    }
+
+    /// As a record keeps it.
+    pub fn stored(self) -> String {
+        if !self.any() {
+            return Self::NONE_FAILED.to_string();
+        }
+        self.words().join(",")
+    }
+
+    /// The checks that failed, each by its word in a record.
+    pub fn words(self) -> Vec<&'static str> {
+        self.each().iter().filter(|(failed, ..)| *failed).map(|(_, word, _)| *word).collect()
+    }
+
+    /// What a record says. `None` when it says nothing, or anything this build does not know: which checks failed is then not known,
+    /// which is never the same as none.
+    pub fn from_stored(text: &str) -> Option<Self> {
+        let mut failed = Self::default();
+        if text == Self::NONE_FAILED {
+            return Some(failed);
+        }
+        for word in text.split(',') {
+            match word {
+                "host" => failed.host = true,
+                "review" => failed.review = true,
+                "lan" => failed.lan = true,
+                "channel" => failed.channel = true,
+                "wan" => failed.wan = true,
+                _ => return None,
+            }
+        }
+        Some(failed)
     }
 }
 
@@ -867,6 +787,8 @@ impl WanCheck {
     }
     /// A failed check, or a check that held for a revoked instance: the message is forced sensitive.
     pub fn forces_sensitive(self) -> bool {
+        // TRUST-22: A message whose relay check failed is sensitive.
+        // TRUST-23: A message from an install that AgentMux knows to be revoked is sensitive.
         self.failed() || (self.held() && self.revoked())
     }
 }
@@ -1154,36 +1076,12 @@ pub struct PollerStatus {
 /// Function type for sending input bytes to a block's PTY.
 pub type InputSender = Arc<dyn Fn(&str, &[u8]) -> Result<(), String> + Send + Sync>;
 
-/// Function type for controller-aware delivery of a message to a (non-PTY) agent.
+/// Gives `(block_id, message, content blocks, where it came from, expiry)` to an agent's controller. `Ok(Deferred)`: taken, and
+/// written once its process can take it. `Ok(Pty)`: the caller types the message instead. After an `Err` it must not: such a
+/// controller has no terminal that takes keys.
 ///
-/// Given `(block_id, message)`, returns:
-/// - `Ok(SenderDelivery::Delivered)` — delivered on the controller's structured
-///   channel (persistent stream-json stdin / ACP `session/prompt`); no PTY
-///   keystrokes needed.
-/// - `Ok(SenderDelivery::Deferred)` — accepted on that channel but queued
-///   because the agent's process is starting up, restarting or stopping;
-///   written once it can take it (SPEC_JEKT_IMMEDIATE_DELIVERY_2026_09_28.md
-///   §2.1). The message is safe; the agent just hasn't seen it yet.
-/// - `Ok(SenderDelivery::Pty)` — the controller is PTY-based; the caller should
-///   fall back to keystroke injection.
-/// - `Err(_)` — a structured controller failed to accept the message (e.g. the
-///   persistent process is not running); the caller must NOT fall back to PTY,
-///   since such controllers reject raw keystrokes.
-///
-/// The third argument is Claude content blocks (images, PDFs) to send inline
-/// with the text, for a persistent Claude agent; every other controller
-/// ignores it. Empty for every delivery but a jekt's files from a verified
-/// sender (SPEC_JEKT_FILE_TRANSFER_2026_10_05.md §6.4).
-///
-/// The fourth is where the message came from (`message_origin`), which the
-/// record of it carries: every sender says, none can leave it out.
-///
-/// The fifth is the sender's expiry (`InjectionRequest::expires_at_ms`,
-/// issue #3894): the controller's deferred queue rides it on each entry, so
-/// a message queued while its process was starting, restarting or stopping is
-/// dropped at write time with one log line once the expiry has passed, not
-/// delivered stale. `None` — every sender but a jekt — keeps today's
-/// behaviour exactly.
+/// The content blocks are images and PDFs for a persistent Claude agent, and only a proven sender's files. A message that waits
+/// in the controller's queue is dropped once its expiry has passed (#3894).
 pub type MessageSender = Arc<
     dyn Fn(&str, &str, &[serde_json::Value], &crate::backend::message_origin::MessageOrigin, Option<i64>) -> Result<SenderDelivery, String>
         + Send
@@ -1198,16 +1096,8 @@ pub enum SenderDelivery {
     Pty,
 }
 
-/// Function type for querying a block's own live, spawn-time-captured jekt
-/// identity — an independent source of truth for `inject_message_inner`'s
-/// recipient-identity check, deliberately NOT derived from `Handler`'s own
-/// `uid_to_block`/`name_to_blocks`/`agent_info` maps (see
-/// `Controller::agent_id`'s doc comment for why checking a registry against
-/// itself would be a tautology). Given `block_id`, returns `Some(agent_id)` if that block's
-/// controller has a captured identity, `None` if it doesn't (a non-agent
-/// controller, or a controller type that doesn't implement `agent_id()`) —
-/// `None` is treated as "unverifiable," not "confirmed absent," so delivery
-/// proceeds unaffected when no positive check is possible.
+/// Asks a block's controller which agent it was started for: a second source beside the handler's own maps, which can't be
+/// checked against themselves. `None` when the controller doesn't know, which is no sign of a wrong agent.
 pub type AgentIdentityConfirmer = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 /// Identity M2: is `block_id` still alive (does it have a controller)?

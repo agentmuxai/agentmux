@@ -27,6 +27,30 @@ fn quota_failure(error: &Value) -> Option<AgentFailure> {
     matches!(failure.code, FailureClass::UsageLimit | FailureClass::Auth | FailureClass::AccountRefused).then_some(failure)
 }
 
+/// Classify a JSON-RPC `error` that answered a `session/prompt`, so the pane shows the same failure row (with
+/// Retry) that a failed Claude turn gets. Passed as an error result frame so unrecognized errors fall back to
+/// "Agent reported an error" rather than "Agent failed" (the process did not exit).
+fn prompt_error_failure(error: &Value) -> AgentFailure {
+    let message = error.get("message").and_then(Value::as_str).unwrap_or("").trim();
+    let data = error
+        .get("data")
+        .and_then(|d| {
+            d.as_str()
+                .or_else(|| d.get("details").and_then(Value::as_str))
+                .or_else(|| d.get("message").and_then(Value::as_str))
+        })
+        .map(str::trim)
+        .unwrap_or("");
+    let said = match (message.is_empty(), data.is_empty() || message.contains(data)) {
+        (false, true) => message.to_string(),
+        (false, false) => format!("{message}: {data}"),
+        (true, false) => data.to_string(),
+        (true, true) => error.to_string(),
+    };
+    let frame = serde_json::json!({ "is_error": true, "result": said });
+    classify(None, None, "", Some(&frame))
+}
+
 /// The most of a turn's reply kept, and the longest one that can be the gateway's refusal and nothing else.
 const REPLY_KEPT: usize = 600;
 
@@ -82,17 +106,40 @@ impl AcpStdoutReader {
         }
     }
 
+    /// Whether the answer that ends the turn says it failed: an error, or a refusal said as an ordinary reply (a busy
+    /// provider, a used-up quota, a gateway that turns the token down). Asked before the end is published, while the reply is
+    /// still kept.
+    pub(super) fn answer_failed(&self, json: &Value) -> bool {
+        if json.get("error").is_some() || json.pointer("/result/stopReason").and_then(Value::as_str) == Some("error") {
+            return true;
+        }
+        let reply = self.watch.lock().unwrap().reply.clone();
+        let busy = self.pane_provider().as_deref() == Some("agy") && super::busy::busy_reply(&reply);
+        busy || reply_failure(&reply).is_some() || self.warned_limit(&reply).is_some()
+    }
+
     /// Keep the pane's stored failure in step with a turn's end.
-    pub(super) fn note_provider_limit(&self, json: &Value, state: &LineState) {
+    pub(super) fn note_provider_limit(&self, json: &Value, state: &mut LineState) {
         let block_id = &self.block_id_stdout;
         if !state.replaying {
             self.keep_reply(json);
         }
         let reply = if state.turn_over || state.turn_ended_by_error { std::mem::take(&mut self.watch.lock().unwrap().reply) } else { String::new() };
         if state.turn_ended_by_error {
-            // Only an error that answers a prompt: a refused handshake (`initialize`, `session/new`) is no turn to send again.
-            if state.turn_over && self.answer_busy_error(json) {
+            // A prompt srv cancelled (user Stop or loop guard) is not a failure to report or retry.
+            if state.srv_cancelled {
                 return;
+            }
+            // Only an error that answers a prompt: a refused handshake (`initialize`, `session/new`) is no turn to send again.
+            if state.prompt_resolved && state.turn_over {
+                match self.answer_busy_error(json) {
+                    Some(busy::Busy::Retrying) => {
+                        state.busy_retrying = true;
+                        return;
+                    }
+                    Some(busy::Busy::Spent | busy::Busy::Superseded) => return,
+                    None => {}
+                }
             }
             if let Some(failure) = json.get("error").and_then(quota_failure).map(|f| self.named_for_account(f)) {
                 crate::backend::blockcontroller::persistent::surface_failure(
@@ -102,6 +149,21 @@ impl AcpStdoutReader {
                     &self.mstore_clone,
                     &self.event_bus_clone,
                 );
+                return;
+            }
+            // Any other error answering a prompt still surfaces to the live pane (same failure row with Retry as
+            // Claude), without overwriting `agent:last_failure` in block meta (which tracks account/quota limits).
+            // Skip when a queued next prompt is already in flight, or when the failed prompt was `/compact`
+            // (retrying a failed compaction would resend the already-completed last user message).
+            if state.prompt_resolved && state.turn_over && !state.next_in_flight && !state.compaction_failed {
+                if let (Some(broker), Some(error)) = (self.broker_clone.as_deref(), json.get("error")) {
+                    let failure = prompt_error_failure(error);
+                    broker.publish_event::<crate::backend::mps_events::AgentFailed>(
+                        &failure,
+                        vec![format!("block:{}", block_id)],
+                        1,
+                    );
+                }
             }
             return;
         }
@@ -109,8 +171,15 @@ impl AcpStdoutReader {
         let stop = json.pointer("/result/stopReason").and_then(Value::as_str);
         if state.turn_over && stop.is_some_and(|s| s != "cancelled" && s != "error") {
             // The provider said it is busy (Vertex's 429): the turn is sent again after a wait, not taken for done.
-            if self.pane_provider().as_deref() == Some("agy") && super::busy::busy_reply(&reply) && self.answer_busy(&reply, None) {
-                return;
+            if self.pane_provider().as_deref() == Some("agy") && super::busy::busy_reply(&reply) {
+                match self.answer_busy_outcome(&reply, None) {
+                    busy::Busy::Retrying => {
+                        state.busy_retrying = true;
+                        return;
+                    }
+                    busy::Busy::Spent => return,
+                    busy::Busy::Superseded => {}
+                }
             }
             // An answered turn whose whole answer is the gateway's refusal did not work: it shows as that, not as an agent at ease.
             if let Some(failure) = reply_failure(&reply).or_else(|| self.warned_limit(&reply)) {
@@ -124,7 +193,7 @@ impl AcpStdoutReader {
                 return;
             }
             crate::backend::blockcontroller::core::persist_last_failure(block_id, None, &self.mstore_clone, &self.event_bus_clone);
-            self.watch.lock().unwrap().busy_attempts = 0;
+            self.watch.lock().unwrap().end_busy_turn();
             if let Some(mstore) = &self.mstore_clone {
                 crate::backend::route_credits::turn_succeeded(mstore, self.broker_clone.as_ref(), block_id);
             }

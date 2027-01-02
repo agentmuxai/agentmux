@@ -17,15 +17,8 @@ export type AgentRegistration = { agent_id: string, block_id: string, tab_id?: s
  */
 uid?: string, registered_at: number, last_seen: number, 
 /**
- * Process-wide unique nonce of the persistent-controller spawn this
- * registration belongs to; 0 = not recorded (HTTP register handler,
- * PTY shell auto-register). Real nonces are always ≥ 1, drawn from a
- * single srv-wide counter (`persistent::next_registration_nonce`) —
- * NOT the controller-local spawn generation, which restarts at 1
- * for a replacement controller (`resync_controller`) and could
- * collide across controller instances for the same block (codex P1
- * on PR #2500). Lets the exit-handler's cleanup compare-and-remove
- * instead of blindly wiping a fallback respawn's (or replacement
- * controller's) fresh registration (issue #2363).
+ * Which spawn this registration belongs to, so that a dying spawn's cleanup can't remove the one that replaced it (#2363).
+ * Unique in this process (`persistent::next_registration_nonce`), unlike a controller's own spawn count, which starts again
+ * in a new controller. 0: not recorded.
  */
 registration_nonce: number, };

@@ -9,6 +9,8 @@ const rpc = vi.hoisted(() => ({
     MuxBusLoginCommand: vi.fn(),
     MuxBusLoginBeginCommand: vi.fn(),
     MuxBusLoginCancelCommand: vi.fn(),
+    MuxBusLoginCodeCommand: vi.fn(),
+    MuxBusDisconnectCommand: vi.fn(),
 }));
 
 const host = vi.hoisted(() => ({ openExternalChecked: vi.fn() }));
@@ -181,6 +183,7 @@ describe("useMuxBusStatus on a Headless server's page", () => {
             cognitoDomain: "https://auth.compiled.test",
             clientId: "compiled-id",
             identityProvider: "Google",
+            pasteCode: true,
         });
         expect(opened).toHaveBeenCalledWith("https://auth.example.test/oauth2/authorize?x=1", "_blank");
         expect(muxbus.status()?.connected).toBe(true);
@@ -213,6 +216,64 @@ describe("useMuxBusStatus on a Headless server's page", () => {
     });
 });
 
+// The browser is not on this computer (or can't reach it): the sign-in page shows a code, and the person pastes it back.
+describe("useMuxBusStatus with a code to paste", () => {
+    afterEach(() => {
+        vi.unstubAllEnvs();
+        vi.clearAllMocks();
+        vi.restoreAllMocks();
+        delete (window as unknown as { api?: unknown }).api;
+    });
+
+    it("asks for the code while a Headless page's sign-in waits, gives it to the server and ends connected", async () => {
+        (window as unknown as { api?: unknown }).api = { signOutThisBrowser: async () => {} };
+        vi.spyOn(window, "open").mockReturnValue({} as Window);
+        rpc.MuxBusLoginBeginCommand.mockResolvedValue({ url: "https://auth.example.test/a" });
+        rpc.MuxBusStatusCommand.mockResolvedValue({ ...SIGNED_OUT, loginState: "waiting" });
+        const muxbus = await controller("compiled-id");
+        const done = muxbus.connect();
+        await vi.waitFor(() => expect(muxbus.codeWanted()).toBe(true));
+        expect(muxbus.canUseCodeInstead()).toBe(false);
+
+        rpc.MuxBusLoginCodeCommand.mockResolvedValueOnce({ accepted: false, error: "that does not look like a sign-in code" });
+        expect(await muxbus.submitCode("a b")).toBe(false);
+        expect(muxbus.error()).toBe("that does not look like a sign-in code");
+
+        rpc.MuxBusLoginCodeCommand.mockResolvedValueOnce({ accepted: true });
+        rpc.MuxBusStatusCommand.mockResolvedValue({ ...SIGNED_OUT, connected: true, valid: true, loginState: "idle" });
+        expect(await muxbus.submitCode("the-code")).toBe(true);
+        expect(rpc.MuxBusLoginCodeCommand).toHaveBeenLastCalledWith(expect.anything(), { code: "the-code" });
+        await done;
+        expect(muxbus.codeWanted()).toBe(false);
+        expect(muxbus.error()).toBeNull();
+        expect(muxbus.status()?.connected).toBe(true);
+    }, 10_000);
+
+    it("starts a waiting desktop sign-in again with a code, and the one it replaces says nothing", async () => {
+        host.openExternalChecked.mockResolvedValue(undefined);
+        let endFirst!: (v: { success: boolean; email: string; error: string }) => void;
+        rpc.MuxBusLoginCommand.mockImplementation(() => new Promise((r) => (endFirst = r)));
+        rpc.MuxBusLoginBeginCommand.mockResolvedValue({ url: "https://auth.example.test/b" });
+        rpc.MuxBusStatusCommand.mockResolvedValue({ ...SIGNED_OUT, loginState: "waiting" });
+        const muxbus = await controller("compiled-id", "win32");
+        const first = muxbus.connect("Google");
+        await vi.waitFor(() => expect(muxbus.canUseCodeInstead()).toBe(true));
+
+        const second = muxbus.useCodeInstead();
+        await vi.waitFor(() => expect(muxbus.codeWanted()).toBe(true));
+        expect(rpc.MuxBusLoginBeginCommand).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ identityProvider: "Google", pasteCode: true }));
+        endFirst({ success: false, email: "", error: "this login attempt was superseded by a newer one" });
+        await first;
+        expect(muxbus.error()).toBeNull();
+        expect(muxbus.signingIn()).toBe(true);
+
+        rpc.MuxBusStatusCommand.mockResolvedValue({ ...SIGNED_OUT, loginState: "idle" });
+        await second;
+        expect(muxbus.signingIn()).toBe(false);
+        expect(muxbus.codeWanted()).toBe(false);
+    }, 10_000);
+});
+
 describe("useMuxBusStatus on a Linux desktop", () => {
     afterEach(() => {
         vi.unstubAllEnvs();
@@ -232,6 +293,22 @@ describe("useMuxBusStatus on a Linux desktop", () => {
         expect(muxbus.status()?.connected).toBe(true);
         expect(muxbus.error()).toBeNull();
     });
+
+    it("takes its address away when a sign-in started somewhere else replaces it", async () => {
+        host.openExternalChecked.mockResolvedValue(undefined);
+        rpc.MuxBusLoginBeginCommand.mockResolvedValue({ url: "https://auth.example.test/a" });
+        rpc.MuxBusStatusCommand.mockResolvedValue({ ...SIGNED_OUT, loginState: "waiting" });
+        const here = await linuxController();
+        const there = (await import("./AgentMuxConnectPanel")).useMuxBusStatus();
+        const first = here.connect();
+        await vi.waitFor(() => expect(here.signInUrl()).toBe("https://auth.example.test/a"));
+        rpc.MuxBusLoginBeginCommand.mockResolvedValue({ url: "https://auth.example.test/b" });
+        const second = there.connect();
+        await vi.waitFor(() => expect(there.signInUrl()).toBe("https://auth.example.test/b"));
+        rpc.MuxBusStatusCommand.mockResolvedValue({ ...SIGNED_OUT, loginState: "idle" });
+        await Promise.all([first, second]);
+        expect(here.signInUrl()).toBeNull();
+    }, 10_000);
 
     it("says why no browser opened and keeps the address, until the sign-in ends", async () => {
         host.openExternalChecked.mockRejectedValue(new Error("Could not open the link in a browser: xdg-open: exited with exit status: 3"));
@@ -307,5 +384,176 @@ describe("useMuxBusStatus follows the session across windows", () => {
         window.dispatchEvent(new Event("focus"));
         await vi.advanceTimersByTimeAsync(300);
         expect(rpc.MuxBusStatusCommand).not.toHaveBeenCalled();
+    });
+});
+
+// A sign-in started from a notice has no panel to show the sign-in page's address in.
+describe("signInToAgentMuxCloud through the address", () => {
+    afterEach(() => {
+        vi.unstubAllEnvs();
+        vi.clearAllMocks();
+    });
+
+    it("offers the address while it waits, with why the page did not open, and takes it away at the end", async () => {
+        vi.stubEnv("VITE_MUXBUS_CLIENT_ID", "compiled-id");
+        vi.stubEnv("VITE_MUXBUS_COGNITO_DOMAIN", "https://auth.compiled.test");
+        vi.resetModules();
+        const actions = new Map<string, () => void>();
+        vi.doMock("@/app/notification/usenotification", () => ({
+            setNotificationAction: (key: string, fn: () => void) => actions.set(key, fn),
+        }));
+        (await import("@/util/platformutil")).setPlatform("linux");
+        const { signInToAgentMuxCloud } = await import("./AgentMuxConnectPanel");
+        const { notifications } = await import("@/app/store/flash-notifications");
+        rpc.MuxBusLoginBeginCommand.mockResolvedValue({ url: "https://auth.example.test/authorize" });
+        rpc.MuxBusStatusCommand.mockResolvedValue({ ...SIGNED_OUT, loginState: "pending" });
+        host.openExternalChecked.mockRejectedValue(new Error("no launcher"));
+        const toast = () => notifications().find((n) => n.id === "cloud-sign-in-address");
+
+        const done = signInToAgentMuxCloud();
+        await vi.waitFor(() => expect(toast()).toBeDefined());
+        expect(toast()!.message).toContain("no launcher");
+        expect(toast()!.persistent).toBe(true);
+        expect(toast()!.actions?.map((a) => a.actionKey)).toEqual(["cloud-sign-in:open", "cloud-sign-in:copy"]);
+
+        // A button takes the toast away: it comes back while the sign-in waits.
+        const { removeNotificationById } = await import("@/app/store/flash-notifications");
+        removeNotificationById("cloud-sign-in-address");
+        actions.get("cloud-sign-in:copy")!();
+        await vi.waitFor(() => expect(toast()).toBeDefined());
+
+        // Cancelled: the toast goes, and the failed open is not said as a failed sign-in.
+        rpc.MuxBusStatusCommand.mockResolvedValue({ ...SIGNED_OUT, loginState: "idle" });
+        await done;
+        expect(toast()).toBeUndefined();
+        expect(notifications()).toEqual([]);
+    }, 15_000);
+});
+
+describe("signInToAgentMuxCloud on a Headless server page", () => {
+    afterEach(() => {
+        vi.doUnmock("@/app/store/section-panes");
+        vi.clearAllMocks();
+        delete (window as unknown as { api?: unknown }).api;
+    });
+
+    it("opens the AgentMux card in Connectors, which has the code field, and starts no sign-in of its own", async () => {
+        (window as unknown as { api?: unknown }).api = { signOutThisBrowser: async () => {} };
+        const openConnectors = vi.fn(async () => {});
+        vi.doMock("@/app/store/section-panes", () => ({ openConnectors }));
+        vi.resetModules();
+        const { signInToAgentMuxCloud } = await import("./AgentMuxConnectPanel");
+        await signInToAgentMuxCloud();
+        expect(openConnectors).toHaveBeenCalledWith("accounts", "agentmux");
+        expect(rpc.MuxBusLoginBeginCommand).not.toHaveBeenCalled();
+    });
+});
+
+describe("signInToAgentMuxCloud clicked again", () => {
+    afterEach(() => {
+        vi.unstubAllEnvs();
+        vi.clearAllMocks();
+    });
+
+    it("ends the waiting attempt without reporting it, and starts again", async () => {
+        vi.stubEnv("VITE_MUXBUS_CLIENT_ID", "compiled-id");
+        vi.stubEnv("VITE_MUXBUS_COGNITO_DOMAIN", "https://auth.compiled.test");
+        vi.resetModules();
+        (await import("@/util/platformutil")).setPlatform("win32");
+        const { signInToAgentMuxCloud } = await import("./AgentMuxConnectPanel");
+        const { notifications } = await import("@/app/store/flash-notifications");
+        const ends: ((result: { success: boolean; email: string; error?: string }) => void)[] = [];
+        rpc.MuxBusStatusCommand.mockResolvedValue(SIGNED_OUT);
+        rpc.MuxBusLoginCommand.mockImplementation(() => new Promise((resolve) => ends.push(resolve)));
+        rpc.MuxBusLoginCancelCommand.mockImplementation(async () => {
+            ends[0]({ success: false, email: "", error: "this login attempt was superseded by a newer one" });
+            return { cancelled: true };
+        });
+
+        const first = signInToAgentMuxCloud();
+        await vi.waitFor(() => expect(ends).toHaveLength(1));
+        const second = signInToAgentMuxCloud();
+        await vi.waitFor(() => expect(ends).toHaveLength(2));
+        ends[1]({ success: true, email: "person@example.test" });
+        await Promise.all([first, second]);
+        expect(notifications()).toEqual([]);
+    });
+});
+
+describe("useMuxBusStatus after a refusal for a locked keyring", () => {
+    afterEach(() => {
+        vi.unstubAllEnvs();
+        vi.clearAllMocks();
+    });
+
+    it("drops the refusal once the keyring is open", async () => {
+        rpc.MuxBusStatusCommand.mockResolvedValue({ connected: true, valid: true });
+        rpc.MuxBusCloudConfigCommand.mockResolvedValue({});
+        rpc.MuxBusDisconnectCommand.mockRejectedValue(new Error("The keyring is locked. Unlock it first, then sign out."));
+        const muxbus = await controller("compiled-id");
+        const { acceptMuxbusDelivery } = await import("@/store/muxbus-delivery");
+        acceptMuxbusDelivery({ state: "keyring_locked", keyring_locked: true, since_ms: 1 });
+        await muxbus.disconnect();
+        // As srv said it: no "Error:" or command name in front.
+        expect(muxbus.error()).toBe("The keyring is locked. Unlock it first, then sign out.");
+        acceptMuxbusDelivery({ state: "connected", keyring_locked: false, since_ms: 2 });
+        expect(muxbus.error()).toBeNull();
+    });
+
+    const SAVE_REFUSED =
+        "login succeeded but credentials couldn't be saved: keychain write failed: the keyring is locked — unlock your keyring with Unlock in the Vault";
+    const REFUSED = "The keyring is locked. Unlock it first, then sign out.";
+
+    async function refusedFirst() {
+        rpc.MuxBusStatusCommand.mockResolvedValue({ connected: false, valid: false });
+        rpc.MuxBusCloudConfigCommand.mockResolvedValue({});
+        const muxbus = await controller("compiled-id");
+        const { acceptMuxbusDelivery } = await import("@/store/muxbus-delivery");
+        const keyring = (keyring_locked: boolean, since_ms: number) =>
+            acceptMuxbusDelivery({ state: keyring_locked ? "keyring_locked" : "signed_out", keyring_locked, since_ms });
+        return { muxbus, keyring };
+    }
+
+    it("keeps a sign-in the lock refused on screen, though the status reports no lock before a first sign-in", async () => {
+        rpc.MuxBusLoginCommand.mockResolvedValue({ success: false, email: "", error: SAVE_REFUSED });
+        const { muxbus, keyring } = await refusedFirst();
+        keyring(false, 1);
+        await muxbus.connect();
+        expect(muxbus.error()).toContain("Unlock in the Vault");
+        // Nor does a lock seen and lifted afterwards take it away: that is for a sign-out's refusal.
+        keyring(true, 2);
+        expect(muxbus.error()).toBe(SAVE_REFUSED);
+        keyring(false, 3);
+        expect(muxbus.error()).toBe(SAVE_REFUSED);
+    });
+
+    it("drops a sign-out refusal after the unlock also when the status said locked only after the refusal", async () => {
+        rpc.MuxBusDisconnectCommand.mockRejectedValue(new Error(REFUSED));
+        const { muxbus, keyring } = await refusedFirst();
+        keyring(false, 1);
+        await muxbus.disconnect();
+        expect(muxbus.error()).toBe(REFUSED);
+        keyring(true, 2);
+        expect(muxbus.error()).toBe(REFUSED);
+        keyring(false, 3);
+        expect(muxbus.error()).toBeNull();
+    });
+
+    it("keeps a sign-out failure that had nothing to do with the lock", async () => {
+        rpc.MuxBusDisconnectCommand.mockRejectedValue(new Error("muxbus.disconnect: the store could not be written"));
+        const { muxbus, keyring } = await refusedFirst();
+        keyring(false, 1);
+        await muxbus.disconnect();
+        expect(muxbus.error()).toBe("muxbus.disconnect: the store could not be written");
+    });
+
+    it("clears the old message at a new attempt", async () => {
+        rpc.MuxBusDisconnectCommand.mockRejectedValue(new Error(REFUSED));
+        rpc.MuxBusLoginCommand.mockResolvedValue({ success: false, email: "", error: "sign-in cancelled" });
+        const { muxbus, keyring } = await refusedFirst();
+        keyring(true, 1);
+        await muxbus.disconnect();
+        await muxbus.connect();
+        expect(muxbus.error()).toBeNull();
     });
 });

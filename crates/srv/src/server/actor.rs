@@ -76,6 +76,7 @@ actor_sites! {
     MemoryWrite => "memory_write",
     MemoryHistory => "memory_history",
     MemoryHistorySearch => "memory_history_search",
+    MemoryDreamAll => "memory_dream_all",
     MemoryDiff => "memory_diff",
     MemoryRevert => "memory_revert",
     GlobalMemoryWrite => "globalmemory_write",
@@ -192,6 +193,7 @@ pub(crate) fn uid_owns_name(store: &Store, uid: &str, name: &str) -> bool {
 /// its token (`audit_source_uid` is the request's Caller). Far-side receivers
 /// have no Caller and keep checking the signature, which is still sent.
 pub(crate) fn jekt_sender_by_token(store: &Store, req: &crate::backend::reactive::InjectionRequest, claimed: &str) -> bool {
+    // TRUST-18: An agent's token never proves a message sent under another agent's name.
     // Rule ii keeps the slug exact here; `uid_owns_name` adds that no other
     // row folds to it, so a case-only alias can't claim the shared key.
     req.delivery_tier.as_deref() == Some("host")

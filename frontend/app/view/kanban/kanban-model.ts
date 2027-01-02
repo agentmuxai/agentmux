@@ -26,17 +26,22 @@ export function taskForOpenRequest(tasks: readonly KanbanTask[], request: string
 
 const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
-/** The new board, keeping each task and agent object that didn't change, so the cards showing them stay
- *  mounted across a refresh: a focused card keeps focus, a drag keeps its source, an open drawer doesn't
- *  refetch. Exported for its test. */
+/** `old` when `fresh` says the same, so that what reads it has nothing to do. */
+const kept = <T,>(old: T, fresh: T): T => (old === fresh || sameJson(old, fresh) ? old : fresh);
+
+/** The new board, keeping each task, agent, list and map that didn't change, so the cards showing them stay
+ *  mounted and untouched across a refresh: a focused card keeps focus, a drag keeps its source, an open drawer
+ *  doesn't refetch. Exported for its test. */
 export function keepUnchanged(prev: KanbanBoard | null, next: KanbanBoard): KanbanBoard {
     if (!prev) return next;
     const same = <T,>(old: T[], fresh: T[], key: (x: T) => string, equal: (a: T, b: T) => boolean = sameJson): T[] => {
         const byKey = new Map(old.map((x) => [key(x), x]));
-        return fresh.map((x) => {
+        const out = fresh.map((x) => {
             const o = byKey.get(key(x));
-            return o !== undefined && equal(o, x) ? o : x;
+            return o !== undefined && (o === x || equal(o, x)) ? o : x;
         });
+        // The same things in the same order: the list is the one already shown.
+        return out.length === old.length && out.every((x, i) => x === old[i]) ? old : out;
     };
     return {
         ...next,
@@ -45,6 +50,8 @@ export function keepUnchanged(prev: KanbanBoard | null, next: KanbanBoard): Kanb
         // By row version when srv sends one: no serializing of every old and new task (megabytes on a busy board).
         tasks: same(prev.tasks, next.tasks, (t) => t.id, (a, b) => (a.v !== undefined && b.v !== undefined ? a.v === b.v : sameJson(a, b))),
         agents: same(prev.agents, next.agents, (a) => a.block_id),
+        agent_colors: kept(prev.agent_colors, next.agent_colors),
+        names: kept(prev.names, next.names),
     };
 }
 
@@ -53,6 +60,9 @@ export class KanbanModel {
     readonly everything: Accessor<KanbanBoard | null>;
     /** The selected board's tasks, with every board's info and the agents. */
     readonly board: Accessor<KanbanBoard | null>;
+    /** Counts the reads of the queue, moved or not. */
+    readonly reads: Accessor<number>;
+    private readonly onRead: () => void;
     /** Why the last move or action was refused, or its detail failed to open: kept until the person dismisses
      *  it or the next action succeeds, so a poll or change-triggered read doesn't wipe the reason away. */
     readonly error: Accessor<string | null>;
@@ -66,6 +76,9 @@ export class KanbanModel {
     /** `selected` is the board the pane shows, by slug (none: the default board). */
     constructor(selected: Accessor<string | null | undefined> = () => null) {
         const [everything, setBoard] = createSignal<KanbanBoard | null>(null);
+        const [reads, setReads] = createSignal(0);
+        this.reads = reads;
+        this.onRead = () => void setReads((n) => n + 1);
         const [error, setError] = createSignal<string | null>(null);
         const [loadError, setLoadError] = createSignal<string | null>(null);
         this.everything = everything;
@@ -87,6 +100,7 @@ export class KanbanModel {
                     this.setLoadError(null);
                 },
                 onError: (e) => this.setLoadError(`Couldn't load the Kanban: ${String((e as Error)?.message ?? e)}`),
+                onRead: this.onRead,
                 pollMs: POLL_MS,
             });
         } else if (!visible && this.unfollow) {

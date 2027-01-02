@@ -44,7 +44,7 @@ pub struct CommandAgentStopApiData {
     pub block_id: String,
     #[ts(optional)]
     pub signal: Option<String>,
-    /// Also stop the agent's `run_in_background` tasks? Absent: the user's
+    /// Also stop everything the agent left running? Absent: the user's
     /// `agent:stopkeepsbackground` setting (default keep).
     #[serde(default)]
     #[ts(optional)]
@@ -323,6 +323,21 @@ pub struct AgentProcessListResult {
 #[serde(rename_all = "snake_case")]
 pub struct AgentTrackedBlocksResult {
     pub block_ids: Vec<String>,
+    /// Of those, the agents that are stopped, and those without a pane that left something running.
+    pub left_running: Vec<AgentLeftRunning>,
+}
+
+/// What runs of an agent that is stopped or has no pane, and is in no other list of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct AgentLeftRunning {
+    pub block_id: String,
+    /// The agent was stopped: what runs is only what it left.
+    pub stopped: bool,
+    /// The programs it left running that are no background call of its own, by name.
+    pub programs: Vec<String>,
+    /// It is stopped and its container runs.
+    pub container: bool,
 }
 
 /// One agent pane open anywhere in this instance — any tab, any window,
@@ -482,6 +497,10 @@ pub struct CommandAgentDefCreateFromTemplateData {
     #[serde(default)]
     #[ts(optional)]
     pub cli_source: Option<String>,
+    /// First start's foreman: AgentMux has drawn its first words, so it gets no introduction and no turn of its own.
+    #[serde(default)]
+    #[ts(optional)]
+    pub greeted: Option<bool>,
 }
 
 /// Response for `agentdefcreatefromtemplate`. The frontend uses
@@ -841,6 +860,11 @@ pub struct CommandSetAgentContentData {
     pub agent_id: String,
     pub content_type: String,
     pub content: String,
+    /// A default the app gives on its own, not someone's choice: added to the agent's shared definition only where it
+    /// has none of this type, with nothing else in it touched. The answer holds the content in force.
+    #[serde(default)]
+    #[ts(optional)]
+    pub only_if_missing: Option<bool>,
 }
 
 /// Input for undoagentendpoint
@@ -1085,6 +1109,12 @@ pub struct CommandForkAgentDefinitionData {
     #[serde(default)]
     #[ts(optional)]
     pub provider: Option<String>,
+    /// Set when the fork is to carry its source's conversation, so its history is copied into it afterwards
+    /// (`copyforkhistory`). That copy needs the history key: while a locked keyring keeps it, the fork is refused
+    /// before anything is made.
+    #[serde(default)]
+    #[ts(optional)]
+    pub carries_history: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]

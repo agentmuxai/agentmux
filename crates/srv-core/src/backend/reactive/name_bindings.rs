@@ -3,15 +3,9 @@
 
 //! A registered block's names (`Handler::block_names`).
 
-/// A block's names, typed (identity M2, spec §4.4.2).
-///
-/// `display` is the name the block was most recently registered under —
-/// the Register-tail and the HTTP presence path supply it every time — and
-/// is **replaced** on re-registration, so a retired name does not linger and
-/// make a later agent ambiguous. `stable` is the `AGENTMUX_AGENT_ID` parked
-/// at spawn (what the alias map used to hold) and is **kept** across display
-/// changes: it is the value GitHub PR-body tags embed precisely because it
-/// does not change on rename (`INCIDENT_2026_09_09_JEKT_STABLE_ID_ALIAS.md`).
+/// A block's names. `display` is the one it registered under last, and is replaced, so that an old name can't make a later agent
+/// ambiguous. `stable` is the `AGENTMUX_AGENT_ID` it was started with, and stays through a rename: pull requests carry it
+/// (docs/incident/INCIDENT_2026_09_09_JEKT_STABLE_ID_ALIAS.md).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NameBindings {
     pub display: String,

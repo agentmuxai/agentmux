@@ -5,11 +5,11 @@
 // working with no task (§6.6).
 
 import { draggable } from "@atlaskit/pragmatic-drag-and-drop/element/adapter";
-import { type Accessor, createEffect, createMemo, For, type JSX, onCleanup, Show } from "solid-js";
+import { type Accessor, createEffect, createMemo, For, type JSX, on, onCleanup, Show } from "solid-js";
 
 import { seatTooltipLine } from "@/app/agent-model/seat-format";
 import { useFitToPane } from "@/app/backdrop/pane-fit";
-import { t as tr } from "@/app/i18n/i18n";
+import { appLocale, t as tr } from "@/app/i18n/i18n";
 import { AgentLink, Linkified } from "@/app/links/linkified";
 import { kanbanCardItemType } from "@/app/drag/drag-types";
 import { Button, Pill, StatusDot, type StatusTone } from "@/app/element/ui";
@@ -26,11 +26,15 @@ import {
     columnOf,
     isResearchKind,
     needsReason,
+    stayReason,
     prLabel,
+    askedByYou,
     requestedBy,
     stageWord,
     waitingOn,
+    releaseOf,
 } from "./kanban-columns";
+import { tipWhenCut } from "./kanban-cut-tip";
 import { refOf } from "./kanban-boards";
 import { DonePills } from "./kanban-done";
 import { surfaceOf } from "./kanban-links";
@@ -145,6 +149,8 @@ interface KanbanCardProps {
     /** The colours of agents not running here, by uid (`agent_colors`). */
     colors?: Record<string, string>;
     onOpen: (t: KanbanTask) => void;
+    /** Every task on the board is of one repository: its name tells nothing. */
+    oneRepository?: boolean;
 }
 
 /** What a card's parts share: its task, its column, why it needs you, who has it, and its edge colour. */
@@ -168,20 +174,28 @@ interface CardState {
 function createCardState(props: KanbanCardProps): CardState {
     const t = () => props.task;
     const column = createMemo(() => columnOf(t()));
-    const reason = createMemo(() => needsReason(t()));
-    const who = createMemo(() => {
-        const task = t();
-        if (task.claimed_by)
-            return { name: task.claimed_by, display: task.claimed_by_name, agent: task.holder, uid: task.claimed_by_uid };
-        if (task.target_agent)
-            return {
-                name: task.target_agent,
-                display: task.target_agent_name,
-                agent: props.agents.find((a) => a.name === task.target_agent) ?? null,
-                uid: task.target_agent_uid,
-            };
-        return null;
-    });
+    const reason = createMemo(() => needsReason(t()) ?? stayReason(t()));
+    // Equal by what it says: a new list of agents in which this card's agent is unchanged redraws nothing here.
+    const who = createMemo(
+        () => {
+            const task = t();
+            if (task.claimed_by)
+                return { name: task.claimed_by, display: task.claimed_by_name, agent: task.holder, uid: task.claimed_by_uid };
+            if (task.target_agent)
+                return {
+                    name: task.target_agent,
+                    display: task.target_agent_name,
+                    agent: props.agents.find((a) => a.name === task.target_agent) ?? null,
+                    uid: task.target_agent_uid,
+                };
+            return null;
+        },
+        null,
+        {
+            equals: (a, b) =>
+                a === b || (!!a && !!b && a.name === b.name && a.display === b.display && a.agent === b.agent && a.uid === b.uid),
+        }
+    );
     // The card's left edge is its agent's colour; a task for no one keeps the plain border.
     const fit = useFitToPane();
     const stripe = createMemo(() => {
@@ -226,9 +240,13 @@ export function KanbanCard(props: KanbanCardProps): JSX.Element {
     const s = createCardState(props);
     const { t, column, stripe, open } = s;
     // Memos with string/number equality: when the shared 10 s clock ticks, an unchanged card's
-    // text and tooltip signals do not fire, so its DOM is left alone.
+    // text signal does not fire, so its DOM is left alone.
     const age = createMemo(() => formatAge(Math.max(0, props.now - t().updated_at)));
-    const ageTip = createMemo(() => cardAgeTip(t().updated_at, props.now));
+    // The tooltip formats a date for the locale, too dear to do for every card on every tick. It says the age in the
+    // same unit as the label, and when the card moved, so it is made again only when one of those changes.
+    const movedAt = createMemo(() => t().updated_at);
+    const year = createMemo(() => new Date(props.now).getFullYear());
+    const ageTip = createMemo(on([age, movedAt, year, appLocale], () => cardAgeTip(movedAt(), props.now)));
     return (
         <div
             ref={(el) => (s.el.current = el)}
@@ -252,8 +270,13 @@ export function KanbanCard(props: KanbanCardProps): JSX.Element {
             }}
         >
             <div class="kanban-card__title">
-                <span class="kanban-card__num">{refOf(t())}</span>{" "}
-                <span class="kanban-card__text">
+                <div class="kanban-card__top">
+                    <span class="kanban-card__num">{refOf(t())}</span>
+                    <span class="kanban-card__age" {...tip(ageTip())}>
+                        {age()}
+                    </span>
+                </div>
+                <span class="kanban-card__text" ref={(el) => tipWhenCut(el, () => t().title)}>
                     <Linkified text={t().title} surface={surfaceOf(t())} />
                 </span>
             </div>
@@ -278,12 +301,9 @@ export function KanbanCard(props: KanbanCardProps): JSX.Element {
                 <FactPills s={s} />
             </div>
             <PrFlowLine card={t().card} />
-            <div class="kanban-card__foot">
-                <span>{tr("kanbanBoard.card.from", { who: requestedBy(t()) })}</span>
-                <span class="kanban-card__age" {...tip(ageTip())}>
-                    {age()}
-                </span>
-            </div>
+            <Show when={!askedByYou(t())}>
+                <div class="kanban-card__foot">{tr("kanbanBoard.card.from", { who: requestedBy(t()) })}</div>
+            </Show>
         </div>
     );
 }
@@ -352,7 +372,7 @@ function LinkPills({ s }: { s: CardState }) {
             <For each={(t().card.after ?? []).filter((a) => isResearchKind(a.kind))}>
                 {(a) => (
                     <Pill icon="file-lines" title={`${a.kind} #${a.num} ${a.title}`}>
-                        {`${a.kind?.trim().toLowerCase()} #${a.num} · ${linkWord(a)}`}
+                        <span class="kanban-card__spec">{`${a.kind?.trim().toLowerCase()} #${a.num} · ${linkWord(a)}`}</span>
                     </Pill>
                 )}
             </For>
@@ -401,7 +421,7 @@ function StatusPills({ s }: { s: CardState }) {
             <Show when={column() === "needs" || column() === "review"}>
                 <Pill title={tr("kanbanBoard.card.whatItIs")}>{stageWord(t())}</Pill>
             </Show>
-            <Show when={t().card.pr?.released_in}>
+            <Show when={releaseOf(t())}>
                 {(tag) => (
                     <Pill icon="box" tone="ok" title={tr("kanbanBoard.card.shipped")}>
                         {tag()}
@@ -422,7 +442,7 @@ function StatusPills({ s }: { s: CardState }) {
 
 /** Who accepted it, its checklist, its PR, how often it was taken, and its repository. */
 function FactPills({ s }: { s: CardState }) {
-    const { t } = s;
+    const { t, props } = s;
     return (
         <>
             <Show when={t().accepted_by}>
@@ -451,7 +471,7 @@ function FactPills({ s }: { s: CardState }) {
                     {tr("kanbanBoard.card.attempt", { n: String(t().attempts), max: String(t().max_attempts) })}
                 </Pill>
             </Show>
-            <Show when={t().card.repo}>
+            <Show when={!props.oneRepository && t().card.repo}>
                 <span class="kanban-card__repo">{t().card.repo.replace(/^local:.*[\\/]/, "")}</span>
             </Show>
         </>
@@ -473,7 +493,9 @@ export function UntrackedCard(props: {
     return (
         <div class="kanban-card kanban-card--untracked">
             <div class="kanban-card__title">
-                <span class="kanban-card__text">{summary()}</span>
+                <span class="kanban-card__text" ref={(el) => tipWhenCut(el, summary)}>
+                    {summary()}
+                </span>
             </div>
             <div class="kanban-card__meta">
                 <AgentChip name={props.agent.name} agent={props.agent} />

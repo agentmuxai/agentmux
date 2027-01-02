@@ -23,6 +23,7 @@ use crate::backend::storage::work_boards::{Board, BoardEdit, BoardEvent};
 use crate::backend::storage::work_factory::{FactoryChange, FactoryRecord, LEDGER_LIMIT};
 use crate::backend::storage::work_factory_stages::StageRules;
 use crate::backend::storage::store::Store;
+use crate::backend::storage::StoreError;
 
 use super::factory_setup::{actor_kind, board_of, Refused};
 use super::factory_staff;
@@ -154,6 +155,75 @@ fn rules_json(r: &StageRules) -> Value {
     json!({ "seat": r.seat, "wip": r.wip, "age_limit_s": r.age_limit_s, "enforce": r.enforce })
 }
 
+/// What changed of a step's seat and limits, in a History line's words: "Doing (seat closer, limit 3)".
+fn rules_words(step: &str, was: &StageRules, is: &StageRules) -> String {
+    let mut out = Vec::new();
+    if was.seat != is.seat {
+        out.push(if is.seat.is_empty() { "no seat".to_string() } else { format!("seat {}", is.seat) });
+    }
+    if was.wip != is.wip {
+        out.push(is.wip.map_or_else(|| "no limit".to_string(), |n| format!("limit {n}")));
+    }
+    if was.age_limit_s != is.age_limit_s {
+        out.push(is.age_limit_s.map_or_else(|| "no age limit".to_string(), |s| format!("age limit {s}s")));
+    }
+    if was.enforce != is.enforce {
+        out.push(if is.enforce { "limit enforced" } else { "limit not enforced" }.to_string());
+    }
+    format!("{step} ({})", out.join(", "))
+}
+
+fn step_name<'a>(set: &'a stages::StageSet, id: &'a str) -> &'a str {
+    set.stages.iter().find(|s| s.id == id).map_or(id, |s| s.name.as_str())
+}
+
+/// Which steps and checks a patch changed, for its History line; any other part of the plan by its name.
+fn change_words(patch: &Value, set: &stages::StageSet, rules: &[(String, StageRules, StageRules)], old: &Plan, new: &Plan) -> String {
+    let mut parts: Vec<String> = rules.iter().map(|(id, was, is)| rules_words(step_name(set, id), was, is)).collect();
+    let mut ids: Vec<&str> = old.gates.iter().chain(&new.gates).map(|g| g.id.trim()).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    for id in ids {
+        // Both sides with their defaults filled in: a patch may leave them out.
+        let of = |plan: &Plan| plan.gates.iter().find(|g| g.id.trim() == id).map(Plan::gate_filled);
+        let (was, is) = (of(old), of(new));
+        if was == is {
+            continue;
+        }
+        let gone = if is.is_none() { " removed" } else { "" };
+        let label = is.or(was).map(|g| g.label).filter(|l| !l.is_empty()).unwrap_or_else(|| id.replace('-', " "));
+        parts.push(format!("check {label}{gone}"));
+    }
+    let keys = || patch.as_object().into_iter().flat_map(|o| o.keys().map(String::as_str));
+    parts.extend(keys().filter(|k| !matches!(*k, "limits" | "gates")).map(str::to_string));
+    if parts.is_empty() {
+        parts = keys().map(str::to_string).collect();
+    }
+    parts.join(", ")
+}
+
+/// A factory's History line for a seat or limit changed outside its plan (`Factory wip`), which undo puts back. Nothing
+/// is written for a board with no factory, or when nothing changed. True when a line was written.
+pub(super) fn record_rules(store: &Store, board: &Board, stage: &str, by: &str, was: &StageRules, wrote: &StageRules, now: i64) -> Result<bool, StoreError> {
+    if was == wrote || store.factory_record_get(&board.id)?.is_none() {
+        return Ok(false);
+    }
+    let words = rules_words(step_name(&set_of(board), stage), was, wrote);
+    store.factory_change_add(&FactoryChange {
+        id: uuid::Uuid::new_v4().to_string(),
+        board_id: board.id.clone(),
+        at: now,
+        actor: by.to_string(),
+        actor_kind: "agent".to_string(),
+        kind: "limit".to_string(),
+        summary: format!("Changed by {by}: {words}"),
+        patch: json!({ "limits": { stage: rules_json(wrote) } }),
+        previous: json!({ "stage_rules": [{ "id": stage, "was": rules_json(was), "wrote": rules_json(wrote) }] }),
+        undone_by: None,
+    })?;
+    Ok(true)
+}
+
 fn rules_of_json(v: &Value) -> StageRules {
     StageRules {
         seat: v["seat"].as_str().unwrap_or_default().to_string(),
@@ -213,6 +283,7 @@ pub(crate) fn change(state: &AppState, actor: &Actor, req: ChangeRequest) -> Res
     if !why.is_empty() {
         return Err(refused_plan("patch", why));
     }
+    factory_staff::may_retell(state, actor, &rec.record, &new_plan.record_json_over(&rec.record))?;
 
     let now = now_ms();
     let new_set = new_plan.stage_set();
@@ -240,8 +311,7 @@ pub(crate) fn change(state: &AppState, actor: &Actor, req: ChangeRequest) -> Res
         }
         return Err(Refused::new(e.to_string()));
     }
-    let parts: Vec<&str> = req.patch.as_object().map(|o| o.keys().map(String::as_str).collect()).unwrap_or_default();
-    let summary = format!("Changed by {}: {}", actor.name, parts.join(", "));
+    let summary = format!("Changed by {}: {}", actor.name, change_words(&req.patch, &new_set, &rules, &old_plan, &new_plan));
     let stage_rules: Vec<Value> = rules.iter().map(|(id, was, wrote)| json!({ "id": id, "was": rules_json(was), "wrote": rules_json(wrote) })).collect();
     let previous = json!({ "stages": old_set_json, "record": rec.record, "rev": rec.rev, "name": board.name, "stages_changed": stages_changed, "renamed": renamed, "stages_written": serde_json::to_value(&new_set).unwrap_or(Value::Null), "stage_rules": stage_rules });
     let change_id = match record_change(state, actor, &board_now, ("change", summary.clone()), req.patch.clone(), previous, now) {
@@ -432,6 +502,8 @@ fn reverse_one(state: &AppState, actor: &Actor, board: &Board, rec: &FactoryReco
             let touched = |key: &str| c.previous.get(key).and_then(Value::as_bool).unwrap_or(true);
             // Checked before anything is written.
             let rules = rules_to_put_back(store, &board.id, c)?;
+            let now_record = store.factory_record_get(&board.id).map_err(|e| Refused::new(e.to_string()))?.unwrap_or_else(|| rec.clone());
+            factory_staff::may_retell(state, actor, &now_record.record, &prev_record)?;
             if touched("stages_changed") {
                 // A stage-changing change goes back only over the set it wrote: columns edited through the
                 // board since then are the person's, and overwriting them would silently lose that work.
@@ -463,6 +535,11 @@ fn reverse_one(state: &AppState, actor: &Actor, board: &Board, rec: &FactoryReco
                 factory_staff::reseat(state, actor, seats);
             }
         }
+        "limit" => {
+            for (id, rules) in &rules_to_put_back(store, &board.id, c)? {
+                store.factory_stage_set_rules(&board.id, id, rules, &actor.name, now).map_err(|e| Refused::new(e.to_string()))?;
+            }
+        }
         "staff" => factory_staff::restore(state, actor, board, c, now)?,
         "create" => {
             let default = serde_json::to_value(stages::default_set()).unwrap_or(Value::Null);
@@ -478,8 +555,29 @@ fn reverse_one(state: &AppState, actor: &Actor, board: &Board, rec: &FactoryReco
 /// A factory's plan, which `factory.create` takes back as `plan`.
 pub(crate) fn export(state: &AppState, actor: &Actor, key: &str) -> Result<Value, Refused> {
     let (board, rec) = factory_of(state, actor, key)?;
-    let plan = Plan::from_board(&board.name, &set_of(&board), &rec);
-    Ok(json!({ "plan": plan, "board": { "id": board.id, "slug": board.slug, "name": board.name }, "rev": rec.rev }))
+    let mut plan = Plan::from_board(&board.name, &set_of(&board), &rec);
+    // The seat and limits enforced, which a `wip` call changes without writing the record. `live` has them as they
+    // are; the plan takes only what `factory.create` accepts back.
+    let seats: Vec<String> = plan.workers.iter().map(|w| w.seat.clone()).collect();
+    let mut in_force = Vec::new();
+    for stage in &mut plan.stages {
+        let Some(op) = state.work_store.factory_stage_get(&board.id, &stage.id).map_err(|e| Refused::new(e.to_string()))? else { continue };
+        let live = op.rules();
+        let mut entry = rules_json(&live);
+        entry["id"] = json!(stage.id);
+        in_force.push(entry);
+        if live.seat.is_empty() || seats.contains(&live.seat) {
+            stage.seat = Some(live.seat).filter(|seat| !seat.is_empty());
+        }
+        if live.wip.is_none_or(|w| w >= 1) {
+            stage.wip = live.wip;
+        }
+        if live.age_limit_s.is_none_or(|a| a >= 60) {
+            stage.age_limit_s = live.age_limit_s;
+        }
+        stage.enforce = live.enforce;
+    }
+    Ok(json!({ "plan": plan, "live": in_force, "board": { "id": board.id, "slug": board.slug, "name": board.name }, "rev": rec.rev }))
 }
 
 #[cfg(test)]

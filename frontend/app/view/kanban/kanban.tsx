@@ -18,7 +18,9 @@ export const kanbanPaneTab = lazyPaneTab({
     icon: "table-columns",
     defaultColor: "red",
     // Applies `term:zoom` as CSS zoom; the board fills the pane edge to edge.
-    capabilities: { paneZoom: {}, noPadding: true },
+    // Keep-alive: the board stays where the person left it (its scroll places, an open card, a half-written
+    // task) across a pane-tab switch. Behind another tab it does not read the queue (`visible` false).
+    capabilities: { lifecycle: "keepAlive", paneZoom: {}, noPadding: true },
     members: ["liveTitle"],
     load: () => import("./kanban-instance"),
 });

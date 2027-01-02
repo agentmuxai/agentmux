@@ -18,6 +18,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { AgentSpendResult } from "@/types/rpc/AgentSpendResult";
 import { cents, parseCapInput } from "../spend-cap-input";
+import { refusesNothing } from "../spend-stopped";
 import "./AgentPrimitiveModal.scss";
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -148,6 +149,8 @@ function CapActions(props: { c: SpendCap; r: AgentSpendResult }): JSX.Element {
 
 interface AgentSpendPanelProps extends SpendTarget {
     agentName: string;
+    /** The agent's provider: on the DeepSeek Harness nothing refuses a request at the cap, and the panel says so. */
+    provider?: unknown;
     /** Today's figure as the chip the panel opened from shows it now: the panel's line follows it, not what it loaded. */
     spentNow?: number;
     /** Given when hosted in the row panel: shows a Close button. */
@@ -159,7 +162,7 @@ export const AgentSpendPanel = (props: AgentSpendPanelProps): JSX.Element => {
     return (
         <div class="agent-primitive-modal-detail agent-spend-panel" data-testid="agent-spend-panel">
             <div class="agent-primitive-modal-readonly">
-                <p class="agent-primitive-modal-global-note">{t("agentSpend.intro", { name: props.agentName })}</p>
+                <p class="agent-primitive-modal-global-note">{t(refusesNothing(props.provider) ? "agentSpend.introUnrefused" : "agentSpend.intro", { name: props.agentName })}</p>
                 <Show when={!c.state() && !c.error()}>
                     <p class="agent-primitive-modal-global-note" role="status">
                         {t("agentSpend.loading")}
@@ -178,7 +181,7 @@ export const AgentSpendPanel = (props: AgentSpendPanelProps): JSX.Element => {
                 </Show>
                 <Show when={c.saved()}>
                     <p class="agent-primitive-modal-global-note" role="status" data-testid="agent-spend-saved">
-                        {t("agentSpend.saved")}
+                        {t(refusesNothing(props.provider) ? "agentSpend.savedUnrefused" : "agentSpend.saved")}
                     </p>
                 </Show>
                 <div class="agent-primitive-modal-actions">

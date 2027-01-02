@@ -132,7 +132,7 @@ describe("a container agent's start-up", () => {
         const ready = text("ready", { seconds: 12.2 });
         expect(ready).toMatchObject({ label: "Container rebuilt (12 s)", tone: "warn" });
         for (const t of [text("starting"), text("pulling"), ready]) {
-            expect(t.detail).toContain("Anything installed inside the old one is gone");
+            expect(t.detail).toContain("it is kept, stopped, until the next replacement");
         }
     });
 

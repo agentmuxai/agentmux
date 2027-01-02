@@ -57,8 +57,8 @@ import { createRekeyAccepted } from "./rekey-accepted";
 import { getBlockMetaKeyAtom } from "@/app/store/global";
 import { CATCH_UP_META_KEY, clearCatchUpRequest, parseCatchUpRequest } from "./catch-up-request";
 import { markTitleStale } from "@/app/store/title-stale";
-import { createStreamMemoryReinjection } from "./stream-memory-reinjection";
-import { createToolOutputNoter, startSharedZonePoll } from "./stream-side-channels";
+import { createStreamMemoryReinjection, watchReinjectionTurns } from "./stream-memory-reinjection";
+import { catchUpOnReconnect, createToolOutputNoter, startSharedZonePoll } from "./stream-side-channels";
 import { FALLBACK_CONTEXT_WINDOW } from "./memory-reinjection";
 import { snapshot as paneSnapshot } from "@/app/store/agent-pane-state-store";
 import { contextWindowForModel } from "@/app/store/agent-pane-state/context-window";
@@ -82,7 +82,7 @@ import {
     type TranscriptFileEvent,
     type TranscriptSettleLatch,
 } from "./transcript-cursor";
-import { createStreamPipeline, createStreamState, parseRecords, pushReleasedJekts, resetStream } from "./stream-pipeline";
+import { createStreamPipeline, createStreamState, parseRecords, pushReleasedJekts, resetStream, type StreamPipeline } from "./stream-pipeline";
 import type { RemotePaneSource } from "./remote-pane-source";
 
 export { fillCompactionCard, pushContextCompactedNodes } from "./compaction-cards";
@@ -174,14 +174,42 @@ interface UseAgentStreamOpts {
     remote?: RemotePaneSource;
 }
 
-/** The pane's live transcript events: a remote pane's feed, or the block's output file. */
-function transcriptSubject(blockId: string, remote: RemotePaneSource | undefined): RemotePaneSource["subject"] {
-    return remote ? remote.subject : getFileSubject(blockId, OutputFileName);
+/** The cursor's reset: a `truncate` that names a line is a remote pane's new transcript, which the pane is told. */
+function transcriptReset(pipeline: StreamPipeline, remote: RemotePaneSource | undefined) {
+    return (fileop: "truncate" | "replace" | "delete", startsAt?: number): void => {
+        resetStream(pipeline, fileop, startsAt !== undefined);
+        if (startsAt !== undefined) remote?.startedOver(startsAt);
+    };
 }
 
-/** The shared-zone poll. A remote pane's lines all come through its feed: it has no shared zone here to poll. */
-function sharedZonePoll(blockId: string, remote: RemotePaneSource | undefined, cursor: TranscriptCursor): () => void {
-    return remote ? () => {} : startSharedZonePoll(blockId, OutputFileName, cursor);
+/**
+ * The pane's live transcript events: a remote pane's feed, or the block's output file. A block's file is followed for
+ * as long as it is held, so what was taken here is given back with the subscription.
+ */
+function transcriptSubject(blockId: string, remote: RemotePaneSource | undefined): RemotePaneSource["subject"] {
+    if (remote) return remote.subject;
+    const held = getFileSubject(blockId, OutputFileName);
+    return {
+        subscribe(deliver) {
+            const subscription = held.subscribe(deliver);
+            return {
+                unsubscribe: () => {
+                    subscription.unsubscribe();
+                    held.release?.();
+                },
+            };
+        },
+    };
+}
+
+/**
+ * The shared-zone poll, and the catch-up after a reconnect. A remote pane's lines all come through its feed: it has
+ * no shared zone here to poll, and no count of its own to read.
+ */
+function sharedZonePoll(blockId: string, remote: RemotePaneSource | undefined, cursor: TranscriptCursor, handOn: () => void): () => void {
+    if (remote) return () => {};
+    const stops = [startSharedZonePoll(blockId, OutputFileName, cursor), catchUpOnReconnect(blockId, OutputFileName, cursor, handOn)];
+    return () => stops.forEach((stop) => stop());
 }
 
 /** Reads transcript lines `[offset, offset + limit)` of one generation, for the cursor's gap fills: a remote pane's from its feed. */
@@ -272,12 +300,7 @@ export function useAgentStream({
     const memoryReinjectionController = createStreamMemoryReinjection({ blockId, agentName, model, contextWindow: currentContextWindow });
     const { queue, subscribe: subscribeThroughInbox } = createPaneInbox<TranscriptFileEvent>(blockId, rawQueue, memoryReinjectionController.isHiding);
 
-    // A deferred reinjection or catch-up fires when the pane goes quiet, by whatever route: a turn
-    // the controller dropped (an account switch) ends with no session_end, and nothing else would drain it.
-    createEffect(() => {
-        if (!enabled || !blockId) return;
-        if (!workingFromPhase(turnPhase())) memoryReinjectionController.maybeFireDeferred();
-    });
+    if (enabled && blockId) watchReinjectionTurns(turnPhase, memoryReinjectionController);
 
     // The user resumed this conversation (catch-up-request.ts): the agent says where it is picking
     // up. The request is cleared whether or not it is acted on, so it cannot fire again.
@@ -405,17 +428,17 @@ export function useAgentStream({
             deliver: (text, from) => parseRecords(pipeline, text, from),
             echo: (text, from) => echoLedger.echoed(text, from),
             isOwnEcho: (line, at) => echoLedger.isOwnEcho(line, at),
-            reset: (fileop) => resetStream(pipeline, fileop),
+            reset: transcriptReset(pipeline, remote),
             readRange: transcriptRangeReader(blockId, remote),
             log: (message, level) =>
                 level === "warn" ? console.warn(`[useAgentStream] ${message}`) : console.debug(`[useAgentStream] ${message}`),
         });
         const unregisterCursorStats = agentPerfStore.registerTranscriptCursor(blockId, cursor.stats);
-        const stopInbox = subscribeThroughInbox(fileSubject, (msg) => cursor.push(msg)); // once per frame, stream-inbox.ts
+        const stopInbox = subscribeThroughInbox(fileSubject, (msg) => cursor.push(msg), cursor); // once per frame, stream-inbox.ts
         releaseCursorWhenShown(cursor, cursorHold, offScreen);
         const stopWaiting = waitForHistory(cursor, transcriptSettle);
 
-        const stopPoll = sharedZonePoll(blockId, remote, cursor);
+        const stopPoll = sharedZonePoll(blockId, remote, cursor, () => queue.placeWaiting?.());
 
         onCleanup(() => {
             stopPoll();

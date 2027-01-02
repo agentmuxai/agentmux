@@ -257,6 +257,15 @@ fn the_event_log_gets_no_address_of_an_incognito_pane() {
     for line in lines {
         assert!(line.contains("https://plain-site.example/a") && !line.contains("s3cret"), "{line}");
     }
+
+    // Under any other key too, however the address is written; what is no web address is left alone.
+    let other = |text: &str| logged(Event::BlockMetaUpdated { block_id: "plain".into(), meta_patch: json!({ "note": text }), version: 3 });
+    for text in ["https:/someone:s3cret@plain-site.example/a", "https:someone:s3cret@plain-site.example/a", "see someone:s3cret@plain-site.example/a"] {
+        let line = other(text);
+        assert!(line.contains("plain-site.example/a") && !line.contains("s3cret"), "{line}");
+    }
+    let icon = "data:image/png;base64,iVBORw0KGgo=";
+    assert!(other(icon).contains(icon));
 }
 
 #[test]

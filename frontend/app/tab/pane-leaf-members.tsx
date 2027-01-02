@@ -24,6 +24,8 @@ interface PaneMembersInput {
     mountedBlockIds: Accessor<string[]>;
     activeBlockId: () => string;
     keepAliveNodeModelFor: (id: string) => NodeModel;
+    /** The member that gets ready behind the one in front: not dormant. */
+    gettingReady?: Accessor<string | undefined>;
     /** Whether a member's own content can stand in its landing place while its tab is dragged. Default: it can. */
     lands?: (id: string) => boolean;
 }
@@ -44,7 +46,7 @@ function renderKeepAliveSlot(id: string, input: PaneMembersInput): JSX.Element {
     // closed), not just flipped to false, so a closed tab
     // can never linger as a phantom dormant entry.
     createEffect(() => {
-        setKeepAliveBlockDormant(id, id !== activeBlockId());
+        setKeepAliveBlockDormant(id, id !== activeBlockId() && id !== input.gettingReady?.());
     });
     onCleanup(() => setKeepAliveBlockDormant(id, false));
     // For what this member renders through a Portal (pane-stack-member.ts).

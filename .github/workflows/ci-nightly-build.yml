@@ -23,6 +23,7 @@ name: CI — nightly cross-platform build + test
 # --test-threads=1: accumulated test-isolation flakes (process-shared in-memory
 # FileStore, a focus-flag global) flake under parallel runs; serial is
 # deterministic. Follow-up to fix isolation + drop this (SPEC_CI_TEST_RUNNER §6.4).
+# The Linux test leg runs that way; macOS and Windows run nextest, one process per test.
 
 on:
   schedule:
@@ -53,6 +54,11 @@ concurrency:
 permissions:
   contents: read
 
+# The tests that open a socket other computers can reach run only when asked (srv-core's test_support::real_network): on a
+# person's Windows each one makes the firewall ask. Nobody sits at these machines, so they run all of them.
+env:
+  AGENTMUX_TEST_NETWORK: "1"
+
 jobs:
   build-and-test:
     name: cargo ${{ matrix.mode }} (${{ matrix.os }}${{ matrix.group && format(', {0}', matrix.group) || '' }})
@@ -63,12 +69,23 @@ jobs:
         # release: `cargo build --release --workspace`. test: the test suites
         # and the bindings gate, in the test profile.
         mode: [release, test]
-        # The macOS test leg is two legs, split by crate group so that each one's compile fits its step's cap (see
-        # the compile steps below): `srv` builds and runs agentmux-srv-core and agentmux-srv, whose test binaries are
-        # the wall (12-10: the workspace phase was still compiling srv when the single step was cut at 240 minutes);
-        # `rest` builds and runs everything else, agentmux-cef among it. They run in parallel, on their own runner,
-        # with their own cache.
+        # The macOS and Windows test legs are two legs each, split by crate group so that each one's compile fits its
+        # step's cap (see the compile steps below): `srv` builds and runs agentmux-srv-core and agentmux-srv, whose test
+        # binaries are the wall; `rest` builds and runs everything else. They run in parallel, on their own runner,
+        # with their own cache (macOS; Windows keeps none). The Linux test leg is one `cargo test --workspace`.
+        # macOS: 12-10, the workspace phase was still compiling srv when the single step was cut at 240 minutes.
+        # Windows: one `cargo test --workspace` leg reached its 150 minutes (102 to 106 of compile, about 48 of tests
+        # run one after another) and was cut with no test failing, three of four runs on 12-26.
+        exclude:
+          - os: windows-latest
+            mode: test
         include:
+          - os: windows-latest
+            mode: test
+            group: srv
+          - os: windows-latest
+            mode: test
+            group: rest
           - os: macos-latest
             mode: release
           - os: macos-latest
@@ -127,20 +144,20 @@ jobs:
     # 120 for Linux and Windows since 2026-12-03: the Windows test leg took 83 minutes for the workspace step (about 58 compiling and 24
     # running 12.6 thousand tests) on 12-03 and was cut at 90 minutes seven minutes into the agentmux-cef step, which had compiled and was
     # running its tests. Neither keeps a cache, so a cut leg costs the whole night.
-    # ONE RUN: macOS 330 (was 240) so the cold compile below, cut at 240 (was 150), finishes and saves a whole cache. The 12-08 run
-    # compiled for the full 150 minutes and saved a partial 1 GB cache; the leg has not completed a test run since the cache was evicted.
-    # Put both back (240 and 150) after the first nightly whose macOS test leg is green: a warm leg takes about 31 minutes.
-    #
     # 12-10: the cache did come back (rust-cache restored 1.9 GB) and the single compile step was still cut at its 240
     # minutes: srv-core's tests took 49 min, the srv binary 28, and the workspace phase (cef 13 min, then agentmux-srv)
     # ran for over two hours without finishing. So the macOS test leg is two legs, `srv` and `rest` (see the matrix):
-    # each compiles its half in its own 240-minute step on its own runner, in parallel, instead of the whole workspace
-    # queuing behind the two srv crates. The caps stay 330/240.
-    # 240 for Linux and Windows since 2026-12-08 (was 120 on 12-03): Windows now builds the workspace one rustc at a
-    # time (its step is 150), and the agentmux-cef step (60) needs its room after it, with about 30 minutes for the
-    # setup steps and slack. Linux keeps its three-job cap and fits well inside. A timeout is a hang bound only
-    # (GitHub's own cap is 360).
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 330 || 240 }}
+    # each compiles its half in its own step on its own runner, in parallel, instead of the whole workspace queuing behind
+    # the two srv crates.
+    #
+    # The macOS test legs are back to 240 and a 150-minute compile step since 2026-12-27, after the one-off 330 and 240
+    # that rebuilt the cache: with it, the `srv` leg compiles in 53 to 88 minutes and runs its tests in 20 to 27
+    # (12-24 and 12-25). The macOS release leg keeps 330: it has no cache and took 3 h 05 to 3 h 46 (12-25 to 12-27).
+    # 240 for Linux and Windows since 2026-12-08 (was 120 on 12-03): the workspace is built one rustc at a time (a step
+    # of up to 150), and the step after it needs its room, with about 30 minutes for the setup steps and slack.
+    # Windows is two legs since 12-26 (see the matrix).
+    # A timeout is a hang bound only (GitHub's own cap is 360).
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && matrix.mode == 'release' && 330 || 240 }}
     # Test binaries with line tables only, as in ci-pr.yml: backtraces keep file and line, and the
     # biggest share of rustc's memory and link time for the large srv test binaries goes. Set on
     # every leg so the pre-build step and the test step below share one fingerprint.
@@ -151,6 +168,7 @@ jobs:
       - uses: actions/checkout@v4
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -160,6 +178,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -167,6 +186,7 @@ jobs:
       - name: Final checkout attempt
         uses: actions/checkout@v4
         if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
@@ -289,8 +309,8 @@ jobs:
           # Only macOS keeps a cache. It is the one leg whose cold build is hours (Linux and Windows finish in about an
           # hour from nothing), and the repo's Actions cache is at its 10 GB cap: a Linux or Windows entry of a gigabyte
           # or more would be one the macOS entry is evicted for.
-          # Only the test mode: the release leg builds from nothing in about 95 minutes (12-06: 94), so its 0.9 GB entry saves little and
-          # is a gigabyte of the 10 that main's caches and the next release's second copy of them push the test leg's entry out of.
+          # Only the test mode: the release leg's 0.9 GB entry would be a gigabyte of the 10 that main's caches and the next
+          # release's second copy of them push the test leg's entry out of. It builds from nothing (3 h or more in late 12).
           save-if: ${{ matrix.os == 'macos-latest' && matrix.mode == 'test' }}
 
       # Compile every crate, incl. agentmux-cef (pays the CEF download + build).
@@ -299,19 +319,18 @@ jobs:
         if: matrix.mode == 'release'
         run: cargo build --release --workspace
 
-      # Serial (--test-threads=1) for determinism; see note above.
+      # Serial (--test-threads=1) for determinism; see note above. It is also the only run of the tests in one process:
+      # pull requests and releases run one process per test, so the release skill (step 4a) reads this job before a release.
       # --no-fail-fast: every test binary runs and every failure is listed.
       # Without it cargo stops at the first failing binary, and on macOS one
       # failing remote test kept srv's whole suite from running for six nights.
       #
-      # The srv unit test binaries and the binary are built first, one command each (Linux and Windows both ran out
-      # of memory without it): a workspace run compiles the server core twice at once (as the library the binary
-      # srv's integration tests start via CARGO_BIN_EXE_agentmux-srv link, and as the unit test binary), and the
-      # binary itself, each rustc growing to ~8 GB. The workspace run below re-resolves features for the whole
-      # workspace, so it can still rebuild them; CARGO_BUILD_JOBS on that step is what guarantees one rustc at a
-      # time there (the Windows nightly of 12-08 died compiling the srv binary with three of them at once,
-      # 48049280597). A [resources] line every 5 seconds (memory, swap, free disk, biggest process) goes to the
-      # log, so if a runner still goes the log says why.
+      # One rustc at a time (CARGO_BUILD_JOBS=1): the server core's unit test binary alone takes most of the runner's
+      # memory, so no second one fits beside it (the Linux nightly of 12-25 died compiling with three at once).
+      # Everything is built in one call with the run's own selection, so nothing is compiled twice: cargo resolves
+      # features per call, and a call that names one crate builds the server core with other features than the
+      # workspace run, which then builds it again. A [resources] line every 5 seconds (memory, swap, free disk, biggest
+      # process) goes to the log, so if a runner still goes the log says why.
       #
       # The macOS leg's steps are cut before the job is, so the cache is saved. A job that reaches its own timeout is cancelled
       # in the middle of its cache upload (12-03: the macOS test leg compiled for the whole 240 minutes, the post step sent the
@@ -320,31 +339,23 @@ jobs:
       # 25 leave 45 minutes of the 240 for the upload (about 10) and the rest of the job. A cold leg gets further each night.
       # scripts/workflow-nightly-cache-save.test.mjs keeps the sum under the job's limit.
       - name: cargo test --workspace
-        if: matrix.mode == 'test' && matrix.os != 'macos-latest'
+        if: matrix.mode == 'test' && matrix.os == 'ubuntu-latest'
         timeout-minutes: 150
         shell: bash
         env:
-          # Windows: one rustc at a time. The workspace run re-resolves features and rebuilds the srv binary and
-          # the two server test binaries, and three of those at once (each ~8 GB, the runner has 16 GB and no
-          # swap) is what ran it out of memory on 12-08 ("rustc-LLVM ERROR: out of memory", nightly 48049280597).
-          # Linux keeps three: it has swap and has not gone the same way since ci-pr.yml's cap.
-          CARGO_BUILD_JOBS: ${{ matrix.os == 'windows-latest' && 1 || 3 }}
+          CARGO_BUILD_JOBS: 1
         run: |
-          if [ "$RUNNER_OS" = Linux ]; then
-            (while true; do
-              echo "[resources] $(free -m | awk 'NR==2{printf "mem_used=%dMB mem_avail=%dMB ", $3, $7} NR==3{printf "swap_used=%dMB", $3}') disk_root_avail=$(df -m --output=avail / | tail -1 | tr -d ' ')MB top=$(ps -eo rss=,comm= --sort=-rss | head -1 | awk '{printf "%s:%dMB", $2, $1/1024}')"
-              sleep 5
-            done) &
-            monitor=$!
-            trap 'kill $monitor 2>/dev/null' EXIT
-          fi
-          # One after the other on every OS: two rustc of the server core at once are what ran the Windows runner out of
-          # memory ("rustc-LLVM ERROR: out of memory", nightly 12-02) as they did the Linux one.
-          cargo test --no-run -p agentmux-srv-core --lib
-          cargo test --no-run -p agentmux-srv --bin agentmux-srv
+          (while true; do
+            echo "[resources] $(free -m | awk 'NR==2{printf "mem_used=%dMB mem_avail=%dMB ", $3, $7} NR==3{printf "swap_used=%dMB", $3}') disk_root_avail=$(df -m --output=avail / | tail -1 | tr -d ' ')MB top=$(ps -eo rss=,comm= --sort=-rss | head -1 | awk '{printf "%s:%dMB", $2, $1/1024}')"
+            sleep 5
+          done) &
+          monitor=$!
+          trap 'kill $monitor 2>/dev/null' EXIT
+          cargo test --workspace --no-run
           cargo test --workspace --no-fail-fast -- --test-threads=1
 
-      # macOS: the compile and the run are two steps, and the run is nextest (as the PR lane's is), not `cargo test`.
+      # macOS and Windows: the compile and the run are two steps, and the run is nextest (as the PR lane's is), not
+      # `cargo test`. Windows keeps no cache, so there a compile cut at its limit means the build itself is too slow.
       # 12-04's leg was cut at 170 minutes inside the one `cargo test --workspace` step: the log shows it still compiling (the
       # server core's test binary 36 minutes, the server binary's 17, then the workspace's 90 and more, on the 3-core,
       # 7 GB hosted runner with no cache restored), and no test had started: cargo builds every test binary before it runs
@@ -355,8 +366,8 @@ jobs:
       # isolation makes unnecessary. nextest does not run doctests: the four crates that have them run here too (the server core has one, in backend/docsite.rs).
       # The compile steps' limits and the agentmux-cef step's sum to 30 minutes under the job's
       # (scripts/workflow-nightly-cache-save.test.mjs).
-      - name: Install cargo-nextest (macOS)
-        if: matrix.mode == 'test' && matrix.os == 'macos-latest'
+      - name: Install cargo-nextest
+        if: matrix.group
         uses: taiki-e/install-action@nextest
 
       # The `srv` leg builds the two crates whose test binaries are the wall; the `rest` leg builds everything else, so
@@ -374,11 +385,10 @@ jobs:
       # limit the runner ends the step's shell and leaves its cargo and rustc running (12-05: three rustc and cargo were
       # still alive at the end of the job), and they hold the build directory's lock: the agentmux-cef step below then
       # printed "Blocking waiting for file lock on build directory" and ran out its 25 minutes without starting a build.
-      - name: cargo nextest compile (macOS srv; a timeout here is a cold cache)
+      - name: cargo nextest compile (srv; a timeout here is a cold cache)
         id: compile
-        if: matrix.mode == 'test' && matrix.os == 'macos-latest' && matrix.group == 'srv'
-        # ONE RUN at 240; 150 normally (see the job's limit above).
-        timeout-minutes: 240
+        if: matrix.mode == 'test' && matrix.group == 'srv'
+        timeout-minutes: 150
         shell: bash
         env:
           CARGO_BUILD_JOBS: 1
@@ -387,15 +397,18 @@ jobs:
           cargo nextest run --no-run -p agentmux-srv-core -p agentmux-srv
           echo "[compile done $(date -u +%H:%M:%S)]"
 
-      - name: cargo nextest compile (macOS rest; a timeout here is a cold cache)
+      # On Windows agentmux-cef is left out of these two steps: its own step below builds and runs every test it has
+      # here, with `test-authfile` on as well, so building it twice buys nothing. The two steps name the same crates.
+      - name: cargo nextest compile (rest; a timeout here is a cold cache)
         id: compile-rest
-        if: matrix.mode == 'test' && matrix.os == 'macos-latest' && matrix.group == 'rest'
-        # ONE RUN at 240; 150 normally (see the job's limit above).
-        timeout-minutes: 240
+        if: matrix.mode == 'test' && matrix.group == 'rest'
+        timeout-minutes: ${{ matrix.os == 'macos-latest' && 150 || 100 }}
         shell: bash
         run: |
+          left_out=(--exclude agentmux-srv-core --exclude agentmux-srv)
+          if [ "$RUNNER_OS" = Windows ]; then left_out+=(--exclude agentmux-cef); fi
           echo "[compile $(date -u +%H:%M:%S)] the rest of the workspace"
-          cargo nextest run --no-run --workspace --exclude agentmux-srv-core --exclude agentmux-srv
+          cargo nextest run --no-run --workspace "${left_out[@]}"
           echo "[compile done $(date -u +%H:%M:%S)]"
 
       # What a cut compile leaves running is ended here, on this hosted runner that is thrown away after the job: it would
@@ -412,9 +425,9 @@ jobs:
       # 50 since 12-10: the first night of the split spent the whole 35-minute cap rebuilding (the compile step's
       # selection did not match this one), so no test ever ran and the old cap was never a measure of the suite. With
       # the compile step building exactly this selection there is nothing to build here, so 50 is a hang bound for the
-      # tests plus srv-core's doctest; 240 + 50 still leaves the workflow test's 30 minutes under the job's limit.
-      - name: cargo nextest run (macOS srv)
-        if: matrix.mode == 'test' && matrix.os == 'macos-latest' && matrix.group == 'srv'
+      # tests plus srv-core's doctest; 150 + 50 leaves the workflow test's 30 minutes under the job's limit.
+      - name: cargo nextest run (srv)
+        if: matrix.mode == 'test' && matrix.group == 'srv'
         timeout-minutes: 50
         shell: bash
         run: |
@@ -423,14 +436,21 @@ jobs:
           cargo test --doc -p agentmux-srv-core || status=$?
           exit $status
 
-      - name: cargo nextest run (macOS rest)
-        if: matrix.mode == 'test' && matrix.os == 'macos-latest' && matrix.group == 'rest'
+      - name: cargo nextest run (rest)
+        if: matrix.mode == 'test' && matrix.group == 'rest'
         timeout-minutes: 35
         shell: bash
         run: |
+          left_out=(--exclude agentmux-srv-core --exclude agentmux-srv)
+          if [ "$RUNNER_OS" = Windows ]; then left_out+=(--exclude agentmux-cef); fi
           status=0
-          cargo nextest run --workspace --exclude agentmux-srv-core --exclude agentmux-srv --no-fail-fast --profile ci || status=$?
-          cargo test --doc -p agentmux-common -p agentmux-remote -p agentmux-procstats || status=$?
+          cargo nextest run --workspace "${left_out[@]}" --no-fail-fast --profile ci || status=$?
+          if [ "$RUNNER_OS" = Windows ]; then
+            # Every library's doctests, as the `cargo test --workspace` this leg replaced ran them.
+            cargo test --doc --workspace "${left_out[@]}" || status=$?
+          else
+            cargo test --doc -p agentmux-common -p agentmux-remote -p agentmux-procstats || status=$?
+          fi
           exit $status
 
       # agentmux-cef's `test-authfile` feature gates the authfile tests that
@@ -442,16 +462,16 @@ jobs:
       # count, and every one of them passed the Windows leg because the code
       # was never compiled. Review caught them; CI could not have.
       #
-      # The CEF build is already paid for by the steps above, so this is
+      # On Linux and macOS the CEF build is already paid for by the steps above, so this is
       # near-zero marginal cost, and nightly is the lane that owns
-      # agentmux-cef coverage.
+      # agentmux-cef coverage. On Windows this step is where the crate is built.
       #
       # A separate suite, so it runs even when the workspace step above failed.
-      # On macOS it runs on the `rest` leg only (agentmux-cef is one of that leg's crates), and not after a compile that
+      # On macOS and Windows it runs on the `rest` leg only. On macOS it does not run after a compile that
       # failed or was cut: the cold build of the CEF crates would take its whole limit, and the time is what the cache
       # upload needs.
       - name: cargo test -p agentmux-cef --features test-authfile
-        if: ${{ !cancelled() && matrix.mode == 'test' && !(matrix.os == 'macos-latest' && (matrix.group != 'rest' || steps.compile-rest.outcome == 'failure')) }}
+        if: ${{ !cancelled() && matrix.mode == 'test' && matrix.group != 'srv' && !(matrix.os == 'macos-latest' && steps.compile-rest.outcome == 'failure') }}
         timeout-minutes: ${{ matrix.os == 'macos-latest' && 25 || 60 }}
         shell: bash
         run: |
@@ -484,10 +504,12 @@ jobs:
   frontend:
     name: vitest
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -497,6 +519,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -504,6 +527,7 @@ jobs:
       - name: Final checkout attempt
         uses: actions/checkout@v4
         if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -537,10 +561,12 @@ jobs:
   gates:
     name: PR-parity gates
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -550,6 +576,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -557,6 +584,7 @@ jobs:
       - name: Final checkout attempt
         uses: actions/checkout@v4
         if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -582,6 +610,8 @@ jobs:
         run: bash scripts/check-claude-md-references.sh
       - name: docs/ directory map is accurate
         run: node scripts/check-docs-dir-map.mjs
+      - name: Closed docs folders stay empty
+        run: node scripts/check-closed-docs-folders.mjs
       - name: Menu positioning gate
         run: bash scripts/check-menu-positioning.sh
       - name: Scrollbar cursor gate
@@ -609,7 +639,7 @@ jobs:
   doc-link-report:
     name: Doc link report (non-blocking)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     continue-on-error: true
     permissions:
       contents: read
@@ -618,6 +648,7 @@ jobs:
       - uses: actions/checkout@v4
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -627,6 +658,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -634,6 +666,7 @@ jobs:
       - name: Final checkout attempt
         uses: actions/checkout@v4
         if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -674,6 +707,7 @@ jobs:
       - uses: actions/checkout@v4
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -683,6 +717,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -690,6 +725,7 @@ jobs:
       - name: Final checkout attempt
         uses: actions/checkout@v4
         if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
@@ -718,7 +754,7 @@ jobs:
     needs: [build-and-test, frontend, gates, advisories]
     if: ${{ always() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     permissions:
       contents: read
       issues: write
@@ -732,6 +768,7 @@ jobs:
           sparse-checkout-cone-mode: false
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -745,6 +782,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -756,6 +794,7 @@ jobs:
             scripts/ci-nightly-status.mjs
           sparse-checkout-cone-mode: false
         if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
       - name: Open, update or close the nightly-red issue
         env:
           GH_TOKEN: ${{ github.token }}

@@ -29,11 +29,19 @@ interface UnavailableProjection {
 }
 
 export function projectUnavailable(u: AgentUnavailable, now: number): UnavailableProjection {
+    if (u.reason === "signed_out" && u.key) {
+        return {
+            chip: t("unavailable.chip.keyRejected"),
+            line: t("unavailable.line.replaceKey"),
+            tooltip: t("unavailable.tooltip.keyRejected", { provider: u.key }),
+            tone: "error",
+        };
+    }
     if (u.reason === "signed_out") {
         return {
             chip: t("unavailable.chip.signedOut"),
             line: t("unavailable.line.signIn"),
-            tooltip: t("unavailable.tooltip.signedOut"),
+            tooltip: t(u.notSignedIn ? "unavailable.tooltip.notSignedIn" : "unavailable.tooltip.signedOut"),
             tone: "error",
         };
     }

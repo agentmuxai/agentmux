@@ -12,6 +12,7 @@
  * client imports the toast store.
  */
 
+import { isConnectionLost } from "@/app/store/connection-lost";
 import type { NotificationRow } from "@/types/rpc/NotificationRow";
 import { durableActionJson } from "./durable-action";
 
@@ -76,7 +77,7 @@ export function isRecorded(n: Pick<NotificationType, "id" | "history">): boolean
 /** Whether srv itself refused this row, as opposed to the call not getting through (an `EC-` engine error, as chat-client-rpc reads it). */
 function srvRefused(error: unknown): boolean {
     const message = error instanceof Error ? error.message : String(error);
-    return !message.startsWith("EC-");
+    return !message.startsWith("EC-") && !isConnectionLost(message);
 }
 
 function scheduleRetry(): void {

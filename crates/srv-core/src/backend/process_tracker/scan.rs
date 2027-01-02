@@ -19,7 +19,7 @@
 //!
 //! A process that cleared its environment after leaving the tree is missed;
 //! hence `BestEffort`. See
-//! `docs/analysis/agent-spawned-process-tracking-2026-10-07.md` §6.3.
+//! `agent-spawned-process-tracking-2026-10-07` §6.3.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -125,6 +125,21 @@ fn members_in(sys: &sysinfo::System, roots: &HashMap<u32, u64>, tag: Option<&OsS
         .collect()
 }
 
+/// Leaves out of `members`, which a shared scan listed, what has ended since. It looks at those processes alone.
+fn drop_ended(members: &mut Vec<TrackedProcess>) {
+    if members.is_empty() {
+        return;
+    }
+    let pids: Vec<sysinfo::Pid> = members.iter().map(|m| sysinfo::Pid::from_u32(m.pid)).collect();
+    let mut now = sysinfo::System::new();
+    let what = sysinfo::ProcessRefreshKind::nothing().without_tasks();
+    now.refresh_processes_specifics(sysinfo::ProcessesToUpdate::Some(&pids), true, what);
+    members.retain(|m| {
+        now.process(sysinfo::Pid::from_u32(m.pid))
+            .is_some_and(|p| p.status() != sysinfo::ProcessStatus::Zombie && same_process(m.started_at_ms, p))
+    });
+}
+
 /// Ask `pid` to exit. `false` where there is no such signal (Windows: the
 /// agent side runs without a console, so no CTRL_BREAK).
 #[cfg(unix)]
@@ -181,7 +196,11 @@ struct Inner {
 
 impl Inner {
     fn members(&self, fresh: bool) -> Vec<TrackedProcess> {
-        let after = fresh.then(std::time::Instant::now);
+        self.members_after(fresh.then(std::time::Instant::now))
+    }
+
+    /// The members in a scan no older than the shared one may be, and started no earlier than `after` when given.
+    fn members_after(&self, after: Option<std::time::Instant>) -> Vec<TrackedProcess> {
         with_snapshot(after, |sys| {
             let mut roots = self.roots.lock().unwrap_or_else(|e| e.into_inner());
             roots.retain(|pid, started| sys.process(sysinfo::Pid::from_u32(*pid)).is_some_and(|p| same_process(*started, p)));
@@ -240,8 +259,19 @@ impl TrackerHandle for ScanTracker {
         Ok(())
     }
 
+    /// From the shared scan, which may be from just before a stop: without what that stop has ended.
     fn list_members(&self) -> Vec<TrackedProcess> {
-        self.inner.members(false)
+        let mut members = self.inner.members(false);
+        drop_ended(&mut members);
+        members
+    }
+
+    fn list_members_since(&self, asked: std::time::Instant) -> Vec<TrackedProcess> {
+        self.inner.members_after(Some(asked))
+    }
+
+    fn member_pids_since(&self, asked: std::time::Instant) -> Vec<u32> {
+        self.list_members_since(asked).into_iter().map(|p| p.pid).collect()
     }
 
     fn kill_tree(&self) {
@@ -290,9 +320,21 @@ impl Drop for ScanTracker {
 mod tests {
     use super::*;
 
+    /// Run by the tests below as a process of its own that only waits.
+    #[test]
+    #[ignore]
+    fn waiting_child() {
+        if std::env::var_os("SCAN_TEST_WAIT").is_some() {
+            std::thread::sleep(std::time::Duration::from_secs(120));
+        }
+    }
+
+    /// Run `script` in a shell. In it `$WAIT <mark>` starts [`waiting_child`], with `mark` in its command line.
     fn spawn(script: &str, block_id: Option<&str>) -> std::process::Child {
         let mut cmd = std::process::Command::new("sh");
-        cmd.args(["-c", script]);
+        let wait = r#""$SCAN_TEST_EXE" --ignored --exact backend::process_tracker::scan::tests::waiting_child"#;
+        cmd.args(["-c", &script.replace("$WAIT", wait)]);
+        cmd.env("SCAN_TEST_EXE", std::env::current_exe().expect("this test's program")).env("SCAN_TEST_WAIT", "1");
         if let Some(id) = block_id {
             cmd.env("AGENTMUX_BLOCKID", id);
         }
@@ -300,7 +342,7 @@ mod tests {
     }
 
     fn wait_for(mut f: impl FnMut() -> bool) -> bool {
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
         while !f() {
             if std::time::Instant::now() >= until {
                 return false;
@@ -321,7 +363,7 @@ mod tests {
     fn a_detached_tagged_process_is_found_and_killed() {
         let block = format!("scan-test-detached-{}", std::process::id());
         let tracker = ScanTracker::new(&block);
-        let mut sh = spawn("(sleep 4001 >/dev/null 2>&1 < /dev/null &)", Some(&block));
+        let mut sh = spawn("($WAIT 4001 >/dev/null 2>&1 < /dev/null &)", Some(&block));
         let _ = sh.wait();
         let found = || commands(&tracker).iter().any(|c| c.contains("4001"));
         assert!(wait_for(found), "members: {:?}; tagged: {:?}", commands(&tracker), tagged(&block));
@@ -376,6 +418,40 @@ mod tests {
         assert!(tracker.assign_process(root.id()).is_err(), "a PID that isn't running can't be assigned");
     }
 
+    /// Asked about a process that started after the last scan, the tree reads again: the kept scan does not have it.
+    #[test]
+    fn a_process_started_after_the_last_scan_is_in_a_read_made_for_the_question() {
+        let block = format!("scan-test-since-{}", std::process::id());
+        let tracker = ScanTracker::new(&block);
+        // A scan the process below cannot be in, young enough to be reused.
+        let _ = tracker.member_pids();
+        let mut child = spawn("exec $WAIT 4061 >/dev/null", Some(&block));
+        // Asked only once it runs this test's program. The wait reads the process table itself, not the tracker.
+        let pid = child.id();
+        let runs_it = || {
+            agentmux_procstats::snapshot().expect("the process table").iter().any(|p| p.pid == pid && p.name.starts_with("agentmux"))
+        };
+        assert!(wait_for(runs_it), "the process did not start");
+        let found = tracker.member_pids_since(std::time::Instant::now());
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(found.contains(&child.id()), "{found:?}");
+    }
+
+    /// What the shared scan still has, and has ended since, is not listed; what goes on is.
+    #[test]
+    fn a_process_that_ended_after_the_last_scan_is_not_listed() {
+        let tracker = ScanTracker::new(&format!("scan-test-ended-{}", std::process::id()));
+        let (mut ends, mut stays) = (spawn("exec sleep 4071", None), spawn("exec sleep 4072", None));
+        tracker.assign_process(ends.id()).unwrap();
+        // The scan this makes has both, and is young enough to be reused.
+        tracker.assign_process(stays.id()).unwrap();
+        let _ = (ends.kill(), ends.wait());
+        let listed: Vec<u32> = tracker.list_members().iter().map(|p| p.pid).collect();
+        let _ = (stays.kill(), stays.wait());
+        assert_eq!(listed, [stays.id()], "{} has ended", ends.id());
+    }
+
     /// Descendants of an assigned root count even without the tag (a
     /// process that cleared its environment), and processes of other blocks
     /// don't.
@@ -385,7 +461,7 @@ mod tests {
         let tracker = ScanTracker::new(&block);
         let mut root = spawn("env -i sleep 4011 & sleep 4012; wait", None);
         tracker.assign_process(root.id()).unwrap();
-        let mut other = spawn("sleep 4013", Some("some-other-block"));
+        let mut other = spawn("exec sleep 4013", Some("some-other-block"));
         assert!(wait_for(|| commands(&tracker).iter().any(|c| c == "sleep 4011")), "{:?}", commands(&tracker));
         assert!(!commands(&tracker).iter().any(|c| c == "sleep 4013"), "another block's process is not a member");
         tracker.terminate();
@@ -403,8 +479,8 @@ mod tests {
         let tracker = ScanTracker::new(&block);
         let mut root = spawn("exec sleep 4051", None);
         tracker.assign_process(root.id()).unwrap();
-        let mut copied = spawn("exec sleep 4052", Some(&block));
-        assert!(wait_for(|| commands(&tracker).iter().any(|c| c == "sleep 4052")), "{:?}", commands(&tracker));
+        let mut copied = spawn("exec $WAIT 4052 >/dev/null", Some(&block));
+        assert!(wait_for(|| commands(&tracker).iter().any(|c| c.contains("4052"))), "{:?}", commands(&tracker));
         assert!(tracker.member_pids().contains(&copied.id()), "the tagged process is a member");
         assert!(tracker.holds_by_origin(&[root.id()]), "the root is in its own tree");
         assert!(tracker.holds_by_origin(&[u32::MAX - 1, root.id()]), "a descendant has the root in its chain");
@@ -417,7 +493,7 @@ mod tests {
     #[test]
     fn drop_kills_what_is_left() {
         let block = format!("scan-test-drop-{}", std::process::id());
-        let mut sh = spawn("trap '' TERM; (sleep 4021 >/dev/null 2>&1 < /dev/null &)", Some(&block));
+        let mut sh = spawn("trap '' TERM; ($WAIT 4021 >/dev/null 2>&1 < /dev/null &)", Some(&block));
         let _ = sh.wait();
         let tracker = ScanTracker::new(&block);
         assert!(wait_for(|| tracker.member_count() == 1));

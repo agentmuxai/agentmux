@@ -45,6 +45,7 @@ function pkg(granted: string[] = []): WidgetPackageInfo {
         files_url: "/x/",
         implied: false,
         folder: "",
+        pack: null,
     };
 }
 

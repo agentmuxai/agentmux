@@ -1,62 +1,9 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! App query block: reads AgentMux's own state, read-only (the Drone real-world jobs spec §4.2).
-//! Deterministic and free: no agent turn, no network.
-//!
-//! Block config (`node.data`):
-//!   * `query`   required, one of:
-//!       - `muxbus`  whether cloud messages are reaching this machine.
-//!       - `agents`  every agent this machine has: how many it wants running, and which of them are not.
-//!       - `agents_selected`  the agents a `selector` picks: this machine's agents read against include and exclude
-//!                   clauses by the same engine `Agents list` and the dream groups use. Needs `selector`, written in the graph.
-//!       - `agent`   one agent's availability. Needs `agent`, its name, written in the graph.
-//!       - `tasks`   Kanban tasks, filtered by `holder`, `state` and `pr` (each optional).
-//!       - `lan_peers`  the other machines this one sees on the LAN, and whether each answered lately.
-//!       - `jobs`    recent job runs: one job's with `job`, else the newest run of every job.
-//!       - `memory`  one Global Memory entry, by id or name (`entry`), read-only. Needs `entry`, written in
-//!                   the graph. An entry of the system tier is not offered. Nothing here writes Memory.
-//!       - `presence`  which agents on this machine are working on a repository, a path or a branch
-//!                   (`repo`, `path`, `branch`; at least one), from their own work facts. Names, state and how
-//!                   each matched; no goals, no file names, and claims and posts are not read.
-//!   * `agent`, `job`, `entry`   the agent's, the job's or the Memory entry's name (a job's or an entry's id
-//!               works too). Never a `{{reference}}`: a value from outside must not pick whose state the
-//!               graph reads (§6.2).
-//!   * `holder`, `state`, `pr`   task filters. They only find tasks, so each may be built from a
-//!               `{{reference}}` (a PR url from the trigger). `pr` matches a task's PR link exactly.
-//!   * `repo`, `path`, `branch`   the `presence` filters. They only find who is working there, so each may be
-//!               built from a `{{reference}}`.
-//!   * `max_chars`   `memory`, how much of the entry to return (default 4000, at most 20000).
-//!   * `limit`   tasks and jobs, how many to return (tasks: default 50, at most 200; jobs: default 20, at most 100).
-//!
-//! Output, by query:
-//!   * `muxbus`: `{ "state", "connected", "signed_in", "since_ms", "last_ok_ms"?, "last_error"? }`.
-//!   * `agents`: `{ "count": N, "wanted_running": W, "up": U, "all_up": bool, "problem_count": P, "problems": [{ "agent",
-//!               "state", "detail"? }], "problem_names": "<name (state), ...>" }`. An agent is `up` when it is wanted
-//!               running and idle, working or waiting on the person; a wanted-running agent that is stopped, starting,
-//!               limited, signed out or in error is a problem (at most 20 listed). `all_up` is true with no problem.
-//!   * `agents_selected`: `{ "count": N, "truncated": bool, "agents": [{ "id", "name", "host", "seat", "provider", "model",
-//!               "runtime", "privacy_level", "matched_by" }], "excluded": [{ "id", "name", "excluded_by" }] }`. `agents` is a
-//!               list a For each can walk. It is resolved when the node runs, so an agent made since the drone was saved
-//!               is in the next run's list.
-//!   * `agent`:  `{ "found": bool, "ambiguous"?: true, "state"?, "would"?, "reason"?, ... }`, the
-//!               availability the Agents tool shows. `found` is false for a name no agent here has.
-//!   * `tasks`:  `{ "count": N, "tasks": [{ "num", "title", "state", "holder", "pr", "branch" }] }`.
-//!   * `lan_peers`: `{ "count": N, "answered": M, "peers": [{ "host", "channel", "version", "os", "agents",
-//!               "last_seen_ms", "last_answered_ms"?, "answered" }] }`. `answered` is true when the peer
-//!               answered this machine's own poll (asked every 30 s) in the last two minutes: it is up and
-//!               reachable from here. It is not a signature check.
-//!   * `runs` (legacy alias `jobs`): (scheduled, Drone and cloud runs alike, as the run ledger holds them) `{ "found": bool, "count": N, "runs": [{ "id", "job_id", "job", "drone_id", "drone", "state", "result", "outcome", "source", "trigger",
-//!               "summary", "started_ms", "ended_ms"?, "cost_usd"? }], "last_ok"? }`; `found` is false for a `trigger`/`job`
-//!               that matches none. `job_id`/`job` are kept for existing graphs; `drone_id`/`drone` name the owning drone.
-//!               With a filter, `last_ok` is that trigger's newest run that finished with outcome `ok` or
-//!               `findings` (a run row, or null when there is none), found whatever `limit` cuts `runs` to.
-//!   * `memory`: `{ "found": bool, "id"?, "name"?, "content"?, "chars"?, "truncated"? }`; `found` is false for
-//!               an entry nobody has (or the system tier), with `ambiguous` when two entries share the name.
-//!   * `presence`: `{ "count": N, "agents": [{ "agent", "status", "repo"?, "branch"?, "matched": ["claim", "dirty", ...] }] }`.
-//!
-//! Every answer of this block is outside text to the run (the taint bits): what an entry or an agent's
-//! branch says is not the graph's own.
+//! App query block: reads AgentMux's own state, read-only. Its queries, fields and answers:
+//! docs/architecture/drone-app-query.md. An answer is outside text to the run (the taint bits), and a name that
+//! picks whose state is read is never a `{{reference}}`: a value from outside must not choose it.
 
 use std::collections::{HashMap, HashSet};
 
@@ -88,12 +35,16 @@ const DEFAULT_MEMORY_CHARS: usize = 4_000;
 const MAX_MEMORY_CHARS: usize = 20_000;
 /// The most agents a `presence` query lists.
 const MAX_PRESENCE: usize = 50;
+/// How long an agent is idle on a claimed task before `agents` lists it, when the node gives no `idle_minutes`.
+const DEFAULT_IDLE_MINUTES: u64 = 120;
 
 /// What the block asks.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Query {
     MuxBus,
-    Agents,
+    /// With the minutes an agent is idle before it is listed as sitting on its task.
+    Agents(u64),
+    PeerAgents,
     AgentsSelected(agentmux_srv_core::agent_selector::Selector),
     Agent(String),
     Tasks(TaskFilter),
@@ -168,6 +119,8 @@ pub(crate) struct TaskFilter {
     pub holder: String,
     pub state: String,
     pub pr: String,
+    /// A board's name or slug; empty is every board.
+    pub board: String,
     /// Only the tasks nobody has touched for this many days; 0 asks no such thing.
     pub idle_days: u64,
     pub limit: usize,
@@ -193,14 +146,32 @@ impl TaskFilter {
 
 pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, String> {
     match plan(node, scope)? {
-        Query::MuxBus => Ok(muxbus_answer(&crate::muxbus::delivery_status::status())),
-        Query::Agents => {
+        Query::MuxBus => {
+            use crate::muxbus::delivery_status::{status, with_sign_in};
+            let unreadable = crate::drone::host::state().ok().and_then(|state| state.id_store.muxbus_unreadable());
+            Ok(muxbus_answer(&with_sign_in(status(), unreadable)))
+        }
+        Query::Agents(idle_minutes) => {
             let state = crate::drone::host::state()?.clone();
             let now = agentmux_common::time::now_ms_u64();
-            tokio::task::spawn_blocking(move || agents_answer(&crate::server::agent_runtime::list(&state, now)))
-                .await
-                .map_err(|e| format!("app query: {e}"))
+            tokio::task::spawn_blocking(move || {
+                let rows = crate::server::agent_runtime::list(&state, now);
+                let mut out = agents_answer(&rows, |uid| last_ending(&state.filestore, uid));
+                out["version"] = json!(state.version);
+                let min_ms = idle_minutes.saturating_mul(60_000);
+                match crate::backend::quiet_watch::idle_holders(&state.mstore, &state.work_store, now, min_ms) {
+                    Ok(holders) => out["idle_holding"] = json!(holders),
+                    Err(e) => {
+                        out["idle_holding"] = Value::Null;
+                        out["idle_error"] = json!(e);
+                    }
+                }
+                out
+            })
+            .await
+            .map_err(|e| format!("app query: {e}"))
         }
+        Query::PeerAgents => crate::server::remote_ops::peer_agents::read(crate::drone::host::state()?).await,
         Query::AgentsSelected(selector) => {
             let state = crate::drone::host::state()?.clone();
             let now = agentmux_common::time::now_ms_u64();
@@ -246,13 +217,17 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
             let now = agentmux_common::time::now_ms() as i64;
             let since = now - FINISHED_WINDOW_DAYS * 24 * 3_600_000;
             tokio::task::spawn_blocking(move || {
+                let board = match filter.board.as_str() {
+                    "" => None,
+                    key => Some(store.work_board_resolve(Some(key), now).map_err(|e| format!("app query: no board to read: {e}"))?.id),
+                };
                 // An idle query reads one more than it returns, to know whether a page follows.
-                let found = store.work_board_match(&filter.matching(now), since, filter.limit + usize::from(filter.idle_days > 0), now);
-                found.map(|tasks| tasks_answer(&tasks, &filter, now))
+                let limit = filter.limit + usize::from(filter.idle_days > 0);
+                let found = store.work_board_match_in(board.as_deref(), &filter.matching(now), since, limit, now);
+                found.map(|tasks| tasks_answer(&tasks, &filter, now)).map_err(|e| format!("app query: couldn't read the tasks: {e}"))
             })
             .await
             .map_err(|e| format!("app query: {e}"))?
-            .map_err(|e| format!("app query: couldn't read the tasks: {e}"))
         }
     }
 }
@@ -289,7 +264,17 @@ pub(crate) fn plan(node: &FlowNode, scope: &ExecutionScope) -> Result<Query, Str
     let text = |key: &str| node.data.get(key).and_then(|v| v.as_str()).map(str::trim).unwrap_or("");
     match text("query") {
         "muxbus" => Ok(Query::MuxBus),
-        "agents" => Ok(Query::Agents),
+        "agents" => {
+            let minutes = match node.data.get("idle_minutes") {
+                None | Some(Value::Null) => Some(DEFAULT_IDLE_MINUTES),
+                Some(Value::Number(n)) => n.as_u64(),
+                Some(Value::String(s)) if s.trim().is_empty() => Some(DEFAULT_IDLE_MINUTES),
+                Some(Value::String(s)) => s.trim().parse().ok(),
+                Some(_) => None,
+            };
+            minutes.map(Query::Agents).ok_or_else(|| "app query: idle_minutes is a whole number of minutes".to_string())
+        }
+        "peer_agents" => Ok(Query::PeerAgents),
         "agents_selected" => {
             let raw = node.data.get("selector").ok_or("app query: the `agents_selected` query needs `selector`")?;
             crate::server::app_api::agents_selection::parse(raw).map(Query::AgentsSelected).map_err(|e| format!("app query: {e}"))
@@ -309,7 +294,7 @@ pub(crate) fn plan(node: &FlowNode, scope: &ExecutionScope) -> Result<Query, Str
                 Some(n) => (n as usize).clamp(1, MAX_LIMIT),
                 None => DEFAULT_LIMIT,
             };
-            no_filter_from_nothing(node, scope, &["holder", "state", "pr", "idle_days"])?;
+            no_filter_from_nothing(node, scope, &["holder", "state", "pr", "board", "idle_days"])?;
             let resolved = |key: &str| scope.resolve(text(key)).trim().to_string();
             // A whole number of days, or the text of one (a template's setting arrives as text). Anything else is an error: a value
             // quietly read as 0 would ask for no filter, and the nudge would list every task as stale.
@@ -323,7 +308,7 @@ pub(crate) fn plan(node: &FlowNode, scope: &ExecutionScope) -> Result<Query, Str
                 Some(other) => return Err(idle_days_error(&other.to_string())),
             };
             let page = page_of(text("after"), scope, idle_days)?;
-            Ok(Query::Tasks(TaskFilter { holder: resolved("holder"), state: resolved("state"), pr: resolved("pr"), idle_days, limit, page }))
+            Ok(Query::Tasks(TaskFilter { holder: resolved("holder"), state: resolved("state"), pr: resolved("pr"), board: resolved("board"), idle_days, limit, page }))
         }
         "lan_peers" => Ok(Query::LanPeers),
         "runs" | "jobs" => {
@@ -370,7 +355,7 @@ pub(crate) fn plan(node: &FlowNode, scope: &ExecutionScope) -> Result<Query, Str
             Ok(Query::Presence(filter))
         }
         "" => Err("app query block missing `query`".to_string()),
-        other => Err(format!("app query: unknown query {other:?}; this AgentMux has muxbus, agents, agents_selected, agent, tasks, lan_peers, runs, memory and presence")),
+        other => Err(format!("app query: unknown query {other:?}; this AgentMux has muxbus, agents, peer_agents, agents_selected, agent, tasks, lan_peers, runs, memory and presence")),
     }
 }
 
@@ -379,7 +364,7 @@ pub(crate) fn muxbus_answer(s: &MuxBusDeliveryStatus) -> Value {
     let mut out = json!({
         "state": serde_json::to_value(s.state).unwrap_or(Value::Null),
         "connected": s.state == MuxBusDeliveryState::Connected,
-        "signed_in": matches!(s.state, MuxBusDeliveryState::Connected | MuxBusDeliveryState::Reconnecting),
+        "signed_in": matches!(s.state, MuxBusDeliveryState::Connected | MuxBusDeliveryState::Reconnecting | MuxBusDeliveryState::KeyringLocked),
         "since_ms": s.since_ms,
     });
     if let Some(ms) = s.last_ok_ms {
@@ -409,8 +394,15 @@ fn agent_answer(known: crate::server::availability_view::Known) -> Value {
 /// The most agents `agents` lists as a problem.
 const MAX_PROBLEMS: usize = 20;
 
-/// `agents`: how many agents the machine wants running and which of those are not up. Pure, so a test can hand it rows.
-pub(crate) fn agents_answer(rows: &[crate::backend::agent_runtime_state::AgentRuntime]) -> Value {
+/// How an agent's newest session ended and when, from its segment log; `None` while it runs or when nothing says.
+fn last_ending(fs: &crate::backend::storage::filestore::FileStore, uid: &str) -> Option<(Value, i64)> {
+    let last = crate::backend::continuity_segments::segments(fs, uid).pop()?;
+    Some((serde_json::to_value(last.end_reason?).ok()?, last.ended_at_ms?))
+}
+
+/// `agents`: how many agents the machine wants running and which of those are not up; `ended` says how one's last
+/// session ended. Pure, so a test can hand it rows.
+pub(crate) fn agents_answer(rows: &[crate::backend::agent_runtime_state::AgentRuntime], ended: impl Fn(&str) -> Option<(Value, i64)>) -> Value {
     use crate::backend::agent_runtime_state::{AgentDesiredState, AgentRuntimeState as S};
     let wanted: Vec<_> = rows.iter().filter(|r| r.desired == AgentDesiredState::Running).collect();
     let is_up = |r: &crate::backend::agent_runtime_state::AgentRuntime| matches!(r.state, S::Idle | S::Working | S::WaitingOnUser);
@@ -424,6 +416,10 @@ pub(crate) fn agents_answer(rows: &[crate::backend::agent_runtime_state::AgentRu
             let mut p = json!({ "agent": r.name, "state": state_name(r) });
             if let Some(d) = &r.detail {
                 p["detail"] = json!(d);
+            }
+            if let Some((how, at)) = matches!(r.state, S::Stopped | S::Error).then(|| ended(&r.agent_id)).flatten() {
+                p["ended"] = how;
+                p["ended_at_ms"] = json!(at);
             }
             p
         })
@@ -784,7 +780,7 @@ mod tests {
         let s = ExecutionScope::new();
         assert_eq!(plan(&node(json!({ "query": "muxbus" })), &s).unwrap(), Query::MuxBus);
         let err = plan(&node(json!({ "query": "weather" })), &s).unwrap_err();
-        assert!(err.contains("muxbus, agents, agents_selected, agent, tasks, lan_peers, runs, memory and presence"), "{err}");
+        assert!(err.contains("muxbus, agents, peer_agents, agents_selected, agent, tasks, lan_peers, runs, memory and presence"), "{err}");
         assert!(plan(&node(json!({})), &s).is_err());
     }
 
@@ -814,7 +810,7 @@ mod tests {
         let q = plan(&node(json!({ "query": "tasks", "pr": "{{trigger.url}}", "state": "claimed", "limit": 9999 })), &s).unwrap();
         assert_eq!(
             q,
-            Query::Tasks(TaskFilter { holder: String::new(), state: "claimed".to_string(), pr: "https://github.com/o/r/pull/7".to_string(), idle_days: 0, limit: MAX_LIMIT, page: Page::First })
+            Query::Tasks(TaskFilter { holder: String::new(), state: "claimed".to_string(), pr: "https://github.com/o/r/pull/7".to_string(), board: String::new(), idle_days: 0, limit: MAX_LIMIT, page: Page::First })
         );
         let q = plan(&node(json!({ "query": "tasks" })), &s).unwrap();
         assert_eq!(q, Query::Tasks(TaskFilter { limit: DEFAULT_LIMIT, ..Default::default() }));
@@ -1040,17 +1036,17 @@ mod tests {
     fn lan_peers_say_who_answered_the_poll_lately_and_leave_out_this_machines_own() {
         let own: std::collections::HashSet<std::net::IpAddr> = ["203.0.113.21".parse().unwrap()].into_iter().collect();
         let now = 10_000;
-        let peers = vec![peer("narko", "203.0.113.10", now - 5, now - 30), peer("charlie", "203.0.113.11", now - 5, now - 600), peer("area54", "203.0.113.12", now - 5, 0), peer("starpower-2", "203.0.113.21", now, now)];
+        let peers = vec![peer("niche", "203.0.113.10", now - 5, now - 30), peer("chamber", "203.0.113.11", now - 5, now - 600), peer("atrium", "203.0.113.12", now - 5, 0), peer("stockroom-2", "203.0.113.21", now, now)];
         let a = lan_peers_answer(&peers, &own, now);
         assert_eq!((a["count"].clone(), a["answered"].clone()), (json!(3), json!(1)), "this machine's own address is another channel here");
         let hosts: Vec<&str> = a["peers"].as_array().unwrap().iter().map(|p| p["host"].as_str().unwrap()).collect();
-        assert_eq!(hosts, vec!["area54", "charlie", "narko"], "by host name");
+        assert_eq!(hosts, vec!["atrium", "chamber", "niche"], "by host name");
         let by = |h: &str| a["peers"].as_array().unwrap().iter().find(|p| p["host"] == h).unwrap().clone();
-        assert_eq!(by("narko")["answered"], json!(true));
-        assert_eq!(by("charlie")["answered"], json!(false), "answered ten minutes ago");
-        assert!(by("area54").get("last_answered_ms").is_none() && by("area54")["answered"] == json!(false), "never answered");
-        assert_eq!(by("narko")["last_answered_ms"], json!((now - 30) * 1000));
-        assert_eq!(by("narko")["agents"], json!(2));
+        assert_eq!(by("niche")["answered"], json!(true));
+        assert_eq!(by("chamber")["answered"], json!(false), "answered ten minutes ago");
+        assert!(by("atrium").get("last_answered_ms").is_none() && by("atrium")["answered"] == json!(false), "never answered");
+        assert_eq!(by("niche")["last_answered_ms"], json!((now - 30) * 1000));
+        assert_eq!(by("niche")["agents"], json!(2));
     }
 
     /// A test state whose store holds the jobs and, through `job_runs_ensure_schema`, their runs.
@@ -1177,7 +1173,7 @@ mod tests {
 
     #[test]
     fn muxbus_says_connected_and_signed_in_in_words_a_condition_can_test() {
-        let status = |state| MuxBusDeliveryStatus { state, since_ms: 5, last_ok_ms: None, last_error: Some("relay down".to_string()), account_email: None, sign_in_unreachable: false };
+        let status = |state| MuxBusDeliveryStatus { state, since_ms: 5, last_ok_ms: None, last_error: Some("relay down".to_string()), account_email: None, sign_in_unreachable: false, keyring_locked: false, sign_in_unreadable_since_ms: None };
         let up = muxbus_answer(&status(MuxBusDeliveryState::Connected));
         assert_eq!((up["connected"].clone(), up["signed_in"].clone()), (json!(true), json!(true)));
         let down = muxbus_answer(&status(MuxBusDeliveryState::Reconnecting));
@@ -1221,18 +1217,22 @@ mod tests {
             quiet_since_ms: None,
             handover: None,
         };
-        let healthy = agents_answer(&[row("a", S::Idle, D::Running, None), row("b", S::Working, D::Running, None), row("c", S::WaitingOnUser, D::Running, None), row("off", S::Stopped, D::Stopped, None)]);
+        let healthy = agents_answer(&[row("a", S::Idle, D::Running, None), row("b", S::Working, D::Running, None), row("c", S::WaitingOnUser, D::Running, None), row("off", S::Stopped, D::Stopped, None)], |_| None);
         assert_eq!((healthy["count"].clone(), healthy["wanted_running"].clone(), healthy["up"].clone(), healthy["all_up"].clone()), (json!(4), json!(3), json!(3), json!(true)), "an agent wanted stopped is no problem");
         assert_eq!(healthy["problems"], json!([]));
-        let sick = agents_answer(&[row("a", S::Idle, D::Running, None), row("lost", S::Stopped, D::Running, None), row("out", S::SignedOut, D::Running, Some("needs_login")), row("slow", S::Starting, D::Running, None)]);
+        let sick = agents_answer(&[row("a", S::Idle, D::Running, None), row("lost", S::Stopped, D::Running, None), row("out", S::SignedOut, D::Running, Some("needs_login")), row("slow", S::Starting, D::Running, None)], |uid| Some((json!("crashed"), uid.len() as i64)));
         assert_eq!((sick["wanted_running"].clone(), sick["up"].clone(), sick["all_up"].clone(), sick["problem_count"].clone()), (json!(4), json!(1), json!(false), json!(3)));
-        assert_eq!(sick["problems"][1], json!({ "agent": "out", "state": "signed_out", "detail": "needs_login" }));
+        assert_eq!(sick["problems"][1], json!({ "agent": "out", "state": "signed_out", "detail": "needs_login" }), "only a stopped or failed one says how it ended");
+        assert_eq!(sick["problems"][0]["ended"], json!("crashed"));
         assert_eq!(sick["problem_names"], json!("lost (stopped), out (signed_out), slow (starting)"));
-        assert_eq!(agents_answer(&[])["all_up"], json!(true), "no agent wanted running is nothing wrong");
+        assert_eq!(agents_answer(&[], |_| None)["all_up"], json!(true), "no agent wanted running is nothing wrong");
     }
 
     #[test]
     fn the_agents_query_has_no_filter() {
-        assert_eq!(plan(&node(json!({ "query": "agents" })), &ExecutionScope::new()).unwrap(), Query::Agents);
+        let planned = |data| plan(&node(data), &ExecutionScope::new());
+        assert_eq!(planned(json!({ "query": "agents" })).unwrap(), Query::Agents(DEFAULT_IDLE_MINUTES));
+        assert_eq!(planned(json!({ "query": "agents", "idle_minutes": "5" })).unwrap(), Query::Agents(5));
+        assert!(planned(json!({ "query": "agents", "idle_minutes": -1 })).is_err());
     }
 }

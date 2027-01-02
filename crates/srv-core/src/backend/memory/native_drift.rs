@@ -32,7 +32,7 @@
 //! between one sweep and the next collapse into one detected version, and
 //! `source_detail` never guesses a `session_id` for a drift-detected write.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -76,10 +76,11 @@ pub fn owned_targets(mstore: &Store, owned: &OwnedAgents) -> Vec<(String, PathBu
 /// What the sweep knows across ticks about files that have a recorded history.
 #[derive(Default)]
 pub(crate) struct DeletionWatch {
-    /// Files this process has itself found on disk. Only one of these can be "deleted": a file with
-    /// history that this process never saw is one it cannot find (a directory resolved another way,
-    /// a store another channel filled), not one that was removed.
-    seen: HashSet<(String, String)>,
+    /// The folder each file was last found in by this process. Only a file gone from that folder is
+    /// "deleted": one never seen there is one this process cannot find (a directory resolved another
+    /// way, a store another channel filled, a new account's folder the note is not in yet), not one
+    /// that was removed.
+    seen: HashMap<(String, String), PathBuf>,
     /// Deletions already reported, so a file that stays gone is reported once, not every tick.
     reported: HashSet<(String, String)>,
 }
@@ -268,10 +269,10 @@ pub(crate) fn reconciliation_sweep_once(
         let key = (agent_id.clone(), filename.clone());
         if memory_dir.join(&filename).is_file() {
             watch.reported.remove(&key);
-            watch.seen.insert(key);
+            watch.seen.insert(key, memory_dir.clone());
             continue;
         }
-        if !watch.seen.contains(&key) {
+        if watch.seen.get(&key) != Some(memory_dir) {
             continue;
         }
         if watch.reported.insert(key) {
@@ -903,6 +904,21 @@ mod tests {
             None => std::env::remove_var("AGENTMUX_SHARED_DIR"),
         }
     }
+
+    /// An agent whose account changed looks at another folder. A note that is not in that one yet was not deleted.
+    #[tokio::test]
+    async fn a_note_missing_from_another_folder_is_not_reported_deleted() {
+        let tmp = tempfile::NamedTempFile::new().unwrap();
+        let id_store = Store::open_shared(tmp.path()).unwrap();
+        let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::fs::write(old.path().join("MEMORY.md"), "content").unwrap();
+        let (broker, client) = crate::test_support::broker_recording("agent:memory:changed:moved-agent");
+        let mut watch = DeletionWatch::default();
+        let at = |dir: &std::path::Path| vec![("moved-agent".to_string(), dir.to_path_buf())];
+        reconciliation_sweep_once(&at(old.path()), &id_store, &broker, &mut watch);
+        reconciliation_sweep_once(&at(new.path()), &id_store, &broker, &mut watch);
+        assert_eq!(client.received_events().len(), 1, "only the first sweep's write");
+    }
 }
 
 /// A channel starting beside a populated one (a headless start next to a desktop) shares the agent roster
@@ -911,34 +927,7 @@ mod tests {
 mod ownership_tests {
     use super::*;
     use crate::backend::memory::native_files::memory_dir_for_agent_by_id;
-    use std::sync::Mutex;
-
-    #[derive(Clone, Default)]
-    struct Capture(Arc<Mutex<Vec<u8>>>);
-    impl std::io::Write for Capture {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(buf);
-            Ok(buf.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Capture {
-        type Writer = Capture;
-        fn make_writer(&'a self) -> Capture {
-            self.clone()
-        }
-    }
-
-    /// Runs `f` and returns everything it logged, at every level.
-    fn logged(f: impl FnOnce()) -> String {
-        let out = Capture::default();
-        let subscriber = tracing_subscriber::fmt().with_writer(out.clone()).with_max_level(tracing::Level::TRACE).finish();
-        tracing::subscriber::with_default(subscriber, f);
-        let text = String::from_utf8(out.0.lock().unwrap().clone()).unwrap();
-        text
-    }
+    use crate::test_support::captured_log;
 
     /// One roster agent with a memory file already on disk and in the shared store's history, as the
     /// channel that runs it left them.
@@ -1005,7 +994,7 @@ mod ownership_tests {
         let (broker, client) = crate::test_support::broker_recording("agent:memory:changed:roster-b");
         let owned: OwnedAgents = Arc::new(HashSet::new);
         let pool = FsWatchPool::new();
-        let text = logged(|| {
+        let text = captured_log(|| {
             let targets = owned_targets(&mstore, &owned);
             assert!(targets.is_empty(), "no agent runs here, so no folder is looked at");
             let mut watch = DeletionWatch::default();
@@ -1063,7 +1052,7 @@ mod ownership_tests {
         let history = || id_store.agent_native_memory_version_list("was-mine", "notes.md").unwrap().len();
 
         let stopped: OwnedAgents = Arc::new(HashSet::new);
-        let text = logged(|| handle_fs_event(&event, &dir_to_agent, &stopped, &id_store, &broker));
+        let text = captured_log(|| handle_fs_event(&event, &dir_to_agent, &stopped, &id_store, &broker));
         assert_eq!(history(), 1, "nothing is recorded for it");
         assert!(client.received_events().is_empty() && text.is_empty(), "nothing is announced or logged: {text}");
 
@@ -1086,7 +1075,7 @@ mod ownership_tests {
         let owned: OwnedAgents = Arc::new(|| HashSet::from(["mine".to_string()]));
         let (broker, client) = crate::test_support::broker_recording("agent:memory:changed:mine");
         let mut watch = DeletionWatch::default();
-        let text = logged(|| {
+        let text = captured_log(|| {
             reconciliation_sweep_once(&owned_targets(&mstore, &owned), &id_store, &broker, &mut watch);
             reconciliation_sweep_once(&owned_targets(&mstore, &owned), &id_store, &broker, &mut watch);
         });
@@ -1095,7 +1084,7 @@ mod ownership_tests {
 
         // A file this process has seen and that is then removed is reported, once.
         std::fs::remove_file(dir.join("kept.md")).unwrap();
-        let text = logged(|| {
+        let text = captured_log(|| {
             for _ in 0..3 {
                 reconciliation_sweep_once(&owned_targets(&mstore, &owned), &id_store, &broker, &mut watch);
             }

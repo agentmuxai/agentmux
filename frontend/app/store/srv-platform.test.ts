@@ -6,11 +6,21 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const createBlock = vi.hoisted(() => vi.fn(async () => "block-1"));
+const createNewPaneBlock = vi.hoisted(() => vi.fn(async () => "block-1"));
 vi.mock("@/app/store/block-layout-actions", async (importOriginal) => ({
     ...(await importOriginal<typeof import("@/app/store/block-layout-actions")>()),
-    createBlock,
+    createNewPaneBlock,
 }));
+// The installer's one start goes to the server, from the tab the person is on.
+const resync = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("@/app/store/rpc-api", async (importOriginal) => {
+    const real = await importOriginal<typeof import("@/app/store/rpc-api")>();
+    return { ...real, RpcApi: { ...real.RpcApi, ControllerResyncCommand: resync } };
+});
+vi.mock("@/app/store/global", async (importOriginal) => {
+    const real = await importOriginal<typeof import("@/app/store/global")>();
+    return { ...real, atoms: { ...real.atoms, staticTabId: () => "tab-1" } };
+});
 
 import { museSandboxNote } from "@/app/view/agent/defaults/muse-sandbox-note";
 import { museSandboxBlocksCreate, museSandboxSetupNeeded, resetMuseSandboxForTest } from "@/app/view/agent/defaults/muse-sandbox-store";
@@ -26,7 +36,10 @@ import { currentPlatform } from "./toolchain-catalog";
 
 const server = (platform: string) => onSrvInfo({ version: "0.0.1", platform });
 
-beforeEach(() => createBlock.mockClear());
+beforeEach(() => {
+    createNewPaneBlock.mockClear();
+    resync.mockClear();
+});
 afterEach(() => {
     server("");
     setPlatform("darwin");
@@ -41,9 +54,10 @@ describe("a Windows browser on a Linux server", () => {
 
     it("runs a vendor's installer in the server's shell", async () => {
         expect(await runVendorInstaller(PROVIDERS.agy)).toBe(true);
-        expect(createBlock).toHaveBeenCalledWith({
+        expect(createNewPaneBlock).toHaveBeenCalledWith({
             meta: expect.objectContaining({ cmd: "/bin/sh", "cmd:args": ["-c", PROVIDERS.agy.unixInstallCommand] }),
         });
+        expect(resync).toHaveBeenCalledTimes(1);
         expect(currentPlatform()).toBe("linux");
     });
 

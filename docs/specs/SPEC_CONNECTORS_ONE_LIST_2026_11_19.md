@@ -218,6 +218,9 @@ Added after approval, from the operator's direction relayed on 2026-11-19: no su
 
 ### 4.10 Connect stays; Gmail, Calendar and Drive are three cards
 
+The three cards are replaced by one Google tile (`SPEC_CONNECTORS_ONE_TILE_PER_VENDOR_2026_12_27.md`); Connect staying on a
+connected card still holds.
+
 Added after approval, from the operator's direction on 2026-11-20: every sign-in connector gets the same Connect button; Gmail, Calendar and Drive each get their own; a person can connect several accounts, so the button generally stays; only AgentMux has one login.
 
 - **Connect stays once connected.** On every connector except AgentMux Cloud the card keeps a **Connect** button after it is connected. Its label for a screen reader is "Connect another <name> account". Pressing it opens the Connect section under the connector's accounts (§4.5.4); pressing it again closes the section. The chevron stays beside it, and clicking the card still opens its accounts.

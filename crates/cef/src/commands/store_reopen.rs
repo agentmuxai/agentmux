@@ -4,7 +4,7 @@
 //! "Restart now" for a Microsoft Store update that is downloaded (task #2514): AgentMux is closed for the Store's
 //! swap and has to be opened again afterwards.
 //!
-//! What the first real run on Area54 (2026-11-12) showed: the Store asks through its own window, Windows then closes
+//! What the first real run on Atrium (2026-11-12) showed: the Store asks through its own window, Windows then closes
 //! the running app for servicing (the session snapshot was flushed), swaps the package in about ten seconds, and does
 //! not open the app again: `RegisterApplicationRestart` (the launcher's) did not fire. So something outside the
 //! package has to open it, once the swap is done.

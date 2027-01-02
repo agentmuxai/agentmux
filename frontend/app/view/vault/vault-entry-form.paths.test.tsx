@@ -103,6 +103,7 @@ const entry = (over: Partial<VaultEntryInfo> = {}): VaultEntryInfo => ({
 const req = (over: Partial<VaultRequest> = {}): VaultRequest => ({
     id: "r1",
     agent: "Clamk",
+    agent_uid: "",
     kind: "api-key",
     label: "Stripe key",
     why: "to open the invoices",
@@ -870,13 +871,11 @@ describe("the note before the first save", () => {
         expect(note.classList.contains("vault-prompt-note")).toBe(true);
     });
 
-    it("tells Linux about the keyring", () => {
+    it("says nothing on Linux, where a save asks nothing", () => {
         h.platform = "linux";
         h.entries = [];
         mountNew();
-        expect(screen.getByRole("note").textContent).toBe(
-            "Saving creates your Vault key: if your keyring is locked, your desktop asks for its password."
-        );
+        expect(screen.queryByRole("note")).toBeNull();
     });
 
     it("shows it while the list has not loaded", () => {

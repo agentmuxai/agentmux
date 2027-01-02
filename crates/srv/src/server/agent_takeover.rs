@@ -34,6 +34,7 @@ use crate::backend::agent_admission;
 use crate::backend::blockcontroller;
 use crate::backend::obj::{self, Block};
 use crate::sagas::pending_shutdown::Action;
+use crate::sagas::return_typed;
 
 /// How long the holder lets a turn in flight finish before killing it.
 const RELEASE_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
@@ -112,8 +113,8 @@ pub(super) async fn take_over(state: &AppState, caller: Option<&super::caller::C
     crate::muxbus::wan_lease::forget_elsewhere(&name).await;
     // ...and take the relay lease now. A holder older than #3899 answers the
     // release but keeps renewing the lease for as long as it runs, so the new
-    // pane would be fenced seconds after starting (narko 2026-09-27; see
-    // docs/investigations/INVESTIGATION_TAKE_OVER_OLD_HOLDER_RELAY_LEASE_2026_09_27.md).
+    // pane would be fenced seconds after starting (niche 2026-09-27; see
+    // INVESTIGATION_TAKE_OVER_OLD_HOLDER_RELAY_LEASE_2026_09_27).
     // Unknown (no MuxBus session, an unreachable relay) fails open as before.
     match crate::muxbus::cloud_subscriber::take_over_lease_now(&state.id_store, &state.http_client, &name).await {
         crate::muxbus::wan_lease::Outcome::HeldElsewhere(where_) => {
@@ -228,14 +229,12 @@ pub(super) async fn handle_agent_release(
             .collect();
         let settled = wait_for_user(&asked).await;
         released = settled.iter().filter(|s| **s == "shut_down").count();
-        if settled.contains(&"kept_by_user") {
-            let who = if req.agent.trim().is_empty() { "this agent" } else { req.agent.trim() };
-            let error = format!("The user of the AgentMux instance running {who} chose to keep it running there.");
-            return (StatusCode::CONFLICT, Json(json!({ "error": error }))).into_response();
+        if let Some(refusal) = not_let_go(&settled, &req.agent) {
+            return refusal;
         }
     }
     // The relay may still see this srv as the holder — even with no pane
-    // running it: a subscription that outlived its panes (charlie,
+    // running it: a subscription that outlived its panes (chamber,
     // 2026-09-26) renews the WAN lease every tick. Let go of it now, and
     // before answering, so the requester's retry can claim the lease.
     //
@@ -303,10 +302,11 @@ pub(crate) fn release_block(state: &AppState, block_id: &str, to: &str) -> Resul
     if !uid.is_empty() {
         agent_admission::hold_after_handover(&uid, to);
     }
-    let released = ctrl
-        .as_any()
-        .downcast_ref::<blockcontroller::persistent::PersistentSubprocessController>()
-        .is_some_and(|p| p.release_to_other_instance(std::time::Instant::now() + RELEASE_GRACE));
+    let persistent = ctrl.as_any().downcast_ref::<blockcontroller::persistent::PersistentSubprocessController>();
+    // The stop empties its queue. The other instance has a message box of its own, so the words stay in this pane's.
+    let waiting = persistent.filter(|p| p.can_release()).map(|_| return_typed::take_queued(block_id)).unwrap_or_default();
+    let released = persistent.is_some_and(|p| p.release_to_other_instance(std::time::Instant::now() + RELEASE_GRACE));
+    return_typed::hand_over(&state.mstore, &state.event_bus, &state.broker, &uid, block_id, block_id, waiting);
     if !released {
         if !uid.is_empty() {
             agent_admission::clear_handover_hold(&uid);
@@ -328,6 +328,20 @@ pub(crate) fn release_block(state: &AppState, block_id: &str, to: &str) -> Resul
     );
     surface_failure(state, block_id, &reason);
     Ok(())
+}
+
+/// The answer to a takeover the person here has not let through: they kept the agent, or its countdown still runs
+/// (srv starts one again after standing still), so they still can and nothing of it is let go of yet.
+fn not_let_go(settled: &[&str], agent: &str) -> Option<Response> {
+    let who = if agent.trim().is_empty() { "this agent" } else { agent.trim() };
+    let error = if settled.contains(&"kept_by_user") {
+        format!("The user of the AgentMux instance running {who} chose to keep it running there.")
+    } else if settled.contains(&"pending") {
+        format!("The AgentMux instance running {who} has not stopped it yet: its countdown is still running there. Try again once it has ended.")
+    } else {
+        return None;
+    };
+    Some((StatusCode::CONFLICT, Json(json!({ "error": error }))).into_response())
 }
 
 /// Wait for the user to decide on each request (their override window, then the release itself); each one's
@@ -372,7 +386,7 @@ pub(crate) fn surface_classified_failure(state: &AppState, block_id: &str, failu
 }
 
 /// Who holds `agent` per the relay, when no local lease or running
-/// instance does. Charlie 2026-09-26: a same-computer instance (another
+/// instance does. Chamber 2026-09-26: a same-computer instance (another
 /// channel) held only the relay lease, and Take over looked nowhere else,
 /// answered `released: false`, and the pane was refused again.
 #[derive(Debug, PartialEq, Eq)]
@@ -439,7 +453,7 @@ mod tests {
         assert_eq!(f.title, "Taken over by another AgentMux instance");
     }
 
-    // Charlie 2026-09-26: the relay said 0.57.6 on the same computer held
+    // Chamber 2026-09-26: the relay said 0.57.6 on the same computer held
     // Opaz, but Take over only looked at the local lease file and running
     // instances, found nobody, answered `released: false` and did nothing.
     #[test]

@@ -31,7 +31,7 @@ pub struct Handler {
     /// (a respawn). Empty for blocks the server has no row for (quick-launch
     /// panes, PTY shells), which are then reachable by name only.
     uid_to_block: HashMap<String, String>,
-    block_to_uid: HashMap<String, String>,
+    pub(super) block_to_uid: HashMap<String, String>,
     /// A stored agent's UID → the reserved names it had when srv started, which it keeps (`reserved_names::kept_names`).
     pub(super) reserved_kept: HashMap<String, Vec<String>>,
     /// Lowercased name → every block bound to it. A name may hold several
@@ -49,6 +49,7 @@ pub struct Handler {
     /// When set, it is tried before the PTY keystroke path so messages reach (and
     /// steer) agents that have no terminal. See `set_message_sender`.
     pub(super) message_sender: Option<MessageSender>,
+    pub(super) copy_keeper: Option<super::queued_copy::CopyKeeper>,
     /// Queries a resolved delivery target's own live identity before
     /// delivering, as a check independent of this handler's own
     /// `uid_to_block` / `name_to_blocks` registry. See
@@ -63,11 +64,9 @@ pub struct Handler {
     /// otherwise always fail once the display binding has moved on
     /// post-rename. See `NameBindings::stable`.
     stable_agent_identity_confirmer: Option<AgentIdentityConfirmer>,
-    /// The route form of the display name the block's own agent record has NOW (looked up by the UID the pane
-    /// carries), a third source for the same check. The controller's live id is captured from the spawn env, which
-    /// carries the stable slug, and is refreshed only by a registration or a turn: a renamed agent whose pane was
-    /// respawned and is idle (so no turn has refreshed it) answers its old slug there, and a message to its
-    /// current name was refused as an identity mismatch, which never starts the turn that would have refreshed it.
+    /// The display name the pane's agent record has now, as a route name: a third source for the same check. After a rename and a
+    /// respawn, an idle controller still answers the old slug until a turn refreshes it, and a message to the new name, refused
+    /// as a mismatch, would never start that turn.
     display_identity_confirmer: Option<AgentIdentityConfirmer>,
     /// Identity M2: backed by `Controller::stable_agent_uid()`. Consulted
     /// ONLY when the target resolved by UID, and `None` is "unverifiable"
@@ -87,14 +86,13 @@ pub struct Handler {
     /// Tries an unbound name as a display name's route or a former name (`former_slug.rs`).
     alias_resolvers: former_slug::AliasResolvers,
     pub(super) audit_log: Vec<AuditLogEntry>,
-    /// The UID of the delivery in flight
-    /// (`InjectionRequest::audit_source_uid`), copied onto every audit entry
-    /// it writes. Set and restored around one `inject_message_inner` call,
-    /// under this handler's mutex, so no other delivery can see it.
+    pub(super) heard: super::heard::Heard,
+    /// The UID of the delivery in flight (`InjectionRequest::audit_source_uid`),
+    /// copied onto every audit entry it writes. Set and restored around one
+    /// `inject_message_inner` call, under this handler's mutex, so no other delivery can see it.
     pub(super) delivery_source_uid: String,
-    /// The WAN verdict of the delivery in flight (W3-S audit), copied onto
-    /// its audit entries. Same set-and-restore discipline as
-    /// `delivery_source_uid`.
+    /// The WAN verdict of the delivery in flight (W3-S audit), copied onto its
+    /// audit entries. Same set-and-restore discipline as `delivery_source_uid`.
     pub(super) delivery_wan: Option<super::types::WanAudit>,
     /// The LAN-claimed UID of the delivery in flight (identity M4d-6), same
     /// set-and-restore discipline.
@@ -178,6 +176,7 @@ impl Handler {
             agent_info: HashMap::new(),
             input_sender: None,
             message_sender: None,
+            copy_keeper: None,
             agent_identity_confirmer: None,
             stable_agent_identity_confirmer: None,
             display_identity_confirmer: None,
@@ -185,6 +184,7 @@ impl Handler {
             block_liveness: None,
             alias_resolvers: Default::default(),
             audit_log: Vec::with_capacity(AUDIT_LOG_MAX),
+            heard: Default::default(),
             delivery_source_uid: String::new(),
             delivery_wan: None,
             delivery_lan_claimed_uid: String::new(),
@@ -259,17 +259,8 @@ impl Handler {
         )
     }
 
-    /// [`register_agent`], recording the registering persistent-controller
-    /// spawn's process-wide registration nonce
-    /// (`AgentRegistration::registration_nonce`) so its own exit-handler
-    /// can later compare-and-remove ([`unregister_block_if_nonce`])
-    /// instead of blindly wiping a fallback respawn's fresh registration
-    /// (issue #2363).
-    ///
-    /// `alias`, if given, becomes the block's *stable* name binding
-    /// ([`NameBindings::stable`]): kept when a later call replaces the
-    /// display binding, so a jekt addressed to `AGENTMUX_AGENT_ID` still
-    /// resolves after the display name has moved on post-rename.
+    /// [`register_agent`] with the nonce of the spawn that registers, for [`unregister_block_if_nonce`] (#2363). `alias` becomes
+    /// the block's stable name ([`NameBindings::stable`]): a message to `AGENTMUX_AGENT_ID` still arrives after a rename.
     #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     pub fn register_agent_with_nonce(
         &mut self,
@@ -290,25 +281,12 @@ impl Handler {
         )
     }
 
-    /// The full registration (identity M2, spec §4.4.2): `display` is the
-    /// block's display binding, `stable` its stable binding (set or kept),
-    /// `uid` its identity when the caller knows it, and `no_uid_counter` the
-    /// §9.2 counter to bump when it does not.
-    ///
-    /// **Eviction is by identity, never by name:**
-    /// - `uid` already registered on another block → that block is evicted
-    ///   entirely (a respawn).
-    /// - a name already held by another block is left alone **unless**
-    ///   neither block has a UID — that case keeps today's name eviction
-    ///   exactly, and is counted.
-    /// - a block that has a UID keeps it when re-registered without one
-    ///   (sticky — a transient row miss on the presence path must not drop a
-    ///   live block out of `uid_to_block`); a block without one is upgraded
-    ///   in place when a later registration supplies one.
-    // Eight parameters because the three identity facets (display, stable,
-    // uid) plus the counter site are each optional independently; bundling
-    // them would move the same eight names into a struct literal at every
-    // call site without making any of them clearer.
+    /// The full registration: `display` and `stable` are the block's names, `uid` its identity when known, `no_uid_counter` what to
+    /// count when it isn't. When another block already has one of them:
+    /// - a `uid` that another block has: that block goes (a respawn);
+    /// - a name that another block has: both stay, unless neither has a uid;
+    /// - a block that has a uid keeps it when it registers again without one, because one failed read must not lose a live agent.
+    // Eight parameters: each is optional on its own, and a struct would only move the same names to every call.
     #[allow(clippy::too_many_arguments)]
     pub fn register_agent_full(
         &mut self,
@@ -410,9 +388,7 @@ impl Handler {
         }
 
         // 4. Replace the display binding; set or keep the stable one.
-        let stable_final: Option<String> = stable
-            .map(str::to_string)
-            .or_else(|| prev.as_ref().and_then(|p| p.stable.clone()));
+        let stable_final: Option<String> = stable.map(str::to_string).or_else(|| prev.as_ref().and_then(|p| p.stable.clone()));
         if let Some(prev) = &prev {
             for key in prev.keys() {
                 self.unbind_name(&key, block_id);
@@ -432,6 +408,7 @@ impl Handler {
         if let Some(u) = &effective_uid {
             self.uid_to_block.insert(u.clone(), block_id.to_string());
             self.block_to_uid.insert(block_id.to_string(), u.clone());
+            super::held_notes::adopt_waiting(u, block_id);
         }
 
         let now = now_unix_millis();
@@ -536,16 +513,9 @@ impl Handler {
         crate::backend::agent_resolve::record_uid_fallback("registry.swept_dead");
     }
 
-    /// Read-only name resolution shared by [`get_agent`] and
-    /// [`lookup_by_name`]: `Ok(Some(block))` for a UID hit or a name held
-    /// by exactly one live block, `Ok(None)` for nothing, `Err(blocks)` for
-    /// a name several live blocks hold. Liveness is consulted **only when
-    /// the name is contested** (spec §4.4.4 Q9): an uncontested registration
-    /// is never second-guessed, so a block that is momentarily between
-    /// controllers (a `resync_controller` replace, or a frontend register
-    /// that beats the resync) is not answered as "not found" — which would
-    /// forward a purely local miss to other instances. A former slug answers
-    /// only when `former` (a delivery target, never a name that acts).
+    /// The one block a UID or name means; `Err` with the blocks when several live ones have the name. Whether a block is alive is
+    /// asked only then: one that is between two controllers must not read as not found, which would forward a message for it to
+    /// other instances. A former slug answers only with `former`, for a delivery.
     fn read_resolve(&self, target: &str, former: bool) -> Result<Option<String>, Vec<String>> {
         if let Some(block) = self
             .uid_to_block
@@ -694,23 +664,9 @@ impl Handler {
         out
     }
 
-    /// Unregister by block ID **only if** the current registration was
-    /// written by the spawn with `expected_nonce` — a
-    /// compare-and-remove for persistent-controller exit-handlers (issue
-    /// #2363: the handler's `is_current_generation` gate is read once,
-    /// while a fallback respawn re-registers on a parallel task; an
-    /// unconditional [`unregister_block`] here could wipe the NEW spawn's
-    /// registration, leaving the live agent invisible to Tier-1 delivery
-    /// with nothing left to re-register it). The nonce is process-wide
-    /// unique, so the guard also holds across controller replacement
-    /// (`resync_controller` — codex P1 on PR #2500), where a
-    /// controller-local generation would restart at 1 and collide. Runs
-    /// atomically under the handler's own lock (via the outer wrapper).
-    /// A registration with no recorded nonce (0 — HTTP/PTY paths) is
-    /// never removed by this variant: leaving a stale entry to the TTL
-    /// sweep is strictly safer than deleting a live one.
-    ///
-    /// Returns true if the registration was ours and was removed.
+    /// Unregisters the block only if the spawn `expected_nonce` registered it; `true` when it did. A dying spawn's cleanup runs
+    /// beside the respawn that replaces it, and could remove the new registration, which nothing makes again (#2363). A
+    /// registration with no nonce (0) stays for the sweep: a stale one does less harm than a live one removed.
     pub fn unregister_block_if_nonce(&mut self, block_id: &str, expected_nonce: u64) -> bool {
         let Some(info) = self.agent_info.get(block_id) else {
             return false;
@@ -772,6 +728,15 @@ impl Handler {
     /// path, audited as `held_delivered` (or `held_retry` on failure).
     pub fn inject_held(&mut self, req: InjectionRequest) -> InjectionResponse {
         self.inject_message_inner(req, Some("held_delivered"), Some("held_retry"))
+    }
+
+    /// [`Self::inject_held`] for a row that goes ahead of a message being sent now: neither limited nor counted, so that
+    /// one has what it would have had. Such rows were taken in earlier, and each send brings only a few.
+    pub fn inject_held_ahead(&mut self, req: InjectionRequest) -> InjectionResponse {
+        let kept = std::mem::replace(&mut self.rate_limiter, RateLimiter::new(RATE_LIMIT_MAX));
+        let response = self.inject_held(req);
+        self.rate_limiter = kept;
+        response
     }
 
     /// Get agent registration by block ID.
@@ -846,9 +811,9 @@ impl Handler {
 
         let request_id = self.prepare_request(&mut req);
 
-        // Rate limit check
-        if !self.rate_limiter.check() {
-            return deliver_steps::early_refusal(request_id, None, "rate limit exceeded".to_string(), now);
+        // Too many at once, or something no agent is ever given.
+        if let Some(why) = deliver_steps::refused_outright(&mut self.rate_limiter, &req.message) {
+            return deliver_steps::early_refusal(request_id, None, why, now);
         }
 
         // Validate agent ID; a display name as the target means its route name.
@@ -891,8 +856,8 @@ impl Handler {
         // the marker itself also needs to distinguish `None` ("never
         // checked," e.g. a Slack-bridge message) from `Some(true)`
         // ("actually verified") rather than collapsing both to the same
-        // label — see `wrap_jekt_message`'s doc comment.
-        let body = super::sanitize::with_wan_pin_note(&sanitized, delivery_tier, &req);
+        // label — see `sanitize::jekt_trust`.
+        let body = super::sanitize::with_body_notes(&sanitized, delivery_tier, &req);
         let sender = crate::backend::turn_gate_send::Sender::of(self, &self.delivery_source_uid); // a sender that needs the person says so in its marker
         let wrapped = sender.wrap(Marker::from_request(&req, &body, effective_tier, requires_stop, &request_id).wrap());
 
@@ -933,38 +898,13 @@ impl Handler {
         response
     }
 
-    /// Deliver one of srv's own `[AgentMux]` system notes to `target_agent`
-    /// now, which starts a turn if none is running; an informational note
-    /// waits for the next one instead (`held_notes`). Not a jekt: no marker
-    /// block, tier or trust label, because nothing but srv wrote the text,
-    /// and no jekt or forwarded text can carry the marker
-    /// (`sanitize::neutralize_markers`).
-    /// Routed like a jekt: the controller's structured channel, else
-    /// keystrokes. Audited as `system_note` from `agentmux`.
-    pub fn deliver_system_note(&mut self, target_agent: &str, text: &str) -> Result<(), String> {
-        let block_id = self.note_target(target_agent)?;
-        let result = self.send_to_block(&block_id, text);
-        let request_id = uuid::Uuid::new_v4().to_string();
-        self.log_audit(
-            Some("agentmux"),
-            target_agent,
-            &block_id,
-            text,
-            result.is_ok(),
-            result.as_ref().err().map(String::as_str),
-            &request_id,
-            Some("system_note"),
-            None,
-        );
-        result
-    }
-
     /// `text` to `block_id` the way a jekt goes: structured when the
-    /// controller takes it, else typed and submitted.
-    fn send_to_block(&self, block_id: &str, text: &str) -> Result<(), String> {
+    /// controller takes it, else typed and submitted. `false` when the controller holds it for later.
+    pub(super) fn send_to_block(&self, block_id: &str, text: &str) -> Result<bool, String> {
         if let Some(deliver) = &self.message_sender {
             match deliver(block_id, text, &[], &crate::backend::message_origin::MessageOrigin::system(), None)? {
-                SenderDelivery::Delivered | SenderDelivery::Deferred => return Ok(()),
+                SenderDelivery::Delivered => return Ok(true),
+                SenderDelivery::Deferred => return Ok(false),
                 SenderDelivery::Pty => {}
             }
         }
@@ -980,7 +920,7 @@ impl Handler {
                 }
             });
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Get audit log entries, most recent first.
@@ -1104,6 +1044,11 @@ impl ReactiveHandler {
         self.inner.lock().set_message_sender(sender);
     }
 
+    /// Who keeps the disk copy of a queued message.
+    pub fn set_copy_keeper(&self, keeper: super::queued_copy::CopyKeeper) {
+        self.inner.lock().copy_keeper = Some(keeper);
+    }
+
     pub fn set_agent_identity_confirmer(&self, confirmer: AgentIdentityConfirmer) {
         self.inner
             .lock()
@@ -1157,8 +1102,7 @@ impl ReactiveHandler {
         )
     }
 
-    /// [`try_register_agent_with_nonce`]'s full-identity form — same
-    /// non-blocking, bounded-retry lock discipline, for the spawn path.
+    /// [`Self::register_agent_full`] for a spawn, which must not wait for the lock: see `try_lock_bounded`.
     #[allow(clippy::too_many_arguments)]
     pub fn try_register_agent_full(
         &self,
@@ -1187,8 +1131,12 @@ impl ReactiveHandler {
         self.inner.lock().names_for_block(block_id)
     }
 
-    /// Bounded `try_lock`, shared by the spawn-path entry points — see
-    /// [`try_register_agent_with_nonce`]'s doc comment for the reasoning.
+    /// The lock, or an error after a few short tries. A spawn can run on the thread that already holds it (a delivery that starts
+    /// its agent): waiting there would lock the handler for ever
+    /// (docs/incident/INCIDENT_2026_09_07_BACKEND_UPTIME_TIMER_FROZEN.md), and that agent is registered already.
+    ///
+    /// The tries are for another thread, which holds the lock for microseconds. Not trying again there could leave a live agent
+    /// registered nowhere, as not every caller of `spawn_process` repairs it (#3084).
     fn try_lock_bounded(&self) -> Result<std::sync::MutexGuard<'_, Handler>, String> {
         const MAX_ATTEMPTS: u32 = 5;
         const RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(2);
@@ -1246,53 +1194,8 @@ impl ReactiveHandler {
             .register_agent_with_nonce(agent_id, block_id, tab_id, registration_nonce, alias)
     }
 
-    /// Like [`register_agent_with_nonce`], but never blocks indefinitely: if
-    /// the lock is still held after a short bounded retry
-    /// (`try_lock_bounded`), this returns an error instead of
-    /// waiting for it. Test-only; the spawn path uses the full-identity
-    /// form, [`Self::try_register_agent_full`], which shares this
-    /// reasoning.
-    ///
-    /// The case that matters is this exact call running on the same OS
-    /// thread as an in-flight `inject_message` — the reactive-delivery spawn
-    /// fallback (`bootstrap/delivery.rs`'s `install_agent_turn_delivery`) runs a
-    /// respawn synchronously on the injecting thread via `block_in_place`,
-    /// and that respawn's own auto-registration
-    /// (`PersistentSubprocessController::spawn_process`) used to re-lock this
-    /// same non-reentrant `Mutex<Handler>` two modules away from the
-    /// call site `TurnRegistration::Skip` actually guards — permanently
-    /// deadlocking the reactive handler process-wide (every persistent
-    /// agent's first message after an idle period, or after any srv
-    /// restart). See `docs/incident/INCIDENT_2026_09_07_BACKEND_UPTIME_TIMER_FROZEN.md`.
-    ///
-    /// Skipping in that case loses nothing: `inject_message` only reaches
-    /// the spawn fallback after resolving `target_agent` through
-    /// `resolve_target` (the `uid_to_block` / `name_to_blocks` registry),
-    /// so this exact agent/block pair is registered BY
-    /// CONSTRUCTION before this call is ever reached on that path — the
-    /// same "redundant, not just deadlock-prone" reasoning documented on
-    /// `TurnRegistration::Skip` for the sibling re-lock it guards.
-    ///
-    /// Genuine cross-thread contention is a real, separate risk this
-    /// method does not get to treat as harmless: `respawn_once_for_
-    /// leftover_queue` and other internal callers reach `spawn_process`
-    /// directly, with no `run_agent_turn` `Register`-tail behind them to
-    /// repair a skip — a losing race there can leave a live respawned
-    /// agent unregistered and unreachable until a human intervenes via
-    /// the UI (#3084). The retry loop in `try_lock_bounded`
-    /// exists for exactly that case: a same-thread reentrant call can
-    /// never succeed no matter how many times it retries (nothing on
-    /// that call stack can release the lock), but ordinary cross-thread
-    /// contention — a few HashMap reads under the same lock elsewhere,
-    /// typically microseconds — very likely clears within the retry
-    /// budget. See the comment in this method's body for the full reasoning.
-    ///
-    /// A skip's caller (`spawn_process`) is also responsible for not
-    /// trusting `registration_nonce` as this spawn's exit-time cleanup
-    /// key when the call returns `Err` here — the registration this
-    /// skip left in place (if any) still belongs to whichever nonce is
-    /// actually on record, not to this spawn's own unwritten one. See
-    /// `spawn_process`'s handling of `try_register_agent_full`'s `Err` arm.
+    /// [`register_agent_with_nonce`] through `try_lock_bounded`. Only for tests; a spawn uses
+    /// [`Self::try_register_agent_full`]. After an `Err` any registration there is another spawn's, with that one's nonce.
     #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     pub fn try_register_agent_with_nonce(
         &self,
@@ -1302,24 +1205,6 @@ impl ReactiveHandler {
         registration_nonce: u64,
         alias: Option<&str>,
     ) -> Result<(), String> {
-        // Bounded retry, not a single attempt (#3084): the spawn-path
-        // registration (`PersistentSubprocessController::spawn_process`'s
-        // auto-registration, via `try_register_agent_full`, which shares
-        // `try_lock_bounded`) is shared by every caller that spawns a
-        // process — including `respawn_once_for_leftover_queue`, which
-        // calls `spawn_process` directly with no `run_agent_turn`
-        // `Register`-tail to repair a skip. A single `try_lock` cannot
-        // tell "the SAME thread already holds this lock" (the reentrant
-        // deadlock this method exists to avoid — retrying never helps,
-        // nothing on this call stack can release it) apart from "a
-        // DIFFERENT thread holds it briefly for an unrelated op" (e.g.
-        // `list_agents()` — a few HashMap reads, typically microseconds).
-        // Retrying costs the reentrant case a few bounded, wasted
-        // milliseconds and still correctly returns `Err`; it costs the
-        // ordinary-contention case nothing in the near-universal case
-        // where the next attempt lands after the brief holder is done —
-        // "bounded stalling beats silent loss", the same tradeoff
-        // `bootstrap/delivery.rs`'s `block_in_place` fallback already makes.
         let mut guard = self.try_lock_bounded()?;
         guard.register_agent_with_nonce(agent_id, block_id, tab_id, registration_nonce, alias)
     }
@@ -1379,26 +1264,8 @@ impl ReactiveHandler {
             .cloned()
     }
 
-    /// Non-blocking counterpart to [`get_agent_by_block`], for the one
-    /// caller that can be running on a thread already holding this lock:
-    /// `spawn_process`'s handling of a skipped registration
-    /// (`try_register_agent_with_nonce` returning `Err`).
-    ///
-    /// reagent P0 on PR #3084 (caught twice — the fix for the P1 nonce-leak
-    /// finding introduced this exact regression on its first attempt): that
-    /// fix originally called the plain, blocking [`get_agent_by_block`]
-    /// from inside the skip arm. In the routine reentrant case — the same
-    /// thread already holds `self.inner` via an in-flight `inject_message`
-    /// — that blocking `.lock()` reproduces INCIDENT_2026_09_07's exact
-    /// permanent self-deadlock, on the very thread `try_register_agent_
-    /// with_nonce`'s own retry-then-fail was designed to protect. Same
-    /// bounded-retry reasoning as that method: a same-thread reentrant call
-    /// can never succeed (nothing on this call stack releases the lock) and
-    /// correctly returns `None` after exhausting the budget — the caller's
-    /// nonce-leak mitigation simply doesn't apply in that sub-case, which is
-    /// a strict improvement on the pre-this-PR baseline (no cleanup, but no
-    /// deadlock either), not a regression. Ordinary cross-thread contention
-    /// gets a real chance to succeed, same as the sibling method.
+    /// [`get_agent_by_block`] for a caller whose thread may hold the lock already (`spawn_process`, after a registration it had to
+    /// skip): waiting would lock the handler for ever, as at `try_lock_bounded`. `None` also when the lock stayed busy.
     pub fn try_get_agent_by_block(&self, block_id: &str) -> Option<AgentRegistration> {
         const MAX_ATTEMPTS: u32 = 5;
         const RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(2);
@@ -1438,6 +1305,13 @@ impl ReactiveHandler {
         resp
     }
 
+    /// See [`Handler::inject_held_ahead`].
+    pub fn inject_held_ahead(&self, req: InjectionRequest) -> InjectionResponse {
+        let resp = self.inner.lock().inject_held_ahead(req);
+        self.after_delivery(&resp);
+        resp
+    }
+
     /// See [`Handler::has_uid_registration`].
     pub fn has_uid_registration(&self, uid: &str) -> bool {
         self.inner.lock().has_uid_registration(uid)
@@ -1452,19 +1326,9 @@ impl ReactiveHandler {
         self.inner.lock().get_audit_log(limit)
     }
 
-    /// Records an action that isn't a jekt injection (fleet bulk-stop,
-    /// pane-lifecycle close/etc., an AWS credential grant, a seat change, a rename: callers in
-    /// `crates/srv/src/server/app_api/`) into the SAME audit ring buffer, as an action row
-    /// (`action_audit.rs`): who did it, what (`action`, e.g. `"fleet.bulk-stop"`, `"pane.close"`),
-    /// to what and how it went, with no byte count (`SPEC_MULTI_AGENT_FLEET_CONTROL_2026_08_20.md`
-    /// §6); `target_agent` is the
-    /// resolved agent name for `block_id` when known, else `block_id` itself
-    /// (an unregistered/already-stopped block has no agent to name).
-    ///
-    /// `reason`: an optional caller-supplied free-text note (e.g.
-    /// `ClosePane`'s `reason` field, SPEC_AGENT_PANE_LIFECYCLE_CONTROL_2026_09_10.md
-    /// §5.2). `None` for every pre-existing caller (`FleetBulkStop` has no
-    /// such field today) — purely additive, no behavior change for them.
+    /// Records an action that is no message (a stop, a pane closed, a credential given, a seat, a rename) in the same audit ring:
+    /// who did it, what (`"pane.close"`), to what and how it went (`action_audit.rs`). `target_agent` is written as the caller
+    /// gives it. `reason` is the caller's own note, where it has one.
     #[allow(clippy::too_many_arguments)]
     pub fn log_fleet_action_audit(
         &self,

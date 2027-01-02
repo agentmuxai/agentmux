@@ -45,6 +45,15 @@
     }
   },
   {
+    "event": "agent-words-returned",
+    "payloadTs": {
+      "imports": [
+        "WordsReturnedEvent"
+      ],
+      "name": "WordsReturnedEvent"
+    }
+  },
+  {
     "event": "agent:endpoint-notice",
     "payloadTs": {
       "imports": [
@@ -972,6 +981,15 @@
         "ProtocolFrame"
       ],
       "name": "ProtocolFrame"
+    }
+  },
+  {
+    "event": "packs:changed",
+    "payloadTs": {
+      "imports": [
+        "PacksChangedEvent"
+      ],
+      "name": "PacksChangedEvent"
     }
   },
   {

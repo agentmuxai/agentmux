@@ -200,7 +200,7 @@ impl SubprocessController {
                 }
             }
             // The first queued message takes the lock back through the launch.
-            let first = ctrl.inner.lock().unwrap().pending_messages.pop_front();
+            let first = super::pop_runnable(&mut ctrl.inner.lock().unwrap().pending_messages);
             if holding {
                 ctrl.unlock_run();
             }

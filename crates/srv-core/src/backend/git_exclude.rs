@@ -51,8 +51,8 @@ pub fn keep_own_files_out_of_git(work_dir: &Path) {
     }
 }
 
-/// Takes the entries for `names` off the exclude list again: the files are the person's now, and git shows them. Only
-/// in a list AgentMux has added to.
+/// Takes the entries for `names` off the exclude list again: the files are the person's now, and git shows them. A line
+/// above AgentMux's comment is the person's and stays. One they wrote below it can't be told from AgentMux's, and goes.
 pub fn show_to_git(work_dir: &Path, names: &[&str]) {
     let Some((exclude, patterns)) = entries_for(work_dir, names) else {
         return;
@@ -82,17 +82,21 @@ fn remove_patterns(exclude: &Path, patterns: &[String]) -> std::io::Result<()> {
         return Ok(());
     }
     let existing = fs::read_to_string(exclude)?;
-    if !existing.lines().any(|l| l == COMMENT) {
-        return Ok(());
-    }
+    // AgentMux adds its lines after its comment: one above the comment is the person's, even when it says the same.
+    let mut after_comment = false;
     let kept: String = existing
         .split_inclusive('\n')
-        .filter(|line| !patterns.iter().any(|p| line.trim_end() == p.as_str()))
+        .filter(|line| {
+            let added = after_comment && patterns.iter().any(|p| line.trim_end() == p.as_str());
+            after_comment |= line.trim_end() == COMMENT;
+            !added
+        })
         .collect();
     if kept == existing {
         return Ok(());
     }
-    fs::write(exclude, kept)
+    // The list is the person's: a write cut off halfway must not cost them the rest of it.
+    crate::registry::atomic::rewrite_atomic(exclude, kept.as_bytes())
 }
 
 /// The repository root above `work_dir` (or `work_dir` itself) and the path of its `info/exclude`.

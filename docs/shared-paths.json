@@ -109,6 +109,7 @@
         "crates/srv/src/server/reactive.rs",
         "crates/srv/src/server/reactive/channel_v2.rs",
         "crates/srv/src/server/reactive/forward_tiers.rs",
+        "crates/srv/src/server/reactive/moved_sender.rs",
         "crates/srv/src/server/reactive/registration_flags.rs",
         "crates/srv/src/server/work_done.rs"
       ],
@@ -159,12 +160,13 @@
       "name": "browser bookmarks, profiles and start page",
       "paths": [
         "browser-bookmarks.json",
+        "browser-bookmarks.json.lock",
         "browser-profiles.json",
         "browser-start-page.json"
       ],
       "why": "A person's bookmarks and browser profiles are the same in every install.",
       "gate": "None.",
-      "lock": "Written to a temporary file and renamed; srv-writers across versions.",
+      "lock": "Written to a temporary file and renamed; browser-bookmarks.json.lock, an OS file lock, spans each change of the bookmarks; srv-writers across versions.",
       "users": [
         "crates/srv-core/src/backend/bookmarks_store.rs",
         "crates/srv-core/src/backend/browser_profiles_store.rs",
@@ -229,6 +231,20 @@
         "crates/srv-core/src/backend/cli_uv.rs",
         "crates/srv-core/src/backend/cli_prune.rs",
         "crates/srv/src/server/install_task.rs"
+      ],
+      "scope": "host"
+    },
+    {
+      "name": "toolchain files",
+      "paths": [
+        "toolchain.json",
+        "toolchain.lock"
+      ],
+      "why": "Which provider CLI versions exist and which are withdrawn is the same for every version and channel, and what was withdrawn or revoked has to outlive an upgrade. It holds signed public files, no user state (SPEC_TOOLCHAIN_UPDATES_WITHOUT_A_RELEASE_2026_12_21).",
+      "gate": "A build keeps fields it does not know, never writes over a shape it cannot read, and trusts only files signed by keys it lists.",
+      "lock": "toolchain.lock is held while the file is read, changed and written; it is written whole to a temporary file and renamed.",
+      "users": [
+        "crates/srv-core/src/backend/toolchain/fetch.rs"
       ],
       "scope": "host"
     },
@@ -450,6 +466,20 @@
       "lock": "Written whole through a temporary file and a rename, only when none exists; cleared only by signing out in the channel.",
       "users": [
         "crates/srv-core/src/muxbus/gateway.rs"
+      ],
+      "scope": "state"
+    },
+    {
+      "name": "replaced startup files",
+      "paths": [
+        "agents/replaced-startup-files/"
+      ],
+      "why": "The startup file of an agent as it was before AgentMux replaced it, one folder per agent folder. Outside the agent's folder, where the agent does not search; in a version's own data an upgrade would lose a person's lines.",
+      "gate": "n/a: a file is the replaced text itself, and AgentMux never reads it back.",
+      "lock": "Written whole through a temporary file and a rename, named by a digest of its text and never changed; two writers write the same text. So a srv that has given the shared folder up writes it too.",
+      "users": [
+        "crates/srv-core/src/backend/agent_config/edited_startup_file.rs",
+        "crates/srv-core/src/registry/paths.rs"
       ],
       "scope": "state"
     },

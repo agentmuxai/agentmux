@@ -25,7 +25,7 @@ vi.mock("@/app/element/local-media", async () => {
     };
 });
 vi.mock("@/app/motion/resize-contract", () => ({ withHeightContinuity: (_el: HTMLElement, fn: () => void) => fn() }));
-vi.mock("@/app/store/block-layout-actions", () => ({ createBlock: async () => "new-block" }));
+vi.mock("@/app/store/block-layout-actions", () => ({ createNewPaneBlock: async () => "new-block" }));
 vi.mock("@/app/store/global", () => ({
     openLink: () => {},
     pushNotification: (n: { title: string; message: string }) => h.notes.push(n),

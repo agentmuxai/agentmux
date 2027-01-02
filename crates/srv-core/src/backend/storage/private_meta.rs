@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
 use agentmux_common::ipc::Event;
-use agentmux_common::log_address::{trim_address, trim_addresses};
+use agentmux_common::log_address::{holds_address, trim_address, trim_addresses};
 use rusqlite::params;
 use serde_json::{Map, Value};
 
@@ -76,7 +76,8 @@ fn trim_all(value: &mut Value) {
             other => trim_all(other),
         }),
         Value::Array(list) => list.iter_mut().for_each(trim_all),
-        Value::String(text) if text.contains("://") => *text = trim_addresses(text),
+        // Not every value: cutting one that holds no web address would take the icon out of a `data:` one.
+        Value::String(text) if holds_address(text) => *text = trim_addresses(text),
         _ => {}
     }
 }

@@ -183,11 +183,6 @@ jobs:
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
-          # Was A5AF_PACKAGES_TOKEN, which is the shared a5af admin PAT (21
-          # scopes, no expiry, includes delete_repo). Pushing this repo's own
-          # image to its own org's registry needs none of that: the job
-          # already declares `permissions: packages: write` above, so the
-          # built-in GITHUB_TOKEN is sufficient and expires with the job.
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Image tags
@@ -211,8 +206,9 @@ jobs:
       # The base images are pulled anonymously from a public registry that limits how often one address may pull, and
       # the runners share addresses: a release's build failed in half a minute on that limit. A build that fails before
       # it could have compiled anything is a pull that was refused, so it is tried once more after a pause; a build
-      # that fails later is a real failure and is not repeated (it would cost another half hour). The base stays
-      # pinned by digest in the Dockerfile, and no credential is added.
+      # that fails later is a real failure and is not repeated (it would cost another half hour). The second attempt
+      # takes the base images from another registry: a limit on the data one has served does not lift in a minute. The
+      # base stays pinned by digest in the Dockerfile, and no credential is added.
       - name: Note the time
         id: began
         run: echo "at=$(date +%s)" >> "$GITHUB_OUTPUT"
@@ -254,12 +250,26 @@ jobs:
             echo "the build failed after ${elapsed}s: a real failure, not tried again"
           fi
 
+      # The same images by the same digests, from Google's mirror of Docker Hub. A Dockerfile that names none from
+      # Amazon's registry gives nothing here, and the second attempt then asks where the first did.
+      - name: Take the base images from another registry
+        id: elsewhere
+        if: steps.retry.outputs.again == 'true'
+        shell: bash
+        run: |
+          {
+            echo 'args<<EOF'
+            sed -nE 's#^ARG (RUST_IMAGE|NODE_IMAGE)=public\.ecr\.aws/docker/#\1=mirror.gcr.io/#p' docker/Dockerfile.agent-agentmux
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
       - name: Build and push (second attempt)
         id: build_again
         if: steps.retry.outputs.again == 'true'
         continue-on-error: true
         uses: docker/build-push-action@v5
         with:
+          build-args: ${{ steps.elsewhere.outputs.args }}
           # Repo root, not docker/ — the mcp-builder stage in
           # Dockerfile.agent-agentmux needs the whole Cargo workspace to
           # build agentmux-mcp/agentmux-bashwrap (#2939 workstream 1). The

@@ -31,7 +31,7 @@ use super::StoreError;
 
 /// The columns a row is read with.
 const PR_COLS: &str =
-    "work_id, repo, number, state, head, reviews, checks, opened_at, merged_at, updated_at, source, repo_id, checks_head, checks_at, flow_merge, flow_at, named_heads";
+    "work_id, repo, number, state, head, reviews, checks, opened_at, merged_at, updated_at, source, repo_id, checks_head, checks_at, flow_merge, flow_at, named_heads, linked_by";
 
 /// The most commits kept per link, the newest.
 const MOST_NAMED: usize = 16;
@@ -149,6 +149,10 @@ pub struct WorkCardPr {
     pub updated_at: i64,
     /// One of [`PrSource`]: where the link came from.
     pub source: String,
+    /// The id of the agent who linked it. Empty only on a row from before this column: those still count
+    /// when `source` is the holder or a hand-in. A link whose caller has no id stores a value no agent has.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub linked_by: String,
     /// The latest verdict of each reviewer kind (the review, checks and merge notices srv was told of).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub verdicts: Vec<PrVerdict>,
@@ -394,6 +398,62 @@ pub fn github_repo(repo: &str) -> Option<String> {
     (ok(owner) && ok(name)).then(|| repo.to_ascii_lowercase())
 }
 
+/// `owner/repo` from what a card stores: exactly that form, or a github.com address of it (with or
+/// without a scheme, and with `www.`). The path is taken apart only for github.com. Anything else,
+/// including `host/group/project` and another host, is none. A trailing `.git` does not count.
+pub fn owner_and_repo(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    match github_com_path(raw) {
+        Some(path) => owner_name_from_path(path),
+        None => owner_name_exact(raw),
+    }
+}
+
+/// The path after `github.com/` when `raw` names that host.
+fn github_com_path(raw: &str) -> Option<&str> {
+    let rest = without_scheme(raw);
+    let lower = rest.to_ascii_lowercase();
+    let after = lower.strip_prefix("www.github.com/").or_else(|| lower.strip_prefix("github.com/"))?;
+    Some(&rest[rest.len() - after.len()..])
+}
+
+fn without_scheme(raw: &str) -> &str {
+    for prefix in ["https://", "http://"] {
+        // A byte index inside a letter is no scheme. The slice below is then on a character boundary.
+        let Some(head) = raw.get(..prefix.len()) else {
+            continue;
+        };
+        if head.eq_ignore_ascii_case(prefix) {
+            return &raw[prefix.len()..];
+        }
+    }
+    raw
+}
+
+/// The first two parts of a github.com path.
+fn owner_name_from_path(path: &str) -> Option<String> {
+    let mut parts = path.split(['/', '?', '#']).filter(|part| !part.is_empty());
+    let owner = parts.next()?;
+    owner_name(owner, parts.next()?)
+}
+
+/// `owner/name` and nothing after it.
+fn owner_name_exact(raw: &str) -> Option<String> {
+    let (owner, name) = raw.split_once('/')?;
+    if name.contains('/') {
+        return None;
+    }
+    owner_name(owner, name)
+}
+
+fn owner_name(owner: &str, name: &str) -> Option<String> {
+    let name = name.trim_end_matches(".git");
+    if name.is_empty() {
+        return None;
+    }
+    github_repo(&format!("{owner}/{name}"))
+}
+
 /// The pull request a card's link names (repository and number): a GitHub PR address, `owner/repo#12`, or
 /// `#12` / `12` in the card's repository.
 pub fn parse_pr_ref(link: &str, card_repo: &str) -> Option<(String, u64)> {
@@ -411,6 +471,40 @@ pub fn parse_pr_ref(link: &str, card_repo: &str) -> Option<(String, u64)> {
         None => (github_repo(card_repo)?, link),
     };
     Some((repo, n.parse().ok().filter(|n| *n > 0)?))
+}
+
+/// `12` or `#12`: a pull-request number with no repository of its own.
+pub fn bare_pr_number(link: &str) -> bool {
+    let link = link.trim();
+    let digits = link.strip_prefix('#').unwrap_or(link);
+    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// The address to store for `link`. A bare number on a card that names no repository is read in
+/// `checkout` and returned as a pull-request address. `checkout` is not stored. A bare number that
+/// names no GitHub repository is an error. Any other link is returned unchanged.
+pub fn address_for_card(link: &str, card_repo: &str, checkout: &str) -> Result<String, ()> {
+    let link = link.trim();
+    let named = parse_pr_ref(link, card_repo).is_some() || !bare_pr_number(link) || !card_repo.trim().is_empty();
+    if named {
+        return Ok(link.to_string());
+    }
+    match parse_pr_ref(link, checkout) {
+        Some((repo, n)) => Ok(pr_url(&repo, n)),
+        None => Err(()),
+    }
+}
+
+/// The pull request `link` names. A bare number is read in the card's repository, or in `checkout`
+/// when the card names none. `checkout` is not stored.
+pub fn parse_pr_for_card(link: &str, card_repo: &str, checkout: &str) -> Option<(String, u64)> {
+    if let Some(found) = parse_pr_ref(link, card_repo) {
+        return Some(found);
+    }
+    if card_repo.trim().is_empty() && bare_pr_number(link) {
+        return parse_pr_ref(link, checkout);
+    }
+    None
 }
 
 /// The address of a pull request.
@@ -453,6 +547,7 @@ fn row_to_pr(repo: String, number: i64, r: &rusqlite::Row) -> rusqlite::Result<W
         merged_at: r.get("merged_at")?,
         updated_at: r.get("updated_at")?,
         source: r.get("source")?,
+        linked_by: r.get("linked_by")?,
         verdicts: verdicts_of(&reviews).into_values().collect(),
         repo_id: r.get("repo_id")?,
         checks_head: r.get("checks_head")?,
@@ -486,10 +581,51 @@ fn touch(tx: &Transaction, work_id: &str, now_ms: i64) -> Result<(), StoreError>
     Ok(())
 }
 
+/// Stored when the caller who linked a pull request has no id. An empty `linked_by` is only a row from before
+/// this column, and those still count for a holder or a hand-in.
+pub(crate) const NO_AGENT: &str = "-";
+
+/// The holder or a hand-in records who linked it, including when the row was already there. `by` is that
+/// caller, passed with the link: `None` leaves the row's id alone, and an empty one is stored as [`NO_AGENT`].
+/// `keep` writes it only when the row has none yet (an annotate). A holder's own link and a hand-in replace it.
+/// A later report of the pull request's state does not call this.
+fn note_holder(
+    tx: &Transaction,
+    work_id: &str,
+    repo: &str,
+    number: u64,
+    source: PrSource,
+    by: Option<&str>,
+    keep: bool,
+) -> Result<bool, StoreError> {
+    if !matches!(source, PrSource::Holder | PrSource::HandIn) {
+        return Ok(false);
+    }
+    let Some(raw) = by else { return Ok(false) };
+    let id = if raw.is_empty() { NO_AGENT } else { raw };
+    let sql = if keep {
+        "UPDATE db_work_card_prs SET linked_by = ?4 WHERE work_id = ?1 AND repo = ?2 AND number = ?3 AND linked_by = ''"
+    } else {
+        "UPDATE db_work_card_prs SET linked_by = ?4 WHERE work_id = ?1 AND repo = ?2 AND number = ?3 AND linked_by <> ?4"
+    };
+    let n = tx.execute(sql, params![work_id, repo, number as i64, id])?;
+    Ok(n > 0)
+}
+
 /// Link `work_id` to a pull request, from `source`. A new row starts `open`, with nothing known. A link
 /// already there stays, a stronger source takes its place, and a pull request that was taken off the card
-/// comes back only for a holder or a person (`explicit`). Returns whether the list changed.
-pub(crate) fn link_in(tx: &Transaction, work_id: &str, repo: &str, number: u64, source: PrSource, now_ms: i64) -> Result<bool, StoreError> {
+/// comes back only for a holder or a person (`explicit`). The holder or a hand-in also records who did it.
+/// Returns whether the list changed.
+pub(crate) fn link_in(
+    tx: &Transaction,
+    work_id: &str,
+    repo: &str,
+    number: u64,
+    source: PrSource,
+    by: Option<&str>,
+    keep: bool,
+    now_ms: i64,
+) -> Result<bool, StoreError> {
     let existing: Option<(String, bool)> = tx
         .query_row(
             "SELECT source, unlinked FROM db_work_card_prs WHERE work_id = ?1 AND repo = ?2 AND number = ?3",
@@ -497,6 +633,11 @@ pub(crate) fn link_in(tx: &Transaction, work_id: &str, repo: &str, number: u64, 
             |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0)),
         )
         .optional()?;
+    let on_card = match existing {
+        None => true,
+        Some((_, true)) => matches!(source, PrSource::Holder | PrSource::Person),
+        Some((_, false)) => true,
+    };
     let changed = match existing {
         None => {
             // A repository's id, once any row learned it, belongs to every row of that repository: a new link
@@ -528,12 +669,15 @@ pub(crate) fn link_in(tx: &Transaction, work_id: &str, repo: &str, number: u64, 
         }
         Some(_) => false,
     };
-    if changed {
+    let noted = if on_card { note_holder(tx, work_id, repo, number, source, by, keep)? } else { false };
+    if changed || noted {
         touch(tx, work_id, now_ms)?;
+    }
+    if changed {
         // Notices that came before the card linked it.
         replay_in(tx, work_id, number, &pr_flow::recent(), now_ms)?;
     }
-    Ok(changed)
+    Ok(changed || noted)
 }
 
 /// Keeps `head` on the link's row with the earliest time anything named it, and whether that changed the row. The other
@@ -567,7 +711,7 @@ fn keep_named(tx: &Transaction, (work_id, repo, number): (&str, &str, u64), head
 /// Apply what a source learned. Older than the row, or the same moment, is ignored; a merge is never undone;
 /// a pull request taken off the card stays off.
 fn apply_in(tx: &Transaction, work_id: &str, r: &PrReport, source: PrSource, now_ms: i64) -> Result<Applied, StoreError> {
-    link_in(tx, work_id, &r.repo, r.number, source, now_ms)?;
+    link_in(tx, work_id, &r.repo, r.number, source, None, false, now_ms)?;
     let (state, unlinked, updated_at, merged_at): (String, i64, i64, Option<i64>) = tx.query_row(
         "SELECT state, unlinked, updated_at, merged_at FROM db_work_card_prs WHERE work_id = ?1 AND repo = ?2 AND number = ?3",
         params![work_id, r.repo, r.number as i64],
@@ -837,13 +981,40 @@ impl Store {
     }
 
     /// Link a task to a pull request from `source` (a holder, a hand-in, a person, a tag). A card with no address
-    /// takes this one: the address is what the merge loop asks GitHub about. Returns whether the list changed.
+    /// takes this one, and so does a card whose address names another repository when this one is the task's own: the
+    /// address is what the merge loop asks GitHub about. Returns whether the list changed.
     pub fn work_card_pr_link(&self, work_id: &str, repo: &str, number: u64, source: PrSource, now_ms: i64) -> Result<bool, StoreError> {
+        self.work_card_pr_link_by(work_id, repo, number, source, None, false, now_ms)
+    }
+
+    /// As [`Self::work_card_pr_link`], and `by` is the caller who linked it. `None` leaves an id already stored.
+    /// An empty `by` is stored as a value no agent has. `keep` writes `by` only when the row has none yet.
+    pub fn work_card_pr_link_by(
+        &self,
+        work_id: &str,
+        repo: &str,
+        number: u64,
+        source: PrSource,
+        by: Option<&str>,
+        keep: bool,
+        now_ms: i64,
+    ) -> Result<bool, StoreError> {
         let mut conn = self.conn().lock().unwrap();
         let tx = conn.transaction()?;
-        let changed = link_in(&tx, work_id, repo, number, source, now_ms)?;
+        let changed = link_in(&tx, work_id, repo, number, source, by, keep, now_ms)?;
         if changed {
-            tx.execute("UPDATE db_work_cards SET pr_url = ?2 WHERE work_id = ?1 AND pr_url = ''", params![work_id, pr_url(repo, number)])?;
+            let (card_repo, card_url): (String, String) = tx
+                .query_row("SELECT repo, pr_url FROM db_work_cards WHERE work_id = ?1", params![work_id], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?
+                .unwrap_or_default();
+            let gives_way = super::work_prs::gives_way(&card_repo, &card_url, repo);
+            if gives_way {
+                // What was learned about the one before is not this one's.
+                tx.execute("DELETE FROM db_work_prs WHERE work_id = ?1", params![work_id])?;
+            }
+            if gives_way || card_url.is_empty() {
+                tx.execute("UPDATE db_work_cards SET pr_url = ?2 WHERE work_id = ?1", params![work_id, pr_url(repo, number)])?;
+            }
         }
         tx.commit()?;
         Ok(changed)

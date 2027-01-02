@@ -162,7 +162,7 @@ mod tests {
     fn a_test_that_logs_writes_into_a_home_of_its_own() {
         log("a line of a test");
         assert!(log_path().is_file());
-        assert!(log_path().starts_with(std::env::temp_dir()), "{}", log_path().display());
+        assert!(log_path().starts_with(agentmux_common::home::temp_folder_for_tests()), "{}", log_path().display());
     }
 
     #[test]

@@ -20,6 +20,7 @@ vi.mock("@/app/store/mps", () => ({ onMuxEvent: vi.fn(() => () => {}), muxEventS
 vi.mock("@/app/store/contextmenu", () => ({ showTextInputContextMenu: vi.fn() }));
 vi.mock("@/app/element/markdown", () => ({ Markdown: () => null }));
 
+import { unsavedBlocks } from "@/app/view/editor/editor-unsaved";
 import { SkillManager } from "./skill-manager";
 
 function skill(over: Record<string, unknown> = {}) {
@@ -148,5 +149,23 @@ describe("SkillManager", () => {
         await screen.findByText("Used by 0 agents");
         expect(screen.queryByRole("list", { name: "Agents it is bound to" })).toBeNull();
         expect(rpc.SkillCatalogListForAgentCommand).not.toHaveBeenCalled();
+    });
+});
+
+describe("a skill form left unsaved", () => {
+    it("is unsaved text of its pane while it differs from what it opened with", async () => {
+        render(() => (
+            <div data-blockid="pane-skill">
+                <SkillManager />
+            </div>
+        ));
+        fireEvent.click(await screen.findByRole("button", { name: /New skill/ }));
+        const name = document.querySelector("form input") as HTMLInputElement;
+        await Promise.resolve();
+        expect(unsavedBlocks()).toEqual([]);
+        fireEvent.input(name, { target: { value: "release-notes" } });
+        expect(unsavedBlocks()).toEqual(["pane-skill"]);
+        fireEvent.input(name, { target: { value: "" } });
+        expect(unsavedBlocks()).toEqual([]);
     });
 });

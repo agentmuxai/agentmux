@@ -25,6 +25,7 @@ use serde_json::{json, Value};
 use agentmux_common::time::now_ms;
 
 use crate::backend::kanban::prs::{link_if_from, pr_in_text};
+use crate::backend::storage::work_prs::{already_linked, gives_way};
 use crate::backend::reactive::types::AgentRegistration;
 use crate::backend::storage::store::Store;
 use crate::backend::storage::work_done::{Answer, Judged};
@@ -233,18 +234,39 @@ pub(super) struct Filing {
     pub review: Option<bool>,
 }
 
+/// The repository stored on a card. A filing that names none stores none: the filer's checkout is the
+/// filer's, and in a fork it is the fork, so the task's own pull request would read as another repository's.
+pub(super) fn stored_repo(named: Option<&str>) -> String {
+    named.map(str::trim).filter(|r| !r.is_empty()).unwrap_or("").to_string()
+}
+
+/// The repository a privacy notice warns about. A named one, otherwise the filer's checkout when the
+/// filing is local. That checkout is not stored on the card.
+pub(super) fn notice_repo(stored: &str, remote: bool, filer_checkout: &str) -> String {
+    let stored = stored.trim();
+    if remote || !stored.is_empty() { stored.to_string() } else { filer_checkout.to_string() }
+}
+
+/// `notice_repo` for a card already built. The filer's checkout is read only when the card stored none.
+pub(super) async fn repo_for_notice(state: &AppState, caller: Option<&Caller>, stored: &str, remote: bool) -> String {
+    let checkout = if remote || !stored.is_empty() {
+        String::new()
+    } else {
+        repo_of(state, caller_reg(state, caller).as_ref()).await.0
+    };
+    notice_repo(stored, remote, &checkout)
+}
+
 /// The card of a task about to be enqueued: who asked, the repository, the
 /// filer. Worked out before the row exists, so nothing awaits between the
 /// row and its card (`file_card`).
-pub(super) async fn prepare_card(state: &AppState, caller: Option<&Caller>, created_by: &str, f: Filing) -> NewCard {
+pub(super) fn prepare_card(state: &AppState, caller: Option<&Caller>, created_by: &str, f: Filing) -> NewCard {
     let reg = caller_reg(state, caller);
     let (requested_by, kind, request_text) = provenance(state, reg.as_ref());
     // Not the branch the filer is on: that is its current work's, not this
     // task's. The task's branch comes from the PR it opens (kanban::on_new_prs).
-    let repo = match f.repo.filter(|r| !r.trim().is_empty()) {
-        Some(r) => r.trim().to_string(),
-        None => repo_of(state, reg.as_ref()).await.0,
-    };
+    // Not the filer's checkout either (`stored_repo`).
+    let repo = stored_repo(f.repo.as_deref());
     let filer = reg.as_ref().map(|r| r.agent_id.clone()).unwrap_or_else(|| created_by.to_string());
     NewCard {
         board: f.board,
@@ -504,6 +526,8 @@ fn card_update(req: &UpdateRequest) -> CardUpdate {
         branch: one(&req.branch),
         pr_url: one(&req.pr_url),
         pr_source: None,
+        pr_by: None,
+        pr_by_keep: false,
         doc: one(&req.doc),
     }
 }
@@ -546,6 +570,58 @@ fn owns_expired(state: &AppState, id: &str, agent_id: &str, uid: &str, attempt: 
         .unwrap_or(false)
 }
 
+fn card_repo_of(state: &AppState, id: &str) -> String {
+    state.work_store.work_board_get(id).ok().flatten().map(|t| t.card.repo).unwrap_or_default()
+}
+
+/// The caller's checkout, read only for a bare number on a card that names no repository.
+async fn checkout_for_bare(state: &AppState, caller: Option<&Caller>, card_repo: &str, bare: bool) -> String {
+    if !bare || !card_repo.trim().is_empty() {
+        return String::new();
+    }
+    repo_of(state, caller_reg(state, caller).as_ref()).await.0
+}
+
+/// A bare `links.pr` on a card that stores no repository becomes an address in the caller's checkout.
+/// That checkout is not written on the card. A bare number that names no GitHub repository is refused,
+/// and nothing is written.
+async fn rewrite_pr(
+    state: &AppState,
+    caller: Option<&Caller>,
+    id: &str,
+    u: &mut CardUpdate,
+) -> Result<(), (StatusCode, Json<Value>)> {
+    let Some(pr) = u.pr_url.clone() else { return Ok(()) };
+    let card_repo = card_repo_of(state, id);
+    let bare = crate::backend::storage::work_card_prs::bare_pr_number(&pr);
+    let checkout = checkout_for_bare(state, caller, &card_repo, bare).await;
+    match crate::backend::storage::work_card_prs::address_for_card(&pr, &card_repo, &checkout) {
+        Ok(addr) => {
+            u.pr_url = Some(addr);
+            Ok(())
+        }
+        Err(()) => {
+            Err((StatusCode::BAD_REQUEST, Json(json!({ "error": "links.pr is not a pull request address" }))))
+        }
+    }
+}
+
+/// `links.unpr` as a pull request. A bare number is read in the card's repository, or in the caller's
+/// checkout when the card names none.
+async fn resolve_unpr(
+    state: &AppState,
+    caller: Option<&Caller>,
+    id: &str,
+    addr: &str,
+) -> Result<(String, u64), (StatusCode, Json<Value>)> {
+    let card_repo = card_repo_of(state, id);
+    let bare = crate::backend::storage::work_card_prs::bare_pr_number(addr);
+    let checkout = checkout_for_bare(state, caller, &card_repo, bare).await;
+    crate::backend::storage::work_card_prs::parse_pr_for_card(addr, &card_repo, &checkout).ok_or_else(|| {
+        (StatusCode::BAD_REQUEST, Json(json!({ "error": "links.unpr is not a pull request address" })))
+    })
+}
+
 /// `POST /agentmux/work/:id/update`: a progress note, a checklist, links. Also
 /// a heartbeat.
 pub(super) async fn handle_work_update(
@@ -559,7 +635,7 @@ pub(super) async fn handle_work_update(
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": why })));
     }
     let id = resolve_id(&state, &id);
-    let Some(attempt) = req.attempt else { return annotate(&state, caller, &id, &req) };
+    let Some(attempt) = req.attempt else { return annotate(&state, caller, &id, &req).await };
     let Ok(Some(item)) = state.work_store.work_queue_get(&id) else { return conflict() };
     if !holds(&item, &req.agent_id, holder_uid(caller), attempt) {
         return conflict();
@@ -567,16 +643,21 @@ pub(super) async fn handle_work_update(
     if let Some(why) = doc_problem(&req) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": why })));
     }
-    // The address to take off is checked before anything is written, so a bad one leaves the card as it was.
+    // The addresses are checked before anything is written, so a bad one leaves the card as it was.
+    let mut u = card_update(&req);
+    if let Err(refused) = rewrite_pr(&state, caller, &id, &mut u).await {
+        return refused;
+    }
+    if u.pr_url.is_some() {
+        u.pr_by = Some(holder_uid(caller).to_string());
+        u.pr_by_keep = false;
+    }
     let unpr = match req.unpr.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
         None => None,
-        Some(addr) => {
-            let repo = state.work_store.work_board_get(&id).ok().flatten().map(|t| t.card.repo).unwrap_or_default();
-            match crate::backend::storage::work_card_prs::parse_pr_ref(addr, &repo) {
-                Some(found) => Some(found),
-                None => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "links.unpr is not a pull request address" }))),
-            }
-        }
+        Some(addr) => match resolve_unpr(&state, caller, &id, addr).await {
+            Ok(found) => Some(found),
+            Err(refused) => return refused,
+        },
     };
     let now = now_ms();
     let _ = state.work_store.work_card_ensure(&id, now);
@@ -584,7 +665,6 @@ pub(super) async fn handle_work_update(
         Ok(rows) => rows,
         Err(refused) => return refused,
     };
-    let u = card_update(&req);
     if let Err(e) = state.work_store.work_card_update(&id, &u, now) {
         return failed(e);
     }
@@ -627,7 +707,7 @@ pub(super) async fn handle_work_update(
 /// hold), as any agent can already hold, move or edit one. It is not a claim: no attempt is used and no lease
 /// is touched. The note is written as "<agent>: <note>" so the card says who wrote it, and the history line
 /// carries the same agent. A claimed task's note, checklist and files stay its holder's.
-fn annotate(state: &AppState, caller: Option<&Caller>, id: &str, req: &UpdateRequest) -> (StatusCode, Json<Value>) {
+async fn annotate(state: &AppState, caller: Option<&Caller>, id: &str, req: &UpdateRequest) -> (StatusCode, Json<Value>) {
     let who = req.agent_id.trim();
     if who.is_empty() {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "agent_id is required" })));
@@ -669,6 +749,13 @@ fn annotate(state: &AppState, caller: Option<&Caller>, id: &str, req: &UpdateReq
     u.note = u.note.map(|n| format!("{who}: {n}"));
     if let Some(why) = u.note.as_deref().and_then(|n| text_too_long("note", n)) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": why })));
+    }
+    if let Err(refused) = rewrite_pr(state, caller, id, &mut u).await {
+        return refused;
+    }
+    if u.pr_url.is_some() {
+        u.pr_by = Some(holder_uid(caller).to_string());
+        u.pr_by_keep = true;
     }
     let now = now_ms();
     let _ = state.work_store.work_card_ensure(id, now);
@@ -752,6 +839,11 @@ pub(super) async fn handle_work_submit(
     {
         return conflict();
     }
+    // A bare pull-request number is resolved before anything is written.
+    let mut update = card_update(&req);
+    if let Err(refused) = rewrite_pr(&state, caller, &id, &mut update).await {
+        return refused;
+    }
     // The files first, so the check below sees them; a bad file fails the call before anything changes.
     let attached = match super::work_media::apply(&state, &item, &req.agent_id, holder_uid(caller), &req.media_call()) {
         Ok(rows) => rows,
@@ -761,7 +853,7 @@ pub(super) async fn handle_work_submit(
         let names = attached.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join(", ");
         record(&state, &id, &req.agent_id, "agent", "media", &item.state, &item.state, &format!("attached {names}"));
     }
-    let (status, Json(mut body)) = finish(&state, caller, &id, &req.agent_id, attempt, &result, Some(card_update(&req)), req.done.clone()).await;
+    let (status, Json(mut body)) = finish(&state, caller, &id, &req.agent_id, attempt, &result, Some(update), req.done.clone()).await;
     if !attached.is_empty() {
         body["attached"] = super::work_media::attached_json(&attached);
     }
@@ -821,6 +913,9 @@ pub(super) async fn handle_work_get(
     caller: Option<axum::Extension<Caller>>,
 ) -> (StatusCode, Json<Value>) {
     let none = || (StatusCode::NOT_FOUND, Json(json!({ "error": "no such task" })));
+    if let Some(num) = crate::backend::storage::work_epics::epic_num(&id) {
+        return super::work_epics::get(&state, num, &super::work_epics::asker(&state, caller.as_deref()));
+    }
     let id = resolve_id(&state, &id);
     if !sees_task(&state, caller.as_deref(), &id) {
         return none();
@@ -833,6 +928,7 @@ pub(super) async fn handle_work_get(
     let Ok(Some(task)) = state.work_store.work_board_get(&id) else { return none() };
     let mut v = serde_json::to_value(&task).unwrap_or_default();
     with_done_when(state.work_store.as_ref(), &task.item.id, &mut v);
+    super::work_epics::add_line(&state, &task.item.id, &super::work_epics::asker(&state, caller.as_deref()), &mut v);
     let history = state.work_store.work_events(&task.item.id, GET_HISTORY).unwrap_or_default();
     v["history"] = serde_json::to_value(history).unwrap_or_default();
     // The one line of the task's tokens (`Tasks get` shows it; the detail is `Tasks tokens`).
@@ -912,7 +1008,7 @@ fn target_state_words(state: &AppState, item: &WorkItem) -> String {
         }
     });
     match reg {
-        Some(r) => match crate::backend::agent_state::current_state(&state.mstore, &r.block_id) {
+        Some(r) => match crate::backend::agent_state::shown_state(&state.mstore, &r.block_id) {
             Some(s) => format!(" ({})", s.as_str()),
             None => " (running)".to_string(),
         },
@@ -1148,6 +1244,13 @@ async fn finish_task(
 ) -> (StatusCode, Json<Value>) {
     let now = now_ms();
     let uid = holder_uid(caller);
+    let mut update = update;
+    if let Some(u) = update.as_mut() {
+        if u.pr_url.is_some() {
+            u.pr_by = Some(uid.to_string());
+            u.pr_by_keep = false;
+        }
+    }
     // A UI task that waits for the operator is handed in with media (submit and complete alike); the
     // holder's own call only, so a stale or foreign one still gets the usual conflict.
     if let Ok(Some(item)) = state.work_store.work_queue_get(id) {
@@ -1191,12 +1294,7 @@ async fn finish_task(
             // A result naming one PR links it, so the card shows it and its
             // merge can close the task, once GitHub says it is from the
             // branch the agent is on (kanban::prs).
-            if let Ok(Some(t)) = state.work_store.work_board_get(id) {
-                if let Some(pr) = t.card.pr_url.is_empty().then(|| pr_in_text(result, &t.card.repo)).flatten() {
-                    let (repo, branch) = repo_of(state, caller_reg(state, caller).as_ref()).await;
-                    link_if_from(id.to_string(), pr, repo, branch);
-                }
-            }
+            link_named_pr(state, caller, id, result).await;
             let _ = state.work_store.work_card_set_question(id, "", now);
             let to = if review { work_state::REVIEW } else { work_state::DONE };
             record(state, id, agent_id, "agent", if review { "submitted" } else { "completed" }, &before, to, result);
@@ -1224,14 +1322,43 @@ async fn finish_task(
     }
 }
 
+/// A result naming one pull request links it, once GitHub says it is from the branch the agent is on.
+/// A bare number is read against the card's repository, or the filer's checkout when the card names none.
+/// The checkout is not written onto the card. A link already there stays unless the new one is the task's own.
+/// Naming the one already there still records who handed the task in, after that same branch check.
+async fn link_named_pr(state: &AppState, caller: Option<&Caller>, id: &str, result: &str) {
+    let Ok(Some(t)) = state.work_store.work_board_get(id) else { return };
+    let own = if t.card.repo.is_empty() {
+        Some(repo_of(state, caller_reg(state, caller).as_ref()).await)
+    } else {
+        None
+    };
+    let against = own.as_ref().map(|(repo, _)| repo.as_str()).unwrap_or(t.card.repo.as_str());
+    let Some(pr) = pr_in_text(result, against) else { return };
+    let replaces = t.card.pr_url.is_empty() || gives_way(&t.card.repo, &t.card.pr_url, &pr.repo);
+    if !replaces && !already_linked(&t, &pr.repo, pr.number) {
+        return;
+    }
+    let (repo, branch) = match own {
+        Some(pair) => pair,
+        None => repo_of(state, caller_reg(state, caller).as_ref()).await,
+    };
+    link_if_from(id.to_string(), pr, repo, branch, holder_uid(caller).to_string());
+}
+
 /// A pull request named in the hand-in's own links counts for its points.
 fn link_handed_in_pr(state: &AppState, id: &str, update: Option<&CardUpdate>, now: i64) {
-    let Some(pr_url) = update.and_then(|u| u.pr_url.clone()) else { return };
+    let Some(u) = update else { return };
+    let Some(pr_url) = u.pr_url.clone() else { return };
     if !state.work_store.work_done_points(id).is_ok_and(|p| !p.is_empty()) {
         return;
     }
     let _ = state.work_store.work_card_ensure(id, now);
-    let _ = state.work_store.work_card_update(id, &CardUpdate { pr_url: Some(pr_url), ..Default::default() }, now);
+    let _ = state.work_store.work_card_update(
+        id,
+        &CardUpdate { pr_url: Some(pr_url), pr_by: u.pr_by.clone(), pr_by_keep: u.pr_by_keep, ..Default::default() },
+        now,
+    );
 }
 
 #[cfg(test)]

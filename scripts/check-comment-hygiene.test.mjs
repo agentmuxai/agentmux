@@ -18,12 +18,15 @@ import {
     isScanPath,
     isSourcePath,
     lexSource,
+    longInFunctions,
+    longBlocks,
     narrationRule,
     normalizeComment,
     parseAddedLines,
     parseDiff,
     protectedCounts,
     refKind,
+    removedComments,
     resolvesRef,
     staleAfterMove,
     statsOf,
@@ -200,8 +203,9 @@ describe("narrationRule", () => {
         expect(narrationRule(text)).toBeNull();
     });
 
-    it("honours the opt-out token", () => {
-        expect(narrationRule("round 2 of the handshake // comment-hygiene: allow")).toBeNull();
+    it("honours the opt-out token only with a reason behind it", () => {
+        expect(narrationRule("round 2 of the handshake // comment-hygiene: allow, protocol term")).toBeNull();
+        expect(narrationRule("round 2 of the handshake (comment-hygiene: allow)")).not.toBeNull();
     });
 });
 
@@ -289,13 +293,57 @@ describe("gateFile", () => {
         expect(gateFile(info, new Set([1])).errors).toEqual([]);
     });
 
-    it("warns, without failing, on a new long // block but not on a long doc block", () => {
-        const long = (p) => Array.from({ length: 10 }, (_, i) => `${p} line ${i}`).join("\n") + "\nfn f() {}\n";
-        const lines = new Set(Array.from({ length: 10 }, (_, i) => i + 1));
-        const plain = gateFile(rs(long("//")), lines);
-        expect(plain.errors).toEqual([]);
-        expect(plain.warnings).toHaveLength(1);
-        expect(gateFile(rs(long("///")), lines).warnings).toEqual([]);
+});
+
+describe("longInFunctions", () => {
+    const long = (indent) => Array.from({ length: 8 }, (_, i) => `${indent}// reason ${i}`).join("\n");
+    const text = `fn a() {\n${long("    ")}\n    one();\n}\n\n${long("")}\n#[inline]\nfn b() {\n    two();\n}\n`;
+    const at = (line) => longInFunctions("a.rs", text, new Set([line])).map((b) => b.line);
+
+    it("lists the old long comments in and above the changed function, and no other's", () => {
+        expect(at(10)).toEqual([2]);
+        expect(at(22)).toEqual([13]);
+        expect(at(12), "a line between them").toEqual([]);
+    });
+
+    it("counts a function that only loses lines, and not the one beside it", () => {
+        const cut = (after) => longInFunctions("a.rs", text, new Set(), [after]).map((b) => b.line);
+        expect(cut(10)).toEqual([2]);
+        expect(cut(11), "after the end of a()").toEqual([]);
+        const { hunks } = parseDiff("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -11,2 +10,0 @@\n-    x();\n-    y();\n");
+        expect(hunks.map((h) => [h.added.length, h.at])).toEqual([[0, 10]]);
+    });
+});
+
+describe("longBlocks", () => {
+    const rows = Array.from({ length: 8 }, (_, i) => `/// sentence number ${i} of one long explanation`);
+    const old = `fn a() {}\n${rows.join("\n")}\nfn f() {}\n`;
+    const removed = new Map([["a.rs", new Set([2, 3, 4, 5, 6, 7, 8, 9])]]);
+    const { before } = removedComments(removed, () => old);
+    const hunk = { oldFile: "a.rs", newFile: "a.rs", removed: removed.get("a.rs"), added: [2, 3, 4, 5, 6, 7, 8, 9] };
+    const added = new Set([2, 3, 4, 5, 6, 7, 8, 9, 10]);
+
+    it("fails a new long doc block", () => {
+        expect(longBlocks(rs(old), added).map((b) => b.line)).toEqual([2]);
+    });
+
+    it("passes one that only moved, and fails it once it grows", () => {
+        expect(longBlocks(rs(old), added, before)).toEqual([]);
+        const grown = old.replace("fn f()", "/// and one more sentence\nfn f()");
+        expect(longBlocks(rs(grown), added, before).map((b) => b.lines)).toEqual([9]);
+    });
+
+    it("passes a long block reworded shorter in place, though no line matches", () => {
+        const reworded = old.replace(/sentence number (\d) of one long explanation/g, "reason $1, said again");
+        expect(longBlocks(rs(reworded), added, before, { hunks: [hunk] })).toEqual([]);
+        expect(longBlocks(rs(reworded), added, before)).toHaveLength(1);
+    });
+
+    it("keeps a block comment whole across an empty line", () => {
+        const para = "one line of a paragraph\n".repeat(5);
+        const css = `a {}\n/*\n${para}\n${para}*/\nb {}\n`;
+        const all = new Set(css.split("\n").map((_, i) => i + 1));
+        expect(longBlocks(ts(css), all).map((b) => b.lines)).toEqual([10]);
     });
 });
 
@@ -474,7 +522,7 @@ describe("file references", () => {
                 "// Was in persistent.rs.",
                 "// Writes CLAUDE.md into the workdir.",
                 "// See persistent/spawn.rs.",
-                "// Old: crates/srv/src/old.rs // comment-hygiene: allow",
+                "// Old: crates/srv/src/old.rs // comment-hygiene: allow, history",
                 "// Not added: SPEC_NOPE.md",
             ].join("\n"),
         );

@@ -17,7 +17,8 @@ export const connectorsPaneTab = lazyPaneTab({
     icon: "plug",
     defaultColor: "green",
     // Applies `term:zoom` as CSS zoom.
-    capabilities: { paneZoom: {} },
+    // holdsDrafts: a half-written MCP server form stays while another tab of the pane shows.
+    capabilities: { holdsDrafts: true, paneZoom: {} },
     sections: CONNECTORS_SECTIONS,
     members: ["liveTitle"],
     load: () => import("./connectors-instance"),

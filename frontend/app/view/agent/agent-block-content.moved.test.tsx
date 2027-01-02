@@ -31,7 +31,7 @@ const row = (extra: Partial<AgentRuntime> = {}): AgentRuntime => ({
     runtime: "host",
     ...extra,
 });
-const model = (agentId?: string) => ({ blockId: "blk", blockAtom: () => ({ oid: "blk", meta: agentId ? { agentId } : {} }), agentDefinitions: {}, progressBarMount: undefined }) as never;
+const model = (agentId?: string) => ({ blockId: "blk", blockAtom: () => ({ oid: "blk", meta: agentId ? { agentId } : {} }), agentDefinitions: () => [], progressBarMount: undefined }) as never;
 
 describe("the agent pane of a moved agent", () => {
     afterEach(() => {
@@ -41,9 +41,9 @@ describe("the agent pane of a moved agent", () => {
     });
 
     it("shows where it went and the way back instead of the conversation, and the conversation again once the mark is cleared", () => {
-        setRow(row({ handover: { state: "moved", to: "charlie", at_ms: 1_700_000_000_000 } }));
+        setRow(row({ handover: { state: "moved", to: "chamber", at_ms: 1_700_000_000_000 } }));
         render(() => <AgentBlockContent model={model("uid-a")} />);
-        expect(screen.getByTestId("agent-moved-pane").textContent).toContain("Moved to charlie");
+        expect(screen.getByTestId("agent-moved-pane").textContent).toContain("Moved to chamber");
         expect(screen.getByTestId("move-panel").textContent).toBe("Alpha:uid-a");
         expect(screen.queryByTestId("presentation")).toBeNull();
         expect(settled).toHaveBeenCalledWith("blk");
@@ -75,7 +75,7 @@ describe("the remote mark of a moved pane", () => {
 
     it("stays for the newer pane when the older one goes, so its calls are still held back", () => {
         const meta = { [REMOTE_COMPUTER_KEY]: "other-computer", [REMOTE_AGENT_KEY]: "their-agent" };
-        const remote = { blockId: "blk-remote", blockAtom: () => ({ oid: "blk-remote", meta }), agentDefinitions: {}, progressBarMount: undefined } as never;
+        const remote = { blockId: "blk-remote", blockAtom: () => ({ oid: "blk-remote", meta }), agentDefinitions: () => [], progressBarMount: undefined } as never;
         const older = render(() => <AgentBlockContent model={remote} />);
         const newer = render(() => <AgentBlockContent model={remote} />);
 

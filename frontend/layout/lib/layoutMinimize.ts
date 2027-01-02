@@ -3,6 +3,7 @@
 
 import { findNode, walkNodes } from "./layoutNode";
 import { isNodeLocked, isEffectivelyMinimized, reportLayoutViolations } from "./layoutInvariants";
+import { blockHoverPanels } from "@/app/drag/drag-session";
 import type { LayoutModel } from "./layoutModel";
 import { LayoutTreeActionType, type LayoutNode, type LayoutTreeMinimizeNodeAction } from "./types";
 
@@ -32,7 +33,7 @@ export { isNodeLocked, isEffectivelyMinimized };
  * This replaces the previous size-arithmetic model (squeeze `size` to header
  * height + `minimizedSize` restore bookkeeping + "slip" and "column dissolve"
  * as STRUCTURAL TREE SURGERY), which produced four distinct bug classes in
- * two weeks (see `docs/research/RESEARCH_PANE_MINIMIZE_BEST_PRACTICES_2026_07_16.md`
+ * two weeks (see `RESEARCH_PANE_MINIMIZE_BEST_PRACTICES_2026_07_16`
  * §2). The research verdict: every mature system models collapse as either
  * out-of-tree docking or a render-derived display mode; none stores squeezed
  * sizes in the layout tree or splices nodes around to achieve it. Derived
@@ -173,6 +174,7 @@ export function restoreMaximizedNode(model: LayoutModel, nodeId: string) {
 /** One commit: the intent (local prediction, sent to srv), then the layout
  *  doctor's check with the toggle's attribution (issue #2179). */
 function commitToggle(model: LayoutModel, type: LayoutTreeActionType.Minimize | LayoutTreeActionType.Restore, nodeId: string) {
+    blockHoverPanels();
     model.treeReducer({ type, nodeId } as LayoutTreeMinimizeNodeAction);
     reportLayoutViolations(
         model.treeState.rootNode,

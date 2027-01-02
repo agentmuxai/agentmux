@@ -16,8 +16,7 @@ use super::{SubprocessController, SubprocessSpawnConfig};
 use crate::backend::blockcontroller::{Controller, STATUS_DONE, STATUS_RUNNING};
 use crate::backend::mps::Broker;
 
-#[path = "container_fake_docker.rs"]
-mod fake;
+use crate::backend::blockcontroller::subprocess::fake_docker as fake;
 use fake::{FakeDocker, InspectReply, Kind, Turn};
 
 const INIT: &str = r#"{"type":"system","subtype":"init","session_id":"sid-one"}"#;
@@ -152,19 +151,44 @@ async fn an_exec_with_no_exit_code_or_still_running_counts_as_failed() {
     let none = Turn { exit: None, ..Turn::says(&[INIT], 0) };
     assert_eq!(run_one(&fake, none, "hi").await.1, (STATUS_DONE.to_string(), 1));
 
+    // Still running at the first ask, gone by the next: no code was there to read.
     let fake = FakeDocker::start().await;
-    let running = Turn { still_running: true, ..Turn::says(&[INIT], 0) };
-    assert_eq!(run_one(&fake, running, "hi").await.1, (STATUS_DONE.to_string(), 1));
+    fake.state.lock().unwrap().inspect_script.push_back(InspectReply::Running);
+    assert_eq!(run_one(&fake, Turn::says(&[INIT], 0), "hi").await.1, (STATUS_DONE.to_string(), 1));
+    assert!(signalled(&fake).is_empty(), "a CLI that has gone is not signalled");
 }
 
 #[tokio::test]
-async fn a_broken_output_stream_fails_the_turn_without_inspecting_it() {
+async fn a_broken_output_stream_fails_the_turn() {
     let fake = FakeDocker::start().await;
     let cut = Turn { cut_mid_frame: true, ..Turn::says(&[INIT], 0) };
     let (ctrl, ended) = run_one(&fake, cut, "hi").await;
-    assert_eq!(ended, (STATUS_DONE.to_string(), 1));
-    assert!(!fake.labels().contains(&"inspect".to_string()), "{:?}", fake.labels());
+    assert_eq!(ended, (STATUS_DONE.to_string(), 1), "the exec's own code does not count for a cut stream");
+    assert!(signalled(&fake).is_empty(), "a CLI that has gone is not signalled");
     assert_eq!(ctrl.session_id().as_deref(), Some("sid-one"), "what arrived before the break is kept");
+}
+
+/// A broken stream says nothing about the CLI, and the next turn resumes the same session: a CLI still running is ended
+/// first, and the queued message waits until the daemon says it is gone.
+#[tokio::test]
+async fn a_message_queued_behind_a_broken_stream_waits_for_the_cli_to_be_gone() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn { cut_mid_frame: true, still_running: true, ..Turn::says(&[INIT], 0) }, Turn::says(&[RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    ctrl.inner.lock().unwrap().pass.exit_waits = [Duration::from_millis(300), Duration::from_millis(300)];
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("start the build")).unwrap();
+
+    wait_for("the KILL", || fake.execs(Kind::Interrupt).len() == 2).await;
+    let path = prompt_path(&fake, 0);
+    assert_eq!(signalled(&fake), [("-TERM".to_string(), path.clone()), ("-KILL".to_string(), path)]);
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    assert!(ctrl.turn_in_flight(), "the session is still held");
+    ctrl.spawn_container_turn(cm, name, cli(), config("waits")).unwrap();
+    assert_eq!(fake.execs(Kind::Turn).len(), 1, "no second process on the session");
+
+    fake.state.lock().unwrap().inspect_script.push_back(InspectReply::Stopped);
+    wait_for("the queued message to run", || fake.execs(Kind::Turn).len() == 2 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
 }
 
 #[tokio::test]
@@ -178,6 +202,18 @@ async fn a_json_line_split_across_frames_and_a_last_line_without_a_newline_are_b
     let (ctrl, ended) = run_one(&fake, split, "hi").await;
     assert_eq!(ended, (STATUS_DONE.to_string(), 0));
     assert_eq!(ctrl.session_id().as_deref(), Some("sid-split"), "the line is joined, and flushed at the end of the stream");
+}
+
+#[tokio::test]
+async fn a_letter_cut_between_two_frames_is_read_whole() {
+    let fake = FakeDocker::start().await;
+    let line = r#"{"type":"system","subtype":"init","session_id":"sid-é"}"#.as_bytes();
+    // The first frame ends on the first of the two bytes of "é".
+    let cut = line.iter().position(|b| *b == 0xC3).expect("é is in the line") + 1;
+    let split = Turn { frames: vec![(1, line[..cut].to_vec()), (1, [&line[cut..], b"\n"].concat())], exit: Some(0), ..Default::default() };
+    let (ctrl, ended) = run_one(&fake, split, "hi").await;
+    assert_eq!(ended, (STATUS_DONE.to_string(), 0));
+    assert_eq!(ctrl.session_id().as_deref(), Some("sid-é"));
 }
 
 #[tokio::test]
@@ -285,6 +321,75 @@ async fn a_message_waiting_for_a_process_that_outlives_the_result_is_announced_w
 
     Controller::stop(ctrl.as_ref(), true, STATUS_DONE).expect("the stop is accepted");
     wait_done(&ctrl).await;
+}
+
+/// A held message takes its turn in the queue among live ones, and says it is written only when its prompt reaches the CLI.
+#[tokio::test]
+async fn a_held_message_queued_behind_a_turn_says_written_only_when_its_own_turn_starts() {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd};
+    let fake = FakeDocker::start().await;
+    fake.script((0..4).map(|_| Turn::says(&[INIT, RESULT_OK], 0)).collect());
+    let ctrl = controller(&unique("blk"), None);
+    let (cm, name) = (fake.manager(), unique("c"));
+    let (copy, ticket) = QueuedCopy::new();
+    let mut origin = MessageOrigin::system();
+    origin.copy = copy;
+    let held = SubprocessSpawnConfig { record: Some(RecordOrigin::new(origin)), ..config("held") };
+    for turn in [config("running"), config("live one"), held, config("live two")] {
+        ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), turn).unwrap();
+    }
+    assert!(ticket.is_queued());
+    assert_eq!(ticket.end(), None, "queued, not written: its copy stays");
+    wait_for("the held message's turn", || ticket.end() == Some(QueuedEnd::Written)).await;
+    wait_for("the queue to empty", || ctrl.inner.lock().unwrap().pending_messages.is_empty()).await;
+    wait_done(&ctrl).await;
+}
+
+#[tokio::test]
+async fn a_message_whose_turn_the_person_stopped_before_its_cli_ran_is_never_run() {
+    stopped_before_its_cli_ran(|ctrl| {
+        ctrl.send_input(crate::backend::blockcontroller::BlockInputUnion::signal("SIGINT"), None).expect("the stop is accepted");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_message_whose_agent_was_stopped_before_its_cli_ran_is_never_run() {
+    stopped_before_its_cli_ran(|ctrl| {
+        ctrl.end_turn_for_stop();
+        ctrl.stop(false, crate::backend::blockcontroller::STATUS_DONE).expect("the stop is accepted");
+    })
+    .await;
+}
+
+/// `stop` ends a container turn that is still being prepared for another sender's message.
+async fn stopped_before_its_cli_ran(stop: impl Fn(&SubprocessController)) {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd, Undelivered};
+    let fake = FakeDocker::start().await;
+    fake.script((0..2).map(|_| Turn::says(&[INIT, RESULT_OK], 0)).collect());
+    let ctrl = controller(&unique("blk"), None);
+    let ran = Arc::new(AtomicUsize::new(0));
+    startup_counting(&ctrl, &ran, 30_000);
+    let (cm, name) = (fake.manager(), unique("c"));
+    let (copy, ticket) = QueuedCopy::new();
+    let mut origin = MessageOrigin::system();
+    origin.copy = copy;
+    let kept = SubprocessSpawnConfig { record: Some(RecordOrigin::new(origin)), ..config("from an agent") };
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), kept).unwrap();
+    wait_for("the turn to begin", || ctrl.inner.lock().unwrap().kill_tx.is_some()).await;
+
+    stop(&ctrl);
+    assert_eq!(ticket.end(), Some(QueuedEnd::Undelivered(Undelivered::Stopped)), "said before the kill");
+    wait_done(&ctrl).await;
+
+    startup_counting(&ctrl, &ran, 0);
+    ctrl.spawn_container_turn(cm, name, cli(), config("after the stop")).unwrap();
+    wait_for("the next turn", || fake.uploads().len() == 1).await;
+    wait_done(&ctrl).await;
+    let texts: Vec<String> = fake.uploads().into_iter().map(|u| u.3).collect();
+    assert_eq!(texts, ["after the stop"]);
 }
 
 #[tokio::test]
@@ -606,6 +711,44 @@ async fn a_message_waiting_behind_a_command_in_the_background_is_delivered_after
     assert!(inner.pending_messages.is_empty() && inner.held_after_stop.is_empty());
 }
 
+/// What runs as a pane's notes are taken (the factory rules) asks its controller for its status, which takes the
+/// controller's lock. Ending an exec takes notes for the waiting message, so that run must come before the lock: under it,
+/// the agent would hang with the message still queued.
+#[tokio::test]
+async fn what_runs_as_notes_are_taken_for_a_waiting_message_finds_the_controller_unlocked() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn { hold_open: true, ..Turn::says(&[INIT, RESULT_OK], 0) }, Turn::says(&[RESULT_OK], 0)]);
+    let block = unique("blk");
+    let ctrl = controller(&block, None);
+    ctrl.inner.lock().unwrap().pass.grace = Duration::from_millis(100);
+    // Whether the lock could be had, each time the run came for this pane.
+    let had = Arc::new(Mutex::new(Vec::new()));
+    let (seen, asked, mine) = (had.clone(), ctrl.clone(), block.clone());
+    crate::backend::reactive::held_notes::set_before_take(move |pane| {
+        if pane != mine {
+            return;
+        }
+        // Tried, not waited for: a wait would hang the test where the caller holds it. Others hold it only briefly.
+        let free = (0..200).any(|_| {
+            let free = asked.inner.try_lock().is_ok();
+            if !free {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            free
+        });
+        seen.lock().unwrap().push(free);
+    });
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("start the build")).unwrap();
+    wait_for("the CLI to answer", || ctrl.inner.lock().unwrap().pass.over).await;
+    ctrl.spawn_container_turn(cm, name, cli(), config("the answer you waited for")).unwrap();
+    wait_for("the waiting message to run", || fake.execs(Kind::Turn).len() == 2 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    wait_done(&ctrl).await;
+
+    let had = had.lock().unwrap();
+    assert!(!had.is_empty() && had.iter().all(|free| *free), "{had:?}");
+}
+
 /// The first turn's answer was complete when its exec was ended for the waiting message: it is not reported as an
 /// interrupted turn.
 #[tokio::test]
@@ -830,7 +973,7 @@ fn startup_checking_image(ctrl: &SubprocessController, cm: crate::backend::conta
     }));
 }
 
-// The worker that started on narko with an image that has no agentmux-bashwrap and no agentmux-mcp (#47725): it
+// The worker that started on niche with an image that has no agentmux-bashwrap and no agentmux-mcp (#47725): it
 // must not get as far as a turn.
 #[tokio::test]
 async fn an_agent_whose_image_lacks_the_agentmux_tools_is_refused_at_start_and_runs_no_turn() {
@@ -1599,6 +1742,7 @@ async fn a_message_the_person_typed_can_be_taken_back_while_it_waits_and_never_r
     ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), typed("take me back", "m-1")).unwrap();
     ctrl.spawn_container_turn(cm, name, cli(), typed("stay", "m-2")).unwrap();
 
+    assert_eq!((ctrl.ahead_of("m-0"), ctrl.ahead_of("m-1"), ctrl.ahead_of("m-2")), (None, Some(0), Some(1)));
     assert!(ctrl.withdraw_queued("m-1"), "it was still waiting");
     assert!(!ctrl.withdraw_queued("m-1"), "a second take-back finds nothing");
     assert_eq!(ctrl.inner.lock().unwrap().pending_messages.len(), 1, "only the other message is left");
@@ -2024,6 +2168,35 @@ async fn starting_over_puts_the_record_of_the_conversation_in_front_of_the_messa
     assert!(retried.ends_with("two"), "and the message follows it: {retried}");
 }
 
+#[tokio::test]
+async fn starting_over_leaves_a_command_first_and_gives_the_record_next() {
+    const GONE: &str = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["No conversation found with session ID: sid-one"]}"#;
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn::says(&[INIT, ANSWER, RESULT_OK], 0), Turn::says(&[GONE], 1), Turn::says(&[RESULT_OK], 0), Turn::says(&[RESULT_OK], 0)]);
+    // A stored Claude pane: its messages are written to its transcript, which the record is built from.
+    let store = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+    let oid = uuid::Uuid::new_v4().to_string();
+    let mut meta = crate::backend::obj::MetaMapType::new();
+    meta.insert("agentOutputFormat".to_string(), serde_json::json!("claude-stream-json"));
+    let mut block = crate::backend::obj::Block { oid: oid.clone(), meta, ..Default::default() };
+    store.insert(&mut block).unwrap();
+    let files = Arc::new(crate::backend::storage::filestore::FileStore::open_in_memory().unwrap());
+    let ctrl = Arc::new(SubprocessController::new("tab-1".into(), oid, Some(Arc::new(Broker::new())), None, Some(store), Some(files), None, Arc::from("test-boot")));
+    ctrl.set_self_ref();
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("one")).unwrap();
+    wait_done(&ctrl).await;
+    ctrl.spawn_container_turn(cm, name, cli(), config("/compact keep the plan")).unwrap();
+    wait_for("the retry", || fake.execs(Kind::Turn).len() == 3 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+
+    let retried = uploaded(&fake)[2].clone();
+    assert!(retried.starts_with("/compact"), "the command is first: {retried}");
+    ctrl.spawn_container_turn(fake.manager(), unique("c"), cli(), config("three")).unwrap();
+    wait_for("the next turn", || fake.execs(Kind::Turn).len() == 4 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    let next = uploaded(&fake)[3].clone();
+    assert!(next.ends_with("three") && next.len() > "three".len() && next.contains("one"), "the record goes with the next message: {next}");
+}
+
 /// A container whose first start fails and whose later ones work.
 fn startup_failing_once(ctrl: &SubprocessController) {
     let tries = Arc::new(AtomicUsize::new(0));
@@ -2165,7 +2338,9 @@ async fn a_routed_models_turn_costs_what_the_gateway_was_charged() {
         fake.script(vec![Turn::says(&[init, &result], 0)]);
         ctrl.spawn_container_turn(fake.manager(), name.clone(), cli(), config("go")).expect("the turn is accepted");
         // The turn's process has started; its requests reach the gateway before it says what it cost.
+        let until = tokio::time::Instant::now() + Duration::from_secs(10);
         while !ctrl.health_monitor.is_active_turn() {
+            assert!(tokio::time::Instant::now() < until, "the turn was never seen to run");
             tokio::task::yield_now().await;
         }
         spend::record(&agent, &agent, "openrouter", model, &Default::default(), Some(charge), agentmux_common::time::now_ms());

@@ -308,6 +308,12 @@ pub fn status() -> ConnectivityStatus {
     SHARED.tracker().status()
 }
 
+/// Whether every recent request to `service` failed before any answer.
+pub fn is_offline(service: &Service) -> bool {
+    let id = service.id();
+    status().services.iter().any(|s| s.service == id && s.state == Reachability::Offline)
+}
+
 /// Starts tracking `service` now: listed as not checked yet and probed at once, as the
 /// [`TRACKED_MODEL_APIS`] are at startup. For a pane's own address, when its CLI starts.
 pub fn track(service: Service) {

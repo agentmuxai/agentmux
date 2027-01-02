@@ -29,11 +29,9 @@ export function SpendChip(props: SpendChipProps): JSX.Element {
     return (
         <Show when={today()}>
             {(t) => (
-                <div class="spend-chip-line">
-                    <Show when={props.blockId} fallback={<Chip t={t()} meta={props.meta} editable={false} />}>
-                        {(blockId) => <EditableChip t={t()} meta={props.meta} blockId={blockId()} agentName={props.agentName ?? ""} />}
-                    </Show>
-                </div>
+                <Show when={props.blockId} fallback={<Chip t={t()} meta={props.meta} editable={false} />}>
+                    {(blockId) => <EditableChip t={t()} meta={props.meta} blockId={blockId()} agentName={props.agentName ?? ""} />}
+                </Show>
             )}
         </Show>
     );
@@ -95,7 +93,13 @@ function EditableChip(props: { t: Today; meta: SpendChipProps["meta"]; blockId: 
                         onKeyDown={stop}
                         onContextMenu={stop}
                     >
-                        <AgentSpendPanel blockId={props.blockId} agentName={props.agentName} spentNow={props.t.spent} onClose={() => setOpen(false)} />
+                        <AgentSpendPanel
+                            blockId={props.blockId}
+                            agentName={props.agentName}
+                            provider={props.meta?.["agentProvider"]}
+                            spentNow={props.t.spent}
+                            onClose={() => setOpen(false)}
+                        />
                     </div>
                 </AnchoredPopover>
             </Show>

@@ -40,7 +40,10 @@
 /agentmux/lan/pair/reveal	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/lan/pair/seal	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/lan/pair/share	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/lan/pair/status	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/lan/pair/unpair	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/lan/viewer-offer	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/lan/viewer-offer/ask	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/not-a-route-yet	open
 /agentmux/notify	open
 /agentmux/old-versions	open
@@ -159,6 +162,7 @@
 /api/v1/agent/import	open
 /api/v1/agent/keep-running	open
 /api/v1/agent/memory/diff	open
+/api/v1/agent/memory/dream-all	open
 /api/v1/agent/memory/history	open
 /api/v1/agent/memory/history/search	open
 /api/v1/agent/memory/list	open
@@ -279,6 +283,7 @@
 /api/v1/host/more	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/host/notice	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/host/operator_attest	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/pack_approval	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/host/shutdown	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/host/upgrade_request	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/host/vault	refused: this route is for the AgentMux app itself, not for agents.
@@ -323,6 +328,7 @@
 /api/v1/pane/open_link	open
 /api/v1/pane/place	open
 /api/v1/pane/title	open
+/api/v1/peer-tasks	refused: this is for the app's own windows, not for agents. An agent reads another computer's board with Tasks list and host.
 /api/v1/person/	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/person/app_update	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/person/lan_pairing	refused: this route is for the AgentMux app itself, not for agents.
@@ -391,6 +397,7 @@
 /api/v1/ui/browser/terminal	open
 /api/v1/ui/browser/vault_fill	open
 /api/v1/ui/browser/wait_for	open
+/api/v1/ui/browser/watch	open
 /api/v1/ui/browser/zoom	open
 /api/v1/ui/capture_mask	open
 /api/v1/ui/click	open

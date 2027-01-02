@@ -248,14 +248,40 @@ The same tasks are on the node itself, under its name and state, so the map can 
   more; a busy map fits smaller, and there each node says how many tasks it has (a small count in its name line) and
   keeps its usual height. Zooming in to 0.8 or more lists them, as the gaps close up past the fitted view
   (§6.6): the layout is formed again at that scale and the zoom keeps the node under the pointer.
-- **Whose.** The tasks are read from this instance's board while the map is open (the Kanban's own model: its change
-  event and a 15 s poll), for this instance's own agents. An agent of another machine lists none: its tasks are on its
-  machine's board, which the app has no read of yet (the board read the Tasks tool offers across the LAN is a tool
-  of the agent, not a route of the app); the node of such an agent shows nothing rather than a guess.
+- **Whose.** This instance's own agents list the tasks of this instance's board, read while the map is open (the Kanban's
+  own model: its change event and a 15 s poll). An agent on another of the person's own computers on the network lists the
+  tasks of that computer's board:
+  - **What is read.** srv asks the other computer (`tasks.by_agent`, a signed read) and hands the app what it said
+    (`GET /api/v1/peer-tasks`, the app's own windows only). For each agent: the first six tasks in the order a node lists
+    them (number, title, column, held or waiting, pull request) and how many there are; never a payload, a note or a
+    result. A node lists three of them and the card six, as for a local agent.
+  - **Whom it trusts.** The same as the board read the Tasks tool has (`tasks.list`): the asking computer must be an
+    install approved there, and the board one the asking agent may see. An install that is not trusted here is not asked
+    either, so another person's paired computer neither gives nor gets tasks this way.
+  - **When.** Only while the map is on screen and shows an agent of another computer: every 15 s, and again after a second
+    while an answer is on its way. srv never waits for a computer before it answers the app; each one is asked on its own
+    and gets 4 s, so a slow one delays neither the map nor the others. The map's reads leave no audit row, as a read of the
+    Audit does not: there would be one every few seconds. An agent that asks for the tasks itself leaves its row on its
+    own computer, as for any read of a board.
+  - **What is current.** An answer counts for 45 s and is kept in memory only. A computer that refuses, or is too old to
+    know the question, shows nothing at once and is left alone for five minutes, or until it runs another version. One
+    that could not check who asks (it has just started, say) is asked again within seconds, three times in a row and then
+    after five minutes like one that refused, and its last answer stays while it is current. One that is off shows nothing once its last answer is 45 s old or it is itself shown as not seen lately. Nothing old is
+    shown as current.
+  - **What it says when it can't.** A computer of the person's own that has no current answer says why in its own note,
+    beside its name in the hosts' key, on the map and on its agents' cards: "tasks not shown: it isn't answering", "update
+    AgentMux on it", "it refused" or "its clock and this computer's differ"; and "this computer couldn't ask it" when the question was never sent (no agent runs
+    here to ask in the name of, say), so a fault here is not put down to the other one. One that is not an install
+    approved here is not asked, and nothing is said of it.
+  - **Links.** Such a task is text, not a link: its number names nothing on this board, or another task. A click on it is
+    a click on the node. Its pull request is a link as ever.
+  - **Not covered.** A computer known only through the cloud, and this computer's other channels: their agents list
+    nothing. The first needs a read over the relay, which there is none of.
 - **Tests.** The choice and order of tasks (atlas-work.test.ts), the heights in the layout (atlas-layout.test.ts),
   the rule for when to list (atlas-node-tasks.test.ts), the nodes through the component, including that a click on a
   link opens neither the card nor a pan or a selection box (atlas-view.render.test.tsx), and the sizes in a real
-  browser at two pane zooms (atlas-node-tasks.layout.test.ts).
+  browser at two pane zooms (atlas-node-tasks.layout.test.ts). For the other computers: what is sent and to whom, and
+  when an answer stops counting (`peer_tasks_tests.rs`), and when the app asks (atlas-peer-tasks.test.ts).
 
 ### 6.4 After v1: containers, the review bot, CI and the cloud tier (#47607)
 
@@ -444,6 +470,26 @@ one more border, outside its own, in a colour that belongs to its host.
 
 **Colour-vision differences.** The three hues are told apart by the dash as well as by colour, and the host's name is on
 every node, so the colour is never the only cue. The pairing was not measured with a simulator.
+
+### 6.9 After v1: framed computers, and links between them on demand (#53677)
+
+The look of the new Kanban, on the map. It replaces §6.8's rings; a host's colour and line (§6.8) stay what they were.
+
+- **A section per computer** (By machine), or per lead that has no lead of its own (By seat): an outline, and a strip with
+  the name, the system and version where they are known, and how many need the person, are stuck, work or are idle. A computer's
+  trouble is a mark on its strip, in words where there is room and in the strip's tooltip always; a
+  computer with nothing drawn has no section, so its trouble is in the map's bottom left corner. There is no legend By machine.
+- **A card** says its state as a shape, as a word (an idle agent says none, and a long name leaves it out whole) and as the colour of its edge. "Needs you" has the
+  Kanban's colour for it (`--attention-color`). "Working" is in the quiet text colour: it is no alarm.
+- **Lines** have right angles, and at rest stay inside a section. Two leads' lines down one column take a side each. A report whose lead is in another one says so ("↑ Rowan", a
+  button that goes to it; its name alone when the lead is not on the map, or two there have its name), and the lead says how many it has elsewhere
+  ("↓ 5 elsewhere", a line of its own on the card).
+- **One agent's links** show while it is pointed at (after 120 ms), focused with the keyboard, or selected: its lines, those to
+  other computers among them, in the gaps between sections and cards (`atlas-cross-route.ts`), the one from its lead apart from those to its reports, and the rest steps back. A card that
+  needs the person steps back less. The route is worked out only then. Compact cards say neither half in words; their lines show.
+- **A small map** opens its gaps, up to twice, to take the pane's room. Its cards grow no further than before.
+- The frames, strips and cards are the Kanban's styles (`element/ui/_color-section.scss`);
+  `themes/atlas-look-contrast.test.ts` measures the words, marks and lines on every theme.
 
 ## 7. Risks and notes
 

@@ -96,6 +96,17 @@ export function caretInEditableOutsidePanes(): boolean {
 }
 
 /**
+ * True when the caret is in a text-entry control of another pane than `el`'s, or outside every pane: the person is typing
+ * there, and `el` must not take the caret. False for an `el` in no pane, and for a field of its own pane: selecting a
+ * pane puts the caret in its filter, which is not typing.
+ */
+export function typingOutsidePaneOf(el: Element): boolean {
+    const pane = findBlockId(el as HTMLElement);
+    const active = document.activeElement;
+    return pane != null && active instanceof HTMLElement && active !== el && isTextEntry(active) && findBlockId(active) !== pane;
+}
+
+/**
  * For a document/window-level listener acting on behalf of pane `blockId`:
  * does event `e` belong to that pane? True when `e` originated inside it, or —
  * when its target is outside every pane (e.g. `body`, nothing focused) — when
@@ -159,9 +170,7 @@ export function focusOnOpen(el: HTMLElement, opts: { select?: boolean } = {}): v
         // The user is typing in another pane (this one remounted behind them):
         // leave the caret there. A find bar portaled outside the panes is
         // exempt; it opens over the pane whose caret it takes.
-        const pane = findBlockId(el);
-        const active = document.activeElement;
-        if (pane != null && active instanceof HTMLElement && active !== el && isTextEntry(active) && findBlockId(active) !== pane) return;
+        if (typingOutsidePaneOf(el)) return;
         // A link's place claims this pane's focus (SPEC_DEEP_LINK_FOCUS_2026_11_30.md F4): a field that is not the place waits.
         if (focusClaimedAway(el)) return;
         el.focus({ preventScroll: true });

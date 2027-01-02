@@ -20,17 +20,20 @@ pub mod handler;
 mod handler_lock;
 pub mod held_notes;
 pub mod held_request;
+mod heard;
 pub mod leader_confirm;
 pub mod progress_watcher;
 pub mod poller;
 pub mod rate_limiter;
 pub mod registry;
 pub mod post_secrets;
+pub mod queued_copy;
 pub mod sanitize;
 pub mod sender;
 pub mod sensitive_audit;
 pub mod system_turn;
 pub mod sent_audit;
+pub mod start_wait;
 pub mod transcript_request;
 pub mod types;
 #[cfg(test)]
@@ -49,6 +52,8 @@ mod trust_property_tests;
 mod drone_run_tests;
 #[cfg(test)]
 mod trust_stop_label_tests;
+#[cfg(test)]
+mod request_fields_tests;
 #[cfg(kani)]
 mod trust_proofs;
 
@@ -127,12 +132,14 @@ pub fn is_transient_delivery_error(error: &str) -> bool {
 /// (`SPEC_UPGRADE_FOR_USERS_AND_AGENTS_2026_10_15.md` §5.2). No I/O here:
 /// safe under the handler lock (the note is sent from a task of its own).
 pub fn registered(block_id: &str) {
+    start_wait::end(block_id);
     held_jekt_wake().notify_one();
     held_input_wake().notify_one();
     crate::backend::jobs::pending_wake().notify_one();
     crate::backend::upgrade_notice::on_registered(block_id);
     crate::backend::background_work::on_registered(block_id);
     crate::backend::sensitive_restart::on_registered(block_id);
+    crate::backend::vault::request_notes::on_registered(block_id);
     crate::muxbus::cloud_subscriber::live_names::registration_changed();
 }
 

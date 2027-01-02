@@ -28,6 +28,8 @@
 // deleted record cannot be recreated from saga state. A block whose
 // `DeleteBlock` dispatch fails stays in the tab with its process stopped;
 // closing it again finishes the job.
+//
+// **Cut off** by the end of srv: the next start finishes it (`cut_off_close`), from what the saga's first row says.
 
 use agentmux_common::ipc::Command;
 use serde_json::{json, Value};
@@ -126,6 +128,7 @@ pub async fn run_with(state: &AppState, block_ids: Vec<String>, opts: CloseOpts)
         json!({
             "tab_id": &tab_id,
             "block_ids": &present,
+            "park_agents": opts.park_agents,
         }),
     )
     .await?;
@@ -948,6 +951,18 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_terminal_released_at_exit_loses_its_controller_first_and_keeps_its_pane() {
+        let state = test_state();
+        let (_ws, tab_id) = seed_tab(&state).await;
+        let a = seed_block(&state, &tab_id).await;
+        register_slow(&a, 0);
+        state.process_tracker.mark_persons_terminal(&a);
+        crate::sagas::agent_teardown::release_persons_terminals(&state);
+        assert!(blockcontroller::get_controller(&a).is_none(), "a controller still registered closes its pane");
+        assert!(state.mstore.get::<Block>(&a).unwrap().is_some(), "the pane is there at the next start");
+    }
+
     /// Spec §9.2: agents in one close stop concurrently under one deadline.
     /// Three that each take 1s finish in about 1s, not 3s.
     #[tokio::test]
@@ -1083,6 +1098,40 @@ mod tests {
         assert!(
             crate::sagas::agent_teardown::stop(&state, "no-such-block", true, None).await.unwrap_err().starts_with("NOT_RUNNING"),
         );
+        blockcontroller::delete_controller(&a);
+    }
+
+    /// A program that a finished command left running is no declared task, and its own starter is gone. It is background
+    /// work like any other: kept, or ended when that is asked.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_stop_keeps_or_ends_what_a_finished_command_left_running() {
+        use std::os::windows::process::CommandExt as _;
+        let state = test_state();
+        let (_ws, tab_id) = seed_tab(&state).await;
+        let a = seed_block(&state, &tab_id).await;
+        let mut command = std::process::Command::new("cmd")
+            // The last one gives the program the time to join the console, which would end with the command.
+            .raw_arg("/C ping -n 2 127.0.0.1 & start /b ping -n 60 127.0.0.53 & ping -n 2 127.0.0.1")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        state.process_tracker.assign_kind(&a, command.id(), true).unwrap();
+        command.wait().unwrap();
+        let left = || state.process_tracker.list_block(&a).len();
+        assert_eq!(left(), 1);
+
+        register_slow(&a, 0);
+        let kept = crate::sagas::agent_teardown::stop(&state, &a, true, Some(false)).await.unwrap();
+        assert_eq!((kept.stopped_background, left()), (0, 1));
+
+        register_slow(&a, 0);
+        let stopped = crate::sagas::agent_teardown::stop(&state, &a, true, Some(true)).await.unwrap();
+        let still = left();
+        state.process_tracker.remove(&a);
+        assert_eq!(still, 0, "it goes on although background work was to end");
+        assert!(stopped.stopped_background >= 1);
         blockcontroller::delete_controller(&a);
     }
 

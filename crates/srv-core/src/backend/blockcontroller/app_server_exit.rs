@@ -15,6 +15,14 @@ impl AppServerProcess {
         self.exit_status.borrow().as_ref()?.as_ref().ok().and_then(core::exit_signal)
     }
 
+    /// Resolves once the process has ended. It does not keep the process, as one that holds the `Arc` would.
+    pub(in crate::backend::blockcontroller) fn ended(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
+        let mut exit_status = self.exit_status.clone();
+        async move {
+            let _ = exit_status.wait_for(Option::is_some).await;
+        }
+    }
+
     /// The end of what the process wrote to its error output so far.
     pub(in crate::backend::blockcontroller) fn stderr_snapshot(&self) -> String {
         self.stderr_tail.lock().unwrap().snapshot()

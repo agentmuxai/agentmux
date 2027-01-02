@@ -5,10 +5,12 @@
 //! `agents:always_available` on, a message that finds its agent stopped starts it instead of only
 //! waiting for someone to open it.
 //!
-//! - A held message (`HoldReason::NotRunning`): `hold_with_reason` has already kept the row, and only
-//!   a host-tier, full-key sender gets that far (`hold_applies`), so a LAN or WAN peer or an
-//!   unverified sender never starts an agent. The start runs in the background; the replay delivers
-//!   the row when the agent registers (`jekt_held`).
+//! - A held message (`HoldReason::NotRunning`): `hold_with_reason` has already kept the row, for a
+//!   host-tier, full-key sender (`hold_applies`) or a LAN peer that proved who it is (`peer_waits`).
+//!   The start runs in the background; the replay delivers the row when the agent registers (`jekt_held`).
+//!   A LAN peer starts only an agent AgentMux stopped by itself ([`may_start_sleeping`]).
+//! - A message at the cloud relay for an agent AgentMux stopped by itself: kept here ([`keep_for_sleeping`]), or left at
+//!   the relay while the agent starts ([`wake_for_relayed`]). Only the person's own starts it.
 //! - An operator Job or cron fire, which is never held: [`deliver_cron`] starts the agent first, waits
 //!   for it to register and then delivers.
 //!
@@ -17,12 +19,17 @@
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::backend::agent_availability::Availability;
 use crate::backend::agent_status::{decide, AgentStatus, Decision, Intent, Pane, Reach, Wanted};
+use crate::backend::obj::Block;
+use crate::backend::reactive::held_request::request_from_held;
 use crate::backend::reactive::InjectionRequest;
+use crate::backend::storage::jekt_held::{HeldJekt, HoldOutcome};
+use crate::backend::storage::store::Store;
 
+use super::app_api::agent_attach::stopped_on_purpose;
 use super::AppState;
 
 /// How long a Job's fire waits for a started agent to register before it is missed.
@@ -91,7 +98,7 @@ impl Drop for StartSlot {
 
 /// Start the agent `uid` for `sender_key` unless it is registered or a start is in flight. A start that
 /// goes ahead counts against the sender's starts per minute (`start_rate`); a no-op does not.
-async fn start_once(state: &AppState, uid: &str, sender_key: &str) -> Result<(), String> {
+pub(super) async fn start_once(state: &AppState, uid: &str, sender_key: &str) -> Result<(), String> {
     if state.reactive_handler.has_uid_registration(uid) {
         return Ok(());
     }
@@ -126,12 +133,168 @@ pub(super) fn make_addressable(state: &AppState, uid: &str, block_id: &str, regi
     }
 }
 
-/// Whether the sender may start an agent: not one whose signature failed (`sig_verified` is `Some(false)`
-/// only for a sender that has a key and did not prove it). A message from another machine on the LAN never starts one: this
-/// machine holds it (`jekt_hold::peer_waits`), and the agent's own machine decides when it runs.
+/// Whether the sender may start any stopped agent: not one whose signature failed (`sig_verified` is `Some(false)`
+/// only for a sender that has a key and did not prove it), and not a message from another machine on the LAN, which
+/// starts only what AgentMux stopped by itself ([`may_start_sleeping`]).
 fn may_start(req: &InjectionRequest) -> bool {
     // An unproven message never starts or wakes a stopped agent: it waits for the agent's next turn.
     !req.unproven && req.sig_verified != Some(false) && req.delivery_tier.as_deref() != Some("lan")
+}
+
+/// The agents here that AgentMux stopped by itself (idle, or to make room) and that aren't running: nobody chose that
+/// stop, so what is sent to them is still theirs to get, and starts them.
+pub(super) fn sleeping_agents(state: &AppState) -> Option<Vec<String>> {
+    if !enabled(state) {
+        return Some(Vec::new());
+    }
+    let blocks = super::app_api::agent_block::blocks_in_tabs_or_parked(&state.mstore).ok()?;
+    let mut uids: Vec<String> = blocks
+        .iter()
+        .filter(|(block, _)| super::app_api::agent_attach::stopped_by_agentmux(block))
+        .filter_map(|(block, _)| crate::sagas::park_agents::agent_of_block(state, &block.oid, block))
+        .map(|agent| agent.id)
+        .collect();
+    uids.sort();
+    uids.dedup();
+    if uids.is_empty() {
+        return Some(uids);
+    }
+    // Judged on the block that keeps the agent (a closed duplicate's stop says nothing of it), from the one read above.
+    let keepers = super::app_api::agent_block::keepers_among(&state.mstore, &blocks, &uids);
+    Some(
+        keepers
+            .into_iter()
+            .filter(|(uid, block)| super::app_api::agent_attach::stopped_by_agentmux(block) && may_be_started(state, uid))
+            .map(|(uid, _)| uid)
+            .collect(),
+    )
+}
+
+/// Nothing runs the agent `uid`, and it was not handed to another computer or retired: its names and its relay lease are
+/// still this host's to keep.
+fn may_be_started(state: &AppState, uid: &str) -> bool {
+    !state.reactive_handler.has_uid_registration(uid) && crate::backend::agent_admission::handed_over_check(&state.mstore, uid, "").is_none()
+}
+
+/// Whether AgentMux stopped the agent `uid` by itself and a message may start it: judged on the block that keeps the agent.
+fn is_sleeping(state: &AppState, uid: &str) -> bool {
+    may_be_started(state, uid)
+        && super::app_api::agent_block::find_agent_block_by_uid(&state.mstore, uid)
+            .ok()
+            .flatten()
+            .is_some_and(|b| super::app_api::agent_attach::stopped_by_agentmux(&b.block))
+}
+
+/// A LAN peer that proved who it is may start an agent AgentMux stopped by itself, as a message from this machine does.
+fn may_start_sleeping(state: &AppState, req: &InjectionRequest, uid: &str) -> bool {
+    req.delivery_tier.as_deref() == Some("lan")
+        && !req.unproven
+        && req.sig_verified != Some(false)
+        && super::jekt_hold::verified_peer(req)
+        && is_sleeping(state, uid)
+}
+
+/// A check of the sender was made and failed, or the sender's install is revoked.
+fn failed_a_check(req: &InjectionRequest) -> bool {
+    req.sig_verified == Some(false) || req.reagent_verified == Some(false) || req.wan_check().forces_sensitive()
+}
+
+/// Whether a message from the cloud is proven to be the person's own: signed by an approved install of theirs, or a
+/// signed review notice. Nothing else from the cloud starts a stopped agent.
+fn own_from_cloud(req: &InjectionRequest) -> bool {
+    !req.unproven && !req.person_other() && !failed_a_check(req) && (req.reagent_verified == Some(true) || req.wan_check().approved())
+}
+
+/// The agent here a relayed message is for, when AgentMux stopped it by itself and agents stay available.
+fn sleeping_target(state: &AppState, req: &InjectionRequest) -> Option<String> {
+    let target = crate::backend::reactive::sanitize::route_name(&req.target_agent)?;
+    let (uid, _slug) = super::reactive::defined_here(&state.mstore, &target)?;
+    (enabled(state) && is_sleeping(state, &uid)).then_some(uid)
+}
+
+/// A message of the person's own ([`own_from_cloud`]) that [`keep_for_sleeping`] did not keep: start the agent. `true`
+/// when the message is to wait at the relay for it.
+pub(super) fn wake_for_relayed(state: &AppState, req: &InjectionRequest) -> bool {
+    if !own_from_cloud(req) {
+        return false;
+    }
+    let Some(uid) = sleeping_target(state, req) else {
+        return false;
+    };
+    matches!(start_for_held(state, req, &uid), HeldStart::Starting | HeldStart::Later(_) | HeldStart::Blocked(_))
+}
+
+/// Whether a held row gives `req` back with all it came with: it has no place for a quote, a chain or a required reply.
+fn held_whole(req: &InjectionRequest) -> bool {
+    !req.v2.as_ref().is_some_and(|d| d.quote.is_some() || d.chain.is_some() || d.reply == "required")
+}
+
+/// Most messages kept for senders that are not the person's own, per agent and in all, well under the hold's caps: without
+/// this they could fill it, and then nobody's message could wake the agent.
+pub(super) const UNOWNED_PER_AGENT: i64 = 16;
+const UNOWNED_IN_ALL: i64 = 200;
+
+/// Keep a relayed message for up to a day (the relay drops it after 30 minutes) for an agent AgentMux stopped by itself,
+/// starting it when the message is the person's own ([`own_from_cloud`]). `true` when kept. Not one that failed a check (a
+/// held copy doesn't record that, so it would arrive as merely unsigned), nor one a proven peer's hold would refuse.
+pub(super) fn keep_for_sleeping(state: &AppState, req: &InjectionRequest) -> bool {
+    if failed_a_check(req)
+        || super::jekt_hold::carries_service(req)
+        || (req.files.is_none() && req.files_delivery.is_some())
+        || super::jekt_terms::refuse_hold_of_action(req).is_some()
+    {
+        return false;
+    }
+    let Some(id) = req.request_id.clone().filter(|id| !id.is_empty()) else {
+        return false;
+    };
+    let Some(uid) = sleeping_target(state, req) else {
+        return false;
+    };
+    let own = own_from_cloud(req);
+    // The person's own that would start the agent waits at the relay when a held copy would lose part of it.
+    if own && !asks_no_turn(req) && !held_whole(req) {
+        return false;
+    }
+    let now = agentmux_common::time::now_ms();
+    if !own && !matches!(state.mstore.jekt_held_count_unowned(&uid, now), Ok((one, all)) if one < UNOWNED_PER_AGENT && all < UNOWNED_IN_ALL) {
+        return false;
+    }
+    let mut row = super::jekt_hold::held_row(req, id, now);
+    row.target_uid = uid.clone();
+    // `held_row` marks only a proven peer as from another machine. This one still came from the cloud.
+    row.delivery_tier = "wan".to_string();
+    row.wan_json = recording_sender(&row.wan_json, req);
+    // Once: a sender that saw no answer and sends the same words again gets one delivery.
+    let kept = matches!(state.mstore.jekt_held_insert_once(&row, now), Ok((HoldOutcome::Held | HoldOutcome::AlreadyHeld, _)));
+    if kept {
+        // Not delivered: the inline budget charged for this attempt goes back. The replay prepares its own.
+        super::jekt_files::settle(req, false);
+        if own {
+            start_for_held(state, req, &uid);
+        }
+    }
+    kept
+}
+
+/// `wan_json` with the review key that verified the message, and the sender's proven install and owed receipt where the
+/// row does not record them yet: the row of a sender that is not an approved install has neither.
+fn recording_sender(wan_json: &str, req: &InjectionRequest) -> String {
+    let mut kept = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(wan_json).unwrap_or_default();
+    if let (Some(true), Some(key)) = (req.reagent_verified, &req.reagent_key_id) {
+        kept.insert("review_key".into(), serde_json::json!(key));
+    }
+    if !own_from_cloud(req) {
+        kept.insert("unowned".into(), serde_json::json!(true));
+    }
+    if req.wan_check().proves_instance() && !kept.contains_key("instance") {
+        kept.insert("verified".into(), serde_json::json!(true));
+        kept.insert("instance".into(), serde_json::json!(req.wan_instance));
+    }
+    if let Some(owed) = crate::backend::jekt_receipts::Owed::of(req).filter(|_| !kept.contains_key("owed")) {
+        kept.insert("owed".into(), serde_json::json!(owed));
+    }
+    if kept.is_empty() { String::new() } else { serde_json::Value::Object(kept).to_string() }
 }
 
 /// Whether a message asks no turn of its target: it wants no reply (`reply: none`) and is not urgent. A note like that waits for
@@ -146,14 +309,104 @@ fn wanted_stopped(state: &AppState, uid: &str) -> bool {
     super::app_api::agent_block::find_agent_block_by_uid(&state.mstore, uid)
         .ok()
         .flatten()
-        .is_some_and(|b| super::app_api::agent_attach::stopped_on_purpose(&b.block))
+        .is_some_and(|b| stopped_on_purpose(&b.block))
+}
+
+/// Whether `req` is a message of a job's run (a scheduled prompt is one).
+fn from_a_job_run(req: &InjectionRequest) -> bool {
+    req.source_agent.as_deref() == Some("drone") && req.drone_run.as_ref().is_some_and(|run| !run.job_run_id.is_empty())
+}
+
+/// Whether the agent runs where this instance does not register it: in another channel on this computer, or under a lease
+/// held elsewhere.
+fn runs_elsewhere(uid: &str, slug: &str) -> bool {
+    crate::registry::resolve_shared_reactive_dir().is_some_and(|dir| {
+        crate::backend::jobs::registered_in_another_channel(&dir, uid, &crate::backend::reactive::registry::local_channel_id())
+    }) || crate::muxbus::wan_lease::held_elsewhere(slug).is_some()
+}
+
+/// Whether `req` is a message of a job's run to an agent somebody stopped. That is a missed run: it starts nothing and
+/// nothing keeps it, or every run's copy would arrive together when the agent is started. One that is stopped here and runs
+/// elsewhere misses nothing: the message goes to it there. BLOCKING.
+pub(super) fn misses_a_stopped_agent(state: &AppState, req: &InjectionRequest) -> bool {
+    let agent = || super::jekt_hold::meant_here(&state.mstore, super::jekt_hold::pane_uid(state, &req.target_agent).as_deref(), &req.target_agent);
+    from_a_job_run(req)
+        && agent().is_some_and(|(uid, slug)| {
+            wanted_stopped(state, &uid) && (state.reactive_handler.has_uid_registration(&uid) || !runs_elsewhere(&uid, &slug))
+        })
 }
 
 /// An urgent message from one of the agent's own leads: what starts an agent that is stopped on purpose.
-fn urgent_from_lead(state: &AppState, req: &InjectionRequest, target_uid: &str) -> bool {
+fn urgent_from_lead(mstore: &Store, req: &InjectionRequest, target_uid: &str) -> bool {
     crate::backend::cold_hold::asks_to_wake(req.priority.as_deref())
         && !req.audit_source_uid.is_empty()
-        && crate::backend::agent_seat::lead_relation(&state.mstore, &req.audit_source_uid, target_uid).is_lead()
+        && crate::backend::agent_seat::lead_relation(mstore, &req.audit_source_uid, target_uid).is_lead()
+}
+
+/// Whether `req` waits for the agent on `block_id` to be started by something else, instead of starting it itself. The one
+/// rule, asked by every path that could start a registered agent (live, relayed, send-ahead and replay), whatever the
+/// message's age:
+/// - an agent somebody stopped is started by `Agents start`, the person's own message or an urgent message from its lead;
+/// - any other agent with no process (it crashed, or was never started) is not started by a message that asks nothing.
+///
+/// The agent stays registered meanwhile: the registration is its address, and a never-run agent is registered so that
+/// work can start it, so registration can't answer this.
+///
+/// Exempt are source `cron`, the scheduler's own send before delivery is installed, and the person's Chat post. A scheduled prompt is a one-step drone
+/// (source `drone`, with a job run) and is not. A job's message is what its run is for, not a note: it starts an agent with no
+/// process whether or not it wants a reply, and one to a stopped agent is not even kept ([`misses_a_stopped_agent`]). BLOCKING.
+pub(super) fn waits_for_a_start(mstore: &Store, req: &InjectionRequest, block_id: &str, target_uid: &str) -> bool {
+    // `chat` is set only by srv's chat bridge, never read from a request body, and the bridge wakes an agent only for a post of
+    // the person's: it is the person's own message.
+    if req.source_agent.as_deref() == Some("cron") || req.chat.is_some() {
+        return false;
+    }
+    if mstore.get::<Block>(block_id).ok().flatten().is_some_and(|b| stopped_on_purpose(&b)) {
+        return !urgent_from_lead(mstore, req, target_uid);
+    }
+    asks_no_turn(req) && !from_a_job_run(req) && super::jekt_digest::awaits_a_process(block_id) && !just_started(block_id)
+}
+
+/// [`waits_for_a_start`] for the agent `uid` where it is registered. BLOCKING.
+pub(super) fn registered_agent_waits(state: &AppState, req: &InjectionRequest, uid: &str) -> bool {
+    state.reactive_handler.block_for_uid(uid).is_some_and(|block| waits_for_a_start(&state.mstore, req, &block, uid))
+}
+
+/// Whether every one of `ready`, what may go now to the agent `uid` on `block_id`, waits for a start, so the replay leaves
+/// it. One message among them that may start the agent lets all of them go, in the order they were sent. One that is still
+/// held back lets nothing go. BLOCKING.
+///
+/// A stop made after a message was taken in answers it: not even a lead's urgent one starts the agent for it then, or the
+/// start would be tried again on every pass.
+pub(super) fn all_wait_for_a_start(mstore: &Store, block_id: &str, uid: &str, ready: &[HeldJekt]) -> bool {
+    let stopped_at = mstore
+        .get::<Block>(block_id)
+        .ok()
+        .flatten()
+        .filter(stopped_on_purpose)
+        .and_then(|_| super::app_api::agent_attach::stopped_at_ms(block_id));
+    !ready.is_empty()
+        && ready.iter().all(|row| {
+            stopped_at.is_some_and(|at| row.sent_at_ms <= at as i64) || waits_for_a_start(mstore, &request_from_held(row), block_id, uid)
+        })
+}
+
+/// How long an agent that was started and waits for its first message counts as running: what was held for it goes then,
+/// and starts that turn.
+const JUST_STARTED: Duration = Duration::from_secs(120);
+
+fn started() -> &'static Mutex<HashMap<String, Instant>> {
+    static MAP: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    MAP.get_or_init(Default::default)
+}
+
+/// A start of the agent on `block_id` made no process: it waits for its first message.
+pub(crate) fn note_started(block_id: &str) {
+    started().lock().unwrap().insert(block_id.to_string(), Instant::now());
+}
+
+fn just_started(block_id: &str) -> bool {
+    started().lock().unwrap().get(block_id).is_some_and(|at| at.elapsed() < JUST_STARTED)
 }
 
 /// One line to the agent's lead that messages wait for it: a later message replaces it, and it starts no turn.
@@ -220,10 +473,10 @@ impl HeldStart {
 /// refuse it. The row stays held and the replay delivers it once the agent registers, so a failed start
 /// loses nothing.
 pub(super) fn start_for_held(state: &AppState, req: &InjectionRequest, target_uid: &str) -> HeldStart {
-    if !starts_the_agent(enabled(state) && may_start(req)) {
+    if !starts_the_agent(enabled(state) && (may_start(req) || may_start_sleeping(state, req, target_uid))) {
         return HeldStart::No;
     }
-    if wanted_stopped(state, target_uid) && !urgent_from_lead(state, req, target_uid) {
+    if wanted_stopped(state, target_uid) && !urgent_from_lead(&state.mstore, req, target_uid) {
         tell_leader_it_waits(state, target_uid);
         return HeldStart::Stopped;
     }
@@ -262,7 +515,7 @@ pub(super) fn start_for_held(state: &AppState, req: &InjectionRequest, target_ui
         }
         match launch(&state, &uid).await {
             Ok(()) => tracing::info!(target_uid = %uid, "message for a stopped agent: started it, the held message follows"),
-            Err(e) => tracing::warn!(target_uid = %uid, "message for a stopped agent: could not start it, the message stays held: {e}"),
+            Err(e) => tracing::warn!(target_uid = %uid, "message for a stopped agent: could not start it; what is held for it waits for the next start: {e}"),
         }
     });
     wait.map_or(HeldStart::Starting, HeldStart::Later)
@@ -322,15 +575,11 @@ fn name_the_proof(state: &AppState, req: &mut InjectionRequest) {
 async fn start_stopped_local_target(state: &AppState, target: &str, sender_key: &str) {
     let mstore = state.mstore.clone();
     let name = target.to_string();
-    let Some((uid, slug)) = tokio::task::spawn_blocking(move || super::reactive::defined_here(&mstore, &name)).await.ok().flatten() else {
+    let pane = super::jekt_hold::pane_uid(state, target);
+    let Some((uid, slug)) = tokio::task::spawn_blocking(move || super::jekt_hold::meant_here(&mstore, pane.as_deref(), &name)).await.ok().flatten() else {
         return;
     };
-    let running_elsewhere = || {
-        crate::registry::resolve_shared_reactive_dir().is_some_and(|dir| {
-            crate::backend::jobs::registered_in_another_channel(&dir, &uid, &crate::backend::reactive::registry::local_channel_id())
-        }) || crate::muxbus::wan_lease::held_elsewhere(&slug).is_some()
-    };
-    if state.reactive_handler.has_uid_registration(&uid) || running_elsewhere() {
+    if state.reactive_handler.has_uid_registration(&uid) || runs_elsewhere(&uid, &slug) {
         return;
     }
     if let Err(e) = start_once(state, &uid, sender_key).await {
@@ -340,7 +589,7 @@ async fn start_stopped_local_target(state: &AppState, target: &str, sender_key: 
     wait_registered(state, &uid).await;
 }
 
-async fn wait_registered(state: &AppState, uid: &str) -> bool {
+pub(super) async fn wait_registered(state: &AppState, uid: &str) -> bool {
     let deadline = tokio::time::Instant::now() + REGISTER_WAIT;
     while tokio::time::Instant::now() < deadline {
         if state.reactive_handler.has_uid_registration(uid) {
@@ -353,3 +602,5 @@ async fn wait_registered(state: &AppState, uid: &str) -> bool {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) mod waits_tests;

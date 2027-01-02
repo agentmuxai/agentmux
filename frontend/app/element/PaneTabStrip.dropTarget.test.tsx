@@ -109,7 +109,7 @@ describe("PaneTabStrip — cross-pane drop target (§3.4)", () => {
 
     // Repo owner, 2026-09-24: dropping on another pane's BODY does the same as
     // dropping on its header (SPEC_PANE_TAB_DRAG_AND_DROP_2026_09_19.md §3.3).
-    it("inside a pane root: registers on the WHOLE pane, but flashes the header", async () => {
+    it("inside a pane root: registers on the WHOLE pane without flashing the header", async () => {
         const { container } = render(() => (
             <div data-role="pane">
                 <div data-role="block-header">
@@ -134,7 +134,7 @@ describe("PaneTabStrip — cross-pane drop target (§3.4)", () => {
         expect(dropTargetCalls[0].element).toBe(pane);
         dropTargetCalls[0].onDragEnter();
         await Promise.resolve();
-        expect(header.classList.contains("pane-header--foreign-hover")).toBe(true);
+        expect(header.classList.contains("pane-header--foreign-hover")).toBe(false);
         expect(pane.classList.contains("pane-header--foreign-hover")).toBe(false);
         dropTargetCalls[0].onDragLeave();
         await Promise.resolve();
@@ -228,13 +228,12 @@ describe("PaneTabStrip — cross-pane drop target (§3.4)", () => {
         }
     });
 
-    it("highlights the whole header while hovering, and clears it on leave", async () => {
+    it("keeps the header unhighlighted while hovering, and clears it on leave", async () => {
         const { config, header, strip } = renderInHeader();
         config.onDragEnter();
         await Promise.resolve();
-        expect(header.classList.contains("pane-header--foreign-hover")).toBe(true);
-        // Not both: the strip's own highlight would draw a second, inner
-        // outline inside the one the header already draws.
+        expect(header.classList.contains("pane-header--foreign-hover")).toBe(false);
+        // The incoming pill remains the drop-position feedback.
         expect(strip.classList.contains("pane-tab-strip--foreign-hover")).toBe(false);
 
         config.onDragLeave();
@@ -261,7 +260,7 @@ describe("PaneTabStrip — cross-pane drop target (§3.4)", () => {
         const { config, header, unmount } = renderInHeader();
         config.onDragEnter();
         await Promise.resolve();
-        expect(header.classList.contains("pane-header--foreign-hover")).toBe(true);
+        expect(header.classList.contains("pane-header--foreign-hover")).toBe(false);
         unmount();
         expect(header.classList.contains("pane-header--foreign-hover")).toBe(false);
     });
@@ -288,7 +287,7 @@ describe("PaneTabStrip — cross-pane drop target (§3.4)", () => {
         expect(dropTargetCalls[0].element).toBe(strip);
     });
 
-    it("highlights the strip itself in that fallback, since it IS the drop zone", async () => {
+    it("keeps the strip unhighlighted in that fallback", async () => {
         const { container } = render(() => (
             <div class="some-pane-content">
                 <PaneTabStrip
@@ -305,7 +304,7 @@ describe("PaneTabStrip — cross-pane drop target (§3.4)", () => {
         const strip = container.querySelector(".pane-tab-strip")!;
         dropTargetCalls[0].onDragEnter();
         await Promise.resolve();
-        expect(strip.classList.contains("pane-tab-strip--foreign-hover")).toBe(true);
+        expect(strip.classList.contains("pane-tab-strip--foreign-hover")).toBe(false);
     });
 });
 

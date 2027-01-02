@@ -19,7 +19,7 @@ import { NODE_H, nodeHeight, TASK_LINE_H, TASKS_PAD_BOTTOM } from "./atlas-layou
 const BROWSER = findBrowser();
 if (!BROWSER) console.info(NO_BROWSER_HINT);
 
-const css = [join(__dirname, "atlas.scss"), join(__dirname, "../../element/ui/ui.scss")].map((f) => sass.compile(f).css).join("\n");
+const css = [join(__dirname, "atlas.scss"), join(__dirname, "atlas-frames.scss"), join(__dirname, "../../element/ui/ui.scss")].map((f) => sass.compile(f).css).join("\n");
 
 const TOKENS = `:root{--main-text-color:#ddd;--secondary-text-color:#999;--accent-color:#58c142;--border-color:#333;--main-bg-color:#222;
 --hover-bg-color:#2a2a2a;--error-text-color:#e55;--success-text-color:#5c5;--warning-text-color:#ec5;--highlight-bg-color:#333;
@@ -41,11 +41,11 @@ interface Case {
 }
 
 const CASES: Case[] = [
-    { id: "one", name: "Tansy", host: "narko", tasks: [{ num: 48661, title: "Atlas: tasks on nodes" }] },
+    { id: "one", name: "Tansy", host: "niche", tasks: [{ num: 48661, title: "Atlas: tasks on nodes" }] },
     {
         id: "full",
         name: "Opaz",
-        host: "charlie",
+        host: "chamber",
         tasks: [
             { num: 48652, title: LONG, pr: "#8301", held: true },
             { num: 48607, title: "History search time limit", pr: "#8273", held: true },
@@ -53,9 +53,9 @@ const CASES: Case[] = [
         ],
         more: 2,
     },
-    { id: "long-name", name: "An-agent-with-a-long-name", host: "starpower", tasks: [{ num: 12, title: LONG, pr: "#9" }] },
-    { id: "none", name: "Idle", host: "narko", tasks: [] },
-    { id: "count", name: "Busy", host: "narko", count: 3, tasks: [] },
+    { id: "long-name", name: "An-agent-with-a-long-name", host: "stockroom", tasks: [{ num: 12, title: LONG, pr: "#9" }] },
+    { id: "none", name: "Idle", host: "niche", tasks: [] },
+    { id: "count", name: "Busy", host: "niche", count: 3, tasks: [] },
 ];
 
 function nodeHtml(c: Case, left: number): string {
@@ -74,9 +74,9 @@ function nodeHtml(c: Case, left: number): string {
     const more = c.more ? `<li class="atlas-node__task-line atlas-node__more">+${c.more} more</li>` : "";
     return (
         `<div class="atlas-node atlas-node--working${lines > 0 ? " atlas-node--tasks" : ""}" id="${c.id}" style="left:${left}px;top:6px;width:140px;height:${h}px">` +
-        `<span class="atlas-node__head"><span class="atlas-node__top"><span class="atlas-node__dot"></span><span class="atlas-node__name">${c.name}</span>` +
-        (c.count ? `<span class="atlas-node__count"><i class="fa-solid"></i>${c.count}</span>` : "") +
-        `<span class="atlas-node__host">${c.host}</span></span><span class="atlas-node__sub">Working</span></span>` +
+        `<span class="atlas-node__head"><span class="atlas-node__top"><span class="atlas-mark atlas-mark--working"></span><span class="atlas-node__name">${c.name}</span>` +
+        `<span class="atlas-node__state">working</span></span><span class="atlas-node__sub"><span class="atlas-node__seat ui-tag">Specialist · platform</span>` +
+        `<span class="atlas-node__end">${c.count ? `<span class="atlas-node__count"><i class="fa-solid"></i>${c.count}</span>` : ""}<span class="atlas-node__host">${c.host}</span></span></span></span>` +
         (lines > 0 ? `<ul class="atlas-node__tasks">${tasks}${more}</ul>` : "") +
         `</div>`
     );
@@ -96,8 +96,9 @@ for (const pane of document.querySelectorAll('.pane')) {
     const lines = [...node.querySelectorAll('.atlas-node__task-line')].map((l) => l.getBoundingClientRect());
     const link = node.querySelector('.atlas-node__task');
     const pr = node.querySelector('.atlas-node__task-pr');
-    const name = node.querySelector('.atlas-node__name').getBoundingClientRect();
-    const host = node.querySelector('.atlas-node__host').getBoundingClientRect();
+    const seat = node.querySelector('.atlas-node__seat').getBoundingClientRect();
+    const hostEl = node.querySelector('.atlas-node__host');
+    const host = hostEl.getBoundingClientRect();
     result[node.id + '@' + z] = {
       height: unit(rect.height),
       headHeight: unit(head.height),
@@ -115,7 +116,8 @@ for (const pane of document.querySelectorAll('.pane')) {
       prRight: pr ? unit(pr.getBoundingClientRect().right - rect.left) : null,
       prWidthWhole: pr ? pr.scrollWidth <= pr.clientWidth + 1 : null,
       userSelect: link ? getComputedStyle(link).userSelect : null,
-      nameHostOverlap: unit(Math.max(0, name.right - host.left)),
+      seatHostOverlap: unit(Math.max(0, seat.right - host.left)),
+      hostCut: hostEl.scrollWidth > hostEl.clientWidth + 1,
       nodeWidth: unit(rect.width),
     };
   }
@@ -139,7 +141,8 @@ interface Measured {
     prRight: number | null;
     prWidthWhole: boolean | null;
     userSelect: string | null;
-    nameHostOverlap: number;
+    seatHostOverlap: number;
+    hostCut: boolean;
     nodeWidth: number;
 }
 
@@ -208,8 +211,13 @@ describe.skipIf(!BROWSER)("Atlas node tasks", () => {
         for (const z of ZOOMS) for (const c of CASES) expect(at(c.id, z).overflowX, `${c.id} at zoom ${z}`).toBeLessThanOrEqual(1);
     });
 
-    it("keeps the name clear of the host's name with the count between them", () => {
-        for (const z of ZOOMS) expect(at("count", z).nameHostOverlap, `at zoom ${z}`).toBeLessThanOrEqual(1);
+    it("says the host's whole name beside a seat too long for the card, clear of it, with the count between them too", () => {
+        for (const z of ZOOMS) {
+            for (const c of CASES) {
+                expect(at(c.id, z).hostCut, `${c.id} at zoom ${z}`).toBe(false);
+                expect(at(c.id, z).seatHostOverlap, `${c.id} at zoom ${z}`).toBeLessThanOrEqual(1);
+            }
+        }
     });
 
     it("lets a press on a link start no text selection (user-select: none, from the map)", () => {

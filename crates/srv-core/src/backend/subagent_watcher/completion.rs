@@ -44,6 +44,8 @@ struct SubagentMeta {
     /// The Agent tool's `description`: the parent model's own 3–5 word summary
     /// of the task. Absent for workflow members.
     description: Option<String>,
+    /// Written `true` by newer CLIs when the subagent ends. Any other value, or none, says nothing.
+    finished: Option<serde_json::Value>,
 }
 
 fn read_meta(subagent_jsonl: &Path) -> Option<SubagentMeta> {
@@ -58,6 +60,13 @@ fn read_meta(subagent_jsonl: &Path) -> Option<SubagentMeta> {
 /// conservative behaviour rather than erroring.
 pub(super) fn tool_use_id_for(subagent_jsonl: &Path) -> Option<String> {
     read_meta(subagent_jsonl)?.tool_use_id
+}
+
+/// The sidecar's `tool_use_id`, and whether it says the subagent finished: one read for a replayed one.
+pub(super) fn id_and_finished_for(subagent_jsonl: &Path) -> (Option<String>, bool) {
+    read_meta(subagent_jsonl).map_or((None, false), |m| {
+        (m.tool_use_id, m.finished == Some(serde_json::Value::Bool(true)))
+    })
 }
 
 /// The subagent's display name from the parent's description of its task, read
@@ -137,6 +146,22 @@ pub(super) struct ParentResults {
     /// Calls launched in the background that have not ended. Their `tool_result`
     /// is written at once and says only that they were launched.
     pub(super) background: HashSet<String>,
+    /// When the last end of each call was recorded (Unix ms), where its line says: what tells the end of a helper
+    /// that was started again from the earlier run's.
+    pub(super) ended_at: HashMap<String, u64>,
+}
+
+impl ParentResults {
+    /// Whether an end of `id` is recorded at or after `since`.
+    pub(super) fn ended_since(&self, id: &str, since: u64) -> bool {
+        self.ended_at.get(id).is_some_and(|at| *at >= since)
+    }
+}
+
+/// A transcript line's own time, in Unix ms.
+fn line_time(line: &serde_json::Value) -> Option<u64> {
+    let at = line.get("timestamp")?.as_str()?;
+    u64::try_from(chrono::DateTime::parse_from_rfc3339(at).ok()?.timestamp_millis()).ok()
 }
 
 /// Read every result and every background end notice a parent transcript records.
@@ -157,7 +182,7 @@ pub(super) fn parent_tool_results(reader: impl BufRead) -> ParentResults {
             continue;
         };
         if let Some(notice) = task_notice(&value) {
-            out.end_background(notice);
+            out.end_background(notice, line_time(&value));
             continue;
         }
         let Some(content) = value
@@ -168,7 +193,7 @@ pub(super) fn parent_tool_results(reader: impl BufRead) -> ParentResults {
             continue;
         };
         let launch = value.get("toolUseResult").is_some_and(|r| {
-            r.get("status").and_then(|v| v.as_str()) == Some("async_launched")
+            matches!(r.get("status").and_then(|v| v.as_str()), Some("async_launched" | "teammate_spawned"))
                 || r.get("isAsync").and_then(serde_json::Value::as_bool) == Some(true)
         });
         for block in content {
@@ -186,6 +211,9 @@ pub(super) fn parent_tool_results(reader: impl BufRead) -> ParentResults {
                 out.background.insert(id.to_string());
             } else {
                 out.returned.insert(id.to_string(), is_error);
+                if let Some(at) = line_time(&value) {
+                    out.ended_at.insert(id.to_string(), at);
+                }
             }
         }
     }
@@ -215,9 +243,12 @@ fn tag<'a>(notice: &'a str, name: &str) -> Option<&'a str> {
 }
 
 impl ParentResults {
-    fn end_background(&mut self, notice: &str) {
+    fn end_background(&mut self, notice: &str, at: Option<u64>) {
         let Some(id) = tag(notice, "tool-use-id") else { return };
         self.background.remove(id);
+        if let Some(at) = at {
+            self.ended_at.insert(id.to_string(), at);
+        }
         // Stopped or killed is cut off, not returned.
         if let Some(status @ ("completed" | "failed")) = tag(notice, "status") {
             self.returned.insert(id.to_string(), status == "failed");
@@ -425,6 +456,12 @@ not json at all
         let got = parent_tool_results(Cursor::new(LAUNCH));
         assert_eq!(terminal_status(Some("toolu_bg"), &got, true), SubAgentStatus::Active);
         assert_eq!(terminal_status(Some("toolu_bg"), &got, false), SubAgentStatus::Abandoned, "its process is gone");
+    }
+
+    #[test]
+    fn a_teammates_start_is_not_a_return() {
+        let got = parent_tool_results(Cursor::new(LAUNCH.replace(r#""isAsync":true,"status":"async_launched""#, r#""status":"teammate_spawned""#)));
+        assert_eq!(terminal_status(Some("toolu_bg"), &got, true), SubAgentStatus::Active);
     }
 
     #[test]

@@ -6,6 +6,7 @@
 
 mod remove_written;
 pub use remove_written::remove_written;
+pub(super) use remove_written::WRITTEN_FILES;
 
 /// Hidden manifest (relative to the agent working directory) tracking which
 /// skill-derived paths (`.claude/commands/*.md`, `.claude/skills/*/SKILL.md`)

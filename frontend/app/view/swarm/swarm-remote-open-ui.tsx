@@ -3,20 +3,25 @@
 
 /**
  * The click and Enter on another computer's agent in the Swarm, and the small panel under the row when this computer
- * is not paired with that host yet (swarm-remote-open.ts). The panel is part of the row, not a modal over the window.
+ * can't watch that host yet (swarm-remote-open.ts). The panel is part of the row, not a modal over the window.
  */
 
 import { tip } from "@/app/element/tip";
 import { Button, TextInput } from "@/app/element/ui";
+import { createPendingPress } from "@/app/element/ui/pending-press";
+import { UiIcon } from "@/app/element/ui/shared";
 import { t } from "@/app/i18n/i18n";
-import { createSignal, Show, type Accessor, type JSX } from "solid-js";
+import clsx from "clsx";
+import { createEffect, createMemo, createSignal, on, Show, type Accessor, type JSX } from "solid-js";
 import type { RemoteRow } from "./swarm-remote";
-import { isOpenable, openRemoteComputer, openRemoteRow, pairRemoteRow, realOpenDeps, type RemoteOpenDeps } from "./swarm-remote-open";
+import { isOpenable, openRemoteComputer, openRemoteRow, pairRemoteRow, realOpenDeps, standingWords, type RemoteOpenDeps, type RemoteOpenOutcome } from "./swarm-remote-open";
 
 interface RemoteOpenState {
     openable: Accessor<boolean>;
     /** The row is asking for the host's pairing link. */
     pairing: Accessor<boolean>;
+    /** The row is my own computer's and can't be watched now: what stands in the way, in words. Empty when nothing is. */
+    standing: Accessor<string>;
     busy: Accessor<boolean>;
     error: Accessor<string>;
     activate(): Promise<void>;
@@ -27,6 +32,7 @@ interface RemoteOpenState {
 /** One row's open-or-pair state. */
 export function createRemoteOpen(row: Accessor<RemoteRow>, deps: RemoteOpenDeps = realOpenDeps): RemoteOpenState {
     const [pairing, setPairing] = createSignal(false);
+    const [stood, setStood] = createSignal<RemoteOpenOutcome>();
     const [busy, setBusy] = createSignal(false);
     const [error, setError] = createSignal("");
     const run = async (work: () => Promise<void>) => {
@@ -41,15 +47,20 @@ export function createRemoteOpen(row: Accessor<RemoteRow>, deps: RemoteOpenDeps 
             setBusy(false);
         }
     };
+    // A pairing that appears ends what stood in the way, for good: a later Forget does not bring the old line back.
+    const paired = createMemo(() => row().section.pairedComputer);
+    createEffect(on(paired, (computer) => computer && setStood(undefined), { defer: true }));
     return {
         openable: () => isOpenable(row()),
         pairing,
+        standing: () => standingWords(stood(), row().section.host),
         busy,
         error,
         activate: () =>
             run(async () => {
                 const outcome = await openRemoteRow(row(), deps);
                 setPairing(outcome.kind === "unpaired");
+                setStood(outcome);
             }),
         pair: (code) =>
             run(async () => {
@@ -61,25 +72,58 @@ export function createRemoteOpen(row: Accessor<RemoteRow>, deps: RemoteOpenDeps 
             }),
         cancel: () => {
             setPairing(false);
+            setStood(undefined);
             setError("");
         },
     };
 }
 
-/** The agent's name on its row: a button (so Enter works) when the row can be opened, plain text when it can't. */
+/**
+ * The agent's name on its row: a button (Enter and Space work) when the row can be opened, plain text when it can't.
+ * An inline element with the button role and the kit's link look, not a `<button>`: a button is one box that cannot
+ * break across lines, and a long name has to wrap like a local one.
+ */
 export function RemoteOpenName(props: { row: RemoteRow; open: RemoteOpenState; children: JSX.Element }): JSX.Element {
+    // What the kit's button does while its action runs, without its element: locked at once, a spinner when the open
+    // is slow, and a word for a screen reader when it is slower still.
+    const press = createPendingPress(
+        () => () => (props.open.busy() ? undefined : props.open.activate()),
+        () => undefined,
+        () => false
+    );
+    const activate = (e: Event) => press.click(e as unknown as Parameters<typeof press.click>[0]);
     return (
         <Show when={props.open.openable()} fallback={props.children}>
-            <Button
-                variant="link"
-                opens
-                class="swarm-remote-agent-open"
+            <span
+                role="button"
+                tabIndex={0}
+                class={clsx(
+                    "ui-button ui-tone-quiet ui-button--link ui-button--opens swarm-remote-agent-open",
+                    press.spinning() && "ui-button--spin-over"
+                )}
                 {...tip(t("swarm.remote.open", { agent: props.row.agent.name, host: props.row.section.host }))}
-                disabled={props.open.busy()}
-                onClick={() => props.open.activate()}
+                aria-disabled={props.open.busy() ? "true" : undefined}
+                aria-busy={props.open.busy() || press.pending() ? "true" : undefined}
+                onClick={activate}
+                onKeyDown={(e) => {
+                    if (e.key !== "Enter" && e.key !== " ") return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (!e.repeat) activate(e);
+                }}
             >
+                <Show when={press.spinning()}>
+                    <span class="ui-button-spinner" aria-hidden="true">
+                        <UiIcon name="spinner" spin />
+                    </span>
+                </Show>
                 {props.children}
-            </Button>
+                <Show when={press.slow()}>
+                    <span class="ui-button-working" role="status">
+                        {t("ui.button.working")}
+                    </span>
+                </Show>
+            </span>
         </Show>
     );
 }
@@ -92,8 +136,16 @@ export function RemotePairPanel(props: { row: RemoteRow; open: RemoteOpenState }
         void props.open.pair(input?.value ?? "");
     };
     return (
-        <Show when={props.open.pairing() || props.open.error()}>
+        <Show when={props.open.pairing() || props.open.standing() || props.open.error()}>
             <form class="swarm-remote-pair" onSubmit={submit} role="group">
+                <Show when={props.open.standing()}>
+                    <p class="swarm-remote-pair-hint">{props.open.standing()}</p>
+                    <div class="swarm-remote-pair-entry">
+                        <Button type="button" onClick={() => props.open.cancel()}>
+                            {t("swarm.remote.close")}
+                        </Button>
+                    </div>
+                </Show>
                 <Show when={props.open.pairing()}>
                     <p class="swarm-remote-pair-hint">{t("swarm.remote.pairHint", { host: props.row.section.host })}</p>
                     <div class="swarm-remote-pair-entry">

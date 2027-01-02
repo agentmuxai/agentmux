@@ -42,7 +42,9 @@ pub(crate) use monitor::display_work_area_at;
 #[cfg(target_os = "linux")]
 pub(crate) use monitor::primary_work_area;
 #[cfg(target_os = "windows")]
-pub use monitor::{dpi_scale_at, get_monitor_work_area_physical, window_work_area_physical};
+pub(crate) use monitor::all_screens;
+#[cfg(target_os = "windows")]
+pub use monitor::{dpi_scale_at, get_monitor_work_area_physical};
 #[cfg(target_os = "linux")]
 pub use window_settings::{install_linux_window_properties_override, SELECTED_OZONE_PLATFORM};
 
@@ -128,9 +130,8 @@ wrap_window_delegate! {
             // Position: use explicit bounds if provided, else 70% centered.
             // A test build (AGENTMUX_TEST_OFFSCREEN) creates every window off-screen, here for all of them.
             let bounds = self.initial_bounds.or_else(|| get_monitor_centered_70pct(window)).or_else(|| agentmux_common::test_offscreen::initial_rect(None));
-            if let Some((x, y, w, h)) = bounds.map(agentmux_common::test_offscreen::place_rect) {
-                window.set_bounds(Some(&Rect { x, y, width: w, height: h }));
-            }
+            // Before any maximize: the rect set here is where a maximized window goes when restored.
+            window_settings::place_new_window(window, bounds, self.window_registration.as_ref().map(|(_, l)| l.as_str()));
             // The main window was maximized when it last ran: its rect above is where
             // it goes when restored (a test build stays off-screen: maximizing puts it on a display).
             if self.window_registration.as_ref().is_some_and(|(_, label)| label == "main")
@@ -348,6 +349,8 @@ wrap_window_delegate! {
                 crate::browser_panes::bounds::forget_window(label);
                 #[cfg(target_os = "macos")]
                 crate::ui_tasks::clear_window_pane_swizzle_statics(state, label);
+                #[cfg(target_os = "macos")]
+                crate::ui_tasks::first_press::forget(label);
                 tracing::info!(
                     window_label = %label,
                     "[browser-pane] unregistered Window on destroy"
@@ -639,6 +642,13 @@ unsafe fn ensure_macos_native_window_buttons(nsview: *mut std::ffi::c_void) {
 // CefApp + BrowserProcessHandler
 // ---------------------------------------------------------------------------
 
+/// Chromium features AgentMux turns off, as one `--disable-features` value. Why each is off is
+/// explained where `on_before_command_line_processing` appends the switch.
+const DISABLED_FEATURES: &str = "CalculateNativeWinOcclusion,MediaRouter,PreconnectToSearch,\
+    AutofillServerCommunication,MachPortRendezvousValidatePeerRequirements,\
+    MachPortRendezvousEnforcePeerRequirements,MacAppCodeSignClone,\
+    WebRtcHideLocalIpsWithMdns,MacActivateWidgetOnFocusRequest";
+
 wrap_app! {
     pub struct AgentMuxApp {
         state: Arc<AppState>,
@@ -721,50 +731,11 @@ wrap_app! {
                     cmd.append_switch(Some(&CefString::from("no-sandbox")));
                 }
 
-                // Prevent empty browser on visibility change (CEF #3638).
-                //
-                // Also disable MediaRouter: Chromium's Cast/DIAL device
-                // discovery probes the local network (mDNS/SSDP), which trips
-                // the macOS "AgentMux would like to find devices on your local
-                // network" prompt at launch. AgentMux never casts, so this is
-                // pure overhead — disabling it keeps the app off the local
-                // network entirely unless the user explicitly turns on LAN
-                // instance discovery (`network:lan_discovery`, off by default
-                // and lazily started). See feedback_no_os_notices_at_launch.
-                // Disabled features (comma-joined; one switch — a second
-                // --disable-features would override the first):
-                //   CalculateNativeWinOcclusion — empty browser on visibility (CEF #3638)
-                //   MediaRouter                  — Cast/DIAL local-network discovery (TCC prompt)
-                //   PreconnectToSearch           — Chromium warms the default search engine
-                //                                  (Google) at startup → www/accounts.google.com
-                //   AutofillServerCommunication  — Autofill field-metadata downloads
-                //                                  → content-autofill.googleapis.com
-                // The last two were the actual Google QUIC traffic observed via
-                // net-log; AgentMux makes no such calls itself.
-                //
-                //   MacAppCodeSignClone — Chromium's "code-sign safe updates"
-                //     feature: at startup it clonefile()s the whole .app into a
-                //     temp dir on the boot volume so an in-place auto-update can
-                //     swap the on-disk bundle without invalidating the running
-                //     process's code signature. clonefile() is single-volume, so
-                //     when the bundle runs from a *read-only DMG* (a different
-                //     volume from the temp dir) the clone fails EXDEV and Chromium
-                //     CHECK-aborts inside cef_initialize → SIGTRAP, before any
-                //     window is created. AgentMux ships its own launcher/updater
-                //     and sets --disable-component-update, so Chromium never
-                //     performs an in-place swap of its own bundle → the clone
-                //     buys nothing and only adds this failure mode (plus a >1 GB
-                //     temp copy). Disabling it lets the packaged app launch from
-                //     any volume, DMG included.
-                //     NOTE on timing: unlike the MachPort policy below (read
-                //     BEFORE FeatureList init — runtime flag too late, needs the
-                //     source patch), this is a genuine base::Feature, evaluated
-                //     AFTER FeatureList init, so the --disable-features switch
-                //     *should* apply — same path as the working entries above.
-                //     The clone runs early, though, so VERIFY by launching a
-                //     fresh build from a DMG; if it proves too-late like MachPort,
-                //     fall back to a code_sign_clone_manager source patch
-                //     (cf. docs/cef-patches/ for the established pattern).
+                // One switch: a second --disable-features would override the first. It keeps out an empty
+                // browser (CalculateNativeWinOcclusion, CEF #3638), the macOS local-network prompt
+                // (MediaRouter), traffic to Google (PreconnectToSearch, AutofillServerCommunication), typed
+                // keys missing from a macOS browser pane (MacActivateWidgetOnFocusRequest) and a SIGTRAP at
+                // start from a read-only DMG (MacAppCodeSignClone; check by launching from a DMG).
                 let key = CefString::from("disable-features");
                 // MachPortRendezvous{Validate,Enforce}PeerRequirements: belt-and-
                 // suspenders flags kept for defence in depth. NOTE: the actual fix
@@ -794,12 +765,7 @@ wrap_app! {
                 //     a local single-user workbench; AgentMux's own UI uses no
                 //     WebRTC, and voice input (getUserMedia audio) is
                 //     unaffected. See feedback_no_os_notices_at_launch.
-                let val = CefString::from(
-                    "CalculateNativeWinOcclusion,MediaRouter,PreconnectToSearch,\
-                     AutofillServerCommunication,MachPortRendezvousValidatePeerRequirements,\
-                     MachPortRendezvousEnforcePeerRequirements,MacAppCodeSignClone,\
-                     WebRtcHideLocalIpsWithMdns",
-                );
+                let val = CefString::from(DISABLED_FEATURES);
                 cmd.append_switch_with_value(Some(&key), Some(&val));
                 #[cfg(target_os = "windows")]
                 crate::pane_backend::append_surface_deadline(cmd);
@@ -1117,8 +1083,8 @@ wrap_app! {
                 // CEF4Delphi sets it by default for the same reason
                 // (sister binding hitting the same surface).
                 //
-                // Tracking: docs/research/
-                //   RESEARCH_CEF_AUTH_CALLBACK_SUPPRESSED_2026_05_25.md
+                // Tracking:
+                //   RESEARCH_CEF_AUTH_CALLBACK_SUPPRESSED_2026_05_25
                 // Upstream: https://github.com/chromiumembedded/cef/issues/3603
                 cmd.append_switch(Some(&CefString::from("disable-chrome-login-prompt")));
 
@@ -1267,7 +1233,7 @@ wrap_browser_process_handler! {
                 } else {
                     // Dev mode only: Vite HMR server. Honor AGENTMUX_VITE_PORT
                     // (per-clone port from Taskfile.yml dev:serve); see
-                    // docs/analysis/ANALYSIS_DEV_VITE_PORT_HARDCODE_2026-05-26.md.
+                    // ANALYSIS_DEV_VITE_PORT_HARDCODE_2026-05-26.
                     let port: u16 = std::env::var("AGENTMUX_VITE_PORT")
                         .ok()
                         .and_then(|s| s.parse().ok())

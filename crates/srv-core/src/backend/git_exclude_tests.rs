@@ -232,8 +232,8 @@ fn what_a_person_adds_to_the_claude_md_agentmux_made_stays_and_git_shows_it() {
 
 /// The saved copies of `name` as a person had edited it.
 fn saved(dir: &Path, name: &str) -> Vec<String> {
-    let prefix = format!(".agentmux-edited-{name}-");
-    fs::read_dir(dir.join(".claude"))
+    let prefix = format!("{name}-");
+    fs::read_dir(crate::backend::agent_config::replaced_files_dir(dir).unwrap())
         .unwrap()
         .flatten()
         .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
@@ -309,11 +309,12 @@ fn a_copy_that_is_a_link_is_not_read() {
 }
 
 #[test]
-fn the_copy_and_the_saved_file_are_kept_out_of_git() {
-    let (dir, _) = edited_then_rewritten(|made| made.replace("alpha\n", ""));
+fn the_copy_is_kept_out_of_git_and_the_saved_file_out_of_the_folder() {
+    let (dir, edited) = edited_then_rewritten(|made| made.replace("alpha\n", ""));
     let exclude = exclude_of(dir.path());
     assert!(exclude.contains("/.claude/.agentmux-written-CLAUDE.md"), "{exclude}");
-    assert!(exclude.contains("/.claude/.agentmux-edited-CLAUDE.md-"), "{exclude}");
+    let mut here = fs::read_dir(dir.path().join(".claude")).unwrap().flatten();
+    assert!(!here.any(|e| fs::read_to_string(e.path()).is_ok_and(|text| text == edited)));
 }
 
 #[test]
@@ -434,10 +435,69 @@ fn an_info_folder_that_is_a_link_is_not_written_through() {
 }
 
 #[test]
+fn a_line_the_person_wrote_is_not_taken_off_the_list() {
+    let dir = repo();
+    let exclude = dir.path().join(".git/info/exclude");
+    fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+    fs::write(&exclude, "/CLAUDE.md\n").unwrap();
+    keep_out_of_git(dir.path(), &["CLAUDE.md", "AGENTS.md"]);
+    let list = format!("/CLAUDE.md\n{COMMENT}\n/AGENTS.md\n");
+    assert_eq!(exclude_of(dir.path()), list);
+    show_to_git(dir.path(), &["CLAUDE.md"]);
+    assert_eq!(exclude_of(dir.path()), list);
+}
+
+#[test]
 fn a_linked_worktrees_line_is_taken_off_the_repositorys_list_again() {
     let base = tempfile::tempdir().unwrap();
     let (repo, wt) = crate::backend::claude_layout::tests::repo_with_worktree(base.path());
     keep_out_of_git(&wt, &["CLAUDE.md", "AGENTS.md"]);
     show_to_git(&wt, &["CLAUDE.md"]);
     assert_eq!(lines(&exclude_of(&repo)), ["/AGENTS.md"]);
+}
+
+/// A full disk (here: a limit on how large this program may make a file) while AgentMux takes its own line out of a repository's
+/// list. The list is the person's, so it stays as it was.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_rewrite_that_runs_out_of_room_leaves_the_persons_list_whole() {
+    if crate::test_support::ran_in_own_process() {
+        return;
+    }
+    let dir = repo();
+    let exclude = dir.path().join(".git").join("info").join("exclude");
+    let own: String = (0..400).map(|n| format!("/private/notes-{n:03}.md\n")).collect();
+    fs::write(&exclude, format!("{COMMENT}\n/CLAUDE.md\n{own}")).unwrap();
+
+    crate::test_support::no_file_larger_than(2048);
+    show_to_git(dir.path(), &["CLAUDE.md"]);
+
+    let after = fs::read_to_string(&exclude).unwrap();
+    let kept = own.lines().filter(|l| after.lines().any(|a| a == *l)).count();
+    assert_eq!(kept, 400, "the person's own patterns still in .git/info/exclude");
+}
+
+/// A repository shared by a group keeps its list's permissions, and a list that is a link stays one, with nothing written through it.
+#[cfg(unix)]
+#[test]
+fn a_rewrite_keeps_the_lists_permissions_and_a_link() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = repo();
+    let info = dir.path().join(".git").join("info");
+    let exclude = info.join("exclude");
+    let text = format!("{COMMENT}\n/CLAUDE.md\n/private\n");
+    fs::write(&exclude, &text).unwrap();
+    fs::set_permissions(&exclude, fs::Permissions::from_mode(0o664)).unwrap();
+    show_to_git(dir.path(), &["CLAUDE.md"]);
+    assert_eq!(lines(&exclude_of(dir.path())), ["/private"]);
+    assert_eq!(fs::metadata(&exclude).unwrap().permissions().mode() & 0o777, 0o664);
+    assert_eq!(fs::read_dir(&info).unwrap().count(), 1, "no temporary file is left");
+
+    let elsewhere = dir.path().join("my-exclude");
+    fs::write(&elsewhere, &text).unwrap();
+    fs::remove_file(&exclude).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &exclude).unwrap();
+    show_to_git(dir.path(), &["CLAUDE.md"]);
+    assert!(fs::symlink_metadata(&exclude).unwrap().is_symlink());
+    assert_eq!(fs::read_to_string(&elsewhere).unwrap(), text);
 }

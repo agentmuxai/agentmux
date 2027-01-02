@@ -115,7 +115,7 @@ impl SubprocessController {
         }
         tracing::info!(block_id = %self.block_id, "no Session Context block came: running the message that waited for it");
         let Some(context) = self.container_context.lock().unwrap().clone() else { return };
-        let next = self.inner.lock().unwrap().pending_messages.pop_front();
+        let next = super::pop_runnable(&mut self.inner.lock().unwrap().pending_messages);
         let Some(ctrl) = self.self_ref.lock().unwrap().as_ref().and_then(std::sync::Weak::upgrade) else { return };
         ctrl.start_queued(
             next,

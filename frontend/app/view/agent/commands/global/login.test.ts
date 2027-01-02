@@ -20,6 +20,7 @@ const hub = vi.hoisted(() => ({
     persistAndLinkAccount: vi.fn(),
     shellCommand: undefined as string | undefined,
     signInInShell: vi.fn(),
+    accountToReconnect: vi.fn(),
 }));
 
 vi.mock("@/app/store/rpc-api", () => ({
@@ -34,6 +35,10 @@ vi.mock("../../flows/run-provider-login", () => ({
     persistAndLinkAccount: (...args: unknown[]) => hub.persistAndLinkAccount(...args),
 }));
 
+vi.mock("../../flows/shared-account-relogin", () => ({
+    accountToReconnect: (...args: unknown[]) => hub.accountToReconnect(...args),
+}));
+
 vi.mock("../../flows/shell-sign-in", () => ({
     shellSignInCommand: () => hub.shellCommand,
     signInInShell: (...args: unknown[]) => hub.signInInShell(...args),
@@ -41,6 +46,9 @@ vi.mock("../../flows/shell-sign-in", () => ({
 
 import { loginCommand } from "./login";
 import type { SlashCommandContext } from "../types";
+import { registerPane, unregisterPane } from "@/app/store/agent-pane-registration";
+import { raiseFailure } from "../../failure/failure-writer";
+import { refusedMessageFailure } from "../../failure/refused-message";
 
 const claude = {
     id: "claude",
@@ -86,12 +94,30 @@ beforeEach(() => {
         return "opened";
     });
     hub.persistAndLinkAccount.mockReset();
+    hub.accountToReconnect.mockReset().mockResolvedValue(undefined);
     hub.shellCommand = undefined;
     hub.signInInShell.mockReset().mockResolvedValue(undefined);
 });
 afterEach(() => {
     vi.clearAllMocks();
     vi.useRealTimers();
+});
+
+describe("/login — what it retries afterwards", () => {
+    it("resends nothing when the row up is for a message that was not sent", async () => {
+        vi.useFakeTimers();
+        hub.persistAndLinkAccount.mockResolvedValue(true);
+        const ctx = makeCtx();
+        const model = registerPane(ctx.blockId, { agentId: "agent-1" });
+        raiseFailure(model, { source: "command", failure: refusedMessageFailure("no controller for block 1"), at: Date.now(), endsTurn: false });
+
+        const promise = loginCommand.handler(ctx, "");
+        await vi.advanceTimersByTimeAsync(2_000);
+        await promise;
+
+        expect(ctx.beginRecoveryFlow).toHaveBeenCalledWith(false);
+        unregisterPane(ctx.blockId);
+    });
 });
 
 describe("/login — tier-1 'opened' branch persist-failure gating", () => {
@@ -189,6 +215,25 @@ describe("/login preserves terminal-only providers", () => {
                 allowTerminalFallback: true,
             }),
         );
+    });
+
+    // Without the linked account the Sign in pane signs in outside the account's folder, or reads no starting sign-in, and the
+    // old sign-in file passes its check at once.
+    it.each([
+        ["a pane sign-in reconnects the linked account", true, "acct-linked"],
+        ["an in-app link sign-in is left as it was", false, undefined],
+    ])("%s", async (_name, terminalOnly, expected) => {
+        vi.useFakeTimers();
+        hub.persistAndLinkAccount.mockResolvedValue(true);
+        hub.accountToReconnect.mockResolvedValue("acct-linked");
+        const ctx = makeCtx();
+        ctx.provider = () => ({ ...claude, id: "agy", headlessLoginUrlUnsupported: terminalOnly }) as any;
+
+        const promise = loginCommand.handler(ctx, "");
+        await vi.advanceTimersByTimeAsync(2_000);
+        await promise;
+
+        expect(hub.runProviderLogin.mock.calls[0][0].existingAccountId).toBe(expected);
     });
 });
 

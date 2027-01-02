@@ -44,6 +44,8 @@ export const WpsEvent = {
     AgentMessageAccepted: "agent-message-accepted",
     // A message reached srv while the agent's process is alive, so it waits for it to end. Payload MessageQueuedEvent.
     AgentMessageQueued: "agent-message-queued",
+    // An agent left a pane: what the person had typed there and nothing had run is in its message box. Payload WordsReturnedEvent.
+    AgentWordsReturned: "agent-words-returned",
     // One message between two agents handled by an srv: ids and times only (Atlas pulses). Payload MessageFlowEvent.
     MessageFlow: "message-flow",
     // A task filed, reassigned, started or handed back: names and numbers only (Atlas lines). Payload TaskFlowEvent.
@@ -182,6 +184,7 @@ export const WpsEvent = {
     WidgetStorage: "widgetstorage",
     /** Agents' widget install requests waiting for the user: `{ requests }`. */
     WidgetRequests: "widgetrequests",
+    PacksChanged: "packs:changed",
     /** Agents' asks for the go-ahead with a host agent that shares a folder with a container agent: `{ asks }`. */
     FolderOverlapAsks: "folderoverlapasks",
     /** Agents' proposals to add a service to the Jekt registry, waiting for the person: `{ asks }`. */

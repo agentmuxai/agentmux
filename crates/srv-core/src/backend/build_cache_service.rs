@@ -536,7 +536,7 @@ mod tests {
 
     #[test]
     fn only_an_owner_of_a_large_workspace_hears_of_it() {
-        // charlie's case: three agents with folders of 24.8, 14 and 3.5 GB (no incremental left).
+        // chamber's case: three agents with folders of 24.8, 14 and 3.5 GB (no incremental left).
         let agents = vec![agent("parlo", "/a/parlo", false), agent("maricon", "/a/maricon", false), agent("opaz", "/a/opaz", false)];
         let sizes = vec![ws("/a/parlo", 24.8, 1.0), ws("/a/maricon", 14.0, 0.5), ws("/a/opaz", 3.5, 0.0)];
         let who: Vec<String> = big_owners(&sizes, &agents).into_iter().map(|a| a.target).collect();
@@ -590,7 +590,7 @@ mod tests {
         use crate::registry::AgentSeat;
         let seat =|q: Option<&str>, area: Option<&str>| AgentSeat { role: "worker".into(), qualifier: q.map(str::to_string), area: area.map(str::to_string), ..Default::default() };
         assert!(seat_is_steward(&seat(Some("Steward"), None)));
-        assert!(seat_is_steward(&seat(None, Some("narko's steward (see below); tasks AgentY gives it"))));
+        assert!(seat_is_steward(&seat(None, Some("niche's steward (see below); tasks AgentY gives it"))));
         assert!(!seat_is_steward(&seat(Some("product"), Some("agent pane, identity, accounts"))));
         assert!(!seat_is_steward(&seat(None, None)));
     }

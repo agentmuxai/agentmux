@@ -749,7 +749,8 @@ fn read_from(lock: &RwLock<Registry>, wait: bool) -> Option<Built> {
     let now = agentmux_common::time::now_ms();
     {
         let registry = lock.read().unwrap_or_else(|e| e.into_inner());
-        if registry.current(now) {
+        // While a build runs, the matcher in use is still the one it replaces.
+        if registry.current(now) && !(wait && registry.building) {
             return registry.matcher.clone();
         }
     }

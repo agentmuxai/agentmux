@@ -34,6 +34,7 @@ import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetQuestionTimersForTests } from "@/app/store/question-timer";
+import { unsavedBlocks } from "@/app/view/editor/editor-unsaved";
 import { AgentQuestionPanel, recommendedOptions } from "./AgentQuestionPanel";
 import type { ToolNode } from "../../../agent-model/types";
 
@@ -185,7 +186,30 @@ describe("AgentQuestionPanel keyboard handling", () => {
         expect(onAnswer).not.toHaveBeenCalled();
     });
 
-    it("Escape cancels (a real decline) instead of submitting", async () => {
+    // The key's target is whatever had focus when a picture, dialog or menu over
+    // the pane was open: its own button, or the body.
+    it("does NOT cancel on Escape that closes something over the pane", () => {
+        const onAnswer = vi.fn();
+        const onCancel = vi.fn();
+        const [pending] = createSignal<ToolNode[]>([singleSelectQuestion()]);
+        render(() => (
+            <div class="agent-view">
+                <div role="dialog"><button data-testid="close-picture">Close</button></div>
+                <AgentQuestionPanel pending={pending} onAnswer={onAnswer} onCancel={onCancel} />
+            </div>
+        ));
+
+        for (const el of [screen.getByTestId("close-picture"), document.body]) {
+            const e = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+            el.dispatchEvent(e);
+            // Left for what it was meant for.
+            expect(e.defaultPrevented).toBe(false);
+        }
+        expect(onCancel).not.toHaveBeenCalled();
+        expect(onAnswer).not.toHaveBeenCalled();
+    });
+
+    it("Escape in the panel cancels (a real decline) instead of submitting", async () => {
         const onAnswer = vi.fn();
         const onCancel = vi.fn();
         const [pending] = createSignal<ToolNode[]>([singleSelectQuestion()]);
@@ -194,7 +218,7 @@ describe("AgentQuestionPanel keyboard handling", () => {
         const user = userEvent.setup();
         await user.click(screen.getByRole("radio", { name: /Red/ }));
 
-        escapeOn(document.body);
+        escapeOn(screen.getByRole("radio", { name: /Red/ }));
         expect(onCancel).toHaveBeenCalledTimes(1);
         // Passed the declined question's tool_use_id, same pattern as
         // onAnswer receiving the full outcome — the caller shouldn't have
@@ -709,7 +733,7 @@ describe("AgentQuestionPanel scroll structure (SPEC_ASK_USER_QUESTION_PANEL_SCRO
 // The timeout runs whether or not the pane is visible: the panel takes no
 // visibility input at all, so a question in a background pane tab or window
 // tab is answered on time
-// (docs/analysis/RCA_QUESTION_TIMEOUT_DOES_NOT_FIRE_IN_HIDDEN_PANES_2026_10_17.md).
+// (RCA_QUESTION_TIMEOUT_DOES_NOT_FIRE_IN_HIDDEN_PANES_2026_10_17).
 describe("AgentQuestionPanel timeout runs regardless of visibility", () => {
     beforeEach(() => {
         vi.useFakeTimers();
@@ -741,5 +765,23 @@ describe("AgentQuestionPanel prompt class", () => {
         expect(panel.dataset.promptClass).toBe("question");
         expect(panel.firstElementChild?.classList.contains("prompt-frame__head")).toBe(true);
         expect(panel.querySelector(".agent-question-panel-icon")).toBeNull();
+    });
+});
+
+describe("AgentQuestionPanel — an answer half typed", () => {
+    it("is unsaved text of its pane, until it is cleared", async () => {
+        render(() => (
+            <div data-blockid="pane-q">
+                <AgentQuestionPanel blockId="pane-q" pending={() => [singleSelectQuestion()]} onAnswer={vi.fn()} onCancel={vi.fn()} />
+            </div>
+        ));
+        await Promise.resolve();
+        fireEvent.click(screen.getByRole("radio", { name: /Red/ }));
+        expect(unsavedBlocks()).toEqual([]);
+        const other = document.querySelector("input.agent-question-panel-other-input") as HTMLInputElement;
+        fireEvent.input(other, { target: { value: "a green like the old logo" } });
+        expect(unsavedBlocks()).toEqual(["pane-q"]);
+        fireEvent.input(other, { target: { value: "" } });
+        expect(unsavedBlocks()).toEqual([]);
     });
 });

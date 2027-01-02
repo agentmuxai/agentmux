@@ -490,7 +490,7 @@ mod tests {
     }
 
     fn state(domains: Vec<Domain>) -> DomainState {
-        DomainState { version: 1, plan_id: "p1".into(), updated_ms: 1, domains }
+        DomainState { version: 1, plan_id: "p1".into(), updated_ms: 1, domains, privacy: Default::default() }
     }
 
     #[test]

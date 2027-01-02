@@ -82,8 +82,8 @@ pub fn fork_slug(root_slug: &str, root_name: &str, branch_label: &str) -> String
 /// carry); anything else gets `definition_slug`'s rule without lowercasing, so
 /// a fork's automatic name `Loap #3` routes as `Loap-3` instead of being
 /// refused (REPORT_FORK_AGENT_ISOLATION_2026_10_12.md F3). A name with an
-/// `@` is an address (`agent2@narko`), not a name: it is left as it is, so it
-/// fails as an id instead of resolving to a local agent called `agent2-narko`.
+/// `@` is an address (`agent2@niche`), not a name: it is left as it is, so it
+/// fails as an id instead of resolving to a local agent called `agent2-niche`.
 pub fn agent_route_name(name: &str) -> String {
     if is_agent_id(name) || name.contains('@') {
         name.to_string()
@@ -177,7 +177,7 @@ mod tests {
                 "My_Agent-2",
             ),
             ("Loap #3", "loap-3", "loap--3", "loap__3", "loap--3", "Loap-3"),
-            ("agent2@narko", "agent2-narko", "agent2-narko", "agent2_narko", "agent2-narko", "agent2@narko"),
+            ("agent2@niche", "agent2-niche", "agent2-niche", "agent2_niche", "agent2-niche", "agent2@niche"),
         ];
         for (input, def, path, stem, js, route) in table {
             assert_eq!(definition_slug(input), *def, "definition_slug({input:?})");

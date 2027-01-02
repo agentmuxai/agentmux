@@ -125,6 +125,16 @@ pub mod reason {
     pub const LATE: &str = "late";
     pub const TARGET_MISSING: &str = "target_missing";
     pub const TARGET_STOPPED: &str = "target_stopped";
+    /// The run's message is held for its agent, which can't take it now; the run stays `pending` until it lands or is
+    /// dropped (`jobs::held`).
+    pub const HELD: &str = "held";
+    /// A person stopped the turn the run's kept message was in.
+    pub const STOPPED: &str = "stopped";
+    /// The drone whose message the run keeps was deleted, is no longer one message, or has a new owner.
+    pub const DRONE_CHANGED: &str = "drone_changed";
+    /// The message went to the computer its agent is on, which holds it; how it ends there isn't heard here. The run
+    /// ends as a `pending` one does, with this reason: no failure, and no recovery of a failing job.
+    pub const PASSED_ON: &str = "passed_on";
     /// A newer pending fire replaced this one.
     pub const SUPERSEDED: &str = "superseded";
     /// The job's next fire time passed before its agent came back.
@@ -648,6 +658,24 @@ impl Store {
         Ok(n > 0)
     }
 
+    /// An open run's message is with its agent and kept: running from `since_ms`, said in one write with the link that
+    /// says so. `false` for a run that is over.
+    pub fn job_run_set_kept(&self, id: &str, since_ms: i64) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        const LINKS: &str = "CASE WHEN json_valid(links) THEN links ELSE '{}' END";
+        let n = conn.execute(
+            &format!(
+                "UPDATE db_job_runs
+                    SET state = 'running', reason = '', started_at_ms = ?2,
+                        links = json_set({LINKS}, '$.kept', json_object('since_ms', ?2),
+                                '$.waited_since_ms', COALESCE(json_extract({LINKS}, '$.waited_since_ms'), started_at_ms))
+                  WHERE id = ?1 AND {OPEN_NOT_ENDED}"
+            ),
+            params![id, since_ms],
+        )?;
+        Ok(n > 0)
+    }
+
     /// Record the pane and agent that received a run's message, without changing its state or arming a turn follow: a
     /// one-step Message drone delivers once and ends, but the agent that took it can still report the run.
     pub fn job_run_set_receiver(&self, id: &str, target_agent_uid: &str, block_id: &str) -> Result<bool, StoreError> {
@@ -662,32 +690,58 @@ impl Store {
         Ok(n > 0)
     }
 
-    /// A fire that reached no one: `missed` (closed) or, under catch-up
-    /// `latest`, `pending` (waiting for its agent), with `why`.
-    pub fn job_run_set_undelivered(&self, id: &str, new_state: &str, why: &str, now_ms: i64) -> Result<bool, StoreError> {
-        let ended = (new_state != state::PENDING).then_some(now_ms);
+    /// `job_id` was paused: mark its runs that are being delivered (admitted, no answer yet; not a Run now), so one that
+    /// reaches nobody doesn't wait to be sent later, and none is retried.
+    pub fn job_runs_call_off(&self, job_id: &str) -> Result<usize, StoreError> {
         let conn = self.conn().lock().unwrap();
+        Ok(conn.execute(
+            "UPDATE db_job_runs
+                SET links = json_set(CASE WHEN json_valid(links) THEN links ELSE '{}' END, '$.called_off', json('true'))
+              WHERE job_id = ?1 AND ended_at_ms IS NULL AND trigger_kind <> 'manual'
+                AND ((state = 'scheduled' AND reason = '')
+                  OR (state = 'running' AND json_valid(links) AND json_extract(links, '$.kept') IS NOT NULL
+                      AND json_extract(links, '$.sent_from_hold') IS NULL))",
+            params![job_id],
+        )?)
+    }
+
+    /// A fire that reached no one: `missed` (closed) or, under catch-up
+    /// `latest`, `pending` (waiting for its agent), with `why`. One called off
+    /// meanwhile ([`Self::job_runs_call_off`]) waits for nobody: it ends as `paused`.
+    pub fn job_run_set_undelivered(&self, id: &str, new_state: &str, why: &str, now_ms: i64) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        const CALLED_OFF: &str = "(?2 = 'pending' AND json_valid(links) AND json_extract(links, '$.called_off') = 1)";
         let n = conn.execute(
             &format!(
-                "UPDATE db_job_runs SET state = ?2, reason = ?3, ended_at_ms = ?4
+                "UPDATE db_job_runs
+                    SET state = ?2, reason = CASE WHEN {CALLED_OFF} THEN ?5 ELSE ?3 END,
+                        ended_at_ms = CASE WHEN ?2 <> 'pending' OR {CALLED_OFF} THEN ?4 ELSE NULL END
                   WHERE id = ?1 AND {OPEN_NOT_ENDED}"
             ),
-            params![id, new_state, why, ended],
+            params![id, new_state, why, now_ms, reason::PAUSED],
         )?;
         Ok(n > 0)
     }
 
     /// End a job's waiting pending fires (other than `except`) with `why`
-    /// (`superseded`, `expired`). Returns their ids.
+    /// (`superseded`, `expired`, `paused`). Returns their ids. A run whose message is held is one of them only for a
+    /// pause, which takes the message back (never a Run now's); otherwise that message still goes, and its run ends with it.
     pub fn job_runs_end_pending(&self, job_id: &str, except: &str, why: &str, now_ms: i64) -> Result<Vec<String>, StoreError> {
         let conn = self.conn().lock().unwrap();
         let mut stmt = conn.prepare(
             "UPDATE db_job_runs SET reason = ?3, ended_at_ms = ?4
-              WHERE job_id = ?1 AND id <> ?2 AND state = 'pending' AND ended_at_ms IS NULL
+              WHERE job_id = ?1 AND id <> ?2 AND state = 'pending' AND (reason <> ?5 OR (?3 = ?6 AND trigger_kind <> 'manual')) AND ended_at_ms IS NULL
               RETURNING id",
         )?;
-        let rows = stmt.query_map(params![job_id, except, why, now_ms], |r| r.get(0))?;
+        let rows = stmt.query_map(params![job_id, except, why, now_ms, reason::HELD, reason::PAUSED], |r| r.get(0))?;
         Ok(rows.collect::<Result<Vec<String>, _>>()?)
+    }
+
+    /// Whether a run of `job_id` waits with its message held for the agent.
+    pub fn job_run_held_waiting(&self, job_id: &str) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let mut stmt = conn.prepare("SELECT 1 FROM db_job_runs WHERE job_id = ?1 AND state = 'pending' AND reason = ?2 AND ended_at_ms IS NULL")?;
+        Ok(stmt.exists(params![job_id, reason::HELD])?)
     }
 
     /// End one waiting pending fire with `why`.
@@ -895,6 +949,28 @@ impl Store {
             }
         }
         tx.execute("UPDATE db_job_runs SET links = ?2 WHERE id = ?1", params![id, merged.to_string()])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The harness refused the turn of a run still open: `line` heads its summary, ahead of anything the agent reported,
+    /// and `links.refused` keeps `why`, where no report writes.
+    pub fn job_run_note_refused(&self, id: &str, why: &str, line: &str) -> Result<(), StoreError> {
+        let mut conn = self.conn().lock().unwrap();
+        let tx = conn.transaction()?;
+        let current: Option<(String, String)> = tx
+            .query_row(&format!("SELECT links, summary FROM db_job_runs WHERE id = ?1 AND {OPEN_NOT_ENDED}"), params![id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        let Some((links, summary)) = current else {
+            return Ok(());
+        };
+        let mut links: serde_json::Value = serde_json::from_str(&links).unwrap_or_else(|_| serde_json::json!({}));
+        if !links.is_object() {
+            links = serde_json::json!({});
+        }
+        links["refused"] = why.into();
+        let summary = if summary.is_empty() { line.to_string() } else { format!("{line}. Reported first: {summary}") };
+        tx.execute("UPDATE db_job_runs SET links = ?2, summary = ?3 WHERE id = ?1", params![id, links.to_string(), clip_summary(&summary)])?;
         tx.commit()?;
         Ok(())
     }

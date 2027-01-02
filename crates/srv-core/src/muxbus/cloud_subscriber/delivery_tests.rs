@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use super::{claim_and_deliver, origin_msg_id, taken_ids, wan_request, AgentSyncOutcome, PendingInj, PendingResp};
+use super::{claim_and_deliver, given_back_undecided, origin_msg_id, steps, taken_ids, wan_request, AgentSyncOutcome, PendingInj, PendingResp};
 use crate::backend::reactive::handler::ReactiveHandler;
 use crate::backend::reactive::types::JektTier;
 use crate::backend::storage::store::Store;
@@ -83,6 +83,8 @@ fn the_senders_deadline_from_the_relay_rides_into_the_request() {
         let req = wan_request(&pulled(serde_json::json!({ "expires_at": raw })), "agent2");
         assert_eq!(req.expires_at_ms, None, "{raw}");
     }
+    let at_the_limit = pulled(serde_json::json!({ "created_at": "2026-10-08T14:00:00Z", "expires_at": "2026-10-08T14:30:00Z" }));
+    assert_eq!(wan_request(&at_the_limit, "agent2").expires_at_ms, None, "the relay's own limit: no sender gave it");
 }
 
 #[test]
@@ -195,8 +197,8 @@ async fn claim(
     body: PendingResp,
     using_per_agent: bool,
 ) -> AgentSyncOutcome {
-    let mstore = Arc::new(Store::open_in_memory().unwrap());
-    claim_and_deliver(base, agent, "shared-token", &reqwest::Client::new(), &mstore, handler, body, "agent-token".into(), using_per_agent)
+    let shared_store = Arc::new(Store::open_in_memory().unwrap());
+    claim_and_deliver(base, agent, "shared-token", &reqwest::Client::new(), &shared_store, handler, body, "agent-token".into(), using_per_agent)
         .await
 }
 
@@ -373,6 +375,18 @@ async fn a_relay_notice_for_an_agent_out_of_quota_is_not_even_claimed_and_the_ag
     assert!(!crate::muxbus::delivery_status::has_left_at_relay(&agent), "told once");
 }
 
+/// Several agents are pulled with one request, and one with nothing waiting does not reach the claim.
+#[tokio::test]
+async fn an_agent_that_can_work_again_is_told_what_it_may_have_missed_when_a_pull_for_several_brings_it_nothing() {
+    let agent = agent_name();
+    let (handler, _) = live_pane(&agent);
+    let (base, _) = relay(vec![]).await;
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    crate::muxbus::delivery_status::left_at_relay(&agent);
+    super::nothing_in_batch(&base, &agent, "shared-token", &reqwest::Client::new(), &store, handler, &rows(serde_json::json!([]))).await;
+    assert!(!crate::muxbus::delivery_status::has_left_at_relay(&agent));
+}
+
 #[tokio::test]
 async fn an_agent_that_could_work_all_along_is_never_told_anything() {
     let agent = agent_name();
@@ -493,6 +507,46 @@ async fn a_release_the_relay_refuses_does_not_stop_the_next_one() {
     assert_eq!(body_of(&asked, "POST /reactive/release").len(), 2);
 }
 
+#[tokio::test]
+async fn a_release_that_got_no_answer_is_sent_again_at_the_next_pull_and_then_forgotten() {
+    // The pane holds another name: the delivery is refused, so the claim is given back.
+    let nobody = agent_name();
+    let (handler, _) = live_pane(&agent_name());
+    let lost = ("POST /reactive/release".into(), 0, serde_json::Value::Null);
+    let (base, asked) = relay(vec![won(&["inj-1"]), lost, released()]).await;
+    let shared_store = Arc::new(Store::open_in_memory().unwrap());
+    let http = reqwest::Client::new();
+    let pull = |body| claim_and_deliver(&base, &nobody, "shared-token", &http, &shared_store, handler, body, "agent-token".into(), true);
+
+    pull(rows(serde_json::json!([{ "id": "inj-1", "message": "hello" }]))).await;
+    assert_eq!(shared_store.relay_releases_for(&nobody).unwrap().len(), 1, "kept");
+
+    pull(rows(serde_json::json!([]))).await;
+    assert!(shared_store.relay_releases_for(&nobody).unwrap().is_empty(), "taken, so forgotten");
+
+    pull(rows(serde_json::json!([]))).await;
+    let releases = body_of(&asked, "POST /reactive/release");
+    assert_eq!(releases.len(), 2, "once, and once more");
+    assert_eq!(releases[0], releases[1]);
+}
+
+#[tokio::test]
+async fn a_kept_release_the_relay_does_not_allow_holds_up_no_other() {
+    let agent = agent_name();
+    let (handler, _) = live_pane(&agent);
+    let (base, asked) = relay(vec![("POST /reactive/release".into(), 403, serde_json::json!({})), released()]).await;
+    let shared_store = Arc::new(Store::open_in_memory().unwrap());
+    let now = agentmux_common::time::now_ms();
+    shared_store.relay_release_keep(&agent, "inj-1", STAMP, now - 1).unwrap();
+    shared_store.relay_release_keep(&agent, "inj-2", STAMP, now).unwrap();
+
+    claim_and_deliver(&base, &agent, "shared-token", &reqwest::Client::new(), &shared_store, handler, rows(serde_json::json!([])), "agent-token".into(), true).await;
+
+    assert_eq!(body_of(&asked, "POST /reactive/release").len(), 2, "both were sent");
+    let kept = shared_store.relay_releases_for(&agent).unwrap();
+    assert_eq!(kept.iter().map(|k| k.injection_id.as_str()).collect::<Vec<_>>(), ["inj-1"]);
+}
+
 #[test]
 fn only_a_busy_receiver_or_an_uncertified_sender_key_is_a_transient_envelope_refusal() {
     use super::transient_refusal;
@@ -532,6 +586,88 @@ async fn an_envelope_refused_transiently_gives_its_claim_back_to_pending() {
 
     assert_eq!(lines(&asked), ["POST /reactive/ack", "POST /reactive/release"], "claimed, refused transiently, released for a later pull");
     assert!(typed.lock().unwrap().is_empty(), "nothing was delivered");
+}
+
+/// Past its sender's deadline a message is not delivered; a minute before it, it is, and so is one at the relay's own limit (half an
+/// hour), which no sender gave it. By the relay's clock: the claim time here is weeks from this computer's.
+#[tokio::test]
+async fn a_message_past_its_senders_deadline_is_not_delivered() {
+    let cases = [
+        ("2026-11-06T21:50:00Z", "2026-11-06T21:59:59Z", false),
+        ("2026-11-06T21:50:00Z", STAMP, false),
+        ("2026-11-06T21:50:00Z", "2026-11-06T22:01:00Z", true),
+        ("2026-11-06T21:30:00Z", "2026-11-06T22:00:00.004Z", true),
+    ];
+    for (created_at, expires_at, delivered) in cases {
+        let agent = agent_name();
+        let (handler, typed) = live_pane(&agent);
+        let (base, asked) = relay(vec![won(&["inj-1"]), released()]).await;
+        let pulled = rows(serde_json::json!([{ "id": "inj-1", "source_agent": "camper", "message": "hello", "created_at": created_at, "expires_at": expires_at }]));
+        assert!(matches!(claim(&base, &agent, handler, pulled, true).await, AgentSyncOutcome::Ok));
+        assert_eq!(!typed.lock().unwrap().is_empty(), delivered, "{expires_at}");
+        assert_eq!(body_of(&asked, "POST /reactive/release").len(), usize::from(!delivered), "the relay ends it: {expires_at}");
+    }
+}
+
+#[test]
+fn the_deadline_counts_the_time_spent_here_since_the_claim() {
+    let at = crate::muxbus::delivery_status::notes::parse_created_at(STAMP).unwrap() + 60_000;
+    let after = |secs| steps::past_deadline(Some(at), STAMP, std::time::Duration::from_secs(secs));
+    assert_eq!((after(59), after(60)), (false, true));
+    assert!(!steps::past_deadline(None, STAMP, std::time::Duration::from_secs(9_999)), "no deadline");
+}
+
+/// Whether it was delivered before can't be read: the message goes back to the relay, and is not delivered on a guess.
+#[tokio::test]
+async fn a_message_that_cannot_be_checked_now_gives_its_claim_back() {
+    use crate::muxbus::wan_verify::{WanVerdict, NO_OWN_INSTANCE, REVOCATION_UNREADABLE, SEEN_UNREADABLE};
+    let (base, asked) = relay(vec![released(), released(), released()]).await;
+    let shared_store = Store::open_in_memory().unwrap();
+    let inj = pulled(serde_json::json!({ "id": "inj-1" }));
+    let back = |mut checked: steps::Checked| {
+        let (base, inj, shared_store) = (&base, &inj, &shared_store);
+        async move { given_back_undecided(base, &reqwest::Client::new(), "agent-token", "agenty", inj, STAMP, &mut checked, shared_store).await }
+    };
+    assert!(!back(steps::Checked::with_verdict(WanVerdict::default())).await, "nothing to wait for");
+    assert!(!back(steps::Checked::with_verdict(WanVerdict::unchecked("wan_key_unavailable", "503"))).await, "delivered unproven, as before");
+    assert!(lines(&asked).is_empty());
+    for reason in [SEEN_UNREADABLE, REVOCATION_UNREADABLE, NO_OWN_INSTANCE] {
+        assert!(back(steps::Checked::with_verdict(WanVerdict::unchecked(reason, "disk I/O error"))).await, "{reason}");
+    }
+    assert_eq!(lines(&asked), ["POST /reactive/release"; 3]);
+    assert_eq!(body_of(&asked, "POST /reactive/release")[0]["injection_id"], "inj-1");
+}
+
+/// The relay is about to drop it: it is delivered, as a message nobody proved, and it says it may be a second copy.
+#[tokio::test]
+async fn a_message_that_can_wait_no_longer_is_delivered_unproven_as_a_possible_second_copy() {
+    use crate::muxbus::wan_verify::{WanVerdict, SEEN_UNREADABLE};
+    let (base, asked) = relay(vec![released()]).await;
+    let shared_store = Arc::new(Store::open_in_memory().unwrap());
+    let inj = pulled(serde_json::json!({ "expires_at": STAMP }));
+    let mut checked = steps::Checked::with_verdict(WanVerdict::unchecked(SEEN_UNREADABLE, "disk I/O error"));
+    assert!(!given_back_undecided(&base, &reqwest::Client::new(), "agent-token", "agenty", &inj, STAMP, &mut checked, &shared_store).await);
+    assert!(lines(&asked).is_empty(), "nothing is given back");
+    let req = steps::opened_request(&inj, "agenty", "agenty", &checked).unwrap();
+    assert_eq!(req.message, format!("{}hello", super::undecided::MAY_BE_A_COPY));
+    assert_eq!((req.wan_verified, req.wan_instance.is_none(), req.wan_reason.as_deref()), (None, true, Some(SEEN_UNREADABLE)));
+
+    // A message that could be checked says nothing of the kind.
+    let checked = steps::Checked::with_verdict(WanVerdict::default());
+    assert_eq!(steps::opened_request(&inj, "agenty", "agenty", &checked).unwrap().message, "hello");
+}
+
+/// Unproven, a receipt counts for nothing: it goes back to the relay when another message would be delivered.
+#[tokio::test]
+async fn a_receipt_that_cannot_be_checked_goes_back_however_long_it_lasts() {
+    use crate::muxbus::wan_verify::{WanVerdict, SEEN_UNREADABLE};
+    let (base, asked) = relay(vec![released()]).await;
+    let shared_store = Store::open_in_memory().unwrap();
+    let receipt = format!("{}{{}}", crate::backend::jekt_receipts::PREFIX);
+    let inj = pulled(serde_json::json!({ "message": receipt, "expires_at": STAMP }));
+    let mut checked = steps::Checked::with_verdict(WanVerdict::unchecked(SEEN_UNREADABLE, "disk I/O error"));
+    assert!(given_back_undecided(&base, &reqwest::Client::new(), "agent-token", "agenty", &inj, STAMP, &mut checked, &shared_store).await);
+    assert_eq!(lines(&asked), ["POST /reactive/release"]);
 }
 
 #[tokio::test]
@@ -659,7 +795,7 @@ async fn a_message_the_relay_held_for_minutes_says_when_it_was_sent() {
 fn sealing_agent(seed: u8, name: &str) -> (crate::backend::jekt_seal::Recipient, ([u8; 32], [u8; 32])) {
     use agentmux_common::jekt_sign::{generate_wan_keypair, WanKeyRecord};
     let (public, private) = generate_wan_keypair([seed; 32]);
-    let record = WanKeyRecord::certify(&[9; 32], name, "stable", &public, "starpower", 1_792_000_000).unwrap();
+    let record = WanKeyRecord::certify(&[9; 32], name, "stable", &public, "stockroom", 1_792_000_000).unwrap();
     let offer = crate::backend::jekt_seal::offer(&record.instance_id, name, &public, &private).unwrap();
     (crate::backend::jekt_seal::check_offer(&offer, &record, name).unwrap(), (public, private))
 }
@@ -730,4 +866,71 @@ async fn a_pull_of_only_sealed_bodies_that_do_not_open_claims_nothing() {
 
     assert!(lines(&asked).is_empty(), "nothing claimed, nothing released");
     assert!(typed.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_message_for_an_agent_agentmux_stopped_goes_back_to_the_relay_while_it_starts() {
+    let agent = agent_name();
+    let (handler, typed) = live_pane(&agent_name());
+    crate::muxbus::server_hooks::TEST_SLEEPING.lock().unwrap().push(agent.clone());
+    // Notes are held through the process-wide handler, so the agent is known there for one to show.
+    let global = crate::backend::reactive::handler::get_global_handler();
+    global.register_agent(&agent, &format!("blk-global-{agent}"), None).unwrap();
+    let (base, asked) = relay(vec![won(&["inj-1"]), released()]).await;
+
+    claim(&base, &agent, handler, rows(serde_json::json!([{ "id": "inj-1", "message": "[muxreview] reviewed" }])), true).await;
+
+    assert_eq!(lines(&asked), ["POST /reactive/ack", "POST /reactive/release"]);
+    assert!(typed.lock().unwrap().is_empty());
+    assert!(!crate::muxbus::delivery_status::has_left_at_relay(&agent));
+    let told = global.holds_system_note(&agent, crate::muxbus::delivery_status::notes::LIMITED_KEY);
+    assert!(!told, "it was only asleep: no note that it could not work");
+    crate::muxbus::server_hooks::TEST_SLEEPING.lock().unwrap().retain(|a| a != &agent);
+}
+
+/// A stopped agent's relayed message is waiting, not left because the agent could not work: no note about it, and it is
+/// not claimed and handed back again on every pull.
+#[tokio::test]
+async fn a_relayed_message_that_waits_for_a_start_is_given_back_once_and_no_note_is_queued() {
+    let agent = agent_name();
+    let (handler, typed) = live_pane(&agent);
+    // Notes are held on the process's own handler.
+    let global = crate::backend::reactive::handler::get_global_handler();
+    let block = format!("notes-{agent}");
+    global.register_agent(&agent, &block, None).unwrap();
+    crate::muxbus::server_hooks::TEST_WAITING.lock().unwrap().push(agent.clone());
+    let pulled = || rows(serde_json::json!([{ "id": "inj-1", "message": "[muxreview] reviewed" }]));
+    let (base, asked) = relay(vec![won(&["inj-1"]), released()]).await;
+
+    claim(&base, &agent, handler, pulled(), true).await;
+    assert_eq!(lines(&asked), ["POST /reactive/ack", "POST /reactive/release"]);
+    claim(&base, &agent, handler, pulled(), true).await;
+    assert_eq!(lines(&asked).len(), 2, "not claimed again while it waits: {:?}", lines(&asked));
+    assert!(typed.lock().unwrap().is_empty());
+
+    crate::muxbus::server_hooks::TEST_WAITING.lock().unwrap().retain(|a| a != &agent);
+    let (base, asked) = relay(vec![won(&["inj-1"])]).await;
+    claim(&base, &agent, handler, pulled(), true).await;
+    assert_eq!(lines(&asked), ["POST /reactive/ack"]);
+    assert_eq!(typed.lock().unwrap().join("").matches("[muxreview] reviewed").count(), 1);
+
+    let (message, notes) = crate::backend::reactive::held_notes::attach(&block, "hi");
+    notes.delivered();
+    assert_eq!(message, "hi", "nothing to tell: the message only waited");
+    global.unregister_block(&block);
+}
+
+/// A relayed message that only waits in its agent's queue has not landed: the copies it replaced are told when it is written.
+#[tokio::test]
+async fn a_relayed_message_that_only_waits_in_a_queue_is_not_called_delivered() {
+    use crate::backend::jekt_receipts::{take_waiting, tell_when_resent, Owed};
+    let agent = agent_name();
+    let (handler, typed) = live_pane(&agent);
+    crate::muxbus::server_hooks::TEST_QUEUED.lock().unwrap().push("inj-queued-1".to_string());
+    let owed = Owed { msg: "m-replaced".into(), env: "hash".into(), from: "loap".into(), to: "sender".into(), ..Default::default() };
+    tell_when_resent("inj-queued-1", vec![owed]);
+    let (base, _asked) = relay(vec![won(&["inj-queued-1"])]).await;
+    claim(&base, &agent, handler, rows(serde_json::json!([{ "id": "inj-queued-1", "message": "hello" }])), true).await;
+    assert_eq!(typed.lock().unwrap().join("").matches("hello").count(), 1);
+    assert_eq!(take_waiting("inj-queued-1").len(), 1, "not told while it waits");
 }

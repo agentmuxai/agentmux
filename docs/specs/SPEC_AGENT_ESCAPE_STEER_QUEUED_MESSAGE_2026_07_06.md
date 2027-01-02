@@ -6,7 +6,7 @@
 **Scope:** [`frontend/app/view/agent/components/AgentFooter.tsx`](../../frontend/app/view/agent/components/AgentFooter.tsx), [`frontend/app/view/agent/hooks/useAgentCommands.ts`](../../frontend/app/view/agent/hooks/useAgentCommands.ts), [`frontend/app/view/agent/agent-view.tsx`](../../frontend/app/view/agent/agent-view.tsx); a Tier 2 follow-on may touch `agentmux-srv/src/backend/blockcontroller/persistent.rs`.
 **Related (must-read first):**
 [`docs/specs/SPEC_INJECT_AT_TOOL_BOUNDARY_2026_06_16.md`](SPEC_INJECT_AT_TOOL_BOUNDARY_2026_06_16.md) (the empirical proof this spec leans on — mid-turn stdin steering for persistent Claude Code is proven, with a reusable probe-script methodology this spec follows for its own open question),
-[`docs/analysis/ANALYSIS_AGENT_INPUT_LIFECYCLE_RATELIMIT_SENDNOW_2026_07_06.md`](../analysis/ANALYSIS_AGENT_INPUT_LIFECYCLE_RATELIMIT_SENDNOW_2026_07_06.md) (Issue 3 — the "Send now" button this spec's design replaces),
+`ANALYSIS_AGENT_INPUT_LIFECYCLE_RATELIMIT_SENDNOW_2026_07_06.md` (Issue 3 — the "Send now" button this spec's design replaces),
 [`docs/specs/SPEC_AGENT_PANE_UNIFIED_FAILURE_REDUCER_2026_07_06.md`](SPEC_AGENT_PANE_UNIFIED_FAILURE_REDUCER_2026_07_06.md) (the immediately-preceding PR — this spec is a direct continuation of that thread, not a new investigation),
 [`docs/specs/SPEC_AGENT_CONTROL_PROTOCOL_2026_06_15.md`](SPEC_AGENT_CONTROL_PROTOCOL_2026_06_15.md) (the existing control-protocol demultiplexer in `persistent.rs` this spec's Tier 2 would extend, if it turns out to be needed).
 

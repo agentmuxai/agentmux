@@ -13,7 +13,9 @@ import { AgentHeldPane, HELD_META_KEY } from "./components/AgentHeldPane";
 import { AgentPicker } from "./components/AgentPicker";
 import { AgentHistoryTabView } from "./history/AgentHistoryTabView";
 import { HISTORY_TAB_FOR_META_KEY } from "./open-history-tab";
+import { paneLoad } from "./unavailable/keyring-wait";
 import { claimForBlock } from "@/util/pane-claim";
+import { FirstStartGate } from "../start/FirstStartGate";
 
 /**
  * Content half of the agent pane — becomes `AgentViewModel.viewComponent`.
@@ -73,12 +75,17 @@ export const AgentBlockContent = ({ model }: { model: AgentViewModel }): JSX.Ele
                                 <Show
                                     when={moved()?.handover}
                                     fallback={
-                                        <AgentPresentationView
-                                            model={model}
-                                            agentId={agentId()}
-                                            agentDefinitions={agentDefinitions}
-                                            progressBarMount={model.progressBarMount}
-                                        />
+                                        // Loaded anew after a wait for the keyring (keyring-wait.ts).
+                                        <Show when={paneLoad(model.blockId)} keyed>
+                                            {(_load) => (
+                                                <AgentPresentationView
+                                                    model={model}
+                                                    agentId={agentId()}
+                                                    agentDefinitions={agentDefinitions}
+                                                    progressBarMount={model.progressBarMount}
+                                                />
+                                            )}
+                                        </Show>
                                     }
                                 >
                                     {(handover) => <AgentMovedPane blockId={model.blockId} agentId={moved()?.agent_id ?? ""} name={moved()?.name ?? ""} handover={handover()} />}
@@ -94,7 +101,9 @@ export const AgentBlockContent = ({ model }: { model: AgentViewModel }): JSX.Ele
                     </Show>
                     <Show when={!agentId()}>
                         <div class="agent-picker-host">
-                            <AgentPicker model={model} />
+                            <FirstStartGate model={model} agents={agentDefinitions}>
+                                <AgentPicker model={model} />
+                            </FirstStartGate>
                         </div>
                     </Show>
                 </>

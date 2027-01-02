@@ -26,6 +26,7 @@ pub mod expect;
 pub mod file_watch;
 pub mod follower;
 pub mod from_template;
+pub mod held;
 pub mod incidents;
 pub mod paused;
 pub mod peer_presence;
@@ -186,6 +187,8 @@ pub struct RunLedger {
     /// delivery lands these count as running.
     pending_claims: std::sync::Mutex<std::collections::HashMap<String, String>>,
     interrupt: std::sync::OnceLock<BlockHook>,
+    /// Takes back a run's kept message, by run id, before it has landed (`install_call_back`).
+    call_back: std::sync::OnceLock<BlockHook>,
     worker_stop: std::sync::OnceLock<BlockHook>,
     /// How to ask another channel's instance to stop a run it follows (`remote.rs`).
     remote_stop: std::sync::OnceLock<remote::RemoteStopHook>,
@@ -237,6 +240,7 @@ impl RunLedger {
                 jobs: std::sync::OnceLock::new(),
                 pending_claims: std::sync::Mutex::default(),
                 interrupt: std::sync::OnceLock::new(),
+                call_back: std::sync::OnceLock::new(),
                 worker_stop: std::sync::OnceLock::new(),
                 remote_stop: std::sync::OnceLock::new(),
                 caps: std::sync::OnceLock::new(),
@@ -383,6 +387,9 @@ impl RunLedger {
         // A one-time job has no later slot to make up for one its agent was away for: it waits, as `latest` does.
         let latest = job.catch_up == CATCH_UP_LATEST || job.trigger_kind == definition::trigger_kind::ONCE;
         let result = match outcome {
+            // Its message is kept: only the hold says how it goes, whatever the delivery answered. It was recorded as
+            // waiting when it was kept, and it may have landed since.
+            _ if self.keeps_message(run_id) => Ok(()),
             FireOutcome::Delivered { block_id } => {
                 self.mark_running(run_id, &job.target_uid, block_id.as_deref().unwrap_or(""), delivery_started_ms);
                 Ok(())
@@ -394,6 +401,10 @@ impl RunLedger {
             FireOutcome::Missed { reason: MissReason::TargetMissing } => {
                 self.store.job_run_skip(run_id, reason::TARGET_MISSING, 1, now).map(drop)
             }
+            // Not over: no retry, which would send a second copy.
+            FireOutcome::Held => self.record_held(run_id, now),
+            // No retry, which would send a second copy.
+            FireOutcome::PassedOn => self.close_passed_on(run_id, now),
             FireOutcome::Failed { error } => {
                 let finished = self.store.job_run_finish(run_id, infra::ERROR, None, error, now);
                 self.maybe_retry(run_id);
@@ -423,11 +434,14 @@ impl RunLedger {
     pub fn record_pending_delivery(&self, run: &JobRun, outcome: &FireOutcome, delivery_started_ms: i64) {
         let now = now_ms();
         let result = match outcome {
+            _ if self.keeps_message(&run.id) => Ok(()),
             FireOutcome::Delivered { block_id } => {
                 self.mark_running(&run.id, &run.target_agent_uid, block_id.as_deref().unwrap_or(""), delivery_started_ms);
                 Ok(())
             }
             FireOutcome::Missed { .. } => self.wait_again(&run.id, now),
+            FireOutcome::Held => self.record_held(&run.id, now),
+            FireOutcome::PassedOn => self.close_passed_on(&run.id, now),
             FireOutcome::Failed { error } if retry_later(error) => self.wait_again(&run.id, now),
             FireOutcome::Failed { error } => self.store.job_run_finish(&run.id, infra::ERROR, None, error, now).map(drop),
         };
@@ -435,6 +449,12 @@ impl RunLedger {
             tracing::warn!(run_id = %run.id, error = %e, "jobs: couldn't record a pending fire's delivery");
         }
         self.changed(&run.job_id);
+    }
+
+    /// End a run whose message another computer holds ([`reason::PASSED_ON`]).
+    fn close_passed_on(&self, run_id: &str, now: i64) -> Result<(), crate::backend::storage::StoreError> {
+        self.store.job_run_set_undelivered(run_id, state::PENDING, reason::PASSED_ON, now)?;
+        self.store.job_run_end_one_pending(run_id, reason::PASSED_ON, now).map(drop)
     }
 
     /// Put a retried pending fire that reached no one back to waiting: a `drone` retry marks its row running when the
@@ -543,6 +563,13 @@ impl RunLedger {
             tracing::warn!(job_id = %job.id, error = %e, "jobs: couldn't record missed slots");
         }
         self.changed(&job.id);
+    }
+
+    /// The followed turn was refused for `why`: said on the run before it is closed.
+    pub fn turn_refused(&self, run_id: &str, why: &str) {
+        if let Err(e) = self.store.job_run_note_refused(run_id, why, &format!("{}{why}", policy::NOT_FINISHED)) {
+            tracing::warn!(run_id, error = %e, "jobs: couldn't record a refused turn");
+        }
     }
 
     /// The followed turn ended (or never showed up).
@@ -794,6 +821,10 @@ impl RunLedger {
         let stale = ours.into_iter().chain(open(SOURCE_DRONE, &[state::RUNNING])).chain(followed_here).filter(|r| !is_resuming(r));
         let mut jobs = std::collections::BTreeSet::new();
         for run in stale {
+            if self.waits_for_kept(&run, now) {
+                jobs.insert(run.job_id);
+                continue;
+            }
             if self.store.job_run_finish(&run.id, infra::INTERRUPTED, None, "AgentMux restarted during this run", now).unwrap_or(false) {
                 closed += 1;
                 // It had started and said no cost: with a retry to follow, its cap counts toward the day.
@@ -815,6 +846,8 @@ impl RunLedger {
         }
         if closed > 0 {
             tracing::info!(count = closed, "jobs: closed runs left open by the restart");
+        }
+        if !jobs.is_empty() {
             self.changed("");
             for job_id in jobs {
                 self.changed(&job_id);

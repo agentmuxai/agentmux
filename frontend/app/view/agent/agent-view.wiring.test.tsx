@@ -44,6 +44,7 @@ vi.mock("@/app/block/pane-tab-visibility", () => ({ usePaneTabVisibility: h.hook
 vi.mock("@/app/block/context-menu-region", () => ({ resolveContextMenuRegion: () => h.fns.region() }));
 vi.mock("@/app/store/contextmenu", () => ({ showCopyContextMenu: (...a: unknown[]) => h.fns.copyMenu(...a) }));
 vi.mock("@/app/store/global", () => ({ getBlockMetaKeyAtom: () => () => undefined }));
+vi.mock("@/app/store/first-start-state", () => ({ firstStartForeman: () => "", firstStartUnspoken: () => "" }));
 vi.mock("@/app/store/pane-zoom-local", () => ({ paneZoom: () => 1 }));
 vi.mock("@/app/store/agent-pane-state/types", () => ({ isAuthFailure: (f: { auth?: boolean } | null) => !!f?.auth, isStopping: () => false, workingFromPhase: () => false }));
 vi.mock("@/app/store/agent-runtime-live", () => ({ sharedAgentRuntime: () => ({ rowOfBlock: () => undefined }) }));
@@ -137,6 +138,7 @@ vi.mock("./hooks/useShellLogBridge", () => ({
 vi.mock("./hooks/useSnapshotPersistence", () => ({ useSnapshotPersistence: h.hook("useSnapshotPersistence") }));
 vi.mock("./hooks/useTurnEndSweep", () => ({ useTurnEndSweep: h.hook("useTurnEndSweep") }));
 vi.mock("./hooks/useTurnLedger", () => ({ useTurnLedger: h.hook("useTurnLedger") }));
+vi.mock("./hooks/useRunningTurnReport", () => ({ useRunningTurnReport: h.hook("useRunningTurnReport") }));
 vi.mock("./hooks/useTurnReconciliation", () => ({ useFocusRepoll: h.hook("useFocusRepoll"), useHeldMessageDelivery: h.hook("useHeldMessageDelivery") }));
 vi.mock("./hooks/useWorkingIndicator", () => ({ useWorkingIndicator: h.hook("useWorkingIndicator", () => h.fns.working) }));
 vi.mock("./useAgentStream", () => ({ useAgentStream: h.hook("useAgentStream", () => h.fns.bgTasks) }));
@@ -149,7 +151,7 @@ vi.mock("./components/AgentProgressBar", h.comp("AgentProgressBar"));
 vi.mock("./components/BtwOverlay", h.comp("BtwOverlay"));
 vi.mock("./components/AgentFindBandItem", h.comp("AgentFindBandItem"));
 vi.mock("./top-band/AgentTopBand", h.comp("AgentTopBand"));
-vi.mock("./components/HistoryLoadingRow", h.comp("HistoryLoadingRow"));
+vi.mock("./components/HistoryLoadingRow", async () => ({ ...(await h.comp("HistoryLoadingRow")()), historyStillLoading: () => false }));
 vi.mock("./components/AgentDocumentView", h.comp("AgentDocumentView"));
 vi.mock("./components/NewActivityPill", h.comp("NewActivityPill"));
 vi.mock("./components/JumpToLastMessageButton", h.comp("JumpToLastMessageButton"));
@@ -163,6 +165,7 @@ vi.mock("./components/SlashCommandPicker", h.comp("SlashCommandPicker"));
 vi.mock("./components/AgentFooter", h.comp("AgentFooter"));
 vi.mock("./components/AgentShellDrawer", h.comp("AgentShellDrawer"));
 
+import { messageJumpControlsFor } from "./message-jump-bridge";
 import { AgentPresentationView } from "./agent-view";
 import { seen } from "./agent-view.wiring.stub";
 
@@ -268,7 +271,7 @@ function freshFns() {
             return live.turns;
         },
     };
-    h.fns.history = { loadOlder: () => {}, loadingOlder: () => false, historyOffset: () => hist.offset, snapshotIsForeignBlock: () => hist.foreign };
+    h.fns.history = { loadOlder: () => {}, loadingOlder: () => false, historyOffset: () => hist.offset, snapshotIsForeignBlock: () => hist.foreign, openFailed: () => false };
     h.fns.reveal = {
         readiness: { phase: () => "ready" },
         startPaintWait: spy("reveal.startPaintWait"),
@@ -302,6 +305,7 @@ function freshFns() {
     };
     h.fns.account = h.withAny({
         authEmail: () => null,
+        runIdentity: () => undefined, address: () => undefined, userName: () => undefined,
         canSwitchAccount: () => false,
         pendingAccountLabel: () => null,
         refreshLinkedAccountId: vi.fn(),
@@ -402,6 +406,16 @@ describe("AgentPresentationView wiring", () => {
         expect(scroll).toHaveBeenCalledWith("typing");
         seen.NewActivityPill.onJump();
         expect(scroll).toHaveBeenCalledWith("new-activity-pill");
+    });
+
+    it("typing puts the jump between messages back at the latest; a queued message being picked up does not", () => {
+        mount();
+        const rest = vi.spyOn(messageJumpControlsFor("blk-12345678")!, "rest");
+        seen.AgentDocumentView.scrollToBottomRef(vi.fn());
+        opts("useAgentStream").onPendingLeft();
+        expect(rest).not.toHaveBeenCalled();
+        seen.AgentFooter.onTyping();
+        expect(rest).toHaveBeenCalledTimes(1);
     });
 
     it("the strip's Compact sends /compact; the help panel sends the command it names and closes", () => {
@@ -526,8 +540,8 @@ describe("AgentPresentationView callbacks", () => {
         const sameAll = (o: any, against: any, keys: string[]) => keys.forEach((k) => same(k, o[k], against[k]));
 
         step("questions, turn confirmation and the turn-end sweep");
-        opts("useAgentQuestions").sendNote("hello");
-        expect(F.commands.sendWithState, "a note goes out with the system mark").toHaveBeenLastCalledWith("hello", [], true);
+        opts("useAgentQuestions").sendNote("hello", "toolu_1");
+        expect(F.commands.sendWithState, "a note goes out with the system mark").toHaveBeenLastCalledWith("hello", [], true, false, "toolu_1");
         opts("createTurnConfirmation").reconcile(true);
         opts("createTurnConfirmation").onTurnEnded();
         same("turnEnded", opts("useTurnEndSweep").turnEnded, F.turn.turnJustEndedAtom);
@@ -639,7 +653,7 @@ describe("AgentPresentationView callbacks", () => {
         const AH = opts("useAuthHealth");
         note("agentDefinitionId", AH.agentDefinitionId());
         same("status", AH.status, F.launch);
-        same("refreshLinkedAccountId", AH.refreshLinkedAccountId, F.account.refreshLinkedAccountId);
+        same("account", AH.account, F.account);
 
         step("the failure row and held messages");
         const FR = opts("useFailureRow");

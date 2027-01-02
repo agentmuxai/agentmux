@@ -161,7 +161,9 @@ export type JektTrust =
     | "service-verified"
     | "self-declared"
     | "unverified"
-    | "network-claimed";
+    | "network-claimed"
+    /** The pane's own, never a marker's: a `*-verified` claim in a record that carries no origin srv verified. */
+    | "not-checked";
 
 /**
  * A muxbus jekt message, parsed out of the `[JEKT:FROM=... TIER=... ...]` /

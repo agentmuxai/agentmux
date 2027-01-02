@@ -31,14 +31,14 @@ describe("window-opacity reducer", () => {
         expect(events[0].type).toBe("window-opacity-cleared");
     });
 
-    it("clamps below minimum to 0.35", () => {
+    it("clamps below minimum to 0.5", () => {
         const { state } = update(initialState(), {
             type: "SetWindowOpacity",
             label: "main",
             opacity: 0.1,
             source: "user",
         });
-        expect(state.opacities["main"]).toBe(0.35);
+        expect(state.opacities["main"]).toBe(0.5);
     });
 
     it("clamps above 1.0 and clears entry", () => {

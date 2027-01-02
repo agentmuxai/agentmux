@@ -599,6 +599,7 @@ impl ContainerStartup {
             forget_signed_in(&self.container_name);
             crate::backend::background_task_exit::end_for_restarted_container(&self.mstore, &self.broker, &self.block_id);
         }
+        self.cm.hold_kept_note(&self.container_name, &self.block_id);
         self.cm.check_image_tools(&self.container_name, image).await
     }
 

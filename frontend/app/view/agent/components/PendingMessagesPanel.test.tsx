@@ -68,6 +68,13 @@ describe("PendingMessagesPanel — flushing copy split", () => {
 
     // srv queued the delivered message behind the agent's live process (a command sent to the background keeps it
     // alive): "any moment" is not true, and the person is told what it waits for and how many are ahead.
+    it("shows a message sent while idle once srv holds it behind the process", () => {
+        const [pending] = createSignal<PendingMessage[]>([msg({ enqueuedWhileBusy: false, waiting: { ahead: 0 } })]);
+        render(() => <PendingMessagesPanel pendingMessages={pending} />);
+        expect(screen.getByText(/Waiting \(1 message\) — delivered when the agent's current turn ends/)).toBeTruthy();
+        expect(screen.getByText("hello")).toBeTruthy();
+    });
+
     it("says the message is delivered when the turn ends, not 'any moment', once srv queued it behind the process", () => {
         const [pending] = createSignal<PendingMessage[]>([msg({ flushing: true, waiting: { ahead: 0 } })]);
         render(() => <PendingMessagesPanel pendingMessages={pending} />);
@@ -163,9 +170,9 @@ describe("PendingMessagesPanel — one timer for the queue", () => {
         ]);
         const { container } = render(() => <PendingMessagesPanel pendingMessages={pending} />);
         vi.advanceTimersByTime(1000);
-        expect(timers(container)).toEqual(["1m 6s"]);
+        expect(timers(container)).toEqual(["1m6s"]);
         vi.advanceTimersByTime(4000);
-        expect(timers(container)).toEqual(["1m 10s"]);
+        expect(timers(container)).toEqual(["1m10s"]);
     });
 
     it("shows no clock for a message that has not waited a second, so one that goes straight through never flashes 0s", () => {
@@ -187,7 +194,7 @@ describe("PendingMessagesPanel — one timer for the queue", () => {
         ]);
         const { container } = render(() => <PendingMessagesPanel pendingMessages={pending} />);
         vi.advanceTimersByTime(1000);
-        expect(timers(container)).toEqual(["1m 1s"]);
+        expect(timers(container)).toEqual(["1m1s"]);
         setPending([msg({ id: "b", createdAt: 100_000 - 10_000 })]);
         expect(timers(container)).toEqual(["11s"]);
     });

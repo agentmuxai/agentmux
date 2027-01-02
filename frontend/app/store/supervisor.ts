@@ -47,6 +47,20 @@ export function readSupervisorMode(meta: Meta): SupervisorMode {
     return v === "steady" || v === "drive" ? v : "off";
 }
 
+/** Whether the person switched this agent's Supervisor off (an Off anyone else set holds nothing), as srv reads it. */
+export function supervisorOffByPerson(meta: Meta): boolean {
+    const setBy = meta?.["supervisor:setby"] as { rank?: unknown } | undefined;
+    return readSupervisorMode(meta) === "off" && setBy?.rank === "person";
+}
+
+/** What srv says of the agent's initiatives for its chip, or null when it says nothing. */
+export function readInitiativeSummary(meta: Meta): { active: number; slipped: boolean; stopped: boolean; paused?: string } | null {
+    const v = meta?.["supervisor:aims"] as { active?: unknown; slipped?: unknown; stopped?: unknown; paused?: unknown } | null | undefined;
+    if (!v || typeof v !== "object" || typeof v.active !== "number") return null;
+    const paused = typeof v.paused === "string" ? { paused: v.paused } : {};
+    return { active: v.active, slipped: v.slipped === true, stopped: v.stopped === true, ...paused };
+}
+
 /** The run state srv wrote, or null. */
 export function readSupervisorState(meta: Meta): SupervisorState | null {
     const v = meta?.[META_SUPERVISOR_STATE];

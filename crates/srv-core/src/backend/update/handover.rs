@@ -43,6 +43,14 @@ pub fn note_home(home_override: Option<&std::ffi::OsStr>) {
     *HOME.lock().unwrap_or_else(|e| e.into_inner()) = home_override.filter(|v| !v.is_empty()).map(PathBuf::from);
 }
 
+/// The `--public-origin` this server was started with, for the plan.
+static PUBLIC_ORIGIN: Mutex<Option<String>> = Mutex::new(None);
+
+/// Keep the public address the server serves under, so that an upgrade starts the new version with it.
+pub fn note_public_origin(origin: Option<&str>) {
+    *PUBLIC_ORIGIN.lock().unwrap_or_else(|e| e.into_inner()) = origin.map(str::to_string);
+}
+
 /// A helper that has not finished this long after its plan was written is taken to have died: its own waits add up to well
 /// under this (spec §6.2: 120 s for the server to leave, 300 s for the new version, 120 s for the old one again).
 const ABANDONED_AFTER_SECS: u64 = 20 * 60;
@@ -79,6 +87,9 @@ pub(crate) fn plan_for(kind: &InstallKind, from: &str, to: &str, web_port: u16, 
         channel: channel.to_string(),
         home,
         web_port,
+        // Filled by `plan_here`: only the running server knows them.
+        secret_store: None,
+        public_origin: None,
         server_pid: pid,
         at_unix: now,
         rollback: false,
@@ -90,7 +101,9 @@ pub(crate) fn plan_here(kind: &InstallKind, from: &str, to: &str) -> Result<Plan
     let web_port = CONTEXT.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|c| c.web_port).ok_or("this server isn't serving yet")?;
     let channel = std::env::var("AGENTMUX_CHANNEL").unwrap_or_default();
     let home = HOME.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let plan = plan_for(kind, from, to, web_port, &channel, home, std::process::id(), agentmux_common::time::now_secs_u64())?;
+    let mut plan = plan_for(kind, from, to, web_port, &channel, home, std::process::id(), agentmux_common::time::now_secs_u64())?;
+    plan.secret_store = Some(crate::identity::secret_store::backend_name().to_string());
+    plan.public_origin = PUBLIC_ORIGIN.lock().unwrap_or_else(|e| e.into_inner()).clone();
     // Right before the stop: an AgentMux of another version may have started while the agents' turns were waited for.
     match crate::registry::shared_guard::beside_refusal(to) {
         Some(why) => Err(why),
@@ -255,6 +268,8 @@ pub(crate) enum Recovery {
     Nothing,
     /// The upgrade to `to` did not finish: what the version panel says.
     Failed { to: String, line: String },
+    /// The person went back from this version, and what runs is what they went back to.
+    WentBack { from: String },
     /// A helper that may still be at work: look again in this many seconds.
     Later(u64),
 }
@@ -268,6 +283,8 @@ pub(crate) fn recover(base: &Path, running: &str, now: u64) -> Recovery {
     let said = |report: &Report| -> Recovery {
         match report.failure_line() {
             Some(line) if report.from == running => Recovery::Failed { to: report.to.clone(), line },
+            // Only a rollback goes to an older version.
+            None if report.to == running && crate::backend::update::check::is_newer(&report.from, running) => Recovery::WentBack { from: report.from.clone() },
             _ => Recovery::Nothing,
         }
     };
@@ -286,7 +303,7 @@ pub(crate) fn recover(base: &Path, running: &str, now: u64) -> Recovery {
     if running == plan.to {
         let report = Report { outcome: Outcome::Ok, from: plan.from, to: plan.to, reason: None, finished_unix: now };
         let _ = write_report(base, &report);
-        Recovery::Nothing
+        said(&report)
     } else if running == plan.from {
         let report = Report {
             outcome: Outcome::Failed,
@@ -315,6 +332,20 @@ pub(crate) fn last_failure() -> Option<String> {
     NOTE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, line)| line.clone())
 }
 
+/// The version the person went back from, while what they went back to runs.
+static LEFT: Mutex<Option<String>> = Mutex::new(None);
+
+/// Whether the timer leaves `version` alone: an upgrade to it did not finish, or the person went back from it. A click still
+/// installs it.
+pub(crate) fn held_from_the_timer(version: &str) -> bool {
+    note_for(version).is_some() || LEFT.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(version)
+}
+
+fn set_left(from: String) {
+    tracing::info!(%from, "update: the person went back from this version; it is not installed again without a click");
+    *LEFT.lock().unwrap_or_else(|e| e.into_inner()) = Some(from);
+}
+
 #[cfg(test)]
 pub(crate) fn set_note_for_test(to: &str, line: &str) {
     set_note(to.to_string(), line.to_string());
@@ -330,7 +361,13 @@ fn set_note(to: String, line: String) {
     *NOTE.lock().unwrap_or_else(|e| e.into_inner()) = Some((to, line));
 }
 
-/// Look at the last upgrade when the server starts, and again when a helper that was still at work is due.
+/// How long until the server looks again at a helper still at work, `secs` short of being given up on: a few seconds,
+/// since the helper writes its report as soon as the server it started again answers, and `agentmux update` waits for it.
+fn wait_before_looking_again(secs: u64) -> std::time::Duration {
+    std::time::Duration::from_secs(secs.min(4) + 1)
+}
+
+/// Look at the last upgrade when the server starts, and again while a helper is still at work.
 pub fn recover_at_start() {
     let base = match crate::backend::update::check::install_kind() {
         InstallKind::HeadlessUser { base, .. } | InstallKind::HeadlessService { base } => base,
@@ -344,7 +381,8 @@ pub fn recover_at_start() {
             match found {
                 Recovery::Nothing => return,
                 Recovery::Failed { to, line } => return set_note(to, line),
-                Recovery::Later(secs) => tokio::time::sleep(std::time::Duration::from_secs(secs.min(ABANDONED_AFTER_SECS) + 1)).await,
+                Recovery::WentBack { from } => return set_left(from),
+                Recovery::Later(secs) => tokio::time::sleep(wait_before_looking_again(secs)).await,
             }
         }
     });
@@ -354,6 +392,13 @@ pub fn recover_at_start() {
 mod tests {
     use super::*;
     use agentmux_common::headless_upgrade::PLAN_FILE;
+
+    /// The helper writes its report only once the old version it started again answers, so that server looks for it often.
+    #[test]
+    fn a_helper_still_at_work_is_looked_at_again_within_seconds() {
+        assert!(wait_before_looking_again(ABANDONED_AFTER_SECS) <= std::time::Duration::from_secs(10));
+        assert!(wait_before_looking_again(0) >= std::time::Duration::from_secs(1));
+    }
 
     fn user(base: &Path, manager: HeadlessManager) -> InstallKind {
         InstallKind::HeadlessUser { base: base.to_path_buf(), manager }
@@ -479,6 +524,30 @@ mod tests {
         assert_eq!(recover(&base, "0.60.55", 5_000), Recovery::Nothing);
         write_report(&base, &report(Outcome::Ok, "0.60.54", "0.60.55", None, 2_000)).unwrap();
         assert_eq!(recover(&base, "0.60.54", 5_000), Recovery::Nothing);
+    }
+
+    #[test]
+    fn a_version_the_person_went_back_from_is_held_from_the_timer_and_a_newer_one_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = install(dir.path());
+        let back = report(Outcome::Ok, "0.60.55", "0.60.54", None, 2_000);
+        let went_back = Recovery::WentBack { from: "0.60.55".into() };
+        write_report(&base, &back).unwrap();
+        // At every start of the version they went back to, and only there.
+        assert_eq!(recover(&base, "0.60.54", 5_000), went_back);
+        assert_eq!(recover(&base, "0.60.54", 9_000_000), went_back);
+        assert_eq!(recover(&base, "0.60.55", 5_000), Recovery::Nothing);
+        // The same when the helper was gone before it could write its report.
+        let mut plan = plan_in(&base, 1_000);
+        (plan.from, plan.to, plan.rollback) = ("0.60.55".into(), "0.60.54".into(), true);
+        std::fs::remove_file(base.join(UPGRADE_DIR).join(RESULT_FILE)).unwrap();
+        write_plan(&plan).unwrap();
+        assert_eq!(recover(&base, "0.60.54", 1_000 + ABANDONED_AFTER_SECS), went_back);
+
+        set_left("9.8.1".into());
+        assert!(held_from_the_timer("9.8.1"));
+        assert!(!held_from_the_timer("9.8.2"), "a newer release is installed as usual");
+        assert_eq!(note_for("9.8.1"), None, "nothing went wrong, so nothing is said to have");
     }
 
     #[test]

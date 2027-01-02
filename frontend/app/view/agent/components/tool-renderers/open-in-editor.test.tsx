@@ -84,6 +84,8 @@ describe("Open in editor on a Markdown file preview", () => {
                 // tree is collapsed by srv's Markdown default, and an explicit
                 // tree_expanded would stop the reuse.
                 reuse_editor_pane: true,
+                // A path in a container agent's folder opens as srv's confined copy.
+                from_link: true,
             },
             {}
         );

@@ -19,6 +19,7 @@ import { For, onMount, Show, type JSX } from "solid-js";
 import { srvOnWindows } from "@/app/store/srv-info";
 import { museSandboxSetupNeeded, refreshMuseSandbox } from "../defaults/muse-sandbox-store";
 import { isAgentInstalling } from "../install-sessions";
+import { FirstStartLink } from "../../start/FirstStartLink";
 import { AgentCard } from "./AgentCard";
 import { AgentCardFilters } from "./AgentCardFilters";
 import { AgentCreatePanel } from "./AgentCreatePanel";
@@ -74,6 +75,9 @@ const TemplatesIntro = (): JSX.Element => (
                     <Rich k="agentPicker.templates.intro.steward" />
                 </li>
             </ul>
+            <p>
+                <Rich k="agentPicker.templates.intro.askForeman" />
+            </p>
             <p>
                 <Rich k="agentPicker.templates.intro.direct" />
             </p>
@@ -445,6 +449,7 @@ export function PickerContent(part: { s: AgentPickerState; props: AgentPickerPro
     return (
         <div class="agent-view" style={{ zoom: s.zoomFactor() }}>
             <div class="agent-picker">
+                <FirstStartLink blockId={part.props.model.blockId} agents={s.agents()} />
                 <MyAgentsTier s={s} props={part.props} />
                 {/* Lost agents sit right under My Agents: a countdown asks for a look, so it is not left below the template cards. */}
                 <RetiredAgentsSection />

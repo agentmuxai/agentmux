@@ -59,14 +59,21 @@ function agentOf(row: SummaryRow): string | null {
 
 const waitingParts = (s: Summary): SummaryPart[] => s.parts.filter((p) => p.id !== "agents");
 
-/** Oldest first; the rows with no time come last. */
-export function waitingRows(summary: Summary, ids: WaitingIds): WidgetWaitingRow[] {
-    const rows = waitingParts(summary).flatMap((p) => p.rows.map((r) => ({ row: r, count: r.part === "tasks" ? p.count : 1 })));
-    ids.keep(new Set(rows.map((r) => r.row.key)));
-    return rows
-        .map(({ row, count }) => ({ id: ids.of(row.key), kind: KINDS[row.part], agent: agentOf(row), since: row.since || null, count }))
+/** The rows, each under the id `idOf` gives its key: oldest first, those with no time last. */
+function listed(summary: Summary, idOf: (key: string) => string): WidgetWaitingRow[] {
+    return waitingParts(summary)
+        .flatMap((p) => p.rows.map((r) => ({ row: r, count: r.part === "tasks" ? p.count : 1 })))
+        .map(({ row, count }) => ({ id: idOf(row.key), kind: KINDS[row.part], agent: agentOf(row), since: row.since || null, count }))
         .sort((a, b) => (a.since ?? Infinity) - (b.since ?? Infinity) || 0);
 }
+
+export function waitingRows(summary: Summary, ids: WaitingIds): WidgetWaitingRow[] {
+    ids.keep(new Set(waitingParts(summary).flatMap((p) => p.rows.map((r) => r.key))));
+    return listed(summary, (key) => ids.of(key));
+}
+
+/** The same for two summaries exactly when a widget would read the same rows from both. Not for a widget: it holds the summary's keys. */
+export const waitingShape = (summary: Summary): string => JSON.stringify(listed(summary, (key) => key));
 
 /** Where the row `id` is answered, while it still waits. */
 export function waitingClick(summary: Summary, ids: WaitingIds, id: string): SummaryClick | null {

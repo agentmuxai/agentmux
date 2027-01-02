@@ -10,7 +10,7 @@
 // gate lifted (ms after the RPC line), and the long tasks in the window
 // after the reveal: work the gate had already declared settled, which is
 // what reads as a glitch. Method and baseline:
-// docs/analysis/ANALYSIS_WINDOW_TAB_SWITCH_SMOOTHNESS_2026_09_24.md §2.
+// ANALYSIS_WINDOW_TAB_SWITCH_SMOOTHNESS_2026_09_24 §2.
 // Compare runs with `window:keepinactivetabslaidout` off and on.
 
 import { readFileSync } from "node:fs";

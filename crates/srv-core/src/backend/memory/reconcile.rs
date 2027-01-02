@@ -1,56 +1,17 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Reconcile an agent's memory record with the provider folder its spawn is
-//! about to use (SPEC_MEMORY_FOLLOWS_THE_AGENT_2026_09_24.md §2.1.3, M3b).
+//! Reconcile an agent's memory record with the provider folder its spawn is about to use. It runs before the provider
+//! process starts, so a new account, working directory or channel starts its first session with the agent's memory.
+//! Only a directory proven exclusive (`memory::dir_claims`) is recorded or reconciled.
 //!
-//! Runs before the provider process starts, so a new account, working
-//! directory or channel starts its first session WITH the agent's memory.
-//! Only a directory proven exclusive (`memory::dir_claims`) is touched.
-//!
-//! Per file, comparing disk, the record's head, and the version last
-//! projected into this directory:
-//! - disk equals the head → record the projection, nothing else (rule 0:
-//!   covers a crash between a write and its record);
-//! - the record changed, disk didn't → write the head to disk (or, for a
-//!   deletion, remove the file — only if it still holds what was projected);
-//! - disk changed, the record didn't → capture it as a new version;
-//! - both changed → conflict: disk's version becomes the head, marked
-//!   `conflicts_with` the record's, which is written beside it as
-//!   `<stem>__conflict_<short>.md` and recorded, so it follows the agent;
-//! - the first time the record meets an exclusive directory, its files are
-//!   adopted together as the baseline.
-//!
-//! Safety rules, each from a data-loss review of the first version:
-//! - A file that can't be read is left alone — never taken for deleted, and
-//!   never overwritten. A folder that can't be listed skips the pass. A
-//!   folder that doesn't exist, or holds none of the files projected into
-//!   it, has its projections forgotten first and is refilled — never
-//!   tombstoned, even if the refill stops part-way.
-//! - MEMORY.md is reconciled first, and every file is decided against a
-//!   fresh read of the record, never a snapshot from the start of the pass.
-//! - MEMORY.md is edited (to index a conflict file) only when disk, the
-//!   head and this directory's projection all agree on it; otherwise a
-//!   later pass adds the line.
-//! - A deletion re-reads the file and removes it only if it still holds the
-//!   projected content, and only in a pass that finished everything else.
-//! - The pass has a time budget; exclusivity that can't be proven in time
-//!   counts as shared.
-//! - The folder is the one the CLI really uses: keyed by the repository's
-//!   main checkout, not the working directory
-//!   ([`crate::backend::claude_layout::memory_project_root`]). A folder the
-//!   spawn or a settings file may redirect is left alone.
-//! - Each file is read again when its turn comes, and again right before
-//!   it is overwritten; a provider write in between wins, and is captured
-//!   next pass.
-//! - One pass per agent at a time, across AgentMux processes (a lease in
-//!   the global store); a second one skips.
+//! The rules of a pass: docs/specs/SPEC_MEMORY_FOLLOWS_THE_AGENT_2026_09_24.md §2.1.3.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use crate::backend::memory::dir_claims::{self as claims, Exclusivity};
+use crate::backend::memory::dir_claims::{self as claims, Exclusivity, SharedReason};
 use crate::backend::memory::record::{self as record, AppendOutcome, Heads, NewVersion};
 use crate::backend::storage::error::StoreError;
 use crate::backend::storage::filestore::FileStore;
@@ -58,6 +19,9 @@ use crate::backend::storage::store::Store;
 
 /// The whole pass, before the spawn proceeds without it.
 pub(crate) const RECONCILE_BUDGET: Duration = Duration::from_secs(1);
+/// The pass for a folder that lacks notes the record has, or that no pass has met: a new account's folder is filled
+/// before the agent starts, however many notes there are. Within the minute a pass's lease may run.
+const CATCH_UP_BUDGET: Duration = Duration::from_secs(30);
 const INDEX_FILE: &str = "MEMORY.md";
 const CONFLICT_MARK: &str = "__conflict_";
 
@@ -207,12 +171,27 @@ pub(crate) struct Report {
     pub unreadable: usize,
     /// The budget ran out; the rest waits for the next spawn.
     pub deferred: bool,
+    /// Another folder's notes are still to be copied here, beside the start.
+    pub copy_due: bool,
 }
 
 /// The pass's time budget. `files_left` lets tests stop a pass part-way.
 struct Budget {
     deadline: Instant,
     files_left: Option<usize>,
+    pass: Pass,
+}
+
+/// Which pass of a start this is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pass {
+    /// Before a start, which waits for it.
+    Start,
+    /// Before a start made under the reactive handler's lock, where every other delivery waits with it: the ordinary
+    /// budget, and no shared folder is copied.
+    Locked,
+    /// Beside a start that could not wait, for what the locked pass left.
+    Beside,
 }
 
 impl Budget {
@@ -234,7 +213,19 @@ impl Budget {
 /// Reconcile before a spawn. Never fails the spawn: every error is logged
 /// and reported as skipped.
 pub(crate) fn reconcile_before_spawn(fs: &FileStore, mstore: &Store, m: &SpawnMemory<'_>, budget: Duration) -> Report {
-    run(fs, mstore, m, Budget { deadline: Instant::now() + budget, files_left: None })
+    run(fs, mstore, m, Budget { deadline: Instant::now() + budget, files_left: None, pass: Pass::Start })
+}
+
+/// [`reconcile_before_spawn`] for a start made under the reactive handler's lock, where every other delivery waits for
+/// it: the ordinary budget, however many notes the folder lacks. The caller then runs [`reconcile_beside_start`] outside
+/// the lock.
+pub(crate) fn reconcile_without_waiting(fs: &FileStore, mstore: &Store, m: &SpawnMemory<'_>) -> Report {
+    run(fs, mstore, m, Budget { deadline: Instant::now() + RECONCILE_BUDGET, files_left: None, pass: Pass::Locked })
+}
+
+/// What [`reconcile_without_waiting`] left, done while the agent starts.
+pub(crate) fn reconcile_beside_start(fs: &FileStore, mstore: &Store, m: &SpawnMemory<'_>) -> Report {
+    run(fs, mstore, m, Budget { deadline: Instant::now() + RECONCILE_BUDGET, files_left: None, pass: Pass::Beside })
 }
 
 fn run(fs: &FileStore, mstore: &Store, m: &SpawnMemory<'_>, mut budget: Budget) -> Report {
@@ -327,23 +318,69 @@ fn reconcile_inner(
         report.skipped = Some("memory folder overridden");
         return Ok(());
     }
-    if let Exclusivity::Shared(reason) = claims::check_and_claim(fs, mstore, m.uid, &dir, m.cwd, budget.deadline)? {
-        tracing::info!(uid = m.uid, dir = %dir.display(), ?reason, "memory reconcile: directory not exclusive; left as is");
+    // An unreadable record is reported further on, once the folder is claimed.
+    if budget.pass != Pass::Locked && lacks_notes(fs, m.uid, &dir).unwrap_or(false) {
+        budget.deadline = budget.deadline.max(Instant::now() + CATCH_UP_BUDGET);
+    }
+    // A first start in a folder with no notes may owe it a copy. Marked before anything that can fail, so that every
+    // way out leaves it due.
+    let due = earlier::mark_unfinished(fs, m.uid, &dir);
+    let verdict = claims::check_and_claim(fs, mstore, m.uid, &dir, m.cwd, budget.deadline)?;
+    // Said once a start: by its first pass.
+    if budget.pass != Pass::Beside {
+        earlier::log_left_behind(fs, m.uid, &dir, budget.deadline);
+    }
+    if let Exclusivity::Shared(reason) = verdict {
+        tracing::info!(uid = m.uid, dir = %dir.display(), ?reason, "memory reconcile: directory not exclusive; not reconciled");
         report.skipped = Some("shared directory");
+        // Under the lock nothing is copied: the mark has the pass beside the start do it. Not proven in time: it may
+        // be the agent's own, which the record fills, so a later pass decides.
+        if budget.pass != Pass::Locked && reason != SharedReason::Unproven {
+            report.written = earlier::bring_shared_folder(fs, mstore, m.uid, &dir, m.cwd, false)?;
+        }
         return Ok(());
+    }
+    // Alone here, though the directory may be shared ([`earlier::shares_working_directory`]). Not known: nothing is
+    // copied or discarded.
+    let shares = earlier::shares_working_directory(mstore, m.uid, m.cwd);
+    if matches!(shares, Ok(false)) && budget.pass != Pass::Locked {
+        earlier::discard_unfinished(m.uid, &dir);
     }
     let Some(lease) = take_pass_lease(fs, m.uid, budget.deadline)? else {
         tracing::info!(uid = m.uid, "memory reconcile: another pass for this agent is running; skipped");
         report.skipped = Some("another pass running");
         return Ok(());
     };
-    let result = reconcile_dir(fs, m.uid, &dir, m.history_stores, budget, report);
+    // The notes of the folder they shared first, so that they are the agent's own from here on.
+    if budget.pass == Pass::Locked {
+        report.copy_due = due;
+    } else if matches!(shares, Ok(true)) {
+        match earlier::bring_shared_folder(fs, mstore, m.uid, &dir, m.cwd, true) {
+            Ok(brought) => report.written = brought,
+            Err(e) => tracing::warn!(uid = m.uid, error = %e, "memory reconcile: the notes of the folder used before were not copied; tried again at the next start"),
+        }
+    }
+    // Under the lock, with a shared copy still to come, nothing from the record is written: an older text there would
+    // hold the name the newer one is copied to.
+    let waits = budget.pass == Pass::Locked && due && !matches!(shares, Ok(false));
+    let result = if waits { Ok(()) } else { reconcile_dir(fs, mstore, m.uid, &dir, m.history_stores, budget, report) };
     release_pass_lease(fs, m.uid, &lease);
     result
 }
 
+/// Whether `dir` may be missing notes of the agent's: no pass has met it, or a note the record has is not in it. A name
+/// the pass writes no file for doesn't count.
+fn lacks_notes(fs: &FileStore, uid: &str, dir: &Path) -> Result<bool, StoreError> {
+    let heads = record::heads(fs, uid)?;
+    let writable = |name: &str| crate::backend::memory::native_files::validate_filename(name).is_ok();
+    Ok(!heads.projected.contains_key(&claims::dir_id(dir))
+        || heads.live().any(|(name, _)| writable(name) && !dir.join(name).exists()))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn reconcile_dir(
     fs: &FileStore,
+    mstore: &Store,
     uid: &str,
     dir: &Path,
     history_stores: Option<&[std::path::PathBuf]>,
@@ -381,8 +418,23 @@ fn reconcile_dir(
         record::reset_projections(fs, uid, &dir_id)?;
     }
 
-    if record::heads(fs, uid)?.files.is_empty() {
-        adopt_baseline(fs, uid, &dir_id, &disk, budget, report)?;
+    let first = record::heads(fs, uid)?.files.is_empty();
+    if first {
+        adopt_baseline(fs, uid, &dir_id, &disk, "first sighting, own spawn dir", budget, report)?;
+        if report.deferred {
+            return Ok(());
+        }
+        // Met, though it may hold nothing yet: what the agent writes here from now on is its own.
+        record::mark_met(fs, uid, &dir_id)?;
+    }
+
+    // A start that may not wait still gets the index, ahead of the rest: the provider reads it as the session begins.
+    if !first && budget.pass == Pass::Locked && !dir.join(INDEX_FILE).exists() && projected_version(&record::heads(fs, uid)?, &dir_id, INDEX_FILE).is_none() {
+        reconcile_file(fs, uid, dir, &dir_id, INDEX_FILE, report, &mut Vec::new(), &mut ShaCache::default(), true)?;
+    }
+
+    let brought = earlier::record_earlier_folders(fs, mstore, uid, &dir_id, budget.deadline, report)?;
+    if first && brought == 0 {
         return Ok(());
     }
 
@@ -395,6 +447,7 @@ fn reconcile_dir(
         .cloned()
         .collect();
     names.extend(disk.keys().cloned());
+    // The index first.
     names.sort_by(|a, b| (a != INDEX_FILE, a).cmp(&(b != INDEX_FILE, b)));
     names.dedup();
 
@@ -410,11 +463,12 @@ fn reconcile_dir(
     if report.deferred {
         return Ok(());
     }
+    // Deletions only after a pass that finished everything else.
     for d in deletions {
         delete_if_unchanged(fs, uid, dir, &dir_id, &d, report)?;
     }
     index_conflict_files(fs, uid, dir, &dir_id)?;
-    Ok(())
+    record::mark_met(fs, uid, &dir_id)
 }
 
 /// The first time the record meets this agent's own exclusive directory:
@@ -424,6 +478,7 @@ fn adopt_baseline(
     uid: &str,
     dir_id: &str,
     disk: &BTreeMap<String, OnDisk>,
+    detail: &str,
     budget: &mut Budget,
     report: &mut Report,
 ) -> Result<(), StoreError> {
@@ -462,7 +517,7 @@ fn adopt_baseline(
                 merged_parent: None,
                 conflicts_with: None,
                 source: "adopted",
-                source_detail: "first sighting, own spawn dir",
+                source_detail: detail,
                 project_to: Some(dir_id),
             },
         )?;
@@ -817,7 +872,7 @@ fn pending_captures(fs: &FileStore, uid: &str, dir: &Path, dir_id: &str, settle:
         // torn body would become the head, and the next spawn elsewhere
         // would project it. The next event or sweep takes it once settled.
         let modified = std::fs::metadata(dir.join(&name)).and_then(|m| m.modified());
-        if modified.map_or(true, |t| t.elapsed().map_or(true, |age| age < settle)) {
+        if !settle.is_zero() && modified.map_or(true, |t| t.elapsed().map_or(true, |age| age < settle)) {
             continue;
         }
         let sha = record::sha256_hex(&body);
@@ -843,7 +898,7 @@ fn pending_captures(fs: &FileStore, uid: &str, dir: &Path, dir_id: &str, settle:
 /// Record what the provider wrote to `dir` while the agent runs — the drift
 /// detector's hook (SPEC_MEMORY_FOLLOWS_THE_AGENT_2026_09_24.md §2.1.3).
 /// Capture only: nothing is written to the folder. Only a folder a spawn
-/// has already reconciled (it holds projections), whose claim `uid` still
+/// has already reconciled ([`record::mark_met`]), whose claim `uid` still
 /// holds alone, and only files unchanged for `settle` ([`CAPTURE_SETTLE`]).
 /// Returns how many versions were recorded.
 pub(crate) fn capture_while_running(fs: &FileStore, uid: &str, dir: &Path, settle: Duration) -> Result<usize, StoreError> {
@@ -859,32 +914,35 @@ pub(crate) fn capture_while_running(fs: &FileStore, uid: &str, dir: &Path, settl
         // A spawn's reconcile is running; it records this itself.
         return Ok(0);
     };
-    let result = (|| {
-        let mut recorded = 0;
-        // Decided again under the lease, against a fresh read.
-        for p in pending_captures(fs, uid, dir, &dir_id, settle)? {
-            let outcome = record::append_version(
-                fs,
-                uid,
-                NewVersion {
-                    file: &p.name,
-                    body: Some(&p.body),
-                    expected_parent: (!p.head.is_empty()).then_some(p.head.as_str()),
-                    merged_parent: None,
-                    conflicts_with: None,
-                    source: "provider",
-                    source_detail: "while running",
-                    project_to: Some(&dir_id),
-                },
-            )?;
-            if matches!(outcome, AppendOutcome::Appended(_)) {
-                recorded += 1;
-            }
-        }
-        Ok(recorded)
-    })();
+    // Decided again under the lease, against a fresh read.
+    let result = record_pending(fs, uid, dir, &dir_id, settle, "while running");
     release_pass_lease(fs, uid, &lease);
     result
+}
+
+/// Record every [`pending_captures`] of `dir`, under the caller's lease. Returns how many versions were recorded.
+fn record_pending(fs: &FileStore, uid: &str, dir: &Path, dir_id: &str, settle: Duration, detail: &str) -> Result<usize, StoreError> {
+    let mut recorded = 0;
+    for p in pending_captures(fs, uid, dir, dir_id, settle)? {
+        let outcome = record::append_version(
+            fs,
+            uid,
+            NewVersion {
+                file: &p.name,
+                body: Some(&p.body),
+                expected_parent: (!p.head.is_empty()).then_some(p.head.as_str()),
+                merged_parent: None,
+                conflicts_with: None,
+                source: "provider",
+                source_detail: detail,
+                project_to: Some(dir_id),
+            },
+        )?;
+        if matches!(outcome, AppendOutcome::Appended(_)) {
+            recorded += 1;
+        }
+    }
+    Ok(recorded)
 }
 
 /// An AgentMux write to an agent's memory — MemoryWrite, the Memory editor,
@@ -972,5 +1030,6 @@ fn write_atomic(dir: &Path, name: &str, body: &[u8]) -> Result<(), StoreError> {
     })
 }
 
+mod earlier;
 #[cfg(test)]
 mod tests;

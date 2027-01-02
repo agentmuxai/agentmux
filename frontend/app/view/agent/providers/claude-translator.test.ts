@@ -170,8 +170,10 @@ describe("ClaudeTranslator", () => {
                 expect(t.translate(reply("msg_9")).map((e) => e.type)).toEqual(["text", "session_end"]);
             });
 
-            it("leaves a subagent's reply out of the main thread", () => {
-                expect(new ClaudeTranslator({ replay: true }).translate(reply("msg_1", { parent_tool_use_id: "toolu_1" })).map((e) => e.type)).toEqual(["session_end"]);
+            it("leaves a subagent's reply out of the main thread, and does not end the turn on it", () => {
+                expect(new ClaudeTranslator({ replay: true }).translate(reply("msg_1", { parent_tool_use_id: "toolu_1" }))).toEqual([]);
+                // A background helper that ends while the parent is in a tool call must not end the parent's turn.
+                expect(new ClaudeTranslator().translate(reply("msg_1", { parent_tool_use_id: "toolu_1" }))).toEqual([]);
                 expect(new ClaudeTranslator().translate(reply("msg_1")).map((e) => e.type)).toEqual(["text", "session_end"]);
             });
         });
@@ -545,6 +547,30 @@ describe("ClaudeTranslator", () => {
             expect((events[0] as any).code).toBe(401);
             expect((events[0] as any).message).toContain("401");
             expect(events[1].type).toBe("session_end");
+            expect((events[1] as any).failed).toBe(true);
+        });
+
+        it("does not emit a completed session_end on an API-error assistant frame before a failed result", () => {
+            const t = new ClaudeTranslator();
+            const first = t.translate({
+                type: "assistant",
+                isApiErrorMessage: true,
+                error: "unknown",
+                message: {
+                    stop_reason: "stop_sequence",
+                    content: [{ type: "text", text: "API Error: 500 Internal Server Error" }],
+                },
+            });
+            expect(first.some((e) => e.type === "session_end")).toBe(false);
+            const second = t.translate({
+                type: "result",
+                is_error: true,
+                api_error_status: 500,
+                result: "API Error: 500 Internal Server Error",
+            });
+            const end = second.find((e) => e.type === "session_end") as any;
+            expect(end).toBeDefined();
+            expect(end.failed).toBe(true);
         });
 
         it("uses fallback message when result field is not a string", () => {
@@ -641,7 +667,24 @@ describe("ClaudeTranslator", () => {
             expect(events[0].type).toBe("error_result");
             expect((events[0] as any).code).toBe(0);
             expect((events[0] as any).message).toBe("Network connection lost");
-            expect(events[1].type).toBe("session_end");
+            expect(events[1]).toEqual({ type: "session_end", stats: {}, failed: true });
+        });
+
+        it("does not mark session_end failed when agentmux_stopped is true", () => {
+            const t = new ClaudeTranslator();
+            const events = t.translate({
+                type: "result",
+                subtype: "error_during_execution",
+                is_error: true,
+                agentmux_stopped: true,
+                result: "Stopped by AgentMux: the Supervisor cancelled it because it looked stuck.",
+            });
+            expect(events).toHaveLength(2);
+            expect(events[0].type).toBe("error_result");
+            expect((events[0] as any).message).toBe(
+                "Stopped by AgentMux: the Supervisor cancelled it because it looked stuck."
+            );
+            expect(events[1]).toEqual({ type: "session_end", stats: {} });
         });
 
         it("does NOT emit error_result when is_error is false", () => {
@@ -653,7 +696,7 @@ describe("ClaudeTranslator", () => {
                 cost_usd: 0.01,
             });
             expect(events).toHaveLength(1);
-            expect(events[0].type).toBe("session_end");
+            expect(events[0]).toEqual({ type: "session_end", stats: { cost_usd: 0.01 } });
         });
     });
 

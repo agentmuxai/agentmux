@@ -14,6 +14,8 @@ export const LOCAL_PART_ID = "local";
 interface OriginPart {
     id: string;
     label: string;
+    /** What the heading says beside the label: how the computer was found, then its system. Its rows leave these out. */
+    tags: string[];
     keys: string[];
     /** This instance's own part, the one the stopped agents are listed in. */
     local: boolean;
@@ -33,13 +35,16 @@ export function localPartLabel(hostname: string | undefined, channel: string | u
 export function partsByOrigin(
     order: readonly string[],
     remote: ReadonlyMap<string, { section: Pick<RemoteSection, "key"> }>,
-    sections: readonly Pick<RemoteSection, "key" | "title">[],
+    sections: readonly Pick<RemoteSection, "key" | "title" | "badge" | "platform">[],
     localLabel: string,
     localExtra: boolean
 ): OriginPart[] {
     const parts = new Map<string, OriginPart>();
-    parts.set(LOCAL_PART_ID, { id: LOCAL_PART_ID, label: localLabel, keys: [], local: true });
-    for (const s of sections) parts.set(s.key, { id: s.key, label: s.title, keys: [], local: false });
+    parts.set(LOCAL_PART_ID, { id: LOCAL_PART_ID, label: localLabel, tags: [], keys: [], local: true });
+    for (const s of sections) {
+        const tags = [s.badge, s.platform].filter((t): t is string => !!t);
+        parts.set(s.key, { id: s.key, label: s.title, tags, keys: [], local: false });
+    }
     for (const key of order) {
         const origin = remote.get(key)?.section.key;
         const part = parts.get(origin ?? LOCAL_PART_ID);

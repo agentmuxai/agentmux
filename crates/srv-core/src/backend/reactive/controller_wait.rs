@@ -1,16 +1,9 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! An agent whose pane is open but whose controller is not there yet.
-//!
-//! A pane registers its agent as it mounts; its controller is made by the
-//! resync that follows. When AgentMux starts with panes to resume, that gap
-//! is seconds long, for every agent at once. A message for such an agent
-//! can't be delivered (the sender answers [`NO_CONTROLLER`]), and that is not
-//! a refusal: the agent is starting. So what is held for it is not tried
-//! ([`awaits_controller`]), a failure that slips through is not counted
-//! against the message ([`is_no_controller`]), and the controller registering
-//! wakes whatever waits ([`controller_registered`]).
+//! An agent whose pane is open and whose controller is not there yet: for seconds after AgentMux starts, for every agent at once.
+//! It is starting, not refusing. So a held message isn't tried ([`awaits_controller`]), a failure that slips through isn't
+//! counted against it ([`is_no_controller`]), and the controller's arrival wakes what waits ([`controller_registered`]).
 
 use std::sync::{Arc, OnceLock};
 

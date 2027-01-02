@@ -27,6 +27,8 @@ const hub = vi.hoisted(() => ({
     resolveProviderCli: vi.fn(),
     checkCliAuth: vi.fn(),
     linkedAccountFor: vi.fn(),
+    boundAccountDir: vi.fn(async (_agentId?: string, _provId?: string) => ({})),
+    getIdentityAccount: vi.fn(),
     logInAndConfirm: vi.fn(),
     registerController: vi.fn(),
     ensureProviderAuthDir: vi.fn(),
@@ -50,6 +52,7 @@ vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
         SetMetaCommand: (...a: unknown[]) => hub.setMeta(...a),
         AgentAccountSwitchCommand: (...a: unknown[]) => hub.accountSwitch(...a),
+        GetIdentityAccountCommand: (...a: unknown[]) => hub.getIdentityAccount(...a),
     },
 }));
 vi.mock("@/app/store/mos", () => ({ makeORef: (a: string, b: string) => `${a}:${b}` }));
@@ -72,6 +75,7 @@ vi.mock("../agent-launch-env", () => ({ ensureProviderAuthDir: (...a: unknown[])
 vi.mock("../flows/launch-flow", () => ({
     runLaunchFlow: (...a: unknown[]) => hub.runLaunchFlow(...a),
     prestartContainerAgent: (...a: unknown[]) => hub.prestartContainerAgent(...a),
+    boundAccountDir: (a: string, b: string) => hub.boundAccountDir(a, b),
 }));
 vi.mock("../flows/login-and-confirm", () => ({
     resolveProviderCli: (...a: unknown[]) => hub.resolveProviderCli(...a),
@@ -92,6 +96,7 @@ vi.mock("../flows/login-window", () => ({
 }));
 
 import { registerShellDrawer } from "../flows/shell-sign-in";
+import { requestSignIn } from "../flows/sign-in-request";
 import {
     useAgentControllerStatus,
     type UseAgentControllerStatus,
@@ -1214,6 +1219,72 @@ describe("rechecking the login after a bind", () => {
         });
     });
 
+    it("runs the CLI check with the block's updated env without writing back cmd:env from the window", async () => {
+        setMeta("agentId", "def-1");
+        setMeta("cmd:env", { CLAUDE_CONFIG_DIR: "/home/u/.claude-custom" });
+        hub.boundAccountDir.mockResolvedValueOnce({
+            accountId: "acct-1",
+            dir: "/home/u/.claude-custom",
+        });
+        hub.runLaunchFlow.mockResolvedValue("auth_failed");
+        await inRoot(async () => {
+            const { status } = mk();
+            await status.startLaunchFlow();
+            expect(await status.recheckAuthAfterBind()).toBe(true);
+            expect(hub.checkCliAuth).toHaveBeenCalledWith("/bin/claude", "claude auth status", expect.objectContaining({ CLAUDE_CONFIG_DIR: "/home/u/.claude-custom" }), 10000);
+            expect(hub.setMeta).not.toHaveBeenCalled();
+            expect(status.canRetry()).toBe(false);
+        });
+    });
+
+    it("treats an API key account as authenticated without needing a CLI check", async () => {
+        setMeta("agentId", "def-1");
+        hub.boundAccountDir.mockResolvedValueOnce({
+            accountId: "key-1",
+            key: true,
+        });
+        hub.runLaunchFlow.mockResolvedValue("auth_failed");
+        await inRoot(async () => {
+            const { status } = mk();
+            await status.startLaunchFlow();
+            expect(await status.recheckAuthAfterBind()).toBe(true);
+            expect(hub.checkCliAuth).not.toHaveBeenCalled();
+            expect(status.canRetry()).toBe(false);
+        });
+    });
+
+    it("returns false early without a CLI check when bound to an invalid or expired API key", async () => {
+        setMeta("agentId", "def-1");
+        hub.boundAccountDir.mockResolvedValueOnce({
+            accountId: "key-invalid",
+            key: true,
+            keyValid: false,
+        });
+        hub.runLaunchFlow.mockResolvedValue("auth_failed");
+        await inRoot(async () => {
+            const { status } = mk();
+            await status.startLaunchFlow();
+            expect(await status.recheckAuthAfterBind()).toBe(false);
+            expect(hub.checkCliAuth).not.toHaveBeenCalled();
+            expect(status.canRetry()).toBe(true);
+        });
+    });
+
+    it("trusts the bind despite a bad key when the agent runs on its own model server", async () => {
+        setMeta("agentId", "def-1");
+        setMeta("cmd:env", { ANTHROPIC_BASE_URL: "http://model.example.invalid:1234" });
+        hub.provider = claude({ baseUrlEnvVar: "ANTHROPIC_BASE_URL" });
+        hub.boundAccountDir.mockResolvedValueOnce({ accountId: "key-invalid", key: true, keyValid: false });
+        hub.runLaunchFlow.mockResolvedValue("auth_failed");
+        await inRoot(async () => {
+            const { status } = mk();
+            await status.startLaunchFlow();
+            expect(await status.recheckAuthAfterBind()).toBe(true);
+            expect(hub.checkCliAuth).not.toHaveBeenCalled();
+            expect(status.canRetry()).toBe(false);
+        });
+    });
+
     it("stays blocked when the check does not authenticate or throws", async () => {
         hub.runLaunchFlow.mockResolvedValue("auth_failed");
         for (const mode of ["no", "throw"]) {
@@ -1495,5 +1566,35 @@ describe("what the hook adds to the pane's flows", () => {
         });
         await status.startLaunchFlow();
         expect(hub.runLaunchFlow).not.toHaveBeenCalled();
+    });
+});
+
+describe("a sign-in asked for before the pane had its agent (first start)", () => {
+    it("runs once when the launch finds the CLI signed out, and not on the next launch", async () => {
+        hub.runLaunchFlow.mockResolvedValue("auth_failed");
+        await inRoot(async () => {
+            const { status } = mk();
+            requestSignIn(BLOCK);
+            await status.startLaunchFlow();
+            await vi.waitFor(() => expect(hub.logInAndConfirm).toHaveBeenCalledTimes(1));
+            await status.startLaunchFlow();
+            await flush();
+            expect(hub.logInAndConfirm).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    it("never starts in a pane that did not ask, or whose agent was already signed in", async () => {
+        hub.runLaunchFlow.mockResolvedValue("auth_failed");
+        await inRoot(async () => {
+            const { status } = mk();
+            await status.startLaunchFlow();
+            requestSignIn(BLOCK);
+            hub.runLaunchFlow.mockResolvedValue("success");
+            await status.startLaunchFlow();
+            hub.runLaunchFlow.mockResolvedValue("auth_failed");
+            await status.startLaunchFlow();
+            await flush();
+            expect(hub.logInAndConfirm).not.toHaveBeenCalled();
+        });
     });
 });
