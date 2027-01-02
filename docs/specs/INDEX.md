@@ -295,6 +295,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
 | [`SPEC_FRIENDLY_START_2026_12_31`](SPEC_FRIENDLY_START_2026_12_31.md) | SPEC: A friendlier start: the empty tab and the first start in one style | active | 2026-12-31 |  |
+| [`SPEC_IDLE_MEMORY_SPARE_WINDOWS_2026_12_31`](SPEC_IDLE_MEMORY_SPARE_WINDOWS_2026_12_31.md) | Spec: less memory when AgentMux is doing nothing | proposed | 2026-12-31 |  |
 | [`SPEC_KANBAN_EPICS_2026_12_31`](SPEC_KANBAN_EPICS_2026_12_31.md) | Epics in the Kanban | active | 2026-12-31 |  |
 | [`SPEC_ONE_RULE_EVERYTHING_ELSE_POINTS_TO_IT_2026_12_31`](SPEC_ONE_RULE_EVERYTHING_ELSE_POINTS_TO_IT_2026_12_31.md) | SPEC: Comments, specs, docs, tests and proofs stay in step: one rule, and everything else points to it | active | 2026-12-31 |  |
 | [`SPEC_FACTORY_STATUS_BAR_PILL_2026_12_30`](SPEC_FACTORY_STATUS_BAR_PILL_2026_12_30.md) | Spec: a Factory pill in the status bar | living | 2026-12-30 |  |
