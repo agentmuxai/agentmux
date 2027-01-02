@@ -34,29 +34,33 @@ pub(super) enum Plan {
     Wait { kept: String, logins: Vec<String> },
 }
 
+/// How many agents hold the merge to this login. None for Claude on macOS: its login is in the Keychain, which is
+/// never read, so nothing can be moved and the newest is kept.
+pub(super) fn held(state: &AppState, a: &IdentityAccount) -> usize {
+    if canonical(&a.provider) == "claude" && cfg!(target_os = "macos") {
+        return 0;
+    }
+    super::merge::agents_on(state, &a.id).len()
+}
+
 /// `planned` keeps the newest sign-in, which would move every agent to it. Keep the login most agents are on
 /// instead, with the newer sign-in moved into its folder first.
 pub(super) fn in_place(state: &AppState, all: &mut [IdentityAccount], planned: Merge) -> Plan {
     let logins: Vec<&IdentityAccount> = std::iter::once(&planned.keep).chain(&planned.drop).filter_map(|id| all.iter().find(|a| a.id == *id)).collect();
-    let agents = |a: &IdentityAccount| super::merge::agents_on(state, &a.id).len();
-    let Some(home) = logins.iter().copied().max_by_key(|a| (agents(a), signed_in(&a.status), std::cmp::Reverse((a.created_at, a.id.clone())))) else {
+    let Some(home) = logins.iter().copied().max_by_key(|a| (held(state, a), signed_in(&a.status), (a.created_at, a.id.clone()))) else {
         return Plan::Keep(planned);
     };
-    if agents(home) == 0 {
+    if held(state, home) == 0 {
         return Plan::Keep(planned);
     }
     let provider = canonical(&home.provider);
-    // macOS keeps Claude's login in the Keychain, which is never read: nothing to move there.
-    if provider == "claude" && cfg!(target_os = "macos") {
-        return Plan::Keep(planned);
-    }
     let Some(home_dir) = dir_of(home) else { return Plan::Keep(planned) };
     let home_written = written(&provider, home_dir);
     // Only from a login nothing is using: taking the file would sign out whatever runs on it.
     let newer = logins
         .iter()
         .copied()
-        .filter(|a| a.id != home.id && signed_in(&a.status) && agents(a) == 0 && !super::merge::pane_runs_on(state, &a.id))
+        .filter(|a| a.id != home.id && signed_in(&a.status) && held(state, a) == 0 && !super::merge::pane_runs_on(state, &a.id))
         .filter_map(|a| dir_of(a).and_then(|d| written(&provider, d).map(|at| (a, d, at))))
         .max_by_key(|(_, _, at)| *at)
         .filter(|(a, _, at)| !signed_in(&home.status) || pending().contains(&a.id) || (a.created_at > home.created_at && home_written.is_none_or(|h| *at > h)));

@@ -334,6 +334,7 @@ async fn a_switch_someone_queued_to_another_account_is_not_overwritten() {
     let tab = new_tab(&state).await;
     let block = pane(&state, &tab, "ag", "Agent ag", "old", None, true).await;
     crate::server::prep::set_block_meta(&state, &[block.as_str()], &[("agent:pending_account", json!("third")), ("agent:pending_by", json!("operator"))]);
+    busier(&state, "new");
 
     merge::run_in(&state, Some(&identities_root()));
 
@@ -485,6 +486,21 @@ async fn a_switch_by_stable_id_lands_on_the_login_the_merge_keeps() {
     assert_eq!(accounts::pick(&state, &accounts, &stable, &[], "claude").unwrap().id, "old", "a signed-in login still beats a newer signed-out one");
 }
 
+#[cfg(not(target_os = "macos"))]
+#[tokio::test]
+async fn a_switch_does_not_land_on_a_newer_sign_in_while_agents_are_on_the_older_login() {
+    let state = test_state();
+    login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
+    agent_def(&state, "a1");
+    state.identity_store.agent_identity_link("a1", "old", "claude").unwrap();
+    let accounts = state.id_store.identity_list(None).unwrap();
+    let stable = crate::identity::stable_account::stable_account_id(&accounts[0]).expect("a stable id");
+
+    assert_eq!(accounts::pick(&state, &accounts, &stable, &[], "claude").unwrap().id, "old");
+    assert_eq!(accounts::pick(&state, &accounts, "any with quota", &[], "claude").unwrap().id, "old");
+}
+
 #[tokio::test]
 async fn a_failure_from_the_duplicate_is_not_charged_to_the_login_kept() {
     let state = test_state();
@@ -555,6 +571,7 @@ async fn a_merge_keeps_the_route_a_moved_agent_waits_for() {
     state.identity_store.agent_identity_link("waiting", "old", "claude").unwrap();
     let pending = Pending { harness: "claude".into(), route: "openrouter".into(), model: "deepseek/deepseek-v4-pro-0813".into(), key_label: "OpenRouter API key".into() };
     set_pending(&state.mstore, "waiting", &pending).unwrap();
+    busier(&state, "new");
 
     merge::run_in(&state, Some(&identities_root()));
 
