@@ -427,7 +427,7 @@ async fn what_a_quit_returned_starts_nothing_when_the_window_still_sends_it() {
     assert_eq!(return_waiting_typed(&state, &block).saved, 1);
 
     let send = serde_json::json!({ "blockid": block, "message": "queued", "message_id": "late1", "held": true });
-    let window = crate::backend::rpc::engine::RpcContext::operator_for_tests();
+    let window = crate::backend::rpc_types::RpcContext::operator_for_tests();
     agent_input(&AgentTurnDeps::from_state(&state), &window, serde_json::from_value(send).unwrap())
         .await
         .expect("srv has it: nothing is started");
