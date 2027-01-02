@@ -13,6 +13,7 @@ vi.mock("@/app/store/global", () => ({
 }));
 vi.mock("@/util/clipboard", () => ({ readText: vi.fn(), writeText: vi.fn() }));
 
+import { setGoodNotice } from "../flows/good-notice";
 import { setLoginSubject } from "../flows/login-subject";
 import { AgentAuthPanel } from "./AgentDocumentView";
 
@@ -48,5 +49,15 @@ describe("the agent's login panel for a provider with only a key", () => {
         setLoginSubject("blk-key", { label: "Claude", harness: "Pi", apiKeyService: "anthropic" });
         mount();
         expect(screen.queryByText(/Sign in to Claude/)).toBeNull();
+    });
+});
+
+describe("the notice under the login panel", () => {
+    it("is an alert for a sign-in that failed, and a status for one that worked", () => {
+        render(() => <AgentAuthPanel blockId="blk-key" authNotice={() => "Signed in"} />);
+        expect(screen.getByRole("alert").textContent).toContain("Signed in");
+        setGoodNotice("blk-key", "Signed in");
+        expect(screen.queryByRole("alert")).toBeNull();
+        expect(screen.getByRole("status").textContent).toContain("Signed in");
     });
 });

@@ -97,6 +97,7 @@ vi.mock("../flows/login-window", () => ({
     },
 }));
 
+import { isGoodNotice } from "../flows/good-notice";
 import { registerShellDrawer } from "../flows/shell-sign-in";
 import { requestSignIn } from "../flows/sign-in-request";
 import {
@@ -587,12 +588,15 @@ describe("the pane's own login", () => {
                 const { status } = mk({ onLoginSuccess: signedIn });
                 await status.relogin();
                 expect(signedIn).not.toHaveBeenCalled();
+                expect(isGoodNotice(BLOCK, status.authNotice()!)).toBe(false);
             });
             hub.signInToContainer.mockResolvedValueOnce({ kind: "signed-in", email: null });
             await inRoot(async () => {
                 const { status } = mk({ onLoginSuccess: signedIn });
                 await status.relogin();
                 expect(signedIn).toHaveBeenCalledTimes(1);
+                // Good news, and not in the red box of a sign-in that failed.
+                expect(isGoodNotice(BLOCK, status.authNotice()!)).toBe(true);
                 // "Sign in with terminal" is still the container's Shell drawer.
                 await status.loginViaTerminal({ retryAfterLogin: false });
             });

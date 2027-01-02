@@ -45,6 +45,7 @@ import { PROVIDERS } from "../providers/catalog";
 import type { LaunchPhase } from "../../../agent-model/launch-phase";
 import { toInAppLoginPhase } from "./to-in-app-login-phase";
 import { createLoginKeyEntry } from "./login-key-entry-state";
+import { isGoodNotice } from "../flows/good-notice";
 import { loginSubjectOf } from "../flows/login-subject";
 import { t } from "@/app/i18n/i18n";
 
@@ -296,6 +297,7 @@ interface AgentAuthPanelProps {
 export function AgentAuthPanel(props: AgentAuthPanelProps): JSX.Element {
     const subject = () => (props.blockId ? loginSubjectOf(props.blockId)() : null);
     const keyEntry = createLoginKeyEntry(subject, () => props.blockId, () => props.onKeyChosen?.());
+    const good = (notice: string) => isGoodNotice(props.blockId, notice);
     return (
         <>
             {/* A provider with only a key (OpenRouter) has no sign-in link to wait for: its key box is the panel. */}
@@ -320,7 +322,7 @@ export function AgentAuthPanel(props: AgentAuthPanelProps): JSX.Element {
             </Show>
             <Show when={props.authNotice?.()}>
                 {(notice) => (
-                    <div class="agent-auth-notice" role="alert">
+                    <div class="agent-auth-notice" classList={{ "agent-auth-notice--good": good(notice()) }} role={good(notice()) ? "status" : "alert"}>
                         <span class="agent-auth-notice-text">{notice()}</span>
                         <CloseButton size="sm" label={t("agentDocView.dismiss")} onClick={() => props.onDismissAuthNotice?.()} />
                     </div>
