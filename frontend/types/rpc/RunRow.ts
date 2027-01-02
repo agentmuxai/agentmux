@@ -5,9 +5,9 @@
  */
 export type RunRow = { 
 /**
- * `running`, `done`, `failed`, `cancelled`, `waiting`, `needs_attention`, `skipped`, `missed`, `pending` or `lost`.
+ * `running`, `done`, `failed`, `cancelled`, `stopped`, `replaced`, `waiting`, `needs_attention`, `skipped`, `missed`, `pending`, `lost` or `passed_on`.
  */
-result: "running" | "done" | "failed" | "cancelled" | "waiting" | "needs_attention" | "skipped" | "missed" | "pending" | "lost", 
+result: "running" | "done" | "failed" | "cancelled" | "stopped" | "replaced" | "waiting" | "needs_attention" | "skipped" | "missed" | "pending" | "lost" | "passed_on", 
 /**
  * The run is a failure worth showing (verdict::run_failed).
  */

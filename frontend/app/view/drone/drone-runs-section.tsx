@@ -37,6 +37,8 @@ const RESULT_LABELS: Record<string, () => string> = {
     done: () => t("drone.runs.resultDone"),
     failed: () => t("drone.runs.resultFailed"),
     cancelled: () => t("drone.runs.resultCancelled"),
+    stopped: () => t("drone.runs.resultStopped"),
+    replaced: () => t("drone.runs.resultReplaced"),
     waiting: () => t("drone.runs.resultWaiting"),
     needs_attention: () => t("drone.runs.resultNeedsAttention"),
     skipped: () => t("drone.runs.resultSkipped"),
@@ -55,23 +57,16 @@ const RESULT_TONES: Record<string, PillTone> = {
     skipped: "warn",
     lost: "warn",
     cancelled: "neutral",
+    stopped: "neutral",
+    replaced: "neutral",
     waiting: "neutral",
     pending: "neutral",
     passed_on: "neutral",
 };
 
-/** Stopped by a person or replaced by the job's next run, and no failure: srv files it as missed, done or failed. */
-function endedOnPurpose(row: RunRow): "stopped" | "replaced" | null {
-    if (row.failing || (row.outcome && row.outcome !== "unknown")) return null;
-    if (row.reason === "stopped") return "stopped";
-    return row.reason === "overlap" && row.infra === "interrupted" ? "replaced" : null;
-}
-
-/** The result as it is said: its word, colour and glyph. */
-function shownResult(row: RunRow): { label: string; tone: PillTone; glyph: string } {
-    const cut = endedOnPurpose(row);
-    if (cut) return { label: t(cut === "stopped" ? "drone.runs.resultStopped" : "drone.runs.resultReplaced"), tone: "neutral", glyph: "cancelled" };
-    return { label: RESULT_LABELS[row.result]?.() ?? row.result, tone: RESULT_TONES[row.result] ?? "neutral", glyph: row.result };
+/** The result's glyph: a run stopped or replaced has the cancelled one. */
+function glyphOf(result: string): string {
+    return result === "stopped" || result === "replaced" ? "cancelled" : result;
 }
 
 /** A step's status as a run result, for its pill's tone; any other status reads as running. */
@@ -168,9 +163,9 @@ function RunHistoryRow(props: { row: RunRow; nowMs: number; selected: boolean; s
             </span>
             <span class="drone-runs-cell drone-runs-took">{fmtTook(row(), props.nowMs)}</span>
             <span class="drone-runs-cell">
-                <Pill tone={shownResult(row()).tone}>
-                    <OutcomeGlyph result={shownResult(row()).glyph} animateKey={`run:${row().id}:${row().result}`} />
-                    {shownResult(row()).label}
+                <Pill tone={RESULT_TONES[row().result] ?? "neutral"}>
+                    <OutcomeGlyph result={glyphOf(row().result)} animateKey={`run:${row().id}:${row().result}`} />
+                    {RESULT_LABELS[row().result]?.() ?? row().result}
                 </Pill>
             </span>
             <span class="drone-runs-cell drone-runs-cost">{costText(row().cost_usd, row().cost_known)}</span>
@@ -242,6 +237,15 @@ function heldMessage(output: unknown): boolean {
     return out?.held === true && out.delivered === false;
 }
 
+/** A Message step says delivered once the message reaches the pane. One given back after that (signed out, a usage
+ *  limit) was not: the run waits for it again, or ended without it. */
+function givenBack(row: RunRow, output: unknown): "waiting" | "unsent" | null {
+    const links = row.links as { kept?: unknown } | undefined;
+    if ((output as { delivered?: unknown } | null | undefined)?.delivered !== true || !links?.kept) return null;
+    if (waitsForAgent(row)) return "waiting";
+    return row.state === "missed" || row.state === "skipped" ? "unsent" : null;
+}
+
 function tookText(row: RunRow): string {
     if (row.ended_at_ms != null) return fmtTook(row, row.ended_at_ms);
     if (waitsForAnswer(row)) return t("drone.runs.waitingForAnswer");
@@ -258,15 +262,18 @@ function RunStep(props: { blockId: string; step: DroneBlockState; row: RunRow })
     // The try that found no agent isn't a failed step while the run still waits.
     const unsent = () => props.step.status === "error" && waitsForAgent(props.row);
     const held = () => props.step.status === "done" && heldMessage(props.step.output);
+    const back = () => (props.step.status === "done" ? givenBack(props.row, props.step.output) : null);
     const sentLater = () => props.step.status === "error" && sentFromHold(props.row);
     const status = () => {
         if (sentLater()) return "done";
-        return unsent() || held() ? "waiting" : props.step.status;
+        if (back() === "unsent") return "skipped";
+        return unsent() || held() || back() ? "waiting" : props.step.status;
     };
     const text = () => {
         if (sentLater()) return t("drone.runs.sentFromHold");
         if (unsent()) return t(props.row.reason === "held" ? "drone.runs.waitingHeld" : "drone.runs.notSentYet");
         if (held()) return t("drone.runs.heldForAgent");
+        if (back()) return t(back() === "waiting" ? "drone.runs.waitingHeld" : "drone.runs.neverSent");
         return props.step.error || stepText(props.step.output);
     };
     return (
@@ -297,7 +304,7 @@ function RunFields(props: { row: RunRow }): JSX.Element {
                 {field(t("drone.runs.started"), fmtDateTime(startedAt(row())))}
                 {row().scheduled_for_ms != null ? field(t("drone.runs.scheduled"), fmtDateTime(row().scheduled_for_ms)) : null}
                 {field(t("drone.runs.colTook"), tookText(row()))}
-                {row().reason ? field(t("drone.runs.reason"), endedOnPurpose(row()) === "replaced" ? t("jobsFormat.run.replacedByNext") : reasonText(row().reason)) : null}
+                {row().reason ? field(t("drone.runs.reason"), row().result === "replaced" ? t("jobsFormat.run.replacedByNext") : reasonText(row().reason)) : null}
                 {field(t("drone.runs.colCost"), costText(row().cost_usd, row().cost_known))}
                 {row().account_id ? field(t("drone.runs.account"), row().account_id) : null}
                 {!waitsForAnswer(row()) && !waitsForAgent(row()) && (row().summary || row().outcome) ? field(t("drone.runs.summary"), row().summary || row().outcome) : null}
@@ -320,7 +327,7 @@ function RunDetail(props: { runs: DroneRunsModel; openDrone: (row: RunRow) => Pr
         <section class="drone-runs-detail" aria-label={t("drone.section.runs")}>
             <div class="drone-runs-detail-head">
                 <strong>
-                    {row().drone_name || t("drone.runs.droneGone")} · {shownResult(row()).label}
+                    {row().drone_name || t("drone.runs.droneGone")} · {RESULT_LABELS[row().result]?.() ?? row().result}
                 </strong>
                 <Show when={row().drone_id && row().source !== "cloud"}>
                     <Button density="compact" onClick={() => props.openDrone(row())}>

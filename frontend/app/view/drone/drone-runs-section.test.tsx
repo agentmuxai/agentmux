@@ -66,17 +66,29 @@ afterEach(() => {
 });
 
 describe("a run's details", () => {
-    it("say a stopped or replaced run as that, not as missed, done or failed", () => {
+    it("say a stopped or replaced run as that", () => {
         for (const [over, word] of [
-            [{ result: "missed", state: "missed", reason: "stopped" }, "Shed · Stopped"],
-            [{ result: "done", state: "finished", infra: "interrupted", reason: "overlap" }, "Shed · Replaced"],
+            [{ result: "stopped", state: "missed", reason: "stopped" }, "Shed · Stopped"],
+            [{ result: "replaced", state: "finished", infra: "interrupted", reason: "overlap" }, "Shed · Replaced"],
         ] as const) {
             const text = detailOf({ ...over, ended_at_ms: 2_000, failing: false });
             expect(text).toContain(word);
             expect(text).not.toContain("previous run still going");
             cleanup();
         }
-        expect(detailOf({ result: "missed", reason: "stopped", ended_at_ms: 2_000, failing: true })).toContain("Shed · Missed");
+    });
+
+    it("not say delivered for a message the agent gave back", () => {
+        shown.steps = { block_states: { act: { status: "done", output: { delivered: true, to: "x", id: "m1" } } } };
+        const links = { kept: { since_ms: 1_000 } };
+        const waiting = detailOf({ result: "pending", state: "pending", reason: "held", ended_at_ms: null, links });
+        expect(waiting).toContain("it is held for the agent");
+        cleanup();
+        const missed = detailOf({ result: "missed", state: "missed", reason: "paused", ended_at_ms: 2_000, links });
+        expect(missed).toContain("ended without sending it");
+        cleanup();
+        const done = detailOf({ result: "done", state: "finished", ended_at_ms: 2_000, links });
+        expect(done).not.toContain("ended without sending it");
     });
 
     it("say that a run waits for an answer, and what to do", () => {
