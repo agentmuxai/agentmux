@@ -1335,10 +1335,10 @@ jobs:
             exit 1
           fi
 
-      # The server tests run in one process only in the nightly (ci-nightly-build.yml), so publishing asks for that job's
+      # Only the nightly tests the whole workspace on Linux (the suite leaves CEF out), so publishing asks for that job's
       # result on this commit or the one under it: check 7 of main's copy of the gate. After a nightly run on the tag,
       # "Re-run failed jobs" asks again.
-      - name: The one-process tests passed on this commit
+      - name: The nightly's Linux tests passed on this commit
         env:
           GH_TOKEN: ${{ github.token }}
           REF_TYPE: ${{ github.ref_type }}
