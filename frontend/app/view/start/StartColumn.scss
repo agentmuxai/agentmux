@@ -101,6 +101,7 @@
     gap: 8px;
     width: 100%;
     max-width: var(--start-width);
+    margin-top: 8px;
 
     .start-rows {
         gap: 2px;
@@ -137,11 +138,14 @@
         }
     }
 
-    // The app's "waits for you" colour.
+    // The app's "waits for you" colour; its words are pulled toward the text colour to keep 4.5:1 on light themes.
     .start-row--waiting {
-        i,
-        .start-row-note {
+        i {
             color: var(--attention-color);
+        }
+
+        .start-row-note {
+            color: color-mix(in srgb, var(--attention-color) 82%, var(--main-text-color));
         }
     }
 }
@@ -221,17 +225,23 @@
     gap: 8px;
 }
 
+// The approved picture's air above the links and under them.
 .start-foot {
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 10px;
+    margin-top: 14px;
+
+    .start-hide {
+        margin-top: 12px;
+    }
 }
 
 .start-hide,
 .start-identity {
     color: var(--secondary-text-color);
-    opacity: 0.8;
+    opacity: 0.9;
 }
 
 // One line: `user@host, version`.
@@ -329,17 +339,25 @@
         grid-template-columns: minmax(0, 1fr);
     }
 
+    // Two and two, so no link is left alone on a line.
+    .start-foot > .start-links:first-child {
+        display: grid;
+        grid-template-columns: repeat(2, auto);
+        justify-items: start;
+        justify-content: center;
+    }
+
     // Name and time on the first line, what it is doing under them.
     .start-pickup .start-row {
         flex-wrap: wrap;
 
+        // Under the name, not under the icon.
         .start-row-note {
             order: 1;
             flex-basis: 100%;
+            box-sizing: border-box;
+            padding-left: calc(1.25em + 10px);
         }
 
-        .start-row-note:empty {
-            display: none;
-        }
     }
 }

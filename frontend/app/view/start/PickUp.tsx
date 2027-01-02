@@ -12,6 +12,7 @@ import { t } from "@/app/i18n/i18n";
 import { openDestination } from "@/app/deeplinks/open";
 import { goToAgent } from "@/app/modals/palette-agents";
 import { attentionItems } from "@/app/notification/attention-list";
+import { waitingText } from "@/app/notification/waiting-for-you";
 import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
 import { atoms, MOS } from "@/app/store/global";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -34,21 +35,23 @@ async function loadHistory(): Promise<void> {
     }
 }
 
-/** What the agent is on: its own status line, else its task, else its title. Empty when nothing says. */
+/** What the agent is on or did last: its status line, task or title. Empty when nothing says. */
 function about(row: PickUpRow): string {
     const meta = row.block_id ? MOS.getObjectValue<Block>(MOS.makeORef("block", row.block_id))?.meta : undefined;
     const live = readLivePhrase(meta, Date.now());
     if (live?.source === "task" && !live.stale) return live.text;
-    return readPaneSummary(meta) ?? "";
+    return readPaneSummary(meta) ?? live?.text ?? "";
 }
 
 function note(row: PickUpRow): string {
     if (row.state === "waiting") {
-        const what = row.what ?? about(row);
+        const what = row.what || (row.block_id && waitingText(row.block_id)) || about(row);
         return what ? t("emptyTab.waitingWhat", { what }) : t("emptyTab.waiting");
     }
     const what = about(row);
-    return what && row.state === "working" ? t("emptyTab.workingWhat", { what }) : what;
+    // Never an empty row.
+    if (row.state !== "working") return what || t("emptyTab.ready");
+    return what ? t("emptyTab.workingWhat", { what }) : t("emptyTab.working");
 }
 
 export function PickUp(props: { tabId: string }): JSX.Element {
