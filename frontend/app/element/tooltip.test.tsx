@@ -25,7 +25,7 @@ import { autoUpdate, computePosition } from "@floating-ui/dom";
 import { createSignal, Show } from "solid-js";
 import { Tooltip } from "./tooltip";
 import * as pointerDragState from "@/app/util/pointer-drag-state";
-import { beginDrag, endDrag } from "@/app/drag/drag-session";
+import { beginDrag, blockHoverPanels, endDrag } from "@/app/drag/drag-session";
 
 vi.mock("@floating-ui/dom", () => ({
     // The real autoUpdate places the panel at once; AnchoredPopover places it only through it.
@@ -106,6 +106,36 @@ describe("Tooltip", () => {
 
         spy.mockReturnValue(false);
         fireEvent.mouseEnter(screen.getByText("anchor").parentElement!);
+        await tick();
+        expect(screen.getByText("tip content")).toBeInTheDocument();
+    });
+
+    it("closes when a layout mutation moves the anchor without a mouseleave", async () => {
+        render(() => (
+            <Tooltip content={<span>tip content</span>} immediate>
+                <span>anchor</span>
+            </Tooltip>
+        ));
+        const anchor = screen.getByText("anchor").parentElement!;
+        fireEvent.mouseEnter(anchor);
+        await tick();
+        expect(screen.getByText("tip content")).toBeInTheDocument();
+
+        blockHoverPanels();
+        await tick();
+        expect(screen.queryByText("tip content")).toBeNull();
+    });
+
+    it("keeps a forced tooltip open when a layout mutation occurs", async () => {
+        render(() => (
+            <Tooltip content={<span>tip content</span>} forceOpen>
+                <span>anchor</span>
+            </Tooltip>
+        ));
+        await tick();
+        expect(screen.getByText("tip content")).toBeInTheDocument();
+
+        blockHoverPanels();
         await tick();
         expect(screen.getByText("tip content")).toBeInTheDocument();
     });

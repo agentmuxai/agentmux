@@ -11,7 +11,7 @@
 import type { Placement } from "@floating-ui/dom";
 import type { Properties as CSSProperties } from "csstype";
 import { createEffect, createSignal, on, onCleanup, type Accessor, type JSX } from "solid-js";
-import { hoverPanelMayOpen } from "@/app/drag/drag-session";
+import { hoverPanelMayOpen, onHoverPanelsBlocked } from "@/app/drag/drag-session";
 import { tipHeldByMenu } from "@/app/util/menu-at-open";
 import { isPrimaryButtonDown, isRestingAtPress, onPrimaryButtonRelease } from "@/app/util/pointer-drag-state";
 import { claimOpen, forgetOpen, HIDE_DELAY_MS, releaseOpen, SHOW_DELAY_MS, isWarm, type OpenTip } from "./tooltip-timing";
@@ -122,7 +122,7 @@ function createHover(props: TooltipProps, anchor: () => HTMLElement | null) {
         ),
     );
 
-    return { isHovering, isPressed, handleMouseEnter, handleMouseLeave, handlePointerDown };
+    return { isHovering, setIsHovering, isPressed, handleMouseEnter, handleMouseLeave, handlePointerDown };
 }
 
 /** When the panel is open, visible and placed, and the delays and sharing with the other tooltips that go with it. */
@@ -213,7 +213,7 @@ function createOpenState(props: TooltipProps, isHovering: Accessor<boolean>, isP
         forgetOpen(self);
     });
 
-    return { immediate, isOpen, isVisible, isPositioned, setIsPositioned };
+    return { immediate, isOpen, isVisible, isPositioned, setIsPositioned, close: self.close };
 }
 
 /** One tooltip's state: whether its panel is open, visible and placed, and the anchor's pointer handlers. */
@@ -222,6 +222,13 @@ export function createTooltip(props: TooltipProps) {
     let referenceEl: HTMLElement | null = null;
     const hover = createHover(props, () => referenceEl);
     const open = createOpenState(props, hover.isHovering, hover.isPressed);
+    onCleanup(
+        onHoverPanelsBlocked(() => {
+            if (isForced(props)) return;
+            hover.setIsHovering(false);
+            open.close();
+        }),
+    );
     return {
         placement,
         ...open,
