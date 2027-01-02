@@ -29,11 +29,11 @@ import {
     runtimeOf,
     signInForeman,
 } from "./empty-tab";
-import { EMPTY_TAB_SETTING } from "./empty-tab-setting";
+import { EMPTY_TAB_SETTING } from "@/app/store/empty-tab-setting";
 import { CHOICES } from "./first-start";
 import { PickUp } from "./PickUp";
 import { StartColumn } from "./StartColumn";
-import { draftOf, setDraft } from "./tab-draft";
+import { draftOf, setDraft } from "@/app/store/tab-draft";
 
 /** With nothing done yet the foreman has nothing to report, so the offers differ. */
 const FIRST_ASKS = ["firstStart.start.project", "firstStart.start.new", "firstStart.start.around"] as const;

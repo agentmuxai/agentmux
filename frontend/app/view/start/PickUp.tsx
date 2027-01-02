@@ -7,6 +7,7 @@
 import { createEffect, createMemo, createSignal, Index, type JSX, Show } from "solid-js";
 
 import { Button } from "@/app/element/ui";
+import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
 import { openDestination } from "@/app/deeplinks/open";
 import { goToAgent } from "@/app/modals/palette-agents";
@@ -72,7 +73,7 @@ export function PickUp(props: { tabId: string }): JSX.Element {
                             >
                                 <i class={`fa-solid ${row().state === "waiting" ? "fa-circle-question" : "fa-robot"}`} aria-hidden="true" />
                                 <span class="start-row-name">{row().name}</span>
-                                <span class="start-row-note" title={note(row())}>
+                                <span class="start-row-note" {...tip(note(row()))}>
                                     {note(row())}
                                 </span>
                                 <span class="start-row-time">

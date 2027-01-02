@@ -12,8 +12,8 @@ import { blockedMsBetween, longestTaskStartedBetween, startBlockedTracking } fro
 import { paneTotals } from "@/app/diag/pane-stats";
 import { heapMb, windowLabel } from "@/app/diag/renderer-sample";
 import { paneCount } from "@/app/platform/pane-rect-registry";
-import { emptyTabStartOn } from "@/app/view/start/empty-tab-setting";
-import { catchTyping } from "@/app/view/start/tab-draft";
+import { emptyTabStartOn } from "@/app/store/empty-tab-setting";
+import { catchTyping } from "@/app/store/tab-draft";
 import { keepInactiveTabsLaidOut } from "@/app/workspace/window-tab-visibility";
 import { markEnd, markStart } from "@/perf";
 import { fireAndForget } from "@/util/util";
@@ -235,7 +235,7 @@ async function buildCreatedTab(creation: Creation, tabId: string): Promise<void>
     // With the start screen the tab stays empty, and there is nothing to wait for.
     if (!creation.typing) await fillWithPreset(tabId);
     // Activate through the ordinary setActiveTab() below; a no-op if srv already did (the first tab of an empty
-    // workspace). Not if the person went elsewhere meanwhile (codex P2, PR #3300): the tab is left inactive.
+    // workspace). Not if the person went elsewhere meanwhile (#3300): the tab is left inactive.
     if (creation.cancelled || !creation.from.has(activeTabId())) return;
     // Built while hidden, and kept laid out: the same state as a
     // tab already shown, so it takes the same one-frame switch —

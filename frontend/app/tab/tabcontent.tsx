@@ -42,7 +42,7 @@ import type { JSX } from "solid-js";
 import { TmuxLinkBanner } from "./tmux-tab-parts";
 import { useTmuxWindowSize } from "./tmux-window-size";
 import { paneOnItsWay } from "@/app/store/filling-tab";
-import { emptyTabStartOn } from "@/app/view/start/empty-tab-setting";
+import { emptyTabStartOn } from "@/app/store/empty-tab-setting";
 import { EmptyTabStart } from "@/app/view/start/EmptyTabStart";
 
 /**

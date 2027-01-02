@@ -75,9 +75,9 @@ vi.mock("@/app/workspace/window-tab-visibility", () => ({ keepInactiveTabsLaidOu
 
 // Off here: these tests are about filling a tab with the default panes. The start screen has its own below.
 let startScreen = false;
-vi.mock("@/app/view/start/empty-tab-setting", () => ({ emptyTabStartOn: () => startScreen }));
+vi.mock("@/app/store/empty-tab-setting", () => ({ emptyTabStartOn: () => startScreen }));
 
-import { draftOf } from "@/app/view/start/tab-draft";
+import { draftOf } from "@/app/store/tab-draft";
 
 import { createTab } from "./tab-actions";
 import { forgetTabShown, tabWasShown } from "./tab-reveal";
