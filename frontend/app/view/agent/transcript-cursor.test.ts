@@ -597,6 +597,67 @@ describe("a transcript that srv rewrote", () => {
     });
 });
 
+describe("a transcript that srv rewrote, when a read fails or a record had no place", () => {
+    /** `g1` lines 1, 2 are gone in `g2`. `fails`: whether a read throws. */
+    const pane = (pin: { gen: string; next: number }, fails: (limit: number, gen: string) => boolean) => {
+        const h = harness({ lines: ["hello", "typed there", "answer", "ok"], gen: "g2" });
+        h.disk.was.g1 = (line) => (line >= 3 ? line - 2 : Math.min(line, 1));
+        const deps = (h.cursor as any).deps, read = deps.readRange;
+        deps.readRange = async (offset: number, limit: number, gen: string) => {
+            if (fails(limit, gen)) throw new Error("timeout");
+            return read(offset, limit, gen);
+        };
+        h.cursor.settle({ stream: G, ...pin });
+        return h;
+    };
+
+    it("loses no line when the first read fails and the second answers", async () => {
+        let left = 1;
+        const h = pane({ gen: "g1", next: 3 }, () => left-- > 0);
+        h.cursor.push(append(["ok"], [[G, 3]], "g2"));
+        await flush();
+        expect(h.delivered).toEqual(["typed there", "answer", "ok"]);
+    });
+
+    it("does not ask for the place of an event in the file as it is, which srv can refuse while it grows", async () => {
+        const h = pane({ gen: "g1", next: 3 }, (limit, gen) => limit === 0 && gen === "g2");
+        h.cursor.push(append(["ok"], [[G, 3]], "g2"));
+        await flush();
+        expect(h.delivered).toEqual(["typed there", "answer", "ok"]);
+    });
+
+    it("goes on at the event when no read answers, and says that lines are missing", async () => {
+        const h = pane({ gen: "g1", next: 1 }, () => true);
+        h.cursor.push(append(["ok"], [[G, 3]], "g2"));
+        h.cursor.push(append(["more"], [[G, 4]], "g2"));
+        await flush();
+        expect(h.delivered).toEqual(["ok", "more"]);
+        expect(h.cursor.stats.linesSkipped).toBe(2);
+        expect(h.logs.join()).toContain("skipped 2 or more lines");
+    });
+
+    it("is not taken back by an event of the generation before when its own place can't be read", async () => {
+        const h = pane({ gen: "g2", next: 4 }, (limit, gen) => limit === 0 && gen === "g2");
+        h.cursor.push(append(["typed there"], [[G, 3]], "g1"));
+        await flush();
+        expect(h.delivered).toEqual([]);
+        expect(h.cursor.position()).toEqual({ stream: G, gen: "g2", next: 4 });
+    });
+
+    it.each(["an event", "a count"])("is followed again once %s has placed what came after a record without a place", async (by) => {
+        const h = harness({ lines: ["hello", "f1", "f2"] });
+        h.cursor.settle({ stream: G, gen: "g1", next: 2 });
+        h.cursor.push({ fileop: "append", data64: btoa("x\n"), pos: [{ stream: B, gen: "b1", line: 0, lines: 1 }] });
+        if (by === "an event") h.cursor.push(append(["f2"], [[G, 2]]));
+        else h.cursor.observeCount(3, G, "g1");
+        await flush();
+        Object.assign(h.disk, { gen: "g2", lines: ["hello", "typed there"], was: { g1: (line: number) => (line >= 3 ? line - 2 : 1) } });
+        h.cursor.observeCount(2, G, "g2");
+        await flush();
+        expect(h.delivered).toEqual(["x", "f2", "typed there"]);
+    });
+});
+
 describe("catching up after a reconnect", () => {
     it("says when it is done, also when the pane goes away first", async () => {
         const h = harness({ lines: ["a", "b"] });
